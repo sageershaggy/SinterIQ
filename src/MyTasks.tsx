@@ -336,6 +336,7 @@ export function TaskGroups({
   );
 }
 type Props = {
+  focusQuery?: string;
   project: Project;
   readOnly: boolean;
   owner?: number;
@@ -344,6 +345,7 @@ type Props = {
   refresh: number;
 };
 export function MyTasks({
+  focusQuery = '',
   project,
   readOnly,
   owner,
@@ -392,6 +394,7 @@ export function MyTasks({
       '/projects/' +
         project.id +
         '/my-tasks?filter=all' +
+        (focusQuery ? '&' + focusQuery : '') +
         (effectiveOwner ? '&owner_id=' + encodeURIComponent(effectiveOwner) : ''),
     )
       .then((d) => {
@@ -406,11 +409,11 @@ export function MyTasks({
     return () => {
       live = false;
     };
-  }, [project.id, effectiveOwner, version, refresh]);
+  }, [project.id, effectiveOwner, version, refresh, focusQuery]);
   const locked = readOnly || !!project.archived_at;
   const actions = (
     <div className="crm-line">
-      {!docked && canManageTeam && (
+      {!docked && canManageTeam && !focusQuery && (
         <select
           aria-label="Filter by teammate"
           value={ownerFilter}

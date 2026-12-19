@@ -220,6 +220,12 @@ const countryAliases = [
 
 /** The facts a qualification leans on — the same test as the NEEDS_RESEARCH view. */
 export const missingDetailsSql = "(l.website='' OR l.industry='' OR (l.city='' AND l.country=''))";
+/** Primary and additional saved contact channels, scoped to the same company. */
+export const hasChannelSql = `(trim(l.contact_email)<>'' OR trim(l.contact_phone)<>'' OR EXISTS (
+  SELECT 1 FROM lead_contacts lc WHERE lc.project_id=l.project_id AND lc.lead_id=l.id
+    AND (trim(lc.email)<>'' OR trim(lc.phone)<>'')
+))`;
+
 /** The same test as the NO_WEBSITE view. */
 export const noWebsiteSql = "l.website=''";
 /**
@@ -415,11 +421,21 @@ export function facetWhere(
     if (channels.some((value) => value.toLowerCase() === 'linkedin')) channels.push('LinkedIn ad');
     where += oneOf(acquisitionChannel, channels);
   }
-  if (input.contact_email.length)
-    where += oneOf(
-      "CASE WHEN trim(coalesce(l.contact_email,''))='' THEN 'missing' ELSE 'present' END",
-      input.contact_email,
-    );
+  if (input.contact_email.length) {
+    const email = input.contact_email.filter((v) => v === 'missing' || v === 'present');
+    where += anyOf([
+      ...(email.length
+        ? [
+            inList(
+              "CASE WHEN trim(coalesce(l.contact_email,''))='' THEN 'missing' ELSE 'present' END",
+              email,
+            ),
+          ]
+        : []),
+      ...(input.contact_email.includes('any_channel') ? [hasChannelSql] : []),
+      ...(input.contact_email.includes('no_channel') ? ['NOT ' + hasChannelSql] : []),
+    ]);
+  }
   if (input.assignee.length) {
     const words = [UNASSIGNED, ASSIGNED_TO_ME, ASSIGNED_TO_ANYONE];
     const ids = input.assignee.filter((value) => !words.includes(value)).map(Number);

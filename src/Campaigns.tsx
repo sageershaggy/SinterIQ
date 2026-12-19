@@ -50,11 +50,13 @@ function fillConsentTemplate(template: string, brandName: string, service: strin
 }
 
 export default function Campaigns({
+  focusQuery = '',
   refresh,
   project,
   user,
   notify,
 }: {
+  focusQuery?: string;
   refresh: number;
   project: Project;
   user: User;
@@ -83,7 +85,7 @@ export default function Campaigns({
     setLoading(true);
     try {
       const [campData, brandData, listData, memberData] = await Promise.all([
-        api<CampaignsResponse>(base + '/campaigns'),
+        api<CampaignsResponse>(base + '/campaigns' + (focusQuery ? '?' + focusQuery : '')),
         api<Brand[]>('/brands'),
         api<ImtLists>('/settings/imt-lists'),
         isAdmin ? api<Assignee[]>(base + '/assignees') : Promise.resolve<Assignee[]>([]),
@@ -114,7 +116,7 @@ export default function Campaigns({
     } finally {
       setLoading(false);
     }
-  }, [base, isAdmin]);
+  }, [base, isAdmin, focusQuery]);
 
   useEffect(() => {
     void load();
@@ -142,6 +144,7 @@ export default function Campaigns({
         body: json({ status }),
       });
       setCampaigns((current) => current.map((item) => (item.id === updated.id ? updated : item)));
+      if (focusQuery) void load();
       notify(campaign.name + ': ' + (status === 'LIVE' ? 'live' : 'paused'));
     } catch (e) {
       setError((e as Error).message);

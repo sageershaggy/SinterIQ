@@ -66,11 +66,13 @@ interface LeadsListResponse {
 }
 
 export default function Pipeline({
+  focusQuery = '',
   project,
   user,
   query = '',
   refresh: parentRefresh,
 }: {
+  focusQuery?: string;
   project: Project;
   user: User;
   query?: string;
@@ -170,7 +172,7 @@ export default function Pipeline({
     '/projects/' +
     project.id +
     '/pipeline-board?' +
-    new URLSearchParams([['details', '1'], ...facetParams(filters)]);
+    new URLSearchParams([['details', '1'], ...facetParams(filters)]) + (focusQuery ? '&' + focusQuery : '');
   const [columns, setColumns] = useState<BoardColumn[] | null>(null);
   const [boardError, setBoardError] = useState('');
   const controller = useRef<AbortController | null>(null);

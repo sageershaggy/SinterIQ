@@ -61,7 +61,7 @@ export function getProject(db: DB, id: number, user?: User) {
   return { ...serializeProject(row), sales_new_count: countSalesNew(db, id) };
 }
 
-export function canReach(db: DB, user: User, projectId: number) {
+export function canReach(db: DB, user: Pick<User, 'id' | 'role'>, projectId: number) {
   return (
     user.role === 'admin' ||
     Boolean(

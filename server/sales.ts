@@ -1,3 +1,4 @@
+import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import { salesFilters } from './sales-filters';
 import { submission } from './submissions';
 import type { Express } from 'express';
@@ -734,6 +735,22 @@ function readLeadSales(
   };
 }
 
+export function salesCallFocus(
+  row: SalesLeadRow,
+  hours: WorkingHours,
+  today: string,
+  now: number,
+  caller?: number,
+): SuggestionFilter<'sales'> | undefined {
+  const call = row.open_call;
+  if (row.step !== 'call' || !call || (caller && call.caller_id !== caller)) return;
+  const at = Date.parse(call.scheduled_at);
+  // A booking can stay with its caller after a hand-off changes owners.
+  // Recording the result still requires permission on the hand-off.
+  if (at < now) return caller && row.owner && row.owner.id !== caller ? undefined : 'outcomes';
+  if (calendarDayInWorkingHours(at, hours) === today) return 'booked_today';
+}
+
 /**
  * Shared project Sales-leads listing used by `GET /api/projects/:projectId/sales` and
  * `GET /api/projects/:projectId/today` so Today and Sales leads never diverge on `salesStep`.
@@ -742,6 +759,8 @@ export function listSalesLeads(
   db: DB,
   projectId: number,
   options: {
+    focus?: SuggestionFilter<'sales'>;
+    caller?: number;
     who?: string;
     filterOwnerId?: number | null;
     clock?: () => number;
@@ -964,6 +983,11 @@ export function listSalesLeads(
     });
   }
 
+  if (options.focus) {
+    byStep.call = byStep.call.filter((row) =>
+      salesCallFocus(row, hours, today, nowMs, options.caller) === options.focus,
+    );
+  }
   // Order each tab per spec:
   // new: waiting_minutes DESC, given_at ASC, score DESC
   byStep.new.sort(
@@ -1248,7 +1272,14 @@ export function installSales(
       filterOwnerId = Number(who);
     }
 
-    const data = listSalesLeads(db, project.id, { who, filterOwnerId, clock });
+    const viewer = req.viewAs ?? req.user;
+    const data = listSalesLeads(db, project.id, {
+      who,
+      filterOwnerId,
+      clock,
+      focus: suggestionFilter('sales', req.query.focus),
+      caller: viewer.role === 'admin' ? undefined : viewer.id,
+    });
     if (tab) data.rows = data.rows.filter((r) => r.step === tab);
     if (sort && sort !== 'updated')
       data.rows.sort((a, b) => a.name.localeCompare(b.name) * (sort === 'name_asc' ? 1 : -1));

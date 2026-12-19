@@ -1,3 +1,4 @@
+import type { SuggestionFilter } from '../shared/assistant';
 import { calendarDayInTimeZone } from '../shared/lead-filters';
 import { resolveScorecardTimeZone } from './scorecard';
 import type { Express } from 'express';
@@ -43,6 +44,7 @@ export interface BoardColumn {
 const pageSize = 25;
 const query = pipelineFilters
   .extend({
+    focus: z.enum(['idle', 'past_close', 'no_step', 'proposals']).optional(),
     stage: z.enum(stages).optional(),
     details: z.literal('1').optional(),
     offset: z.coerce.number().int().min(0).max(10_000_000).default(0),
@@ -56,10 +58,70 @@ const legacyCases = Object.entries(legacyStatusToStage)
   .map(([old, stage]) => `WHEN '${old}' THEN '${stage}'`)
   .join(' ');
 
+const stageCase = `CASE e.to_status ${legacyCases} ELSE COALESCE(e.to_status, 'NEW') END`;
+
+function boardSource(
+  where: string,
+  focus: SuggestionFilter<'pipeline'> | undefined,
+  today: string,
+  now: number,
+  params: (string | number)[],
+  audit: boolean,
+) {
+  if (focus) {
+    where += ' AND ' + stageCase + " NOT IN ('WON','LOST','NOT_A_FIT','LATER')";
+    if (!audit) where += ' AND ' + stageCase + " <> 'AUDIT_SENT'";
+    if (focus === 'proposals') {
+      where += ` AND ${stageCase}='PROPOSAL'
+        AND (h.id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM opportunities o WHERE o.project_id=l.project_id AND o.lead_id=l.id))
+        AND NOT EXISTS (SELECT 1 FROM incoming_messages i WHERE i.project_id=l.project_id AND i.lead_id=l.id
+          AND i.received_at>=e.created_at AND i.reply_category<>'OUT_OF_OFFICE' AND i.notice NOT LIKE '%Delivery failure report%')`;
+    } else {
+      where += ' AND h.id IS NOT NULL';
+      if (focus === 'idle') {
+        where += ` AND max(${lastActivitySql},coalesce(julianday(h.updated_at),0)) <= julianday(?)`;
+        params.push(new Date(now - 14 * 86400000).toISOString());
+      } else if (focus === 'past_close') {
+        where += " AND nullif(h.expected_close_date,'') < ?";
+        params.push(today);
+      } else where += " AND trim(coalesce(h.sales_next_step,''))=''";
+    }
+  }
+  return `FROM leads l
+        LEFT JOIN lead_status_events e ON e.project_id=l.project_id AND e.lead_id=l.id
+          AND e.id=(SELECT s.id FROM lead_status_events s
+                    WHERE s.project_id=l.project_id AND s.lead_id=l.id ORDER BY s.id DESC LIMIT 1)
+        LEFT JOIN opportunities h ON h.project_id=l.project_id AND h.lead_id=l.id AND h.stage='OPEN'
+        LEFT JOIN sales_handoffs sh ON sh.project_id=l.project_id AND sh.lead_id=l.id
+        WHERE ${where}`;
+}
+
+export function countBoardCards(
+  db: DB,
+  projectId: number,
+  focus: SuggestionFilter<'pipeline'>,
+  now: number,
+) {
+  const params: (number | string)[] = [projectId];
+  const today = calendarDayInTimeZone(now, resolveScorecardTimeZone(db, undefined));
+  const source = boardSource(
+    'l.project_id=? AND l.archived_at IS NULL',
+    focus,
+    today,
+    now,
+    params,
+    getAuditSettings(db).stage_enabled,
+  );
+  return db
+    .prepare('SELECT count(*) ' + source)
+    .pluck()
+    .get(...params) as number;
+}
+
 export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
   app.get('/api/projects/:projectId/pipeline-board', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const { stage, offset, details } = query.parse(req.query);
+    const { stage, offset, details, focus } = query.parse(req.query);
     const now = clock(),
       filters = leadQuerySchema.parse(req.query);
     const { where, params } = companyListFilter(project, filters, req.user, now, req.viewAs);
@@ -73,14 +135,7 @@ export function installPipelineBoard(app: Express, db: DB, clock = Date.now) {
 
     // Count before slicing, so each column has its own page. Keep the first row
     // for the count alone if the column shrank past the requested offset.
-    const stageCase = `CASE e.to_status ${legacyCases} ELSE COALESCE(e.to_status, 'NEW') END`;
-    const source = `FROM leads l
-        LEFT JOIN lead_status_events e ON e.project_id=l.project_id AND e.lead_id=l.id
-          AND e.id=(SELECT s.id FROM lead_status_events s
-                    WHERE s.project_id=l.project_id AND s.lead_id=l.id ORDER BY s.id DESC LIMIT 1)
-        LEFT JOIN opportunities h ON h.project_id=l.project_id AND h.lead_id=l.id AND h.stage='OPEN'
-        LEFT JOIN sales_handoffs sh ON sh.project_id=l.project_id AND sh.lead_id=l.id
-        WHERE ${where}`;
+    const source = boardSource(where, focus, today, now, params, stage_enabled);
     const weight = Object.entries(dealConfidenceWeightTenths)
       .map(([key, n]) => " WHEN '" + key + "' THEN " + n)
       .join('');

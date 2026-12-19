@@ -3,7 +3,7 @@ import { priorEmailLeadsSql } from '../first-email-guards';
 import { countInboxWaiting } from '../inbox';
 import { leadOrder, staleSql } from '../lead-filters';
 import { listSalesLeads, readWorkingHours } from '../sales';
-import { calendarDayInWorkingHours, zonedWallClockToUtcMs } from '../../shared/sales';
+import { fourWorkingHoursAgo } from '../working-time';
 import { stageSql } from '../stages';
 import { computeScorecard } from '../scorecard';
 import { dayStartIsoInTimeZone, parseTimeZone } from '../../shared/lead-filters';
@@ -80,28 +80,6 @@ function currentCheckSql(project: Project) {
 export function firstEmailReadySql(project: Project) {
   return `${qualifiedSql} AND ${currentCheckSql(project)} AND l.status = 'QUALIFIED'
     AND l.id NOT IN (${priorEmailLeadsSql})`;
-}
-
-// Walk back once per project, not once per inquiry. Exactly four hours is still on time.
-function inquiryCutoff(db: DB, now: number) {
-  const hours = readWorkingHours(db);
-  let remaining = 4 * 3600000;
-  // A valid schedule has at least one minute on at least one day per week.
-  const maxDays = 7 * (remaining / 60000 + 1);
-  for (let offset = 0; offset >= -maxDays; offset--) {
-    const date = calendarDayInWorkingHours(now, hours, offset);
-    if (!hours.days.includes(new Date(date).getUTCDay() || 7)) continue;
-    const [y, m, d] = date.split('-').map(Number);
-    const time = (value: string) => {
-      const [h, min] = value.split(':').map(Number);
-      return zonedWallClockToUtcMs(y, m, d, h, min, hours.time_zone);
-    };
-    const end = Math.min(now, time(hours.end));
-    const available = Math.max(0, end - time(hours.start));
-    if (available > remaining) return new Date(end - remaining).toISOString();
-    remaining -= available;
-  }
-  return '';
 }
 
 function replyDrop(db: DB, project: number, now: number) {
@@ -213,7 +191,7 @@ export function readDayQueues(
         AND NOT EXISTS(SELECT 1 FROM call_logs c WHERE c.project_id=l.project_id AND c.lead_id=l.id AND c.created_at>=l.came_to_us_at)
         AND NOT EXISTS(SELECT 1 FROM email_messages m WHERE m.project_id=l.project_id AND m.lead_id=l.id AND m.status='SENT' AND m.created_at>=l.came_to_us_at)`,
       'l.came_to_us_at,l.id',
-      inquiryCutoff(db, window.now),
+      fourWorkingHoursAgo(readWorkingHours(db), window.now),
     );
     return {
       ...base,

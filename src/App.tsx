@@ -104,7 +104,7 @@ import { BusinessDevelopmentToday, DailyEmailProgressCell } from './DailyProgres
 import { useOnboarding } from './useOnboarding';
 import { NoProject } from './NoProject';
 import { ExtensionSettings } from './ExtensionSettings';
-import { leadLink, readRoute, type View } from './navigation';
+import { focusedList, leadLink, readRoute, type View } from './navigation';
 import './Shell.css';
 const Training = lazy(() => import('./Training'));
 const ApprovedAnswers = lazy(() => import('./ApprovedAnswers'));
@@ -368,6 +368,8 @@ export default function App({
     (route.projectId === null || route.projectId === activeProject.id)
       ? pageContext(route, activeProject.id)
       : null;
+  const focus = focusedList(view, route.query);
+  const listKey = `${activeProject?.id}-${effectiveUser.id}-${focus?.query ?? ''}`;
   const assistant = useAssistantOpen(user.id, assistantContext, user.role, !!viewAs);
   const reload = () => setRefresh((value) => value + 1);
   const fullBuildText = build
@@ -981,6 +983,14 @@ export default function App({
         <BriefLauncher value={archived ? null : assistant.launcher}>
         <main className="main-content" id="main-content">
           <ViewAsBar />
+          {activeProject && focus && (
+            <div className="crm-line" role="status">
+              <strong>{focus.label}</strong>
+              <ActionWithTip id="assistant.clear_filter">
+                <a className="text-button" href={`#projects/${activeProject.id}/${view}`}>Clear filter</a>
+              </ActionWithTip>
+            </div>
+          )}
           {archived && <div className="view-as-bar" role="status">Archived project · Read-only</div>}
           {error && (
             <Alert>
@@ -1254,7 +1264,8 @@ export default function App({
                 )}
               {activeProject && view === 'tasks' && (
                 <MyTasks
-                  key={activeProject.id + '-' + effectiveUser.id}
+                  key={listKey}
+                  focusQuery={focus?.query}
                   project={activeProject}
                   refresh={refresh}
                   owner={viewAs?.id}
@@ -1272,7 +1283,8 @@ export default function App({
               )}
               {activeProject && view === 'pipeline' && (
                 <Pipeline
-                  key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
+                  key={listKey}
+                  focusQuery={focus?.query}
                   project={activeProject}
                   user={effectiveUser}
                   query={route.query}
@@ -1281,7 +1293,8 @@ export default function App({
               )}
               {activeProject && view === 'inbox' && isProjectViewVisible('inbox', effectiveUser.role) && (
                 <Inbox
-                  key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
+                  key={listKey}
+                  focusQuery={focus?.query}
                   project={activeProject}
                   user={effectiveUser}
                   onChange={reload}
@@ -1302,7 +1315,8 @@ export default function App({
                 view === 'signals' &&
                 isProjectViewVisible('signals', effectiveUser.role) && (
                   <Signals
-                    key={activeProject.id}
+                    key={listKey}
+                    focusQuery={focus?.query}
                     project={activeProject}
                     admin={effectiveUser.role === 'admin'}
                   />
@@ -1311,7 +1325,8 @@ export default function App({
                 view === 'campaigns' &&
                 isProjectViewVisible('campaigns', effectiveUser.role) && (
                   <Campaigns
-                    key={activeProject.id}
+                    key={listKey}
+                    focusQuery={focus?.query}
                     refresh={refresh}
                     project={activeProject}
                     user={effectiveUser}
@@ -1321,7 +1336,8 @@ export default function App({
               {activeProject && view === 'calls' && (
                 <Calls
                   refresh={refresh}
-                  key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
+                  key={listKey}
+                  focusQuery={focus?.query}
                   project={activeProject}
                   user={effectiveUser}
                   notify={setNotice}
@@ -1332,7 +1348,8 @@ export default function App({
                 isProjectViewVisible('sales', effectiveUser.role) && (
                   <SalesLeads
                     refresh={refresh}
-                    key={`${activeProject.id}-${viewAs?.id ?? 'self'}`}
+                    key={listKey}
+                    focusQuery={focus?.query}
                     project={activeProject}
                     user={effectiveUser}
                     query={route.query}
@@ -1344,7 +1361,8 @@ export default function App({
                 view === 'funnels' &&
                 isProjectViewVisible('funnels', effectiveUser.role) && (
                   <Funnels
-                    key={activeProject.id}
+                    key={listKey}
+                    focusQuery={focus?.query}
                     project={activeProject}
                     user={effectiveUser}
                     notify={setNotice}

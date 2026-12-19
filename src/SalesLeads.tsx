@@ -80,6 +80,7 @@ function parseSalesQuery(
 }
 
 export default function SalesLeads({
+  focusQuery = '',
   project,
   user,
   query = '',
@@ -87,6 +88,7 @@ export default function SalesLeads({
   onChange: reload,
   notify,
 }: {
+  focusQuery?: string;
   project: Project;
   user: User;
   query?: string;
@@ -117,7 +119,7 @@ export default function SalesLeads({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api<SalesLeadsData>(`/projects/${project.id}/sales?who=${who}&sort=${sort}`)
+    api<SalesLeadsData>(`/projects/${project.id}/sales?who=${who}&sort=${sort}${focusQuery ? '&' + focusQuery : ''}`)
       .then((res) => {
         if (!cancelled) {
           setData(res);
@@ -133,7 +135,7 @@ export default function SalesLeads({
     return () => {
       cancelled = true;
     };
-  }, [project.id, who, refresh, sort]);
+  }, [project.id, who, refresh, sort, focusQuery]);
 
   useEffect(() => {
     let cancelled = false;

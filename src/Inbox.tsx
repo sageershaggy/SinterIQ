@@ -57,11 +57,13 @@ function CategoryChip({
 }
 
 export default function Inbox({
+  focusQuery = '',
   project,
   user,
   notify,
   onChange,
 }: {
+  focusQuery?: string;
   project: Project;
   user: User;
   notify: (message: string) => void;
@@ -92,7 +94,7 @@ export default function Inbox({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api<InboxResponse>(`/projects/${project.id}/inbox?filter=${filter}&page=${page}`)
+    api<InboxResponse>(`/projects/${project.id}/inbox?filter=${filter}&page=${page}${focusQuery ? '&' + focusQuery : ''}`)
       .then((result) => {
         if (cancelled) return;
         setData(result);
@@ -111,7 +113,7 @@ export default function Inbox({
     return () => {
       cancelled = true;
     };
-  }, [project.id, filter, page, refresh]);
+  }, [project.id, filter, page, refresh, focusQuery]);
 
   const items = data?.items ?? [];
   const selected: InboxItem | null =

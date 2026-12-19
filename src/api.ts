@@ -55,6 +55,11 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
       window.dispatchEvent(new Event('innovista:session-expired'));
     throw new ApiError(data.error || 'The request failed. Please retry.', response.status);
   }
+  if (method !== 'GET' && method !== 'HEAD' && typeof window !== 'undefined') {
+    const project = /^\/projects\/(\d+)\/(?!assistant\/)/.exec(url);
+    if (project)
+      window.dispatchEvent(new CustomEvent('imt-project-change', { detail: Number(project[1]) }));
+  }
   return data as T;
 }
 export const json = (body: unknown) => JSON.stringify(body);

@@ -1,3 +1,4 @@
+import { suggestionFilter } from '../shared/assistant';
 import { z } from 'zod';
 import type { Evidence, Project, TrainingSnapshot } from '../shared/types';
 import { signalSources, sourceFromUrl, type Signal } from '../shared/signals';
@@ -311,6 +312,7 @@ export async function handleCreateSignal(
 }
 
 const filters = z.object({
+  focus: z.string().optional(),
   status: z.union([z.enum(['NEW', 'ACCEPTED', 'DISMISSED']), z.literal('')]).optional(),
   source: z.union([z.enum(signalSources), z.literal('')]).optional(),
   category: text(80).optional(),
@@ -336,9 +338,35 @@ function signalPriorityScore(signal: Signal, nowMs: number): number {
   return score;
 }
 
+function newCompany(
+  db: DB,
+  project: Project,
+  signal: Pick<Signal, 'company_name' | 'company_website' | 'lead_id'>,
+) {
+  return (
+    !signal.lead_id &&
+    !!signal.company_name.trim() &&
+    !findDuplicate(db, project.id, { name: signal.company_name, website: signal.company_website })
+  );
+}
+
+export function signalCounts(db: DB, project: Project) {
+  const rows = db
+    .prepare(
+      "SELECT lead_id,company_name,company_website FROM signals WHERE project_id=? AND status='NEW'",
+    )
+    .all(project.id) as Pick<Signal, 'company_name' | 'company_website' | 'lead_id'>[];
+  return {
+    total: rows.length,
+    unmatched: rows.filter((row) => newCompany(db, project, row)).length,
+  };
+}
+
 export function listSignals(db: DB, project: Project, query: unknown): Signal[] {
-  const { status, source, category, workflow_status, sort } = filters.parse(query);
+  const { status, source, category, workflow_status, sort, focus: rawFocus } = filters.parse(query);
+  const focus = suggestionFilter('signals', rawFocus);
   const clauses = ['s.project_id=?'];
+  if (focus) clauses.push("s.status='NEW'");
   const values: Array<string | number> = [project.id];
   for (const [column, value] of [
     ['s.status', status],
@@ -368,7 +396,7 @@ export function listSignals(db: DB, project: Project, query: unknown): Signal[] 
       return b.id - a.id;
     });
   }
-  return hydrated;
+  return focus==='new_companies'?hydrated.filter(row=>newCompany(db,project,row)):hydrated;
 }
 
 export function projectSignalMembers(db: DB, projectId: number) {

@@ -333,3 +333,22 @@
   display: block;
   margin-top: 8px;
 }
+
+.assistant-suggestions {
+  block-size: clamp(9rem, 30dvh, 17rem);
+  overflow: auto;
+  scrollbar-gutter: stable;
+  margin-block: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.assistant-suggestions .assistant-items li {
+  padding-block: 9px;
+  font-size: var(--fs-14);
+}
+
+.assistant-suggestions small {
+  display: block;
+  color: var(--action);
+  font-weight: 600;
+}

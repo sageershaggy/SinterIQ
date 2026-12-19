@@ -157,6 +157,7 @@ export function Composer({
 }
 
 interface Page {
+  suggested?: (ask?: (request: BriefRequest) => void) => ReactNode;
   brief?: BriefRequest;
   onBriefStart?: () => void;
   context: PageContext;
@@ -168,6 +169,7 @@ interface Page {
 }
 
 function Conversation({
+  suggested,
   brief,
   onBriefStart,
   context,
@@ -296,12 +298,14 @@ function Conversation({
   if (notice)
     return (
       <>
+        {suggested?.()}
         {children}
         {notice}
       </>
     );
   return (
     <>
+      {suggested?.(busy ? undefined : send)}
       {!messages.length && children}
       <section className="assistant-chat" aria-label="Ask IMT">
         <div className="assistant-row">

@@ -773,6 +773,7 @@ const salesAccess = methods([
   'POST /assistant/actions/:id/cancel',
   'POST /assistant/actions/:id/confirm',
   'GET /assistant/brief',
+  'GET /assistant/suggestions',
   'POST /assistant/messages',
   'POST /assistant/messages/:messageId/feedback',
   'GET /assistant/status',
@@ -1100,7 +1101,7 @@ function expected(route: Route, caller: Caller): number[] | undefined {
       viewDenied.has(policyKey) ||
       (method !== 'get' && !sessionControls.has(key)) ||
       key === callback ||
-      (path.startsWith(project + '/assistant/') && !path.endsWith('/brief'))
+      (path.startsWith(project + '/assistant/') && !path.endsWith('/brief') && !path.endsWith('/suggestions'))
     )
       return [403];
   }

@@ -2,12 +2,13 @@ import type { Express, Request } from 'express';
 import type { AiConfig } from '../ai';
 import { adminOnly } from '../auth';
 import type { DB } from '../database';
-import { getProject } from '../lead-query';
+import { canReach, getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
 import { confirmCompany, recoverCompanyActions } from './company-actions';
 import { liveAccess } from './access';
 import type { ChangeContext } from './changes';
 import { listActions, readAction, settleAction } from './actions';
+import { readSuggestions } from './suggestions';
 import { readBrief, type ListDueTasks } from './brief';
 import { usedThisMonth } from './budget';
 import { AiFailure, type Converse } from './converse';
@@ -42,11 +43,11 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
         .map((rule) => rule.number),
     );
   });
-  function assistantProject(req: Request, brief = false) {
+  function assistantProject(req: Request, allowViewAs = false) {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     if (project.archived_at)
       throw new HttpError(409, 'This project is archived. Restore it first.');
-    if (req.viewAs && !brief)
+    if (req.viewAs && !allowViewAs)
       throw new HttpError(403, 'Chat is unavailable while viewing as someone else.');
     return project;
   }
@@ -58,6 +59,30 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
       (typeof req.query.person === 'string' ? req.query.person : undefined);
     const tz = typeof req.query.tz === 'string' ? req.query.tz : undefined;
     res.json(readBrief(db, project, req.user, { person, tz }, clock, deps.listDueTasks));
+  });
+
+  app.get('/api/projects/:projectId/assistant/suggestions', (req, res) => {
+    const project = assistantProject(req, true);
+    if (req.viewAs && !canReach(db, req.viewAs, project.id))
+      throw new HttpError(404, 'Project not found.');
+    const companyId =
+      req.query.company_id === undefined ? undefined : positiveId(req.query.company_id);
+    const view = typeof req.query.view === 'string' ? req.query.view : '';
+    const tz = typeof req.query.tz === 'string' ? req.query.tz : undefined;
+    res
+      .set('Cache-Control', 'no-store')
+      .json(
+        readSuggestions(
+          db,
+          project,
+          req.viewAs ?? req.user,
+          !!req.viewAs,
+          view,
+          companyId,
+          clock(),
+          tz,
+        ),
+      );
   });
 
   app.get('/api/projects/:projectId/assistant/status', (req, res) => {

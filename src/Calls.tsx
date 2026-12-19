@@ -75,11 +75,13 @@ interface CallTarget {
  * history and never changes the qualification.
  */
 export default function Calls({
+  focusQuery = '',
   project,
   refresh: pageRefresh,
   user,
   notify,
 }: {
+  focusQuery?: string;
   project: Project;
   refresh: number;
   user: User;
@@ -109,7 +111,7 @@ export default function Calls({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api<CallQueue>('/projects/' + project.id + '/calls?assignee=' + encodeURIComponent(assignee))
+    api<CallQueue>('/projects/' + project.id + '/calls?assignee=' + encodeURIComponent(assignee) + (focusQuery ? '&' + focusQuery : ''))
       .then((data) => {
         if (!cancelled) {
           setQueue(data);
@@ -125,7 +127,7 @@ export default function Calls({
     return () => {
       cancelled = true;
     };
-  }, [project.id, assignee, refresh, pageRefresh]);
+  }, [project.id, assignee, refresh, pageRefresh, focusQuery]);
 
   useEffect(() => {
     if (user.role === 'sales') {

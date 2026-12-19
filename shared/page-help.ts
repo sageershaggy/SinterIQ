@@ -891,9 +891,11 @@ export const pageHelp = {
   // ---------------------------------------------------------------------------
   assistant: {
     title: 'Assistant',
-    short: 'Review your daily brief and ask questions about this project.',
+    short: 'Review suggestions for this page, your daily brief and project questions.',
     what: 'Start my day shows your priorities without using AI. When chat is enabled, Ask IMT can answer questions and suggest actions for your role.',
     how: [
+      'Suggested here shows up to five priorities from project records, without using AI. On a company, the heading names the company.',
+      'Open shows the matching work. Ask sends the displayed question only when you select it. These questions are marked Uses AI.',
       'Read Start my day for top priorities and due tasks without spending AI tokens.',
       'Type a question or select a suggested prompt.',
       'Review the proposed changes before you click Confirm.',

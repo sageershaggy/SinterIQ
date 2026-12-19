@@ -1,3 +1,4 @@
+import { suggestionFilters, type FilterPage } from '../shared/assistant';
 import { facetParams, type LeadFacets } from '../shared/lead-filters';
 import {
   leadTabs,
@@ -102,4 +103,18 @@ export function leadLink(
 export function leadsFilterLink(projectId: number, facets: LeadFacets, tz?: string | number) {
   const query = new URLSearchParams(facetParams(facets, tz)).toString();
   return `#projects/${projectId}/leads` + (query ? '?' + query : '');
+}
+
+export function focusedList(view: View, query: string) {
+  const labels: Record<string, string> | undefined = suggestionFilters[view as FilterPage];
+  const params = new URLSearchParams(query);
+  const focus = params.get('focus');
+  if (!focus || !labels || !Object.hasOwn(labels, focus)) return null;
+  const filters = new URLSearchParams({ focus });
+  const keys = view === 'tasks' ? ['lead_id', 'tz'] : view === 'calls' ? ['day'] : [];
+  for (const key of keys) {
+    const value = params.get(key);
+    if (value) filters.set(key, value);
+  }
+  return { label: labels[focus], query: filters.toString() };
 }

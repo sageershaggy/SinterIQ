@@ -1,3 +1,4 @@
+import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, type DB } from './database';
@@ -254,6 +255,42 @@ export function listDueTasks(
   }));
 }
 
+function taskFocus(focus: SuggestionFilter<'tasks'>, now: number, end: string, lead?: number) {
+  const params: (number | string)[] = [new Date(now).toISOString()];
+  let sql = ' AND t.done_at IS NULL AND l.archived_at IS NULL AND julianday(t.due_at)';
+  if (focus === 'overdue') sql += '<julianday(?)';
+  else {
+    sql += '>=julianday(?) AND julianday(t.due_at)<julianday(?)';
+    params.push(end);
+  }
+  if (lead) {
+    sql += ' AND t.lead_id=?';
+    params.push(lead);
+  }
+  return { sql, params };
+}
+
+export function countFocusedTasks(
+  db: DB,
+  projectId: number,
+  owner: number,
+  now: number,
+  focus: SuggestionFilter<'tasks'>,
+  zone?: string,
+  lead?: number,
+) {
+  const tz = resolveTaskTimeZone(db, zone);
+  const [y, m, d] = calendarDayInTimeZone(now, tz).split('-').map(Number);
+  const { sql, params } = taskFocus(focus, now, dayStartIsoInTimeZone(y, m, d, tz, 1), lead);
+  return db
+    .prepare(
+      `SELECT count(*) FROM tasks t LEFT JOIN leads l ON l.project_id=t.project_id AND l.id=t.lead_id
+    WHERE t.project_id=? AND t.owner_id=? ${sql}`,
+    )
+    .pluck()
+    .get(projectId, owner, ...params) as number;
+}
+
 export function installTasks(
   app: Express,
   db: DB,
@@ -327,6 +364,17 @@ export function installTasks(
     const dayStartIso = dayStartIsoInTimeZone(y, m, d, tz, 0);
     const dayEndIso = dayStartIsoInTimeZone(y, m, d, tz, 1);
 
+    const focus = suggestionFilter('tasks', req.query.focus);
+    if (focus) {
+      const extra = taskFocus(
+        focus,
+        nowMs,
+        dayEndIso,
+        req.query.lead_id === undefined ? undefined : positiveId(req.query.lead_id),
+      );
+      whereOwnerSql = 't.owner_id=?' + extra.sql;
+      whereParams = [project.id, (req.viewAs ?? req.user).id, ...extra.params];
+    }
     const rows = db
       .prepare(
         `${TASK_SELECT}
