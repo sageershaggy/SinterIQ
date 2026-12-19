@@ -8,7 +8,7 @@
   min-width: 0;
 }
 .rte:focus-within {
-  border-color: var(--line-strong);
+  border-color: var(--action);
   box-shadow: var(--focus-ring);
 }
 .rte-toolbar {

@@ -19,26 +19,86 @@ test('every theme action colour and project swatch keeps white text readable', (
   for (const hex of projectSwatches) assert.ok(readableOnWhite(hex), hex);
 });
 
-test('action and signal text pass contrast in every light and dark palette', () => {
-  const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-  function colours(selector: string) {
-    const block = css.split('\n' + selector + ' {')[1]?.split('}')[0];
-    assert.ok(block, selector);
-    return Object.fromEntries(
-      Array.from(block.matchAll(/--([\w-]+):\s*(#[\da-f]{6});/gi), ([, name, hex]) => [name, hex]),
-    );
-  }
+function cssBlock(file: string, selector: string) {
+  const css = readFileSync(new URL(`../src/${file}.css`, import.meta.url), 'utf8');
+  const block = css.split('\n' + selector + ' {')[1]?.split('}')[0];
+  assert.ok(block, selector);
+  return Object.fromEntries(
+    Array.from(block.matchAll(/([\w-]+):\s*([^;]+);/g), ([, name, value]) => [
+      name.replace(/^--/, ''),
+      value.trim(),
+    ]),
+  );
+}
+
+// Composite an rgba() layer over an opaque surface before measuring contrast.
+function over(layer: string, surface: string) {
+  const match = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(layer);
+  assert.ok(match, layer);
+  assert.ok(normaliseHex(surface), surface);
+  const alpha = Number(match[4]);
+  const channels = match.slice(1, 4).map((value, i) => {
+    const base = parseInt(surface.slice(1 + 2 * i, 3 + 2 * i), 16);
+    const mixed = Math.round(Number(value) * alpha + base * (1 - alpha));
+    return mixed.toString(16).padStart(2, '0');
+  });
+  return '#' + channels.join('');
+}
+
+test('focus and switcher indicators use the tested theme colours', () => {
+  const editor = cssBlock('RichEmailEditor', '.rte:focus-within');
+  assert.equal(editor['border-color'], 'var(--action)');
+  assert.equal(editor['box-shadow'], 'var(--focus-ring)');
+  const search = cssBlock('ProjectSwitcher', '.project-switcher-search:focus-within');
+  assert.equal(search['box-shadow'], 'var(--focus-ring)');
+  const dot = cssBlock(
+    'ProjectSwitcher',
+    '.project-switcher-trigger.is-sidebar .project-switcher-dot.is-active',
+  );
+  assert.equal(dot.background, 'var(--signal)');
+  assert.equal(dot['box-shadow'], '0 0 0 3px var(--rail)');
+});
+
+test('text, focus and rail indicators pass contrast in every light and dark palette', () => {
+  const colours = (selector: string) => cssBlock('index', selector);
+  const sidebarMark = cssBlock('Shell', '.app-shell .sidebar .brand-mark');
+  const loginMark = cssBlock('Login', '.login-page .login-story .brand-mark');
 
   const root = colours(':root');
   const dark = colours('[data-theme="dark"]');
   for (const id of themeIds) {
     const palette = `[data-palette="${id}"]`;
     const light = { ...root, ...colours(palette) };
+    assert.equal(light.signal, themeOptions.find((theme) => theme.id === id)?.signal);
     const night = { ...light, ...dark, ...colours('[data-theme="dark"]' + palette) };
     for (const [mode, tokens] of Object.entries({ light, dark: night })) {
-      for (const name of ['action', 'signal']) {
-        const ratio = contrastRatio(tokens[name], tokens[name + '-ink']);
-        assert.ok(ratio >= minimumTextContrast, `${id} ${mode} ${name}: ${ratio}`);
+      function check(label: string, fg: string, bg: string, min = minimumTextContrast) {
+        assert.ok(normaliseHex(fg) && normaliseHex(bg), label);
+        const ratio = contrastRatio(fg, bg);
+        assert.ok(ratio >= min, `${id} ${mode} ${label}: ${ratio}`);
+      }
+
+      const { action, signal, rail, panel, muted } = tokens;
+      check('button and default project badge', tokens['action-ink'], action);
+      check('signal text', tokens['signal-ink'], signal);
+      check('status and project dots', signal, rail, 3);
+      check('hovered rail', signal, over(tokens['rail-hover'], rail), 3);
+      check('active stripe', signal, over(tokens['rail-active-bg'], rail), 3);
+      check('sidebar bars', signal, over(sidebarMark.background, rail), 3);
+      check('login bars', signal, over(loginMark.background, rail), 3);
+      assert.equal(tokens['focus-ring'], '0 0 0 2px var(--action)');
+      check('focus ring and editor border', action, panel, 3);
+
+      const tint = (base: string) => over(tokens['action-soft'], base);
+      const surfaces = {
+        panel: tint(panel),
+        ground: tint(tokens.ground),
+        'panel-2': tint(tokens['panel-2']),
+        nested: tint(tint(panel)),
+      };
+      for (const [name, background] of Object.entries(surfaces)) {
+        check(`action on tinted ${name}`, action, background);
+        check(`muted on tinted ${name}`, muted, background);
       }
       assert.equal(tokens['later-bg'], root['later-bg']);
       assert.equal(tokens['later-ink'], root['later-ink']);

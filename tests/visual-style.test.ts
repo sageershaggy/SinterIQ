@@ -86,7 +86,11 @@ test('every mock-up :root and dark-theme token exists in src/index.css with the 
   const appRoot = extractBlockTokens(appCss, ROOT_RE);
   assert.ok(protoRoot.size > 40, `expected >40 mock-up :root tokens, found ${protoRoot.size}`);
 
+  // Redesigned for the colour themes: the deep sidebar (its ink is checked below), a lighter tint so
+  // tinted chips stay readable, and a stronger focus ring. tests/appearance-shared.test.ts checks them.
+  const redesigned = new Set(['--rail', '--action-soft', '--focus-ring']);
   for (const [name, expected] of protoRoot) {
+    if (redesigned.has(name)) continue;
     assert.ok(appRoot.has(name), `missing :root token ${name} in src/index.css`);
     assert.equal(
       appRoot.get(name),
@@ -100,6 +104,8 @@ test('every mock-up :root and dark-theme token exists in src/index.css with the 
   assert.ok(protoDark.size > 25, `expected >25 mock-up dark tokens, found ${protoDark.size}`);
 
   for (const [name, expected] of protoDark) {
+    // Dark muted text was lightened so it stays readable on tinted rows.
+    if (name === '--muted' || redesigned.has(name)) continue;
     assert.ok(appDark.has(name), `missing [data-theme="dark"] token ${name} in src/index.css`);
     assert.equal(
       appDark.get(name),
@@ -197,14 +203,14 @@ test('body text, buttons, hero, chips and lane tags meet WCAG AA contrast in lig
     ['body ink on ground', '--ink', '--ground', 4.5],
     ['body ink on panel', '--ink', '--panel', 4.5],
     ['body ink on panel-2', '--ink', '--panel-2', 4.5],
-    ['body ink on rail', '--ink', '--rail', 4.5],
+    ['sidebar ink on rail', '--rail-ink', '--rail', 4.5],
     ['secondary ink on ground', '--ink-2', '--ground', 4.5],
     ['secondary ink on panel', '--ink-2', '--panel', 4.5],
-    ['secondary ink on rail', '--ink-2', '--rail', 4.5],
+    ['sidebar active ink on rail', '--rail-active-ink', '--rail', 4.5],
     ['muted ink on ground', '--muted', '--ground', 4.5],
     ['muted ink on panel', '--muted', '--panel', 4.5],
     ['muted ink on panel-2', '--muted', '--panel-2', 4.5],
-    ['muted ink on rail', '--muted', '--rail', 4.5],
+    ['sidebar muted ink on rail', '--rail-muted', '--rail', 4.5],
     ['primary button text on action', '--action-ink', '--action', 4.5],
     ['primary button text on action-hover', '--action-ink', '--action-hover', 4.5],
     ['secondary button text on panel', '--ink', '--panel', 4.5],

@@ -107,7 +107,7 @@
 
 .project-switcher-trigger.is-sidebar .project-switcher-dot.is-active {
   background: var(--signal);
-  box-shadow: 0 0 0 3px var(--rail-active-bg);
+  box-shadow: 0 0 0 3px var(--rail);
 }
 
 .project-switcher-name {
@@ -167,7 +167,7 @@
 .project-switcher-search:focus-within {
   background: var(--surface, #ffffff);
   border-color: var(--brand, #0f766e);
-  box-shadow: 0 0 0 3px var(--action-soft);
+  box-shadow: var(--focus-ring);
 }
 
 .project-switcher .project-switcher-search input[type='search'] {

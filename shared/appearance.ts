@@ -40,7 +40,7 @@ export const themeOptions: readonly ThemeOption[] = [
     note: 'Warm and energetic',
     rail: '#5A1E0B',
     action: '#B93D0C',
-    signal: '#0E7490',
+    signal: '#22B8CF',
     ground: '#FBF6EE',
   },
   {
