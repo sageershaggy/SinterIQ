@@ -42,7 +42,7 @@
 }
 .ui-path > ol > li[data-state='current-bad'] {
   background: var(--bad-ink);
-  color: white;
+  color: var(--action-ink);
 }
 .ui-path > ol > li[data-state='current-warn'] {
   background: var(--later-bg);

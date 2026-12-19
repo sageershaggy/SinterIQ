@@ -87,7 +87,7 @@
   position: absolute;
   inset: 4px;
   border-radius: 50%;
-  background: #ffffff;
+  background: var(--action-ink);
 }
 
 .discovery-mode-desc {

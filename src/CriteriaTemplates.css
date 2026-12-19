@@ -9,7 +9,7 @@
   padding: 11px 13px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--panel);
   cursor: pointer;
 }
 .criteria-template:hover {

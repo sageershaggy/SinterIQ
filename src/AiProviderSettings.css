@@ -17,7 +17,7 @@
   color: var(--brand);
 }
 .ai-provider .ai-note-error {
-  color: #a13a2c;
+  color: var(--bad-ink);
 }
 .ai-provider .ai-note-ok svg,
 .ai-provider .ai-note-error svg {
@@ -45,7 +45,7 @@
   word-break: break-all;
 }
 .ai-provider .ai-warning {
-  color: #85501a;
+  color: var(--warn-ink);
 }
 .ai-connection {
   display: flex;
@@ -73,9 +73,9 @@
   color: var(--brand);
 }
 .ai-connection.is-error {
-  border-color: #e3bdb3;
-  background: #fbf3f1;
-  color: #8c3526;
+  border-color: var(--danger-border);
+  background: var(--bad-bg);
+  color: var(--bad-ink);
 }
 @media (max-width: 640px) {
   .ai-provider-row {

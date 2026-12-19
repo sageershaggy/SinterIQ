@@ -10,18 +10,18 @@
 .delete-project-list {
   margin: 0;
   padding: 12px 14px 12px 32px;
-  border: 1px solid #efd9d3;
+  border: 1px solid var(--danger-border);
   border-radius: 10px;
-  background: #fdf6f4;
+  background: var(--bad-bg);
   font-size: 13px;
   line-height: 1.55;
-  color: #4a3a35;
+  color: var(--ink-2);
 }
 .delete-project-list li + li {
   margin-top: 5px;
 }
 .delete-project-list strong {
-  color: #7c2f25;
+  color: var(--bad-ink);
   font-weight: 600;
 }
 .delete-project-note {
@@ -43,14 +43,16 @@
 }
 .delete-project-name {
   font-weight: 650;
-  color: #7c2f25;
+  color: var(--bad-ink);
   overflow-wrap: anywhere;
 }
 .delete-project input[aria-invalid='true'] {
-  border-color: #d9a79d;
+  border-color: var(--bad-ink);
 }
 .delete-project .form-actions .button.danger:hover:not(:disabled) {
-  background: #963a31;
+  background: var(--bad-ink);
+  border-color: var(--bad-ink);
+  color: var(--action-ink);
 }
 /* The danger zone at the foot of Project settings. */
 .project-danger-zone {
@@ -61,9 +63,9 @@
   gap: 10px 16px;
   margin-top: 6px;
   padding: 14px 16px;
-  border: 1px solid #efd9d3;
+  border: 1px solid var(--danger-border);
   border-radius: 10px;
-  background: #fdf8f6;
+  background: var(--bad-bg);
 }
 .project-danger-zone > div {
   flex: 1 1 220px;
@@ -72,21 +74,21 @@
 .project-danger-zone strong {
   display: block;
   font-size: 13px;
-  color: #7c2f25;
+  color: var(--bad-ink);
 }
 .modal .project-danger-zone p {
   margin-top: 3px;
   font-size: 12px;
   line-height: 1.5;
-  color: #5c4a45;
+  color: var(--ink-2);
 }
 .project-danger-zone .button {
-  border-color: #e4bfb7;
-  color: #9f3a2f;
+  border-color: var(--danger-border);
+  color: var(--bad-ink);
 }
 .project-danger-zone .button:hover:not(:disabled) {
-  background: #fbefec;
-  border-color: #d59c91;
+  background: var(--bad-bg);
+  border-color: var(--bad-ink);
 }
 /* Archive project zone beside Delete in Project settings. */
 .project-archive-zone {

@@ -32,7 +32,7 @@
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #fff;
+  background: var(--panel);
 }
 .lead-call-history li > div {
   display: flex;
@@ -58,5 +58,5 @@
   gap: 5px;
   font-size: 11px;
   font-weight: 600;
-  color: #7a5a1d;
+  color: var(--warn-ink);
 }

@@ -48,19 +48,19 @@
   color: var(--ink);
 }
 .quick-decision.is-likely_not .quick-verdict {
-  background: #f6e2dc;
-  color: #8a3424;
+  background: var(--bad-bg);
+  color: var(--bad-ink);
 }
 .quick-decision.is-unsure .quick-verdict {
-  background: #f5ecd6;
-  color: #7a5414;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 .quick-meta {
   font-size: 12px;
   color: var(--ink-secondary);
 }
 .quick-stale {
-  color: #85501a;
+  color: var(--warn-ink);
 }
 .quick-group {
   margin: 12px 0 4px;
@@ -103,7 +103,7 @@
   color: var(--brand);
 }
 .quick-rules li.is-does_not_meet .quick-call {
-  color: #8a3424;
+  color: var(--bad-ink);
 }
 .quick-rules li.is-unknown .quick-call {
   color: var(--ink-secondary);

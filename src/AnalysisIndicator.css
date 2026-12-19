@@ -38,9 +38,9 @@
   background: var(--accent);
 }
 .analysis-indicator.is-stopped .analysis-pill {
-  border-color: #eedfb8;
-  background: #fbf5e5;
-  color: #8a6a24;
+  border-color: var(--warning-border);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 .analysis-pill > svg {
   flex-shrink: 0;
@@ -88,14 +88,14 @@
   padding: 1px 5px;
   border-radius: 99px;
   background: var(--brand);
-  color: white;
+  color: var(--action-ink);
   font-size: 10px;
   font-weight: 700;
   line-height: 1.4;
   text-align: center;
 }
 .analysis-indicator.is-stopped .analysis-count {
-  background: #8a6a24;
+  background: var(--warn-ink);
 }
 .analysis-count.is-phone-only {
   display: none;
@@ -108,7 +108,7 @@
   z-index: 110;
   width: min(400px, calc(100vw - 32px));
   padding: 18px;
-  background: white;
+  background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
   box-shadow: 0 16px 48px rgba(15, 23, 42, 0.15);
@@ -147,7 +147,7 @@
   color: var(--brand);
 }
 .analysis-item.is-stopped .analysis-item-head > svg {
-  color: #8a6a24;
+  color: var(--warn-ink);
 }
 .analysis-item-head > div {
   display: flex;
@@ -234,7 +234,7 @@
     top: -3px;
     min-width: 16px;
     padding: 1px 4px;
-    border: 2px solid white;
+    border: 2px solid var(--panel);
     font-size: 9px;
   }
   .analysis-panel {

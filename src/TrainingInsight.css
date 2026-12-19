@@ -242,7 +242,7 @@
 .tg-source.is-unused,
 .tg-source.is-more {
   border-style: dashed;
-  background: #fff;
+  background: var(--panel);
 }
 .tg-source.is-more {
   padding-left: 14px;
@@ -262,11 +262,11 @@
 }
 .tg-marker {
   background: var(--brand);
-  color: #fff;
+  color: var(--action-ink);
 }
 .tg-source.is-unused .tg-marker {
   border: 1px solid var(--line-strong);
-  background: #fff;
+  background: var(--panel);
   color: var(--muted);
 }
 .tg-source-text {
@@ -349,14 +349,14 @@
   margin: 12px -10px 0;
   padding: 2px 10px 4px;
   border-radius: 8px;
-  background: #fdf6f4;
+  background: var(--bad-bg);
 }
 .tg-group.is-exclusions .tg-group-title {
-  color: #8a4038;
+  color: var(--bad-ink);
 }
 .tg-group.is-exclusions .tg-group-title > span {
-  background: #f6e3de;
-  color: #8a4038;
+  background: var(--panel);
+  color: var(--bad-ink);
 }
 .tg-rule-list {
   margin: 0;
@@ -372,7 +372,7 @@
   line-height: 1.4;
 }
 .tg-group.is-exclusions .tg-rule {
-  border-top-color: #f3e3df;
+  border-top-color: var(--danger-border);
 }
 .tg-code {
   display: inline-grid;
@@ -385,8 +385,8 @@
   font-weight: 700;
 }
 .tg-rule.is-exclusion .tg-code {
-  background: #f8e4df;
-  color: #93463c;
+  background: var(--panel);
+  color: var(--bad-ink);
 }
 .tg-text {
   min-width: 0;
@@ -403,17 +403,17 @@
 }
 .tg-links i {
   border: 1px solid var(--line-strong);
-  background: #fff;
+  background: var(--panel);
   color: var(--muted);
 }
 .tg-links i.is-on {
   border-color: var(--brand);
   background: var(--brand);
-  color: #fff;
+  color: var(--action-ink);
 }
 .tg-rule.is-exclusion .tg-links i.is-on {
-  border-color: #a45a50;
-  background: #a45a50;
+  border-color: var(--bad-ink);
+  background: var(--bad-ink);
 }
 /* No source uses this rule's key words: the markers go amber and dashed. */
 .tg-rule.is-ungrounded .tg-links i {
@@ -476,7 +476,7 @@
 }
 .tg-rule.is-exclusion .tg-bar .is-meets,
 .graph-legend .is-excluded {
-  background: #c0685c;
+  background: var(--bad-ink);
 }
 .tg-counts .is-meets {
   color: var(--brand);
@@ -485,10 +485,10 @@
   color: var(--ink-secondary);
 }
 .tg-counts .is-unable {
-  color: #8a6a24;
+  color: var(--warn-ink);
 }
 .tg-rule.is-exclusion .tg-counts .is-meets {
-  color: #93463c;
+  color: var(--bad-ink);
 }
 .tg-no-leads {
   margin: 0 0 6px;

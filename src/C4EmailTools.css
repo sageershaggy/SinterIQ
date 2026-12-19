@@ -157,19 +157,19 @@
 }
 
 .c4-cell-good {
-  background: #e3f2e8;
-  color: #1c4d32;
+  background: var(--ok-bg);
+  color: var(--ok-ink);
   font-weight: 600;
 }
 
 .c4-cell-mid {
-  background: #fdf4df;
-  color: #6b4e16;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
   font-weight: 600;
 }
 
 .c4-cell-low {
-  background: #f6f6f4;
+  background: var(--panel-2);
   color: var(--ink-secondary);
 }
 
