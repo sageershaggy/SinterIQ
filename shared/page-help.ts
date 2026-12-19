@@ -1062,6 +1062,18 @@ export const pageHelp = {
     ],
     guide: guide('Spending limits, monthly budget, and feedback', 'spending-limits-monthly-budget-and-feedback'),
   },
+  'settings:lead-library': {
+    title: 'Google Drive catalog',
+    short: 'Connect a shared Google Drive folder and check the company catalog.',
+    what: 'Managers can check the files and company counts in a read-only Google Drive folder. Refreshing the catalog leaves your projects unchanged.',
+    how: [
+      'Share only the library folder with the service account as a Viewer.',
+      'Upload the service folders first and manifest.json last.',
+      'Paste the service account JSON key and folder link, then select Connect.',
+      'After a change in Drive, select Refresh and check for skipped files.',
+    ],
+    guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),
+  },
   'settings:assistant-quality': {
     title: 'Assistant quality',
     short: 'Review aggregate Assistant usage, thumbs ratings, speed, cost, and latest evaluation.',

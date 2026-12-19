@@ -151,6 +151,8 @@ export const exportedTables: Readonly<Record<string, string>> = {
 };
 
 export const omittedTables: Readonly<Record<string, string>> = {
+  lead_library_config: 'Encrypted Google Drive service account credentials',
+  lead_library_files: 'Lead Library catalog rebuilt from Drive',
   calendar_config: 'Encrypted calendar app credentials',
   calendar_connections: 'Private calendar tokens',
   calendar_states: 'Session-bound OAuth state and PKCE verifiers',

@@ -153,7 +153,7 @@ test('Settings renders the selected cards, current link and help for each destin
   assert.match(manager, /id="settings-workspace"/);
   assert.match(manager, /Open setup guide/);
   assert.doesNotMatch(manager, /name="current_password"|id="guide-book-heading"/);
-  for (const id of ['mailboxes', 'assistant-quality', 'audit']) {
+  for (const id of ['mailboxes', 'assistant-quality', 'audit', 'lead-library']) {
     const html = render('admin', 'section=' + id);
     assert.ok(html.includes('href="#settings?section=' + id + '" aria-current="page"'));
     assert.ok(html.includes('id="settings-' + id + '"'));

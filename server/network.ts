@@ -1,5 +1,6 @@
 import { traceNetwork, markRedirect } from './operations';
 import { profileSiteInfo } from '../shared/dna';
+import { pipeline, Transform, type Readable } from 'node:stream';
 import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns/promises';
@@ -35,35 +36,31 @@ export async function publicRequest(
 ): Promise<NetworkResponse> {
   return traceNetwork(args[1]?.method ?? 'GET', () => performPublicRequest(...args), args[0]);
 }
-async function performPublicRequest(
-  raw: string,
-  options: {
-    method?: 'GET' | 'POST';
-    headers?: Record<string, string>;
-    body?: string;
-    timeout?: number;
-    /** Absolute time in milliseconds, shared by DNS, the exchange and any redirects. */
-    deadline?: number;
-    /**
-     * Separate, much shorter deadline for establishing the TCP connection. `timeout` covers the
-     * whole exchange, which a model answer legitimately needs 90s of; reaching the host does not.
-     * Without this, a destination with no route holds the connection in SYN-retry for the entire
-     * `timeout` — and because callers hold a concurrency slot meanwhile, one unreachable provider
-     * stalls unrelated work. Reaching a host either happens quickly or is not going to.
-     */
-    connectTimeout?: number;
-    maxBytes?: number;
-    /** False for a request carrying credentials: a redirect must never receive them. */
-    followRedirects?: boolean;
-    /** Applied before DNS for the initial request and every redirect. */
-    allowUrl?: (url: URL) => boolean | Promise<boolean>;
-  } = {},
-  redirects = 0,
-): Promise<NetworkResponse> {
-  const url = checkedUrl(raw);
-  if (options.allowUrl && !(await options.allowUrl(url))) {
-    throw new HttpError(400, 'Website address is outside the allowed crawl.');
-  }
+type RequestOptions = {
+  signal?: AbortSignal;
+  method?: 'GET' | 'POST';
+  headers?: Record<string, string>;
+  body?: string;
+  timeout?: number;
+  /** Absolute time in milliseconds, shared by DNS, the exchange and any redirects. */
+  deadline?: number;
+  /**
+   * Separate, much shorter deadline for establishing the TCP connection. `timeout` covers the
+   * whole exchange, which a model answer legitimately needs 90s of; reaching the host does not.
+   * Without this, a destination with no route holds the connection in SYN-retry for the entire
+   * `timeout` — and because callers hold a concurrency slot meanwhile, one unreachable provider
+   * stalls unrelated work. Reaching a host either happens quickly or is not going to.
+   */
+  connectTimeout?: number;
+  maxBytes?: number;
+  /** False for a request carrying credentials: a redirect must never receive them. */
+  followRedirects?: boolean;
+  /** Applied before DNS for the initial request and every redirect. */
+  allowUrl?: (url: URL) => boolean | Promise<boolean>;
+};
+
+// Both buffered requests and streaming downloads use a fresh socket pinned to a checked IP.
+async function openPinned(url: URL, options: RequestOptions): Promise<http.IncomingMessage> {
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
   function withinDeadline(limit: number) {
     if (options.deadline === undefined) return limit;
@@ -71,26 +68,30 @@ async function performPublicRequest(
     if (remaining <= 0) throw new UnsentTimeout('Request deadline reached.');
     return Math.min(limit, remaining);
   }
+  const { signal } = options;
+  signal?.throwIfAborted();
   const dnsTimeout = withinDeadline(5000);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let abortLookup: () => void;
   const records = await Promise.race([
     dns.lookup(hostname, { all: true }).catch(error => {
       if (error.code === 'ETIMEDOUT') throw new UnsentTimeout('Website DNS lookup timed out.');
       throw error;
     }),
     new Promise<never>((_, reject) => {
+      abortLookup = () => reject(signal?.reason);
+      signal?.addEventListener('abort', abortLookup, { once: true });
       timer = setTimeout(() => reject(new UnsentTimeout('Website DNS lookup timed out.')), dnsTimeout);
     }),
-  ]).finally(() => clearTimeout(timer));
+  ]).finally(() => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abortLookup);
+  });
   if (!records.length || records.some((r) => !isPublicIp(r.address)))
     throw new HttpError(400, 'The website resolves to a private or reserved network.');
   const address = records.find((r) => r.family === 4) || records[0];
-  const response = await new Promise<{
-    status: number;
-    type: string;
-    location?: string;
-    text: string;
-  }>((resolve, reject) => {
+  const timerSignal = AbortSignal.timeout(withinDeadline(options.timeout ?? 2_147_483_647));
+  return new Promise((resolve, reject) => {
     const request = (url.protocol === 'https:' ? https : http).request(
       url,
       {
@@ -104,33 +105,9 @@ async function performPublicRequest(
         // Pin the already-validated address for this connection. TLS still verifies the original hostname.
         lookup: ((_host: string, opts: { all?: boolean }, cb: Function) =>
           opts.all ? cb(null, [address]) : cb(null, address.address, address.family)) as never,
-        signal: AbortSignal.timeout(withinDeadline(options.timeout || 12000)),
+        signal: signal ? AbortSignal.any([timerSignal, signal]) : timerSignal,
       },
-      (res) => {
-        const chunks: Buffer[] = [];
-        let size = 0;
-        let aborted = false;
-        res.on('data', (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > (options.maxBytes || 1_000_000)) {
-            aborted = true;
-            const tooLarge = new HttpError(413, 'The remote response is too large.');
-            reject(tooLarge);
-            res.destroy();
-            request.destroy(tooLarge);
-          } else chunks.push(chunk);
-        });
-        res.on('error', reject);
-        res.on('end', () => {
-          if (aborted) return;
-          resolve({
-            status: res.statusCode || 502,
-            type: String(res.headers['content-type'] || ''),
-            location: res.headers.location,
-            text: Buffer.concat(chunks).toString('utf8'),
-          });
-        });
-      },
+      resolve,
     );
     // Fail fast when the host cannot be reached at all, rather than sitting in SYN-retry until
     // the full `timeout` expires. Cleared as soon as the socket connects.
@@ -163,6 +140,64 @@ async function performPublicRequest(
     });
     request.end(options.body);
   });
+}
+
+export interface StreamResponse {
+  status: number;
+  headers: http.IncomingHttpHeaders;
+  body: Readable;
+}
+
+export function publicStream(
+  raw: string,
+  options: Pick<RequestOptions, 'headers' | 'signal' | 'deadline' | 'connectTimeout' | 'maxBytes'> = {},
+): Promise<StreamResponse> {
+  return traceNetwork('GET', async () => {
+    const max = options.maxBytes ?? 1_000_000;
+    if (!Number.isSafeInteger(max) || max < 0) throw new HttpError(400, 'Invalid byte limit.');
+    const response = await openPinned(checkedUrl(raw), {
+      ...options, deadline: options.deadline ?? Date.now() + 120_000,
+    });
+    const status = response.statusCode || 502;
+    if (status >= 300 && status < 400) markRedirect(status);
+    let size = 0;
+    const body = new Transform({
+      transform(chunk: Buffer, _encoding, done) {
+        size += chunk.length;
+        if (size > max) done(new HttpError(413, 'The remote response is too large.'));
+        else done(null, chunk);
+      },
+    });
+    // pipeline propagates errors and also closes the socket when the consumer stops early.
+    pipeline(response, body, () => {});
+    return { status, headers: response.headers, body };
+  }, raw);
+}
+
+async function performPublicRequest(
+  raw: string,
+  options: RequestOptions = {},
+  redirects = 0,
+): Promise<NetworkResponse> {
+  const url = checkedUrl(raw);
+  if (options.allowUrl && !(await options.allowUrl(url))) {
+    throw new HttpError(400, 'Website address is outside the allowed crawl.');
+  }
+  const res = await openPinned(url, { ...options, timeout: options.timeout || 12000 });
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of res) {
+    size += chunk.length;
+    if (size > (options.maxBytes || 1_000_000))
+      throw new HttpError(413, 'The remote response is too large.');
+    chunks.push(chunk);
+  }
+  const response = {
+    status: res.statusCode || 502,
+    type: String(res.headers['content-type'] || ''),
+    location: res.headers.location,
+    text: Buffer.concat(chunks).toString('utf8'),
+  };
   if (response.status >= 300 && response.status < 400) {
     markRedirect(response.status);
     if (

@@ -83,7 +83,7 @@ function requiresManager(method: Method, path: string) {
       ].includes(path.slice('/api/settings/'.length))
     );
   }
-  if (/^\/api\/(admin|users|mailboxes)(\/|$)/.test(path)) return true;
+  if (/^\/api\/(admin|users|mailboxes|lead-library)(\/|$)/.test(path)) return true;
   if (/^\/api\/workspace(\/|$)/.test(path)) {
     return (
       write || !['/api/workspace', '/api/workspace/public', '/api/workspace/logo'].includes(path)
@@ -1027,6 +1027,7 @@ const missingRecord = methods([
   'GET /website-forms/:formId/snippet',
 ]);
 const prerequisite = methods([
+  'POST /api/lead-library/refresh',
   'POST /api/account/calendar/connect',
   'PUT /api/account/slack',
   'POST /api/settings/google-places/test',
@@ -1081,6 +1082,7 @@ const prerequisite = methods([
   'POST /training/duplicates/remove',
 ]);
 const invalidInput = methods([
+  'PUT /api/lead-library/settings',
   'POST /alerts/test',
   'POST /api/account/calendar/callback',
   'GET /api/integrations/upwork/callback',
