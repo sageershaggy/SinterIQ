@@ -125,7 +125,7 @@ export const pageHelp = {
       'Choose a target project, one service, and one or more countries from the catalog.',
       'Pick contact availability, quality levels, priority, optional city or industry text, and how many companies to find.',
       'Click Find companies to scan the catalog, then review counts, overlap details, the 20-company preview, and the qualification estimate.',
-      'Click Add to project to import the matches, then open the filtered Companies list to run checks.',
+      'Click Add companies to import the matches, then open the filtered Companies list to run checks.',
     ],
     roles: {
       admin: 'Managers can import into any active project with no daily cap and configure the catalog or daily limit in Settings.',

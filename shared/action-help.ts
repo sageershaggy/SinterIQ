@@ -365,6 +365,8 @@ export const actionHelp = {
   'settings.whatsapp_save': 'Turn WhatsApp click-to-chat links on or off for this workspace.',
   'settings.discovery_save': 'Save discovery provider credentials or monthly search limits.',
   'settings.fast_decisions_save': 'Save fast-screening and web search settings for qualification and imports.',
+  'settings.library_daily_cap':
+    'Limit how many library companies each BDA can add per day. The default is 5,000.',
   'settings.library_hourly': 'Limit the websites Find contact can read in any hour across the workspace.',
   'settings.library_save': 'Save the encrypted connection and check the catalog against manifest.json.',
   'settings.library_replace': 'Enter a new key. The current key stays in use until you save.',

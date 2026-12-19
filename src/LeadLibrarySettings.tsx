@@ -6,10 +6,14 @@ import { ActionWithTip, Alert, PageHelp, Spinner } from './ui';
 import './LeadLibrarySettings.css';
 
 const path = '/lead-library/settings';
+const capPath = '/lead-library/settings/daily-cap';
+type DailyCap = { lead_library_bda_daily_cap: number };
 
 export function LeadLibrarySettings({ readOnly }: { readOnly: boolean }) {
   const [data, setData] = useState<LibrarySettings>();
   const [hourly, setHourly] = useState('');
+  const [cap, setCap] = useState('');
+  const [savedCap, setSavedCap] = useState('');
   const [folder, setFolder] = useState('');
   const [key, setKey] = useState('');
   const [replace, setReplace] = useState(false);
@@ -24,6 +28,15 @@ export function LeadLibrarySettings({ readOnly }: { readOnly: boolean }) {
         setData(result);
         setHourly(String(result.contact_sites_per_hour));
         setFolder(result.drive_folder_id);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      });
+    api<DailyCap>(capPath)
+      .then((result) => {
+        if (!active) return;
+        setCap(String(result.lead_library_bda_daily_cap));
+        setSavedCap(String(result.lead_library_bda_daily_cap));
       })
       .catch((err) => {
         if (active) setError(err.message);
@@ -79,6 +92,23 @@ export function LeadLibrarySettings({ readOnly }: { readOnly: boolean }) {
     }
   }
 
+  async function saveCap() {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<DailyCap>(capPath, {
+        method: 'PUT',
+        body: json({ lead_library_bda_daily_cap: Number(cap) }),
+      });
+      setCap(String(result.lead_library_bda_daily_cap));
+      setSavedCap(String(result.lead_library_bda_daily_cap));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the daily limit.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const summary = data?.summary;
   return (
     <section
@@ -125,6 +155,42 @@ export function LeadLibrarySettings({ readOnly }: { readOnly: boolean }) {
                     disabled={busy || hourly === String(data.contact_sites_per_hour)}
                   >
                     Save hourly limit
+                  </button>
+                </ActionWithTip>
+              </div>
+            )}
+          </form>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveCap();
+            }}
+          >
+            <label>
+              Companies a BDA can import per day
+              <input
+                type="number"
+                min={0}
+                step={1}
+                required
+                value={cap}
+                disabled={busy || readOnly || savedCap === ''}
+                onChange={(e) => setCap(e.target.value)}
+              />
+            </label>
+            <p className="muted">
+              Per BDA, across all projects. Managers have no daily limit. Set to 0 to stop BDA
+              imports.
+            </p>
+            {!readOnly && (
+              <div className="library-actions">
+                <ActionWithTip id="settings.library_daily_cap">
+                  <button
+                    type="submit"
+                    className="button secondary"
+                    disabled={busy || savedCap === '' || cap === savedCap}
+                  >
+                    Save daily limit
                   </button>
                 </ActionWithTip>
               </div>
