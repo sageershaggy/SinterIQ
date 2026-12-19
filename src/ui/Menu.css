@@ -55,7 +55,8 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.ui-menu[role] > :has(small),
+/* Only the link or button stacks its title over its note; the row keeps its info icon beside it. */
+.ui-menu[role] > :is(a, button):has(small),
 .ui-menu[role] > .ui-menu-item > :is(a, button:not(.ui-info-tip-btn)):has(small) {
   flex-direction: column;
   align-items: start;
