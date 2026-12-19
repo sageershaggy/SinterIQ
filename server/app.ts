@@ -612,7 +612,6 @@ export function createApp(options: {
     return (model,input,output)=>computeCostMicros(input,output,model,prices);
   });
   installWorkspaceExport(app, db, options.dataDir);
-  installLeadLibrarySettings(app, db, secrets, clock, options.driveTransport);
   installInspection(app, db, secrets, requestTelemetry);
   installGuides(app, { db, origin, guidesDir: options.guidesDir });
   app.get('/api/settings/guide-book', adminOnly, (_req, res) => {
@@ -652,6 +651,7 @@ export function createApp(options: {
     if (row.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
     next();
   });
+  installLeadLibrarySettings(app, db, secrets, clock, options.driveTransport, options.runJobs !== false);
   installAudits(app, db, canReach);
   installProjectBranding(app, db);
   installAdminAuditRoutes(app, db);

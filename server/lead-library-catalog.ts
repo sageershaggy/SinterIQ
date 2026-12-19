@@ -3,7 +3,7 @@ import type { LibrarySummary } from '../shared/lead-library';
 import type { DB } from './database';
 import { csvLimit, LibraryError, type LibraryDrive, manifestLimit } from './lead-library-drive';
 
-const header = [
+export const header = [
   'country',
   'lead_quality',
   'priority',
@@ -30,7 +30,7 @@ const header = [
   'contacts_in_library',
   'company_linkedin',
   'sources',
-];
+] as const;
 const name = z
   .string()
   .min(1)
@@ -183,7 +183,8 @@ export async function refreshCatalog(
     const file = csvs.get(f.file);
     if (!file)
       throw new LibraryError(
-        f.file + ' is listed in manifest.json but missing from Drive. Finish uploading the library and refresh.',
+        f.file +
+          ' is listed in manifest.json but missing from Drive. Finish uploading the library and refresh.',
       );
     if (Number(file.size) !== f.bytes || file.sha256Checksum?.toLowerCase() !== f.sha256)
       throw new LibraryError(

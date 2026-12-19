@@ -5,6 +5,7 @@ import type { LibrarySettings, LibrarySummary } from '../shared/lead-library';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { audit, type DB, type Secrets } from './database';
 import { catalogSummary, refreshCatalog } from './lead-library-catalog';
+import { installLibraryJobs } from './lead-library-jobs';
 import {
   createDriveClient,
   driveId,
@@ -59,6 +60,7 @@ export function installLeadLibrarySettings(
   secrets: Secrets,
   clock: () => number,
   transport?: DriveTransport,
+  runTimers = true,
 ) {
   const client = createDriveClient(transport, clock);
   const limit = rateLimit({
@@ -115,12 +117,14 @@ export function installLeadLibrarySettings(
     }
     if (input) {
       const secret = input.key ? secrets.encrypt(input.key) : stored!.key_secret;
+      stopSearches();
       db.prepare(
         `INSERT INTO lead_library_config
         (id,drive_folder_id,service_account_email,key_secret,connected_at,connected_by)
         VALUES(1,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
         drive_folder_id=excluded.drive_folder_id,service_account_email=excluded.service_account_email,
-        key_secret=excluded.key_secret,connected_at=excluded.connected_at,connected_by=excluded.connected_by`,
+        key_secret=excluded.key_secret,connected_at=excluded.connected_at,connected_by=excluded.connected_by,
+        last_refresh_at=NULL`,
       ).run(folder, account.clientEmail, secret, new Date(clock()).toISOString(), req.user.name);
       client.forget();
     }
@@ -150,6 +154,27 @@ export function installLeadLibrarySettings(
     res.set('Cache-Control', 'no-store');
     next();
   });
+  const stopSearches = installLibraryJobs(
+    app,
+    db,
+    secrets,
+    clock,
+    () => {
+      checkIdle();
+      const config = db
+        .prepare('SELECT key_secret,last_refresh_at FROM lead_library_config WHERE id=1')
+        .get() as { key_secret: string; last_refresh_at: string | null } | undefined;
+      if (!config) throw new HttpError(409, 'Connect the Lead Library first.');
+      if (!config.last_refresh_at || !db.prepare('SELECT 1 FROM lead_library_files LIMIT 1').get())
+        throw new HttpError(409, 'Ask a Manager to refresh the Lead Library catalog.');
+      try {
+        return client.forKey(parseServiceAccountKey(secrets.decrypt(config.key_secret)));
+      } catch {
+        throw new HttpError(409, 'Ask a Manager to reconnect the Lead Library.');
+      }
+    },
+    runTimers,
+  );
   app.get(settingsPath, adminOnly, (req, res) => {
     const result = settings(db);
     record(req, 'viewed', result.summary);
@@ -163,6 +188,7 @@ export function installLeadLibrarySettings(
   });
   app.delete(settingsPath, adminOnly, (req, res) => {
     checkIdle();
+    stopSearches();
     db.transaction(() => {
       record(req, 'removed', catalogSummary(db));
       db.exec(`DELETE FROM lead_library_files;
