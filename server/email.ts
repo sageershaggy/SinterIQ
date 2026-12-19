@@ -480,15 +480,31 @@ export const sendMail: Send = async (config, message) => {
         ? permanentRejection([failure, ...(failure.rejectedErrors || [])], message.to)
         : null;
     if (rejected) throw rejected;
-    // Provider errors can carry credentials and full message content.
-    throw new HttpError(
-      502,
-      'The mail server rejected the message. Check the SMTP settings and try again.',
-    );
+    // Provider errors can carry credentials and full message content: only the code picks a message.
+    throw new HttpError(502, smtpFailureMessage(failure));
   } finally {
     transport.close();
   }
 };
+
+const SMTP_REJECTED = 'The mail server rejected the message. Check the SMTP settings and try again.';
+
+/** A safe, specific reason for a failed send, chosen only from the transport's error code. */
+export function smtpFailureMessage(error: unknown): string {
+  const failure = (error ?? {}) as { code?: string; responseCode?: number };
+  const code = String(failure.code ?? '');
+  if (code === 'ERR_TLS_CERT_ALTNAME_INVALID')
+    return "The mail server's certificate does not match this SMTP host. Use the server name your email host gives for secure mail (for example server123.web-hosting.com).";
+  if (/^(CERT_|DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_(GET|VERIFY)_)/.test(code))
+    return "The mail server's certificate could not be trusted. Ask your email host for the secure SMTP server name.";
+  if (code === 'EAUTH' || failure.responseCode === 535)
+    return 'The mail server refused the username or password.';
+  if (code === 'EDNS' || code === 'ENOTFOUND')
+    return 'The SMTP host could not be found. Check the host name.';
+  if (['ETIMEDOUT', 'ECONNECTION', 'ECONNREFUSED', 'ESOCKET', 'ECONNRESET'].includes(code))
+    return 'Could not connect to the mail server. Check the host and port (465 for TLS, 587 for STARTTLS).';
+  return SMTP_REJECTED;
+}
 
 /** A first draft built from the approved qualification and verified evidence, for the researcher to edit. */
 export function draftFor(

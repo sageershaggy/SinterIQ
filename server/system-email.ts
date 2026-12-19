@@ -84,8 +84,9 @@ export async function sendSystemEmail(
     await deliver(config, { to, subject, text: body, html, replyTo: config.from_email });
     setLastError(db, '');
     return true;
-  } catch {
-    setLastError(db, SEND_FAILED);
+  } catch (error) {
+    // The transport's HttpError carries a safe reason picked from the error code only.
+    setLastError(db, error instanceof HttpError ? error.message : SEND_FAILED);
     return false;
   }
 }
@@ -164,7 +165,7 @@ export function installSystemEmail(
       'The system email is configured correctly.',
       '<p>The system email is configured correctly.</p>',
     );
-    if (!ok) throw new HttpError(502, SEND_FAILED);
+    if (!ok) throw new HttpError(502, readRow(db)?.last_error || SEND_FAILED);
     audit(db, null, req.user.name, 'settings.system_email_tested', 'Test message sent.');
     res.json({ ok: true, sent_to: address });
   });
