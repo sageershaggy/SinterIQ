@@ -2,37 +2,22 @@ import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { qualificationSample } from '../shared/cost-planner';
-import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../shared/lead-filters';
 import type { User } from '../shared/types';
 import { computeCostMicros, getAiPriceTable } from './ai-cost';
 import { aiConfigForTask } from './ai-task-config';
 import { adminOnly } from './auth';
-import { audit, websiteKey, type DB, type Secrets } from './database';
+import { audit, type DB, type Secrets } from './database';
 import { LibraryError, type LibraryDrive } from './lead-library-drive';
 import { findRequest, planFiles, runFind, type CandidateRow } from './lead-library-find';
 import { getProject } from './lead-query';
-import { stageSql } from './stages';
+import { addRequest, finishAdd, runAdd } from './lead-library-add';
+import { allowance, cap, capKey, checkChoices, overlapReader } from './lead-library-policy';
 import { HttpError, positiveId } from './validation';
-import { savedWorkspaceZone } from './workspace-profile-schema';
 
-const capKey = 'lead_library_bda_daily_cap';
 const capInput = z.object({ [capKey]: z.int().nonnegative() }).strict();
 const jobs = '/api/projects/:projectId/lead-library/jobs';
 const capPath = '/api/lead-library/settings/daily-cap';
 const hour = 3600000;
-function cap(db: DB) {
-  return Number(db.prepare('SELECT value FROM settings WHERE key=?').pluck().get(capKey) ?? 5000);
-}
-function allowance(db: DB, user: User, now: number) {
-  if (user.role === 'admin') return { daily_cap: null, remaining: null };
-  const day = calendarDayInTimeZone(now, parseTimeZone(savedWorkspaceZone(db)) ?? UTC_TIME_ZONE);
-  const used = db
-    .prepare('SELECT companies_added FROM lead_library_usage WHERE account_id=? AND day=?')
-    .pluck()
-    .get(user.id, day) as number | undefined;
-  const daily_cap = cap(db);
-  return { daily_cap, remaining: Math.max(0, daily_cap - (used ?? 0)) };
-}
 
 function catalog(db: DB) {
   const files = db
@@ -116,22 +101,7 @@ function readJob(db: DB, project: number, id: number) {
 function result(db: DB, secrets: Secrets, project: number, id: number, user: User) {
   const job = readJob(db, project, id);
   if (job.status !== 'READY') return job;
-  const visible = db
-    .prepare(
-      `SELECT p.id,p.name FROM projects p WHERE p.archived_at IS NULL AND
-    (?='admin' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.account_id=?))`,
-    )
-    .all(user.role, user.id) as { id: number; name: string }[];
-  const projects = new Map(visible.map((p) => [p.id, { ...p, count: 0 }]));
-  const stages = db.prepare(`SELECT ${stageSql} AS stage,
-    EXISTS(SELECT 1 FROM email_suppressions WHERE recipient=lower(trim(l.contact_email))) AS opted_out,
-    EXISTS(SELECT 1 FROM sales_handoffs h WHERE h.project_id=l.project_id AND h.lead_id=l.id) AS handed_off
-    FROM leads l WHERE l.project_id=@project AND l.id IN (
-      SELECT lead_id FROM lead_library_ledger WHERE project_id=@project AND company_id=@company
-      UNION SELECT id FROM leads WHERE project_id=@project AND @domain<>'' AND website_key=@domain AND archived_at IS NULL)`);
-  const tombstone = db.prepare(`SELECT 1 FROM lead_library_ledger
-    WHERE project_id=? AND company_id=? AND lead_id IS NULL`);
-  const suppressed = db.prepare('SELECT 1 FROM email_suppressions WHERE recipient=?');
+  const { projects, inspect } = overlapReader(db, user);
   const candidates = db.prepare(`SELECT c.seq,c.company_id,c.kind,c.overlap_project_ids,c.row_json
     FROM lead_library_candidates c JOIN lead_library_jobs j ON c.job_id=j.id
     WHERE j.project_id=? AND j.id=? ORDER BY c.seq`);
@@ -161,46 +131,22 @@ function result(db: DB, secrets: Secrets, project: number, id: number, user: Use
     quality[row.quality]++;
     if (c.kind === 'overlap') {
       const ids: number[] = JSON.parse(c.overlap_project_ids);
-      const matches = [];
-      let restricted = !!suppressed.get(row.contact_email.toLowerCase());
-      let unseen = false;
-      for (const pid of ids) {
-        const other = projects.get(pid);
-        if (!other) {
-          unseen = true;
-          continue;
-        }
-        const records = stages.all({
-          project: pid,
-          company: c.company_id,
-          domain: websiteKey(row.website),
-        }) as { stage: string; opted_out: number; handed_off: number }[];
-        // Project IDs can be reused after deletion. Require a live match before
-        // naming a project, including a ledger entry for a deleted company.
-        if (!records.length && !tombstone.get(pid, c.company_id)) {
-          unseen = true;
-          continue;
-        }
-        other.count++;
-        const won = records.some((r) => r.stage === 'WON');
-        const active_sales = records.some(
-          (r) =>
-            ['CALL_BOOKED', 'PROPOSAL'].includes(r.stage) ||
-            (r.handed_off && !['LOST', 'NOT_A_FIT', 'WON'].includes(r.stage)),
-        );
-        const opted_out = records.some((r) => r.opted_out);
-        restricted ||= won || active_sales || opted_out;
-        matches.push({
-          project: other.name,
-          stages: records.map((r) => r.stage),
-          won,
-          active_sales,
-          opted_out,
-        });
-      }
+      const { matches, restricted, unseen } = inspect(c.company_id, row, ids);
       if (unseen) hidden++;
-      if (matches.length) details.push({ seq: c.seq, name, projects: matches, restricted });
-      if (!job.include_overlaps || restricted || unseen) continue;
+      if (matches.length)
+        details.push({
+          seq: c.seq,
+          ...(user.role === 'admin' && { company_id: c.company_id }),
+          name,
+          projects: matches,
+          restricted,
+        });
+      if (!job.include_overlaps || restricted) continue;
+      // Count hidden overlaps towards the target and cost without naming them.
+      if (unseen) {
+        if (selected < job.target) selected++;
+        continue;
+      }
     }
     if (selected >= job.target) continue;
     selected++;
@@ -217,12 +163,24 @@ function result(db: DB, secrets: Secrets, project: number, id: number, user: Use
 
 export function sweepLibraryJobs(db: DB, now: number, startup = false) {
   const stamp = new Date(now).toISOString();
-  if (startup)
+  if (startup) {
+    const interrupted = db
+      .prepare("SELECT project_id,id FROM lead_library_jobs WHERE status='ADDING'")
+      .all() as { project_id: number; id: number }[];
+    for (const job of interrupted)
+      finishAdd(
+        db,
+        job.project_id,
+        job.id,
+        stamp,
+        'The app restarted. Start the import again. Companies already added will be skipped.',
+      );
     db.prepare(
       `UPDATE lead_library_jobs SET status='FAILED',updated_at=?,finished_at=?,
     last_error='The app restarted. Start the import again. Companies already added will be skipped.'
-    WHERE status IN ('FINDING','ADDING')`,
+    WHERE status='FINDING'`,
     ).run(stamp, stamp);
+  }
   db.prepare(
     `UPDATE lead_library_jobs SET status='EXPIRED',updated_at=?,finished_at=?
     WHERE status='READY' AND ready_at<=?`,
@@ -270,7 +228,8 @@ export function installLibraryJobs(
   app.get('/api/lead-library/catalog', (req, res) => {
     if (req.user.role === 'sales')
       throw new HttpError(403, 'Sales cannot search the Lead Library.');
-    res.json({ services: catalog(db), ...allowance(db, req.user, clock()) });
+    const { daily_cap, remaining } = allowance(db, req.user, clock());
+    res.json({ services: catalog(db), daily_cap, remaining });
   });
   app.use(jobs, (req, res, next) => {
     // salesGuard already refuses these routes; this keeps them closed if that list changes.
@@ -284,6 +243,7 @@ export function installLibraryJobs(
     const project = positiveId(req.params.projectId);
     const starter = { id: req.user.id, role: req.user.role };
     const filters = findRequest.parse(req.body);
+    checkChoices(db, getProject(db, project, req.user), req.user, filters);
     const { remaining } = allowance(db, req.user, clock());
     if (remaining === 0) throw new HttpError(409, 'No Lead Library allowance left today.');
     filters.target = Math.min(filters.target, remaining ?? filters.target);
@@ -330,6 +290,27 @@ export function installLibraryJobs(
     res.json(
       result(db, secrets, positiveId(req.params.projectId), positiveId(req.params.id), req.user),
     );
+  });
+  app.post(jobs + '/:id/add', (req, res) => {
+    const project = positiveId(req.params.projectId);
+    const id = positiveId(req.params.id);
+    const job = readJob(db, project, id);
+    if (job.started_by !== req.user.id && req.user.role !== 'admin')
+      throw new HttpError(403, 'Only the starter or a Manager may add these companies.');
+    const input = addRequest.parse(req.body);
+    if (input.overlap_exceptions.length && req.user.role !== 'admin')
+      throw new HttpError(403, 'Only a Manager may allow protected overlaps.');
+    const now = clock();
+    sweepLibraryJobs(db, now);
+    const claim = db
+      .prepare(
+        `UPDATE lead_library_jobs SET status='ADDING',include_overlaps=?,updated_at=?
+      WHERE project_id=? AND id=? AND status='READY'`,
+      )
+      .run(Number(input.include_overlaps), new Date(now).toISOString(), project, id);
+    if (!claim.changes) throw new HttpError(409, 'This search is not ready to add.');
+    res.status(202).json(readJob(db, project, id));
+    void runAdd(db, clock, project, id, input);
   });
   app.post(jobs + '/:id/cancel', (req, res) => {
     const project = positiveId(req.params.projectId);

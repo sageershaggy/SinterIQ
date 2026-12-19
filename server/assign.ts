@@ -34,7 +34,7 @@ export function applyAssignment(
   ids: number[],
   accountId: number | null,
   user: User,
-  opts?: { skipAudit?: boolean; requireAll?: boolean },
+  opts?: { skipAudit?: boolean; skipNotice?: boolean; requireAll?: boolean },
 ) {
   if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
   if (user.role !== 'admin' && accountId !== null && accountId !== user.id)
@@ -72,7 +72,7 @@ export function applyAssignment(
       advanceStage(db, { projectId: project.id, leadId: lead.id, to: 'ASSIGNED' });
     }
   }
-  if (accountId !== null && found.length > 0 && accountId !== user.id) {
+  if (!opts?.skipNotice && accountId !== null && found.length > 0 && accountId !== user.id) {
     if (found.length === 1)
       notifyLead(
         db,

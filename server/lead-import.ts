@@ -3,6 +3,7 @@ import express, { type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './database';
+import { assertAssignee } from './assign';
 import { shareEvenly } from './assign-even';
 import { applyAssignmentRulesOnCreate } from './assign-rules';
 import { findCrossProjectDomains } from './duplicates';
@@ -605,6 +606,38 @@ export function insertLead(
   });
   return { id };
 }
+
+export function resolveImportAssign(
+  db: DB,
+  project: Project,
+  user: Pick<User, 'role'>,
+  assignTo: number | null | undefined,
+  reassignExisting: boolean | undefined,
+  assignMode?: 'even',
+) {
+  if (assignTo !== undefined || reassignExisting !== undefined || assignMode !== undefined) {
+    if (user.role !== 'admin')
+      throw new HttpError(403, 'Only an administrator can assign imported leads.');
+  }
+  const target = assignTo ?? null;
+  if (assignMode === 'even' && target !== null) {
+    throw new HttpError(400, 'Choose either one person or share evenly, not both.');
+  }
+  if (target !== null) assertAssignee(db, project, target);
+  return {
+    assignTo: target,
+    assignMode: assignMode ?? null,
+    reassignExisting: Boolean(reassignExisting),
+  };
+}
+
+type ImportOutcome = {
+  index: number;
+  kind: 'created' | 'updated' | 'matched' | 'skipped';
+  lead_id?: number;
+  reason?: string;
+};
+
 /**
  * Writes validated leads in one transaction. A company already in the project is skipped, or
  * with 'update' given the values this import carries. The file route and the chosen-rows route
@@ -621,6 +654,9 @@ export function importLeads(
     listName?: string;
     leads: ImportLead[];
     onDuplicate: 'skip' | 'update';
+    matchApollo?: boolean;
+    /** The caller aggregates notices and audit across multiple committed chunks. */
+    deferSummary?: boolean;
     assignTo?: number | null;
     assignMode?: 'even' | null;
     reassignExisting?: boolean;
@@ -640,6 +676,7 @@ export function importLeads(
   return db.transaction(() => {
     let updated = 0;
     let contactsAdded = 0;
+    const outcomes: ImportOutcome[] = [];
     const createdIds: number[] = [];
     const createdRows = new Map<number, ImportLead>();
     const assignedIds: number[] = [];
@@ -665,7 +702,7 @@ export function importLeads(
       assignedSet.add(leadId);
       assignedIds.push(leadId);
     };
-    for (const lead of leads) {
+    for (const [index, lead] of leads.entries()) {
       const result = insertLead(db, project.id, lead, {
         origin: 'import',
         actor: options.actor,
@@ -676,6 +713,7 @@ export function importLeads(
         channel: options.channel,
       });
       if (!result.duplicate) {
+        outcomes.push({ index, kind: 'created', lead_id: result.id });
         createdIds.push(result.id);
         createdRows.set(result.id, { ...lead });
         assignNow(result.id);
@@ -692,9 +730,17 @@ export function importLeads(
           );
         }
         // Automatically attach any matching decision-makers from the workspace local Apollo DB ($0 cost).
-        contactsAdded += matchApolloForLead(db, project.id, result.id, options.actor);
+        if (options.matchApollo !== false)
+          contactsAdded += matchApolloForLead(db, project.id, result.id, options.actor);
         continue;
       }
+      const outcome: ImportOutcome = { index, kind: 'updated', lead_id: result.duplicate.id };
+      outcomes.push(outcome);
+      const skip = () => {
+        outcome.kind = 'skipped';
+        outcome.reason = 'Duplicate';
+        duplicates.push(lead.name);
+      };
       // If a later row in the SAME upload matches a company created earlier in this batch (e.g.
       // multi-contact Apollo CSV uploaded directly via /leads/import), store its decision-maker.
       const firstRow = createdRows.get(result.duplicate.id);
@@ -727,7 +773,8 @@ export function importLeads(
           options.actor,
         );
         contactsAdded += addedHere;
-        if (!addedHere) duplicates.push(lead.name);
+        if (addedHere) outcome.kind = 'matched';
+        else skip();
         continue;
       }
       // A company already in the project is never created twice, and nothing here touches its
@@ -743,7 +790,7 @@ export function importLeads(
             continue;
           }
         }
-        duplicates.push(lead.name);
+        skip();
         continue;
       }
       // Only fill in values the CSV actually carries, so a sparse row never blanks a lead.
@@ -811,7 +858,7 @@ export function importLeads(
       if (!changedFields) {
         if (shouldAssign) assignNow(current.id);
         if (addedForDup > 0 || shouldAssign) updated++;
-        else duplicates.push(lead.name);
+        else skip();
         continue;
       }
       db.prepare(
@@ -863,7 +910,8 @@ export function importLeads(
           name: account?.name ?? '',
           count: groupIds.length,
         });
-        notifyLeadAssignment(db, project, groupIds[0], groupIds.length, accountId, options.actor);
+        if (!options.deferSummary)
+          notifyLeadAssignment(db, project, groupIds[0], groupIds.length, accountId, options.actor);
       }
       assignedByPerson.sort((a, b) => a.name.localeCompare(b.name));
       evenAuditNote =
@@ -880,9 +928,10 @@ export function importLeads(
         name: account?.name ?? '',
         count: assignedIds.length,
       });
-      notifyLeadAssignment(db, project, assignedIds[0], assignedIds.length, assignTo, options.actor);
+      if (!options.deferSummary)
+        notifyLeadAssignment(db, project, assignedIds[0], assignedIds.length, assignTo, options.actor);
     } else if (assignMode === null && assignTo === null && createdIds.length > 0) {
-      const ruleResult = applyAssignmentRulesOnCreate(db, project, createdIds);
+      const ruleResult = applyAssignmentRulesOnCreate(db, project, createdIds, options.deferSummary);
       if (ruleResult.assignedByLead.size > 0) {
         const countsByAcc = new Map<number, number>();
         for (const accId of ruleResult.assignedByLead.values()) {
@@ -897,33 +946,36 @@ export function importLeads(
         assignedByPerson.sort((a, b) => a.name.localeCompare(b.name));
       }
     }
-    audit(
-      db,
-      project.id,
-      options.actor,
-      'leads.imported',
-      [
-        created + ' created',
-        updated + ' updated',
-        duplicates.length + ' unchanged duplicates skipped',
-        ...(evenAuditNote ? [evenAuditNote] : assignedIds.length ? [assignedIds.length + ' assigned'] : []),
-        ...(contactsAdded ? [contactsAdded + ' contacts added'] : []),
-        ...options.notes,
-      ].join('; ') + '.',
-    );
-    if (created || updated)
-      notifyProject(
+    if (!options.deferSummary) {
+      audit(
         db,
         project.id,
-        'leads_imported',
-        `Leads imported: ${created} new, ${updated} updated`,
+        options.actor,
+        'leads.imported',
+        [
+          created + ' created',
+          updated + ' updated',
+          duplicates.length + ' unchanged duplicates skipped',
+          ...(evenAuditNote ? [evenAuditNote] : assignedIds.length ? [assignedIds.length + ' assigned'] : []),
+          ...(contactsAdded ? [contactsAdded + ' contacts added'] : []),
+          ...options.notes,
+        ].join('; ') + '.',
       );
+      if (created || updated)
+        notifyProject(
+          db,
+          project.id,
+          'leads_imported',
+          `Leads imported: ${created} new, ${updated} updated`,
+        );
+    }
     return {
       updated,
       created,
       skipped: duplicates.length,
       duplicates,
       created_ids: createdIds,
+      outcomes,
       assigned_by_person: assignedByPerson,
       contacts_added: contactsAdded,
     };
@@ -966,13 +1018,6 @@ export function installLeadImport(
     db: DB;
     secrets: Secrets;
     getProject: (db: DB, id: number, user: User) => Project;
-    resolveImportAssign: (
-      project: Project,
-      user: User,
-      assignTo: number | null | undefined,
-      reassignExisting: boolean | undefined,
-      assignMode?: 'even',
-    ) => { assignTo: number | null; assignMode: 'even' | null; reassignExisting: boolean };
     generate: Generate;
     /** True when an AI provider can be called: a saved key, or a model a test injected. */
     aiReady: () => boolean;
@@ -1233,7 +1278,8 @@ export function installLeadImport(
     (req, res) => {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       const input = rowsSchema.parse(req.body);
-      const assignment = options.resolveImportAssign(
+      const assignment = resolveImportAssign(
+        db,
         project,
         req.user,
         input.assign_to,
@@ -1277,7 +1323,7 @@ export function installLeadImport(
             input.screened.unclear +
             ' unclear or unscreened rows',
         );
-      const results = importLeads(db, {
+      const { outcomes: _outcomes, ...results } = importLeads(db, {
         project,
         actor: req.user.name,
         actorId: req.user.id,
