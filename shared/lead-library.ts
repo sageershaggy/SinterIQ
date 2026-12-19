@@ -161,6 +161,7 @@ export interface LibraryJob {
   ready_at: string | null;
   finished_at: string | null;
   quality?: Record<string, number>;
+  eligible?: number;
   preview?: LibraryPreviewRow[];
   overlap?: {
     projects: LibraryOverlapProjectCount[];

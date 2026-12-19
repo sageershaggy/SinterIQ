@@ -276,6 +276,105 @@ test('website only gets FINDING, merge retains both IDs and deletion leaves tomb
   assert.equal(again.fresh, 0);
 });
 
+test('merge detaches reserved domains and keeps completed and in-flight task history', async (t) => {
+  const f = await fixture(t);
+  const keep_id = f.lead('Keep', 'keep.org');
+  const drop_id = f.lead('Drop', 'drop.org');
+  for (const [domain, status] of [
+    ['old.org', 'FOUND'],
+    ['drop.org', 'READING'],
+  ]) {
+    const task = f.db
+      .prepare('INSERT INTO contact_find_tasks(project_id,lead_id,status) VALUES(1,?,?)')
+      .run(drop_id, status).lastInsertRowid;
+    f.db.prepare('INSERT INTO contact_find_sites VALUES(?,123,1,?,?)').run(domain, drop_id, task);
+  }
+  await f.admin
+    .post('/api/projects/1/duplicates/merge')
+    .set(f.auth)
+    .send({ keep_id, drop_id, confirm: true })
+    .expect(200);
+  assert.deepEqual(
+    f.db.prepare('SELECT * FROM contact_find_sites ORDER BY domain').all(),
+    ['drop.org', 'old.org'].map((domain) => ({
+      domain,
+      started_at: 123,
+      source_project: null,
+      source_lead: null,
+      task_id: null,
+    })),
+  );
+  assert.deepEqual(
+    f.db
+      .prepare('SELECT status FROM contact_find_tasks WHERE project_id=1 AND lead_id=? ORDER BY id')
+      .pluck()
+      .all(keep_id),
+    ['FOUND', 'FAILED'],
+  );
+  assert.deepEqual(f.db.pragma('foreign_key_check'), []);
+});
+
+test('Manager preview and Add protect Won overlaps hidden from the BDA starter', async (t) => {
+  const f = await fixture(t);
+  const bda = await f.person('researcher');
+  for (const i of [1, 2]) {
+    const lead = f.lead('Other ' + i, 'example' + i + '.org', 3);
+    f.db
+      .prepare(
+        `INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+        VALUES(3,?,'PROPOSAL','WON','Manager',?)`,
+      )
+      .run(lead, date);
+  }
+  f.file('uk', [line(1), line(2)]);
+  const id = await ready(f, {}, bda.agent, bda.auth);
+  const url = jobs + '/' + id + '/preview';
+  const include = { include_overlaps: true };
+  const allowed = { ...include, overlap_exceptions: ['C2'] };
+  await bda.agent.post(url).set(bda.auth).send(allowed).expect(403);
+  const protectedOnly = (await f.admin.post(url).set(f.auth).send(include).expect(200)).body;
+  assert.equal(protectedOnly.eligible, 0);
+  assert.equal(protectedOnly.qualification_estimate.count, 0);
+  assert.deepEqual(protectedOnly.preview, []);
+  assert.equal(protectedOnly.overlap.details[0].projects[0].won, true);
+  const preview = (await f.admin.post(url).set(f.auth).send(allowed).expect(200)).body;
+  assert.equal(preview.eligible, 1);
+  assert.equal(preview.qualification_estimate.count, 1);
+  assert.equal(preview.preview[0].name, 'Firm 2');
+  assert.equal((await f.wait(id)).include_overlaps, false);
+  assert.equal((await add(f, id, allowed)).added, 1);
+  assert.deepEqual(
+    f.db.prepare('SELECT company_id FROM lead_library_ledger WHERE project_id=1').pluck().all(),
+    ['C2'],
+  );
+  assert.equal(
+    f.db
+      .prepare('SELECT companies_added FROM lead_library_usage WHERE account_id=?')
+      .pluck()
+      .get(bda.id),
+    1,
+  );
+});
+
+test('including overlaps revisits a skipped company before the fresh-only cursor', async (t) => {
+  const f = await fixture(t);
+  f.lead('Other', 'example1.org', 2);
+  f.file('uk', [line(1), line(2), line(3)]);
+  const id = await ready(f, { target: 1 });
+  assert.equal((await add(f, id)).added, 1);
+  const include = { include_overlaps: true };
+  const next = await ready(f, { ...include, target: 1 });
+  assert.equal((await f.wait(next)).preview[0].name, 'Firm 1');
+  assert.equal((await add(f, next, include)).added, 1);
+  assert.deepEqual(
+    f.db
+      .prepare('SELECT company_id FROM lead_library_ledger WHERE project_id=1 ORDER BY job_id')
+      .pluck()
+      .all(),
+    ['C2', 'C1'],
+  );
+});
+
 test('Add applies the overlap switch and protects visible Won, sales and opt-out rows unless individually allowed', async (t) => {
   const f = await fixture(t);
   const bda = await f.person('researcher');

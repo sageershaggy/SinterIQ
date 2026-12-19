@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createApp } from '../server/app';
+import { hiddenDomainsSql } from '../server/lead-library-find';
+import request from 'supertest';
 import { sweepLibraryJobs } from '../server/lead-library-jobs';
 import { assertExportCoverage, exportedTables } from '../server/workspace-export';
 import { cap, catalog, date, filters, first, fixture, jobs, line } from './lead-library-fixture';
@@ -169,6 +171,45 @@ test('domain and company ID overlaps stay separate, with live viewer visibility 
   assert.equal(excluded.preview.length, 2);
 });
 
+test('hidden domain probes use the active website index', async (t) => {
+  const f = await fixture(t);
+  const plan = f.db.prepare('EXPLAIN QUERY PLAN ' + hiddenDomainsSql).all(1, 2, '["example1.org"]');
+  assert.match(
+    JSON.stringify(plan),
+    /SEARCH l USING (?:COVERING )?INDEX leads_active_website \(website_key=/,
+  );
+  assert.doesNotMatch(JSON.stringify(plan), /SCAN l\b/);
+});
+
+test('active lookup restores only the caller’s job while the project is accessible', async (t) => {
+  const f = await fixture(t);
+  const bda = await f.person('researcher');
+  const sales = await f.person('sales');
+  const url = '/api/lead-library/jobs/active';
+  await request(f.app).get(url).expect(401);
+  await sales.agent.get(url).expect(403);
+  f.file('uk', [line(1)]);
+  const id = await f.start({ include_overlaps: true }, bda.agent, bda.auth);
+  const job = await f.wait(id, bda.agent);
+  const current = () =>
+    bda.agent
+      .get(url)
+      .expect('Cache-Control', /no-store/)
+      .expect(200);
+  assert.deepEqual((await current()).body, { project_id: 1, job });
+  assert.equal((await f.admin.get(url).expect(200)).body, null);
+  f.db.exec("UPDATE projects SET archived_at='now' WHERE id=1");
+  assert.equal((await current()).body, null);
+  f.db.exec(
+    'UPDATE projects SET archived_at=NULL WHERE id=1; DELETE FROM project_members WHERE project_id=1',
+  );
+  assert.equal((await current()).body, null);
+  await f.cancel(id);
+  const own = await f.start();
+  await f.cancel(own);
+  assert.equal((await f.admin.get(url).expect(200)).body, null);
+});
+
 test('workspace-day cap clamps only BDAs, role and membership guards precede search, both active locks hold', async (t) => {
   const f = await fixture(t);
   f.file('uk', [line(1), line(2), line(3)]);
@@ -285,6 +326,23 @@ test('metadata changes, Drive quota, bad headers and unparseable files fail clea
   assert.doesNotMatch(bad.last_error, /secret/);
   f.db.exec('DELETE FROM lead_library_config');
   await f.admin.post(jobs).set(f.auth).send(filters).expect(409);
+});
+
+test('CSV metadata, pre-header reset and resumed stream share one deadline', async (t) => {
+  const f = await fixture(t);
+  f.file('uk', [line(1), line(2)]);
+  f.fake.reset = true;
+  f.fake.drop = Buffer.byteLength(first + line(1)) + 5;
+  const job = await f.wait(await f.start());
+  assert.equal(job.fresh, 2, job.last_error);
+  const deadline = f.calls[0].deadline;
+  assert.ok(deadline);
+  assert.deepEqual(f.metadataDeadlines, [deadline, deadline]);
+  assert.deepEqual(
+    f.calls.map((call) => call.deadline),
+    [deadline, deadline, deadline],
+  );
+  assert.equal(f.calls[2].range, 'bytes=' + Buffer.byteLength(first + line(1)) + '-');
 });
 
 test('dropped download resumes at a complete record and cancel aborts a pending download', async (t) => {

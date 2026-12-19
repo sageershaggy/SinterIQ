@@ -19,8 +19,13 @@ export type LibraryRow = Record<(typeof header)[number], string>;
 export type Position = { byte_offset: number; rows_read: number };
 const unreadable = 'The Lead Library CSV could not be parsed. Check the file and refresh.';
 
-async function verify(drive: LibraryDrive, file: LibraryFile) {
-  const meta = await drive.getMetadata(file.drive_file_id);
+async function verify(
+  drive: LibraryDrive,
+  file: LibraryFile,
+  signal: AbortSignal,
+  deadline: number,
+) {
+  const meta = await drive.getMetadata(file.drive_file_id, { signal, deadline });
   if (
     meta.trashed ||
     meta.id !== file.drive_file_id ||
@@ -46,7 +51,7 @@ export async function* libraryRows(
   let valid = false;
   for (let attempt = 0; ; attempt++) {
     check();
-    await verify(drive, file);
+    await verify(drive, file, signal, deadline);
     check();
     const start = position.byte_offset;
     if (start === file.bytes) return;
@@ -117,8 +122,9 @@ export async function* libraryRows(
       return;
     }
     check();
-    if (attempt >= 3 || clock() >= deadline)
+    const wait = 500 * 2 ** attempt;
+    if (attempt >= 3 || clock() + wait >= deadline)
       throw new LibraryError('The Lead Library download was interrupted. Try again later.');
-    await delay(500 * 2 ** attempt, undefined, { signal });
+    await delay(wait, undefined, { signal });
   }
 }

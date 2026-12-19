@@ -2,15 +2,16 @@ import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { qualificationSample } from '../shared/cost-planner';
+import type { LibraryOverlapDetail, LibraryPreviewRow } from '../shared/lead-library';
 import type { User } from '../shared/types';
 import { computeCostMicros, getAiPriceTable } from './ai-cost';
 import { aiConfigForTask } from './ai-task-config';
 import { adminOnly } from './auth';
 import { audit, type DB, type Secrets } from './database';
 import { LibraryError, type LibraryDrive } from './lead-library-drive';
-import { findRequest, planFiles, runFind, type CandidateRow } from './lead-library-find';
-import { getProject } from './lead-query';
-import { addRequest, finishAdd, runAdd } from './lead-library-add';
+import { findRequest, planFiles, runFind } from './lead-library-find';
+import { canReach, getProject } from './lead-query';
+import { activeStarter, addRequest, finishAdd, runAdd, selectCandidates } from './lead-library-add';
 import { allowance, cap, capKey, checkChoices, overlapReader } from './lead-library-policy';
 import { HttpError, positiveId } from './validation';
 
@@ -98,66 +99,75 @@ function readJob(db: DB, project: number, id: number) {
   return { ...job, include_overlaps: !!job.include_overlaps };
 }
 
-function result(db: DB, secrets: Secrets, project: number, id: number, user: User) {
+function result(
+  db: DB,
+  secrets: Secrets,
+  project: number,
+  id: number,
+  user: User,
+  now: number,
+  input?: z.infer<typeof addRequest>,
+) {
   const job = readJob(db, project, id);
   if (job.status !== 'READY') return job;
-  const { projects, inspect } = overlapReader(db, user);
-  const candidates = db.prepare(`SELECT c.seq,c.company_id,c.kind,c.overlap_project_ids,c.row_json
-    FROM lead_library_candidates c JOIN lead_library_jobs j ON c.job_id=j.id
-    WHERE j.project_id=? AND j.id=? ORDER BY c.seq`);
-  const preview = [];
-  const details = [];
+  const starter = activeStarter(db, project, id, 'READY');
+  const remaining = starter ? allowance(db, starter, now).remaining : 0;
+  const limit = Math.min(job.target, remaining ?? job.target);
+  const include = input?.include_overlaps ?? job.include_overlaps;
+  const exceptions = new Set(input?.overlap_exceptions);
+  const reader = overlapReader(db, user);
+  const preview: LibraryPreviewRow[] = [];
+  const details: LibraryOverlapDetail[] = [];
   const quality: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   let hidden = 0;
-  let selected = 0;
-  for (const c of candidates.iterate(project, id) as Iterable<{
-    seq: number;
-    company_id: string;
-    kind: string;
-    overlap_project_ids: string;
-    row_json: string;
-  }>) {
-    const row: CandidateRow = JSON.parse(c.row_json);
-    const { name, country, city, industry, priority, contact_title } = row;
-    const summary = {
-      name,
-      country,
-      city,
-      industry,
-      quality: row.quality,
-      priority,
-      contact_title,
-    };
-    quality[row.quality]++;
-    if (c.kind === 'overlap') {
-      const ids: number[] = JSON.parse(c.overlap_project_ids);
-      const { matches, restricted, unseen } = inspect(c.company_id, row, ids);
-      if (unseen) hidden++;
-      if (matches.length)
-        details.push({
-          seq: c.seq,
-          ...(user.role === 'admin' && { company_id: c.company_id }),
-          name,
-          projects: matches,
-          restricted,
-        });
-      if (!job.include_overlaps || restricted) continue;
-      // Count hidden overlaps towards the target and cost without naming them.
-      if (unseen) {
-        if (selected < job.target) selected++;
-        continue;
-      }
+  let eligible = 0;
+  let after = 0;
+  for (;;) {
+    const batch = selectCandidates(
+      db,
+      project,
+      id,
+      user,
+      after,
+      limit - eligible,
+      include,
+      exceptions,
+      {
+        reader,
+        visit(candidate, row, overlap) {
+          quality[row.quality]++;
+          if (!overlap) return;
+          const { matches, restricted, unseen } = overlap;
+          if (unseen) hidden++;
+          if (matches.length)
+            details.push({
+              seq: candidate.seq,
+              ...(user.role === 'admin' && { company_id: candidate.company_id }),
+              name: row.name,
+              projects: matches,
+              restricted,
+            });
+        },
+      },
+    );
+    eligible += batch.selected.length;
+    for (const { row, hidden } of batch.selected) {
+      // Hidden overlaps count towards the target and cost without naming them.
+      if (hidden || preview.length >= 20) continue;
+      const { name, country, city, industry, quality, priority, contact_title } = row;
+      preview.push({ name, country, city, industry, quality, priority, contact_title });
     }
-    if (selected >= job.target) continue;
-    selected++;
-    if (preview.length < 20) preview.push(summary);
+    if (!batch.more) break;
+    after = batch.last;
   }
   return {
     ...job,
+    include_overlaps: include,
+    eligible,
     quality,
     preview,
-    overlap: { projects: [...projects.values()].filter((p) => p.count), hidden, details },
-    qualification_estimate: estimate(db, secrets, selected),
+    overlap: { projects: [...reader.projects.values()].filter((p) => p.count), hidden, details },
+    qualification_estimate: estimate(db, secrets, eligible),
   };
 }
 
@@ -231,6 +241,23 @@ export function installLibraryJobs(
     const { daily_cap, remaining } = allowance(db, req.user, clock());
     res.json({ services: catalog(db), daily_cap, remaining });
   });
+  app.get('/api/lead-library/jobs/active', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (req.user.role === 'sales')
+      throw new HttpError(403, 'Sales cannot search the Lead Library.');
+    const active = db
+      .prepare(
+        `SELECT j.project_id,j.id FROM lead_library_jobs j
+      JOIN projects p ON p.id=j.project_id WHERE j.started_by=? AND p.archived_at IS NULL
+      AND j.status IN ('FINDING','READY','ADDING')`,
+      )
+      .get(req.user.id) as { project_id: number; id: number } | undefined;
+    if (!active || !canReach(db, req.user, active.project_id)) return res.json(null);
+    res.json({
+      project_id: active.project_id,
+      job: result(db, secrets, active.project_id, active.id, req.user, clock()),
+    });
+  });
   app.use(jobs, (req, res, next) => {
     // salesGuard already refuses these routes; this keeps them closed if that list changes.
     if (req.user.role === 'sales')
@@ -288,18 +315,35 @@ export function installLibraryJobs(
   });
   app.get(jobs + '/:id', (req, res) => {
     res.json(
-      result(db, secrets, positiveId(req.params.projectId), positiveId(req.params.id), req.user),
+      result(
+        db,
+        secrets,
+        positiveId(req.params.projectId),
+        positiveId(req.params.id),
+        req.user,
+        clock(),
+      ),
     );
+  });
+  function approval(project: number, id: number, user: User, body: unknown) {
+    const job = readJob(db, project, id);
+    if (job.started_by !== user.id && user.role !== 'admin')
+      throw new HttpError(403, 'Only the starter or a Manager may add these companies.');
+    const input = addRequest.parse(body);
+    if (input.overlap_exceptions.length && user.role !== 'admin')
+      throw new HttpError(403, 'Only a Manager may allow protected overlaps.');
+    return input;
+  }
+  app.post(jobs + '/:id/preview', (req, res) => {
+    const project = positiveId(req.params.projectId);
+    const id = positiveId(req.params.id);
+    const input = approval(project, id, req.user, req.body);
+    res.json(result(db, secrets, project, id, req.user, clock(), input));
   });
   app.post(jobs + '/:id/add', (req, res) => {
     const project = positiveId(req.params.projectId);
     const id = positiveId(req.params.id);
-    const job = readJob(db, project, id);
-    if (job.started_by !== req.user.id && req.user.role !== 'admin')
-      throw new HttpError(403, 'Only the starter or a Manager may add these companies.');
-    const input = addRequest.parse(req.body);
-    if (input.overlap_exceptions.length && req.user.role !== 'admin')
-      throw new HttpError(403, 'Only a Manager may allow protected overlaps.');
+    const input = approval(project, id, req.user, req.body);
     const now = clock();
     sweepLibraryJobs(db, now);
     const claim = db
@@ -310,7 +354,7 @@ export function installLibraryJobs(
       .run(Number(input.include_overlaps), new Date(now).toISOString(), project, id);
     if (!claim.changes) throw new HttpError(409, 'This search is not ready to add.');
     res.status(202).json(readJob(db, project, id));
-    void runAdd(db, clock, project, id, input);
+    void runAdd(db, clock, project, id, input, req.user);
   });
   app.post(jobs + '/:id/cancel', (req, res) => {
     const project = positiveId(req.params.projectId);

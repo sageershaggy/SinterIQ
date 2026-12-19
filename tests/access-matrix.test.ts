@@ -83,7 +83,7 @@ function requiresManager(method: Method, path: string) {
       ].includes(path.slice('/api/settings/'.length))
     );
   }
-  if (path === '/api/lead-library/catalog' && !write) return false;
+  if (['/api/lead-library/catalog', '/api/lead-library/jobs/active'].includes(path) && !write) return false;
   if (/^\/api\/(admin|users|mailboxes|lead-library)(\/|$)/.test(path)) return true;
   if (/^\/api\/workspace(\/|$)/.test(path)) {
     return (
@@ -952,6 +952,7 @@ const bdaDenied = methods([
 ]);
 const salesDenied = methods([
   'GET /api/lead-library/catalog',
+  'GET /api/lead-library/jobs/active',
   'GET /api/me/daily-progress',
   'POST /assistant/actions/:id/cancel',
   'POST /assistant/actions/:id/confirm',
@@ -976,6 +977,7 @@ const missingRecord = methods([
   'GET /lead-library/jobs/:id',
   'POST /lead-library/jobs/:id/cancel',
   'POST /lead-library/jobs/:id/add',
+  'POST /lead-library/jobs/:id/preview',
   'GET /api/admin/request-history/:projectId/:traceId/operations',
   'GET /api/guides/:phase',
   'GET /api/guides/:phase/:file',

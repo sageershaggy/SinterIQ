@@ -1,7 +1,13 @@
 import { createHash, createPrivateKey, sign } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { publicRequest, publicStream, type NetworkResponse, type StreamResponse } from './network';
+import {
+  publicRequest,
+  publicStream,
+  UnsentTimeout,
+  type NetworkResponse,
+  type StreamResponse,
+} from './network';
 
 const tokenUrl = 'https://oauth2.googleapis.com/token';
 const filesUrl = 'https://www.googleapis.com/drive/v3/files';
@@ -118,6 +124,15 @@ async function errorReason(response: NetworkResponse | StreamResponse) {
 }
 
 type Controls = { signal?: AbortSignal; deadline?: number };
+function transientTransport(error: unknown) {
+  if (error instanceof UnsentTimeout) return true;
+  if (!(error instanceof Error)) return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  return (
+    ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE'].includes(code ?? '') ||
+    error.message === 'socket hang up'
+  );
+}
 type Token = { value: string; refreshAt: number };
 
 // One cache per app. A refresh holds the decrypted key only for the lifetime of its client.
@@ -212,28 +227,37 @@ export function createDriveClient(
                 'Google Drive refused the request. Check the folder and service account.',
               );
           }
-          if (attempt < 3) {
-            const wait = 500 * 2 ** attempt + Math.floor(Math.random() * 250);
-            if (controls.deadline !== undefined && clock() + wait >= controls.deadline)
-              throw new LibraryError('The download timed out.');
-            await sleep(wait, controls.signal);
-          }
         } catch (error) {
           if (error instanceof LibraryError) throw error;
           if (controls.signal?.aborted) throw new LibraryError('The download was cancelled.');
-          throw new LibraryError(unavailable);
+          if (!transientTransport(error) || attempt === 3) throw new LibraryError(unavailable);
+        }
+        if (attempt < 3) {
+          const wait = 500 * 2 ** attempt + Math.floor(Math.random() * 250);
+          if (controls.deadline !== undefined && clock() + wait >= controls.deadline)
+            throw new LibraryError('The download timed out.');
+          try {
+            await sleep(wait, controls.signal);
+          } catch {
+            throw new LibraryError(
+              controls.signal?.aborted ? 'The download was cancelled.' : unavailable,
+            );
+          }
         }
       }
       throw new LibraryError('Google Drive is busy. Try again later.');
     }
 
-    async function read(url: string, maxBytes = 2_000_000) {
-      const result = await send((Authorization) =>
-        transport.request(url, {
-          headers: { Authorization },
-          maxBytes,
-          followRedirects: false,
-        }),
+    async function read(url: string, maxBytes = 2_000_000, controls: Controls = {}) {
+      const result = await send(
+        (Authorization) =>
+          transport.request(url, {
+            ...controls,
+            headers: { Authorization },
+            maxBytes,
+            followRedirects: false,
+          }),
+        controls,
       );
       return result.text;
     }
@@ -269,12 +293,14 @@ export function createDriveClient(
       }
       return { root, services };
     }
-    async function getMetadata(id: string) {
+    async function getMetadata(id: string, controls?: Controls) {
       return decode(
         await read(
           fileUrl(id, {
             fields: 'id,name,size,sha256Checksum,modifiedTime,trashed',
           }),
+          undefined,
+          controls,
         ),
         fileSchema,
       );
