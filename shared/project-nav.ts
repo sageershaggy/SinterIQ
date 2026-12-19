@@ -7,6 +7,7 @@ export type View =
   | 'training'
   | 'answers'
   | 'leads'
+  | 'lead-library'
   | 'campaigns'
   | 'signals'
   | 'pipeline'
@@ -52,6 +53,7 @@ export const pageTitles: Record<View, string> = {
   settings: 'Settings',
   welcome: 'Setup checklist',
   leads: 'Companies',
+  'lead-library': 'Lead Library',
   campaigns: 'Campaigns',
   signals: 'Signals',
   pipeline: 'Pipeline',
@@ -86,6 +88,7 @@ const workspaceNavItems: readonly NavChildItem[] = [
 const projectNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
   admin: [
     { id: 'leads', label: 'Companies' },
+    { id: 'lead-library', label: 'Lead Library', roles: ['admin', 'researcher'] },
     { id: 'campaigns', label: 'Campaigns' },
     { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
     { id: 'pipeline', label: 'Pipeline' },
@@ -98,6 +101,7 @@ const projectNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
   ],
   researcher: [
     { id: 'leads', label: 'Companies' },
+    { id: 'lead-library', label: 'Lead Library', roles: ['admin', 'researcher'] },
     { id: 'campaigns', label: 'Campaigns' },
     { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
     { id: 'pipeline', label: 'Pipeline' },
@@ -266,6 +270,7 @@ const projectScopedViews = new Set<View>([
   'today',
   'overview',
   'leads',
+  'lead-library',
   'campaigns',
   'signals',
   'pipeline',

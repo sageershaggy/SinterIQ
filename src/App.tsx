@@ -16,6 +16,7 @@ import {
   Globe,
   History,
   LayoutGrid,
+  Library,
   MoreHorizontal,
   Plus,
   Route,
@@ -110,6 +111,7 @@ const Training = lazy(() => import('./Training'));
 const ApprovedAnswers = lazy(() => import('./ApprovedAnswers'));
 const Today = lazy(() => import('./Today'));
 const Leads = lazy(() => import('./Leads'));
+const LeadLibrary = lazy(() => import('./LeadLibrary'));
 const Pipeline = lazy(() => import('./Pipeline'));
 const Funnels = lazy(() => import('./Funnels'));
 const Settings = lazy(() => import('./Settings'));
@@ -201,6 +203,7 @@ const navIcons: Record<View, typeof ScanLine> = {
   welcome: FolderOpen,
   settings: SettingsIcon,
   leads: Building2,
+  'lead-library': Library,
   campaigns: Megaphone,
   signals: Radio,
   pipeline: Columns3,
@@ -1396,6 +1399,19 @@ export default function App({
                     queue={view === 'review'}
                     onChange={reload}
                     onTraining={() => navigate('training')}
+                    notify={setNotice}
+                  />
+                )}
+              {activeProject &&
+                view === 'lead-library' &&
+                isProjectViewVisible('lead-library', effectiveUser.role) && (
+                  <LeadLibrary
+                    key={`${activeProject.id}-${effectiveUser.id}-${viewAs?.id ?? 'self'}`}
+                    project={activeProject}
+                    projects={activeProjects}
+                    user={effectiveUser}
+                    readOnly={readOnly}
+                    onChange={reload}
                     notify={setNotice}
                   />
                 )}

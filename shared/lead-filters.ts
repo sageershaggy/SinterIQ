@@ -242,6 +242,7 @@ export const CREATED_BY_CAMPAIGN = 'campaign';
 /** The facet half of a lead query, as the browser holds it. */
 export interface LeadFacets {
   focus?: SuggestionFilter<'leads'>;
+  library_job?: string;
   qualification: QualificationFilter[];
   score: FitScoreBand[];
   next_step: NextStepFilter[];
@@ -343,6 +344,7 @@ export function activeFacetCount(facets: LeadFacets) {
   return (
     listFacets.reduce((total, key) => total + facets[key].length, 0) +
     (facets.focus ? 1 : 0) +
+    (facets.library_job ? 1 : 0) +
     (facets.added ? 1 : 0) +
     (facets.entered_from || facets.entered_to ? 1 : 0)
   );
@@ -482,6 +484,7 @@ export function facetParams(
 ): Array<[string, string]> {
   const pairs: Array<[string, string]> = [];
   if (facets.focus) pairs.push(['focus', facets.focus]);
+  if (facets.library_job) pairs.push(['library_job', facets.library_job]);
   for (const key of listFacets) for (const value of facets[key]) pairs.push([key, value]);
   if (facets.entered_from) pairs.push(['entered_from', facets.entered_from]);
   if (facets.entered_to) pairs.push(['entered_to', facets.entered_to]);
@@ -548,8 +551,11 @@ export function parseFacetParams(query: string): LeadFacets {
     ? (rawSort as LeadSort)
     : emptyFacets.sort;
   const focus = suggestionFilter('leads', params.get('focus'));
+  const rawLibraryJob = params.get('library_job') ?? '';
+  const library_job = /^[1-9]\d{0,9}$/.test(rawLibraryJob) ? rawLibraryJob : undefined;
   return {
     ...(focus && { focus }),
+    ...(library_job && { library_job }),
     qualification: pickKnown(params, 'qualification', qualificationFilters),
     score: pickKnown(params, 'score', fitScoreValues),
     next_step: pickKnown(params, 'next_step', nextStepFilters),

@@ -90,6 +90,14 @@ export const actionHelp = {
   'companies.inquiry_save': 'Save this inquiry. The check queue shows inquiries first, oldest first.',
   'companies.assign_confirm': 'Apply this ownership assignment to the selected companies.',
 
+  // Company library import
+  'library.select_all_countries': 'Select every listed country for this service, or clear your country selection.',
+  'library.find': 'Scan the shared catalog for matching companies and preview them before importing. Uses no AI.',
+  'library.cancel': 'Stop this search or discard these search results without adding any companies.',
+  'library.add': 'Add the previewed companies to the selected project and record them in the catalog ledger.',
+  'library.view_imported': 'Open the Companies list filtered to the companies added by this import.',
+  'library.new_search': 'Clear this finished result and start another search in the catalog.',
+
   // Pipeline & Scorecard
   'pipeline.open_companies': 'Open this exact filtered set of companies in the Companies list.',
   'pipeline.full_screen': 'Fill the window with this Kanban board and keep your current filters.',

@@ -115,6 +115,22 @@ export const pageHelp = {
     },
     guide: guide('Saved views and filters on Companies', 'saved-views-and-filters-on-companies'),
   },
+  'lead-library': {
+    title: 'Company library',
+    short: 'Find and import companies from the shared company library into a project.',
+    what: 'Search the shared company catalog by service, country, contact availability, quality, and priority, review overlap warnings and a 20-company preview, then add matches to a project without using AI.',
+    how: [
+      'Choose a target project, one service, and one or more countries from the catalog.',
+      'Pick contact availability, quality levels, priority, optional city or industry text, and how many companies to find.',
+      'Click Find companies to scan the catalog, then review counts, overlap details, the 20-company preview, and the qualification estimate.',
+      'Click Add to project to import the matches, then open the filtered Companies list to run checks.',
+    ],
+    roles: {
+      admin: 'Managers can import into any active project with no daily cap and configure the catalog or daily limit in Settings.',
+      researcher: 'BDAs can import into assigned active projects up to the remaining daily allowance shown on this page.',
+    },
+    guide: guide('Finding and enriching companies', 'finding-and-enriching-companies'),
+  },
   campaigns: {
     title: 'Campaigns',
     short: 'Track inbound marketing campaigns, hosted forms, members, and won revenue payback.',

@@ -1,0 +1,1186 @@
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Library,
+  RotateCcw,
+  Search,
+  XCircle,
+} from 'lucide-react';
+import {
+  LIBRARY_DEFAULT_PRIORITY,
+  LIBRARY_DEFAULT_QUALITY,
+  LIBRARY_DEFAULT_TARGET,
+  LIBRARY_MAX_TARGET,
+  LIBRARY_PRIORITY_OPTIONS,
+  LIBRARY_QUALITY_OPTIONS,
+  type LibraryAddRequest,
+  type LibraryCatalog,
+  type LibraryCatalogCountry,
+  type LibraryCatalogService,
+  type LibraryContactOption,
+  type LibraryFindRequest,
+  type LibraryJob,
+  type LibraryPriority,
+  type LibraryQualityLevel,
+} from '../shared/lead-library';
+import { stageLabel, type Stage } from '../shared/stages';
+import type { Project, User } from '../shared/types';
+import { api, json } from './api';
+import { ActionWithTip, Alert, Badge, Empty, PageHeader, Spinner } from './ui';
+import './LeadLibrary.css';
+
+export const LIBRARY_POLL_MS = 2000;
+
+export interface LeadLibraryFormState {
+  service: string;
+  countries: string[];
+  contact: LibraryContactOption;
+  quality: LibraryQualityLevel[];
+  priority: LibraryPriority[];
+  city: string;
+  industry: string;
+  target: number;
+  include_overlaps: boolean;
+}
+
+export interface LeadLibraryProps {
+  project: Project;
+  projects?: Project[];
+  user: User;
+  readOnly?: boolean;
+  onChange?: () => void;
+  notify?: (text: string) => void;
+  initialCatalog?: LibraryCatalog;
+  initialJob?: LibraryJob | null;
+}
+
+const UPPER_COUNTRIES = new Set(['uae', 'uk', 'usa', 'us', 'eu', 'ksa', 'nz']);
+
+export function formatCount(value: number): string {
+  return value.toLocaleString('en-US');
+}
+
+export function pluralCompanies(count: number): string {
+  return count === 1 ? 'company' : 'companies';
+}
+
+export function formatCountryName(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return 'Unknown';
+  const lower = clean.toLowerCase();
+  if (UPPER_COUNTRIES.has(lower)) return lower.toUpperCase();
+  return lower
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((word) =>
+      UPPER_COUNTRIES.has(word) ? word.toUpperCase() : word[0].toUpperCase() + word.slice(1),
+    )
+    .join(' ');
+}
+
+export function countryRowCount(
+  country: LibraryCatalogCountry,
+  contact: LibraryContactOption,
+): number {
+  if (contact === 'with') return country.with;
+  if (contact === 'website_only') return country.website_only;
+  return country.rows;
+}
+
+export function clampTarget(value: number, remaining: number | null): number {
+  const max =
+    remaining !== null ? Math.max(0, Math.min(LIBRARY_MAX_TARGET, remaining)) : LIBRARY_MAX_TARGET;
+  if (max === 0) return 0;
+  if (!Number.isFinite(value)) return Math.min(LIBRARY_DEFAULT_TARGET, max);
+  const rounded = Math.trunc(value);
+  return Math.min(max, Math.max(1, rounded));
+}
+
+export function defaultLibraryForm(catalog?: LibraryCatalog): LeadLibraryFormState {
+  const firstService = catalog?.services[0]?.service ?? '';
+  const remaining = catalog?.remaining ?? null;
+  return {
+    service: firstService,
+    countries: [],
+    contact: 'with',
+    quality: [...LIBRARY_DEFAULT_QUALITY],
+    priority: [...LIBRARY_DEFAULT_PRIORITY],
+    city: '',
+    industry: '',
+    target: clampTarget(LIBRARY_DEFAULT_TARGET, remaining),
+    include_overlaps: false,
+  };
+}
+
+export function estimateCatalogMatches(
+  service: LibraryCatalogService | undefined,
+  selectedCountries: readonly string[],
+  contact: LibraryContactOption,
+  quality: readonly LibraryQualityLevel[],
+  priority: readonly LibraryPriority[],
+): number {
+  if (!service || !selectedCountries.length || !quality.length || !priority.length) return 0;
+  const picked = new Set(selectedCountries);
+  let total = 0;
+  for (const country of service.countries) {
+    if (!picked.has(country.country)) continue;
+    const contactRows = countryRowCount(country, contact);
+    if (contactRows <= 0) continue;
+    let qpSum = 0;
+    for (const q of quality) {
+      for (const p of priority) {
+        qpSum += country.counts[`${q}|${p}`] ?? 0;
+      }
+    }
+    if (contact === 'both' || country.rows <= 0 || contactRows === country.rows) {
+      total += qpSum;
+    } else {
+      total += Math.round(qpSum * (contactRows / country.rows));
+    }
+  }
+  return total;
+}
+
+export function buildFindBody(
+  form: LeadLibraryFormState,
+  remaining: number | null,
+): LibraryFindRequest {
+  return {
+    service: form.service.trim(),
+    countries: [...form.countries],
+    contact: form.contact,
+    quality: [...form.quality].sort((a, b) => a - b),
+    priority: [...form.priority],
+    text: {
+      city: form.city.trim(),
+      industry: form.industry.trim(),
+    },
+    target: clampTarget(form.target, remaining),
+    include_overlaps: form.include_overlaps,
+  };
+}
+
+export function leadsJobHref(projectId: number, jobId: number): string {
+  return `#projects/${projectId}/leads?library_job=${jobId}`;
+}
+
+export function formatUsd(amount: number): string {
+  if (amount < 0.01 && amount > 0) return '<$0.01';
+  return '$' + amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+export function buildOverlapBreakdown(job: LibraryJob): string {
+  const parts: string[] = [];
+  for (const proj of job.overlap?.projects ?? []) {
+    parts.push(`${proj.name} (${formatCount(proj.count)})`);
+  }
+  const hidden = job.overlap?.hidden ?? 0;
+  if (hidden > 0) {
+    parts.push(`${formatCount(hidden)} in projects you are not part of`);
+  }
+  return parts.join(', ');
+}
+
+function safeStageLabel(stage: string): string {
+  try {
+    return stageLabel(stage as Stage);
+  } catch {
+    return stage;
+  }
+}
+
+export function LeadLibrary({
+  project,
+  projects,
+  user,
+  readOnly = false,
+  onChange,
+  notify,
+  initialCatalog,
+  initialJob = null,
+}: LeadLibraryProps) {
+  const isSales = user.role === 'sales';
+  const isManager = user.role === 'admin';
+  const activeProjects = useMemo(
+    () => (projects ?? [project]).filter((p) => !p.archived_at),
+    [projects, project],
+  );
+  const [targetProjectId, setTargetProjectId] = useState<number>(() =>
+    !project.archived_at ? project.id : (activeProjects[0]?.id ?? project.id),
+  );
+  const [catalog, setCatalog] = useState<LibraryCatalog | null>(initialCatalog ?? null);
+  const [loading, setLoading] = useState(!initialCatalog && !isSales);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [form, setForm] = useState<LeadLibraryFormState>(() => defaultLibraryForm(initialCatalog));
+  const [countrySearch, setCountrySearch] = useState('');
+  const [job, setJob] = useState<LibraryJob | null>(initialJob);
+  const [jobProjectId, setJobProjectId] = useState<number>(() =>
+    !project.archived_at ? project.id : (activeProjects[0]?.id ?? project.id),
+  );
+  const [resultIncludeOverlaps, setResultIncludeOverlaps] = useState<boolean>(
+    initialJob?.include_overlaps ?? false,
+  );
+  const [overlapExceptions, setOverlapExceptions] = useState<string[]>([]);
+
+  const serviceId = useId();
+  const projectSelectId = useId();
+  const cityId = useId();
+  const industryId = useId();
+  const targetId = useId();
+  const countrySearchId = useId();
+
+  const onChangeRef = useRef(onChange);
+  const notifyRef = useRef(notify);
+  onChangeRef.current = onChange;
+  notifyRef.current = notify;
+
+  useEffect(() => {
+    if (!project.archived_at) {
+      setTargetProjectId(project.id);
+    } else if (activeProjects.length > 0) {
+      setTargetProjectId(activeProjects[0].id);
+    }
+  }, [project.id, project.archived_at, activeProjects]);
+
+  useEffect(() => {
+    if (isSales || initialCatalog) return;
+    let cancelled = false;
+    setLoading(true);
+    api<LibraryCatalog>('/lead-library/catalog')
+      .then((data) => {
+        if (cancelled) return;
+        setCatalog(data);
+        setForm((prev) => {
+          const validService = data.services.some((s) => s.service === prev.service)
+            ? prev.service
+            : (data.services[0]?.service ?? '');
+          return {
+            ...prev,
+            service: validService,
+            target: clampTarget(prev.target, data.remaining),
+          };
+        });
+        setError('');
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Could not load the Lead Library catalog.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSales, initialCatalog]);
+
+  const pollStatus = job?.status;
+  const pollJobId = job?.id;
+
+  useEffect(() => {
+    if (isSales || !pollJobId || (pollStatus !== 'FINDING' && pollStatus !== 'ADDING')) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const tick = async () => {
+      try {
+        const next = await api<LibraryJob>(
+          `/projects/${jobProjectId}/lead-library/jobs/${pollJobId}`,
+        );
+        if (cancelled) return;
+        setJob(next);
+        if (next.status === 'READY') {
+          setResultIncludeOverlaps(next.include_overlaps);
+          setOverlapExceptions([]);
+        } else if (next.status === 'DONE') {
+          onChangeRef.current?.();
+          notifyRef.current?.(
+            `Added ${formatCount(next.added)} ${pluralCompanies(next.added)} from Lead Library.`,
+          );
+          api<LibraryCatalog>('/lead-library/catalog')
+            .then((fresh) => {
+              if (!cancelled) {
+                setCatalog(fresh);
+                setForm((prev) => ({
+                  ...prev,
+                  target: clampTarget(prev.target, fresh.remaining),
+                }));
+              }
+            })
+            .catch(() => undefined);
+        } else if (next.status === 'FINDING' || next.status === 'ADDING') {
+          timer = setTimeout(() => {
+            void tick();
+          }, LIBRARY_POLL_MS);
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setError(
+          err instanceof Error ? err.message : 'Could not check Lead Library job progress.',
+        );
+      }
+    };
+
+    timer = setTimeout(() => {
+      void tick();
+    }, LIBRARY_POLL_MS);
+
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [isSales, jobProjectId, pollJobId, pollStatus]);
+
+  if (isSales) {
+    return (
+      <section className="lead-library-page">
+        <PageHeader
+          icon={<Library size={20} />}
+          object="Companies"
+          title="Lead Library"
+          helpId="lead-library"
+          helpRole={user.role}
+        />
+        <Alert>Sales accounts cannot import from the Lead Library.</Alert>
+      </section>
+    );
+  }
+
+  const remaining = catalog?.remaining ?? null;
+  const dailyCap = catalog?.daily_cap ?? null;
+  const isBdaCapped = dailyCap !== null && remaining !== null;
+  const maxTarget =
+    remaining !== null ? Math.max(0, Math.min(LIBRARY_MAX_TARGET, remaining)) : LIBRARY_MAX_TARGET;
+  const noAllowanceLeft = remaining === 0;
+
+  const currentService = catalog?.services.find((s) => s.service === form.service);
+  const serviceCountries = currentService?.countries ?? [];
+  const filteredCountries = countrySearch.trim()
+    ? serviceCountries.filter((c) => {
+        const needle = countrySearch.trim().toLowerCase();
+        return (
+          c.country.toLowerCase().includes(needle) ||
+          formatCountryName(c.country).toLowerCase().includes(needle)
+        );
+      })
+    : serviceCountries;
+
+  const selectedCountrySet = new Set(form.countries);
+  const allFilteredSelected =
+    filteredCountries.length > 0 && filteredCountries.every((c) => selectedCountrySet.has(c.country));
+  const approxMatches = estimateCatalogMatches(
+    currentService,
+    form.countries,
+    form.contact,
+    form.quality,
+    form.priority,
+  );
+  const hasTextFilter = Boolean(form.city.trim() || form.industry.trim());
+  const canStart =
+    !readOnly &&
+    !busy &&
+    !noAllowanceLeft &&
+    activeProjects.length > 0 &&
+    Boolean(form.service) &&
+    form.countries.length > 0 &&
+    form.quality.length > 0 &&
+    form.priority.length > 0 &&
+    form.target >= 1;
+
+  function toggleCountry(country: string) {
+    setForm((prev) => ({
+      ...prev,
+      countries: prev.countries.includes(country)
+        ? prev.countries.filter((c) => c !== country)
+        : [...prev.countries, country],
+    }));
+  }
+
+  function toggleAllFilteredCountries() {
+    setForm((prev) => {
+      const next = new Set(prev.countries);
+      if (allFilteredSelected) {
+        for (const c of filteredCountries) next.delete(c.country);
+      } else {
+        for (const c of filteredCountries) next.add(c.country);
+      }
+      return { ...prev, countries: [...next] };
+    });
+  }
+
+  function toggleQuality(level: LibraryQualityLevel) {
+    setForm((prev) => ({
+      ...prev,
+      quality: prev.quality.includes(level)
+        ? prev.quality.filter((q) => q !== level)
+        : [...prev.quality, level].sort((a, b) => a - b),
+    }));
+  }
+
+  function togglePriority(value: LibraryPriority) {
+    setForm((prev) => ({
+      ...prev,
+      priority: prev.priority.includes(value)
+        ? prev.priority.filter((p) => p !== value)
+        : [...prev.priority, value],
+    }));
+  }
+
+  function toggleOverlapException(key: string) {
+    setOverlapExceptions((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    );
+  }
+
+  async function startFind(event: FormEvent) {
+    event.preventDefault();
+    if (!canStart) return;
+    setBusy(true);
+    setError('');
+    try {
+      const body = buildFindBody(form, remaining);
+      const started = await api<LibraryJob>(
+        `/projects/${targetProjectId}/lead-library/jobs`,
+        {
+          method: 'POST',
+          body: json(body),
+        },
+      );
+      setJobProjectId(targetProjectId);
+      setJob(started);
+      setResultIncludeOverlaps(started.include_overlaps);
+      setOverlapExceptions([]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start the Lead Library search.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelJob() {
+    if (!job || readOnly || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await api<LibraryJob>(
+        `/projects/${jobProjectId}/lead-library/jobs/${job.id}/cancel`,
+        { method: 'POST', body: json({}) },
+      );
+      setJob(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not cancel this search.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addMatches() {
+    if (!job || job.status !== 'READY' || readOnly || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const payload: LibraryAddRequest = {
+        include_overlaps: resultIncludeOverlaps,
+        ...(isManager && resultIncludeOverlaps && overlapExceptions.length > 0
+          ? { overlap_exceptions: overlapExceptions }
+          : {}),
+      };
+      const updated = await api<Partial<LibraryJob> | undefined>(
+        `/projects/${jobProjectId}/lead-library/jobs/${job.id}/add`,
+        { method: 'POST', body: json(payload) },
+      );
+      setJob((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(updated && typeof updated === 'object' ? updated : {}),
+              status: updated?.status ?? 'ADDING',
+              include_overlaps: resultIncludeOverlaps,
+            }
+          : prev,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not add these companies.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function resetSearch() {
+    setJob(null);
+    setError('');
+    setOverlapExceptions([]);
+  }
+
+  const jobProjectName =
+    activeProjects.find((p) => p.id === jobProjectId)?.name ?? project.name;
+
+  const canCancelJob =
+    !readOnly && !busy && Boolean(job && (isManager || job.started_by === user.id));
+
+  const readyAddableCount = job
+    ? Math.min(
+        job.target,
+        job.fresh + (resultIncludeOverlaps ? job.overlaps : 0),
+      )
+    : 0;
+
+  return (
+    <section className="lead-library-page">
+      <PageHeader
+        icon={<Library size={20} />}
+        object="Companies"
+        title="Lead Library"
+        helpId="lead-library"
+        helpRole={user.role}
+        meta="Pick companies from the shared library by service, country and quality. No AI is used during import."
+      />
+
+      {error && <Alert>{error}</Alert>}
+
+      {loading && <Spinner text="Loading Lead Library catalog…" />}
+
+      {!loading && !job && catalog && catalog.services.length === 0 && (
+        <section className="panel">
+          <Empty icon={<Library />} title="Lead Library catalog is empty">
+            {isManager
+              ? 'Connect and refresh the shared Google Drive folder in Settings → Lead Library first.'
+              : 'Ask a Manager to connect and refresh the Lead Library in Settings.'}
+          </Empty>
+        </section>
+      )}
+
+      {!loading && !job && catalog && catalog.services.length > 0 && (
+        <form className="panel lead-library-form" onSubmit={(e) => void startFind(e)}>
+          <div className="lead-library-grid">
+            <div className="lead-library-field">
+              <label htmlFor={projectSelectId}>Project</label>
+              <select
+                id={projectSelectId}
+                value={targetProjectId}
+                disabled={busy || readOnly || activeProjects.length === 0}
+                onChange={(e) => setTargetProjectId(Number(e.target.value))}
+              >
+                {activeProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {activeProjects.length === 0 && (
+                <small className="lead-library-hint">No active projects available to import into.</small>
+              )}
+            </div>
+
+            <div className="lead-library-field">
+              <label htmlFor={serviceId}>Service</label>
+              <select
+                id={serviceId}
+                value={form.service}
+                disabled={busy || readOnly}
+                onChange={(e) => {
+                  setForm((prev) => ({
+                    ...prev,
+                    service: e.target.value,
+                    countries: [],
+                  }));
+                  setCountrySearch('');
+                }}
+              >
+                {catalog.services.map((s) => (
+                  <option key={s.service} value={s.service}>
+                    {s.service}
+                  </option>
+                ))}
+              </select>
+              <small className="lead-library-hint">
+                This import continues from where the last one for this service stopped.
+              </small>
+            </div>
+          </div>
+
+          <fieldset className="lead-library-fieldset">
+            <legend>Contact</legend>
+            <div className="lead-library-radio-list">
+              <label className="lead-library-choice">
+                <input
+                  type="radio"
+                  name="library-contact"
+                  value="with"
+                  checked={form.contact === 'with'}
+                  disabled={busy || readOnly}
+                  onChange={() => setForm((prev) => ({ ...prev, contact: 'with' }))}
+                />
+                <span>With a contact</span>
+              </label>
+              <label className="lead-library-choice">
+                <input
+                  type="radio"
+                  name="library-contact"
+                  value="website_only"
+                  checked={form.contact === 'website_only'}
+                  disabled={busy || readOnly}
+                  onChange={() => setForm((prev) => ({ ...prev, contact: 'website_only' }))}
+                />
+                <span>No contact, but has a website (goes to Find contact)</span>
+              </label>
+              <label className="lead-library-choice">
+                <input
+                  type="radio"
+                  name="library-contact"
+                  value="both"
+                  checked={form.contact === 'both'}
+                  disabled={busy || readOnly}
+                  onChange={() => setForm((prev) => ({ ...prev, contact: 'both' }))}
+                />
+                <span>Both</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset className="lead-library-fieldset">
+            <div className="lead-library-fieldset-head">
+              <legend>
+                Countries ({formatCount(form.countries.length)} selected)
+              </legend>
+              <ActionWithTip id="library.select_all_countries">
+                <button
+                  type="button"
+                  className="button secondary small"
+                  disabled={busy || readOnly || filteredCountries.length === 0}
+                  onClick={toggleAllFilteredCountries}
+                >
+                  {allFilteredSelected ? 'Clear listed' : 'Select all listed'}
+                </button>
+              </ActionWithTip>
+            </div>
+            {serviceCountries.length > 8 && (
+              <div className="lead-library-country-search">
+                <label className="sr-only" htmlFor={countrySearchId}>
+                  Filter countries
+                </label>
+                <input
+                  id={countrySearchId}
+                  type="search"
+                  value={countrySearch}
+                  placeholder="Filter countries…"
+                  onChange={(e) => setCountrySearch(e.target.value)}
+                />
+              </div>
+            )}
+            <div className="lead-library-countries" role="group" aria-label="Countries">
+              {filteredCountries.map((c) => {
+                const count = countryRowCount(c, form.contact);
+                const checked = selectedCountrySet.has(c.country);
+                return (
+                  <label
+                    key={c.country}
+                    className={'lead-library-country-item' + (checked ? ' is-selected' : '')}
+                  >
+                    <input
+                      type="checkbox"
+                      value={c.country}
+                      checked={checked}
+                      disabled={busy || readOnly}
+                      onChange={() => toggleCountry(c.country)}
+                    />
+                    <span className="lead-library-country-name">{formatCountryName(c.country)}</span>
+                    <span className="lead-library-country-count">{formatCount(count)}</span>
+                  </label>
+                );
+              })}
+              {filteredCountries.length === 0 && (
+                <p className="muted">No countries match your filter.</p>
+              )}
+            </div>
+          </fieldset>
+
+          <div className="lead-library-grid">
+            <fieldset className="lead-library-fieldset">
+              <legend>Lead quality</legend>
+              <div className="lead-library-check-list">
+                {LIBRARY_QUALITY_OPTIONS.map((opt) => (
+                  <label key={opt.level} className="lead-library-choice">
+                    <input
+                      type="checkbox"
+                      name="library-quality"
+                      value={opt.level}
+                      checked={form.quality.includes(opt.level)}
+                      disabled={busy || readOnly}
+                      onChange={() => toggleQuality(opt.level)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            <fieldset className="lead-library-fieldset">
+              <legend>Priority</legend>
+              <div className="lead-library-check-list">
+                {LIBRARY_PRIORITY_OPTIONS.map((opt) => (
+                  <label key={opt.value} className="lead-library-choice">
+                    <input
+                      type="checkbox"
+                      name="library-priority"
+                      value={opt.value}
+                      checked={form.priority.includes(opt.value)}
+                      disabled={busy || readOnly}
+                      onChange={() => togglePriority(opt.value)}
+                    />
+                    <span>{opt.label}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+
+          <div className="lead-library-grid">
+            <div className="lead-library-field">
+              <label htmlFor={cityId}>City contains (optional)</label>
+              <input
+                id={cityId}
+                type="text"
+                maxLength={255}
+                value={form.city}
+                disabled={busy || readOnly}
+                placeholder="e.g. Dubai, London"
+                onChange={(e) => setForm((prev) => ({ ...prev, city: e.target.value }))}
+              />
+            </div>
+
+            <div className="lead-library-field">
+              <label htmlFor={industryId}>Industry or category contains (optional)</label>
+              <input
+                id={industryId}
+                type="text"
+                maxLength={255}
+                value={form.industry}
+                disabled={busy || readOnly}
+                placeholder="e.g. manufacturing, software"
+                onChange={(e) => setForm((prev) => ({ ...prev, industry: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div className="lead-library-grid">
+            <div className="lead-library-field">
+              <label htmlFor={targetId}>How many</label>
+              <input
+                id={targetId}
+                type="number"
+                min={noAllowanceLeft ? 0 : 1}
+                max={maxTarget}
+                value={form.target}
+                disabled={busy || readOnly || noAllowanceLeft}
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  setForm((prev) => ({
+                    ...prev,
+                    target: clampTarget(raw, remaining),
+                  }));
+                }}
+              />
+              <small className="lead-library-hint">
+                {isBdaCapped
+                  ? `${formatCount(remaining)} of ${formatCount(dailyCap)} left today`
+                  : `Up to ${formatCount(LIBRARY_MAX_TARGET)} companies per import`}
+              </small>
+            </div>
+
+            <fieldset className="lead-library-fieldset">
+              <legend>Companies already in another project</legend>
+              <div className="lead-library-radio-list">
+                <label className="lead-library-choice">
+                  <input
+                    type="radio"
+                    name="library-overlaps"
+                    value="exclude"
+                    checked={!form.include_overlaps}
+                    disabled={busy || readOnly}
+                    onChange={() => setForm((prev) => ({ ...prev, include_overlaps: false }))}
+                  />
+                  <span>Leave them out</span>
+                </label>
+                <label className="lead-library-choice">
+                  <input
+                    type="radio"
+                    name="library-overlaps"
+                    value="include"
+                    checked={form.include_overlaps}
+                    disabled={busy || readOnly}
+                    onChange={() => setForm((prev) => ({ ...prev, include_overlaps: true }))}
+                  />
+                  <span>Include them</span>
+                </label>
+              </div>
+            </fieldset>
+          </div>
+
+          <div className="lead-library-form-footer">
+            <div className="lead-library-estimate">
+              {form.countries.length > 0 ? (
+                <>
+                  <strong>About {formatCount(approxMatches)} companies match</strong>
+                  {hasTextFilter && (
+                    <span className="muted">
+                      {' '}
+                      · Text filters are checked while reading the files.
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="muted">Select at least one country to search.</span>
+              )}
+            </div>
+
+            <ActionWithTip id="library.find">
+              <button className="button primary" type="submit" disabled={!canStart}>
+                <Search size={16} aria-hidden="true" />
+                Find companies
+              </button>
+            </ActionWithTip>
+          </div>
+        </form>
+      )}
+
+      {job && job.status === 'FINDING' && (
+        <section className="panel lead-library-status" aria-live="polite">
+          <Spinner text="Searching the Lead Library…" />
+          <dl className="lead-library-counters">
+            <div>
+              <dt>Files read</dt>
+              <dd>{formatCount(job.files_read)}</dd>
+            </div>
+            <div>
+              <dt>Rows scanned</dt>
+              <dd>{formatCount(job.scanned)}</dd>
+            </div>
+            <div>
+              <dt>Matches</dt>
+              <dd>{formatCount(job.matched)}</dd>
+            </div>
+          </dl>
+          <div className="lead-library-actions">
+            <ActionWithTip id="library.cancel">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!canCancelJob}
+                onClick={() => void cancelJob()}
+              >
+                Cancel
+              </button>
+            </ActionWithTip>
+          </div>
+        </section>
+      )}
+
+      {job && job.status === 'READY' && (
+        <section className="panel lead-library-result">
+          <div className="lead-library-result-head">
+            <h2>Search result for {jobProjectName}</h2>
+            <p className="lead-library-summary">
+              Found <strong>{formatCount(job.fresh)}</strong> new {pluralCompanies(job.fresh)}.{' '}
+              {formatCount(job.already_in_project)} already in this project
+              {job.deleted_before > 0
+                ? ` (${formatCount(job.deleted_before)} deleted before)`
+                : ''}
+              . {formatCount(job.ambiguous)} matched more than one company and were left out.{' '}
+              {formatCount(job.in_other_projects)} in other projects
+              {buildOverlapBreakdown(job) ? `: ${buildOverlapBreakdown(job)}` : ''}.{' '}
+              {formatCount(job.blocked_contacts)}{' '}
+              {job.blocked_contacts === 1 ? 'contact is' : 'contacts are'} on the do-not-email list.
+            </p>
+            <p className="lead-library-expiry muted">
+              This result expires 24 hours after it was found.
+            </p>
+          </div>
+
+          {job.quality && (
+            <div className="lead-library-section">
+              <h3>Quality breakdown</h3>
+              <ul className="lead-library-quality-list">
+                {LIBRARY_QUALITY_OPTIONS.map((opt) => (
+                  <li key={opt.level}>
+                    <span>Quality {opt.level}</span>
+                    <strong>{formatCount(job.quality?.[String(opt.level)] ?? 0)}</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {job.overlap && job.overlap.details.length > 0 && (
+            <div className="lead-library-section">
+              <h3>Companies in other projects</h3>
+              <p className="muted">
+                Companies that are Won, in active sales, or opted out stay excluded even when
+                &ldquo;Include them&rdquo; is on
+                {isManager ? ', unless you tick them individually below.' : '.'}
+              </p>
+              <div className="table-scroll">
+                <table className="lead-library-table">
+                  <thead>
+                    <tr>
+                      {isManager && resultIncludeOverlaps && <th>Include</th>}
+                      <th>Company</th>
+                      <th>Other projects</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {job.overlap.details.map((detail) => {
+                      const key = String(detail.seq);
+                      const anyWon = detail.projects.some((m) => m.won);
+                      const anySales = detail.projects.some((m) => m.active_sales);
+                      const anyOptOut = detail.projects.some((m) => m.opted_out);
+                      return (
+                        <tr key={detail.seq}>
+                          {isManager && resultIncludeOverlaps && (
+                            <td>
+                              {detail.restricted ? (
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Include ${detail.name}`}
+                                  checked={overlapExceptions.includes(key)}
+                                  disabled={busy || readOnly}
+                                  onChange={() => toggleOverlapException(key)}
+                                />
+                              ) : (
+                                <span className="muted">Included</span>
+                              )}
+                            </td>
+                          )}
+                          <td>{detail.name}</td>
+                          <td>
+                            {detail.projects
+                              .map(
+                                (m) =>
+                                  `${m.project}${
+                                    m.stages.length
+                                      ? ` (${m.stages.map(safeStageLabel).join(', ')})`
+                                      : ''
+                                  }`,
+                              )
+                              .join('; ')}
+                          </td>
+                          <td>
+                            <span className="lead-library-badges">
+                              {anyWon && <Badge value="warn">Won</Badge>}
+                              {anySales && <Badge value="warn">Active sales</Badge>}
+                              {anyOptOut && <Badge value="bad">Opted out</Badge>}
+                              {!detail.restricted && <Badge value="neutral">Eligible</Badge>}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="lead-library-section">
+            <h3>Preview (first {formatCount(job.preview?.length ?? 0)})</h3>
+            {job.preview && job.preview.length > 0 ? (
+              <div className="table-scroll">
+                <table className="lead-library-table">
+                  <thead>
+                    <tr>
+                      <th>Company</th>
+                      <th>Country</th>
+                      <th>City</th>
+                      <th>Industry</th>
+                      <th>Quality</th>
+                      <th>Priority</th>
+                      <th>Contact title</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {job.preview.map((row, index) => (
+                      <tr key={`${row.name}-${index}`}>
+                        <td>{row.name}</td>
+                        <td>{row.country}</td>
+                        <td>{row.city || '—'}</td>
+                        <td>{row.industry || '—'}</td>
+                        <td>Q{row.quality}</td>
+                        <td>{row.priority || '—'}</td>
+                        <td>{row.contact_title || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="muted">No matching companies to preview.</p>
+            )}
+          </div>
+
+          <div className="lead-library-cost-box">
+            {job.qualification_estimate ? (
+              job.qualification_estimate.cost_usd !== null ? (
+                <p>
+                  Estimated qualification cost for{' '}
+                  <strong>
+                    {formatCount(job.qualification_estimate.count)}{' '}
+                    {pluralCompanies(job.qualification_estimate.count)}
+                  </strong>{' '}
+                  ({job.qualification_estimate.model}):{' '}
+                  <strong>{formatUsd(job.qualification_estimate.cost_usd)}</strong>. Importing
+                  itself uses no AI.
+                </p>
+              ) : (
+                <p>
+                  Qualification model: <strong>{job.qualification_estimate.model}</strong> (price
+                  not set in Settings → AI cost). Importing itself uses no AI.
+                </p>
+              )
+            ) : (
+              <p>No qualification model is configured yet. Importing itself uses no AI.</p>
+            )}
+          </div>
+
+          <label className="lead-library-choice lead-library-overlap-toggle">
+            <input
+              type="checkbox"
+              checked={resultIncludeOverlaps}
+              disabled={busy || readOnly}
+              onChange={(e) => {
+                setResultIncludeOverlaps(e.target.checked);
+                if (!e.target.checked) setOverlapExceptions([]);
+              }}
+            />
+            <span>
+              Include companies already in another project ({formatCount(job.overlaps)} available)
+            </span>
+          </label>
+
+          <div className="lead-library-actions">
+            <ActionWithTip id="library.add">
+              <button
+                type="button"
+                className="button primary"
+                disabled={busy || readOnly || readyAddableCount === 0}
+                onClick={() => void addMatches()}
+              >
+                Add {formatCount(readyAddableCount)} {pluralCompanies(readyAddableCount)}
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="library.cancel">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!canCancelJob}
+                onClick={() => void cancelJob()}
+              >
+                Cancel
+              </button>
+            </ActionWithTip>
+          </div>
+        </section>
+      )}
+
+      {job && job.status === 'ADDING' && (
+        <section className="panel lead-library-status" aria-live="polite">
+          <Spinner text="Adding companies to the project…" />
+          <dl className="lead-library-counters">
+            <div>
+              <dt>Added so far</dt>
+              <dd>{formatCount(job.added)}</dd>
+            </div>
+            {job.skipped > 0 && (
+              <div>
+                <dt>Skipped</dt>
+                <dd>{formatCount(job.skipped)}</dd>
+              </div>
+            )}
+          </dl>
+        </section>
+      )}
+
+      {job && job.status === 'DONE' && (
+        <section className="panel lead-library-done" aria-live="polite">
+          <div className="lead-library-done-head">
+            <CheckCircle2 size={22} aria-hidden="true" />
+            <h2>
+              Added {formatCount(job.added)} {pluralCompanies(job.added)}
+            </h2>
+          </div>
+          {job.skipped > 0 && (
+            <p className="muted">
+              {formatCount(job.skipped)} {pluralCompanies(job.skipped)} skipped (already present or
+              ineligible).
+            </p>
+          )}
+          <div className="lead-library-actions">
+            <ActionWithTip id="library.view_imported">
+              <a className="button primary" href={leadsJobHref(jobProjectId, job.id)}>
+                View imported companies
+                <ArrowRight size={16} aria-hidden="true" />
+              </a>
+            </ActionWithTip>
+            <ActionWithTip id="library.new_search">
+              <button type="button" className="button secondary" onClick={resetSearch}>
+                <RotateCcw size={15} aria-hidden="true" />
+                Start another search
+              </button>
+            </ActionWithTip>
+          </div>
+        </section>
+      )}
+
+      {job &&
+        (job.status === 'FAILED' || job.status === 'EXPIRED' || job.status === 'CANCELLED') && (
+          <section className="panel lead-library-ended" aria-live="polite">
+            <div className="lead-library-ended-head">
+              {job.status === 'FAILED' ? (
+                <XCircle size={20} aria-hidden="true" />
+              ) : (
+                <AlertTriangle size={20} aria-hidden="true" />
+              )}
+              <h2>
+                {job.status === 'FAILED'
+                  ? 'Import stopped'
+                  : job.status === 'EXPIRED'
+                    ? 'Search result expired'
+                    : 'Search cancelled'}
+              </h2>
+            </div>
+            <p>
+              {job.last_error ||
+                (job.status === 'EXPIRED'
+                  ? 'This result expired 24 hours after it was found.'
+                  : job.status === 'CANCELLED'
+                    ? 'This search was cancelled.'
+                    : 'The Lead Library search failed. Try again.')}
+            </p>
+            {job.added > 0 && (
+              <p>
+                Added {formatCount(job.added)} {pluralCompanies(job.added)} before stopping.{' '}
+                <a className="text-button" href={leadsJobHref(jobProjectId, job.id)}>
+                  View imported companies
+                </a>
+              </p>
+            )}
+            <div className="lead-library-actions">
+              <ActionWithTip id="library.new_search">
+                <button type="button" className="button primary" onClick={resetSearch}>
+                  <RotateCcw size={15} aria-hidden="true" />
+                  Start another search
+                </button>
+              </ActionWithTip>
+            </div>
+          </section>
+        )}
+    </section>
+  );
+}
+
+export default LeadLibrary;

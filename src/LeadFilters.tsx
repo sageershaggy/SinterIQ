@@ -501,6 +501,11 @@ export function LeadFilterChips({
     label: suggestionFilters.leads[facets.focus],
     onRemove: () => onChange({ ...facets, focus: undefined }),
   });
+  if (facets.library_job) chips.push({
+    key: 'library_job',
+    label: 'Lead Library import #' + facets.library_job,
+    onRemove: () => onChange({ ...facets, library_job: undefined }),
+  });
   for (const facet of listFacets)
     for (const value of facets[facet] as string[])
       chips.push({
