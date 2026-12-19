@@ -9,12 +9,12 @@ import { companyContactFields } from './company-contact';
  * original imported value retrievable after research has replaced it on the card.
  */
 
-/** Who set a value: the list import, a person typing it, or research on the company website. */
-export type FieldOrigin = 'import' | 'person' | 'research';
+/** Who set a value: import, manual edit, research or a pattern match on the website. */
+export type FieldOrigin = 'import' | 'person' | 'research' | 'website';
 
 /**
  * Company contact changes record provenance only. Both values stay empty so that erasure
- * never leaves a contact behind in history. Person contact fields are not tracked.
+ * never leaves a contact behind in history. Website finds retain only a safe page path.
  */
 export const trackedFields = [
   'name',
@@ -24,6 +24,9 @@ export const trackedFields = [
   'industry',
   'employee_count',
   ...companyContactFields,
+  'contact_name',
+  'contact_role',
+  'contact_email',
 ] as const;
 export type TrackedField = (typeof trackedFields)[number];
 
@@ -36,7 +39,7 @@ export interface FieldChange {
   origin: FieldOrigin;
   /** For research: the sentence on the company's page that states the value. */
   evidence: string;
-  /** For research: the page that sentence is on. */
+  /** A research citation URL or the safe page path for a website contact. */
   source_url: string;
   changed_at: string;
   changed_by: string;

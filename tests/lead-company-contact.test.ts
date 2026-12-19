@@ -399,6 +399,8 @@ test('fresh and upgraded lead columns default empty, survive reopen and appear i
       )
       .get(pid, id);
   assert.deepEqual(read(), { name, ...blank, contact_status: '' });
+  // Recreate the pre-contact schema, including the absence of phase 7 queue triggers.
+  db.exec('DROP TRIGGER contact_find_added; DROP TRIGGER contact_find_requested; DROP TRIGGER contact_find_cancelled');
   for (const key of [...companyContactFields, 'contact_status'])
     db.exec('ALTER TABLE leads DROP COLUMN ' + key);
   db.close();

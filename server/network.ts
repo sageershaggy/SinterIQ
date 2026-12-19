@@ -347,6 +347,8 @@ export async function fetchWebsite(
     timeout?: number;
     maxContentLength?: number;
     includeHtml?: boolean;
+    /** A short contact card can have a mailto: or tel: link and almost no visible text. */
+    allowShortPage?: boolean;
     allowUrl?: (url: URL) => boolean | Promise<boolean>;
   } = {},
 ): Promise<WebsitePage> {
@@ -373,7 +375,7 @@ export async function fetchWebsite(
       'This URL does not serve a readable web page. Upload documents through the source library.',
     );
   const text = websiteText(response.text);
-  if (text.length < 80)
+  if (text.length < 80 && !options.allowShortPage)
     throw new HttpError(
       422,
       'The page has too little readable text. Paste its content or upload a document.',

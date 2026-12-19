@@ -221,7 +221,7 @@ const countryAliases = [
 /** The facts a qualification leans on — the same test as the NEEDS_RESEARCH view. */
 export const missingDetailsSql = "(l.website='' OR l.industry='' OR (l.city='' AND l.country=''))";
 /** Primary and additional saved contact channels, scoped to the same company. */
-export const hasChannelSql = `(trim(l.contact_email)<>'' OR trim(l.contact_phone)<>'' OR EXISTS (
+export const hasChannelSql = `(trim(l.contact_email)<>'' OR trim(l.contact_phone)<>'' OR trim(l.company_email)<>'' OR trim(l.company_phone)<>'' OR EXISTS (
   SELECT 1 FROM lead_contacts lc WHERE lc.project_id=l.project_id AND lc.lead_id=l.id
     AND (trim(lc.email)<>'' OR trim(lc.phone)<>'')
 ))`;
@@ -432,6 +432,8 @@ export function facetWhere(
             ),
           ]
         : []),
+      ...(input.contact_email.includes('find_contact') ? ["l.contact_status IN ('FINDING','NEEDS_AI')"] : []),
+      ...(input.contact_email.includes('check_queue') ? ["l.contact_status NOT IN ('FINDING','NEEDS_AI')"] : []),
       ...(input.contact_email.includes('any_channel') ? [hasChannelSql] : []),
       ...(input.contact_email.includes('no_channel') ? ['NOT ' + hasChannelSql] : []),
     ]);

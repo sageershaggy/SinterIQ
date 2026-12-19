@@ -35,6 +35,7 @@ export const pageHelp = {
     short: 'Your daily priorities, due calls, replies, tasks, and recent company changes.',
     what: 'Today brings together the companies, replies, calls, and tasks that need your attention right now in the selected project. It updates as you work so you can start your day in one place.',
     how: [
+      'Companies waiting for website contacts appear in Find contact on the Companies page. The check list leaves them out.',
       'Start with the top priority cards for replies, hand-offs, or companies waiting for a check.',
       'Open a company from its name to review details and available actions.',
       'Check the recent website changes list to spot fresh reasons to reach out.',
@@ -105,6 +106,7 @@ export const pageHelp = {
     how: [
       'Start with your current view or choose a saved view. BDAs start with their own companies.',
       'Use Search and Filters to narrow by stage, owner, fit score, channel, email availability, or days without activity.',
+      'Select Find contact to see website-only imports. Needs AI explains why the website search found no usable email or phone. No AI runs automatically.',
       'Managers and BDAs can also upload a list or use Find online.',
       'Select companies, qualify new imports or use Import and qualify in Discovery. Review the AI estimate and monthly budget. If prompted, enter the six-digit code from your account email within 10 minutes. Follow progress or stop checks from Analysis running.',
     ],
@@ -502,7 +504,7 @@ export const pageHelp = {
   review: {
     title: 'Review queue',
     short: 'Review assigned companies and checks that may need attention.',
-    what: 'This queue includes assigned companies, unreviewed results and outdated checks. Companies marked Not a fit are left out.',
+    what: 'This queue includes assigned companies, unreviewed results and outdated checks. Companies marked Not a fit and those still in Find contact are left out.',
     how: [
       'Open each company from the queue to inspect its findings and evidence.',
       'Verify the website evidence and confirm whether it meets your published rules.',
@@ -820,6 +822,7 @@ export const pageHelp = {
     what: 'Profile brings together company research, contacts, brand, deals and where the company came from. DNA answers can draw on company notes and team comments.',
     how: [
       'Review contacts and buying roles. Email addresses and phone numbers stay hidden until qualification.',
+      'Website contacts show the page where each detail was found. If the search failed, Contact search explains why.',
       'Check the sources behind DNA answers and review website changes.',
       'Managers and BDAs should choose the brand before the first email attempt locks it.',
     ],
@@ -1083,6 +1086,7 @@ export const pageHelp = {
     short: 'Connect a shared Google Drive folder and check the company catalog.',
     what: 'Managers can check the files and company counts in a read-only Google Drive folder. Refreshing the catalog leaves your projects unchanged.',
     how: [
+      'Set the Find contact limit for all projects. The default is 200 sites per hour. Set it to 0 to pause new reads. A domain is reused for 30 days.',
       'Share only the library folder with the service account as a Viewer.',
       'Upload the service folders first and manifest.json last.',
       'Paste the service account JSON key and folder link, then select Connect.',

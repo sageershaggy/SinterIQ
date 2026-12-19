@@ -6,6 +6,7 @@ export interface LibrarySummary {
 }
 
 export interface LibrarySettings {
+  contact_sites_per_hour: number;
   connected: boolean;
   service_account_email: string;
   drive_folder_id: string;

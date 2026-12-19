@@ -487,6 +487,7 @@ export interface GuardedCompanyFetchOptions {
   maxBytes?: number;
   maxContentLength?: number;
   includeHtml?: boolean;
+  allowShortPage?: boolean;
 }
 
 export interface GuardedCompanyFetch {
@@ -573,6 +574,7 @@ export async function createGuardedCompanyFetch(
         ? { maxContentLength: options.maxContentLength }
         : {}),
       ...(options.includeHtml ? { includeHtml: true } : {}),
+      ...(options.allowShortPage ? { allowShortPage: true } : {}),
       allowUrl: target => (!allowRedirect || allowRedirect(target)) && allowed(target),
     });
     // Re-check final URL after any redirects (also guards custom test fetch stubs).

@@ -369,7 +369,7 @@ export function citationSupports(field: ResearchableField, value: string, quote:
 }
 
 /** Pages that prove only that a domain exists, never that it is this company. */
-const notACompanySite =
+export const notACompanySite =
   /(is for sale|buy this domain|domain (is )?(for sale|parked)|this domain may be for sale|hugedomains|sedo\.com|dan\.com|afternic|godaddy|domain broker|under construction|coming soon|website is being (built|updated)|parked (free )?(of charge|by))/i;
 /**
  * The page that answered has to be the domain we guessed. Redirects are followed, so a

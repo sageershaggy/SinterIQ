@@ -126,6 +126,8 @@ const fixed = {
   })),
   lead_status: leadStatuses.map((value) => ({ value, label: leadStatusLabels[value] })),
   contact_email: [
+    { value: 'find_contact', label: 'Find contact' },
+    { value: 'check_queue', label: 'Outside Find contact' },
     { value: 'present', label: 'Primary email present' },
     { value: 'missing', label: 'No primary email' },
     { value: 'any_channel', label: 'Has an email or phone' },

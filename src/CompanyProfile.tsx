@@ -117,7 +117,7 @@ export function CompanyProfile({
       <div className="company-profile-main" data-profile-section="contacts">
         {error && <Alert>{error}</Alert>}
 
-        <CompanyContactPanel lead={lead} onEdit={writable ? onEditDetails : undefined} />
+        <CompanyContactPanel lead={lead} history={profile?.history} onEdit={writable ? onEditDetails : undefined} />
         <RelatedContacts
           key={'contacts:' + base}
           contacts={profile?.contacts ?? []}

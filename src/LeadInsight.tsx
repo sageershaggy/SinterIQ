@@ -1,3 +1,4 @@
+import { ContactSource } from './CompanyContact';
 import { TipButton } from './ui/InfoTip';
 import { type ComponentProps, useId, useState, type ReactNode } from 'react';
 import {
@@ -701,7 +702,9 @@ export function ContactsCard({
         <div className="contact-row is-primary">
           <div className="contact-main">
             <strong>{lead.contact_name || 'Primary contact'}</strong>
+            {lead.contact_name && <ContactSource history={profile?.history} field="contact_name" />}
             <small>{lead.contact_role || 'Role not recorded'}</small>
+            {lead.contact_role && <ContactSource history={profile?.history} field="contact_role" />}
             <span className="contact-tag">On the record</span>
           </div>
           <div className="contact-channels">
@@ -718,6 +721,7 @@ export function ContactsCard({
                     {lead.contact_email}
                   </a>
                 )}
+                {lead.contact_email && <ContactSource history={profile?.history} field="contact_email" />}
                 {lead.contact_phone && (
                   <a href={'tel:' + lead.contact_phone.replace(/[^\d+]/g, '')}>
                     <Phone size={13} />
