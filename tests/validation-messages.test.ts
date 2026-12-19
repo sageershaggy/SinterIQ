@@ -48,6 +48,39 @@ test('Provider failures keep status and schema details out of public messages', 
   assert.doesNotMatch(error.message, /service_fit|JSON/);
 });
 
+test('provider quota and rate failures use only safe error codes and fixed advice', async (t) => {
+  const logs = t.mock.method(console, 'error', (..._args: unknown[]) => {});
+  const quota = "The provider account has reached its usage limit or is out of credits. Raise the limit in the provider's billing settings.";
+  const rate = 'Too many requests to the provider right now. Try again in a minute.';
+  for (const [status, code, reason] of [
+    [402, undefined, quota],
+    [429, 'insufficient_quota', quota],
+    [429, 'rate_limit_exceeded', rate],
+    [429, undefined, rate],
+    [429, 'private value', rate],
+  ] as const) {
+    const error = providerFailure('AI analysis', status, code);
+    assert.equal(error.message, 'AI analysis failed. ' + reason);
+    const suffix = code && code !== 'private value' ? [code] : [];
+    assert.deepEqual(logs.mock.calls.at(-1)?.arguments, ['[provider]', 'AI analysis', status, ...suffix]);
+  }
+  for (const [text, reason] of [
+    ['{"error":{"code":"insufficient_quota","message":"private value"}}', quota],
+    ['{"error":{"code":429,"type":"insufficient_quota"}}', quota],
+    ['{"error":{"type":"rate_limit_exceeded","message":"insufficient_quota"}}', rate],
+    ['{"error":{"code":"private value"}}', rate],
+    ['private value', rate],
+  ]) {
+    const search = createWebSearch(async () => ({
+      status: 429, text, url: 'https://example.org', contentType: 'application/json',
+    }));
+    await assert.rejects(search({ query: 'private value', apiKey: 'fixture' }), {
+      message: 'Web search failed. ' + reason,
+    });
+  }
+  assert.doesNotMatch(JSON.stringify(logs.mock.calls.map((call) => call.arguments)), /private value/);
+});
+
 test('Search connection failures keep socket codes in logs without quoting the request', async (t) => {
   const logs = t.mock.method(console, 'error', (..._args: unknown[]) => {});
   const search = createWebSearch(async () => {

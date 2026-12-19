@@ -1,6 +1,6 @@
 import { traceProviderUsage } from './operations';
 import { z } from 'zod';
-import { HttpError, providerConnectionError, providerFailure } from './validation';
+import { HttpError, providerConnectionError, providerErrorCode, providerFailure } from './validation';
 import { publicRequest } from './network';
 
 const OPENROUTER_DECISIONS = 'https://openrouter.ai/api/alpha/decisions';
@@ -84,7 +84,7 @@ export async function createDecision(options: {
     }),
   }).catch(providerConnectionError);
   if (response.status < 200 || response.status >= 300)
-    throw providerFailure('Quick decision', response.status);
+    throw providerFailure('Quick decision', response.status, providerErrorCode(response.text));
   let parsed: unknown;
   try {
     parsed = JSON.parse(response.text);

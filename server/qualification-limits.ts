@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { qualificationSample } from '../shared/cost-planner';
 import {
   maxJobLeadIds,
+  missingQualificationPrice,
   type QualificationEstimate,
   type QualificationLimits,
 } from '../shared/qualification-jobs';
@@ -66,6 +67,18 @@ export function installQualificationLimits(app: Express, db: DB) {
 
 export class QualificationStop extends HttpError {}
 
+export function requireQualificationPrice(
+  db: DB,
+  model: string,
+  bulk = false,
+  limit = qualificationLimits(db).monthly_limit_usd,
+) {
+  const prices = getAiPriceTable(db);
+  if ((bulk || limit !== null) && !Object.hasOwn(prices, model))
+    throw new QualificationStop(409, missingQualificationPrice(model));
+  return prices;
+}
+
 export function requireActiveProject(db: DB, projectId: number) {
   if (!db.prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL').get(projectId))
     throw new QualificationStop(409, 'Project was archived or removed.');
@@ -88,10 +101,10 @@ function remainingMicros(db: DB, limit: number | null, month: string) {
 const signingKey = randomBytes(32);
 export const reviewEstimate = 'Review the new qualification estimate and confirm again.';
 
-export function qualificationPricing(db: DB, config: AiConfig) {
+export function qualificationPricing(db: DB, config: AiConfig, prices = getAiPriceTable(db)) {
   const { provider, preset, base_url, model } = config;
   return createHash('sha256')
-    .update(JSON.stringify([provider, preset, base_url, model, getAiPriceTable(db)[model]]))
+    .update(JSON.stringify([provider, preset, base_url, model, prices[model]]))
     .digest('hex');
 }
 
@@ -146,10 +159,11 @@ export function qualificationEstimate(
 ): QualificationEstimate {
   const { model } = config;
   const limits = qualificationLimits(db);
+  const prices = requireQualificationPrice(db, model, count > 1, limits.monthly_limit_usd);
   const remaining = remainingMicros(db, limits.monthly_limit_usd, currentUsageMonth());
   const input = qualificationSample.input * count;
   const output = qualificationSample.output * count;
-  const micros = computeCostMicros(input, output, model, getAiPriceTable(db));
+  const micros = computeCostMicros(input, output, model, prices);
   return {
     model,
     tokens: input + output,
@@ -163,7 +177,7 @@ export function qualificationEstimate(
           user.id,
           projectId,
           digest,
-          qualificationPricing(db, config),
+          qualificationPricing(db, config, prices),
           Date.now() + 5 * 60_000,
         )
       : '',
@@ -211,10 +225,12 @@ export function budgetedQualification(
     const reserve = db.transaction((previous?: number) => {
       if (previous) db.prepare('DELETE FROM qualification_reservations WHERE id=?').run(previous);
       requireQualificationBudget(db, projectId);
-      if (pricing && pricing !== qualificationPricing(db, config))
+      const limit = qualificationLimits(db).monthly_limit_usd;
+      // Only multi-company jobs carry a pricing fingerprint.
+      const prices = requireQualificationPrice(db, config.model, !!pricing, limit);
+      if (pricing && pricing !== qualificationPricing(db, config, prices))
         throw new QualificationStop(409, reviewEstimate);
       const month = currentUsageMonth();
-      const prices = getAiPriceTable(db);
       const estimate =
         computeCostMicros(
           qualificationSample.input,
@@ -222,7 +238,6 @@ export function budgetedQualification(
           config.model,
           prices,
         ) ?? 0;
-      const limit = qualificationLimits(db).monthly_limit_usd;
       const left = remainingMicros(db, limit, month) ?? Infinity;
       // A final call can use the last fraction of an estimate, but never share it.
       if (left === 0 || (left < estimate && heldMicros(db, month) > 0))

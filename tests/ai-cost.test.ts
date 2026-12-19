@@ -9,6 +9,7 @@ import { now, type DB } from '../server/database';
 import { budgetedQualification } from '../server/qualification-limits';
 import type { AiConfig, Generate } from '../server/ai';
 import {
+  getAiPriceTable,
   installAiCostSchema,
   qualificationSpendMicros,
   meteredGenerate,
@@ -324,9 +325,18 @@ test('5. PUT /api/settings/ai-cost/prices enforces adminOnly, validates limits, 
   t.after(() => fx.cleanup());
   const { adminReq, bdaReq, salesReq } = await setupUsers(fx.app);
 
-  // Default price table is empty (no default prices shipped)
+  // Settings keeps editable entries separate from the standard rates.
   const initial = await adminReq('get', '/settings/ai-cost/prices').expect(200);
-  assert.deepEqual(initial.body, { prices: {} });
+  const sol = { in_per_m: 2, out_per_m: 10 };
+  const luna = { in_per_m: 0.1, out_per_m: 0.5 };
+  const built_in = {
+    'gpt-6-sol': sol,
+    'openai/gpt-6-sol': sol,
+    'gpt-6-luna': luna,
+    'openai/gpt-6-luna': luna,
+  };
+  assert.deepEqual(initial.body, { prices: {}, built_in });
+  assert.deepEqual(getAiPriceTable(fx.db), built_in);
 
   // 403 for researcher and sales on both GET and PUT
   await bdaReq('get', '/settings/ai-cost/prices').expect(403);
@@ -360,6 +370,7 @@ test('5. PUT /api/settings/ai-cost/prices enforces adminOnly, validates limits, 
 
   // 200 for a valid table
   const good = {
+    'gpt-6-sol': { in_per_m: 0, out_per_m: 7 },
     'gemini-2.5-flash': { in_per_m: 0.3, out_per_m: 2.5 },
     'gpt-4.1-mini': { in_per_m: 0.4, out_per_m: 1.6 },
   };
@@ -367,7 +378,8 @@ test('5. PUT /api/settings/ai-cost/prices enforces adminOnly, validates limits, 
   assert.deepEqual(saved.body, { prices: good });
 
   const reloaded = await adminReq('get', '/settings/ai-cost/prices').expect(200);
-  assert.deepEqual(reloaded.body, { prices: good });
+  assert.deepEqual(reloaded.body, { prices: good, built_in });
+  assert.deepEqual(getAiPriceTable(fx.db), { ...built_in, ...good });
 
   // Audit row exists and its detail contains no number
   const auditRow = fx.db
@@ -692,6 +704,37 @@ test('11. Existing AI features record usage events (training_analysis, research,
   assert.ok(features.includes('reply_classification'), `Expected reply_classification in ${features}`);
 });
 
+test('built-in backfill prices only known usage and skips saved models, even on restart', async (t) => {
+  const fx = makeFixture();
+  t.after(() => fx.cleanup());
+  const { db } = fx;
+  const { adminReq } = await setupUsers(fx.app);
+  const project = await createTrainedProject(adminReq, db, 'Built-in rates', 'Pumps');
+  const lead = await createLead(adminReq, project, 'Historical Pumps');
+  saveAiPriceTable(db, { 'gpt-6-sol': { in_per_m: 3, out_per_m: 12 } });
+  db.exec("DELETE FROM meta WHERE key='ai_builtin_prices_v1'");
+  const run = db.prepare(`INSERT INTO qualification_runs
+    (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,
+     provider,model,created_at,created_by,input_tokens,output_tokens)
+    VALUES (?,?,1,1,'{}','[]','openai_compatible',?,'2026-10-01','Manager',2000,500)`);
+  for (const model of ['gpt-6-sol', 'openai/gpt-6-sol', 'gpt-6-luna', 'unknown']) {
+    run.run(project, lead, model);
+    recordAiUsage(db, { projectId: project, feature: 'drafts', model, inputTokens: 2000,
+      outputTokens: 500, costMicros: null });
+  }
+  recordAiUsage(db, { projectId: project, feature: 'dna', model: 'openai/gpt-6-luna', inputTokens: 1 });
+  recordAiUsage(db, { projectId: project, feature: 'video', model: 'gpt-6-luna',
+    inputTokens: 1, outputTokens: 1, costMicros: 42 });
+  installAiCostSchema(db);
+  saveAiPriceTable(db, {});
+  installAiCostSchema(db);
+  assert.equal(qualificationSpendMicros(db, '2026-10'), 9000 + 450);
+  assert.deepEqual(db.prepare('SELECT cost_micros,cost_source FROM ai_usage_events ORDER BY id').raw().all(), [
+    [null, 'none'], [9000, 'price_table'], [450, 'price_table'], [null, 'none'],
+    [null, 'none'], [42, 'manual'],
+  ]);
+});
+
 test('ledger adopts historical charges once and a provider retry cannot reuse spent money', async (t) => {
   const fx = makeFixture();
   t.after(() => fx.cleanup());
@@ -702,7 +745,7 @@ test('ledger adopts historical charges once and a provider retry cannot reuse sp
   const month = now().slice(0, 7);
   saveAiPriceTable(db, { [sampleConfig.model]: { in_per_m: 1, out_per_m: 2 } });
   // Simulate the database just before the ledger migration.
-  db.exec("DELETE FROM meta WHERE key='qualification_charges_v1'");
+  db.exec("DELETE FROM meta WHERE key IN ('qualification_charges_v1','ai_builtin_prices_v1')");
   db.prepare(
     `INSERT INTO qualification_runs
     (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,
@@ -710,12 +753,19 @@ test('ledger adopts historical charges once and a provider retry cannot reuse sp
     VALUES (?,?,1,1,'{}','[]','gemini',?,?,'Manager',2000,500)`,
   ).run(projectId, leadId, sampleConfig.model, now());
   db.prepare(
+    `INSERT INTO qualification_runs
+    (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,
+     provider,model,created_at,created_by,input_tokens,output_tokens)
+    VALUES (?,?,1,1,'{}','[]','openai_compatible','gpt-6-sol','2025-01-01','Manager',2000,500)`,
+  ).run(projectId, leadId);
+  db.prepare(
     `INSERT INTO ai_usage_events(month,feature,cost_micros,created_at)
     VALUES (?,'qualification',1000,?)`,
   ).run(month, now());
   installAiCostSchema(db);
   installAiCostSchema(db);
   assert.equal(qualificationSpendMicros(db, month), 4000);
+  assert.equal(qualificationSpendMicros(db, '2025-01'), 9000);
   await adminReq('put', '/settings/qualification-limits', {
     bda_batch_size: 10,
     bda_hourly_cap: 10,

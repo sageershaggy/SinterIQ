@@ -1,4 +1,4 @@
-import { reserveCompanyCheck } from './qualification-limits';
+import { requireQualificationPrice, reserveCompanyCheck } from './qualification-limits';
 import { aiConfigForTask } from './ai-task-config';
 import { providerPrivacy, screenDraftInput } from './email-projection';
 import { staticInstruction } from './inspection-prompts';
@@ -912,7 +912,10 @@ export function createDnaRunner(deps: DnaRouteDeps) {
       if (!config.api_key && !deps.hasFakeAi) {
         throw new HttpError(409, 'Configure an AI provider in Settings before running analysis.');
       }
-      if (forQualification) reserveCompanyCheck(db, user);
+      if (forQualification) {
+        requireQualificationPrice(db, aiConfigForTask(db, secrets, 'qualification').model);
+        reserveCompanyCheck(db, user);
+      }
       const collectOpts: CollectSourcesOptions = {
         fetchWebsite: deps.fetchWebsite,
         fetchText: deps.fetchText,

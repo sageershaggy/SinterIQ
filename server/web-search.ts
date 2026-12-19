@@ -1,6 +1,6 @@
 import { traceProviderUsage } from './operations';
 import { publicRequest } from './network';
-import { HttpError, providerConnectionError, providerFailure } from './validation';
+import { HttpError, providerConnectionError, providerErrorCode, providerFailure } from './validation';
 
 /**
  * Web search for lead research, through OpenRouter's web plugin.
@@ -95,9 +95,8 @@ export function createWebSearch(request: typeof publicRequest = publicRequest): 
         temperature: 0,
       }),
     }).catch(providerConnectionError);
-    // The status only: a provider's own error text can quote the request.
     if (response.status < 200 || response.status >= 300)
-      throw providerFailure('Web search', response.status);
+      throw providerFailure('Web search', response.status, providerErrorCode(response.text));
     let parsed: unknown;
     try {
       parsed = JSON.parse(response.text);

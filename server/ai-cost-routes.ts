@@ -5,7 +5,8 @@ import type { Project, User } from '../shared/types';
 import {
   aiCostSummary,
   costForLead,
-  getAiPriceTable,
+  builtInPrices,
+  getSavedAiPriceTable,
   recordAiUsage,
   saveAiPriceTable,
 } from './ai-cost';
@@ -89,7 +90,7 @@ export function installAiCostRoutes(
   });
 
   app.get('/api/settings/ai-cost/prices', adminOnly, (_req, res) => {
-    res.json({ prices: getAiPriceTable(db) });
+    res.json({ prices: getSavedAiPriceTable(db), built_in: builtInPrices });
   });
 
   app.put('/api/settings/ai-cost/prices', adminOnly, (req, res) => {

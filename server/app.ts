@@ -67,6 +67,7 @@ import { installProjectDeletion } from './project-delete';
 import {
   installQualificationLimits,
   requireQualificationBudget,
+  requireQualificationPrice,
   budgetedQualification,
   requireActiveProject,
   reserveCompanyCheck,
@@ -2625,6 +2626,7 @@ export function createApp(options: {
       const config = aiConfigForTask(db, secrets, 'qualification');
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
+      requireQualificationPrice(db, config.model, !!pricing);
       const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
       const usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
       if (starter) reserveCompanyCheck(db, starter);
