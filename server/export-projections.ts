@@ -1,5 +1,6 @@
 // Deliberate projections. Future columns do not become downloadable by default.
 export const exportedTables: Readonly<Record<string, string>> = {
+  lead_library_ledger: 'company_id,lead_id,project_id,job_id,added_at',
   approved_answers: 'id,project_id,brand_id,owner_id,question,answer,tags,status,revision',
   training_flags: 'project_id,rule_number,rule_hash',
   accounts:
@@ -153,6 +154,10 @@ export const exportedTables: Readonly<Record<string, string>> = {
 export const omittedTables: Readonly<Record<string, string>> = {
   lead_library_config: 'Encrypted Google Drive service account credentials',
   lead_library_files: 'Lead Library catalog rebuilt from Drive',
+  lead_library_jobs: 'Temporary import filters, progress and file positions',
+  lead_library_candidates: 'Uncommitted library rows with contact details',
+  lead_library_usage: 'Internal daily import allowance accounting',
+  lead_library_cursors: 'Private Drive file IDs and resume positions',
   calendar_config: 'Encrypted calendar app credentials',
   calendar_connections: 'Private calendar tokens',
   calendar_states: 'Session-bound OAuth state and PKCE verifiers',

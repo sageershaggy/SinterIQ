@@ -83,6 +83,7 @@ function requiresManager(method: Method, path: string) {
       ].includes(path.slice('/api/settings/'.length))
     );
   }
+  if (path === '/api/lead-library/catalog' && !write) return false;
   if (/^\/api\/(admin|users|mailboxes|lead-library)(\/|$)/.test(path)) return true;
   if (/^\/api\/workspace(\/|$)/.test(path)) {
     return (
@@ -591,6 +592,15 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     'put /api/settings/slack': { bot_token: 'fixture', signing_secret: 'fixture' },
     'put /api/settings/audits': { weekly_cap: 10, stage_enabled: false },
     'put /api/settings/guide-book': { enabled: true },
+    'put /api/lead-library/settings/daily-cap': { lead_library_bda_daily_cap: 5000 },
+    'post /lead-library/jobs': {
+      service: 'Synthetic',
+      countries: ['ae'],
+      contact: 'with',
+      quality: [1],
+      priority: ['A'],
+      target: 1,
+    },
     'put /api/settings/whatsapp': { enabled: false },
     'put /api/settings/working-hours': {
       time_zone: 'UTC',
@@ -941,6 +951,7 @@ const bdaDenied = methods([
   'GET /sales',
 ]);
 const salesDenied = methods([
+  'GET /api/lead-library/catalog',
   'GET /api/me/daily-progress',
   'POST /assistant/actions/:id/cancel',
   'POST /assistant/actions/:id/confirm',
@@ -962,6 +973,8 @@ const viewDenied = methods([
 // Probes for missing child records, disabled integrations, workflow prerequisites
 // and invalid input have one specific expected error. New routes default to success.
 const missingRecord = methods([
+  'GET /lead-library/jobs/:id',
+  'POST /lead-library/jobs/:id/cancel',
   'GET /api/admin/request-history/:projectId/:traceId/operations',
   'GET /api/guides/:phase',
   'GET /api/guides/:phase/:file',
@@ -1027,6 +1040,7 @@ const missingRecord = methods([
   'GET /website-forms/:formId/snippet',
 ]);
 const prerequisite = methods([
+  'POST /lead-library/jobs',
   'POST /api/lead-library/refresh',
   'POST /api/account/calendar/connect',
   'PUT /api/account/slack',
