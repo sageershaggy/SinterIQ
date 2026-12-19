@@ -24,10 +24,14 @@ export const findRequest = z
       .max(3),
     text: z.object({ city: text, industry: text }).strict().prefault({}),
     target: z.int().min(1).max(5000),
+    lane: z.string().trim().min(1).max(40).nullable().optional(),
+    channel: z.string().trim().min(1).max(40).nullable().optional(),
+    assign_to: z.int().positive().nullable().optional(),
+    assign_mode: z.literal('even').optional(),
     include_overlaps: z.boolean().default(false),
   })
   .strict();
-type Filters = z.infer<typeof findRequest>;
+export type Filters = z.infer<typeof findRequest>;
 type Starter = Pick<User, 'id' | 'role'>;
 
 export function planFiles(db: DB, filters: Filters) {
@@ -109,7 +113,12 @@ type Match = Position & { company: string; domain: string; row: CandidateRow; ke
 
 // Retain IDs internally so an overlap through both keys counts once and visibility can
 // be checked against the actual viewer again on every poll. Never return this map.
-function otherProjects(db: DB, starter: Starter, project: number, batch: Match[]) {
+export function otherProjects(
+  db: DB,
+  starter: Starter,
+  project: number,
+  batch: Pick<Match, 'company' | 'domain'>[],
+) {
   const domains = batch.map((m) => m.domain).filter(Boolean);
   const visible = findCrossProjectDomains(db, starter, project, domains);
   const byDomain = new Map<string, Set<number>>();
@@ -144,7 +153,7 @@ function otherProjects(db: DB, starter: Starter, project: number, batch: Match[]
       )
       .all(project, JSON.stringify(batch.map((m) => m.company))),
   );
-  return (m: Match) => [
+  return (m: Pick<Match, 'company' | 'domain'>) => [
     ...new Set([...(byDomain.get(m.domain) ?? []), ...(byCompany.get(m.company) ?? [])]),
   ];
 }

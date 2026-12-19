@@ -1639,6 +1639,9 @@ export function executeMerge(
       drop.id,
       project.id,
     );
+    db.prepare('UPDATE lead_library_ledger SET lead_id=? WHERE project_id=? AND lead_id=?').run(
+      keep.id, project.id, drop.id,
+    );
     db.prepare('DELETE FROM leads WHERE id=? AND project_id=?').run(drop.id, project.id);
 
     // 12. Verify foreign key integrity before committing.

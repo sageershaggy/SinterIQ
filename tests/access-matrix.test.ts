@@ -975,6 +975,7 @@ const viewDenied = methods([
 const missingRecord = methods([
   'GET /lead-library/jobs/:id',
   'POST /lead-library/jobs/:id/cancel',
+  'POST /lead-library/jobs/:id/add',
   'GET /api/admin/request-history/:projectId/:traceId/operations',
   'GET /api/guides/:phase',
   'GET /api/guides/:phase/:file',
