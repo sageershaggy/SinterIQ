@@ -8,6 +8,7 @@ const pages: Record<ProjectChildView | 'today', string> = {
   today: '/today',
   overview: '',
   leads: '/leads?page_size=1',
+  'lead-library': 'lead-library/catalog',
   review: '/leads?status=REVIEW_QUEUE&page_size=1',
   campaigns: '/campaigns',
   signals: '/signals',
@@ -192,7 +193,10 @@ export async function smoke(env = process.env, print = console.log) {
     for (const [view, route] of Object.entries(pages)) {
       const label =
         view === 'check-outcomes' ? 'Check outcomes' : pageTitles[view as keyof typeof pages];
-      reads.set(label, 'projects/' + projectId + route);
+      reads.set(
+        label,
+        route === '' || route.startsWith('/') ? 'projects/' + projectId + route : route,
+      );
     }
   }
   for (const [label, path] of reads) {

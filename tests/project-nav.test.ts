@@ -56,6 +56,7 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
     adminProject.items.map((item) => [item.id, item.label, item.badge ?? null]),
     [
       ['leads', 'Companies', null],
+      ['lead-library', 'Lead Library', null],
       ['campaigns', 'Campaigns', null],
       ['signals', 'Signals', null],
       ['pipeline', 'Pipeline', null],
@@ -74,6 +75,7 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
     researcherProject.items.map((item) => [item.id, item.label, item.badge ?? null]),
     [
       ['leads', 'Companies', null],
+      ['lead-library', 'Lead Library', null],
       ['campaigns', 'Campaigns', null],
       ['signals', 'Signals', null],
       ['pipeline', 'Pipeline', null],
@@ -131,6 +133,7 @@ test('visibleNavGroups returns exact v2 workspace, project and More items in ord
     ['overview', 'campaigns', 'answers'],
   );
   for (const forbidden of [
+    'lead-library',
     'review',
     'signals',
     'funnels',
@@ -219,6 +222,7 @@ test('switchProjectHash keeps current page when allowed for the role, otherwise 
   for (const view of [
     'today',
     'leads',
+    'lead-library',
     'campaigns',
     'signals',
     'pipeline',
@@ -238,6 +242,7 @@ test('switchProjectHash keeps current page when allowed for the role, otherwise 
   for (const view of [
     'today',
     'leads',
+    'lead-library',
     'campaigns',
     'signals',
     'pipeline',
@@ -268,6 +273,7 @@ test('switchProjectHash keeps current page when allowed for the role, otherwise 
   assert.equal(switchProjectHash(7, 'mailbox', 'researcher'), 'projects/7/leads');
   assert.equal(switchProjectHash(7, 'sales', 'researcher'), 'projects/7/leads');
   for (const hidden of [
+    'lead-library',
     'review',
     'signals',
     'funnels',
