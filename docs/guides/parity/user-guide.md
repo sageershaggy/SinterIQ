@@ -19,6 +19,7 @@ Every feature below is wired into IMT screens and navigation:
 - **Assistant & coaching:** **Start my day** (with Manager warnings and due tasks), **Ask IMT** numbers questions, **Confirm** cards and **Proposed changes**, **Email help** and reply triage, **Find companies like this**, **Fill missing details**, **Training coach**, **Practice a call**, **Approved answers**, thumbs feedback, **Assistant quality**, and **Prepare for this call** / **Why contact this company now?** briefs.
 - **Integrations & safety:** automatic reply unsubscribe blocking and **Real-time alert webhooks**, **Add to calendar** `.ics` invites on **Sales leads**, **Calls**, and the company **Sales** panel, one-way **Google** / **Microsoft** calendar sync, **Slack** alerts and `/imt`, **Company status in Chrome**, and **Audit history**.
 - **Lead flow & reports:** **Assignment rules**, **Duplicates** (plus `Also in <Project>` warnings), **Inquiries** inbox (plus `Contacted us again` badges and 4-hour overdue escalation), **Website forms** with **UTM tags**, and **Do our checks find good customers?**.
+- **AI qualification guard rails & clearer SMTP errors:** cost confirmation dialogs before every bulk AI qualification run, configurable BDA batch size and rolling hourly cap, Manager-only large/project-wide runs, optional monthly USD qualification limit with Manager alerts, **Model prices** in **Settings → AI → AI cost**, and plain-English SMTP error messages in **System email** and **Mailboxes**.
 
 ## Rules that apply to every role
 
@@ -589,6 +590,54 @@ Gives you a short, cited one-company brief before a booked call (**Prepare for t
 - **Why contact this company now?** is refused for companies already past `Qualified` (for example `Contacted` or `Replied`) or archived.
 - You cannot generate a brief while using **View as** or inside an archived project.
 
+## 21. Bulk AI qualification guard rails and clearer SMTP email errors
+
+### What it is for
+
+Shows an upfront token and dollar estimate before every bulk AI qualification job, lets Managers cap BDA batch sizes, BDA rolling hourly checks, and workspace monthly AI qualification spending, and explains failed SMTP sends in plain English without leaking credentials.
+
+### Where to find it
+
+- **Bulk qualification confirmation dialog** (appears before every bulk AI check):
+  - **Project → Companies:** select companies and click **Run AI qualification** (**Run AI qualification** dialog → **Start checks**).
+  - **Upload a database** (**Companies** or **Today**): after importing, click **Qualify imported leads** (**Run AI qualification** dialog → **Start checks**).
+  - **Discover companies** (**Companies → Add companies → Find online** or **Today**): select candidates and click **Import & qualify (`<N>`)** (**Import and qualify** dialog → **Import and start checks**).
+  - **Project → Signals:** select signals and click **Accept & qualify selected** (**Accept and qualify** dialog → **Accept and start checks**).
+  - **Project → Training** (and the **Companies** requalification banner, Manager only): click **Requalify `<N>` leads**, **Requalify now**, or **Requalify every lead…** (**Requalify leads** dialog → **Requalify `<N>` leads**).
+- **Qualification limits:** **Workspace → Settings → Sales process → Qualification** (`#settings?section=qualification`, card **AI qualification limits**).
+- **Model prices:** **Workspace → Settings → AI → AI cost** (`#settings?section=ai-cost`, **Model prices** section — also linked as **Set model prices** in **Qualification** and **Model prices (Manager)** inside unpriced confirmation dialogs).
+- **Clearer SMTP error messages:** **Workspace → Settings → Email and outreach → System email** (**Send test email** and `Last send failed:` alert) and **More → Mailbox** / **Settings → Email and outreach → Mailboxes**.
+
+### Step by step
+
+1. Open **Settings → Sales process → Qualification** and scroll to **AI qualification limits**:
+   - **Companies per BDA batch** (default `10`, range `1`–`500`): sets the most companies a BDA can check in a single batch run. Managers are not subject to this BDA cap (explicit selections allow up to `500`, and only Managers can start project-wide requalification).
+   - **Company checks per BDA per rolling hour** (default `30`, minimum `1`): limits total company qualification checks a BDA can start across **all projects** in the last 60 minutes, counting both single-company checks and each company started inside a batch.
+   - **Monthly qualification limit (USD)** (blank by default for `No limit`, steps of `$0.01`): sets an optional workspace-wide USD cap across all projects that resets on the 1st of each month (UTC).
+   - Click **Save limits** (`Qualification limits saved.`, logged in **Audit history**).
+2. To see dollar estimates and enforce the monthly USD limit, open **Settings → AI → AI cost** (or click **Set model prices** / **Model prices (Manager)**). Under **Model prices**, enter **Model** (or click a `+ <model>` chip under **Models seen:**), **Input ($ / 1M)**, and **Output ($ / 1M)** in US dollars per million tokens, and save. Until prices are set for the active qualification model, confirmation dialogs show `About <tokens> tokens on <model>. Price not set.` (never `$0.00`), and unpriced usage counts tokens only without counting toward or blocking the USD limit.
+3. Before starting any bulk run — selected companies, imported leads, Discovery **Import & qualify**, **Signals → Accept & qualify selected**, or project-wide **Requalify leads** — check the confirmation dialog:
+   - It shows `Check <N> companies with AI.`, estimated tokens and USD cost on the active model, and `Monthly qualification budget remaining — <$amount | No limit>`.
+   - If the estimate exceeds the remaining budget, it warns `The estimate exceeds the remaining budget. Checks stop when the budget runs out.`
+   - Click the primary start button (**Start checks**, **Import and start checks**, **Accept and start checks**, or **Requalify `<N>` leads**). Jobs run on the server one company at a time; use **Analysis running** in the top bar to follow progress or stop after the current company. Archived companies are skipped.
+4. Understand what happens when **Monthly qualification limit (USD)** is reached:
+   - Priced AI qualification spending across all projects for the current UTC month (including failed calls that reported token usage; deleting a company or project never erases recorded spend) counts toward the limit.
+   - Any check already in progress can finish (which may take recorded spend slightly over the limit), while a running batch stops before its next company.
+   - Confirmation dialogs show `Monthly qualification budget remaining — $0.00` and alert `Monthly qualification limit reached.` with the start button disabled, and new single or bulk checks return `409`.
+   - Active **Managers** receive a bell notification (`Monthly qualification limit of $<limit> reached for <YYYY-MM> (UTC).`) linking straight to **Settings → AI → AI cost**.
+5. When configuring **Settings → Email and outreach → System email** (or a project **Mailbox**), click **Send test email** (or test the mailbox). If SMTP fails, IMT shows a specific plain-English cause chosen strictly from the transport error code (never raw server text or credentials):
+   - **Certificate name mismatch:** `The mail server's certificate does not match this SMTP host. Use the server name your email host gives for secure mail (for example server123.web-hosting.com).` **Shared-hosting tip:** If `mail.<domain>` fails with a certificate mismatch, enter the hosting server's own secure mail hostname from your hosting panel (for example `premium140-3.web-hosting.com`) in **SMTP host**, save, and test again.
+   - **Untrusted certificate:** `The mail server's certificate could not be trusted. Ask your email host for the secure SMTP server name.`
+   - **Wrong sign-in:** `The mail server refused the username or password.`
+   - **Host not found:** `The SMTP host could not be found. Check the host name.`
+   - **Connection or port problem:** `Could not connect to the mail server. Check the host and port (465 for TLS, 587 for STARTTLS).`
+   - **Other rejection:** `The mail server rejected the message. Check the SMTP settings and try again.`
+
+### What you cannot do
+
+- Bulk estimates expire after 5 minutes (or immediately if the model, prices, or matched count change); stale confirmations return `409` (`Review the new qualification estimate and confirm again.`) and refresh the quote.
+- You cannot edit **AI qualification limits**, save **Model prices**, confirm a bulk run, or edit **System email** while using **View as** (`403`) or on an archived project (`409`).
+
 ---
 
 # Chapter 2: BDA
@@ -1046,6 +1095,35 @@ Gives you a cited brief before a call (**Prepare for this call**) or a quick sum
 - You cannot run **Why contact this company now?** on a company past `Qualified` (`Contacted`, `Replied`, `Call booked`, `Proposal`, `Won`, `Lost`, `Later`, `Not a fit`) or archived.
 - Briefs require Assistant chat to be unlocked (after the configured model passes the AI chat test) and turned on by a Manager in **Settings → Assistant**, and cannot run in an archived project.
 
+## 21. Bulk AI qualification guard rails and clearer SMTP email errors
+
+### What it is for
+
+Shows you the estimated tokens, cost, and remaining monthly qualification budget before every bulk AI run, keeps BDA runs within your workspace's batch and rolling hourly limits, and protects the workspace monthly qualification budget.
+
+### Where to find it
+
+- **Project → Companies:** select companies and click **Run AI qualification** (**Run AI qualification** dialog → **Start checks**).
+- **Upload a database** (**Companies** or **Today**): after importing, click **Qualify imported leads** (**Run AI qualification** dialog → **Start checks**).
+- **Discover companies** (**Companies → Add companies → Find online** or **Today**): select candidates and click **Import & qualify (`<N>`)** (**Import and qualify** dialog → **Import and start checks**).
+- **Project → Signals:** select posts and click **Accept & qualify selected** (**Accept and qualify** dialog → **Accept and start checks**; multiple signals for one company count as one check).
+
+### Step by step
+
+1. Trigger any bulk AI check from **Companies**, **Upload a database**, **Discover companies**, or **Signals**.
+2. Read the confirmation dialog:
+   - Check the company count (`Check <N> companies with AI.`), estimated tokens, active model, and estimated USD cost (or `Price not set.` if a Manager has not saved model prices in **Settings → AI → AI cost** yet).
+   - Check `Monthly qualification budget remaining — <$amount | No limit>`.
+3. Stay within your workspace's BDA batch size (default `10` companies per run). If you select more than the cap (for example, 11 companies with the default of 10), the dialog warns `Choose up to 10 companies per run. Ask a Manager to run a larger batch.` and disables the start button.
+4. Click **Start checks** (or **Import and start checks** / **Accept and start checks**). Checks run on the server one company at a time; use **Analysis running** in the top bar to watch progress or stop after the current company.
+5. Keep track of your rolling hourly allowance (default `30` company checks per rolling hour across all projects, counting both single checks and each company checked inside a batch). If you reach it, IMT responds with `BDA limit of <cap> company checks per rolling hour reached.` (`429`) and stops any running batch cleanly until earlier checks age past 60 minutes.
+
+### What you cannot do
+
+- You cannot start a batch larger than **Companies per BDA batch** (default `10`; direct API calls return `403`) or start project-wide requalification (**Training** shows `Ask an administrator to requalify them.` and project-wide scopes return `403`). Ask a Manager to run larger batches or project-wide requalification.
+- You cannot open or change **Settings → Sales process → Qualification → AI qualification limits**, **Settings → AI → AI cost** (**Model prices**), or **Settings → Email and outreach → System email** (Manager only; `403`).
+- Once **Monthly qualification limit (USD)** is reached, the confirmation dialog shows `Monthly qualification limit reached.` with the start button disabled (`409` on new checks), and only Managers receive the budget-reached bell notification.
+
 ---
 
 # Chapter 3: Sales
@@ -1481,3 +1559,21 @@ Gives you a short, cited brief before a booked call (**Prepare for this call**) 
 
 - You cannot run **Why contact this company now?** (`Only a BDA or Manager can ask why to contact a company.`).
 - Briefs require Assistant chat to be unlocked (after the configured model passes the AI chat test) and turned on by a Manager in **Settings → Assistant**, and cannot run in an archived project.
+
+## 21. Bulk AI qualification guard rails and clearer SMTP email errors
+
+### What it is for
+
+Qualification cost confirmation, BDA batch and hourly caps, monthly qualification spending limits, **Model prices**, and **System email** / **Mailbox** SMTP configuration are Manager and BDA tools.
+
+### Where to find it
+
+Not available to Sales.
+
+### Step by step
+
+No steps for Sales.
+
+### What you cannot do
+
+- You cannot run single or bulk AI qualification checks (`Sales cannot run qualification.` / `403`), open bulk confirmation dialogs, view or change **AI qualification limits**, edit **Model prices**, or configure **System email** or project **Mailboxes** (`403`).
