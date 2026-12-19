@@ -188,7 +188,11 @@
   display: inline;
   margin-right: 6px;
 }
-.qualification-limits input {
+.qualification-limits input[type='checkbox'] {
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.qualification-limits input[type='number'] {
   display: block;
   margin: 6px 0;
 }

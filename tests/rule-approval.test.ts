@@ -1,3 +1,4 @@
+import { confirmedBatch, type TestMessage } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -228,7 +229,9 @@ async function createFixture(options: { forceDecision?: 'QUALIFIED' | 'NOT_A_TAR
     };
   };
 
+  const messages: TestMessage[] = [];
   const instance = createApp({
+    sendMail: async (_config, message) => { messages.push(message); },
     dataDir: dir,
     origin,
     runJobs: false,
@@ -321,6 +324,8 @@ async function createFixture(options: { forceDecision?: 'QUALIFIED' | 'NOT_A_TAR
   return {
     app,
     db,
+    messages,
+    secrets: instance.secrets,
     dir,
     admin,
     bda,
@@ -1106,10 +1111,9 @@ test('11. Requalify after publish: POST qualification-jobs scope=stale covers wi
     assert.equal(bdaJob.status, 403, bdaJob.text);
 
     // Admin starts stale job -> total matches impact sum.
-    const jobRes = await f.admin('post', `/projects/${p1.id}/qualification-jobs`, {
-      confirmation_token: (await f.admin('get', `/projects/${p1.id}/qualification-jobs/estimate?count=${expectedTotal}`)).body.confirmation_token,
-      scope: 'stale',
-    });
+    const jobRes = await f.admin('post', `/projects/${p1.id}/qualification-jobs`,
+      await confirmedBatch(f, f.messages, f.admin, p1.id, expectedTotal, { scope: 'stale' }),
+    );
     assert.equal(jobRes.status, 201, jobRes.text);
     assert.equal(jobRes.body.job.total, expectedTotal);
   } finally {
@@ -1173,11 +1177,9 @@ test('12. Stage safety: Contacted/Qualified company requalified as NOT_A_TARGET 
 
     // Now the AI returns NOT_A_TARGET on v2! Requalify via qualification job.
     f.setAiDecision('NOT_A_TARGET');
-    const estimate = await f.admin('get', `/projects/${p.id}/qualification-jobs/estimate?count=3`);
-    const startJob = await f.admin('post', `/projects/${p.id}/qualification-jobs`, {
-      confirmation_token: estimate.body.confirmation_token,
-      scope: 'stale',
-    });
+    const startJob = await f.admin('post', `/projects/${p.id}/qualification-jobs`,
+      await confirmedBatch(f, f.messages, f.admin, p.id, 3, { scope: 'stale' }),
+    );
     assert.equal(startJob.status, 201, startJob.text);
     await f.qualificationJobs.drain(p.id);
 

@@ -3090,6 +3090,8 @@ export function createApp(options: {
   // Requalifying many leads runs on the server, one lead at a time, through qualifyLead itself.
   const qualificationJobs = createQualificationJobs({
     db,
+    secrets,
+    deliver,
     getProject,
     qualifyLead: (project, id, actor, starter, pricing) =>
       qualifyLead(project, id, actor, undefined, starter, pricing),
@@ -3137,13 +3139,14 @@ export function createApp(options: {
     searchTavily: rawTavilySearch,
     fetchPage: options.fetchPage ?? readWebsite,
     confirmQualification: qualificationJobs.confirm,
-    startQualificationJob: (project, user, leadIds, token, count) =>
+    startQualificationJob: (project, user, leadIds, input, context) =>
       qualificationJobs.start(project, user, {
         scope: 'ids',
         lead_ids: leadIds,
-        confirmation_token: token,
+        confirmation_token: input.confirmation_token,
+        verification_code: input.verification_code,
         include_qualified: false,
-      }, count),
+      }, context),
     limit: upworkPullLimit,
   });
   app.post('/api/projects/:projectId/signals/bulk', expensiveLimit, (req, res) => {
@@ -3155,13 +3158,14 @@ export function createApp(options: {
         req.user,
         req.body,
         qualificationJobs.confirm,
-        (leadIds, token) =>
+        (leadIds, input, context) =>
           qualificationJobs.start(project, req.user, {
             scope: 'ids',
             lead_ids: leadIds,
-            confirmation_token: token,
+            confirmation_token: input.confirmation_token,
+            verification_code: input.verification_code,
             include_qualified: false,
-          }),
+          }, context),
       ),
     );
   });

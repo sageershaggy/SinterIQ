@@ -144,6 +144,7 @@ function LimitsForm({
         await api<QualificationLimits>(path, {
           method: 'PUT',
           body: json({
+            email_code_required: form.has('code'),
             bda_batch_size: Number(form.get('batch')),
             bda_hourly_cap: Number(form.get('hour')),
             monthly_limit_usd: budget === '' ? null : Number(budget),
@@ -164,6 +165,19 @@ function LimitsForm({
       {error && <Alert>{error}</Alert>}
       {limits && (
         <>
+          <div>
+            <label htmlFor="qualification-email-code">
+              <input
+                id="qualification-email-code"
+                name="code"
+                type="checkbox"
+                disabled={busy || readOnly}
+                defaultChecked={limits.email_code_required}
+              />
+              Email a code before bulk AI runs
+            </label>
+            <InfoTip id="settings.qualification_code" label="About bulk AI verification" />
+          </div>
           <div>
             <label htmlFor="qualification-batch">Companies per BDA batch</label>
             <InfoTip id="settings.qualification_batch" label="About the BDA batch size" />

@@ -168,6 +168,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   assistant_actions: 'Private assistant conversations',
   qualification_charges: 'Workspace qualification spend ledger',
   qualification_reservations: 'Outstanding qualification call estimates',
+  qualification_codes: 'Single-use bulk qualification codes and delivery limits',
   qualification_starts: 'Rolling hourly BDA qualification limits',
   assistant_budget: 'Internal assistant usage counters',
   assistant_feedback: 'Private assistant answer feedback',

@@ -1,3 +1,4 @@
+import { confirmedBatch } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -1510,11 +1511,11 @@ test('16. qualification job stops after the lead in progress when its starter ch
       website: 'https://jobtwo.example',
     });
 
-    const started = await bda.call('post', `/projects/${project.id}/qualification-jobs`, {
-      confirmation_token: (await bda.call('get', `/projects/${project.id}/qualification-jobs/estimate?count=2`)).body.confirmation_token,
-      scope: 'ids',
-      lead_ids: [l1.id, l2.id],
-    });
+    const started = await bda.call('post', `/projects/${project.id}/qualification-jobs`,
+      await confirmedBatch(f.instance, f.messages, bda.call, project.id, 2, {
+        scope: 'ids', lead_ids: [l1.id, l2.id],
+      }),
+    );
     assert.equal(started.status, 201, started.text);
 
     // Step lead 1 into progress, change starter to Sales, then release lead 1 and step again.

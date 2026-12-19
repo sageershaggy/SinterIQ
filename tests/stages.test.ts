@@ -1,3 +1,4 @@
+import { confirmedBatch } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -1220,11 +1221,11 @@ test('11e. no AI or job path can qualify: source scan + qualification job behavi
     const l3 = await f.addLead(project.id, 'Job Lead 3');
     await f.admin('put', `/projects/${project.id}/leads/${l2.id}/assignment`, { account_id: bda.id });
 
-    const started = await bda.call('post', `/projects/${project.id}/qualification-jobs`, {
-      confirmation_token: (await bda.call('get', `/projects/${project.id}/qualification-jobs/estimate?count=3`)).body.confirmation_token,
-      scope: 'ids',
-      lead_ids: [l1.id, l2.id, l3.id],
-    });
+    const started = await bda.call('post', `/projects/${project.id}/qualification-jobs`,
+      await confirmedBatch(f.instance, f.messages, bda.call, project.id, 3, {
+        scope: 'ids', lead_ids: [l1.id, l2.id, l3.id],
+      }),
+    );
     assert.equal(started.status, 201, started.text);
     await f.instance.qualificationJobs.drain(project.id);
 

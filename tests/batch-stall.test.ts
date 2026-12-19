@@ -1,3 +1,4 @@
+import { confirmedBatch, type TestMessage } from './qualification-mail';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +12,9 @@ test('a hanging lead does not stop the job', { timeout: 10_000 }, async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-batch-stall-'));
   const hangingHost = 'stalled-pumps.example';
   let hangingReads = 0;
-  const { app, db, qualificationJobs } = createApp({
+  const messages: TestMessage[] = [];
+  const { app, db, secrets, qualificationJobs } = createApp({
+    sendMail: async (_config, message) => { messages.push(message); },
     dataDir,
     runJobs: false,
     researchDeadlineMs: 50,
@@ -114,10 +117,9 @@ test('a hanging lead does not stop the job', { timeout: 10_000 }, async () => {
     }
 
     const started = await send('post', base + '/qualification-jobs')
-      .send({
-        scope: 'ids', lead_ids: leadIds,
-        confirmation_token: (await send('get', base + '/qualification-jobs/estimate?count=' + leadIds.length)).body.confirmation_token,
-      })
+      .send(await confirmedBatch({ db, secrets }, messages,
+        (method, url, body) => body ? send(method, url).send(body) : send(method, url),
+        projectId, leadIds.length, { scope: 'ids', lead_ids: leadIds }))
       .expect(201);
     const jobId = (started.body as QualificationJobState).job!.id;
     assert.equal(await qualificationJobs.drain(projectId), 'finished');

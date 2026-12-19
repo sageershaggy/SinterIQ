@@ -1,3 +1,4 @@
+import type { QualificationConfirmation } from '../shared/qualification-jobs';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ChevronDown, Database, ExternalLink, Globe, Phone, Search } from 'lucide-react';
 import type {
@@ -246,11 +247,23 @@ export function LeadDiscovery({
     });
   }
 
-  async function importSelected(qualify: boolean, confirmation_token?: string) {
-    const chosen = allCandidates.filter(
-      (c) => c.existing_lead_id === null && selected.has(c.place_id),
-    );
-    if (!chosen.length) return;
+  const selectedLeads = allCandidates.filter(
+    (c) => c.existing_lead_id === null && selected.has(c.place_id),
+  ).map((c) => ({
+    place_id: c.place_id,
+    name: c.name,
+    website: c.website,
+    phone: c.phone,
+    city: c.city,
+    country: c.country,
+    industry: c.industry,
+    rating: c.rating,
+    review_count: c.review_count,
+    google_maps_url: c.google_maps_url,
+  }));
+
+  async function importSelected(qualify: boolean, confirmation?: QualificationConfirmation) {
+    if (!selectedLeads.length) return;
     setBusy('import');
     setError('');
     setWarning('');
@@ -260,20 +273,9 @@ export function LeadDiscovery({
         {
           method: 'POST',
           body: json({
-            leads: chosen.map((c) => ({
-              place_id: c.place_id,
-              name: c.name,
-              website: c.website,
-              phone: c.phone,
-              city: c.city,
-              country: c.country,
-              industry: c.industry,
-              rating: c.rating,
-              review_count: c.review_count,
-              google_maps_url: c.google_maps_url,
-            })),
+            leads: selectedLeads,
             qualify,
-            confirmation_token,
+            ...confirmation,
           }),
         },
       );
@@ -295,15 +297,14 @@ export function LeadDiscovery({
         onClose();
       }
     } catch (e) {
+      if (confirmation) throw e;
       setError((e as Error).message);
     } finally {
       setBusy('');
     }
   }
 
-  const selectedCount = allCandidates.filter(
-    (c) => c.existing_lead_id === null && selected.has(c.place_id),
-  ).length;
+  const selectedCount = selectedLeads.length;
   const noWebsiteCount = allCandidates.filter((c) => !c.website).length;
   const weakWebsiteCount = allCandidates.filter(isWeakSite).length;
   const newCount = allCandidates.filter((c) => c.existing_lead_id === null).length;
@@ -317,6 +318,7 @@ export function LeadDiscovery({
           count={selectedCount}
           label="Import and start checks"
           onClose={() => setConfirming(false)}
+          selection={{ leads: selectedLeads }}
           onConfirm={(token) => importSelected(true, token)}
         >
           <p>Import the selection and check the new companies. The estimate includes every selection. Duplicates are skipped.</p>

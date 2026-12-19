@@ -28,13 +28,20 @@ export const projectWideScopes: readonly QualificationJobScope[] = [
 export const maxJobLeadIds = 500;
 
 export interface QualificationLimits {
+  email_code_required: boolean;
   bda_batch_size: number;
   bda_hourly_cap: number;
   monthly_limit_usd: number | null;
 }
 
+export interface QualificationConfirmation {
+  confirmation_token?: string;
+  verification_code?: string;
+}
+
 export interface QualificationEstimate {
   count: number;
+  code_required: boolean;
   confirmation_token: string;
   model: string;
   tokens: number;

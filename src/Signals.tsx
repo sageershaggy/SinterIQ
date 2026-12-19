@@ -1,3 +1,4 @@
+import type { QualificationConfirmation } from '../shared/qualification-jobs';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Copy, ExternalLink, Pencil, Radio, Sparkles } from 'lucide-react';
@@ -140,7 +141,7 @@ export default function Signals({
     };
   }, [base, status, source, category, workflowStatus, sort, refresh, focusQuery]);
 
-  async function act(action: () => Promise<void>) {
+  async function act(action: () => Promise<void>, propagate = false) {
     setBusy(true);
     setError('');
     setWarning('');
@@ -148,6 +149,7 @@ export default function Signals({
     try {
       await action();
     } catch (e) {
+      if (propagate) throw e;
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -198,13 +200,13 @@ export default function Signals({
     });
   }
 
-  function runBulk(action: 'accept' | 'accept_and_qualify' | 'dismiss', confirmation_token?: string) {
+  function runBulk(action: 'accept' | 'accept_and_qualify' | 'dismiss', confirmation?: QualificationConfirmation) {
     const ids = [...selectedIds];
     if (!ids.length) return;
-    void act(async () => {
+    return act(async () => {
       const res = await api<BulkActionResponse>(`${base}/bulk`, {
         method: 'POST',
-        body: json({ ids, action, confirmation_token }),
+        body: json({ ids, action, ...confirmation }),
       });
       setSelectedIds(new Set());
       const parts: string[] = [];
@@ -222,7 +224,7 @@ export default function Signals({
       }
       setNotice(parts.join(' '));
       if (res.qualify_warning) setWarning(res.qualify_warning);
-    });
+    }, !!confirmation);
   }
 
   function updateWorkflow(
@@ -281,6 +283,7 @@ export default function Signals({
           signalIds={[...selectedIds]}
           label="Accept and start checks"
           onClose={() => setConfirming(false)}
+          selection={{ signal_ids: [...selectedIds] }}
           onConfirm={(token) => runBulk('accept_and_qualify', token)}
         >
           <p>Accept the selected signals and check the linked companies. Multiple signals for one company count as one check.</p>

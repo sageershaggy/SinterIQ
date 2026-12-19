@@ -137,6 +137,7 @@ export const analysisRoutes: Array<[RegExp, (route: string) => unknown]> = [
     /^\/projects\/\d+\/qualification-jobs\/estimate\?count=\d+$/,
     (route) => ({
       model: 'gemini-2.5-flash',
+      code_required: false,
       confirmation_token: 'fixture',
       count: Number(route.split('=')[1]),
       tokens:

@@ -1,5 +1,7 @@
 import { suggestionFilter } from '../shared/assistant';
 import { z } from 'zod';
+import { qualificationTransaction, type CombinedSelection, type ConfirmCombined } from './qualification-code';
+import type { QualificationConfirmation } from '../shared/qualification-jobs';
 import { checkBatchSize, requireQualificationBudget } from './qualification-limits';
 import type { Evidence, Project, TrainingSnapshot, User } from '../shared/types';
 import { signalSources, sourceFromUrl, type Signal } from '../shared/signals';
@@ -710,6 +712,7 @@ const bulkSignalsInput = z
     ids: z.array(z.number().int().positive()).min(1).max(50),
     action: z.enum(['accept', 'accept_and_qualify', 'dismiss']),
     confirmation_token: z.string().optional(),
+    verification_code: z.string().max(64).optional(),
   })
   .strict();
 
@@ -749,8 +752,8 @@ export function bulkSignalsAction(
   project: Project,
   user: User,
   body: unknown,
-  confirmQualification: (project: Project, user: User, count: number, token?: string) => void,
-  startQualificationJob: (leadIds: number[], token?: string) => number,
+  confirmQualification: ConfirmCombined,
+  startQualificationJob: (leadIds: number[], input: QualificationConfirmation, context: CombinedSelection) => number,
 ) {
   const { name: actor, id: actorId } = user;
   const input = bulkSignalsInput.parse(body);
@@ -760,7 +763,8 @@ export function bulkSignalsAction(
   const leadIdsSet = new Set<number>();
   let succeeded = 0;
 
-  db.transaction(() => {
+  const context = { count: 0, selection: { signal_ids: ids } };
+  qualificationTransaction(db, () => {
     for (const id of ids) {
       if (input.action === 'dismiss') {
         const current = signalById(db, project.id, id);
@@ -814,16 +818,17 @@ export function bulkSignalsAction(
     }
     if (input.action === 'accept_and_qualify') {
       checkBatchSize(db, user, leadIdsSet.size);
-      confirmQualification(project, user, leadIdsSet.size, input.confirmation_token);
+      context.count = leadIdsSet.size;
+      confirmQualification(project, user, context, input);
     }
-  })();
+  });
 
   const leadIds = [...leadIdsSet];
   let jobId: number | null = null;
   let qualifyWarning = '';
   if (input.action === 'accept_and_qualify' && leadIds.length > 0) {
     try {
-      jobId = startQualificationJob(leadIds, input.confirmation_token);
+      jobId = startQualificationJob(leadIds, input, context);
     } catch (err) {
       jobId = null;
       qualifyWarning =

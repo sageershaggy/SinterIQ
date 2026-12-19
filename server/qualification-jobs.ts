@@ -1,3 +1,8 @@
+import { discoverySelection } from './discovery';
+import { qualificationTransaction, requestQualificationCode, verifyQualificationCode, type CombinedSelection, type ConfirmCombined } from './qualification-code';
+import type { Send } from './email';
+import type { Secrets } from './database';
+import type { QualificationConfirmation } from '../shared/qualification-jobs';
 import type { AiConfig } from './ai';
 import { signalQualificationCount } from './signals';
 import { currentTraceId, tracedJob } from "./request-telemetry";
@@ -114,6 +119,7 @@ const startSchema = z
     scope: z.enum(qualificationJobScopes),
     // Project-wide counts can grow while the confirmation dialog is open.
     confirmation_token: z.string().optional(),
+    verification_code: z.string().max(64).optional(),
     confirmed_count: z.number().int().positive().optional(),
     lead_ids: z.array(z.number().int().positive()).min(1).max(maxJobLeadIds).optional(),
     /**
@@ -127,6 +133,15 @@ const startSchema = z
     message: 'List the leads to qualify with the "ids" scope, and only with it.',
     path: ['lead_ids'],
   });
+
+const codeRequest = z.object({
+  confirmation_token: z.string().max(200),
+  selection: z.union([
+    startSchema,
+    z.object({ signal_ids: z.array(z.number().int().positive()).min(1).max(50) }).strict(),
+    z.object({ leads: discoverySelection }).strict(),
+  ]),
+}).strict();
 
 /** single() in server/app.ts refuses a second analysis of one lead, or a fourth at once. */
 function isBusy(error: unknown) {
@@ -183,6 +198,8 @@ const plural = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 
 
 export function createQualificationJobs(deps: {
   db: DB;
+  secrets: Secrets;
+  deliver: Send;
   getProject: (db: DB, id: number, user?: User) => Project;
   qualifyLead: QualifyLead;
   /** Whether an AI provider is configured: the same test the qualify endpoint makes. */
@@ -266,13 +283,26 @@ export function createQualificationJobs(deps: {
     ).map((row) => row.id);
   }
 
-  function confirm(project: Project, user: User, count: number, token?: string) {
+  function jobSelection(input: z.infer<typeof startSchema>, leads: number[]) {
+    return { scope: input.scope, include_qualified: input.include_qualified, ids: [...leads].sort((a,b) => a-b) };
+  }
+
+  function confirm(project: Project, user: User, count: number, selection: object, input: QualificationConfirmation, consume: boolean) {
     const pricing = qualificationPricing(db, deps.config());
-    if (count > 1) verifyEstimate(user.id, project.id, count, pricing, token);
+    if (count > 1) {
+      const required = qualificationLimits(db).email_code_required;
+      const token = input.confirmation_token;
+      // The estimate must be fresh when requesting mail. Once sent, the code has its own expiry.
+      verifyEstimate(user.id, project.id, count, pricing, token, required && !!input.verification_code);
+      if (required && token) verifyQualificationCode(db, project, user, token, selection, input.verification_code, consume);
+    }
     return pricing;
   }
 
-  function start(project: Project, user: User, input: z.infer<typeof startSchema>, selectionCount?: number) {
+  const preflight: ConfirmCombined = (project, user, context, input) =>
+    confirm(project, user, context.count, context.selection, input, false);
+
+  function start(project: Project, user: User, input: z.infer<typeof startSchema>, context?: CombinedSelection) {
     if (project.archived_at)
       throw new HttpError(409, 'This project is archived. Restore it first.');
     if (projectWideScopes.includes(input.scope) && user.role !== 'admin')
@@ -284,7 +314,7 @@ export function createQualificationJobs(deps: {
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
     requireQualificationBudget(db, project.id);
     if (!deps.aiReady()) throw new HttpError(409, 'Configure an AI provider in Settings first.');
-    const id = db.transaction(() => {
+    const id = qualificationTransaction(db, () => {
       if (runningJob(project.id))
         throw new HttpError(
           409,
@@ -309,7 +339,8 @@ export function createQualificationJobs(deps: {
       if (input.confirmed_count !== undefined && leads.length > input.confirmed_count)
         throw new HttpError(409, 'More companies now match. Reload to review the new estimate.');
       // Discovery estimates the selection before duplicate imports are skipped.
-      const pricing = confirm(project, user, Math.max(leads.length, selectionCount ?? 0), input.confirmation_token);
+      const count = leads.length > 1 ? Math.max(leads.length, context?.count ?? 0) : leads.length;
+      const pricing = confirm(project, user, count, context?.selection ?? jobSelection(input, leads), input, true);
       checkHourlyAllowance(db, user);
       const at = now();
       const jobId = Number(
@@ -350,7 +381,7 @@ export function createQualificationJobs(deps: {
           ', one at a time.',
       );
       return jobId;
-    }).immediate();
+    });
     kick(project.id);
     return id;
   }
@@ -873,6 +904,32 @@ export function createQualificationJobs(deps: {
       res.json(state(project, req.viewAs ?? req.user));
     });
     const limit: RequestHandler = deps.limit || ((_req, _res, next) => next());
+    app.post(base + '/code', limit, async (req, res) => {
+      const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
+      const { confirmation_token, selection } = codeRequest.parse(req.body);
+      let count: number;
+      let target: object;
+      if ('signal_ids' in selection) {
+        const ids = [...new Set(selection.signal_ids)];
+        count = signalQualificationCount(db, project, ids);
+        target = { signal_ids: ids };
+      } else if ('leads' in selection) {
+        count = selection.leads.length;
+        target = selection;
+      } else {
+        if (selection.scope !== 'ids' && req.user.role !== 'admin')
+          throw new HttpError(403, 'Only Managers can requalify across a project.');
+        const leads = scopeLeads(project, selection.scope, selection.lead_ids ?? [], selection.include_qualified);
+        count = leads.length;
+        target = jobSelection(selection, leads);
+      }
+      checkBatchSize(db, req.user, count);
+      const config = deps.config();
+      verifyEstimate(req.user.id, project.id, count, qualificationPricing(db, config), confirmation_token);
+      const estimate = qualificationEstimate(db, config, count, req.user, project.id);
+      await requestQualificationCode(deps, project, req.user, confirmation_token, target, estimate);
+      res.set('Cache-Control', 'no-store').json({ sent: true });
+    });
     app.post(base, limit, (req, res) => {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
       start(project, req.user, startSchema.parse(req.body));
@@ -902,5 +959,5 @@ export function createQualificationJobs(deps: {
     });
   }
 
-  return { install, start, confirm, runNext, drain, resume, idle };
+  return { install, start, confirm: preflight, runNext, drain, resume, idle };
 }

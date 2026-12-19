@@ -45,7 +45,7 @@ export function getSystemEmail(db: DB, secrets: Secrets): SmtpConfig | null {
   };
 }
 
-function publicSettings(db: DB): SystemEmailSettings {
+export function systemEmailSettings(db: DB): SystemEmailSettings {
   const row = readRow(db);
   return {
     host: row?.smtp_host || '',
@@ -110,7 +110,7 @@ export function installSystemEmail(
 ) {
   const { db, secrets, deliver } = deps;
   const limit: RequestHandler[] = deps.limit ? [deps.limit] : [];
-  app.get('/api/settings/system-email', adminOnly, (_req, res) => res.json(publicSettings(db)));
+  app.get('/api/settings/system-email', adminOnly, (_req, res) => res.json(systemEmailSettings(db)));
   app.put('/api/settings/system-email', adminOnly, async (req, res) => {
     const input = settingsSchema.parse(req.body ?? {});
     const current = readRow(db);
@@ -149,7 +149,7 @@ export function installSystemEmail(
         );
       audit(db, null, req.user.name, 'settings.system_email_updated', 'System email updated.');
     })();
-    res.json(publicSettings(db));
+    res.json(systemEmailSettings(db));
   });
   app.post('/api/settings/system-email/test', adminOnly, ...limit, async (req, res) => {
     const { to } = z.object({ to: emailAddress.min(1) }).strict().parse(req.body ?? {});

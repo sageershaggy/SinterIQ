@@ -3,11 +3,12 @@ import { formatUsd } from '../shared/ai-cost';
 import {
   maxJobLeadIds,
   type QualificationEstimate,
+  type QualificationConfirmation,
   type QualificationJobState,
 } from '../shared/qualification-jobs';
 import { analysisChanged } from './analysisActivity';
 import { api, ApiError, json } from './api';
-import { ActionWithTip, Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, InfoTip, Modal, Spinner } from './ui';
 import { useViewAs } from './viewAsContext';
 import './QualificationJob.css';
 
@@ -16,7 +17,7 @@ export function QualificationCost({
   estimate,
 }: {
   count: number;
-  estimate: Omit<QualificationEstimate, 'count' | 'confirmation_token'>;
+  estimate: Omit<QualificationEstimate, 'count' | 'confirmation_token' | 'code_required'>;
 }) {
   const { model, tokens, cost_usd, remaining_usd } = estimate;
   return (
@@ -56,6 +57,56 @@ export function QualificationCost({
   );
 }
 
+export function QualificationCodeStep({
+  code,
+  onChange,
+  onResend,
+  busy,
+}: {
+  code: string;
+  onChange: (value: string) => void;
+  onResend: () => void;
+  busy: boolean;
+}) {
+  const [waiting, setWaiting] = useState(true);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaiting(false), 60_000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="form-stack">
+      <p>Check your account email for a six-digit code. It expires in 10 minutes.</p>
+      <div>
+        <label htmlFor="qualification-code">Verification code</label>{' '}
+        <InfoTip id="companies.qualification_code" label="About verification codes" />
+        <input
+          id="qualification-code"
+          type="text"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          autoFocus
+          required
+          maxLength={6}
+          pattern="[0-9]{6}"
+          disabled={busy}
+          value={code}
+          onChange={(event) => onChange(event.target.value.replace(/\D/g, ''))}
+        />
+      </div>
+      <div>
+        <button
+          type="button"
+          className="button secondary"
+          disabled={busy || waiting}
+          onClick={onResend}
+        >
+          {waiting ? 'Resend available after 60 seconds' : 'Resend code'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** A changed count must have its own estimate before the user can confirm it. */
 export function QualificationConfirm({
   projectId,
@@ -67,6 +118,7 @@ export function QualificationConfirm({
   onConfirm,
   projectWide = false,
   signalIds,
+  selection,
 }: {
   projectId: number;
   count: number;
@@ -74,22 +126,32 @@ export function QualificationConfirm({
   label: string;
   children?: ReactNode;
   onClose: () => void;
-  onConfirm: (token: string) => void | Promise<void>;
+  selection:
+    | { scope: string; lead_ids?: number[]; include_qualified?: boolean }
+    | { signal_ids: number[] }
+    | { leads: unknown[] };
+  onConfirm: (confirmation: QualificationConfirmation) => void | Promise<void>;
   signalIds?: number[];
   projectWide?: boolean;
 }) {
   const { readOnly, effectiveUser } = useViewAs();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [sent, setSent] = useState(0);
+  const [code, setCode] = useState('');
+  const [sending, setSending] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [quote, setQuote] = useState<{ url: string; data: QualificationEstimate }>();
   const query = signalIds ? 'signal_ids=' + signalIds.join(',') : 'count=' + count;
   const url = '/projects/' + projectId + '/qualification-jobs/estimate?' + query;
+  const selectionKey = JSON.stringify(selection);
   const estimate = quote?.url === url ? quote.data : undefined;
   useEffect(() => setError(''), [url]);
   useEffect(() => {
     let current = true;
     setQuote(undefined);
+    setSent(0);
+    setCode('');
     if (count)
       api<QualificationEstimate>(url)
         .then((data) => {
@@ -101,30 +163,50 @@ export function QualificationConfirm({
     return () => {
       current = false;
     };
-  }, [url, count, refresh]);
+  }, [url, count, refresh, selectionKey]);
 
   if (readOnly || effectiveUser.role === 'sales') return null;
   const cap = estimate?.batch_limit ?? (projectWide ? null : maxJobLeadIds);
   const companies = estimate?.count ?? count;
   const over = cap !== null && companies > cap;
   const disabled = busy || !companies || !estimate || estimate.remaining_usd === 0 || over;
-  async function submit() {
-    if (disabled || !estimate) return;
+  const entering = !!sent && !!estimate?.code_required;
+  async function submit(resend = false) {
+    if (disabled || !estimate || (entering && !resend && code.length !== 6)) return;
     setBusy(true);
     setError('');
+    const { confirmation_token } = estimate;
     try {
-      await onConfirm(estimate.confirmation_token);
+      if (estimate.code_required && (!entering || resend)) {
+        setSending(true);
+        await api('/projects/' + projectId + '/qualification-jobs/code', {
+          method: 'POST',
+          body: json({ confirmation_token, selection }),
+        });
+        setCode('');
+        setSent((n) => n + 1);
+        return;
+      }
+      await onConfirm({ confirmation_token, verification_code: entering ? code : undefined });
       onClose();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setRefresh((n) => n + 1);
       setError((e as Error).message);
+    } finally {
+      setSending(false);
       setBusy(false);
     }
   }
   return (
     <Modal title={title} onClose={() => !busy && onClose()}>
-      <div className="form-stack">
-        <fieldset disabled={busy} className="qualification-choices">
+      <form
+        className="form-stack"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <fieldset disabled={busy || entering} className="qualification-choices">
           {children}
         </fieldset>
         {estimate ? (
@@ -138,18 +220,46 @@ export function QualificationConfirm({
             {estimate?.batch_limit && ' Ask a Manager to run a larger batch.'}
           </Alert>
         )}
+        {entering ? (
+          <QualificationCodeStep
+            key={sent}
+            busy={busy}
+            code={code}
+            onChange={setCode}
+            onResend={() => void submit(true)}
+          />
+        ) : (
+          estimate?.code_required && (
+            <p>
+              We will email you a verification code before starting these checks.{' '}
+              <InfoTip id="companies.qualification_code" label="About verification codes" />
+            </p>
+          )
+        )}
         {error && <Alert>{error}</Alert>}
         <div className="form-actions">
           <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
             Cancel
           </button>
           <ActionWithTip id="companies.confirm_qualification">
-            <button type="button" className="button primary" disabled={disabled} onClick={submit}>
-              {busy ? <Spinner text="Starting…" /> : label}
+            <button
+              type="submit"
+              className="button primary"
+              disabled={disabled || (entering && code.length !== 6)}
+            >
+              {sending ? (
+                <Spinner text="Sending code..." />
+              ) : busy ? (
+                <Spinner text="Starting…" />
+              ) : entering ? (
+                'Verify and start checks'
+              ) : (
+                label
+              )}
             </button>
           </ActionWithTip>
         </div>
-      </div>
+      </form>
     </Modal>
   );
 }
@@ -172,12 +282,13 @@ export function SelectedQualification({
       projectId={projectId}
       count={ids.length}
       onClose={onClose}
-      onConfirm={async (confirmation_token) => {
+      selection={{ scope: 'ids', lead_ids: ids }}
+      onConfirm={async (confirmation) => {
         const { job } = await api<QualificationJobState>(
           '/projects/' + projectId + '/qualification-jobs',
           {
             method: 'POST',
-            body: json({ scope: 'ids', lead_ids: ids, confirmation_token }),
+            body: json({ scope: 'ids', lead_ids: ids, ...confirmation }),
           },
         );
         analysisChanged();

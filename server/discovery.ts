@@ -1,3 +1,5 @@
+import { qualificationTransaction, type CombinedSelection, type ConfirmCombined } from './qualification-code';
+import type { QualificationConfirmation } from '../shared/qualification-jobs';
 import { checkBatchSize, requireQualificationBudget } from './qualification-limits';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -223,11 +225,13 @@ const selectedRowSchema = z
   })
   .strict();
 
+export const discoverySelection = z.array(selectedRowSchema).min(1).max(180);
 const importSchema = z
   .object({
-    leads: z.array(selectedRowSchema).min(1).max(180),
+    leads: discoverySelection,
     qualify: z.boolean().default(false),
     confirmation_token: z.string().optional(),
+    verification_code: z.string().max(64).optional(),
   })
   .strict();
 
@@ -289,8 +293,8 @@ export function installDiscovery(
     searchPlaces: GooglePlacesSearchFn;
     searchTavily?: TavilySearchFn;
     fetchPage: typeof fetchWebsite;
-    confirmQualification: (project: Project, user: User, count: number, token?: string) => void;
-    startQualificationJob: (project: Project, user: User, leadIds: number[], token?: string, count?: number) => number;
+    confirmQualification: ConfirmCombined;
+    startQualificationJob: (project: Project, user: User, leadIds: number[], input: QualificationConfirmation, context: CombinedSelection) => number;
     limit?: RequestHandler;
   },
 ) {
@@ -857,7 +861,8 @@ export function installDiscovery(
       };
     });
 
-    const outcome = db.transaction(() => {
+    const context = { count: input.leads.length, selection: { leads: input.leads } };
+    const outcome = qualificationTransaction(db, () => {
       const imported = importLeads(db, {
         project,
         actor: user.name,
@@ -871,7 +876,7 @@ export function installDiscovery(
       if (input.qualify) {
         checkBatchSize(db, user, imported.created_ids.length);
         if (imported.created_ids.length > 1)
-          deps.confirmQualification(project, user, input.leads.length, input.confirmation_token);
+          deps.confirmQualification(project, user, context, input);
       }
       const insertCitation = db.prepare(
         `INSERT INTO lead_research_citations
@@ -890,7 +895,7 @@ export function installDiscovery(
         }
       }
       return imported;
-    })();
+    });
 
     let jobId: number | null = null;
     let qualifyWarning = '';
@@ -900,8 +905,8 @@ export function installDiscovery(
           project,
           user,
           outcome.created_ids,
-          input.confirmation_token,
-          outcome.created_ids.length > 1 ? input.leads.length : undefined,
+          input,
+          context,
         );
       } catch (err) {
         jobId = null;

@@ -19,6 +19,7 @@ import { HttpError } from './validation';
 const key = 'qualification_limits';
 const schema = z
   .object({
+    email_code_required: z.boolean().default(true),
     bda_batch_size: z.number().int().min(1).max(maxJobLeadIds),
     bda_hourly_cap: z.number().int().positive(),
     monthly_limit_usd: z
@@ -34,7 +35,12 @@ export function qualificationLimits(db: DB): QualificationLimits {
   const raw = db.prepare('SELECT value FROM settings WHERE key=?').pluck().get(key);
   return typeof raw === 'string'
     ? schema.parse(JSON.parse(raw))
-    : { bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null };
+    : {
+        email_code_required: true,
+        bda_batch_size: 10,
+        bda_hourly_cap: 30,
+        monthly_limit_usd: null,
+      };
 }
 
 export function installQualificationLimits(app: Express, db: DB) {
@@ -95,11 +101,12 @@ function signEstimate(
   count: number,
   pricing: string,
   expires: number,
+  nonce = randomBytes(16).toString('hex'),
 ) {
   const signature = createHmac('sha256', signingKey)
-    .update(JSON.stringify([userId, projectId, count, pricing, expires]))
+    .update(JSON.stringify([userId, projectId, count, pricing, expires, nonce]))
     .digest('hex');
-  return expires + '.' + signature;
+  return expires + '.' + nonce + '.' + signature;
 }
 
 export function verifyEstimate(
@@ -108,13 +115,15 @@ export function verifyEstimate(
   count: number,
   pricing: string,
   token?: string,
+  withCode = false,
 ) {
-  const expires = Number(token?.split('.')[0]);
-  const expected = signEstimate(userId, projectId, count, pricing, expires);
+  if (!token || !/^[1-9]\d{12}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(token))
+    throw new HttpError(409, reviewEstimate);
+  const [timestamp, nonce] = token.split('.');
+  const expires = Number(timestamp);
+  const expected = signEstimate(userId, projectId, count, pricing, expires, nonce);
   if (
-    !token ||
-    !(expires > Date.now()) ||
-    Buffer.byteLength(token) !== expected.length ||
+    (!withCode && expires <= Date.now()) ||
     !timingSafeEqual(Buffer.from(token), Buffer.from(expected))
   )
     throw new HttpError(409, reviewEstimate);
@@ -139,6 +148,7 @@ export function qualificationEstimate(
     cost_usd: micros === null ? null : micros / 1_000_000,
     remaining_usd: remaining === null ? null : remaining / 1_000_000,
     count,
+    code_required: count > 1 && limits.email_code_required,
     confirmation_token: signEstimate(
       user.id,
       projectId,

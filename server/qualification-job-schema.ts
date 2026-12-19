@@ -16,6 +16,15 @@ import type { DB } from './database';
  */
 export function installQualificationJobSchema(db: DB) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS qualification_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      token_hash TEXT NOT NULL, selection_hash TEXT NOT NULL,
+      requested_at INTEGER NOT NULL, expires_at INTEGER, code_hash BLOB,
+      attempts INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS qualification_codes_user ON qualification_codes(account_id, requested_at);
     CREATE TABLE IF NOT EXISTS qualification_starts (
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       started_at INTEGER NOT NULL

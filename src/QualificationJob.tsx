@@ -434,14 +434,15 @@ export function ProjectQualification({
       count={count}
       label={'Requalify ' + leads(count)}
       onClose={onClose}
-      onConfirm={async (confirmation_token) => {
+      selection={{ scope, include_qualified: scope === 'all' && includeQualified }}
+      onConfirm={async (confirmation) => {
         onStarted(
           await api<QualificationJobState>('/projects/' + projectId + '/qualification-jobs', {
             method: 'POST',
             body: json({
               scope,
               confirmed_count: count,
-              confirmation_token,
+              ...confirmation,
               include_qualified: scope === 'all' && includeQualified,
             }),
           }),

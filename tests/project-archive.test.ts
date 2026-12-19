@@ -1,3 +1,4 @@
+import { confirmedBatch } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -649,10 +650,9 @@ test('7b. A running qualification job stops itself cleanly when its project is a
     assert.equal(l1.status, 201);
     assert.equal(l2.status, 201);
 
-    const started = await f.admin('post', `/projects/${project.id}/qualification-jobs`, {
-      confirmation_token: (await f.admin('get', `/projects/${project.id}/qualification-jobs/estimate?count=2`)).body.confirmation_token,
-      scope: 'raw',
-    });
+    const started = await f.admin('post', `/projects/${project.id}/qualification-jobs`,
+      await confirmedBatch(f, f.messages, f.admin, project.id, 2, { scope: 'raw' }),
+    );
     assert.equal(started.status, 201, started.text);
     const jobId = started.body.job.id as number;
 

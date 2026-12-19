@@ -12,7 +12,7 @@ const hooks = registerHooks({
     return next(url, context);
   },
 });
-const { QualificationCost, SelectedQualification, QualificationConfirm } =
+const { QualificationCodeStep, QualificationCost, SelectedQualification, QualificationConfirm } =
   await import('../src/QualificationConfirm');
 const { ProjectQualification } = await import('../src/QualificationJob');
 hooks.deregister();
@@ -81,7 +81,14 @@ test('Discovery and Signals keep their combined actions behind confirmation', ()
     assert.equal(code.split(call).length, 2);
     pendingDialog(
       render(
-        h(QualificationConfirm, { ...props, count: 3, title, label: 'Start', onConfirm: noop }),
+        h(QualificationConfirm, {
+          ...props,
+          selection: { signal_ids: [1, 2, 3] },
+          count: 3,
+          title,
+          label: 'Start',
+          onConfirm: noop,
+        }),
       ),
     );
   }
@@ -134,4 +141,17 @@ test('Signals uses the eligible company count for the limit and Today keeps Disc
   const today = source('Today').split('<LeadDiscovery')[1].split('/>')[0];
   assert.match(today, /notify\(message\)/);
   assert.doesNotMatch(today.split('onImported=')[1], /setDiscovering\(false\)/);
+});
+
+test('the email step renders a six-digit one-time code field, expiry and resend control', () => {
+  const html = render(
+    h(QualificationCodeStep, { busy: false, code: '', onChange: noop, onResend: noop }),
+  );
+  assert.match(html, /account email/);
+  assert.match(html, /10 minutes/);
+  assert.match(html, /Verification code/);
+  assert.match(html, /autoComplete="one-time-code"/i);
+  assert.match(html, /maxLength="6"/i);
+  assert.match(html, /Resend available after 60 seconds/);
+  assert.match(html, /data-action-help="companies.qualification_code"/);
 });

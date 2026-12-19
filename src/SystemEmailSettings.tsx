@@ -37,7 +37,7 @@ export function SystemEmailSettings({ notify }: { notify: (message: string) => v
           </Badge>
         )}
       </div>
-      <p className="muted">Sends sign-up and password links. Not used for lead outreach.</p>
+      <p className="muted">Sends account links, Monday summaries and bulk AI verification codes. Project outreach uses the project mailbox.</p>
       <PageHelp id="settings:system-email" role="admin" compact />
       {error && <Alert>{error}</Alert>}
       {!form ? (

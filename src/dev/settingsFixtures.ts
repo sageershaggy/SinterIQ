@@ -3,7 +3,7 @@
  * OpenRouter, "gsk_" as Groq, anything else as refused; the saved key is a Gemini key.
  */
 let qualification = { qualify_threshold: 60 };
-let limits = { bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null as number | null };
+let limits = { email_code_required: true, bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null as number | null };
 const now = () => new Date().toISOString();
 let saved = {
   provider: 'gemini',
