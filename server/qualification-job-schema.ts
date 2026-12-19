@@ -25,6 +25,16 @@ export function installQualificationJobSchema(db: DB) {
       attempts INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS qualification_codes_user ON qualification_codes(account_id, requested_at);
+    -- Keep delivery limits independent of project deletion. Backfill existing requests on upgrade.
+    CREATE TABLE IF NOT EXISTS qualification_code_requests (
+      request_id INTEGER PRIMARY KEY,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      requested_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS qualification_code_requests_user
+      ON qualification_code_requests(account_id, requested_at);
+    INSERT OR IGNORE INTO qualification_code_requests(request_id,account_id,requested_at)
+      SELECT id,account_id,requested_at FROM qualification_codes;
     CREATE TABLE IF NOT EXISTS qualification_starts (
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       started_at INTEGER NOT NULL

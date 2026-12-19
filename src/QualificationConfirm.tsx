@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { formatUsd } from '../shared/ai-cost';
 import {
   maxJobLeadIds,
+  qualificationJobBusy,
   type QualificationEstimate,
   type QualificationConfirmation,
   type QualificationJobState,
@@ -107,7 +108,11 @@ export function QualificationCodeStep({
   );
 }
 
-/** A changed count must have its own estimate before the user can confirm it. */
+export function shouldRefreshEstimate(error: unknown) {
+  return error instanceof ApiError && error.status === 409 && error.message !== qualificationJobBusy;
+}
+
+/** Only allow confirmation of the selection that produced this estimate. */
 export function QualificationConfirm({
   projectId,
   count,
@@ -117,7 +122,6 @@ export function QualificationConfirm({
   onClose,
   onConfirm,
   projectWide = false,
-  signalIds,
   selection,
 }: {
   projectId: number;
@@ -131,7 +135,6 @@ export function QualificationConfirm({
     | { signal_ids: number[] }
     | { leads: unknown[] };
   onConfirm: (confirmation: QualificationConfirmation) => void | Promise<void>;
-  signalIds?: number[];
   projectWide?: boolean;
 }) {
   const { readOnly, effectiveUser } = useViewAs();
@@ -141,21 +144,22 @@ export function QualificationConfirm({
   const [code, setCode] = useState('');
   const [sending, setSending] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [quote, setQuote] = useState<{ url: string; data: QualificationEstimate }>();
-  const query = signalIds ? 'signal_ids=' + signalIds.join(',') : 'count=' + count;
-  const url = '/projects/' + projectId + '/qualification-jobs/estimate?' + query;
-  const selectionKey = JSON.stringify(selection);
-  const estimate = quote?.url === url ? quote.data : undefined;
-  useEffect(() => setError(''), [url]);
+  const [quote, setQuote] = useState<{ key: string; data: QualificationEstimate }>();
+  const url = '/projects/' + projectId + '/qualification-jobs/estimate';
+  const body = json({ selection });
+  const key = url + body;
+  const estimate = quote?.key === key ? quote.data : undefined;
+  const enabled = !!count && !readOnly && effectiveUser.role !== 'sales';
+  useEffect(() => setError(''), [key]);
   useEffect(() => {
     let current = true;
     setQuote(undefined);
     setSent(0);
     setCode('');
-    if (count)
-      api<QualificationEstimate>(url)
+    if (enabled)
+      api<QualificationEstimate>(url, { method: 'POST', body })
         .then((data) => {
-          if (current) setQuote({ url, data });
+          if (current) setQuote({ key, data });
         })
         .catch((e) => {
           if (current) setError(e.message);
@@ -163,7 +167,7 @@ export function QualificationConfirm({
     return () => {
       current = false;
     };
-  }, [url, count, refresh, selectionKey]);
+  }, [url, body, key, enabled, refresh]);
 
   if (readOnly || effectiveUser.role === 'sales') return null;
   const cap = estimate?.batch_limit ?? (projectWide ? null : maxJobLeadIds);
@@ -190,7 +194,7 @@ export function QualificationConfirm({
       await onConfirm({ confirmation_token, verification_code: entering ? code : undefined });
       onClose();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setRefresh((n) => n + 1);
+      if (shouldRefreshEstimate(e)) setRefresh((n) => n + 1);
       setError((e as Error).message);
     } finally {
       setSending(false);

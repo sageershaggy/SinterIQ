@@ -27,6 +27,8 @@ export const projectWideScopes: readonly QualificationJobScope[] = [
 /** The most leads one 'ids' job takes, the same cap as the other bulk lead actions. */
 export const maxJobLeadIds = 500;
 
+export const qualificationJobBusy = 'Another run is in progress; try again when it ends';
+
 export interface QualificationLimits {
   email_code_required: boolean;
   bda_batch_size: number;

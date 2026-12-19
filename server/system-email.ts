@@ -76,15 +76,35 @@ export async function sendSystemEmail(
   subject: string,
   body: string,
   html: string,
+  beforeSend?: () => void,
 ): Promise<boolean> {
+  let cancelled: unknown;
   try {
     // Inside the try: decrypting throws when the stored secret cannot be read.
     const config = getSystemEmail(db, secrets);
     if (!config) return false;
-    await deliver(config, { to, subject, text: body, html, replyTo: config.from_email });
+    await deliver(config, {
+      to,
+      subject,
+      text: body,
+      html,
+      replyTo: config.from_email,
+      beforeSend:
+        beforeSend &&
+        (() => {
+          try {
+            beforeSend();
+          } catch (error) {
+            cancelled = error;
+            throw error;
+          }
+        }),
+    });
     setLastError(db, '');
     return true;
   } catch (error) {
+    // A local cancellation is not an SMTP fault. Never propagate a transport error.
+    if (cancelled instanceof HttpError) throw cancelled;
     // The transport's HttpError carries a safe reason picked from the error code only.
     setLastError(db, error instanceof HttpError ? error.message : SEND_FAILED);
     return false;

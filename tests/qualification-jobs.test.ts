@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
-import { createSignal } from '../server/signals';
+import { createSignal, updateSignalCompany } from '../server/signals';
 import { costByFeature, qualificationSpendMicros, recordAiUsage, saveAiPriceTable } from '../server/ai-cost';
 import { HttpError } from '../server/validation';
 import type { Generate } from '../server/ai';
@@ -142,10 +142,13 @@ async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-jobs-'));
   const ai = model();
   const messages: TestMessage[] = [];
-  const mail = { fail: false };
+  const mail = { fail: false, prepare: () => {} };
   const config = (runJobs: boolean): Parameters<typeof createApp>[0] => ({
     dataDir: dir,
     sendMail: async (_config, message) => {
+      await Promise.resolve();
+      mail.prepare();
+      message.beforeSend?.();
       messages.push(message);
       if (mail.fail) throw new Error('Raw failure ' + message.text);
     },
@@ -197,6 +200,7 @@ async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } 
       configureCodeMail(instance);
       // Simulate elapsed time between jobs in tests that exercise several scopes in succession.
       instance.db.prepare('UPDATE qualification_codes SET requested_at=requested_at-3600000').run();
+      instance.db.prepare('UPDATE qualification_code_requests SET requested_at=requested_at-3600000').run();
       const response = await send(who, 'post', '/projects/' + project.id + '/qualification-jobs/code', { confirmation_token, selection });
       // Negative start tests also send malformed selections and exceed BDA limits.
       if (response.status === 400 || response.status === 403) return undefined;
@@ -280,34 +284,8 @@ async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } 
     },
     async start(project: Project, body: object, who: Session = admin) {
       const path = '/projects/' + project.id + '/qualification-jobs';
-      const { scope, lead_ids, include_qualified } = body as {
-        scope: string;
-        lead_ids?: number[];
-        include_qualified?: boolean;
-      };
-      const { counts } = await f.state(project);
-      const count =
-        scope === 'ids'
-          ? new Set(
-              lead_ids?.filter((id) =>
-                instance.db
-                  .prepare(
-                    'SELECT 1 FROM leads WHERE project_id=? AND id=? AND archived_at IS NULL',
-                  )
-                  .get(project.id, id),
-              ),
-            ).size
-          : scope === 'raw'
-            ? counts.raw
-            : scope === 'stale'
-              ? counts.requalify
-              : scope === 'stale_and_raw'
-                ? counts.raw + counts.requalify
-                : counts.total - (include_qualified ? 0 : counts.qualified);
-      const confirmation_token =
-        count > 1
-          ? (await send(who, 'get', path + '/estimate?count=' + count)).body.confirmation_token
-          : undefined;
+      const estimate = await send(who, 'post', path + '/estimate', { selection: body });
+      const confirmation_token = estimate.body.count > 1 ? estimate.body.confirmation_token : undefined;
       const verification_code = confirmation_token ? await f.code(who, project, confirmation_token, body) : undefined;
       return send(who, 'post', path, { ...body, confirmation_token, verification_code });
     },
@@ -540,7 +518,7 @@ test('scopes pick their leads, never archived ones; one job runs per project and
       // One running job per project.
       const second = await f.start(project, { scope: 'all' });
       assert.equal(second.status, 409);
-      assert.match(second.body.error, /already running/);
+      assert.equal(second.body.error, 'Another run is in progress; try again when it ends');
       // Nothing in progress, so Stop is immediate.
       const stopped = await f.stop(project, job.id);
       assert.equal(stopped.status, 200, stopped.text);
@@ -984,10 +962,11 @@ test('a lead already being analysed makes the job wait, not fail', async () => {
     const project = await f.project();
     const lead = await f.lead(project, 'Busy Pumps');
     const job = ((await f.start(project, { scope: 'raw' })).body as QualificationJobState).job!;
-    // A person runs the same lead by hand; the job meets the busy slot.
+    const member = await f.researcher('other-checker', [project.id]);
+    // A different person runs the same lead by hand; the job meets the busy slot.
     const held = f.ai.hold('Busy Pumps');
     const manual = send(
-      f.admin,
+      member,
       'post',
       '/projects/' + project.id + '/leads/' + lead.id + '/qualify',
       {},
@@ -1151,7 +1130,7 @@ test('bulk estimate uses the effective task price and measured tokens without ru
   saveAiPriceTable(f.db, { 'judge-2': { in_per_m: 1, out_per_m: 4 } });
   const member = await f.researcher('estimates', [p.id]);
   const estimate = (await send(member, 'get', path).expect(200)).body;
-  assert.ok(estimate.confirmation_token);
+  assert.equal(estimate.confirmation_token, '');
   assert.deepEqual(estimate, {
     count: 11,
     code_required: true,
@@ -1370,6 +1349,7 @@ test('concurrent projects reserve each call and an exhausted budget prevents rep
   const other = await f.project('Concurrent');
   const a = await f.lead(p, 'Broken Pumps');
   const b = await f.lead(other, 'Other Pumps');
+  const member = await f.researcher('other-budget', [other.id]);
   const path = '/projects/' + p.id + '/qualification-jobs';
   const model = (await send(f.admin, 'get', path + '/estimate')).body.model;
   saveAiPriceTable(f.db, { [model]: { in_per_m: 1, out_per_m: 1 } });
@@ -1381,7 +1361,7 @@ test('concurrent projects reserve each call and an exhausted budget prevents rep
   try {
     await hold.entered;
     assert.equal((await send(f.admin, 'get', path + '/estimate')).body.remaining_usd, 0.003865);
-    await send(f.admin, 'post', '/projects/' + other.id + '/leads/' + b.id + '/qualify', {}).expect(
+    await send(member, 'post', '/projects/' + other.id + '/leads/' + b.id + '/qualify', {}).expect(
       409,
     );
     assert.equal(
@@ -1450,9 +1430,11 @@ test('bulk confirmation expires and binds the viewer, project, count, model and 
   const a = await f.lead(p, 'A Pumps');
   const b = await f.lead(p, 'B Pumps');
   const path = '/projects/' + p.id + '/qualification-jobs';
+  const c = await f.lead(p, 'C Pumps');
   const quote = async (count = 2, id = p.id) =>
-    (await send(f.admin, 'get', '/projects/' + id + '/qualification-jobs/estimate?count=' + count))
-      .body;
+    (await send(f.admin, 'post', '/projects/' + id + '/qualification-jobs/estimate', {
+      selection: { scope: 'ids', lead_ids: [a.id, b.id, c.id].slice(0, count) },
+    }).expect(200)).body;
   const start = (confirmation_token?: string, user = f.admin) =>
     send(user, 'post', path, {
       scope: 'ids',
@@ -1608,6 +1590,13 @@ test('eleven signals for ten companies use ten checks and require a confirmed es
   }).expect(422);
   assert.equal(f.db.prepare('SELECT COUNT(*) FROM leads WHERE project_id=?').pluck().get(p.id), 0);
   assert.equal(f.db.prepare('SELECT attempts FROM qualification_codes').pluck().get(), 1);
+  const competitor = await f.lead(p, 'Competing check');
+  const job = await f.start(p, { scope: 'ids', lead_ids: [competitor.id] });
+  await send(bda, 'post', base + '/signals/bulk', {
+    ...body, verification_code: signalCode, confirmation_token: quote.confirmation_token,
+  }).expect(409);
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM leads WHERE project_id=?').pluck().get(p.id), 1);
+  await f.stop(p, job.body.job.id).expect(200);
   const accepted = await send(bda, 'post', base + '/signals/bulk', {
     ...body,
     verification_code: signalCode,
@@ -1616,8 +1605,10 @@ test('eleven signals for ten companies use ten checks and require a confirmed es
   assert.equal(accepted.body.succeeded, 11);
   assert.equal((await f.state(p)).job!.total, 10);
   await f.stop(p, accepted.body.job_id, bda).expect(200);
-  const discovery = (await send(bda, 'get', base + '/qualification-jobs/estimate?count=3')).body;
   const leads = [{ name: 'New Pumps' }, { name: 'More Pumps' }, { name: 'Pumps Company 1' }];
+  const discovery = (await send(bda, 'post', base + '/qualification-jobs/estimate', {
+    selection: { leads },
+  }).expect(200)).body;
   const verification_code = await f.code(bda, p, discovery.confirmation_token, { leads });
   const request = { qualify: true, confirmation_token: discovery.confirmation_token, verification_code, leads };
   await send(bda, 'post', base + '/leads/discover/import', {
@@ -1644,7 +1635,8 @@ async function bulkFixture(t: import('node:test').TestContext) {
   const c = await f.lead(p, 'Charlie Pumps');
   const path = '/projects/' + p.id + '/qualification-jobs';
   const selection = { scope: 'ids', lead_ids: [a.id, b.id] };
-  const quote = async (who = f.admin) => (await send(who, 'get', path + '/estimate?count=2').expect(200)).body;
+  const quote = async (who = f.admin, target: object = selection) =>
+    (await send(who, 'post', path + '/estimate', { selection: target }).expect(200)).body;
   const estimate = await quote();
   const { confirmation_token } = estimate;
   const requestCode = (token = confirmation_token, who = f.admin) =>
@@ -1703,6 +1695,204 @@ test('bulk checks require the signed-in person\'s emailed code for exactly one e
     assert.ok(!JSON.stringify(value).includes(confirmation_token));
   }
   assert.equal(f.db.prepare('SELECT code_hash FROM qualification_codes').pluck().get(), null);
+});
+
+test('one single-company slot per account covers direct checks, DNA and jobs across projects', async (t) => {
+  const { f, p, a, b } = await bulkFixture(t);
+  const other = await f.project('Second');
+  const lead = await f.lead(other, 'Concurrent Pumps');
+  const member = await f.researcher('parallel', [p.id, other.id]);
+  const first = '/projects/' + p.id + '/leads/' + a.id + '/qualify';
+  const second = '/projects/' + other.id + '/leads/' + lead.id;
+  for (const who of [f.admin, member]) {
+    const hold = f.ai.hold(a.name);
+    const running = send(who, 'post', first, {}).then((r) => r);
+    try {
+      await hold.entered;
+      const denied = await send(who, 'post', second + '/qualify', {}).expect(429);
+      assert.equal(denied.body.error, 'One check at a time');
+      await send(who, 'post', second + '/qualify', { include_dna: true }).expect(429);
+      if (who === f.admin) await send(who, 'post', second + '/check', {}).expect(429);
+      const queued = await f.start(other, { scope: 'ids', lead_ids: [lead.id] }, who);
+      assert.equal(queued.status, 429);
+      await send(who, 'post', '/projects/' + other.id + '/leads/discover/import', {
+        qualify: true,
+        leads: [{ name: 'Blocked during a check' }],
+      }).expect(429);
+      await send(who === f.admin ? member : f.admin, 'post', second + '/qualify', {}).expect(200);
+    } finally {
+      hold.release();
+      assert.equal((await running).status, 200);
+    }
+    const job = await f.start(p, { scope: 'ids', lead_ids: [b.id] }, who);
+    assert.equal(job.status, 201);
+    await send(who, 'post', first, {}).expect(429);
+    await f.stop(p, job.body.job.id, who).expect(200);
+  }
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM qualification_starts').pluck().get(), 2);
+  assert.equal(f.messages.length, 0);
+});
+
+const selectionChanged = 'The selection changed; review the new estimate.';
+
+test('signal name and website edits invalidate the estimate before mail and before acceptance', async (t) => {
+  const { f, p, path, quote } = await bulkFixture(t);
+  f.configureMail();
+  const ids = ['North Pumps', 'South Pumps'].map(
+    (name, i) =>
+      createSignal(
+        f.db,
+        p,
+        'Admin',
+        {
+          url: 'https://boards.greenhouse.io/pump/jobs/' + i,
+          title: name + ' role',
+          text: name + ' needs pumps.',
+        },
+        {
+          company_name: name,
+          company_website: '',
+          matched_category: '',
+          quote: name + ' needs pumps.',
+          posted_at: '2026-12-07',
+        },
+      ).signal.id,
+  );
+  const selection = { signal_ids: ids };
+  const requestCode = (confirmation_token: string) =>
+    send(f.admin, 'post', path + '/code', { selection, confirmation_token });
+  const initial = await quote(f.admin, selection);
+  assert.equal(initial.count, 2);
+  updateSignalCompany(f.db, p, ids[0], 'Editor', { company_name: 'East Pumps' });
+  assert.equal(
+    (await requestCode(initial.confirmation_token).expect(409)).body.error,
+    selectionChanged,
+  );
+  assert.equal(f.messages.length, 0);
+  const { confirmation_token } = await quote(f.admin, selection);
+  await requestCode(confirmation_token).expect(200);
+  updateSignalCompany(f.db, p, ids[0], 'Editor', {
+    company_name: 'East Pumps',
+    company_website: 'https://east.example',
+  });
+  const changed = await send(f.admin, 'post', '/projects/' + p.id + '/signals/bulk', {
+    action: 'accept_and_qualify',
+    ids,
+    confirmation_token,
+    verification_code: latestCode(f.messages),
+  }).expect(409);
+  assert.equal(changed.body.error, selectionChanged);
+  assert.equal(
+    f.db
+      .prepare("SELECT COUNT(*) FROM signals WHERE project_id=? AND status='NEW'")
+      .pluck()
+      .get(p.id),
+    2,
+  );
+  assert.equal((await f.state(p)).job, null);
+});
+
+test('equal-size replacements cannot request mail or start even when email verification is disabled', async (t) => {
+  const { f, p, a, b, c, path, quote, confirmation_token, selection } = await bulkFixture(t);
+  f.configureMail();
+  const substitute = { scope: 'ids', lead_ids: [a.id, c.id] };
+  const rejected = async (token: string, target: object) => {
+    const res = await send(f.admin, 'post', path + '/code', {
+      confirmation_token: token,
+      selection: target,
+    }).expect(409);
+    assert.equal(res.body.error, selectionChanged);
+  };
+  await rejected(confirmation_token, substitute);
+  const rows = [{ name: 'North' }, { name: 'South' }];
+  const discovery = await quote(f.admin, { leads: rows });
+  await rejected(discovery.confirmation_token, { leads: [rows[0], { name: 'West' }] });
+  const raw = { scope: 'raw' };
+  const archive = (id: number, value: string | null) =>
+    f.db.prepare('UPDATE leads SET archived_at=? WHERE project_id=? AND id=?').run(value, p.id, id);
+  archive(c.id, 'archived');
+  const project = await quote(f.admin, raw);
+  archive(b.id, 'archived');
+  archive(c.id, null);
+  await rejected(project.confirmation_token, raw);
+  assert.equal(f.messages.length, 0);
+  await send(f.admin, 'put', limitsPath, { ...defaults, email_code_required: false }).expect(200);
+  for (const target of [selection, substitute]) {
+    const res = await send(f.admin, 'post', path, { ...target, confirmation_token }).expect(409);
+    assert.equal(res.body.error, selectionChanged);
+  }
+  archive(b.id, null);
+  await send(f.admin, 'post', path, {
+    ...selection,
+    lead_ids: [b.id, a.id],
+    confirmation_token,
+  }).expect(201);
+});
+
+test('a recipient change during SMTP preparation cancels delivery and leaves no usable code', async (t) => {
+  const { f, requestCode } = await bulkFixture(t);
+  f.configureMail();
+  f.mail.prepare = () => {
+    f.db
+      .prepare("UPDATE accounts SET email='updated@example.org' WHERE username='jobs-admin'")
+      .run();
+  };
+  assert.match((await requestCode().expect(409)).body.error, /account email changed/);
+  assert.equal(f.messages.length, 0);
+  assert.equal(f.db.prepare('SELECT code_hash FROM qualification_codes').pluck().get(), null);
+  assert.equal(f.db.prepare('SELECT last_error FROM system_email').pluck().get(), null);
+});
+
+test('account resend limits survive project deletion, restart and upgrade', async (t) => {
+  const { f, p, requestCode } = await bulkFixture(t);
+  const other = await f.project('Remaining');
+  await f.lead(other, 'First');
+  await f.lead(other, 'Second');
+  f.configureMail();
+  let at = Date.now();
+  t.mock.method(Date, 'now', () => at);
+  await requestCode().expect(200);
+  // Simulate upgrading a database that only had project-owned code rows.
+  f.db.exec('DROP TABLE qualification_code_requests');
+  await f.restart();
+  await send(f.admin, 'delete', '/projects/' + p.id, { confirm_name: p.name }).expect(200);
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM qualification_codes').pluck().get(), 0);
+  await f.restart();
+  const path = '/projects/' + other.id + '/qualification-jobs';
+  const selection = { scope: 'raw' };
+  const requestOther = async (expected: number) => {
+    const { confirmation_token } = (
+      await send(f.admin, 'post', path + '/estimate', { selection }).expect(200)
+    ).body;
+    return send(f.admin, 'post', path + '/code', { confirmation_token, selection }).expect(
+      expected,
+    );
+  };
+  assert.match((await requestOther(429)).body.error, /60 seconds/);
+  for (let i = 0; i < 4; i++) {
+    at += 60_000;
+    await requestOther(200);
+  }
+  at += 60_000;
+  assert.match((await requestOther(429)).body.error, /five codes/);
+  assert.equal(f.messages.length, 5);
+});
+
+test('a competing job leaves the same estimate and code usable after it ends', async (t) => {
+  const { f, p, c, requestCode, start } = await bulkFixture(t);
+  const member = await f.researcher('competing', [p.id]);
+  f.configureMail();
+  await requestCode().expect(200);
+  const code = latestCode(f.messages);
+  const other = await f.start(p, { scope: 'ids', lead_ids: [c.id] }, member);
+  assert.equal(other.status, 201);
+  assert.equal(
+    (await start(code).expect(409)).body.error,
+    'Another run is in progress; try again when it ends',
+  );
+  await f.stop(p, other.body.job.id, member).expect(200);
+  await start(code).expect(201);
+  assert.equal(f.messages.length, 1);
 });
 
 test('five wrong attempts void the code, including a correct sixth attempt', async (t) => {
@@ -1787,8 +1977,8 @@ test('verification rechecks the account email, price and project-wide lead IDs a
       .run(archived ? new Date().toISOString() : null, p.id, id);
   archive(c.id, true);
   saveAiPriceTable(f.db, { [estimate.model]: { in_per_m: 1, out_per_m: 4 } });
-  const { confirmation_token } = await quote();
   const selection = { scope: 'raw' };
+  const { confirmation_token } = await quote(f.admin, selection);
   await send(f.admin, 'post', path + '/code', { confirmation_token, selection }).expect(200);
   assert.match(f.messages[0].text, /Estimated cost is \$0\.07/);
   const verification_code = latestCode(f.messages);

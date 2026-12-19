@@ -1,6 +1,6 @@
 import { qualificationTransaction, type CombinedSelection, type ConfirmCombined } from './qualification-code';
 import type { QualificationConfirmation } from '../shared/qualification-jobs';
-import { checkBatchSize, requireQualificationBudget } from './qualification-limits';
+import { requireQualificationBudget } from './qualification-limits';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { mentionsMarket, templatesReady, proposeSearches, searchPlanCache } from './discovery-plan';
@@ -873,11 +873,8 @@ export function installDiscovery(
         notes: ['Imported from Google Places discovery'],
       });
 
-      if (input.qualify) {
-        checkBatchSize(db, user, imported.created_ids.length);
-        if (imported.created_ids.length > 1)
-          deps.confirmQualification(project, user, context, input);
-      }
+      if (input.qualify)
+        deps.confirmQualification(project, user, context, input, imported.created_ids.length);
       const insertCitation = db.prepare(
         `INSERT INTO lead_research_citations
           (project_id, lead_id, field, value, evidence, source_url, source_kind, created_at, created_by)

@@ -22,7 +22,7 @@ const digest = (token: string, email: string, code: string) =>
 
 export interface CombinedSelection {
   count: number;
-  selection: { signal_ids: number[] } | { leads: unknown[] };
+  selection: { signals: unknown[] } | { leads: unknown[] };
 }
 
 export type ConfirmCombined = (
@@ -30,6 +30,7 @@ export type ConfirmCombined = (
   user: User,
   context: CombinedSelection,
   input: QualificationConfirmation,
+  actualCount: number,
 ) => void;
 
 function accountEmail(db: DB, user: User) {
@@ -47,7 +48,7 @@ export async function requestQualificationCode(
   project: Project,
   user: User,
   token: string,
-  selection: object,
+  selectionHash: string,
   estimate: QualificationEstimate,
 ) {
   if (!estimate.code_required)
@@ -61,21 +62,28 @@ export async function requestQualificationCode(
     .transaction(() => {
       const at = Date.now();
       db.prepare('DELETE FROM qualification_codes WHERE requested_at<=?').run(at - 60 * minute);
+      db.prepare('DELETE FROM qualification_code_requests WHERE requested_at<=?').run(
+        at - 60 * minute,
+      );
       const recent = db
         .prepare(
-          'SELECT COUNT(*) n, MAX(requested_at) last FROM qualification_codes WHERE account_id=?',
+          'SELECT COUNT(*) n, MAX(requested_at) last FROM qualification_code_requests WHERE account_id=?',
         )
         .get(user.id) as { n: number; last: number | null };
       if (recent.n >= 5)
         throw new HttpError(429, 'You can request five codes per hour. Try again later.');
       if (recent.last !== null && recent.last > at - minute)
         throw new HttpError(429, 'Wait 60 seconds between code requests.');
-      return db
+      const requestId = db
         .prepare(
           `INSERT INTO qualification_codes
       (project_id,account_id,token_hash,selection_hash,requested_at) VALUES (?,?,?,?,?)`,
         )
-        .run(project.id, user.id, tokenHash, hash(JSON.stringify(selection)), at).lastInsertRowid;
+        .run(project.id, user.id, tokenHash, selectionHash, at).lastInsertRowid;
+      db.prepare(
+        'INSERT INTO qualification_code_requests(request_id,account_id,requested_at) VALUES (?,?,?)',
+      ).run(requestId, user.id, at);
+      return requestId;
     })
     .immediate();
 
@@ -101,7 +109,22 @@ export async function requestQualificationCode(
     'Your verification code is ' + code + '. It expires in 10 minutes.',
     'If you did not start this, tell your Manager.',
   ].join('\n\n');
-  if (!(await sendSystemEmail(db, secrets, deliver, to, subject, body, textToHtml(body))))
+  const checkRecipient = () => {
+    if (accountEmail(db, user) !== to)
+      throw new HttpError(409, 'Your account email changed. Request a new verification code.');
+  };
+  if (
+    !(await sendSystemEmail(
+      db,
+      secrets,
+      deliver,
+      to,
+      subject,
+      body,
+      textToHtml(body),
+      checkRecipient,
+    ))
+  )
     throw new HttpError(
       502,
       systemEmailSettings(db).last_error || 'Could not send the verification code.',
@@ -169,7 +192,7 @@ export function verifyQualificationCode(
   project: Project,
   user: User,
   token: string,
-  selection: object,
+  selectionHash: string,
   code: string | undefined,
   consume: boolean,
 ) {
@@ -192,7 +215,7 @@ export function verifyQualificationCode(
     !row?.code_hash ||
     row.expires_at <= Date.now() ||
     row.attempts >= 5 ||
-    row.selection_hash !== hash(JSON.stringify(selection))
+    row.selection_hash !== selectionHash
   )
     throw new HttpError(
       409,

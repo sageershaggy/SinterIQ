@@ -441,7 +441,6 @@ export function ProjectQualification({
             method: 'POST',
             body: json({
               scope,
-              confirmed_count: count,
               ...confirmation,
               include_qualified: scope === 'all' && includeQualified,
             }),

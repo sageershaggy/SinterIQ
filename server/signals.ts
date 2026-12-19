@@ -2,7 +2,7 @@ import { suggestionFilter } from '../shared/assistant';
 import { z } from 'zod';
 import { qualificationTransaction, type CombinedSelection, type ConfirmCombined } from './qualification-code';
 import type { QualificationConfirmation } from '../shared/qualification-jobs';
-import { checkBatchSize, requireQualificationBudget } from './qualification-limits';
+import { requireQualificationBudget } from './qualification-limits';
 import type { Evidence, Project, TrainingSnapshot, User } from '../shared/types';
 import { signalSources, sourceFromUrl, type Signal } from '../shared/signals';
 import {
@@ -716,6 +716,14 @@ const bulkSignalsInput = z
   })
   .strict();
 
+// Snapshot before acceptance rewrites the signal. Order matters for duplicate resolution.
+export function signalSelection(db: DB, project: Project, ids: number[]) {
+  const read = db.prepare(
+    'SELECT company_name,company_website,status FROM signals WHERE project_id=? AND id=?',
+  );
+  return { signals: ids.map((id) => [id, read.get(project.id, id) ?? null]) };
+}
+
 // Match acceptance in selection order. Only a newly created company introduces new keys.
 export function signalQualificationCount(db: DB, project: Project, ids: number[]) {
   const active = db.prepare(
@@ -763,8 +771,10 @@ export function bulkSignalsAction(
   const leadIdsSet = new Set<number>();
   let succeeded = 0;
 
-  const context = { count: 0, selection: { signal_ids: ids } };
-  qualificationTransaction(db, () => {
+  const context = qualificationTransaction(db, () => {
+    const selection = input.action === 'accept_and_qualify'
+      ? signalSelection(db, project, ids)
+      : { signals: [] };
     for (const id of ids) {
       if (input.action === 'dismiss') {
         const current = signalById(db, project.id, id);
@@ -816,11 +826,11 @@ export function bulkSignalsAction(
         }
       }
     }
+    const context = { count: leadIdsSet.size, selection };
     if (input.action === 'accept_and_qualify') {
-      checkBatchSize(db, user, leadIdsSet.size);
-      context.count = leadIdsSet.size;
-      confirmQualification(project, user, context, input);
+      confirmQualification(project, user, context, input, leadIdsSet.size);
     }
+    return context;
   });
 
   const leadIds = [...leadIdsSet];

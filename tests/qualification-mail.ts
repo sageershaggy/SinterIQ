@@ -31,7 +31,7 @@ export async function confirmedBatch(
   if (count <= 1) return selection;
   configureCodeMail(instance);
   const path = '/projects/' + projectId + '/qualification-jobs';
-  const { confirmation_token } = (await call('get', path + '/estimate?count=' + count).expect(200))
+  const { confirmation_token } = (await call('post', path + '/estimate', { selection }).expect(200))
     .body;
   await call('post', path + '/code', { confirmation_token, selection }).expect(200);
   return { ...selection, confirmation_token, verification_code: latestCode(messages) };

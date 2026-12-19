@@ -280,7 +280,6 @@ export default function Signals({
           projectId={project.id}
           title="Accept and qualify"
           count={selectedIds.size}
-          signalIds={[...selectedIds]}
           label="Accept and start checks"
           onClose={() => setConfirming(false)}
           selection={{ signal_ids: [...selectedIds] }}

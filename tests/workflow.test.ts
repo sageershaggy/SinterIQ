@@ -913,7 +913,7 @@ test('concurrent qualification is bounded and training edits during analysis pre
     const base = '/projects/' + project.id + '/leads/' + created.body.id;
     const pending = f.post(base + '/qualify', {}).then((r) => r);
     await waiting;
-    assert.equal((await f.post(base + '/qualify', {})).status, 409);
+    assert.equal((await f.post(base + '/qualify', {})).status, 429);
     assert.equal(
       (
         await f.put('/projects/' + project.id + '/training/rubric', {

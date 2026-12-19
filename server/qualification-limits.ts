@@ -95,38 +95,45 @@ export function qualificationPricing(db: DB, config: AiConfig) {
     .digest('hex');
 }
 
+// Include the resolved count so changes to eligibility also invalidate a quote.
+export function selectionDigest(count: number, selection: object) {
+  return createHmac('sha256', signingKey).update(JSON.stringify([count, selection])).digest('hex');
+}
+
 function signEstimate(
   userId: number,
   projectId: number,
-  count: number,
+  digest: string,
   pricing: string,
   expires: number,
   nonce = randomBytes(16).toString('hex'),
 ) {
   const signature = createHmac('sha256', signingKey)
-    .update(JSON.stringify([userId, projectId, count, pricing, expires, nonce]))
+    .update(JSON.stringify([userId, projectId, digest, pricing, expires, nonce]))
     .digest('hex');
-  return expires + '.' + nonce + '.' + signature;
+  return expires + '.' + nonce + '.' + digest + '.' + signature;
 }
 
 export function verifyEstimate(
   userId: number,
   projectId: number,
-  count: number,
+  digest: string,
   pricing: string,
   token?: string,
   withCode = false,
 ) {
-  if (!token || !/^[1-9]\d{12}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(token))
+  if (!token || !/^[1-9]\d{12}\.[a-f0-9]{32}\.[a-f0-9]{64}\.[a-f0-9]{64}$/.test(token))
     throw new HttpError(409, reviewEstimate);
-  const [timestamp, nonce] = token.split('.');
+  const [timestamp, nonce, signedDigest] = token.split('.');
   const expires = Number(timestamp);
-  const expected = signEstimate(userId, projectId, count, pricing, expires, nonce);
+  const expected = signEstimate(userId, projectId, signedDigest, pricing, expires, nonce);
   if (
     (!withCode && expires <= Date.now()) ||
     !timingSafeEqual(Buffer.from(token), Buffer.from(expected))
   )
     throw new HttpError(409, reviewEstimate);
+  if (signedDigest !== digest)
+    throw new HttpError(409, 'The selection changed; review the new estimate.');
 }
 
 export function qualificationEstimate(
@@ -135,6 +142,7 @@ export function qualificationEstimate(
   count: number,
   user: Pick<User, 'id' | 'role'>,
   projectId: number,
+  digest?: string,
 ): QualificationEstimate {
   const { model } = config;
   const limits = qualificationLimits(db);
@@ -149,13 +157,16 @@ export function qualificationEstimate(
     remaining_usd: remaining === null ? null : remaining / 1_000_000,
     count,
     code_required: count > 1 && limits.email_code_required,
-    confirmation_token: signEstimate(
-      user.id,
-      projectId,
-      count,
-      qualificationPricing(db, config),
-      Date.now() + 5 * 60_000,
-    ),
+    // Count-only previews cannot authorize a code or a job.
+    confirmation_token: digest
+      ? signEstimate(
+          user.id,
+          projectId,
+          digest,
+          qualificationPricing(db, config),
+          Date.now() + 5 * 60_000,
+        )
+      : '',
     batch_limit: user.role === 'researcher' ? limits.bda_batch_size : null,
   };
 }
@@ -282,6 +293,41 @@ export function checkHourlyAllowance(db: DB, user: Pick<User, 'role' | 'id'>, at
       429,
       'BDA limit of ' + cap + ' company checks per rolling hour reached.',
     );
+}
+
+// Match the analysis pool lifetime, including DNA collection and the pool deadline.
+// A queued single-company job also reserves its starter's slot until it ends.
+const activeSingles = new WeakMap<DB, Set<number>>();
+export const singleBusy = 'One check at a time';
+
+export function requireSingleSlot(db: DB, accountId: number) {
+  if (
+    activeSingles.get(db)?.has(accountId) ||
+    db
+      .prepare(
+        "SELECT 1 FROM qualification_jobs WHERE status='RUNNING' AND total=1 AND created_by_id=?",
+      )
+      .get(accountId)
+  )
+    throw new HttpError(429, singleBusy);
+}
+
+export async function runSingleCheck<T>(
+  db: DB,
+  accountId: number,
+  work: () => Promise<T>,
+  queued = false,
+) {
+  if (!queued) requireSingleSlot(db, accountId);
+  const active = activeSingles.get(db) ?? new Set<number>();
+  if (active.has(accountId)) throw new HttpError(429, singleBusy);
+  activeSingles.set(db, active);
+  active.add(accountId);
+  try {
+    return await work();
+  } finally {
+    active.delete(accountId);
+  }
 }
 
 export function reserveCompanyCheck(db: DB, user: Pick<User, 'role' | 'id'>) {

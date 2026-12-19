@@ -70,6 +70,7 @@ import {
   budgetedQualification,
   requireActiveProject,
   reserveCompanyCheck,
+  runSingleCheck,
 } from './qualification-limits';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
@@ -3076,16 +3077,17 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
     const includeDna = Boolean((req.body as { include_dna?: unknown } | undefined)?.include_dna);
-    if (includeDna) {
+    const result = await runSingleCheck(db, req.user.id, async () => {
+      if (!includeDna) return qualifyLead(project, leadId, req.user.name, undefined, req.user);
       const lead = getLead(db, project, leadId);
       if (!project.active_version || project.revision !== project.trained_revision)
         throw new HttpError(409, 'Publish the current project training before qualifying leads.');
       requireQualificationBudget(db, project.id);
       const { crawl, ...dna } = await dnaRoutes.runLeadDna(project, lead, req.user, true);
       const qualified = await qualifyLead(project, leadId, req.user.name, crawl);
-      return res.json({ ...qualified, dna });
-    }
-    res.json(await qualifyLead(project, leadId, req.user.name, undefined, req.user));
+      return { ...qualified, dna };
+    });
+    res.json(result);
   });
   // Requalifying many leads runs on the server, one lead at a time, through qualifyLead itself.
   const qualificationJobs = createQualificationJobs({

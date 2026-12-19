@@ -4,6 +4,7 @@ import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
+import { ApiError } from '../src/api';
 import { ViewAsContext, type ViewAsContextValue } from '../src/viewAsContext';
 
 const hooks = registerHooks({
@@ -12,8 +13,13 @@ const hooks = registerHooks({
     return next(url, context);
   },
 });
-const { QualificationCodeStep, QualificationCost, SelectedQualification, QualificationConfirm } =
-  await import('../src/QualificationConfirm');
+const {
+  shouldRefreshEstimate,
+  QualificationCodeStep,
+  QualificationCost,
+  SelectedQualification,
+  QualificationConfirm,
+} = await import('../src/QualificationConfirm');
 const { ProjectQualification } = await import('../src/QualificationJob');
 hooks.deregister();
 
@@ -134,13 +140,25 @@ test('Sales and read-only viewers cannot confirm even an already-open selection'
 });
 
 test('Signals uses the eligible company count for the limit and Today keeps Discovery warnings visible', () => {
-  assert.match(source('Signals'), /signalIds=\{\[\.\.\.selectedIds\]\}/);
+  assert.match(source('Signals'), /signal_ids: \[\.\.\.selectedIds\]/);
   assert.match(source('QualificationConfirm'), /companies = estimate\?\.count/);
   assert.match(source('QualificationConfirm'), /companies > cap/);
   assert.match(source('LeadDiscovery'), /onImported\(\[\.\.\.parts, res\.qualify_warning\]/);
   const today = source('Today').split('<LeadDiscovery')[1].split('/>')[0];
   assert.match(today, /notify\(message\)/);
   assert.doesNotMatch(today.split('onImported=')[1], /setDiscovering\(false\)/);
+});
+
+test('a busy project preserves the estimate and entered code, stale selections refresh', () => {
+  assert.equal(
+    shouldRefreshEstimate(new ApiError('Another run is in progress; try again when it ends', 409)),
+    false,
+  );
+  assert.equal(
+    shouldRefreshEstimate(new ApiError('The selection changed; review the new estimate.', 409)),
+    true,
+  );
+  assert.equal(shouldRefreshEstimate(new ApiError('Incorrect verification code.', 422)), false);
 });
 
 test('the email step renders a six-digit one-time code field, expiry and resend control', () => {

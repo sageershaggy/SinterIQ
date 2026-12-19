@@ -697,6 +697,7 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     'post /training/analyze': { revision },
     'post /training/publish': { revision },
     'post /qualification-jobs': { scope: 'all' },
+    'post /qualification-jobs/estimate': { selection: { scope: 'ids', lead_ids: ids } },
     'post /qualification-jobs/code': { confirmation_token: 'invalid', selection: { scope: 'ids', lead_ids: [1, 2] } },
     'post /leads': { name },
     'put /leads/:leadId': { name, revision },
