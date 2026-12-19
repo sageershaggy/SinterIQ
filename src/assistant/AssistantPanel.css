@@ -5,11 +5,34 @@
     --assistant-top: 62px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 380px;
-    grid-template-rows: auto 1fr;
+    /* Top bar, optional project stripe, then content beside the panel. */
+    grid-template-rows: auto auto 1fr;
+  }
+
+  .main-shell:has(> .assistant-panel):has(> .project-stripe) {
+    --assistant-top: 66px;
+  }
+
+  .main-shell:has(> .assistant-panel) > :is(.topbar, .project-stripe) {
+    grid-column: 1 / -1;
   }
 
   .main-shell:has(> .assistant-panel) > .topbar {
-    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+
+  .main-shell:has(> .assistant-panel) > .project-stripe {
+    grid-row: 2;
+  }
+
+  .main-shell:has(> .assistant-panel) > .main-content {
+    grid-row: 3;
+    grid-column: 1;
+  }
+
+  .main-shell:has(> .assistant-panel) > .assistant-panel {
+    grid-row: 3;
+    grid-column: 2;
   }
 
   .main-shell:has(> .assistant-panel) > .main-content {
@@ -29,6 +52,10 @@
 @media (900px <= width <= 1150px) {
   .main-shell:has(> .assistant-panel):has(.topbar .view-as) {
     --assistant-top: 100px;
+  }
+
+  .main-shell:has(> .assistant-panel):has(.topbar .view-as):has(> .project-stripe) {
+    --assistant-top: 104px;
   }
 }
 
