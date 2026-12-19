@@ -335,9 +335,8 @@
 }
 
 .assistant-suggestions {
-  block-size: clamp(9rem, 30dvh, 17rem);
-  overflow: auto;
-  scrollbar-gutter: stable;
+  /* At most five rows: show them all, and keep a little room while they load. */
+  min-block-size: 6rem;
   margin-block: 12px 18px;
   border-bottom: 1px solid var(--line);
 }
