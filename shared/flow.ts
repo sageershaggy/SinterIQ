@@ -41,6 +41,7 @@ export interface FlowInput {
   assigned_to_name?: string | null;
   has_check: boolean;
   first_email_ready?: boolean;
+  follow_up_due?: Lead['follow_up_due'];
   score?: number | null;
   brand_id?: number | null;
   brand_name?: string | null;
@@ -152,6 +153,7 @@ export function flowInputFromLead(lead: Lead, brands: readonly Brand[]): FlowInp
     assigned_to: lead.assigned_to,
     assigned_to_name: lead.assigned_to_name ?? null,
     has_check,
+    follow_up_due: lead.follow_up_due,
     first_email_ready: lead.status === 'QUALIFIED' && lead.is_first_email === true,
     score: lead.score,
     brand_id,
@@ -160,6 +162,11 @@ export function flowInputFromLead(lead: Lead, brands: readonly Brand[]): FlowInp
     sales,
     not_a_fit_reason: notFitChange?.reason?.trim() || null,
   };
+}
+
+// Releasing a company clears its owner without undoing the Assigned stage.
+export function needsAssignment(stage: Stage | undefined, owner: number | null) {
+  return (stage === 'NEW' || stage === 'ASSIGNED') && owner === null;
 }
 
 /**
@@ -193,7 +200,7 @@ export function flowGuide(lead: FlowInput, viewer: { id: number; role: Role }): 
     return { action: null, chip: 'With business development' };
   };
 
-  switch (lead.stage) {
+  switch (needsAssignment(lead.stage, lead.assigned_to) ? 'NEW' : lead.stage) {
     case 'NEW': {
       const action = isManager
         ? { id: 'assign' as const, label: 'Assign' }
@@ -269,6 +276,21 @@ export function flowGuide(lead: FlowInput, viewer: { id: number; role: Role }): 
     }
 
     case 'CONTACTED':
+      if (lead.follow_up_due === null)
+        return {
+          step: 5,
+          title: 'Step 5 of 7: Contact',
+          text: 'No follow-up is due in the contact plan.',
+          action: null,
+          chip: null,
+        };
+      if (lead.follow_up_due)
+        return {
+          step: 5,
+          title: 'Step 5 of 7: Contact',
+          text: 'The next step in the contact plan is due.',
+          ...bdaActionOrChip('contact_again', lead.follow_up_due === 'call' ? 'Make a call' : 'Follow up by email'),
+        };
       return {
         step: 5,
         title: 'Step 5 of 7: Contact',

@@ -5,6 +5,7 @@ import type { DayBrief } from '../../shared/assistant';
 import { api } from '../api';
 import { Alert, PageHelp, Spinner } from '../ui';
 import { useViewAs } from '../ViewAs';
+import { SuggestedHere } from './SuggestedHere';
 import { Chat } from './Chat';
 import type { BriefRequest } from './CompanyBrief';
 import { DayBriefView } from './DayBriefView';
@@ -213,7 +214,6 @@ function PanelDialog({
           return;
         if (
           link.hash === window.location.hash &&
-          (context.view === 'leads' || context.view === 'review') &&
           context.company_id === null
         )
           onRepeatList();
@@ -234,6 +234,9 @@ function PanelDialog({
       </header>
       <PageHelp id="assistant" role={viewAs?.role ?? realUser.role} compact />
       <Chat
+        suggested={(ask) => (
+          <SuggestedHere key={`${key}:${refresh}`} context={context} ask={ask} />
+        )}
         brief={brief}
         onBriefStart={onBriefStart}
         context={context}

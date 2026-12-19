@@ -899,6 +899,7 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       ['/assignees', 200],
       ['/today', 200],
       ['/assistant/brief', 200],
+      ['/assistant/suggestions?view=calls', 200],
       ['/assistant/status', 200],
       ['/assistant/threads', 200],
     ];
@@ -1248,6 +1249,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'POST /assistant/actions/:id/confirm',
       'POST /assistant/actions/:id/cancel',
       'GET /assistant/brief',
+      'GET /assistant/suggestions',
       'GET /assistant/status',
       'GET /assistant/threads',
       'GET /assistant/threads/:id',

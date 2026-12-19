@@ -1,3 +1,4 @@
+import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
@@ -7,7 +8,7 @@ import { readWorkingHours } from './sales';
 import { readSendingPolicy } from './sending-policy';
 import { stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
-import { label as waitLabel, workingMinutesBetween } from './working-time';
+import { fourWorkingHoursAgo, label as waitLabel, workingMinutesBetween } from './working-time';
 import {
   inboxFilters,
   type InboxFilter,
@@ -22,7 +23,7 @@ type GetProject = (db: DB, id: number, user: User) => Project;
 
 const PAGE_SIZE = 30;
 const DELIVERY_REPORT_RE = /delivery failure report/i;
-const WAITING_SQL =
+export const WAITING_SQL =
   "i.handled_at IS NULL AND i.reply_category<>'OUT_OF_OFFICE' AND i.notice NOT LIKE '%Delivery failure report%'";
 
 /** Read-only count of waiting replies for the project sidebar badge. Sales always receives 0. */
@@ -44,6 +45,52 @@ export function countInboxWaiting(
     )
     .get(projectId, isAdmin, me) as { n: number };
   return row.n;
+}
+
+function inboxScope(
+  db: DB,
+  user: Pick<User, 'id' | 'role'>,
+  projectId: number,
+  focus: SuggestionFilter<'inbox'> | undefined,
+  now: number,
+) {
+  const params: (number | string)[] = [projectId, Number(user.role === 'admin'), user.id];
+  let sql = `FROM incoming_messages i
+      JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+      LEFT JOIN accounts a ON a.id=l.assigned_to
+      WHERE i.project_id=? AND (?=1 OR l.assigned_to=?)`;
+  if (focus) sql += ` AND l.archived_at IS NULL AND ${WAITING_SQL}`;
+  if (focus === 'late') {
+    const hours = readWorkingHours(db);
+    const zone = db.prepare("SELECT 1 FROM settings WHERE key='sales_working_hours'").get()
+      ? hours.time_zone
+      : readSendingPolicy(db).timezone;
+    sql += ' AND julianday(i.received_at)<julianday(?)';
+    params.push(fourWorkingHoursAgo({ ...hours, time_zone: zone }, now));
+  }
+  if (focus === 'unowned') sql += ' AND l.assigned_to IS NULL';
+  if (focus === 'campaign_replies')
+    sql += ` AND (l.campaign_id IS NOT NULL OR EXISTS (
+    SELECT 1 FROM campaign_members m WHERE m.project_id=l.project_id AND m.lead_id=l.id))`;
+  if (focus === 'sequence_replies')
+    sql += ` AND EXISTS (
+    SELECT 1 FROM funnel_enrollments e WHERE e.project_id=l.project_id AND e.lead_id=l.id
+      AND e.recipient=lower(trim(i.from_email)) AND i.received_at>=e.created_at)`;
+  return { sql, params };
+}
+
+export function countFocusedReplies(
+  db: DB,
+  user: Pick<User, 'id' | 'role'>,
+  projectId: number,
+  focus: SuggestionFilter<'inbox'>,
+  now: number,
+) {
+  const { sql, params } = inboxScope(db, user, projectId, focus, now);
+  return db
+    .prepare('SELECT count(*) ' + sql)
+    .pluck()
+    .get(...params) as number;
 }
 
 const categorySchema = z
@@ -118,27 +165,28 @@ export function installInbox(
       .min(1)
       .max(100000)
       .parse(req.query.page || 1);
-    const isAdmin = req.user.role === 'admin' ? 1 : 0;
-    const me = req.user.id;
     const offset = (page - 1) * PAGE_SIZE;
-
-    const scopeFrom = `FROM incoming_messages i
-      JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
-      LEFT JOIN accounts a ON a.id=l.assigned_to
-      WHERE i.project_id=? AND (?=1 OR l.assigned_to=?)`;
+    const focus = suggestionFilter('inbox', req.query.focus);
+    const { sql: scopeFrom, params } = inboxScope(
+      db,
+      req.viewAs ?? req.user,
+      project.id,
+      focus,
+      clock(),
+    );
 
     const waitingCount = (
       db
         .prepare(`SELECT COUNT(*) AS n ${scopeFrom} AND ${WAITING_SQL}`)
-        .get(project.id, isAdmin, me) as { n: number }
+        .get(...params) as { n: number }
     ).n;
     const interestedCount = (
       db
         .prepare(`SELECT COUNT(*) AS n ${scopeFrom} AND i.reply_category='INTERESTED'`)
-        .get(project.id, isAdmin, me) as { n: number }
+        .get(...params) as { n: number }
     ).n;
     const allCount = (
-      db.prepare(`SELECT COUNT(*) AS n ${scopeFrom}`).get(project.id, isAdmin, me) as { n: number }
+      db.prepare(`SELECT COUNT(*) AS n ${scopeFrom}`).get(...params) as { n: number }
     ).n;
 
     const filterClause =
@@ -160,7 +208,7 @@ export function installInbox(
          ORDER BY (${WAITING_SQL}) DESC, CASE WHEN ${WAITING_SQL} THEN i.received_at END ASC, i.id DESC
          LIMIT ? OFFSET ?`,
       )
-      .all(project.id, isAdmin, me, PAGE_SIZE, offset) as RawInboxRow[];
+      .all(...params, PAGE_SIZE, offset) as RawInboxRow[];
 
     const policy = readSendingPolicy(db);
     const workingHours = readWorkingHours(db);

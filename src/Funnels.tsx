@@ -225,11 +225,13 @@ interface StepDraft {
 }
 
 export default function Funnels({
+  focusQuery = '',
   project,
   user,
   notify,
   onSettings,
 }: {
+  focusQuery?: string;
   project: Project;
   user: User;
   notify: (message: string) => void;
@@ -268,7 +270,7 @@ export default function Funnels({
   }, []);
   useEffect(() => {
     let cancelled = false;
-    api<{ funnels: Funnel[]; delivery_ready: boolean }>(base)
+    api<{ funnels: Funnel[]; delivery_ready: boolean }>(base + (focusQuery ? '?' + focusQuery : ''))
       .then((result) => {
         if (!cancelled) {
           setItems(result.funnels);
@@ -285,7 +287,7 @@ export default function Funnels({
     return () => {
       cancelled = true;
     };
-  }, [base, refresh]);
+  }, [base, refresh, focusQuery]);
   async function changeStatus(status: 'ACTIVE' | 'PAUSED') {
     if (!active) return;
     setBusy(true);

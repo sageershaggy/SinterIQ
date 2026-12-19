@@ -1,3 +1,4 @@
+import { suggestionFilter } from '../shared/assistant';
 import { z } from 'zod';
 import type { Evidence, Project, TrainingSnapshot } from '../shared/types';
 import { signalSources, sourceFromUrl, type Signal } from '../shared/signals';
@@ -8,7 +9,7 @@ import {
   type UpworkWorkflowStatus,
 } from '../shared/upwork';
 import type { AiConfig, Generate } from './ai';
-import { audit, now, type DB } from './database';
+import { audit, nameKey, websiteKey, now, type DB } from './database';
 import { personalDetail } from './enrich';
 import { findDuplicate, importLeads } from './lead-import';
 import { checkedUrl } from './network';
@@ -311,6 +312,7 @@ export async function handleCreateSignal(
 }
 
 const filters = z.object({
+  focus: z.string().optional(),
   status: z.union([z.enum(['NEW', 'ACCEPTED', 'DISMISSED']), z.literal('')]).optional(),
   source: z.union([z.enum(signalSources), z.literal('')]).optional(),
   category: text(80).optional(),
@@ -336,9 +338,53 @@ function signalPriorityScore(signal: Signal, nowMs: number): number {
   return score;
 }
 
+// Keep the indexed probes and SQLite NOCASE semantics of findDuplicate. Bind a
+// batch as JSON so the number of signals cannot exhaust SQLite's parameter limit.
+function newCompanies<T extends Pick<Signal, 'company_name' | 'company_website' | 'lead_id'>>(
+  db: DB, projectId: number, rows: T[],
+): T[] {
+  const candidates = rows.filter(row => !row.lead_id && row.company_name.trim());
+  const unmatched = db.prepare(`
+    SELECT key FROM json_each(?)
+    WHERE NOT EXISTS (
+      SELECT 1 FROM leads WHERE project_id=? AND name_key=json_extract(value,'$.nameKey'))
+    AND NOT EXISTS (
+      SELECT 1 FROM leads WHERE project_id=? AND website_key=json_extract(value,'$.websiteKey'))
+    AND NOT EXISTS (
+      SELECT 1 FROM lead_field_history h JOIN leads l ON l.project_id=h.project_id AND l.id=h.lead_id
+      WHERE h.project_id=? AND h.field='name' AND h.origin='import'
+        AND h.new_value=json_extract(value,'$.name') COLLATE NOCASE)
+    ORDER BY key`).pluck();
+  const result: T[] = [];
+  for (let start = 0; start < candidates.length; start += 1000) {
+    const keys = candidates.slice(start, start + 1000).map(row => ({
+      name: row.company_name,
+      nameKey: nameKey(row.company_name) || null,
+      websiteKey: websiteKey(row.company_website) || null,
+    }));
+    const indices = unmatched.all(JSON.stringify(keys), projectId, projectId, projectId) as number[];
+    for (const index of indices) result.push(candidates[start + index]);
+  }
+  return result;
+}
+
+export function signalCounts(db: DB, project: Project) {
+  const rows = db
+    .prepare(
+      "SELECT lead_id,company_name,company_website FROM signals WHERE project_id=? AND status='NEW'",
+    )
+    .all(project.id) as Pick<Signal, 'company_name' | 'company_website' | 'lead_id'>[];
+  return {
+    total: rows.length,
+    unmatched: newCompanies(db, project.id, rows).length,
+  };
+}
+
 export function listSignals(db: DB, project: Project, query: unknown): Signal[] {
-  const { status, source, category, workflow_status, sort } = filters.parse(query);
+  const { status, source, category, workflow_status, sort, focus: rawFocus } = filters.parse(query);
+  const focus = suggestionFilter('signals', rawFocus);
   const clauses = ['s.project_id=?'];
+  if (focus) clauses.push("s.status='NEW'");
   const values: Array<string | number> = [project.id];
   for (const [column, value] of [
     ['s.status', status],
@@ -368,7 +414,7 @@ export function listSignals(db: DB, project: Project, query: unknown): Signal[] 
       return b.id - a.id;
     });
   }
-  return hydrated;
+  return focus === 'new_companies' ? newCompanies(db, project.id, hydrated) : hydrated;
 }
 
 export function projectSignalMembers(db: DB, projectId: number) {

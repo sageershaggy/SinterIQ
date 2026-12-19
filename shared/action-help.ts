@@ -290,6 +290,9 @@ export const actionHelp = {
   'assistant.confirm': 'Apply the previewed changes shown in this Confirm card.',
   'assistant.cancel_card': 'Dismiss or stop this proposed card without applying remaining changes.',
   'assistant.check_status': 'Refresh progress on this running search or research card.',
+  'assistant.open_suggestion': 'Open the matching work in this project. No data changes.',
+  'assistant.ask_suggestion': 'Send this question to AI using the current company. Requires chat and uses tokens.',
+  'assistant.clear_filter': 'Show the full list again.',
   'assistant.copy_brief': 'Copy this cited brief to your clipboard.',
 
   // Settings

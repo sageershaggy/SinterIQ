@@ -1,3 +1,4 @@
+import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import { aiConfigForTask } from './ai-task-config';
 import { providerKit, screenDraftInput } from './email-projection';
 import { approvedTemplate } from './template-access';
@@ -71,6 +72,8 @@ import { discardOpenToken, issueOpenToken, withOpenPixel } from './funnel-opens'
 import {
   emptyCounts,
   funnelGenerateAngles,
+  enrollmentPaused,
+  stopsFollowUp,
   funnelGreetingStyles,
   funnelHasAbTest,
   isCallStep,
@@ -495,6 +498,37 @@ export function enrollmentFlags(dated = false) {
   };
 }
 
+function funnelScope(
+  projectId: number,
+  focus: SuggestionFilter<'funnels'> | undefined,
+  now: number,
+) {
+  const params = [projectId];
+  let sql = ' WHERE f.project_id=?';
+  if (focus === 'draft_sequences') sql += " AND f.status='DRAFT'";
+  if (focus === 'paused' || focus === 'bounced') {
+    const paused =
+      "e.status='QUEUED' AND e.paused_at IS NOT NULL AND (e.paused_until IS NULL OR e.paused_until>?)";
+    if (focus === 'paused') params.push(now);
+    sql += ` AND EXISTS (SELECT 1 FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id
+      WHERE e.project_id=f.project_id AND e.funnel_id=f.id AND l.archived_at IS NULL AND (${focus === 'paused' ? paused : enrollmentFlags().bounced}))`;
+  }
+  return { sql, params };
+}
+
+export function countFocusedFunnels(
+  db: DB,
+  projectId: number,
+  focus: SuggestionFilter<'funnels'>,
+  now: number,
+) {
+  const { sql, params } = funnelScope(projectId, focus, now);
+  return db
+    .prepare('SELECT count(*) FROM funnels f' + sql)
+    .pluck()
+    .get(...params) as number;
+}
+
 export function serializeEnrollment(row: unknown) {
   const { lead_stage, ...enrollment } = row as Record<string, unknown> & { lead_stage: Stage };
   const contact_locked = !lead_stage || !stageOpen(lead_stage);
@@ -705,10 +739,7 @@ export function createFunnels(options: {
       );
     if (lead.outreach_status === 'BOUNCED' && !rules.allowBounced)
       throw new HttpError(409, 'Email to ' + lead.name + ' bounced. Update the contact first.');
-    if (
-      ['INTERESTED', 'CONVERTED', 'UNSUBSCRIBED', 'STOPPED'].includes(lead.outreach_status) ||
-      (lead.outreach_status === 'REPLIED' && !rules.allowReplied)
-    )
+    if (stopsFollowUp(lead.outreach_status, rules.allowReplied))
       throw new HttpError(409, lead.name + ' has a response or stop recorded.');
     return lead;
   }
@@ -1592,11 +1623,12 @@ export function createFunnels(options: {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const where = progress(p.id);
       const reached = counts(p.id);
+      const scope = funnelScope(p.id, suggestionFilter('funnels', req.query.focus), clock());
       res.json({
         funnels: (
           db
-            .prepare(selectFunnel + ' WHERE f.project_id=? ORDER BY f.id DESC')
-            .all(p.id) as StoredFunnel[]
+            .prepare(selectFunnel + scope.sql + ' ORDER BY f.id DESC')
+            .all(...scope.params) as StoredFunnel[]
         )
           .map(serialize)
           .map((funnel) => ({
@@ -2103,10 +2135,7 @@ export function createFunnels(options: {
       | undefined;
     if (!current || f.status !== 'ACTIVE' || current.status !== expectedStatus)
       throw new HttpError(409, 'The sequence was paused or stopped.');
-    if (
-      current.paused_at !== null &&
-      (current.paused_until === null || current.paused_until > clock())
-    ) {
+    if (enrollmentPaused(current, clock())) {
       throw new HttpError(409, 'This company is paused in this sequence.');
     }
     const step = f.steps[job.next_step];

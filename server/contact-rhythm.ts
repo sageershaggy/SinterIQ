@@ -7,8 +7,9 @@ import { redactContact } from './gate';
 import { stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
 import { defaultStage, normalizeStageParam, type Stage } from '../shared/stages';
-import type { FunnelStep } from '../shared/funnels';
-import type { Lead, Project, User } from '../shared/types';
+import { decisiveCallOutcomes } from './calls';
+import { enrollmentPaused, stopsFollowUp, type FunnelStep } from '../shared/funnels';
+import type { CallOutcome, Lead, Project, User } from '../shared/types';
 import {
   DEFAULT_CONTACT_RHYTHM,
   stepDayLabel,
@@ -163,7 +164,7 @@ interface RawTaskRow {
 
 export function installContactRhythm(
   app: Express,
-  deps: { db: DB; getProject: GetProject },
+  deps: { db: DB; getProject: GetProject; clock?: () => number },
 ) {
   const { db, getProject } = deps;
 
@@ -203,7 +204,11 @@ export function installContactRhythm(
     let assigneeFilter: number | null = null;
     const viewer = req.viewAs ?? req.user;
     if (viewer.role === 'researcher') {
-      if (rawAssignee && rawAssignee !== 'me' && !(req.viewAs && rawAssignee === String(viewer.id))) {
+      if (
+        rawAssignee &&
+        rawAssignee !== 'me' &&
+        !(req.viewAs && rawAssignee === String(viewer.id))
+      ) {
         throw new HttpError(403, 'You can only view your own call tasks.');
       }
       assigneeFilter = viewer.id;
@@ -348,89 +353,146 @@ export function installContactRhythm(
   app.get('/api/projects/:projectId/leads/:leadId/contact-plan', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
-    const leadExists = db
-      .prepare('SELECT id FROM leads WHERE id=? AND project_id=?')
-      .get(leadId, project.id);
-    if (!leadExists) throw new HttpError(404, 'Lead not found in this project.');
-
-    const enrollment = db
+    const lead = db
       .prepare(
-        `SELECT e.id, e.funnel_id, e.status, e.next_step, f.name AS funnel_name, f.steps_json
-         FROM funnel_enrollments e
-         JOIN funnels f ON f.id = e.funnel_id AND f.project_id = e.project_id
-         WHERE e.project_id = ? AND e.lead_id = ? AND e.status IN ('QUEUED', 'SENDING', 'COMPLETED')
-         ORDER BY
-           CASE WHEN e.status IN ('QUEUED', 'SENDING') THEN 0 ELSE 1 END,
-           CASE WHEN e.contact_id IS NULL THEN 0 ELSE 1 END,
-           e.id DESC
-         LIMIT 1`,
+        `SELECT l.id,l.updated_at,l.outreach_status,(${stageSql}) stage
+        FROM leads l WHERE l.id=? AND l.project_id=?`,
       )
-      .get(project.id, leadId) as
-      | {
-          id: number;
-          funnel_id: number;
-          status: string;
-          next_step: number;
-          funnel_name: string;
-          steps_json: string;
-        }
-      | undefined;
-
-    if (!enrollment) {
-      const rhythm = readContactRhythm(db);
-      const plan: ContactPlan = {
-        enrollment_id: null,
-        funnel_id: null,
-        funnel_name: '',
-        steps: rhythm.steps.map((step, index) => ({
-          index,
-          channel: step.channel,
-          label: stepDayLabel(rhythm.steps, index),
-          state: 'waiting',
-        })),
-      };
-      return void res.json(plan);
-    }
-
-    const rawSteps = parseSteps(enrollment.steps_json);
-    const taskRows = db
-      .prepare(
-        'SELECT step, status FROM sequence_tasks WHERE project_id=? AND enrollment_id=?',
-      )
-      .all(project.id, enrollment.id) as Array<{ step: number; status: string }>;
-    const taskByStep = new Map(taskRows.map((row) => [row.step, row.status]));
-    const hasOpenCallTask = taskRows.some((row) => row.status === 'OPEN');
-    const isActive = enrollment.status === 'QUEUED' || enrollment.status === 'SENDING';
-
-    const steps: ContactPlanStep[] = rawSteps.map((step, index) => {
-      const channel = step.channel === 'call' ? 'call' : 'email';
-      const label = stepDayLabel(rawSteps, index);
-      if (channel === 'call') {
-        const taskStatus = taskByStep.get(index);
-        if (taskStatus === 'DONE') return { index, channel, label, state: 'done' };
-        if (taskStatus === 'SKIPPED') return { index, channel, label, state: 'skipped' };
-        if (taskStatus === 'OPEN') return { index, channel, label, state: 'next' };
-        if (index < enrollment.next_step) return { index, channel, label, state: 'done' };
-        if (isActive && index === enrollment.next_step && !hasOpenCallTask) {
-          return { index, channel, label, state: 'next' };
-        }
-        return { index, channel, label, state: 'waiting' };
-      }
-      if (index < enrollment.next_step) return { index, channel, label, state: 'done' };
-      if (isActive && index === enrollment.next_step && !hasOpenCallTask) {
-        return { index, channel, label, state: 'next' };
-      }
-      return { index, channel, label, state: 'waiting' };
-    });
-
-    const plan: ContactPlan = {
-      enrollment_id: enrollment.id,
-      funnel_id: enrollment.funnel_id,
-      funnel_name: enrollment.funnel_name,
-      steps,
-    };
-    res.json(plan);
+      .get(leadId, project.id) as PlanLead | undefined;
+    if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+    res.json(readContactPlan(db, project.id, lead, (deps.clock ?? Date.now)()).plan);
   });
+}
+
+type PlanLead = Pick<Lead, 'id' | 'updated_at' | 'outreach_status' | 'stage'>;
+
+function awaitingResponse(db: DB, projectId: number, lead: PlanLead) {
+  if (lead.outreach_status === 'BOUNCED' || stopsFollowUp(lead.outreach_status)) return false;
+  const last = db
+    .prepare(
+      'SELECT outcome FROM call_logs WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1',
+    )
+    .pluck()
+    .get(projectId, lead.id) as CallOutcome | undefined;
+  if (last && (decisiveCallOutcomes.has(last) || last === 'WRONG_CONTACT')) return false;
+  return !db
+    .prepare(
+      `SELECT 1 FROM incoming_messages WHERE project_id=? AND lead_id=?
+    AND coalesce(reply_category,'')<>'OUT_OF_OFFICE' AND notice NOT LIKE '%Delivery failure report%'`,
+    )
+    .get(projectId, lead.id);
+}
+
+// The company panel shows the next planned step, even before it is due. The
+// assistant only offers a due contact action. Never restart a finished sequence
+// by falling back to the workspace rhythm.
+export function readContactPlan(
+  db: DB,
+  projectId: number,
+  lead: PlanLead,
+  nowMs: number,
+): {
+  plan: ContactPlan;
+  due?: 'call' | 'email';
+} {
+  const enrollment = db
+    .prepare(
+      `
+    SELECT e.id,e.funnel_id,e.status,e.next_step,e.next_send_at,e.paused_at,e.paused_until,
+           f.name AS funnel_name,f.steps_json,f.status AS funnel_status
+    FROM funnel_enrollments e JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
+    WHERE e.project_id=? AND e.lead_id=?
+    ORDER BY e.status IN ('QUEUED','SENDING') DESC, e.contact_id IS NULL DESC, e.id DESC
+    LIMIT 1`,
+    )
+    .get(projectId, lead.id) as
+    | {
+        id: number;
+        funnel_id: number;
+        status: string;
+        next_step: number;
+        next_send_at: number;
+        paused_at: string | null;
+        paused_until: number | null;
+        funnel_name: string;
+        steps_json: string;
+        funnel_status: string;
+      }
+    | undefined;
+  const waiting = awaitingResponse(db, projectId, lead);
+  if (!enrollment) {
+    const rhythm = readContactRhythm(db).steps;
+    const touches =
+      lead.stage === 'CONTACTED'
+        ? (db
+            .prepare(
+              `SELECT count(*) n,max(at) last FROM (
+      SELECT created_at at FROM email_messages WHERE project_id=? AND lead_id=? AND status='SENT'
+      UNION ALL SELECT created_at FROM call_logs WHERE project_id=? AND lead_id=?)`,
+            )
+            .get(projectId, lead.id, projectId, lead.id) as { n: number; last: string | null })
+        : null;
+    const cursor = touches ? Math.max(1, touches.n) : 0;
+    const step = rhythm[cursor];
+    const plan: ContactPlan = {
+      enrollment_id: null,
+      funnel_id: null,
+      funnel_name: '',
+      steps: rhythm.map((step, index) => ({
+        index,
+        channel: step.channel,
+        label: stepDayLabel(rhythm, index),
+        state:
+          index < cursor ? 'done' : touches && waiting && index === cursor ? 'next' : 'waiting',
+      })),
+    };
+    const due =
+      touches &&
+      waiting &&
+      step &&
+      nowMs >= Date.parse(touches.last ?? lead.updated_at) + step.delay_days * 86400000;
+    return { plan, due: due ? step.channel : undefined };
+  }
+
+  const rawSteps = parseSteps(enrollment.steps_json);
+  const tasks = db
+    .prepare(
+      `SELECT step,status,due_at FROM sequence_tasks
+    WHERE project_id=? AND lead_id=? AND enrollment_id=? ORDER BY step`,
+    )
+    .all(projectId, lead.id, enrollment.id) as { step: number; status: string; due_at: number }[];
+  const open = tasks.find((task) => task.status === 'OPEN');
+  const active =
+    waiting && enrollment.funnel_status === 'ACTIVE' && !enrollmentPaused(enrollment, nowMs);
+  // The worker advances next_step as soon as it creates a call task, even
+  // when that call is the final step and the enrollment becomes COMPLETED.
+  const next =
+    active && (enrollment.status === 'QUEUED' || (open && enrollment.status === 'COMPLETED'))
+      ? (open?.step ?? enrollment.next_step)
+      : undefined;
+  const steps: ContactPlanStep[] = rawSteps.map((step, index) => {
+    const task = tasks.find((t) => t.step === index);
+    const state =
+      task?.status === 'SKIPPED'
+        ? 'skipped'
+        : task?.status === 'DONE'
+          ? 'done'
+          : index === next
+            ? 'next'
+            : index < enrollment.next_step && !task
+              ? 'done'
+              : 'waiting';
+    return { index, channel: step.channel ?? 'email', label: stepDayLabel(rawSteps, index), state };
+  });
+  const plan = {
+    enrollment_id: enrollment.id,
+    funnel_id: enrollment.funnel_id,
+    funnel_name: enrollment.funnel_name,
+    steps,
+  };
+  const channel = next === undefined ? undefined : steps[next]?.channel;
+  const due = (open?.due_at ?? enrollment.next_send_at) <= nowMs;
+  return { plan, due: due && (channel === 'call' || channel === 'email') ? channel : undefined };
 }
 
 export function saveContactRhythmSetting(db: DB, input: z.infer<typeof updateRhythmSchema>) {

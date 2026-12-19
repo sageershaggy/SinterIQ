@@ -113,7 +113,7 @@ export function CompanyProfile({
 
   return (
     <div className="company-profile">
-      <div className="company-profile-main">
+      <div className="company-profile-main" data-profile-section="contacts">
         {error && <Alert>{error}</Alert>}
 
         <RelatedContacts
@@ -157,7 +157,7 @@ export function CompanyProfile({
           onChanged={onChanged}
         />
 
-        <div ref={checkPanelRef}>
+        <div ref={checkPanelRef} data-profile-section="check">
           <CheckCompany
             projectId={project.id}
             base={base}
@@ -234,7 +234,7 @@ export function CompanyProfile({
         />
       </div>
 
-      <aside className="company-profile-side" aria-label="Company details and contacts">
+      <aside data-profile-section="sales" className="company-profile-side" aria-label="Company details and contacts">
         {(lead.handoff || lead.has_handoff) && (
           <LeadSales
             refreshKey={refreshKey}

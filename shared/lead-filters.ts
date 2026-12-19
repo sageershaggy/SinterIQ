@@ -1,3 +1,4 @@
+import { suggestionFilter, type SuggestionFilter } from './assistant';
 /**
  * The lead-list facets and sort orders: one vocabulary for the server's query schema, the
  * filter bar, the active-filter chips and the export link, so the list and the CSV export
@@ -157,7 +158,7 @@ export type LeadStatusValue = Stage;
 export const leadStatusLabels = stageLabels;
 
 /** Stored contact information is independent of outreach status. */
-export const emailPresence = ['present', 'missing'] as const;
+export const emailPresence = ['present', 'missing', 'any_channel', 'no_channel'] as const;
 export const inactiveDays = ['7', '14', '30'] as const;
 export const overdueFilters = ['calls'] as const;
 /** Email status: the outreach status the mail and funnel code maintains. */
@@ -240,6 +241,7 @@ export const CREATED_BY_CAMPAIGN = 'campaign';
 
 /** The facet half of a lead query, as the browser holds it. */
 export interface LeadFacets {
+  focus?: SuggestionFilter<'leads'>;
   qualification: QualificationFilter[];
   score: FitScoreBand[];
   next_step: NextStepFilter[];
@@ -340,6 +342,7 @@ export const quickFilterLabels: Record<QuickFilter, string> = {
 export function activeFacetCount(facets: LeadFacets) {
   return (
     listFacets.reduce((total, key) => total + facets[key].length, 0) +
+    (facets.focus ? 1 : 0) +
     (facets.added ? 1 : 0) +
     (facets.entered_from || facets.entered_to ? 1 : 0)
   );
@@ -478,6 +481,7 @@ export function facetParams(
   tz: string | number = facets.tz || -new Date().getTimezoneOffset(),
 ): Array<[string, string]> {
   const pairs: Array<[string, string]> = [];
+  if (facets.focus) pairs.push(['focus', facets.focus]);
   for (const key of listFacets) for (const value of facets[key]) pairs.push([key, value]);
   if (facets.entered_from) pairs.push(['entered_from', facets.entered_from]);
   if (facets.entered_to) pairs.push(['entered_to', facets.entered_to]);
@@ -543,7 +547,9 @@ export function parseFacetParams(query: string): LeadFacets {
   const sort = (leadSortValues as readonly string[]).includes(rawSort)
     ? (rawSort as LeadSort)
     : emptyFacets.sort;
+  const focus = suggestionFilter('leads', params.get('focus'));
   return {
+    ...(focus && { focus }),
     qualification: pickKnown(params, 'qualification', qualificationFilters),
     score: pickKnown(params, 'score', fitScoreValues),
     next_step: pickKnown(params, 'next_step', nextStepFilters),

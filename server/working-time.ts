@@ -3,7 +3,12 @@ import {
   dayStartIsoInTimeZone,
   parseTimeZone,
 } from '../shared/lead-filters';
-import { parseClockMinutes, zonedWallClockToUtcMs } from '../shared/sales';
+import {
+  calendarDayInWorkingHours,
+  type WorkingHours,
+  parseClockMinutes,
+  zonedWallClockToUtcMs,
+} from '../shared/sales';
 
 export interface WorkingWindow {
   /** HH:MM 24-hour local start time (inclusive). */
@@ -81,4 +86,25 @@ export function label(minutes: number): string {
   const h = Math.floor(safe / 60);
   const m = safe % 60;
   return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+// Walk back once per project, not once per row. Exactly four hours is still on time.
+export function fourWorkingHoursAgo(hours: WorkingHours, now: number) {
+  let remaining = 4 * 3600000;
+  // A valid schedule has at least one minute on at least one day per week.
+  const maxDays = 7 * (remaining / 60000 + 1);
+  for (let offset = 0; offset >= -maxDays; offset--) {
+    const date = calendarDayInWorkingHours(now, hours, offset);
+    if (!hours.days.includes(new Date(date).getUTCDay() || 7)) continue;
+    const [y, m, d] = date.split('-').map(Number);
+    const time = (value: string) => {
+      const [h, min] = value.split(':').map(Number);
+      return zonedWallClockToUtcMs(y, m, d, h, min, hours.time_zone);
+    };
+    const end = Math.min(now, time(hours.end));
+    const available = Math.max(0, end - time(hours.start));
+    if (available > remaining) return new Date(end - remaining).toISOString();
+    remaining -= available;
+  }
+  return '';
 }

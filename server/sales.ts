@@ -1,3 +1,4 @@
+import type { SuggestionFilter } from '../shared/assistant';
 import { salesFilters } from './sales-filters';
 import { submission } from './submissions';
 import type { Express } from 'express';
@@ -224,6 +225,8 @@ export function readDealCurrencies(db: DB): string[] {
 
 export const salesNewSql = `l.archived_at IS NULL
          AND h.owner_id IS NULL
+         AND NOT EXISTS (SELECT 1 FROM sales_calls c WHERE c.project_id=l.project_id
+           AND c.lead_id=l.id AND c.status='SCHEDULED')
          AND (${stageSql}) NOT IN ('WON', 'LOST')
          AND (h.later_on IS NULL OR h.later_on <= ?)`;
 
@@ -734,6 +737,52 @@ function readLeadSales(
   };
 }
 
+type Booking = Pick<SalesCall, 'caller_id' | 'scheduled_at'>;
+
+function salesCallFocus(
+  call: Booking,
+  owner: number | null,
+  hours: WorkingHours,
+  today: string,
+  now: number,
+  caller?: number,
+): SuggestionFilter<'sales'> | undefined {
+  if (caller && call.caller_id !== caller) return;
+  const at = Date.parse(call.scheduled_at);
+  // A booking can stay with its caller after a hand-off changes owners.
+  // Recording the result still requires permission on the hand-off.
+  if (at < now) return caller && owner && owner !== caller ? undefined : 'outcomes';
+  if (calendarDayInWorkingHours(at, hours) === today) return 'booked_today';
+}
+
+export function scheduledCallCounts(db: DB, projectId: number, now: number, caller?: number) {
+  const hours = readWorkingHours(db);
+  const today = calendarDayInWorkingHours(now, hours);
+  const counts = { outcomes: 0, booked_today: 0 };
+  const rows = db
+    .prepare(
+      `SELECT c.caller_id,c.scheduled_at,h.owner_id,h.later_on,(${stageSql}) stage
+    FROM sales_calls c
+    JOIN leads l ON l.project_id=c.project_id AND l.id=c.lead_id
+    JOIN sales_handoffs h ON h.project_id=c.project_id AND h.lead_id=c.lead_id
+    WHERE c.project_id=? AND c.status='SCHEDULED' AND l.archived_at IS NULL
+      AND (? IS NULL OR c.caller_id=?)`,
+    )
+    .iterate(projectId, caller ?? null, caller ?? null) as Iterable<
+    Booking & {
+      owner_id: number | null;
+      later_on: string | null;
+      stage: Stage;
+    }
+  >;
+  for (const row of rows) {
+    if (salesStep({ ...row, has_open_call: true }, today) !== 'call') continue;
+    const focus = salesCallFocus(row, row.owner_id, hours, today, now, caller);
+    if (focus) counts[focus]++;
+  }
+  return counts;
+}
+
 /**
  * Shared project Sales-leads listing used by `GET /api/projects/:projectId/sales` and
  * `GET /api/projects/:projectId/today` so Today and Sales leads never diverge on `salesStep`.
@@ -742,6 +791,8 @@ export function listSalesLeads(
   db: DB,
   projectId: number,
   options: {
+    focus?: SuggestionFilter<'sales'>;
+    caller?: number;
     who?: string;
     filterOwnerId?: number | null;
     clock?: () => number;
@@ -854,6 +905,7 @@ export function listSalesLeads(
       `SELECT c.id, c.lead_id, c.scheduled_at, c.channel, c.caller_id, a.name AS caller_name,
               c.status, c.result, c.call_log_id, c.created_by, c.created_at, c.closed_at
        FROM sales_calls c
+       JOIN leads l ON l.project_id=c.project_id AND l.id=c.lead_id AND l.archived_at IS NULL
        LEFT JOIN accounts a ON a.id = c.caller_id
        WHERE c.project_id = ? AND c.status = 'SCHEDULED'`,
     )
@@ -964,6 +1016,11 @@ export function listSalesLeads(
     });
   }
 
+  if (options.focus) {
+    byStep.call = byStep.call.filter((row) =>
+      salesCallFocus(row.open_call!, row.owner?.id ?? null, hours, today, nowMs, options.caller) === options.focus,
+    );
+  }
   // Order each tab per spec:
   // new: waiting_minutes DESC, given_at ASC, score DESC
   byStep.new.sort(
@@ -1006,6 +1063,10 @@ export function listSalesLeads(
 
   return {
     rows,
+    // Slot selection must see bookings hidden by the owner, tab or suggestion filter.
+    busy_isos: openCallRows
+      .filter(c => !options.caller || c.caller_id === options.caller)
+      .map(c => c.scheduled_at),
     counts,
     open_count,
     who,
@@ -1233,7 +1294,7 @@ export function installSales(
   // -------------------------------------------------------------------------
   app.get('/api/projects/:projectId/sales', salesOrAdmin, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const { who = 'all', tab, sort } = salesFilters.parse(req.query);
+    const { who = 'all', tab, sort, focus } = salesFilters.parse(req.query);
 
     let filterOwnerId: number | null = null;
     if (who === 'mine') {
@@ -1248,7 +1309,14 @@ export function installSales(
       filterOwnerId = Number(who);
     }
 
-    const data = listSalesLeads(db, project.id, { who, filterOwnerId, clock });
+    const viewer = req.viewAs ?? req.user;
+    const data = listSalesLeads(db, project.id, {
+      who,
+      filterOwnerId,
+      clock,
+      focus,
+      caller: viewer.role === 'admin' ? undefined : viewer.id,
+    });
     if (tab) data.rows = data.rows.filter((r) => r.step === tab);
     if (sort && sort !== 'updated')
       data.rows.sort((a, b) => a.name.localeCompare(b.name) * (sort === 'name_asc' ? 1 : -1));

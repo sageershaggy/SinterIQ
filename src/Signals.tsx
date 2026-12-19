@@ -57,7 +57,15 @@ interface BulkActionResponse {
   qualify_warning: string;
 }
 
-export default function Signals({ project, admin }: { project: Project; admin: boolean }) {
+export default function Signals({
+  focusQuery = '',
+  project,
+  admin,
+}: {
+  focusQuery?: string;
+  project: Project;
+  admin: boolean;
+}) {
   const { readOnly, readOnlyTip } = useViewAs();
   const base = `/projects/${project.id}/signals`;
   const [signals, setSignals] = useState<Signal[] | null>(null);
@@ -111,7 +119,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
       workflow_status: workflowStatus,
       sort,
     });
-    api<{ signals: Signal[]; source_queries?: boolean }>(`${base}?${query}`)
+    api<{ signals: Signal[]; source_queries?: boolean }>(`${base}?${query}${focusQuery ? '&' + focusQuery : ''}`)
       .then((result) => {
         if (!active) return;
         setSignals(result.signals);
@@ -128,7 +136,7 @@ export default function Signals({ project, admin }: { project: Project; admin: b
     return () => {
       active = false;
     };
-  }, [base, status, source, category, workflowStatus, sort, refresh]);
+  }, [base, status, source, category, workflowStatus, sort, refresh, focusQuery]);
 
   async function act(action: () => Promise<void>) {
     setBusy(true);

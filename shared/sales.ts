@@ -226,6 +226,7 @@ export interface SalesLeadRow {
 }
 
 export interface SalesLeads {
+  busy_isos: string[];
   rows: SalesLeadRow[];
   counts: Record<SalesStep, number>;
   open_count: number;
@@ -250,7 +251,7 @@ export interface SalesStepInput {
 export function salesStep(row: SalesStepInput, today: string): SalesStep {
   if (row.stage === 'WON' || row.stage === 'LOST') return 'closed';
   if (row.later_on && row.later_on > today) return 'later';
-  if (row.owner_id === null) return 'new';
+  if (row.owner_id === null) return row.has_open_call ? 'call' : 'new';
   if (row.stage === 'PROPOSAL') return 'offer';
   if (row.has_open_call) return 'call';
   return 'schedule';

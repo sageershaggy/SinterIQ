@@ -1,3 +1,4 @@
+import { needsAssignment } from '../shared/flow';
 import { TipButton } from './ui/InfoTip';
 import { useState } from 'react';
 import { GuidedDecision } from './GuidedDecision';
@@ -95,7 +96,8 @@ export function CheckCompany({
     }
   }
 
-  if (hasCurrentCheck && latestRun && (stage === 'ASSIGNED' || isAdmin)) {
+  const hasOwner = !needsAssignment(stage, lead.assigned_to);
+  if (hasOwner && hasCurrentCheck && latestRun && (stage === 'ASSIGNED' || isAdmin)) {
     return (
       <GuidedDecision
         onInspect={onInspect}
@@ -107,7 +109,6 @@ export function CheckCompany({
     );
   }
   // Check gate: either unowned ("Nobody has this company yet") or owned without a current check.
-  const hasOwner = lead.assigned_to !== null;
   const title = hasOwner
     ? 'Check this company before contacting it'
     : 'Nobody has this company yet';

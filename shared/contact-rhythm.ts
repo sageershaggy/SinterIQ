@@ -51,7 +51,7 @@ export type ContactPlanStepState = 'done' | 'next' | 'waiting' | 'skipped';
 
 export interface ContactPlanStep {
   index: number;
-  channel: ContactRhythmChannel;
+  channel: ContactRhythmChannel | 'task' | 'stop';
   label: string;
   state: ContactPlanStepState;
 }

@@ -1,3 +1,4 @@
+import { suggestionFilters } from '../shared/assistant';
 import { TipButton } from './ui/InfoTip';
 import { quickVerdictHints, quickVerdictLabels } from '../shared/quick-decision';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -125,8 +126,10 @@ const fixed = {
   })),
   lead_status: leadStatuses.map((value) => ({ value, label: leadStatusLabels[value] })),
   contact_email: [
-    { value: 'present', label: 'Present' },
-    { value: 'missing', label: 'None' },
+    { value: 'present', label: 'Primary email present' },
+    { value: 'missing', label: 'No primary email' },
+    { value: 'any_channel', label: 'Has an email or phone' },
+    { value: 'no_channel', label: 'No email or phone' },
   ],
   inactive: ['7', '14', '30'].map((value) => ({ value, label: value + ' days' })),
   pushed: [{ value: 'yes', label: 'Pushed' }],
@@ -154,7 +157,7 @@ const facetTitles: Record<ListFacet, string> = {
   assignee: 'Assigned to',
   creator: 'Added by',
   lead_status: 'Stage',
-  contact_email: 'Email address',
+  contact_email: 'Contact details',
   channel: 'Channel',
   inactive: 'No activity for',
   pushed: 'Close date',
@@ -392,7 +395,7 @@ export function LeadFilterBar({
           'All channels',
           (options.channel ?? []).map(({ value }) => ({ value, label: value })),
         )}
-        {select('contact_email', 'Any email address', fixed.contact_email)}
+        {select('contact_email', 'Any contact details', fixed.contact_email)}
         {select('inactive', 'Any time', fixed.inactive)}
         {select('overdue', 'All calls', fixed.overdue)}
         {select('email_status', 'All statuses', fixed.email_status)}
@@ -493,6 +496,11 @@ export function LeadFilterChips({
   onClearAll: () => void;
 }) {
   const chips: Chip[] = [...extra];
+  if (facets.focus) chips.push({
+    key: 'focus',
+    label: suggestionFilters.leads[facets.focus],
+    onRemove: () => onChange({ ...facets, focus: undefined }),
+  });
   for (const facet of listFacets)
     for (const value of facets[facet] as string[])
       chips.push({

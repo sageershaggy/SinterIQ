@@ -1922,6 +1922,12 @@ function LeadDetail({
   const [enrolling, setEnrolling] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
+  const workspace = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (tab !== 'profile' || !section || !lead) return;
+    const target = workspace.current?.querySelector('[data-profile-section="' + section + '"]');
+    (target ?? workspace.current)?.scrollIntoView({ block: 'start' });
+  }, [tab, section, lead?.id]);
   const [scrollTarget, setScrollTarget] = useState<'check' | 'brand' | null>(null);
   const checkPanelRef = useRef<HTMLDivElement | null>(null);
   const brandPanelRef = useRef<HTMLDivElement | null>(null);
@@ -2031,7 +2037,8 @@ function LeadDetail({
         return;
       case 'send_first_email':
       case 'contact_again':
-        openEmailComposer();
+        if (action === 'contact_again' && lead.follow_up_due === 'call') setTab('outreach', 'calls');
+        else openEmailComposer();
         return;
       case 'give_to_sales':
         setGivingToSales({ origin: null });
@@ -2161,7 +2168,7 @@ function LeadDetail({
     }
   }
   return (
-    <section className="company-workspace">
+    <section ref={workspace} className="company-workspace" data-profile-section="details">
       <TipButton tip="Return to the company list." className="text-button company-back" onClick={onClose}>
         <ChevronLeft size={16} />
         Back to companies
@@ -2361,6 +2368,7 @@ function LeadDetail({
             >
               <CompanyTabBar activeTab={activeTab} onSelect={(next) => setTab(next)} />
               <div
+                data-profile-section={activeTab === 'profile' ? 'deals' : undefined}
                 role="tabpanel"
                 id={'company-tabpanel-' + activeTab}
                 aria-labelledby={'company-tab-' + activeTab}

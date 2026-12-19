@@ -548,7 +548,7 @@ export function installCampaigns(
   app.get('/api/projects/:projectId/campaigns', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json({
-      campaigns: listProjectCampaigns(db, project.id),
+      campaigns: listProjectCampaigns(db, project.id).filter(c=>req.query.focus!=='draft_campaigns'||c.status==='DRAFT'),
       recent_leads: listRecentCampaignLeads(db, project.id),
     });
   });

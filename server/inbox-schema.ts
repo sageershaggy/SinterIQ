@@ -23,6 +23,11 @@ export function installInboxSchema(db: DB) {
       db.exec('ALTER TABLE incoming_messages ADD COLUMN ' + column + ' ' + definition);
     }
   }
+  // Installed after enrollment table rebuilds on both upgrades and fresh databases.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS enrollments_reply
+      ON funnel_enrollments(project_id, lead_id, recipient, created_at);
+  `);
   db.exec(
     'CREATE INDEX IF NOT EXISTS incoming_waiting ON incoming_messages(project_id, lead_id, handled_at);',
   );

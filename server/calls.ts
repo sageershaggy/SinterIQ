@@ -93,7 +93,7 @@ export function countCallsDueToday(
 }
 
 /** Decisive call outcomes that automatically stop active queued/blocked email sequences. */
-const decisiveCallOutcomes: ReadonlySet<CallOutcome> = new Set([
+export const decisiveCallOutcomes: ReadonlySet<CallOutcome> = new Set([
   'INTERESTED',
   'MEETING_BOOKED',
   'NOT_INTERESTED',
@@ -168,6 +168,28 @@ export function recordCall(
   return id;
 }
 
+function callbacks(focus: 'callbacks_late' | 'callbacks_today') {
+  const comparison = focus === 'callbacks_late' ? '<' : '=';
+  return ` AND l.archived_at IS NULL AND c.next_action_at ${comparison} ?
+    AND (${stageSql}) NOT IN ('NEW','ASSIGNED','NOT_A_FIT','WON','LOST','LATER')`;
+}
+
+export function countCallbacks(
+  db: DB,
+  projectId: number,
+  user: Pick<User, 'role' | 'id'>,
+  focus: 'callbacks_late' | 'callbacks_today',
+  day: string,
+) {
+  return db
+    .prepare(
+      `SELECT count(*) FROM leads l JOIN call_logs c ON c.project_id=l.project_id AND c.lead_id=l.id AND c.id=${latestCallSql}
+    WHERE l.project_id=? AND l.assigned_to IS NOT NULL AND (? OR l.assigned_to=?) ${callbacks(focus)}`,
+    )
+    .pluck()
+    .get(projectId, Number(user.role === 'admin'), user.id, day) as number;
+}
+
 const queueColumns = `l.id lead_id,l.name,l.contact_name,l.contact_role,l.contact_phone,l.contact_email,
   l.city,l.country,l.assigned_to,a.name assigned_to_name,l.assigned_at,
   (${stageSql}) stage,
@@ -238,6 +260,8 @@ const statusSchema = z
   .strict();
 
 const queueQuery = z.object({
+  focus: z.enum(['callbacks_late', 'callbacks_today']).optional(),
+  day: calendarDay.optional(),
   assignee: z.union([z.enum(['me', 'all']), z.coerce.number().int().positive()]).optional(),
 });
 
@@ -259,11 +283,15 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
     const query = queueQuery.parse(req.query);
     // Researchers start from their own calls; administrators from the whole team.
     const assignee = query.assignee ?? ((req.viewAs ?? req.user).role === 'admin' ? 'all' : 'me');
-    const params: number[] = [project.id];
+    const params: (number|string)[] = [project.id];
     let where = 'l.project_id=? AND l.assigned_to IS NOT NULL';
     if (assignee !== 'all') {
       where += ' AND l.assigned_to=?';
       params.push(assignee === 'me' ? (req.viewAs ?? req.user).id : assignee);
+    }
+    if (query.focus && query.day) {
+      where += callbacks(query.focus);
+      params.push(query.day);
     }
     // Dated next actions first (soonest first), then leads nobody has called, then the rest by
     // how long ago they were last called; a lead that said no goes to the bottom.
