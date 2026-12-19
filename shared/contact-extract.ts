@@ -6,7 +6,14 @@
  * to stay fast on multi-megabyte crawls and never throws on malformed markup.
  */
 
-import { checkEmail, checkPhone, emailDomain, siteDomain } from './contact-check';
+import {
+  checkEmail,
+  checkPhone,
+  emailDomain,
+  maxEmailLength,
+  maxPhoneLength,
+  siteDomain,
+} from './contact-check';
 
 export interface ExtractPage {
   url: string;
@@ -522,7 +529,8 @@ function stripIgnoredBlocks(html: string): string {
  * as newlines and decoding HTML entities.
  */
 function htmlToText(cleanHtml: string): string {
-  const replaced = cleanHtml.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9:-]*)[^<>]*>/g, (_m, _slash, name) => {
+  const tag = /<\/?([a-zA-Z][a-zA-Z0-9:-]*)(?:[^a-zA-Z0-9:<>-][^<>]*)?>/g;
+  const replaced = cleanHtml.replace(tag, (_m, name) => {
     const lower = String(name).toLowerCase();
     if (lower === 'wbr') return '';
     return BLOCK_TAGS.has(lower) ? '\n' : ' ';
@@ -604,8 +612,9 @@ function validateAndNormaliseEmail(
   companyWebsite: string,
   companyHost: string,
 ): { email: string; ownDomain: boolean; lowPriority: boolean } | null {
-  const cleaned = raw
-    .trim()
+  const candidate = raw.trim();
+  if (candidate.length > maxEmailLength + 4) return null; // allow enclosing punctuation
+  const cleaned = candidate
     .replace(/^[<("']+|[>)"'.,;:]+$/g, '')
     .toLowerCase();
   if (!cleaned) return null;
@@ -631,6 +640,12 @@ function validateAndNormaliseEmail(
     ownDomain,
     lowPriority: LOW_PRIORITY_LOCAL.test(local),
   };
+}
+
+function decodeDots(window: string) {
+  return window
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ ?[\[({<] ?dot ?[\])}>] ?| dot /gi, '.');
 }
 
 function extractEmailsFromPage(
@@ -680,11 +695,17 @@ function extractEmailsFromPage(
       start--;
     }
     let end = atPos + 1;
-    const maxEnd = Math.min(text.length, atPos + 254);
+    const maxEnd = Math.min(text.length, atPos + maxEmailLength);
     while (end < maxEnd && isDomainChar(text.charCodeAt(end))) {
       end++;
     }
-    if (start < atPos && end > atPos + 1) {
+    // Reject a token that extends past either limit instead of recording a fragment.
+    if (
+      start < atPos &&
+      end > atPos + 1 &&
+      !isEmailLocalChar(text.charCodeAt(start - 1)) &&
+      !isDomainChar(text.charCodeAt(end))
+    ) {
       let local = text.slice(start, atPos);
       let domain = text.slice(atPos + 1, end);
       while (local.startsWith('.') || local.startsWith('-')) local = local.slice(1);
@@ -697,7 +718,8 @@ function extractEmailsFromPage(
   }
 
   // 3. Obfuscated addresses: [at]/(at)/{at}/<at> or bare " at " with spelled-out " dot "
-  const atTokenRe = /[\[\(\{<][ \t]*at[ \t]*[\]\)\}>]|[ \t]+at[ \t]+/gi;
+  // Only try a bare "at" at the start of a whitespace run.
+  const atTokenRe = /[\[\(\{<][ \t]*at[ \t]*[\]\)\}>]|(?<![ \t])[ \t]+at[ \t]+/gi;
   let match: RegExpExecArray | null;
   while ((match = atTokenRe.exec(text)) !== null) {
     const token = match[0];
@@ -706,34 +728,15 @@ function extractEmailsFromPage(
     const rightStart = match.index + token.length;
     const rightWindow = text.slice(rightStart, Math.min(text.length, rightStart + 140));
 
-    // Parse local part from end of leftWindow (allowing [dot]/(dot)/{dot}/ dot between tokens)
-    const leftMatch =
-      /(?:^|[^A-Za-z0-9._%+-])([A-Za-z0-9][A-Za-z0-9._%+-]{0,40}(?:(?:[ \t]*[\[\(\{<][ \t]*dot[ \t]*[\]\)\}>][ \t]*|[ \t]+dot[ \t]+)[A-Za-z0-9][A-Za-z0-9._%+-]{0,30}){0,2})[ \t]*$/i.exec(
-        leftWindow,
-      );
-    if (!leftMatch) continue;
-    const rawLocal = leftMatch[1];
-    const local = rawLocal
-      .replace(/[ \t]*[\[\(\{<][ \t]*dot[ \t]*[\]\)\}>][ \t]*/gi, '.')
-      .replace(/[ \t]+dot[ \t]+/gi, '.');
-
-    // Parse domain from start of rightWindow
-    const rightMatch =
-      /^[ \t]*([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:(?:\.|[ \t]*[\[\(\{<][ \t]*dot[ \t]*[\]\)\}>][ \t]*|[ \t]+dot[ \t]+)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?){1,4})(?![A-Za-z0-9-])/i.exec(
-        rightWindow,
-      );
-    if (!rightMatch) continue;
-    const rawDomain = rightMatch[1];
-
-    // If bare " at " was used (no brackets), require a spelled-out dot separator to avoid
-    // matching normal prose like "Visit us at acmewidgets.co.uk".
-    const hasSpelledDot = /(?:[\[\(\{<][ \t]*dot[ \t]*[\]\)\}>]|[ \t]+dot[ \t]+)/i.test(rawDomain);
-    if (!isBracketed && !hasSpelledDot) continue;
-
-    const domain = rawDomain
-      .replace(/[ \t]*[\[\(\{<][ \t]*dot[ \t]*[\]\)\}>][ \t]*/gi, '.')
-      .replace(/[ \t]+dot[ \t]+/gi, '.');
-
+    // Decode only these small windows, then validate the address once in checkEmail.
+    const left = decodeDots(leftWindow);
+    const local = /(?:^|[^a-z0-9._%+-])([a-z0-9][a-z0-9._%+-]{0,63}) ?$/i.exec(left)?.[1];
+    if (!local) continue;
+    const right = rightWindow.replace(/^[ \t]+/, '');
+    const domain = /^[a-z0-9-]+(?:\.[a-z0-9-]+){1,4}/i.exec(decodeDots(right))?.[0];
+    if (!domain) continue;
+    // In prose like "visit us at acme.com" the domain was already literal.
+    if (!isBracketed && right.startsWith(domain)) continue;
     record(local + '@' + domain, 'hidden as [at]');
   }
 }
@@ -872,6 +875,7 @@ function extractPhonesFromPage(
   nextOrder: () => number,
 ) {
   function record(raw: string, how: 'tel link' | 'text') {
+    if (raw.length > maxPhoneLength) return;
     const cleaned = cleanPhoneDisplay(raw);
     if (!cleaned) return;
     if (!/^[+\d\s().-]+$/.test(cleaned)) return;
@@ -998,6 +1002,7 @@ interface LinkedInCandidate {
 }
 
 function normaliseLinkedIn(raw: string): { url: string; kind: 'company' | 'in' } | null {
+  if (raw.length > 2048) return null;
   const cleaned = raw.trim().replace(/[.,;:)>\]"']+$/g, '');
   const m =
     /^(?:https?:\/\/|\/\/)?(?:[a-z0-9-]+\.)?linkedin\.com\/(company|in)\/([^/?#\s"'<>]+)/i.exec(
@@ -1047,7 +1052,7 @@ function extractLinkedInFromPage(
 
   if (text.toLowerCase().includes('linkedin.com/')) {
     const textRe =
-      /(?:https?:\/\/)?(?:[a-z0-9-]+\.)?linkedin\.com\/(?:company|in)\/[^\s"'<>?#]+/gi;
+      /(?<![a-z0-9-])(?:https?:\/\/)?(?:[a-z0-9-]+\.)?linkedin\.com\/(?:company|in)\/[^\s"'<>?#]+/gi;
     let match: RegExpExecArray | null;
     while ((match = textRe.exec(text)) !== null) {
       record(match[0], 'text');
@@ -1110,6 +1115,7 @@ function stripSurroundingSeparators(raw: string): string {
 }
 
 function isValidTitle(raw: string): boolean {
+  if (raw.length > 160) return false;
   const cleaned = stripSurroundingSeparators(raw);
   if (!cleaned || cleaned.length > 80) return false;
   const words = cleaned.split(' ');

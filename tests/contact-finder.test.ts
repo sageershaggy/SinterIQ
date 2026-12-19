@@ -185,6 +185,86 @@ test('queued and recovered website reads fill both contacts, retain safe paths a
   assert.equal(f.lead(id).contact_email, '');
 });
 
+test('saving a usable channel returns the lead to Check and cancels pending reads', async (t) => {
+  const f = await fixture(t);
+  const queue = async () =>
+    (await f.admin.get(root + '?status=REVIEW_QUEUE').expect(200)).body.total;
+  for (const [index, channel] of [
+    { contact_email: 'pat@widgets.org' },
+    { contact_phone: '+442079460123' },
+    { company_email: 'office@widgets.org' },
+    { company_phone: '+442079460124' },
+  ].entries()) {
+    const id = f.add('widgets' + index + '.org');
+    const edit = (changes: object) =>
+      f.admin
+        .put(root + '/' + id)
+        .set(f.auth)
+        .send({
+          name: 'Widgets ' + index,
+          website: f.lead(id).website,
+          revision: f.lead(id).revision,
+          ...changes,
+        })
+        .expect(200);
+    await edit({ contact_phone: '12345', address: 'Office' });
+    assert.equal(f.lead(id).contact_status, 'FINDING');
+    assert.equal(f.task(id).status, 'QUEUED');
+    if (index % 2) {
+      f.pages.set('/', '<p>No details</p>');
+      await f.tick();
+      assert.equal(f.lead(id).contact_status, 'NEEDS_AI');
+    }
+    assert.equal(await queue(), index);
+    await edit(channel);
+    assert.equal(f.lead(id).contact_status, '');
+    assert.equal(f.task(id)?.status, index % 2 ? 'NEEDS_AI' : undefined);
+    assert.equal(await queue(), index + 1);
+  }
+});
+
+test('updating a duplicate from an import resolves the pending search', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  await f.admin
+    .post(root + '/import/rows')
+    .set(f.auth)
+    .send({
+      list_name: 'Fair',
+      on_duplicate: 'update',
+      leads: [{ name: 'Acme', website: f.lead(id).website, company_email: 'office@' + host }],
+    })
+    .expect(200);
+  assert.equal(f.lead(id).company_email, 'office@' + host);
+  assert.equal(f.lead(id).contact_status, '');
+  assert.equal(f.task(id), undefined);
+});
+
+test('a form save during a site read discards the outstanding result', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  f.stub.before = async (url) => {
+    if (url.pathname !== '/') return;
+    const lead = f.lead(id);
+    await f.admin
+      .put(root + '/' + id)
+      .set(f.auth)
+      .send({
+        name: lead.name,
+        website: lead.website,
+        revision: lead.revision,
+        company_email: 'manual@' + host,
+      })
+      .expect(200);
+  };
+  await f.tick();
+  assert.equal(f.lead(id).company_email, 'manual@' + host);
+  assert.equal(f.lead(id).company_phone, '');
+  assert.equal(f.lead(id).contact_status, '');
+  assert.equal(f.task(id), undefined);
+  assert.deepEqual(f.db.pragma('foreign_key_check'), []);
+});
+
 test('human edits during a read win, and a shared mailbox never becomes a personal one', async (t) => {
   const f = await fixture(t);
   const id = f.add();

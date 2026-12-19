@@ -201,6 +201,59 @@ test('locked company details stay private across edits, lists, campaign, history
   assert.ok(!records.includes('New confidential address'));
 });
 
+test('a form opened before erasure cannot save the old contacts', async (t) => {
+  const { call, db, pid, stored } = await fixture(t);
+  const details = {
+    ...company,
+    contact_name: 'Pat Lee',
+    contact_role: 'Director',
+    contact_email: 'pat@orchid.ae',
+    contact_phone: '+971555555555',
+  };
+  const { id } = (
+    await call('post', '/leads')
+      .send({ name, ...details })
+      .expect(201)
+  ).body;
+  db.prepare(
+    `INSERT INTO lead_status_events
+      (project_id,lead_id,from_status,to_status,created_by,created_at,cause,reason)
+      VALUES (?,?,'NEW','QUALIFIED','Contact Manager',?,'person','')`,
+  ).run(pid, id, now());
+  const url = '/leads/' + id;
+  const opened = (await call('get', url).expect(200)).body;
+  for (const [key, value] of Object.entries(details)) assert.equal(opened[key], value);
+  await call('delete', url + '/contact').expect(200);
+  await call('put', url)
+    .send({ name, revision: opened.revision, ...details })
+    .expect(409);
+  const erased = stored(id);
+  assert.equal(erased.revision, opened.revision + 1);
+  for (const key of Object.keys(details) as (keyof typeof details)[]) assert.equal(erased[key], '');
+});
+
+test('file imports keep the first company channel and exclude all address aliases from list data', async (t) => {
+  const { call, stored } = await fixture(t);
+  const csv = [
+    'Company,Company Phone,Company Email,Company Address,Street Address,Address,Event',
+    ...[';', ','].map(
+      (separator, i) =>
+        `Orchid ${i},"+442079460123${separator} +442079460124","pat@orchid.ae${separator} lee@orchid.ae",HQ,Branch,Office,Fair`,
+    ),
+  ].join('\n');
+  const result = await call('post', '/leads/import')
+    .attach('file', Buffer.from(csv), 'contacts.csv')
+    .expect(200);
+  assert.equal(result.body.created, 2);
+  for (const id of result.body.created_ids) {
+    const row = stored(id);
+    assert.equal(row.company_phone, '+442079460123');
+    assert.equal(row.company_email, 'pat@orchid.ae');
+    assert.equal(row.address, 'Office');
+    assert.deepEqual(JSON.parse(String(row.list_data)), { Event: 'Fair' });
+  }
+});
+
 test('the profile and form render presence only when locked and keep status read-only', () => {
   const lead = {
     ...company,
@@ -403,9 +456,20 @@ test('fresh and upgraded lead columns default empty, survive reopen and appear i
   db.exec('DROP TRIGGER contact_find_added; DROP TRIGGER contact_find_requested; DROP TRIGGER contact_find_cancelled');
   for (const key of [...companyContactFields, 'contact_status'])
     db.exec('ALTER TABLE leads DROP COLUMN ' + key);
+  db.prepare("DELETE FROM meta WHERE key='list_addresses_v1'").run();
+  const legacyId = db
+    .prepare(
+      'INSERT INTO leads(project_id,name,name_key,list_data,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+    )
+    .run(pid, 'Old CSV', 'oldcsv', '{"Address":"14 South Street","Event":"Trade Fair"}', stamp, stamp)
+    .lastInsertRowid;
   db.close();
   db = openDatabase(dir).db;
   assert.deepEqual(read(), { name, ...blank, contact_status: '' });
+  assert.deepEqual(
+    db.prepare('SELECT address,list_data FROM leads WHERE project_id=? AND id=?').get(pid, legacyId),
+    { address: '14 South Street', list_data: '{"Event":"Trade Fair"}' },
+  );
   assert.throws(() =>
     db
       .prepare("UPDATE leads SET contact_status='UNKNOWN' WHERE project_id=? AND id=?")

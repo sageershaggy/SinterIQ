@@ -9,6 +9,7 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import { collectSources } from '../server/dna-sources';
 import { installDnaSchema } from '../server/dna-schema';
+import { installListDataSchema } from '../server/list-data-schema';
 import { HttpError, parseJson } from '../server/validation';
 import { emailDomainCandidate, isSharedMailDomain } from '../server/enrich';
 import { qualify, specificBlocker, validateQualification, type Generate } from '../server/ai';
@@ -1471,6 +1472,50 @@ test('the lead list can show the opportunity, but never a contact or a conflicti
     result.gaps.includes('A contact name was proposed without website evidence and was discarded.'),
   );
   assert.deepEqual(result.conflicts, []);
+});
+
+test('upgrading legacy list addresses keeps them out of locked leads and qualification evidence', async () => {
+  const website = 'https://orchid.example.org';
+  const f = fixture(
+    {},
+    { 'https://example.org': trainingSite, [website]: 'Orchid manufactures pumps.' },
+  );
+  try {
+    await f.setup();
+    const { id: pid } = await readyProject(f);
+    const { lead, base } = await addLead(f, pid, { name: 'Orchid', website });
+    const other = await addLead(f, pid, { name: 'Other', address: 'Edited office' });
+    // Recreate the stored CSV rows from before addresses became lead fields.
+    const seed = f.db.prepare('UPDATE leads SET list_data=? WHERE project_id=? AND id=?');
+    seed.run(JSON.stringify({ Address: '14 South Street', Event: 'Trade Fair' }), pid, lead.id);
+    seed.run(
+      JSON.stringify({ 'Company address': 'HQ', 'Street address': 'Office' }),
+      pid,
+      other.lead.id,
+    );
+    f.db.prepare("DELETE FROM meta WHERE key='list_addresses_v1'").run();
+    installListDataSchema(f.db);
+    const read = (id: number) =>
+      f.db.prepare('SELECT address,list_data FROM leads WHERE project_id=? AND id=?').get(pid, id);
+    const list_data = JSON.stringify({ Event: 'Trade Fair' });
+    assert.deepEqual(read(lead.id), { address: '14 South Street', list_data });
+    assert.deepEqual(read(other.lead.id), { address: 'Edited office', list_data: '{}' });
+    const locked = await f.get(base);
+    assert.equal(locked.body.contact_locked, true);
+    assert.equal(locked.body.has_address, true);
+    assert.doesNotMatch(locked.text, /14 South Street/);
+    const qualified = await f.post(base + '/qualify');
+    assert.equal(qualified.status, 200, qualified.text);
+    const input = JSON.stringify(f.calls.qualify[0]);
+    assert.match(input, /Event: Trade Fair/);
+    assert.doesNotMatch(input, /14 South Street/);
+    assert.equal((await f.del(base + '/contact')).status, 200);
+    installListDataSchema(f.db);
+    assert.deepEqual(read(lead.id), { address: '', list_data });
+    assert.ok(f.db.prepare("SELECT 1 FROM meta WHERE key='list_addresses_v1'").get());
+  } finally {
+    f.dispose();
+  }
 });
 
 test('the lead list’s own columns reach qualification as a source of their own', async () => {

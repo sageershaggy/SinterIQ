@@ -4,6 +4,7 @@ import { HttpError } from './validation';
 import { emailDomainCandidate, personalDetail } from './enrich';
 import { titleCase } from '../shared/text-format';
 import type { ListData } from '../shared/lead-import';
+import { addressAliases, normalizeHeader } from './import-headers';
 
 export const importLimits = { rows: 5000, bytes: 4_000_000, maxUploadBytes: 50_000_000 };
 export const supportedImports = ['.csv', '.tsv', '.txt', '.json', '.xlsx'] as const;
@@ -73,7 +74,7 @@ const columnAliases: Record<string, string[]> = {
   company_email: ['company_email', 'company_email_address'],
   company_phone: ['company_phone', 'company_phone_number'],
   company_linkedin: ['company_linkedin', 'company_linkedin_url'],
-  address: ['address', 'company_address', 'street_address'],
+  address: addressAliases,
   contact_linkedin: [
     'person_linkedin_url',
     'linkedin_url',
@@ -130,13 +131,6 @@ function cleanLinkedinUrl(raw: string): string {
     return '';
   }
 }
-const normalizeHeader = (header: string) =>
-  header
-    .replace(/^﻿/, '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '');
 /** First non-empty value among the aliases for a field. */
 function pick(row: Record<string, string>, field: string) {
   for (const alias of columnAliases[field]) {
@@ -673,8 +667,8 @@ export function mapImportRows<T>(
       contact_role: pick(row, 'contact_role'),
       contact_email: firstOf(pick(row, 'contact_email')),
       contact_phone: firstOf(pick(row, 'contact_phone')),
-      company_email: pick(row, 'company_email'),
-      company_phone: pick(row, 'company_phone'),
+      company_email: firstOf(pick(row, 'company_email')),
+      company_phone: firstOf(pick(row, 'company_phone')),
       company_linkedin: pick(row, 'company_linkedin'),
       address: pick(row, 'address'),
       ...(contactLinkedin ? { contact_linkedin: contactLinkedin } : {}),

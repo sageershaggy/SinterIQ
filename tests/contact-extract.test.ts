@@ -1,8 +1,58 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { extractContacts, type ExtractPage } from '../shared/contact-extract';
+import { checkEmail, checkPhone } from '../shared/contact-check';
 
 const ACME = { website: 'https://www.acmewidgets.co.uk', country: 'UK' };
+
+test('email separators are literal and labels are bounded', () => {
+  for (const email of [
+    'a.b+sales@uk-1.acmewidgets.co.uk',
+    "o'brien@a.io",
+    'a'.repeat(64) + '@b.org',
+  ])
+    assert.ok(checkEmail(email).ok, email);
+  for (const email of [
+    'first last@domain.org',
+    'a..b@domain.org',
+    'first@domainXcom',
+    'a@b..com',
+    'a@bad-.org',
+    'a@b.org!',
+    'a'.repeat(65) + '@b.org',
+    'a@' + 'b'.repeat(64) + '.org',
+  ])
+    assert.equal(checkEmail(email).ok, false, email);
+});
+
+test('malformed contact candidates and markup take under 80 ms per page', (t) => {
+  for (const length of [10_000, 100_000]) {
+    const letters = 'a'.repeat(length);
+    const pages = [
+      letters + '@bad.org',
+      '<a href="mailto:' + '.'.repeat(length) + 'x">Contact</a>',
+      '<a href="tel:' + '-'.repeat(length) + 'x">Call</a>',
+      'Sales' + ' '.repeat(length) + 'away',
+      '<' + letters,
+      letters + ' linkedin.com/',
+    ];
+    let worst = 0;
+    for (const html of pages) {
+      const start = performance.now();
+      assert.equal(checkEmail(html).ok, false);
+      assert.equal(checkPhone(html).ok, false);
+      // Malformed but short enough to reach the shape check.
+      assert.equal(checkEmail(letters.slice(0, 64) + '@' + letters.slice(0, 150) + '!').ok, false);
+      const result = extractContacts([{ url: '/contact', html }], ACME);
+      const ms = performance.now() - start;
+      assert.deepEqual(result.emails, []);
+      assert.deepEqual(result.phones, []);
+      assert.ok(ms < 80, `Input of length ${html.length} took ${ms.toFixed(1)} ms`);
+      worst = Math.max(worst, ms);
+    }
+    t.diagnostic(`${length} characters, slowest case ${worst.toFixed(1)} ms`);
+  }
+});
 
 test('extracts mailto links stripping query strings and URL-decoding', () => {
   const pages: ExtractPage[] = [
@@ -55,6 +105,7 @@ test('extracts obfuscated [at]/[dot], (at), and "at ... dot" emails while ignori
         <p>Sales: sales [at] acmewidgets [dot] co [dot] uk</p>
         <p>Partners: partners(at)acmewidgets.co.uk</p>
         <p>Direct: jane.foster at acmewidgets dot co dot uk today.</p>
+        <p>Buyer: jamie (dot) lee [at] acmewidgets [dot] co.uk</p>
         <p>Visit us at acmewidgets.co.uk or meet us at London Bridge.</p>
       `,
     },
@@ -65,6 +116,7 @@ test('extracts obfuscated [at]/[dot], (at), and "at ... dot" emails while ignori
     { value: 'sales@acmewidgets.co.uk', page: '/contact', how: 'hidden as [at]' },
     { value: 'partners@acmewidgets.co.uk', page: '/contact', how: 'hidden as [at]' },
     { value: 'jane.foster@acmewidgets.co.uk', page: '/contact', how: 'hidden as [at]' },
+    { value: 'jamie.lee@acmewidgets.co.uk', page: '/contact', how: 'hidden as [at]' },
   ]);
 });
 

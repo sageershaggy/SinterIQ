@@ -12,6 +12,7 @@ import { buildContactFieldSources, classifyRole } from '../shared/research';
 import { titleCase } from '../shared/text-format';
 import type { Project, User } from '../shared/types';
 import { adminOnly } from './auth';
+import { resolveContactSearch } from './contact-resolution';
 import { audit, nameKey, now, websiteKey, type DB } from './database';
 import { parseWorkbookWithSheets } from './import';
 import { HttpError, positiveId } from './validation';
@@ -398,6 +399,10 @@ export function matchApolloForLead(
       leadId,
       projectId,
     );
+    resolveContactSearch(db, projectId, leadId, {
+      contact_email: top.email,
+      contact_phone: top.phone || lead.contact_phone,
+    });
   }
 
   return added;

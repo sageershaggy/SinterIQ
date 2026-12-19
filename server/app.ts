@@ -21,6 +21,7 @@ import { installAuth, adminOnly } from './auth';
 import { installCalendar, integrationRequest, type IntegrationRequest } from './calendar-sync';
 import { installSlack } from './slack';
 import { createContactFinder } from './contact-finder';
+import { resolveContactSearch } from './contact-resolution';
 import { installLeadLibrarySettings } from './lead-library-settings';
 import type { DriveTransport } from './lead-library-drive';
 import { installExtensionStatus } from './extension-status';
@@ -2536,6 +2537,7 @@ export function createApp(options: {
         lead.id,
         project.id,
       );
+      resolveContactSearch(db, project.id, lead.id, input);
       // The details this person changed are theirs now: research never replaces them on its own.
       // Synchronous with the update above, so no other request can run between the two.
       recordFieldChanges(db, {
@@ -3667,7 +3669,7 @@ export function createApp(options: {
       db.prepare(
         `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
           company_email='',company_phone='',company_linkedin='',address='',contact_status='',
-          updated_at=? WHERE id=? AND project_id=?`,
+          revision=revision+1,updated_at=? WHERE id=? AND project_id=?`,
       ).run(stamp, lead.id, project.id);
       eraseInspection(db,project.id);
       // The stored citation usually contains the personal detail itself, so removing the
