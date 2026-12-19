@@ -24,18 +24,6 @@ settingsWrites.push([
   },
 ]);
 
-/** The requalify dialog's counts, with leads already Qualified on this training (Phase 3 R7). */
-settingsRoutes.push([
-  /^\/projects\/2\/qualification-jobs\/current$/,
-  () => ({
-    job: null,
-    counts: { requalify: 6, raw: 150, total: 198, qualified: 21 },
-    ready: true,
-    training_version: 10,
-    can_start_project_wide: true,
-  }),
-]);
-
 /** The search a research pass ran for a company with no website on record. */
 export const harnessSearches = (site: string): SearchRecord[] => [
   {

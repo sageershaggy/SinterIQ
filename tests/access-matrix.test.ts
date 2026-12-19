@@ -571,6 +571,9 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     'post /api/brands': { name, services: ['Research'], colour: '#113355' },
     'post /api/brands/reorder': { ids: [2, 1] },
     'put /api/brands/:brandId': { name, services: ['Research'], colour: '#113355' },
+    'put /api/settings/qualification-limits': {
+      bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null,
+    },
     'put /api/settings/qualification': { qualify_threshold: 60 },
     'post /api/settings/signup-domains': { domain: 'example.org' },
     'put /api/settings/research': { web_search: true },

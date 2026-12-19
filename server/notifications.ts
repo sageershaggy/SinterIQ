@@ -51,9 +51,9 @@ export function notifyProjectAccount(
     SELECT a.id,?,?,?,? FROM accounts a
     WHERE a.id=? AND a.active=1 AND a.removed_at IS NULL
     AND (a.role<>'sales' OR ? NOT IN ${researchUpdates})
-    AND EXISTS (SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL)
+    AND EXISTS (SELECT 1 FROM projects WHERE id=? AND (archived_at IS NULL OR (?='qualification_budget' AND a.role='admin')))
     AND (a.role='admin' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=? AND m.account_id=a.id))`,
-  ).run(projectId, kind, title.slice(0, 300), now(), accountId, kind, projectId, projectId);
+  ).run(projectId, kind, title.slice(0, 300), now(), accountId, kind, projectId, kind, projectId);
 }
 
 /**
@@ -74,7 +74,8 @@ const stores = {
     table: 'project_notifications',
     access: `n.account_id=? AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=n.account_id
       AND (a.role<>'sales' OR n.kind NOT IN ${researchUpdates})
-      AND (a.role='admin' OR n.kind<>'mailbox_paused')) AND ${member}`,
+      AND (a.role='admin' OR n.kind NOT IN ('mailbox_paused','qualification_budget')))
+      AND (n.kind='qualification_budget' OR (${member}))`,
     lead: 'NULL',
     identity: ['project_id', 'kind', 'title'],
   },

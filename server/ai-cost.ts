@@ -113,6 +113,28 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
     db.exec('ALTER TABLE ai_usage_events ADD COLUMN task TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS ai_usage_month_task ON ai_usage_events(month, task)');
   db.exec('CREATE INDEX IF NOT EXISTS ai_usage_trace ON ai_usage_events(trace_id) WHERE trace_id IS NOT NULL');
+  // Keep workspace charges independent of deletable projects, companies and runs.
+  db.transaction(() => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS qualification_charges (
+        month TEXT NOT NULL, cost_micros INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS qualification_charges_month ON qualification_charges(month);
+      CREATE TABLE IF NOT EXISTS qualification_reservations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, month TEXT NOT NULL, cost_micros INTEGER NOT NULL
+      );
+    `);
+    if (!db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES('qualification_charges_v1','1')").run().changes)
+      return;
+    db.exec(`INSERT INTO qualification_charges
+      SELECT month,cost_micros FROM ai_usage_events
+      WHERE feature='qualification' AND cost_micros IS NOT NULL`);
+    const adopt = db.prepare(`INSERT INTO qualification_charges
+      SELECT substr(created_at,1,7),round(input_tokens * ? + output_tokens * ?)
+      FROM qualification_runs WHERE model=? AND input_tokens>=0 AND output_tokens>=0`);
+    for (const [model, rate] of Object.entries(getAiPriceTable(db)))
+      adopt.run(rate.in_per_m, rate.out_per_m, model);
+  }).immediate();
 }
 
 function microsToUsd(micros: number): number {
@@ -176,6 +198,12 @@ export function computeCostMicros(
   return Math.round(inputTokens * price.in_per_m + outputTokens * price.out_per_m);
 }
 
+export function qualificationSpendMicros(db: DB, month: string) {
+  return db.prepare(
+    'SELECT COALESCE(SUM(cost_micros),0) FROM qualification_charges WHERE month=?',
+  ).pluck().get(month) as number;
+}
+
 function normalizeTokenCount(value: number | null | undefined): number | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
@@ -189,6 +217,16 @@ function normalizeTokenCount(value: number | null | undefined): number | null {
  * video scripts and manual video costs.
  */
 export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
+  if (event.feature !== 'qualification') return insertUsage(db, event);
+  return db.transaction(() => {
+    const id = insertUsage(db, event);
+    db.prepare(`INSERT INTO qualification_charges SELECT month,cost_micros
+      FROM ai_usage_events WHERE id=? AND cost_micros IS NOT NULL`).run(id);
+    return id;
+  }).immediate();
+}
+
+function insertUsage(db: DB, event: RecordAiUsageInput): number {
   const createdAt = event.createdAt || now();
   const month =
     event.month ||
@@ -297,7 +335,8 @@ export function qualificationUsage(
   function recordSeparate(usage: typeof tokens) {
     if (!db.open || usage.input_tokens === null) return;
     const lead = db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, leadId);
-    recordAiUsage(db, {
+    // The provider call was already charged. This row is for the usage report only.
+    insertUsage(db, {
       feature: 'qualification',
       task: 'qualification',
       actor,

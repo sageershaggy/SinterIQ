@@ -11,6 +11,7 @@ import {
 } from '../shared/upwork';
 import type { Project } from '../shared/types';
 import { api, date, json, label, safeHref } from './api';
+import { QualificationConfirm } from './QualificationConfirm';
 import { analysisChanged } from './analysisActivity';
 import { leadLink } from './navigation';
 import {
@@ -66,6 +67,7 @@ export default function Signals({
   project: Project;
   admin: boolean;
 }) {
+  const [confirming, setConfirming] = useState(false);
   const { readOnly, readOnlyTip } = useViewAs();
   const base = `/projects/${project.id}/signals`;
   const [signals, setSignals] = useState<Signal[] | null>(null);
@@ -196,13 +198,13 @@ export default function Signals({
     });
   }
 
-  function runBulk(action: 'accept' | 'accept_and_qualify' | 'dismiss') {
+  function runBulk(action: 'accept' | 'accept_and_qualify' | 'dismiss', confirmation_token?: string) {
     const ids = [...selectedIds];
     if (!ids.length) return;
     void act(async () => {
       const res = await api<BulkActionResponse>(`${base}/bulk`, {
         method: 'POST',
-        body: json({ ids, action }),
+        body: json({ ids, action, confirmation_token }),
       });
       setSelectedIds(new Set());
       const parts: string[] = [];
@@ -271,6 +273,19 @@ export default function Signals({
 
   return (
     <div className="signals-layout">
+      {confirming && (
+        <QualificationConfirm
+          projectId={project.id}
+          title="Accept and qualify"
+          count={selectedIds.size}
+          signalIds={[...selectedIds]}
+          label="Accept and start checks"
+          onClose={() => setConfirming(false)}
+          onConfirm={(token) => runBulk('accept_and_qualify', token)}
+        >
+          <p>Accept the selected signals and check the linked companies. Multiple signals for one company count as one check.</p>
+        </QualificationConfirm>
+      )}
       <PageHeader
         icon={<Radio size={20} />}
         object={project.name}
@@ -386,13 +401,13 @@ export default function Signals({
                     Accept selected
                   </button>
                 </ActionWithTip>
-                <ActionWithTip id="signals.bulk_accept">
+                <ActionWithTip id="signals.bulk_qualify">
                   <button
                     type="button"
                     className="button primary"
                     disabled={readOnly || busy}
                     title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => runBulk('accept_and_qualify')}
+                    onClick={() => setConfirming(true)}
                   >
                     Accept &amp; qualify selected
                   </button>

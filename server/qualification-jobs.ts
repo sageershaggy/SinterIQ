@@ -1,8 +1,22 @@
+import type { AiConfig } from './ai';
+import { signalQualificationCount } from './signals';
 import { currentTraceId, tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
 import { HttpError, positiveId, QualificationFormatError } from './validation';
+import {
+  checkBatchSize,
+  qualificationEstimate,
+  qualificationLimits,
+  qualificationStopReason,
+  requireQualificationBudget,
+  checkHourlyAllowance,
+  qualificationPricing,
+  QualificationStop,
+  reviewEstimate,
+  verifyEstimate,
+} from './qualification-limits';
 import { notifyProject } from './notifications';
 import { leadSummary, qualificationStateSql } from './lead-filters';
 import {
@@ -42,11 +56,14 @@ type QualifyLead = (
   project: Project,
   leadId: number,
   actor: string,
+  starter: User,
+  pricing?: string,
 ) => Promise<{ result: { decision: Decision } }>;
 /** What one runner step did. 'wait' means an analysis slot was busy; try again shortly. */
 export type JobStep = 'idle' | 'next' | 'wait' | 'finished';
 
 interface JobRow {
+  pricing: string | null;
   parent_trace_id?:string|null;
   id: number;
   project_id: number;
@@ -95,6 +112,9 @@ const scopeLabels: Record<QualificationJobScope, string> = {
 const startSchema = z
   .object({
     scope: z.enum(qualificationJobScopes),
+    // Project-wide counts can grow while the confirmation dialog is open.
+    confirmation_token: z.string().optional(),
+    confirmed_count: z.number().int().positive().optional(),
     lead_ids: z.array(z.number().int().positive()).min(1).max(maxJobLeadIds).optional(),
     /**
      * 'all' only: also redo leads already Qualified on the current training. Off by default —
@@ -167,6 +187,7 @@ export function createQualificationJobs(deps: {
   qualifyLead: QualifyLead;
   /** Whether an AI provider is configured: the same test the qualify endpoint makes. */
   aiReady: () => boolean;
+  config: () => AiConfig;
   /** Rate limit for starting a job, shared with the other AI actions. */
   limit?: RequestHandler;
   /** False leaves the runner to the caller (tests step it with runNext and drain). */
@@ -245,7 +266,13 @@ export function createQualificationJobs(deps: {
     ).map((row) => row.id);
   }
 
-  function start(project: Project, user: User, input: z.infer<typeof startSchema>) {
+  function confirm(project: Project, user: User, count: number, token?: string) {
+    const pricing = qualificationPricing(db, deps.config());
+    if (count > 1) verifyEstimate(user.id, project.id, count, pricing, token);
+    return pricing;
+  }
+
+  function start(project: Project, user: User, input: z.infer<typeof startSchema>, selectionCount?: number) {
     if (project.archived_at)
       throw new HttpError(409, 'This project is archived. Restore it first.');
     if (projectWideScopes.includes(input.scope) && user.role !== 'admin')
@@ -255,6 +282,7 @@ export function createQualificationJobs(deps: {
       );
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
+    requireQualificationBudget(db, project.id);
     if (!deps.aiReady()) throw new HttpError(409, 'Configure an AI provider in Settings first.');
     const id = db.transaction(() => {
       if (runningJob(project.id))
@@ -277,6 +305,12 @@ export function createQualificationJobs(deps: {
                 'Every lead is already Qualified on this training. Include the qualified leads to redo them anyway.',
               )
             : new HttpError(409, 'There are no ' + scopeLabels[input.scope] + ' to qualify.');
+      checkBatchSize(db, user, leads.length);
+      if (input.confirmed_count !== undefined && leads.length > input.confirmed_count)
+        throw new HttpError(409, 'More companies now match. Reload to review the new estimate.');
+      // Discovery estimates the selection before duplicate imports are skipped.
+      const pricing = confirm(project, user, Math.max(leads.length, selectionCount ?? 0), input.confirmation_token);
+      checkHourlyAllowance(db, user);
       const at = now();
       const jobId = Number(
         db
@@ -296,7 +330,8 @@ export function createQualificationJobs(deps: {
             at,
           ).lastInsertRowid,
       );
-      db.prepare('UPDATE qualification_jobs SET parent_trace_id=? WHERE project_id=? AND id=?').run(currentTraceId(),project.id,jobId);
+      db.prepare('UPDATE qualification_jobs SET parent_trace_id=?,pricing=? WHERE project_id=? AND id=?')
+        .run(currentTraceId(), leads.length > 1 ? pricing : null, project.id, jobId);
       const insert = db.prepare(
         "INSERT INTO qualification_job_items (job_id,project_id,lead_id,status) VALUES (?,?,?,'PENDING')",
       );
@@ -315,7 +350,7 @@ export function createQualificationJobs(deps: {
           ', one at a time.',
       );
       return jobId;
-    })();
+    }).immediate();
     kick(project.id);
     return id;
   }
@@ -426,6 +461,7 @@ export function createQualificationJobs(deps: {
         }
       | undefined;
     if (project?.archived_at) return 'Project was archived.';
+    if (job.pricing && job.pricing !== qualificationPricing(db, deps.config())) return reviewEstimate;
     if (
       !project ||
       project.active_version !== job.training_version ||
@@ -438,6 +474,11 @@ export function createQualificationJobs(deps: {
       .prepare('SELECT id,username,name,role,active FROM accounts WHERE id=?')
       .get(job.created_by_id) as (User & { active: number }) | undefined;
     if (!starter?.active) return job.created_by + ' can no longer sign in.';
+    if (
+      starter.role === 'researcher' &&
+      (job.scope !== 'ids' || job.total > qualificationLimits(db).bda_batch_size)
+    )
+      return 'This job exceeds the current BDA qualification limit. Ask a Manager to start it again.';
     if (starter.role === 'sales') return job.created_by + ' can no longer run qualifications.';
     try {
       deps.getProject(db, job.project_id, starter);
@@ -516,13 +557,24 @@ export function createQualificationJobs(deps: {
     );
     try {
       // Read again for every lead: the project row carries the revision qualifyLead checks.
-      const project = deps.getProject(db, job.project_id);
-      const { result } = await tracedJob(db,{project:job.project_id,lead:lead.id,name:'qualification',parent:job.parent_trace_id??null},()=>deps.qualifyLead(project, lead.id, job.created_by));
+      const starter = db
+        .prepare('SELECT id,username,name,role FROM accounts WHERE id=?')
+        .get(job.created_by_id) as User;
+      const project = deps.getProject(db, job.project_id, starter);
+      const { result } = await tracedJob(
+        db,
+        { project: job.project_id, lead: lead.id, name: 'qualification', parent: job.parent_trace_id ?? null },
+        () => deps.qualifyLead(project, lead.id, job.created_by, starter, job.pricing ?? undefined),
+      );
       settle(job, item.id, 'DONE', { decision: result.decision });
     } catch (error) {
       const current = jobById(job.id);
       // Deleted with its project while this lead was being qualified: nothing left to record.
       if (!current) return;
+      if (error instanceof QualificationStop) {
+        finish(job.id, 'STOPPED', error.message);
+        return;
+      }
       if (isBusy(error) || haltReason(current).startsWith('Training changed')) {
         // Not this lead's failure. It stays queued; a busy slot is retried and a changed
         // training stops the job at the next check.
@@ -589,7 +641,7 @@ export function createQualificationJobs(deps: {
   async function advance(projectId: number): Promise<JobStep> {
     const job = runningJob(projectId);
     if (!job) return 'idle';
-    const halt = haltReason(job);
+    const halt = haltReason(job) || qualificationStopReason(db, projectId);
     if (halt) {
       finish(job.id, 'STOPPED', halt);
       return 'finished';
@@ -636,7 +688,7 @@ export function createQualificationJobs(deps: {
     // Stop, a training change or a run of provider failures takes effect right after this lead.
     const after = jobById(job.id);
     if (!after || after.status !== 'RUNNING') return 'finished';
-    const reason = haltReason(after);
+    const reason = haltReason(after) || qualificationStopReason(db, projectId);
     if (reason) {
       finish(after.id, 'STOPPED', reason);
       return 'finished';
@@ -803,6 +855,18 @@ export function createQualificationJobs(deps: {
       res.json(running(req.viewAs ?? req.user));
     });
     const base = '/api/projects/:projectId/qualification-jobs';
+    app.get(base + '/estimate', (req, res) => {
+      const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
+      const count = req.query.signal_ids !== undefined
+        ? signalQualificationCount(
+            db,
+            project,
+            z.string().max(1000).parse(req.query.signal_ids).split(',').map(Number),
+          )
+        : z.coerce.number().int().positive().max(1_000_000_000).parse(req.query.count ?? 1);
+      const viewer = req.viewAs ?? req.user;
+      res.set('Cache-Control', 'no-store').json(qualificationEstimate(db, deps.config(), count, viewer, project.id));
+    });
     /** The running job (or the last one) and the counts the start dialog offers. */
     app.get(base + '/current', (req, res) => {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
@@ -838,5 +902,5 @@ export function createQualificationJobs(deps: {
     });
   }
 
-  return { install, start, runNext, drain, resume, idle };
+  return { install, start, confirm, runNext, drain, resume, idle };
 }

@@ -18,6 +18,7 @@ import {
   type ScreenVerdict,
 } from '../shared/lead-import';
 import './AssignDialog.css';
+import { SelectedQualification } from './QualificationConfirm';
 import './LeadImport.css';
 import './WorkspaceLists.css';
 
@@ -129,15 +130,13 @@ export function ImportModal({
   isAdmin,
   onClose,
   onImported,
-  onQualify,
 }: {
   projectId: number;
   isAdmin: boolean;
   onClose: () => void;
   onImported: (text: string) => void;
-  /** Starts the detailed qualification on the leads this import created. */
-  onQualify: (leadIds: number[]) => Promise<void>;
 }) {
+  const [confirming, setConfirming] = useState(false);
   const base = '/projects/' + projectId + '/leads/import';
   const [file, setFile] = useState<File | null>(null),
     [preview, setPreview] = useState<ImportPreview | null>(null),
@@ -417,18 +416,6 @@ export function ImportModal({
       if (mounted.current) setBusy('');
     }
   }
-  async function qualify(ids: number[]) {
-    setBusy('Starting…');
-    setError('');
-    try {
-      await onQualify(ids);
-    } catch (e) {
-      if (mounted.current) setError((e as Error).message);
-    } finally {
-      if (mounted.current) setBusy('');
-    }
-  }
-
   const toScreen = groups ? groups.ready.length : 0;
   // The file's other columns that travel with the leads as list data, as the server labelled them.
   const listColumns = preview
@@ -475,6 +462,17 @@ export function ImportModal({
 
   return (
     <Modal title="Upload a database" onClose={onClose}>
+      {confirming && result && (
+        <SelectedQualification
+          projectId={projectId}
+          ids={result.created_ids}
+          onClose={() => setConfirming(false)}
+          onStarted={(message) => {
+            onImported(message);
+            onClose();
+          }}
+        />
+      )}
       <div className="form-stack lead-import">
         {!preview && (
           <>
@@ -1037,7 +1035,7 @@ export function ImportModal({
                   <strong>Quick-screen rows against the training before importing</strong>
                   <small>
                     {preview.screening.available
-                      ? 'A fast AI check of what each row says — no websites are opened. Rows that fail are not imported. The detailed, evidence-backed qualification still runs afterwards.'
+                      ? 'A fast AI check of what each row says — no websites are opened. Rows that fail are not imported. You can choose to run detailed qualification after importing.'
                       : preview.screening.reason}
                   </small>
                 </span>
@@ -1081,12 +1079,12 @@ export function ImportModal({
                     longer and costs more than the quick screen.
                   </small>
                 </span>
-                <ActionWithTip id="companies.qualify_all">
+                <ActionWithTip id="companies.qualify_imported">
                   <button
                     className="button primary"
                     type="button"
                     disabled={Boolean(busy)}
-                    onClick={() => void qualify(result.created_ids)}
+                    onClick={() => setConfirming(true)}
                   >
                     {busy ? <Spinner text={busy} /> : 'Qualify imported leads'}
                   </button>

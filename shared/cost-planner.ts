@@ -1,3 +1,4 @@
+export const qualificationSample = { input: 23387, output: 2748 } as const;
 export const plannerModels = ['Gemini 3.1 Flash-Lite', 'GPT-4.1 mini', 'Claude Haiku 4.5'] as const;
 export const plannerGroups = [
   'Discovery and intake',
@@ -67,10 +68,10 @@ export function plannerDefaults() {
       feature(0, 'Signal proposals', 0.5, 'day', 2700, 450),
       feature(1, 'Training analysis', 2, 'month', 18000, 2200),
       feature(1, 'Company DNA', 1, 'lead', 6251.5, 704.5, 'model', 'Measured sample'),
-      feature(1, 'Research + qualification', 1, 'lead', 23387, 2748, 'model', 'Measured sample'),
+      feature(1, 'Research + qualification', 1, 'lead', qualificationSample.input, qualificationSample.output, 'model', 'Measured sample'),
       feature(1, 'Extra research', 0.1, 'lead', 8000, 750),
       feature(1, 'DNA refresh', 0.1, 'lead', 6251.5, 704.5),
-      feature(1, 'Requalification', 0.05, 'lead', 23387, 2748),
+      feature(1, 'Requalification', 0.05, 'lead', qualificationSample.input, qualificationSample.output),
       feature(2, 'Email drafts', 0.6, 'lead', 3000, 250),
       feature(2, 'Email improvements', 0.15, 'lead', 2600, 250),
       feature(2, 'Funnel copy', 4, 'month', 4500, 1100),

@@ -106,7 +106,7 @@ export const pageHelp = {
       'Start with your current view or choose a saved view. BDAs start with their own companies.',
       'Use Search and Filters to narrow by stage, owner, fit score, channel, email availability, or days without activity.',
       'Managers and BDAs can also upload a list or use Find online.',
-      'Managers and BDAs can select rows to check companies or record decisions together.',
+      'Select companies, qualify new imports or use Import and qualify in Discovery. Review the AI estimate and monthly budget before starting. Follow progress or stop checks from Analysis running.',
     ],
     roles: {
       admin: 'Managers see every company in the project, can assign to any BDA, export CSVs, and archive or merge records.',
@@ -155,7 +155,7 @@ export const pageHelp = {
       'Paste a public post or capture one with Chrome. Managers can also set up signal sources.',
       'Filter by status, source, service category or proposal stage. Sort by priority or newest first.',
       'Review each post and accept promising signals or dismiss irrelevant ones.',
-      'Use accepted signals as evidence when checking and contacting companies.',
+      'For Accept and qualify selected, review the AI estimate before confirming. Each linked company is checked once.',
     ],
     roles: {
       admin: 'Managers can also set up automated sources when available.',
@@ -455,7 +455,7 @@ export const pageHelp = {
       'Upload documents, capture your website, or add notes to the training library.',
       'Click Train AI to draft updated rules from your sources, or edit criteria, exclusions, and service categories directly.',
       'Save your draft and resolve any open questions.',
-      'Click Publish when ready so qualification checks use the new version.',
+      'Publish when ready. Managers can choose a group to requalify and review the AI estimate and remaining budget before starting.',
     ],
     roles: {
       admin: 'Managers can also use Training coach, approve rule suggestions in batches, view impact estimates, and start project-wide requalification.',
@@ -1123,6 +1123,8 @@ export const pageHelp = {
     what: 'Sets workspace defaults for qualifying score guidance, contact timing, weekly audit limits, video replies, booking hours, and weekly scorecard targets.',
     how: [
       'Review each card and adjust thresholds, working hours, or weekly activity targets to fit your team.',
+      'Set the BDA batch size and rolling hourly limit for individual checks across projects.',
+      'Set a monthly qualification limit in USD or leave it blank. Unpriced usage only counts tokens. Managers set model prices in AI cost.',
       'Save each section after editing.',
       'Changes guide future decisions, call booking slots, and scorecard comparisons without rewriting past records.',
     ],

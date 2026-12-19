@@ -5,9 +5,9 @@
  * - ?analysis=many: also one in Sintertechnik, started by someone else.
  * - ?analysis=ending: the Innovista job is two leads from the end, to see the finished summary.
  * Stop analysis (in the header or on the lead list) marks a job stopping; a moment later it reads
- * as stopped. Without the flag nothing runs. Separately, every single-lead qualify answers after a
- * pause, so the lead list's 20-lead batch can be watched in the indicator and stopped there.
+ * as stopped. Starting a selected batch in the harness creates a job visible in the same panel.
  */
+import { qualificationSample } from '../../shared/cost-planner';
 import type {
   QualificationJobState,
   RunningAnalyses,
@@ -27,6 +27,8 @@ interface Fixture {
   created_by: string;
   mine: boolean;
   /** Leads processed when the harness opened, and in all. */
+  started?: number;
+  scope?: RunningAnalysisJob['scope'];
   from: number;
   total: number;
   lead: string;
@@ -64,7 +66,7 @@ const fixtures: Fixture[] = !flags.has('analysis')
 
 function view(f: Fixture): RunningAnalysisJob {
   const now = Date.now();
-  const flowing = Math.min(f.total, f.from + Math.floor((now - opened) / STEP_MS));
+  const flowing = Math.min(f.total, f.from + Math.floor((now - (f.started ?? opened)) / STEP_MS));
   const processed = f.stoppedAt ? f.stoppedAt.processed : flowing;
   const stopped = Boolean(f.stoppedAt && now - f.stoppedAt.at > 1500);
   const status = stopped ? 'STOPPED' : processed >= f.total ? 'DONE' : 'RUNNING';
@@ -79,7 +81,7 @@ function view(f: Fixture): RunningAnalysisJob {
     project_name: f.project_name,
     mine: f.mine,
     status,
-    scope: 'stale',
+    scope: f.scope ?? 'stale',
     training_version: 10,
     total: f.total,
     done,
@@ -87,7 +89,7 @@ function view(f: Fixture): RunningAnalysisJob {
     skipped: 0,
     current_lead: status === 'RUNNING' ? { id: 7, name: f.lead } : null,
     created_by: f.created_by,
-    created_at: startedAt,
+    created_at: f.started ? new Date(f.started).toISOString() : startedAt,
     updated_at: new Date(now).toISOString(),
     finished_at: finishedAt,
     stopping: status === 'RUNNING' && Boolean(f.stoppedAt),
@@ -113,7 +115,7 @@ function state(projectId: number): QualificationJobState {
   const fixture = fixtures.find((f) => f.project_id === projectId);
   return {
     job: fixture ? view(fixture) : null,
-    counts: { requalify: 0, raw: 198, total: 198, qualified: 0 },
+    counts: { requalify: 6, raw: 150, total: 198, qualified: 21 },
     ready: true,
     training_version: 10,
     can_start_project_wide: true,
@@ -131,6 +133,19 @@ export const analysisRoutes: Array<[RegExp, (route: string) => unknown]> = [
       };
     },
   ],
+  [
+    /^\/projects\/\d+\/qualification-jobs\/estimate\?count=\d+$/,
+    (route) => ({
+      model: 'gemini-2.5-flash',
+      confirmation_token: 'fixture',
+      count: Number(route.split('=')[1]),
+      tokens:
+        Number(route.split('=')[1]) * (qualificationSample.input + qualificationSample.output),
+      cost_usd: null,
+      remaining_usd: null,
+      batch_limit: null,
+    }),
+  ],
   [/^\/projects\/\d+\/qualification-jobs\/current$/, (route) => state(Number(route.split('/')[2]))],
 ];
 
@@ -140,7 +155,7 @@ const json = (body: unknown) =>
     headers: { 'Content-Type': 'application/json' },
   });
 
-export async function analysisWrite(method: string, route: string) {
+export async function analysisWrite(method: string, route: string, init?: RequestInit) {
   if (method !== 'POST') return null;
   const stop = /^\/projects\/(\d+)\/qualification-jobs\/(\d+)\/stop$/.exec(route);
   if (stop) {
@@ -155,7 +170,28 @@ export async function analysisWrite(method: string, route: string) {
     }
     return json(state(Number(stop[1])));
   }
-  // One lead of the selection batch: long enough to watch it in the header and press Stop.
+  if (route === '/projects/2/qualification-jobs') {
+    const input = JSON.parse(String(init?.body));
+    const { counts } = state(2);
+    const total =
+      input.lead_ids?.length ??
+      (input.scope === 'all'
+        ? counts.total - (input.include_qualified ? 0 : counts.qualified)
+        : counts.requalify + (input.scope === 'stale_and_raw' ? counts.raw : 0));
+    fixtures.unshift({
+      id: 10 + fixtures.length,
+      project_id: 2,
+      project_name: 'Innovista Research',
+      created_by: 'Workspace Administrator',
+      mine: true,
+      started: Date.now(),
+      scope: input.scope,
+      from: 0,
+      total,
+      lead: 'The Chopin Law Firm LLC',
+    });
+    return json(state(2));
+  }
   if (/^\/projects\/2\/leads\/\d+\/qualify$/.test(route)) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     return json({});

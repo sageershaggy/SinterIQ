@@ -6,9 +6,11 @@ import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import { now, type DB } from '../server/database';
+import { budgetedQualification } from '../server/qualification-limits';
 import type { AiConfig, Generate } from '../server/ai';
 import {
   installAiCostSchema,
+  qualificationSpendMicros,
   meteredGenerate,
   recordAiUsage,
   saveAiPriceTable,
@@ -688,4 +690,45 @@ test('11. Existing AI features record usage events (training_analysis, research,
   assert.ok(features.includes('research'), `Expected research in ${features}`);
   assert.ok(features.includes('drafts'), `Expected drafts in ${features}`);
   assert.ok(features.includes('reply_classification'), `Expected reply_classification in ${features}`);
+});
+
+test('ledger adopts historical charges once and a provider retry cannot reuse spent money', async (t) => {
+  const fx = makeFixture();
+  t.after(() => fx.cleanup());
+  const { db } = fx;
+  const { adminReq } = await setupUsers(fx.app);
+  const projectId = await createTrainedProject(adminReq, db, 'Historical charges', 'Pumps');
+  const leadId = await createLead(adminReq, projectId, 'Historical Pumps');
+  const month = now().slice(0, 7);
+  saveAiPriceTable(db, { [sampleConfig.model]: { in_per_m: 1, out_per_m: 2 } });
+  // Simulate the database just before the ledger migration.
+  db.exec("DELETE FROM meta WHERE key='qualification_charges_v1'");
+  db.prepare(
+    `INSERT INTO qualification_runs
+    (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,
+     provider,model,created_at,created_by,input_tokens,output_tokens)
+    VALUES (?,?,1,1,'{}','[]','gemini',?,?,'Manager',2000,500)`,
+  ).run(projectId, leadId, sampleConfig.model, now());
+  db.prepare(
+    `INSERT INTO ai_usage_events(month,feature,cost_micros,created_at)
+    VALUES (?,'qualification',1000,?)`,
+  ).run(month, now());
+  installAiCostSchema(db);
+  installAiCostSchema(db);
+  assert.equal(qualificationSpendMicros(db, month), 4000);
+  await adminReq('put', '/settings/qualification-limits', {
+    bda_batch_size: 10,
+    bda_hourly_cap: 10,
+    monthly_limit_usd: 0.01,
+  }).expect(200);
+  const guarded = budgetedQualification(db, projectId, async (_config, _system, _input, opts) => {
+    opts!.beforeRetry!();
+    opts!.onUsage!({ input_tokens: 4000, output_tokens: 1000 });
+    assert.equal(qualificationSpendMicros(db, month), 10000);
+    opts!.beforeRetry!();
+    assert.fail('A provider retry started after the last charge');
+  });
+  await assert.rejects(guarded(sampleConfig, 'test', {}), /Monthly qualification limit/);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM qualification_reservations').pluck().get(), 0);
+  assert.equal(qualificationSpendMicros(db, month), 10000);
 });

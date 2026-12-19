@@ -1107,6 +1107,7 @@ test('11. Requalify after publish: POST qualification-jobs scope=stale covers wi
 
     // Admin starts stale job -> total matches impact sum.
     const jobRes = await f.admin('post', `/projects/${p1.id}/qualification-jobs`, {
+      confirmation_token: (await f.admin('get', `/projects/${p1.id}/qualification-jobs/estimate?count=${expectedTotal}`)).body.confirmation_token,
       scope: 'stale',
     });
     assert.equal(jobRes.status, 201, jobRes.text);
@@ -1172,7 +1173,9 @@ test('12. Stage safety: Contacted/Qualified company requalified as NOT_A_TARGET 
 
     // Now the AI returns NOT_A_TARGET on v2! Requalify via qualification job.
     f.setAiDecision('NOT_A_TARGET');
+    const estimate = await f.admin('get', `/projects/${p.id}/qualification-jobs/estimate?count=3`);
     const startJob = await f.admin('post', `/projects/${p.id}/qualification-jobs`, {
+      confirmation_token: estimate.body.confirmation_token,
       scope: 'stale',
     });
     assert.equal(startJob.status, 201, startJob.text);

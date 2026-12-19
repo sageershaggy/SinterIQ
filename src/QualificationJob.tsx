@@ -1,5 +1,5 @@
 import { TipButton } from './ui/InfoTip';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CircleStop, History, LoaderCircle, RotateCw, X } from 'lucide-react';
 import type { Project } from '../shared/types';
 import type {
@@ -9,7 +9,8 @@ import type {
 } from '../shared/qualification-jobs';
 import { api, json } from './api';
 import { analysisChanged, analysisChangedEvent } from './analysisActivity';
-import { ActionWithTip, Alert, Modal, Spinner } from './ui';
+import { QualificationConfirm } from './QualificationConfirm';
+import { ActionWithTip, Alert } from './ui';
 import { useViewAs } from './ViewAs';
 import './QualificationJob.css';
 
@@ -342,8 +343,8 @@ export function QualificationJob({
         </div>
       )}
       {canStart && starting && (
-        <StartJob
-          base={base}
+        <ProjectQualification
+          projectId={project.id}
           state={state}
           initial={starting}
           onClose={() => setStarting(null)}
@@ -370,14 +371,14 @@ export function QualificationJob({
  * Which leads to requalify, with live counts. It says plainly what the job costs and that it can
  * be stopped, because it spends an AI analysis on every lead it covers.
  */
-function StartJob({
-  base,
+export function ProjectQualification({
+  projectId,
   state,
   initial,
   onClose,
   onStarted,
 }: {
-  base: string;
+  projectId: number;
   state: QualificationJobState;
   initial: QualificationJobScope;
   onClose: () => void;
@@ -424,83 +425,62 @@ function StartJob({
       options.find((option) => option.count)?.scope ||
       'all',
   );
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
   const count = options.find((option) => option.scope === scope)?.count || 0;
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      onStarted(
-        await api<QualificationJobState>(base, {
-          method: 'POST',
-          body: json(
-            scope === 'all' && includeQualified ? { scope, include_qualified: true } : { scope },
-          ),
-        }),
-      );
-    } catch (e) {
-      setError((e as Error).message);
-      setBusy(false);
-    }
-  }
   return (
-    <Modal title="Requalify leads" onClose={() => !busy && onClose()}>
-      <form className="form-stack" onSubmit={submit}>
-        <p className="muted">
-          The leads you choose are analysed against training v{state.training_version} on the
-          server, one lead at a time, so you can leave this page. Each lead is a full AI analysis
-          and uses AI credits. It can be stopped at any time; leads already done keep their new
-          result. Archived leads are left out.
-        </p>
-        <div className="job-scopes" role="radiogroup" aria-label="Which leads">
-          {options.map((option) => (
-            <label key={option.scope} className={'job-scope' + (option.count ? '' : ' is-empty')}>
-              <input
-                type="radio"
-                name="job-scope"
-                checked={scope === option.scope}
-                disabled={!option.count || busy}
-                onChange={() => setScope(option.scope)}
-              />
-              <span>
-                <strong>{option.label}</strong>
-                <small>{option.hint}</small>
-              </span>
-            </label>
-          ))}
-        </div>
-        {scope === 'all' && qualified > 0 && (
-          <label className="job-include">
+    <QualificationConfirm
+      title="Requalify leads"
+      projectId={projectId}
+      projectWide
+      count={count}
+      label={'Requalify ' + leads(count)}
+      onClose={onClose}
+      onConfirm={async (confirmation_token) => {
+        onStarted(
+          await api<QualificationJobState>('/projects/' + projectId + '/qualification-jobs', {
+            method: 'POST',
+            body: json({
+              scope,
+              confirmed_count: count,
+              confirmation_token,
+              include_qualified: scope === 'all' && includeQualified,
+            }),
+          }),
+        );
+      }}
+    >
+      <p className="muted">
+        The leads you choose are analysed against training v{state.training_version} on the server,
+        one lead at a time, so you can leave this page. Each lead is a full AI analysis and uses AI
+        credits. It can be stopped at any time; leads already done keep their new result. Archived
+        leads are left out.
+      </p>
+      <div className="job-scopes" role="radiogroup" aria-label="Which leads">
+        {options.map((option) => (
+          <label key={option.scope} className={'job-scope' + (option.count ? '' : ' is-empty')}>
             <input
-              type="checkbox"
-              checked={includeQualified}
-              disabled={busy}
-              onChange={(event) => setIncludeQualified(event.target.checked)}
+              type="radio"
+              name="job-scope"
+              checked={scope === option.scope}
+              disabled={!option.count}
+              onChange={() => setScope(option.scope)}
             />
-            <span>Also redo the {leads(qualified)} already Qualified on this training</span>
+            <span>
+              <strong>{option.label}</strong>
+              <small>{option.hint}</small>
+            </span>
           </label>
-        )}
-        {error && <Alert>{error}</Alert>}
-        <div className="form-actions">
-          <button type="button" className="button secondary" disabled={busy} onClick={onClose}>
-            Cancel
-          </button>
-          <ActionWithTip id="companies.qualify_all">
-            <button className="button primary" disabled={busy || !count}>
-              {busy ? (
-                <Spinner text="Starting…" />
-              ) : (
-                <>
-                  <RotateCw size={15} />
-                  Requalify {leads(count)}
-                </>
-              )}
-            </button>
-          </ActionWithTip>
-        </div>
-      </form>
-    </Modal>
+        ))}
+      </div>
+      {scope === 'all' && qualified > 0 && (
+        <label className="job-include">
+          <input
+            type="checkbox"
+            checked={includeQualified}
+            onChange={(event) => setIncludeQualified(event.target.checked)}
+          />
+          <span>Also redo the {leads(qualified)} already Qualified on this training</span>
+        </label>
+      )}
+    </QualificationConfirm>
   );
 }

@@ -64,6 +64,13 @@ import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
+import {
+  installQualificationLimits,
+  requireQualificationBudget,
+  budgetedQualification,
+  requireActiveProject,
+  reserveCompanyCheck,
+} from './qualification-limits';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
 import { siteHealth } from './site-health';
@@ -425,7 +432,8 @@ export function createApp(options: {
   const production = options.production || false;
   const build = readBuildInfo();
   const { db, secrets } = openDatabase(options.dataDir, options.legacyPath);
-  const callAi = guardGeneration(db, traceGeneration(options.generate || generate));
+  const tracedAi = traceGeneration(options.generate || generate);
+  const callAi = guardGeneration(db, tracedAi);
   const decide = traceDecisions(options.createDecision || createDecision);
   const readWebsite = options.fetchWebsite || fetchWebsite;
   const readDocument = options.extractDocument || extractDocument;
@@ -2595,7 +2603,14 @@ export function createApp(options: {
    * evaluate against the published training and store the run. The single-lead endpoint and the
    * project-wide qualification job both come through here, so they can never judge differently.
    */
-  async function qualifyLead(project: Project, leadId: number, actor: string, dnaCrawl?: LeadDnaExecutionResult['crawl']) {
+  async function qualifyLead(
+    project: Project,
+    leadId: number,
+    actor: string,
+    dnaCrawl?: LeadDnaExecutionResult['crawl'],
+    starter?: User,
+    pricing?: string,
+  ) {
     const dnaCollected = dnaCrawl !== undefined;
     const before = getInternalLead(db, project, leadId);
     if (!project.active_version || project.revision !== project.trained_revision)
@@ -2605,10 +2620,13 @@ export function createApp(options: {
       .get(project.id, project.active_version) as { snapshot_json: string };
     const snapshot = JSON.parse(version.snapshot_json) as TrainingSnapshot;
     return single('lead:' + before.id, async () => {
+      requireQualificationBudget(db, project.id);
       const config = aiConfigForTask(db, secrets, 'qualification');
       if (!config.api_key && !options.generate)
         throw new HttpError(409, 'Configure an AI provider in Settings first.');
-      const usage = qualificationUsage(db, callAi, config, project.id, before.id, actor);
+      const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
+      const usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
+      if (starter) reserveCompanyCheck(db, starter);
       try {
         return await runCheck(config, usage);
       } catch (error) {
@@ -2647,6 +2665,7 @@ export function createApp(options: {
       const reviewId = () => latestReview.get(project.id, before.id, before.latest_run_id);
       const initialReview = reviewId();
       function assertVersion(current: Lead, expected = before) {
+        requireActiveProject(db, project.id);
         if (
           current.revision !== expected.revision ||
           current.latest_run_id !== expected.latest_run_id ||
@@ -3052,6 +3071,7 @@ export function createApp(options: {
     qualifyLead,
     limit: expensiveLimit,
   });
+  installQualificationLimits(app, db);
   app.post('/api/projects/:projectId/leads/:leadId/qualify', expensiveLimit, async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
@@ -3060,17 +3080,20 @@ export function createApp(options: {
       const lead = getLead(db, project, leadId);
       if (!project.active_version || project.revision !== project.trained_revision)
         throw new HttpError(409, 'Publish the current project training before qualifying leads.');
+      requireQualificationBudget(db, project.id);
       const { crawl, ...dna } = await dnaRoutes.runLeadDna(project, lead, req.user, true);
       const qualified = await qualifyLead(project, leadId, req.user.name, crawl);
       return res.json({ ...qualified, dna });
     }
-    res.json(await qualifyLead(project, leadId, req.user.name));
+    res.json(await qualifyLead(project, leadId, req.user.name, undefined, req.user));
   });
   // Requalifying many leads runs on the server, one lead at a time, through qualifyLead itself.
   const qualificationJobs = createQualificationJobs({
     db,
     getProject,
-    qualifyLead,
+    qualifyLead: (project, id, actor, starter, pricing) =>
+      qualifyLead(project, id, actor, undefined, starter, pricing),
+    config: () => aiConfigForTask(db, secrets, 'qualification'),
     aiReady: () => Boolean(aiConfigForTask(db, secrets, 'qualification').api_key || options.generate),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,
@@ -3113,12 +3136,14 @@ export function createApp(options: {
     searchPlaces: googlePlacesSearch,
     searchTavily: rawTavilySearch,
     fetchPage: options.fetchPage ?? readWebsite,
-    startQualificationJob: (project, user, leadIds) =>
+    confirmQualification: qualificationJobs.confirm,
+    startQualificationJob: (project, user, leadIds, token, count) =>
       qualificationJobs.start(project, user, {
         scope: 'ids',
         lead_ids: leadIds,
+        confirmation_token: token,
         include_qualified: false,
-      }),
+      }, count),
     limit: upworkPullLimit,
   });
   app.post('/api/projects/:projectId/signals/bulk', expensiveLimit, (req, res) => {
@@ -3127,15 +3152,16 @@ export function createApp(options: {
       bulkSignalsAction(
         db,
         project,
-        req.user.name,
+        req.user,
         req.body,
-        (leadIds) =>
+        qualificationJobs.confirm,
+        (leadIds, token) =>
           qualificationJobs.start(project, req.user, {
             scope: 'ids',
             lead_ids: leadIds,
+            confirmation_token: token,
             include_qualified: false,
           }),
-        req.user.id,
       ),
     );
   });

@@ -1,0 +1,288 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { AiConfig, Generate } from './ai';
+import type { Express } from 'express';
+import { z } from 'zod';
+import { qualificationSample } from '../shared/cost-planner';
+import {
+  maxJobLeadIds,
+  type QualificationEstimate,
+  type QualificationLimits,
+} from '../shared/qualification-jobs';
+import type { User } from '../shared/types';
+import { computeCostMicros, qualificationSpendMicros, getAiPriceTable } from './ai-cost';
+import { currentUsageMonth } from './api-usage';
+import { adminOnly } from './auth';
+import { audit, type DB } from './database';
+import { notifyProjectAccount } from './notifications';
+import { HttpError } from './validation';
+
+const key = 'qualification_limits';
+const schema = z
+  .object({
+    bda_batch_size: z.number().int().min(1).max(maxJobLeadIds),
+    bda_hourly_cap: z.number().int().positive(),
+    monthly_limit_usd: z
+      .number()
+      .positive()
+      .multipleOf(0.01)
+      .max(Number.MAX_SAFE_INTEGER / 1_000_000)
+      .nullable(),
+  })
+  .strict();
+
+export function qualificationLimits(db: DB): QualificationLimits {
+  const raw = db.prepare('SELECT value FROM settings WHERE key=?').pluck().get(key);
+  return typeof raw === 'string'
+    ? schema.parse(JSON.parse(raw))
+    : { bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null };
+}
+
+export function installQualificationLimits(app: Express, db: DB) {
+  const path = '/api/settings/qualification-limits';
+  app.get(path, adminOnly, (_req, res) => res.json(qualificationLimits(db)));
+  app.put(path, adminOnly, (req, res) => {
+    const limits = schema.parse(req.body);
+    db.transaction(() => {
+      db.prepare(
+        'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+      ).run(key, JSON.stringify(limits));
+      audit(
+        db,
+        null,
+        req.user.name,
+        'settings.qualification_limits',
+        'Updated qualification limits.',
+      );
+    })();
+    res.json(limits);
+  });
+}
+
+export class QualificationStop extends HttpError {}
+
+export function requireActiveProject(db: DB, projectId: number) {
+  if (!db.prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL').get(projectId))
+    throw new QualificationStop(409, 'Project was archived or removed.');
+}
+
+function heldMicros(db: DB, month: string) {
+  return db
+    .prepare('SELECT COALESCE(SUM(cost_micros),0) FROM qualification_reservations WHERE month=?')
+    .pluck()
+    .get(month) as number;
+}
+
+function remainingMicros(db: DB, limit: number | null, month: string) {
+  if (limit === null) return null;
+  const spent = qualificationSpendMicros(db, month) + heldMicros(db, month);
+  return Math.max(0, Math.round(limit * 1_000_000) - spent);
+}
+
+// Restarting invalidates outstanding estimates. Jobs retain only the configuration fingerprint.
+const signingKey = randomBytes(32);
+export const reviewEstimate = 'Review the new qualification estimate and confirm again.';
+
+export function qualificationPricing(db: DB, config: AiConfig) {
+  const { provider, preset, base_url, model } = config;
+  return createHash('sha256')
+    .update(JSON.stringify([provider, preset, base_url, model, getAiPriceTable(db)[model]]))
+    .digest('hex');
+}
+
+function signEstimate(
+  userId: number,
+  projectId: number,
+  count: number,
+  pricing: string,
+  expires: number,
+) {
+  const signature = createHmac('sha256', signingKey)
+    .update(JSON.stringify([userId, projectId, count, pricing, expires]))
+    .digest('hex');
+  return expires + '.' + signature;
+}
+
+export function verifyEstimate(
+  userId: number,
+  projectId: number,
+  count: number,
+  pricing: string,
+  token?: string,
+) {
+  const expires = Number(token?.split('.')[0]);
+  const expected = signEstimate(userId, projectId, count, pricing, expires);
+  if (
+    !token ||
+    !(expires > Date.now()) ||
+    Buffer.byteLength(token) !== expected.length ||
+    !timingSafeEqual(Buffer.from(token), Buffer.from(expected))
+  )
+    throw new HttpError(409, reviewEstimate);
+}
+
+export function qualificationEstimate(
+  db: DB,
+  config: AiConfig,
+  count: number,
+  user: Pick<User, 'id' | 'role'>,
+  projectId: number,
+): QualificationEstimate {
+  const { model } = config;
+  const limits = qualificationLimits(db);
+  const remaining = remainingMicros(db, limits.monthly_limit_usd, currentUsageMonth());
+  const input = qualificationSample.input * count;
+  const output = qualificationSample.output * count;
+  const micros = computeCostMicros(input, output, model, getAiPriceTable(db));
+  return {
+    model,
+    tokens: input + output,
+    cost_usd: micros === null ? null : micros / 1_000_000,
+    remaining_usd: remaining === null ? null : remaining / 1_000_000,
+    count,
+    confirmation_token: signEstimate(
+      user.id,
+      projectId,
+      count,
+      qualificationPricing(db, config),
+      Date.now() + 5 * 60_000,
+    ),
+    batch_limit: user.role === 'researcher' ? limits.bda_batch_size : null,
+  };
+}
+
+// Called only at write boundaries, never by a read or a preview.
+export function qualificationStopReason(db: DB, projectId: number) {
+  const limit = qualificationLimits(db).monthly_limit_usd;
+  const month = currentUsageMonth();
+  if (limit === null || qualificationSpendMicros(db, month) < Math.round(limit * 1_000_000))
+    return '';
+  const reason =
+    'Monthly qualification limit of $' + limit.toFixed(2) + ' reached for ' + month + ' (UTC).';
+  db.transaction(() => {
+    const managers = db
+      .prepare(
+        `SELECT id FROM accounts a WHERE role='admin' AND active=1 AND removed_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM project_notifications n WHERE n.account_id=a.id
+        AND n.kind='qualification_budget' AND n.title=?)`,
+      )
+      .all(reason) as { id: number }[];
+    for (const { id } of managers)
+      notifyProjectAccount(db, projectId, id, 'qualification_budget', reason);
+  }).immediate();
+  return reason;
+}
+
+export function requireQualificationBudget(db: DB, projectId: number) {
+  requireActiveProject(db, projectId);
+  const reason = qualificationStopReason(db, projectId);
+  if (reason) throw new QualificationStop(409, reason);
+}
+
+// Runs inside the platform allowance queue, immediately before each provider request.
+// A compatibility retry follows a rejected HTTP 400 and replaces its uncharged hold.
+export function budgetedQualification(
+  db: DB,
+  projectId: number,
+  base: Generate,
+  pricing?: string,
+): Generate {
+  return async (config, system, input, options) => {
+    const reserve = db.transaction((previous?: number) => {
+      if (previous) db.prepare('DELETE FROM qualification_reservations WHERE id=?').run(previous);
+      requireQualificationBudget(db, projectId);
+      if (pricing && pricing !== qualificationPricing(db, config))
+        throw new QualificationStop(409, reviewEstimate);
+      const month = currentUsageMonth();
+      const prices = getAiPriceTable(db);
+      const estimate =
+        computeCostMicros(
+          qualificationSample.input,
+          qualificationSample.output,
+          config.model,
+          prices,
+        ) ?? 0;
+      const limit = qualificationLimits(db).monthly_limit_usd;
+      const left = remainingMicros(db, limit, month) ?? Infinity;
+      // A final call can use the last fraction of an estimate, but never share it.
+      if (left === 0 || (left < estimate && heldMicros(db, month) > 0))
+        throw new QualificationStop(
+          409,
+          'Remaining qualification budget is reserved by checks in progress. Try again later.',
+        );
+      const id = Number(
+        db
+          .prepare('INSERT INTO qualification_reservations(month,cost_micros) VALUES(?,?)')
+          .run(month, Math.min(estimate, left)).lastInsertRowid,
+      );
+      return { id, prices, month };
+    });
+    let hold = reserve.immediate();
+    const release = db.prepare('DELETE FROM qualification_reservations WHERE id=?');
+    // Settle when usage arrives, even if parsing the reply later fails. Some
+    // connectors can report several usage deltas in one generation.
+    const charge = db.transaction((inputTokens: number, outputTokens: number) => {
+      release.run(hold.id);
+      const cost = computeCostMicros(inputTokens, outputTokens, config.model, hold.prices);
+      if (cost) {
+        db.prepare('INSERT INTO qualification_charges(month,cost_micros) VALUES(?,?)').run(
+          hold.month,
+          cost,
+        );
+        qualificationStopReason(db, projectId);
+      }
+    });
+    try {
+      return await base(config, system, input, {
+        ...options,
+        beforeRetry() {
+          hold = reserve.immediate(hold.id);
+        },
+        onUsage(usage) {
+          if (db.open) charge.immediate(usage.input_tokens, usage.output_tokens);
+          options?.onUsage?.(usage);
+        },
+      });
+    } finally {
+      // A rejected request may finish without a usage report.
+      if (db.open) release.run(hold.id);
+    }
+  };
+}
+
+export function checkBatchSize(db: DB, user: User, count: number) {
+  if (user.role === 'sales') throw new HttpError(403, 'Sales cannot run qualification.');
+  const cap = qualificationLimits(db).bda_batch_size;
+  if (user.role === 'researcher' && count > cap)
+    throw new HttpError(
+      403,
+      'BDAs can check up to ' + cap + ' companies per run. Ask a Manager to run a larger batch.',
+    );
+}
+
+// Preflight gives combined imports an immediate warning. Only the worker consumes a slot.
+export function checkHourlyAllowance(db: DB, user: Pick<User, 'role' | 'id'>, at = Date.now()) {
+  if (user.role !== 'researcher') return;
+  const cap = qualificationLimits(db).bda_hourly_cap;
+  const used = db
+    .prepare('SELECT COUNT(*) FROM qualification_starts WHERE account_id=? AND started_at>?')
+    .pluck()
+    .get(user.id, at - 3_600_000) as number;
+  if (used >= cap)
+    throw new QualificationStop(
+      429,
+      'BDA limit of ' + cap + ' company checks per rolling hour reached.',
+    );
+}
+
+export function reserveCompanyCheck(db: DB, user: Pick<User, 'role' | 'id'>) {
+  if (user.role !== 'researcher') return;
+  db.transaction(() => {
+    const at = Date.now();
+    checkHourlyAllowance(db, user, at);
+    db.prepare('DELETE FROM qualification_starts WHERE started_at<=?').run(at - 3_600_000);
+    db.prepare('INSERT INTO qualification_starts(account_id,started_at) VALUES(?,?)').run(
+      user.id,
+      at,
+    );
+  }).immediate();
+}

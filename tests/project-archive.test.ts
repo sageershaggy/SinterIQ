@@ -650,6 +650,7 @@ test('7b. A running qualification job stops itself cleanly when its project is a
     assert.equal(l2.status, 201);
 
     const started = await f.admin('post', `/projects/${project.id}/qualification-jobs`, {
+      confirmation_token: (await f.admin('get', `/projects/${project.id}/qualification-jobs/estimate?count=2`)).body.confirmation_token,
       scope: 'raw',
     });
     assert.equal(started.status, 201, started.text);

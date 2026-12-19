@@ -13,7 +13,6 @@ import {
   CircleAlert,
   CircleCheck,
   CircleSlash,
-  CircleStop,
   Plus,
   ScanLine,
   Search,
@@ -55,12 +54,8 @@ import { PreviousResearch } from './PreviousResearch';
 import { ArchiveTools, ArchivedNotice, LeadArchiveButton } from './ArchiveControls';
 import { QualificationJob } from './QualificationJob';
 import { ProjectScorecard } from './Scorecard';
-import {
-  analysisChanged,
-  startBrowserAnalysis,
-  useBrowserAnalyses,
-  type BrowserAnalysisHandle,
-} from './analysisActivity';
+import { analysisChanged } from './analysisActivity';
+import { SelectedQualification } from './QualificationConfirm';
 import { EnrollmentPicker } from './Funnels';
 import { missingDetails } from './CompanyOverview';
 import './CompanyDna.css';
@@ -485,15 +480,7 @@ export default function Leads({
       if (mounted.current) setBusy('');
     }
   }
-  // The selection bar's Stop: the lead in progress finishes, the rest are not started. The batch
-  // is also listed in the header's "Analysis running" indicator, whose Stop does the same, and it
-  // carries on when this page is left (one batch per project at a time).
-  const stopBatch = useRef(false),
-    batch = useRef<BrowserAnalysisHandle | null>(null),
-    [stopping, setStopping] = useState(false);
-  const batchRunning = useBrowserAnalyses().some(
-    (item) => item.project_id === project.id && item.status === 'RUNNING',
-  );
+  const [qualifyingIds, setQualifyingIds] = useState<number[] | null>(null);
   /** Fast decisions (Jev) for the selection: ten leads per request, about a second each. */
   async function bulkQuickDecide() {
     setError('');
@@ -538,92 +525,6 @@ export default function Leads({
         setBusy('');
         reload();
       }
-    }
-  }
-  /**
-   * One lead, with a second go if the first did not get an answer back. A qualification is a long
-   * request — research, a crawl and several model calls — and a gateway that gives up on it, or a
-   * connection that drops, says nothing about the lead. Those leads were being counted as failed,
-   * which is what the lead list showed. Anything the server actually decided (a refused key, no
-   * credits, training not published, the rate limit) comes back as a plain message and stands.
-   */
-  async function qualifyOnce(id: number) {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await api(base + '/leads/' + id + '/qualify', { method: 'POST', body: json({}) });
-      } catch (e) {
-        const message = (e as Error).message;
-        const worthRetrying =
-          /took longer than|timed out|gateway|unreadable response|failed to fetch|network/i.test(
-            message,
-          );
-        if (attempt > 1 || !worthRetrying || stopBatch.current) throw e;
-      }
-    }
-  }
-  async function bulkQualify() {
-    setError('');
-    stopBatch.current = false;
-    setStopping(false);
-    let completed = 0,
-      started = 0,
-      halted = '';
-    const failures: string[] = [];
-    const tracked = (batch.current = startBrowserAnalysis({
-      projectId: project.id,
-      projectName: project.name,
-      total: selected.length,
-      onStop: () => {
-        stopBatch.current = true;
-        setStopping(true);
-      },
-    }));
-    for (const [index, id] of selected.entries()) {
-      if (stopBatch.current) break;
-      started = index + 1;
-      tracked.progress(started, completed);
-      setBusy('Qualifying ' + (index + 1) + ' of ' + selected.length + '…');
-      try {
-        await qualifyOnce(id);
-        completed++;
-      } catch (e) {
-        const message = (e as Error).message;
-        failures.push((leads.find((l) => l.id === id)?.name || id) + ': ' + message);
-        // Stop burning the window once the server rate limit trips — remaining rows would fail the same way.
-        if (/analysis limit reached/i.test(message)) {
-          halted = 'The analysis limit was reached; try the rest again shortly.';
-          const remaining = selected.length - index - 1;
-          if (remaining > 0)
-            failures.push(
-              remaining +
-                (remaining === 1 ? ' more company' : ' more companies') +
-                ' skipped until the limit resets.',
-            );
-          break;
-        }
-      }
-    }
-    tracked.finish(completed, halted);
-    if (!mounted.current) onChange();
-    else {
-      setBusy('');
-      setStopping(false);
-      reload();
-      setSelected([]);
-      if (failures.length) setError(failures.join(' · '));
-      const left = selected.length - started;
-      notify(
-        stopBatch.current && left > 0
-          ? 'Stopped after ' +
-              started +
-              ' of ' +
-              selected.length +
-              ' — ' +
-              left +
-              (left === 1 ? ' company was' : ' companies were') +
-              ' not qualified.'
-          : completed + (completed === 1 ? ' company' : ' companies') + ' qualified.',
-      );
     }
   }
   const counts = (
@@ -994,7 +895,7 @@ export default function Leads({
             <div className="selection-bar">
               <span>
                 {selected.length} selected
-                <small className="table-subtext"> · up to 20 per batch</small>
+                <small className="table-subtext"> · select up to 20</small>
               </span>
               <ActionWithTip id="companies.delete">
                 <button
@@ -1013,15 +914,9 @@ export default function Leads({
               <ActionWithTip id="companies.bulk_qualify">
                 <button
                   className="button primary"
-                  disabled={readOnly || !!busy || (Boolean(ready) && batchRunning)}
-                  title={
-                    readOnly
-                      ? readOnlyTip
-                      : !busy && ready && batchRunning
-                        ? 'A batch is still running in this project: see Analysis running at the top'
-                        : undefined
-                  }
-                  onClick={ready ? bulkQualify : onTraining}
+                  disabled={readOnly || !!busy}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={ready ? () => setQualifyingIds([...selected]) : onTraining}
                 >
                   {busy ? (
                     <Spinner text={busy} />
@@ -1050,18 +945,6 @@ export default function Leads({
                   Fast decision (Jev)
                 </button>
               </ActionWithTip>
-              {busy.startsWith('Qualifying') && (
-                <TipButton
-                  tip="Stop processing after the current company."
-                  className="button danger"
-                  disabled={readOnly || stopping}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => batch.current?.stop()}
-                >
-                  <CircleStop size={15} />
-                  {stopping ? 'Stopping after this company…' : 'Stop analysis'}
-                </TipButton>
-              )}
               {isAdmin ? (
                 <ActionWithTip id="companies.bulk_assign">
                   <button
@@ -1551,7 +1434,7 @@ export default function Leads({
               {total} {total === 1 ? 'company' : 'companies'}
             </span>
             {!isSales && (
-              <span className="fine-print">Select up to 20 companies for a qualification batch.</span>
+              <span className="fine-print">Select up to 20 companies for group actions.</span>
             )}
             <Pager page={page} pages={pages} disabled={loading || !!busy} onPage={setPage} />
           </div>
@@ -1661,25 +1544,21 @@ export default function Leads({
               reload();
               notify(message);
             }}
-            onQualify={async (ids) => {
-              // The project-wide qualification job runs the detailed, evidence-backed pass.
-              await api(base + '/qualification-jobs', {
-                method: 'POST',
-                body: json({ scope: 'ids', lead_ids: ids }),
-              });
-              analysisChanged();
-              setImporting(false);
-              reload();
-              notify(
-                'Detailed qualification started for ' +
-                  ids.length +
-                  (ids.length === 1 ? ' company' : ' companies') +
-                  '.',
-              );
-            }}
           />
         )}
       </div>
+      {qualifyingIds && !readOnly && !isSales && (
+        <SelectedQualification
+          projectId={project.id}
+          ids={qualifyingIds}
+          onClose={() => setQualifyingIds(null)}
+          onStarted={(message) => {
+            setSelected([]);
+            reload();
+            notify(message);
+          }}
+        />
+      )}
       {confirmDelete && !isSales && !readOnly && (
         <Modal
           title={confirmDelete.ids.length === 1 ? 'Delete company' : 'Delete companies'}

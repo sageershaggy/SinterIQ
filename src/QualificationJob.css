@@ -92,6 +92,21 @@
 .publish-box .job-panel {
   margin: 12px 0 0;
 }
+.qualification-choices {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.qualification-cost {
+  padding: 12px 14px;
+  background: var(--brand-soft);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.qualification-cost p {
+  margin: 4px 0 0;
+}
 .job-scopes {
   display: flex;
   flex-direction: column;

@@ -4,15 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { ArrowRight, CheckCircle2, CircleStop, LoaderCircle, X } from 'lucide-react';
 import type { RunningAnalyses, RunningAnalysisJob } from '../shared/qualification-jobs';
 import { api, json } from './api';
-import {
-  analysisChanged,
-  analysisChangedEvent,
-  dismissBrowserAnalysis,
-  stopAllBrowserAnalyses,
-  stopBrowserAnalysis,
-  useBrowserAnalyses,
-  type BrowserAnalysis,
-} from './analysisActivity';
+import { analysisChanged, analysisChangedEvent } from './analysisActivity';
 import { Alert } from './ui';
 import { useViewAs } from './ViewAs';
 import './AnalysisIndicator.css';
@@ -22,7 +14,7 @@ const RUNNING_POLL_MS = 4000;
 const IDLE_POLL_MS = 60_000;
 const leads = (n: number) => n + (n === 1 ? ' lead' : ' leads');
 
-/** One line of the panel, whether the analysis runs on the server or in this tab. */
+/** One server job in the analysis panel. */
 interface Row {
   key: string;
   projectId: number;
@@ -98,45 +90,6 @@ function jobRow(
     dismiss: () => dismiss(job.id),
   };
 }
-function batchRow(batch: BrowserAnalysis): Row {
-  const running = batch.status === 'RUNNING';
-  const failed = batch.started - batch.completed - (running ? 1 : 0);
-  return {
-    key: 'batch:' + batch.id,
-    projectId: batch.project_id,
-    projectName: batch.project_name,
-    status: batch.status,
-    total: batch.total,
-    processed: running ? Math.max(0, batch.started - 1) : batch.started,
-    heading: running
-      ? 'Qualifying ' + Math.max(1, batch.started) + ' of ' + batch.total
-      : batch.status === 'DONE'
-        ? 'Analysis finished: ' + leads(batch.started)
-        : 'Analysis stopped after ' + batch.started + ' of ' + batch.total,
-    short: running
-      ? Math.max(1, batch.started) + ' of ' + batch.total
-      : batch.status === 'DONE'
-        ? leads(batch.started)
-        : 'after ' + batch.started + ' of ' + batch.total,
-    detail: running
-      ? [
-          'Selected leads',
-          batch.completed + ' done',
-          failed > 0 ? failed + ' failed' : '',
-          batch.stopping ? 'stopping after the lead in progress' : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : [batch.completed + ' analysed', failed > 0 ? failed + ' failed' : '', batch.reason]
-          .filter(Boolean)
-          .join(' · '),
-    origin: 'Started by you from the lead list. It runs in this browser tab: closing it ends it.',
-    stopping: batch.stopping,
-    canStop: running,
-    stop: () => stopBrowserAnalysis(batch.id),
-    dismiss: () => dismissBrowserAnalysis(batch.id),
-  };
-}
 const statusIcon = (status: Row['status'], size: number): ReactNode =>
   status === 'RUNNING' ? (
     <LoaderCircle size={size} className="spin" aria-hidden="true" />
@@ -148,10 +101,8 @@ const statusIcon = (status: Row['status'], size: number): ReactNode =>
 
 /**
  * "Analysis running", in the header of every page: each qualification job running in a project
- * the viewer can reach (server/qualification-jobs.ts, GET /api/analysis/running) and the lead
- * list's browser-side batch, with its progress, who started it, Stop analysis for whoever may stop
- * it, and a link to the lead list where it runs. Once one ends, a short summary stays until it is
- * dismissed. On a phone it is an icon with a count.
+ * the viewer can reach, with its progress, starter, stop control and link to the lead list.
+ * A short summary remains after completion. On a phone it is an icon with a count.
  */
 export function AnalysisIndicator() {
   const { readOnly, readOnlyTip } = useViewAs();
@@ -161,7 +112,6 @@ export function AnalysisIndicator() {
     [open, setOpen] = useState(false),
     [top, setTop] = useState(64),
     [error, setError] = useState('');
-  const batches = useBrowserAnalyses();
   const root = useRef<HTMLDivElement>(null);
   /** Jobs this tab saw running: their ending is news here, someone else's old job is not. */
   const seen = useRef(new Set<number>());
@@ -207,7 +157,6 @@ export function AnalysisIndicator() {
     void load();
     return () => {
       sequence.current++;
-      stopAllBrowserAnalyses();
     };
   }, []);
   useEffect(() => {
@@ -247,9 +196,7 @@ export function AnalysisIndicator() {
   }
   const dismissJob = (id: number) => setDismissed((ids) => [...ids, id]);
   const rows: Row[] = [
-    ...batches.filter((batch) => batch.status === 'RUNNING').map(batchRow),
     ...server.running.map((job) => jobRow(job, stopJob, dismissJob, stopping.includes(job.id))),
-    ...batches.filter((batch) => batch.status !== 'RUNNING').map(batchRow),
     ...server.recent
       .filter(
         (job) =>

@@ -16,6 +16,11 @@ import type { DB } from './database';
  */
 export function installQualificationJobSchema(db: DB) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS qualification_starts (
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      started_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS qualification_starts_time ON qualification_starts(started_at);
     CREATE TABLE IF NOT EXISTS qualification_jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER NOT NULL REFERENCES projects(id),
@@ -56,6 +61,8 @@ export function installQualificationJobSchema(db: DB) {
     (db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>).some(
       (info) => info.name === column,
     );
+  if (!has('qualification_jobs', 'pricing'))
+    db.exec('ALTER TABLE qualification_jobs ADD COLUMN pricing TEXT');
   if (!has('qualification_jobs', 'parent_trace_id'))
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN parent_trace_id TEXT');
   if (!has('qualification_job_items', 'attempts'))
