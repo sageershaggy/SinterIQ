@@ -1,0 +1,90 @@
+# ============================================================
+# IMT PRODUCTION compose — https://imt.zengineeringapp.com
+#
+# A separate stack beside the sandbox on the same VPS: own project (imt-production),
+# container (imt-production-app), network, DATA VOLUME (imt-production_data) and
+# localhost port (8112). It never mounts the sandbox or legacy volumes. The host nginx
+# vhost deploy/nginx/imt-production.conf proxies the production domain here.
+#
+# Deployed by Jenkinsfile.production:
+#   docker compose -p imt-production -f docker-compose.production.yml --env-file <env> up -d
+# Settings are the same as docker-compose.sandbox.yml; keep the two in step.
+# ============================================================
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  app:
+    image: ${REGISTRY}/${IMAGE_OWNER}/${IMAGE_REPO}:production-${IMAGE_TAG}
+    container_name: imt-production-app
+    # server/documents.ts forks a worker process per upload; a real init
+    # reaps them instead of leaving zombies under PID 1.
+    init: true
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      INNOVISTA_DATA_DIR: /app/data
+
+      # Exact public HTTPS origin. The app REFUSES to start in production
+      # without an https:// origin, and rejects any other Host header.
+      INNOVISTA_ORIGIN: ${INNOVISTA_ORIGIN}
+      INNOVISTA_EXTENSION_STORE_URL: ${INNOVISTA_EXTENSION_STORE_URL:-}
+
+      # Exactly one trusted reverse proxy in front (the host nginx).
+      INNOVISTA_TRUST_PROXY: "1"
+
+      # One-time token for creating the first administrator from the browser.
+      # Unset/rotate it once the admin account exists.
+      INNOVISTA_SETUP_TOKEN: ${INNOVISTA_SETUP_TOKEN}
+
+      # Optional 32-byte master key (hex or base64). If set, it is used instead
+      # of data/.innovista-encryption-key — keep it stable across deploys or
+      # previously stored provider keys stop decrypting.
+      INNOVISTA_ENCRYPTION_KEY: ${INNOVISTA_ENCRYPTION_KEY:-}
+
+      # Legacy SinterIQ key, only needed to migrate old encrypted provider keys.
+      SINTERIQ_ENCRYPTION_KEY: ${SINTERIQ_ENCRYPTION_KEY:-}
+
+      # AI providers — SERVER-SIDE ONLY, never build args, never VITE_*.
+      # These can also be set from Workspace settings and stored encrypted.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      # Optional server-side fallback for the OpenRouter Decisions (Jev) key,
+      # added in eb3b5c5. Compose only forwards what is named here, so without
+      # this line .env.example documents a variable that can never reach the
+      # container and the fallback silently does nothing in production.
+      # Still optional: the normal path is entering the key in Settings, where
+      # it is encrypted at rest. Blank here means "not set", not "empty key".
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+    volumes:
+      # THE DATABASE. innovista.db (+ -wal/-shm) and .innovista-encryption-key.
+      - imt-production_data:/app/data
+
+      # Where scripts/backup.ts writes. A host directory rather than a named volume, so the
+      # archives can be copied off the box — a backup that only exists inside Docker on the
+      # same disk as the database is not a backup. Must be writable by uid 1000.
+      - ${BACKUP_HOST_PATH:-/srv/imt-production/backups}:/app/backups
+
+    ports:
+      # Bound to localhost ONLY — the host nginx proxies the public domain here.
+      - "127.0.0.1:${APP_PORT:-8112}:3000"
+    networks: [imt-production_net]
+    logging: *default-logging
+    restart: unless-stopped
+
+networks:
+  imt-production_net:
+    name: imt-production_net
+    driver: bridge
+
+volumes:
+  imt-production_data:
+    name: imt-production_data

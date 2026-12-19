@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Script } from 'node:vm';
-import { captureHash, chromeExtensionId } from '../shared/extension-capture';
+import { captureHash, chromeExtensionId, defaultChromeExtensionId } from '../shared/extension-capture';
+import { extensionIdFromKey } from '../extension/variant';
 
 type Listener = (
   message: object,
@@ -19,7 +20,8 @@ test('builds a generic MV3 extension and releases each capture only to its signe
   try {
     const origin = 'http://localhost:3000';
     execFileSync(process.execPath, ['--import', 'tsx', 'scripts/build-extension.ts', output], {
-      env: { ...process.env, INNOVISTA_ORIGIN: origin },
+      // Explicitly the default extension, even where the build sets a variant (Dockerfile).
+      env: { ...process.env, INNOVISTA_ORIGIN: origin, INNOVISTA_EXTENSION_VARIANT: '' },
     });
     const folder = join(output, 'dist-extension');
     const manifestText = readFileSync(join(folder, 'manifest.json'), 'utf8');
@@ -115,6 +117,26 @@ test('builds a generic MV3 extension and releases each capture only to its signe
     assert.deepEqual((await message(external, capture, assignedTab))?.post, post);
     assert.equal((await message(external, capture, assignedTab))?.post, null);
     assert.equal(stash.size, 0);
+  } finally {
+    rmSync(output, { recursive: true, force: true });
+  }
+});
+
+test('builds the production extension with its own name and its own fixed ID', () => {
+  const output = mkdtempSync(join(tmpdir(), 'innovista-extension-production-'));
+  try {
+    const origin = 'https://imt.zengineeringapp.com';
+    execFileSync(process.execPath, ['--import', 'tsx', 'scripts/build-extension.ts', output], {
+      env: { ...process.env, INNOVISTA_ORIGIN: origin, INNOVISTA_EXTENSION_VARIANT: 'production' },
+    });
+    const manifest = JSON.parse(readFileSync(join(output, 'dist-extension', 'manifest.json'), 'utf8'));
+    assert.equal(manifest.name, 'IMT Production');
+    assert.equal(manifest.key, readFileSync('extension/production.key.pub.txt', 'utf8').trim());
+    assert.deepEqual(manifest.externally_connectable.matches, [origin + '/*']);
+    const id = extensionIdFromKey(manifest.key);
+    assert.match(id, /^[a-p]{32}$/);
+    assert.notEqual(id, defaultChromeExtensionId);
+    assert.equal(extensionIdFromKey(readFileSync('extension/key.pub.txt', 'utf8').trim()), defaultChromeExtensionId);
   } finally {
     rmSync(output, { recursive: true, force: true });
   }

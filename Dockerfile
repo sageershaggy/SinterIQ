@@ -42,6 +42,10 @@ RUN npm ci
 COPY . .
 # vite build -> dist/ (public/branding/* is copied in by Vite)
 ARG INNOVISTA_ORIGIN=https://innovista-research-ai.zengineeringapp.com
+# Which Chrome extension this build pairs with (extension/variant.ts): the app
+# bundle and the extension ZIP it offers must agree on the extension ID.
+ARG INNOVISTA_EXTENSION_VARIANT=
+ENV INNOVISTA_EXTENSION_VARIANT=$INNOVISTA_EXTENSION_VARIANT
 # Only reviewed reader files ship on every install. Keep them outside the public bundle.
 RUN set -e; mkdir /app/runtime-guides; cd docs/guides; \
     for file in imt-guide-book.md parity/user-guide.md parity/release-notes.md \
