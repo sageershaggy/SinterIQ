@@ -1,7 +1,7 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { now, type DB } from './database';
-import { isPrivateContactField, stageOpen } from './gate';
+import { isPrivateContactField, stageOpen } from './contact-privacy';
 import { currentStage } from './stages';
 import { notifyLead } from './workspace';
 import { HttpError, positiveId } from './validation';

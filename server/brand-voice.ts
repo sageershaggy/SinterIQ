@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { contactCitationSql } from './gate';
+import { contactCitationSql } from './contact-privacy';
 import type { DB } from './database';
 import { currentQualificationContext } from './email-blocks';
 import { latestAcceptedSignal } from './signals';

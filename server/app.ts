@@ -156,7 +156,7 @@ import { installOpportunityProjections } from './opportunities';
 import { installDealFields } from './deal-fields';
 import { installTasks } from './tasks';
 import { installCallInvite } from './ics';
-import { contactCitationSql, privateContactFields, stageOpen } from './gate';
+import { contactCitationSql, privateContactFields, stageOpen } from './contact-privacy';
 import { companyContactFields, companyContactLabels } from '../shared/company-contact';
 import { settledStages, type Stage } from '../shared/stages';
 import {
@@ -251,6 +251,7 @@ import {
   checkImportLead,
   findDuplicate,
   importLeads,
+  resolveImportAssign,
   importRowsPath,
   insertLead,
   installLeadImport,
@@ -1919,35 +1920,12 @@ export function createApp(options: {
       throw error;
     }
   });
-  function resolveImportAssign(
-    project: Project,
-    user: User,
-    assignTo: number | null | undefined,
-    reassignExisting: boolean | undefined,
-    assignMode?: 'even',
-  ) {
-    if (assignTo !== undefined || reassignExisting !== undefined || assignMode !== undefined) {
-      if (user.role !== 'admin')
-        throw new HttpError(403, 'Only an administrator can assign imported leads.');
-    }
-    const target = assignTo ?? null;
-    if (assignMode === 'even' && target !== null) {
-      throw new HttpError(400, 'Choose either one person or share evenly, not both.');
-    }
-    if (target !== null) assertAssignee(db, project, target);
-    return {
-      assignTo: target,
-      assignMode: assignMode ?? null,
-      reassignExisting: Boolean(reassignExisting),
-    };
-  }
   // Preview, quick screen and chosen-row import (server/lead-import.ts). The one-shot file
   // import below stays for API callers and writes through the same importLeads.
   installLeadImport(app, {
     db,
     secrets,
     getProject,
-    resolveImportAssign,
     generate: callAi,
     aiReady: () => Boolean(options.generate || aiConfigForTask(db, secrets, 'screening').api_key),
     screenWithJev: quickDecisions.screenWithJev,
@@ -2023,6 +2001,7 @@ export function createApp(options: {
         channel = rawChannel;
       }
       const assignment = resolveImportAssign(
+        db,
         project,
         req.user,
         assignTo,
@@ -2035,7 +2014,7 @@ export function createApp(options: {
       const rows = await readImportRows(req.file.originalname, req.file.buffer);
       const { leads, problems, warnings } = mapImportRows(rows, checkImportLead);
       requireImportable(leads.length, problems);
-      const results = {
+      const { outcomes: _outcomes, ...results } = {
         total: rows.length,
         ...importLeads(db, {
           project,

@@ -419,6 +419,7 @@ export function applyAssignmentRulesOnCreate(
   db: DB,
   project: Pick<Project, 'id' | 'name'>,
   leadIds: number[],
+  deferSummary = false,
 ): { matchedLeadIds: Set<number>; assignedByLead: Map<number, number> } {
   const matchedLeadIds = new Set<number>();
   const assignedByLead = new Map<number, number>();
@@ -449,6 +450,8 @@ export function applyAssignmentRulesOnCreate(
   for (const [accountId, groupIds] of groups) {
     applyAssignment(db, project as Project, groupIds, accountId, RULE_SYSTEM_ACTOR, {
       requireAll: true,
+      skipAudit: deferSummary,
+      skipNotice: deferSummary,
     });
   }
 

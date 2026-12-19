@@ -5,7 +5,7 @@ import { adminOnly } from './auth';
 import { audit, nameKey, now, websiteKey, type DB } from './database';
 import { recordFieldChanges } from './field-history';
 import { companyContactLabels, type CompanyContact } from '../shared/company-contact';
-import { isPrivateContactField, redactContact, stageOpen } from './gate';
+import { isPrivateContactField, redactContact, stageOpen } from './contact-privacy';
 import { listData, storedListData } from './import';
 import { currentStage, stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
@@ -1638,6 +1638,9 @@ export function executeMerge(
     db.prepare('UPDATE leads SET latest_run_id=NULL WHERE id=? AND project_id=?').run(
       drop.id,
       project.id,
+    );
+    db.prepare('UPDATE lead_library_ledger SET lead_id=? WHERE project_id=? AND lead_id=?').run(
+      keep.id, project.id, drop.id,
     );
     db.prepare('DELETE FROM leads WHERE id=? AND project_id=?').run(drop.id, project.id);
 

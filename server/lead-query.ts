@@ -174,6 +174,7 @@ export function serializeLead(
 export const pipelineFocusValues = ['idle', 'past_close', 'no_step', 'proposals'] as const;
 
 export const leadQuerySchema = z.object({
+  library_job: z.coerce.number().int().positive().optional(),
   focus: z.enum([...pipelineFocusValues, 'first_contact']).optional(),
   search: text(200).default(''),
   q: text(200).default(''),
@@ -213,6 +214,11 @@ export function leadFilter(
   const params: (string | number)[] = [project.id];
   where +=
     input.archived === 'only' ? ' AND l.archived_at IS NOT NULL' : ' AND l.archived_at IS NULL';
+  if (input.library_job !== undefined) {
+    where += ` AND EXISTS (SELECT 1 FROM lead_library_ledger g
+      WHERE g.project_id=l.project_id AND g.lead_id=l.id AND g.job_id=?)`;
+    params.push(input.library_job);
+  }
   if (input.focus === 'first_contact') {
     // Set-based equivalent of isFirstEmail for counts, lists and exports.
     where += ` AND l.id NOT IN (${priorEmailLeadsSql})`;
