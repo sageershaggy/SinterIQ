@@ -4,7 +4,7 @@ Welcome to **Innovista Marketing Tool (IMT)**. This book is your day-to-day manu
 
 It is written for all three roles in the sales team — **Manager**, **BDA**, and **Sales** — using exact IMT button and screen names. All company and people names used in examples (**Pinecrest Machinery**, **Harbor Valley Dental**, **Redwood Tooling**, **Maya Patel**, **Samir Khan**, `pinecrest.example`, `harbor.example`) are fictional.
 
-> **Companion guides:** For full step-by-step instructions on every parity feature by role, see the [Parity Team Guide](parity/user-guide.md). For a quick summary of what changed, see the [Release Notes](parity/release-notes.md). For sandbox rollout verification, see the [Parity Sandbox Test Guide](parity/test-guide.md) and the [Assistant guides](assistant/user-guide.md).
+> **Companion guides:** For full step-by-step instructions on every parity feature by role, see the [Parity Team Guide](parity/user-guide.md). For a quick summary of what changed, see the [Release Notes](parity/release-notes.md). For sandbox rollout verification, see the [Parity Sandbox Test Guide](parity/test-guide.md), the [Assistant guides](assistant/user-guide.md), and the [Lead Library guides](lead-library/user-guide.md).
 
 ---
 

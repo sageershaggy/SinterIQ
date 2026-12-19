@@ -34,6 +34,7 @@ Local checks used disposable records and captured mail. Keep the real QA mailbox
 | **Phase 5** Review and learning | Build 33 exercise recorded | [Test guide](phase-5/test-guide.md) | [Team guide](phase-5/user-guide.md) | [Fictional CSV](phase-5/test-companies.csv) |
 | **Phase 6** Workspace administration and cost | Build 33 exercise recorded | [Test guide](phase-6/test-guide.md) | [Team guide](phase-6/user-guide.md) | [Fictional CSV](phase-6/test-companies.csv) |
 | **Assistant** Start my day (Release 1) | Local verification pending | [Test guide](assistant/test-guide.md) | [Team guide](assistant/user-guide.md) | — |
+| **Lead Library** Shared company catalog and Find contact | Local verification pending | [Test guide](lead-library/test-guide.md) | [Team guide](lead-library/user-guide.md) | — |
 
 ## Phase 1 QA
 
