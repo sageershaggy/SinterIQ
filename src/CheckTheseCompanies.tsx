@@ -33,7 +33,7 @@ export function CheckTheseCompanies({
     setError('');
     Promise.all([
       api<CheckQueueResponse>(
-        '/projects/' + projectId + '/leads?lead_status=ASSIGNED&assignee=me&sort=queue&page_size=50',
+        '/projects/' + projectId + '/leads?lead_status=ASSIGNED&assignee=me&sort=queue&page_size=50&contact_email=check_queue',
       ),
       api<WorkingHours>('/settings/working-hours').catch(() => undefined),
     ])
@@ -73,7 +73,7 @@ export function CheckTheseCompanies({
             href={
               '#projects/' +
               projectId +
-              '/leads?lead_status=ASSIGNED&assignee=me&sort=queue'
+              '/leads?lead_status=ASSIGNED&assignee=me&sort=queue&contact_email=check_queue'
             }
           >
             View all {data.total}

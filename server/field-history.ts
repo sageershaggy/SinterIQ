@@ -48,7 +48,16 @@ export function recordFieldChanges(
     const previous = String(options.before[field] ?? '');
     const next = String(options.after[field] ?? '');
     if (previous === next) continue;
-    const privateField = companyContactFields.some((key) => key === field);
+    const personal = field.startsWith('contact_');
+    // Record a manual correction to a website find without starting a history of people.
+    if (
+      personal &&
+      options.origin !== 'website' &&
+      (!previous ||
+        currentOrigin(db, options.projectId, options.leadId, field, previous) !== 'website')
+    )
+      continue;
+    const privateField = personal || companyContactFields.some((key) => key === field);
     insert.run(
       options.projectId,
       options.leadId,
@@ -57,7 +66,7 @@ export function recordFieldChanges(
       privateField ? '' : next,
       options.origin,
       privateField ? '' : (options.evidence ?? ''),
-      privateField ? '' : (options.sourceUrl ?? ''),
+      privateField && options.origin !== 'website' ? '' : (options.sourceUrl ?? ''),
       now(),
       options.actor,
     );

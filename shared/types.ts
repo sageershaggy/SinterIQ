@@ -267,6 +267,7 @@ export interface Lead extends CompanyContact, Partial<CompanyContactFlags> {
   contact_role: string;
   contact_email: string;
   contact_phone: string;
+  contact_reason?: string | null;
   contact_status: '' | 'FINDING' | 'NOT_FOUND' | 'NEEDS_AI';
   /** True while the stage locks both personal and company contact details. */
   contact_locked?: boolean;

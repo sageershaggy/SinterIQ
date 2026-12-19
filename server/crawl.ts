@@ -40,7 +40,7 @@ const categoryPatterns: Record<CrawlCategory, RegExp> = {
   cases:
     /\b(case-stud(y|ies)|casestud(y|ies)|cases|references?|referenzen|projects?|projekte|success-stor(y|ies)|customers?|kunden)\b/i,
   contact:
-    /\b(contact|contact-us|kontakt|imprint|impressum|legal-notice|team|our-team|people|staff|leadership|management|board|vorstand|geschaeftsfuehrung)\b/i,
+    /\b(contact|contact-us|kontakt|imprint|impressum|legal|legal-notice|team|our-team|people|staff|leadership|management|board|vorstand|geschaeftsfuehrung)\b/i,
 };
 /** Files and feeds, which are not pages about the company. */
 const notAPage = /\.(pdf|jpe?g|png|gif|svg|webp|zip|docx?|xlsx?|pptx?|mp4|mp3|xml|rss|json|css|js)$/i;
@@ -200,6 +200,9 @@ export interface ReuseStoredPagesOptions {
   maxAgeDays?: number;
   /** Measure website health from stored gzipped HTML on the home page when available. */
   measureHealth?: boolean;
+  /** Keep bounded HTML and only contact-related pages for offline extraction. */
+  contactOnly?: boolean;
+  nowMs?: number;
 }
 
 export function loadFreshStoredPages(
@@ -211,7 +214,7 @@ export function loadFreshStoredPages(
   const site = hostOf(startUrl);
   if (!site) return [];
   const maxAgeDays = opts.maxAgeDays ?? 7;
-  const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
+  const cutoff = new Date((opts.nowMs ?? Date.now()) - maxAgeDays * 86_400_000).toISOString();
   const rows = opts.db
     .prepare(
       `SELECT url, title, page_kind, html_gz, text, http_status
@@ -244,12 +247,14 @@ export function loadFreshStoredPages(
       : crawlCategories.includes(row.page_kind as CrawlCategory)
         ? (row.page_kind as CrawlCategory)
         : categorize(row.url);
+    let archivedHtml: string | undefined;
     let site_links: SiteLink[] = [];
     let truncated = false;
     let health: WebsitePage['health'];
     if (row.html_gz) {
       try {
         const html = zlib.gunzipSync(row.html_gz, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8');
+        if (opts.contactOnly) archivedHtml = html;
         site_links = extractSiteLinks(html, row.url);
         truncated = websiteText(html).length > row.text.length;
         if (opts.measureHealth && category === 'home')
@@ -258,8 +263,8 @@ export function loadFreshStoredPages(
         // A damaged archive does not invalidate the stored text.
       }
     }
-    return { row, category, site_links, truncated, health };
-  });
+    return { row, category, site_links, truncated, health, archivedHtml };
+  }).filter(({category}) => !opts.contactOnly || category === 'home' || category === 'about' || category === 'contact');
   categorized.sort((a, b) => rank(a.category) - rank(b.category));
 
   const homes = categorized.filter((item) => item.category === 'home');
@@ -296,7 +301,7 @@ export function loadFreshStoredPages(
 
   const pages: CrawledPage[] = [];
   const maxPages = Math.max(1, 1 + limit);
-  for (const { row, category, site_links, truncated, health } of chosen) {
+  for (const { row, category, site_links, truncated, health, archivedHtml } of chosen) {
     if (pages.length >= maxPages) break;
     if (pages.some((known) => known.page.content === row.text)) continue;
     pages.push({
@@ -304,6 +309,7 @@ export function loadFreshStoredPages(
       page: {
         url: row.url,
         content: row.text,
+        ...(archivedHtml ? { html: archivedHtml } : {}),
         truncated,
         site_links,
         title: row.title || undefined,
@@ -401,6 +407,7 @@ export async function readSite(
     limit?: number;
     ensure?: CrawlCategory[];
     isAllowed?: (url: string) => boolean;
+    contactOnly?: boolean;
     /** Optional reuse of stored DNA website pages younger than 7 days (default off). */
     reuseStored?: ReuseStoredPagesOptions;
   } = {},
@@ -445,7 +452,8 @@ export async function readSite(
   const plan = crawlPlan(home, {
     ...options,
     limit: Math.max(0, (options.limit ?? crawlLimit) - stored.size),
-    isAllowed: url => !stored.has(pageKey(url)) && (options.isAllowed?.(url) ?? true),
+    isAllowed: url => !stored.has(pageKey(url)) && (options.isAllowed?.(url) ?? true)
+      && (!options.contactOnly || ['about', 'contact'].includes(categorize(url))),
   });
   reading.pages[0].attemptedUrls = plan.map(item => item.url);
   reading.pages[0].failedUrls = reading.failures;
@@ -472,7 +480,8 @@ export async function readSite(
   for (const result of results) {
     if (!result) continue;
     // The same text under two addresses (a language redirect, a tracking parameter) is one page.
-    if (reading.pages.some((known) => known.page.content === result.page.content)) continue;
+    if (reading.pages.some((known) => known.page.content === result.page.content &&
+      (!options.contactOnly || known.page.html === result.page.html))) continue;
     reading.pages.push(result);
   }
   return reading;

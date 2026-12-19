@@ -20,6 +20,7 @@ import { installWorkspaceExport, maintainExports } from './workspace-export-rout
 import { installAuth, adminOnly } from './auth';
 import { installCalendar, integrationRequest, type IntegrationRequest } from './calendar-sync';
 import { installSlack } from './slack';
+import { createContactFinder } from './contact-finder';
 import { installLeadLibrarySettings } from './lead-library-settings';
 import type { DriveTransport } from './lead-library-drive';
 import { installExtensionStatus } from './extension-status';
@@ -213,6 +214,7 @@ import {
 } from './lead-filters';
 import {
   canReach,
+  contactReasonSql,
   contactedAgainSql,
   getInternalLead,
   getLead,
@@ -1744,7 +1746,7 @@ export function createApp(options: {
     const page = Math.min(input.page, pages);
     const rows = db
       .prepare(
-        'SELECT l.*,' + enteredSql + ' entered_at,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.project_id=l.project_id AND c.lead_id=l.id) call_count,(' +
+        'SELECT l.*,' + contactReasonSql + ' contact_reason,' + enteredSql + ' entered_at,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.project_id=l.project_id AND c.lead_id=l.id) call_count,(' +
           stageSql +
           ') stage,(' +
           contactedAgainSql +
@@ -3661,9 +3663,10 @@ export function createApp(options: {
         .pluck()
         .get(project.id, lead.id) as string;
       eraseScheduledContact(db, project.id, lead.id, erasedEmail);
+      db.prepare('DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=?').run(project.id, lead.id);
       db.prepare(
         `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
-          company_email='',company_phone='',company_linkedin='',address='',
+          company_email='',company_phone='',company_linkedin='',address='',contact_status='',
           updated_at=? WHERE id=? AND project_id=?`,
       ).run(stamp, lead.id, project.id);
       eraseInspection(db,project.id);
@@ -4002,8 +4005,12 @@ export function createApp(options: {
   };
   app.use(errorHandler);
   // A job that was running when the server stopped carries on from where it was.
+  const contactFinder = createContactFinder(db, clock, {
+    fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
+  });
   qualificationJobs.resume();
   if (options.runJobs !== false) {
+    contactFinder.resume();
     startMondayJob(db, secrets, deliver, clock, origin);
     signalPulls.resume();
     dnaRefresh.resume();
@@ -4060,6 +4067,7 @@ export function createApp(options: {
     sendLater,
     mailbox,
     qualificationJobs,
+    contactFinder,
     signalPulls,
     dnaRefresh,
     reminders,

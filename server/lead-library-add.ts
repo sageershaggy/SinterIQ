@@ -286,6 +286,7 @@ export async function runAdd(
       });
       const record = db.prepare(`INSERT INTO lead_library_ledger
         (project_id,company_id,lead_id,job_id,added_at) VALUES(?,?,?,?,?)`);
+      // The contact_find_requested trigger queues the site in this same chunk transaction.
       const finding = db.prepare(
         "UPDATE leads SET contact_status='FINDING' WHERE project_id=? AND id=?",
       );

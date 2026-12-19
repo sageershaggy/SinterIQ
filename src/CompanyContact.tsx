@@ -1,4 +1,5 @@
 import { companyContactFields, companyContactLabels } from '../shared/company-contact';
+import type { FieldChange, TrackedField } from '../shared/field-history';
 import type { Lead } from '../shared/types';
 
 const statusLabel = {
@@ -7,7 +8,40 @@ const statusLabel = {
   NEEDS_AI: 'Needs AI',
 };
 
-export function CompanyContactPanel({ lead, onEdit }: { lead: Lead; onEdit?: () => void }) {
+export function ContactSearchStatus({ lead }: { lead: Lead }) {
+  return (
+    <>
+      {lead.contact_status && statusLabel[lead.contact_status]}
+      {lead.contact_reason && ' \u00b7 ' + lead.contact_reason}
+    </>
+  );
+}
+
+export function ContactSource({
+  history,
+  field,
+}: {
+  history?: FieldChange[];
+  field: TrackedField;
+}) {
+  const latest = history?.find((change) => change.field === field);
+  if (latest?.origin !== 'website') return null;
+  return (
+    <small className="muted">
+      Contact found on the website{latest.source_url && ': ' + latest.source_url}
+    </small>
+  );
+}
+
+export function CompanyContactPanel({
+  lead,
+  history,
+  onEdit,
+}: {
+  lead: Lead;
+  history?: FieldChange[];
+  onEdit?: () => void;
+}) {
   return (
     <section className="company-card" aria-label="Company contact details">
       <div className="section-title">
@@ -26,13 +60,18 @@ export function CompanyContactPanel({ lead, onEdit }: { lead: Lead; onEdit?: () 
               {lead.contact_locked && lead[`has_${field}`]
                 ? 'On file'
                 : (!lead.contact_locked && lead[field]) || 'Not recorded'}
+              {(lead[field] || lead[`has_${field}`]) && (
+                <ContactSource history={history} field={field} />
+              )}
             </dd>
           </div>
         ))}
         {lead.contact_status && (
           <div>
             <dt>Contact search</dt>
-            <dd>{statusLabel[lead.contact_status]}</dd>
+            <dd>
+              <ContactSearchStatus lead={lead} />
+            </dd>
           </div>
         )}
       </dl>

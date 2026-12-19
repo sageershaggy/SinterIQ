@@ -2,6 +2,52 @@ import type { DB } from './database';
 
 export function installLeadLibrarySchema(db: DB) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS contact_find_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'QUEUED'
+        CHECK(status IN ('QUEUED','READING','FOUND','NOT_FOUND','NEEDS_AI','FAILED')),
+      reason TEXT NOT NULL DEFAULT '', pages_read INTEGER NOT NULL DEFAULT 0,
+      attempts INTEGER NOT NULL DEFAULT 0, found_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS contact_find_active ON contact_find_tasks(project_id,lead_id)
+      WHERE status IN ('QUEUED','READING');
+    CREATE INDEX IF NOT EXISTS contact_find_queue ON contact_find_tasks(status,id);
+    CREATE UNIQUE INDEX IF NOT EXISTS contact_find_source_key ON contact_find_tasks(project_id,lead_id,id);
+    -- Retain the throttle after deletion, never a second copy of the contact values.
+    CREATE TABLE IF NOT EXISTS contact_find_sites (
+      domain TEXT PRIMARY KEY, started_at INTEGER NOT NULL,
+      source_project INTEGER, source_lead INTEGER, task_id INTEGER,
+      FOREIGN KEY(source_project,source_lead,task_id)
+        REFERENCES contact_find_tasks(project_id,lead_id,id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS contact_find_started ON contact_find_sites(started_at);
+    CREATE INDEX IF NOT EXISTS contact_find_source ON contact_find_sites(task_id);
+    -- Enqueue in the Add transaction so a failed chunk leaves no work behind.
+    CREATE TRIGGER IF NOT EXISTS contact_find_added AFTER INSERT ON leads
+      WHEN NEW.contact_status='FINDING' BEGIN
+      INSERT INTO contact_find_tasks(project_id,lead_id) VALUES(NEW.project_id,NEW.id);
+    END;
+    CREATE TRIGGER IF NOT EXISTS contact_find_requested AFTER UPDATE OF contact_status ON leads
+      WHEN NEW.contact_status='FINDING' AND OLD.contact_status<>'FINDING' BEGIN
+      INSERT INTO contact_find_tasks(project_id,lead_id) VALUES(NEW.project_id,NEW.id);
+    END;
+    -- Changing domains invalidates an in-flight result and its cache reference.
+    CREATE TRIGGER IF NOT EXISTS contact_find_cancelled AFTER UPDATE OF contact_status,website_key ON leads
+      WHEN OLD.contact_status='FINDING' AND
+        (NEW.contact_status<>'FINDING' OR OLD.website_key<>NEW.website_key) BEGIN
+      DELETE FROM contact_find_tasks WHERE project_id=NEW.project_id AND lead_id=NEW.id
+        AND status IN ('QUEUED','READING');
+      INSERT INTO contact_find_tasks(project_id,lead_id)
+        SELECT NEW.project_id,NEW.id WHERE NEW.contact_status='FINDING';
+    END;
+    INSERT INTO contact_find_tasks(project_id,lead_id)
+      SELECT project_id,id FROM leads l WHERE contact_status='FINDING'
+      AND NOT EXISTS (SELECT 1 FROM contact_find_tasks t WHERE t.project_id=l.project_id
+        AND t.lead_id=l.id AND t.status IN ('QUEUED','READING'));
     CREATE TABLE IF NOT EXISTS lead_library_config (
       id INTEGER PRIMARY KEY CHECK(id=1),
       drive_folder_id TEXT NOT NULL, service_account_email TEXT NOT NULL,

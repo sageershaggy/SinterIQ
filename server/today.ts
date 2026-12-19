@@ -41,7 +41,7 @@ export const handOverSql = `(${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
     SELECT 1 FROM sales_handoffs h WHERE h.project_id = l.project_id AND h.lead_id = l.id
   )`;
 export const handOverOrder = 'julianday(l.updated_at) DESC, l.id DESC';
-export const assignedSql = `(${stageSql}) = 'ASSIGNED'`;
+export const assignedSql = `(${stageSql}) = 'ASSIGNED' AND l.contact_status NOT IN ('FINDING','NEEDS_AI')`;
 export const checkOrder = `l.came_to_us_at IS NULL, l.came_to_us_at ASC,
   (l.assigned_at IS NULL), julianday(l.assigned_at) ASC, l.id ASC`;
 export const qualifiedSql = `(${stageSql}) = 'QUALIFIED'`;
@@ -265,6 +265,14 @@ export function readToday(
     activityRows.map((row) => [row.account_id, row]),
   );
 
+  const checkCounts = new Map<number, number>();
+  if (target.role !== 'sales') {
+    const counts = db.prepare(`SELECT l.assigned_to,COUNT(*) AS total FROM leads l
+      WHERE l.project_id=? AND l.archived_at IS NULL AND l.assigned_to IS NOT NULL
+        AND ${assignedSql} GROUP BY l.assigned_to`).all(project.id) as {assigned_to:number;total:number}[];
+    for (const row of counts) checkCounts.set(row.assigned_to, row.total);
+  }
+
   if (target.role === 'admin') {
     const strip = Object.fromEntries(stages.map((s) => [s, 0])) as Record<Stage, number>;
     const stripRows = db
@@ -362,7 +370,7 @@ export function readToday(
         emails: act?.emails_sent ?? 0,
         calls: act?.calls ?? 0,
         checked: act?.checked ?? 0,
-        to_check: act?.owned_by_status.ASSIGNED ?? 0,
+        to_check: checkCounts.get(member.id) ?? 0,
         given_to_sales: act?.given_to_sales ?? 0,
       };
     });
@@ -486,7 +494,7 @@ export function readToday(
       )
       .all(project.id, target.id) as RawLeadTaskRow[];
 
-    const waiting_check = act?.owned_by_status.ASSIGNED ?? 0;
+    const waiting_check = checkCounts.get(target.id) ?? 0;
     const checkRaw = db
       .prepare(
         `${taskSelect}

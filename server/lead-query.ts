@@ -17,6 +17,10 @@ import { storedListData } from './import';
 import { nextStepFor, nextStepBands, leadStatusFilters } from '../shared/types';
 import type { Lead, LeadServiceFit, Project, User } from '../shared/types';
 
+export const contactReasonSql = `CASE WHEN l.contact_status='NEEDS_AI' THEN
+  (SELECT reason FROM contact_find_tasks t WHERE t.project_id=l.project_id AND t.lead_id=l.id
+    ORDER BY t.id DESC LIMIT 1) END`;
+
 export const contactedAgainSql =
   "(SELECT MAX(cs.created_at) FROM campaign_submissions cs WHERE cs.project_id=l.project_id AND cs.lead_id=l.id AND cs.outcome='DUPLICATE')";
 
@@ -33,7 +37,7 @@ export const projectSelect = `SELECT p.id,p.name,p.description,p.website,p.revis
   (SELECT COUNT(*) FROM lead_feedback WHERE project_id=p.id AND applied_version IS NULL) pending_feedback_count,
   (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL) lead_count,
   (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL AND status='QUALIFIED' AND training_version=p.active_version AND qualified_revision=revision AND p.trained_revision=p.revision) qualified_count,
-  (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL AND status<>'DISQUALIFIED' AND (status IN ('UNREVIEWED','NEEDS_REVIEW') OR training_version IS NOT p.active_version OR qualified_revision IS NOT revision OR p.trained_revision IS NOT p.revision)) review_count
+  (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL AND contact_status NOT IN ('FINDING','NEEDS_AI') AND status<>'DISQUALIFIED' AND (status IN ('UNREVIEWED','NEEDS_REVIEW') OR training_version IS NOT p.active_version OR qualified_revision IS NOT revision OR p.trained_revision IS NOT p.revision)) review_count
   FROM projects p`;
 
 export const serializeProject = (row: Record<string, unknown>) => {
@@ -235,6 +239,8 @@ export function leadFilter(
   const current = [project.active_version || 0, project.trained_revision || 0, project.revision];
   const stale =
     '(l.training_version IS NOT ? OR l.qualified_revision IS NOT l.revision OR ? IS NOT ?)';
+  if (['UNREVIEWED','REVIEW_QUEUE'].includes(input.status) && !input.contact_email.includes('find_contact'))
+    where += " AND l.contact_status NOT IN ('FINDING','NEEDS_AI')";
   if (input.status === 'RESEARCH_QUEUE') {
     where +=
       " AND (" +
@@ -303,7 +309,7 @@ export function leadFilter(
 function getRawLead(db: DB, project: Project, id: number): Lead {
   const row = db
     .prepare(
-      'SELECT l.*,(' +
+      'SELECT l.*,' + contactReasonSql + ' contact_reason,(' +
         stageSql +
         ') stage,(' +
         contactedAgainSql +

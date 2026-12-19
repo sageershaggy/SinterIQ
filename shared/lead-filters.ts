@@ -158,7 +158,7 @@ export type LeadStatusValue = Stage;
 export const leadStatusLabels = stageLabels;
 
 /** Stored contact information is independent of outreach status. */
-export const emailPresence = ['present', 'missing', 'any_channel', 'no_channel'] as const;
+export const emailPresence = ['present', 'missing', 'any_channel', 'no_channel', 'find_contact', 'check_queue'] as const;
 export const inactiveDays = ['7', '14', '30'] as const;
 export const overdueFilters = ['calls'] as const;
 /** Email status: the outreach status the mail and funnel code maintains. */

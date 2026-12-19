@@ -2,6 +2,7 @@ import type { Express, Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import type { LibrarySettings, LibrarySummary } from '../shared/lead-library';
+import { contactHourlyLimit } from './contact-finder';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { audit, type DB, type Secrets } from './database';
 import { catalogSummary, refreshCatalog } from './lead-library-catalog';
@@ -39,9 +40,10 @@ function settings(db: DB, summary = catalogSummary(db)): LibrarySettings {
       `SELECT service_account_email,drive_folder_id,connected_at,connected_by,last_refresh_at,last_error
     FROM lead_library_config WHERE id=1`,
     )
-    .get() as Omit<LibrarySettings, 'summary' | 'connected'> | undefined;
+    .get() as Omit<LibrarySettings, 'summary' | 'connected' | 'contact_sites_per_hour'> | undefined;
   return {
     connected: !!row,
+    contact_sites_per_hour: contactHourlyLimit(db),
     summary,
     ...(row ?? {
       service_account_email: '',
@@ -181,6 +183,23 @@ export function installLeadLibrarySettings(
     res.json(result);
   });
   app.put(settingsPath, adminOnly, limit, async (req, res) => {
+    const cap = z
+      .object({ contact_sites_per_hour: z.number().int().min(0).max(10000) })
+      .strict()
+      .safeParse(req.body);
+    if (!cap.success && req.body?.contact_sites_per_hour !== undefined)
+      throw new HttpError(400, 'Enter a whole number of sites per hour between 0 and 10,000.');
+    if (cap.success) {
+      const value = String(cap.data.contact_sites_per_hour);
+      db.transaction(() => {
+        db.prepare(
+          "INSERT OR REPLACE INTO settings(key,value) VALUES('contact_sites_per_hour',?)",
+        ).run(value);
+        audit(db, null, req.user.name, 'settings.contact_sites_per_hour', value);
+      })();
+      res.json(settings(db));
+      return;
+    }
     res.json(await refresh(req, true));
   });
   app.post('/api/lead-library/refresh', adminOnly, limit, async (req, res) => {

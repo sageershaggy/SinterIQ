@@ -9,6 +9,7 @@ const path = '/lead-library/settings';
 
 export function LeadLibrarySettings({ readOnly }: { readOnly: boolean }) {
   const [data, setData] = useState<LibrarySettings>();
+  const [hourly, setHourly] = useState('');
   const [folder, setFolder] = useState('');
   const [key, setKey] = useState('');
   const [replace, setReplace] = useState(false);
@@ -21,6 +22,7 @@ export function LeadLibrarySettings({ readOnly }: { readOnly: boolean }) {
       .then((result) => {
         if (!active) return;
         setData(result);
+        setHourly(String(result.contact_sites_per_hour));
         setFolder(result.drive_folder_id);
       })
       .catch((err) => {
@@ -60,6 +62,23 @@ export function LeadLibrarySettings({ readOnly }: { readOnly: boolean }) {
     }
   }
 
+  async function saveHourly() {
+    setBusy(true);
+    setError('');
+    try {
+      setData(
+        await api<LibrarySettings>(path, {
+          method: 'PUT',
+          body: json({ contact_sites_per_hour: Number(hourly) }),
+        }),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the hourly limit.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const summary = data?.summary;
   return (
     <section
@@ -78,6 +97,39 @@ export function LeadLibrarySettings({ readOnly }: { readOnly: boolean }) {
       {!data && !error && <Spinner text="Loading Lead Library…" />}
       {data && (
         <>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveHourly();
+            }}
+          >
+            <label>
+              Find contact sites per hour
+              <input
+                type="number"
+                min={0}
+                max={10000}
+                required
+                value={hourly}
+                disabled={busy || readOnly}
+                onChange={(e) => setHourly(e.target.value)}
+              />
+            </label>
+            <p className="muted">Across all projects. Set to 0 to pause new website reads.</p>
+            {!readOnly && (
+              <div className="library-actions">
+                <ActionWithTip id="settings.library_hourly">
+                  <button
+                    type="submit"
+                    className="button secondary"
+                    disabled={busy || hourly === String(data.contact_sites_per_hour)}
+                  >
+                    Save hourly limit
+                  </button>
+                </ActionWithTip>
+              </div>
+            )}
+          </form>
           <form
             onSubmit={(e) => {
               e.preventDefault();

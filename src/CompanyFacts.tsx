@@ -51,6 +51,9 @@ export function CameInFact({ lead }: { lead: Lead }) {
 
 const fieldWords: Record<TrackedField, string> = {
   ...companyContactLabels,
+  contact_name: 'contact name',
+  contact_role: 'contact role',
+  contact_email: 'contact email',
   name: 'company name',
   website: 'website',
   country: 'country',

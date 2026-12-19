@@ -1,3 +1,4 @@
+import { ContactSearchStatus } from './CompanyContact';
 import { TipButton } from './ui/InfoTip';
 import { RecordLayout } from './ui';
 import { RecordActivity, RecordTasks, useRecordActivity } from './RecordActivity';
@@ -799,6 +800,20 @@ export default function Leads({
         )}
         {!isSales && (
           <div className="guided-queues">
+            {!queue && (
+              <TipButton
+                tip="Show companies waiting for a website contact or marked Needs AI."
+                className="button secondary"
+                aria-pressed={facets.contact_email.includes('find_contact')}
+                onClick={() => {
+                  setStatus('ALL');
+                  changeFacets({ ...facets, contact_email: facets.contact_email.includes('find_contact') ? [] : ['find_contact'] });
+                  setSelected([]);
+                }}
+              >
+                Find contact
+              </TipButton>
+            )}
             <TipButton
               tip="Switch between flagged companies and the regular list."
               className="button secondary"
@@ -1215,6 +1230,11 @@ export default function Leads({
                             {lead.name}
                           </TipButton>
                           <ExternalLink url={lead.website} />
+                          {lead.contact_status && (
+                            <div className="table-subtext">
+                              <ContactSearchStatus lead={lead} />
+                            </div>
+                          )}
                           <StageAge entered={lead.entered_at} />
                           <ContactedAgainBadge lead={lead} />
                           <CameToUsRowMeta lead={lead} workingHours={workingHours} />

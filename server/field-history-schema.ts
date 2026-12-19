@@ -1,8 +1,8 @@
 import type { DB } from './database';
 
 /**
- * Additive table for where each company detail on a lead came from (server/field-history.ts).
- * Nothing here rewrites an existing row.
+ * Provenance for lead details (server/field-history.ts). The website origin is for
+ * pattern-based contact finds. Only the page path is saved for those fields.
  *
  * lead_field_history: one row per change of a tracked field (shared/field-history.ts) — the value
  * it replaced, the new value and its origin: 'import' (the list), 'person' (the lead form) or
@@ -10,7 +10,7 @@ import type { DB } from './database';
  * with the lead, and project deletion finds it by its project_id like every other table.
  */
 export function installFieldHistorySchema(db: DB) {
-  db.exec(`
+  const create = `
     CREATE TABLE IF NOT EXISTS lead_field_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER NOT NULL REFERENCES projects(id),
@@ -18,18 +18,40 @@ export function installFieldHistorySchema(db: DB) {
       field TEXT NOT NULL,
       previous_value TEXT NOT NULL,
       new_value TEXT NOT NULL,
-      origin TEXT NOT NULL CHECK(origin IN ('import','person','research')),
+      origin TEXT NOT NULL CHECK(origin IN ('import','person','research','website')),
       evidence TEXT NOT NULL DEFAULT '',
       source_url TEXT NOT NULL DEFAULT '',
       changed_at TEXT NOT NULL,
       changed_by TEXT NOT NULL
-    );
+    );`;
+  // SQLite cannot extend a CHECK constraint in place. Preserve IDs and all prior changes.
+  const schema = db
+    .prepare("SELECT sql FROM sqlite_master WHERE name='lead_field_history'")
+    .pluck()
+    .get() as string | undefined;
+  if (schema && !schema.includes("'website'")) {
+    db.transaction(() => {
+      db.exec('ALTER TABLE lead_field_history RENAME TO previous_field_history');
+      db.exec(create);
+      db.exec(
+        `INSERT INTO lead_field_history
+          (id,project_id,lead_id,field,previous_value,new_value,origin,evidence,source_url,changed_at,changed_by)
+          SELECT id,project_id,lead_id,field,previous_value,new_value,origin,evidence,source_url,changed_at,changed_by
+          FROM previous_field_history;
+          DROP TABLE previous_field_history`,
+      );
+    }).immediate();
+  }
+  db.exec(
+    create +
+      `
     CREATE INDEX IF NOT EXISTS lead_field_history_lead
       ON lead_field_history(project_id,lead_id,field,id DESC);
     CREATE INDEX IF NOT EXISTS lead_field_history_imported_name
       ON lead_field_history(project_id,new_value COLLATE NOCASE)
       WHERE field='name' AND origin='import';
-  `);
+  `,
+  );
   adoptTypedValues(db);
 }
 

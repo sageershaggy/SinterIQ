@@ -254,6 +254,8 @@ test('website only gets FINDING, merge retains both IDs and deletion leaves tomb
     .prepare("SELECT id FROM leads WHERE project_id=1 AND contact_status='FINDING'")
     .pluck()
     .all();
+  const queued = () => f.db.prepare("SELECT lead_id FROM contact_find_tasks WHERE project_id=1 AND status='QUEUED' ORDER BY lead_id").pluck().all();
+  assert.deepEqual(queued(), [keep_id, drop_id]);
   await f.admin
     .post('/api/projects/1/duplicates/merge')
     .set(f.auth)
@@ -268,6 +270,7 @@ test('website only gets FINDING, merge retains both IDs and deletion leaves tomb
     .set(f.auth)
     .expect(200);
   assert.deepEqual(ledger(), [null, null]);
+  assert.deepEqual(queued(), []);
   const again = await f.wait(await f.start({ ...options, quality: [1] }));
   assert.equal(again.deleted_before, 2);
   assert.equal(again.fresh, 0);
