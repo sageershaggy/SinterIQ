@@ -18,9 +18,21 @@ export interface ContactCheck {
   ownDomain?: boolean;
 }
 
-const localPart = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*";
-const domainPart = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z]{2,})+';
-const emailShape = new RegExp('^' + localPart + '@' + domainPart + '$');
+export const maxEmailLength = 254;
+export const maxPhoneLength = 80;
+
+// Split on literal separators first. No match can consume another label's delimiter.
+function emailShape(value: string) {
+  const at = value.indexOf('@');
+  if (at < 1 || at > 64) return false;
+  const local = value.slice(0, at).split('.');
+  if (!local.every((part) => /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+$/.test(part))) return false;
+  const labels = value.slice(at + 1).split('.');
+  if (labels.length < 2 || !/^[a-z]{2,63}$/i.test(labels.pop()!)) return false;
+  return labels.every(
+    (label) => /^[a-z0-9-]{1,63}$/i.test(label) && !label.startsWith('-') && !label.endsWith('-'),
+  );
+}
 /**
  * Addresses that are a file, a placeholder or an example rather than a person. A real address at
  * a real company can look like any of these, so the list is short and literal on purpose.
@@ -52,8 +64,9 @@ const sameCompany = (address: string, site: string) =>
 export function checkEmail(email: string, website = ''): ContactCheck {
   const value = email.trim();
   if (!value) return { ok: true, reason: '' };
-  if (value.length > 254) return { ok: false, reason: 'the address is too long to be real' };
-  if (!emailShape.test(value)) return { ok: false, reason: 'it is not shaped like an address' };
+  if (value.length > maxEmailLength)
+    return { ok: false, reason: 'the address is too long to be real' };
+  if (!emailShape(value)) return { ok: false, reason: 'it is not shaped like an address' };
   if (notAnAddress.test(value))
     return { ok: false, reason: 'it is a placeholder or a file name, not a person' };
   const ownDomain = sameCompany(emailDomain(value), siteDomain(website));
@@ -73,6 +86,7 @@ export function checkEmail(email: string, website = ''): ContactCheck {
 export function checkPhone(phone: string): ContactCheck {
   const value = phone.trim();
   if (!value) return { ok: true, reason: '' };
+  if (value.length > maxPhoneLength) return { ok: false, reason: 'the phone number is too long' };
   const digits = value.replace(/\D/g, '');
   if (digits.length < 7) return { ok: false, reason: 'too few digits to be a phone number' };
   if (digits.length > 15) return { ok: false, reason: 'more digits than any phone number has' };

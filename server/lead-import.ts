@@ -37,6 +37,7 @@ import { titleCase, titleCasedFields } from '../shared/text-format';
 import { createScreenCache } from './screen-cache';
 import { HttpError, leadSchema, positiveId } from './validation';
 import { importMayReplace, recordFieldChanges } from './field-history';
+import { resolveContactSearch } from './contact-resolution';
 import {
   screenBatchSize,
   type ImportedContact,
@@ -582,7 +583,7 @@ export function insertLead(
         lead.company_linkedin ?? '',
         lead.address ?? '',
         lead.notes,
-        JSON.stringify(lead.list_data ?? {}),
+        JSON.stringify(listData(lead.list_data ?? {})),
         provenance.actorId ?? null,
         provenance.via ?? null,
         provenance.intake?.channel ?? '',
@@ -878,6 +879,7 @@ export function importLeads(
         result.duplicate.id,
         project.id,
       );
+      resolveContactSearch(db, project.id, current.id, merged);
       recordFieldChanges(db, {
         projectId: project.id,
         leadId: current.id,
