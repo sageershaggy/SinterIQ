@@ -43,6 +43,10 @@ async function fixture(t: TestContext) {
 test('workspace zip covers the live schema, chunks 5,000 leads, protects spreadsheet cells and omits credentials', async (t) => {
   const { db, dir, token } = await fixture(t);
   assertExportCoverage(db);
+  for (const table of ['lead_library_config', 'lead_library_files']) {
+    assert.ok(db.prepare('SELECT 1 FROM sqlite_master WHERE type = ? AND name = ?').get('table', table));
+    assert.ok(!(table in exportedTables));
+  }
   const stamp = now();
   const project = db
     .prepare('INSERT INTO projects(name,created_at,updated_at) VALUES(?,?,?)')

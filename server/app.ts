@@ -20,6 +20,8 @@ import { installWorkspaceExport, maintainExports } from './workspace-export-rout
 import { installAuth, adminOnly } from './auth';
 import { installCalendar, integrationRequest, type IntegrationRequest } from './calendar-sync';
 import { installSlack } from './slack';
+import { installLeadLibrarySettings } from './lead-library-settings';
+import type { DriveTransport } from './lead-library-drive';
 import { installExtensionStatus } from './extension-status';
 import { installAssistant } from './assistant/routes';
 import { createConverse, type Converse } from './assistant/converse';
@@ -383,6 +385,7 @@ export function validationMessage(error: z.ZodError) {
 }
 
 export function createApp(options: {
+  driveTransport?: DriveTransport;
   dataDir: string;
   legacyPath?: string;
   production?: boolean;
@@ -609,6 +612,7 @@ export function createApp(options: {
     return (model,input,output)=>computeCostMicros(input,output,model,prices);
   });
   installWorkspaceExport(app, db, options.dataDir);
+  installLeadLibrarySettings(app, db, secrets, clock, options.driveTransport);
   installInspection(app, db, secrets, requestTelemetry);
   installGuides(app, { db, origin, guidesDir: options.guidesDir });
   app.get('/api/settings/guide-book', adminOnly, (_req, res) => {

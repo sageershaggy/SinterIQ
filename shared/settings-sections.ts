@@ -83,6 +83,7 @@ export const settingsGroups = [
     label: 'Lead sources',
     items: [
       item('google-places', 'Google Places', 'maps local search'),
+      item('lead-library', 'Lead Library', 'google drive service account catalog csv'),
       item('hybrid-discovery', 'Hybrid discovery', 'search providers web'),
       item('upwork', 'Upwork', 'jobs signals'),
       item('extension', 'Chrome extension', 'capture usage install download browser', 'everyone'),

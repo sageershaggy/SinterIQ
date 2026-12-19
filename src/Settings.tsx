@@ -40,6 +40,7 @@ import { CostPlanner } from './CostPlanner';
 import { RequestHistory } from './RequestHistory';
 import { AuditLog } from './AuditLog';
 import { AiCostSettings } from './AiCostSettings';
+import { LeadLibrarySettings } from './LeadLibrarySettings';
 import { BrandSettings } from './BrandSettings';
 import { MailboxesSettings } from './MailboxesSettings';
 import { ImtListsSettings } from './ImtListsSettings';
@@ -758,6 +759,7 @@ export default function Settings({
             )}
           </AiEditor>
           {section === 'assistant-quality' && user.role === 'admin' && <AssistantQuality />}
+          {section === 'lead-library' && manager && <LeadLibrarySettings readOnly={readOnly} />}
           {section === 'ai-cost' && user.role === 'admin' && (
             <AiCostSettings
               notify={notify}
