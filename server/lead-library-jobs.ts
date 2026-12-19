@@ -273,6 +273,9 @@ export function installLibraryJobs(
     res.json({ services: catalog(db), ...allowance(db, req.user, clock()) });
   });
   app.use(jobs, (req, res, next) => {
+    // salesGuard already refuses these routes; this keeps them closed if that list changes.
+    if (req.user.role === 'sales')
+      throw new HttpError(403, 'Sales cannot search the Lead Library.');
     res.set('Cache-Control', 'no-store');
     getProject(db, positiveId(req.params.projectId), req.user);
     next();

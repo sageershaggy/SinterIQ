@@ -1,5 +1,5 @@
 import zlib from 'node:zlib';
-import { contactCitationSql } from './gate';
+import { contactCitationSql } from './contact-privacy';
 import { hash, now, websiteKey, type DB } from './database';
 import { checkedUrl, fetchWebsite, publicRequest, type WebsitePage } from './network';
 import {

@@ -3,7 +3,7 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
-import { redactContact } from './gate';
+import { redactContact } from './contact-privacy';
 import { currentStage } from './stages';
 import { applyMerge, blocksSchema, mergeContext, mergeFields } from './email-blocks';
 import { renderHtmlEmail } from './email-html';

@@ -1,6 +1,6 @@
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
-import { contactCitationSql } from './gate';
+import { contactCitationSql } from './contact-privacy';
 import type { DB, Secrets } from './database';
 import { claimScreening } from './limits';
 import { createDecision, type DecisionAnswers, type DecisionQuestions } from './decisions';

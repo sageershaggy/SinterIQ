@@ -5,7 +5,7 @@ import { adminOnly } from './auth';
 import { audit, nameKey, now, websiteKey, type DB } from './database';
 import { recordFieldChanges } from './field-history';
 import { companyContactLabels, type CompanyContact } from '../shared/company-contact';
-import { isPrivateContactField, redactContact, stageOpen } from './gate';
+import { isPrivateContactField, redactContact, stageOpen } from './contact-privacy';
 import { listData, storedListData } from './import';
 import { currentStage, stageSql } from './stages';
 import { HttpError, positiveId } from './validation';

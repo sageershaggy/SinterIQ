@@ -4,7 +4,7 @@ import { meteredGenerate } from './ai-cost';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
-import { isPrivateContactField, stageOpen } from './gate';
+import { isPrivateContactField, stageOpen } from './contact-privacy';
 import { currentStage } from './stages';
 import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
 import { researchSummaryTitle, type AiConfig, type Generate, type ResearchContext } from './ai';

@@ -156,7 +156,7 @@ import { installOpportunityProjections } from './opportunities';
 import { installDealFields } from './deal-fields';
 import { installTasks } from './tasks';
 import { installCallInvite } from './ics';
-import { contactCitationSql, privateContactFields, stageOpen } from './gate';
+import { contactCitationSql, privateContactFields, stageOpen } from './contact-privacy';
 import { companyContactFields, companyContactLabels } from '../shared/company-contact';
 import { settledStages, type Stage } from '../shared/stages';
 import {
