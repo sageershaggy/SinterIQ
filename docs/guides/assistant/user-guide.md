@@ -4,10 +4,46 @@
 
 The **Assistant** button sits in the **bottom-right utility bar** (beside **My tasks**) on every active project page. It is hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.
 
-Inside the **Assistant** panel are two tools:
+Inside the **Assistant** panel are three parts:
 
+- **Suggested here** — sits at the top of the panel (above **Start my day**), adapts to the page or company you have open (`For <company>` on a company page), uses fixed rules from data already in IMT, and costs nothing when a page loads.
 - **Start my day** — loads immediately, uses no AI, and spends zero AI credits. It shows your ranked priorities for the current project, your overdue and due-today tasks (`1 task is due` / `<N> tasks are due` with a **Show** link to **My tasks**), and — for Managers — ranked warnings across the project (waiting Sales hand-offs, unanswered replies, overdue inquiries over 4 working hours, paused mailboxes, stalled calls/proposals, reply-rate drops, unassigned companies, and the BDA with the most checks waiting).
 - **Ask IMT** — an AI assistant for the current project. It uses the **Assistant chat** model chosen under **Settings → Models by task** (which follows **Workspace default** unless overridden) and unlocks once that exact model passes the Assistant AI test and a Manager switches **Enable assistant chat** on in **Settings → Assistant**.
+
+---
+
+## Suggested here
+
+**Suggested here** sits above **Start my day** inside the **Assistant** panel and highlights up to 5 ranked next steps for the exact screen you are viewing. Each row shows a short title, a plain reason, a count when it covers multiple records, and one action button. Suggestions refresh automatically when you switch pages, open another company, or make a change in IMT.
+
+### List pages vs a company page
+
+- **On list pages** (**Companies**, **Review queue**, **Pipeline**, **Signals**, **Campaigns**, **Sequences**, **Inbox**, **Calls**, and **My tasks**), the heading reads **Suggested here**. Clicking a link suggestion opens that page already filtered to the exact rows counted in the suggestion (and on **Calls**, Sales call items jump straight to the matching **Sales leads → Call booked** filter).
+- **On a company page**, the heading changes to **For \<company\>** and shows record-level next steps based on that company's stage, check status, contacts, replies, booked calls, deals, and overdue tasks.
+- **On Today, Sales leads, Overview, and other views** without page-specific rules, the section stays hidden so it does not repeat **Start my day**.
+
+### Examples by page
+
+| Screen | What **Suggested here** looks for |
+|---|---|
+| **Companies** & **Review queue** (Manager & BDA) | `Needs review`, `Assign companies` (Manager only), `Never checked`, `Outdated checks`, `Ready for first contact` (assigned, qualified, has email, no outreach yet), and `Decision-makers needed` (qualified without a primary email). |
+| **Pipeline** | `Past the close date`, `Stalled deals` (no activity for at least 14 days), `Proposals awaiting reply`, and `Missing next steps`. |
+| **Signals** (Manager & BDA) | `New signals` (still need triage) and `New companies` (named signals without a matching company). |
+| **Campaigns** & **Sequences** (Manager & BDA) | `Waiting replies` (campaign or sequence replies waiting), `Draft campaigns` (Manager only), `Sequences with bounces`, `Sequences on hold` (paused enrolments), and `Draft sequences` (Manager only). |
+| **Inbox** (Manager & BDA) | `Waiting replies` (more than four working hours have passed) and `Replies without an owner` (Manager only). |
+| **Calls** & **My tasks** | On **Calls**: `Missing call outcomes` and `Booked calls today` (Manager & Sales; link to **Sales leads**), plus `Overdue callbacks` and `Callbacks today` (Manager & BDA). On **My tasks**: `Overdue tasks` and `Due later today`. |
+| **Company page** (`For <company>`) | Depends on stage, facts, and role: `Log the call outcome` (booked time passed without a result); `Open the thread` (waiting reply at `Replied`); `Overdue tasks` on the company; `Revisit this company` (`Later` past revisit date); `Book a call` (`Replied` hand-off with no call booked); **Prepare for this call** (tagged **`Uses AI`**, at `Call booked` or with a booked call); `Set a close date` and `Set the next step` (`Proposal`); `Record why in a comment` (`Won` / `Lost` without a recorded reason); `Assign this company` (Manager) / `Take this company` (BDA) at unassigned `New`; `Run a check` / `Run a new check` (`New` / `Assigned`); `Find a decision-maker` or `Draft the first email` (`Qualified`); `Fill in company details` (missing website, industry, or country); **Why contact this company now?** (tagged **`Uses AI`**, for Manager & BDA at `New` / `Assigned` / `Qualified`); and `Make and log a follow-up call` or `Follow up by email` (`Contacted` when the contact rhythm is due and no reply has arrived). |
+
+### Fixed rules, zero AI cost on load, and `Uses AI` items
+
+- **Fixed rules, no AI cost on load:** Every suggestion is worked out on the server by fixed rules from data already in IMT's database — the same way **Start my day** works. Opening or switching between pages and companies never calls an AI model and spends zero AI credits or tokens.
+- **Items tagged `Uses AI`:** Most suggestions are plain navigation links that never touch AI. Any suggestion that runs an **Ask IMT** prompt (**Why contact this company now?** and **Prepare for this call**) is tagged **`Uses AI`** with an `i` info icon. It places the prompt into **Ask IMT** and calls AI **only when you click it**. (If **Ask IMT** chat is locked or switched off, `Uses AI` prompts stay unavailable until a Manager unlocks chat.)
+
+### Roles, View as, and archived projects
+
+- **Roles and project scope:** Suggestions follow your stored role and assigned projects. For example, **Sales** sees only actions Sales is allowed to take (**Pipeline**, **Calls**, **My tasks**, and allowed company-page suggestions including **Prepare for this call** — never assigning BDAs, running checks, cold outreach, **Why contact this company now?**, or BDA-only screens).
+- **View as:** While a Manager uses **View as**, **Suggested here** shows read-only suggestions for the viewed person's role and data (company-page links switch to read-only `View …` descriptions) and omits **`Uses AI`** items.
+- **Archived projects:** The entire **Assistant** panel (including **Suggested here**) is hidden on archived projects, and direct requests return `409` (`This project is archived. Restore it first.`). Archived companies return `404`.
 
 ---
 
@@ -37,7 +73,7 @@ Inside the **Assistant** panel are two tools:
 - **Stays within your role and project:** Ask **Ask IMT** to log a call you made and it prepares a call **Confirm** card instead of sending you to the company page. It searches only companies already in this project; when you ask Sales for new companies outside IMT, it says plainly that external search is not available to your role. Ask about campaigns as a BDA and it explains that a Manager manages them under **Campaigns**.
 - **Training coach stays on training:** Managers open **Training coach** in **Project → Training** to review saved rules, propose draft rules, or draft rules from an uploaded document. Confirmed changes save as a draft only — click **Publish** separately in **Training**.
 - **Privacy and access boundaries:** Conversations and **Practice a call** threads are private to your account, project, and role (even Managers cannot read teammates' chats). IMT strips contact names, emails, phones, teammates' real names, free-text task titles (shown on screen only in **Start my day**), voice-kit internal source notes, deleted comments, cleared notes, closed deal names, and any text containing `private` before sending anything to the AI provider.
-- **View as and archived projects:** **Ask IMT** chat, **Confirm** cards, and thumbs feedback are blocked in **View as**; the entire **Assistant** panel is hidden on archived projects.
+- **View as and archived projects:** In **View as**, **Suggested here** and **Start my day** stay read-only for the viewed person (with **`Uses AI`** items hidden), while **Ask IMT** chat, **Confirm** cards, and thumbs feedback are blocked. The entire **Assistant** panel is hidden on archived projects.
 - **Quality & feedback:** Rate any **Ask IMT** answer with thumbs up or thumbs down (with a reason). Managers review aggregate metrics in **Settings → Assistant quality** (7 / 30 / 90 days) with zero chat transcripts exposed.
 
 ---
