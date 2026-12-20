@@ -1,0 +1,2 @@
+Strict AI funding is required on Innovista installs from 21 Dec 2026.
+Jenkins refuses to deploy unless the env file sets IMT_FUNDING_MODE=strict and IMT_INHOUSE_PROJECTS.
