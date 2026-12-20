@@ -149,9 +149,18 @@ export function resolveProjectAi(...args: Parameters<typeof routeForDispatch>) {
     return { ok: false as const, reason: err.code, message: err.message };
   }
 }
-export function availableConfig(...args: Parameters<typeof routeForDispatch>) {
-  const result = resolveProjectAi(...args);
+export type ProjectAiResolution = ReturnType<typeof resolveProjectAi>;
+
+export function optionalApiConfig(result: ProjectAiResolution) {
   return result.ok && result.route.kind === 'api' ? result.route.config : null;
+}
+export function requireApiConfig(result: ProjectAiResolution) {
+  if (!result.ok) throw new AiUnavailable(result.reason, result.message);
+  if (result.route.kind !== 'api') throw new AiUnavailable('not_allowed');
+  return result.route.config;
+}
+export function availableConfig(...args: Parameters<typeof routeForDispatch>) {
+  return optionalApiConfig(resolveProjectAi(...args));
 }
 export function projectConfig(...args: Parameters<typeof routeForDispatch>) {
   const route = routeForDispatch(...args);

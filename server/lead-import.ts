@@ -1240,8 +1240,6 @@ export function installLeadImport(
       const rows = asked.map((item) => item.lead);
       // Jev answers each row in about a second; without a Jev key the chat model screens.
       const fast = await options.screenWithJev?.(project.id, snapshot.rubric, rows);
-      if (!fast && !options.aiReady(project.id))
-        throw new HttpError(409, 'Configure an AI provider or a Jev key in Settings first.');
       let results = fast;
       if (!results) {
         const config = projectConfig(db, options.secrets, 'screening', project.id, 'screening');

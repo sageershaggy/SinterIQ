@@ -598,6 +598,10 @@ export function createSignalPulls(deps: {
         }
       }
     } catch (caught) {
+      if (caught instanceof AiUnavailable) {
+        error = caught.message;
+        throw caught;
+      }
       error =
         caught instanceof HttpError
           ? caught.message
@@ -681,13 +685,21 @@ export function createSignalPulls(deps: {
         .all() as Pick<SourceQuery, 'project_id' | 'source'>[];
       const stamp = now.toISOString();
       const nowMs = now.getTime();
+      const stopped = new Set<number>();
       for (const group of groups) {
         if (!db.open) break;
+        if (stopped.has(group.project_id)) continue;
         const dueQueries =
           group.source === 'upwork'
             ? claimUpworkQueries(group.project_id, stamp, nowMs)
             : claim(group.project_id, group.source, stamp, nowMs);
-        for (const query of dueQueries) await tracedJob(db,{name:'signals',project:group.project_id},()=>runQuery(query));
+        try {
+          for (const query of dueQueries)
+            await tracedJob(db, { name: 'signals', project: group.project_id }, () => runQuery(query));
+        } catch (error) {
+          if (!(error instanceof AiUnavailable)) throw error;
+          stopped.add(group.project_id);
+        }
       }
     } finally {
       running = false;

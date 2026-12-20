@@ -1,4 +1,5 @@
 import { AiUnavailable, jobToken, type JobToken } from './ai-dispatch';
+import { optionalApiConfig, requireApiConfig, type ProjectAiResolution } from './ai-task-config';
 import { staticInstruction } from './inspection-prompts';
 import { tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
@@ -24,7 +25,7 @@ import { notifyProject } from './notifications';
 import { stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
-import type { AiConfig, Generate } from './ai';
+import type { Generate } from './ai';
 import {
   DNA_REFRESH_ASSUMPTIONS,
   DNA_REFRESH_BOUNDS,
@@ -610,9 +611,7 @@ export interface CreateDnaRefreshDeps {
   generate: Generate;
   /** Optional per-run metered generator (e.g. meteredGenerate in createApp). */
   wrapGenerate?: (ctx: DnaRefreshGenerateContext) => Generate;
-  getAiConfig: (id: number, token?: JobToken) => AiConfig | null;
-  /** True when a test injects a stub generator into createApp without a saved DB key. */
-  hasFakeAi?: boolean;
+  resolveProjectAi: (id: number, token?: JobToken) => ProjectAiResolution;
   fetchPage?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
   robotsRequest?: RobotsRequestFn;
@@ -734,8 +733,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
 
   function hasAiProvider(id?: number): boolean {
     if (id === undefined) return activeProjectIds().some((projectId) => hasAiProvider(projectId));
-    const config = deps.getAiConfig(id);
-    return !!config && (config.source !== 'unconfigured' || !!deps.hasFakeAi);
+    return !!optionalApiConfig(deps.resolveProjectAi(id));
   }
   let timer: ReturnType<typeof setInterval> | null = null;
   let tickRunning = false;
@@ -981,7 +979,6 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
           )
           .get(project.id, runId),
     );
-    const aiConfig = deps.getAiConfig(project.id, token);
     const initialWebsite = lead.website.trim();
     let inputTokens = 0;
     let outputTokens = 0;
@@ -1039,6 +1036,9 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     };
 
     try {
+      const resolution = deps.resolveProjectAi(project.id, token);
+      if (!resolution.ok) return skipRun(resolution.message);
+      const aiConfig = requireApiConfig(resolution);
       let reading: Awaited<ReturnType<typeof readSite>>;
       try {
         const guarded = await createGuardedCompanyFetch(initialWebsite, {
@@ -1345,10 +1345,6 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         };
       }
 
-      if (!aiConfig) {
-        return failRun('AI provider not configured');
-      }
-
       const modelInput = {
         company: activeLead.name,
         candidates: selected.map((c) => ({
@@ -1525,6 +1521,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     if (!lead.website.trim()) {
       throw new HttpError(409, 'This company has no website to refresh.');
     }
+    requireApiConfig(deps.resolveProjectAi(project.id));
     const runId = reserveRun(project.id, lead, actor, trigger, nowMs, {
       enforceManualGuards: trigger === 'MANUAL',
       enforceScheduleEnabled: opts.enforceScheduleEnabled,
@@ -1601,6 +1598,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         if (err instanceof SchedulePausedError) {
           return { checked, paused: err.causeReason };
         }
+        if (err instanceof AiUnavailable) continue;
         if (err instanceof HttpError && (err.status === 404 || err.status === 409)) {
           continue;
         }
@@ -1872,9 +1870,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         if (!lead.website.trim()) {
           throw new HttpError(409, 'This company has no website to refresh.');
         }
-        if (!hasAiProvider(project.id)) {
-          throw new HttpError(409, 'Configure an AI provider in Settings first.');
-        }
+        requireApiConfig(deps.resolveProjectAi(project.id));
         const nowMs = nowFn();
         const runId = reserveRun(project.id, lead, req.user.name, 'MANUAL', nowMs, {
           enforceManualGuards: true,

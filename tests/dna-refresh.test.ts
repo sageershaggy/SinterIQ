@@ -19,7 +19,8 @@ import {
 } from '../server/dna-refresh';
 import { salesGuard } from '../server/roles';
 import { HttpError } from '../server/validation';
-import type { AiConfig, Generate } from '../server/ai';
+import type { Generate } from '../server/ai';
+import { resolveProjectAi } from '../server/ai-task-config';
 import type { RobotsRequestFn } from '../server/dna-sources';
 import type { fetchWebsite, WebsitePage } from '../server/network';
 import type { User } from '../shared/types';
@@ -37,33 +38,18 @@ const DUBAI_06_00 = Date.parse('2026-12-14T02:00:00.000Z');
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
 
-const configuredAi: AiConfig = {
-  provider: 'gemini',
-  preset: 'gemini',
-  model: 'gemini-2.5-flash',
-  base_url: 'https://api.openai.com/v1',
-  api_key: 'test-offline-key',
-  source: 'database',
-};
-
-const unconfiguredAi: AiConfig = {
-  ...configuredAi,
-  api_key: '',
-  source: 'unconfigured',
-};
-
 interface HarnessOptions {
   generate?: Generate;
   fetchPage?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
   robotsRequest?: RobotsRequestFn;
-  aiConfig?: () => AiConfig;
   clock?: () => number;
 }
 
 function createHarness(t: TestContext, opts: HarnessOptions = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-dna-refresh-'));
-  const { db } = openDatabase(dir);
+  const { db, secrets } = openDatabase(dir);
+  db.prepare("INSERT INTO settings(key,value) VALUES('api_key',?)").run(secrets.encrypt('test-offline-key'));
   installDnaRefreshSchema(db);
   t.after(() => {
     if (db.open) db.close();
@@ -224,7 +210,7 @@ function createHarness(t: TestContext, opts: HarnessOptions = {}) {
     db,
     getProject,
     generate: opts.generate ?? defaultGenerate,
-    getAiConfig: opts.aiConfig ?? (() => configuredAi),
+    resolveProjectAi: (id, token) => resolveProjectAi(db, secrets, 'dna', id, 'dna', token),
     fetchPage: opts.fetchPage ?? defaultFetchPage,
     fetchText: opts.fetchText,
     robotsRequest: opts.robotsRequest,
@@ -1321,14 +1307,12 @@ test('14. owner decision: material change suggests requalification to owner and 
 });
 
 test('15. manual route: Manager/BDA 202, Sales 403, non-member 404, cross-project 404, 6h cooldown 409, no AI key 409, concurrent 409', async (t) => {
-  let aiReady = true;
   let releaseSlowFetch: () => void = () => {};
   const slowGate = new Promise<void>((resolve) => {
     releaseSlowFetch = resolve;
   });
 
   const h = createHarness(t, {
-    aiConfig: () => (aiReady ? configuredAi : unconfiguredAi),
     fetchPage: async (url) => {
       if (url.includes('slowco')) await slowGate;
       return {
@@ -1357,11 +1341,12 @@ test('15. manual route: Manager/BDA 202, Sales 403, non-member 404, cross-projec
   assert.equal(crossProjRes.status, 404);
 
   // No AI key -> 409.
-  aiReady = false;
+  const savedKey = h.db.prepare("SELECT value FROM settings WHERE key='api_key'").pluck().get();
+  h.db.exec("DELETE FROM settings WHERE key='api_key'");
   const noKeyRes = await h.asUser(h.manager).post(`/projects/${h.projectA}/leads/${leadA}/dna/refresh`);
   assert.equal(noKeyRes.status, 409);
   assert.equal(noKeyRes.body.error, 'Configure an AI provider in Settings first.');
-  aiReady = true;
+  h.db.prepare("INSERT INTO settings(key,value) VALUES('api_key',?)").run(savedKey);
 
   // Manager -> 202.
   const mgrRes = await h.asUser(h.manager).post(`/projects/${h.projectA}/leads/${leadA}/dna/refresh`);
