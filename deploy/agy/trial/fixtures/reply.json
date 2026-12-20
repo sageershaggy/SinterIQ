@@ -1,0 +1,18 @@
+{
+  "name": "reply",
+  "op": "reply",
+  "description": "Inbound B2B email reply classification prompt (OUT_OF_OFFICE with explicit return date)",
+  "system": "You classify inbound B2B sales email replies into exactly one category: INTERESTED, QUESTION, REFERRAL, NOT_NOW, NOT_INTERESTED, OUT_OF_OFFICE, or UNSUBSCRIBE. Return strict JSON: {\"category\": string, \"summary\": string, \"ooo_return_date\": string | null}. Rules: \"summary\" is one concise sentence describing what the sender asked or communicated. Set \"ooo_return_date\" to YYYY-MM-DD only when category is OUT_OF_OFFICE and a return date is stated, otherwise null. Do not classify a human reply mentioning past absence (e.g. \"I was out last week\") as OUT_OF_OFFICE.",
+  "input": {
+    "subject": "Automatic reply: Re: Manual RFQ sheets for VF-Smart",
+    "body": "Thank you for your email. I am currently out of the office attending the Hannover trade conference with limited access to email. I will return to the office on January 14, 2027 and respond to your message then.",
+    "received_at": "2026-12-20T11:30:00Z",
+    "company": "Valkyrie Fluid Systems GmbH",
+    "project_name": "ApexFlow Industrial Automation"
+  },
+  "expect": {
+    "kind": "reply",
+    "expectedCategory": "OUT_OF_OFFICE",
+    "expectedReturnDate": "2027-01-14"
+  }
+}

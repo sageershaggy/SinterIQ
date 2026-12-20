@@ -1,0 +1,304 @@
+{
+  "type": "object",
+  "properties": {
+    "decision": {
+      "type": "string",
+      "enum": [
+        "QUALIFIED",
+        "NOT_A_TARGET",
+        "NEEDS_REVIEW"
+      ]
+    },
+    "score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "confidence": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "summary": {
+      "type": "string"
+    },
+    "blocker": {
+      "type": "string"
+    },
+    "opportunity": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "source_ids"
+      ],
+      "additionalProperties": false
+    },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "criterion": {
+            "type": "string",
+            "enum": [
+              "C1",
+              "C2",
+              "C3",
+              "C4",
+              "C5",
+              "C6",
+              "C7",
+              "C8",
+              "C9",
+              "C10",
+              "C11",
+              "C12",
+              "C13",
+              "C14",
+              "C15",
+              "C16",
+              "C17",
+              "C18",
+              "C19",
+              "C20"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "MATCH",
+              "NO_MATCH",
+              "UNKNOWN"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "criterion",
+          "outcome",
+          "evidence",
+          "source_ids"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 20,
+      "maxItems": 20
+    },
+    "exclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "criterion": {
+            "type": "string",
+            "enum": [
+              "X1",
+              "X2",
+              "X3",
+              "X4",
+              "X5",
+              "X6",
+              "X7",
+              "X8",
+              "X9",
+              "X10",
+              "X11",
+              "X12",
+              "X13",
+              "X14",
+              "X15",
+              "X16",
+              "X17",
+              "X18",
+              "X19",
+              "X20"
+            ]
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "MATCH",
+              "NO_MATCH",
+              "UNKNOWN"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "trigger_quote": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "criterion",
+          "outcome",
+          "evidence",
+          "source_ids",
+          "trigger_quote"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 20,
+      "maxItems": 20
+    },
+    "service_fit": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "fit": {
+            "type": "string",
+            "enum": [
+              "GOOD",
+              "POSSIBLE",
+              "NONE"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "category",
+          "fit",
+          "reason",
+          "source_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "city",
+              "country",
+              "industry",
+              "employee_count"
+            ]
+          },
+          "record_value": {
+            "type": "string"
+          },
+          "found_value": {
+            "type": "string"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "field",
+          "record_value",
+          "found_value",
+          "quote",
+          "source_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "next_steps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "outreach": {
+      "type": "object",
+      "properties": {
+        "contact_name": {
+          "type": "string"
+        },
+        "contact_role": {
+          "type": "string"
+        },
+        "contact_source_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "why_qualified": {
+          "type": "string"
+        },
+        "call_script": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "contact_name",
+        "contact_role",
+        "contact_source_ids",
+        "why_qualified",
+        "call_script"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "decision",
+    "score",
+    "confidence",
+    "summary",
+    "blocker",
+    "opportunity",
+    "criteria",
+    "exclusions",
+    "service_fit",
+    "conflicts",
+    "gaps",
+    "next_steps",
+    "outreach"
+  ],
+  "additionalProperties": false
+}

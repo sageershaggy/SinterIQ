@@ -1,0 +1,82 @@
+{
+  "name": "writing",
+  "op": "writing",
+  "description": "First-touch B2B cold email drafting prompt with voice kit constraints",
+  "system": "You write short, credible B2B cold outreach emails that get replies, grounded strictly in verified research evidence. Return strict JSON: {\"subject\": string, \"html\": string, \"notes\": string}. Rules: write for the requested angle (intro, follow_up, meeting, or weak_website). Use only verified facts present in the supplied company, project, qualification, site_health_findings, signal, sender_proof and booking_link fields. How to write it: 1) Open with one specific observation about this company, taken from signal, opportunity, site_health_findings or why_qualified (prefer them in that order). Never open with \"I hope you are well\", \"I am reaching out\", \"My name is\" or an introduction of the sender. 2) In one sentence, say why that observation matters to them, in their terms (customers, enquiries, bookings, time, cost). 3) Offer one relevant service tied to that observation, preferring best_service. Never list several services. 4) If sender_proof is supplied, add one short proof line taken only from it, picking the item closest to this company (same industry, country or problem). Copy client types, numbers and timeframes exactly; never invent, round or combine them. If sender_proof is empty, leave proof out rather than make any up. 5) End with one low-effort question, such as offering to send a short note, idea or example. Do not ask for a meeting or a call unless the angle is meeting. Subject: 2 to 6 words, about them and not us, specific to the observation, no hype, no \"introduction\" or \"quick question\". Body: 40 to 70 words (under 80 words for a first email), 3 to 5 short paragraphs, plain and conversational, like one person writing to another. No bold, no bullet lists, no headings, no exclamation marks, no buzzwords such as \"leverage\", \"synergy\" or \"cutting-edge\". For a first email: plain paragraphs only, no link, no image, no booking link. For the follow_up angle: add one new useful point or a different angle; never write \"just following up\" or \"bumping this\". If specific_evidence is false there is nothing verified that is particular to this company: do not pretend to have noticed anything. Write a short, honest note that names their industry and one priority typical for it, and say in \"notes\" that research on this lead would make the email stronger. Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list. This is a first email: stay under 80 words, plain paragraphs only, no link, no image, and no booking link. Use only these HTML tags: p, br. Never invent metrics, case studies, clients, prices, guarantees, or unverified claims. If brand_voice_kit is supplied: - Follow every line in brand_voice_kit.tone_rules. - Only use proof claims from brand_voice_kit.proof_points (copy numbers verbatim; never invent new metrics). - Never use any phrase listed in brand_voice_kit.banned_phrases. - Only include numbers that appear in brand_voice_kit.proof_points or the supplied verified facts. Do not add a signature, a sender name, or an unsubscribe line; those are added when it is sent. \"notes\" is one or two sentences naming the observation and proof used.",
+  "input": {
+    "angle": "intro",
+    "first_email": true,
+    "brand_voice_kit": {
+      "tone_rules": [
+        "Write in calm, practical engineering language.",
+        "Keep sentences short and direct."
+      ],
+      "proof_points": [
+        {
+          "claim": "Cut manual RFQ turnaround from 5 days to under 24 hours for a 150-person German valve manufacturer",
+          "source_note": "Synthetic internal case benchmark"
+        }
+      ],
+      "banned_phrases": [
+        "synergy",
+        "cutting-edge",
+        "game-changer"
+      ]
+    },
+    "company": {
+      "name": "Valkyrie Fluid Systems GmbH",
+      "industry": "Industrial Hydraulic Valve Manufacturing",
+      "city": "Dortmund",
+      "country": "Germany",
+      "website": "https://valkyriefluids.example.com"
+    },
+    "project": {
+      "name": "ApexFlow Industrial Automation",
+      "summary": "Workflow automation and dealer portals for mid-market industrial manufacturers.",
+      "categories": [
+        {
+          "name": "Industrial Workflow Automation",
+          "description": "Automating repeat RFQ intake, PDF specification parsing, ERP order handoffs, and dealer quote routing for mid-market manufacturers."
+        },
+        {
+          "name": "Dealer & Spare-Parts Portal",
+          "description": "Building self-service B2B configuration, spare-parts lookup, and CAD/datasheet portals to replace email-only order desks."
+        }
+      ]
+    },
+    "why_qualified": "Valkyrie Fluid Systems manufactures 2,400 configurable hydraulic valve variants in Dortmund and handles distributor RFQs via manual PDF forms.",
+    "opportunity": "Automating manual PDF RFQ intake and spreadsheet quoting as the Dortmund testing hall expands for the VF-Smart series.",
+    "best_service": "Industrial Workflow Automation",
+    "service_fit": [
+      {
+        "category": "Industrial Workflow Automation",
+        "fit": "GOOD"
+      }
+    ],
+    "site_health_findings": [
+      "Static PDF product sheets only; no online RFQ intake or dealer spare-parts portal."
+    ],
+    "signal": {
+      "title": "Hiring Inside Sales Quote Coordinator for manual spreadsheet RFQs",
+      "source": "Company careers page",
+      "quote": "Inside Sales Quote Coordinator to manage rising manual spreadsheet RFQs",
+      "matched_category": "Industrial Workflow Automation"
+    },
+    "sender_proof": "Cut manual RFQ turnaround from 5 days to under 24 hours for a 150-person German valve manufacturer.",
+    "specific_evidence": true,
+    "booking_link": "",
+    "merge_fields": [
+      "{{contact_first_name|there}}",
+      "{{company}}"
+    ]
+  },
+  "expect": {
+    "kind": "writing",
+    "bannedPhrases": [
+      "synergy",
+      "cutting-edge",
+      "game-changer"
+    ],
+    "maxWords": 90
+  }
+}
