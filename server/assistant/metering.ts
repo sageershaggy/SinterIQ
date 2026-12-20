@@ -126,6 +126,7 @@ export function meteredConverse(
             if (!refused)
               recordAiUsage(db, {
                 projectId: ctx.projectId,
+                funding: dispatch?.funding,
                 actor: ctx.actor,
                 feature: 'other',
                 task: 'assistant',

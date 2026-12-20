@@ -341,7 +341,7 @@ export function createQualificationJobs(deps: {
     const config = deps.config(project.id);
     if (!config)
       throw new AiUnavailable('no_project_key', 'Configure an AI provider in Settings first.');
-    const prices = requireQualificationPrice(db, config.model, actualCount > 1);
+    const prices = requireQualificationPrice(db, config, actualCount > 1);
     const pricing = qualificationPricing(db, config, prices);
     const token = input.confirmation_token;
     if (token === undefined) {
@@ -573,7 +573,7 @@ export function createQualificationJobs(deps: {
     const config = deps.config(job.project_id);
     if (!config || contextOf(config)?.fingerprint !== job.route_fingerprint) return reviewEstimate;
     try {
-      const prices = requireQualificationPrice(db, config.model, job.total > 1);
+      const prices = requireQualificationPrice(db, config, job.total > 1);
       if (job.pricing && job.pricing !== qualificationPricing(db, config, prices)) return reviewEstimate;
     } catch (error) {
       if (error instanceof QualificationStop) return error.message;

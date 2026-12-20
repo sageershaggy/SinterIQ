@@ -19,7 +19,8 @@ import {
   withFeature,
 } from '../server/operations';
 import { currentTraceId, tracedJob } from '../server/request-telemetry';
-import { recordAiUsage } from '../server/ai-cost';
+import { meteredGenerate, recordAiUsage } from '../server/ai-cost';
+import { bindConfig, dispatchContext } from '../server/ai-dispatch';
 
 const historyPath = '/api/admin/request-history';
 const password = () => randomBytes(20).toString('hex') + 'Qa!';
@@ -237,6 +238,66 @@ const testConfig: AiConfig = {
 const operationsPath = (project: number, trace: string) =>
   historyPath + '/' + project + '/' + trace + '/operations';
 const canary = 'private-canary@example.org';
+
+test('failed agy calls record only usage reported by the provider', async (t) => {
+  const { db, write } = await fixture(t);
+  const projectId = (await write('/projects', { name: 'Usage' }).expect(201)).body.id;
+  const config = bindConfig(
+    { ...testConfig, model: 'agy/dna' },
+    { ...dispatchContext(db, projectId, 'dna'), funding: 'agy' },
+  );
+  for (const reported of [false, true]) {
+    const generate = meteredGenerate(
+      db,
+      async (_config, _system, _input, opts) => {
+        if (reported) opts.onUsage?.({ model: 'agy/actual', input_tokens: 120, output_tokens: 10 });
+        throw new Error('Invalid reply');
+      },
+      { op: 'dna', feature: 'dna', projectId },
+    );
+    await assert.rejects(generate(config, '', {}, { op: 'dna' }), /Invalid reply/);
+  }
+  assert.deepEqual(
+    db.prepare('SELECT model,input_tokens,cost_micros FROM ai_usage_events WHERE project_id=?').all(projectId),
+    [{ model: 'agy/actual', input_tokens: 120, cost_micros: 0 }],
+  );
+});
+
+test('agy inspection and usage keep the actual model and tokens at zero cost', async (t) => {
+  const { db, agent, write } = await fixture(t);
+  const project = (await write('/projects', { name: 'Metering' }).expect(201)).body.id;
+  const config = bindConfig(
+    { ...testConfig, model: 'agy/dna' },
+    { ...dispatchContext(db, project, 'dna'), funding: 'agy' },
+  );
+  const generate = meteredGenerate(
+    db,
+    traceGeneration(async (_config, _system, _input, opts) => {
+      opts.onUsage?.({ model: 'agy/actual', input_tokens: 120, output_tokens: 10 });
+      return {};
+    }),
+    { op: 'dna', feature: 'dna', projectId: project },
+  );
+  const trace = await tracedJob(db, { name: 'dna-refresh', project }, async () => {
+    await generate(config, '', {}, { op: 'dna' });
+    return currentTraceId()!;
+  });
+  await turn();
+  const history = await agent.get(historyPath).query({ trace_id: trace }).expect(200);
+  const operations = await agent.get(operationsPath(project, trace)).expect(200);
+  const usage = history.body.items[0].usage[0];
+  assert.equal(usage.cost_source, 'none');
+  for (const item of [usage, operations.body.items[0]]) {
+    assert.equal(item.provider, 'agy');
+    assert.equal(item.funding, 'agy');
+    assert.equal(item.model, 'agy/actual');
+    assert.equal(item.cost_micros, 0);
+    assert.equal(item.input_tokens, 120);
+    assert.equal(item.output_tokens, 10);
+  }
+  assert.equal(operations.body.totals.cost_micros, 0);
+});
+
 test('Worker traces group fallback HTTP attempts under the right model calls and reconcile usage without double charging', async (t) => {
   const { db, agent, write, toggle } = await fixture(t);
   const project = (await write('/projects', { name: 'Worker one' })).body.id;

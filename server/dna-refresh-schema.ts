@@ -1,4 +1,5 @@
 import type { DB } from './database';
+import { addFundingColumn } from './ai-usage-schema';
 
 /**
  * Additive, idempotent schema for Task 3.5: Scheduled DNA refresh & "What changed".
@@ -72,6 +73,7 @@ export function installDnaRefreshSchema(db: DB): void {
       ON company_changes(project_id, detected_at DESC);
   `);
 
+  addFundingColumn(db, 'dna_refresh_runs');
   const runCols = db.prepare("SELECT name FROM pragma_table_info('dna_refresh_runs')").all() as Array<{
     name: string;
   }>;

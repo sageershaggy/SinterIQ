@@ -538,7 +538,7 @@ export function readAssistantQuality(
               COALESCE(SUM(u.input_tokens), 0) AS input_tokens,
               COALESCE(SUM(u.output_tokens), 0) AS output_tokens
        FROM ai_usage_events u
-       WHERE u.month = ?
+       WHERE u.month = ? AND u.funding='workspace'
          AND ${assistantUsageSql}`,
     )
     .get(month) as {
@@ -549,7 +549,7 @@ export function readAssistantQuality(
     output_tokens: number;
   };
 
-  const featureCosts = costByFeature(db, null, month);
+  const featureCosts = costByFeature(db, null, month, 'workspace');
   let workspacePriced = false;
   let workspaceCostSum = 0;
   for (const row of featureCosts) {

@@ -192,6 +192,10 @@ export function installInspection(
        INSERT INTO inspection_epochs(project_id,epoch) VALUES(NEW.id,hex(randomblob(16)));
      END;
     `);
+    for (const table of ['request_operations', 'workspace_operations']) {
+      if (!db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name='funding'").get(table))
+        db.exec(`ALTER TABLE ${table} ADD COLUMN funding TEXT`);
+    }
     // A batch prompt can contain several leads. Clear every payload in this
     // project on erasure and invalidate in-flight payloads, including batches.
     for (const [suffix, action] of [
@@ -247,7 +251,7 @@ export function installInspection(
     res.json({ enabled: data.enabled, dropped });
   });
   const fields =
-    'trace_id,span_id,started_at,duration_ms,operation,provider,model,status,ok,input_tokens,output_tokens,units,attempt,destination,feature,error_code,cached_tokens,reasoning_tokens,cost_micros,parent_span_id,ai';
+    'trace_id,span_id,started_at,duration_ms,operation,provider,model,status,ok,input_tokens,output_tokens,units,attempt,destination,feature,error_code,cached_tokens,reasoning_tokens,cost_micros,parent_span_id,ai,funding';
   const placeholders = fields
     .split(',')
     .map(() => '?')
@@ -322,7 +326,7 @@ export function installInspection(
         if (!db.open) return;
         try {
           const cost =
-            event.ai && model
+            event.funding === 'agy' ? 0 : event.ai && model
               ? computeCostMicros(
                   input_tokens ?? null,
                   output_tokens ?? null,
@@ -352,6 +356,7 @@ export function installInspection(
             cost,
             event.parent_span_id,
             Number(!!event.ai),
+            event.funding ?? null,
           ];
           if (project === null) {
             workspace.run(...values);

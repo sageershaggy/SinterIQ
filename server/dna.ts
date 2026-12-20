@@ -915,7 +915,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
       if (forQualification) {
         requireQualificationPrice(
           db,
-          projectConfig(db, secrets, 'qualification', project.id, 'qualification').model,
+          projectConfig(db, secrets, 'qualification', project.id, 'qualification'),
         );
         reserveCompanyCheck(db, user);
       }

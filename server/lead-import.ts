@@ -1,4 +1,5 @@
 import { projectConfig } from './ai-task-config';
+import { fundingOf } from './ai-dispatch';
 import express, { type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
@@ -1245,7 +1246,7 @@ export function installLeadImport(
       let results = fast;
       if (!results) {
         const config = projectConfig(db, options.secrets, 'screening', project.id, 'screening');
-        claimScreening(db, config.source === 'project' ? 'project' : 'workspace');
+        claimScreening(db, fundingOf(config));
         results = await screenRows(
           config,
           snapshot.rubric,

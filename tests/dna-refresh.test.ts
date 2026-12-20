@@ -7,12 +7,14 @@ import express, { type ErrorRequestHandler } from 'express';
 import request from 'supertest';
 import { z } from 'zod';
 import { createApp, getProject } from '../server/app';
+import { bindConfig, dispatchContext, type JobToken } from '../server/ai-dispatch';
 import { openDatabase, type DB } from '../server/database';
 import { installDnaRefreshSchema } from '../server/dna-refresh-schema';
 import {
   createDnaRefresh,
   DNA_REFRESH_ACTOR,
   getDnaSettings,
+  getDnaRefreshUsage,
   isWithinDubaiWindow,
   saveSnapshot,
   setDnaSettings,
@@ -57,7 +59,7 @@ interface HarnessOptions {
   fetchPage?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
   robotsRequest?: RobotsRequestFn;
-  aiConfig?: () => AiConfig;
+  aiConfig?: (id: number, token?: JobToken) => AiConfig | null;
   clock?: () => number;
 }
 
@@ -311,6 +313,135 @@ function seedCompletedRefresh(
     finishedAt,
     DNA_REFRESH_ACTOR,
   );
+}
+
+for (const change of ['workspace to project', 'project to workspace', 'model', 'run funding'] as const) {
+  test(`DNA refresh skips a changed reservation before dispatch: ${change}`, async (t) => {
+    let resolutions = 0;
+    let token: JobToken | undefined;
+    const h = createHarness(t, {
+      aiConfig(id, job): AiConfig {
+        resolutions++;
+        token = job;
+        return bindConfig(configuredAi, dispatchContext(h.db, id, 'dna', job));
+      },
+    });
+    const { db, projectA } = h;
+    const website = 'https://pumps.example.com';
+    const lead = h.insertQualifiedLead({ name: 'Pumps', website });
+    const content = 'We build industrial pumps for packaging lines. Our factory is in Germany. We supply automotive manufacturers.';
+    const page = { url: website, content, truncated: false };
+    saveSnapshot(db, projectA, lead, [{ page, category: 'home' }], new Date(DUBAI_23_00 - DAY_MS).toISOString());
+    h.pagesByUrl.set(website, { ...page, content: content + ' We introduced a stainless cleanroom actuator series this week.' });
+
+    const client = change === 'project to workspace';
+    db.prepare('INSERT INTO project_ai_settings(project_id,source) VALUES (?,?)')
+      .run(projectA, client ? 'project_key' : 'workspace_key');
+    if (client) {
+      setDnaSettings(db, { dna_daily_max: 1 }, h.manager.name);
+      const prior = h.insertQualifiedLead({ name: 'Prior' });
+      seedCompletedRefresh(db, projectA, prior, new Date(DUBAI_23_00).toISOString());
+    }
+    // Change settings at the exact boundary between insertion and background execution.
+    const changes = {
+      'workspace to project': "UPDATE project_ai_settings SET source='project_key' WHERE project_id=NEW.project_id",
+      'project to workspace': "UPDATE project_ai_settings SET source='workspace_key' WHERE project_id=NEW.project_id",
+      model: "INSERT OR REPLACE INTO settings(key,value) VALUES ('model','different-model')",
+      'run funding': "UPDATE dna_refresh_runs SET funding='project' WHERE project_id=NEW.project_id AND id=NEW.id",
+    };
+    db.exec(`
+      CREATE TEMP TRIGGER switch_route AFTER INSERT ON dna_refresh_runs
+      BEGIN ${changes[change]}; END;
+      CREATE TEMP TABLE holds (tokens INTEGER);
+      CREATE TEMP TRIGGER observe_hold AFTER UPDATE OF reserved_tokens ON dna_refresh_runs
+      WHEN NEW.reserved_tokens > 0 BEGIN INSERT INTO holds VALUES (NEW.reserved_tokens); END;
+    `);
+    const res = await h.asUser(h.manager).post(`/projects/${projectA}/leads/${lead}/dna/refresh`);
+    assert.equal(res.status, 202, res.text);
+    await h.dnaRefresh.waitForBackground();
+    assert.equal(resolutions, 1);
+    assert.equal(token?.running(), false);
+    assert.equal(h.aiCalls.length, 0);
+    assert.deepEqual(
+      db.prepare('SELECT status,skip_reason,reserved_tokens,funding FROM dna_refresh_runs WHERE project_id=? AND id=?')
+        .get(projectA, res.body.run_id),
+      {
+        status: 'SKIPPED',
+        skip_reason: 'AI settings changed. Start again.',
+        reserved_tokens: 0,
+        funding: client || change === 'run funding' ? 'project' : 'workspace',
+      },
+    );
+    assert.equal(db.prepare('SELECT COUNT(*) FROM holds').pluck().get(), client || change === 'run funding' ? 0 : 1);
+  });
+}
+
+test('DNA funding continues with project and agy after hitting a workspace cap mid-batch', async (t) => {
+  const configs = new Map<number, AiConfig>();
+  const h = createHarness(t, { aiConfig: id => configs.get(id) ?? null });
+  const agy = h.createProject('Granted fixture');
+  configs.set(h.projectA, configuredAi);
+  configs.set(h.projectB, { ...configuredAi, source: 'project' });
+  configs.set(agy, bindConfig(configuredAi, { ...dispatchContext(h.db, agy, 'dna'), funding: 'agy' }));
+  setDnaSettings(h.db, { dna_refresh_enabled: true, dna_batch: 3, dna_daily_max: 1 }, h.manager.name);
+  for (const [i, projectId] of [h.projectA, h.projectA, h.projectB, agy].entries()) {
+    const name = 'Plant' + i;
+    h.insertQualifiedLead({ projectId, name, score: 95 - i });
+    const url = 'https://plant' + i + '.example.com';
+    h.pagesByUrl.set(url, { url, content: 'Our factory produces industrial pumps.', truncated: false });
+  }
+  const result = await h.dnaRefresh.runDue();
+  assert.equal(result.checked, 3);
+  assert.deepEqual(h.db.prepare('SELECT funding FROM dna_refresh_runs ORDER BY id').pluck().all(),
+    ['workspace', 'project', 'agy']);
+  assert.equal(getDnaRefreshUsage(h.db, getDnaSettings(h.db), DUBAI_23_00).today_refreshes, 1);
+});
+
+for (const [cap, ahead, funding] of [
+  ['daily', 1, 'project'],
+  ['monthly', 1, 'agy'],
+  ['estimate', 1, 'project'],
+  ['estimate', 3, 'project'],
+] as const) {
+  test(`DNA funding, batch 1, ${cap} cap, ${ahead} ahead of ${funding}`, async t => {
+    const configs = new Map<number, AiConfig>();
+    const h = createHarness(t, { aiConfig: id => configs.get(id) ?? null });
+    configs.set(h.projectA, configuredAi);
+    // Exercise the future payer through the fake generator only. P1 grants stay disabled.
+    configs.set(h.projectB, bindConfig(configuredAi, {
+      ...dispatchContext(h.db, h.projectB, 'dna'), funding,
+    }));
+    setDnaSettings(h.db, {
+      dna_refresh_enabled: true, dna_batch: 1,
+      dna_daily_max: cap === 'daily' ? 1 : 10,
+      dna_monthly_token_cap: cap === 'monthly' ? 1000 : 1001,
+    }, h.manager.name);
+    const previous = h.insertQualifiedLead({ name: 'Previous' });
+    seedCompletedRefresh(h.db, h.projectA, previous, new Date(DUBAI_23_00).toISOString(), { inputTokens: 1000 });
+    h.insertQualifiedLead({ projectId: h.createProject('No route'), name: 'Unavailable', score: 100 });
+    function changed(projectId: number, name: string, score: number) {
+      const id = h.insertQualifiedLead({ projectId, name, score });
+      const url = 'https://' + name.toLowerCase() + '.example.com';
+      const content = 'We build industrial pumps for packaging lines. Our factory is in Germany. We supply automotive manufacturers.';
+      const page = { url, content, truncated: false };
+      saveSnapshot(h.db, projectId, id, [{ page, category: 'home' }], new Date(DUBAI_23_00 - 10 * DAY_MS).toISOString());
+      h.pagesByUrl.set(url, { ...page, content: content + ' We introduced a stainless cleanroom actuator series this week.' });
+      return id;
+    }
+    for (let i = 0; i < ahead; i++) changed(h.projectA, 'Workspace' + i, 99 - i);
+    const client = changed(h.projectB, 'Client', 85);
+    if (cap !== 'estimate') assert.deepEqual(h.dnaRefresh.listDueLeads().map(r => r.id), [client]);
+    const result = await h.dnaRefresh.runDue();
+    assert.equal(result.checked, 1);
+    assert.equal(h.aiCalls.length, 1);
+    assert.deepEqual(h.db.prepare('SELECT funding,status FROM dna_refresh_runs WHERE project_id=? AND lead_id=?').get(h.projectB, client),
+      { funding, status: 'CHANGED' });
+    assert.equal(h.db.prepare("SELECT COUNT(*) FROM dna_refresh_runs WHERE status='SKIPPED'").pluck().get(),
+      cap === 'estimate' ? ahead : 0);
+    const usage = getDnaRefreshUsage(h.db, getDnaSettings(h.db), DUBAI_23_00);
+    assert.equal(usage.today_refreshes, 1);
+    assert.equal(usage.month_tokens, 1000);
+  });
 }
 
 test('1. schema is idempotent, every new table has project_id and no rebuilt-table FKs, and project deletion removes rows cleanly', async (t) => {

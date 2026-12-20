@@ -1,4 +1,4 @@
-import { contextOf } from './ai-dispatch';
+import { contextOf, dispatchContext, fundingOf, guardConfig } from './ai-dispatch';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AiConfig, Generate } from './ai';
 import type { Express } from 'express';
@@ -70,12 +70,17 @@ export class QualificationStop extends HttpError {}
 
 export function requireQualificationPrice(
   db: DB,
-  model: string,
+  config: AiConfig,
   bulk = false,
   limit = qualificationLimits(db).monthly_limit_usd,
 ) {
   const prices = getAiPriceTable(db);
-  if ((bulk || limit !== null) && !Object.hasOwn(prices, model))
+  const { model } = config;
+  if (
+    fundingOf(config) === 'workspace' &&
+    (bulk || limit !== null) &&
+    !Object.hasOwn(prices, model)
+  )
     throw new QualificationStop(409, missingQualificationPrice(model));
   return prices;
 }
@@ -112,6 +117,7 @@ export function qualificationPricing(db: DB, config: AiConfig, prices = getAiPri
         base_url,
         model,
         prices[model],
+        fundingOf(config),
         contextOf(config)?.fingerprint,
       ]),
     )
@@ -120,7 +126,9 @@ export function qualificationPricing(db: DB, config: AiConfig, prices = getAiPri
 
 // Include the resolved count so changes to eligibility also invalidate a quote.
 export function selectionDigest(count: number, selection: object) {
-  return createHmac('sha256', signingKey).update(JSON.stringify([count, selection])).digest('hex');
+  return createHmac('sha256', signingKey)
+    .update(JSON.stringify([count, selection]))
+    .digest('hex');
 }
 
 function signEstimate(
@@ -180,11 +188,15 @@ export function qualificationEstimate(
       batch_limit: user.role === 'researcher' ? limits.bda_batch_size : null,
     };
   const { model } = config;
-  const prices = requireQualificationPrice(db, model, count > 1, limits.monthly_limit_usd);
-  const remaining = remainingMicros(db, limits.monthly_limit_usd, currentUsageMonth());
+  const prices = requireQualificationPrice(db, config, count > 1, limits.monthly_limit_usd);
+  const funding = fundingOf(config);
+  const remaining =
+    funding === 'workspace'
+      ? remainingMicros(db, limits.monthly_limit_usd, currentUsageMonth())
+      : null;
   const input = qualificationSample.input * count;
   const output = qualificationSample.output * count;
-  const micros = computeCostMicros(input, output, model, prices);
+  const micros = funding === 'agy' ? 0 : computeCostMicros(input, output, model, prices);
   return {
     model,
     tokens: input + output,
@@ -208,6 +220,11 @@ export function qualificationEstimate(
 
 // Called only at write boundaries, never by a read or a preview.
 export function qualificationStopReason(db: DB, projectId: number) {
+  if (dispatchContext(db, projectId, 'qualification').funding !== 'workspace') return '';
+  return workspaceStopReason(db, projectId);
+}
+
+function workspaceStopReason(db: DB, projectId: number) {
   const limit = qualificationLimits(db).monthly_limit_usd;
   const month = currentUsageMonth();
   if (limit === null || qualificationSpendMicros(db, month) < Math.round(limit * 1_000_000))
@@ -243,12 +260,23 @@ export function budgetedQualification(
   pricing?: string,
 ): Generate {
   return async (config, system, input, options) => {
+    // Project keys and agy still require a live route and the confirmed quote.
+    if (fundingOf(config) !== 'workspace') {
+      const check = () => {
+        requireActiveProject(db, projectId);
+        guardConfig(config, projectId);
+        if (pricing && pricing !== qualificationPricing(db, config))
+          throw new QualificationStop(409, reviewEstimate);
+      };
+      check();
+      return base(config, system, input, { ...options, beforeRetry: check });
+    }
     const reserve = db.transaction((previous?: number) => {
       if (previous) db.prepare('DELETE FROM qualification_reservations WHERE id=?').run(previous);
       requireQualificationBudget(db, projectId);
       const limit = qualificationLimits(db).monthly_limit_usd;
       // Only multi-company jobs carry a pricing fingerprint.
-      const prices = requireQualificationPrice(db, config.model, !!pricing, limit);
+      const prices = requireQualificationPrice(db, config, !!pricing, limit);
       if (pricing && pricing !== qualificationPricing(db, config, prices))
         throw new QualificationStop(409, reviewEstimate);
       const month = currentUsageMonth();
@@ -285,7 +313,7 @@ export function budgetedQualification(
           hold.month,
           cost,
         );
-        qualificationStopReason(db, projectId);
+        workspaceStopReason(db, projectId);
       }
     });
     try {

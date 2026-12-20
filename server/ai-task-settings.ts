@@ -107,7 +107,7 @@ function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimat
         WHEN feature IN ('dna','training_analysis') THEN 'dna'
         WHEN feature='reply_classification' THEN 'screening'
         WHEN ${assistantUsageSql} THEN 'assistant' END) AS category
-      FROM ai_usage_events u WHERE month=?
+      FROM ai_usage_events u WHERE month=? AND funding='workspace'
     )
     SELECT category, model, input_tokens, output_tokens, cost_micros, feature,
       CASE WHEN category='assistant' AND EXISTS (
@@ -159,7 +159,7 @@ function estimates(db: DB, { effective }: AiTaskSettingsResponse): AiTaskEstimat
   const runs = db
     .prepare(
       `SELECT model,input_tokens,output_tokens FROM qualification_runs
-    WHERE substr(created_at,1,7)=?`,
+    WHERE substr(created_at,1,7)=? AND funding='workspace'`,
     )
     .iterate(month) as Iterable<TokenUsage>;
   for (const run of runs) {

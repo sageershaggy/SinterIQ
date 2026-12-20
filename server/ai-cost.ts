@@ -1,4 +1,5 @@
 import {
+  fundingOf,
   guardConfig,
   contextOf,
   actualModel,
@@ -6,6 +7,7 @@ import {
   AiUnavailable,
   type DispatchOp,
 } from './ai-dispatch';
+import { addFundingColumn } from './ai-usage-schema';
 import { cleanKey } from '../shared/ai-providers';
 import type { AiTaskId } from '../shared/ai-tasks';
 import { assertSafeModel } from './ai-model';
@@ -19,6 +21,7 @@ import type {
   AiCostSource,
   AiCostSummary,
   AiFeature,
+  AiFunding,
   AiPriceTable,
   AiUsageEventItem,
   LeadAiCost,
@@ -45,6 +48,7 @@ export const assistantUsageSql = `(u.task='assistant' OR (
 ))`;
 
 export interface RecordAiUsageInput {
+  funding?: AiFunding;
   feature: AiFeature;
   task?: AiTaskId;
   projectId: number | null;
@@ -83,7 +87,11 @@ export function assertUsageModel(
   options?: { allowAgy?: boolean },
 ) {
   assertSafeModel(model, apiKey);
-  if (!options?.allowAgy && /^agy\//i.test(model.trim())) {
+  if (options?.allowAgy) {
+    if (!model.startsWith('agy/')) throw new HttpError(400, 'Invalid agy model.');
+    // The bridge prefix must not disguise a credential as the model identifier.
+    assertUsageModel(db, model.slice(4), apiKey);
+  } else if (/^agy\//i.test(model.trim())) {
     throw new HttpError(400, 'Model names starting with agy/ are reserved.');
   }
   if (matchesSavedKey.get(db)?.(model)) throw new HttpError(400, 'Enter a valid model name.');
@@ -155,8 +163,11 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
     db.exec('ALTER TABLE ai_usage_events ADD COLUMN trace_id TEXT');
   if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_usage_events') WHERE name='task'").get())
     db.exec('ALTER TABLE ai_usage_events ADD COLUMN task TEXT');
+  addFundingColumn(db, 'ai_usage_events');
   db.exec('CREATE INDEX IF NOT EXISTS ai_usage_month_task ON ai_usage_events(month, task)');
-  db.exec('CREATE INDEX IF NOT EXISTS ai_usage_trace ON ai_usage_events(trace_id) WHERE trace_id IS NOT NULL');
+  db.exec(
+    'CREATE INDEX IF NOT EXISTS ai_usage_trace ON ai_usage_events(trace_id) WHERE trace_id IS NOT NULL',
+  );
   // Keep workspace charges independent of deletable projects, companies and runs.
   db.transaction(() => {
     db.exec(`
@@ -175,19 +186,19 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
     const saved = getSavedAiPriceTable(db);
     const adopt = db.prepare(`INSERT INTO qualification_charges
       SELECT substr(created_at,1,7),round(input_tokens * ? + output_tokens * ?)
-      FROM qualification_runs WHERE model=? AND input_tokens>=0 AND output_tokens>=0`);
+      FROM qualification_runs WHERE funding='workspace' AND model=? AND input_tokens>=0 AND output_tokens>=0`);
     // Keep the original migration limited to saved prices when both run on the same boot.
     if (initial) {
       db.exec(`INSERT INTO qualification_charges
         SELECT month,cost_micros FROM ai_usage_events
-        WHERE feature='qualification' AND cost_micros IS NOT NULL`);
+        WHERE funding='workspace' AND feature='qualification' AND cost_micros IS NOT NULL`);
       for (const [model, rate] of Object.entries(saved))
         adopt.run(rate.in_per_m, rate.out_per_m, model);
     }
     if (backfill) {
       const fill = db.prepare(`UPDATE ai_usage_events
         SET cost_micros=round(input_tokens * ? + output_tokens * ?), cost_source='price_table'
-        WHERE model=? AND cost_micros IS NULL AND input_tokens>=0 AND output_tokens>=0`);
+        WHERE funding<>'agy' AND model=? AND cost_micros IS NULL AND input_tokens>=0 AND output_tokens>=0`);
       for (const [model, rate] of Object.entries(builtInPrices)) {
         if (Object.hasOwn(saved, model)) continue;
         adopt.run(rate.in_per_m, rate.out_per_m, model);
@@ -206,15 +217,15 @@ export function getAiPriceTable(db: DB): AiPriceTable {
 }
 
 export function getSavedAiPriceTable(db: DB): AiPriceTable {
-  const row = db
-    .prepare('SELECT value FROM settings WHERE key=?')
-    .get(AI_PRICE_TABLE_KEY) as { value: string } | undefined;
+  const row = db.prepare('SELECT value FROM settings WHERE key=?').get(AI_PRICE_TABLE_KEY) as
+    { value: string } | undefined;
   if (!row?.value) return {};
   try {
     const parsed = JSON.parse(row.value) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: AiPriceTable = {};
     for (const [model, entry] of Object.entries(parsed as Record<string, unknown>)) {
+      if (/^agy\//i.test(model.trim())) continue;
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
       const inVal = (entry as { in_per_m?: unknown }).in_per_m;
       const outVal = (entry as { out_per_m?: unknown }).out_per_m;
@@ -236,6 +247,10 @@ export function getSavedAiPriceTable(db: DB): AiPriceTable {
 }
 
 export function saveAiPriceTable(db: DB, prices: AiPriceTable): void {
+  for (const model of Object.keys(prices)) {
+    if (/^agy\//i.test(model.trim()) || matchesSavedKey.get(db)?.(model))
+      throw new HttpError(400, 'Enter a valid model name.');
+  }
   db.prepare(
     'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
   ).run(AI_PRICE_TABLE_KEY, JSON.stringify(prices));
@@ -263,9 +278,10 @@ export function computeCostMicros(
 }
 
 export function qualificationSpendMicros(db: DB, month: string) {
-  return db.prepare(
-    'SELECT COALESCE(SUM(cost_micros),0) FROM qualification_charges WHERE month=?',
-  ).pluck().get(month) as number;
+  return db
+    .prepare('SELECT COALESCE(SUM(cost_micros),0) FROM qualification_charges WHERE month=?')
+    .pluck()
+    .get(month) as number;
 }
 
 function normalizeTokenCount(value: number | null | undefined): number | null {
@@ -282,23 +298,33 @@ function normalizeTokenCount(value: number | null | undefined): number | null {
  */
 export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
   if (event.feature !== 'qualification') return insertUsage(db, event);
-  return db.transaction(() => {
-    const id = insertUsage(db, event);
-    db.prepare(`INSERT INTO qualification_charges SELECT month,cost_micros
-      FROM ai_usage_events WHERE id=? AND cost_micros IS NOT NULL`).run(id);
-    return id;
-  }).immediate();
+  return db
+    .transaction(() => {
+      const id = insertUsage(db, event);
+      db.prepare(
+        `INSERT INTO qualification_charges SELECT month,cost_micros
+      FROM ai_usage_events WHERE id=? AND funding='workspace' AND cost_micros IS NOT NULL`,
+      ).run(id);
+      return id;
+    })
+    .immediate();
 }
 
 function insertUsage(db: DB, event: RecordAiUsageInput): number {
   const createdAt = event.createdAt || now();
   const month =
-    event.month ||
-    (/^\d{4}-\d{2}/.test(createdAt) ? createdAt.slice(0, 7) : currentUsageMonth());
-  const provider = (event.provider || '').slice(0, 80);
+    event.month || (/^\d{4}-\d{2}/.test(createdAt) ? createdAt.slice(0, 7) : currentUsageMonth());
+  const funding = event.funding ?? (event.provider === 'agy' ? 'agy' : 'workspace');
+  const allowAgy = funding === 'agy';
+  const provider = allowAgy ? 'agy' : (event.provider || '').slice(0, 80);
   const model = event.model ?? '';
-  const allowAgy =
-    event.provider === 'agy' && event.costMicros === 0 && event.costSource === 'none';
+  if (
+    allowAgy &&
+    (!model ||
+      (event.costMicros ?? 0) !== 0 ||
+      (event.costSource ?? 'none') !== 'none')
+  )
+    throw new HttpError(400, 'Invalid agy usage.');
   if (model) assertUsageModel(db, model, '', { allowAgy });
   const inputTokens = normalizeTokenCount(event.inputTokens);
   const outputTokens = normalizeTokenCount(event.outputTokens);
@@ -307,7 +333,10 @@ function insertUsage(db: DB, event: RecordAiUsageInput): number {
 
   let costMicros: number | null;
   let costSource: AiCostSource;
-  if (event.costMicros !== undefined) {
+  if (allowAgy) {
+    costMicros = 0;
+    costSource = 'none';
+  } else if (event.costMicros !== undefined) {
     costMicros = event.costMicros === null ? null : Math.round(event.costMicros);
     costSource = event.costSource ?? (costMicros !== null ? 'manual' : 'none');
   } else {
@@ -319,8 +348,8 @@ function insertUsage(db: DB, event: RecordAiUsageInput): number {
   const res = db
     .prepare(
       `INSERT INTO ai_usage_events
-        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id,task)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id,task,funding)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       month,
@@ -338,6 +367,7 @@ function insertUsage(db: DB, event: RecordAiUsageInput): number {
       createdAt,
       currentTraceId(),
       event.task ?? null,
+      funding,
     );
   return Number(res.lastInsertRowid);
 }
@@ -346,18 +376,16 @@ function insertUsage(db: DB, event: RecordAiUsageInput): number {
  * Wraps a Generate function, summing any repeated onUsage calls in one invocation and recording
  * a single ai_usage_events row on both success and failure. Never records prompt or output text.
  */
-export function meteredGenerate(
-  db: DB,
-  base: Generate,
-  ctx: MeteredGenerateContext,
-): Generate {
+export function meteredGenerate(db: DB, base: Generate, ctx: MeteredGenerateContext): Generate {
   return async (config, system, input, options) => {
-    assertUsageModel(db, config.model, config.api_key);
+    const funding = fundingOf(config);
+    const allowAgy = funding === 'agy';
+    assertUsageModel(db, config.model, config.api_key, { allowAgy });
     guardConfig(config, ctx.projectId);
     if (options.op !== ctx.op || (contextOf(config) && contextOf(config)?.op !== ctx.op))
       throw new AiUnavailable('not_allowed');
     const generate = guardGeneration(db, base);
-    let refused = false;
+    let skipUsage = false;
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
     try {
@@ -366,7 +394,7 @@ export function meteredGenerate(
           ...options,
           onUsage: (usage) => {
             if (usage.model) {
-              assertUsageModel(db, usage.model, config.api_key);
+              assertUsageModel(db, usage.model, config.api_key, { allowAgy });
               setActualModel(config, usage.model);
             }
             inputTokens = (inputTokens ?? 0) + usage.input_tokens;
@@ -376,15 +404,16 @@ export function meteredGenerate(
         }),
       );
     } catch (error) {
-      refused = error instanceof AiUnavailable && inputTokens === null;
+      skipUsage = inputTokens === null && (allowAgy || error instanceof AiUnavailable);
       throw error;
     } finally {
-      if (!refused)
+      if (!skipUsage)
         recordAiUsage(db, {
           feature: ctx.feature,
           task: ctx.task,
           projectId: ctx.projectId,
           leadId: ctx.leadId ?? null,
+          funding,
           provider: config.provider,
           model: actualModel(config),
           inputTokens,
@@ -408,13 +437,17 @@ export function qualificationUsage(
   leadId: number,
   actor: string,
 ) {
-  assertUsageModel(db, config.model, config.api_key);
+  const funding = fundingOf(config);
+  const allowAgy = funding === 'agy';
+  assertUsageModel(db, config.model, config.api_key, { allowAgy });
   const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
   let settled = false;
 
   function recordSeparate(usage: typeof tokens) {
     if (!db.open || usage.input_tokens === null) return;
-    const lead = db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(projectId, leadId);
+    const lead = db
+      .prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?')
+      .get(projectId, leadId);
     // The provider call was already charged. This row is for the usage report only.
     insertUsage(db, {
       feature: 'qualification',
@@ -422,6 +455,7 @@ export function qualificationUsage(
       actor,
       projectId: lead ? projectId : null,
       leadId: lead ? leadId : null,
+      funding,
       provider: config.provider,
       model: actualModel(config),
       inputTokens: usage.input_tokens,
@@ -436,7 +470,7 @@ export function qualificationUsage(
         ...options,
         onUsage(usage) {
           if (usage.model) {
-            assertUsageModel(db, usage.model, config.api_key);
+            assertUsageModel(db, usage.model, config.api_key, { allowAgy });
             setActualModel(config, usage.model);
           }
           if (settled) recordSeparate(usage);
@@ -463,6 +497,7 @@ export function qualificationUsage(
 
 interface RawFeatureAgg {
   feature: AiFeature;
+  funding: AiFunding;
   events: number;
   units: number;
   input_tokens: number;
@@ -472,6 +507,7 @@ interface RawFeatureAgg {
 }
 
 interface QualRunRow {
+  funding: AiFunding;
   id: number;
   project_id: number;
   provider: string;
@@ -485,6 +521,7 @@ interface QualRunRow {
 function toFeatureRow(agg: RawFeatureAgg): AiCostFeatureRow {
   return {
     feature: agg.feature,
+    funding: agg.funding,
     events: agg.events,
     units: agg.units,
     input_tokens: agg.input_tokens,
@@ -493,99 +530,96 @@ function toFeatureRow(agg: RawFeatureAgg): AiCostFeatureRow {
   };
 }
 
-/**
- * Aggregates AI usage by feature for a month across the workspace (projectId = null) or one
- * project. Includes a 'qualification' row synthesized from qualification_runs so qualification
- * runs are counted once and never duplicated into ai_usage_events.
- */
+type UsageGroup = Omit<RawFeatureAgg, 'feature' | 'funding'>;
+type MonthlyUsage = RawFeatureAgg & {
+  model: string;
+  project_id: number | null;
+};
+
+// Keep the payer recorded at dispatch. A project can switch keys within a month.
+function* monthlyUsage(db: DB, month: string, projectId: number | null, funding?: AiFunding) {
+  const where = (projectId === null ? '' : ' AND project_id=?') + (funding ? ' AND funding=?' : '');
+  const args = [month, ...(projectId === null ? [] : [projectId]), ...(funding ? [funding] : [])];
+  yield* db
+    .prepare(
+      `SELECT project_id, model, funding, feature,
+      COUNT(*) AS events, SUM(units) AS units,
+      COALESCE(SUM(input_tokens),0) AS input_tokens, COALESCE(SUM(output_tokens),0) AS output_tokens,
+      CASE WHEN funding='agy' THEN COUNT(*) ELSE COUNT(cost_micros) END AS priced_count,
+      CASE WHEN funding='agy' THEN 0 ELSE COALESCE(SUM(cost_micros),0) END AS total_micros
+    FROM ai_usage_events WHERE month=?${where}
+    GROUP BY project_id, model, funding, feature`,
+    )
+    .iterate(...args) as Iterable<MonthlyUsage>;
+
+  // Price each successful qualification once, rounding per run as in the spend ledger.
+  const prices = getAiPriceTable(db);
+  const runs = db
+    .prepare(
+      `SELECT project_id, funding, model, input_tokens, output_tokens
+    FROM qualification_runs WHERE substr(created_at,1,7)=?${where}`,
+    )
+    .iterate(...args) as Iterable<
+    Pick<QualRunRow, 'project_id' | 'funding' | 'model' | 'input_tokens' | 'output_tokens'>
+  >;
+  for (const run of runs) {
+    const micros =
+      run.funding === 'agy'
+        ? 0
+        : computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices);
+    yield {
+      project_id: run.project_id,
+      model: run.model,
+      funding: run.funding,
+      feature: 'qualification' as const,
+      events: 1,
+      units: 1,
+      input_tokens: run.input_tokens ?? 0,
+      output_tokens: run.output_tokens ?? 0,
+      priced_count: micros === null ? 0 : 1,
+      total_micros: micros ?? 0,
+    };
+  }
+}
+
+function accumulate<K, T extends object>(
+  map: Map<K, T & UsageGroup>,
+  key: K,
+  fields: T,
+  row: UsageGroup,
+) {
+  const total = map.get(key) ?? {
+    ...fields,
+    events: 0,
+    units: 0,
+    input_tokens: 0,
+    output_tokens: 0,
+    priced_count: 0,
+    total_micros: 0,
+  };
+  total.events += row.events;
+  total.units += row.units;
+  total.input_tokens += row.input_tokens;
+  total.output_tokens += row.output_tokens;
+  total.priced_count += row.priced_count;
+  total.total_micros += row.total_micros;
+  map.set(key, total);
+}
+
+function addFeature(totals: Map<string, RawFeatureAgg>, row: RawFeatureAgg) {
+  const { feature, funding } = row;
+  accumulate(totals, `${feature}:${funding}`, { feature, funding }, row);
+}
+
 export function costByFeature(
   db: DB,
   projectId: number | null,
   month: string,
-): AiCostFeatureRow[] {
-  const rows = (
-    projectId === null
-      ? db
-          .prepare(
-            `SELECT feature,
-                    COUNT(*) AS events,
-                    COALESCE(SUM(units), 0) AS units,
-                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
-                    COALESCE(SUM(output_tokens), 0) AS output_tokens,
-                    COUNT(cost_micros) AS priced_count,
-                    COALESCE(SUM(cost_micros), 0) AS total_micros
-             FROM ai_usage_events
-             WHERE month=?
-             GROUP BY feature
-             ORDER BY feature ASC`,
-          )
-          .all(month)
-      : db
-          .prepare(
-            `SELECT feature,
-                    COUNT(*) AS events,
-                    COALESCE(SUM(units), 0) AS units,
-                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
-                    COALESCE(SUM(output_tokens), 0) AS output_tokens,
-                    COUNT(cost_micros) AS priced_count,
-                    COALESCE(SUM(cost_micros), 0) AS total_micros
-             FROM ai_usage_events
-             WHERE month=? AND project_id=?
-             GROUP BY feature
-             ORDER BY feature ASC`,
-          )
-          .all(month, projectId)
-  ) as RawFeatureAgg[];
-
-  const map = new Map<AiFeature, RawFeatureAgg>();
-  for (const row of rows) map.set(row.feature, { ...row });
-
-  const qualRuns = (
-    projectId === null
-      ? db
-          .prepare(
-            `SELECT id, project_id, provider, model, input_tokens, output_tokens, created_at, created_by
-             FROM qualification_runs
-             WHERE substr(created_at, 1, 7) = ?`,
-          )
-          .all(month)
-      : db
-          .prepare(
-            `SELECT id, project_id, provider, model, input_tokens, output_tokens, created_at, created_by
-             FROM qualification_runs
-             WHERE substr(created_at, 1, 7) = ? AND project_id = ?`,
-          )
-          .all(month, projectId)
-  ) as QualRunRow[];
-
-  if (qualRuns.length > 0) {
-    const prices = getAiPriceTable(db);
-    const existing = map.get('qualification') ?? {
-      feature: 'qualification' as AiFeature,
-      events: 0,
-      units: 0,
-      input_tokens: 0,
-      output_tokens: 0,
-      priced_count: 0,
-      total_micros: 0,
-    };
-    for (const run of qualRuns) {
-      existing.events += 1;
-      existing.units += 1;
-      existing.input_tokens += run.input_tokens ?? 0;
-      existing.output_tokens += run.output_tokens ?? 0;
-      const micros = computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices);
-      if (micros !== null) {
-        existing.priced_count += 1;
-        existing.total_micros += micros;
-      }
-    }
-    map.set('qualification', existing);
-  }
-
-  return [...map.values()]
-    .sort((a, b) => a.feature.localeCompare(b.feature))
-    .map(toFeatureRow);
+  funding?: AiFunding,
+) {
+  const totals = new Map<string, RawFeatureAgg>();
+  for (const row of monthlyUsage(db, month, projectId, funding)) addFeature(totals, row);
+  return [...totals.values()].sort((a, b) => a.feature.localeCompare(b.feature)).map(toFeatureRow);
 }
 
 /**
@@ -599,23 +633,25 @@ export function costByFeatureSince(
 ): AiCostFeatureRow[] {
   const rows = db
     .prepare(
-      `SELECT feature,
+      `SELECT feature, funding,
               COUNT(*) AS events,
               COALESCE(SUM(units), 0) AS units,
               COALESCE(SUM(input_tokens), 0) AS input_tokens,
               COALESCE(SUM(output_tokens), 0) AS output_tokens,
-              COUNT(cost_micros) AS priced_count,
-              COALESCE(SUM(cost_micros), 0) AS total_micros
+              COUNT(CASE WHEN funding='agy' THEN 0 ELSE cost_micros END) AS priced_count,
+              COALESCE(SUM(CASE WHEN funding='agy' THEN 0 ELSE cost_micros END), 0) AS total_micros
        FROM ai_usage_events
        WHERE project_id=? AND created_at>=?
-       GROUP BY feature
-       ORDER BY feature ASC`,
+       GROUP BY feature, funding
+       ORDER BY feature, funding`,
     )
     .all(projectId, cutoffIso) as RawFeatureAgg[];
   return rows.map(toFeatureRow);
 }
 
-export function costByProject(db: DB, month: string): AiCostProjectRow[] {
+type ModelTotals = Map<string, UsageGroup & Pick<MonthlyUsage, 'project_id' | 'model' | 'funding'>>;
+
+export function costByProject(db: DB, month: string, models?: ModelTotals): AiCostProjectRow[] {
   const projectNames = new Map<number, string>();
   for (const row of db.prepare('SELECT id, name FROM projects').all() as Array<{
     id: number;
@@ -624,99 +660,26 @@ export function costByProject(db: DB, month: string): AiCostProjectRow[] {
     projectNames.set(row.id, row.name);
   }
 
-  const map = new Map<
-    number | null,
-    {
-      project_id: number | null;
-      events: number;
-      units: number;
-      input_tokens: number;
-      output_tokens: number;
-      priced_count: number;
-      total_micros: number;
-    }
-  >();
-
-  const touch = (pid: number | null) => {
-    let entry = map.get(pid);
-    if (!entry) {
-      entry = {
-        project_id: pid,
-        events: 0,
-        units: 0,
-        input_tokens: 0,
-        output_tokens: 0,
-        priced_count: 0,
-        total_micros: 0,
-      };
-      map.set(pid, entry);
-    }
-    return entry;
-  };
-
-  const eventRows = db
-    .prepare(
-      `SELECT project_id,
-              COUNT(*) AS events,
-              COALESCE(SUM(units), 0) AS units,
-              COALESCE(SUM(input_tokens), 0) AS input_tokens,
-              COALESCE(SUM(output_tokens), 0) AS output_tokens,
-              COUNT(cost_micros) AS priced_count,
-              COALESCE(SUM(cost_micros), 0) AS total_micros
-       FROM ai_usage_events
-       WHERE month=?
-       GROUP BY project_id`,
-    )
-    .all(month) as Array<{
-    project_id: number | null;
-    events: number;
-    units: number;
-    input_tokens: number;
-    output_tokens: number;
-    priced_count: number;
-    total_micros: number;
-  }>;
-
-  for (const row of eventRows) {
-    const entry = touch(row.project_id);
-    entry.events += row.events;
-    entry.units += row.units;
-    entry.input_tokens += row.input_tokens;
-    entry.output_tokens += row.output_tokens;
-    entry.priced_count += row.priced_count;
-    entry.total_micros += row.total_micros;
-  }
-
-  const qualRuns = db
-    .prepare(
-      `SELECT id, project_id, provider, model, input_tokens, output_tokens, created_at, created_by
-       FROM qualification_runs
-       WHERE substr(created_at, 1, 7) = ?`,
-    )
-    .all(month) as QualRunRow[];
-
-  if (qualRuns.length > 0) {
-    const prices = getAiPriceTable(db);
-    for (const run of qualRuns) {
-      const entry = touch(run.project_id);
-      entry.events += 1;
-      entry.units += 1;
-      entry.input_tokens += run.input_tokens ?? 0;
-      entry.output_tokens += run.output_tokens ?? 0;
-      const micros = computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices);
-      if (micros !== null) {
-        entry.priced_count += 1;
-        entry.total_micros += micros;
-      }
-    }
+  const map = new Map<string, UsageGroup & Pick<MonthlyUsage, 'project_id' | 'funding'>>();
+  for (const row of monthlyUsage(db, month, null)) {
+    const { project_id, model, funding } = row;
+    accumulate(map, `${project_id}:${funding}`, { project_id, funding }, row);
+    if (models && model)
+      accumulate(
+        models,
+        JSON.stringify([project_id, model, funding]),
+        { project_id, model, funding },
+        row,
+      );
   }
 
   return [...map.values()]
     .map((entry) => ({
       project_id: entry.project_id,
+      funding: entry.funding,
       project_name:
         entry.project_id !== null
-          ? projectNames.get(entry.project_id) ?? `Project #${entry.project_id}`
+          ? (projectNames.get(entry.project_id) ?? `Project #${entry.project_id}`)
           : 'Workspace',
       events: entry.events,
       units: entry.units,
@@ -730,9 +693,9 @@ export function costByProject(db: DB, month: string): AiCostProjectRow[] {
 export function modelsSeen(db: DB): string[] {
   const rows = db
     .prepare(
-      `SELECT DISTINCT model FROM ai_usage_events WHERE model<>''
+      `SELECT DISTINCT model FROM ai_usage_events WHERE model<>'' AND funding<>'agy' AND model NOT LIKE 'agy/%'
        UNION
-       SELECT DISTINCT model FROM qualification_runs WHERE model<>''
+       SELECT DISTINCT model FROM qualification_runs WHERE model<>'' AND funding<>'agy' AND model NOT LIKE 'agy/%'
        ORDER BY model ASC`,
     )
     .all() as Array<{ model: string }>;
@@ -740,10 +703,18 @@ export function modelsSeen(db: DB): string[] {
 }
 
 export function aiCostSummary(db: DB, month: string): AiCostSummary {
+  const models: ModelTotals = new Map();
+  const by_project = costByProject(db, month, models);
   return {
     month,
     by_feature: costByFeature(db, null, month),
-    by_project: costByProject(db, month),
+    by_project,
+    by_model: [...models.values()]
+      .sort((a, b) => a.model.localeCompare(b.model) || a.funding.localeCompare(b.funding))
+      .map(({ priced_count, total_micros, ...row }) => ({
+        ...row,
+        cost_usd: priced_count ? microsToUsd(total_micros) : null,
+      })),
     models_seen: modelsSeen(db),
   };
 }
@@ -751,7 +722,9 @@ export function aiCostSummary(db: DB, month: string): AiCostSummary {
 export function costForLead(db: DB, projectId: number, leadId: number): LeadAiCost {
   const rawEvents = db
     .prepare(
-      `SELECT id, feature, provider, model, input_tokens, output_tokens, units, cost_micros, cost_source, actor, created_at
+      `SELECT id, feature, funding, provider, model, input_tokens, output_tokens, units,
+              CASE WHEN funding='agy' THEN 0 ELSE cost_micros END AS cost_micros,
+              CASE WHEN funding='agy' THEN 'none' ELSE cost_source END AS cost_source, actor, created_at
        FROM ai_usage_events
        WHERE project_id=? AND lead_id=?
        ORDER BY id DESC`,
@@ -759,6 +732,7 @@ export function costForLead(db: DB, projectId: number, leadId: number): LeadAiCo
     .all(projectId, leadId) as Array<{
     id: number;
     feature: AiFeature;
+    funding: AiFunding;
     provider: string;
     model: string;
     input_tokens: number | null;
@@ -772,7 +746,7 @@ export function costForLead(db: DB, projectId: number, leadId: number): LeadAiCo
 
   const qualRuns = db
     .prepare(
-      `SELECT id, project_id, provider, model, input_tokens, output_tokens, created_at, created_by
+      `SELECT id, project_id, funding, provider, model, input_tokens, output_tokens, created_at, created_by
        FROM qualification_runs
        WHERE project_id=? AND lead_id=?
        ORDER BY id DESC`,
@@ -785,6 +759,7 @@ export function costForLead(db: DB, projectId: number, leadId: number): LeadAiCo
     ...rawEvents.map((row) => ({
       id: row.id,
       feature: row.feature,
+      funding: row.funding,
       provider: row.provider,
       model: row.model,
       input_tokens: row.input_tokens,
@@ -797,10 +772,14 @@ export function costForLead(db: DB, projectId: number, leadId: number): LeadAiCo
       created_at: row.created_at,
     })),
     ...qualRuns.map((run) => {
-      const micros = computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices);
+      const micros =
+        run.funding === 'agy'
+          ? 0
+          : computeCostMicros(run.input_tokens, run.output_tokens, run.model, prices);
       return {
         id: -run.id,
         feature: 'qualification' as AiFeature,
+        funding: run.funding,
         provider: run.provider,
         model: run.model,
         input_tokens: run.input_tokens,
@@ -808,44 +787,43 @@ export function costForLead(db: DB, projectId: number, leadId: number): LeadAiCo
         units: 1,
         cost_micros: micros,
         cost_usd: micros !== null ? microsToUsd(micros) : null,
-        cost_source: (micros !== null ? 'price_table' : 'none') as AiCostSource,
+        cost_source: (run.funding !== 'agy' && micros !== null
+          ? 'price_table'
+          : 'none') as AiCostSource,
         actor: run.created_by,
         created_at: run.created_at,
       };
     }),
   ].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
 
-  const featureMap = new Map<AiFeature, RawFeatureAgg>();
+  const featureMap = new Map<string, RawFeatureAgg>();
   let totalInput = 0;
   let totalOutput = 0;
-  let pricedCount = 0;
+  let hasPricedUsage = false;
+  let agyOnly = events.length > 0;
   let totalMicros = 0;
 
   for (const ev of events) {
     totalInput += ev.input_tokens ?? 0;
     totalOutput += ev.output_tokens ?? 0;
-    if (ev.cost_micros !== null) {
-      pricedCount += 1;
-      totalMicros += ev.cost_micros;
+    // Subscription events alone cost zero, but cannot price another payer's usage.
+    if (ev.funding !== 'agy') {
+      agyOnly = false;
+      if (ev.cost_micros !== null) {
+        hasPricedUsage = true;
+        totalMicros += ev.cost_micros;
+      }
     }
-    const agg = featureMap.get(ev.feature) ?? {
+    addFeature(featureMap, {
       feature: ev.feature,
-      events: 0,
-      units: 0,
-      input_tokens: 0,
-      output_tokens: 0,
-      priced_count: 0,
-      total_micros: 0,
-    };
-    agg.events += 1;
-    agg.units += ev.units;
-    agg.input_tokens += ev.input_tokens ?? 0;
-    agg.output_tokens += ev.output_tokens ?? 0;
-    if (ev.cost_micros !== null) {
-      agg.priced_count += 1;
-      agg.total_micros += ev.cost_micros;
-    }
-    featureMap.set(ev.feature, agg);
+      funding: ev.funding,
+      events: 1,
+      units: ev.units,
+      input_tokens: ev.input_tokens ?? 0,
+      output_tokens: ev.output_tokens ?? 0,
+      priced_count: ev.cost_micros === null ? 0 : 1,
+      total_micros: ev.cost_micros ?? 0,
+    });
   }
 
   return {
@@ -855,6 +833,6 @@ export function costForLead(db: DB, projectId: number, leadId: number): LeadAiCo
       .map(toFeatureRow),
     input_tokens: totalInput,
     output_tokens: totalOutput,
-    cost_usd: pricedCount > 0 ? microsToUsd(totalMicros) : null,
+    cost_usd: hasPricedUsage || agyOnly ? microsToUsd(totalMicros) : null,
   };
 }

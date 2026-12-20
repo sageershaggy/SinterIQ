@@ -42,7 +42,7 @@ import { installBrandSchema } from './brand-schema';
 import { installListDataSchema } from './list-data-schema';
 import { installDedupeSchema } from './dedupe-schema';
 import { installFieldHistorySchema } from './field-history-schema';
-import { installAiUsageSchema } from './ai-usage-schema';
+import { addFundingColumn, installAiUsageSchema } from './ai-usage-schema';
 import { installWorkspaceProfileSchema } from './workspace-profile-schema';
 import { installExportSchema } from './export-schema';
 import { installAiCostSchema } from './ai-cost';
@@ -271,6 +271,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installResearchSearchSchema(db);
   installFieldHistorySchema(db);
   installAiUsageSchema(db);
+  addFundingColumn(db, 'qualification_runs');
   installProjectAiSchema(db, secrets);
   installAiCostSchema(db, secrets);
   installWorkspaceProfileSchema(db);

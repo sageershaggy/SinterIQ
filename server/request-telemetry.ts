@@ -387,10 +387,12 @@ export function createRequestTelemetry(db: DB) {
       const more = rows.length > q.limit;
       if (more) rows.pop();
       const usage =
-        db.prepare(`SELECT feature,provider,model,input_tokens,output_tokens,cost_micros,cost_source
+        db.prepare(`SELECT feature,funding,provider,model,input_tokens,output_tokens,
+       CASE WHEN funding='agy' THEN 0 ELSE cost_micros END cost_micros,
+       CASE WHEN funding='agy' THEN 'none' ELSE cost_source END cost_source
      FROM ai_usage_events WHERE trace_id=? AND project_id=? AND (? IS NULL OR lead_id=?) ORDER BY id LIMIT 101`);
       const saved = db.prepare(
-        'SELECT id AS run_id, provider, model, input_tokens, output_tokens FROM qualification_runs WHERE project_id=? AND lead_id=? AND id=?',
+        'SELECT id AS run_id, funding, provider, model, input_tokens, output_tokens FROM qualification_runs WHERE project_id=? AND lead_id=? AND id=?',
       );
       const price = prices();
       const items = rows.map((row) => {
@@ -405,6 +407,7 @@ export function createRequestTelemetry(db: DB) {
           const run = saved.get(row.project_id, row.lead_id, row.qualification_run_id) as
             | {
                 run_id: number;
+                funding: string;
                 provider: string;
                 model: string;
                 input_tokens: number | null;
@@ -412,12 +415,12 @@ export function createRequestTelemetry(db: DB) {
               }
             | undefined;
           if (run) {
-            const cost_micros = price(run.model, run.input_tokens, run.output_tokens);
+            const cost_micros = run.funding === 'agy' ? 0 : price(run.model, run.input_tokens, run.output_tokens);
             events.unshift({
               ...run,
               feature: 'qualification',
               cost_micros,
-              cost_source: cost_micros === null ? 'none' : 'price_table',
+              cost_source: run.funding === 'agy' || cost_micros === null ? 'none' : 'price_table',
             });
           }
         }

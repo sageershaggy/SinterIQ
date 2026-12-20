@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import { now } from '../server/database';
+import { saveProjectAi } from '../server/project-ai';
 import { qualificationUsage, saveAiPriceTable } from '../server/ai-cost';
 import { aiConfigForTask } from '../server/ai-task-config';
 import type { AiTaskId } from '../shared/ai-tasks';
@@ -31,7 +32,7 @@ async function fixture(t: TestContext) {
   const calls: string[] = [];
   const stages: string[] = [];
   let fail = false;
-  const { app, db, secrets } = createApp({
+  const { app, db, secrets, qualificationJobs } = createApp({
     dataDir,
     runJobs: false,
     fetchText: async () => 'User-agent: *\nAllow: /',
@@ -156,6 +157,7 @@ async function fixture(t: TestContext) {
   return {
     db,
     secrets,
+    qualificationJobs,
     base,
     post,
     project,
@@ -212,6 +214,56 @@ test('manual research, country correction, judgement and repair use one model. P
       .get(),
     1,
   );
+});
+
+test('combined DNA and qualification keep both task models', async (t) => {
+  const f = await fixture(t);
+  const id = await f.lead({ website, notes: 'Industrial pump manufacturer.' });
+  await f.post(f.base + '/leads/' + id + '/qualify', { include_dna: true }).expect(200);
+  assert.ok(f.stages.includes('answers') && f.stages.includes('judgement'));
+  f.expectModels(...f.stages.map(stage => stage === 'answers' ? 'dna' : 'qualification'));
+});
+
+test('client qualification runs without a price at the exhausted workspace limit', async (t) => {
+  const f = await fixture(t);
+  const { db, secrets, project } = f;
+  process.env.IMT_FUNDING_MODE = 'strict';
+  t.after(() => { delete process.env.IMT_FUNDING_MODE; });
+  saveProjectAi(db, secrets, project.id, {
+    source: 'project_key', revision: 0, preset: 'openai', provider: 'openai_compatible',
+    model: 'client-model', api_key: 'fake-project-token',
+  }, { role: 'admin', id: 1, name: 'Task Manager' });
+  db.prepare("INSERT INTO settings(key,value) VALUES('qualification_limits',?)").run(
+    JSON.stringify({ bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: 1 }),
+  );
+  db.prepare('INSERT INTO qualification_charges VALUES(?,1000000)').run(now().slice(0, 7));
+  const id = await f.lead({ website, notes: 'Industrial pump manufacturer.' });
+  const second = await f.lead({ name: 'Other Pumps', website: 'https://other.example.org' });
+  const selection = { scope: 'ids', lead_ids: [id, second] };
+  const quote = await f.post(f.base + '/qualification-jobs/estimate', { selection }).expect(200);
+  assert.equal(quote.body.remaining_usd, null);
+  assert.equal(quote.body.cost_usd, null);
+  assert.equal(quote.body.code_required, true);
+  await f.post(f.base + '/leads/' + id + '/qualify', { include_dna: true }).expect(200);
+  const jobs = f.base + '/qualification-jobs';
+  // Even a client-funded batch requires confirmation. Exercise the signed quote
+  // with email verification disabled, without sending mail.
+  db.prepare(`UPDATE settings SET value=json_set(value,'$.email_code_required',json('false'))
+    WHERE key='qualification_limits'`).run();
+  await f.post(jobs, selection).expect(409);
+  const estimate = await f.post(jobs + '/estimate', { selection }).expect(200);
+  await f.post(jobs, { ...selection, confirmation_token: estimate.body.confirmation_token }).expect(201);
+  assert.equal(await f.qualificationJobs.drain(project.id), 'finished');
+  assert.deepEqual(
+    db.prepare('SELECT done,failed,skipped FROM qualification_jobs WHERE project_id=?').get(project.id),
+    { done: 2, failed: 0, skipped: 0 },
+  );
+  for (const table of ['qualification_runs', 'ai_usage_events']) {
+    const rows = db.prepare('SELECT funding,model FROM ' + table + ' WHERE project_id=?').all(project.id);
+    assert.ok(rows.length);
+    for (const row of rows) assert.deepEqual(row, { funding: 'project', model: 'client-model' });
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) FROM qualification_charges').pluck().get(), 1);
 });
 
 test('DNA website lookup uses research, while company answers and training use DNA', async (t) => {

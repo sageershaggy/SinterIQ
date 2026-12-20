@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import type { DB } from './database';
 import type { AiConfig } from './ai';
+import type { AiFunding } from '../shared/ai-cost';
 import { fundingMode, aiSuspended, defaultSource, isInHouse, isSourceAllowed } from './funding';
 import type { ProjectAiSource } from '../shared/project-ai';
 import { HttpError } from './validation';
@@ -53,7 +54,7 @@ export interface DispatchContext {
   op: DispatchOp;
   jobToken?: JobToken;
   source: ProjectAiSource;
-  funding: 'project' | 'workspace' | 'agy';
+  funding: AiFunding;
   inHouse: boolean;
 }
 const poolDeadline = new AsyncLocalStorage<number>();
@@ -171,6 +172,10 @@ export function bindConfig(config: AiConfig, ctx: DispatchContext) {
 }
 export function contextOf(config: AiConfig) {
   return bindings.get(config);
+}
+// Use the original dispatch identity even if settings change before settlement.
+export function fundingOf(config: AiConfig): AiFunding {
+  return contextOf(config)?.funding ?? (config.source === 'project' ? 'project' : 'workspace');
 }
 export function guardConfig(config: AiConfig, projectId?: number | null) {
   const ctx = contextOf(config);

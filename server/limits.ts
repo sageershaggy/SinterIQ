@@ -1,4 +1,5 @@
-import { guardConfig } from './ai-dispatch';
+import { fundingOf, guardConfig } from './ai-dispatch';
+import type { AiFunding } from '../shared/ai-cost';
 import { z } from 'zod';
 import type { DB } from './database';
 import type { AiConfig, Generate, GenerateOptions } from './ai';
@@ -115,8 +116,8 @@ function record(db: DB, key: 'screenings_month'|'ai_tokens_month', amount: numbe
 
 // One distinct, non-cached import screen request. Reserve before the provider
 // call, so a second tab cannot reuse the same last allowance.
-export function claimScreening(db: DB, _funding: 'workspace' | 'project' = 'workspace') {
-  // The installation screening allowance remains unchanged until the cap migration.
+export function claimScreening(db: DB, funding: AiFunding = 'workspace') {
+  if (funding !== 'workspace') return;
   db.transaction(()=>{
     assertCanAdd(db,'screenings_month');
     record(db,'screenings_month',1);
@@ -124,7 +125,8 @@ export function claimScreening(db: DB, _funding: 'workspace' | 'project' = 'work
 }
 
 export function assertWithinAiAllowance(db: DB, config: AiConfig) {
-  if (config.source==='environment') assertCanAdd(db,'ai_tokens_month');
+  if (config.source === 'environment' && fundingOf(config) === 'workspace')
+    assertCanAdd(db,'ai_tokens_month');
 }
 
 const queues = new WeakMap<DB, Set<() => void>>();
@@ -164,7 +166,7 @@ type OnUsage = NonNullable<GenerateOptions['onUsage']>;
 export function guardAiCall<T>(
   db: DB, config: AiConfig, call: (onUsage: OnUsage) => Promise<T>, timeout?: QueueTimeout,
 ): Promise<T> {
-  if (config.source !== 'environment') return call(() => {});
+  if (config.source !== 'environment' || fundingOf(config) !== 'workspace') return call(() => {});
   const run = async () => {
     assertWithinAiAllowance(db,config);
     const period = month();
