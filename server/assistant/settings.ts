@@ -30,10 +30,22 @@ export function readAssistantSettings(db: DB): AssistantSettings {
 /** Raise this when the chat can do something new, so a model must pass the questions again. */
 export const testVersion = 10;
 
-export function configKey(config: AiConfig): string {
+export function configKey(
+  config: Pick<AiConfig, 'provider' | 'base_url' | 'model'> & Partial<AiConfig>,
+): string {
   return createHash('sha256')
     .update(JSON.stringify([config.provider, config.base_url, config.model, testVersion]))
     .digest('hex');
+}
+
+export function isTestedConnection(
+  config: Pick<AiConfig, 'provider' | 'base_url' | 'model'> & Partial<AiConfig>,
+): boolean {
+  if (config.provider !== 'openai_compatible' || !config.model.trim()) return false;
+  return (process.env.IMT_ASSISTANT_TESTED ?? '')
+    .split(',')
+    .map((v) => v.trim())
+    .includes(configKey(config));
 }
 
 export function assistantBudgetProject(db: DB, id: number) {
@@ -67,22 +79,39 @@ export function assistantReady(
     return { ready: false, reason: 'locked' };
   if (!config) {
     if (projectId !== undefined && assistantBudgetProject(db, projectId) !== null) {
-      const disabled = db.prepare(
-        "SELECT 1 FROM project_ai_settings WHERE project_id=? AND api_key<>'' AND assistant_enabled=0",
-      ).get(projectId);
-      if (disabled) return { ready: false, reason: 'off' };
+      const row = db
+        .prepare(
+          'SELECT source,provider,base_url,model,api_key,assistant_enabled FROM project_ai_settings WHERE project_id=?',
+        )
+        .get(projectId) as
+        | {
+            source: string;
+            provider: '' | 'gemini' | 'openai_compatible';
+            base_url: string;
+            model: string;
+            api_key: string;
+            assistant_enabled: number;
+          }
+        | undefined;
+      if (
+        row &&
+        row.source === 'project_key' &&
+        row.api_key &&
+        row.provider &&
+        row.model &&
+        !row.assistant_enabled
+      ) {
+        if (row.provider !== 'openai_compatible') return { ready: false, reason: 'wrong_provider' };
+        if (!isTestedConnection({ provider: row.provider, base_url: row.base_url, model: row.model }))
+          return { ready: false, reason: 'untested_model' };
+        return { ready: false, reason: 'off' };
+      }
     }
     return { ready: false, reason: 'no_key' };
   }
   if (config.provider !== 'openai_compatible') return { ready: false, reason: 'wrong_provider' };
   if (!config.api_key.trim()) return { ready: false, reason: 'no_key' };
-  if (
-    !(process.env.IMT_ASSISTANT_TESTED ?? '')
-      .split(',')
-      .map((v) => v.trim())
-      .includes(configKey(config))
-  )
-    return { ready: false, reason: 'untested_model' };
+  if (!isTestedConnection(config)) return { ready: false, reason: 'untested_model' };
   if (!projectAssistantSettings(db, projectId).enabled) return { ready: false, reason: 'off' };
   return { ready: true, reason: null };
 }

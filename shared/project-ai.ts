@@ -48,6 +48,43 @@ export interface ProjectAiManagerView extends ProjectAiSummary {
   places_key_preview: string;
 }
 
+export type ProjectAssistantReason =
+  | 'locked'
+  | 'wrong_provider'
+  | 'no_key'
+  | 'untested_model'
+  | 'off'
+  | null;
+
+/** HTTP response from GET /api/projects/:projectId/ai for non-Manager members (and View as). */
+export interface ProjectAiMemberResponse extends ProjectAiSummary {
+  ai_ready: boolean;
+  ai_message: string;
+  assistant_ready: boolean;
+}
+
+/** HTTP response from GET/PUT /api/projects/:projectId/ai for Managers (outside View as). */
+export interface ProjectAiManagerResponse extends ProjectAiManagerView {
+  ai_ready: boolean;
+  ai_message: string;
+  assistant_ready: boolean;
+  assistant_tested: boolean;
+  assistant_reason: ProjectAssistantReason;
+  assistant_used_this_month: number;
+  /** Optional plain-English notice returned when a save adjusted a dependent flag (e.g. turning off Assistant). */
+  message?: string;
+}
+
+/** HTTP response from POST /api/projects/:projectId/ai/test. */
+export interface ProjectAiTestResponse {
+  ok: true;
+  provider: 'gemini' | 'openai_compatible';
+  preset: ProviderPreset;
+  model: string;
+  latency_ms: number;
+  checked_at: string;
+}
+
 /** Payload accepted by saveProjectAi. */
 export interface SaveProjectAiInput {
   source: ProjectAiSource;
@@ -65,6 +102,8 @@ export interface SaveProjectAiInput {
   assistant_monthly_tokens?: number;
   agy_reserve_weekly?: number;
   agy_reserve_5h?: number;
+  /** Project's permanent AI ID. Required on PUT /api/projects/:projectId/ai to prevent saving to a replacement project. */
+  ai_uid?: string;
   /** Required optimistic concurrency check against project_ai_settings.revision (0 when never saved). */
   revision: number;
   /** Optional optimistic concurrency check against projects.revision. */

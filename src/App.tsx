@@ -37,6 +37,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Account, Project, User } from '../shared/types';
+import type { ProjectAiMemberResponse } from '../shared/project-ai';
 import type { GuideMode } from '../shared/guides';
 import { auditActionLabel } from '../shared/audit-labels';
 import { shortBuild, type BuildInfo } from '../shared/build';
@@ -88,6 +89,7 @@ import { ProjectSwitcher } from './ProjectSwitcher';
 import { ProjectBadge, ProjectColours } from './ProjectBadge';
 import { ProjectBranding } from './ProjectBranding';
 import './ProjectBranding.css';
+import { ProjectAiHeaderBadge, ProjectAiSettings } from './ProjectAiSettings';
 import { applyPalette } from './palette';
 import { isPaletteShortcut } from './ui/keyboard';
 import { CommandPalette } from './CommandPalette';
@@ -295,7 +297,8 @@ export default function App({
     [deleting, setDeleting] = useState<Project | null>(null);
   const [refresh, setRefresh] = useState(0),
     [notice, setNotice] = useState(''),
-    [waitingCount, setWaitingCount] = useState(0);
+    [waitingCount, setWaitingCount] = useState(0),
+    [projectAi, setProjectAi] = useState<ProjectAiMemberResponse | null>(null);
 
   const mobileTrigger = useRef<HTMLButtonElement>(null);
   const navigation = useRef<HTMLElement>(null);
@@ -376,6 +379,23 @@ export default function App({
   const listKey = `${activeProject?.id}-${effectiveUser.id}-${route.query}-${listVisit}`;
   const assistant = useAssistantOpen(user.id, assistantContext, user.role, !!viewAs);
   const reload = () => setRefresh((value) => value + 1);
+  useEffect(() => {
+    if (!activeProject || !onProjectView) {
+      setProjectAi(null);
+      return;
+    }
+    let cancelled = false;
+    api<ProjectAiMemberResponse>('/projects/' + activeProject.id + '/ai')
+      .then((summary) => {
+        if (!cancelled) setProjectAi(summary);
+      })
+      .catch(() => {
+        if (!cancelled) setProjectAi(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeProject?.id, onProjectView, refresh, viewAs?.id]);
   const fullBuildText = build
     ? [`v${build.version}`, build.sha, build.number && `#${build.number}`, build.time]
         .filter(Boolean)
@@ -969,6 +989,7 @@ export default function App({
             <kbd className="sidebar-kbd-hint">{isMac ? '⌘ K' : 'Ctrl K'}</kbd>
           </TipButton>
           <div className="topbar-right">
+            {activeProject && onProjectView && <ProjectAiHeaderBadge summary={projectAi} compact />}
             <ProjectColours.Provider value={projectColours}>
               {effectiveUser.role !== 'sales' && <AnalysisIndicator key={'analysis:' + effectiveUser.id} />}
               <Notifications key={'notifications:' + effectiveUser.id} refresh={refresh} />
@@ -1133,6 +1154,7 @@ export default function App({
                   <div className="project-meta">
                     <ExternalLink url={activeProject.website} />
                     <span>Created {date(activeProject.created_at)}</span>
+                    <ProjectAiHeaderBadge summary={projectAi} />
                     {effectiveUser.role !== 'sales' && (
                       <Badge value={ready ? 'ready' : 'draft'}>
                         {ready
@@ -1585,6 +1607,14 @@ export default function App({
                 }
               : undefined
           }
+          onAiSaved={
+            editProject && project && effectiveUser.role === 'admin' && !readOnly && !project.archived_at
+              ? () => {
+                  reload();
+                }
+              : undefined
+          }
+          onNotify={setNotice}
           onArchive={
             editProject && project && effectiveUser.role === 'admin' && !project.archived_at
               ? (archived) => {
@@ -1698,6 +1728,8 @@ function ProjectForm({
   project: liveProject,
   canEditWebsiteOpportunity,
   onBrandingSaved,
+  onAiSaved,
+  onNotify,
   onClose,
   onSaved,
   onArchive,
@@ -1706,6 +1738,8 @@ function ProjectForm({
   project?: Project;
   canEditWebsiteOpportunity: boolean;
   onBrandingSaved?: (project: Project) => void;
+  onAiSaved?: () => void;
+  onNotify: (message: string) => void;
   onClose: () => void;
   onSaved: (project: Project) => void;
   /** Administrators only: archives the project so it is hidden and read-only. */
@@ -1718,10 +1752,11 @@ function ProjectForm({
   const [project] = useState(liveProject);
   const [busy, setBusy] = useState(false),
     [brandingBusy, setBrandingBusy] = useState(false),
+    [aiBusy, setAiBusy] = useState(false),
     [archiving, setArchiving] = useState(false),
     [error, setError] = useState('');
   async function archiveProject() {
-    if (!project || !onArchive || busy || archiving || brandingBusy) return;
+    if (!project || !onArchive || busy || archiving || brandingBusy || aiBusy) return;
     setArchiving(true);
     setError('');
     try {
@@ -1737,7 +1772,7 @@ function ProjectForm({
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || archiving || brandingBusy) return;
+    if (busy || archiving || brandingBusy || aiBusy) return;
     const { weak_site_opportunity, ...data } = Object.fromEntries(new FormData(e.currentTarget));
     setBusy(true);
     setError('');
@@ -1760,7 +1795,11 @@ function ProjectForm({
     }
   }
   return (
-    <Modal title={project ? 'Project settings' : 'Create a research project'} onClose={onClose}>
+    <Modal
+      title={project ? 'Project settings' : 'Create a research project'}
+      wide={Boolean(project && onAiSaved)}
+      onClose={onClose}
+    >
       <form onSubmit={submit} className="form-stack">
         <p className="muted">
           Each project has its own training library, qualification rules and leads.
@@ -1814,7 +1853,7 @@ function ProjectForm({
             Cancel
           </button>
           <ActionWithTip id="project.save">
-            <button className="button primary" disabled={busy || archiving || brandingBusy}>
+            <button className="button primary" disabled={busy || archiving || brandingBusy || aiBusy}>
               {busy ? <Spinner /> : project ? 'Save project' : 'Create project'}
             </button>
           </ActionWithTip>
@@ -1825,8 +1864,18 @@ function ProjectForm({
           project={liveProject}
           busy={brandingBusy}
           setBusy={setBrandingBusy}
-          disabled={busy || archiving}
+          disabled={busy || archiving || aiBusy}
           onUpdated={onBrandingSaved}
+        />
+      )}
+      {liveProject && onAiSaved && (
+        <ProjectAiSettings
+          project={liveProject}
+          busy={aiBusy}
+          setBusy={setAiBusy}
+          disabled={busy || archiving || brandingBusy}
+          notify={onNotify}
+          onUpdated={onAiSaved}
         />
       )}
       {(onArchive || onDelete) && <div className="form-stack">
@@ -1840,7 +1889,7 @@ function ProjectForm({
               <button
                 type="button"
                 className="button secondary"
-                disabled={busy || archiving || brandingBusy}
+                disabled={busy || archiving || brandingBusy || aiBusy}
                 onClick={() => void archiveProject()}
               >
                 {archiving ? (
@@ -1862,7 +1911,12 @@ function ProjectForm({
               <p>Removes its companies, training, history, campaigns, sequences and mailbox settings.</p>
             </div>
             <ActionWithTip id="project.delete">
-              <button type="button" className="button secondary" disabled={brandingBusy} onClick={onDelete}>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={brandingBusy || aiBusy}
+                onClick={onDelete}
+              >
                 <Trash2 size={15} aria-hidden="true" />
                 Delete project…
               </button>

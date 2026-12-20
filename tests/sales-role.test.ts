@@ -878,6 +878,7 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
 
     const simpleReads: Array<[string, number]> = [
       ['', 200],
+      ['/ai', 200],
       ['/leads', 200],
       ['/leads/check-duplicate?name=Allowed', 200],
       ['/lead-facets', 200],
@@ -1176,6 +1177,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
 
     const allowlist = new Set([
       'GET ',
+      'GET /ai',
       'GET /logo',
       'GET /leads',
       'GET /leads/check-duplicate',

@@ -1058,6 +1058,21 @@ export const pageHelp = {
     ],
     guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),
   },
+  'project:ai': {
+    title: 'Project AI settings',
+    short: 'Choose this project’s AI source, saved keys, and Assistant access.',
+    what: 'Each project uses either the workspace AI key, its own API key, or an owner-approved AI route. Client projects use only their own API and search keys.',
+    how: [
+      'Copy the Project AI ID when the owner needs to list this project in server settings.',
+      'Choose an allowed AI source, pick a provider and model, and paste the API key when using this project’s own key.',
+      'Save your changes, then run Test connection to check the saved project key.',
+      'For client projects, add search keys for web and local discovery and turn on Assistant chat once the model passes the Assistant test.',
+    ],
+    roles: {
+      admin: 'Only Managers can view key previews, save keys, or test this project’s AI connection.',
+    },
+    guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),
+  },
   'settings:ai': {
     title: 'AI provider, models by task & costs',
     short: 'Connect your AI provider, choose models by task, and review estimated AI costs.',

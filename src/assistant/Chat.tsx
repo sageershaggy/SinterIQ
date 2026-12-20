@@ -10,6 +10,24 @@ import { ThreadList, type Threads } from './ThreadList';
 import { requestKey, type PageContext } from './pageContext';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
+export type AssistantStatusReason =
+  | 'locked'
+  | 'wrong_provider'
+  | 'no_key'
+  | 'untested_model'
+  | 'off'
+  | null;
+
+export function statusFromAssistantResponse(data: {
+  ready: boolean;
+  reason?: AssistantStatusReason;
+}): { state: Status; reason: AssistantStatusReason } {
+  if (data.ready) return { state: 'ready', reason: null };
+  return {
+    state: data.reason === 'off' ? 'off' : 'locked',
+    reason: data.reason ?? null,
+  };
+}
 interface Message {
   id?: number;
   skill?: string;
@@ -51,9 +69,11 @@ export async function settleChat<T>(
 
 export function ChatNotice({
   state,
+  reason,
   retry,
 }: {
   state: Exclude<Status, 'ready'>;
+  reason?: AssistantStatusReason;
   retry: () => void;
 }) {
   if (state === 'loading') return <Spinner text="Loading chat…" />;
@@ -66,13 +86,17 @@ export function ChatNotice({
         </TipButton>
       </Alert>
     );
-  return (
-    <p className="assistant-note">
-      {state === 'viewing'
-        ? 'Chat is unavailable while viewing as someone else.'
-        : 'The assistant is not switched on yet.'}
-    </p>
-  );
+  const message =
+    state === 'viewing'
+      ? 'Chat is unavailable while viewing as someone else.'
+      : reason === 'untested_model'
+        ? 'The assistant is not switched on yet. This model has not passed the Assistant test yet.'
+        : reason === 'wrong_provider'
+          ? 'The assistant is not switched on yet. Assistant chat needs an OpenAI-compatible provider.'
+          : reason === 'no_key'
+            ? 'The assistant is not switched on yet. Add an AI key first.'
+            : 'The assistant is not switched on yet.';
+  return <p className="assistant-note">{message}</p>;
 }
 
 export function Composer({
@@ -457,25 +481,44 @@ function Conversation({
   );
 }
 
-export function Chat({ viewing, ...page }: Page & Draft & { viewing: boolean }) {
-  const [status, setStatus] = useState<Status>(viewing ? 'viewing' : 'loading');
+export function Chat({
+  viewing,
+  refresh = 0,
+  ...page
+}: Page & Draft & { viewing: boolean; refresh?: number }) {
+  const [status, setStatus] = useState<{ state: Status; reason: AssistantStatusReason }>({
+    state: viewing ? 'viewing' : 'loading',
+    reason: null,
+  });
+  const [attempt, setAttempt] = useState(0);
   const projectId = page.context.project_id;
   useEffect(() => {
-    if (status !== 'loading') return;
+    if (viewing) {
+      setStatus({ state: 'viewing', reason: null });
+      return;
+    }
+    setStatus({ state: 'loading', reason: null });
     const controller = new AbortController();
     const { signal } = controller;
     void settleChat(
       signal,
-      api<{ ready: boolean; reason?: string }>(`/projects/${projectId}/assistant/status`, {
-        signal,
-      }),
-      ({ ready, reason }) => setStatus(ready ? 'ready' : reason === 'off' ? 'off' : 'locked'),
-      () => setStatus('failed'),
+      api<{ ready: boolean; reason?: AssistantStatusReason }>(
+        `/projects/${projectId}/assistant/status`,
+        { signal },
+      ),
+      (data) => setStatus(statusFromAssistantResponse(data)),
+      () => setStatus({ state: 'failed', reason: null }),
     );
     return () => controller.abort();
-  }, [projectId, status]);
+  }, [projectId, viewing, refresh, attempt]);
 
   const notice =
-    status === 'ready' ? null : <ChatNotice state={status} retry={() => setStatus('loading')} />;
+    status.state === 'ready' ? null : (
+      <ChatNotice
+        state={status.state}
+        reason={status.reason}
+        retry={() => setAttempt((n) => n + 1)}
+      />
+    );
   return <Conversation key={page.context.company_id} notice={notice} {...page} />;
 }

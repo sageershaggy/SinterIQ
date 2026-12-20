@@ -346,7 +346,9 @@ export function LeadDiscovery({
             <span className="discovery-mode-desc">Find active companies with websites</span>
             {caps && (
               <span className="discovery-mode-quota">
-                {caps.tavily.usage.used}/{caps.tavily.usage.cap || '∞'} web searches this month
+                {caps.tavily.usage.cap > 0
+                  ? `${caps.tavily.usage.used}/${caps.tavily.usage.cap} web searches this month`
+                  : `${caps.tavily.usage.used} web searches this month`}
               </span>
             )}
           </TipButton>
@@ -372,8 +374,9 @@ export function LeadDiscovery({
             </span>
             {caps && (
               <span className="discovery-mode-quota">
-                {caps.google_places.usage.used}/{caps.google_places.usage.cap || '∞'} business
-                lookups this month
+                {caps.google_places.usage.cap > 0
+                  ? `${caps.google_places.usage.used}/${caps.google_places.usage.cap} business lookups this month`
+                  : `${caps.google_places.usage.used} business lookups this month`}
               </span>
             )}
           </TipButton>
@@ -785,8 +788,10 @@ export function LeadDiscovery({
               {preview.credits_used
                 ? ` · ${preview.credits_used} ${preview.provider === 'tavily' ? (preview.credits_used === 1 ? 'search credit' : 'search credits') : (preview.credits_used === 1 ? 'lookup' : 'lookups')} used`
                 : ''}
-              {preview.usage && preview.usage.cap > 0
-                ? ` (${preview.usage.used}/${preview.usage.cap} this month)`
+              {preview.usage
+                ? preview.usage.cap > 0
+                  ? ` (${preview.usage.used}/${preview.usage.cap} this month)`
+                  : ` (${preview.usage.used} this month)`
                 : ''}
               {preview.filtered_out_with_website
                 ? ` · Filtered out ${preview.filtered_out_with_website} companies that already have a website`

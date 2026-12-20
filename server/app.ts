@@ -129,6 +129,7 @@ import {
   recordStatus,
   type ListModels,
 } from './ai-settings';
+import { installProjectAiRoutes } from './project-ai-routes';
 import { cleanKey, presetInfo, providerPresetIds } from '../shared/ai-providers';
 import { getJevKey, installJevSettings } from './jev';
 import {
@@ -1060,6 +1061,7 @@ export function createApp(options: {
     list: traceModels(options.listModels || listModels),
     limit: expensiveLimit,
   });
+  installProjectAiRoutes(app, { db, secrets, getProject, generate: callAi, clock, limit: expensiveLimit });
   // Fast decisions (TypeSafe Jev): its own budget, since one call is a fraction of a cent and a
   // second, and screening a page of leads must not use up the detailed qualification's budget.
   const decisionLimit = rateLimit({

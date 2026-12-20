@@ -6,4 +6,5 @@ export interface SetupState {
   next_key: SetupKey | null;
   auto_open: boolean;
   project_id: number | null;
+  training_ai_ready?: boolean;
 }

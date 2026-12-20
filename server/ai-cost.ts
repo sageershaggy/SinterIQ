@@ -10,7 +10,7 @@ import {
 import { addFundingColumn } from './ai-usage-schema';
 import { cleanKey } from '../shared/ai-providers';
 import type { AiTaskId } from '../shared/ai-tasks';
-import { assertSafeModel } from './ai-model';
+import { assertSafeModel, containsCredential, envCredentials } from './ai-model';
 import { HttpError } from './validation';
 import { withFeature } from './operations';
 import { guardGeneration } from './limits';
@@ -78,7 +78,19 @@ export interface MeteredGenerateContext {
 
 // Direct entries (including manual costs) have no provider config. Check the live
 // saved key too, without keeping a decrypted credential between calls.
-const matchesSavedKey = new WeakMap<DB, (model: string) => boolean>();
+const matchesSavedKey = new WeakMap<DB, (candidate: string) => boolean>();
+
+/**
+ * Checks whether a candidate string (such as a model name or custom endpoint address)
+ * matches or embeds any workspace credential (environment or saved) or any project's
+ * saved credential. Decrypts each stored key individually so a damaged key never breaks
+ * checks for other keys.
+ */
+export function containsSavedCredential(db: DB, candidate: string): boolean {
+  if (!candidate) return false;
+  if (containsCredential(candidate, envCredentials())) return true;
+  return Boolean(matchesSavedKey.get(db)?.(candidate));
+}
 
 export function assertUsageModel(
   db: DB,
@@ -94,35 +106,62 @@ export function assertUsageModel(
   } else if (/^agy\//i.test(model.trim())) {
     throw new HttpError(400, 'Model names starting with agy/ are reserved.');
   }
-  if (matchesSavedKey.get(db)?.(model)) throw new HttpError(400, 'Enter a valid model name.');
+  if (containsSavedCredential(db, model)) throw new HttpError(400, 'Enter a valid model name.');
 }
 
 export function installAiCostSchema(db: DB, secrets?: Secrets) {
   if (secrets) {
-    const key = db.prepare("SELECT value FROM settings WHERE key='api_key'").pluck();
-    matchesSavedKey.set(db, (model) => {
-      const cleaned = cleanKey(model);
+    const workspaceKeys = db.prepare(
+      "SELECT value FROM settings WHERE key IN ('api_key','jev_api_key','tavily_api_key','google_places_api_key') AND value <> ''",
+    );
+    matchesSavedKey.set(db, (candidate) => {
+      const cleaned = cleanKey(candidate);
       if (!cleaned) return false;
-      const saved = key.get();
-      if (typeof saved === 'string' && saved) {
+      const savedWorkspace: string[] = [];
+      for (const row of workspaceKeys.all() as Array<{ value: string }>) {
+        if (!row.value) continue;
         try {
-          if (cleaned === cleanKey(secrets.decrypt(saved))) return true;
+          const decrypted = secrets.decrypt(row.value);
+          if (decrypted) savedWorkspace.push(decrypted);
         } catch {
           // A damaged workspace key must not disable metering across projects.
         }
       }
+      if (savedWorkspace.length && containsCredential(candidate, savedWorkspace)) return true;
+
       const hasProjectAi = db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_ai_settings'")
         .get();
       if (!hasProjectAi) return false;
       const fp = secrets.fingerprint(cleaned);
-      return Boolean(
+      if (
         db
           .prepare(
             'SELECT 1 FROM project_ai_settings WHERE api_key_fp=? OR tavily_key_fp=? OR places_key_fp=? LIMIT 1',
           )
-          .get(fp, fp, fp),
-      );
+          .get(fp, fp, fp)
+      ) {
+        return true;
+      }
+      const projectRows = db
+        .prepare(
+          "SELECT api_key, tavily_key, places_key FROM project_ai_settings WHERE api_key <> '' OR tavily_key <> '' OR places_key <> ''",
+        )
+        .all() as Array<{ api_key: string; tavily_key: string; places_key: string }>;
+      for (const row of projectRows) {
+        const rowCreds: string[] = [];
+        for (const enc of [row.api_key, row.tavily_key, row.places_key]) {
+          if (!enc) continue;
+          try {
+            const decrypted = secrets.decrypt(enc);
+            if (decrypted) rowCreds.push(decrypted);
+          } catch {
+            // A damaged key in one project must not disable metering in another.
+          }
+        }
+        if (rowCreds.length && containsCredential(candidate, rowCreds)) return true;
+      }
+      return false;
     });
   }
   db.exec(`

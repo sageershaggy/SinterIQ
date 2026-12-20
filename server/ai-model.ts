@@ -1,8 +1,47 @@
 import { z } from 'zod';
-import { presetsForKey } from '../shared/ai-providers';
+import { cleanKey, presetsForKey } from '../shared/ai-providers';
 import { aiTaskModelPattern } from '../shared/ai-tasks';
 import { isDecisionsModel } from './decisions';
 import { HttpError } from './validation';
+
+export const MIN_CREDENTIAL_SUBSTRING_LEN = 8;
+
+/**
+ * Checks whether a candidate string (such as a model ID or endpoint URL) equals or embeds any
+ * supplied credential, including after whitespace stripping or URL-decoding.
+ */
+export function containsCredential(
+  candidate: string,
+  credentials: readonly string[],
+): boolean {
+  if (!candidate) return false;
+  const cleanedCandidate = cleanKey(candidate);
+  const lowerCandidate = candidate.toLowerCase();
+  const lowerCleaned = cleanedCandidate.toLowerCase();
+  let decodedLower = lowerCandidate;
+  try {
+    decodedLower = decodeURIComponent(candidate).toLowerCase();
+  } catch {
+    // Malformed percent-encoding: compare raw string only.
+  }
+  for (const rawCred of credentials) {
+    if (!rawCred) continue;
+    const cred = cleanKey(rawCred);
+    if (!cred) continue;
+    if (candidate === rawCred || cleanedCandidate === cred) return true;
+    if (cred.length >= MIN_CREDENTIAL_SUBSTRING_LEN) {
+      const lowerCred = cred.toLowerCase();
+      if (
+        lowerCandidate.includes(lowerCred) ||
+        lowerCleaned.includes(lowerCred) ||
+        decodedLower.includes(lowerCred)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 // Validate before dispatch and metering. Never truncate or echo a rejected identifier.
 const identifier = z
@@ -12,13 +51,19 @@ const identifier = z
   .refine((id) => !id.includes('://') && !presetsForKey(id).length && !/^sk-/i.test(id));
 export const taskModel = identifier.refine((id) => !isDecisionsModel(id));
 
+export function envCredentials(): string[] {
+  return [
+    process.env.GEMINI_API_KEY ?? '',
+    process.env.LLM_API_KEY ?? '',
+    process.env.OPENAI_API_KEY ?? '',
+    process.env.OPENROUTER_API_KEY ?? '',
+    process.env.TAVILY_API_KEY ?? '',
+    process.env.GOOGLE_PLACES_API_KEY ?? '',
+  ];
+}
+
 function matchesKey(model: string, keys: string[]) {
-  return (
-    keys.includes(model) ||
-    model === process.env.GEMINI_API_KEY ||
-    model === process.env.LLM_API_KEY ||
-    model === process.env.OPENAI_API_KEY
-  );
+  return containsCredential(model, [...keys, ...envCredentials()]);
 }
 
 /**

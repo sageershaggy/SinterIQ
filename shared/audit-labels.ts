@@ -17,6 +17,7 @@ export const auditActionLabels: Readonly<Record<string, string>> = {
   'view_as.ended': 'Stopped viewing as another person',
   'project.created': 'Project created',
   'project.updated': 'Project settings changed',
+  'project.ai_settings_updated': 'Project AI settings changed',
   'project.archived': 'Project archived',
   'project.restored': 'Project restored',
   'project.deleted': 'Project deleted',

@@ -11,6 +11,18 @@ test('run-time checks still refuse a pasted credential or the saved key as a mod
   for (const id of ['sk-or-v1-abcdef', 'Bearer abc', 'AIzaSyA1234567890abcdefghijklmnopqrstu'])
     assert.throws(() => assertSafeModel(id), /valid model/, id);
   assert.throws(() => assertSafeModel('my-secret-key-value', 'my-secret-key-value'), /valid model/);
+  assert.throws(
+    () => assertSafeModel('custom/my-secret-key-value-v1', 'my-secret-key-value'),
+    /valid model/,
+  );
+  assert.throws(
+    () =>
+      assertSafeModel(
+        'custom/' + encodeURIComponent('my-secret+key/value') + '-v1',
+        'my-secret+key/value',
+      ),
+    /valid model/,
+  );
   assert.throws(() => assertSafeModel('has space'), /valid model/);
   assert.throws(() => assertSafeModel(''), /valid model/);
 });
