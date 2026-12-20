@@ -9,7 +9,7 @@ import {
 import { plannerDefaults } from '../shared/cost-planner';
 import { aiProviderIdentity, getAiConfig, type AiConfig } from './ai';
 import { assertTaskModel } from './ai-model';
-import { assistantUsageSql, computeCostMicros, getAiPriceTable } from './ai-cost';
+import { assistantUsageSql, checkModelCredentials, computeCostMicros, getAiPriceTable } from './ai-cost';
 import {
   defaultTasks,
   providerBinding,
@@ -228,8 +228,11 @@ export function installAiTaskSettings(app: Express, db: DB, secrets: Secrets) {
         const before = settings(db, config);
         if (revision !== before.revision)
           throw new HttpError(409, 'AI task settings changed. Reload before saving.');
-        for (const model of Object.values(tasks))
-          if (model !== null) assertTaskModel(model, config.api_key);
+        for (const model of Object.values(tasks)) {
+          if (model === null) continue;
+          assertTaskModel(model, config.api_key);
+          checkModelCredentials(db, model);
+        }
         save(db, config, req.user.name, before, tasks);
         return settings(db, config);
       })

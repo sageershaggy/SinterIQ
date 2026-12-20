@@ -38,6 +38,8 @@ export async function publicRequest(
 }
 type RequestOptions = {
   signal?: AbortSignal;
+  /** Synchronous authorization after DNS, immediately before opening each pinned request. */
+  beforeOpen?: () => void;
   method?: 'GET' | 'POST';
   headers?: Record<string, string>;
   body?: string;
@@ -90,6 +92,8 @@ async function openPinned(url: URL, options: RequestOptions): Promise<http.Incom
   if (!records.length || records.some((r) => !isPublicIp(r.address)))
     throw new HttpError(400, 'The website resolves to a private or reserved network.');
   const address = records.find((r) => r.family === 4) || records[0];
+  options.beforeOpen?.();
+  signal?.throwIfAborted();
   const timerSignal = AbortSignal.timeout(withinDeadline(options.timeout ?? 2_147_483_647));
   return new Promise((resolve, reject) => {
     const request = (url.protocol === 'https:' ? https : http).request(

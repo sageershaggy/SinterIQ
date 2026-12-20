@@ -31,7 +31,10 @@ import {
 } from './project-ai';
 import { HttpError, positiveId } from './validation';
 
-const testBodySchema = z.object({}).strict();
+const testBodySchema = z.object({
+  ai_uid: z.string().trim().min(1).max(64),
+  revision: z.number().int().nonnegative(),
+}).strict();
 
 interface ProjectAiRoutesDeps {
   db: DB;
@@ -344,8 +347,13 @@ export function installProjectAiRoutes(app: Express, deps: ProjectAiRoutesDeps) 
     if (project.archived_at) {
       throw new HttpError(409, 'This project is archived. Restore it first.');
     }
-    testBodySchema.parse(req.body ?? {});
-    const route = routeForDispatch(db, secrets, 'qualification', project.id, 'qualification');
+    const input = testBodySchema.parse(req.body);
+    const route = db.transaction(() => {
+      const current = readProjectAi(db, secrets, project.id);
+      if (input.ai_uid !== current.ai_uid || input.revision !== current.revision)
+        throw new HttpError(409, 'Project AI settings changed. Refresh before testing.');
+      return routeForDispatch(db, secrets, 'qualification', project.id, 'qualification');
+    })();
     if (route.kind !== 'api' || route.funding !== 'project') {
       throw new AiUnavailable(
         'no_project_key',

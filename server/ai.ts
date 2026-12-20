@@ -1,5 +1,5 @@
 import { generateAgy } from './agy';
-import { guardConfig, contextOf, setActualModel, type DispatchOp } from './ai-dispatch';
+import { guardConfig, contextOf, dispatchRequestOptions, setActualModel, type DispatchOp } from './ai-dispatch';
 import { assertUsageModel } from './ai-cost';
 import { staticInstruction } from './inspection-prompts';
 import { assertSafeModel } from './ai-model';
@@ -204,11 +204,18 @@ export async function generate(
     cache: unknown,
     thinking: unknown,
   ) => {
+    let modelError: HttpError | undefined;
     if (typeof name === 'string' && name) {
-      const ctx = contextOf(config);
-      if (ctx) assertUsageModel(ctx.db, name, config.api_key);
-      else assertSafeModel(name, config.api_key);
-      model = name;
+      try {
+        const ctx = contextOf(config);
+        if (ctx) assertUsageModel(ctx.db, name, config.api_key);
+        else assertSafeModel(name, config.api_key);
+        model = name;
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        // A billed response still settles against the requested model before rejection.
+        modelError = error;
+      }
     }
     setActualModel(config, model);
     const extras = {
@@ -227,6 +234,7 @@ export async function generate(
       reported = { input, output, ...extras };
       options.onUsage?.({ model, input_tokens: input, output_tokens: output, ...extras });
     }
+    if (modelError) throw modelError;
   };
   assertSafeModel(config.model, config.api_key);
   if (!config.api_key)
@@ -238,6 +246,7 @@ export async function generate(
         apiKey: config.api_key,
         // The SDK has no admission hook for automatic retries.
         httpOptions: {
+          baseUrl: 'https://generativelanguage.googleapis.com',
           timeout: 90000,
           retryOptions: { attempts: 1 },
         },
@@ -248,6 +257,7 @@ export async function generate(
           model: config.model,
           contents: JSON.stringify(input),
           config: {
+            abortSignal: contextOf(config)?.jobToken?.signal,
             systemInstruction: system,
             responseMimeType: 'application/json',
             temperature: options.temperature ?? 0.1,
@@ -287,6 +297,7 @@ export async function generate(
       const post = () => {
         guardConfig(config);
         return request(endpoint, {
+          ...dispatchRequestOptions(contextOf(config)),
           method: 'POST',
           timeout: 90000,
           maxBytes: 1_000_000,
@@ -344,6 +355,7 @@ export async function generate(
     return { data: parseJson(output), model, usage: reported };
   } catch (error) {
     if (error instanceof HttpError) throw error;
+    if (contextOf(config)?.jobToken?.cancelled) guardConfig(config);
     const errObj = error as { code?: string; name?: string; message?: string; status?: number };
     const errName = errObj?.name || '';
     const errCode = errObj?.code || '';

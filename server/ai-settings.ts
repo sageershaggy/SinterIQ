@@ -1,9 +1,11 @@
-import { beforeAttempt, dispatchContext, type DispatchContext } from './ai-dispatch';
+import { beforeAttempt, dispatchContext, dispatchRequestOptions, type DispatchContext } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { hash, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { getAiConfig, type AiConfig } from './ai';
+import { containsSavedCredential } from './ai-cost';
+import { containsCredential } from './ai-model';
 import { checkedUrl, publicRequest } from './network';
 import { HttpError } from './validation';
 import {
@@ -39,6 +41,15 @@ export function assertProviderBase(base_url: string) {
   return url.href.replace(/\/$/, '');
 }
 
+export function workspaceProviderBase(db: DB, raw: string, typedKey: string) {
+  const base = assertProviderBase(raw);
+  for (const address of new Set([raw, base])) {
+    if (containsSavedCredential(db, address) || containsCredential(address, [typedKey]))
+      throw new HttpError(400, "That address contains a saved key. Use the provider's plain address.");
+  }
+  return base;
+}
+
 /**
  * Asks the provider which models this key may use. The key travels only to the provider's own
  * public HTTPS host, through the same pinned public request as every other outbound call, and a
@@ -51,6 +62,7 @@ export const listModels: ListModels = async ({ provider, base_url, api_key, disp
     : assertProviderBase(base_url) + '/models';
   beforeAttempt(dispatch);
   const response = await publicRequest(endpoint, {
+    ...dispatchRequestOptions(dispatch),
     headers: gemini ? { 'x-goog-api-key': api_key } : { Authorization: 'Bearer ' + api_key },
     timeout: 15000,
     maxBytes: 6_000_000,
@@ -221,13 +233,19 @@ export function installAiSettings(
     if (typed) {
       const candidates = input.preset ? [input.preset] : presetsForKey(typed);
       if (!candidates.length) throw new HttpError(422, unrecognisedKeyMessage(typed));
-      res.json(await detectProvider(guarded, typed, candidates, input.base_url));
+      const base = candidates.includes('custom')
+        ? workspaceProviderBase(db, input.base_url ?? '', typed)
+        : undefined;
+      res.json(await detectProvider(guarded, typed, candidates, base));
       return;
     }
     const saved = getAiConfig(db, secrets);
     if (!saved.api_key) throw new HttpError(400, 'Paste an API key first.');
     if (input.preset && input.preset !== saved.preset)
       throw new HttpError(400, 'Paste the key for this provider: the saved key belongs to another.');
-    res.json(await detectProvider(guarded, saved.api_key, [saved.preset], saved.base_url));
+    const base = saved.preset === 'custom'
+      ? workspaceProviderBase(db, saved.base_url, saved.api_key)
+      : saved.base_url;
+    res.json(await detectProvider(guarded, saved.api_key, [saved.preset], base));
   });
 }

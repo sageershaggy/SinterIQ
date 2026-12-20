@@ -1,6 +1,6 @@
-import { readProjectAiSecrets, UNREADABLE_PROJECT_AI_KEY_MESSAGE } from '../server/project-ai';
+import { checkResolvedClientKeys, readProjectAiSecrets, UNREADABLE_PROJECT_AI_KEY_MESSAGE } from '../server/project-ai';
 import { AiUnavailable, guardConfig } from '../server/ai-dispatch';
-import { aiSuspended } from '../server/funding';
+import { aiSuspended, isInHouse } from '../server/funding';
 import { readTaskModels } from '../server/ai-task-config';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -522,8 +522,8 @@ export function resolveAssistantOverride(db: DB, config: AiConfig): AiConfig {
   return { ...config, model: readTaskModels(db, config).tasks.assistant ?? config.model };
 }
 
-const selectedProject = new WeakMap<AiConfig, { uid: string; dir: string; revision: number }>();
-export function localConfig(dir: string, uid?: string): AiConfig {
+const selectedProject = new WeakMap<AiConfig, { uid: string; dir: string; revision: number; client: boolean }>();
+export function localConfig(dir: string, uid?: string, requireClientKey = false): AiConfig {
   const db = new Database(path.join(dir, 'innovista.db'), { readonly: true });
   try {
     return db.transaction(() => {
@@ -533,7 +533,11 @@ export function localConfig(dir: string, uid?: string): AiConfig {
           .pluck()
           .get(uid);
         if (typeof id !== 'number') throw new Error('Project unavailable.');
-        const { row, api_key, unreadable } = readProjectAiSecrets(db, secretStore(dir), id);
+        const secrets = secretStore(dir);
+        const { row, api_key, unreadable } = readProjectAiSecrets(db, secrets, id);
+        // The disposable evaluation workspace temporarily runs in workspace mode.
+        const client = requireClientKey || !isInHouse({ ai_uid: uid });
+        if (client) checkResolvedClientKeys(db, secrets, api_key);
         if (unreadable.api_key) throw new Error(UNREADABLE_PROJECT_AI_KEY_MESSAGE);
         if (!api_key || !row?.provider || !row.preset || !row.model || row.source !== 'project_key')
           throw new Error('Incomplete project provider settings.');
@@ -545,7 +549,7 @@ export function localConfig(dir: string, uid?: string): AiConfig {
           source: 'project',
           api_key,
         };
-        selectedProject.set(project, { uid, dir, revision: row.revision });
+        selectedProject.set(project, { uid, dir, revision: row.revision, client });
         return project;
       }
       // source describes the key alone. Never pair it with an environment fallback.
@@ -1586,7 +1590,7 @@ export async function evaluate(
     if (selected) {
       let live: AiConfig;
       try {
-        live = localConfig(selected.dir, selected.uid);
+        live = localConfig(selected.dir, selected.uid, selected.client);
       } catch {
         throw new AiUnavailable('settings_changed');
       }

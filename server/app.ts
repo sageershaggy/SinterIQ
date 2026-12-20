@@ -126,7 +126,7 @@ import {
   type GenerationConfig,
 } from './ai';
 import {
-  assertProviderBase,
+  workspaceProviderBase,
   installAiSettings,
   listModels,
   readStatus,
@@ -213,7 +213,7 @@ import {
   type GooglePlacesSearchFn,
 } from './google-places';
 import { installApiUsageRoutes, canSpendWithinCap, withApiReservation } from './api-usage';
-import { computeCostMicros, getAiPriceTable, costByFeatureSince, meteredGenerate, qualificationUsage } from './ai-cost';
+import { checkModelCredentials, computeCostMicros, getAiPriceTable, costByFeatureSince, meteredGenerate, qualificationUsage } from './ai-cost';
 import { installAiCostRoutes } from './ai-cost-routes';
 import { installApolloIndex } from './apollo-index';
 import {
@@ -3829,14 +3829,15 @@ export function createApp(options: {
           ? input.preset
           : presetForBase(input.base_url);
     // A listed provider always uses its own endpoint; only "Other" takes a typed base URL.
+    const api_key = cleanKey(input.api_key);
     const base_url =
       input.provider === 'gemini'
         ? current.base_url
         : preset === 'custom'
-          ? assertProviderBase(input.base_url)
+          ? workspaceProviderBase(db, input.base_url, api_key)
           : presetInfo(preset).base_url;
-    const api_key = cleanKey(input.api_key);
     assertSafeModel(input.model, current.api_key, api_key);
+    checkModelCredentials(db, input.model);
     if (
       current.api_key &&
       !api_key &&
@@ -3908,6 +3909,7 @@ export function createApp(options: {
         : current.api_key;
     if (useDecisions) assertDecisionModel(model, current.api_key, api_key);
     else assertSafeModel(model, current.api_key, api_key);
+    checkModelCredentials(db, model);
     if (!api_key && !(useDecisions ? options.createDecision : options.generate))
       throw new HttpError(
         400,
@@ -3932,7 +3934,7 @@ export function createApp(options: {
       });
       return;
     }
-    if (provider === 'openai_compatible') assertProviderBase(base_url);
+    if (provider === 'openai_compatible') workspaceProviderBase(db, base_url, api_key);
     // The saved key only ever goes to the provider and endpoint it was saved for.
     if (
       !input.api_key &&

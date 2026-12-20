@@ -1127,7 +1127,7 @@ export function ProjectAiSettings({
     try {
       const result = await api<ProjectAiTestResponse>(`/projects/${project.id}/ai/test`, {
         method: 'POST',
-        body: json({}),
+        body: json({ ai_uid: data.ai_uid, revision: data.revision }),
       });
       setTestState({ state: 'ok', result });
       notify(`Connected to ${presetInfo(result.preset).label} · ${result.model}.`);

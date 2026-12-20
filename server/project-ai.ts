@@ -21,6 +21,8 @@ import type { User } from '../shared/types';
 import { presetForBase } from './ai';
 import { assertUsageModel, containsSavedCredential } from './ai-cost';
 import { containsCredential, MIN_CREDENTIAL_SUBSTRING_LEN } from './ai-model';
+import { envCredentials, savedWorkspaceKeys } from './ai-credentials';
+import { AiUnavailable } from './ai-dispatch';
 import { assertProviderBase } from './ai-settings';
 import { isTestedConnection } from './assistant/settings';
 import { audit, now, type DB, type Secrets } from './database';
@@ -139,6 +141,18 @@ function loadRow(db: DB, projectId: number): ProjectAiSettingsRow | undefined {
 
 export const UNREADABLE_PROJECT_AI_KEY_MESSAGE =
   "This project's saved AI key can't be read. Paste it again in Project settings.";
+
+const workspaceKeyMessage = "That key is Innovista's own key. Use the client's key.";
+
+function workspaceKeyMatcher(db: DB, secrets: Secrets) {
+  const keys = [...envCredentials(), ...savedWorkspaceKeys(db, secrets)];
+  return (candidate: string) => containsCredential(candidate, keys);
+}
+
+export function checkResolvedClientKeys(db: DB, secrets: Secrets, ...keys: string[]) {
+  if (keys.some(workspaceKeyMatcher(db, secrets)))
+    throw new AiUnavailable('no_project_key', workspaceKeyMessage);
+}
 
 function tryDecryptKey(
   secrets: Secrets,
@@ -431,7 +445,9 @@ export function saveProjectAi(
       const typedApiKey = cleanKey(input.api_key ?? '');
       const typedTavilyKey = cleanKey(input.tavily_key ?? '');
       const typedPlacesKey = cleanKey(input.places_key ?? '');
+      const containsWorkspaceKey = isInHouse(project) ? () => false : workspaceKeyMatcher(db, secrets);
       for (const typed of [typedApiKey, typedTavilyKey, typedPlacesKey]) {
+        if (containsWorkspaceKey(typed)) throw new HttpError(400, workspaceKeyMessage);
         if (typed && typed.length < MIN_CREDENTIAL_SUBSTRING_LEN * 2)
           throw new HttpError(400, 'That key looks too short. Paste the full key.');
       }
@@ -544,6 +560,9 @@ export function saveProjectAi(
         nextPlacesFp = existing.places_key_fp || secrets.fingerprint(cleanKey(nextPlacesKey));
         placesKeyState = 'kept';
       }
+
+      if ([nextApiKey, nextTavilyKey, nextPlacesKey].some(containsWorkspaceKey))
+        throw new HttpError(400, workspaceKeyMessage);
 
       const nextModel = input.model !== undefined ? input.model : (existing?.model ?? '');
 

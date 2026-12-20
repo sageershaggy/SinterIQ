@@ -1,4 +1,4 @@
-import { readProjectAiSecrets, UNREADABLE_PROJECT_AI_KEY_MESSAGE } from './project-ai';
+import { checkResolvedClientKeys, readProjectAiSecrets, UNREADABLE_PROJECT_AI_KEY_MESSAGE } from './project-ai';
 import {
   AiUnavailable,
   bindConfig,
@@ -116,6 +116,7 @@ export function routeForDispatch(
   if (projectFunded) {
     if (projectId === null) throw new AiUnavailable('not_allowed');
     const { row, api_key, unreadable } = readProjectAiSecrets(db, secrets, projectId);
+    if (!ctx.inHouse) checkResolvedClientKeys(db, secrets, api_key);
     if (unreadable.api_key)
       throw new AiUnavailable('no_project_key', UNREADABLE_PROJECT_AI_KEY_MESSAGE);
     if (!row?.provider || !row.preset || !api_key || !row.model)

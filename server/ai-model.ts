@@ -2,7 +2,10 @@ import { z } from 'zod';
 import { cleanKey, presetsForKey } from '../shared/ai-providers';
 import { aiTaskModelPattern } from '../shared/ai-tasks';
 import { isDecisionsModel } from './decisions';
+import { envCredentials } from './ai-credentials';
 import { HttpError } from './validation';
+
+export { envCredentials };
 
 export const MIN_CREDENTIAL_SUBSTRING_LEN = 8;
 
@@ -13,6 +16,7 @@ export const MIN_CREDENTIAL_SUBSTRING_LEN = 8;
 export function containsCredential(
   candidate: string,
   credentials: readonly string[],
+  minSubstringLength = MIN_CREDENTIAL_SUBSTRING_LEN,
 ): boolean {
   if (!candidate) return false;
   const cleanedCandidate = cleanKey(candidate);
@@ -29,7 +33,7 @@ export function containsCredential(
     const cred = cleanKey(rawCred);
     if (!cred) continue;
     if (candidate === rawCred || cleanedCandidate === cred) return true;
-    if (cred.length >= MIN_CREDENTIAL_SUBSTRING_LEN) {
+    if (cred.length >= minSubstringLength) {
       const lowerCred = cred.toLowerCase();
       if (
         lowerCandidate.includes(lowerCred) ||
@@ -50,17 +54,6 @@ const identifier = z
   .max(120)
   .refine((id) => !id.includes('://') && !presetsForKey(id).length && !/^sk-/i.test(id));
 export const taskModel = identifier.refine((id) => !isDecisionsModel(id));
-
-export function envCredentials(): string[] {
-  return [
-    process.env.GEMINI_API_KEY ?? '',
-    process.env.LLM_API_KEY ?? '',
-    process.env.OPENAI_API_KEY ?? '',
-    process.env.OPENROUTER_API_KEY ?? '',
-    process.env.TAVILY_API_KEY ?? '',
-    process.env.GOOGLE_PLACES_API_KEY ?? '',
-  ];
-}
 
 function matchesKey(model: string, keys: string[]) {
   return containsCredential(model, [...keys, ...envCredentials()]);

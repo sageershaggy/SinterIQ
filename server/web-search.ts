@@ -1,4 +1,4 @@
-import { beforeWorkspaceOnlyAttempt, type DispatchContext } from './ai-dispatch';
+import { beforeWorkspaceOnlyAttempt, dispatchRequestOptions, type DispatchContext } from './ai-dispatch';
 import { traceProviderUsage } from './operations';
 import { publicRequest } from './network';
 import { HttpError, providerConnectionError, providerErrorCode, providerFailure } from './validation';
@@ -79,6 +79,7 @@ export function createWebSearch(request: typeof publicRequest = publicRequest): 
     if (!apiKey) throw new HttpError(409, 'Web search needs an OpenRouter key.');
     beforeWorkspaceOnlyAttempt(dispatch);
     const response = await request(searchEndpoint, {
+      ...dispatchRequestOptions(dispatch),
       method: 'POST',
       followRedirects: false,
       timeout: 45000,

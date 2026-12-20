@@ -10,7 +10,8 @@ import {
 import { addFundingColumn } from './ai-usage-schema';
 import { cleanKey } from '../shared/ai-providers';
 import type { AiTaskId } from '../shared/ai-tasks';
-import { assertSafeModel, containsCredential, envCredentials } from './ai-model';
+import { assertSafeModel, containsCredential } from './ai-model';
+import { envCredentials, savedWorkspaceKeys } from './ai-credentials';
 import { HttpError } from './validation';
 import { withFeature } from './operations';
 import { guardGeneration } from './limits';
@@ -92,6 +93,10 @@ export function containsSavedCredential(db: DB, candidate: string): boolean {
   return Boolean(matchesSavedKey.get(db)?.(candidate));
 }
 
+export function checkModelCredentials(db: DB, model: string) {
+  if (containsSavedCredential(db, model)) throw new HttpError(400, 'Enter a valid model name.');
+}
+
 export function assertUsageModel(
   db: DB,
   model: string,
@@ -106,28 +111,15 @@ export function assertUsageModel(
   } else if (/^agy\//i.test(model.trim())) {
     throw new HttpError(400, 'Model names starting with agy/ are reserved.');
   }
-  if (containsSavedCredential(db, model)) throw new HttpError(400, 'Enter a valid model name.');
+  checkModelCredentials(db, model);
 }
 
 export function installAiCostSchema(db: DB, secrets?: Secrets) {
   if (secrets) {
-    const workspaceKeys = db.prepare(
-      "SELECT value FROM settings WHERE key IN ('api_key','jev_api_key','tavily_api_key','google_places_api_key') AND value <> ''",
-    );
     matchesSavedKey.set(db, (candidate) => {
       const cleaned = cleanKey(candidate);
       if (!cleaned) return false;
-      const savedWorkspace: string[] = [];
-      for (const row of workspaceKeys.all() as Array<{ value: string }>) {
-        if (!row.value) continue;
-        try {
-          const decrypted = secrets.decrypt(row.value);
-          if (decrypted) savedWorkspace.push(decrypted);
-        } catch {
-          // A damaged workspace key must not disable metering across projects.
-        }
-      }
-      if (savedWorkspace.length && containsCredential(candidate, savedWorkspace)) return true;
+      if (containsCredential(candidate, savedWorkspaceKeys(db, secrets))) return true;
 
       const hasProjectAi = db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_ai_settings'")
@@ -287,7 +279,7 @@ export function getSavedAiPriceTable(db: DB): AiPriceTable {
 
 export function saveAiPriceTable(db: DB, prices: AiPriceTable): void {
   for (const model of Object.keys(prices)) {
-    if (/^agy\//i.test(model.trim()) || matchesSavedKey.get(db)?.(model))
+    if (/^agy\//i.test(model.trim()) || containsSavedCredential(db, model))
       throw new HttpError(400, 'Enter a valid model name.');
   }
   db.prepare(

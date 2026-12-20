@@ -1,7 +1,11 @@
 import { generate } from '../server/ai';
 import { guardGeneration, installLimits } from '../server/limits';
 import { searchGooglePlaces } from '../server/google-places';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import dns from 'node:dns/promises';
+import https from 'node:https';
+import { publicRequest } from '../server/network';
+import { budgetedQualification } from '../server/qualification-limits';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -9,6 +13,101 @@ import path from 'node:path';
 import { openDatabase, now } from '../server/database';
 import { routeForDispatch, resolveProjectAi } from '../server/ai-task-config';
 import { AiUnavailable, guardDispatch, jobToken } from '../server/ai-dispatch';
+
+function providerFixture(t: TestContext) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-dispatch-'));
+  const { db, secrets } = openDatabase(dir);
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ['IMT_FUNDING_MODE', 'IMT_INHOUSE_PROJECTS', 'LLM_API_KEY', 'LLM_MODEL',
+      'GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL']) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  db.prepare("INSERT INTO projects(id,name,created_at,updated_at) VALUES (1,'Test',?,?)").run(now(), now());
+  process.env.IMT_FUNDING_MODE = 'strict';
+  process.env.IMT_INHOUSE_PROJECTS = String(db.prepare('SELECT ai_uid FROM projects').pluck().get());
+  process.env.LLM_API_KEY = 'workspace-test-credential';
+  process.env.LLM_MODEL = 'gpt-6-sol';
+  const route = (token = jobToken()) =>
+    routeForDispatch(db, secrets, 'qualification', 1, 'qualification', token);
+  return { db, route };
+}
+
+test('Gemini ignores the environment base URL override', async (t) => {
+  const { route } = providerFixture(t);
+  process.env.GEMINI_API_KEY = 'gemini-test-credential';
+  process.env.GOOGLE_GEMINI_BASE_URL = 'https://override.example.org';
+  const origins: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (input: Request | string | URL) => {
+    origins.push(new URL(input instanceof Request ? input.url : input).origin);
+    return Response.json({ candidates: [{ content: { parts: [{ text: '{"ok": true}' }] } }] });
+  });
+  const result = await generate(route().config, '', {}, { op: 'qualification' });
+  assert.deepEqual(result.data, { ok: true });
+  assert.deepEqual(origins, ['https://generativelanguage.googleapis.com']);
+});
+
+test('Unsafe provider model still settles qualification usage at the requested model', async (t) => {
+  const { db, route } = providerFixture(t);
+  const { config } = route();
+  const billed: unknown[] = [];
+  const call = budgetedQualification(db, 1, (c, system, input, options) =>
+    generate(c, system, input, options, async (url) => ({
+      url, status: 200, contentType: 'application/json',
+      text: JSON.stringify({
+        model: 'vendor/' + config.api_key,
+        usage: { prompt_tokens: 23, completion_tokens: 9 },
+        choices: [{ message: { content: '{}' } }],
+      }),
+    })),
+  );
+  await assert.rejects(call(config, '', {}, {
+    op: 'qualification', onUsage: (usage) => billed.push(usage),
+  }), { status: 400, message: 'Enter a valid model name.' });
+  assert.deepEqual(billed, [{ model: 'gpt-6-sol', input_tokens: 23, output_tokens: 9 }]);
+  assert.deepEqual(db.prepare('SELECT cost_micros FROM qualification_charges').pluck().all(), [136]);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM qualification_reservations').pluck().get(), 0);
+});
+
+test('Dispatch rechecks funding and cancellation after DNS on first attempts and retries', async (t) => {
+  const { route } = providerFixture(t);
+  const open = t.mock.method(https, 'request', () => { throw new Error('Unexpected socket'); });
+  let duringLookup: () => void;
+  const lookup = t.mock.method(dns, 'lookup', async () => {
+    duringLookup();
+    return [{ address: '8.8.8.8', family: 4 }];
+  });
+  for (const retry of [false, true]) {
+    for (const change of ['funding', 'cancel', 'deadline']) {
+      const token = jobToken(Date.now() + 60_000);
+      const { config } = route(token);
+      duringLookup = () => {
+        if (change === 'funding') process.env.LLM_MODEL = 'replacement';
+        if (change === 'cancel') token.cancel();
+        if (change === 'deadline') token.deadline = Date.now() - 1;
+      };
+      let attempts = 0;
+      const pending = generate(config, '', {}, { op: 'qualification' }, async (url, options) => {
+        assert.equal(options?.signal, token.signal);
+        assert.equal(options?.deadline, token.deadline);
+        attempts++;
+        if (retry && attempts === 1)
+          return { url, status: 400, text: 'response_format', contentType: 'text/plain' };
+        return publicRequest(url, options);
+      });
+      const code = change === 'funding' ? 'settings_changed' : change === 'cancel' ? 'cancelled' : 'timeout';
+      await assert.rejects(pending, (e) => e instanceof AiUnavailable && e.code === code);
+      assert.equal(attempts, retry ? 2 : 1);
+      process.env.LLM_MODEL = 'gpt-6-sol';
+    }
+  }
+  assert.equal(lookup.mock.callCount(), 6);
+  assert.equal(open.mock.callCount(), 0);
+});
 
 test('retry and queued attempts recheck grant, identity, suspension and job deadline', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-guard-'));

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { audit, hash, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
 import { getAiConfig } from './ai';
+import { checkModelCredentials } from './ai-cost';
 import { DEFAULT_JEV_MODEL, createDecision, healthDecisionQuestions } from './decisions';
 import { HttpError } from './validation';
 import { cleanKey } from '../shared/ai-providers';
@@ -99,6 +100,7 @@ export function installJevSettings(
       })
       .strict()
       .parse(req.body);
+    if (input.model) checkModelCredentials(db, input.model);
     db.transaction(() => {
       const save = db.prepare(
         'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',

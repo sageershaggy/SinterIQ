@@ -1,4 +1,4 @@
-import { beforeAttempt, dispatchContext, type DispatchContext } from './ai-dispatch';
+import { beforeAttempt, dispatchContext, dispatchRequestOptions, type DispatchContext } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { cleanKey } from '../shared/ai-providers';
@@ -128,6 +128,7 @@ export async function searchGooglePlaces(
     beforeAttempt(params.dispatch);
     params.onPage?.();
     const response = await request(PLACES_SEARCH_URL, {
+      ...dispatchRequestOptions(params.dispatch),
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

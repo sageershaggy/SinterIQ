@@ -11,6 +11,10 @@ import { now } from '../server/database';
 import { configKey } from '../server/assistant/settings';
 import { recordStatus } from '../server/ai-settings';
 import { saveProjectAi } from '../server/project-ai';
+import { resolveProjectAi } from '../server/ai-task-config';
+import { AiUnavailable } from '../server/ai-dispatch';
+import { projectSearch } from '../server/project-search';
+import { localConfig } from '../scripts/assistant-eval';
 
 const ENV_KEYS = [
   'IMT_FUNDING_MODE',
@@ -23,6 +27,7 @@ const ENV_KEYS = [
   'OPENROUTER_API_KEY',
   'TAVILY_API_KEY',
   'GOOGLE_PLACES_API_KEY',
+  'AGY_BRIDGE_TOKEN',
 ] as const;
 
 const ORIGIN = 'https://imt.example.org';
@@ -297,6 +302,104 @@ test('Project AI routes enforce role boundaries, Sales read access, View as hidi
   await req('post', '/api/projects/2/ai/test', sessions.manager).send({}).expect(409);
 });
 
+test('Strict clients refuse workspace keys on save and after rotation', async (t) => {
+  const { db, secrets, req, sessions, uid } = await createFixture(t, { fundingMode: 'strict' });
+  const message = "That key is Innovista's own key. Use the client's key.";
+  const save = (fields: object) => req('put', '/api/projects/1/ai', sessions.manager).send({
+    source: 'project_key', provider: 'openai_compatible', preset: 'openai',
+    model: 'client-model', ai_uid: uid(1), revision: 0, ...fields,
+  });
+  const rotate = (field: string, key: string) =>
+    db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(field, secrets.encrypt(key));
+  rotate('tavily_api_key', 'saved-search-workspace');
+  rotate('google_places_api_key', 'saved-places-workspace');
+  for (const fields of [
+    { api_key: 'sk-workspace-saved- secret-7777' },
+    { api_key: 'prefix-workspace-env-secret-9999' },
+    { tavily_key: 'saved-search-workspace' },
+    { places_key: 'saved-places-workspace-suffix' },
+    { places_key: 'workspace-openrouter-secret-8888' },
+  ]) {
+    const refusal = await save(fields).expect(400);
+    assert.equal(refusal.body.error, message);
+  }
+  const client = {
+    api_key: 'client-generation-key',
+    tavily_key: 'client-tavily-key',
+    places_key: 'client-places-key',
+  };
+  await save(client).expect(200);
+  assert.equal(resolveProjectAi(db, secrets, 'qualification', 1, 'qualification').ok, true);
+  assert.equal(projectSearch(db, secrets, 1).placesKey, client.places_key);
+  const evalConfig = () => localConfig(path.dirname(db.name), uid(1));
+  assert.equal(evalConfig().api_key, client.api_key);
+  rotate('api_key', client.api_key);
+  assert.throws(evalConfig, { code: 'no_project_key', message });
+  assert.deepEqual(resolveProjectAi(db, secrets, 'qualification', 1, 'qualification'), {
+    ok: false, reason: 'no_project_key', message,
+  });
+  assert.equal((await save({ revision: 1 }).expect(400)).body.error, message);
+  await save({ revision: 1, clear_api_key: true }).expect(200);
+  for (const [name, key] of [
+    ['TAVILY_API_KEY', client.tavily_key],
+    ['GOOGLE_PLACES_API_KEY', client.places_key],
+  ]) {
+    process.env[name] = key;
+    assert.throws(() => projectSearch(db, secrets, 1), (e) =>
+      e instanceof AiUnavailable && e.code === 'no_project_key' && e.message === message);
+    delete process.env[name];
+  }
+});
+
+test('Workspace models, task overrides and endpoints refuse saved keys and bridge tokens', async (t) => {
+  const { db, req, sessions, uid, sent } = await createFixture(t, { fundingMode: 'strict' });
+  const key = 'opaque-client-secret';
+  process.env.AGY_BRIDGE_TOKEN = 'opaque-bridge-secret';
+  await req('put', '/api/projects/1/ai', sessions.manager)
+    .send({ source: 'project_key', ai_uid: uid(1), revision: 0, places_key: key })
+    .expect(200);
+  const tasks = (await req('get', '/api/settings/ai-tasks', sessions.manager).expect(200)).body;
+  const before = db.prepare('SELECT COUNT(*) FROM audit_events').pluck().get();
+  for (const secret of [key, process.env.AGY_BRIDGE_TOKEN]) {
+    const model = 'vendor/' + secret + '-v1';
+    const base_url = 'https://provider.example.com/' + secret.replace(/-/g, '%2D');
+    const provider = 'openai_compatible';
+    await req('put', '/api/settings/llm', sessions.manager).send({ provider, model }).expect(400);
+    await req('put', '/api/settings/jev', sessions.manager).send({ model: 'typesafe/' + secret }).expect(400);
+    await req('put', '/api/settings/ai-cost/prices', sessions.manager)
+      .send({ prices: { [model]: { in_per_m: 1, out_per_m: 2 } } }).expect(400);
+    await req('put', '/api/settings/llm', sessions.manager)
+      .send({ provider, preset: 'custom', model: 'valid', base_url, api_key: 'new-key' }).expect(400);
+    await req('post', '/api/settings/llm/test', sessions.manager)
+      .send({ provider, base_url, api_key: 'new-key' }).expect(400);
+    await req('put', '/api/settings/ai-tasks', sessions.manager)
+      .send({ revision: tasks.revision, tasks: { ...tasks.tasks, writing: model } }).expect(400);
+    assert.equal(db.prepare('SELECT COUNT(*) FROM settings WHERE instr(value, ?)').pluck().get(secret), 0);
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) FROM audit_events').pluck().get(), before);
+  assert.equal(sent.length, 0);
+});
+
+test('Project connection tests reject missing or stale identity and revision before dispatch', async (t) => {
+  const { req, sessions, uid, sent } = await createFixture(t, { fundingMode: 'strict' });
+  const ai_uid = uid(1);
+  const path = '/api/projects/1/ai';
+  for (const revision of [0, 1]) {
+    await req('put', path, sessions.manager).send({
+      source: 'project_key', provider: 'openai_compatible', preset: 'openai',
+      api_key: 'client-credential-' + revision, model: 'client-model', ai_uid, revision,
+    }).expect(200);
+  }
+  const check = (body: object) => req('post', path + '/test', sessions.manager).send(body);
+  await check({ ai_uid }).expect(400);
+  await check({ revision: 2 }).expect(400);
+  await check({ ai_uid, revision: 1 }).expect(409);
+  await check({ ai_uid: uid(4), revision: 2 }).expect(409);
+  assert.equal(sent.length, 0);
+  await check({ ai_uid, revision: 2 }).expect(200);
+  assert.equal(sent[0].api_key, 'client-credential-1');
+});
+
 test('POST /api/projects/:id/ai/test uses saved project key at its bound endpoint through guard and never touches workspace status', async (t) => {
   let shouldFail = false;
   const { db, req, sessions, sent, uid } = await createFixture(t, {
@@ -323,9 +426,9 @@ test('POST /api/projects/:id/ai/test uses saved project key at its bound endpoin
     .get();
 
   // Keyless client project (project 1) refuses test with 409 and sends zero requests.
-  await req('post', '/api/projects/1/ai/test', sessions.manager).send({}).expect(409);
+  await req('post', '/api/projects/1/ai/test', sessions.manager).send({ ai_uid: uid(1), revision: 0 }).expect(409);
   // In-house project on workspace_key (project 3) refuses project-key test with 409 and never sends workspace key.
-  await req('post', '/api/projects/3/ai/test', sessions.manager).send({}).expect(409);
+  await req('post', '/api/projects/3/ai/test', sessions.manager).send({ ai_uid: uid(3), revision: 0 }).expect(409);
   assert.equal(sent.length, 0);
 
   // Save a bound custom project key on project 1.
@@ -344,15 +447,16 @@ test('POST /api/projects/:id/ai/test uses saved project key at its bound endpoin
     .expect(200);
   assert.equal(saved.body.api_key_preview, '••••4321');
   assert.ok(!JSON.stringify(saved.body).includes(projectKey));
+  const identity = { ai_uid: saved.body.ai_uid, revision: saved.body.revision };
 
   // Attempting to override endpoint or key in POST /test body is refused (400) with zero requests.
   await req('post', '/api/projects/1/ai/test', sessions.manager)
-    .send({ base_url: 'https://evil.example.com/v1' })
+    .send({ ...identity, base_url: 'https://evil.example.com/v1' })
     .expect(400);
   assert.equal(sent.length, 0);
 
   // Running POST /test succeeds using ONLY the saved project key at its bound endpoint.
-  const testOk = await req('post', '/api/projects/1/ai/test', sessions.manager).send({}).expect(200);
+  const testOk = await req('post', '/api/projects/1/ai/test', sessions.manager).send(identity).expect(200);
   assert.equal(testOk.body.ok, true);
   assert.equal(testOk.body.provider, 'openai_compatible');
   assert.equal(testOk.body.preset, 'custom');
@@ -376,7 +480,7 @@ test('POST /api/projects/:id/ai/test uses saved project key at its bound endpoin
 
   // A failing project AI test also must never modify workspace llm_status.
   shouldFail = true;
-  const testFail = await req('post', '/api/projects/1/ai/test', sessions.manager).send({});
+  const testFail = await req('post', '/api/projects/1/ai/test', sessions.manager).send(identity);
   assert.ok(testFail.status >= 400);
   assert.equal(
     db.prepare("SELECT value FROM settings WHERE key='llm_status'").pluck().get(),
@@ -388,7 +492,7 @@ test('POST /api/projects/:id/ai/test uses saved project key at its bound endpoin
   // IMT_AI_SUSPENDED=1 blocks test via dispatch guard before any transport call.
   const countBeforeSuspend = sent.length;
   process.env.IMT_AI_SUSPENDED = '1';
-  await req('post', '/api/projects/1/ai/test', sessions.manager).send({}).expect(409);
+  await req('post', '/api/projects/1/ai/test', sessions.manager).send(identity).expect(409);
   assert.equal(sent.length, countBeforeSuspend);
   delete process.env.IMT_AI_SUSPENDED;
 
@@ -396,7 +500,7 @@ test('POST /api/projects/:id/ai/test uses saved project key at its bound endpoin
   db.prepare(
     "UPDATE project_ai_settings SET base_url='https://tampered.example.com/v1' WHERE project_id=1",
   ).run();
-  await req('post', '/api/projects/1/ai/test', sessions.manager).send({}).expect(409);
+  await req('post', '/api/projects/1/ai/test', sessions.manager).send(identity).expect(409);
   assert.equal(sent.length, countBeforeSuspend);
 });
 
@@ -694,12 +798,12 @@ test('POST /api/projects/:id/ai/test returns the saved validated model and refus
   // Even when a provider reports a different benign alias, Test connection returns the saved validated model.
   providerReportedModel = 'vendor/resolved-alias-2026';
   const benignTest = await req('post', '/api/projects/1/ai/test', sessions.manager)
-    .send({})
+    .send({ ai_uid: uid(1), revision: 1 })
     .expect(200);
   assert.equal(benignTest.body.model, 'client-saved-model-v1');
 
   // When a custom provider embeds the submitted project key (or search key or URL-encoded key) in data.model,
-  // it is refused with 400 before recording and never reaches the response or ai_usage_events.
+  // it is refused with 400 and metered under the requested model.
   for (const leakedModel of [
     `vendor/${projectKey}-v1`,
     `prefix-${projectKey.toUpperCase()}-suffix`,
@@ -708,7 +812,7 @@ test('POST /api/projects/:id/ai/test returns the saved validated model and refus
   ]) {
     providerReportedModel = leakedModel;
     const res = await req('post', '/api/projects/1/ai/test', sessions.manager)
-      .send({})
+      .send({ ai_uid: uid(1), revision: 1 })
       .expect(400);
     assert.ok(!JSON.stringify(res.body).includes(projectKey), 'response must not leak projectKey');
     assert.ok(!JSON.stringify(res.body).includes(tavilyKey), 'response must not leak tavilyKey');
@@ -718,7 +822,7 @@ test('POST /api/projects/:id/ai/test returns the saved validated model and refus
     .prepare('SELECT model FROM ai_usage_events WHERE project_id=1')
     .pluck()
     .all() as string[];
-  assert.ok(recordedModels.length >= 1);
+  assert.equal(recordedModels.filter((model) => model === 'client-saved-model-v1').length, 4);
   for (const model of recordedModels) {
     assert.ok(
       !model.toLowerCase().includes(projectKey.toLowerCase()),

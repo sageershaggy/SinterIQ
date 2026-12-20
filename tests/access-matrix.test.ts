@@ -714,6 +714,7 @@ function probe(
     'delete /': { confirm_name: 'Project ' + id },
     'put /': { name, revision },
     'put /ai': { source: 'workspace_key', ai_uid: projectAiUids?.get(id) ?? 'missing-uid', revision: 0 },
+    'post /ai/test': { ai_uid: projectAiUids?.get(id) ?? 'missing-uid', revision: 0 },
     'post /sources': { title: name, content: note, revision },
     'post /sources/website': { url: 'https://matrix.example', revision },
     'post /training/analyze': { revision },

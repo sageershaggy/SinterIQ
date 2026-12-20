@@ -1,4 +1,4 @@
-import { AiUnavailable, guardConfig } from '../ai-dispatch';
+import { AiUnavailable, contextOf, dispatchRequestOptions, guardConfig } from '../ai-dispatch';
 import { z } from 'zod';
 import type { AiConfig } from '../ai';
 import { assertSafeModel } from '../ai-model';
@@ -238,7 +238,7 @@ async function post(
       },
       body: requestBody(config, request),
       followRedirects: false,
-      deadline: request.deadline,
+      ...dispatchRequestOptions(contextOf(config), request.deadline),
       timeout: 60_000,
     });
   } catch (error) {

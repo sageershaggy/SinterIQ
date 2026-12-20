@@ -6,6 +6,7 @@ import type { AiFunding } from '../shared/ai-cost';
 import { fundingMode, aiSuspended, defaultSource, isInHouse, isSourceAllowed } from './funding';
 import type { ProjectAiSource } from '../shared/project-ai';
 import { HttpError } from './validation';
+import { envCredentials, workspaceKeyRows } from './ai-credentials';
 
 export type AgyOp =
   | 'screening'
@@ -182,7 +183,8 @@ function snapshot(
           'GOOGLE_PLACES_API_KEY',
         ].map((k) => process.env[k]),
       ]
-    : null;
+    // Invalidate an admitted client request if a workspace rotation could make its key ineligible.
+    : [workspaceKeyRows(db), ...envCredentials()];
   let funding: DispatchContext['funding'] = 'workspace';
   if (op === 'assistant' || op === 'search') funding = inHouse ? 'workspace' : 'project';
   else if (op !== 'decisions') {
@@ -253,6 +255,17 @@ export function checkDispatchJob(ctx: DispatchContext) {
 export function beforeAttempt(ctx?: DispatchContext) {
   if (ctx) guardDispatch(ctx.db, ctx);
   else if (fundingMode() === 'strict' || aiSuspended()) throw new AiUnavailable('not_allowed');
+}
+
+// DNS can outlive the job or its funding authorization. Check again on every socket open.
+export function dispatchRequestOptions(ctx?: DispatchContext, deadline?: number) {
+  const token = activeToken.getStore() ?? ctx?.jobToken;
+  const end = Math.min(deadline ?? Infinity, token?.deadline ?? Infinity);
+  return {
+    beforeOpen: () => beforeAttempt(ctx),
+    signal: token?.signal,
+    ...(Number.isFinite(end) && { deadline: end }),
+  };
 }
 export function beforeWorkspaceOnlyAttempt(ctx?: DispatchContext) {
   beforeAttempt(ctx);

@@ -1,6 +1,6 @@
 import { dispatchContext } from './ai-dispatch';
 import type { DB, Secrets } from './database';
-import { readProjectAiSecrets } from './project-ai';
+import { checkResolvedClientKeys, readProjectAiSecrets } from './project-ai';
 import { getTavilyConfig } from './tavily';
 import { getGooglePlacesConfig } from './google-places';
 import { getJevKey } from './jev';
@@ -10,6 +10,7 @@ export function projectSearch(db: DB, secrets: Secrets, projectId: number) {
   const dispatch = dispatchContext(db, projectId, 'search');
   const client = dispatch.funding === 'project' ? projectId : null;
   const saved = client === null ? null : readProjectAiSecrets(db, secrets, client);
+  if (saved) checkResolvedClientKeys(db, secrets, saved.tavily_key, saved.places_key);
   const funding: 'workspace' | 'project' = saved ? 'project' : 'workspace';
   return {
     dispatch,

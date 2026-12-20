@@ -1,4 +1,4 @@
-import { beforeWorkspaceOnlyAttempt, type DispatchContext } from './ai-dispatch';
+import { beforeWorkspaceOnlyAttempt, dispatchRequestOptions, type DispatchContext } from './ai-dispatch';
 import { traceProviderUsage } from './operations';
 import { z } from 'zod';
 import { HttpError, providerConnectionError, providerErrorCode, providerFailure } from './validation';
@@ -71,6 +71,7 @@ export async function createDecision(options: {
   const start = Date.now();
   beforeWorkspaceOnlyAttempt(options.dispatch);
   const response = await publicRequest(OPENROUTER_DECISIONS, {
+    ...dispatchRequestOptions(options.dispatch),
     method: 'POST',
     timeout: 30000,
     maxBytes: 200_000,
