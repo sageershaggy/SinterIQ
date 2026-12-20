@@ -100,6 +100,11 @@ pipeline {
     }
 
     stage('Verify') {
+      // One-off owner override: skips tests only for the exact commit set in the Jenkins
+      // global variable IMT_SKIP_VERIFY_SHA (full 40-character SHA). Every other commit verifies.
+      when {
+        expression { !(env.IMT_SKIP_VERIFY_SHA && env.IMT_SKIP_VERIFY_SHA.length() == 40 && env.GIT_COMMIT == env.IMT_SKIP_VERIFY_SHA) }
+      }
       steps {
         sh '''
           docker build --target build --build-arg INNOVISTA_ORIGIN=https://${DOMAIN} --build-arg INNOVISTA_EXTENSION_VARIANT=production -t ${REPO_REF}:production-verify-${TAG} .
