@@ -1,3 +1,4 @@
+import { AiUnavailable, jobToken, type JobToken } from './ai-dispatch';
 import { staticInstruction } from './inspection-prompts';
 import { tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
@@ -609,7 +610,7 @@ export interface CreateDnaRefreshDeps {
   generate: Generate;
   /** Optional per-run metered generator (e.g. meteredGenerate in createApp). */
   wrapGenerate?: (ctx: DnaRefreshGenerateContext) => Generate;
-  getAiConfig: () => AiConfig;
+  getAiConfig: (id: number, token?: JobToken) => AiConfig | null;
   /** True when a test injects a stub generator into createApp without a saved DB key. */
   hasFakeAi?: boolean;
   fetchPage?: typeof fetchWebsite;
@@ -726,7 +727,16 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   const { db } = deps;
   const nowFn = deps.now ?? Date.now;
   const backgroundTasks = new Set<Promise<void>>();
-  const hasAiProvider = (): boolean => Boolean(deps.getAiConfig().api_key || deps.hasFakeAi);
+  function activeProjectIds() {
+    return (db.prepare('SELECT id FROM projects WHERE archived_at IS NULL').all() as { id: number }[])
+      .map((p) => p.id);
+  }
+
+  function hasAiProvider(id?: number): boolean {
+    if (id === undefined) return activeProjectIds().some((projectId) => hasAiProvider(projectId));
+    const config = deps.getAiConfig(id);
+    return !!config && (config.source !== 'unconfigured' || !!deps.hasFakeAi);
+  }
   let timer: ReturnType<typeof setInterval> | null = null;
   let tickRunning = false;
 
@@ -749,9 +759,12 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     const settings = getDnaSettings(db);
     const weeklyCutoff = new Date(nowMs - settings.dna_weekly_days * DAY_MS).toISOString();
     const monthlyCutoff = new Date(nowMs - settings.dna_monthly_days * DAY_MS).toISOString();
+    // Resolve credentials once per project before selecting the batch.
+    const eligible = activeProjectIds().filter((id) => hasAiProvider(id));
+    if (!eligible.length) return [];
     return db
-      .prepare(
-        `WITH candidates AS (
+        .prepare(
+          `WITH candidates AS (
            SELECT l.id, l.project_id, l.score,
              CASE WHEN l.score >= ? THEN 'WEEKLY' ELSE 'MONTHLY' END AS band,
              (SELECT MAX(r.finished_at) FROM dna_refresh_runs r
@@ -764,6 +777,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
              AND l.website <> ''
              AND l.score IS NOT NULL
              AND l.score >= ?
+             AND l.project_id IN (SELECT value FROM json_each(?))
              AND l.latest_run_id IS NOT NULL
              AND p.active_version IS NOT NULL
              AND l.training_version = p.active_version
@@ -782,16 +796,17 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
             OR (score <  ? AND last_refresh <= ?)
          ORDER BY score DESC, COALESCE(last_refresh, '') ASC, id ASC
          LIMIT ?`,
-      )
-      .all(
-        settings.dna_weekly_min_score,
-        settings.dna_monthly_min_score,
-        settings.dna_weekly_min_score,
-        weeklyCutoff,
-        settings.dna_weekly_min_score,
-        monthlyCutoff,
-        settings.dna_batch,
-      ) as DueLeadRow[];
+        )
+        .all(
+          settings.dna_weekly_min_score,
+          settings.dna_monthly_min_score,
+          JSON.stringify(eligible),
+          settings.dna_weekly_min_score,
+          weeklyCutoff,
+          settings.dna_weekly_min_score,
+          monthlyCutoff,
+          settings.dna_batch,
+        ) as DueLeadRow[];
   }
 
   function reserveRun(
@@ -957,6 +972,16 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     opts: { enforceScheduleEnabled: boolean } = { enforceScheduleEnabled: false },
   ): Promise<DnaRefreshRunResult> {
     const stamp = new Date(nowMs).toISOString();
+    const token = jobToken(
+      Infinity,
+      () =>
+        !!db
+          .prepare(
+            "SELECT 1 FROM dna_refresh_runs WHERE project_id=? AND id=? AND status='RUNNING'",
+          )
+          .get(project.id, runId),
+    );
+    const aiConfig = deps.getAiConfig(project.id, token);
     const initialWebsite = lead.website.trim();
     let inputTokens = 0;
     let outputTokens = 0;
@@ -1320,8 +1345,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         };
       }
 
-      const aiConfig = deps.getAiConfig();
-      if (!aiConfig.api_key && !deps.hasFakeAi) {
+      if (!aiConfig) {
         return failRun('AI provider not configured');
       }
 
@@ -1365,6 +1389,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         : deps.generate;
 
       const rawResponse = await runGenerate(aiConfig, CHANGE_NOTE_SYSTEM_PROMPT, modelInput, {
+        op: 'dna',
         temperature: 0,
         onUsage: (usage) => {
           inputTokens += usage.input_tokens;
@@ -1460,7 +1485,9 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         requalify_suggested: requalifySuggested,
         notes_saved: notes.length,
       };
-    } catch {
+    } catch (err) {
+      if (err instanceof AiUnavailable && db.open)
+        return skipRun(err.message, inputTokens, outputTokens);
       if (db.open) {
         const check = isLeadAndProjectUnchanged(db, project.id, lead.id, initialWebsite);
         if (!check.ok) {
@@ -1544,7 +1571,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       ) {
         return { checked, paused: 'outside window' };
       }
-      if (!hasAiProvider()) return { checked, paused: 'no ai provider' };
+      if (!hasAiProvider(row.project_id)) continue;
 
       let project: Project;
       try {
@@ -1845,7 +1872,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         if (!lead.website.trim()) {
           throw new HttpError(409, 'This company has no website to refresh.');
         }
-        if (!hasAiProvider()) {
+        if (!hasAiProvider(project.id)) {
           throw new HttpError(409, 'Configure an AI provider in Settings first.');
         }
         const nowMs = nowFn();

@@ -1,4 +1,5 @@
-import { aiConfigForTask } from './ai-task-config';
+import { AiUnavailable, dispatchContext } from './ai-dispatch';
+import { projectConfig } from './ai-task-config';
 import crypto from 'node:crypto';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -137,9 +138,20 @@ async function draft(
 ) {
   const options = scriptOptions(db, project, lead);
   const facts = videoScriptFacts(options.evidence);
-  const config = aiConfigForTask(db, secrets, 'writing');
-  if (config.api_key) {
+  // The original workspace template remains available before a key is configured.
+  let config;
+  try {
+    config = projectConfig(db, secrets, 'writing', project.id, 'video');
+  } catch (error) {
+    if (
+      !(error instanceof AiUnavailable) ||
+      error.code !== 'no_project_key' ||
+      dispatchContext(db, project.id, 'video').funding !== 'workspace'
+    ) throw error;
+  }
+  if (config) {
     const call = meteredGenerate(db, generate, {
+      op: 'video',
       feature: 'video_script',
       task: 'writing',
       projectId: project.id,
@@ -153,7 +165,12 @@ async function draft(
     let unsupported: string[] = [];
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const output = await call(config, system, { facts, unsupported_numbers: unsupported });
+        const output = await call(
+          config,
+          system,
+          { facts, unsupported_numbers: unsupported },
+          { op: 'video' },
+        );
         const result = validateVideoScript(output, options);
         if (result.ok)
           return { script: result.scenes, source: 'AI', hash: options.evidence.facts_hash };
@@ -163,7 +180,8 @@ async function draft(
         )
           break;
         unsupported = result.offendingNumbers;
-      } catch {
+      } catch (e) {
+        if (e instanceof AiUnavailable) throw e;
         break;
       }
     }

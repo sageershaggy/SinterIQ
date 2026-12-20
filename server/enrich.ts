@@ -1,3 +1,4 @@
+import { AiUnavailable } from './ai-dispatch';
 import { looksLikePerson, nameKey } from './person-record';
 export { looksLikePerson } from './person-record';
 import { canonicalHostname } from '../shared/public-url';
@@ -830,6 +831,7 @@ export async function researchMissing(options: {
       ].slice(0, 10);
       return { record, hits };
     } catch (error) {
+      if (error instanceof AiUnavailable) throw error;
       record.error =
         error instanceof HttpError ? error.message : 'The search could not be completed.';
       outcome.notes.push('A web search could not be completed: ' + record.error);
@@ -1025,13 +1027,18 @@ export async function researchMissing(options: {
     } else if (!page && options.searchOff) outcome.notes.push(options.searchOff);
     if (!page) {
       const proposed = candidateSchema.safeParse(
-        await generate(config, discoverSystem, {
-          company: screen(lead.name),
-          country: screen(lead.country),
-          city: screen(lead.city),
-          industry: screen(lead.industry),
-          email_domain: fromEmail && !fromEmail.shared ? fromEmail.domain : '',
-        }),
+        await generate(
+          config,
+          discoverSystem,
+          {
+            company: screen(lead.name),
+            country: screen(lead.country),
+            city: screen(lead.city),
+            industry: screen(lead.industry),
+            email_domain: fromEmail && !fromEmail.shared ? fromEmail.domain : '',
+          },
+          { op: 'research' },
+        ),
       );
       const offered = proposed.success
         ? proposed.data.domains.map((domain) =>
@@ -1234,23 +1241,28 @@ export async function researchMissing(options: {
     }));
     const extracted = extractionSchema.safeParse(
       clipLists(
-        await generate(config, extractSystem, {
-          company: screen(lead.name),
-          page_url: providerUrl(page.url),
-          requested_fields: wanted,
-          // The home page in full and the others shorter, so reading eight pages costs about
-          // what reading four did.
-          pages: excerpts,
-          qualification_criteria: (training?.criteria ?? []).map(screen),
-          exclusion_rules: (training?.exclusions ?? []).map(screen),
-          service_categories: (training?.categories ?? []).map(({ name, description }) => ({
-            name: screen(name),
-            description: screen(description).slice(0, 300),
-          })),
-          contact_roles_sought: [...roles.phrases, ...roles.categories].map(screen),
-          find_contacts: findContacts,
-          ...(person ? { person_in_record: personToken ?? screen(lead.name) } : {}),
-        }),
+        await generate(
+          config,
+          extractSystem,
+          {
+            company: screen(lead.name),
+            page_url: providerUrl(page.url),
+            requested_fields: wanted,
+            // The home page in full and the others shorter, so reading eight pages costs about
+            // what reading four did.
+            pages: excerpts,
+            qualification_criteria: (training?.criteria ?? []).map(screen),
+            exclusion_rules: (training?.exclusions ?? []).map(screen),
+            service_categories: (training?.categories ?? []).map(({ name, description }) => ({
+              name: screen(name),
+              description: screen(description).slice(0, 300),
+            })),
+            contact_roles_sought: [...roles.phrases, ...roles.categories].map(screen),
+            find_contacts: findContacts,
+            ...(person ? { person_in_record: personToken ?? screen(lead.name) } : {}),
+          },
+          { op: 'research' },
+        ),
       ),
     );
     if (!extracted.success) outcome.notes.push('The extraction result could not be read.');
@@ -1346,17 +1358,22 @@ export async function researchMissing(options: {
           try {
             const retry = extractionSchema.safeParse(
               clipLists(
-                await generate(config, extractSystem, {
-                  company: screen(lead.name),
-                  requested_fields: ['country'],
-                  find_contacts: false,
-                  correction:
-                    'The previous quote failed validation. Return only a country with a verbatim quote under 400 characters showing the company address, or empty fields.',
-                  pages: matches.map(item => {
-                    const excerpt = excerpts[pages.indexOf(item)];
-                    return { url: excerpt.url, text: excerpt.text.slice(0, 6000) };
-                  }),
-                }),
+                await generate(
+                  config,
+                  extractSystem,
+                  {
+                    company: screen(lead.name),
+                    requested_fields: ['country'],
+                    find_contacts: false,
+                    correction:
+                      'The previous quote failed validation. Return only a country with a verbatim quote under 400 characters showing the company address, or empty fields.',
+                    pages: matches.map((item) => {
+                      const excerpt = excerpts[pages.indexOf(item)];
+                      return { url: excerpt.url, text: excerpt.text.slice(0, 6000) };
+                    }),
+                  },
+                  { op: 'research' },
+                ),
               ),
             );
             if (retry.success) {
@@ -1368,7 +1385,8 @@ export async function researchMissing(options: {
                 ),
               );
             }
-          } catch {
+          } catch (error) {
+            if (error instanceof AiUnavailable) throw error;
             outcome.notes.push('The country evidence retry could not be completed.');
           }
         }

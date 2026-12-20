@@ -5,7 +5,7 @@ import { qualificationSample } from '../shared/cost-planner';
 import type { LibraryOverlapDetail, LibraryPreviewRow } from '../shared/lead-library';
 import type { User } from '../shared/types';
 import { computeCostMicros, getAiPriceTable } from './ai-cost';
-import { aiConfigForTask } from './ai-task-config';
+import { qualificationModelHint } from './ai-task-config';
 import { adminOnly } from './auth';
 import { audit, type DB, type Secrets } from './database';
 import { LibraryError, type LibraryDrive } from './lead-library-drive';
@@ -69,9 +69,10 @@ function catalog(db: DB) {
   }));
 }
 
-function estimate(db: DB, secrets: Secrets, count: number) {
+function estimate(db: DB, secrets: Secrets, project: number, count: number) {
   try {
-    const { model } = aiConfigForTask(db, secrets, 'qualification');
+    const model = qualificationModelHint(db, secrets, project);
+    if (!model) return { count, model, cost_usd: null };
     const cost = computeCostMicros(
       count * qualificationSample.input,
       count * qualificationSample.output,
@@ -167,7 +168,7 @@ function result(
     quality,
     preview,
     overlap: { projects: [...reader.projects.values()].filter((p) => p.count), hidden, details },
-    qualification_estimate: estimate(db, secrets, eligible),
+    qualification_estimate: estimate(db, secrets, project, eligible),
   };
 }
 

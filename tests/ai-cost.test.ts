@@ -9,6 +9,7 @@ import { now, type DB } from '../server/database';
 import { budgetedQualification } from '../server/qualification-limits';
 import type { AiConfig, Generate } from '../server/ai';
 import {
+  assertUsageModel,
   getAiPriceTable,
   installAiCostSchema,
   qualificationSpendMicros,
@@ -169,12 +170,30 @@ async function createLead(
 test('invalid models fail before dispatch and before any usage insert', async (t) => {
   const fx = makeFixture();
   t.after(() => fx.cleanup());
-  const ctx = { feature: 'other' as const, projectId: null };
+  const ctx = { op:'diagnostic' as const, feature: 'other' as const, projectId: null };
   const send = meteredGenerate(fx.db, async () => assert.fail('unexpected dispatch'), ctx);
   fx.db.prepare("INSERT INTO settings(key,value) VALUES('api_key',?)").run(fx.secrets.encrypt('opaque-key'));
-  await assert.rejects(send({ ...sampleConfig, model: sampleConfig.api_key }, 'sys', {}), { status: 400 });
-  for (const model of ['opaque-key', 'sk-or-private', 'hf_private', 'typesafe/jev', 'bad name', 'x'.repeat(121)]) {
-    await assert.rejects(send({ ...sampleConfig, model }, 'sys', {}), { status: 400 });
+  await assert.rejects(send({ ...sampleConfig, model: sampleConfig.api_key }, 'sys', {}, { op: 'diagnostic' }), { status: 400 });
+  for (const model of [
+    'opaque-key',
+    '  opaque-key  ',
+    '\topaque-key\n',
+    'sk-or-private',
+    'hf_private',
+    'typesafe/jev',
+    'bad name',
+    'x'.repeat(121),
+  ]) {
+    assert.throws(() => assertUsageModel(fx.db, model), { status: 400 });
+    await assert.rejects(send({ ...sampleConfig, model }, 'sys', {}, { op: 'diagnostic' }), { status: 400 });
+    assert.throws(() => recordAiUsage(fx.db, { ...ctx, model }), { status: 400 });
+  }
+  // A saved workspace key that itself carried padding is still refused with or without spaces on model.
+  fx.db
+    .prepare("UPDATE settings SET value=? WHERE key='api_key'")
+    .run(fx.secrets.encrypt('  padded-workspace-key  '));
+  for (const model of ['padded-workspace-key', '  padded-workspace-key  ']) {
+    assert.throws(() => assertUsageModel(fx.db, model), { status: 400 });
     assert.throws(() => recordAiUsage(fx.db, { ...ctx, model }), { status: 400 });
   }
   assert.equal(fx.db.prepare('SELECT COUNT(*) FROM ai_usage_events').pluck().get(), 0);
@@ -197,13 +216,13 @@ test('1-4. meteredGenerate sums repeated onUsage, handles missing usage, records
     opts?.onUsage?.({ input_tokens: 500, output_tokens: 150 });
     return { ok: true };
   };
-  const wrappedTwice = meteredGenerate(fx.db, twice, {
+  const wrappedTwice = meteredGenerate(fx.db, twice, { op: 'video',
     feature: 'video_script',
     projectId,
     leadId,
     actor: 'Cost Manager',
   });
-  await wrappedTwice(sampleConfig, 'SECRET_PROMPT_TEXT', { secret: 'INPUT_DATA' });
+  await wrappedTwice(sampleConfig, 'SECRET_PROMPT_TEXT', { secret: 'INPUT_DATA' }, { op: 'video' });
 
   const rowsAfter1 = fx.db
     .prepare('SELECT * FROM ai_usage_events WHERE project_id=? ORDER BY id')
@@ -220,12 +239,12 @@ test('1-4. meteredGenerate sums repeated onUsage, handles missing usage, records
 
   // 2. Fake that never calls onUsage -> NULL tokens and NULL cost
   const silent: Generate = async () => ({ ok: true });
-  await meteredGenerate(fx.db, silent, {
+  await meteredGenerate(fx.db, silent, { op: 'dna',
     feature: 'dna',
     projectId,
     leadId,
     actor: 'Cost Manager',
-  })(sampleConfig, 'sys', {});
+  })(sampleConfig, 'sys', {}, { op: 'dna' });
 
   const rowsAfter2 = fx.db
     .prepare('SELECT * FROM ai_usage_events WHERE project_id=? ORDER BY id')
@@ -245,12 +264,12 @@ test('1-4. meteredGenerate sums repeated onUsage, handles missing usage, records
   };
   await assert.rejects(
     () =>
-      meteredGenerate(fx.db, failing, {
+      meteredGenerate(fx.db, failing, { op: 'video',
         feature: 'video_script',
         projectId,
         leadId,
         actor: 'Cost Manager',
-      })(sampleConfig, 'PRIVATE_SYSTEM_PROMPT', { private: 'BODY' }),
+      })(sampleConfig, 'PRIVATE_SYSTEM_PROMPT', { private: 'BODY' }, { op: 'video' }),
     (err: unknown) => err === boom,
   );
   const rowsAfter3 = fx.db
@@ -271,19 +290,19 @@ test('1-4. meteredGenerate sums repeated onUsage, handles missing usage, records
     opts?.onUsage?.({ input_tokens: 2000, output_tokens: 1000 });
     return { ok: true };
   };
-  await meteredGenerate(fx.db, priced, {
+  await meteredGenerate(fx.db, priced, { op: 'video',
     feature: 'video_script',
     projectId,
     leadId,
     actor: 'Cost Manager',
-  })(sampleConfig, 'sys', {});
+  })(sampleConfig, 'sys', {}, { op: 'video' });
 
-  await meteredGenerate(fx.db, priced, {
+  await meteredGenerate(fx.db, priced, { op: 'video',
     feature: 'video_script',
     projectId,
     leadId,
     actor: 'Cost Manager',
-  })({ ...sampleConfig, model: 'unpriced-model' }, 'sys', {});
+  })({ ...sampleConfig, model: 'unpriced-model' }, 'sys', {}, { op: 'video' });
 
   const rowsAfter4 = fx.db
     .prepare('SELECT * FROM ai_usage_events WHERE project_id=? ORDER BY id')
@@ -778,7 +797,7 @@ test('ledger adopts historical charges once and a provider retry cannot reuse sp
     opts!.beforeRetry!();
     assert.fail('A provider retry started after the last charge');
   });
-  await assert.rejects(guarded(sampleConfig, 'test', {}), /Monthly qualification limit/);
+  await assert.rejects(guarded(sampleConfig, 'test', {}, { op: 'qualification' }), /Monthly qualification limit/);
   assert.equal(db.prepare('SELECT COUNT(*) FROM qualification_reservations').pluck().get(), 0);
   assert.equal(qualificationSpendMicros(db, month), 10000);
 });

@@ -1,3 +1,4 @@
+import { beforeAttempt, dispatchContext, type DispatchContext } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { cleanKey } from '../shared/ai-providers';
@@ -47,6 +48,7 @@ export interface PlaceResult {
 }
 
 export type GooglePlacesSearchFn = (params: {
+  dispatch?: DispatchContext;
   apiKey: string;
   query: string;
   location: string;
@@ -124,6 +126,7 @@ export async function searchGooglePlaces(
     if (pageToken) payload.pageToken = pageToken;
 
     params.onPage?.();
+    beforeAttempt(params.dispatch);
     const response = await request(PLACES_SEARCH_URL, {
       method: 'POST',
       headers: {
@@ -226,18 +229,24 @@ export function installGooglePlacesSettings(
     assertWithinMonthlyCap(db, 'google_places');
     const checkedAt = new Date().toISOString();
     try {
-      const places = await withApiReservation(db, {
-        provider: 'google_places',
-        action: 'test',
-        units: 1,
-        actor: req.user.name,
-        detail: 'Connection test',
-      }, () => search({
-        apiKey: key,
-        query: 'coffee',
-        location: 'London',
-        maxResults: 1,
-      }));
+      const places = await withApiReservation(
+        db,
+        {
+          provider: 'google_places',
+          action: 'test',
+          units: 1,
+          actor: req.user.name,
+          detail: 'Connection test',
+        },
+        () =>
+          search({
+            dispatch: dispatchContext(db, null, 'diagnostic'),
+            apiKey: key,
+            query: 'coffee',
+            location: 'London',
+            maxResults: 1,
+          }),
+      );
       recordStatus(db, key, {
         ok: true,
         message: places.length

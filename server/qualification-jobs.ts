@@ -1,3 +1,4 @@
+import { contextOf, dispatchContext, jobToken, withDispatch, AiUnavailable } from './ai-dispatch';
 import { discoverySelection } from './discovery';
 import { qualificationTransaction, requestQualificationCode, verifyQualificationCode, type CombinedSelection, type ConfirmCombined } from './qualification-code';
 import type { Send } from './email';
@@ -74,6 +75,7 @@ type QualifyLead = (
 export type JobStep = 'idle' | 'next' | 'wait' | 'finished';
 
 interface JobRow {
+  route_fingerprint: string | null;
   pricing: string | null;
   parent_trace_id?:string|null;
   id: number;
@@ -213,9 +215,7 @@ export function createQualificationJobs(deps: {
   deliver: Send;
   getProject: (db: DB, id: number, user?: User) => Project;
   qualifyLead: QualifyLead;
-  /** Whether an AI provider is configured: the same test the qualify endpoint makes. */
-  aiReady: () => boolean;
-  config: () => AiConfig;
+  config: (id: number) => AiConfig | null;
   /** Rate limit for starting a job, shared with the other AI actions. */
   limit?: RequestHandler;
   /** False leaves the runner to the caller (tests step it with runNext and drain). */
@@ -338,7 +338,9 @@ export function createQualificationJobs(deps: {
     actualCount: number,
     consume: boolean,
   ) {
-    const config = deps.config();
+    const config = deps.config(project.id);
+    if (!config)
+      throw new AiUnavailable('no_project_key', 'Configure an AI provider in Settings first.');
     const prices = requireQualificationPrice(db, config.model, actualCount > 1);
     const pricing = qualificationPricing(db, config, prices);
     const token = input.confirmation_token;
@@ -385,7 +387,7 @@ export function createQualificationJobs(deps: {
     if (!project.active_version || project.revision !== project.trained_revision)
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
     requireQualificationBudget(db, project.id);
-    if (!deps.aiReady()) throw new HttpError(409, 'Configure an AI provider in Settings first.');
+
     const id = qualificationTransaction(db, () => {
       const leads = scopeLeads(
         project,
@@ -428,8 +430,15 @@ export function createQualificationJobs(deps: {
             at,
           ).lastInsertRowid,
       );
-      db.prepare('UPDATE qualification_jobs SET parent_trace_id=?,pricing=? WHERE project_id=? AND id=?')
-        .run(currentTraceId(), leads.length > 1 ? pricing : null, project.id, jobId);
+      db.prepare(
+        'UPDATE qualification_jobs SET route_fingerprint=?,parent_trace_id=?,pricing=? WHERE project_id=? AND id=?',
+      ).run(
+        dispatchContext(db, project.id, 'qualification').fingerprint,
+        currentTraceId(),
+        leads.length > 1 ? pricing : null,
+        project.id,
+        jobId,
+      );
       const insert = db.prepare(
         "INSERT INTO qualification_job_items (job_id,project_id,lead_id,status) VALUES (?,?,?,'PENDING')",
       );
@@ -561,7 +570,8 @@ export function createQualificationJobs(deps: {
         }
       | undefined;
     if (project?.archived_at) return 'Project was archived.';
-    const config = deps.config();
+    const config = deps.config(job.project_id);
+    if (!config || contextOf(config)?.fingerprint !== job.route_fingerprint) return reviewEstimate;
     try {
       const prices = requireQualificationPrice(db, config.model, job.total > 1);
       if (job.pricing && job.pricing !== qualificationPricing(db, config, prices)) return reviewEstimate;
@@ -668,8 +678,21 @@ export function createQualificationJobs(deps: {
         .prepare('SELECT id,username,name,role FROM accounts WHERE id=?')
         .get(job.created_by_id) as User;
       const project = deps.getProject(db, job.project_id, starter);
+      const token = jobToken(
+        Infinity,
+        () =>
+          !!db
+            .prepare(
+              "SELECT 1 FROM qualification_jobs WHERE project_id=? AND id=? AND status='RUNNING' AND current_lead_id=? AND stop_requested_by IS NULL",
+            )
+            .get(project.id, job.id, lead.id),
+      );
+      const ctx = dispatchContext(db, project.id, 'qualification', token);
+      if (ctx.fingerprint !== job.route_fingerprint) throw new AiUnavailable('settings_changed');
       const qualify = () =>
-        deps.qualifyLead(project, lead.id, job.created_by, starter, job.pricing ?? undefined);
+        withDispatch(ctx, () =>
+          deps.qualifyLead(project, lead.id, job.created_by, starter, job.pricing ?? undefined),
+        );
       const { result } = await tracedJob(
         db,
         {
@@ -685,7 +708,7 @@ export function createQualificationJobs(deps: {
       const current = jobById(job.id);
       // Deleted with its project while this lead was being qualified: nothing left to record.
       if (!current) return;
-      if (error instanceof QualificationStop) {
+      if (error instanceof AiUnavailable || error instanceof QualificationStop) {
         finish(job.id, 'STOPPED', error.message);
         return;
       }
@@ -988,7 +1011,9 @@ export function createQualificationJobs(deps: {
             };
       res
         .set('Cache-Control', 'no-store')
-        .json(qualificationEstimate(db, deps.config(), count, viewer, project.id, digest));
+        .json(
+          qualificationEstimate(db, deps.config(project.id), count, viewer, project.id, digest),
+        );
     });
     // Discovery rows may contain contact data. Keep selections out of URLs.
     app.post(base + '/estimate', (req, res) => {
@@ -997,7 +1022,9 @@ export function createQualificationJobs(deps: {
       const { count, digest } = resolveSelection(project, req.user, selection);
       res
         .set('Cache-Control', 'no-store')
-        .json(qualificationEstimate(db, deps.config(), count, req.user, project.id, digest));
+        .json(
+          qualificationEstimate(db, deps.config(project.id), count, req.user, project.id, digest),
+        );
     });
     /** The running job (or the last one) and the counts the start dialog offers. */
     app.get(base + '/current', (req, res) => {
@@ -1009,7 +1036,9 @@ export function createQualificationJobs(deps: {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
       const { confirmation_token, selection } = codeRequest.parse(req.body);
       const { count, digest } = resolveSelection(project, req.user, selection);
-      const config = deps.config();
+      const config = deps.config(project.id);
+      if (!config)
+        throw new AiUnavailable('no_project_key', 'Configure an AI provider in Settings first.');
       const estimate = qualificationEstimate(db, config, count, req.user, project.id, digest);
       verifyEstimate(
         req.user.id,

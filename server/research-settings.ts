@@ -1,3 +1,4 @@
+import { projectSearch, missingTavily } from './project-search';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, type DB, type Secrets } from './database';
@@ -47,14 +48,17 @@ export function researchSearch(
   secrets: Secrets,
   search: WebSearch,
   tavily: TavilySearchFn = searchTavily,
-  context?: { projectId?: number | null; actor?: string },
+  context: { projectId: number; actor?: string },
 ): ResearchSearch {
-  const settings = researchSearchSettings(db, secrets);
-  if (!settings.enabled)
-    return { off: 'Web search is turned off in Settings, so only the record’s own clues were checked.' };
+  if (db.prepare('SELECT value FROM settings WHERE key=?').pluck().get(settingKey) === '0')
+    return {
+      off: 'Web search is turned off in Settings, so only the record’s own clues were checked.',
+    };
 
-  const tavilyKey = getTavilyConfig(db, secrets).key;
-  const openRouterKey = getJevKey(db, secrets).key;
+  const keys = projectSearch(db, secrets, context.projectId);
+  const { tavilyKey, dispatch, funding, client } = keys;
+  const openRouterKey = keys.openRouterKey();
+  if (client && !tavilyKey) return { off: missingTavily };
 
   if (!tavilyKey && !openRouterKey) {
     return {
@@ -62,7 +66,7 @@ export function researchSearch(
     };
   }
 
-  if (tavilyKey && !canSpendWithinCap(db, 'tavily', 1) && !openRouterKey) {
+  if (tavilyKey && !canSpendWithinCap(db, 'tavily', 1, funding) && !openRouterKey) {
     return {
       off: 'Tavily reached its monthly credit cap in Settings and no OpenRouter fallback key is configured, so likely addresses were checked instead.',
     };
@@ -70,26 +74,36 @@ export function researchSearch(
 
   return {
     search: async (query) => {
-      if (tavilyKey && canSpendWithinCap(db, 'tavily', 1)) {
-        const results = await withApiReservation(db, {
-          provider: 'tavily',
-          action: 'lead_research',
-          units: 1,
-          projectId: context?.projectId ?? null,
-          actor: context?.actor ?? '',
-          detail: query.slice(0, 120),
-        }, () => tavily({ apiKey: tavilyKey, query, maxResults: searchMaxResults }));
+      if (tavilyKey && canSpendWithinCap(db, 'tavily', 1, funding)) {
+        const results = await withApiReservation(
+          db,
+          {
+            provider: 'tavily',
+            action: 'lead_research',
+            funding,
+            units: 1,
+            projectId: context?.projectId ?? null,
+            actor: context?.actor ?? '',
+            detail: query.slice(0, 120),
+          },
+          () => tavily({ dispatch, apiKey: tavilyKey, query, maxResults: searchMaxResults }),
+        );
         return results.map((r) => ({ url: r.url, title: r.title }));
       }
       if (openRouterKey && canSpendWithinCap(db, 'openrouter_web', 1)) {
-        const hits = await withApiReservation(db, {
-          provider: 'openrouter_web',
-          action: 'lead_research',
-          units: 1,
-          projectId: context?.projectId ?? null,
-          actor: context?.actor ?? '',
-          detail: query.slice(0, 120),
-        }, () => search({ query, apiKey: openRouterKey }));
+        const hits = await withApiReservation(
+          db,
+          {
+            provider: 'openrouter_web',
+            action: 'lead_research',
+            funding,
+            units: 1,
+            projectId: context?.projectId ?? null,
+            actor: context?.actor ?? '',
+            detail: query.slice(0, 120),
+          },
+          () => search({ dispatch, query, apiKey: openRouterKey }),
+        );
         return hits;
       }
       return [];

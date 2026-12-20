@@ -35,6 +35,15 @@ export function installAssistantSchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS assistant_budget_month ON assistant_budget(month);
   `);
+  const columns = db.prepare('PRAGMA table_info(assistant_budget)').all() as { name: string }[];
+  if (!columns.some((c) => c.name === 'project_id'))
+    db.exec(
+      'ALTER TABLE assistant_budget ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE',
+    );
+  if (!columns.some((c) => c.name === 'funding'))
+    db.exec(
+      "ALTER TABLE assistant_budget ADD COLUMN funding TEXT NOT NULL DEFAULT 'workspace' CHECK(funding IN ('workspace','project'))",
+    );
   const actions = `
     CREATE TABLE IF NOT EXISTS assistant_actions (
       id TEXT PRIMARY KEY NOT NULL,

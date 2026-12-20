@@ -1,6 +1,22 @@
+import { projectSearch, missingTavily } from './project-search';
+import {
+  actualModel,
+  withDeadline,
+  bindConfig,
+  dispatchContext,
+  withDispatch,
+  AiUnavailable,
+} from './ai-dispatch';
 import { eraseScheduledContact } from './send-later-schema';
 import express, { type ErrorRequestHandler } from 'express';
-import { aiConfigForTask } from './ai-task-config';
+import {
+  aiConfigForTask,
+  availableConfig,
+  projectConfig,
+  registerGenerationFixture,
+  qualificationModelHint,
+  resolveProjectAi,
+} from './ai-task-config';
 import { assertDecisionModel, assertSafeModel } from './ai-model';
 import { clearIncompatibleTasks, installAiTaskSettings } from './ai-task-settings';
 import { existsSync } from 'node:fs';
@@ -95,7 +111,7 @@ import { extractDocument } from './documents';
 import { preservedRecords, previousResearchContext } from './legacy';
 import {
   analyzeTraining,
-  generate,
+  generateData,
   getAiConfig,
   leadServiceFit,
   presetForBase,
@@ -195,7 +211,6 @@ import { computeCostMicros, getAiPriceTable, costByFeatureSince, meteredGenerate
 import { installAiCostRoutes } from './ai-cost-routes';
 import { installApolloIndex } from './apollo-index';
 import {
-  getTavilyConfig,
   installTavilySettings,
   searchTavily,
   type TavilySearchFn,
@@ -443,7 +458,8 @@ export function createApp(options: {
   const production = options.production || false;
   const build = readBuildInfo();
   const { db, secrets } = openDatabase(options.dataDir, options.legacyPath);
-  const tracedAi = traceGeneration(options.generate || generate);
+  if (options.generate) registerGenerationFixture(db);
+  const tracedAi = traceGeneration(options.generate || generateData);
   const callAi = guardGeneration(db, tracedAi);
   const decide = traceDecisions(options.createDecision || createDecision);
   const readWebsite = options.fetchWebsite || fetchWebsite;
@@ -731,7 +747,7 @@ export function createApp(options: {
   installRuleSuggestions(app, {
     db,
     getProject,
-    getAiModel: () => aiConfigForTask(db, secrets, 'qualification').model,
+    getAiModel: (id) => qualificationModelHint(db, secrets, id),
   });
   installScorecard(app, { db, getProject, clock: options.clock });
   installAssignmentRules(app, { db, getProject });
@@ -772,12 +788,18 @@ export function createApp(options: {
       };
       const signalGenerate: Generate = (config, system, input, opts) =>
         meteredGenerate(db, callAi, {
-          task: 'screening', feature: 'other',
+          op: 'screening',
+          task: 'screening',
+          feature: 'other',
           projectId: scopedProject,
           actor: req.user.name,
         })(config, system, input, opts);
       const result = await handleCreateSignal(
-        { db, generate: signalGenerate, config: () => aiConfigForTask(db, secrets, 'screening') },
+        {
+          db,
+          generate: signalGenerate,
+          config: () => projectConfig(db, secrets, 'screening', scopedProject, 'screening'),
+        },
         getScopedProject,
         req.user.name,
         req.body,
@@ -861,34 +883,56 @@ export function createApp(options: {
   const signalPulls = createSignalPulls({
     db,
     getProject,
-    getAiConfig: () => aiConfigForTask(db, secrets, 'screening'),
-    generate: meteredGenerate(db, callAi, { task: 'screening', feature: 'other', projectId: null, actor: 'signal-pull' }),
+    getAiConfig: (id) => projectConfig(db, secrets, 'screening', id, 'screening'),
+    generate: (projectId) =>
+      meteredGenerate(db, callAi, {
+        op: 'screening',
+        task: 'screening',
+        feature: 'other',
+        projectId,
+        actor: 'signal-pull',
+      }),
     fetchJson: options.fetchJson ?? fetchJson,
     fetchText: options.fetchText,
     fetchPage: options.fetchPage ?? readWebsite,
     discoverAtsBoards: options.discoverAtsBoards,
     // Tavily-first waterfall for Buying Signals web pulls (falls back to OpenRouter when off/capped).
-    webSearch: async ({ query }) => {
-      const tKey = getTavilyConfig(db, secrets).key;
-      if (tKey && canSpendWithinCap(db, 'tavily', 1)) {
-        const res = await withApiReservation(db, {
-          provider: 'tavily',
-          action: 'signals',
-          units: 1,
-          detail: query.slice(0, 120),
-        }, () => tavilySearch({ apiKey: tKey, query, maxResults: 5 }));
+    webSearch: async ({ query, projectId }) => {
+      const keys = projectSearch(db, secrets, projectId);
+      const { tavilyKey: tKey, dispatch, client, funding } = keys;
+      if (tKey && canSpendWithinCap(db, 'tavily', 1, funding)) {
+        const res = await withApiReservation(
+          db,
+          {
+            provider: 'tavily',
+            action: 'signals',
+            projectId,
+            funding,
+            units: 1,
+            detail: query.slice(0, 120),
+          },
+          () => tavilySearch({ dispatch, apiKey: tKey, query, maxResults: 5 }),
+        );
         return res.map((r) => ({ url: r.url, title: r.title }));
       }
-      const orKey = getJevKey(db, secrets).key;
+      const orKey = keys.openRouterKey();
+      if (!orKey)
+        throw new AiUnavailable(
+          'no_project_key',
+          client ? missingTavily : 'Configure a web search key in Settings.',
+        );
       if (!canSpendWithinCap(db, 'openrouter_web', 1))
         throw new HttpError(409, 'Monthly search allowance reached.');
-      if (!orKey) return searchWeb({ query, apiKey: orKey });
       return withApiReservation(db, {
           provider: 'openrouter_web',
           action: 'signals',
+          projectId,
+          funding,
           units: 1,
           detail: query.slice(0, 120),
-        }, () => searchWeb({ query, apiKey: orKey }));
+        },
+        () => searchWeb({ dispatch, query, apiKey: orKey }),
+      );
     },
     upworkGraphql: async () => ({
       accessToken: await getValidUpworkAccessToken(db, secrets, upworkTokenExchange),
@@ -947,7 +991,18 @@ export function createApp(options: {
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
-    getConfig: options.assistantConfig ?? (() => aiConfigForTask(db, secrets, 'assistant')),
+    getConfig: (id) =>
+      id === undefined
+        ? (options.assistantConfig?.() ?? aiConfigForTask(db, secrets, 'assistant'))
+        : availableConfig(
+            db,
+            secrets,
+            'assistant',
+            id,
+            'assistant',
+            undefined,
+            options.assistantConfig,
+          ),
     converse: observeAssistantConverse(options.converse ?? createConverse()),
     clock,
   });
@@ -1034,11 +1089,13 @@ export function createApp(options: {
           {
             db,
             generate: meteredGenerate(db, callAi, {
-              task: 'writing', feature: 'drafts',
+              op: 'writing',
+              task: 'writing',
+              feature: 'drafts',
               projectId: project.id,
               actor: req.user.name,
             }),
-            config: () => aiConfigForTask(db, secrets, 'writing'),
+            config: () => projectConfig(db, secrets, 'writing', project.id, 'writing'),
           },
           project,
           positiveId(req.params.signalId),
@@ -1139,7 +1196,7 @@ export function createApp(options: {
       try {
         // Inside the try: work() that throws synchronously must still release the slot, which is
         // the very failure this pool exists to prevent.
-        const running = work();
+        const running = withDeadline(started + deadlineMs, work);
         // Past the deadline nothing awaits `running` any more, and an unhandled rejection from it
         // would take the process down. The outcome is already reported, so it is swallowed here.
         running.catch(() => {});
@@ -1407,7 +1464,13 @@ export function createApp(options: {
       return db.prepare('SELECT ' + sourceColumns + ' FROM sources WHERE id=?').get(id);
     })();
   }
-  installOnboarding(app, { db, getProject, addSource, trainingLibrary });
+  installOnboarding(app, {
+    db,
+    trainingReady: (id) => resolveProjectAi(db, secrets, 'dna', id, 'training').ok,
+    getProject,
+    addSource,
+    trainingLibrary,
+  });
   app.post('/api/projects/:projectId/sources', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = z
@@ -1604,7 +1667,7 @@ export function createApp(options: {
     const snapshot = trainingSnapshot(db, project);
     if (!snapshot.sources.length)
       throw new HttpError(400, 'Attach at least one source before analyzing training.');
-    const config = aiConfigForTask(db, secrets, 'dna');
+    const config = projectConfig(db, secrets, 'dna', project.id, 'training');
     // One Train AI per project: a second request is refused before it can take a remote slot.
     const result = await trainingLibrary.analysisOnce(project.id, req.user.name, () =>
       single('training:' + project.id, () =>
@@ -1612,7 +1675,9 @@ export function createApp(options: {
           config,
           snapshot,
           meteredGenerate(db, callAi, {
-            task: 'dna', feature: 'training_analysis',
+            op: 'training',
+            task: 'dna',
+            feature: 'training_analysis',
             projectId: project.id,
             actor: req.user.name,
           }),
@@ -1622,7 +1687,14 @@ export function createApp(options: {
     assertRevision(getProject(db, project.id).revision, project.revision);
     db.prepare(
       'INSERT INTO training_analyses (project_id,revision,result_json,model,created_at,created_by) VALUES (?,?,?,?,?,?)',
-    ).run(project.id, project.revision, JSON.stringify(result), config.model, now(), req.user.name);
+    ).run(
+      project.id,
+      project.revision,
+      JSON.stringify(result),
+      actualModel(config),
+      now(),
+      req.user.name,
+    );
     audit(
       db,
       project.id,
@@ -1694,8 +1766,8 @@ export function createApp(options: {
       // Publication is complete. A failed generation can be retried explicitly in Discover.
       void Promise.resolve()
         .then(() => {
-          const config = aiConfigForTask(db, secrets, 'screening');
-          if (config.api_key)
+          const config = availableConfig(db, secrets, 'screening', project.id, 'discovery');
+          if (config && config.source !== 'unconfigured')
             return ensureTemplates({
               db,
               projectId: project.id,
@@ -1930,7 +2002,7 @@ export function createApp(options: {
     secrets,
     getProject,
     generate: callAi,
-    aiReady: () => Boolean(options.generate || aiConfigForTask(db, secrets, 'screening').api_key),
+    aiReady: (id) => resolveProjectAi(db, secrets, 'screening', id, 'screening').ok,
     screenWithJev: quickDecisions.screenWithJev,
     upload: importUpload.single('file'),
     fileLimit,
@@ -2580,9 +2652,7 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getInternalLead(db, project, positiveId(req.params.leadId));
     const outcome = await single('lead-research:' + lead.id, async () => {
-      const config = aiConfigForTask(db, secrets, 'qualification');
-      if (!config.api_key && !options.generate)
-        throw new HttpError(409, 'Configure an AI provider in Settings first.');
+      const config = projectConfig(db, secrets, 'qualification', project.id, 'research');
       // The pass, the gap-only write-back and the research log live in server/lead-research.ts.
       return leadResearch.run({
         project,
@@ -2591,7 +2661,9 @@ export function createApp(options: {
         origin: 'manual',
         config,
         generate: meteredGenerate(db, callAi, {
-          task: 'qualification', feature: 'research',
+          op: 'research',
+          task: 'qualification',
+          feature: 'research',
           projectId: project.id,
           leadId: lead.id,
           actor: req.user.name,
@@ -2623,9 +2695,7 @@ export function createApp(options: {
     const snapshot = JSON.parse(version.snapshot_json) as TrainingSnapshot;
     return single('lead:' + before.id, async () => {
       requireQualificationBudget(db, project.id);
-      const config = aiConfigForTask(db, secrets, 'qualification');
-      if (!config.api_key && !options.generate)
-        throw new HttpError(409, 'Configure an AI provider in Settings first.');
+      const config = projectConfig(db, secrets, 'qualification', project.id, 'qualification');
       requireQualificationPrice(db, config.model, !!pricing);
       const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
       const usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
@@ -2938,7 +3008,7 @@ export function createApp(options: {
               JSON.stringify(qualified),
               JSON.stringify(evidence),
               config.provider,
-              config.model,
+              actualModel(config),
               now(),
               actor,
               tokens.input_tokens,
@@ -3015,11 +3085,20 @@ export function createApp(options: {
     fetchText: options.fetchText,
     robotsRequest: options.robotsRequest,
     findWebsite: async (project, lead, actor) => {
-      const config = aiConfigForTask(db, secrets, 'qualification');
+      const config = projectConfig(db, secrets, 'qualification', project.id, 'research');
       await leadResearch.run({
-        project, lead, actor, origin: 'manual', config,
+        project,
+        lead,
+        actor,
+        origin: 'manual',
+        config,
         generate: meteredGenerate(db, callAi, {
-          task: 'qualification', feature: 'research', projectId: project.id, leadId: lead.id, actor,
+          op: 'research',
+          task: 'qualification',
+          feature: 'research',
+          projectId: project.id,
+          leadId: lead.id,
+          actor,
         }),
       });
     },
@@ -3034,7 +3113,9 @@ export function createApp(options: {
     generate: callAi,
     wrapGenerate: (ctx) => {
       const metered = meteredGenerate(db, callAi, {
-        task: 'dna', feature: ctx.feature,
+        op: 'dna',
+        task: 'dna',
+        feature: ctx.feature,
         get projectId() {
           if (!db.open || ctx.projectId === null) return null;
           return db.prepare('SELECT 1 FROM projects WHERE id=?').get(ctx.projectId)
@@ -3056,7 +3137,7 @@ export function createApp(options: {
         return metered(config, system, input, genOpts);
       };
     },
-    getAiConfig: () => aiConfigForTask(db, secrets, 'dna'),
+    getAiConfig: (id, token) => availableConfig(db, secrets, 'dna', id, 'dna', token),
     hasFakeAi: Boolean(options.generate),
     fetchPage: readWebsite,
     fetchText: options.fetchText,
@@ -3079,16 +3160,18 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
     const includeDna = Boolean((req.body as { include_dna?: unknown } | undefined)?.include_dna);
-    const result = await runSingleCheck(db, req.user.id, async () => {
-      if (!includeDna) return qualifyLead(project, leadId, req.user.name, undefined, req.user);
-      const lead = getLead(db, project, leadId);
-      if (!project.active_version || project.revision !== project.trained_revision)
-        throw new HttpError(409, 'Publish the current project training before qualifying leads.');
-      requireQualificationBudget(db, project.id);
-      const { crawl, ...dna } = await dnaRoutes.runLeadDna(project, lead, req.user, true);
-      const qualified = await qualifyLead(project, leadId, req.user.name, crawl);
-      return { ...qualified, dna };
-    });
+    const result = await runSingleCheck(db, req.user.id, () =>
+      withDispatch(dispatchContext(db, project.id, 'qualification'), async () => {
+        if (!includeDna) return qualifyLead(project, leadId, req.user.name, undefined, req.user);
+        const lead = getLead(db, project, leadId);
+        if (!project.active_version || project.revision !== project.trained_revision)
+          throw new HttpError(409, 'Publish the current project training before qualifying leads.');
+        requireQualificationBudget(db, project.id);
+        const { crawl, ...dna } = await dnaRoutes.runLeadDna(project, lead, req.user, true);
+        const qualified = await qualifyLead(project, leadId, req.user.name, crawl);
+        return { ...qualified, dna };
+      }),
+    );
     res.json(result);
   });
   // Requalifying many leads runs on the server, one lead at a time, through qualifyLead itself.
@@ -3099,8 +3182,7 @@ export function createApp(options: {
     getProject,
     qualifyLead: (project, id, actor, starter, pricing) =>
       qualifyLead(project, id, actor, undefined, starter, pricing),
-    config: () => aiConfigForTask(db, secrets, 'qualification'),
-    aiReady: () => Boolean(aiConfigForTask(db, secrets, 'qualification').api_key || options.generate),
+    config: (id) => availableConfig(db, secrets, 'qualification', id, 'qualification'),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,
     haltPollMs: options.haltPollMs,
@@ -3131,10 +3213,7 @@ export function createApp(options: {
     limit: upworkPullLimit,
   });
   const discovery = installDiscovery(app, {
-    screeningConfig: () => {
-      const config = aiConfigForTask(db, secrets, 'screening');
-      return config.api_key || options.generate ? config : null;
-    },
+    screeningConfig: (id) => availableConfig(db, secrets, 'screening', id, 'discovery'),
     generate: callAi,
     db,
     secrets,
@@ -3785,6 +3864,14 @@ export function createApp(options: {
       const save = db.prepare(
         'INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
       );
+      save.run(
+        'llm_revision',
+        String(
+          Number(
+            db.prepare("SELECT value FROM settings WHERE key='llm_revision'").pluck().get() ?? 0,
+          ) + 1,
+        ),
+      );
       save.run('provider', input.provider);
       save.run('preset', preset);
       save.run('model', input.model);
@@ -3838,6 +3925,7 @@ export function createApp(options: {
       );
     if (useDecisions) {
       const result = await decide({
+        dispatch: dispatchContext(db, null, 'diagnostic'),
         apiKey: api_key || 'fixture',
         model,
         state: 'IMT health check ping.',
@@ -3877,10 +3965,16 @@ export function createApp(options: {
       base_url === current.base_url;
     const start = Date.now();
     try {
-      await meteredGenerate(db, callAi, {projectId:null, actor:req.user.name, feature:'other'})(
-        testConfig,
+      await meteredGenerate(db, callAi, {
+        op: 'diagnostic',
+        projectId: null,
+        actor: req.user.name,
+        feature: 'other',
+      })(
+        bindConfig(testConfig, dispatchContext(db, null, 'diagnostic')),
         'You are a health check assistant. Return only strict JSON: {"ok":true}',
         { ping: true },
+        { op: 'diagnostic' },
       );
     } catch (error) {
       if (savedSetup)

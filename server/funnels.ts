@@ -1,5 +1,5 @@
 import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
-import { aiConfigForTask } from './ai-task-config';
+import { projectConfig } from './ai-task-config';
 import { providerKit, screenDraftInput } from './email-projection';
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
@@ -1479,12 +1479,13 @@ export function createFunnels(options: {
       const verifiedFacts = verifiedFactsForProject(db, p);
 
       const raw = await meteredGenerate(db, generate, {
+        op: 'writing',
         feature: 'drafts',
         task: 'writing',
         projectId: p.id,
         actor: req.user.name,
       })(
-        aiConfigForTask(db, secrets, 'writing'),
+        projectConfig(db, secrets, 'writing', p.id, 'writing'),
         generateFunnelPrompt,
         screenDraftInput({
           project: {
@@ -1511,6 +1512,7 @@ export function createFunnels(options: {
           },
           allowed_merge_fields: allowedMergeFields,
         }),
+        { op: 'writing' },
       );
 
       const parsed = generatedFunnelResponseSchema.safeParse(raw);

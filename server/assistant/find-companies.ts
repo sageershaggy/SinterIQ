@@ -1,3 +1,4 @@
+import { assistantBudgetProject } from './settings';
 import { z } from 'zod';
 import {
   discoveryPlan,
@@ -58,8 +59,13 @@ export function estimate(db: DB, model: string, count: number) {
   };
 }
 
-function apiCost(db: DB, provider: DiscoveryProvider) {
-  const { used, remaining } = remainingMonthlyBudget(db, provider);
+function apiCost(db: DB, provider: DiscoveryProvider, projectId: number) {
+  const { used, remaining } = remainingMonthlyBudget(
+    db,
+    provider,
+    undefined,
+    assistantBudgetProject(db, projectId),
+  );
   const label = provider === 'tavily' ? 'Tavily basic searches' : 'Google Places requests';
   const price = defaults.features.find((f) => f.name === label)?.price;
   return {
@@ -114,7 +120,7 @@ export function planSearch(
     },
     seed: lead ? { id: lead.id, created_at: lead.created_at, revision: lead.revision } : undefined,
     units: 1,
-    ...apiCost(db, provider),
+    ...apiCost(db, provider, project.id),
     tokens: 0,
     ai_micros: 0,
   };
@@ -151,7 +157,7 @@ export async function discover(
 ) {
   const { db, project, user } = ctx;
   checkSeed(ctx, search);
-  if (ops.provider() !== search.provider)
+  if (ops.provider(project.id) !== search.provider)
     throw new HttpError(409, 'Check the discovery provider in Settings and ask again.');
   const sources = new Map<string, string>();
   const response = await ops.preview(
@@ -163,8 +169,8 @@ export async function discover(
       executionId,
       checkPrice() {
         checkSeed(ctx, search);
-        const current = apiCost(db, search.provider);
-        if (ops.provider() !== search.provider || current.api_usd !== search.api_usd)
+        const current = apiCost(db, search.provider, project.id);
+        if (ops.provider(project.id) !== search.provider || current.api_usd !== search.api_usd)
           throw new HttpError(409, 'The search cost changed. Ask again.');
       },
     },
@@ -212,7 +218,12 @@ export function searchCard(db: DB, projectId: number, user: User, search: Search
   );
   return {
     ...summary,
-    remaining: remainingMonthlyBudget(db, search.provider).remaining,
+    remaining: remainingMonthlyBudget(
+      db,
+      search.provider,
+      undefined,
+      assistantBudgetProject(db, projectId),
+    ).remaining,
     max_results: input.max_results,
     results: results?.map((c) => ({
       name: c.name,

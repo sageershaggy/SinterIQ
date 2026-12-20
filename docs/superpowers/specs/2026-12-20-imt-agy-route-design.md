@@ -52,9 +52,18 @@ section 11) and Budai's existing bridge (`BudaiAutomation/apps/agy-bridge`). Bud
   `post { failure }` rollback re-checks the rollback env file before any `compose up`
   (`Jenkinsfile.production:93-117,146-162`, `Jenkinsfile.sandbox:93-117,144-160`). Images built
   from P1 on carry the label `imt.strict-aware=1`; automatic rollback only targets an image with that
-  label. When the previous image lacks it (the first P1 deploy), a failed deploy stops the app
-  container and alerts the owner instead of rolling back. Rollback never unsets strict mode.
+  label once `deploy/funding-strict-required` exists; before that (the first P1 deploy) a failed
+  deploy rolls back as today (a pre-P1 image then refuses workspace export until the next deploy,
+  because it does not know `project_ai_settings`; acceptable for a short rollback). With the
+  marker, an unlabelled previous image means the app is stopped and the owner alerted. Rollback never unsets strict mode.
   `IMT_AI_SUSPENDED=1` turns every AI route off in strict-aware images.
+- **Rollout order (uids exist only after the migration runs):** P1 first deploys with
+  `IMT_FUNDING_MODE` unset (today's behaviour) and the Jenkins strict check dormant. The owner reads
+  each project's `ai_uid` in Project settings, sets `IMT_FUNDING_MODE=strict` and
+  `IMT_INHOUSE_PROJECTS` in the Jenkins env credential, then a one-line commit adds
+  `deploy/funding-strict-required`; from that commit on, Jenkins refuses any deploy or rollback env
+  without `IMT_FUNDING_MODE=strict` and a non-empty `IMT_INHOUSE_PROJECTS`. Strict mode is never
+  switched on with an empty in-house list, so Innovista's own projects never lose AI.
 
 ### 3.2 Project identity and grants
 

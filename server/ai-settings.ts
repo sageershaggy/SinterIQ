@@ -1,3 +1,4 @@
+import { beforeAttempt, dispatchContext, type DispatchContext } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { hash, type DB, type Secrets } from './database';
@@ -24,6 +25,7 @@ export type ModelListing =
   | { ok: true; models: string[] }
   | { ok: false; status: number; reason: string };
 export type ListModels = (target: {
+  dispatch?: DispatchContext;
   provider: AiConfig['provider'];
   base_url: string;
   api_key: string;
@@ -42,11 +44,12 @@ export function assertProviderBase(base_url: string) {
  * public HTTPS host, through the same pinned public request as every other outbound call, and a
  * redirect is refused rather than followed so the key never reaches another host.
  */
-export const listModels: ListModels = async ({ provider, base_url, api_key }) => {
+export const listModels: ListModels = async ({ provider, base_url, api_key, dispatch }) => {
   const gemini = provider === 'gemini';
   const endpoint = gemini
     ? 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000'
     : assertProviderBase(base_url) + '/models';
+  beforeAttempt(dispatch);
   const response = await publicRequest(endpoint, {
     headers: gemini ? { 'x-goog-api-key': api_key } : { Authorization: 'Bearer ' + api_key },
     timeout: 15000,
@@ -208,18 +211,23 @@ export function installAiSettings(
 ) {
   const { db, secrets, list, limit } = deps;
   app.post('/api/settings/llm/detect', adminOnly, limit, async (req, res) => {
+    const dispatch = dispatchContext(db, null, 'diagnostic');
+    const guarded: ListModels = (target) => {
+      beforeAttempt(dispatch);
+      return list({ ...target, dispatch });
+    };
     const input = detectSchema.parse(req.body);
     const typed = cleanKey(input.api_key || '');
     if (typed) {
       const candidates = input.preset ? [input.preset] : presetsForKey(typed);
       if (!candidates.length) throw new HttpError(422, unrecognisedKeyMessage(typed));
-      res.json(await detectProvider(list, typed, candidates, input.base_url));
+      res.json(await detectProvider(guarded, typed, candidates, input.base_url));
       return;
     }
     const saved = getAiConfig(db, secrets);
     if (!saved.api_key) throw new HttpError(400, 'Paste an API key first.');
     if (input.preset && input.preset !== saved.preset)
       throw new HttpError(400, 'Paste the key for this provider: the saved key belongs to another.');
-    res.json(await detectProvider(list, saved.api_key, [saved.preset], saved.base_url));
+    res.json(await detectProvider(guarded, saved.api_key, [saved.preset], saved.base_url));
   });
 }

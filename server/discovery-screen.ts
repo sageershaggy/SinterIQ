@@ -1,3 +1,4 @@
+import { AiUnavailable, contextOf } from './ai-dispatch';
 import { staticInstruction } from './inspection-prompts';
 ﻿import { z } from 'zod';
 import type { DiscoveryCandidate } from '../shared/discovery';
@@ -135,14 +136,19 @@ export async function screenDiscovery(opts: {
           exclusions: rubric.exclusions,
           companies,
         },
-        { temperature: 0 },
+        { op: 'discovery', temperature: 0 },
       );
       const parsed = z
         .object({ results: z.array(z.unknown()).max(companies.length) })
         // Gemini through OpenRouter can return the results array directly.
         .safeParse(Array.isArray(raw) ? { results: raw } : raw);
       if (parsed.success) results = parsed.data.results;
-    } catch {
+    } catch (error) {
+      if (error instanceof AiUnavailable) {
+        const token = contextOf(config)?.jobToken;
+        if (token) token.cancelled = true;
+        throw error;
+      }
       // Never expose a provider error or treat unavailable screening as buyer evidence.
     }
     for (const row of companies) {
@@ -218,14 +224,19 @@ Return JSON {"checks":[{"id":0,"supported":false,"reason":"short evidence-based 
 Check each quote independently and mention its particular action in the reason. Do not reuse the same explanation. A workflow match can be supported by a concrete repeated manual handoff such as emailing scans to initiate processing, even without a growth announcement or purchase request. A checklist or a form by itself does not demonstrate a handoff. If the recipient named in the quote is another business, return false. Never assume regulatory checks can be skipped.
 Judge recency against today. Reject launch dates over six months in the past. A measured missing mobile viewport or HTTP-only home page supports a web development need. One slow fetch alone does not. Use only the quoted words. Does the company itself describe an observable need for the specified service, an actual manual process, or a concrete current growth initiative that service can support under the published rules? A tender is not required. A new branch opening can support launch marketing. A dated past launch, generic contact form, discount, address, customer testimonial, aspirational claim, existing automation, supplier's own service, or inferred technical issue does not suffice. If uncertain return false. No personal information.`),
         { today, offers, criteria: rubric.criteria, exclusions: rubric.exclusions, proposed },
-        { temperature: 0 },
+        { op: 'discovery', temperature: 0 },
       );
       const parsed = z
         .array(z.unknown())
         .max(proposed.length)
         .safeParse(Array.isArray(raw) ? raw : (raw as { checks?: unknown })?.checks);
       if (parsed.success) checks = parsed.data;
-    } catch {
+    } catch (error) {
+      if (error instanceof AiUnavailable) {
+        const token = contextOf(config)?.jobToken;
+        if (token) token.cancelled = true;
+        throw error;
+      }
       // An unavailable reviewer cannot confirm a recommendation.
     }
     for (const { id } of proposed) {

@@ -1,3 +1,4 @@
+import { AiUnavailable, dispatchContext, jobToken, guardDispatch } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { contactCitationSql } from './contact-privacy';
@@ -222,11 +223,13 @@ export function installQuickDecisions(
 ) {
   const { db, secrets, getProject, decide, readWebsite, limit } = deps;
 
-  function jev() {
+  function jev(projectId: number) {
+    const dispatch = dispatchContext(db, projectId, 'decisions', jobToken());
+    if (dispatch.source !== 'workspace_key')
+      throw new AiUnavailable('not_allowed', 'Quick Decisions are off for this project.');
     const found = getJevKey(db, secrets);
-    if (!found.key)
-      throw new HttpError(409, 'Add a Jev key in Settings → Fast decisions first.');
-    return found;
+    if (!found.key) throw new HttpError(409, 'Add a Jev key in Settings → Fast decisions first.');
+    return { ...found, dispatch };
   }
 
   /** The website text Jev reads: the last qualification's pages if any, else the home page now. */
@@ -259,12 +262,19 @@ export function installQuickDecisions(
     }
   }
 
-  async function decideLead(project: Project, rubric: Rubric, leadId: number, actor: string) {
+  async function decideLead(
+    project: Project,
+    rubric: Rubric,
+    leadId: number,
+    actor: string,
+    connection = jev(project.id),
+  ) {
     const lead = db
       .prepare('SELECT * FROM leads WHERE id=? AND project_id=?')
       .get(leadId, project.id) as (Lead & { list_data: unknown }) | undefined;
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
-    const { key, model } = jev();
+    const { key, model, dispatch } = connection;
+    guardDispatch(db, dispatch);
     const facts = db
       .prepare(
         `SELECT field,value,evidence FROM lead_research_citations WHERE project_id=? AND lead_id=?
@@ -273,7 +283,13 @@ export function installQuickDecisions(
       .all(project.id, lead.id) as Array<{ field: string; value: string; evidence: string }>;
     const website = await websiteText(project, lead, true);
     const state = companyState({ lead, listData: storedListData(lead.list_data), facts, website });
-    const result = await decide({ apiKey: key, model, state, questions: ruleQuestions(rubric) });
+    const result = await decide({
+      dispatch,
+      apiKey: key,
+      model,
+      state,
+      questions: ruleQuestions(rubric),
+    });
     const read = readAnswers(rubric, result.answers);
     const decision: QuickDecision = {
       ...read,
@@ -325,7 +341,7 @@ export function installQuickDecisions(
       .strict()
       .parse(req.body);
     const rubric = publishedRubric(db, project);
-    jev();
+    const connection = jev(project.id);
     const ids = [...new Set(input.lead_ids)];
     const results: Array<{ lead_id: number; decision?: QuickDecision; error?: string }> = [];
     let next = 0;
@@ -335,9 +351,13 @@ export function installQuickDecisions(
         try {
           results.push({
             lead_id: leadId,
-            decision: await decideLead(project, rubric, leadId, req.user.name),
+            decision: await decideLead(project, rubric, leadId, req.user.name, connection),
           });
         } catch (error) {
+          if (error instanceof AiUnavailable) {
+            connection.dispatch.jobToken!.cancelled = true;
+            throw error;
+          }
           results.push({
             lead_id: leadId,
             error: error instanceof HttpError ? error.message : 'The decision failed.',
@@ -354,10 +374,16 @@ export function installQuickDecisions(
    * each row's own data, eight rows at a time. Null when there is no key, so the chat-model
    * screen runs instead. Like that screen it reads the row alone and only advises.
    */
-  async function screenWithJev(rubric: Rubric, leads: ImportLead[]): Promise<ScreenResult[] | null> {
+  async function screenWithJev(
+    projectId: number,
+    rubric: Rubric,
+    leads: ImportLead[],
+  ): Promise<ScreenResult[] | null> {
+    const dispatch = dispatchContext(db, projectId, 'decisions', jobToken());
+    if (dispatch.source !== 'workspace_key') return null;
     const { key, model } = getJevKey(db, secrets);
     if (!key) return null;
-    claimScreening(db);
+    claimScreening(db, 'workspace');
     const questions = ruleQuestions(rubric);
     const results: ScreenResult[] = new Array(leads.length);
     let next = 0;
@@ -377,7 +403,10 @@ export function installQuickDecisions(
               facts: [],
               website: null,
             });
-            const read = readAnswers(rubric, (await decide({ apiKey: key, model, state, questions })).answers);
+            const read = readAnswers(
+              rubric,
+              (await decide({ dispatch, apiKey: key, model, state, questions })).answers,
+            );
             const met = read.criteria.filter((item) => item.call === 'MEETS');
             results[index] = read.excluded_by
               ? {
@@ -397,7 +426,11 @@ export function installQuickDecisions(
                     rule: '',
                   };
             break;
-          } catch {
+          } catch (error) {
+            if (error instanceof AiUnavailable) {
+              dispatch.jobToken!.cancelled = true;
+              throw error;
+            }
             results[index] = { verdict: 'UNCLEAR', reason: notScreened, rule: '' };
           }
         }

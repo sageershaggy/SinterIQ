@@ -6,7 +6,7 @@ import type {
 } from '../../shared/upwork';
 import { publicRequest, type WebsitePage } from '../network';
 import type { UpworkGraphqlRequest } from '../upwork';
-import type { WebSearch } from '../web-search';
+import type { SearchHit } from '../web-search';
 
 export const pullSources = ['hn', 'greenhouse', 'lever', 'ashby', 'rss', 'web', 'upwork'] as const;
 export type PullSource = (typeof pullSources)[number];
@@ -44,7 +44,7 @@ export type Connector = (
     fetchJson: FetchJson;
     fetchText?: FetchText;
     fetchPage?: FetchPage;
-    webSearch: WebSearch;
+    webSearch: (input: { query: string; projectId: number }) => Promise<SearchHit[]>;
     upworkGraphql?: () => Promise<{ accessToken: string; graphql: UpworkGraphqlRequest }>;
   },
 ) => Promise<RawPost[]>;

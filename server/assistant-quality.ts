@@ -1,3 +1,4 @@
+import { AiUnavailable } from './ai-dispatch';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -185,6 +186,7 @@ export function observeAssistantConverse(base: Converse): Converse {
     try {
       return await base(config, req);
     } catch (error) {
+      if (error instanceof AiUnavailable) throw error;
       const slot = turnObservation.getStore();
       if (slot) {
         const kind =
@@ -557,7 +559,7 @@ export function readAssistantQuality(
     }
   }
 
-  const tokensUsed = usedThisMonth(db, nowMs);
+  const tokensUsed = usedThisMonth(db, nowMs, null);
   const tokensBudget = readAssistantSettings(db).monthly_tokens;
 
   // Latest evaluation run.

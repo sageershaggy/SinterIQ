@@ -1,6 +1,17 @@
+import { readProjectAiSecrets, UNREADABLE_PROJECT_AI_KEY_MESSAGE } from './project-ai';
+import {
+  AiUnavailable,
+  bindConfig,
+  dispatchContext,
+  type DispatchOp,
+  type DispatchContext,
+  jobToken,
+  type JobToken,
+} from './ai-dispatch';
+import { fundingMode } from './funding';
 import { z } from 'zod';
 import { aiTaskIds, type AiTaskId, type AiTaskModels } from '../shared/ai-tasks';
-import { getAiConfig, type AiConfig } from './ai';
+import { getAiConfig, type AiConfig, type AiRoute } from './ai';
 import { hash, type DB, type Secrets } from './database';
 import { assertSafeModel, taskModel } from './ai-model';
 
@@ -54,4 +65,109 @@ export function aiConfigForTask(db: DB, secrets: Secrets, task: AiTaskId): AiCon
   const model = tasks[task] ?? config.model;
   assertSafeModel(model, config.api_key);
   return { ...config, model };
+}
+
+// Only the injected workspace test transport can simulate a connection without a key.
+const fixtures = new WeakSet<DB>();
+export function registerGenerationFixture(db: DB) {
+  fixtures.add(db);
+}
+
+export function routeForDispatch(
+  db: DB,
+  secrets: Secrets,
+  task: AiTaskId,
+  projectId: number | null,
+  op: DispatchOp,
+  token?: JobToken,
+  assistantOverride?: () => AiConfig,
+): AiRoute & { ctx: DispatchContext; fingerprint: string; modelHint: string } {
+  const ctx = dispatchContext(db, projectId, op, token ?? (op === 'discovery' ? jobToken() : undefined));
+  if ((task === 'assistant') !== (op === 'assistant')) throw new AiUnavailable('not_allowed');
+  if (ctx.funding === 'agy') {
+    // The P1 grant check in dispatchContext always rejects this source.
+    if (!ctx.projectUid) throw new AiUnavailable('not_allowed');
+    const modelHint = 'agy/' + op;
+    return {
+      kind: 'agy',
+      config: { provider: 'agy', projectUid: ctx.projectUid, modelHint },
+      funding: 'agy',
+      ctx,
+      fingerprint: ctx.fingerprint,
+      modelHint,
+    };
+  }
+  const projectFunded = ctx.funding === 'project';
+  let config: AiConfig;
+  if (projectFunded) {
+    if (projectId === null) throw new AiUnavailable('not_allowed');
+    const { row, api_key, unreadable } = readProjectAiSecrets(db, secrets, projectId);
+    if (unreadable.api_key)
+      throw new AiUnavailable('no_project_key', UNREADABLE_PROJECT_AI_KEY_MESSAGE);
+    if (!row?.provider || !row.preset || !api_key || !row.model)
+      throw new AiUnavailable('no_project_key', "Add this project's AI key in Project settings.");
+    if (task === 'assistant' && !row.assistant_enabled)
+      throw new AiUnavailable('not_allowed', 'The Assistant is off for this project.');
+    config = {
+      provider: row.provider,
+      preset: row.preset,
+      base_url: row.base_url,
+      model: row.model,
+      api_key,
+      source: 'project',
+    };
+  } else {
+    config =
+      assistantOverride && task === 'assistant'
+        ? assistantOverride()
+        : aiConfigForTask(db, secrets, task);
+    if (
+      !config.api_key &&
+      !(fixtures.has(db) && fundingMode() === 'workspace' && task !== 'assistant' && op !== 'video')
+    )
+      throw new AiUnavailable('no_project_key', 'Configure an AI provider in Settings first.');
+  }
+  assertSafeModel(config.model, config.api_key);
+  const funding: 'project' | 'workspace' = projectFunded ? 'project' : 'workspace';
+  return {
+    kind: 'api' as const,
+    config: bindConfig(config, ctx),
+    funding,
+    ctx,
+    fingerprint: ctx.fingerprint,
+    modelHint: config.model,
+  };
+}
+export function resolveProjectAi(...args: Parameters<typeof routeForDispatch>) {
+  try {
+    return { ok: true as const, route: routeForDispatch(...args) };
+  } catch (e) {
+    const err =
+      e instanceof AiUnavailable
+        ? e
+        : new AiUnavailable('not_allowed', 'AI configuration is unavailable.');
+    return { ok: false as const, reason: err.code, message: err.message };
+  }
+}
+export function availableConfig(...args: Parameters<typeof routeForDispatch>) {
+  const result = resolveProjectAi(...args);
+  return result.ok && result.route.kind === 'api' ? result.route.config : null;
+}
+export function projectConfig(...args: Parameters<typeof routeForDispatch>) {
+  const route = routeForDispatch(...args);
+  if (route.kind !== 'api') throw new AiUnavailable('not_allowed');
+  return route.config;
+}
+
+/** A quote may show the workspace model before a key is installed. It cannot authorize a call. */
+export function qualificationModelHint(db: DB, secrets: Secrets, id: number): string {
+  const result = resolveProjectAi(db, secrets, 'qualification', id, 'qualification');
+  if (result.ok) return result.route.modelHint;
+  if (result.reason !== 'no_project_key') return '';
+  try {
+    const ctx = dispatchContext(db, id, 'qualification');
+    return ctx.funding === 'workspace' ? aiConfigForTask(db, secrets, 'qualification').model : '';
+  } catch {
+    return '';
+  }
 }

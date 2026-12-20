@@ -66,6 +66,10 @@ export function installApiUsageSchema(db: DB) {
   `);
   db.transaction(() => {
     const columns = db.prepare('PRAGMA table_info(api_usage_events)').all() as { name: string }[];
+    if (!columns.some((c) => c.name === 'funding'))
+      db.exec(
+        "ALTER TABLE api_usage_events ADD COLUMN funding TEXT NOT NULL DEFAULT 'workspace' CHECK(funding IN ('workspace','project'))",
+      );
     if (!columns.some((c) => c.name === 'pending'))
       db.exec('ALTER TABLE api_usage_events ADD COLUMN pending INTEGER NOT NULL DEFAULT 0');
     if (!columns.some((c) => c.name === 'execution_id'))
@@ -98,12 +102,19 @@ export function getMonthlyUsage(
   db: DB,
   provider: ApiUsageProvider,
   month = currentUsageMonth(),
+  clientProject: number | null = null,
 ): number {
   const row = db
     .prepare(
-      'SELECT COALESCE(SUM(units), 0) AS total FROM api_usage_events WHERE month=? AND provider=?',
+      'SELECT COALESCE(SUM(units), 0) AS total FROM api_usage_events WHERE month=? AND provider=? AND funding=? AND (? IS NULL OR project_id=?)',
     )
-    .get(month, provider) as { total: number } | undefined;
+    .get(
+      month,
+      provider,
+      clientProject === null ? 'workspace' : 'project',
+      clientProject,
+      clientProject,
+    ) as { total: number } | undefined;
   return Number(row?.total || 0);
 }
 
@@ -112,8 +123,10 @@ export function remainingMonthlyBudget(
   db: DB,
   provider: ApiUsageProvider,
   month = currentUsageMonth(),
+  clientProject: number | null = null,
 ): { used: number; cap: number; remaining: number | null; capped: boolean } {
-  const used = getMonthlyUsage(db, provider, month);
+  const used = getMonthlyUsage(db, provider, month, clientProject);
+  if (clientProject !== null) return { used, cap: 0, remaining: null, capped: false };
   const cap = getMonthlyCap(db, provider);
   const available = searchRemaining(db, month);
   if (cap <= 0 && available === Infinity) return { used, cap: 0, remaining: null, capped: false };
@@ -122,7 +135,13 @@ export function remainingMonthlyBudget(
 }
 
 /** Throws 429 if spending `units` would exceed the configured monthly hard stop cap. */
-export function assertWithinMonthlyCap(db: DB, provider: ApiUsageProvider, units = 1): void {
+export function assertWithinMonthlyCap(
+  db: DB,
+  provider: ApiUsageProvider,
+  units = 1,
+  funding: 'workspace' | 'project' = 'workspace',
+): void {
+  if (funding === 'project') return;
   const { used, cap } = remainingMonthlyBudget(db, provider);
   assertCanAdd(db, 'search_calls_month', units);
   if (cap > 0 && used + units > cap) {
@@ -134,12 +153,19 @@ export function assertWithinMonthlyCap(db: DB, provider: ApiUsageProvider, units
   }
 }
 
-export function canSpendWithinCap(db: DB, provider: ApiUsageProvider, units = 1): boolean {
+export function canSpendWithinCap(
+  db: DB,
+  provider: ApiUsageProvider,
+  units = 1,
+  funding: 'workspace' | 'project' = 'workspace',
+): boolean {
+  if (funding === 'project') return true;
   const { used, cap } = remainingMonthlyBudget(db, provider);
   return searchRemaining(db) >= units && (cap <= 0 || used + units <= cap);
 }
 
 type ApiEvent = {
+  funding?: 'workspace' | 'project';
   provider: ApiUsageProvider;
   action: ApiUsageAction;
   units?: number;
@@ -149,11 +175,13 @@ type ApiEvent = {
 };
 
 export function recordApiUsage(db: DB, event: ApiEvent, pending = false, executionId?: string) {
+  if (event.funding === 'project' && !event.projectId)
+    throw new HttpError(409, 'Project required.');
   const units = Math.max(1, Math.round(event.units ?? 1));
   return db
     .prepare(
-      `INSERT INTO api_usage_events (month,provider,action,project_id,units,actor,detail,created_at,pending,execution_id)
-     VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO api_usage_events (month,provider,action,project_id,units,actor,detail,created_at,pending,execution_id,funding)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       currentUsageMonth(),
@@ -166,6 +194,7 @@ export function recordApiUsage(db: DB, event: ApiEvent, pending = false, executi
       now(),
       Number(pending),
       executionId ?? null,
+      event.funding ?? 'workspace',
     ).lastInsertRowid;
 }
 
@@ -181,7 +210,7 @@ export async function withApiReservation<T>(
   const units = event.units ?? 1;
   const id = db
     .transaction(() => {
-      assertWithinMonthlyCap(db, event.provider, units);
+      assertWithinMonthlyCap(db, event.provider, units, event.funding);
       approval?.checkPrice();
       return recordApiUsage(db, event, true, approval?.executionId);
     })
@@ -227,7 +256,7 @@ export function apiUsageSummary(db: DB, month = currentUsageMonth()): ApiUsageSu
               COUNT(*) AS calls
        FROM api_usage_events e
        LEFT JOIN projects p ON p.id = e.project_id
-       WHERE e.month = ?
+       WHERE e.month = ? AND e.funding='workspace'
        GROUP BY e.provider, e.action, e.project_id
        ORDER BY units DESC, e.provider ASC`,
     )

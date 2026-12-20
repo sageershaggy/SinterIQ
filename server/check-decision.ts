@@ -1,3 +1,4 @@
+import { dispatchContext, withDispatch } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { requireQualificationBudget, runSingleCheck } from './qualification-limits';
@@ -142,11 +143,13 @@ export function installCheckDecision(
           throw new HttpError(409, 'Publish the current project training before qualifying leads.');
         }
         requireQualificationBudget(db, project.id);
-        const result = await runSingleCheck(db, req.user.id, async () => {
-          const { crawl, ...dna } = await deps.runLeadDna!(project, lead, req.user, true);
-          const qualified = await deps.qualifyLead!(project, lead.id, req.user.name, crawl);
-          return { ...qualified, dna };
-        });
+        const result = await runSingleCheck(db, req.user.id, () =>
+          withDispatch(dispatchContext(db, project.id, 'qualification'), async () => {
+            const { crawl, ...dna } = await deps.runLeadDna!(project, lead, req.user, true);
+            const qualified = await deps.qualifyLead!(project, lead.id, req.user.name, crawl);
+            return { ...qualified, dna };
+          }),
+        );
         res.json(result);
       },
     );

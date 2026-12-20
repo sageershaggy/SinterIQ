@@ -1,3 +1,4 @@
+import { contextOf } from './ai-dispatch';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AiConfig, Generate } from './ai';
 import type { Express } from 'express';
@@ -104,7 +105,16 @@ export const reviewEstimate = 'Review the new qualification estimate and confirm
 export function qualificationPricing(db: DB, config: AiConfig, prices = getAiPriceTable(db)) {
   const { provider, preset, base_url, model } = config;
   return createHash('sha256')
-    .update(JSON.stringify([provider, preset, base_url, model, prices[model]]))
+    .update(
+      JSON.stringify([
+        provider,
+        preset,
+        base_url,
+        model,
+        prices[model],
+        contextOf(config)?.fingerprint,
+      ]),
+    )
     .digest('hex');
 }
 
@@ -151,14 +161,25 @@ export function verifyEstimate(
 
 export function qualificationEstimate(
   db: DB,
-  config: AiConfig,
+  config: AiConfig | null,
   count: number,
   user: Pick<User, 'id' | 'role'>,
   projectId: number,
   digest?: string,
 ): QualificationEstimate {
-  const { model } = config;
   const limits = qualificationLimits(db);
+  if (!config)
+    return {
+      model: '',
+      tokens: 0,
+      cost_usd: null,
+      remaining_usd: null,
+      count,
+      code_required: false,
+      confirmation_token: '',
+      batch_limit: user.role === 'researcher' ? limits.bda_batch_size : null,
+    };
+  const { model } = config;
   const prices = requireQualificationPrice(db, model, count > 1, limits.monthly_limit_usd);
   const remaining = remainingMicros(db, limits.monthly_limit_usd, currentUsageMonth());
   const input = qualificationSample.input * count;

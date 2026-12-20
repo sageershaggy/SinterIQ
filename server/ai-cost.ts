@@ -1,3 +1,12 @@
+import {
+  guardConfig,
+  contextOf,
+  actualModel,
+  setActualModel,
+  AiUnavailable,
+  type DispatchOp,
+} from './ai-dispatch';
+import { cleanKey } from '../shared/ai-providers';
 import type { AiTaskId } from '../shared/ai-tasks';
 import { assertSafeModel } from './ai-model';
 import { HttpError } from './validation';
@@ -54,6 +63,7 @@ export interface RecordAiUsageInput {
 }
 
 export interface MeteredGenerateContext {
+  op: DispatchOp;
   feature: AiFeature;
   task?: AiTaskId;
   projectId: number | null;
@@ -66,8 +76,16 @@ export interface MeteredGenerateContext {
 // saved key too, without keeping a decrypted credential between calls.
 const matchesSavedKey = new WeakMap<DB, (model: string) => boolean>();
 
-export function assertUsageModel(db: DB, model: string, apiKey = '') {
+export function assertUsageModel(
+  db: DB,
+  model: string,
+  apiKey = '',
+  options?: { allowAgy?: boolean },
+) {
   assertSafeModel(model, apiKey);
+  if (!options?.allowAgy && /^agy\//i.test(model.trim())) {
+    throw new HttpError(400, 'Model names starting with agy/ are reserved.');
+  }
   if (matchesSavedKey.get(db)?.(model)) throw new HttpError(400, 'Enter a valid model name.');
 }
 
@@ -75,8 +93,28 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
   if (secrets) {
     const key = db.prepare("SELECT value FROM settings WHERE key='api_key'").pluck();
     matchesSavedKey.set(db, (model) => {
+      const cleaned = cleanKey(model);
+      if (!cleaned) return false;
       const saved = key.get();
-      return typeof saved === 'string' && !!saved && model === secrets.decrypt(saved);
+      if (typeof saved === 'string' && saved) {
+        try {
+          if (cleaned === cleanKey(secrets.decrypt(saved))) return true;
+        } catch {
+          // A damaged workspace key must not disable metering across projects.
+        }
+      }
+      const hasProjectAi = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_ai_settings'")
+        .get();
+      if (!hasProjectAi) return false;
+      const fp = secrets.fingerprint(cleaned);
+      return Boolean(
+        db
+          .prepare(
+            'SELECT 1 FROM project_ai_settings WHERE api_key_fp=? OR tavily_key_fp=? OR places_key_fp=? LIMIT 1',
+          )
+          .get(fp, fp, fp),
+      );
     });
   }
   db.exec(`
@@ -259,7 +297,9 @@ function insertUsage(db: DB, event: RecordAiUsageInput): number {
     (/^\d{4}-\d{2}/.test(createdAt) ? createdAt.slice(0, 7) : currentUsageMonth());
   const provider = (event.provider || '').slice(0, 80);
   const model = event.model ?? '';
-  if (model) assertUsageModel(db, model);
+  const allowAgy =
+    event.provider === 'agy' && event.costMicros === 0 && event.costSource === 'none';
+  if (model) assertUsageModel(db, model, '', { allowAgy });
   const inputTokens = normalizeTokenCount(event.inputTokens);
   const outputTokens = normalizeTokenCount(event.outputTokens);
   const units = Math.max(1, Math.round(event.units ?? 1));
@@ -313,31 +353,45 @@ export function meteredGenerate(
 ): Generate {
   return async (config, system, input, options) => {
     assertUsageModel(db, config.model, config.api_key);
+    guardConfig(config, ctx.projectId);
+    if (options.op !== ctx.op || (contextOf(config) && contextOf(config)?.op !== ctx.op))
+      throw new AiUnavailable('not_allowed');
     const generate = guardGeneration(db, base);
+    let refused = false;
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
     try {
-      return await withFeature(ctx.feature,()=>generate(config, system, input, {
-        ...options,
-        onUsage: (usage) => {
-          inputTokens = (inputTokens ?? 0) + usage.input_tokens;
-          outputTokens = (outputTokens ?? 0) + usage.output_tokens;
-          options?.onUsage?.(usage);
-        },
-      }));
+      return await withFeature(ctx.feature, () =>
+        generate(config, system, input, {
+          ...options,
+          onUsage: (usage) => {
+            if (usage.model) {
+              assertUsageModel(db, usage.model, config.api_key);
+              setActualModel(config, usage.model);
+            }
+            inputTokens = (inputTokens ?? 0) + usage.input_tokens;
+            outputTokens = (outputTokens ?? 0) + usage.output_tokens;
+            options?.onUsage?.(usage);
+          },
+        }),
+      );
+    } catch (error) {
+      refused = error instanceof AiUnavailable && inputTokens === null;
+      throw error;
     } finally {
-      recordAiUsage(db, {
-        feature: ctx.feature,
-        task: ctx.task,
-        projectId: ctx.projectId,
-        leadId: ctx.leadId ?? null,
-        provider: config.provider,
-        model: config.model,
-        inputTokens,
-        outputTokens,
-        units: ctx.units ?? 1,
-        actor: ctx.actor ?? '',
-      });
+      if (!refused)
+        recordAiUsage(db, {
+          feature: ctx.feature,
+          task: ctx.task,
+          projectId: ctx.projectId,
+          leadId: ctx.leadId ?? null,
+          provider: config.provider,
+          model: actualModel(config),
+          inputTokens,
+          outputTokens,
+          units: ctx.units ?? 1,
+          actor: ctx.actor ?? '',
+        });
     }
   };
 }
@@ -369,17 +423,22 @@ export function qualificationUsage(
       projectId: lead ? projectId : null,
       leadId: lead ? leadId : null,
       provider: config.provider,
-      model: config.model,
+      model: actualModel(config),
       inputTokens: usage.input_tokens,
       outputTokens: usage.output_tokens,
     });
   }
 
-  const generate: Generate = (_, system, input, options) =>
-    withFeature('qualification', () =>
+  const generate: Generate = (_, system, input, options) => {
+    guardConfig(config, projectId);
+    return withFeature('qualification', () =>
       base(config, system, input, {
         ...options,
         onUsage(usage) {
+          if (usage.model) {
+            assertUsageModel(db, usage.model, config.api_key);
+            setActualModel(config, usage.model);
+          }
           if (settled) recordSeparate(usage);
           else {
             tokens.input_tokens = (tokens.input_tokens ?? 0) + usage.input_tokens;
@@ -389,6 +448,7 @@ export function qualificationUsage(
         },
       }),
     );
+  };
 
   return {
     tokens,

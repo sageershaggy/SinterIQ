@@ -35,7 +35,7 @@ test('preserved company research is project-scoped and supports AI context witho
   let supplied: Evidence[] = [];
   const f = fixture(async (config, system, input) => {
     supplied = (input as { evidence: Evidence[] }).evidence;
-    return generated(config, system, input);
+    return generated(config, system, input, { op: 'diagnostic' });
   });
   try {
     await f.setup();
@@ -1246,7 +1246,7 @@ test('project assignment is an access boundary that researchers cannot cross', a
 });
 test('a contact is kept only when the website evidence itself published it', async () => {
   const uncited = (config: unknown, system: string, input: unknown) =>
-    generated(config as never, system, input).then((result) => ({
+    generated(config as never, system, input, { op: 'diagnostic' }).then((result) => ({
       ...(result as Qualification),
       outreach: {
         contact_name: 'Invented Person',
@@ -1362,7 +1362,7 @@ function researchModel(reply: (company: string) => ResearchReply): Generate {
       return { domains: answer.domains || [] };
     if (system.includes('extract company facts'))
       return { fields: answer.fields || [], notes: answer.notes || [] };
-    return generated(config, system, input);
+    return generated(config, system, input, { op: 'diagnostic' });
   };
 }
 const pumpSite =
@@ -1754,7 +1754,7 @@ test('research fills gaps only: a value a person entered is never asked about or
           notes: [],
         };
       }
-      return generated(config, system, input);
+      return generated(config, system, input, { op: 'diagnostic' });
     },
     undefined,
     pageSet({ [home]: site }),
@@ -2927,7 +2927,7 @@ test('research never overwrites a value typed while the pass was running', async
         };
       }
       if (system.includes('candidate official website domains')) return { domains: [] };
-      return generated(config, system, input);
+      return generated(config, system, input, { op: 'diagnostic' });
     },
     undefined,
     pageSet({ 'https://example.org': site, [home]: site }),
@@ -2975,7 +2975,7 @@ test('a later qualification run does not erase a researched contact', async () =
           notes: [],
         };
       // A qualification that finds no contact of its own must leave the record's contact alone.
-      const result = (await generated(config, system, input)) as {
+      const result = (await generated(config, system, input, { op: 'diagnostic' })) as {
         outreach: { contact_name: string; contact_role: string };
       };
       return { ...result, outreach: { ...result.outreach, contact_name: '', contact_role: '' } };

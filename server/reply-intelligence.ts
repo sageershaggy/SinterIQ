@@ -641,7 +641,7 @@ export async function classifyReplyWithAi(
   );
   screened.subject = screened.subject.slice(0, 300);
   screened.body = screened.body.slice(0, 4000);
-  const raw = await deps.generate(deps.aiConfig, classifyPrompt, screened);
+  const raw = await deps.generate(deps.aiConfig, classifyPrompt, screened, { op: 'reply' });
   const parsed = classifySchema.safeParse(raw);
   if (!parsed.success)
     throw new HttpError(502, 'The AI returned an unusable reply classification.');
@@ -703,7 +703,7 @@ export async function suggestReplyWithAi(
   );
   screened.inbound_subject = screened.inbound_subject.slice(0, 300);
   screened.inbound_body = screened.inbound_body.slice(0, 4000);
-  const raw = await deps.generate(deps.aiConfig, suggestPrompt, screened);
+  const raw = await deps.generate(deps.aiConfig, suggestPrompt, screened, { op: 'reply' });
   const parsed = suggestSchema.safeParse(raw);
   if (!parsed.success) throw new HttpError(502, 'The AI returned an unusable reply draft.');
   const enforced = enforceVoiceKitOnEmail({

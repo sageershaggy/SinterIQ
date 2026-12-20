@@ -1,4 +1,9 @@
-import { qualificationTransaction, type CombinedSelection, type ConfirmCombined } from './qualification-code';
+import { projectSearch, searchStatus, missingTavily, missingPlaces } from './project-search';
+import {
+  qualificationTransaction,
+  type CombinedSelection,
+  type ConfirmCombined,
+} from './qualification-code';
 import type { QualificationConfirmation } from '../shared/qualification-jobs';
 import { requireQualificationBudget } from './qualification-limits';
 import type { Express, RequestHandler } from 'express';
@@ -22,7 +27,6 @@ import { assertWithinMonthlyCap, withApiReservation, remainingMonthlyBudget } fr
 import { apolloIndexStats } from './apollo-index';
 import { now, type DB, type Secrets } from './database';
 import {
-  getGooglePlacesConfig,
   type GooglePlacesSearchFn,
   type PlaceAddressComponent,
 } from './google-places';
@@ -30,7 +34,7 @@ import { inferCountryFromCity, listData, storedListData } from './import';
 import { findDuplicate, importLeads } from './lead-import';
 import { checkedUrl, type fetchWebsite, type WebsitePage } from './network';
 import { siteHealth } from './site-health';
-import { getTavilyConfig, searchTavily, type TavilySearchFn } from './tavily';
+import { searchTavily, type TavilySearchFn } from './tavily';
 import { HttpError, leadSchema, positiveId, requiredText, text, webUrl } from './validation';
 
 const DIRECTORY_DOMAINS =
@@ -288,7 +292,7 @@ export function installDiscovery(
     db: DB;
     secrets: Secrets;
     getProject: (db: DB, id: number, user?: User) => Project;
-    screeningConfig: () => AiConfig | null;
+    screeningConfig: (id: number) => AiConfig | null;
     generate: Generate;
     searchPlaces: GooglePlacesSearchFn;
     searchTavily?: TavilySearchFn;
@@ -306,13 +310,14 @@ export function installDiscovery(
   /** Discovery provider status, live monthly usage & caps, and local Apollo DB size. */
   app.get('/api/projects/:projectId/leads/discover/status', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const tavilyKey = Boolean(getTavilyConfig(db, secrets).key);
-    const placesKey = Boolean(getGooglePlacesConfig(db, secrets).key);
-    const tBudget = remainingMonthlyBudget(db, 'tavily');
-    const pBudget = remainingMonthlyBudget(db, 'google_places');
+    const keys = searchStatus(db, secrets, project.id);
+    const tavilyKey = !!keys.tavilyKey,
+      placesKey = !!keys.placesKey;
+    const tBudget = remainingMonthlyBudget(db, 'tavily', undefined, keys.client);
+    const pBudget = remainingMonthlyBudget(db, 'google_places', undefined, keys.client);
     const apollo = apolloIndexStats(db);
     const body: DiscoveryCapabilities = {
-      screening_model: deps.screeningConfig()?.model,
+      screening_model: deps.screeningConfig(project.id)?.model,
       training_version: project.active_version,
       templates_ready: templatesReady(db, project.id, project.active_version),
       services: publishedServices(db, project),
@@ -343,8 +348,11 @@ export function installDiscovery(
     approval?: { executionId: string; checkPrice: () => void },
   ) {
     const input = discoverSchema.parse(raw);
-    const tavilyKey = getTavilyConfig(db, secrets).key;
-    const placesKey = getGooglePlacesConfig(db, secrets).key;
+    const { tavilyKey, placesKey, dispatch, client, funding } = projectSearch(
+      db,
+      secrets,
+      project.id,
+    );
 
     const explicitMode = input.mode;
     const useProvider: DiscoveryProvider =
@@ -410,7 +418,8 @@ export function installDiscovery(
     if (input.ai_screen && useProvider !== 'tavily')
       throw new HttpError(400, 'AI screening requires web search.');
     if (useProvider === 'tavily') {
-      const config = input.ai_screen || input.prepare_queries ? deps.screeningConfig() : null;
+      const config =
+        input.ai_screen || input.prepare_queries ? deps.screeningConfig(project.id) : null;
       const rubric = input.ai_screen || planning ? publishedRubric(db, project) : undefined;
       if (input.ai_screen && !input.prepare_queries && !config)
         throw new HttpError(409, 'Configure AI in Settings or turn off AI screening.');
@@ -424,8 +433,12 @@ export function installDiscovery(
         );
       }
       if (input.prepare_queries) {
-        if (!tavilyKey) throw new HttpError(409, 'Configure Tavily before planning searches.');
-        assertWithinMonthlyCap(db, 'tavily', 1);
+        if (!tavilyKey)
+          throw new HttpError(
+            409,
+            client ? missingTavily : 'Configure Tavily before planning searches.',
+          );
+        assertWithinMonthlyCap(db, 'tavily', 1, funding);
         const suggestions = await proposeSearches({
           db,
           projectId: project.id,
@@ -455,10 +468,12 @@ export function installDiscovery(
       if (!tavilyKey) {
         throw new HttpError(
           409,
-          'Configure a free Tavily API key in Workspace Settings → Tavily Web Search first (1,000 free credits/month, no credit card).',
+          client
+            ? missingTavily
+            : 'Configure a free Tavily API key in Workspace Settings → Tavily Web Search first (1,000 free credits/month, no credit card).',
         );
       }
-      assertWithinMonthlyCap(db, 'tavily', plan.length);
+      assertWithinMonthlyCap(db, 'tavily', plan.length, funding);
 
       const candidates: DiscoveryCandidate[] = [];
       const seenHosts = new Set<string>();
@@ -474,19 +489,27 @@ export function installDiscovery(
       }[] = [];
       const maxPerSearch = Math.min(20, input.max_results);
       for (const { zone, query } of plan) {
-        const hits = await withApiReservation(db, {
-          provider: 'tavily',
-          action: 'discovery',
-          units: 1,
-          projectId: project.id,
-          actor: user.name,
-          detail: query,
-        }, () => tavilySearch({
-          apiKey: tavilyKey,
-          query,
-          maxResults: maxPerSearch,
-          excludeDomains: EXCLUDE_TAVILY_DOMAINS,
-        }), approval);
+        const hits = await withApiReservation(
+          db,
+          {
+            provider: 'tavily',
+            action: 'discovery',
+            funding,
+            units: 1,
+            projectId: project.id,
+            actor: user.name,
+            detail: query,
+          },
+          () =>
+            tavilySearch({
+              dispatch,
+              apiKey: tavilyKey,
+              query,
+              maxResults: maxPerSearch,
+              excludeDomains: EXCLUDE_TAVILY_DOMAINS,
+            }),
+          approval,
+        );
         creditsUsed++;
         for (const hit of hits)
           ranked.push({ zone, hit, rank: buyerEvidenceRank(hit.title, hit.content, zone) });
@@ -624,6 +647,7 @@ export function installDiscovery(
         const unavailable = await screenDiscovery({
           config,
           generate: meteredGenerate(db, deps.generate, {
+            op: 'discovery',
             feature: 'other',
             task: 'screening',
             projectId: project.id,
@@ -656,8 +680,8 @@ export function installDiscovery(
           }
         screening = { model: config.model, version: project.active_version, unavailable };
       }
-      await tracePreview(candidates,filteredProviders.size,filteredListings);
-      const usage = remainingMonthlyBudget(db, 'tavily');
+      await tracePreview(candidates, filteredProviders.size, filteredListings);
+      const usage = remainingMonthlyBudget(db, 'tavily', undefined, client);
       const body: DiscoveryPreviewResponse = {
         screening,
         candidates,
@@ -675,31 +699,45 @@ export function installDiscovery(
     }
 
     if (!placesKey) {
-      throw new HttpError(409, 'Configure a Google Places API key in Settings first.');
+      throw new HttpError(
+        409,
+        client ? missingPlaces : 'Configure a Google Places API key in Settings first.',
+      );
     }
     const maxPerZone = Math.min(60, Math.max(20, input.max_results));
     const estPages = zones.length * Math.ceil(maxPerZone / 20);
-    assertWithinMonthlyCap(db, 'google_places', estPages);
+    assertWithinMonthlyCap(db, 'google_places', estPages, funding);
 
     const places: Awaited<ReturnType<GooglePlacesSearchFn>> = [];
     let requestsUsed = 0;
     for (const zone of zones) {
       let pages = 0;
       const pageCount = (rows: typeof places) => pages || Math.max(1, Math.ceil(rows.length / 20));
-      const hits = await withApiReservation(db, {
-        provider: 'google_places',
-        action: 'discovery',
-        units: Math.ceil(maxPerZone / 20),
-        projectId: project.id,
-        actor: user.name,
-        detail: input.query.trim() + ' · ' + zone,
-      }, () => searchPlaces({
-        onPage: () => { pages++; },
-        apiKey: placesKey,
-        query: input.query,
-        location: zone,
-        maxResults: maxPerZone,
-      }), approval, pageCount);
+      const hits = await withApiReservation(
+        db,
+        {
+          provider: 'google_places',
+          action: 'discovery',
+          funding,
+          units: Math.ceil(maxPerZone / 20),
+          projectId: project.id,
+          actor: user.name,
+          detail: input.query.trim() + ' · ' + zone,
+        },
+        () =>
+          searchPlaces({
+            onPage: () => {
+              pages++;
+            },
+            dispatch,
+            apiKey: placesKey,
+            query: input.query,
+            location: zone,
+            maxResults: maxPerZone,
+          }),
+        approval,
+        pageCount,
+      );
       requestsUsed += pageCount(hits);
       places.push(...hits);
     }
@@ -808,7 +846,7 @@ export function installDiscovery(
       filteredOutWithWebsite = before - candidates.length;
     }
 
-    const usage = remainingMonthlyBudget(db, 'google_places');
+    const usage = remainingMonthlyBudget(db, 'google_places', undefined, client);
     const body: DiscoveryPreviewResponse = {
       candidates,
       total: candidates.length,
@@ -927,7 +965,9 @@ export function installDiscovery(
   return {
     preview,
     importSelected,
-    provider: (): DiscoveryProvider | null => getTavilyConfig(db, secrets).key
-      ? 'tavily' : getGooglePlacesConfig(db, secrets).key ? 'google_places' : null,
+    provider: (id: number): DiscoveryProvider | null => {
+      const { tavilyKey, placesKey } = searchStatus(db, secrets, id);
+      return tavilyKey ? 'tavily' : placesKey ? 'google_places' : null;
+    },
   };
 }

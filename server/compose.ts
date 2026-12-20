@@ -1,4 +1,5 @@
-import { aiConfigForTask } from './ai-task-config';
+import { AiUnavailable } from './ai-dispatch';
+import { projectConfig } from './ai-task-config';
 import { providerPrivacy, providerKit, screenDraftInput } from './email-projection';
 import { endGeneration, recordGeneration } from './draft-review';
 import { approvedTemplate } from './template-access';
@@ -911,13 +912,14 @@ export function installCompose(
     const voiceKit = readBrandVoiceKit(db, leadEffectiveBrandId(db, lead));
     const verifiedFacts = verifiedFactsForLead(db, project, lead);
     const raw = await meteredGenerate(db, options.generate, {
+      op: 'writing',
       feature: 'drafts',
       task: 'writing',
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
     })(
-      aiConfigForTask(db, secrets, 'writing'),
+      projectConfig(db, secrets, 'writing', project.id, 'writing'),
       buildImprovePrompt(firstEmail),
       screenDraftInput(
         {
@@ -930,6 +932,7 @@ export function installCompose(
         },
         providerPrivacy(db, lead),
       ),
+      { op: 'writing' },
     );
     const parsed = suggestionSchema.safeParse(raw);
     if (!parsed.success)
@@ -984,13 +987,14 @@ export function installCompose(
     const voiceKit = readBrandVoiceKit(db, leadEffectiveBrandId(db, lead));
     const verifiedFacts = verifiedFactsForLead(db, project, lead);
     const raw = await meteredGenerate(db, options.generate, {
+      op: 'writing',
       feature: 'drafts',
       task: 'writing',
       projectId: project.id,
       leadId: lead.id,
       actor: req.user.name,
     })(
-      aiConfigForTask(db, secrets, 'writing'),
+      projectConfig(db, secrets, 'writing', project.id, 'writing'),
       buildDraftAiPrompt(firstEmail),
       screenDraftInput(
         {
@@ -1002,6 +1006,7 @@ export function installCompose(
         },
         providerPrivacy(db, lead),
       ),
+      { op: 'writing' },
     );
     const parsed = suggestionSchema.safeParse(raw);
     if (!parsed.success)
@@ -1040,7 +1045,7 @@ export function installCompose(
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const input = batchDraftAiSchema.parse(req.body ?? {});
     const uniqueIds = [...new Set(input.lead_ids)];
-    const aiConfig = aiConfigForTask(db, secrets, 'writing');
+    const aiConfig = projectConfig(db, secrets, 'writing', project.id, 'writing');
     const mailConfig = summaryMailboxForCaller(db, project.id, req.user.id, req.user.role);
 
     // Optional base template (project template "project:<id>" or built-in starter template id).
@@ -1162,6 +1167,7 @@ export function installCompose(
         const voiceKit = readBrandVoiceKit(db, leadEffectiveBrandId(db, leadRow));
         const verifiedFacts = verifiedFactsForLead(db, project, leadRow);
         const raw = await meteredGenerate(db, options.generate, {
+          op: 'writing',
           feature: 'drafts',
           task: 'writing',
           projectId: project.id,
@@ -1189,6 +1195,7 @@ export function installCompose(
             },
             providerPrivacy(db, leadRow),
           ),
+          { op: 'writing' },
         );
         const parsed = suggestionSchema.safeParse(raw);
         if (!parsed.success) {
@@ -1290,6 +1297,7 @@ export function installCompose(
           ...(leadEvidence.specific_evidence ? {} : { warning: thinEvidenceWarning }),
         });
       } catch (err) {
+        if (err instanceof AiUnavailable) throw err;
         drafts.push({
           lead_id: leadRow.id,
           lead_name: leadRow.name,

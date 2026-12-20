@@ -1,3 +1,4 @@
+import { dispatchContext } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { audit, hash, type DB, type Secrets } from './database';
@@ -125,6 +126,7 @@ export function installJevSettings(
     if (!key) throw new HttpError(400, 'Save a Jev key first.');
     try {
       const result = await decide({
+        dispatch: dispatchContext(db, null, 'diagnostic'),
         apiKey: key,
         model,
         state: 'IMT health check ping.',

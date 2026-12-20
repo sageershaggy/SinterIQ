@@ -1,3 +1,5 @@
+import { guardConfig, contextOf, setActualModel, type DispatchOp } from './ai-dispatch';
+import { assertUsageModel } from './ai-cost';
 import { staticInstruction } from './inspection-prompts';
 import { assertSafeModel } from './ai-model';
 import type { UnreadLink } from './crawl';
@@ -128,7 +130,18 @@ export function publicSettings(
     source: config.source,
   };
 }
+export type { AgyOp } from './ai-dispatch';
+export type AgyConfig = { provider: 'agy'; projectUid: string; modelHint: string };
+export type AiRoute =
+  | { kind: 'api'; config: AiConfig; funding: 'workspace' | 'project' }
+  | { kind: 'agy'; config: AgyConfig; funding: 'agy' };
+export interface GenerateResult {
+  data: unknown;
+  model: string;
+  usage: { input: number; output: number; thinking?: number; cache_read?: number } | null;
+}
 export interface GenerateOptions {
+  op: DispatchOp;
   /**
    * Sampling temperature. 0 for a judgement that must come out the same for the same input (the
    * import quick screen). Left out, Gemini runs at 0.1 and an OpenAI-compatible host at its own
@@ -139,26 +152,62 @@ export interface GenerateOptions {
   /** Re-admit a qualification call before a compatibility retry. */
   beforeRetry?: () => void;
   qualificationFormat?: ReturnType<typeof qualificationFormat>;
-  onUsage?: (usage: { input_tokens: number; output_tokens: number }) => void;
+  onUsage?: (usage: {
+    input_tokens: number;
+    output_tokens: number;
+    model?: string;
+    thinking?: number;
+    cache_read?: number;
+  }) => void;
 }
-function reportUsage(options: GenerateOptions, input: unknown, output: unknown) {
-  if (
-    typeof input === 'number' &&
-    Number.isSafeInteger(input) &&
-    input >= 0 &&
-    typeof output === 'number' &&
-    Number.isSafeInteger(output) &&
-    output >= 0
-  )
-    options.onUsage?.({ input_tokens: input, output_tokens: output });
-}
+// Domain callers and injected fixtures consume only parsed data.
+export const generateData: Generate = async (...args) => (await generate(...args)).data;
 export type Generate = (
   config: AiConfig,
   system: string,
   input: unknown,
-  options?: GenerateOptions,
+  options: GenerateOptions,
 ) => Promise<unknown>;
-export const generate: Generate = async (config, system, input, options = {}) => {
+export async function generate(
+  config: AiConfig,
+  system: string,
+  input: unknown,
+  options: GenerateOptions,
+  request: typeof publicRequest = publicRequest,
+): Promise<GenerateResult> {
+  let model = config.model;
+  let reported: GenerateResult['usage'] = null;
+  const report = (
+    name: unknown,
+    input: unknown,
+    output: unknown,
+    cache: unknown,
+    thinking: unknown,
+  ) => {
+    if (typeof name === 'string' && name) {
+      const ctx = contextOf(config);
+      if (ctx) assertUsageModel(ctx.db, name, config.api_key);
+      else assertSafeModel(name, config.api_key);
+      model = name;
+    }
+    setActualModel(config, model);
+    const extras = {
+      ...(typeof cache === 'number' && { cache_read: cache }),
+      ...(typeof thinking === 'number' && { thinking }),
+    };
+    extraTokens(cache, thinking);
+    if (
+      typeof input === 'number' &&
+      Number.isSafeInteger(input) &&
+      input >= 0 &&
+      typeof output === 'number' &&
+      Number.isSafeInteger(output) &&
+      output >= 0
+    ) {
+      reported = { input, output, ...extras };
+      options.onUsage?.({ model, input_tokens: input, output_tokens: output, ...extras });
+    }
+  };
   assertSafeModel(config.model, config.api_key);
   if (!config.api_key)
     throw new HttpError(409, 'Configure an AI provider in Settings before running analysis.');
@@ -170,25 +219,29 @@ export const generate: Generate = async (config, system, input, options = {}) =>
         // The SDK has no admission hook for automatic retries.
         httpOptions: {
           timeout: 90000,
-          ...(options.beforeRetry && { retryOptions: { attempts: 1 } }),
+          retryOptions: { attempts: 1 },
         },
       });
-      const response = await traceGemini(()=>ai.models.generateContent({
-        model: config.model,
-        contents: JSON.stringify(input),
-        config: {
-          systemInstruction: system,
-          responseMimeType: 'application/json',
-          temperature: options.temperature ?? 0.1,
-          maxOutputTokens: 12000,
-        },
-      }));
-      reportUsage(
-        options,
+      const response = await traceGemini(() => {
+        guardConfig(config);
+        return ai.models.generateContent({
+          model: config.model,
+          contents: JSON.stringify(input),
+          config: {
+            systemInstruction: system,
+            responseMimeType: 'application/json',
+            temperature: options.temperature ?? 0.1,
+            maxOutputTokens: 12000,
+          },
+        });
+      });
+      report(
+        response.modelVersion,
         response.usageMetadata?.promptTokenCount,
         response.usageMetadata?.candidatesTokenCount,
+        response.usageMetadata?.cachedContentTokenCount,
+        response.usageMetadata?.thoughtsTokenCount,
       );
-      extraTokens(response.usageMetadata?.cachedContentTokenCount,response.usageMetadata?.thoughtsTokenCount);
       output = response.text || '';
     } else {
       if (!config.base_url.startsWith('https://'))
@@ -211,8 +264,9 @@ export const generate: Generate = async (config, system, input, options = {}) =>
       let format = config.preset === 'openrouter' ? options.qualificationFormat : undefined;
       let withTemperature = options.temperature !== undefined;
       let thinking = thinkingFields(config.preset, config.model);
-      const post = () =>
-        publicRequest(endpoint, {
+      const post = () => {
+        guardConfig(config);
+        return request(endpoint, {
           method: 'POST',
           timeout: 90000,
           maxBytes: 1_000_000,
@@ -225,6 +279,7 @@ export const generate: Generate = async (config, system, input, options = {}) =>
             messages,
           }),
         });
+      };
       let response = await post();
       for (let retry = 0; retry < 3 && response.status === 400; retry++) {
         if (withTemperature && /temperature/i.test(response.text)) withTemperature = false;
@@ -251,8 +306,13 @@ export const generate: Generate = async (config, system, input, options = {}) =>
       const usage = data?.usage as
         | { prompt_tokens?: unknown; completion_tokens?: unknown; prompt_tokens_details?:{cached_tokens?:unknown}; completion_tokens_details?:{reasoning_tokens?:unknown} }
         | undefined;
-      extraTokens(usage?.prompt_tokens_details?.cached_tokens,usage?.completion_tokens_details?.reasoning_tokens);
-      reportUsage(options, usage?.prompt_tokens, usage?.completion_tokens);
+      report(
+        data?.model,
+        usage?.prompt_tokens,
+        usage?.completion_tokens,
+        usage?.prompt_tokens_details?.cached_tokens,
+        usage?.completion_tokens_details?.reasoning_tokens,
+      );
       const content = (data?.choices as Array<{ message?: { content?: string } }>)?.[0]?.message
         ?.content;
       if (typeof content !== 'string')
@@ -261,7 +321,7 @@ export const generate: Generate = async (config, system, input, options = {}) =>
     }
     if (output.length > 100000)
       throw new HttpError(502, 'The AI response exceeded the supported size.');
-    return parseJson(output);
+    return { data: parseJson(output), model, usage: reported };
   } catch (error) {
     if (error instanceof HttpError) throw error;
     const errObj = error as { code?: string; name?: string; message?: string; status?: number };
@@ -303,11 +363,14 @@ export async function analyzeTraining(
 ) {
   const result = await call(
     config,
-    staticInstruction(safety +
-      'Analyze this project source library and produce a proposed qualification rubric. Preserve the project scope and explicit exceptions. Flag conflicting instructions, ambiguous exclusion rules, missing context and unsupported assumptions in questions. Do not treat name patterns alone as proof. When the training includes reviewer feedback, treat each correction as authoritative: change the positive criteria and exclusions so the same mistake would not repeat, and state the general rule rather than naming the company it came from. Where feedback conflicts with a source or with other feedback, raise it as a question instead of guessing. ' +
-      'Also list the service categories: the distinct services or offers this project sells that a lead could be a fit for, such as Website development, App development, AI engineering or Marketing support, each with a description of what makes a company a good fit for it, taken from the library. A qualification criteria document usually describes one category. Name only offers the library describes; return no categories when it describes a single offer. ' +
-      'Return {"summary":string,"criteria":string[],"exclusions":string[],"questions":string[],"categories":[{"name":string,"description":string}]}. Use 1–20 clear positive criteria and 0–20 explicit exclusions; each string under 800 characters. Use 0–12 categories, each name a few words under 80 characters and each description under 600. This is a draft for human approval.'),
+    staticInstruction(
+      safety +
+        'Analyze this project source library and produce a proposed qualification rubric. Preserve the project scope and explicit exceptions. Flag conflicting instructions, ambiguous exclusion rules, missing context and unsupported assumptions in questions. Do not treat name patterns alone as proof. When the training includes reviewer feedback, treat each correction as authoritative: change the positive criteria and exclusions so the same mistake would not repeat, and state the general rule rather than naming the company it came from. Where feedback conflicts with a source or with other feedback, raise it as a question instead of guessing. ' +
+        'Also list the service categories: the distinct services or offers this project sells that a lead could be a fit for, such as Website development, App development, AI engineering or Marketing support, each with a description of what makes a company a good fit for it, taken from the library. A qualification criteria document usually describes one category. Name only offers the library describes; return no categories when it describes a single offer. ' +
+        'Return {"summary":string,"criteria":string[],"exclusions":string[],"questions":string[],"categories":[{"name":string,"description":string}]}. Use 1–20 clear positive criteria and 0–20 explicit exclusions; each string under 800 characters. Use 0–12 categories, each name a few words under 80 characters and each description under 600. This is a draft for human approval.',
+    ),
     snapshot,
+    { op: 'training' },
   );
   const parsed = rubricSchema.safeParse(proposedCategories(result));
   if (!parsed.success)
@@ -460,7 +523,11 @@ export async function qualify(
       const safe = qualifySystem('[redacted]',hasSiteHealth) + prompt.slice(system.length);
       const raw = await withSafeInstruction(safe, () =>
         call(config, prompt, payload, {
-          qualificationFormat: qualificationFormat(snapshot.rubric.criteria, snapshot.rubric.exclusions),
+          op: 'qualification',
+          qualificationFormat: qualificationFormat(
+            snapshot.rubric.criteria,
+            snapshot.rubric.exclusions,
+          ),
         }),
       );
       const parsed = qualificationSchema.safeParse(

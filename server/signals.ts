@@ -144,6 +144,7 @@ export async function extractSignal(
       'Choose at most one supplied category and give an exact quote showing the need. When none fits, return a null category and an empty quote. ' +
       'Exclude personal details and never use a person as the company.',
     { title: stripPersonal(input.title), text: stripped, categories: input.categories },
+    { op: 'screening' },
   );
   const result = extractedSchema.safeParse(reply);
   if (!result.success) throw new HttpError(502, 'The AI provider returned an invalid signal.');
@@ -557,6 +558,7 @@ export async function generateSignalProposal(
         description: row.text.slice(0, 4000),
       },
     },
+    { op: 'writing' },
   );
 
   const parsed = proposalReplySchema.safeParse(reply);

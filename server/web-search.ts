@@ -1,3 +1,4 @@
+import { beforeAttempt, type DispatchContext } from './ai-dispatch';
 import { traceProviderUsage } from './operations';
 import { publicRequest } from './network';
 import { HttpError, providerConnectionError, providerErrorCode, providerFailure } from './validation';
@@ -31,7 +32,11 @@ export interface SearchHit {
   title: string;
 }
 /** One search, with the key passed in by the caller and sent to searchEndpoint alone. */
-export type WebSearch = (input: { query: string; apiKey: string }) => Promise<SearchHit[]>;
+export type WebSearch = (input: {
+  dispatch?: DispatchContext;
+  query: string;
+  apiKey: string;
+}) => Promise<SearchHit[]>;
 
 /**
  * The search results in an OpenRouter chat completion: the url_citation annotations of the
@@ -70,8 +75,9 @@ const instructions =
 
 /** The real search; tests build one around a stub request instead of reaching OpenRouter. */
 export function createWebSearch(request: typeof publicRequest = publicRequest): WebSearch {
-  return async ({ query, apiKey }) => {
+  return async ({ query, apiKey, dispatch }) => {
     if (!apiKey) throw new HttpError(409, 'Web search needs an OpenRouter key.');
+    beforeAttempt(dispatch);
     const response = await request(searchEndpoint, {
       method: 'POST',
       followRedirects: false,

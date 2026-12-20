@@ -13,6 +13,8 @@ import { createApp } from '../server/app';
 import { now } from '../server/database';
 import { assertCanContact, createOutreach } from '../server/outreach';
 import { exportAll, assertExportCoverage, exportedTables } from '../server/workspace-export';
+import { omittedTables } from '../server/export-projections';
+import { saveProjectAi } from '../server/project-ai';
 import { maintainExports } from '../server/workspace-export-routes';
 
 const route = '/api/workspace';
@@ -20,7 +22,7 @@ const headers = { 'X-Requested-With': 'Innovista' };
 const password = randomBytes(18).toString('hex') + 'Aa1#';
 async function fixture(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-export-'));
-  const { app, db } = createApp({ dataDir: dir, runJobs: false });
+  const { app, db, secrets } = createApp({ dataDir: dir, runJobs: false });
   t.after(() => {
     if (db.open) db.close();
     fs.rmSync(dir, { recursive: true, force: true });
@@ -37,7 +39,7 @@ async function fixture(t: TestContext) {
       .post(route + '/suppressions/import')
       .set(token)
       .attach('file', Buffer.from(rows), filename);
-  return { app, db, dir, manager, token, upload };
+  return { app, db, secrets, dir, manager, token, upload };
 }
 
 test('workspace zip covers the live schema, chunks 5,000 leads, protects spreadsheet cells and omits credentials', async (t) => {
@@ -421,4 +423,89 @@ test('host export streams the same portable format without a persisted copy, ref
   assert.equal(result.status, 0, result.stderr.toString());
   assert.match(strFromU8(unzipSync(result.stdout)['accounts.csv']), /Workspace Manager/);
   assert.equal(fs.readdirSync(path.join(dir, 'exports')).length, 0);
+});
+
+test('workspace export omits project_ai_settings and never leaks workspace or project AI/search keys', async (t) => {
+  const { db, secrets, dir } = await fixture(t);
+  assertExportCoverage(db);
+  assert.ok(
+    db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_ai_settings'")
+      .get(),
+  );
+  assert.ok(!('project_ai_settings' in exportedTables));
+  assert.ok('project_ai_settings' in omittedTables);
+
+  const stamp = now();
+  const projectId = Number(
+    db
+      .prepare('INSERT INTO projects(name,created_at,updated_at) VALUES(?,?,?)')
+      .run('Export AI Project', stamp, stamp).lastInsertRowid,
+  );
+  const wsKey = 'sk-or-v1-workspace-secret-9001';
+  const projApiKey = 'sk-or-v1-project-secret-9002';
+  const projTavilyKey = 'tvly-dev-project-secret-9003';
+  const projPlacesKey = 'AIzaSyProjectPlacesSecret9004';
+
+  const encWsKey = secrets.encrypt(wsKey);
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('api_key',?)").run(encWsKey);
+
+  saveProjectAi(
+    db,
+    secrets,
+    projectId,
+    {
+      source: 'project_key',
+      provider: 'openai_compatible',
+      preset: 'openrouter',
+      model: 'openai/gpt-4.1-mini',
+      api_key: projApiKey,
+      tavily_key: projTavilyKey,
+      places_key: projPlacesKey,
+      revision: 0,
+    },
+    { id: 1, name: 'Workspace Manager', role: 'admin' },
+  );
+
+  const encRow = db
+    .prepare(
+      'SELECT api_key, tavily_key, places_key, api_key_fp, tavily_key_fp, places_key_fp FROM project_ai_settings WHERE project_id=?',
+    )
+    .get(projectId) as {
+    api_key: string;
+    tavily_key: string;
+    places_key: string;
+    api_key_fp: string;
+    tavily_key_fp: string;
+    places_key_fp: string;
+  };
+
+  const result = exportAll(db, dir);
+  const zip = unzipSync(fs.readFileSync(path.join(dir, 'exports', result.file_name)));
+  const files = Object.keys(zip);
+  assert.ok(!files.includes('project_ai_settings.csv'));
+  const all = files.map((name) => strFromU8(zip[name])).join('\n');
+  for (const secret of [
+    wsKey,
+    encWsKey,
+    projApiKey,
+    projTavilyKey,
+    projPlacesKey,
+    encRow.api_key,
+    encRow.tavily_key,
+    encRow.places_key,
+    encRow.api_key_fp,
+    encRow.tavily_key_fp,
+    encRow.places_key_fp,
+    '••••9001',
+    '••••9002',
+    '••••9003',
+    '••••9004',
+  ]) {
+    assert.ok(!all.includes(secret), `Export leaked protected secret material: ${secret}`);
+  }
+  assert.ok(
+    !strFromU8(zip['audit_events.csv']).includes('openai/gpt-4.1-mini'),
+    'Audit export leaked user-supplied model name',
+  );
 });

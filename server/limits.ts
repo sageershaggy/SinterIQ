@@ -1,3 +1,4 @@
+import { guardConfig } from './ai-dispatch';
 import { z } from 'zod';
 import type { DB } from './database';
 import type { AiConfig, Generate, GenerateOptions } from './ai';
@@ -74,7 +75,14 @@ const month = () => new Date().toISOString().slice(0,7);
 
 function used(db:DB, key: Resource, period = month()): number {
   if (key === 'search_calls_month')
-    return Number(db.prepare('SELECT COALESCE(SUM(units),0) FROM api_usage_events WHERE month=?').pluck().get(period));
+    return Number(
+      db
+        .prepare(
+          "SELECT COALESCE(SUM(units),0) FROM api_usage_events WHERE funding='workspace' AND month=?",
+        )
+        .pluck()
+        .get(period),
+    );
   if (key === 'screenings_month' || key === 'ai_tokens_month')
     return Number(db.prepare('SELECT '+key+' FROM install_usage WHERE month=?').pluck().get(period) ?? 0);
   return Number(db.prepare(counts[key]).pluck().get());
@@ -107,7 +115,8 @@ function record(db: DB, key: 'screenings_month'|'ai_tokens_month', amount: numbe
 
 // One distinct, non-cached import screen request. Reserve before the provider
 // call, so a second tab cannot reuse the same last allowance.
-export function claimScreening(db: DB) {
+export function claimScreening(db: DB, _funding: 'workspace' | 'project' = 'workspace') {
+  // The installation screening allowance remains unchanged until the cap migration.
   db.transaction(()=>{
     assertCanAdd(db,'screenings_month');
     record(db,'screenings_month',1);
@@ -172,15 +181,21 @@ const guarded = new WeakSet<Generate>();
 // when the provider replies, so the final call may cross the allowance.
 export function guardGeneration(db: DB, base: Generate): Generate {
   if (guarded.has(base)) return base;
-  const call: Generate = async (config,system,input,options) => {
-    if (config.source !== 'environment') return base(config,system,input,options);
-    return guardAiCall(db, config, (onUsage) => base(config,system,input,{
-      ...options,
-      onUsage: (usage) => {
-        onUsage(usage);
-        options?.onUsage?.(usage);
-      },
-    }));
+  const call: Generate = async (config, system, input, options) => {
+    if (config.source !== 'environment') {
+      guardConfig(config);
+      return base(config, system, input, options);
+    }
+    return guardAiCall(db, config, (onUsage) => {
+      guardConfig(config);
+      return base(config, system, input, {
+        ...options,
+        onUsage: (usage) => {
+          onUsage(usage);
+          options?.onUsage?.(usage);
+        },
+      });
+    });
   };
   guarded.add(call);
   return call;

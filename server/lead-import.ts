@@ -1,4 +1,4 @@
-import { aiConfigForTask } from './ai-task-config';
+import { projectConfig } from './ai-task-config';
 import express, { type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
@@ -1022,9 +1022,13 @@ export function installLeadImport(
     getProject: (db: DB, id: number, user: User) => Project;
     generate: Generate;
     /** True when an AI provider can be called: a saved key, or a model a test injected. */
-    aiReady: () => boolean;
+    aiReady: (id: number) => boolean;
     /** The quick screen through Jev when a Jev key is set; null means use the chat model. */
-    screenWithJev?: (rubric: Rubric, leads: ImportLead[]) => Promise<ScreenResult[] | null>;
+    screenWithJev?: (
+      projectId: number,
+      rubric: Rubric,
+      leads: ImportLead[],
+    ) => Promise<ScreenResult[] | null>;
     upload: RequestHandler;
     fileLimit: RequestHandler;
   },
@@ -1160,7 +1164,7 @@ export function installLeadImport(
               reason:
                 'Publish the current training first; the quick screen checks rows against it.',
             }
-          : !options.aiReady()
+          : !options.aiReady(project.id)
             ? {
                 available: false,
                 reason: 'No AI provider is set up yet. An administrator can add one in Settings.',
@@ -1235,23 +1239,26 @@ export function installLeadImport(
       const asked = [...pending.values()];
       const rows = asked.map((item) => item.lead);
       // Jev answers each row in about a second; without a Jev key the chat model screens.
-      const fast = await options.screenWithJev?.(snapshot.rubric, rows);
-      if (!fast && !options.aiReady())
+      const fast = await options.screenWithJev?.(project.id, snapshot.rubric, rows);
+      if (!fast && !options.aiReady(project.id))
         throw new HttpError(409, 'Configure an AI provider or a Jev key in Settings first.');
-      if (!fast) claimScreening(db);
-      const results =
-        fast ??
-        (await screenRows(
-          aiConfigForTask(db, options.secrets, 'screening'),
+      let results = fast;
+      if (!results) {
+        const config = projectConfig(db, options.secrets, 'screening', project.id, 'screening');
+        claimScreening(db, config.source === 'project' ? 'project' : 'workspace');
+        results = await screenRows(
+          config,
           snapshot.rubric,
           rows,
           meteredGenerate(db, options.generate, {
+            op: 'screening',
             feature: 'other',
             task: 'screening',
             projectId: project.id,
             actor: req.user.name,
           }),
-        ));
+        );
+      }
       const answers = screenCache.write(
         project.id,
         trainingVersion,

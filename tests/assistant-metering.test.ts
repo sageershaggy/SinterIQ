@@ -150,7 +150,7 @@ async function blockPlatform(db: DB) {
   const blocked = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const ahead = guardGeneration(db, async () => blocked)(config, '', {});
+  const ahead = guardGeneration(db, async () => blocked)(config, '', {}, { op: 'diagnostic' });
   await turn();
   return async () => {
     release();

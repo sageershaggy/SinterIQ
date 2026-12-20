@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { z } from 'zod';
 import type { Project } from '../shared/types';
@@ -20,16 +21,18 @@ export function createWorkspaceProject(
   const input = projectSchema.parse(body);
   assertCanAdd(db, 'projects');
   if (input.website) checkedUrl(input.website);
+  const aiUid = crypto.randomBytes(16).toString('hex');
   const id = Number(
     db
       .prepare(
-        'INSERT INTO projects (name,description,website,weak_site_opportunity,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+        'INSERT INTO projects (name,description,website,weak_site_opportunity,ai_uid,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',
       )
       .run(
         input.name,
         input.description,
         input.website,
         Number(input.weak_site_opportunity ?? false),
+        aiUid,
         now(),
         now(),
       ).lastInsertRowid,
@@ -118,6 +121,7 @@ function progress(db: DB, manager: number): SetupState {
 }
 
 type Dependencies = {
+  trainingReady: (id: number) => boolean;
   db: DB;
   getProject: ReadProject;
   addSource: (
@@ -136,7 +140,7 @@ type Dependencies = {
 };
 export function installOnboarding(
   app: Express,
-  { db, getProject, addSource, trainingLibrary }: Dependencies,
+  { db, getProject, addSource, trainingLibrary, trainingReady }: Dependencies,
 ) {
   if (
     !db
@@ -150,7 +154,11 @@ export function installOnboarding(
     next();
   });
   app.get(base, (req, res) => {
-    res.json(progress(db, req.user.id));
+    const state = progress(db, req.user.id);
+    res.json({
+      ...state,
+      training_ai_ready: state.project_id !== null && trainingReady(state.project_id),
+    });
   });
   function save(change: (choices: Choices) => void) {
     const { choices } = profile(db);

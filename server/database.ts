@@ -1,4 +1,5 @@
 import { canonicalHostname } from '../shared/public-url';
+import { cleanKey } from '../shared/ai-providers';
 import { parseLimits, installLimits } from './limits';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
@@ -270,6 +271,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installResearchSearchSchema(db);
   installFieldHistorySchema(db);
   installAiUsageSchema(db);
+  installProjectAiSchema(db, secrets);
   installAiCostSchema(db, secrets);
   installWorkspaceProfileSchema(db);
   installExportSchema(db);
@@ -333,6 +335,109 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   } catch (error) {
     if (db.open) db.close();
     throw error;
+  }
+}
+
+function installProjectAiSchema(db: DB, secrets?: Secrets) {
+  const projectColumns = db
+    .prepare("SELECT name FROM pragma_table_info('projects')")
+    .all() as Array<{ name: string }>;
+  if (!projectColumns.some((column) => column.name === 'ai_uid')) {
+    db.exec('ALTER TABLE projects ADD COLUMN ai_uid TEXT');
+  }
+  db.exec(
+    "UPDATE projects SET ai_uid = lower(hex(randomblob(16))) WHERE ai_uid IS NULL OR ai_uid = ''",
+  );
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS projects_ai_uid ON projects(ai_uid)');
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS projects_ai_uid_after_insert
+    AFTER INSERT ON projects
+    WHEN NEW.ai_uid IS NULL OR NEW.ai_uid = ''
+    BEGIN
+      UPDATE projects SET ai_uid = lower(hex(randomblob(16))) WHERE id = NEW.id;
+    END;
+  `);
+  db.exec(`
+    CREATE TRIGGER IF NOT EXISTS projects_ai_uid_immutable
+    BEFORE UPDATE OF ai_uid ON projects
+    WHEN OLD.ai_uid IS NOT NULL AND OLD.ai_uid <> '' AND NEW.ai_uid IS NOT OLD.ai_uid
+    BEGIN
+      SELECT RAISE(ABORT, 'projects.ai_uid is immutable');
+    END;
+  `);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS project_ai_settings (
+      project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      source TEXT NOT NULL DEFAULT 'workspace_key' CHECK(source IN ('workspace_key','project_key','agy')),
+      provider TEXT NOT NULL DEFAULT '' CHECK(provider IN ('','gemini','openai_compatible')),
+      preset TEXT NOT NULL DEFAULT '',
+      base_url TEXT NOT NULL DEFAULT '',
+      model TEXT NOT NULL DEFAULT '',
+      api_key TEXT NOT NULL DEFAULT '',
+      key_binding TEXT NOT NULL DEFAULT '',
+      tavily_key TEXT NOT NULL DEFAULT '',
+      places_key TEXT NOT NULL DEFAULT '',
+      api_key_fp TEXT,
+      tavily_key_fp TEXT,
+      places_key_fp TEXT,
+      assistant_enabled INTEGER NOT NULL DEFAULT 0 CHECK(assistant_enabled IN (0,1)),
+      assistant_monthly_tokens INTEGER NOT NULL DEFAULT 5000000 CHECK(assistant_monthly_tokens > 0),
+      agy_reserve_weekly REAL NOT NULL DEFAULT 0.20 CHECK(agy_reserve_weekly >= 0.05 AND agy_reserve_weekly <= 0.90),
+      agy_reserve_5h REAL NOT NULL DEFAULT 0.15 CHECK(agy_reserve_5h >= 0.05 AND agy_reserve_5h <= 0.90),
+      revision INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL DEFAULT '',
+      updated_by TEXT NOT NULL DEFAULT ''
+    );
+  `);
+  const projectAiColumns = db
+    .prepare("SELECT name FROM pragma_table_info('project_ai_settings')")
+    .all() as Array<{ name: string }>;
+  for (const col of ['api_key_fp', 'tavily_key_fp', 'places_key_fp'] as const) {
+    if (!projectAiColumns.some((column) => column.name === col)) {
+      db.exec(`ALTER TABLE project_ai_settings ADD COLUMN ${col} TEXT`);
+    }
+  }
+  if (secrets) {
+    const missing = db
+      .prepare(
+        `SELECT project_id, api_key, tavily_key, places_key, api_key_fp, tavily_key_fp, places_key_fp
+         FROM project_ai_settings
+         WHERE (api_key<>'' AND api_key_fp IS NULL)
+            OR (tavily_key<>'' AND tavily_key_fp IS NULL)
+            OR (places_key<>'' AND places_key_fp IS NULL)`,
+      )
+      .all() as Array<{
+      project_id: number;
+      api_key: string;
+      tavily_key: string;
+      places_key: string;
+      api_key_fp: string | null;
+      tavily_key_fp: string | null;
+      places_key_fp: string | null;
+    }>;
+    if (missing.length > 0) {
+      const update = db.prepare(
+        'UPDATE project_ai_settings SET api_key_fp=?, tavily_key_fp=?, places_key_fp=? WHERE project_id=?',
+      );
+      const safeFp = (encrypted: string, current: string | null): string | null => {
+        if (!encrypted) return null;
+        if (current) return current;
+        try {
+          const cleaned = cleanKey(secrets.decrypt(encrypted));
+          return cleaned ? secrets.fingerprint(cleaned) : null;
+        } catch {
+          return null;
+        }
+      };
+      for (const row of missing) {
+        update.run(
+          safeFp(row.api_key, row.api_key_fp),
+          safeFp(row.tavily_key, row.tavily_key_fp),
+          safeFp(row.places_key, row.places_key_fp),
+          row.project_id,
+        );
+      }
+    }
   }
 }
 

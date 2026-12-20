@@ -38,7 +38,7 @@ function isBlockedUrl(raw: string): boolean {
 export const web: Connector = async (query, { webSearch, fetchPage }) => {
   const trimmed = query.query.trim();
   const searchTerm = INTENT_WORDS.test(trimmed) ? trimmed : 'hiring ' + trimmed;
-  const hits = await webSearch({ query: searchTerm, apiKey: '' });
+  const hits = await webSearch({ query: searchTerm, projectId: query.project_id });
 
   const candidates = hits
     .filter(({ url, title }) => Boolean(title.trim()) && !isBlockedUrl(url))

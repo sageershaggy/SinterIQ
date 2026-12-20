@@ -1,5 +1,5 @@
 import { meteredGenerate } from './ai-cost';
-import { aiConfigForTask } from './ai-task-config';
+import { projectConfig } from './ai-task-config';
 import { providerPrivacy } from './email-projection';
 import { recordGeneration } from './draft-review';
 import { traceInbox } from './operations';
@@ -7,7 +7,7 @@ import { tracedJob } from './request-telemetry';
 import type { Express, Request } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import { generate as defaultGenerate, type Generate } from './ai';
+import { generateData as defaultGenerate, type Generate } from './ai';
 import { adminOnly } from './auth';
 import { audit, hash, now, type DB, type Secrets } from './database';
 import { advanceStage } from './stages';
@@ -898,9 +898,14 @@ export function createMailbox(options: {
         const result = await classifyReplyWithAi(
           {
             generate: meteredGenerate(db, callAi, {
-              feature: 'reply_classification', task: 'screening', projectId, leadId, actor: req.user.name,
+              op: 'reply',
+              feature: 'reply_classification',
+              task: 'screening',
+              projectId,
+              leadId,
+              actor: req.user.name,
             }),
-            aiConfig: aiConfigForTask(db, secrets, 'screening'),
+            aiConfig: projectConfig(db, secrets, 'screening', projectId, 'reply'),
           },
           {
             privacy: providerPrivacy(db, lead),
@@ -968,9 +973,14 @@ export function createMailbox(options: {
         const draft = await suggestReplyWithAi(
           {
             generate: meteredGenerate(db, callAi, {
-              feature: 'drafts', task: 'writing', projectId, leadId, actor: req.user.name,
+              op: 'reply',
+              feature: 'drafts',
+              task: 'writing',
+              projectId,
+              leadId,
+              actor: req.user.name,
             }),
-            aiConfig: aiConfigForTask(db, secrets, 'writing'),
+            aiConfig: projectConfig(db, secrets, 'writing', projectId, 'reply'),
           },
           {
             privacy: providerPrivacy(db, lead),

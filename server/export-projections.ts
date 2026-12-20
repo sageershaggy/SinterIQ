@@ -195,6 +195,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   mailbox_imap_cursors: 'Mailbox synchronization state',
   meta: 'Internal flags and schema migrations',
   preserved_research: 'Legacy records in an untyped format',
+  project_ai_settings: 'Encrypted per-project AI and search provider keys and funding settings',
   project_alert_webhooks: 'Webhook access credentials',
   project_mailbox_cursors: 'Mailbox synchronization state',
   project_mailboxes: 'Legacy mailbox credentials',

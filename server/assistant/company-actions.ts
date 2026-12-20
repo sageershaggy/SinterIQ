@@ -1,3 +1,4 @@
+import { AiUnavailable, contextOf, guardConfig } from '../ai-dispatch';
 import { closedCompanyRun } from '../../shared/assistant';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -8,7 +9,12 @@ import type { liveAccess } from './access';
 import type { AssistantDeps } from './routes';
 import type { ToolContext } from './tools';
 import { usedThisMonth } from './budget';
-import { assistantReady, configKey, readAssistantSettings } from './settings';
+import {
+  assistantBudgetProject,
+  assistantReady,
+  configKey,
+  projectAssistantSettings,
+} from './settings';
 import { meteredConverse, boundedConverse } from './metering';
 import {
   checkSeed,
@@ -107,9 +113,21 @@ export function companyTool(kind: CompanyPlan['kind']) {
       try {
         if (!ctx.companyOps || ctx.user.role === 'sales') throw new HttpError(403, 'Unavailable.');
         const { model, key, discovery } = ctx.companyOps;
+        const provider = kind === 'find_companies' ? discovery.provider(ctx.project.id) : null;
+        if (
+          kind === 'find_companies' &&
+          !provider &&
+          assistantBudgetProject(ctx.db, ctx.project.id) !== null
+        )
+          return {
+            links: [],
+            content: JSON.stringify({
+              error: "Add this project's Tavily or Google Places key in Project settings.",
+            }),
+          };
         const company =
           kind === 'find_companies'
-            ? planSearch(ctx, searchInput.parse(args), discovery.provider() ?? 'tavily')
+            ? planSearch(ctx, searchInput.parse(args), provider ?? 'tavily')
             : planFill(ctx, fillInput.parse(args), model);
         const plan: CompanyPlan = { kind, role: ctx.user.role, company, key };
         return {
@@ -137,8 +155,12 @@ export function companyTool(kind: CompanyPlan['kind']) {
   };
 }
 
-function left(db: DB, now: number) {
-  return Math.max(0, readAssistantSettings(db).monthly_tokens - usedThisMonth(db, now));
+function left(db: DB, now: number, pid: number) {
+  return Math.max(
+    0,
+    projectAssistantSettings(db, pid).monthly_tokens -
+      usedThisMonth(db, now, assistantBudgetProject(db, pid)),
+  );
 }
 export function companyCard(db: DB, pid: number, user: User, plan: CompanyPlan, now: number) {
   const c = plan.company;
@@ -156,7 +178,7 @@ export function companyCard(db: DB, pid: number, user: User, plan: CompanyPlan, 
           })),
         }),
     ...(plan.failure && { failure: plan.failure.message }),
-    tokens_left: left(db, now),
+    tokens_left: left(db, now, pid),
   };
 }
 
@@ -191,7 +213,8 @@ export async function confirmCompany(
   if (!preview && z.strictObject({}).safeParse(body ?? {}).success) return;
   let expected = row.plan_json;
   let processing = false;
-  const config = { ...deps.getConfig() };
+  const config = deps.getConfig(project.id);
+  if (!config) throw new HttpError(409, 'Assistant settings changed. Ask again.');
   const deadline = row.expires_at;
   const check = () => {
     const ctx = { db, clock, ...access() };
@@ -203,10 +226,12 @@ export async function confirmCompany(
       current.plan_json !== expected
     )
       throw new HttpError(409, 'The proposal changed. Reload it.');
-    const live = deps.getConfig();
+    guardConfig(config, project.id);
+    const live = deps.getConfig(project.id);
     if (
-      !assistantReady(db, live).ready ||
-      configKey(live) !== plan.key ||
+      !live ||
+      !assistantReady(db, live, project.id).ready ||
+      (contextOf(live)?.fingerprint ?? configKey(live)) !== plan.key ||
       config.api_key !== live.api_key ||
       config.source !== live.source
     )
@@ -234,7 +259,7 @@ export async function confirmCompany(
           if (c.kind === 'find_companies') checkSeed(fresh, c);
           else checkTargets(fresh, c);
           if (
-            left(db, clock()) <
+            left(db, clock(), project.id) <
             (c.kind === 'find_companies' ? 1 : researchCall.input + researchCall.output)
           )
             throw new HttpError(409, "The assistant has reached this month's limit.");
@@ -261,7 +286,7 @@ export async function confirmCompany(
           clock,
           beforeSend() {
             check();
-            return { monthlyTokens: readAssistantSettings(db).monthly_tokens };
+            return { monthlyTokens: projectAssistantSettings(db, project.id).monthly_tokens };
           },
         });
         await research(ctx, c, config, send, deps.fetchWebsite, check, deadline);
@@ -313,6 +338,7 @@ export async function confirmCompany(
       id,
       expected,
     );
+    if (error instanceof AiUnavailable) throw error;
     throw new HttpError(failed.failure.status, failed.failure.message);
   } finally {
     active.delete(user.id);

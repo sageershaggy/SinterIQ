@@ -1,3 +1,4 @@
+import { aiSuspended, isInHouse } from '../funding';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { AiConfig } from '../ai';
@@ -35,19 +36,54 @@ export function configKey(config: AiConfig): string {
     .digest('hex');
 }
 
+export function assistantBudgetProject(db: DB, id: number) {
+  const identity = db.prepare('SELECT ai_uid FROM projects WHERE id=?').get(id) as
+    { ai_uid: string } | undefined;
+  return isInHouse(identity) ? null : id;
+}
+export function projectAssistantSettings(db: DB, id?: number) {
+  if (id === undefined || assistantBudgetProject(db, id) === null) return readAssistantSettings(db);
+  const row = db
+    .prepare(
+      'SELECT assistant_enabled,assistant_monthly_tokens,revision FROM project_ai_settings WHERE project_id=?',
+    )
+    .get(id) as
+    { assistant_enabled: number; assistant_monthly_tokens: number; revision: number } | undefined;
+  return {
+    enabled: !!row?.assistant_enabled,
+    monthly_tokens: row?.assistant_monthly_tokens ?? 5000000,
+    revision: row?.revision ?? 0,
+  };
+}
 export function assistantReady(
   db: DB,
-  config: AiConfig,
+  config: AiConfig | null,
+  projectId?: number,
 ): {
   ready: boolean;
   reason: 'locked' | 'wrong_provider' | 'no_key' | 'untested_model' | 'off' | null;
 } {
-  if (process.env.IMT_ASSISTANT_CHAT !== '1') return { ready: false, reason: 'locked' };
+  if (aiSuspended() || process.env.IMT_ASSISTANT_CHAT !== '1')
+    return { ready: false, reason: 'locked' };
+  if (!config) {
+    if (projectId !== undefined && assistantBudgetProject(db, projectId) !== null) {
+      const disabled = db.prepare(
+        "SELECT 1 FROM project_ai_settings WHERE project_id=? AND api_key<>'' AND assistant_enabled=0",
+      ).get(projectId);
+      if (disabled) return { ready: false, reason: 'off' };
+    }
+    return { ready: false, reason: 'no_key' };
+  }
   if (config.provider !== 'openai_compatible') return { ready: false, reason: 'wrong_provider' };
   if (!config.api_key.trim()) return { ready: false, reason: 'no_key' };
-  if (process.env.IMT_ASSISTANT_TESTED !== configKey(config))
+  if (
+    !(process.env.IMT_ASSISTANT_TESTED ?? '')
+      .split(',')
+      .map((v) => v.trim())
+      .includes(configKey(config))
+  )
     return { ready: false, reason: 'untested_model' };
-  if (!readAssistantSettings(db).enabled) return { ready: false, reason: 'off' };
+  if (!projectAssistantSettings(db, projectId).enabled) return { ready: false, reason: 'off' };
   return { ready: true, reason: null };
 }
 

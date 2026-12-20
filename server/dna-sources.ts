@@ -1,3 +1,4 @@
+import { AiUnavailable } from './ai-dispatch';
 import zlib from 'node:zlib';
 import { contactCitationSql } from './contact-privacy';
 import { hash, now, websiteKey, type DB } from './database';
@@ -708,7 +709,8 @@ export async function collectSources(
         .prepare('SELECT * FROM leads WHERE id = ? AND project_id = ?')
         .get(leadId, projectId) as Lead | undefined;
       if (refreshed) lead = refreshed;
-    } catch {
+    } catch (error) {
+      if (error instanceof AiUnavailable) throw error;
       notes.push('Website discovery could not run; continuing with internal sources.');
     }
   }

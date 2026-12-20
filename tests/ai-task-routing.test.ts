@@ -310,8 +310,8 @@ test('late research records only the tokens reported after the qualification com
     id,
     'fixture',
   );
-  const research = usage.generate(config, 'research', {});
-  await usage.generate(config, 'judgement', {});
+  const research = usage.generate(config, 'research', {}, { op: 'research' });
+  await usage.generate(config, 'judgement', {}, { op: 'qualification' });
   usage.settle(true);
   release();
   await research;

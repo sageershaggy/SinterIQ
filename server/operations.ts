@@ -1,3 +1,4 @@
+import { beforeAttempt } from './ai-dispatch';
 import { context, createContextKey, trace, SpanKind, SpanStatusCode } from '@opentelemetry/api';
 import type { AiConfig, Generate, GenerateOptions } from './ai';
 import type { TavilySearchFn } from './tavily';
@@ -151,6 +152,8 @@ export function traceGeneration(base: Generate): Generate {
         base(config, system, input, {
           ...options,
           onUsage(usage) {
+            if (usage.model) details.model = usage.model;
+            extraTokens(usage.cache_read, usage.thinking);
             details.input_tokens = (details.input_tokens ?? 0) + usage.input_tokens;
             details.output_tokens = (details.output_tokens ?? 0) + usage.output_tokens;
             options?.onUsage?.(usage);
@@ -204,6 +207,7 @@ export function traceSearch(search: TavilySearchFn, showQuery = true): TavilySea
     return observe(
       details,
       async () => {
+        beforeAttempt(params.dispatch);
         const hits = await search(params);
         details.units = 1;
         return hits;
@@ -242,6 +246,7 @@ export function tracePlaces(search: GooglePlacesSearchFn): GooglePlacesSearchFn 
     return observe(
       details,
       async () => {
+        beforeAttempt(params.dispatch);
         const hits = await search(params);
         // Match the Places API usage ledger's page-based unit convention.
         details.units = Math.max(1, Math.ceil(hits.length / 20));
@@ -318,7 +323,10 @@ export function traceWebSearch(search: WebSearch): WebSearch {
   return (params) =>
     observe(
       { operation: 'Web search', provider: 'openrouter', ai: true, feature: 'research' },
-      () => search(params),
+      () => {
+        beforeAttempt(params.dispatch);
+        return search(params);
+      },
       (hits) => ({ result: hits?.map((h) => ({ domain: new URL(h.url).hostname })) }),
     );
 }
@@ -333,6 +341,7 @@ export function traceDecisions(decide: typeof createDecision): typeof createDeci
     return observe(
       details,
       async () => {
+        beforeAttempt(params.dispatch);
         const result = await decide(params);
         details.model = result.model;
         return result;

@@ -89,6 +89,7 @@ FROM node:22-bookworm-slim AS runtime
 # Label so CI prunes ONLY this app's images and never touches
 # pomotoro / tawazun / sentry / jenkins layers on the shared VPS.
 LABEL com.zengineering.app="innovista-research-ai"
+LABEL imt.strict-aware="1"
 
 ARG INNOVISTA_BUILD_SHA=dev
 ARG INNOVISTA_BUILD_NUMBER=

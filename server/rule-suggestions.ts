@@ -645,7 +645,7 @@ export function installRuleSuggestions(
   deps: {
     db: DB;
     getProject: (db: DB, id: number, user?: User) => Project;
-    getAiModel: () => string;
+    getAiModel: (id: number) => string;
   },
 ) {
   const { db, getProject, getAiModel } = deps;
@@ -676,7 +676,7 @@ export function installRuleSuggestions(
 
   app.get('/api/projects/:projectId/training/impact', requireProjectAdmin, (_req, res) => {
     const project = res.locals.suggestionProject as Project;
-    res.json(computeTrainingImpact(db, project, getAiModel()));
+    res.json(computeTrainingImpact(db, project, getAiModel(project.id)));
   });
 
   app.post(

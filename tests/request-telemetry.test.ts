@@ -280,7 +280,7 @@ test('Worker traces group fallback HTTP attempts under the right model calls and
   const trace = await tracedJob(db, { name: 'qualification', project, lead, parent }, async () => {
     const call = () =>
       withFeature('qualification', () =>
-        invoke(testConfig, 'Plan short public web searches ' + canary, input),
+        invoke(testConfig, 'Plan short public web searches ' + canary, input, { op: 'diagnostic' }),
       );
     await assert.rejects(call(), /Invalid JSON/);
     await call();
@@ -372,10 +372,10 @@ test('Missing attempt usage stays unknown even when another attempt reported zer
       await traceGeneration(async (_c, _s, _i, options) => {
         options?.onUsage?.({ input_tokens: 0, output_tokens: 0 });
         return {};
-      })(testConfig, 'first', {});
+      })(testConfig, 'first', {}, { op: 'diagnostic' });
       await traceGeneration(async () => {
         throw new Error('Timeout ' + canary);
-      })(testConfig, 'second', {});
+      })(testConfig, 'second', {}, { op: 'diagnostic' });
     }),
     /Timeout/,
   );
@@ -401,7 +401,7 @@ test('Workspace calls cannot expose content, including when workspace capture is
   const trace = await tracedJob(db, { project: null, name: 'mail-sync' }, async () => {
     await traceGeneration(async () => ({ ok: true, subject: canary }))(testConfig, 'inbox', {
       body: canary,
-    });
+    }, { op: 'diagnostic' });
     return currentTraceId()!;
   });
   await turn();
@@ -420,7 +420,7 @@ test('Contact erasure invalidates pending batch captures only inside the affecte
   await toggle(true);
   const record = (project: number) =>
     tracedJob(db, { project, name: 'signals' }, async () => {
-      await traceGeneration(async () => ({ score: 80 }))(testConfig, 'fixture', {});
+      await traceGeneration(async () => ({ score: 80 }))(testConfig, 'fixture', {}, { op: 'diagnostic' });
     });
   const count = (id: number) =>
     db.prepare('SELECT count(*) FROM inspection_payloads WHERE project_id=?').pluck().get(id);
@@ -433,7 +433,7 @@ test('Contact erasure invalidates pending batch captures only inside the affecte
   });
   const active = tracedJob(db, { project, name: 'qualification' }, async () => {
     await paused;
-    await traceGeneration(async () => ({ score: 90 }))(testConfig, 'fixture', {});
+    await traceGeneration(async () => ({ score: 90 }))(testConfig, 'fixture', {}, { op: 'diagnostic' });
   });
   await agent
     .delete('/api/projects/' + project + '/leads/' + lead + '/contact')
@@ -460,7 +460,7 @@ test('Disable then re-enable never republishes an in-flight response from the pr
   });
   const active = tracedJob(db, { project, name: 'dna-refresh' }, async () => {
     await wait;
-    await traceGeneration(async () => ({ ok: true }))(testConfig, 'fixture', {});
+    await traceGeneration(async () => ({ ok: true }))(testConfig, 'fixture', {}, { op: 'diagnostic' });
   });
   await toggle(false);
   await toggle(true);
@@ -486,7 +486,7 @@ test('History truncates its timeline but still accounts for all stored attempts 
       opts?.onUsage?.({ input_tokens: 2, output_tokens: 1 });
       return { ok: true };
     });
-    for (let i = 0; i < 201; i++) await generate(testConfig, 'fixture', {});
+    for (let i = 0; i < 201; i++) await generate(testConfig, 'fixture', {}, { op: 'diagnostic' });
     return currentTraceId()!;
   });
   await turn();
@@ -517,7 +517,7 @@ test('A failed operation collector leaves business output intact and exposes onl
     "CREATE TRIGGER outage BEFORE INSERT ON request_operations BEGIN SELECT RAISE(ABORT,'sensitive failure'); END",
   );
   const result = await tracedJob(db, { project, name: 'signals' }, () =>
-    traceGeneration(async () => ({ ok: true }))(testConfig, 'fixture', {}),
+    traceGeneration(async () => ({ ok: true }))(testConfig, 'fixture', {}, { op: 'diagnostic' }),
   );
   await turn();
   assert.deepEqual(result, { ok: true });

@@ -6,14 +6,14 @@ export function estimateTokens(requestBody: string, maxOutput: number): number {
   return Math.ceil(Buffer.byteLength(requestBody, 'utf8') / 2) + maxOutput;
 }
 
-export function usedThisMonth(db: DB, now: number): number {
+export function usedThisMonth(db: DB, now: number, projectId: number | null = null): number {
   const month = new Date(now).toISOString().slice(0, 7);
   return db
     .prepare(
-      'SELECT COALESCE(SUM(COALESCE(used, reserved)), 0) FROM assistant_budget WHERE month=?',
+      'SELECT COALESCE(SUM(COALESCE(used, reserved)), 0) FROM assistant_budget WHERE month=? AND funding=? AND project_id IS ?',
     )
     .pluck()
-    .get(month) as number;
+    .get(month, projectId === null ? 'workspace' : 'project', projectId) as number;
 }
 
 export function reserve(
@@ -22,18 +22,23 @@ export function reserve(
   limit: number,
   now: number,
   executionId?: string,
+  projectId: number | null = null,
 ): string {
   return db
     .transaction(() => {
-      if (usedThisMonth(db, now) + estimate > limit)
+      if (usedThisMonth(db, now, projectId) + estimate > limit)
         throw new HttpError(409, "The assistant has reached this month's limit.");
       const id = executionId ? executionId + '/' + randomUUID() : randomUUID();
       const at = new Date(now).toISOString();
-      db.prepare('INSERT INTO assistant_budget(id,month,reserved,created_at) VALUES(?,?,?,?)').run(
+      db.prepare(
+        'INSERT INTO assistant_budget(id,month,reserved,created_at,project_id,funding) VALUES(?,?,?,?,?,?)',
+      ).run(
         id,
         at.slice(0, 7),
         estimate,
         at,
+        projectId,
+        projectId === null ? 'workspace' : 'project',
       );
       return id;
     })

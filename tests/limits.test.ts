@@ -67,14 +67,14 @@ test('platform tokens include repeated provider callbacks and block the next con
     calls++;
     for(let i=0;i<2;i++) options?.onUsage?.({input_tokens:400,output_tokens:100});
     return {};
-  },{projectId:null, feature:'training_analysis'});
-  await generate({...config,source:'database'},'',{});
-  const result=await Promise.allSettled([generate(config,'',{}),generate(config,'',{})]);
+  },{ op: 'training',projectId:null, feature:'training_analysis'});
+  await generate({...config,source:'database'},'',{}, { op: 'training' });
+  const result=await Promise.allSettled([generate(config,'',{}, { op: 'training' }),generate(config,'',{}, { op: 'training' })]);
   assert.equal(result[0].status,'fulfilled');
   assert.equal(result[1].status,'rejected');
   assert.equal(calls,2);
   assert.equal(limitsFor(db).find(r=>r.key==='ai_tokens_month')?.used,1000);
-  await generate({...config,source:'database'},'',{});
+  await generate({...config,source:'database'},'',{}, { op: 'training' });
   assert.equal(calls,3);
   db.close();
 });

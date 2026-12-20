@@ -77,9 +77,11 @@ export function installQualificationJobSchema(db: DB) {
    * is recorded as failed rather than retried for ever.
    */
   const has = (table: string, column: string) =>
-    (db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>).some(
-      (info) => info.name === column,
-    );
+    (
+      db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>
+    ).some((info) => info.name === column);
+  if (!has('qualification_jobs', 'route_fingerprint'))
+    db.exec('ALTER TABLE qualification_jobs ADD COLUMN route_fingerprint TEXT');
   if (!has('qualification_jobs', 'pricing'))
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN pricing TEXT');
   if (!has('qualification_jobs', 'parent_trace_id'))

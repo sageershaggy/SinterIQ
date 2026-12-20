@@ -1497,7 +1497,7 @@ test('16. qualification job stops after the lead in progress when its starter ch
         await lead1Released;
       }
     }
-    return qualifyAi(config, system, input);
+    return qualifyAi(config, system, input, { op: 'diagnostic' });
   };
 
   const f = await createFixture({ generate: controlledAi, runJobs: false });

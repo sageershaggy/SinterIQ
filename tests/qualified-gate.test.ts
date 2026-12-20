@@ -571,7 +571,7 @@ test('6. draft-ai batch with QUALIFIED and ASSIGNED leads returns 200, skips ASS
   const aiCalls: unknown[] = [];
   const trackingAi: Generate = async (cfg, sys, inp) => {
     aiCalls.push(inp);
-    return qualifyAi(cfg, sys, inp);
+    return qualifyAi(cfg, sys, inp, { op: 'diagnostic' });
   };
   const f = await createFixture({ generate: trackingAi });
   try {

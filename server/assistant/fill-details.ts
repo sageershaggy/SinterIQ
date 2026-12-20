@@ -1,3 +1,4 @@
+import { AiUnavailable } from '../ai-dispatch';
 import { z } from 'zod';
 import { computeCostMicros, getAiPriceTable } from '../ai-cost';
 import type { AiConfig } from '../ai';
@@ -292,7 +293,7 @@ export async function research(
         }
       },
     }).catch((error) => {
-      if (!stopped) throw error;
+      if (error instanceof AiUnavailable || !stopped) throw error;
       return null;
     });
     // Enrichment can recover from an optional country retry. Access and budget failures must still stop the card.

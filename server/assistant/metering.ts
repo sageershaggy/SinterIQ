@@ -1,3 +1,4 @@
+import { guardConfig, contextOf, AiUnavailable } from '../ai-dispatch';
 import type { AssistantDeps } from './routes';
 import { assertUsageModel, recordAiUsage } from '../ai-cost';
 import type { DB } from '../database';
@@ -52,7 +53,8 @@ export function meteredConverse(
     prepare: (() => ConverseRequest) | undefined,
     reasoningOff: boolean,
   ): Promise<ConverseReply> {
-    const config = { ...current };
+    const dispatch = contextOf(current);
+    const config = dispatch ? current : { ...current };
     assertUsageModel(db, config.model, config.api_key);
     return guardAiCall(
       db,
@@ -76,18 +78,32 @@ export function meteredConverse(
             if (now >= request.deadline) throw new AiFailure('timeout');
             const estimate =
               ctx.reserveTokens ?? estimateTokens(requestBody(config, request), request.max_tokens);
-            const id = reserve(db, estimate, monthlyTokens, now, ctx.executionId);
+            guardConfig(config, ctx.projectId);
+            const id = reserve(
+              db,
+              estimate,
+              monthlyTokens,
+              now,
+              ctx.executionId,
+              dispatch?.funding === 'project' ? ctx.projectId : null,
+            );
             return { request, estimate, now, id };
           })
           .immediate();
         return traceAssistant(config, async (report) => {
           let usage: ConverseReply['usage'] = null;
           let charged = true;
+          let refused = false;
           try {
+            guardConfig(config, ctx.projectId);
             const reply = await base(config, request);
             usage = reply.usage;
             return reply;
           } catch (error) {
+            if (error instanceof AiUnavailable) {
+              refused = true;
+              charged = false;
+            }
             if (error instanceof AiFailure) {
               usage = error.usage;
               charged = error.charged;
@@ -107,17 +123,18 @@ export function meteredConverse(
               });
             }
             settle(db, id, usage ? usage.input_tokens + usage.output_tokens : charged ? null : 0);
-            recordAiUsage(db, {
-              projectId: ctx.projectId,
-              actor: ctx.actor,
-              feature: 'other',
-              task: 'assistant',
-              provider: config.provider,
-              model: config.model,
-              inputTokens: usage?.input_tokens,
-              outputTokens: usage?.output_tokens,
-              createdAt: new Date(now).toISOString(),
-            });
+            if (!refused)
+              recordAiUsage(db, {
+                projectId: ctx.projectId,
+                actor: ctx.actor,
+                feature: 'other',
+                task: 'assistant',
+                provider: config.provider,
+                model: config.model,
+                inputTokens: usage?.input_tokens,
+                outputTokens: usage?.output_tokens,
+                createdAt: new Date(now).toISOString(),
+              });
           }
         });
       },
@@ -139,7 +156,7 @@ export function boundedConverse({ converse, clock }: AssistantDeps): Converse {
     try {
       return await Promise.race([converse(config, request), timeout]);
     } catch (error) {
-      if (error instanceof AiFailure) throw error;
+      if (error instanceof AiUnavailable || error instanceof AiFailure) throw error;
       throw new AiFailure('network', true);
     } finally {
       clearTimeout(timer);

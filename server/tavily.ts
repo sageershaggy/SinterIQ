@@ -1,3 +1,4 @@
+import { beforeAttempt, dispatchContext, type DispatchContext } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { cleanKey } from '../shared/ai-providers';
@@ -25,6 +26,7 @@ export interface TavilyResult {
 }
 
 export type TavilySearchFn = (params: {
+  dispatch?: DispatchContext;
   apiKey: string;
   query: string;
   maxResults: number;
@@ -79,6 +81,7 @@ export function tavilySettings(db: DB, secrets: Secrets): TavilySettings {
 
 export async function searchTavily(
   params: {
+    dispatch?: DispatchContext;
     apiKey: string;
     query: string;
     maxResults: number;
@@ -105,6 +108,7 @@ export async function searchTavily(
     payload.exclude_domains = params.excludeDomains.slice(0, 50);
   }
 
+  beforeAttempt(params.dispatch);
   const response = await request(TAVILY_SEARCH_URL, {
     method: 'POST',
     headers: {
@@ -215,17 +219,23 @@ export function installTavilySettings(
     assertWithinMonthlyCap(db, 'tavily');
     const checkedAt = new Date().toISOString();
     try {
-      const results = await withApiReservation(db, {
-        provider: 'tavily',
-        action: 'test',
-        units: 1,
-        actor: req.user.name,
-        detail: 'Connection test',
-      }, () => search({
-        apiKey: key,
-        query: 'Dubai Chamber of Commerce official website',
-        maxResults: 1,
-      }));
+      const results = await withApiReservation(
+        db,
+        {
+          provider: 'tavily',
+          action: 'test',
+          units: 1,
+          actor: req.user.name,
+          detail: 'Connection test',
+        },
+        () =>
+          search({
+            dispatch: dispatchContext(db, null, 'diagnostic'),
+            apiKey: key,
+            query: 'Dubai Chamber of Commerce official website',
+            maxResults: 1,
+          }),
+      );
       recordStatus(db, key, {
         ok: true,
         message: results.length

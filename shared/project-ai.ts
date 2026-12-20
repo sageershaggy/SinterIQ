@@ -1,0 +1,72 @@
+import type { ProviderPreset } from './ai-providers';
+
+export const projectAiSources = ['workspace_key', 'project_key', 'agy'] as const;
+export type ProjectAiSource = (typeof projectAiSources)[number];
+
+export type FundingMode = 'workspace' | 'strict';
+export type AiFunding = 'workspace' | 'project' | 'agy';
+
+export const DEFAULT_ASSISTANT_MONTHLY_TOKENS = 5_000_000;
+export const DEFAULT_AGY_RESERVE_WEEKLY = 0.2;
+export const DEFAULT_AGY_RESERVE_5H = 0.15;
+export const MIN_AGY_RESERVE = 0.05;
+export const MAX_AGY_RESERVE = 0.9;
+
+/** Summary of a project's AI funding and provider setup, safe for all project members (no secrets or previews). */
+export interface ProjectAiSummary {
+  project_id: number;
+  ai_uid: string;
+  funding_mode: FundingMode;
+  in_house: boolean;
+  agy_granted: boolean;
+  ai_suspended: boolean;
+  source: ProjectAiSource;
+  stored_source: ProjectAiSource | null;
+  source_allowed: boolean;
+  allowed_sources: ProjectAiSource[];
+  provider: '' | 'gemini' | 'openai_compatible';
+  preset: '' | ProviderPreset;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+  has_tavily_key: boolean;
+  has_places_key: boolean;
+  assistant_enabled: boolean;
+  assistant_monthly_tokens: number;
+  /** Included only for projects granted agy (design 3.5, D5). */
+  agy_reserve_weekly?: number;
+  agy_reserve_5h?: number;
+  revision: number;
+  updated_at: string;
+  updated_by: string;
+}
+
+/** Manager-only view adding masked key previews (never raw keys). */
+export interface ProjectAiManagerView extends ProjectAiSummary {
+  api_key_preview: string;
+  tavily_key_preview: string;
+  places_key_preview: string;
+}
+
+/** Payload accepted by saveProjectAi. */
+export interface SaveProjectAiInput {
+  source: ProjectAiSource;
+  provider?: '' | 'gemini' | 'openai_compatible';
+  preset?: '' | ProviderPreset;
+  base_url?: string;
+  model?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  tavily_key?: string;
+  clear_tavily_key?: boolean;
+  places_key?: string;
+  clear_places_key?: boolean;
+  assistant_enabled?: boolean;
+  assistant_monthly_tokens?: number;
+  agy_reserve_weekly?: number;
+  agy_reserve_5h?: number;
+  /** Required optimistic concurrency check against project_ai_settings.revision (0 when never saved). */
+  revision: number;
+  /** Optional optimistic concurrency check against projects.revision. */
+  project_revision?: number;
+}

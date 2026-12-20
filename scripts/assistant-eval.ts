@@ -1,3 +1,6 @@
+import { readProjectAiSecrets, UNREADABLE_PROJECT_AI_KEY_MESSAGE } from '../server/project-ai';
+import { AiUnavailable, guardConfig } from '../server/ai-dispatch';
+import { aiSuspended } from '../server/funding';
 import { readTaskModels } from '../server/ai-task-config';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
@@ -519,10 +522,32 @@ export function resolveAssistantOverride(db: DB, config: AiConfig): AiConfig {
   return { ...config, model: readTaskModels(db, config).tasks.assistant ?? config.model };
 }
 
-export function localConfig(dir: string) {
+const selectedProject = new WeakMap<AiConfig, { uid: string; dir: string; revision: number }>();
+export function localConfig(dir: string, uid?: string): AiConfig {
   const db = new Database(path.join(dir, 'innovista.db'), { readonly: true });
   try {
     return db.transaction(() => {
+      if (uid !== undefined) {
+        const id = db
+          .prepare('SELECT id FROM projects WHERE ai_uid=? AND archived_at IS NULL')
+          .pluck()
+          .get(uid);
+        if (typeof id !== 'number') throw new Error('Project unavailable.');
+        const { row, api_key, unreadable } = readProjectAiSecrets(db, secretStore(dir), id);
+        if (unreadable.api_key) throw new Error(UNREADABLE_PROJECT_AI_KEY_MESSAGE);
+        if (!api_key || !row?.provider || !row.preset || !row.model || row.source !== 'project_key')
+          throw new Error('Incomplete project provider settings.');
+        const project: AiConfig = {
+          provider: row.provider,
+          preset: row.preset,
+          base_url: row.base_url,
+          model: row.model,
+          source: 'project',
+          api_key,
+        };
+        selectedProject.set(project, { uid, dir, revision: row.revision });
+        return project;
+      }
       // source describes the key alone. Never pair it with an environment fallback.
       const config = getAiConfig(db, secretStore(dir));
       const saved = db.prepare('SELECT value FROM settings WHERE key=?').pluck();
@@ -541,6 +566,7 @@ function options(args: string[]) {
     tokens: true,
     options: {
       paid: { type: 'boolean' },
+      project: { type: 'string' },
       'price-in': { type: 'string' },
       'price-out': { type: 'string' },
       'max-usd': { type: 'string' },
@@ -548,7 +574,13 @@ function options(args: string[]) {
       model: { type: 'string' },
     },
   });
-  if (!values.paid || tokens.length !== 6 || !values.model || !values['base-url'])
+  if (
+    !values.paid ||
+    tokens.length !== (values.project === undefined ? 6 : 7) ||
+    (values.project !== undefined && !/^[a-f0-9]{32}$/.test(values.project)) ||
+    !values.model ||
+    !values['base-url']
+  )
     throw new Error('Missing or repeated option.');
   // Prices are USD per million tokens. Scale all three decimals together for exact comparisons.
   const amounts = [values['price-in'], values['price-out'], values['max-usd']].map((value) => {
@@ -565,14 +597,23 @@ function options(args: string[]) {
   const [input, output, cap] = amounts.map(([whole, fraction = '']) =>
     BigInt(whole + fraction.padEnd(scale, '0')),
   );
-  return { input, output, limit: cap * 1_000_000n, base: values['base-url'], model: values.model };
+  return {
+    ...(values.project && { project: values.project }),
+    input,
+    output,
+    limit: cap * 1_000_000n,
+    base: values['base-url'],
+    model: values.model,
+  };
 }
 
 export function paidOptions(args: string[], config: AiConfig) {
   const prices = options(args);
   assertTaskModel(config.model, config.api_key);
   if (
-    config.source !== 'database' ||
+    (prices.project
+      ? selectedProject.get(config)?.uid !== prices.project
+      : config.source !== 'database') ||
     !config.api_key.trim() ||
     config.provider !== 'openai_compatible' ||
     config.base_url !== prices.base ||
@@ -1539,6 +1580,19 @@ export async function evaluate(
   let trace: ReturnType<typeof traceTurn> | undefined;
   const guard = guardedConverse(paidOptions(args, config), async (candidate, request) => {
     trace?.results(request.messages);
+    guardConfig(candidate);
+    if (aiSuspended()) throw new AiUnavailable('not_allowed');
+    const selected = selectedProject.get(config);
+    if (selected) {
+      const live = localConfig(selected.dir, selected.uid);
+      if (
+        selectedProject.get(live)?.revision !== selected.revision ||
+        live.api_key !== candidate.api_key ||
+        live.preset !== candidate.preset ||
+        configKey(live) !== configKey(candidate)
+      )
+        throw new AiUnavailable('settings_changed');
+    }
     const reply = await base(candidate, { ...request, deadline: request.deadline + offset });
     trace?.calls(reply.tool_calls);
     if (reply.tool_calls.some((call) => !request.tools.some((tool) => tool.name === call.name)))
@@ -1546,11 +1600,13 @@ export async function evaluate(
     return reply;
   });
   const key = configKey(config);
+  const oldMode = process.env.IMT_FUNDING_MODE;
   const oldChat = process.env.IMT_ASSISTANT_CHAT;
   const oldTested = process.env.IMT_ASSISTANT_TESTED;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-assistant-eval-'));
   let database: DB | undefined;
   try {
+    process.env.IMT_FUNDING_MODE = 'workspace';
     process.env.IMT_ASSISTANT_CHAT = '1';
     process.env.IMT_ASSISTANT_TESTED = key;
     const options = {
@@ -1867,6 +1923,8 @@ export async function evaluate(
       configKey: passed ? key : null,
     };
   } finally {
+    if (oldMode === undefined) delete process.env.IMT_FUNDING_MODE;
+    else process.env.IMT_FUNDING_MODE = oldMode;
     if (oldChat === undefined) delete process.env.IMT_ASSISTANT_CHAT;
     else process.env.IMT_ASSISTANT_CHAT = oldChat;
     if (oldTested === undefined) delete process.env.IMT_ASSISTANT_TESTED;
@@ -1882,7 +1940,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     options(args);
     loadEnvironment();
     const dataDir = path.resolve(process.env.INNOVISTA_DATA_DIR || 'data');
-    const config = localConfig(dataDir);
+    const config = localConfig(dataDir, options(args).project);
     const report = await evaluate(args, config, createConverse());
     recordEvalRunToDir(dataDir, {
       testVersion: currentAssistantTestVersion(config),

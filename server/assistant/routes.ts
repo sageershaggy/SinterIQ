@@ -22,7 +22,7 @@ export interface AssistantDeps {
   discovery?: () => import('./find-companies').Discovery;
   fetchWebsite?: typeof import('../network').fetchWebsite;
   db: DB;
-  getConfig: () => AiConfig;
+  getConfig: (id?: number) => AiConfig | null;
   converse: Converse;
   clock: () => number;
   operations: () => import('./changes').Operations;
@@ -86,8 +86,8 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   });
 
   app.get('/api/projects/:projectId/assistant/status', (req, res) => {
-    assistantProject(req);
-    const status = assistantReady(db, getConfig());
+    const project = assistantProject(req);
+    const status = assistantReady(db, getConfig(project.id), project.id);
     res.json(req.user.role === 'admin' ? status : { ready: status.ready });
   });
   app.get('/api/projects/:projectId/assistant/threads', (req, res) => {
@@ -175,10 +175,10 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   });
 
   app.get('/api/settings/assistant', adminOnly, (_req, res) => {
-    const config = getConfig();
+    const config = getConfig()!;
     res.json({
       ...readAssistantSettings(db),
-      used_this_month: usedThisMonth(db, clock()),
+      used_this_month: usedThisMonth(db, clock(), null),
       reason: assistantReady(db, config).reason,
       provider: config.provider,
       model: config.model,

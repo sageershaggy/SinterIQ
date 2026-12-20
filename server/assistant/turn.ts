@@ -1,3 +1,4 @@
+import { contextOf, guardConfig } from '../ai-dispatch';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../../shared/lead-filters';
@@ -15,7 +16,7 @@ import { hasCitation, hasCitationInValue } from './answers';
 import { boundedConverse, meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
-import { assistantReady, configKey, readAssistantSettings } from './settings';
+import { assistantReady, configKey, projectAssistantSettings } from './settings';
 import { observeSelectedSkill } from '../assistant-quality';
 import { pickSkill, systemPrompt } from './skills';
 import { historyFor, linksJson, ownedThread, readThread } from './threads';
@@ -63,8 +64,10 @@ export function createTurns(deps: AssistantDeps) {
     const { id: accountId, role } = user;
     const access = liveAccess(db, { projectId, accountId, role, sessionHash });
     access();
-    const config = { ...getConfig() };
-    if (!assistantReady(db, config).ready) throw new HttpError(409, locked);
+    const selected = getConfig(projectId);
+    if (!selected || !assistantReady(db, selected, projectId).ready)
+      throw new HttpError(409, locked);
+    const config = selected;
     const key = configKey(config);
     const { thread_id, text, context, tz } = question.parse(body);
     const times = (recent.get(accountId) ?? []).filter((time) => time > start - 15 * 60_000);
@@ -109,9 +112,11 @@ export function createTurns(deps: AssistantDeps) {
         if (clock() >= deadline) throw new AiFailure('timeout');
       }
       function checkLiveConfig() {
-        const live = getConfig();
+        guardConfig(config, projectId);
+        const live = getConfig(projectId);
         if (
-          !assistantReady(db, live).ready ||
+          !live ||
+          !assistantReady(db, live, projectId).ready ||
           configKey(live) !== key ||
           live.api_key !== config.api_key ||
           live.source !== config.source
@@ -125,7 +130,7 @@ export function createTurns(deps: AssistantDeps) {
         beforeSend() {
           access();
           checkLiveConfig();
-          return { monthlyTokens: readAssistantSettings(db).monthly_tokens };
+          return { monthlyTokens: projectAssistantSettings(db, projectId).monthly_tokens };
         },
       });
 
@@ -268,7 +273,11 @@ export function createTurns(deps: AssistantDeps) {
                   clock,
                   ownerLabels,
                   companyOps: deps.discovery
-                    ? { model: config.model, key, discovery: deps.discovery() }
+                    ? {
+                        model: config.model,
+                        key: contextOf(config)?.fingerprint ?? key,
+                        discovery: deps.discovery(),
+                      }
                     : undefined,
                   funnels: deps.funnels,
                 },

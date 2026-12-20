@@ -91,7 +91,7 @@ export function createLeadResearch(deps: {
   generate: Generate;
   fetchPage?: (url: string) => Promise<WebsitePage>;
   /** Web search for this pass, read when it starts (the key or the setting may have changed). */
-  search?: (context?: { projectId?: number; actor?: string }) => ResearchSearch;
+  search?: (context: { projectId: number; actor?: string }) => ResearchSearch;
 }) {
   const { db } = deps;
 
@@ -173,9 +173,15 @@ export function createLeadResearch(deps: {
       privacy: providerPrivacy(db, lead),
       derivedName: currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import',
       config,
-      generate: options.generate ?? meteredGenerate(db, deps.generate, {
-        projectId: project.id, leadId: lead.id, actor, feature: 'research',
-      }),
+      generate:
+        options.generate ??
+        meteredGenerate(db, deps.generate, {
+          op: 'research',
+          projectId: project.id,
+          leadId: lead.id,
+          actor,
+          feature: 'research',
+        }),
       fetchPage: options.dnaCollected
         ? async () => { throw new HttpError(422, 'No stored website evidence.'); }
         : deps.fetchPage,

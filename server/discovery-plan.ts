@@ -1,3 +1,5 @@
+import { AiUnavailable } from './ai-dispatch';
+import { actualModel, contextOf } from './ai-dispatch';
 import { staticInstruction } from './inspection-prompts';
 import { now, type DB } from './database';
 import { meteredGenerate } from './ai-cost';
@@ -63,7 +65,12 @@ export function templatesReady(db: DB, projectId: number, version?: number | nul
 
 export function ensureTemplates(options: Options): Promise<Template[]> {
   const { db, projectId, version } = options;
-  const key = projectId + '/' + version;
+  const key =
+    projectId +
+    '/' +
+    version +
+    '/' +
+    (options.config ? contextOf(options.config)?.fingerprint : 'off');
   let jobs = pending.get(db);
   if (!jobs) pending.set(db, (jobs = new Map()));
   const running = jobs.get(key);
@@ -104,7 +111,13 @@ async function loadTemplates({
   const slots = offers.flatMap(({ name }, i) =>
     [false, false, false, true].map((brief, j) => ({ id: i * 4 + j, service: name, brief })),
   );
-  const generate = meteredGenerate(db, provider, { feature: 'other', task: 'screening', projectId, actor });
+  const generate = meteredGenerate(db, provider, {
+    op: 'discovery',
+    feature: 'other',
+    task: 'screening',
+    projectId,
+    actor,
+  });
   const cleanRules = (list: string[] = []) =>
     list.slice(0, 40).map((s) => stripPersonal(s).slice(0, 500));
   let raw: unknown;
@@ -118,9 +131,10 @@ async function loadTemplates({
         criteria: cleanRules(rubric.criteria),
         exclusions: cleanRules(rubric.exclusions),
       },
-      { temperature: 0.3 },
+      { op: 'discovery', temperature: 0.3 },
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof AiUnavailable) throw error;
     throw new HttpError(
       502,
       'AI search planning failed. Try again or turn off AI search planning. No Tavily searches ran.',
@@ -149,7 +163,7 @@ async function loadTemplates({
     .prepare(
       'INSERT INTO discovery_templates(project_id,training_version,templates_json,model,created_at) SELECT id,active_version,?,?,? FROM projects WHERE id=? AND active_version=?',
     )
-    .run(JSON.stringify(templates), config.model, now(), projectId, version);
+    .run(JSON.stringify(templates), actualModel(config), now(), projectId, version);
   if (!inserted.changes) throw new HttpError(409, 'Training changed. Reopen Discover companies.');
   return templates;
 }

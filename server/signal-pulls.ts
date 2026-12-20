@@ -1,4 +1,5 @@
-import { tracedJob } from "./request-telemetry";
+import { AiUnavailable } from './ai-dispatch';
+import { tracedJob } from './request-telemetry';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import type { Project, TrainingSnapshot, User } from '../shared/types';
@@ -242,12 +243,12 @@ function cleanPost(post: RawPost) {
 export function createSignalPulls(deps: {
   db: DB;
   getProject: (db: DB, id: number, user?: User) => Project;
-  getAiConfig: () => AiConfig;
-  generate: Generate;
+  getAiConfig: (id: number) => AiConfig;
+  generate: (id: number) => Generate;
   fetchJson: FetchJson;
   fetchText?: FetchText;
   fetchPage?: FetchPage;
-  webSearch: WebSearch;
+  webSearch: (input: { query: string; projectId: number }) => ReturnType<WebSearch>;
   discoverAtsBoards?: DiscoverAtsBoardsFn;
   upworkGraphql?: () => Promise<{ accessToken: string; graphql: UpworkGraphqlRequest }>;
   getDefaultUpworkInterval?: () => UpworkPullIntervalMinutes;
@@ -539,7 +540,7 @@ export function createSignalPulls(deps: {
     try {
       const project = deps.getProject(db, query.project_id);
       const names = categories(db, project);
-      const config = deps.getAiConfig();
+      const config = deps.getAiConfig(query.project_id);
       const posts = await connectors[query.source](query, {
         fetchJson: deps.fetchJson,
         fetchText: deps.fetchText,
@@ -559,7 +560,7 @@ export function createSignalPulls(deps: {
         attempted++;
         try {
           const extracted = await extractSignal(
-            { generate: deps.generate, config },
+            { generate: deps.generate(query.project_id), config },
             {
               title: post.title,
               text: post.text,
@@ -591,7 +592,8 @@ export function createSignalPulls(deps: {
               }
             }
           }
-        } catch {
+        } catch (e) {
+          if (e instanceof AiUnavailable) throw e;
           error = 'One or more posts could not be processed.';
         }
       }

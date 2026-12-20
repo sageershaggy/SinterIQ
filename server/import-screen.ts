@@ -1,3 +1,4 @@
+import { AiUnavailable } from './ai-dispatch';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { AiConfig, Generate } from './ai';
@@ -185,7 +186,7 @@ export async function screenRows(
   };
   const ids = new Set(rows.map((row) => row.id));
   // Temperature 0: the same rows against the same training must come back the same way.
-  const deterministic = { temperature: 0 };
+  const deterministic = { op: 'screening' as const, temperature: 0 };
   const answers = readVerdicts(
     await call(config, screenSystem, { training, rows }, deterministic),
     ids,
@@ -211,7 +212,8 @@ export async function screenRows(
         deterministic,
       );
       for (const [id, answer] of readVerdicts(retry, asked, rubric)) answers.set(id, answer);
-    } catch {
+    } catch (error) {
+      if (error instanceof AiUnavailable) throw error;
       // The rows answered first time stand; a failed repair only leaves the rest unscreened.
     }
   }

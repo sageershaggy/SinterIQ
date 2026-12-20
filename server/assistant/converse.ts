@@ -1,3 +1,4 @@
+import { guardConfig } from '../ai-dispatch';
 import { z } from 'zod';
 import type { AiConfig } from '../ai';
 import { assertSafeModel } from '../ai-model';
@@ -227,6 +228,7 @@ async function post(
   request: ConverseRequest,
 ) {
   let response;
+  guardConfig(config);
   try {
     response = await send(assertProviderBase(config.base_url) + '/chat/completions', {
       method: 'POST',

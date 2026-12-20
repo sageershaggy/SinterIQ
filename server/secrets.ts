@@ -36,6 +36,14 @@ export function secretStore(dataDir: string) {
     decrypt(value: string) {
       return decryptWithKey(value, key);
     },
+    fingerprint(value: string) {
+      if (!value) return '';
+      return crypto
+        .createHmac('sha256', key)
+        .update('imt:key-fp:v1:')
+        .update(value)
+        .digest('hex');
+    },
   };
 }
 export function decryptWithKey(value: string, key: Buffer): string {

@@ -1,5 +1,6 @@
+import { actualModel, contextOf, withDispatch } from './ai-dispatch';
 import { requireQualificationPrice, reserveCompanyCheck } from './qualification-limits';
-import { aiConfigForTask } from './ai-task-config';
+import { projectConfig } from './ai-task-config';
 import { providerPrivacy, screenDraftInput } from './email-projection';
 import { staticInstruction } from './inspection-prompts';
 import type { Express, RequestHandler } from 'express';
@@ -653,6 +654,7 @@ export async function runDna(
 
     // Settle only the provider call, independently of parsing or committing the answers.
     const generate = meteredGenerate(db, options.generate, {
+      op: 'dna',
       feature: 'dna',
       task: 'dna',
       projectId,
@@ -660,6 +662,7 @@ export async function runDna(
       actor: user.name,
     });
     const rawResult = await generate(options.config, dnaSystemPrompt, promptInput, {
+      op: 'dna',
       onUsage: (usage) => {
         inputTokens = (inputTokens ?? 0) + usage.input_tokens;
         outputTokens = (outputTokens ?? 0) + usage.output_tokens;
@@ -769,7 +772,7 @@ export async function runDna(
         sourceIdsJson,
         questionsJson,
         options.config.provider,
-        options.config.model,
+        actualModel(options.config),
         inputTokens,
         outputTokens,
         user.name,
@@ -908,12 +911,12 @@ export function createDnaRunner(deps: DnaRouteDeps) {
       );
     }
     return deps.single('dna:' + lead.id, async () => {
-      const config = aiConfigForTask(db, secrets, 'dna');
-      if (!config.api_key && !deps.hasFakeAi) {
-        throw new HttpError(409, 'Configure an AI provider in Settings before running analysis.');
-      }
+      const config = projectConfig(db, secrets, 'dna', project.id, 'dna');
       if (forQualification) {
-        requireQualificationPrice(db, aiConfigForTask(db, secrets, 'qualification').model);
+        requireQualificationPrice(
+          db,
+          projectConfig(db, secrets, 'qualification', project.id, 'qualification').model,
+        );
         reserveCompanyCheck(db, user);
       }
       const collectOpts: CollectSourcesOptions = {
@@ -923,7 +926,9 @@ export function createDnaRunner(deps: DnaRouteDeps) {
         ...(deps.findWebsite
           ? {
               findWebsite: async (currentLead) => {
-                await deps.findWebsite!(project, currentLead, user.name);
+                await withDispatch(contextOf(config)!, () =>
+                  deps.findWebsite!(project, currentLead, user.name),
+                );
               },
             }
           : {}),
