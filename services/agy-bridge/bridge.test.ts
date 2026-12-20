@@ -634,3 +634,15 @@ test('cleanup keeps only login, agent and builtins', async (t) => {
   await cleanAgyHome(home);
   assert.deepEqual((await readdir(home)).sort(), keep.sort());
 });
+
+test('health reports per-caller request counts without payloads', async (t) => {
+  const b = await setup(t);
+  await b.client.get('/health').expect(401);
+  const { lease } = (await b.lease().expect(200)).body;
+  await b.run(lease).expect(200);
+  await b.client.get('/health').auth(sb, { type: 'bearer' }).expect(200);
+  const { requests } = (await b.health().expect(200)).body;
+  assert.deepEqual(requests.production, { health: 1, lease: 1, run: 1 });
+  assert.deepEqual(requests.sandbox, { health: 1, lease: 0, run: 0 });
+  assert.equal(Object.keys(requests).length, 2);
+});

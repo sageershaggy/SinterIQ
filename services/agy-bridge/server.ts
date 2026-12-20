@@ -137,6 +137,7 @@ export function createBridge(deps: Dependencies) {
   const queue = new Queue();
   const status: Status = deps.initial ?? { auth: 'unknown', quota: null };
   let healthy = true;
+  const requests: Record<string, { health: number; lease: number; run: number }> = {};
   let refreshFailed = false;
   let lease: Lease | undefined;
 
@@ -217,6 +218,14 @@ export function createBridge(deps: Dependencies) {
       ([, token]) => token.length === given.length && timingSafeEqual(token, given),
     )?.[0];
     if (!caller) return send(401, { error: 'unauthorized' });
+    // Per-caller request counts (no payloads), so operators can prove a window made no lease or run.
+    const counted = req.method === 'GET' && req.url === '/health' ? 'health'
+      : req.method === 'POST' && req.url === '/imt/lease' ? 'lease'
+      : req.method === 'POST' && req.url === '/imt/run' ? 'run' : undefined;
+    if (counted) {
+      const counts = (requests[caller] ??= { health: 0, lease: 0, run: 0 });
+      counts[counted]++;
+    }
     if (req.method === 'GET' && req.url === '/health') {
       return send(200, {
         ...status,
@@ -224,6 +233,7 @@ export function createBridge(deps: Dependencies) {
         queued: queue.queued,
         version: process.env.AGY_VERSION ?? '1.6.1',
         healthy,
+        requests,
       });
     }
     if (req.method !== 'POST' || (req.url !== '/imt/lease' && req.url !== '/imt/run'))
