@@ -1,5 +1,14 @@
 import type { DB } from './database';
 
+export function addFundingColumn(
+  db: DB,
+  table: 'qualification_runs' | 'ai_usage_events' | 'dna_refresh_runs',
+) {
+  if (!db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name='funding'").get(table))
+    db.exec(`ALTER TABLE ${table} ADD COLUMN funding TEXT NOT NULL DEFAULT 'workspace'
+      CHECK(funding IN ('workspace','project','agy'))`);
+}
+
 export function installAiUsageSchema(db: DB) {
   const columns = db.prepare('SELECT name FROM pragma_table_info(?)').all('qualification_runs') as {
     name: string;

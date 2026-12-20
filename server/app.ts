@@ -1,6 +1,7 @@
 import { projectSearch, missingTavily } from './project-search';
 import {
   actualModel,
+  fundingOf,
   withDeadline,
   bindConfig,
   dispatchContext,
@@ -2696,7 +2697,7 @@ export function createApp(options: {
     return single('lead:' + before.id, async () => {
       requireQualificationBudget(db, project.id);
       const config = projectConfig(db, secrets, 'qualification', project.id, 'qualification');
-      requireQualificationPrice(db, config.model, !!pricing);
+      requireQualificationPrice(db, config, !!pricing);
       const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
       const usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
       if (starter) reserveCompanyCheck(db, starter);
@@ -2997,8 +2998,8 @@ export function createApp(options: {
           db
             .prepare(
               `INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,
-                result_json,evidence_json,provider,model,created_at,created_by,input_tokens,output_tokens)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+                result_json,evidence_json,provider,model,created_at,created_by,input_tokens,output_tokens,funding)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             )
             .run(
               project.id,
@@ -3007,12 +3008,13 @@ export function createApp(options: {
               lead.revision,
               JSON.stringify(qualified),
               JSON.stringify(evidence),
-              config.provider,
+              fundingOf(config) === 'agy' ? 'agy' : config.provider,
               actualModel(config),
               now(),
               actor,
               tokens.input_tokens,
               tokens.output_tokens,
+              fundingOf(config),
             ).lastInsertRowid,
         );
         // A run that found no contact must not erase one that is already on the record: the

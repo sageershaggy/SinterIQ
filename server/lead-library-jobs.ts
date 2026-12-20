@@ -69,17 +69,21 @@ function catalog(db: DB) {
   }));
 }
 
+export function libraryQualificationEstimate(db: DB, model: string, count: number) {
+  if (!model) return { count, model, cost_usd: null };
+  if (model.startsWith('agy/')) return { count, model, cost_usd: 0 };
+  const cost = computeCostMicros(
+    count * qualificationSample.input,
+    count * qualificationSample.output,
+    model,
+    getAiPriceTable(db),
+  );
+  return { count, model, cost_usd: cost === null ? null : cost / 1000000 };
+}
+
 function estimate(db: DB, secrets: Secrets, project: number, count: number) {
   try {
-    const model = qualificationModelHint(db, secrets, project);
-    if (!model) return { count, model, cost_usd: null };
-    const cost = computeCostMicros(
-      count * qualificationSample.input,
-      count * qualificationSample.output,
-      model,
-      getAiPriceTable(db),
-    );
-    return { count, model, cost_usd: cost === null ? null : cost / 1000000 };
+    return libraryQualificationEstimate(db, qualificationModelHint(db, secrets, project), count);
   } catch {
     return null; // An unconfigured qualification model must not prevent a library search.
   }

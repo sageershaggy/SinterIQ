@@ -13,6 +13,7 @@ type Usage = {
   feature: string;
   provider: string;
   model: string;
+  funding: string;
   input_tokens: number | null;
   output_tokens: number | null;
   cost_micros: number | null;
@@ -57,6 +58,7 @@ type OperationRow = {
   feature: string | null;
   provider: string | null;
   model: string | null;
+  funding: string | null;
   destination: string | null;
   ok: number;
   duration_ms: number;
@@ -446,7 +448,8 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
                         <span>
                           Input tokens {formatCount(u.input_tokens)} &middot; Output tokens{' '}
                           {formatCount(u.output_tokens)} &middot; Cost{' '}
-                          {formatCost(u.cost_micros, u.cost_source)}
+                          {u.funding === 'agy' ? formatUsd(0) : formatCost(u.cost_micros, u.cost_source)}
+                          {' '}&middot; Funding {u.funding}
                         </span>
                       </div>
                     ))}
@@ -645,12 +648,15 @@ function Operations({
                           )}
                           <span>
                             Estimated cost{' '}
-                            {item.cost_micros === null
+                            {item.funding === 'agy'
+                              ? formatUsd(0)
+                              : item.cost_micros === null
                               ? 'unknown'
                               : formatUsd(item.cost_micros) + ' (' + ESTIMATE_SOURCE + ')'}
                           </span>
                         </>
                       )}
+                      {item.funding && <span>Funding {item.funding}</span>}
                       {!hasUsage && !item.ok && item.model && <span>Usage unknown</span>}
                       {item.units !== null && (
                         <span>

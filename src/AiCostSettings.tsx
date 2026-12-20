@@ -7,6 +7,7 @@ import {
   type AiCostFeatureRow,
   type AiCostSummary,
   type AiFeature,
+  type AiFunding,
   type AiPriceTable,
 } from '../shared/ai-cost';
 import { api, json } from './api';
@@ -14,6 +15,11 @@ import { ActionWithTip, Alert, Spinner } from './ui';
 import './AiCostSettings.css';
 
 const CORE_FEATURES: AiFeature[] = ['video_script', 'company_image', 'video', 'qualification'];
+const payerLabels: Record<AiFunding, string> = {
+  workspace: 'Innovista',
+  project: 'Client key',
+  agy: 'agy subscription',
+};
 
 interface PriceRowDraft {
   model: string;
@@ -150,18 +156,22 @@ export function AiCostSettings({
   }
 
   const featureRows: AiCostFeatureRow[] = (() => {
-    const byFeature = new Map((summary?.by_feature ?? []).map((row) => [row.feature, row]));
-    const ordered: AiCostFeatureRow[] = CORE_FEATURES.map(
-      (feature) =>
-        byFeature.get(feature) ?? {
+    const ordered: AiCostFeatureRow[] = [];
+    for (const feature of CORE_FEATURES) {
+      const matches = summary?.by_feature.filter((row) => row.feature === feature) ?? [];
+      if (matches.length) ordered.push(...matches);
+      else {
+        ordered.push({
           feature,
+          funding: 'workspace',
           events: 0,
           units: 0,
           input_tokens: 0,
           output_tokens: 0,
           cost_usd: null,
-        },
-    );
+        });
+      }
+    }
     for (const row of summary?.by_feature ?? []) {
       if (!CORE_FEATURES.includes(row.feature)) ordered.push(row);
     }
@@ -203,6 +213,7 @@ export function AiCostSettings({
               <thead>
                 <tr>
                   <th>Feature</th>
+                  <th>Payer</th>
                   <th className="num">Count</th>
                   <th className="num">Tokens</th>
                   <th className="num">Cost</th>
@@ -210,8 +221,9 @@ export function AiCostSettings({
               </thead>
               <tbody>
                 {featureRows.map((row) => (
-                  <tr key={row.feature}>
+                  <tr key={`${row.feature}:${row.funding}`}>
                     <td>{aiFeatureLabels[row.feature] ?? row.feature}</td>
+                    <td>{row.events ? payerLabels[row.funding] : '—'}</td>
                     <td className="num">{row.units.toLocaleString('en-US')}</td>
                     <td className="num">{formatTokens(row.input_tokens, row.output_tokens)}</td>
                     <td className="num">
@@ -231,6 +243,7 @@ export function AiCostSettings({
                   <thead>
                     <tr>
                       <th>Project</th>
+                      <th>Payer</th>
                       <th className="num">Count</th>
                       <th className="num">Tokens</th>
                       <th className="num">Cost</th>
@@ -238,8 +251,9 @@ export function AiCostSettings({
                   </thead>
                   <tbody>
                     {summary.by_project.map((row) => (
-                      <tr key={String(row.project_id ?? 'workspace')}>
+                      <tr key={`${row.project_id}:${row.funding}`}>
                         <td><ProjectChip id={row.project_id} name={row.project_name} /></td>
+                        <td>{payerLabels[row.funding]}</td>
                         <td className="num">{row.units.toLocaleString('en-US')}</td>
                         <td className="num">{formatTokens(row.input_tokens, row.output_tokens)}</td>
                         <td className="num">

@@ -606,7 +606,9 @@ export function computeTrainingImpact(
 
   let inputTokens: number | null = null;
   let outputTokens: number | null = null;
-  let costUsd: number | null = null;
+  // Subscription cost is known even without a token sample.
+  const subscription = configuredModel.startsWith('agy/');
+  let costUsd: number | null = subscription ? 0 : null;
 
   if (sampleRuns.length > 0) {
     const sumIn = sampleRuns.reduce((acc, row) => acc + row.input_tokens, 0);
@@ -614,10 +616,9 @@ export function computeTrainingImpact(
     inputTokens = Math.round((runs * sumIn) / sampleRuns.length);
     outputTokens = Math.round((runs * sumOut) / sampleRuns.length);
 
-    const prices = getAiPriceTable(db);
-    const micros = computeCostMicros(inputTokens, outputTokens, configuredModel, prices);
-    if (micros !== null) {
-      costUsd = Number((micros / 1_000_000).toFixed(6));
+    if (!subscription) {
+      const micros = computeCostMicros(inputTokens, outputTokens, configuredModel, getAiPriceTable(db));
+      if (micros !== null) costUsd = Number((micros / 1_000_000).toFixed(6));
     }
   }
 

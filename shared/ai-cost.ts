@@ -12,6 +12,7 @@ export const aiFeatures = [
 ] as const;
 
 export type AiFeature = (typeof aiFeatures)[number];
+export type AiFunding = 'workspace' | 'project' | 'agy';
 
 export const aiCostSources = ['none', 'price_table', 'manual'] as const;
 export type AiCostSource = (typeof aiCostSources)[number];
@@ -25,6 +26,7 @@ export type AiPriceTable = Record<string, AiModelPrice>;
 
 export interface AiCostFeatureRow {
   feature: AiFeature;
+  funding: AiFunding;
   events: number;
   units: number;
   input_tokens: number;
@@ -34,6 +36,7 @@ export interface AiCostFeatureRow {
 
 export interface AiCostProjectRow {
   project_id: number | null;
+  funding: AiFunding;
   project_name: string;
   events: number;
   units: number;
@@ -46,10 +49,17 @@ export interface AiCostSummary {
   month: string;
   by_feature: AiCostFeatureRow[];
   by_project: AiCostProjectRow[];
+  by_model: Array<
+    Omit<AiCostFeatureRow, 'feature'> & {
+      model: string;
+      project_id: number | null;
+    }
+  >;
   models_seen: string[];
 }
 
 export interface AiUsageEventItem {
+  funding: AiFunding;
   id: number;
   feature: AiFeature;
   provider: string;

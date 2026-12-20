@@ -5,11 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { getProject } from '../server/lead-query';
+import { libraryQualificationEstimate } from '../server/lead-library-jobs';
+import { computeTrainingImpact } from '../server/rule-suggestions';
 import { now, type DB } from '../server/database';
 import { budgetedQualification } from '../server/qualification-limits';
 import type { AiConfig, Generate } from '../server/ai';
 import {
+  aiCostSummary,
   assertUsageModel,
+  costByFeatureSince,
+  costForLead,
   getAiPriceTable,
   installAiCostSchema,
   qualificationSpendMicros,
@@ -166,6 +172,102 @@ async function createLead(
   }).expect(201);
   return id as number;
 }
+
+test('same model under two payers stays separate and only workspace usage is charged', async (t) => {
+  const fx = makeFixture();
+  t.after(fx.cleanup);
+  const { db } = fx;
+  const { adminReq } = await setupUsers(fx.app);
+  const projectId = await createTrainedProject(adminReq, db, 'Changing payer');
+  const month = now().slice(0, 7);
+  for (const funding of ['workspace', 'project', 'agy'] as const) {
+    recordAiUsage(db, {
+      projectId, funding, feature: 'qualification', month,
+      provider: funding === 'agy' ? 'agy' : 'openai_compatible',
+      model: funding === 'agy' ? 'agy/x' : 'gpt-6-sol',
+      inputTokens: 100, outputTokens: 10,
+    });
+  }
+  assert.equal(qualificationSpendMicros(db, month), 300);
+  const report = aiCostSummary(db, month);
+  assert.deepEqual(report.models_seen, ['gpt-6-sol']);
+  assert.deepEqual(
+    report.by_model.map(r => [r.model, r.funding, r.input_tokens, r.cost_usd]),
+    [['agy/x', 'agy', 100, 0], ['gpt-6-sol', 'project', 100, 0.0003], ['gpt-6-sol', 'workspace', 100, 0.0003]],
+  );
+  assert.deepEqual(db.prepare("SELECT cost_source,cost_micros FROM ai_usage_events WHERE funding='agy'").get(),
+    { cost_source: 'none', cost_micros: 0 });
+});
+
+test('cost reports separate payers and agy never masks unpriced usage', async (t) => {
+  const fx = makeFixture();
+  t.after(fx.cleanup);
+  const { db } = fx;
+  const { adminReq } = await setupUsers(fx.app);
+  const projectId = await createTrainedProject(adminReq, db, 'Mixed funding');
+  const leadId = await createLead(adminReq, projectId);
+  const createdAt = now();
+  const event = { projectId, leadId, createdAt, feature: 'dna', inputTokens: 100, outputTokens: 10 } as const;
+  recordAiUsage(db, { ...event, funding: 'agy', model: 'agy/dna' });
+  assert.equal(costForLead(db, projectId, leadId).cost_usd, 0);
+  for (const funding of ['workspace', 'project'] as const) {
+    recordAiUsage(db, { ...event, funding, model: 'unpriced-model' });
+  }
+
+  const report = aiCostSummary(db, createdAt.slice(0, 7));
+  const lead = costForLead(db, projectId, leadId);
+  assert.equal(lead.cost_usd, null);
+  assert.equal(lead.input_tokens, 300);
+  for (const rows of [
+    report.by_feature,
+    report.by_project,
+    costByFeatureSince(db, projectId, createdAt),
+    lead.by_feature,
+  ]) {
+    assert.equal(rows.length, 3);
+    assert.deepEqual(
+      Object.fromEntries(rows.map((row) => [row.funding, [row.events, row.cost_usd]])),
+      { agy: [1, 0], project: [1, null], workspace: [1, null] },
+    );
+  }
+});
+
+test('training impact and Lead Library estimate agy at zero and unknown models at null', async (t) => {
+  const fx = makeFixture();
+  t.after(fx.cleanup);
+  const { db } = fx;
+  const { adminReq } = await setupUsers(fx.app);
+  const id = await createTrainedProject(adminReq, db, 'Subscription estimates');
+  const lead = await createLead(adminReq, id);
+  const project = getProject(db, id);
+  const model = 'agy/qualification';
+  assert.equal(computeTrainingImpact(db, project, model).estimate.cost_usd, 0);
+  const run = db.prepare(
+    `INSERT INTO qualification_runs
+       (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,
+        provider,model,created_at,created_by,input_tokens,output_tokens)
+     VALUES (?,?,1,1,'{}','[]','gemini','previous-model',?,'fixture',100,50)`,
+  ).run(id, lead, now());
+  db.prepare('UPDATE leads SET latest_run_id=? WHERE project_id=? AND id=?')
+    .run(run.lastInsertRowid, id, lead);
+  const { estimate } = computeTrainingImpact(db, project, model);
+  assert.equal(estimate.input_tokens, 100);
+  assert.equal(estimate.cost_usd, 0);
+  assert.deepEqual(libraryQualificationEstimate(db, model, 2), { count: 2, model, cost_usd: 0 });
+  assert.equal(computeTrainingImpact(db, project, 'unknown').estimate.cost_usd, null);
+  assert.equal(libraryQualificationEstimate(db, 'unknown', 2).cost_usd, null);
+});
+
+test('agy/x price save returns 400', async (t) => {
+  const fx = makeFixture();
+  t.after(fx.cleanup);
+  const { adminReq } = await setupUsers(fx.app);
+  for (const model of ['agy/x', ' AGY/x ']) {
+    await adminReq('put', '/settings/ai-cost/prices', {
+      prices: { [model]: { in_per_m: 1, out_per_m: 2 } },
+    }).expect(400);
+  }
+});
 
 test('invalid models fail before dispatch and before any usage insert', async (t) => {
   const fx = makeFixture();

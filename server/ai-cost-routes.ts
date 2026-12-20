@@ -53,6 +53,7 @@ export function parsePriceTable(body: unknown): AiPriceTable {
   const cleaned: AiPriceTable = {};
   for (const [rawModel, price] of entries) {
     const model = rawModel.trim();
+    if (/^agy\//i.test(model)) throw new HttpError(400, 'Model names starting with agy/ are reserved.');
     if (!model || model.length > MAX_MODEL_NAME_LENGTH) {
       throw new HttpError(400, 'Each model name must be between 1 and 120 characters.');
     }

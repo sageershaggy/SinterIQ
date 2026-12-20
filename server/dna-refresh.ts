@@ -1,4 +1,4 @@
-import { AiUnavailable, jobToken, type JobToken } from './ai-dispatch';
+import { AiUnavailable, fundingOf, guardConfig, jobToken, type JobToken } from './ai-dispatch';
 import { staticInstruction } from './inspection-prompts';
 import { tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
@@ -420,7 +420,7 @@ function getTodayRefreshes(db: DB, dayStart: string, excludeRunId?: number): num
   return (
     db
       .prepare(
-        "SELECT COUNT(*) AS n FROM dna_refresh_runs WHERE started_at >= ? AND status <> 'SKIPPED' AND (? IS NULL OR id <> ?)",
+        "SELECT COUNT(*) AS n FROM dna_refresh_runs WHERE funding='workspace' AND started_at >= ? AND status <> 'SKIPPED' AND (? IS NULL OR id <> ?)",
       )
       .get(dayStart, excludeRunId ?? null, excludeRunId ?? null) as { n: number }
   ).n;
@@ -443,10 +443,10 @@ function getCommittedMonthTokens(
               END
             ), 0)
               FROM dna_refresh_runs
-              WHERE started_at >= ? AND (? IS NULL OR id <> ?))
+              WHERE funding='workspace' AND started_at >= ? AND (? IS NULL OR id <> ?))
          + (SELECT COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0)
               FROM qualification_runs
-              WHERE created_by = ? AND created_at >= ?)
+              WHERE funding='workspace' AND created_by = ? AND created_at >= ?)
          AS spent`,
       )
       .get(
@@ -733,16 +733,24 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       .map((p) => p.id);
   }
 
-  function hasAiProvider(id?: number): boolean {
-    if (id === undefined) {
-      const ids = activeProjectIds();
-      if (ids.length) return ids.some((projectId) => hasAiProvider(projectId));
-      return (
-        fundingMode() === 'workspace' && !aiSuspended() && (!!deps.hasFakeAi || hasWorkspaceAiKey(db))
-      );
+  /** With no active project yet, readiness follows the workspace key (workspace mode only). */
+  function workspaceReadyWithoutProjects() {
+    return fundingMode() === 'workspace' && !aiSuspended() && (!!deps.hasFakeAi || hasWorkspaceAiKey(db));
+  }
+
+  function availableAi(id: number, token?: JobToken) {
+    const config = deps.getAiConfig(id, token);
+    return config && (config.source !== 'unconfigured' || deps.hasFakeAi) ? config : null;
+  }
+
+  function routableProjects() {
+    const workspace: number[] = [];
+    const independent: number[] = [];
+    for (const id of activeProjectIds()) {
+      const config = availableAi(id);
+      if (config) (fundingOf(config) === 'workspace' ? workspace : independent).push(id);
     }
-    const config = deps.getAiConfig(id);
-    return !!config && (config.source !== 'unconfigured' || !!deps.hasFakeAi);
+    return { workspace, independent };
   }
   let timer: ReturnType<typeof setInterval> | null = null;
   let tickRunning = false;
@@ -763,11 +771,15 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   }
 
   function listDueLeads(nowMs = nowFn()): DueLeadRow[] {
+    const { workspace, independent } = routableProjects();
     const settings = getDnaSettings(db);
+    const capped = checkSpendCaps(db, settings, nowMs);
+    return duePage(nowMs, settings, capped ? independent : workspace.concat(independent));
+  }
+
+  function duePage(nowMs: number, settings: DnaRefreshSettings, eligible: number[], after?: DueLeadRow) {
     const weeklyCutoff = new Date(nowMs - settings.dna_weekly_days * DAY_MS).toISOString();
     const monthlyCutoff = new Date(nowMs - settings.dna_monthly_days * DAY_MS).toISOString();
-    // Resolve credentials once per project before selecting the batch.
-    const eligible = activeProjectIds().filter((id) => hasAiProvider(id));
     if (!eligible.length) return [];
     return db
         .prepare(
@@ -798,9 +810,10 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
          )
          SELECT id, project_id, score, band, last_refresh
          FROM candidates
-         WHERE last_refresh IS NULL
+         WHERE (last_refresh IS NULL
             OR (score >= ? AND last_refresh <= ?)
-            OR (score <  ? AND last_refresh <= ?)
+            OR (score <  ? AND last_refresh <= ?))
+           AND (? IS NULL OR (-score, COALESCE(last_refresh, ''), id) > (?, ?, ?))
          ORDER BY score DESC, COALESCE(last_refresh, '') ASC, id ASC
          LIMIT ?`,
         )
@@ -812,9 +825,15 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
           weeklyCutoff,
           settings.dna_weekly_min_score,
           monthlyCutoff,
+          after?.id ?? null,
+          after ? -after.score : null,
+          after?.last_refresh ?? '',
+          after?.id ?? null,
           settings.dna_batch,
         ) as DueLeadRow[];
   }
+
+  type ReservedRun = { runId: number; aiConfig: AiConfig };
 
   function reserveRun(
     projectId: number,
@@ -823,7 +842,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     trigger: DnaRefreshTrigger,
     nowMs: number,
     opts: { enforceManualGuards: boolean; enforceScheduleEnabled: boolean },
-  ): number {
+  ): ReservedRun {
     const stamp = new Date(nowMs).toISOString();
 
     return db.transaction(() => {
@@ -872,8 +891,20 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         }
       }
 
-      // Atomically enforce daily and monthly caps (including concurrent RUNNING rows and reserved_tokens).
-      const capStop = checkSpendCaps(db, settings, nowMs);
+      // Bind the route before checking caps. The token becomes live once the insert assigns the ID.
+      let runId = 0;
+      const token = jobToken(
+        Infinity,
+        () =>
+          runId !== 0 &&
+          !!db
+            .prepare("SELECT 1 FROM dna_refresh_runs WHERE project_id=? AND id=? AND status='RUNNING'")
+            .get(projectId, runId),
+      );
+      const aiConfig = availableAi(projectId, token);
+      if (!aiConfig) throw new AiUnavailable('no_project_key', 'Configure an AI provider in Settings first.');
+      const funding = fundingOf(aiConfig);
+      const capStop = funding === 'workspace' && checkSpendCaps(db, settings, nowMs);
       if (capStop === 'daily limit') {
         throw new CapReachedError('daily limit', 'Daily refresh limit reached.');
       }
@@ -883,15 +914,16 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
 
       const band: DnaRefreshBand = bandForScore(freshLead.lead.score, settings) ?? 'MANUAL';
       try {
-        return Number(
+        runId = Number(
           db
             .prepare(
               `INSERT INTO dna_refresh_runs
-                 (project_id, lead_id, trigger, band, status, reserved_tokens, started_at, created_by)
-               VALUES (?, ?, ?, ?, 'RUNNING', 0, ?, ?)`,
+                 (project_id, lead_id, trigger, band, status, reserved_tokens, started_at, created_by, funding)
+               VALUES (?, ?, ?, ?, 'RUNNING', 0, ?, ?, ?)`,
             )
-            .run(projectId, lead.id, trigger, band, stamp, actor).lastInsertRowid,
+            .run(projectId, lead.id, trigger, band, stamp, actor, funding).lastInsertRowid,
         );
+        return { runId, aiConfig };
       } catch (error) {
         if ((error as { code?: string })?.code === 'SQLITE_CONSTRAINT_UNIQUE') {
           throw new HttpError(409, 'A refresh is already running for this company.');
@@ -902,7 +934,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   }
 
   function verifyActiveRunTx(
-    runId: number,
+    { runId, aiConfig }: ReservedRun,
     projectId: number,
     leadId: number,
     expectedWebsite: string,
@@ -927,11 +959,12 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     }
 
     const runRow = db
-      .prepare('SELECT status FROM dna_refresh_runs WHERE id = ? AND project_id = ?')
-      .get(runId, projectId) as { status: string } | undefined;
+      .prepare('SELECT status, funding FROM dna_refresh_runs WHERE id = ? AND project_id = ?')
+      .get(runId, projectId) as { status: string; funding: string } | undefined;
     if (!runRow || runRow.status !== 'RUNNING') {
       return { ok: false, skipReason: 'Refresh no longer active' };
     }
+    if (fundingOf(aiConfig) !== runRow.funding) throw new AiUnavailable('settings_changed');
 
     if (opts.checkCaps) {
       const freshSettings = getDnaSettings(db);
@@ -950,6 +983,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         }
       }
 
+      if (runRow.funding !== 'workspace') return { ok: true, lead: leadCheck.lead };
       const { startIso: dayStart } = utcDayBounds(nowMs);
       if (getTodayRefreshes(db, dayStart, runId) >= freshSettings.dna_daily_max) {
         return { ok: false, skipReason: 'Daily refresh limit reached.' };
@@ -971,7 +1005,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   }
 
   async function executeReservedRun(
-    runId: number,
+    reservation: ReservedRun,
     project: Project,
     lead: LeadRefreshRow,
     actor: string,
@@ -979,16 +1013,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     opts: { enforceScheduleEnabled: boolean } = { enforceScheduleEnabled: false },
   ): Promise<DnaRefreshRunResult> {
     const stamp = new Date(nowMs).toISOString();
-    const token = jobToken(
-      Infinity,
-      () =>
-        !!db
-          .prepare(
-            "SELECT 1 FROM dna_refresh_runs WHERE project_id=? AND id=? AND status='RUNNING'",
-          )
-          .get(project.id, runId),
-    );
-    const aiConfig = deps.getAiConfig(project.id, token);
+    const { runId, aiConfig } = reservation;
     const initialWebsite = lead.website.trim();
     let inputTokens = 0;
     let outputTokens = 0;
@@ -1096,7 +1121,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       // First reading ever -> baseline only, zero change notes, zero AI calls.
       if (existingRows.length === 0) {
         const baselineSkip = db.transaction((): string | null => {
-          const guard = verifyActiveRunTx(runId, project.id, lead.id, initialWebsite, nowMs, {
+          const guard = verifyActiveRunTx(reservation, project.id, lead.id, initialWebsite, nowMs, {
             enforceScheduleEnabled: opts.enforceScheduleEnabled,
             checkCaps: true,
           });
@@ -1174,7 +1199,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       // No page changed -> move fetched_at and spend zero AI.
       if (changedPages.length === 0) {
         const noChangeSkip = db.transaction((): string | null => {
-          const guard = verifyActiveRunTx(runId, project.id, lead.id, initialWebsite, nowMs, {
+          const guard = verifyActiveRunTx(reservation, project.id, lead.id, initialWebsite, nowMs, {
             enforceScheduleEnabled: opts.enforceScheduleEnabled,
             checkCaps: true,
           });
@@ -1229,7 +1254,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
             DNA_REFRESH_ASSUMPTIONS.redesignNewSentenceRatio
           ) {
             const redesignSkip = db.transaction((): string | null => {
-              const guard = verifyActiveRunTx(runId, project.id, lead.id, initialWebsite, nowMs, {
+              const guard = verifyActiveRunTx(reservation, project.id, lead.id, initialWebsite, nowMs, {
                 enforceScheduleEnabled: opts.enforceScheduleEnabled,
                 checkCaps: true,
               });
@@ -1320,7 +1345,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       // Page hash changed only because of boilerplate or personal details -> no AI call needed.
       if (selected.length === 0) {
         const boilerplateSkip = db.transaction((): string | null => {
-          const guard = verifyActiveRunTx(runId, project.id, lead.id, initialWebsite, nowMs, {
+          const guard = verifyActiveRunTx(reservation, project.id, lead.id, initialWebsite, nowMs, {
             enforceScheduleEnabled: opts.enforceScheduleEnabled,
             checkCaps: true,
           });
@@ -1352,10 +1377,6 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         };
       }
 
-      if (!aiConfig) {
-        return failRun('AI provider not configured');
-      }
-
       const modelInput = {
         company: activeLead.name,
         candidates: selected.map((c) => ({
@@ -1368,7 +1389,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
 
       // Atomically recheck settings, lead state, daily cap, and reserve monthly token budget before calling AI.
       const reserveSkip = db.transaction((): string | null => {
-        const guard = verifyActiveRunTx(runId, project.id, lead.id, initialWebsite, nowMs, {
+        const guard = verifyActiveRunTx(reservation, project.id, lead.id, initialWebsite, nowMs, {
           enforceScheduleEnabled: opts.enforceScheduleEnabled,
           checkCaps: true,
           estimatedTokens,
@@ -1378,7 +1399,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
           return guard.skipReason;
         }
         db.prepare(
-          "UPDATE dna_refresh_runs SET reserved_tokens = ? WHERE id = ? AND project_id = ? AND status = 'RUNNING'",
+          "UPDATE dna_refresh_runs SET reserved_tokens = ? WHERE id = ? AND project_id = ? AND status = 'RUNNING' AND funding='workspace'",
         ).run(estimatedTokens, runId, project.id);
         return null;
       })();
@@ -1395,6 +1416,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
           })
         : deps.generate;
 
+      guardConfig(aiConfig, project.id);
       const rawResponse = await runGenerate(aiConfig, CHANGE_NOTE_SYSTEM_PROMPT, modelInput, {
         op: 'dna',
         temperature: 0,
@@ -1414,7 +1436,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
 
       // Re-verify unchanged lead website & project after AI await before committing results.
       const commitSkip = db.transaction((): string | null => {
-        const guard = verifyActiveRunTx(runId, project.id, lead.id, initialWebsite, nowMs, {
+        const guard = verifyActiveRunTx(reservation, project.id, lead.id, initialWebsite, nowMs, {
           enforceScheduleEnabled: false,
           checkCaps: false,
         });
@@ -1532,11 +1554,11 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     if (!lead.website.trim()) {
       throw new HttpError(409, 'This company has no website to refresh.');
     }
-    const runId = reserveRun(project.id, lead, actor, trigger, nowMs, {
+    const reservation = reserveRun(project.id, lead, actor, trigger, nowMs, {
       enforceManualGuards: trigger === 'MANUAL',
       enforceScheduleEnabled: opts.enforceScheduleEnabled,
     });
-    return executeReservedRun(runId, project, lead, actor, nowMs, {
+    return executeReservedRun(reservation, project, lead, actor, nowMs, {
       enforceScheduleEnabled: opts.enforceScheduleEnabled,
     });
   }
@@ -1563,14 +1585,36 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     if (!isWithinDubaiWindow(nowMs, settings.dna_window_start, settings.dna_window_end)) {
       return { checked: 0, paused: 'outside window' };
     }
-    if (!hasAiProvider()) return { checked: 0, paused: 'no ai provider' };
-
-    const due = listDueLeads(nowMs);
-    if (due.length === 0) return { checked: 0, paused: '' };
+    const { workspace, independent } = routableProjects();
+    const all = workspace.concat(independent);
+    if (!all.length)
+      return { checked: 0, paused: !activeProjectIds().length && workspaceReadyWithoutProjects() ? '' : 'no ai provider' };
 
     let checked = 0;
-    for (const row of due) {
-      if (!db.open) break;
+    let paused: DnaRefreshPauseReason = '';
+    // Completed rows leave the due set, while skipped rows stay in it. Resume
+    // after the last sort key so neither case consumes the next company's slot.
+    function* candidates() {
+      let after: DueLeadRow | undefined;
+      while (db.open && checked < settings.dna_batch) {
+        const cap = checkSpendCaps(db, getDnaSettings(db), nowMs);
+        if (cap && !paused) {
+          const blocked = duePage(nowMs, settings, workspace, after);
+          if (blocked.length) {
+            recordPauseOnce(db, cap, blocked.map(row => row.project_id), nowMs);
+            paused = cap;
+          }
+        }
+        const page = duePage(nowMs, settings, cap ? independent : all, after);
+        for (const row of page) {
+          if (!db.open || checked >= settings.dna_batch) return;
+          yield row;
+        }
+        if (page.length < settings.dna_batch) return;
+        after = page.at(-1);
+      }
+    }
+    for (const row of candidates()) {
       const freshSettings = getDnaSettings(db);
       if (!freshSettings.dna_refresh_enabled) return { checked, paused: 'disabled' };
       if (
@@ -1578,8 +1622,6 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       ) {
         return { checked, paused: 'outside window' };
       }
-      if (!hasAiProvider(row.project_id)) continue;
-
       let project: Project;
       try {
         project = deps.getProject(db, row.project_id);
@@ -1589,12 +1631,6 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       }
       if (project.archived_at) continue;
 
-      const capStop = checkSpendCaps(db, freshSettings, nowMs);
-      if (capStop) {
-        recordPauseOnce(db, capStop, [row.project_id], nowMs);
-        return { checked, paused: capStop };
-      }
-
       let result: DnaRefreshRunResult;
       try {
         result = await tracedJob(db,{name:'dna-refresh',project:project.id,lead:row.id},()=>refreshOneInternal(project, row.id, DNA_REFRESH_ACTOR, 'SCHEDULE', nowMs, {
@@ -1603,7 +1639,8 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       } catch (err) {
         if (err instanceof CapReachedError) {
           recordPauseOnce(db, err.causeReason, [row.project_id], nowMs);
-          return { checked, paused: err.causeReason };
+          paused = err.causeReason;
+          continue;
         }
         if (err instanceof SchedulePausedError) {
           return { checked, paused: err.causeReason };
@@ -1617,11 +1654,13 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       if (result.status === 'SKIPPED') {
         if (result.skip_reason === 'Daily refresh limit reached.') {
           recordPauseOnce(db, 'daily limit', [row.project_id], nowMs);
-          return { checked, paused: 'daily limit' };
+          paused = 'daily limit';
+          continue;
         }
         if (result.skip_reason === 'Monthly refresh token limit reached.') {
           recordPauseOnce(db, 'monthly token cap', [row.project_id], nowMs);
-          return { checked, paused: 'monthly token cap' };
+          paused = 'monthly token cap';
+          continue;
         }
         if (result.skip_reason === 'Scheduled refresh disabled') {
           return { checked, paused: 'disabled' };
@@ -1633,7 +1672,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       }
       checked++;
     }
-    return { checked, paused: '' };
+    return { checked, paused };
   }
 
   function getLeadChanges(
@@ -1787,14 +1826,19 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   function getSettingsStatus(nowMs = nowFn()): DnaRefreshSettingsResponse {
     const settings = getDnaSettings(db);
     const usage = getDnaRefreshUsage(db, settings, nowMs);
+    const { workspace, independent } = routableProjects();
     let pauseReason: DnaRefreshPauseReason = '';
     if (!settings.dna_refresh_enabled) {
       pauseReason = 'disabled';
-    } else if (!hasAiProvider()) {
+    } else if (
+      !workspace.length &&
+      !independent.length &&
+      !(!activeProjectIds().length && workspaceReadyWithoutProjects())
+    ) {
       pauseReason = 'no ai provider';
-    } else if (usage.today_refreshes >= settings.dna_daily_max) {
+    } else if (!independent.length && usage.today_refreshes >= settings.dna_daily_max) {
       pauseReason = 'daily limit';
-    } else if (usage.month_tokens >= settings.dna_monthly_token_cap) {
+    } else if (!independent.length && usage.month_tokens >= settings.dna_monthly_token_cap) {
       pauseReason = 'monthly token cap';
     }
     return {
@@ -1879,24 +1923,21 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         if (!lead.website.trim()) {
           throw new HttpError(409, 'This company has no website to refresh.');
         }
-        if (!hasAiProvider(project.id)) {
-          throw new HttpError(409, 'Configure an AI provider in Settings first.');
-        }
         const nowMs = nowFn();
-        const runId = reserveRun(project.id, lead, req.user.name, 'MANUAL', nowMs, {
+        const reservation = reserveRun(project.id, lead, req.user.name, 'MANUAL', nowMs, {
           enforceManualGuards: true,
           enforceScheduleEnabled: false,
         });
-        const task = tracedJob(db,{name:'dna-refresh',project:project.id,lead:lead.id},()=>executeReservedRun(runId, project, lead, req.user.name, nowMs, {
-          enforceScheduleEnabled: false,
-        }))
+        const task = tracedJob(db, { name: 'dna-refresh', project: project.id, lead: lead.id }, () =>
+          executeReservedRun(reservation, project, lead, req.user.name, nowMs),
+        )
           .then(() => undefined)
           .catch(() => undefined)
           .finally(() => {
             backgroundTasks.delete(task);
           });
         backgroundTasks.add(task);
-        res.status(202).json({ run_id: runId });
+        res.status(202).json({ run_id: reservation.runId });
       },
     );
 

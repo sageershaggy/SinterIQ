@@ -1,4 +1,5 @@
-import { beforeAttempt, beforeWorkspaceOnlyAttempt } from './ai-dispatch';
+import type { AiFunding } from '../shared/ai-cost';
+import { beforeAttempt, beforeWorkspaceOnlyAttempt, fundingOf } from './ai-dispatch';
 import { context, createContextKey, trace, SpanKind, SpanStatusCode } from '@opentelemetry/api';
 import type { AiConfig, Generate, GenerateOptions } from './ai';
 import type { TavilySearchFn } from './tavily';
@@ -17,6 +18,7 @@ type Details = {
   error_code?: string;
   feature?: string;
   ai?: boolean;
+  funding?: AiFunding;
   cached_tokens?: number;
   reasoning_tokens?: number;
   operation: string;
@@ -136,15 +138,17 @@ export function traceGeneration(base: Generate): Generate {
         : safeSystem.startsWith('Independently verify buyer signals')
           ? 'Evidence verification'
           : 'AI generation';
+    const funding = fundingOf(config);
     const details: Details = {
       operation,
       ai: true,
+      funding,
       destination:
         config.provider === 'gemini'
           ? 'generativelanguage.googleapis.com'
           : safeHost(config.base_url),
       model: config.model,
-      provider: config.preset || config.provider,
+      provider: funding === 'agy' ? 'agy' : config.preset || config.provider,
     };
     return observe(
       details,
@@ -152,11 +156,11 @@ export function traceGeneration(base: Generate): Generate {
         base(config, system, input, {
           ...options,
           onUsage(usage) {
-            if (usage.model) details.model = usage.model;
             extraTokens(usage.cache_read, usage.thinking);
             details.input_tokens = (details.input_tokens ?? 0) + usage.input_tokens;
             details.output_tokens = (details.output_tokens ?? 0) + usage.output_tokens;
             options?.onUsage?.(usage);
+            if (usage.model) details.model = usage.model;
           },
         }),
       (result) => ({ system: safeSystem, input, result: result ?? null }),
@@ -171,6 +175,7 @@ export function traceAssistant<T>(
 ) {
   const details: Details = {
     operation: 'Assistant',
+    funding: fundingOf(config),
     feature: 'other',
     ai: true,
     provider: config.preset || config.provider,
@@ -203,7 +208,9 @@ export function tracePreview(
 }
 export function traceSearch(search: TavilySearchFn, showQuery = true): TavilySearchFn {
   return (params) => {
-    const details: Details = { operation: 'Tavily search', provider: 'tavily' };
+    const details: Details = {
+      operation: 'Tavily search', provider: 'tavily', funding: params.dispatch?.funding,
+    };
     return observe(
       details,
       async () => {
@@ -242,7 +249,9 @@ function safeHost(raw?: string): string {
 
 export function tracePlaces(search: GooglePlacesSearchFn): GooglePlacesSearchFn {
   return (params) => {
-    const details: Details = { operation: 'Google Places search', provider: 'google_places' };
+    const details: Details = {
+      operation: 'Google Places search', provider: 'google_places', funding: params.dispatch?.funding,
+    };
     return observe(
       details,
       async () => {
@@ -322,7 +331,7 @@ export function traceProviderUsage(raw: unknown, model: string) {
 export function traceWebSearch(search: WebSearch): WebSearch {
   return (params) =>
     observe(
-      { operation: 'Web search', provider: 'openrouter', ai: true, feature: 'research' },
+      { operation: 'Web search', provider: 'openrouter', ai: true, feature: 'research', funding: params.dispatch?.funding },
       () => {
         beforeWorkspaceOnlyAttempt(params.dispatch);
         return search(params);
@@ -334,6 +343,7 @@ export function traceDecisions(decide: typeof createDecision): typeof createDeci
   return (params) => {
     const details: Details = {
       operation: 'Jev decision',
+      funding: params.dispatch?.funding,
       ai: true,
       provider: 'openrouter',
       model: params.model,

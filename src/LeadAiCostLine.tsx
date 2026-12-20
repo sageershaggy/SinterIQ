@@ -23,7 +23,7 @@ export function LeadAiCostLine({ base, refresh }: { base: string; refresh: numbe
   if (!data) return null;
 
   const unitsOf = (feature: 'video_script' | 'company_image' | 'video') =>
-    data.by_feature.find((row) => row.feature === feature)?.units ?? 0;
+    data.by_feature.reduce((sum, row) => sum + (row.feature === feature ? row.units : 0), 0);
 
   let detail: string;
   if (data.cost_usd !== null) {
