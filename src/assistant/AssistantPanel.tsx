@@ -242,6 +242,7 @@ function PanelDialog({
         context={context}
         accountId={realUser.id}
         viewing={!!viewAs}
+        refresh={refresh}
         sales={realUser.role === 'sales'}
         canAssign={realUser.role === 'admin' && !viewAs}
         onChanged={onChanged}

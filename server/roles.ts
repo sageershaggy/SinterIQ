@@ -22,6 +22,7 @@ export const salesAllowlist: ReadonlyArray<{
   },
   { method: 'GET', path: '/leads/:leadId/image', pattern: new RegExp(`^/leads/${id}/image$`, 'i') },
   { method: 'GET', path: '', pattern: /^$/i },
+  { method: 'GET', path: '/ai', pattern: /^\/ai$/i },
   { method: 'GET', path: '/logo', pattern: /^\/logo$/i },
   { method: 'GET', path: '/approved-answers', pattern: /^\/approved-answers$/i },
   { method: 'GET', path: '/leads', pattern: /^\/leads$/i },

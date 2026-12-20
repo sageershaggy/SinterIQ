@@ -99,6 +99,8 @@ function requiresManager(method: Method, path: string) {
   if (/^\/signals\/(queries|upwork\/sync-services|discover-boards)(\/|$)/.test(rel)) return true;
   if (rel.startsWith('/campaigns')) return write || /\/(link|submissions)$/.test(rel);
   return [
+    'put /ai',
+    'post /ai/test',
     'post /approved-answers',
     'put /approved-answers/:id',
     'post /templates/:id/approve',
@@ -178,6 +180,9 @@ function assertCoverage(routes: Route[]) {
   for (const key of [
     ...publicRoutes,
     ...[
+      'GET /ai',
+      'PUT /ai',
+      'POST /ai/test',
       'POST /approved-answers',
       'PUT /approved-answers/:id',
       'POST /templates/:id/approve',
@@ -468,7 +473,13 @@ function urlFor(route: Route, id: number, caller: Caller) {
     .replace(/:(\w+)/g, (_, name: string) => params[name] ?? '1');
 }
 
-function probe(req: request.Test, route: Route, id: number, caller: Caller) {
+function probe(
+  req: request.Test,
+  route: Route,
+  id: number,
+  caller: Caller,
+  projectAiUids?: Map<number, string>,
+) {
   const rel = route.path.startsWith(project) ? route.path.slice(project.length) : route.path;
   if (route.method === 'get') {
     const query: Record<string, object> = {
@@ -702,6 +713,7 @@ function probe(req: request.Test, route: Route, id: number, caller: Caller) {
     'post /leads/:leadId/video/cost': { cost_usd: 1 },
     'delete /': { confirm_name: 'Project ' + id },
     'put /': { name, revision },
+    'put /ai': { source: 'workspace_key', ai_uid: projectAiUids?.get(id) ?? 'missing-uid', revision: 0 },
     'post /sources': { title: name, content: note, revision },
     'post /sources/website': { url: 'https://matrix.example', revision },
     'post /training/analyze': { revision },
@@ -781,6 +793,7 @@ function methods(entries: string[]) {
 // The email probe contains no handed-off video, so Sales must be refused.
 const salesAccess = methods([
   'GET /',
+  'GET /ai',
   'GET /logo',
   'GET /approved-answers',
   'GET /assignees',
@@ -871,6 +884,8 @@ const salesAccess = methods([
 // resolution. All other project probes must hide membership with exactly 404.
 const roleFirst = methods([
   'DELETE /',
+  'PUT /ai',
+  'POST /ai/test',
   'PUT /branding',
   'DELETE,PUT /logo',
   'GET /api/admin/request-history/:projectId/:traceId/operations',
@@ -1052,6 +1067,7 @@ const prerequisite = methods([
   'POST /api/settings/tavily/test',
   'POST /api/workspace/export',
   'POST /api/workspace/onboarding/complete',
+  'POST /ai/test',
   'POST /archive/below-50',
   'POST /assistant/messages',
   'POST /leads/:leadId/audit',
@@ -1190,6 +1206,11 @@ test(
   { timeout: 180_000 },
   async (t) => {
     const { db, call, sessions, routes } = await fixture(t);
+    const projectAiUids = new Map<number, string>(
+      (db.prepare('SELECT id, ai_uid FROM projects').all() as Array<{ id: number; ai_uid: string }>).map(
+        (row) => [row.id, row.ai_uid],
+      ),
+    );
     const failures: string[] = [];
     let checks = 0;
     for (const route of routes) {
@@ -1204,7 +1225,13 @@ test(
           route.key !== deletion || (caller !== 'Manager' && caller !== 'Manager (archived)');
         if (isolate) db.exec('SAVEPOINT probe');
         try {
-          const res = await probe(call(route.method, url, sessions[caller]), route, id, caller);
+          const res = await probe(
+            call(route.method, url, sessions[caller]),
+            route,
+            id,
+            caller,
+            projectAiUids,
+          );
           if (allowed) {
             checks++;
             if (!allowed.includes(res.status)) {

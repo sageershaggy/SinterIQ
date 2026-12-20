@@ -19,8 +19,10 @@ import {
 } from '../shared/project-ai';
 import type { User } from '../shared/types';
 import { presetForBase } from './ai';
-import { assertUsageModel } from './ai-cost';
+import { assertUsageModel, containsSavedCredential } from './ai-cost';
+import { containsCredential, MIN_CREDENTIAL_SUBSTRING_LEN } from './ai-model';
 import { assertProviderBase } from './ai-settings';
+import { isTestedConnection } from './assistant/settings';
 import { audit, now, type DB, type Secrets } from './database';
 import {
   agyGranted,
@@ -65,8 +67,6 @@ interface ProjectAiSettingsRow {
   updated_by: string;
 }
 
-const MIN_CREDENTIAL_SUBSTRING_LEN = 8;
-
 const saveProjectAiSchema = z
   .object({
     source: z.enum(projectAiSources),
@@ -84,6 +84,7 @@ const saveProjectAiSchema = z
     assistant_monthly_tokens: z.number().int().min(1).max(1_000_000_000).optional(),
     agy_reserve_weekly: z.number().finite().min(MIN_AGY_RESERVE).max(MAX_AGY_RESERVE).optional(),
     agy_reserve_5h: z.number().finite().min(MIN_AGY_RESERVE).max(MAX_AGY_RESERVE).optional(),
+    ai_uid: z.string().trim().min(1).max(64).optional(),
     revision: z.number().int().min(0),
     project_revision: z.number().int().positive().optional(),
   })
@@ -163,28 +164,6 @@ function safeKeyPreview(secrets: Secrets, encrypted: string | undefined): string
   } catch {
     return '••••';
   }
-}
-
-function containsCredential(candidate: string, credentials: readonly string[]): boolean {
-  if (!candidate) return false;
-  const lowerCandidate = candidate.toLowerCase();
-  let decodedLower = lowerCandidate;
-  try {
-    decodedLower = decodeURIComponent(candidate).toLowerCase();
-  } catch {
-    // Malformed percent-encoding: compare raw string only.
-  }
-  for (const cred of credentials) {
-    if (!cred) continue;
-    if (candidate === cred) return true;
-    if (cred.length >= MIN_CREDENTIAL_SUBSTRING_LEN) {
-      const lowerCred = cred.toLowerCase();
-      if (lowerCandidate.includes(lowerCred) || decodedLower.includes(lowerCred)) {
-        return true;
-      }
-    }
-  }
-  return false;
 }
 
 function buildSummary(
@@ -310,6 +289,9 @@ export function parseSaveProjectAiInput(raw: unknown): SaveProjectAiInput {
   if (field === 'source') {
     throw new HttpError(400, 'Choose a valid AI source.');
   }
+  if (field === 'ai_uid') {
+    throw new HttpError(400, 'Project AI ID is required.');
+  }
   if (field === 'revision') {
     throw new HttpError(400, 'Settings revision is required.');
   }
@@ -402,6 +384,13 @@ export function saveProjectAi(
       const project = loadProject(db, projectId);
       if (project.archived_at) {
         throw new HttpError(409, 'This project is archived. Restore it first.');
+      }
+
+      if (input.ai_uid !== undefined && input.ai_uid !== project.ai_uid) {
+        throw new HttpError(
+          409,
+          'This project changed or was replaced. Refresh before saving.',
+        );
       }
 
       const existing = loadRow(db, projectId);
@@ -589,10 +578,17 @@ export function saveProjectAi(
       const credentialList = [...projectCredentials];
 
       if (
-        (target.base_url && containsCredential(target.base_url, credentialList)) ||
-        (input.base_url && containsCredential(input.base_url, credentialList))
+        (target.base_url &&
+          (containsCredential(target.base_url, credentialList) ||
+            containsSavedCredential(db, target.base_url))) ||
+        (input.base_url &&
+          (containsCredential(input.base_url, credentialList) ||
+            containsSavedCredential(db, input.base_url)))
       ) {
-        throw new HttpError(400, 'Endpoint URL must not contain an API key.');
+        throw new HttpError(
+          400,
+          "That address contains a saved key. Use the provider's plain address.",
+        );
       }
 
       if (nextModel) {
@@ -606,6 +602,16 @@ export function saveProjectAi(
         input.assistant_monthly_tokens ??
         existing?.assistant_monthly_tokens ??
         DEFAULT_ASSISTANT_MONTHLY_TOKENS;
+      const nextAssistantConnectionOk =
+        input.source === 'project_key' &&
+        Boolean(nextApiKey) &&
+        target.provider === 'openai_compatible' &&
+        Boolean(nextModel) &&
+        isTestedConnection({
+          provider: target.provider,
+          base_url: target.base_url,
+          model: nextModel,
+        });
       let nextAssistantEnabled: boolean;
       if (input.assistant_enabled !== undefined) {
         if (input.assistant_enabled && !nextApiKey) {
@@ -613,7 +619,7 @@ export function saveProjectAi(
         }
         nextAssistantEnabled = input.assistant_enabled;
       } else {
-        nextAssistantEnabled = Boolean(existing?.assistant_enabled) && Boolean(nextApiKey);
+        nextAssistantEnabled = Boolean(existing?.assistant_enabled) && nextAssistantConnectionOk;
       }
 
       const nextReserveWeekly =

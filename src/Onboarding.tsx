@@ -2,6 +2,7 @@ import { TipButton } from './ui/InfoTip';
 ﻿import { useEffect, useState } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import type { Project, CriteriaTemplate } from '../shared/types';
+import type { ProjectAiMemberResponse } from '../shared/project-ai';
 import type { MailboxPublic } from '../shared/mailbox';
 import type { SetupState, SetupKey } from '../shared/onboarding';
 import { setupPath, type useOnboarding } from './useOnboarding';
@@ -100,7 +101,12 @@ export default function Onboarding({
                     </>
                   )}
                   {key === 'project' && (
-                    <ProjectStep project={project} notify={saved} onRefresh={onRefresh} />
+                    <ProjectStep
+                      project={project}
+                      trainingAiReady={state.training_ai_ready}
+                      notify={saved}
+                      onRefresh={onRefresh}
+                    />
                   )}
                   {key === 'mailbox' &&
                     (project ? (
@@ -206,30 +212,47 @@ export default function Onboarding({
 
 function ProjectStep({
   project,
+  trainingAiReady,
   notify,
   onRefresh,
 }: {
   project?: Project;
+  trainingAiReady?: boolean;
   notify: Notify;
   onRefresh: () => void;
 }) {
   const [templates, setTemplates] = useState<CriteriaTemplate[]>([]);
   const [template, setTemplate] = useState('');
-  const [hasKey, setHasKey] = useState(false);
+  const [projectAi, setProjectAi] = useState<ProjectAiMemberResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [latest, setLatest] = useState<Project>();
   const active = latest ?? project;
   useEffect(() => {
-    if (!active)
+    let alive = true;
+    if (!active) {
+      setProjectAi(null);
       api<CriteriaTemplate[]>('/criteria-templates')
-        .then(setTemplates)
-        .catch((e) => setError(e.message));
-    else
-      api<{ has_api_key: boolean }>('/settings/llm')
-        .then((s) => setHasKey(s.has_api_key))
-        .catch((e) => setError(e.message));
-  }, [active?.id]);
+        .then((items) => {
+          if (alive) setTemplates(items);
+        })
+        .catch((e) => {
+          if (alive) setError(e.message);
+        });
+    } else {
+      api<ProjectAiMemberResponse>('/projects/' + active.id + '/ai')
+        .then((info) => {
+          if (alive) setProjectAi(info);
+        })
+        .catch((e) => {
+          if (alive) setError(e.message);
+        });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [active?.id, trainingAiReady]);
+  const aiReady = projectAi ? projectAi.ai_ready : Boolean(trainingAiReady);
   async function run(work: () => Promise<void>) {
     setBusy(true);
     setError('');
@@ -273,7 +296,7 @@ function ProjectStep({
             </ActionWithTip>
             <ActionWithTip id="welcome.draft_rules">
               <button
-                disabled={busy || !hasKey}
+                disabled={busy || !aiReady}
                 className="button"
                 onClick={() =>
                   run(async () => {
@@ -294,9 +317,21 @@ function ProjectStep({
             </ActionWithTip>
           </div>
           {!active.website && <p>Add a website in project settings first.</p>}
-          {!hasKey && (
+          {!aiReady && (
             <p>
-              To draft rules, add an AI key in <a href="#settings?section=ai-provider">Settings</a>.
+              {projectAi?.ai_suspended ? (
+                'AI is currently paused on this server.'
+              ) : projectAi?.source === 'project_key' || projectAi?.source_allowed === false ? (
+                <>
+                  To draft rules, add this project’s AI key in{' '}
+                  <a href={'#projects/' + active.id + '/overview'}>Project settings</a>.
+                </>
+              ) : (
+                <>
+                  To draft rules, add an AI key in{' '}
+                  <a href="#settings?section=ai-provider">Settings</a>.
+                </>
+              )}
             </p>
           )}
         </>

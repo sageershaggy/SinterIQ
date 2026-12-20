@@ -804,8 +804,13 @@ test('assertUsageModel refuses agy/ models for priced usage and refuses saved pr
   );
   for (const secretKey of [opaqueProjectKey, opaqueTavilyKey, opaquePlacesKey]) {
     assert.throws(() => assertUsageModel(db, secretKey), { status: 400 });
+    assert.throws(() => assertUsageModel(db, `vendor/${secretKey}-v1`), { status: 400 });
     assert.throws(
       () => recordAiUsage(db, { feature: 'other', projectId, model: secretKey }),
+      { status: 400 },
+    );
+    assert.throws(
+      () => recordAiUsage(db, { feature: 'other', projectId, model: `vendor/${secretKey}-v1` }),
       { status: 400 },
     );
   }
