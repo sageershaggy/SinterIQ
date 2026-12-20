@@ -24,6 +24,50 @@
 //   - 'github-https-pat'   : existing SCM credential.
 // ============================================================
 
+// Use the same interpolation inputs for config and up, including in the rollback shell.
+def composeShell = '''
+  set +x
+  unset IMT_FUNDING_MODE IMT_INHOUSE_PROJECTS IMT_AGY_PROJECTS IMT_AI_SUSPENDED INNOVISTA_ORIGIN IMAGE_TAG
+
+  compose() {
+    # Even a syntax error can quote a secret from the credential file.
+    docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@" 2>/dev/null
+  }
+
+  validate_compose() (
+    expected_tag=$2
+    [ -n "$expected_tag" ] || exit 12
+    strict_required=0
+    if [ -f deploy/funding-strict-required ]; then
+      strict_required=1
+    fi
+
+    # Check Compose's status separately. Keep the JSON out of logs, files and arguments.
+    rendered=$(compose --env-file "$1" config --format json) || exit 1
+    # Both paths use Node from the image built in this run, even when checking a previous tag.
+    printf '%s' "$rendered" | docker run --rm -i --pull never --network none --entrypoint node \
+      "${REPO_REF}:production-${TAG}" -e '
+        const [origin, image, strictRequired] = process.argv.slice(1);
+        let app;
+        try {
+          app = JSON.parse(require("node:fs").readFileSync(0, "utf8")).services.app;
+        } catch {
+          process.exit(1);
+        }
+        const env = app?.environment;
+        if (!env || env.INNOVISTA_ORIGIN !== origin) process.exit(10);
+
+        const mode = (env.IMT_FUNDING_MODE ?? "").trim();
+        if (strictRequired === "1" || (mode !== "" && mode !== "workspace")) {
+          if (mode !== "strict") process.exit(11);
+          const uids = (env.IMT_INHOUSE_PROJECTS ?? "").split(",").map(uid => uid.trim()).filter(Boolean);
+          if (!uids.length || !uids.every(uid => /^[0-9a-fA-F]{32}$/.test(uid))) process.exit(11);
+        }
+        if (app.image !== image) process.exit(12);
+      ' "https://${DOMAIN}" "${REPO_REF}:production-${expected_tag}" "$strict_required" >/dev/null 2>&1
+  )
+'''
+
 pipeline {
   agent any
 
@@ -93,33 +137,62 @@ pipeline {
       steps {
         withCredentials([file(credentialsId: 'imt-production-env', variable: 'ENV_SRC')]) {
           script {
-            env.PREV_APP = sh(returnStdout: true, script:
-              "docker inspect --format '{{.Config.Image}}' ${CONTAINER} 2>/dev/null || true").trim()
+            try {
+              sh(composeShell + '''
+                trap 'rm -f .env.deploy' INT TERM
+                rm -f .env.deploy
+                umask 077
+                cp "$ENV_SRC" .env.deploy
+
+                if grep -q '^IMAGE_TAG=' .env.deploy; then
+                  sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=${TAG}|" .env.deploy
+                else
+                  printf '\\nIMAGE_TAG=%s\\n' "${TAG}" >> .env.deploy
+                fi
+
+                # Check the rendered app before recording PREV_APP or starting deployment.
+                rc=0
+                validate_compose .env.deploy "$TAG" || rc=$?
+                if [ "$rc" -ne 0 ]; then
+                  rm -f .env.deploy
+                fi
+                if [ "$rc" -eq 10 ]; then
+                  echo "FATAL: imt-production-env must set INNOVISTA_ORIGIN=https://${DOMAIN}."
+                  exit 1
+                elif [ "$rc" -eq 11 ]; then
+                  if [ -f deploy/funding-strict-required ]; then
+                    echo "FATAL: deploy/funding-strict-required is present, so imt-production-env must set IMT_FUNDING_MODE=strict and IMT_INHOUSE_PROJECTS to one or more valid 32-char hex UIDs."
+                  else
+                    echo "FATAL: imt-production-env failed funding check (IMT_FUNDING_MODE must be empty, 'workspace', or 'strict' with one or more valid 32-char hex UIDs in IMT_INHOUSE_PROJECTS)."
+                  fi
+                  exit 1
+                elif [ "$rc" -eq 12 ]; then
+                  echo "FATAL: Rendered production image does not match the build tag."
+                  exit 1
+                elif [ "$rc" -ne 0 ]; then
+                  echo "FATAL: Could not render or validate the production Compose configuration."
+                  exit 1
+                fi
+              ''')
+              env.PREV_APP = sh(returnStdout: true, script:
+                "docker inspect --format '{{.Config.Image}}' ${CONTAINER} 2>/dev/null || true").trim()
+              env.DEPLOY_STARTED = '1'
+              sh(composeShell + '''
+                trap 'rm -f .env.deploy' EXIT INT TERM
+                # The image was built on this host in 'Build image'; never pull it.
+                if ! compose --env-file .env.deploy up -d --pull never >/dev/null; then
+                  echo "FATAL: Compose could not deploy production."
+                  exit 1
+                fi
+
+                # Keep the last 5 production images for rollback, remove older ones.
+                docker images ${REPO_REF} --format '{{.Tag}}' | grep -E '^production-[0-9a-f]{12}$' | tail -n +6 \
+                  | while read t; do docker image rm ${REPO_REF}:$t >/dev/null 2>&1 || true; done
+              ''')
+            } finally {
+              sh 'rm -f .env.deploy'
+            }
           }
-          sh '''
-            trap 'rm -f .env.deploy' EXIT INT TERM
-            cp "$ENV_SRC" .env.deploy
-
-            if grep -q '^IMAGE_TAG=' .env.deploy; then
-              sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=${TAG}|" .env.deploy
-            else
-              echo "IMAGE_TAG=${TAG}" >> .env.deploy
-            fi
-
-            # Refuse an env file whose origin is not exactly production's
-            # (for example a copy of the sandbox env).
-            if ! grep -qx "INNOVISTA_ORIGIN=https://${DOMAIN}" .env.deploy; then
-              echo "FATAL: imt-production-env must set INNOVISTA_ORIGIN=https://${DOMAIN}."
-              exit 1
-            fi
-
-            # The image was built on this host in 'Build image'; never pull it.
-            docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.deploy up -d --pull never
-
-            # Keep the last 5 production images for rollback, remove older ones.
-            docker images ${REPO_REF} --format '{{.Tag}}' | grep -E '^production-[0-9a-f]{12}$' | tail -n +6 \
-              | while read t; do docker image rm ${REPO_REF}:$t >/dev/null 2>&1 || true; done
-          '''
         }
       }
     }
@@ -144,20 +217,59 @@ pipeline {
   post {
     failure {
       script {
-        if (env.PREV_APP?.trim()) {
-          echo "Rolling back production to previous image: ${env.PREV_APP}"
-          def prevTag = env.PREV_APP.tokenize(':').last().replaceFirst(/^production-/, '')
-          withCredentials([file(credentialsId: 'imt-production-env', variable: 'ENV_SRC')]) {
-            sh """
-              trap 'rm -f .env.rollback' EXIT INT TERM
-              cp "\$ENV_SRC" .env.rollback
-              if grep -q '^IMAGE_TAG=' .env.rollback; then
-                sed -i 's|^IMAGE_TAG=.*|IMAGE_TAG=${prevTag}|' .env.rollback
-              else
-                echo 'IMAGE_TAG=${prevTag}' >> .env.rollback
-              fi
-              docker compose -p ${PROJECT} -f ${COMPOSE_FILE} --env-file .env.rollback up -d --pull never || true
-            """
+        if (env.DEPLOY_STARTED != '1') {
+          echo "Deploy did not reach docker compose up — leaving the running production container untouched."
+        } else if (env.PREV_APP?.trim()) {
+          def strictRequired = sh(returnStatus: true, script: 'test -f deploy/funding-strict-required') == 0
+          def strictAware = strictRequired ? sh(returnStdout: true, script:
+            '''docker inspect --format '{{ index .Config.Labels "imt.strict-aware" }}' "$PREV_APP" 2>/dev/null || true''').trim() : ''
+          if (strictRequired && strictAware != '1') {
+            sh '''docker stop "${CONTAINER}" || true'''
+            echo "ALERT: Refused automatic rollback for production because deploy/funding-strict-required is present and previous image ${env.PREV_APP} lacks label imt.strict-aware=1. Stopped ${CONTAINER} instead; manual intervention required."
+          } else {
+            def prevTag = env.PREV_APP.tokenize(':').last().replaceFirst(/^production-/, '')
+            withCredentials([file(credentialsId: 'imt-production-env', variable: 'ENV_SRC')]) {
+              withEnv(["PREV_TAG=${prevTag}"]) {
+                sh(composeShell + '''
+                  trap 'rm -f .env.rollback' EXIT INT TERM
+                  rm -f .env.rollback
+                  umask 077
+                  cp "$ENV_SRC" .env.rollback
+
+                  if grep -q '^IMAGE_TAG=' .env.rollback; then
+                    sed -i "s|^IMAGE_TAG=.*|IMAGE_TAG=${PREV_TAG}|" .env.rollback
+                  else
+                    printf '\\nIMAGE_TAG=%s\\n' "${PREV_TAG}" >> .env.rollback
+                  fi
+
+                  rc=0
+                  validate_compose .env.rollback "$PREV_TAG" || rc=$?
+                  if [ "$rc" -eq 10 ]; then
+                    echo "ALERT: Refused automatic rollback for production because .env.rollback failed INNOVISTA_ORIGIN check (must set INNOVISTA_ORIGIN=https://${DOMAIN}). Skipped rollback; manual intervention required."
+                    exit 0
+                  elif [ "$rc" -eq 11 ]; then
+                    docker stop "${CONTAINER}" || true
+                    if [ -f deploy/funding-strict-required ]; then
+                      echo "ALERT: Refused automatic rollback for production because .env.rollback failed funding check (deploy/funding-strict-required is present; requires IMT_FUNDING_MODE=strict and IMT_INHOUSE_PROJECTS with valid 32-char hex UIDs). Stopped ${CONTAINER} instead; manual intervention required."
+                    else
+                      echo "ALERT: Refused automatic rollback for production because .env.rollback failed funding check (IMT_FUNDING_MODE must be empty, 'workspace', or 'strict' with valid 32-char hex UIDs in IMT_INHOUSE_PROJECTS). Stopped ${CONTAINER} instead; manual intervention required."
+                    fi
+                    exit 0
+                  elif [ "$rc" -eq 12 ]; then
+                    echo "ALERT: Skipped production rollback because the rendered image does not match the previous tag. Manual intervention required."
+                    exit 0
+                  elif [ "$rc" -ne 0 ]; then
+                    echo "ALERT: Could not render or validate the production Compose configuration. Skipped rollback. Manual intervention required."
+                    exit 0
+                  fi
+
+                  echo "Rolling back production to previous image: ${PREV_APP}"
+                  if ! compose --env-file .env.rollback up -d --pull never >/dev/null; then
+                    echo "ALERT: Compose could not roll back production. Manual intervention required."
+                  fi
+                ''')
+              }
+            }
           }
         } else {
           echo "No previous production image recorded — nothing to roll back to."
