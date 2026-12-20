@@ -44,6 +44,11 @@ services:
       IMT_INHOUSE_PROJECTS: ${IMT_INHOUSE_PROJECTS:-}
       IMT_AI_SUSPENDED: ${IMT_AI_SUSPENDED:-}
 
+      # agy bridge connection (private network imt-agy-prod). Blank values keep agy disabled.
+      AGY_BRIDGE_URL: ${AGY_BRIDGE_URL:-}
+      AGY_BRIDGE_TOKEN: ${AGY_BRIDGE_TOKEN:-}
+      IMT_AGY_PROJECTS: ${IMT_AGY_PROJECTS:-}
+
       # Exactly one trusted reverse proxy in front (the host nginx).
       INNOVISTA_TRUST_PROXY: "1"
 
@@ -85,7 +90,9 @@ services:
     ports:
       # Bound to localhost ONLY — the host nginx proxies the public domain here.
       - "127.0.0.1:${APP_PORT:-8112}:3000"
-    networks: [imt-production_net]
+    # imt-agy-prod is external and must exist on the host before this compose file is deployed
+    # (see deploy/agy/DEPLOY.md).
+    networks: [imt-production_net, imt-agy-prod]
     logging: *default-logging
     restart: unless-stopped
 
@@ -93,6 +100,11 @@ networks:
   imt-production_net:
     name: imt-production_net
     driver: bridge
+  # External private network shared only with the imt-agy bridge container.
+  # Must exist on the host before this compose file is deployed (see deploy/agy/DEPLOY.md).
+  imt-agy-prod:
+    name: imt-agy-prod
+    external: true
 
 volumes:
   imt-production_data:

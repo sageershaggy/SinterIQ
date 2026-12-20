@@ -45,6 +45,11 @@ services:
       IMT_INHOUSE_PROJECTS: ${IMT_INHOUSE_PROJECTS:-}
       IMT_AI_SUSPENDED: ${IMT_AI_SUSPENDED:-}
 
+      # agy bridge connection (private network imt-agy-sb). Blank values keep agy disabled.
+      AGY_BRIDGE_URL: ${AGY_BRIDGE_URL:-}
+      AGY_BRIDGE_TOKEN: ${AGY_BRIDGE_TOKEN:-}
+      IMT_AGY_PROJECTS: ${IMT_AGY_PROJECTS:-}
+
       # Exactly one trusted reverse proxy in front (the host nginx).
       INNOVISTA_TRUST_PROXY: "1"
 
@@ -86,7 +91,9 @@ services:
     ports:
       # Bound to localhost ONLY — the host nginx proxies the public domain here.
       - "127.0.0.1:${APP_PORT:-8111}:3000"
-    networks: [imt-sandbox_net]
+    # imt-agy-sb is external and must exist on the host before this compose file is deployed
+    # (see deploy/agy/DEPLOY.md).
+    networks: [imt-sandbox_net, imt-agy-sb]
     logging: *default-logging
     restart: unless-stopped
 
@@ -94,6 +101,11 @@ networks:
   imt-sandbox_net:
     name: imt-sandbox_net
     driver: bridge
+  # External private network shared only with the imt-agy bridge container.
+  # Must exist on the host before this compose file is deployed (see deploy/agy/DEPLOY.md).
+  imt-agy-sb:
+    name: imt-agy-sb
+    external: true
 
 volumes:
   imt-sandbox_data:

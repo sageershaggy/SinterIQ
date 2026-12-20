@@ -27,7 +27,7 @@
 // Use the same interpolation inputs for config and up, including in the rollback shell.
 def composeShell = '''
   set +x
-  unset IMT_FUNDING_MODE IMT_INHOUSE_PROJECTS IMT_AGY_PROJECTS IMT_AI_SUSPENDED INNOVISTA_ORIGIN IMAGE_TAG
+  unset IMT_FUNDING_MODE IMT_INHOUSE_PROJECTS IMT_AGY_PROJECTS IMT_AI_SUSPENDED AGY_BRIDGE_URL AGY_BRIDGE_TOKEN INNOVISTA_ORIGIN IMAGE_TAG
 
   compose() {
     # Even a syntax error can quote a secret from the credential file.
@@ -64,6 +64,14 @@ def composeShell = '''
           if (!uids.length || !uids.every(uid => /^[0-9a-fA-F]{32}$/.test(uid))) process.exit(11);
         }
         if (app.image !== image) process.exit(12);
+
+        if (env.AGY_BRIDGE_URL != null && typeof env.AGY_BRIDGE_URL !== "string") process.exit(13);
+        if (env.AGY_BRIDGE_TOKEN != null && typeof env.AGY_BRIDGE_TOKEN !== "string") process.exit(13);
+        const bridgeUrl = env.AGY_BRIDGE_URL ?? "";
+        const bridgeToken = env.AGY_BRIDGE_TOKEN ?? "";
+        if ((bridgeUrl === "") !== (bridgeToken === "")) process.exit(13);
+        if (bridgeUrl !== "" && bridgeUrl !== "http://imt-agy:8790") process.exit(13);
+        if (bridgeToken !== "" && !/^[0-9a-fA-F]{64}$/.test(bridgeToken)) process.exit(13);
       ' "https://${DOMAIN}" "${REPO_REF}:production-${expected_tag}" "$strict_required" >/dev/null 2>&1
   )
 '''
@@ -116,7 +124,7 @@ pipeline {
             docker image rm ${REPO_REF}:production-verify-${TAG} >/dev/null 2>&1 || true
           }
           trap cleanup EXIT
-          verify_container=$(docker create ${REPO_REF}:production-verify-${TAG} sh -c 'npm run lint && npm test')
+          verify_container=$(docker create ${REPO_REF}:production-verify-${TAG} sh -c 'npm run lint && npm test && { [ ! -d services/agy-bridge ] || npm run test:bridge; }')
           docker start -a "$verify_container"
           test "$(docker inspect --format '{{.State.ExitCode}}' "$verify_container")" -eq 0
         '''
@@ -173,6 +181,9 @@ pipeline {
                   exit 1
                 elif [ "$rc" -eq 12 ]; then
                   echo "FATAL: Rendered production image does not match the build tag."
+                  exit 1
+                elif [ "$rc" -eq 13 ]; then
+                  echo "FATAL: imt-production-env failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters)."
                   exit 1
                 elif [ "$rc" -ne 0 ]; then
                   echo "FATAL: Could not render or validate the production Compose configuration."
@@ -262,6 +273,9 @@ pipeline {
                     exit 0
                   elif [ "$rc" -eq 12 ]; then
                     echo "ALERT: Skipped production rollback because the rendered image does not match the previous tag. Manual intervention required."
+                    exit 0
+                  elif [ "$rc" -eq 13 ]; then
+                    echo "ALERT: Refused automatic rollback for production because .env.rollback failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters). Skipped rollback; manual intervention required."
                     exit 0
                   elif [ "$rc" -ne 0 ]; then
                     echo "ALERT: Could not render or validate the production Compose configuration. Skipped rollback. Manual intervention required."
