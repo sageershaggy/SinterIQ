@@ -1,0 +1,14 @@
+{
+  "agentMode": "",
+  "permissions": {
+    "deny": [
+      "command(*)",
+      "unsandboxed(*)",
+      "write_file(*)",
+      "read_url(*)",
+      "execute_url(*)",
+      "download_url(*)",
+      "mcp(*)"
+    ]
+  }
+}

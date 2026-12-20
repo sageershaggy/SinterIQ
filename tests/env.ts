@@ -5,6 +5,10 @@
  * A test that needs a key sets one of its own and stubs the call.
  */
 for (const name of [
+  'AGY_BRIDGE_TOKENS',
+  'AGY_RESERVE_FLOOR',
+  'AGY_MAX_INPUT_BYTES',
+  'AGY_VERSION',
   'OPENROUTER_API_KEY',
   'GEMINI_API_KEY',
   'GEMINI_MODEL',

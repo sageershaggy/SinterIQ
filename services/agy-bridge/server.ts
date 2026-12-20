@@ -1,0 +1,369 @@
+import { execFile } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingMessage } from 'node:http';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import {
+  AgyTimeout,
+  agyArgs,
+  childOptions,
+  modelFor,
+  parseAgyOutput,
+  parseLogin,
+  redactSecrets,
+  runAgy,
+  runTimeout,
+} from './agy.ts';
+import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input } from './input.ts';
+import { Queue, type Caller } from './queue.ts';
+import {
+  fallbackAllowed,
+  needsRefresh,
+  parseUsage,
+  refusal,
+  reserveFor,
+  stale,
+  type Reserve,
+  type Snapshot,
+} from './quota.ts';
+
+type Status = { auth: 'signed_in' | 'signed_out' | 'unknown'; quota: Snapshot | null };
+interface Dependencies {
+  tokens: string;
+  jobs: string;
+  spawn: typeof runAgy;
+  cleanHome: () => Promise<void>;
+  initial?: Status;
+  floor?: number;
+  maxInputBytes?: number;
+}
+interface Lease {
+  id: string;
+  caller: Caller;
+  op: string;
+  reserve: Reserve;
+  expires: number;
+  timer: NodeJS.Timeout;
+}
+interface Job {
+  op: string;
+  system: string;
+  input: Input;
+  schema?: unknown;
+}
+
+const errors = {
+  bad_request: 400,
+  unauthorized: 401,
+  signed_out: 409,
+  not_found: 404,
+  input_too_large: 413,
+  quota_exhausted: 429,
+  quota_reserved: 429,
+  cancelled: 409,
+  agy_failed: 502,
+  busy: 503,
+  quota_unknown: 503,
+  unreachable: 503,
+  timeout: 504,
+};
+
+function credentials(config: string) {
+  const entries = new Map<Caller, Buffer>();
+  for (const entry of config.split(',')) {
+    const match = /^(production|sandbox):([a-f0-9]{32,})$/i.exec(entry.trim());
+    if (!match) throw Error('Invalid AGY_BRIDGE_TOKENS');
+    entries.set(match[1] as Caller, Buffer.from(match[2]));
+  }
+  if (
+    config.split(',').length !== 2 ||
+    !entries.has('production') ||
+    !entries.has('sandbox') ||
+    entries.get('production')!.equals(entries.get('sandbox')!)
+  )
+    throw Error('Expected two distinct bridge credentials');
+  return entries;
+}
+
+async function readBody(req: IncomingMessage, limit: number) {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  if (Number(req.headers['content-length']) > limit) throw new TooLarge();
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length;
+    if (bytes > limit) throw new TooLarge();
+    chunks.push(chunk);
+  }
+  const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
+  if (!value || typeof value.op !== 'string' || !modelFor(value.op)) throw Error('Invalid op');
+  return value as Record<string, unknown> & { op: string };
+}
+
+function validateJob(body: Record<string, unknown> & { op: string }, maxBytes: number): Job {
+  const { op, system, schema } = body;
+  if (typeof system !== 'string' || /[\uD800-\uDFFF]/u.test(system)) throw Error('Invalid system');
+  if (Buffer.byteLength(system) > 60 * 1024) throw new TooLarge();
+  if (schema !== undefined && !schemaGuard(schema)) throw Error('Invalid schema');
+  return { op, system, input: validateInput(body.input, maxBytes), schema };
+}
+
+async function execute(deps: Dependencies, job: Job, signal: AbortSignal) {
+  const dir = await mkdtemp(join(deps.jobs, 'job-'));
+  // The root-owned job is readable but not writable by uid 10001.
+  await chmod(dir, 0o755);
+  await writeFile(join(dir, 'instructions.md'), job.system);
+  await writeFile(join(dir, 'manifest.md'), job.input.manifest);
+  for (const part of job.input.parts) {
+    signal.throwIfAborted();
+    await writeFile(join(dir, part.name), part.text);
+  }
+  const path = job.schema ? join(dir, 'schema.json') : undefined;
+  if (path) await writeFile(path, JSON.stringify(job.schema));
+  signal.throwIfAborted();
+  return parseAgyOutput(await deps.spawn(agyArgs(job.op, path), dir, runTimeout, signal), !!path);
+}
+
+export function createBridge(deps: Dependencies) {
+  const tokens = credentials(deps.tokens);
+  const floor = deps.floor ?? 0.05;
+  const maxBytes = deps.maxInputBytes ?? defaultMaxInputBytes;
+  const bodyLimit = 2 * maxBytes + 256 * 1024;
+  if (!Number.isFinite(floor) || floor < 0.05 || floor > 0.9)
+    throw Error('Invalid AGY_RESERVE_FLOOR');
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || !Number.isSafeInteger(bodyLimit))
+    throw Error('Invalid AGY_MAX_INPUT_BYTES');
+  const queue = new Queue();
+  const status: Status = deps.initial ?? { auth: 'unknown', quota: null };
+  let healthy = true;
+  let refreshFailed = false;
+  let lease: Lease | undefined;
+
+  async function clean() {
+    try {
+      for (const entry of await readdir(deps.jobs))
+        await rm(join(deps.jobs, entry), { recursive: true, force: true });
+      await deps.cleanHome();
+    } catch {
+      healthy = false;
+    }
+  }
+
+  // Status probes also write CLI history. They always run under the same slot.
+  async function refresh() {
+    await clean();
+    if (!healthy) return;
+    let auth: Status['auth'] = 'unknown';
+    let quota: Snapshot | null = null;
+    try {
+      auth = parseLogin(await deps.spawn(['login', '--status'], deps.jobs, 20_000));
+      if (auth === 'signed_in')
+        quota = parseUsage(JSON.parse(await deps.spawn(['usage', '--json'], deps.jobs, 20_000)));
+    } catch {
+      // A usage failure must not change the timestamp of the last good snapshot.
+    }
+    status.auth = auth;
+    refreshFailed = !quota;
+    if (quota || auth === 'signed_out') status.quota = quota;
+    await clean();
+  }
+
+  function blocked(reserve: Reserve) {
+    if (!healthy) return 'unreachable';
+    if (status.auth === 'signed_out') return 'signed_out';
+    if (status.auth !== 'signed_in') return 'unreachable';
+    if (!status.quota || (refreshFailed && !fallbackAllowed(status.quota, reserve)))
+      return 'quota_unknown';
+    return refusal(status.quota, reserve);
+  }
+
+  function immediateRefusal(reserve: Reserve) {
+    if (!healthy) return 'unreachable';
+    if (status.auth === 'signed_out') return 'signed_out';
+    const q = status.quota;
+    if (q && !refreshFailed && !stale(q)) return refusal(q, reserve);
+  }
+
+  async function admit(reserve: Reserve) {
+    const denied = immediateRefusal(reserve);
+    if (denied) return denied;
+    const q = status.quota;
+    if (!q || refreshFailed || needsRefresh(q, reserve)) await refresh();
+    return blocked(reserve);
+  }
+
+  function releaseLease() {
+    if (!lease) return;
+    clearTimeout(lease.timer);
+    lease = undefined;
+    queue.release();
+  }
+
+  const server = createServer(async (req, res) => {
+    function send(code: number, value: unknown) {
+      if (res.destroyed || res.writableEnded) return;
+      const body = JSON.stringify(value);
+      if (Buffer.byteLength(body) > 1024 * 1024) return sendError('agy_failed');
+      res
+        .writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+        .end(body);
+    }
+    function sendError(error: keyof typeof errors, code: number = errors[error]): void {
+      send(code, { error, quota: status.quota });
+    }
+    const given = Buffer.from(req.headers.authorization?.match(/^Bearer ([a-f0-9]+)$/i)?.[1] ?? '');
+    const caller = [...tokens].find(
+      ([, token]) => token.length === given.length && timingSafeEqual(token, given),
+    )?.[0];
+    if (!caller) return send(401, { error: 'unauthorized' });
+    if (req.method === 'GET' && req.url === '/health') {
+      return send(200, {
+        ...status,
+        busy: queue.busy,
+        queued: queue.queued,
+        version: process.env.AGY_VERSION ?? '1.6.1',
+        healthy,
+      });
+    }
+    if (req.method !== 'POST' || (req.url !== '/imt/lease' && req.url !== '/imt/run'))
+      return sendError('not_found');
+    const controller = new AbortController();
+    const signal = controller.signal;
+    res.once('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    let op: string, reserve: Reserve | undefined, job: Job | undefined;
+    try {
+      const body = await readBody(req, req.url === '/imt/lease' ? 4096 : bodyLimit);
+      op = body.op;
+      if (req.url === '/imt/lease') reserve = reserveFor(body.reserve, floor);
+      else if (
+        !lease ||
+        body.lease !== lease.id ||
+        lease.caller !== caller ||
+        lease.op !== body.op ||
+        Date.now() >= lease.expires
+      )
+        return sendError('busy', 409);
+      else {
+        try {
+          job = validateJob(body, maxBytes);
+        } catch (error) {
+          releaseLease();
+          throw error;
+        }
+      }
+    } catch (error) {
+      req.resume();
+      return sendError(error instanceof TooLarge ? 'input_too_large' : 'bad_request');
+    }
+    if (signal.aborted) return;
+    if (reserve) {
+      const error = immediateRefusal(reserve);
+      if (error) return sendError(error);
+      if (!(await queue.acquire(caller, signal))) return sendError('busy');
+      try {
+        if (signal.aborted) return;
+        const denied = await admit(reserve);
+        if (denied) return sendError(denied);
+        if (signal.aborted) return;
+        const expires = Date.now() + 20_000;
+        lease = {
+          caller,
+          op,
+          reserve,
+          expires,
+          id: randomBytes(32).toString('hex'),
+          timer: setTimeout(releaseLease, 20_000).unref(),
+        };
+        send(200, { lease: lease.id, expiresAt: new Date(expires).toISOString() });
+      } finally {
+        if (!lease) queue.release();
+      }
+      return;
+    }
+
+    // Consume before the first await. Only this request can own the slot now.
+    if (!lease || !job) return sendError('busy', 409);
+    clearTimeout(lease.timer);
+    const granted = lease;
+    lease = undefined;
+    try {
+      const refreshNeeded = status.quota && stale(status.quota);
+      if (refreshNeeded) await refresh();
+      const denied = blocked(granted.reserve);
+      if (denied) return sendError(denied);
+      if (!refreshNeeded) await clean();
+      if (!healthy) return sendError('unreachable');
+      const start = Date.now();
+      let result;
+      let failure: keyof typeof errors = 'agy_failed';
+      try {
+        result = await execute(deps, job, signal);
+      } catch (error) {
+        if (signal.aborted) failure = 'cancelled';
+        else if (error instanceof AgyTimeout) failure = 'timeout';
+      }
+      const ms = Date.now() - start;
+      if (result) await clean();
+      else await refresh();
+      if (!healthy) return sendError('unreachable');
+      if (!result) {
+        if (status.auth === 'signed_out') return sendError('signed_out');
+        if (failure === 'agy_failed' && blocked(granted.reserve) === 'quota_exhausted')
+          return sendError('quota_exhausted');
+        return sendError(failure);
+      }
+      const safe = redactSecrets(
+        result,
+        [...tokens.values()].map((token) => token.toString()),
+      );
+      send(200, { ...safe, model: modelFor(job.op), ms, quota: status.quota });
+      // Keep the slot through the probes so the next lease sees the latest quota.
+      await refresh();
+    } catch {
+      sendError('agy_failed');
+    } finally {
+      queue.release();
+    }
+  });
+
+  async function probe() {
+    if (queue.busy || !healthy) return;
+    queue.busy = true;
+    try {
+      await refresh();
+    } finally {
+      queue.release();
+    }
+  }
+  server.once('listening', () => {
+    if (!deps.initial) void probe();
+    const timer = setInterval(probe, 60_000).unref();
+    server.once('close', () => {
+      clearInterval(timer);
+      clearTimeout(lease?.timer);
+    });
+  });
+  return server;
+}
+
+if (import.meta.main) {
+  const jobs = '/tmp/jobs';
+  await mkdir(jobs, { recursive: true });
+  createBridge({
+    jobs,
+    tokens: process.env.AGY_BRIDGE_TOKENS ?? '',
+    floor: Number(process.env.AGY_RESERVE_FLOOR ?? 0.05),
+    maxInputBytes: Number(process.env.AGY_MAX_INPUT_BYTES ?? defaultMaxInputBytes),
+    spawn: runAgy,
+    cleanHome: async () => {
+      await promisify(execFile)(
+        process.execPath,
+        [fileURLToPath(new URL('./cleanup.ts', import.meta.url))],
+        { ...childOptions, timeout: 5000 },
+      );
+    },
+  }).listen(8790);
+}

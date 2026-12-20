@@ -94,6 +94,13 @@ deploy/customer/**
 !deploy/customer/nginx-customer.conf.tpl
 !deploy/customer/nginx-suspended.conf.tpl
 
+# The classic builder reads this file for the agy image too.
+!deploy/agy
+deploy/agy/**
+!deploy/agy/entrypoint.sh
+!deploy/agy/imt-worker.md
+!deploy/agy/locked.json
+
 # Agent/dev tooling. None of it is part of the running app, and it is large:
 # .claude alone is ~240 files of skill markdown as of b7c9bcb. The manual deploy
 # happened to exclude .claude from its tar, but Jenkins builds from a git clone,

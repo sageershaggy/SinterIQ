@@ -1,0 +1,6 @@
+**
+!services/agy-bridge/*.ts
+services/agy-bridge/*.test.ts
+!deploy/agy/entrypoint.sh
+!deploy/agy/imt-worker.md
+!deploy/agy/locked.json
