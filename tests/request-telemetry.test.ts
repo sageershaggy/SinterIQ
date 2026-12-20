@@ -243,7 +243,7 @@ test('failed agy calls record only usage reported by the provider', async (t) =>
   const { db, write } = await fixture(t);
   const projectId = (await write('/projects', { name: 'Usage' }).expect(201)).body.id;
   const config = bindConfig(
-    { ...testConfig, model: 'agy/dna' },
+    { provider: 'agy' as const, projectUid: 'test-uid', modelHint: 'agy/dna', model: 'agy/dna', source: 'agy' as const, api_key: '' },
     { ...dispatchContext(db, projectId, 'dna'), funding: 'agy' },
   );
   for (const reported of [false, true]) {
@@ -267,7 +267,7 @@ test('agy inspection and usage keep the actual model and tokens at zero cost', a
   const { db, agent, write } = await fixture(t);
   const project = (await write('/projects', { name: 'Metering' }).expect(201)).body.id;
   const config = bindConfig(
-    { ...testConfig, model: 'agy/dna' },
+    { provider: 'agy' as const, projectUid: 'test-uid', modelHint: 'agy/dna', model: 'agy/dna', source: 'agy' as const, api_key: '' },
     { ...dispatchContext(db, project, 'dna'), funding: 'agy' },
   );
   const generate = meteredGenerate(
