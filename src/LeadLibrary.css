@@ -69,17 +69,46 @@
   gap: 8px;
 }
 
-.lead-library-choice {
+/* The global label rule stacks its children and the global input rule sizes radios like text
+   boxes; choices here are one row: a normal-sized control, then its text. */
+.lead-library-choice,
+.lead-library-country-item,
+.lead-library-check-col label {
   display: flex;
+  flex-direction: row;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   cursor: pointer;
   color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.4;
 }
 
-.lead-library-choice input {
-  margin-top: 3px;
+.lead-library-country-item {
+  align-items: center;
+}
+
+.lead-library-page input[type='radio'],
+.lead-library-page input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
   flex: 0 0 auto;
+  border-radius: 50%;
+  accent-color: var(--action);
+  cursor: pointer;
+}
+
+.lead-library-page input[type='checkbox'] {
+  border-radius: 3px;
+}
+
+.lead-library-country-item input[type='checkbox'] {
+  margin-top: 0;
 }
 
 .lead-library-country-search input {
@@ -89,7 +118,7 @@
 
 .lead-library-countries {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 8px;
   max-height: 240px;
   overflow-y: auto;
