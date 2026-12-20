@@ -215,7 +215,8 @@ function projectAssistantState(
   used: number;
 } {
   if (summary.in_house) {
-    const config = availableConfig(db, secrets, 'assistant', projectId, 'assistant');
+    const candidate = availableConfig(db, secrets, 'assistant', projectId, 'assistant');
+    const config = candidate?.provider === 'agy' ? null : candidate;
     const status = assistantReady(db, config, projectId);
     return {
       ready: status.ready,

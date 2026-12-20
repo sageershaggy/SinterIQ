@@ -11,7 +11,7 @@ import {
   type UpworkJobMetadata,
   type UpworkWorkflowStatus,
 } from '../shared/upwork';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { audit, nameKey, websiteKey, now, type DB } from './database';
 import { personalDetail } from './enrich';
 import { findDuplicate, importLeads } from './lead-import';
@@ -126,7 +126,7 @@ const extractedSchema = z.object({
 });
 
 export async function extractSignal(
-  deps: { generate: Generate; config: AiConfig },
+  deps: { generate: Generate; config: GenerationConfig },
   input: { title: string; text: string; categories: string[] },
 ): Promise<{
   company_name: string;
@@ -276,7 +276,7 @@ const signalInput = z
 
 /** The caller supplies project access checks for its authentication method. */
 export async function handleCreateSignal(
-  deps: { db: DB; generate: Generate; config: () => AiConfig },
+  deps: { db: DB; generate: Generate; config: () => GenerationConfig },
   getProject: () => Project,
   actor: string,
   body: unknown,
@@ -513,7 +513,7 @@ const proposalReplySchema = z.object({
 });
 
 export async function generateSignalProposal(
-  deps: { db: DB; generate: Generate; config: () => AiConfig },
+  deps: { db: DB; generate: Generate; config: () => GenerationConfig },
   project: Project,
   signalId: number,
   actor: string,

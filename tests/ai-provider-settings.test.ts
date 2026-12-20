@@ -33,6 +33,7 @@ function fixture(listings: Record<string, ModelListing> = {}) {
     dataDir: dir,
     listModels: list,
     generate: async (config) => {
+      assert(config.provider !== 'agy');
       used.push(config);
       if (state.fail) throw Object.assign(new Error(state.fail), {});
       return { ok: true };

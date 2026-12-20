@@ -1,5 +1,5 @@
 import { AiUnavailable, fundingOf, guardConfig, jobToken, type JobToken } from './ai-dispatch';
-import { optionalApiConfig, requireApiConfig, type ProjectAiResolution } from './ai-task-config';
+import { optionalGenerationConfig, requireGenerationConfig, type ProjectAiResolution } from './ai-task-config';
 import { staticInstruction } from './inspection-prompts';
 import { tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
@@ -25,7 +25,7 @@ import { notifyProject } from './notifications';
 import { stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
-import { hasWorkspaceAiKey, type AiConfig, type Generate } from './ai';
+import { hasWorkspaceAiKey, type GenerationConfig, type Generate } from './ai';
 import { aiSuspended, fundingMode } from './funding';
 import {
   DNA_REFRESH_ASSUMPTIONS,
@@ -740,7 +740,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   }
 
   function availableAi(id: number) {
-    return optionalApiConfig(deps.resolveProjectAi(id));
+    return optionalGenerationConfig(deps.resolveProjectAi(id));
   }
 
   function routableProjects() {
@@ -833,7 +833,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         ) as DueLeadRow[];
   }
 
-  type ReservedRun = { runId: number; aiConfig: AiConfig };
+  type ReservedRun = { runId: number; aiConfig: GenerationConfig };
 
   function reserveRun(
     projectId: number,
@@ -901,7 +901,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
             .prepare("SELECT 1 FROM dna_refresh_runs WHERE project_id=? AND id=? AND status='RUNNING'")
             .get(projectId, runId),
       );
-      const aiConfig = requireApiConfig(deps.resolveProjectAi(projectId, token));
+      const aiConfig = requireGenerationConfig(deps.resolveProjectAi(projectId, token));
       const funding = fundingOf(aiConfig);
       const capStop = funding === 'workspace' && checkSpendCaps(db, settings, nowMs);
       if (capStop === 'daily limit') {

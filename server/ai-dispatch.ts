@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import type { DB } from './database';
-import type { AiConfig } from './ai';
+import type { GenerationConfig } from './ai';
 import type { AiFunding } from '../shared/ai-cost';
 import { fundingMode, aiSuspended, defaultSource, isInHouse, isSourceAllowed } from './funding';
 import type { ProjectAiSource } from '../shared/project-ai';
@@ -159,7 +159,10 @@ function snapshot(
   const inHouse = projectId === null || isInHouse(row);
   const source = projectId === null ? 'workspace_key' : (row?.source ?? defaultSource(row));
   if (projectId !== null && !isSourceAllowed(row, source))
-    throw new AiUnavailable('not_allowed', "Use this project's own AI key.");
+    throw new AiUnavailable(
+      'not_allowed',
+      source === 'agy' ? 'agy is not allowed for this project.' : "Use this project's own AI key.",
+    );
   const workspace = inHouse
     ? [
         db
@@ -195,7 +198,14 @@ function snapshot(
     funding,
     op,
     jobToken: token,
-    fingerprint: digest([projectId, row, source, inHouse, workspace]),
+    fingerprint: digest([
+      projectId,
+      row,
+      source,
+      inHouse,
+      workspace,
+      ...(source === 'agy' ? [process.env.AGY_BRIDGE_URL, process.env.AGY_BRIDGE_TOKEN] : []),
+    ]),
   };
 }
 export function dispatchContext(db: DB, id: number | null, op: DispatchOp, token?: JobToken) {
@@ -222,6 +232,13 @@ export function checkQualificationResult(db: DB, projectId: number) {
 }
 export function guardDispatch(db: DB, ctx: DispatchContext) {
   if (!ctx || ctx.db !== db) throw new AiUnavailable('not_allowed');
+  checkDispatchJob(ctx);
+  const current = snapshot(db, ctx.projectId, ctx.op);
+  if (current.projectUid !== ctx.projectUid || current.fingerprint !== ctx.fingerprint)
+    throw new AiUnavailable('settings_changed');
+}
+export function checkDispatchJob(ctx: DispatchContext) {
+  const { db } = ctx;
   // A config may have been bound before entering a narrower research deadline.
   const active = activeToken.getStore();
   for (const token of new Set([active, ctx.jobToken])) {
@@ -232,9 +249,6 @@ export function guardDispatch(db: DB, ctx: DispatchContext) {
       throw new AiUnavailable('cancelled');
     }
   }
-  const current = snapshot(db, ctx.projectId, ctx.op);
-  if (current.projectUid !== ctx.projectUid || current.fingerprint !== ctx.fingerprint)
-    throw new AiUnavailable('settings_changed');
 }
 export function beforeAttempt(ctx?: DispatchContext) {
   if (ctx) guardDispatch(ctx.db, ctx);
@@ -247,13 +261,14 @@ export function beforeWorkspaceOnlyAttempt(ctx?: DispatchContext) {
 }
 
 // Keep the DB and dispatch identity out of serializable provider inputs.
-const bindings = new WeakMap<AiConfig, DispatchContext>();
-export function bindConfig(config: AiConfig, ctx: DispatchContext) {
-  const bound = Object.freeze({ ...config });
+const bindings = new WeakMap<GenerationConfig, DispatchContext>();
+export function bindConfig<T extends GenerationConfig>(config: T, ctx: DispatchContext) {
+  const bound: T = { ...config };
+  Object.freeze(bound);
   bindings.set(bound, ctx);
   return bound;
 }
-export function contextOf(config: AiConfig) {
+export function contextOf(config: GenerationConfig) {
   const ctx = bindings.get(config);
   // Research reuses the pool's model. Expose its shorter-lived signal to the
   // transport without changing the binding used for the final judgement.
@@ -261,20 +276,21 @@ export function contextOf(config: AiConfig) {
   return ctx?.jobToken && active?.parent === ctx.jobToken ? { ...ctx, jobToken: active } : ctx;
 }
 // Use the original dispatch identity even if settings change before settlement.
-export function fundingOf(config: AiConfig): AiFunding {
+export function fundingOf(config: GenerationConfig): AiFunding {
   return contextOf(config)?.funding ?? (config.source === 'project' ? 'project' : 'workspace');
 }
-export function guardConfig(config: AiConfig, projectId?: number | null) {
+export function guardConfig(config: GenerationConfig, projectId?: number | null) {
   const ctx = contextOf(config);
-  if (!ctx && config.source === 'project') throw new AiUnavailable('not_allowed');
+  if (!ctx && (config.source === 'project' || config.provider === 'agy'))
+    throw new AiUnavailable('not_allowed');
   if (ctx && projectId !== undefined && ctx.projectId !== projectId)
     throw new AiUnavailable('not_allowed');
   beforeAttempt(ctx);
 }
-const actual = new WeakMap<AiConfig, string>();
-export function setActualModel(config: AiConfig, model: string) {
+const actual = new WeakMap<GenerationConfig, string>();
+export function setActualModel(config: GenerationConfig, model: string) {
   actual.set(config, model);
 }
-export function actualModel(config: AiConfig) {
+export function actualModel(config: GenerationConfig) {
   return actual.get(config) ?? config.model;
 }

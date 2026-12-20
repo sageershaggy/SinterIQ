@@ -10,7 +10,7 @@ import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { mentionsMarket, templatesReady, proposeSearches, searchPlanCache } from './discovery-plan';
 import type { Generate } from './ai';
-import { optionalApiConfig, requireApiConfig, type ProjectAiResolution } from './ai-task-config';
+import { optionalGenerationConfig, requireGenerationConfig, type ProjectAiResolution } from './ai-task-config';
 import { tracePreview, traceSearch } from './operations';
 import { meteredGenerate } from './ai-cost';
 import { buyerEvidenceRank, screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
@@ -318,7 +318,7 @@ export function installDiscovery(
     const pBudget = remainingMonthlyBudget(db, 'google_places', undefined, keys.client);
     const apollo = apolloIndexStats(db);
     const body: DiscoveryCapabilities = {
-      screening_model: optionalApiConfig(deps.resolveProjectAi(project.id))?.model,
+      screening_model: optionalGenerationConfig(deps.resolveProjectAi(project.id))?.model,
       training_version: project.active_version,
       templates_ready: templatesReady(db, project.id, project.active_version),
       services: publishedServices(db, project),
@@ -421,7 +421,7 @@ export function installDiscovery(
     if (useProvider === 'tavily') {
       const config =
         input.ai_screen && !input.prepare_queries
-          ? requireApiConfig(deps.resolveProjectAi(project.id))
+          ? requireGenerationConfig(deps.resolveProjectAi(project.id))
           : null;
       const rubric = input.ai_screen || planning ? publishedRubric(db, project) : undefined;
       if (

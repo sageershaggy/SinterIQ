@@ -144,9 +144,11 @@ export function traceGeneration(base: Generate): Generate {
       ai: true,
       funding,
       destination:
-        config.provider === 'gemini'
-          ? 'generativelanguage.googleapis.com'
-          : safeHost(config.base_url),
+        config.provider === 'agy'
+          ? 'imt-agy'
+          : config.provider === 'gemini'
+            ? 'generativelanguage.googleapis.com'
+            : safeHost(config.base_url),
       model: config.model,
       provider: funding === 'agy' ? 'agy' : config.preset || config.provider,
     };

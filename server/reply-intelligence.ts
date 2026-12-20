@@ -1,7 +1,7 @@
 import { decodeHTMLStrict } from 'entities';
 import { providerKit, screenDraftInput, type ProviderPrivacy } from './email-projection';
 import { z } from 'zod';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { HttpError, requiredText, text } from './validation';
 import { replyCategories, type ReplyCategory } from '../shared/mailbox';
 import { recipientZone, offsetAt } from '../shared/send-later';
@@ -619,7 +619,7 @@ export function replyBodyForAi(body: string) {
 }
 
 export async function classifyReplyWithAi(
-  deps: { generate: Generate; aiConfig: AiConfig },
+  deps: { generate: Generate; aiConfig: GenerationConfig },
   input: {
     subject: string;
     body: string;
@@ -670,7 +670,7 @@ const suggestPrompt = [
 ].join(' ');
 
 export async function suggestReplyWithAi(
-  deps: { generate: Generate; aiConfig: AiConfig },
+  deps: { generate: Generate; aiConfig: GenerationConfig },
   input: {
     inbound_subject: string;
     inbound_body: string;

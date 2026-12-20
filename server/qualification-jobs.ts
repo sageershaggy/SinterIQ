@@ -11,7 +11,7 @@ import { qualificationTransaction, requestQualificationCode, verifyQualification
 import type { Send } from './email';
 import type { Secrets } from './database';
 import type { QualificationConfirmation } from '../shared/qualification-jobs';
-import { optionalApiConfig, requireApiConfig, type ProjectAiResolution } from './ai-task-config';
+import { optionalGenerationConfig, requireGenerationConfig, type ProjectAiResolution } from './ai-task-config';
 import { signalQualificationCount, signalSelection } from './signals';
 import { currentTraceId, tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
@@ -347,7 +347,7 @@ export function createQualificationJobs(deps: {
     actualCount: number,
     consume: boolean,
   ) {
-    const config = requireApiConfig(deps.resolveProjectAi(project.id));
+    const config = requireGenerationConfig(deps.resolveProjectAi(project.id));
     const prices = requireQualificationPrice(db, config, actualCount > 1);
     const pricing = qualificationPricing(db, config, prices);
     const token = input.confirmation_token;
@@ -578,7 +578,7 @@ export function createQualificationJobs(deps: {
       | undefined;
     if (project?.archived_at) return 'Project was archived.';
     try {
-      const config = requireApiConfig(deps.resolveProjectAi(job.project_id));
+      const config = requireGenerationConfig(deps.resolveProjectAi(job.project_id));
       if (contextOf(config)?.fingerprint !== job.route_fingerprint)
         return new AiUnavailable('settings_changed').message;
       const prices = requireQualificationPrice(db, config, job.total > 1);
@@ -1022,7 +1022,7 @@ export function createQualificationJobs(deps: {
                 .parse(req.query.count ?? 1),
               digest: undefined,
             };
-      const config = optionalApiConfig(deps.resolveProjectAi(project.id));
+      const config = optionalGenerationConfig(deps.resolveProjectAi(project.id));
       res
         .set('Cache-Control', 'no-store')
         .json(qualificationEstimate(db, config, count, viewer, project.id, digest));
@@ -1032,7 +1032,7 @@ export function createQualificationJobs(deps: {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
       const { selection } = estimateRequest.parse(req.body);
       const { count, digest } = resolveSelection(project, req.user, selection);
-      const config = optionalApiConfig(deps.resolveProjectAi(project.id));
+      const config = optionalGenerationConfig(deps.resolveProjectAi(project.id));
       res
         .set('Cache-Control', 'no-store')
         .json(qualificationEstimate(db, config, count, req.user, project.id, digest));
@@ -1047,7 +1047,7 @@ export function createQualificationJobs(deps: {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
       const { confirmation_token, selection } = codeRequest.parse(req.body);
       const { count, digest } = resolveSelection(project, req.user, selection);
-      const config = requireApiConfig(deps.resolveProjectAi(project.id));
+      const config = requireGenerationConfig(deps.resolveProjectAi(project.id));
       const estimate = qualificationEstimate(db, config, count, req.user, project.id, digest);
       verifyEstimate(
         req.user.id,

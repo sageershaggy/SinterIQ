@@ -9,7 +9,7 @@ import { ruleTerms } from './rule-search';
 import { safeWebsiteUrl } from './enrich';
 import { audit, now, type DB, type Secrets } from './database';
 import { adminOnly } from './auth';
-import { type AiConfig, type Generate } from './ai';
+import { type GenerationConfig, type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { fetchWebsite } from './network';
 import { recordExtensionCapture } from './extension-usage';
@@ -498,7 +498,7 @@ export function getLeadDna(db: DB, projectId: number, leadId: number): LeadDnaRe
 
 export interface RunDnaOptions {
   generate: Generate;
-  config: AiConfig;
+  config: GenerationConfig;
 }
 
 /**

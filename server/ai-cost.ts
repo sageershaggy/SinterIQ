@@ -26,7 +26,7 @@ import type {
   AiUsageEventItem,
   LeadAiCost,
 } from '../shared/ai-cost';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { currentUsageMonth } from './api-usage';
 import { now, type DB, type Secrets } from './database';
 
@@ -311,6 +311,7 @@ export function computeCostMicros(
   ) {
     return null;
   }
+  if (model.startsWith('agy/')) return 0;
   const price = prices[model];
   if (!Object.hasOwn(prices, model) || !price) return null;
   return Math.round(inputTokens * price.in_per_m + outputTokens * price.out_per_m);
@@ -418,7 +419,7 @@ function insertUsage(db: DB, event: RecordAiUsageInput): number {
 export function meteredGenerate(db: DB, base: Generate, ctx: MeteredGenerateContext): Generate {
   return async (config, system, input, options) => {
     const funding = fundingOf(config);
-    const allowAgy = funding === 'agy';
+    const allowAgy = config.provider === 'agy' && funding === 'agy';
     assertUsageModel(db, config.model, config.api_key, { allowAgy });
     guardConfig(config, ctx.projectId);
     if (options.op !== ctx.op || (contextOf(config) && contextOf(config)?.op !== ctx.op))
@@ -471,13 +472,13 @@ export function meteredGenerate(db: DB, base: Generate, ctx: MeteredGenerateCont
 export function qualificationUsage(
   db: DB,
   base: Generate,
-  config: AiConfig,
+  config: GenerationConfig,
   projectId: number,
   leadId: number,
   actor: string,
 ) {
   const funding = fundingOf(config);
-  const allowAgy = funding === 'agy';
+  const allowAgy = config.provider === 'agy' && funding === 'agy';
   assertUsageModel(db, config.model, config.api_key, { allowAgy });
   const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
   let settled = false;

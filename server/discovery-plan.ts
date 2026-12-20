@@ -1,5 +1,5 @@
 import { actualModel, AiUnavailable } from './ai-dispatch';
-import { requireApiConfig, type ProjectAiResolution } from './ai-task-config';
+import { requireGenerationConfig, type ProjectAiResolution } from './ai-task-config';
 import { staticInstruction } from './inspection-prompts';
 import { now, type DB } from './database';
 import { meteredGenerate } from './ai-cost';
@@ -95,7 +95,7 @@ async function loadTemplates({
     .pluck()
     .get(projectId, version) as string | undefined;
   if (saved) return JSON.parse(saved) as Template[];
-  const config = requireApiConfig(resolution);
+  const config = requireGenerationConfig(resolution);
   const snapshot = db
     .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
     .pluck()

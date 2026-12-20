@@ -13,7 +13,7 @@ import {
   type UpworkFilters,
   type UpworkPullIntervalMinutes,
 } from '../shared/upwork';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { audit, type DB } from './database';
 import { checkedUrl, fetchWebsite } from './network';
 import { createSignal, extractSignal, isLinkedInProfileUrl, stripPersonal } from './signals';
@@ -243,7 +243,7 @@ function cleanPost(post: RawPost) {
 export function createSignalPulls(deps: {
   db: DB;
   getProject: (db: DB, id: number, user?: User) => Project;
-  getAiConfig: (id: number) => AiConfig;
+  getAiConfig: (id: number) => GenerationConfig;
   generate: (id: number) => Generate;
   fetchJson: FetchJson;
   fetchText?: FetchText;

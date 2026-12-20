@@ -5,7 +5,7 @@ import { canonicalHostname } from '../shared/public-url';
 import { providerScreen, type ProviderPrivacy } from './email-projection';
 import { z } from 'zod';
 import { fetchWebsite, type WebsitePage } from './network';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { HttpError } from './validation';
 import {
   categorize,
@@ -705,7 +705,7 @@ export interface ResearchTraining {
 
 export async function researchMissing(options: {
   lead: Lead;
-  config: AiConfig;
+  config: GenerationConfig;
   generate: Generate;
   privacy?: ProviderPrivacy;
   screen?: (text: string) => string;

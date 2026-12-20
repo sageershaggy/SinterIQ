@@ -40,12 +40,37 @@ export function isInHouse(project: ProjectIdentity): boolean {
   return parseUidList(process.env.IMT_INHOUSE_PROJECTS).has(uid);
 }
 
-/**
- * Whether the project is granted access to the agy bridge.
- * Always false in P1 (no bridge env exists yet; Task 8 wires IMT_AGY_PROJECTS + bridge env).
- */
-export function agyGranted(_project: ProjectIdentity): boolean {
-  return false;
+// Only the private compose service or a local test server may receive the bearer.
+export function agyBridge() {
+  const raw = process.env.AGY_BRIDGE_URL?.trim();
+  const token = process.env.AGY_BRIDGE_TOKEN?.trim();
+  if (!raw || !token || !URL.canParse(raw)) return null;
+  const url = new URL(raw);
+  if (
+    url.protocol !== 'http:' ||
+    url.href !== url.origin + '/' ||
+    !['imt-agy', 'localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  )
+    return null;
+  return { origin: url.origin, token };
+}
+
+const warned = new Set<string>();
+export function agyGranted(project: ProjectIdentity): boolean {
+  const uid = project?.ai_uid?.trim().toLowerCase();
+  const grants = parseUidList(process.env.IMT_AGY_PROJECTS);
+  if (!grants.size) return false;
+  if (fundingMode() === 'strict') {
+    const inHouse = parseUidList(process.env.IMT_INHOUSE_PROJECTS);
+    for (const entry of grants) {
+      if (!inHouse.has(entry) && !warned.has(entry)) {
+        warned.add(entry);
+        console.warn('[funding] Ignoring an IMT_AGY_PROJECTS entry outside IMT_INHOUSE_PROJECTS.');
+      }
+    }
+    if (!uid || !inHouse.has(uid)) return false;
+  }
+  return !!uid && grants.has(uid) && !!agyBridge();
 }
 
 /** Default AI source for a project before any per-project setting is saved. */

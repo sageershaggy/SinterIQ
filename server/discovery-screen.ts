@@ -3,7 +3,7 @@ import { staticInstruction } from './inspection-prompts';
 ﻿import { z } from 'zod';
 import type { DiscoveryCandidate } from '../shared/discovery';
 import type { Rubric } from '../shared/types';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { stripPersonal } from './signals';
 
 export interface DiscoveryEvidence {
@@ -70,7 +70,7 @@ function clean(value: string, limit: number) {
 }
 
 export async function screenDiscovery(opts: {
-  config: AiConfig;
+  config: GenerationConfig;
   generate: Generate;
   candidates: DiscoveryCandidate[];
   evidence: Map<string, DiscoveryEvidence>;
@@ -202,7 +202,7 @@ export async function screenDiscovery(opts: {
     }
   }
   const batches = [rows.slice(0, 10), rows.slice(10)];
-  if (contextOf(config)?.source === 'agy') {
+  if (config.provider === 'agy' || contextOf(config)?.source === 'agy') {
     for (const companies of batches) await batch(companies);
   } else {
     await Promise.all(batches.map(batch));

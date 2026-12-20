@@ -1,3 +1,4 @@
+import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
 import { projectSearch, missingTavily } from './project-search';
 import {
   actualModel,
@@ -14,7 +15,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import {
   aiConfigForTask,
   availableConfig,
-  optionalApiConfig,
+  optionalGenerationConfig,
   projectConfig,
   registerGenerationFixture,
   qualificationModelHint,
@@ -122,6 +123,7 @@ import {
   qualify,
   type Generate,
   type AiConfig,
+  type GenerationConfig,
 } from './ai';
 import {
   assertProviderBase,
@@ -633,6 +635,7 @@ export function createApp(options: {
   };
   installExtensionStatus(app, db, origin, clock);
   installWorkspaceProfile(app, db);
+  installAgyQuota(app, db);
   requestTelemetry.install(app,()=>{
     const prices=getAiPriceTable(db);
     return (model,input,output)=>computeCostMicros(input,output,model,prices);
@@ -995,8 +998,8 @@ export function createApp(options: {
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
-    getConfig: (id) =>
-      id === undefined
+    getConfig: (id) => {
+      const config = id === undefined
         ? (options.assistantConfig?.() ?? aiConfigForTask(db, secrets, 'assistant'))
         : availableConfig(
             db,
@@ -1006,7 +1009,9 @@ export function createApp(options: {
             'assistant',
             undefined,
             options.assistantConfig,
-          ),
+          );
+      return config?.provider === 'agy' ? null : config;
+    },
     converse: observeAssistantConverse(options.converse ?? createConverse()),
     clock,
   });
@@ -1262,6 +1267,10 @@ export function createApp(options: {
   app.get('/api/projects', (req, res) => {
     const hours = readWorkingHours(db);
     const includeArchived = req.user.role === 'admin' && req.query.include_archived === '1';
+    const viewer = req.viewAs ?? req.user;
+    const agyIds = new Set(
+      agyProjects(db, viewer.role === 'admin' ? undefined : viewer.id).map((p) => p.id),
+    );
     const archiveClause = req.query.archived_only === '1'
       ? ' WHERE p.archived_at IS NOT NULL'
       : includeArchived ? '' : ' WHERE p.archived_at IS NULL';
@@ -1281,6 +1290,7 @@ export function createApp(options: {
         const project = serializeProject(row);
         return {
           ...project,
+          ...(agyIds.has(project.id) && { uses_agy: true }),
           sales_new_count: countSalesNew(db, project.id, options.clock),
           inbox_waiting_count: countInboxWaiting(db, project.id, req.user),
           calls_due_count: countCallsDueToday(db, project.id, req.user, hours, options.clock),
@@ -1750,7 +1760,7 @@ export function createApp(options: {
       void Promise.resolve()
         .then(() => {
           const resolution = resolveProjectAi(db, secrets, 'screening', project.id, 'discovery');
-          const config = optionalApiConfig(resolution);
+          const config = optionalGenerationConfig(resolution);
           if (config && config.source !== 'unconfigured')
             return ensureTemplates({
               db,
@@ -2693,7 +2703,7 @@ export function createApp(options: {
       throw error;
     });
 
-    async function runCheck(config: AiConfig, usage: ReturnType<typeof qualificationUsage>) {
+    async function runCheck(config: GenerationConfig, usage: ReturnType<typeof qualificationUsage>) {
       const dnaVersion = dnaEvidenceVersion(db, project.id, before.id);
       const { tokens, generate: meteredGenerate } = usage;
       /*
@@ -4140,6 +4150,7 @@ export function createApp(options: {
     db,
     secrets,
     errorHandler,
+    stopQuotaPoller: options.runJobs !== false ? startQuotaPoller(db) : undefined,
     outreach,
     funnels,
     sendLater,

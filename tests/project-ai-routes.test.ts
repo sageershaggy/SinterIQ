@@ -65,6 +65,7 @@ async function createFixture(
     runJobs: false,
     origin: ORIGIN,
     generate: async (config, system, input, options) => {
+      assert(config.provider !== 'agy');
       sent.push({
         provider: config.provider,
         preset: config.preset,

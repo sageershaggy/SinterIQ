@@ -1,0 +1,106 @@
+import { z } from 'zod';
+import type { Express } from 'express';
+import { pollDelay, type AgySnapshot, type AgyStatusData } from '../shared/agy-quota-view';
+import { agyBridge, agyGranted } from './funding';
+import type { DB } from './database';
+import { bridgeRequest } from './agy-http';
+import { HttpError } from './validation';
+
+const timestamp = z
+  .string()
+  .max(64)
+  .refine((s) => Number.isFinite(Date.parse(s)))
+  .transform((s) => new Date(s).toISOString());
+const bucket = z.object({ remaining: z.number().min(0).max(1), resetsAt: timestamp });
+const snapshot = z.object({ weekly: bucket, fiveHour: bucket, observedAt: timestamp });
+const health = new WeakMap<DB, Pick<AgyStatusData, 'auth' | 'healthy'>>();
+export function readQuota(db: DB): AgySnapshot | null {
+  const raw = db.prepare("SELECT value FROM settings WHERE key='agy_quota_state'").pluck().get();
+  if (typeof raw !== 'string') return null;
+  try {
+    return snapshot.parse(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function rememberQuota(db: DB, value: unknown) {
+  const q = snapshot.safeParse(value).data;
+  if (!q || !db.open) return null;
+  try {
+    db.transaction(() => {
+      const current = readQuota(db);
+      if (!current || q.observedAt > current.observedAt)
+        db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('agy_quota_state',?)").run(
+          JSON.stringify(q),
+        );
+    }).immediate();
+  } catch {
+    // A cache write cannot invalidate an already completed, metered bridge call.
+  }
+  return q;
+}
+
+export function startQuotaPoller(db: DB) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer: NodeJS.Timeout | undefined;
+  async function poll() {
+    if (signal.aborted || !db.open || !agyBridge()) return;
+    let q: AgySnapshot | null = null;
+    try {
+      const { status, body } = await bridgeRequest('/health', 10000, undefined, undefined, signal);
+      if (signal.aborted || !db.open) return;
+      if (status !== 200) throw Error();
+      const auth = body.auth === 'signed_in' || body.auth === 'signed_out' ? body.auth : 'unknown';
+      health.set(db, { auth, healthy: body.healthy === true });
+      rememberQuota(db, body.quota);
+      q = readQuota(db);
+    } catch {
+      health.set(db, { auth: 'unknown', healthy: false });
+      if (db.open) q = readQuota(db);
+    }
+    if (!signal.aborted && db.open) timer = setTimeout(poll, pollDelay(q)).unref();
+  }
+  void poll();
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
+}
+
+export function agyProjects(db: DB, accountId?: number) {
+  if (!agyBridge()) return [];
+  const rows = db
+    .prepare(
+      'SELECT p.id,p.ai_uid,s.agy_reserve_weekly weekly,s.agy_reserve_5h fiveHour FROM projects p ' +
+        "JOIN project_ai_settings s ON s.project_id=p.id WHERE p.archived_at IS NULL AND s.source='agy' " +
+        'AND (? IS NULL OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id=p.id AND m.account_id=?))',
+    )
+    .all(accountId ?? null, accountId ?? null) as {
+    id: number;
+    ai_uid: string;
+    weekly: number;
+    fiveHour: number;
+  }[];
+  return rows
+    .filter(agyGranted)
+    .map(({ id, weekly, fiveHour }) => ({ id, reserve: { weekly, fiveHour } }));
+}
+
+export function installAgyQuota(app: Express, db: DB) {
+  app.get('/api/agy/quota', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const viewer = req.viewAs ?? req.user;
+    const manager = viewer.role === 'admin';
+    const projects = agyProjects(db, manager ? undefined : viewer.id);
+    if (!manager && !projects.length) throw new HttpError(403, 'Access denied.');
+    const configured = !!agyBridge();
+    res.json({
+      configured,
+      projects,
+      quota: configured ? readQuota(db) : null,
+      ...(health.get(db) ?? { auth: 'unknown', healthy: null }),
+    } satisfies AgyStatusData);
+  });
+}

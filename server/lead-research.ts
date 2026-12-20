@@ -7,7 +7,7 @@ import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './da
 import { isPrivateContactField, stageOpen } from './contact-privacy';
 import { currentStage } from './stages';
 import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
-import { researchSummaryTitle, type AiConfig, type Generate, type ResearchContext } from './ai';
+import { researchSummaryTitle, type GenerationConfig, type Generate, type ResearchContext } from './ai';
 import { checkedUrl, type WebsitePage } from './network';
 import type { CrawledPage } from './crawl';
 import type { ResearchSearch } from './research-settings';
@@ -159,7 +159,7 @@ export function createLeadResearch(deps: {
     actor: string;
     origin: 'manual' | 'qualification';
     dnaCollected?: boolean;
-    config: AiConfig;
+    config: GenerationConfig;
     generate?: Generate;
     /** Receives the pages read, for a qualification that follows straight away. */
     onPages?: (pages: CrawledPage[]) => void;
@@ -551,7 +551,7 @@ export function createLeadResearch(deps: {
     project: Project;
     lead: Lead;
     actor: string;
-    config: AiConfig;
+    config: GenerationConfig;
     generate: Generate;
   }): Promise<{
     research: QualificationResearch | null;

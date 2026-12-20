@@ -1,7 +1,7 @@
 import { AiUnavailable } from './ai-dispatch';
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import type { Rubric } from '../shared/types';
 import { notScreened, type ImportLead, type ScreenOutcome } from '../shared/lead-import';
 
@@ -173,7 +173,7 @@ function readVerdicts(raw: unknown, asked: Set<number>, rubric: Rubric) {
  * UNCLEAR "Not screened" so the person decides about them, never as a guess.
  */
 export async function screenRows(
-  config: AiConfig,
+  config: GenerationConfig,
   rubric: Rubric,
   leads: ImportLead[],
   call: Generate,

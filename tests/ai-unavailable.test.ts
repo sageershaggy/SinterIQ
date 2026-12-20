@@ -352,9 +352,9 @@ function enableAssistant(t: TestContext, f: ReturnType<typeof fixture>) {
     "INSERT OR REPLACE INTO settings(key,value) VALUES('provider','openai_compatible'),('model','test-model')",
   );
   process.env.IMT_ASSISTANT_CHAT = '1';
-  process.env.IMT_ASSISTANT_TESTED = configKey(
-    projectConfig(f.db, f.secrets, 'assistant', 1, 'assistant'),
-  );
+  const config = projectConfig(f.db, f.secrets, 'assistant', 1, 'assistant');
+  assert(config.provider !== 'agy');
+  process.env.IMT_ASSISTANT_TESTED = configKey(config);
   t.after(() => {
     delete process.env.IMT_ASSISTANT_CHAT;
     delete process.env.IMT_ASSISTANT_TESTED;
