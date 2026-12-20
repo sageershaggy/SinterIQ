@@ -16,7 +16,8 @@
     "build:extension": "tsx scripts/build-extension.ts",
     "lint": "tsc --noEmit",
     "test": "tsx --import ./tests/env.ts --test tests/*.test.ts",
-    "check": "npm run lint && npm test && npm run build"
+    "test:bridge": "tsx --import ./tests/env.ts --test services/agy-bridge/*.test.ts",
+    "check": "npm run lint && npm test && npm run test:bridge && npm run build"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",
