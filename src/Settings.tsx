@@ -1,3 +1,4 @@
+import { AgyStatus } from './AgyStatus';
 import { CrmSettings } from './CrmSettings';
 import { WorkspaceSettings } from './WorkspaceSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -723,6 +724,7 @@ export default function Settings({
             <MailboxesSettings projects={projects} notify={notify} />
           )}
           <AiEditor active={section === 'ai-provider'}>
+            {section === 'ai-provider' && user.role === 'admin' && <AgyStatus />}
             {user.role === 'admin' && (
               <AiProviderSettings
                 notify={notify}

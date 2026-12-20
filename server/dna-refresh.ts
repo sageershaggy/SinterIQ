@@ -24,7 +24,7 @@ import { notifyProject } from './notifications';
 import { stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import {
   DNA_REFRESH_ASSUMPTIONS,
   DNA_REFRESH_BOUNDS,
@@ -610,7 +610,7 @@ export interface CreateDnaRefreshDeps {
   generate: Generate;
   /** Optional per-run metered generator (e.g. meteredGenerate in createApp). */
   wrapGenerate?: (ctx: DnaRefreshGenerateContext) => Generate;
-  getAiConfig: (id: number, token?: JobToken) => AiConfig | null;
+  getAiConfig: (id: number, token?: JobToken) => GenerationConfig | null;
   /** True when a test injects a stub generator into createApp without a saved DB key. */
   hasFakeAi?: boolean;
   fetchPage?: typeof fetchWebsite;

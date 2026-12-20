@@ -23,7 +23,7 @@ import type {
   AiUsageEventItem,
   LeadAiCost,
 } from '../shared/ai-cost';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { currentUsageMonth } from './api-usage';
 import { now, type DB, type Secrets } from './database';
 
@@ -45,6 +45,7 @@ export const assistantUsageSql = `(u.task='assistant' OR (
 ))`;
 
 export interface RecordAiUsageInput {
+  funding?: 'workspace' | 'project' | 'agy';
   feature: AiFeature;
   task?: AiTaskId;
   projectId: number | null;
@@ -151,6 +152,11 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
     CREATE INDEX IF NOT EXISTS ai_usage_lead
       ON ai_usage_events(project_id, lead_id);
   `);
+  for (const table of ['ai_usage_events', 'qualification_runs']) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name='funding'").get(table))
+      db.exec(`ALTER TABLE ${table} ADD COLUMN funding TEXT NOT NULL DEFAULT 'workspace'
+        CHECK(funding IN ('workspace','project','agy'))`);
+  }
   if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_usage_events') WHERE name='trace_id'").get())
     db.exec('ALTER TABLE ai_usage_events ADD COLUMN trace_id TEXT');
   if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_usage_events') WHERE name='task'").get())
@@ -257,6 +263,7 @@ export function computeCostMicros(
   ) {
     return null;
   }
+  if (model.startsWith('agy/')) return 0;
   const price = prices[model];
   if (!Object.hasOwn(prices, model) || !price) return null;
   return Math.round(inputTokens * price.in_per_m + outputTokens * price.out_per_m);
@@ -281,7 +288,8 @@ function normalizeTokenCount(value: number | null | undefined): number | null {
  * video scripts and manual video costs.
  */
 export function recordAiUsage(db: DB, event: RecordAiUsageInput): number {
-  if (event.feature !== 'qualification') return insertUsage(db, event);
+  if (event.feature !== 'qualification' || event.provider === 'agy' || (event.funding ?? 'workspace') !== 'workspace')
+    return insertUsage(db, event);
   return db.transaction(() => {
     const id = insertUsage(db, event);
     db.prepare(`INSERT INTO qualification_charges SELECT month,cost_micros
@@ -319,8 +327,8 @@ function insertUsage(db: DB, event: RecordAiUsageInput): number {
   const res = db
     .prepare(
       `INSERT INTO ai_usage_events
-        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id,task)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id,task,funding)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       month,
@@ -338,8 +346,24 @@ function insertUsage(db: DB, event: RecordAiUsageInput): number {
       createdAt,
       currentTraceId(),
       event.task ?? null,
+      allowAgy ? 'agy' : (event.funding ?? 'workspace'),
     );
   return Number(res.lastInsertRowid);
+}
+
+function checkGenerationModel(db: DB, config: GenerationConfig, model = config.model) {
+  assertUsageModel(db, model, config.api_key, {
+    allowAgy: config.provider === 'agy' && contextOf(config)?.funding === 'agy',
+  });
+}
+
+function generationUsage(config: GenerationConfig) {
+  return {
+    provider: config.provider,
+    funding: contextOf(config)?.funding,
+    model: actualModel(config),
+    ...(config.provider === 'agy' && { costMicros: 0, costSource: 'none' as const }),
+  };
 }
 
 /**
@@ -352,7 +376,7 @@ export function meteredGenerate(
   ctx: MeteredGenerateContext,
 ): Generate {
   return async (config, system, input, options) => {
-    assertUsageModel(db, config.model, config.api_key);
+    checkGenerationModel(db, config);
     guardConfig(config, ctx.projectId);
     if (options.op !== ctx.op || (contextOf(config) && contextOf(config)?.op !== ctx.op))
       throw new AiUnavailable('not_allowed');
@@ -366,7 +390,7 @@ export function meteredGenerate(
           ...options,
           onUsage: (usage) => {
             if (usage.model) {
-              assertUsageModel(db, usage.model, config.api_key);
+              checkGenerationModel(db, config, usage.model);
               setActualModel(config, usage.model);
             }
             inputTokens = (inputTokens ?? 0) + usage.input_tokens;
@@ -376,7 +400,7 @@ export function meteredGenerate(
         }),
       );
     } catch (error) {
-      refused = error instanceof AiUnavailable && inputTokens === null;
+      refused = (error instanceof AiUnavailable || config.provider === 'agy') && inputTokens === null;
       throw error;
     } finally {
       if (!refused)
@@ -385,8 +409,7 @@ export function meteredGenerate(
           task: ctx.task,
           projectId: ctx.projectId,
           leadId: ctx.leadId ?? null,
-          provider: config.provider,
-          model: actualModel(config),
+          ...generationUsage(config),
           inputTokens,
           outputTokens,
           units: ctx.units ?? 1,
@@ -403,12 +426,12 @@ export function meteredGenerate(
 export function qualificationUsage(
   db: DB,
   base: Generate,
-  config: AiConfig,
+  config: GenerationConfig,
   projectId: number,
   leadId: number,
   actor: string,
 ) {
-  assertUsageModel(db, config.model, config.api_key);
+  checkGenerationModel(db, config);
   const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
   let settled = false;
 
@@ -422,8 +445,7 @@ export function qualificationUsage(
       actor,
       projectId: lead ? projectId : null,
       leadId: lead ? leadId : null,
-      provider: config.provider,
-      model: actualModel(config),
+      ...generationUsage(config),
       inputTokens: usage.input_tokens,
       outputTokens: usage.output_tokens,
     });
@@ -436,7 +458,7 @@ export function qualificationUsage(
         ...options,
         onUsage(usage) {
           if (usage.model) {
-            assertUsageModel(db, usage.model, config.api_key);
+            checkGenerationModel(db, config, usage.model);
             setActualModel(config, usage.model);
           }
           if (settled) recordSeparate(usage);

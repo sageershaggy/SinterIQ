@@ -1,6 +1,6 @@
 import { contextOf } from './ai-dispatch';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { qualificationSample } from '../shared/cost-planner';
@@ -102,7 +102,7 @@ function remainingMicros(db: DB, limit: number | null, month: string) {
 const signingKey = randomBytes(32);
 export const reviewEstimate = 'Review the new qualification estimate and confirm again.';
 
-export function qualificationPricing(db: DB, config: AiConfig, prices = getAiPriceTable(db)) {
+export function qualificationPricing(db: DB, config: GenerationConfig, prices = getAiPriceTable(db)) {
   const { provider, preset, base_url, model } = config;
   return createHash('sha256')
     .update(
@@ -161,7 +161,7 @@ export function verifyEstimate(
 
 export function qualificationEstimate(
   db: DB,
-  config: AiConfig | null,
+  config: GenerationConfig | null,
   count: number,
   user: Pick<User, 'id' | 'role'>,
   projectId: number,

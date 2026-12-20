@@ -4,7 +4,7 @@ import { qualificationTransaction, requestQualificationCode, verifyQualification
 import type { Send } from './email';
 import type { Secrets } from './database';
 import type { QualificationConfirmation } from '../shared/qualification-jobs';
-import type { AiConfig } from './ai';
+import type { GenerationConfig } from './ai';
 import { signalQualificationCount, signalSelection } from './signals';
 import { currentTraceId, tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
@@ -215,7 +215,7 @@ export function createQualificationJobs(deps: {
   deliver: Send;
   getProject: (db: DB, id: number, user?: User) => Project;
   qualifyLead: QualifyLead;
-  config: (id: number) => AiConfig | null;
+  config: (id: number) => GenerationConfig | null;
   /** Rate limit for starting a job, shared with the other AI actions. */
   limit?: RequestHandler;
   /** False leaves the runner to the caller (tests step it with runNext and drain). */

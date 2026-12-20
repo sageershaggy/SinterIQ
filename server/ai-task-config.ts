@@ -82,15 +82,29 @@ export function routeForDispatch(
   token?: JobToken,
   assistantOverride?: () => AiConfig,
 ): AiRoute & { ctx: DispatchContext; fingerprint: string; modelHint: string } {
-  const ctx = dispatchContext(db, projectId, op, token ?? (op === 'discovery' ? jobToken() : undefined));
+  const ctx = dispatchContext(
+    db,
+    projectId,
+    op,
+    token ?? (op === 'discovery' ? jobToken() : undefined),
+  );
   if ((task === 'assistant') !== (op === 'assistant')) throw new AiUnavailable('not_allowed');
   if (ctx.funding === 'agy') {
-    // The P1 grant check in dispatchContext always rejects this source.
     if (!ctx.projectUid) throw new AiUnavailable('not_allowed');
     const modelHint = 'agy/' + op;
     return {
       kind: 'agy',
-      config: { provider: 'agy', projectUid: ctx.projectUid, modelHint },
+      config: bindConfig(
+        {
+          provider: 'agy',
+          projectUid: ctx.projectUid,
+          modelHint,
+          model: modelHint,
+          source: 'agy',
+          api_key: '',
+        },
+        ctx,
+      ),
       funding: 'agy',
       ctx,
       fingerprint: ctx.fingerprint,
@@ -151,11 +165,10 @@ export function resolveProjectAi(...args: Parameters<typeof routeForDispatch>) {
 }
 export function availableConfig(...args: Parameters<typeof routeForDispatch>) {
   const result = resolveProjectAi(...args);
-  return result.ok && result.route.kind === 'api' ? result.route.config : null;
+  return result.ok ? result.route.config : null;
 }
 export function projectConfig(...args: Parameters<typeof routeForDispatch>) {
   const route = routeForDispatch(...args);
-  if (route.kind !== 'api') throw new AiUnavailable('not_allowed');
   return route.config;
 }
 

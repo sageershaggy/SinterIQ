@@ -106,6 +106,7 @@ export interface CriteriaTemplate {
   summary: string;
 }
 export interface Project {
+  uses_agy?: boolean;
   brand_colour: string | null;
   has_logo: boolean;
   logo_version: string;

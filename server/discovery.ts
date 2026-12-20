@@ -9,7 +9,7 @@ import { requireQualificationBudget } from './qualification-limits';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { mentionsMarket, templatesReady, proposeSearches, searchPlanCache } from './discovery-plan';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { tracePreview, traceSearch } from './operations';
 import { meteredGenerate } from './ai-cost';
 import { buyerEvidenceRank, screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
@@ -292,7 +292,7 @@ export function installDiscovery(
     db: DB;
     secrets: Secrets;
     getProject: (db: DB, id: number, user?: User) => Project;
-    screeningConfig: (id: number) => AiConfig | null;
+    screeningConfig: (id: number) => GenerationConfig | null;
     generate: Generate;
     searchPlaces: GooglePlacesSearchFn;
     searchTavily?: TavilySearchFn;

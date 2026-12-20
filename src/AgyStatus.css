@@ -1,0 +1,18 @@
+.agy-windows table {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.agy-windows :is(th, td) {
+  white-space: nowrap;
+}
+
+.alert.agy-banner {
+  border-color: var(--warning-border);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+
+.agy-banner > svg {
+  flex-shrink: 0;
+}

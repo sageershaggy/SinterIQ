@@ -12,7 +12,7 @@ import {
   type PlannedQuery,
 } from '../shared/discovery';
 import type { Rubric } from '../shared/types';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { stripPersonal } from './signals';
 import { HttpError } from './validation';
 
@@ -48,7 +48,7 @@ type Options = {
   db: DB;
   projectId: number;
   version: number;
-  config: AiConfig | null;
+  config: GenerationConfig | null;
   generate: Generate;
   actor: string;
 };

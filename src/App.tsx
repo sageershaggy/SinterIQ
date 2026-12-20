@@ -1,3 +1,4 @@
+import { AgyBanner } from './AgyBanner';
 import { useEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties, type FormEvent } from 'react';
 import {
   Archive,
@@ -987,6 +988,9 @@ export default function App({
         <BriefLauncher value={archived ? null : assistant.launcher}>
         <main className="main-content" id="main-content">
           <ViewAsBar />
+          {onProjectView && activeProject?.uses_agy && !archived && (
+            <AgyBanner key={activeProject.id + '-' + effectiveUser.id} projectId={activeProject.id} />
+          )}
           {activeProject && focus && !['pipeline', 'sales', 'leads'].includes(view) && (
             <div className="crm-line" role="status">
               <strong>{focus.label}</strong>

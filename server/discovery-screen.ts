@@ -3,7 +3,7 @@ import { staticInstruction } from './inspection-prompts';
 ﻿import { z } from 'zod';
 import type { DiscoveryCandidate } from '../shared/discovery';
 import type { Rubric } from '../shared/types';
-import type { AiConfig, Generate } from './ai';
+import type { GenerationConfig, Generate } from './ai';
 import { stripPersonal } from './signals';
 
 export interface DiscoveryEvidence {
@@ -70,7 +70,7 @@ function clean(value: string, limit: number) {
 }
 
 export async function screenDiscovery(opts: {
-  config: AiConfig;
+  config: GenerationConfig;
   generate: Generate;
   candidates: DiscoveryCandidate[];
   evidence: Map<string, DiscoveryEvidence>;
@@ -202,7 +202,10 @@ export async function screenDiscovery(opts: {
       };
     }
   }
-  await Promise.all([batch(rows.slice(0, 10)), batch(rows.slice(10))]);
+  if (config.provider === 'agy') {
+    await batch(rows.slice(0, 10));
+    await batch(rows.slice(10));
+  } else await Promise.all([batch(rows.slice(0, 10)), batch(rows.slice(10))]);
   // Check proposed buyers independently. Only show a positive recommendation
   // if a second reading of the evidence supports the specific service.
   const proposed = rows.flatMap(({ id, domain }) => {

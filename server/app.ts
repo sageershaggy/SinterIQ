@@ -1,6 +1,8 @@
+import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
 import { projectSearch, missingTavily } from './project-search';
 import {
   actualModel,
+  contextOf,
   withDeadline,
   bindConfig,
   dispatchContext,
@@ -119,6 +121,7 @@ import {
   qualify,
   type Generate,
   type AiConfig,
+  type GenerationConfig,
 } from './ai';
 import {
   assertProviderBase,
@@ -629,6 +632,7 @@ export function createApp(options: {
   };
   installExtensionStatus(app, db, origin, clock);
   installWorkspaceProfile(app, db);
+  installAgyQuota(app, db);
   requestTelemetry.install(app,()=>{
     const prices=getAiPriceTable(db);
     return (model,input,output)=>computeCostMicros(input,output,model,prices);
@@ -991,8 +995,8 @@ export function createApp(options: {
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
-    getConfig: (id) =>
-      id === undefined
+    getConfig: (id) => {
+      const config = id === undefined
         ? (options.assistantConfig?.() ?? aiConfigForTask(db, secrets, 'assistant'))
         : availableConfig(
             db,
@@ -1002,7 +1006,9 @@ export function createApp(options: {
             'assistant',
             undefined,
             options.assistantConfig,
-          ),
+          );
+      return config?.provider === 'agy' ? null : config;
+    },
     converse: observeAssistantConverse(options.converse ?? createConverse()),
     clock,
   });
@@ -1279,6 +1285,10 @@ export function createApp(options: {
   app.get('/api/projects', (req, res) => {
     const hours = readWorkingHours(db);
     const includeArchived = req.user.role === 'admin' && req.query.include_archived === '1';
+    const viewer = req.viewAs ?? req.user;
+    const agyIds = new Set(
+      agyProjects(db, viewer.role === 'admin' ? undefined : viewer.id).map((p) => p.id),
+    );
     const archiveClause = req.query.archived_only === '1'
       ? ' WHERE p.archived_at IS NOT NULL'
       : includeArchived ? '' : ' WHERE p.archived_at IS NULL';
@@ -1298,6 +1308,7 @@ export function createApp(options: {
         const project = serializeProject(row);
         return {
           ...project,
+          ...(agyIds.has(project.id) && { uses_agy: true }),
           sales_new_count: countSalesNew(db, project.id, options.clock),
           inbox_waiting_count: countInboxWaiting(db, project.id, req.user),
           calls_due_count: countCallsDueToday(db, project.id, req.user, hours, options.clock),
@@ -2708,7 +2719,7 @@ export function createApp(options: {
       }
     });
 
-    async function runCheck(config: AiConfig, usage: ReturnType<typeof qualificationUsage>) {
+    async function runCheck(config: GenerationConfig, usage: ReturnType<typeof qualificationUsage>) {
       const dnaVersion = dnaEvidenceVersion(db, project.id, before.id);
       const { tokens, generate: meteredGenerate } = usage;
       /*
@@ -2997,8 +3008,8 @@ export function createApp(options: {
           db
             .prepare(
               `INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,
-                result_json,evidence_json,provider,model,created_at,created_by,input_tokens,output_tokens)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+                result_json,evidence_json,provider,model,created_at,created_by,input_tokens,output_tokens,funding)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             )
             .run(
               project.id,
@@ -3013,6 +3024,7 @@ export function createApp(options: {
               actor,
               tokens.input_tokens,
               tokens.output_tokens,
+              contextOf(config)?.funding ?? 'workspace',
             ).lastInsertRowid,
         );
         // A run that found no contact must not erase one that is already on the record: the
@@ -4158,6 +4170,7 @@ export function createApp(options: {
     db,
     secrets,
     errorHandler,
+    stopQuotaPoller: options.runJobs !== false ? startQuotaPoller(db) : undefined,
     outreach,
     funnels,
     sendLater,

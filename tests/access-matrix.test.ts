@@ -1119,6 +1119,8 @@ function expected(route: Route, caller: Caller): number[] | undefined {
   const { method, path, key, managerOnly } = route;
   if (publicRoutes.has(key)) return;
   if (caller === 'Anonymous') return [401];
+  // Neither project in this fixture uses agy. View as follows the viewed membership.
+  if (key === 'GET /api/agy/quota') return caller.startsWith('Manager') ? [200] : [403];
   const dnaQuestions = path.startsWith('/api/dna-questions');
   const scoped = path.includes(':projectId') || dnaQuestions;
   if (caller.startsWith('View as')) {
