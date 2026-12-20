@@ -24,7 +24,8 @@ import { notifyProject } from './notifications';
 import { stageSql } from './stages';
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
-import type { AiConfig, Generate } from './ai';
+import { hasWorkspaceAiKey, type AiConfig, type Generate } from './ai';
+import { aiSuspended, fundingMode } from './funding';
 import {
   DNA_REFRESH_ASSUMPTIONS,
   DNA_REFRESH_BOUNDS,
@@ -733,7 +734,13 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
   }
 
   function hasAiProvider(id?: number): boolean {
-    if (id === undefined) return activeProjectIds().some((projectId) => hasAiProvider(projectId));
+    if (id === undefined) {
+      const ids = activeProjectIds();
+      if (ids.length) return ids.some((projectId) => hasAiProvider(projectId));
+      return (
+        fundingMode() === 'workspace' && !aiSuspended() && (!!deps.hasFakeAi || hasWorkspaceAiKey(db))
+      );
+    }
     const config = deps.getAiConfig(id);
     return !!config && (config.source !== 'unconfigured' || !!deps.hasFakeAi);
   }

@@ -737,6 +737,7 @@ export function installDiscovery(
           }),
         approval,
         pageCount,
+        () => pages,
       );
       requestsUsed += pageCount(hits);
       places.push(...hits);

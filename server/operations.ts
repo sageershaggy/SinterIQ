@@ -1,4 +1,4 @@
-import { beforeAttempt } from './ai-dispatch';
+import { beforeAttempt, beforeWorkspaceOnlyAttempt } from './ai-dispatch';
 import { context, createContextKey, trace, SpanKind, SpanStatusCode } from '@opentelemetry/api';
 import type { AiConfig, Generate, GenerateOptions } from './ai';
 import type { TavilySearchFn } from './tavily';
@@ -324,7 +324,7 @@ export function traceWebSearch(search: WebSearch): WebSearch {
     observe(
       { operation: 'Web search', provider: 'openrouter', ai: true, feature: 'research' },
       () => {
-        beforeAttempt(params.dispatch);
+        beforeWorkspaceOnlyAttempt(params.dispatch);
         return search(params);
       },
       (hits) => ({ result: hits?.map((h) => ({ domain: new URL(h.url).hostname })) }),
@@ -341,7 +341,7 @@ export function traceDecisions(decide: typeof createDecision): typeof createDeci
     return observe(
       details,
       async () => {
-        beforeAttempt(params.dispatch);
+        beforeWorkspaceOnlyAttempt(params.dispatch);
         const result = await decide(params);
         details.model = result.model;
         return result;

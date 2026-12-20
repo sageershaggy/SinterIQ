@@ -125,8 +125,8 @@ export async function searchGooglePlaces(
     };
     if (pageToken) payload.pageToken = pageToken;
 
-    params.onPage?.();
     beforeAttempt(params.dispatch);
+    params.onPage?.();
     const response = await request(PLACES_SEARCH_URL, {
       method: 'POST',
       headers: {

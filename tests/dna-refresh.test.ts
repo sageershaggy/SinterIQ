@@ -433,6 +433,27 @@ test('2. owner decision defaults: disabled by default, 25/day, 2M tokens/month, 
   assert.equal(h.aiCalls.length, 0);
 });
 
+test('DNA refresh reports workspace readiness with no active projects', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-empty-dna-'));
+  const { db, secrets, dnaRefresh } = createApp({ dataDir, runJobs: false });
+  t.after(() => {
+    delete process.env.IMT_FUNDING_MODE;
+    delete process.env.IMT_AI_SUSPENDED;
+    db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  setDnaSettings(db, { dna_refresh_enabled: true }, 'Manager');
+  assert.equal(dnaRefresh.getSettingsStatus().pause_reason, 'no ai provider');
+  db.prepare("INSERT INTO settings(key,value) VALUES('api_key',?)").run(secrets.encrypt('test-key'));
+  assert.equal(dnaRefresh.getSettingsStatus().paused, false);
+  assert.deepEqual(await dnaRefresh.runDue(DUBAI_23_00), { checked: 0, paused: '' });
+  process.env.IMT_AI_SUSPENDED = '1';
+  assert.equal(dnaRefresh.getSettingsStatus().pause_reason, 'no ai provider');
+  delete process.env.IMT_AI_SUSPENDED;
+  process.env.IMT_FUNDING_MODE = 'strict';
+  assert.equal(dnaRefresh.getSettingsStatus().pause_reason, 'no ai provider');
+});
+
 test('3. due selection: cadence by score band, exclusions, ordering and batch limit', (t) => {
   const h = createHarness(t);
   setDnaSettings(h.db, { dna_refresh_enabled: true, dna_batch: 3 }, h.manager.name);

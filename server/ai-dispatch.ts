@@ -107,16 +107,12 @@ function snapshot(
         ].map((k) => process.env[k]),
       ]
     : null;
-  const funding =
-    op === 'assistant' || op === 'search'
-      ? inHouse
-        ? 'workspace'
-        : 'project'
-      : source === 'project_key'
-        ? 'project'
-        : source === 'agy'
-          ? 'agy'
-          : 'workspace';
+  let funding: DispatchContext['funding'] = 'workspace';
+  if (op === 'assistant' || op === 'search') funding = inHouse ? 'workspace' : 'project';
+  else if (op !== 'decisions') {
+    if (source === 'project_key') funding = 'project';
+    if (source === 'agy') funding = 'agy';
+  }
   return {
     db,
     projectId,
@@ -160,6 +156,11 @@ export function guardDispatch(db: DB, ctx: DispatchContext) {
 export function beforeAttempt(ctx?: DispatchContext) {
   if (ctx) guardDispatch(ctx.db, ctx);
   else if (fundingMode() === 'strict' || aiSuspended()) throw new AiUnavailable('not_allowed');
+}
+export function beforeWorkspaceOnlyAttempt(ctx?: DispatchContext) {
+  beforeAttempt(ctx);
+  if (ctx && ctx.op !== 'diagnostic' && (!ctx.inHouse || ctx.source !== 'workspace_key'))
+    throw new AiUnavailable('not_allowed', 'OpenRouter is unavailable for this project.');
 }
 
 // Keep the DB and dispatch identity out of serializable provider inputs.

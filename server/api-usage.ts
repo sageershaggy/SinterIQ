@@ -11,6 +11,7 @@ import { assertCanAdd, searchLimit, searchRemaining } from './limits';
 import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
 import { HttpError } from './validation';
+import { AiUnavailable } from './ai-dispatch';
 
 /**
  * Tracks monthly consumption of external discovery & search APIs (Tavily, Google Places,
@@ -206,6 +207,7 @@ export async function withApiReservation<T>(
   run: () => Promise<T>,
   approval?: { executionId: string; checkPrice: () => void },
   actualUnits?: (result: T) => number,
+  attemptedUnits?: () => number,
 ): Promise<T> {
   const units = event.units ?? 1;
   const id = db
@@ -220,11 +222,17 @@ export async function withApiReservation<T>(
     const result = await run();
     if (actualUnits) charged = Math.max(1, Math.min(units, actualUnits(result)));
     return result;
+  } catch (error) {
+    // Only guard refusals prove that the next request never left the server.
+    if (error instanceof AiUnavailable) charged = Math.min(units, attemptedUnits?.() ?? 0);
+    throw error;
   } finally {
-    db.prepare('UPDATE api_usage_events SET pending=0, units=? WHERE id=? AND pending=1').run(
-      charged,
-      id,
-    );
+    if (charged === 0) db.prepare('DELETE FROM api_usage_events WHERE id=? AND pending=1').run(id);
+    else
+      db.prepare('UPDATE api_usage_events SET pending=0, units=? WHERE id=? AND pending=1').run(
+        charged,
+        id,
+      );
   }
 }
 

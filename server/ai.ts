@@ -96,12 +96,20 @@ export function aiProviderIdentity(db: DB) {
   return { provider, preset, base_url };
 }
 
+function environmentKey(provider: AiConfig['provider']) {
+  return provider === 'gemini'
+    ? process.env.GEMINI_API_KEY
+    : process.env.LLM_API_KEY || process.env.OPENAI_API_KEY;
+}
+
+export function hasWorkspaceAiKey(db: DB): boolean {
+  const { saved, provider } = readAiSettings(db);
+  return Boolean(saved.api_key || environmentKey(provider));
+}
+
 export function getAiConfig(db: DB, secrets: Secrets): AiConfig {
   const { saved, provider, preset, base_url } = readAiSettings(db);
-  const fallback =
-    provider === 'gemini'
-      ? process.env.GEMINI_API_KEY
-      : process.env.LLM_API_KEY || process.env.OPENAI_API_KEY;
+  const fallback = environmentKey(provider);
   return {
     provider,
     preset,

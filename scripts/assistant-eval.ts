@@ -1584,7 +1584,12 @@ export async function evaluate(
     if (aiSuspended()) throw new AiUnavailable('not_allowed');
     const selected = selectedProject.get(config);
     if (selected) {
-      const live = localConfig(selected.dir, selected.uid);
+      let live: AiConfig;
+      try {
+        live = localConfig(selected.dir, selected.uid);
+      } catch {
+        throw new AiUnavailable('settings_changed');
+      }
       if (
         selectedProject.get(live)?.revision !== selected.revision ||
         live.api_key !== candidate.api_key ||

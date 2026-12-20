@@ -1,4 +1,4 @@
-import { beforeAttempt, type DispatchContext } from './ai-dispatch';
+import { beforeWorkspaceOnlyAttempt, type DispatchContext } from './ai-dispatch';
 import { traceProviderUsage } from './operations';
 import { z } from 'zod';
 import { HttpError, providerConnectionError, providerErrorCode, providerFailure } from './validation';
@@ -69,7 +69,7 @@ export async function createDecision(options: {
   if (!apiKey) throw new HttpError(400, 'Enter an OpenRouter API key to use Jev decisions.');
   const model = (options.model || DEFAULT_JEV_MODEL).trim() || DEFAULT_JEV_MODEL;
   const start = Date.now();
-  beforeAttempt(options.dispatch);
+  beforeWorkspaceOnlyAttempt(options.dispatch);
   const response = await publicRequest(OPENROUTER_DECISIONS, {
     method: 'POST',
     timeout: 30000,

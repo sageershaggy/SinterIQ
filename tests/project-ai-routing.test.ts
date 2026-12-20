@@ -8,9 +8,12 @@ import { createApp } from '../server/app';
 import { hash, now } from '../server/database';
 import { saveProjectAi } from '../server/project-ai';
 import { resolveProjectAi, routeForDispatch } from '../server/ai-task-config';
-import { AiUnavailable } from '../server/ai-dispatch';
+import { AiUnavailable, dispatchContext, jobToken } from '../server/ai-dispatch';
+import { traceDecisions, traceWebSearch } from '../server/operations';
+import { createWebSearch } from '../server/web-search';
+import { searchGooglePlaces, type GooglePlacesSearchFn } from '../server/google-places';
 import { meteredGenerate } from '../server/ai-cost';
-import { getMonthlyUsage, recordApiUsage, setMonthlyCap } from '../server/api-usage';
+import { getMonthlyUsage, recordApiUsage, setMonthlyCap, withApiReservation } from '../server/api-usage';
 import { reserve, settle, usedThisMonth } from '../server/assistant/budget';
 import { configKey } from '../server/assistant/settings';
 import { localConfig, evaluate, paidOptions } from '../scripts/assistant-eval';
@@ -32,7 +35,7 @@ const chat = {
   context: { view: 'leads', company_id: null },
   tz: 'UTC',
 };
-function fixture(t: TestContext) {
+function fixture(t: TestContext, googlePlacesSearch?: GooglePlacesSearchFn) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-client-'));
   Object.assign(process.env, {
     IMT_FUNDING_MODE: 'strict',
@@ -71,7 +74,7 @@ function fixture(t: TestContext) {
       };
     },
     tavilySearch: async (p) => record(p.apiKey),
-    googlePlacesSearch: async (p) => record(p.apiKey),
+    googlePlacesSearch: googlePlacesSearch ?? (async (p) => record(p.apiKey)),
     createDecision: async (p) => {
       record(p.apiKey);
       throw Error('Unexpected Jev');
@@ -204,6 +207,82 @@ test('keyless client previews, impact, onboarding and Assistant return status an
   assert.deepEqual(sent, []);
 });
 
+test('OpenRouter search and decisions refuse client and in-house project keys before dispatch', async (t) => {
+  const { db, uid } = fixture(t);
+  process.env.IMT_INHOUSE_PROJECTS = [uid(2), uid(4)].join(',');
+  const unexpected = async () => assert.fail('Unexpected provider call');
+  const search = createWebSearch(unexpected);
+  const traced = traceWebSearch(unexpected);
+  const decide = traceDecisions(unexpected);
+  for (const id of [1, 2]) {
+    const input = { dispatch: dispatchContext(db, id, 'search'), apiKey: 'fake', query: 'pumps' };
+    await assert.rejects(search(input), { code: 'not_allowed' });
+    await assert.rejects(traced(input), { code: 'not_allowed' });
+    const dispatch = dispatchContext(db, id, 'decisions');
+    assert.equal(dispatch.funding, 'workspace');
+    await assert.rejects(decide({ dispatch, apiKey: 'fake', state: '', questions: {} }), {
+      code: 'not_allowed',
+    });
+  }
+  const allowed = traceWebSearch(async () => []);
+  for (const dispatch of [dispatchContext(db, 4, 'search'), dispatchContext(db, null, 'diagnostic')])
+    assert.deepEqual(await allowed({ dispatch, apiKey: 'fake', query: 'pumps' }), []);
+});
+
+test('search reservations release unsent requests and charge only attempted Places pages', async (t) => {
+  let requests = 0;
+  t.after(() => { delete process.env.IMT_AI_SUSPENDED; });
+  const { db, post } = fixture(t, (params) =>
+    searchGooglePlaces(params, async (url) => {
+      requests++;
+      process.env.IMT_AI_SUSPENDED = '1';
+      return { url, status: 200, contentType: 'application/json', text: '{"nextPageToken":"more"}' };
+    }),
+  );
+  const token = jobToken();
+  const dispatch = dispatchContext(db, 4, 'search', token);
+  token.cancelled = true;
+  const event = { provider: 'openrouter_web', action: 'discovery', projectId: 4 } as const;
+  await assert.rejects(
+    withApiReservation(db, event, () =>
+      traceWebSearch(async () => assert.fail('Cancelled'))({ dispatch, apiKey: 'fake', query: 'pumps' }),
+    ),
+    { code: 'cancelled' },
+  );
+  assert.equal(db.prepare('SELECT count(*) FROM api_usage_events').pluck().get(), 0);
+  await post(1, 'leads/discover')
+    .send({ ...discovery, mode: 'website_design', max_results: 60 })
+    .expect(409);
+  assert.equal(requests, 1);
+  assert.deepEqual(
+    db.prepare('SELECT funding, units, pending FROM api_usage_events WHERE project_id=1').all(),
+    [{ funding: 'project', units: 1, pending: 0 }],
+  );
+});
+
+test('unavailable discovery status keeps the in-house and client search ledgers separate', async (t) => {
+  const { db, get } = fixture(t);
+  setMonthlyCap(db, 'tavily', 10);
+  recordApiUsage(db, { provider: 'tavily', action: 'test', units: 3 });
+  recordApiUsage(db, { provider: 'tavily', action: 'test', funding: 'project', projectId: 1 });
+  const check = async () => {
+    for (const [id, used, cap] of [[4, 3, 10], [1, 1, 0]]) {
+      const { body } = await get(`projects/${id}/leads/discover/status`).expect(200);
+      assert.equal(body.tavily.configured, false);
+      assert.equal(body.tavily.usage.used, used);
+      assert.equal(body.tavily.usage.cap, cap);
+    }
+  };
+  process.env.IMT_AI_SUSPENDED = '1';
+  try {
+    await check();
+  } finally {
+    delete process.env.IMT_AI_SUSPENDED;
+  }
+  db.prepare('UPDATE projects SET archived_at=? WHERE id IN (1,4)').run(now());
+  await check();
+});
+
 test('client discovery and research ignore full workspace caps, never use OpenRouter and isolate usage', async (t) => {
   const { db, secrets, post, sent } = fixture(t);
   for (const provider of ['tavily', 'google_places'] as const) {
@@ -303,6 +382,38 @@ test('strict eval selects only the bound UID, refuses missing keys and restores 
   });
   assert.deepEqual([...sent], [client(1)]);
   assert.equal(process.env.IMT_FUNDING_MODE, 'strict');
+});
+
+test('archiving the selected project during eval refuses the turn without charging usage', async (t) => {
+  const { db, dataDir, uid } = fixture(t);
+  const config = localConfig(dataDir, uid(1));
+  const args = [
+    '--paid', '--price-in=1', '--price-out=1', '--max-usd=1',
+    '--base-url=' + config.base_url, '--model=' + config.model, '--project', uid(1),
+  ];
+  let checked = false;
+  await evaluate(
+    args,
+    config,
+    async () => assert.fail('Archived project reached the provider'),
+    async (ctx, body) => {
+      if (checked) return null;
+      db.prepare('UPDATE projects SET archived_at=? WHERE id=1').run(now());
+      const response = await request(ctx.app)
+        .post(`/api/projects/${ctx.project}/assistant/messages`)
+        .set('Cookie', 'innovista_session=' + ctx.token)
+        .set('X-CSRF-Token', ctx.csrf)
+        .set('X-Requested-With', 'Innovista')
+        .send(body)
+        .expect(409);
+      assert.equal(response.body.error, new AiUnavailable('settings_changed').message);
+      assert.deepEqual(ctx.db.prepare('SELECT used FROM assistant_budget').all(), [{ used: 0 }]);
+      assert.equal(ctx.db.prepare('SELECT count(*) FROM ai_usage_events').pluck().get(), 0);
+      checked = true;
+      return null;
+    },
+  );
+  assert.ok(checked);
 });
 
 test('client signal web pulls and Jev import fallback stay scoped to the project', async (t) => {
