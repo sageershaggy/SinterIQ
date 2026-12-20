@@ -241,7 +241,7 @@ test('search reservations release unsent requests and charge only attempted Plac
   );
   const token = jobToken();
   const dispatch = dispatchContext(db, 4, 'search', token);
-  token.cancelled = true;
+  token.cancel();
   const event = { provider: 'openrouter_web', action: 'discovery', projectId: 4 } as const;
   await assert.rejects(
     withApiReservation(db, event, () =>

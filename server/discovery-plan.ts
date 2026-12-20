@@ -1,5 +1,5 @@
-import { AiUnavailable } from './ai-dispatch';
-import { actualModel, contextOf } from './ai-dispatch';
+import { actualModel, AiUnavailable } from './ai-dispatch';
+import { requireApiConfig, type ProjectAiResolution } from './ai-task-config';
 import { staticInstruction } from './inspection-prompts';
 import { now, type DB } from './database';
 import { meteredGenerate } from './ai-cost';
@@ -12,7 +12,7 @@ import {
   type PlannedQuery,
 } from '../shared/discovery';
 import type { Rubric } from '../shared/types';
-import type { AiConfig, Generate } from './ai';
+import type { Generate } from './ai';
 import { stripPersonal } from './signals';
 import { HttpError } from './validation';
 
@@ -48,7 +48,7 @@ type Options = {
   db: DB;
   projectId: number;
   version: number;
-  config: AiConfig | null;
+  resolution: ProjectAiResolution;
   generate: Generate;
   actor: string;
 };
@@ -70,7 +70,7 @@ export function ensureTemplates(options: Options): Promise<Template[]> {
     '/' +
     version +
     '/' +
-    (options.config ? contextOf(options.config)?.fingerprint : 'off');
+    (options.resolution.ok ? options.resolution.route.fingerprint : 'off');
   let jobs = pending.get(db);
   if (!jobs) pending.set(db, (jobs = new Map()));
   const running = jobs.get(key);
@@ -84,7 +84,7 @@ async function loadTemplates({
   db,
   projectId,
   version,
-  config,
+  resolution,
   generate: provider,
   actor,
 }: Options) {
@@ -95,7 +95,7 @@ async function loadTemplates({
     .pluck()
     .get(projectId, version) as string | undefined;
   if (saved) return JSON.parse(saved) as Template[];
-  if (!config) throw new HttpError(409, 'Configure AI to generate search templates.');
+  const config = requireApiConfig(resolution);
   const snapshot = db
     .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
     .pluck()

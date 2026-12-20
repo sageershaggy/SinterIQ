@@ -145,8 +145,7 @@ export async function screenDiscovery(opts: {
       if (parsed.success) results = parsed.data.results;
     } catch (error) {
       if (error instanceof AiUnavailable) {
-        const token = contextOf(config)?.jobToken;
-        if (token) token.cancelled = true;
+        contextOf(config)?.jobToken?.cancel();
         throw error;
       }
       // Never expose a provider error or treat unavailable screening as buyer evidence.
@@ -202,7 +201,12 @@ export async function screenDiscovery(opts: {
       };
     }
   }
-  await Promise.all([batch(rows.slice(0, 10)), batch(rows.slice(10))]);
+  const batches = [rows.slice(0, 10), rows.slice(10)];
+  if (contextOf(config)?.source === 'agy') {
+    for (const companies of batches) await batch(companies);
+  } else {
+    await Promise.all(batches.map(batch));
+  }
   // Check proposed buyers independently. Only show a positive recommendation
   // if a second reading of the evidence supports the specific service.
   const proposed = rows.flatMap(({ id, domain }) => {
@@ -233,8 +237,7 @@ Judge recency against today. Reject launch dates over six months in the past. A 
       if (parsed.success) checks = parsed.data;
     } catch (error) {
       if (error instanceof AiUnavailable) {
-        const token = contextOf(config)?.jobToken;
-        if (token) token.cancelled = true;
+        contextOf(config)?.jobToken?.cancel();
         throw error;
       }
       // An unavailable reviewer cannot confirm a recommendation.

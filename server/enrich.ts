@@ -803,7 +803,8 @@ export async function researchMissing(options: {
         return null;
       }
       return candidate;
-    } catch {
+    } catch (error) {
+      if (error instanceof AiUnavailable) throw error;
       // A candidate that cannot be fetched is simply not evidence of anything.
       outcome.notes.push(domain + ' could not be read.');
       return null;
@@ -900,7 +901,8 @@ export async function researchMissing(options: {
         'A page on ' + host + ' names the person in this record, so ' + host + ' was taken as their employer’s website.',
       );
       return root;
-    } catch {
+    } catch (error) {
+      if (error instanceof AiUnavailable) throw error;
       outcome.notes.push(host + ' could not be read.');
       return null;
     }
@@ -925,6 +927,7 @@ export async function researchMissing(options: {
       try {
         page = await fetchPage(lead.website);
       } catch (error) {
+        if (error instanceof AiUnavailable) throw error;
         outcome.notes.push(
           'The saved website could not be read: ' +
             (error instanceof Error ? error.message : 'the request failed') +

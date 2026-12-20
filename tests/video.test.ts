@@ -139,9 +139,10 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   await bda('post', v + '/script', {}).expect(409);
   db.prepare('UPDATE leads SET score=85 WHERE project_id=? AND id=?').run(project, id);
   await sales('post', v + '/script', {}).expect(403);
-  const template = await bda('post', v + '/script', {});
-  assert.equal(template.status, 201, template.text);
-  assert.equal(template.body.video.script_source, 'TEMPLATE');
+  await bda('post', v + '/script', {}).expect(409, {
+    error: 'Configure an AI provider in Settings first.',
+  });
+  assert.equal(db.prepare('SELECT count(*) FROM lead_videos').pluck().get(), 0);
   assert.equal(prompts.length, 0);
   db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('api_key',?)").run(
     secrets.encrypt('offline-test'),

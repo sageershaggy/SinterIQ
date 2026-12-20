@@ -1,4 +1,4 @@
-import { guardConfig } from '../ai-dispatch';
+import { AiUnavailable, guardConfig } from '../ai-dispatch';
 import { z } from 'zod';
 import type { AiConfig } from '../ai';
 import { assertSafeModel } from '../ai-model';
@@ -242,6 +242,7 @@ async function post(
       timeout: 60_000,
     });
   } catch (error) {
+    if (error instanceof AiUnavailable) throw error;
     const timedOut =
       (error instanceof HttpError && error.status === 504) ||
       (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||

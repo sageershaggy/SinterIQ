@@ -257,7 +257,8 @@ export function installQuickDecisions(
     try {
       const page = await readWebsite(lead.website);
       return page.content ? { url: page.url, text: page.content } : null;
-    } catch {
+    } catch (error) {
+      if (error instanceof AiUnavailable) throw error;
       return null;
     }
   }
@@ -290,6 +291,8 @@ export function installQuickDecisions(
       state,
       questions: ruleQuestions(rubric),
     });
+    // A sibling may have stopped the batch while this request was in flight.
+    guardDispatch(db, dispatch);
     const read = readAnswers(rubric, result.answers);
     const decision: QuickDecision = {
       ...read,
@@ -355,7 +358,7 @@ export function installQuickDecisions(
           });
         } catch (error) {
           if (error instanceof AiUnavailable) {
-            connection.dispatch.jobToken!.cancelled = true;
+            connection.dispatch.jobToken!.cancel();
             throw error;
           }
           results.push({
@@ -428,7 +431,7 @@ export function installQuickDecisions(
             break;
           } catch (error) {
             if (error instanceof AiUnavailable) {
-              dispatch.jobToken!.cancelled = true;
+              dispatch.jobToken!.cancel();
               throw error;
             }
             results[index] = { verdict: 'UNCLEAR', reason: notScreened, rule: '' };

@@ -2,6 +2,7 @@ import { projectSearch, missingTavily } from './project-search';
 import {
   actualModel,
   fundingOf,
+  checkQualificationResult,
   withDeadline,
   bindConfig,
   dispatchContext,
@@ -13,6 +14,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import {
   aiConfigForTask,
   availableConfig,
+  optionalApiConfig,
   projectConfig,
   registerGenerationFixture,
   qualificationModelHint,
@@ -1188,42 +1190,20 @@ export function createApp(options: {
       busy.add(key);
       const started = Date.now();
       workStages.set(key, { stage: 'start', since: started, done: [] });
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      // The slot is released when the work settles — so work that never settles held it for
-      // ever. Three of those and the pool was shut permanently: every later request got "Three
-      // analyses are already running" until someone restarted the container, with nothing in
-      // the log to say why. Per-request timeouts did not cover it, because a request is only
-      // one step of a qualification (research, crawl, then the model).
-      //
-      // So the slot itself carries a deadline. Whatever hangs underneath, the slot comes back.
       try {
-        // Inside the try: work() that throws synchronously must still release the slot, which is
-        // the very failure this pool exists to prevent.
-        const running = withDeadline(started + deadlineMs, work);
-        // Past the deadline nothing awaits `running` any more, and an unhandled rejection from it
-        // would take the process down. The outcome is already reported, so it is swallowed here.
-        running.catch(() => {});
-        return await Promise.race([
-          running,
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
-              const held = Math.round((Date.now() - started) / 1000);
-              console.error(
-                '[pool] Reclaimed a slot held ' + held + 's by ' + key + describeStage(key),
-              );
-              reject(
-                new HttpError(
-                  504,
-                  'This took longer than ' +
-                    Math.round(deadlineMs / 60000) +
-                    ' minutes and was abandoned so other work can continue. Nothing was saved — please retry.',
-                ),
-              );
-            }, deadlineMs);
-          }),
-        ]);
+        return await withDeadline(deadlineMs, work, () => {
+          const held = Math.round((Date.now() - started) / 1000);
+          console.error(
+            '[pool] Reclaimed a slot held ' + held + 's by ' + key + describeStage(key),
+          );
+          throw new HttpError(
+            504,
+            'This took longer than ' +
+              Math.round(deadlineMs / 60000) +
+              ' minutes and was abandoned so other work can continue. Nothing was saved — please retry.',
+          );
+        });
       } finally {
-        clearTimeout(timer);
         busy.delete(key);
         workStages.delete(key);
       }
@@ -1769,14 +1749,15 @@ export function createApp(options: {
       // Publication is complete. A failed generation can be retried explicitly in Discover.
       void Promise.resolve()
         .then(() => {
-          const config = availableConfig(db, secrets, 'screening', project.id, 'discovery');
+          const resolution = resolveProjectAi(db, secrets, 'screening', project.id, 'discovery');
+          const config = optionalApiConfig(resolution);
           if (config && config.source !== 'unconfigured')
             return ensureTemplates({
               db,
               projectId: project.id,
               version,
               actor: req.user.name,
-              config,
+              resolution,
               generate: callAi,
             });
         })
@@ -2696,19 +2677,20 @@ export function createApp(options: {
       .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
       .get(project.id, project.active_version) as { snapshot_json: string };
     const snapshot = JSON.parse(version.snapshot_json) as TrainingSnapshot;
+    let usage: ReturnType<typeof qualificationUsage> | undefined;
     return single('lead:' + before.id, async () => {
       requireQualificationBudget(db, project.id);
       const config = projectConfig(db, secrets, 'qualification', project.id, 'qualification');
       requireQualificationPrice(db, config, !!pricing);
       const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
-      const usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
+      usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
       if (starter) reserveCompanyCheck(db, starter);
-      try {
-        return await runCheck(config, usage);
-      } catch (error) {
-        usage.settle(false);
-        throw error;
-      }
+      return runCheck(config, usage);
+    }).catch((error) => {
+      // The pool can abandon a call that never returns. Keep usage from earlier
+      // calls immediately. Late reports are counted separately after settlement.
+      usage?.settle(false);
+      throw error;
     });
 
     async function runCheck(config: AiConfig, usage: ReturnType<typeof qualificationUsage>) {
@@ -2728,9 +2710,8 @@ export function createApp(options: {
        *
        * So research is given a share of the time and no more. Past it, qualification goes ahead
        * on the record as it stands and says that research ran out of time, which is a fair
-       * account: research adds evidence, it is not the judgement. The pass itself is left to
-       * finish in the background — its writes are transactional and additive — so the next run
-       * on this lead starts from what it found.
+       * account: research adds evidence, it is not the judgement. A call already in
+       * flight may finish, but the expired pass cannot dispatch another one.
        */
       // Only this pass's own write may change the starting version. A second review
       // can have the same status and timestamp, so also track the append-only review ID.
@@ -2757,21 +2738,17 @@ export function createApp(options: {
       }
       const stageKey = 'lead:' + before.id;
       markStage(stageKey, 'research');
-      const researched = await Promise.race([
-        leadResearch
-          .beforeQualification({
+      const researched = await withDeadline(
+        options.researchDeadlineMs ?? 5 * 60_000,
+        async () => ({
+          outcome: await leadResearch.beforeQualification({
             project, lead: before, actor, config, generate: meteredGenerate, dnaCollected,
             beforeWrite: assertVersion,
-          })
-          .then((outcome) => ({ outcome, ranOut: false })),
-        new Promise<{ outcome: null; ranOut: true }>((resolve) => {
-          const timer = setTimeout(
-            () => resolve({ outcome: null, ranOut: true }),
-            options.researchDeadlineMs ?? 5 * 60_000,
-          );
-          timer.unref?.();
+          }),
+          ranOut: false,
         }),
-      ]);
+        () => ({ outcome: null, ranOut: true }),
+      );
       const { research, facts, opportunities, pages } = researched.outcome ?? {
         research: null,
         facts: [],
@@ -2975,6 +2952,7 @@ export function createApp(options: {
         if (dnaVersion !== dnaEvidenceVersion(db, project.id, lead.id))
           throw new HttpError(409, 'Company DNA changed during this check. Run qualification again to include the new evidence.');
         assertVersion(currentLead, lead);
+        checkQualificationResult(db, project.id);
         const currentPosts = signalEvidence(db, project.id, lead.id);
         if (
           current.revision !== project.revision ||
@@ -3141,7 +3119,7 @@ export function createApp(options: {
         return metered(config, system, input, genOpts);
       };
     },
-    getAiConfig: (id, token) => availableConfig(db, secrets, 'dna', id, 'dna', token),
+    resolveProjectAi: (id, token) => resolveProjectAi(db, secrets, 'dna', id, 'dna', token),
     hasFakeAi: Boolean(options.generate),
     fetchPage: readWebsite,
     fetchText: options.fetchText,
@@ -3186,7 +3164,7 @@ export function createApp(options: {
     getProject,
     qualifyLead: (project, id, actor, starter, pricing) =>
       qualifyLead(project, id, actor, undefined, starter, pricing),
-    config: (id) => availableConfig(db, secrets, 'qualification', id, 'qualification'),
+    resolveProjectAi: (id) => resolveProjectAi(db, secrets, 'qualification', id, 'qualification'),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,
     haltPollMs: options.haltPollMs,
@@ -3217,7 +3195,7 @@ export function createApp(options: {
     limit: upworkPullLimit,
   });
   const discovery = installDiscovery(app, {
-    screeningConfig: (id) => availableConfig(db, secrets, 'screening', id, 'discovery'),
+    resolveProjectAi: (id) => resolveProjectAi(db, secrets, 'screening', id, 'discovery'),
     generate: callAi,
     db,
     secrets,

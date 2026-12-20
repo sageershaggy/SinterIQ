@@ -33,19 +33,60 @@ const statuses = {
   cancelled: 409,
   input_too_large: 413,
 };
+function unavailableMessage(code: keyof typeof statuses, resetsAt?: string) {
+  switch (code) {
+    case 'no_project_key': return "Add this project's AI key in Project settings.";
+    case 'settings_changed': return "This project's AI settings changed. Confirm the job again.";
+    case 'not_allowed': return 'AI is unavailable for this operation.';
+    case 'signed_out': return 'agy is signed out. The owner signs it in again on the server.';
+    case 'quota_exhausted': return 'The agy limit is reached' + (resetsAt ? ' until ' + resetsAt : '') + '.';
+    case 'quota_reserved': return 'agy is paused' + (resetsAt ? ' until ' + resetsAt : '') + ' to keep quota for other tools.';
+    case 'quota_unknown': return 'agy usage could not be checked; try again shortly.';
+    case 'busy': return 'agy is busy; try again in a minute.';
+    case 'unreachable': return 'The agy service is not reachable.';
+    case 'agy_failed': return 'The agy request failed.';
+    case 'timeout': return 'AI request timed out.';
+    case 'cancelled': return 'AI request cancelled.';
+    case 'input_too_large': return 'The input is too large for this AI request.';
+  }
+}
 export class AiUnavailable extends HttpError {
   constructor(
     public code: keyof typeof statuses,
-    message = 'AI settings changed. Start again.',
+    message?: string,
     public resetsAt?: string,
   ) {
-    super(statuses[code], message);
+    super(statuses[code], message ?? unavailableMessage(code, resetsAt));
   }
 }
-export function jobToken(deadline = Infinity, running = () => true) {
-  return { deadline, running, cancelled: false };
+export interface JobToken {
+  deadline: number;
+  running: () => boolean;
+  parent?: JobToken;
+  signal: AbortSignal;
+  readonly cancelled: boolean;
+  cancel(): void;
+  expire(): AiUnavailable;
 }
-export type JobToken = ReturnType<typeof jobToken>;
+export function jobToken(deadline = Infinity, running = () => true, parent?: JobToken): JobToken {
+  const controller = new AbortController();
+  const signal = parent ? AbortSignal.any([parent.signal, controller.signal]) : controller.signal;
+  return {
+    deadline,
+    running,
+    parent,
+    signal,
+    get cancelled() {
+      return signal.aborted;
+    },
+    cancel: () => controller.abort(),
+    expire() {
+      const error = new AiUnavailable('timeout');
+      controller.abort(error);
+      return error;
+    },
+  };
+}
 export interface DispatchContext {
   db: DB;
   projectId: number | null;
@@ -57,11 +98,42 @@ export interface DispatchContext {
   funding: AiFunding;
   inHouse: boolean;
 }
-const poolDeadline = new AsyncLocalStorage<number>();
-export function withDeadline<T>(end: number, work: () => T) {
-  return poolDeadline.run(end, work);
-}
 const pinned = new AsyncLocalStorage<DispatchContext>();
+const activeToken = new AsyncLocalStorage<JobToken>();
+
+// A research deadline cancels only research. Its parent pool and the persisted
+// job can still cancel all of its work, including calls waiting for admission.
+export async function withDeadline<T, U>(ms: number, work: () => Promise<T>, expired: () => U) {
+  const parent = activeToken.getStore() ?? pinned.getStore()?.jobToken;
+  const token = jobToken(
+    Math.min(Date.now() + ms, parent?.deadline ?? Infinity),
+    parent?.running,
+    parent,
+  );
+  let timer: NodeJS.Timeout | undefined;
+  let stop: () => void = () => {};
+  try {
+    if (parent?.cancelled) throw new AiUnavailable('cancelled');
+    const timeout = new Promise<never>((_, reject) => {
+      stop = () => reject(new AiUnavailable('cancelled'));
+      parent?.signal.addEventListener('abort', stop, { once: true });
+      timer = setTimeout(() => reject(token.expire()), ms);
+      // The pool timer may be the only live handle for a background job.
+      // An abandoned research pass must not keep the process alive.
+      if (activeToken.getStore()) timer.unref();
+    });
+    return await Promise.race([activeToken.run(token, work), timeout]);
+  } catch (error) {
+    // Synchronous work can hit the guard before the timer fires. Handle our
+    // own expiry identically in either order. Provider timeouts still stop jobs.
+    if (error instanceof AiUnavailable && error === token.signal.reason) return expired();
+    if (error instanceof AiUnavailable) token.cancel();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    parent?.signal.removeEventListener('abort', stop);
+  }
+}
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 // One identity covers all task models, including mixed DNA/research/qualification jobs.
@@ -128,7 +200,7 @@ function snapshot(
 }
 export function dispatchContext(db: DB, id: number | null, op: DispatchOp, token?: JobToken) {
   const parent = pinned.getStore();
-  const ctx = snapshot(db, id, op, token ?? parent?.jobToken);
+  const ctx = snapshot(db, id, op, token ?? activeToken.getStore() ?? parent?.jobToken);
   if (
     parent &&
     parent.db === db &&
@@ -141,15 +213,25 @@ export function withDispatch<T>(ctx: DispatchContext, run: () => T) {
   guardDispatch(ctx.db, ctx);
   return pinned.run(ctx, run);
 }
+// Before saving the final judgement, allow a human stop to finish its current
+// lead, but discard a reply abandoned by the pool or from a superseded route.
+export function checkQualificationResult(db: DB, projectId: number) {
+  const { jobToken: token } = dispatchContext(db, projectId, 'qualification');
+  if (token && Date.now() >= token.deadline) throw token.expire();
+  if (token?.cancelled) throw new AiUnavailable('cancelled');
+}
 export function guardDispatch(db: DB, ctx: DispatchContext) {
   if (!ctx || ctx.db !== db) throw new AiUnavailable('not_allowed');
-  if (Date.now() >= (poolDeadline.getStore() ?? Infinity))
-    throw new AiUnavailable('timeout', 'AI request timed out.');
-  const token = ctx.jobToken;
-  if (token && Date.now() >= token.deadline)
-    throw new AiUnavailable('timeout', 'AI request timed out.');
-  if (token && (token.cancelled || !db.open || !token.running()))
-    throw new AiUnavailable('cancelled', 'AI request cancelled.');
+  // A config may have been bound before entering a narrower research deadline.
+  const active = activeToken.getStore();
+  for (const token of new Set([active, ctx.jobToken])) {
+    if (!token) continue;
+    if (Date.now() >= token.deadline) throw token.expire();
+    if (token.cancelled || !db.open || !token.running()) {
+      token.cancel();
+      throw new AiUnavailable('cancelled');
+    }
+  }
   const current = snapshot(db, ctx.projectId, ctx.op);
   if (current.projectUid !== ctx.projectUid || current.fingerprint !== ctx.fingerprint)
     throw new AiUnavailable('settings_changed');
@@ -172,7 +254,11 @@ export function bindConfig(config: AiConfig, ctx: DispatchContext) {
   return bound;
 }
 export function contextOf(config: AiConfig) {
-  return bindings.get(config);
+  const ctx = bindings.get(config);
+  // Research reuses the pool's model. Expose its shorter-lived signal to the
+  // transport without changing the binding used for the final judgement.
+  const active = activeToken.getStore();
+  return ctx?.jobToken && active?.parent === ctx.jobToken ? { ...ctx, jobToken: active } : ctx;
 }
 // Use the original dispatch identity even if settings change before settlement.
 export function fundingOf(config: AiConfig): AiFunding {

@@ -7,7 +7,7 @@ import express, { type ErrorRequestHandler } from 'express';
 import request from 'supertest';
 import { z } from 'zod';
 import { createApp, getProject } from '../server/app';
-import { bindConfig, dispatchContext, type JobToken } from '../server/ai-dispatch';
+import { bindConfig, contextOf, dispatchContext, fundingOf, type JobToken } from '../server/ai-dispatch';
 import { openDatabase, type DB } from '../server/database';
 import { installDnaRefreshSchema } from '../server/dna-refresh-schema';
 import {
@@ -22,6 +22,7 @@ import {
 import { salesGuard } from '../server/roles';
 import { HttpError } from '../server/validation';
 import type { AiConfig, Generate } from '../server/ai';
+import { resolveProjectAi } from '../server/ai-task-config';
 import type { RobotsRequestFn } from '../server/dna-sources';
 import type { fetchWebsite, WebsitePage } from '../server/network';
 import type { User } from '../shared/types';
@@ -48,12 +49,6 @@ const configuredAi: AiConfig = {
   source: 'database',
 };
 
-const unconfiguredAi: AiConfig = {
-  ...configuredAi,
-  api_key: '',
-  source: 'unconfigured',
-};
-
 interface HarnessOptions {
   generate?: Generate;
   fetchPage?: typeof fetchWebsite;
@@ -65,7 +60,8 @@ interface HarnessOptions {
 
 function createHarness(t: TestContext, opts: HarnessOptions = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-dna-refresh-'));
-  const { db } = openDatabase(dir);
+  const { db, secrets } = openDatabase(dir);
+  db.prepare("INSERT INTO settings(key,value) VALUES('api_key',?)").run(secrets.encrypt('test-offline-key'));
   installDnaRefreshSchema(db);
   t.after(() => {
     if (db.open) db.close();
@@ -226,7 +222,28 @@ function createHarness(t: TestContext, opts: HarnessOptions = {}) {
     db,
     getProject,
     generate: opts.generate ?? defaultGenerate,
-    getAiConfig: opts.aiConfig ?? (() => configuredAi),
+    resolveProjectAi: (id, token) => {
+      if (!opts.aiConfig) return resolveProjectAi(db, secrets, 'dna', id, 'dna', token);
+      const config = opts.aiConfig(id, token);
+      if (!config) return { ok: false, reason: 'no_project_key', message: 'No fixture route.' };
+      // Simulate the payer on the bound context while using only the offline API generator.
+      const ctx = {
+        ...(contextOf(config) ?? dispatchContext(db, id, 'dna')),
+        funding: fundingOf(config),
+        jobToken: token,
+      };
+      return {
+        ok: true,
+        route: {
+          kind: 'api',
+          config: bindConfig(config, ctx),
+          funding: ctx.funding === 'project' ? 'project' : 'workspace',
+          ctx,
+          fingerprint: ctx.fingerprint,
+          modelHint: config.model,
+        },
+      };
+    },
     fetchPage: opts.fetchPage ?? defaultFetchPage,
     fetchText: opts.fetchText,
     robotsRequest: opts.robotsRequest,
@@ -315,7 +332,7 @@ function seedCompletedRefresh(
   );
 }
 
-for (const change of ['workspace to project', 'project to workspace', 'model', 'run funding'] as const) {
+for (const change of ['workspace to project', 'project to workspace', 'model', 'run funding', 'model after hold'] as const) {
   test(`DNA refresh skips a changed reservation before dispatch: ${change}`, async (t) => {
     let resolutions = 0;
     let token: JobToken | undefined;
@@ -342,15 +359,18 @@ for (const change of ['workspace to project', 'project to workspace', 'model', '
       const prior = h.insertQualifiedLead({ name: 'Prior' });
       seedCompletedRefresh(db, projectA, prior, new Date(DUBAI_23_00).toISOString());
     }
-    // Change settings at the exact boundary between insertion and background execution.
+    // Exercise both the pre-crawl guard and the dispatch guard after a workspace hold.
     const changes = {
       'workspace to project': "UPDATE project_ai_settings SET source='project_key' WHERE project_id=NEW.project_id",
       'project to workspace': "UPDATE project_ai_settings SET source='workspace_key' WHERE project_id=NEW.project_id",
       model: "INSERT OR REPLACE INTO settings(key,value) VALUES ('model','different-model')",
+      'model after hold': "INSERT OR REPLACE INTO settings(key,value) VALUES ('model','different-model')",
       'run funding': "UPDATE dna_refresh_runs SET funding='project' WHERE project_id=NEW.project_id AND id=NEW.id",
     };
     db.exec(`
-      CREATE TEMP TRIGGER switch_route AFTER INSERT ON dna_refresh_runs
+      CREATE TEMP TRIGGER switch_route AFTER ${change === 'model after hold'
+        ? 'UPDATE OF reserved_tokens ON dna_refresh_runs WHEN NEW.reserved_tokens > 0'
+        : 'INSERT ON dna_refresh_runs'}
       BEGIN ${changes[change]}; END;
       CREATE TEMP TABLE holds (tokens INTEGER);
       CREATE TEMP TRIGGER observe_hold AFTER UPDATE OF reserved_tokens ON dna_refresh_runs
@@ -367,12 +387,12 @@ for (const change of ['workspace to project', 'project to workspace', 'model', '
         .get(projectA, res.body.run_id),
       {
         status: 'SKIPPED',
-        skip_reason: 'AI settings changed. Start again.',
+        skip_reason: "This project's AI settings changed. Confirm the job again.",
         reserved_tokens: 0,
         funding: client || change === 'run funding' ? 'project' : 'workspace',
       },
     );
-    assert.equal(db.prepare('SELECT COUNT(*) FROM holds').pluck().get(), client || change === 'run funding' ? 0 : 1);
+    assert.equal(db.prepare('SELECT COUNT(*) FROM holds').pluck().get(), change === 'model after hold' ? 1 : 0);
   });
 }
 
@@ -1473,14 +1493,12 @@ test('14. owner decision: material change suggests requalification to owner and 
 });
 
 test('15. manual route: Manager/BDA 202, Sales 403, non-member 404, cross-project 404, 6h cooldown 409, no AI key 409, concurrent 409', async (t) => {
-  let aiReady = true;
   let releaseSlowFetch: () => void = () => {};
   const slowGate = new Promise<void>((resolve) => {
     releaseSlowFetch = resolve;
   });
 
   const h = createHarness(t, {
-    aiConfig: () => (aiReady ? configuredAi : unconfiguredAi),
     fetchPage: async (url) => {
       if (url.includes('slowco')) await slowGate;
       return {
@@ -1509,11 +1527,12 @@ test('15. manual route: Manager/BDA 202, Sales 403, non-member 404, cross-projec
   assert.equal(crossProjRes.status, 404);
 
   // No AI key -> 409.
-  aiReady = false;
+  const savedKey = h.db.prepare("SELECT value FROM settings WHERE key='api_key'").pluck().get();
+  h.db.exec("DELETE FROM settings WHERE key='api_key'");
   const noKeyRes = await h.asUser(h.manager).post(`/projects/${h.projectA}/leads/${leadA}/dna/refresh`);
   assert.equal(noKeyRes.status, 409);
   assert.equal(noKeyRes.body.error, 'Configure an AI provider in Settings first.');
-  aiReady = true;
+  h.db.prepare("INSERT INTO settings(key,value) VALUES('api_key',?)").run(savedKey);
 
   // Manager -> 202.
   const mgrRes = await h.asUser(h.manager).post(`/projects/${h.projectA}/leads/${leadA}/dna/refresh`);

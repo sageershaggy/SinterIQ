@@ -9,7 +9,8 @@ import { requireQualificationBudget } from './qualification-limits';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { mentionsMarket, templatesReady, proposeSearches, searchPlanCache } from './discovery-plan';
-import type { AiConfig, Generate } from './ai';
+import type { Generate } from './ai';
+import { optionalApiConfig, requireApiConfig, type ProjectAiResolution } from './ai-task-config';
 import { tracePreview, traceSearch } from './operations';
 import { meteredGenerate } from './ai-cost';
 import { buyerEvidenceRank, screenDiscovery, type DiscoveryEvidence } from './discovery-screen';
@@ -292,7 +293,7 @@ export function installDiscovery(
     db: DB;
     secrets: Secrets;
     getProject: (db: DB, id: number, user?: User) => Project;
-    screeningConfig: (id: number) => AiConfig | null;
+    resolveProjectAi: (id: number) => ProjectAiResolution;
     generate: Generate;
     searchPlaces: GooglePlacesSearchFn;
     searchTavily?: TavilySearchFn;
@@ -317,7 +318,7 @@ export function installDiscovery(
     const pBudget = remainingMonthlyBudget(db, 'google_places', undefined, keys.client);
     const apollo = apolloIndexStats(db);
     const body: DiscoveryCapabilities = {
-      screening_model: deps.screeningConfig(project.id)?.model,
+      screening_model: optionalApiConfig(deps.resolveProjectAi(project.id))?.model,
       training_version: project.active_version,
       templates_ready: templatesReady(db, project.id, project.active_version),
       services: publishedServices(db, project),
@@ -419,10 +420,10 @@ export function installDiscovery(
       throw new HttpError(400, 'AI screening requires web search.');
     if (useProvider === 'tavily') {
       const config =
-        input.ai_screen || input.prepare_queries ? deps.screeningConfig(project.id) : null;
+        input.ai_screen && !input.prepare_queries
+          ? requireApiConfig(deps.resolveProjectAi(project.id))
+          : null;
       const rubric = input.ai_screen || planning ? publishedRubric(db, project) : undefined;
-      if (input.ai_screen && !input.prepare_queries && !config)
-        throw new HttpError(409, 'Configure AI in Settings or turn off AI screening.');
       if (
         (input.ai_screen || planning) &&
         (!rubric || !project.active_version || input.training_version !== project.active_version)
@@ -449,7 +450,7 @@ export function installDiscovery(
           niche: input.query,
           zones,
           briefs: input.buyer_briefs,
-          config,
+          resolution: deps.resolveProjectAi(project.id),
           generate: deps.generate,
         });
         if (getProject(db, project.id, user).active_version !== project.active_version)

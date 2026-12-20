@@ -1,4 +1,5 @@
 import { AiUnavailable, fundingOf, guardConfig, jobToken, type JobToken } from './ai-dispatch';
+import { optionalApiConfig, requireApiConfig, type ProjectAiResolution } from './ai-task-config';
 import { staticInstruction } from './inspection-prompts';
 import { tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
@@ -611,8 +612,8 @@ export interface CreateDnaRefreshDeps {
   generate: Generate;
   /** Optional per-run metered generator (e.g. meteredGenerate in createApp). */
   wrapGenerate?: (ctx: DnaRefreshGenerateContext) => Generate;
-  getAiConfig: (id: number, token?: JobToken) => AiConfig | null;
-  /** True when a test injects a stub generator into createApp without a saved DB key. */
+  resolveProjectAi: (id: number, token?: JobToken) => ProjectAiResolution;
+  /** Workspace readiness for an injected test generator before any project exists. */
   hasFakeAi?: boolean;
   fetchPage?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
@@ -738,9 +739,8 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     return fundingMode() === 'workspace' && !aiSuspended() && (!!deps.hasFakeAi || hasWorkspaceAiKey(db));
   }
 
-  function availableAi(id: number, token?: JobToken) {
-    const config = deps.getAiConfig(id, token);
-    return config && (config.source !== 'unconfigured' || deps.hasFakeAi) ? config : null;
+  function availableAi(id: number) {
+    return optionalApiConfig(deps.resolveProjectAi(id));
   }
 
   function routableProjects() {
@@ -901,8 +901,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
             .prepare("SELECT 1 FROM dna_refresh_runs WHERE project_id=? AND id=? AND status='RUNNING'")
             .get(projectId, runId),
       );
-      const aiConfig = availableAi(projectId, token);
-      if (!aiConfig) throw new AiUnavailable('no_project_key', 'Configure an AI provider in Settings first.');
+      const aiConfig = requireApiConfig(deps.resolveProjectAi(projectId, token));
       const funding = fundingOf(aiConfig);
       const capStop = funding === 'workspace' && checkSpendCaps(db, settings, nowMs);
       if (capStop === 'daily limit') {
@@ -1071,6 +1070,8 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
     };
 
     try {
+      // A lost route must stop the crawl without rebinding the reserved payer.
+      guardConfig(aiConfig, project.id);
       let reading: Awaited<ReturnType<typeof readSite>>;
       try {
         const guarded = await createGuardedCompanyFetch(initialWebsite, {
@@ -1645,6 +1646,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         if (err instanceof SchedulePausedError) {
           return { checked, paused: err.causeReason };
         }
+        if (err instanceof AiUnavailable) continue;
         if (err instanceof HttpError && (err.status === 404 || err.status === 409)) {
           continue;
         }

@@ -1,10 +1,17 @@
-import { contextOf, dispatchContext, jobToken, withDispatch, AiUnavailable } from './ai-dispatch';
+import {
+  AiUnavailable,
+  contextOf,
+  dispatchContext,
+  jobToken,
+  withDispatch,
+  type JobToken,
+} from './ai-dispatch';
 import { discoverySelection } from './discovery';
 import { qualificationTransaction, requestQualificationCode, verifyQualificationCode, type CombinedSelection, type ConfirmCombined } from './qualification-code';
 import type { Send } from './email';
 import type { Secrets } from './database';
 import type { QualificationConfirmation } from '../shared/qualification-jobs';
-import type { AiConfig } from './ai';
+import { optionalApiConfig, requireApiConfig, type ProjectAiResolution } from './ai-task-config';
 import { signalQualificationCount, signalSelection } from './signals';
 import { currentTraceId, tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
@@ -157,6 +164,7 @@ const codeRequest = estimateRequest.extend({ confirmation_token: z.string().max(
 /** single() in server/app.ts refuses a second analysis of one lead, or a fourth at once. */
 function isBusy(error: unknown) {
   return (
+    !(error instanceof AiUnavailable) &&
     error instanceof HttpError &&
     (error.status === 409 || error.status === 429) &&
     (error.message === singleBusy || /already running/i.test(error.message))
@@ -165,6 +173,7 @@ function isBusy(error: unknown) {
 /** Failures every following lead would hit too: the provider, its key or its budget. */
 function isSystemic(error: unknown) {
   return (
+    !(error instanceof AiUnavailable) &&
     error instanceof HttpError &&
     /configure an ai provider|authentication failed|api key|permission denied|credits|quota|rate limit|too many requests|HTTP 40[123]|HTTP 429|model .*not found/i.test(
       error.message,
@@ -178,7 +187,7 @@ function isSystemic(error: unknown) {
  * model that does not exist, an answer that would not validate — would fail the same way twice.
  */
 function retryable(error: unknown) {
-  if (!(error instanceof HttpError)) return false;
+  if (error instanceof AiUnavailable || !(error instanceof HttpError)) return false;
   if (error.status === 504) return true;
   return /timed out|took longer than|could not connect|was abandoned/i.test(error.message);
 }
@@ -188,7 +197,7 @@ function retryable(error: unknown) {
  * own error text, so they are reduced to what happened; our own refusals are already plain.
  */
 function shortReason(error: unknown) {
-  if (error instanceof QualificationFormatError) return error.message;
+  if (error instanceof AiUnavailable || error instanceof QualificationFormatError) return error.message;
   const message = error instanceof HttpError ? error.message : '';
   if (message.endsWith(providerQuota)) return providerQuota;
   if (message.endsWith(providerRateLimit)) return providerRateLimit;
@@ -215,7 +224,7 @@ export function createQualificationJobs(deps: {
   deliver: Send;
   getProject: (db: DB, id: number, user?: User) => Project;
   qualifyLead: QualifyLead;
-  config: (id: number) => AiConfig | null;
+  resolveProjectAi: (id: number) => ProjectAiResolution;
   /** Rate limit for starting a job, shared with the other AI actions. */
   limit?: RequestHandler;
   /** False leaves the runner to the caller (tests step it with runNext and drain). */
@@ -338,9 +347,7 @@ export function createQualificationJobs(deps: {
     actualCount: number,
     consume: boolean,
   ) {
-    const config = deps.config(project.id);
-    if (!config)
-      throw new AiUnavailable('no_project_key', 'Configure an AI provider in Settings first.');
+    const config = requireApiConfig(deps.resolveProjectAi(project.id));
     const prices = requireQualificationPrice(db, config, actualCount > 1);
     const pricing = qualificationPricing(db, config, prices);
     const token = input.confirmation_token;
@@ -570,13 +577,14 @@ export function createQualificationJobs(deps: {
         }
       | undefined;
     if (project?.archived_at) return 'Project was archived.';
-    const config = deps.config(job.project_id);
-    if (!config || contextOf(config)?.fingerprint !== job.route_fingerprint) return reviewEstimate;
     try {
+      const config = requireApiConfig(deps.resolveProjectAi(job.project_id));
+      if (contextOf(config)?.fingerprint !== job.route_fingerprint)
+        return new AiUnavailable('settings_changed').message;
       const prices = requireQualificationPrice(db, config, job.total > 1);
       if (job.pricing && job.pricing !== qualificationPricing(db, config, prices)) return reviewEstimate;
     } catch (error) {
-      if (error instanceof QualificationStop) return error.message;
+      if (error instanceof AiUnavailable || error instanceof QualificationStop) return error.message;
       throw error;
     }
     if (
@@ -654,6 +662,7 @@ export function createQualificationJobs(deps: {
   async function processItem(
     job: JobRow,
     item: { id: number; lead_id: number; attempts: number },
+    token: JobToken,
   ) {
     const lead = db
       .prepare(
@@ -678,15 +687,6 @@ export function createQualificationJobs(deps: {
         .prepare('SELECT id,username,name,role FROM accounts WHERE id=?')
         .get(job.created_by_id) as User;
       const project = deps.getProject(db, job.project_id, starter);
-      const token = jobToken(
-        Infinity,
-        () =>
-          !!db
-            .prepare(
-              "SELECT 1 FROM qualification_jobs WHERE project_id=? AND id=? AND status='RUNNING' AND current_lead_id=? AND stop_requested_by IS NULL",
-            )
-            .get(project.id, job.id, lead.id),
-      );
       const ctx = dispatchContext(db, project.id, 'qualification', token);
       if (ctx.fingerprint !== job.route_fingerprint) throw new AiUnavailable('settings_changed');
       const qualify = () =>
@@ -703,13 +703,15 @@ export function createQualificationJobs(deps: {
         },
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
       );
-      settle(job, item.id, 'DONE', { decision: result.decision });
+      if (!token.cancelled) settle(job, item.id, 'DONE', { decision: result.decision });
     } catch (error) {
+      if (!db.open) return;
+      token.cancel();
       const current = jobById(job.id);
       // Deleted with its project while this lead was being qualified: nothing left to record.
-      if (!current) return;
+      if (!current || current.status !== 'RUNNING') return;
       if (error instanceof AiUnavailable || error instanceof QualificationStop) {
-        finish(job.id, 'STOPPED', error.message);
+        finish(job.id, 'STOPPED', current.stop_requested_by ? haltReason(current) : error.message);
         return;
       }
       if (isBusy(error) || haltReason(current).startsWith('Training changed')) {
@@ -754,8 +756,8 @@ export function createQualificationJobs(deps: {
    * Resolves with a halt reason while a lead is still being qualified, so Stop does not have to
    * wait for that lead. Stop is a row in the database, and the runner used to read it only
    * between leads: a lead that took minutes — or hung — left Stop pending for exactly as long,
-   * and one that hung held it indefinitely. The lead's own work is abandoned, not cancelled; its
-   * item stays PENDING (settle only moves a PENDING row) so a later job simply picks it up again.
+   * and one that hung held it indefinitely. After the grace period, cancel remaining work
+   * and leave the item PENDING so a later confirmed job can pick it up again.
    */
   function watchForHalt(jobId: number) {
     let cancel = () => {};
@@ -789,7 +791,17 @@ export function createQualificationJobs(deps: {
       return 'finished';
     }
     const watch = watchForHalt(job.id);
-    const lead = processItem(job, item);
+    // Stop allows this lead to finish until the job stops or its grace period expires.
+    const token = jobToken(
+      Infinity,
+      () =>
+        !!db
+          .prepare(
+            "SELECT 1 FROM qualification_jobs WHERE project_id=? AND id=? AND status='RUNNING' AND current_lead_id=?",
+          )
+          .get(projectId, job.id, item.lead_id),
+    );
+    const lead = processItem(job, item, token);
     // Once the watch wins nothing awaits this any more, and an unhandled rejection would take
     // the process down. processItem records its own failures, so the outcome is already kept.
     lead.catch(() => {});
@@ -810,6 +822,7 @@ export function createQualificationJobs(deps: {
           grace.unref?.();
         }),
       ]);
+      token.cancel();
       const after = jobById(job.id);
       if (after && after.status === 'RUNNING')
         finish(
@@ -1009,22 +1022,20 @@ export function createQualificationJobs(deps: {
                 .parse(req.query.count ?? 1),
               digest: undefined,
             };
+      const config = optionalApiConfig(deps.resolveProjectAi(project.id));
       res
         .set('Cache-Control', 'no-store')
-        .json(
-          qualificationEstimate(db, deps.config(project.id), count, viewer, project.id, digest),
-        );
+        .json(qualificationEstimate(db, config, count, viewer, project.id, digest));
     });
     // Discovery rows may contain contact data. Keep selections out of URLs.
     app.post(base + '/estimate', (req, res) => {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
       const { selection } = estimateRequest.parse(req.body);
       const { count, digest } = resolveSelection(project, req.user, selection);
+      const config = optionalApiConfig(deps.resolveProjectAi(project.id));
       res
         .set('Cache-Control', 'no-store')
-        .json(
-          qualificationEstimate(db, deps.config(project.id), count, req.user, project.id, digest),
-        );
+        .json(qualificationEstimate(db, config, count, req.user, project.id, digest));
     });
     /** The running job (or the last one) and the counts the start dialog offers. */
     app.get(base + '/current', (req, res) => {
@@ -1036,9 +1047,7 @@ export function createQualificationJobs(deps: {
       const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
       const { confirmation_token, selection } = codeRequest.parse(req.body);
       const { count, digest } = resolveSelection(project, req.user, selection);
-      const config = deps.config(project.id);
-      if (!config)
-        throw new AiUnavailable('no_project_key', 'Configure an AI provider in Settings first.');
+      const config = requireApiConfig(deps.resolveProjectAi(project.id));
       const estimate = qualificationEstimate(db, config, count, req.user, project.id, digest);
       verifyEstimate(
         req.user.id,

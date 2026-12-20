@@ -140,6 +140,7 @@ export function companyTool(kind: CompanyPlan['kind']) {
           }),
         };
       } catch (e) {
+        if (e instanceof AiUnavailable) throw e;
         if (!(e instanceof HttpError || e instanceof z.ZodError)) throw e;
         return {
           links: [],
@@ -318,6 +319,15 @@ export async function confirmCompany(
     }).immediate();
   } catch (error) {
     if (!processing) throw error;
+    if (error instanceof AiUnavailable) {
+      // Keep the execution ID so replay cannot dispatch again. The claimed plan
+      // predates all provider replies, including any partial fill results.
+      db.prepare(
+        `UPDATE assistant_actions SET status='cancelled',settled_at=?
+         WHERE project_id=? AND account_id=? AND id=? AND status='processing' AND plan_json=?`,
+      ).run(new Date(clock()).toISOString(), project.id, user.id, id, expected);
+      throw error;
+    }
     // Never persist partial provider replies or raw errors after losing access or freshness.
     const failed = JSON.parse(expected) as CompanyPlan;
     failed.failure = {
@@ -338,7 +348,6 @@ export async function confirmCompany(
       id,
       expected,
     );
-    if (error instanceof AiUnavailable) throw error;
     throw new HttpError(failed.failure.status, failed.failure.message);
   } finally {
     active.delete(user.id);
