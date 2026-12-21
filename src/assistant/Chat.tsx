@@ -2,7 +2,7 @@ import { TipButton } from '../ui/InfoTip';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeedbackButtons } from '../AssistantQuality';
 import { assistantAccessDenied } from '../../shared/project-ai';
-import { api, json } from '../api';
+import { api, ApiError, StreamError, streamPost, type StreamEvent } from '../api';
 import { ActionWithTip, Alert, Spinner } from '../ui';
 import { Answer } from './Answer';
 import type { BriefRequest } from './CompanyBrief';
@@ -45,6 +45,196 @@ interface History {
 interface Draft {
   draft: string;
   setDraft: (value: string) => void;
+}
+
+export const TOOL_LABELS: Readonly<Record<string, string>> = {
+  get_company: 'Reading the company',
+  get_my_day: 'Checking your day',
+  find_companies: 'Searching for companies',
+  get_pipeline: 'Checking the pipeline',
+  get_scorecard: 'Checking the scorecard',
+  get_campaign_results: 'Checking campaign results',
+  get_sequence_results: 'Checking sequence results',
+  get_revenue: 'Checking revenue',
+  propose_assignment: 'Preparing an assignment',
+  propose_handoff: 'Preparing a Sales hand-off',
+  propose_stage: 'Preparing a stage change',
+  propose_next_step: 'Preparing a next step',
+  propose_call: 'Preparing a call log',
+  propose_later: 'Preparing a Later reminder',
+  propose_reopen: 'Preparing to reopen companies',
+  propose_sequence: 'Preparing a sequence enrollment',
+  propose_campaign: 'Preparing a campaign change',
+  propose_find_companies: 'Preparing company discovery',
+  propose_fill_details: 'Preparing company details',
+};
+
+export function toolStepLabel(tool: string): string {
+  return Object.hasOwn(TOOL_LABELS, tool) ? TOOL_LABELS[tool] : 'Looking something up';
+}
+
+export interface LiveStep {
+  tool: string;
+  label: string;
+  state: 'running' | 'done' | 'cached' | 'refused';
+}
+
+export interface LiveTurn {
+  clientTurnId: string;
+  question: string;
+  freshThread: boolean;
+  phase: 'connecting' | 'thinking' | 'answering' | 'reconnecting';
+  steps: LiveStep[];
+  provisional: string;
+}
+
+export function applyLiveEvent(live: LiveTurn, event: StreamEvent): LiveTurn {
+  if (event.event === 'ack' || event.event === 'thinking') {
+    return { ...live, phase: 'thinking' };
+  }
+  if (event.event === 'step') {
+    const data = event.data as { tool?: unknown; state?: unknown };
+    const tool = typeof data.tool === 'string' ? data.tool : 'unknown';
+    const rawState = data.state;
+    const state: LiveStep['state'] =
+      rawState === 'running' ||
+      rawState === 'done' ||
+      rawState === 'cached' ||
+      rawState === 'refused'
+        ? rawState
+        : 'done';
+    const label = toolStepLabel(tool);
+    const steps = [...live.steps];
+    if (state === 'running') {
+      steps.push({ tool, label, state });
+    } else {
+      let idx = -1;
+      for (let i = steps.length - 1; i >= 0; i--) {
+        if (steps[i].tool === tool && steps[i].state === 'running') {
+          idx = i;
+          break;
+        }
+      }
+      if (idx !== -1) steps[idx] = { ...steps[idx], state };
+      else steps.push({ tool, label, state });
+    }
+    return { ...live, steps };
+  }
+  if (event.event === 'delta') {
+    const data = event.data as { text?: unknown };
+    const text = typeof data.text === 'string' ? data.text : '';
+    if (!text) return live;
+    return { ...live, phase: 'answering', provisional: live.provisional + text };
+  }
+  if (event.event === 'delta_reset') {
+    return { ...live, phase: 'thinking', provisional: '' };
+  }
+  return live;
+}
+
+export type PollTurnResult<T> =
+  | { status: 'found'; data: T }
+  | { status: 'missing'; error: string }
+  | { status: 'error'; error: string }
+  | { status: 'aborted' };
+
+function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      resolve();
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function pollSavedTurn<T extends { thread_id: string; message: unknown }>(
+  base: string,
+  clientTurnId: string,
+  signal: AbortSignal,
+  options: { intervalMs?: number; maxWaitMs?: number; now?: () => number } = {},
+): Promise<PollTurnResult<T>> {
+  const intervalMs = options.intervalMs ?? 2_000;
+  const maxWaitMs = options.maxWaitMs ?? 60_000;
+  const now = options.now ?? (() => Date.now());
+  const deadline = now() + maxWaitMs;
+  const path = `${base}/turns/${encodeURIComponent(clientTurnId)}`;
+
+  while (!signal.aborted) {
+    try {
+      const data = await api<{ pending?: boolean } & Partial<T>>(path, { signal });
+      if (signal.aborted) return { status: 'aborted' };
+      if (!data.pending && data.thread_id && data.message) {
+        return { status: 'found', data: data as T };
+      }
+    } catch (error) {
+      if (signal.aborted) return { status: 'aborted' };
+      if (error instanceof ApiError) {
+        if (error.status === 404) {
+          const message = /ask again/i.test(error.message)
+            ? error.message
+            : 'This question has no saved answer. Ask again.';
+          return { status: 'missing', error: message };
+        }
+        return { status: 'error', error: error.message };
+      }
+      // Transient network error while reconnecting: retry until deadline.
+    }
+    const remaining = deadline - now();
+    if (remaining <= 0) {
+      return { status: 'missing', error: 'This question has no saved answer. Ask again.' };
+    }
+    await waitAbortable(Math.min(intervalMs, remaining), signal);
+  }
+  return { status: 'aborted' };
+}
+
+export function LiveTurnView({ live }: { live: LiveTurn }) {
+  const statusText =
+    live.phase === 'reconnecting'
+      ? 'Connection lost — checking for your answer…'
+      : live.phase === 'connecting' || live.phase === 'thinking'
+        ? 'Thinking…'
+        : null;
+  return (
+    <div className="assistant-live">
+      <p className="assistant-question">{live.question}</p>
+      <ul className="assistant-steps" aria-live="polite" aria-label="Steps">
+        {live.steps.map((step, i) => (
+          <li key={i} className={`assistant-step assistant-step-${step.state}`}>
+            <span className="assistant-step-mark" aria-hidden="true">
+              {step.state === 'running' ? '…' : step.state === 'refused' ? '×' : '✓'}
+            </span>
+            <span>{step.label}</span>
+            <span className="visually-hidden">
+              {step.state === 'running'
+                ? ' (in progress)'
+                : step.state === 'cached'
+                  ? ' (reused)'
+                  : step.state === 'refused'
+                    ? ' (skipped)'
+                    : ' (done)'}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {statusText && (
+        <p className="assistant-thinking">
+          <Spinner text={statusText} />
+        </p>
+      )}
+      {live.provisional && (
+        <div className="assistant-provisional">
+          <Answer content={live.provisional} links={[]} />
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function suggestions({ company_id, view }: PageContext) {
@@ -110,12 +300,14 @@ export function Composer({
   loading,
   error,
   send,
+  stop,
 }: Draft & {
   questions: string[];
   waiting: boolean;
   loading?: boolean;
   error: string;
   send: () => void;
+  stop?: () => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   return (
@@ -160,15 +352,27 @@ export function Composer({
       />
       <div className="assistant-row">
         {waiting && <Spinner text="Looking…" />}
-        <ActionWithTip id="assistant.send">
-          <button
-            className="button primary small"
-            type="submit"
-            disabled={loading || waiting || !draft.trim()}
-          >
-            Send
-          </button>
-        </ActionWithTip>
+        <div className="assistant-compose-actions">
+          {waiting && stop && (
+            <button
+              className="button small"
+              type="button"
+              aria-label="Stop generating answer"
+              onClick={stop}
+            >
+              Stop
+            </button>
+          )}
+          <ActionWithTip id="assistant.send">
+            <button
+              className="button primary small"
+              type="submit"
+              disabled={loading || waiting || !draft.trim()}
+            >
+              Send
+            </button>
+          </ActionWithTip>
+        </div>
       </div>
       <p id="assistant-privacy" className="assistant-note">
         AI can be wrong. Check before you act. What you type, and website quotes that may include
@@ -217,11 +421,13 @@ function Conversation({
   );
   const [list, setList] = useState<Threads | null>(null);
   const [busy, setBusy] = useState<'sending' | 'loading' | null>(null);
+  const [live, setLive] = useState<LiveTurn | null>(null);
   const [error, setError] = useState('');
   const pending = useRef<AbortController | null>(null);
   const key = requestKey(context, accountId, null, threadId);
   useLayoutEffect(() => {
     setBusy(null);
+    setLive(null);
     setError('');
     return () => pending.current?.abort();
   }, [key]);
@@ -229,8 +435,8 @@ function Conversation({
   const latest = useRef<HTMLDivElement>(null);
   const last = history.messages.at(-1);
   useLayoutEffect(() => {
-    if (last) latest.current?.scrollIntoView({ block: 'nearest' });
-  }, [last]);
+    if (last || live) latest.current?.scrollIntoView({ block: 'nearest' });
+  }, [last, live?.steps.length, live?.provisional, live?.phase]);
 
   async function run<T>(path: string, options: RequestInit, accept: (result: T) => void) {
     if (busy) return;
@@ -248,29 +454,112 @@ function Conversation({
     setThreadId(id);
     setHistory(page);
     setList(null);
+    setLive(null);
     setError('');
   }
 
+  function stop() {
+    pending.current?.abort();
+    pending.current = null;
+    setLive(null);
+    setBusy(null);
+  }
+
   function send(request?: BriefRequest) {
+    if (busy) return;
     const { view } = context;
     const company_id = request?.company_id ?? context.company_id;
     const text = request?.text ?? draft;
-    const body = json({
+    if (!text.trim()) return;
+    const clientTurnId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    const controller = new AbortController();
+    pending.current = controller;
+    const { signal } = controller;
+    const previous = request ? { messages: [], next_before: null } : history;
+    setChanges(null);
+    setList(null);
+    setBusy('sending');
+    setError('');
+    setLive({
+      clientTurnId,
+      question: text,
+      freshThread: Boolean(request),
+      phase: 'connecting',
+      steps: [],
+      provisional: '',
+    });
+
+    const commit = ({ thread_id, message }: { thread_id: string; message: Message }) => {
+      const person: Message = { author: 'person', content: text, links: [] };
+      show(thread_id, { ...previous, messages: [...previous.messages, person, message] });
+      if (!request) setDraft('');
+    };
+
+    const payload = {
       thread_id: request ? null : threadId,
       text,
       context: { view, company_id },
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    });
-    void run<{ thread_id: string; message: Message }>(
-      '/messages',
-      { method: 'POST', body },
-      ({ thread_id, message }) => {
-        const person: Message = { author: 'person', content: text, links: [] };
-        const previous = request ? { messages: [], next_before: null } : history;
-        show(thread_id, { ...previous, messages: [...previous.messages, person, message] });
-        if (!request) setDraft('');
-      },
-    );
+      client_turn_id: clientTurnId,
+    };
+
+    void (async () => {
+      try {
+        const result = await streamPost<{ thread_id: string; message: Message }>(
+          base + '/messages',
+          payload,
+          {
+            signal,
+            onEvent(event) {
+              if (signal.aborted) return;
+              if (
+                event.event === 'final' ||
+                event.event === 'error' ||
+                event.event === 'cancelled'
+              ) {
+                return;
+              }
+              setLive((current) => (current ? applyLiveEvent(current, event) : current));
+            },
+          },
+        );
+        if (signal.aborted) return;
+        if (!result.streamed || result.terminal === 'final') {
+          commit(result.data);
+        } else if (result.terminal === 'cancelled') {
+          setLive(null);
+          setError(result.error || 'The answer was stopped.');
+        }
+      } catch (err) {
+        if (signal.aborted) return;
+        if (err instanceof ApiError || (err instanceof StreamError && err.code === 'malformed')) {
+          setLive(null);
+          setError(err.message);
+        } else {
+          setLive((current) => (current ? { ...current, phase: 'reconnecting' } : current));
+          const recovered = await pollSavedTurn<{ thread_id: string; message: Message }>(
+            base,
+            clientTurnId,
+            signal,
+          );
+          if (signal.aborted) return;
+          if (recovered.status === 'found') {
+            commit(recovered.data);
+          } else if (recovered.status === 'missing' || recovered.status === 'error') {
+            setLive(null);
+            setError(recovered.error);
+          }
+        }
+      } finally {
+        if (!signal.aborted) {
+          if (pending.current === controller) pending.current = null;
+          setBusy(null);
+        }
+      }
+    })();
   }
 
   // The button starts a separate conversation once chat is ready. Consume
@@ -333,7 +622,7 @@ function Conversation({
   return (
     <>
       {suggested?.(busy ? undefined : send)}
-      {!messages.length && children}
+      {!messages.length && !live && children}
       <section className="assistant-chat" aria-label="Ask IMT">
         <div className="assistant-row">
           <h2>Ask IMT</h2>
@@ -407,13 +696,16 @@ function Conversation({
         )}
         {!changes && (
           <div role="log" aria-label="Messages">
-            {messages.map((message, i) =>
+            {(!live?.freshThread ? messages : []).map((message, i) =>
               message.author === 'person' ? (
                 <p key={i} className="assistant-question">
                   {message.content}
                 </p>
               ) : (
-                <div key={message.action?.id ?? i} ref={i === messages.length - 1 ? latest : null}>
+                <div
+                  key={message.action?.id ?? i}
+                  ref={!live && i === messages.length - 1 ? latest : null}
+                >
                   <Answer {...message} />
                   {message.author === 'assistant' && typeof message.id === 'number' && (
                     <FeedbackButtons projectId={context.project_id} messageId={message.id} />
@@ -424,6 +716,11 @@ function Conversation({
                     )}
                 </div>
               ),
+            )}
+            {live && (
+              <div ref={latest}>
+                <LiveTurnView live={live} />
+              </div>
             )}
           </div>
         )}
@@ -473,11 +770,12 @@ function Conversation({
         <Composer
           draft={draft}
           setDraft={setDraft}
-          questions={messages.length ? [] : suggestions(context)}
+          questions={messages.length || live ? [] : suggestions(context)}
           waiting={busy === 'sending'}
           loading={busy === 'loading'}
           error={error}
           send={send}
+          stop={stop}
         />
       </section>
     </>

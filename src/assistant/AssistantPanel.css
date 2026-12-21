@@ -293,6 +293,78 @@
   margin-left: auto;
 }
 
+.assistant-compose-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.assistant-compose-actions .button {
+  margin-left: 0;
+}
+
+.assistant-live {
+  margin-bottom: 12px;
+}
+
+.assistant-steps {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-13);
+  color: var(--muted);
+}
+
+.assistant-steps:empty {
+  display: none;
+}
+
+.assistant-step {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.assistant-step-mark {
+  display: inline-block;
+  width: 14px;
+  text-align: center;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.assistant-step-running {
+  color: var(--ink);
+}
+
+.assistant-step-running .assistant-step-mark {
+  color: var(--action);
+}
+
+.assistant-step-done .assistant-step-mark,
+.assistant-step-cached .assistant-step-mark {
+  color: var(--ok-ink);
+}
+
+.assistant-step-refused .assistant-step-mark {
+  color: var(--warn-ink);
+}
+
+.assistant-thinking {
+  margin: 8px 0;
+  font-size: var(--fs-13);
+  color: var(--muted);
+}
+
+.assistant-provisional {
+  margin-top: 8px;
+  color: var(--ink-2);
+}
+
 .assistant-note {
   margin: 0;
   color: var(--muted);
