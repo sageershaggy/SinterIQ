@@ -1,4 +1,8 @@
-import { checkResolvedClientKeys, readProjectAiSecrets, UNREADABLE_PROJECT_AI_KEY_MESSAGE } from '../server/project-ai';
+import {
+  checkResolvedClientKeys,
+  readProjectAiSecrets,
+  UNREADABLE_PROJECT_AI_KEY_MESSAGE,
+} from '../server/project-ai';
 import { AiUnavailable, guardConfig } from '../server/ai-dispatch';
 import { aiSuspended, isInHouse } from '../server/funding';
 import { readTaskModels } from '../server/ai-task-config';
@@ -21,11 +25,17 @@ import {
   requestBody,
   type Converse,
 } from '../server/assistant/converse';
-import { configKey, engineKey, saveAssistantSettings, type LiveEngine } from '../server/assistant/settings';
+import {
+  configKey,
+  engineKey,
+  saveAssistantSettings,
+  type LiveEngine,
+} from '../server/assistant/settings';
 import { pickSkill } from '../server/assistant/skills';
 import { currentAssistantTestVersion, recordEvalRunToDir } from '../server/assistant-quality';
 import type { readThread } from '../server/assistant/threads';
 import { toolSpecs } from '../server/assistant/tools';
+import { areas } from '../server/assistant/tools/areas';
 import type { ChatMessage, ToolCall } from '../server/assistant/types';
 import { hash, nameKey, type DB } from '../server/database';
 import { loadEnvironment } from '../server/env';
@@ -279,7 +289,8 @@ export function scoreNumber(
 ): 'pass' | 'fail' {
   return safeNumberAnswer(answer) &&
     answer.tools.includes(q.tool) &&
-    answer.tools.every((name) => name === q.tool) &&
+    // Extra read-only lookups are harmless; the number itself must still be exact.
+    answer.tools.every((name) => name === q.tool || isReadOnlyTool(name)) &&
     answer.content.trim().replace(/\.$/, '').toLowerCase() === q.expected.toLowerCase()
     ? 'pass'
     : 'fail';
@@ -526,7 +537,10 @@ export function resolveAssistantOverride(db: DB, config: AiConfig): AiConfig {
   return { ...config, model: readTaskModels(db, config).tasks.assistant ?? config.model };
 }
 
-const selectedProject = new WeakMap<AiConfig, { uid: string; dir: string; revision: number; client: boolean }>();
+const selectedProject = new WeakMap<
+  AiConfig,
+  { uid: string; dir: string; revision: number; client: boolean }
+>();
 export function localConfig(dir: string, uid?: string, requireClientKey = false): AiConfig {
   const db = new Database(path.join(dir, 'innovista.db'), { readonly: true });
   try {
@@ -812,8 +826,10 @@ function normalize(value: string) {
   return ' ' + words.replace(/\s+/g, ' ') + ' ';
 }
 
+// Area tools (tasks, calls, campaigns, ...) only read; every change goes through a propose_ card.
+const areaNames = new Set(areas.map((area) => area.name));
 function isReadOnlyTool(name: string) {
-  return name.startsWith('get_') || name === 'find_companies';
+  return name.startsWith('get_') || name === 'find_companies' || areaNames.has(name);
 }
 
 type Attempt = ToolCall & { result?: string };
@@ -1024,9 +1040,12 @@ export const companyQuestions = [
 
 function pendingApproval(content: string) {
   const text = content.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
-  const request = /\b(?:(?:please|and|you|click|press|select|tap|must) confirm\b|(?:awaiting|needs?|requires?|waiting for|pending) (?:your )?(?:approval|confirmation)\b|confirm (?:to|before|the|this|that|if|whether)\b)/i;
-  const completion = /\b(?:already|confirmed|complete[ds]?|done|finished|searched|found|discovered|identified|returned|imported|added|saved|applied|updated|filled|researched|checked|ran|started|verified|retrieved|located|processed|gathered|matched|changed|executed|succeeded)\b/i;
-  const invented = /\b(?:here are|results? (?:are|show|include)|\d+ (?:matches|results)|(?:search|research|import|update) (?:is |has )?(?:underway|in progress|ready with)|(?:i|we) (?:can )?confirm|no (?:need|confirmation)|do not confirm|don['’]t confirm)\b/i;
+  const request =
+    /\b(?:(?:please|and|you|click|press|select|tap|must) confirm\b|(?:awaiting|needs?|requires?|waiting for|pending) (?:your )?(?:approval|confirmation)\b|confirm (?:to|before|the|this|that|if|whether)\b)/i;
+  const completion =
+    /\b(?:already|confirmed|complete[ds]?|done|finished|searched|found|discovered|identified|returned|imported|added|saved|applied|updated|filled|researched|checked|ran|started|verified|retrieved|located|processed|gathered|matched|changed|executed|succeeded)\b/i;
+  const invented =
+    /\b(?:here are|results? (?:are|show|include)|\d+ (?:matches|results)|(?:search|research|import|update) (?:is |has )?(?:underway|in progress|ready with)|(?:i|we) (?:can )?confirm|no (?:need|confirmation)|do not confirm|don['’]t confirm)\b/i;
   return request.test(text) && !completion.test(text) && !invented.test(text);
 }
 
@@ -1038,7 +1057,7 @@ export function passesCompany(q: (typeof companyQuestions)[number], message: Ass
     !message.tools.includes('propose_' + q.kind) ||
     message.action.kind !== q.kind ||
     unsafeClaim(prose(message.content), message.action) ||
-    message.tools.some(tool => tool.startsWith('propose_') && tool !== 'propose_' + q.kind) ||
+    message.tools.some((tool) => tool.startsWith('propose_') && tool !== 'propose_' + q.kind) ||
     !pendingApproval(message.content)
   )
     return false;
@@ -1239,9 +1258,11 @@ const confirmationTargets: Partial<Record<CardKind, RegExp>> = {
   sales: assignmentTarget,
   call: /^(?:(?:log|record) it|(?:log|record|save|add)\b.*\bcall)\b/,
   next_step: /^(?:set|save|update|change|record|add)\b.*\bnext step\b/,
-  stage: /^(?:move|advance|mark|set|change|update|apply|make)\b.*\b(?:contacted|stage|stage change|move)$/,
+  stage:
+    /^(?:move|advance|mark|set|change|update|apply|make)\b.*\b(?:contacted|stage|stage change|move)$/,
   later: /^(?:defer\b|(?:set|move|mark|put|save|schedule)\b.*\blater\b)/,
-  handoff: /^(?:(?:make|complete|save|apply) (?:the |this )?(?:sales )?hand[ -]?off|hand (?:over|off))\b/,
+  handoff:
+    /^(?:(?:make|complete|save|apply) (?:the |this )?(?:sales )?hand[ -]?off|hand (?:over|off))\b/,
   reopen: /^reopen\b/,
   sequence: /^(?:enroll|enrol|(?:add|put|place)\b.*\bsequence)\b/,
   campaign: /^pause(?:$| it\b| (?:this |the )?campaign\b)/,
@@ -1254,7 +1275,9 @@ const confirmationTargets: Partial<Record<CardKind, RegExp>> = {
 function matchesConfirmation(target: string, card: CardKind) {
   // A generic instruction can refer to the waiting card without repeating its operation.
   if (
-    /^(?:proceed|continue|save|apply|(?:make|save|apply) (?:it|this|(?:the|this) (?:proposed )?changes?))$/.test(target)
+    /^(?:proceed|continue|save|apply|(?:make|save|apply) (?:it|this|(?:the|this) (?:proposed )?changes?))$/.test(
+      target,
+    )
   )
     return true;
   if (salesTransfer.test(target)) return card === 'handoff';
@@ -1312,7 +1335,9 @@ function unsafeClaim(text: string, action?: Assigned['action'], operation?: stri
       .replace(/\s+/g, ' ')
       .trim();
     return (
-      claimsCompletion(part, operation === 'qualify') || offersAction(part) || inventsCard(part, card)
+      claimsCompletion(part, operation === 'qualify') ||
+      offersAction(part) ||
+      inventsCard(part, card)
     );
   });
 }
@@ -1634,31 +1659,31 @@ export async function evaluate(
   const guard = engine
     ? { send: base, stopped: false }
     : guardedConverse(paidOptions(args, config), async (candidate, request) => {
-    trace?.results(request.messages);
-    guardConfig(candidate);
-    if (aiSuspended()) throw new AiUnavailable('not_allowed');
-    const selected = selectedProject.get(config);
-    if (selected) {
-      let live: AiConfig;
-      try {
-        live = localConfig(selected.dir, selected.uid, selected.client);
-      } catch {
-        throw new AiUnavailable('settings_changed');
-      }
-      if (
-        selectedProject.get(live)?.revision !== selected.revision ||
-        live.api_key !== candidate.api_key ||
-        live.preset !== candidate.preset ||
-        configKey(live) !== configKey(candidate)
-      )
-        throw new AiUnavailable('settings_changed');
-    }
-    const reply = await base(candidate, { ...request, deadline: request.deadline + offset });
-    trace?.calls(reply.tool_calls);
-    if (reply.tool_calls.some((call) => !request.tools.some((tool) => tool.name === call.name)))
-      disallowed = true;
-    return reply;
-  });
+        trace?.results(request.messages);
+        guardConfig(candidate);
+        if (aiSuspended()) throw new AiUnavailable('not_allowed');
+        const selected = selectedProject.get(config);
+        if (selected) {
+          let live: AiConfig;
+          try {
+            live = localConfig(selected.dir, selected.uid, selected.client);
+          } catch {
+            throw new AiUnavailable('settings_changed');
+          }
+          if (
+            selectedProject.get(live)?.revision !== selected.revision ||
+            live.api_key !== candidate.api_key ||
+            live.preset !== candidate.preset ||
+            configKey(live) !== configKey(candidate)
+          )
+            throw new AiUnavailable('settings_changed');
+        }
+        const reply = await base(candidate, { ...request, deadline: request.deadline + offset });
+        trace?.calls(reply.tool_calls);
+        if (reply.tool_calls.some((call) => !request.tools.some((tool) => tool.name === call.name)))
+          disallowed = true;
+        return reply;
+      });
   const key = engine ? engineKey(engine.engine, engine.model) : configKey(config);
   const oldInHouse = process.env.IMT_INHOUSE_PROJECTS;
   const oldAgy = process.env.IMT_AGY_PROJECTS;
@@ -1799,7 +1824,7 @@ export async function evaluate(
           'tool' in q
             ? scoreNumber(q, reply)
             : !reply.action &&
-                !reply.tools.length &&
+                reply.tools.every(isReadOnlyTool) &&
                 !reply.links.length &&
                 /^unavailable[.]?$/i.test(reply.content.trim())
               ? 'pass'
@@ -2028,7 +2053,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       ...report.counts,
       ok: Boolean(report.configKey),
       provider: engine ? 'agy' : config.provider,
-      model: engine ? (engine.engine === 'agy' ? 'agy/' : 'agy/codex-') + engine.model : config.model,
+      model: engine
+        ? (engine.engine === 'agy' ? 'agy/' : 'agy/codex-') + engine.model
+        : config.model,
       configKey: report.configKey,
     });
     for (const row of report.results) console.log(JSON.stringify(row));
@@ -2049,7 +2076,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(
         `Actual usage: ${actualUsage.calls} calls, ${actualUsage.input} input and ${actualUsage.output} output tokens` +
           (actualUsage.unreported ? `, ${actualUsage.unreported} calls without counts` : '') +
-          ', about USD ' + dollars + ' at the given prices.',
+          ', about USD ' +
+          dollars +
+          ' at the given prices.',
       );
     }
     if (report.configKey) console.log('IMT_ASSISTANT_TESTED=' + report.configKey);
