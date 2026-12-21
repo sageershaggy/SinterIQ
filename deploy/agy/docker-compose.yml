@@ -23,6 +23,9 @@ services:
     cap_add: [SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
     environment:
+      CHAT_ENABLED: ${CHAT_ENABLED:-1}
+      CHAT_SLOTS_PRODUCTION: ${CHAT_SLOTS_PRODUCTION:-1}
+      CHAT_SLOTS_SANDBOX: ${CHAT_SLOTS_SANDBOX:-1}
       AGY_BRIDGE_TOKENS: ${AGY_BRIDGE_TOKENS:?Set both bridge tokens}
       AGY_RESERVE_FLOOR: ${AGY_RESERVE_FLOOR:-0.05}
       AGY_MAX_INPUT_BYTES: ${AGY_MAX_INPUT_BYTES:-1048576}
