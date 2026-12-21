@@ -147,6 +147,7 @@ function seedAssign(db: DB, tokens: Record<'manager' | 'bda', string>, csrf: str
       VALUES(2,?,'Second Manager',?)`,
     ).run(id, at);
   }
+  db.prepare("INSERT INTO assistant_members VALUES(2,3,'Second Manager',?)").run(at);
   for (const [role, id] of [
     ['manager', 2],
     ['bda', 3],
@@ -303,6 +304,7 @@ function seedBriefs(db: DB, csrf: string) {
       (11,'eval11','Lumiko','admin','unused',1,'${at}');
     INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES
       (4,9,'Lumiko','${at}'),(4,10,'Lumiko','${at}');
+    INSERT INTO assistant_members VALUES(4,9,'Lumiko','${at}'),(4,10,'Lumiko','${at}');
   `);
   const tokens = new Map<number, string>();
   for (const id of [9, 10, 11]) {
@@ -416,6 +418,7 @@ function seedNumbers(db: DB, token: string, salesToken: string, csrf: string) {
       (8,'eval8','Seller','sales','unused',1,'${at}');
     INSERT INTO projects(id,name,created_at,updated_at) VALUES(3,'Invented numbers','${at}','${at}');
     INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(3,7,'Manager','${at}'),(3,8,'Manager','${at}');
+    INSERT INTO assistant_members VALUES(3,7,'Manager','${at}'),(3,8,'Manager','${at}');
     INSERT INTO campaigns(id,project_id,name,channel,brand_id,service,lane,consent_text,token_hash,token_enc,created_by_id,created_by,created_at,updated_at)
       VALUES(1,3,'Orbit','Database',1,'Service','Lane','','fixture','private',1,'Manager','${at}','${at}');
     INSERT INTO funnels(id,project_id,name,steps_json,created_at,created_by) VALUES(1,3,'Comet','[]','${at}','Manager');
@@ -1461,6 +1464,7 @@ function seedChanges(db: DB) {
   db.exec(`
  INSERT INTO projects(id,name,trained_revision,active_version,created_at,updated_at) VALUES(5,'Invented actions',1,1,'${at}','${at}');
  INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(5,3,'Manager','${at}');
+ INSERT INTO assistant_members VALUES(5,3,'Manager','${at}');
  INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) VALUES(5,1,1,'{}','${at}','Manager');
  INSERT INTO campaigns(id,project_id,name,channel,brand_id,service,lane,consent_text,token_hash,token_enc,created_by_id,created_by,created_at,updated_at,status)
  VALUES(501,5,'Spring','Database',1,'Service','Lane','','fixture501','private',2,'Manager','${at}','${at}','LIVE');

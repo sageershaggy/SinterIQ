@@ -44,6 +44,7 @@ async function fixture(t: TestContext) {
     `INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at)
     SELECT 1,id,'Manager',? FROM accounts WHERE role <> 'admin'`,
   ).run(at);
+  db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members');
   async function login(username: string) {
     const agent = request.agent(app);
     const res = await agent

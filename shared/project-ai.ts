@@ -1,4 +1,15 @@
 import type { ProviderPreset } from './ai-providers';
+import type { Role } from './roles';
+
+export const assistantAccessDenied =
+  'Your Manager has not given you access to the Assistant for this project.';
+
+export interface AssistantMember {
+  id: number;
+  name: string;
+  role: Role;
+  allowed: boolean;
+}
 
 export const projectAiSources = ['workspace_key', 'project_key', 'agy'] as const;
 export type ProjectAiSource = (typeof projectAiSources)[number];

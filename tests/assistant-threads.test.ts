@@ -41,6 +41,7 @@ function fixture(t: TestContext, assistantBusy?: (projectId: number) => boolean)
       ).run(i + 1, at);
   }
 
+  db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members');
   function client(role: Role) {
     const cookie = 'innovista_session=' + String(roles.indexOf(role) + 1).repeat(64);
     return {

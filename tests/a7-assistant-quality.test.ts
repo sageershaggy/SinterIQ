@@ -145,6 +145,7 @@ async function setupFixture(
   const bda = await addMember('A7 BDA', 'a7-bda', 'researcher', [p1]);
   const sales = await addMember('A7 Sales', 'a7-sales', 'sales', [p1]);
 
+  db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members');
   function seedTurn(params: {
     projectId: number;
     accountId: number;

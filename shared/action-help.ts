@@ -29,6 +29,7 @@ export const actionHelp = {
   'project.ai_save': 'Save this project’s AI source, encrypted keys, search keys, and Assistant settings.',
   'project.ai_test': 'Uses AI. Test the saved key with its provider.',
   'project.ai_assistant_switch': 'Allow Assistant chat on this client project using its own tested API key and token budget.',
+  'project.ai_assistant_members': 'Choose who can use the Assistant in this project. Managers always have access.',
   'project.archive': 'Hide this project from default lists and switch it to read-only. You can restore it later.',
   'project.restore': 'Make this archived project active and editable again.',
   'project.delete': 'Permanently remove this project and its records after saving a database backup.',

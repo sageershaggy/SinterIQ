@@ -1,6 +1,7 @@
 import { TipButton } from '../ui/InfoTip';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeedbackButtons } from '../AssistantQuality';
+import { assistantAccessDenied } from '../../shared/project-ai';
 import { api, json } from '../api';
 import { ActionWithTip, Alert, Spinner } from '../ui';
 import { Answer } from './Answer';
@@ -11,6 +12,7 @@ import { requestKey, type PageContext } from './pageContext';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
 export type AssistantStatusReason =
+  | 'not_allowed'
   | 'locked'
   | 'wrong_provider'
   | 'no_key'
@@ -77,6 +79,7 @@ export function ChatNotice({
   retry: () => void;
 }) {
   if (state === 'loading') return <Spinner text="Loading chat…" />;
+  if (reason === 'not_allowed') return <p className="assistant-note">{assistantAccessDenied}</p>;
   if (state === 'failed')
     return (
       <Alert>
@@ -520,5 +523,6 @@ export function Chat({
         retry={() => setAttempt((n) => n + 1)}
       />
     );
+  if (status.reason === 'not_allowed') return notice;
   return <Conversation key={page.context.company_id} notice={notice} {...page} />;
 }

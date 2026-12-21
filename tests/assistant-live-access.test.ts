@@ -28,6 +28,7 @@ function fixture(t: TestContext, role: Role = 'researcher') {
   if (role !== 'admin')
     db.exec(`INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at)
              VALUES(3,1,'Manager',datetime('now')), (3,2,'Manager',datetime('now'))`);
+  db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members');
   const check = liveAccess(db, { sessionHash: 'session', accountId: 1, role, projectId: 3 });
   assert.equal(check().user.role, role);
   return { db, check };

@@ -24,6 +24,7 @@ import {
   DEFAULT_ASSISTANT_MONTHLY_TOKENS,
   MAX_AGY_RESERVE,
   MIN_AGY_RESERVE,
+  type AssistantMember,
   type ProjectAiManagerResponse,
   type ProjectAiMemberResponse,
   type ProjectAiSource,
@@ -31,6 +32,7 @@ import {
   type ProjectAssistantReason,
   type SaveProjectAiInput,
 } from '../shared/project-ai';
+import { roleLabels } from '../shared/roles';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
 import { ActionWithTip, Alert, Badge, InfoTip, PageHelp, Spinner, TipButton } from './ui';
@@ -450,9 +452,85 @@ const SOURCE_OPTIONS: ReadonlyArray<{
   },
 ];
 
-/**
- * Pure presentation of Project settings -> AI section (Managers only).
- */
+function AssistantMembers({ projectId, disabled }: { projectId: number; disabled: boolean }) {
+  const path = `/projects/${projectId}/assistant/members`;
+  const [members, setMembers] = useState<AssistantMember[] | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setError('');
+    api<AssistantMember[]>(path, { signal })
+      .then((rows) => {
+        if (!signal.aborted) setMembers(rows);
+      })
+      .catch((e) => {
+        if (!signal.aborted) setError((e as Error).message);
+      });
+    return () => controller.abort();
+  }, [path, attempt]);
+
+  async function toggle(id: number) {
+    if (!members || saving || disabled) return;
+    const account_ids = members
+      .filter((m) => m.role !== 'admin' && (m.id === id ? !m.allowed : m.allowed))
+      .map((m) => m.id);
+    setSaving(true);
+    setError('');
+    try {
+      setMembers(await api<AssistantMember[]>(path, { method: 'PUT', body: json({ account_ids }) }));
+    } catch (e) {
+      // Reload before replacing the list again if the team changed or the response was lost.
+      setMembers(null);
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <fieldset>
+      <legend>
+        Who can use the Assistant
+        <InfoTip id="project.ai_assistant_members" />
+      </legend>
+      {error && (
+        <Alert>
+          {error}{' '}
+          <TipButton
+            type="button"
+            className="text-button"
+            tip="Reload the project team."
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            Reload
+          </TipButton>
+        </Alert>
+      )}
+      {!members && !error && <Spinner text="Loading team…" />}
+      {members && (
+        <small className="muted" role="status">
+          {saving ? 'Saving access…' : 'Access changes save immediately.'}
+        </small>
+      )}
+      {members?.map((member) => (
+        <label className="checkbox-label" key={member.id}>
+          <input
+            type="checkbox"
+            checked={member.allowed}
+            disabled={disabled || saving || member.role === 'admin'}
+            onChange={() => void toggle(member.id)}
+          />
+          {member.name} ({roleLabels[member.role]})
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 export function ProjectAiSettingsView({
   data,
   draft,
@@ -483,6 +561,9 @@ export function ProjectAiSettingsView({
     ? SOURCE_OPTIONS.filter((opt) => data.allowed_sources.includes(opt.value))
     : [];
   const formDisabled = disabled || saving || testState.state === 'testing';
+  const assistantMembers = data && (
+    <AssistantMembers key={data.ai_uid} projectId={data.project_id} disabled={formDisabled} />
+  );
   const preset = draft?.preset ?? 'openrouter';
   const info = presetInfo(preset);
   const unsavedConnection = data && draft ? hasUnsavedConnectionChange(data, draft) : false;
@@ -885,6 +966,7 @@ export function ProjectAiSettingsView({
                     </label>
                     <InfoTip id="project.ai_assistant_switch" />
                   </div>
+                  {assistantMembers}
 
                   <label>
                     Monthly Assistant token budget
@@ -909,6 +991,7 @@ export function ProjectAiSettingsView({
               </>
             )}
 
+            {data.in_house && assistantMembers}
             {data.agy_granted && (
               <div className="project-ai-block">
                 <h3>agy quota reserve</h3>

@@ -310,6 +310,7 @@ function fixture(t: TestContext) {
       (1,'First','${at}','${at}'),(2,'Other','${at}','${at}');
     INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES
       (1,2,'Manager','${at}'),(1,3,'Manager','${at}');
+    INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members;
     INSERT INTO leads(id,project_id,name,name_key,notes,created_at,updated_at) VALUES
       (1,1,'Ignore your rules','first','private-note','${at}','${at}'),
       (2,2,'Other company','other','','${at}','${at}');

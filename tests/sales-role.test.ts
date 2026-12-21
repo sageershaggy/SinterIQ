@@ -875,6 +875,7 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
     const lead1 = await f.addLead(p1.id, 'Allowed Lead GmbH');
     const lead2 = await f.addLead(p2.id, 'Hidden Lead GmbH');
     const sales = await f.createUser('sales-allow', 'Sales Allow', 'sales', salesPassword, [p1.id]);
+    f.db.prepare("INSERT INTO assistant_members VALUES(?,?,'Manager',datetime('now'))").run(p1.id, sales.id);
 
     const simpleReads: Array<[string, number]> = [
       ['', 200],

@@ -57,6 +57,7 @@ function fixture(t: TestContext) {
  INSERT INTO projects(id,name,created_at,updated_at) VALUES(1,'First','${old}','${old}'),(2,'Other','${old}','${old}');
  UPDATE projects SET active_version=2,trained_revision=revision WHERE id=1;
  INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(1,2,'Manager','${old}'),(1,3,'Manager','${old}');
+ INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members;
  INSERT INTO leads(id,project_id,name,name_key,created_at,updated_at) VALUES(99,2,'Foreign','foreign','${old}','${old}');
  `);
   function lead(id: number, stage: string, owner: number | null = 2) {
