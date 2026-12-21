@@ -5,38 +5,73 @@
  * safeText (free text), it keeps ordinary URLs such as verified citation pages.
  */
 
-const patterns: Array<[RegExp, string]> = [
-  // Provider keys and bearer tokens.
-  [/\bsk-[A-Za-z0-9_-]{16,}/g, '[hidden key]'],
+// Secrets that can sit inside a link: provider keys, tokens, and IMT's own one-time links.
+const secretPatterns: Array<[RegExp, string]> = [
+  // Provider keys (sk-..., sk-proj-...): a long run of letters and digits, not a word slug.
+  [/\bsk-(?:[A-Za-z]+-){0,2}(?=[A-Za-z0-9_]*\d)[A-Za-z0-9_]{16,}[A-Za-z0-9_-]*/g, '[hidden key]'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[hidden token]'],
+  // Set-password, unsubscribe, open and click links (as in workspace-export).
+  [/(\/(?:unsubscribe|e\/o|c)\/|#set-password=)[A-Za-z0-9_-]{20,}/g, '$1[removed]'],
   // Links that carry a secret in the query string (reset links, signed or tokened URLs).
   [
-    /\bhttps?:\/\/[^\s"]*[?&](?:token|key|sig|signature|code|reset|auth|access_token|password)=[^\s"]*/gi,
+    /\bhttps?:\/\/[^\s"]*[?&#](?:token|key|sig|signature|code|reset|auth|access_token|password)=[^\s"]*/gi,
     '[hidden link]',
   ],
-  // Email addresses.
-  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[hidden email]'],
-  // Phone numbers: an international prefix, or digit groups split by spaces, dots or dashes.
-  [/\+\d[\d\s().-]{7,}\d/g, '[hidden phone]'],
-  [/(?<![\d-])\d{2,5}[\s.-]\d{2,5}[\s.-]\d{3,5}(?:[\s.-]\d{2,5})?(?![\d-])/g, '[hidden phone]'],
 ];
 
-export function redactText(value: string): string {
-  // Calendar dates (2026-12-21) look like digit groups; protect them first.
-  if (/^\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?$/.test(value)) return value;
-  let out = value;
-  for (const [pattern, replacement] of patterns)
-    out = out.replace(pattern, (match) =>
-      /^\d{4}-\d{2}-\d{2}$/.test(match) ? match : replacement,
-    );
+// Contact details in free text. Never applied inside a link, so citation pages stay intact.
+const contactPatterns: Array<[RegExp, string]> = [
+  [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[hidden email]'],
+  [/\+\d[\d\s().-]{7,}\d/g, '[hidden phone]'],
+  [/\(\d{2,5}\)\s?\d{2,5}[\s.-]?\d{3,5}\b/g, '[hidden phone]'],
+  [/(?<![\d-])\d{2,5}[\s.-]\d{2,5}[\s.-]\d{3,5}(?:[\s.-]\d{2,5})?(?![\d-])/g, '[hidden phone]'],
+  [/(?<![\d.,])\d{10,13}(?![\d.,])/g, '[hidden phone]'],
+];
+
+// Digit groups that are dates or amounts, not phone numbers.
+const date = /^(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{4})$/;
+const amountBefore = /(?:[$€£₹¥]|\b(?:usd|eur|gbp|inr|aed|sar|chf|jpy|cad|aud))\s*$/i;
+const url = /\bhttps?:\/\/[^\s"<>]+/g;
+
+function contacts(text: string) {
+  let out = text;
+  for (const [pattern, replacement] of contactPatterns)
+    out = out.replace(pattern, (match: string, ...rest: unknown[]) => {
+      const offset = rest.find((r) => typeof r === 'number') as number;
+      const whole = rest.find((r) => typeof r === 'string' && r.length >= match.length) as string;
+      if (date.test(match)) return match;
+      if (amountBefore.test(whole.slice(0, offset))) return match;
+      return replacement;
+    });
   return out;
 }
+
+export function redactText(value: string): string {
+  let out = value;
+  for (const [pattern, replacement] of secretPatterns) out = out.replace(pattern, replacement);
+  // Contact patterns run only on the text between links.
+  let result = '';
+  let last = 0;
+  for (const match of out.matchAll(url)) {
+    result += contacts(out.slice(last, match.index)) + match[0];
+    last = match.index + match[0].length;
+  }
+  return result + contacts(out.slice(last));
+}
+
+// A field named for a phone number is hidden whatever its format.
+const phoneField = /(?:^|_)(?:phone|mobile|tel|telephone|whatsapp|fax)(?:_|$)/i;
 
 function walk(value: unknown): unknown {
   if (typeof value === 'string') return redactText(value);
   if (Array.isArray(value)) return value.map(walk);
   if (value && typeof value === 'object')
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)]));
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [
+        k,
+        phoneField.test(k) && typeof v === 'string' && /\d/.test(v) ? '[hidden phone]' : walk(v),
+      ]),
+    );
   return value;
 }
 

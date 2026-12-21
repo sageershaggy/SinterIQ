@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,6 +14,7 @@ import {
   toolAlerts,
 } from '../server/assistant/audit';
 import { toolsEnabled } from '../server/assistant/guard';
+import { installAssistantSchema } from '../server/assistant/schema';
 import { hash } from '../server/database';
 import { omittedTables } from '../server/export-projections';
 import { assertExportCoverage } from '../server/workspace-export';
@@ -97,12 +98,14 @@ test('events store only fixed metadata and stable keyed fingerprints, including 
   assert.equal(argsFingerprint(args), expected);
   assert.equal(argsFingerprint(reordered), expected);
   assert.notEqual(argsFingerprint({ ...args, title: 'different' }), expected);
-  recordToolEvent(db, { ...event, turnId, args, rows: 2, planId: 11 });
+  const planId = randomUUID();
+  recordToolEvent(db, { ...event, turnId, args, rows: 2, planId });
   for (const kind of ['confirm', 'cancel', 'undo'] as const)
-    recordToolEvent(db, { ...event, turnId, event: kind, planId: 11 });
+    recordToolEvent(db, { ...event, turnId, event: kind, planId });
   recordToolEvent(db, {
     ...event,
     turnId: 'Private marker',
+    planId: 'Private marker',
     outcome: 'error',
     tool: 'Person 1',
     action: 'private@example.com',
@@ -127,9 +130,13 @@ test('events store only fixed metadata and stable keyed fingerprints, including 
     outcome: 'ok',
     code: null,
     rows: 2,
-    plan_id: 11,
+    plan_id: planId,
     event: 'call',
   });
+  assert.deepEqual(
+    rows.map((r) => r.plan_id),
+    [planId, planId, planId, planId, null],
+  );
   assert.doesNotMatch(JSON.stringify(rows), /Person 1|Private marker|private@example.com/);
   assertExportCoverage(db);
   for (const table of [
@@ -139,6 +146,33 @@ test('events store only fixed metadata and stable keyed fingerprints, including 
     'assistant_blocked',
   ])
     assert.ok(omittedTables[table]);
+});
+
+test('upgrading integer plan IDs preserves events and keeps new UUIDs on reinstall', async (t) => {
+  const { db, api } = fixture(t);
+  db.exec(`
+    ALTER TABLE assistant_tool_events DROP COLUMN plan_id;
+    ALTER TABLE assistant_tool_events ADD COLUMN plan_id INTEGER;
+    INSERT INTO assistant_tool_events(created_at,turn_id,account_id,project_id,tool,outcome,plan_id)
+    VALUES('then','original',1,1,'tasks','ok',11);
+  `);
+  installAssistantSchema(db);
+  assert.deepEqual(
+    db
+      .prepare("SELECT type FROM pragma_table_info('assistant_tool_events') WHERE name='plan_id'")
+      .get(),
+    { type: 'TEXT' },
+  );
+  const planId = randomUUID();
+  recordToolEvent(db, { ...event, turnId: newTurnId(), planId });
+  recordToolEvent(db, { ...event, turnId: newTurnId(), planId: '11' });
+  installAssistantSchema(db);
+  const { events } = (await api(1).get().expect(200)).body;
+  assert.deepEqual(
+    events.map((row: { plan_id: string | null }) => row.plan_id),
+    [null, planId, null],
+  );
+  assert.equal(events[2].turn_id, 'original');
 });
 
 test('retention removes only events strictly older than 180 days', (t) => {

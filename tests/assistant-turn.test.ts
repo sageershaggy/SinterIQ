@@ -1179,7 +1179,7 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
 `);
   const args = { campaign_id: 1, status: 'PAUSED' };
   assert.equal(await propose('campaign', args), null);
-  const pause = await propose('campaign', args, 1);
+  const pause = await propose('campaign', args, 1, 'Pause campaign 1');
   await settle(pause.id, 1).expect(200);
   assert.equal(
     db.prepare('SELECT status FROM campaigns WHERE project_id=1').pluck().get(),
@@ -1187,7 +1187,7 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
   );
   const batch = { sequence_id: 1, company_ids: [1, 3] };
   // Several companies need the person's own request for both.
-  const both = 'Enrol both, companies 1 and 3';
+  const both = 'Add both, companies 1 and 3, to the sequence';
   const a = await propose('sequence', batch, 2, both);
   assert.match(a.change.rows[1].skip, /qualify/);
   assert.doesNotMatch(JSON.stringify(inputs), /Not checked|person@example|Nora/);

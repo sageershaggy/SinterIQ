@@ -309,9 +309,9 @@ test('only a Manager prepares an assignment, by typed name only, and nothing cha
   // Proposals reach only the open company or companies shown in the conversation, and the
   // whole queue only when the person asked for it.
   assert.match(error(run({ to: 'bda', company_ids: [3] })), /shown in this conversation/);
-  assert.match(error(run({ to: 'bda', all_unassigned: true }, 'hello', 1)), /one company/);
+  assert.match(error(run({ to: 'bda', all_unassigned: true }, 'hello', 1)), /whole queue/);
   assert.ok(
-    run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give 3 to PrivateMate').plan,
+    run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give company 3 to PrivateMate').plan,
   );
   db.exec("UPDATE accounts SET name='Ann' WHERE id=2");
   error(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to Annette'));

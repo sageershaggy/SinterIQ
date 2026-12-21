@@ -145,6 +145,30 @@ test('Manager checks inside handlers also restrict the catalogue', () => {
   }
 });
 
+test('assistant audit and tool controls are Manager-only and forbidden to tools', () => {
+  for (const [method, route] of [
+    ['GET', 'audit'],
+    ['PUT', 'tools'],
+    ['PUT', 'members/:accountId/block'],
+  ]) {
+    const path = project + '/assistant/' + route;
+    assert.deepEqual(
+      catalogue.find((entry) => entry.method === method && entry.path === path),
+      {
+        method,
+        path,
+        area: 'assistant',
+        roles: ['admin'],
+        rowRule: 'project',
+        sensitivity: 'never',
+        effect: 'admin',
+        exposure: 'forbidden',
+        tool: null,
+      },
+    );
+  }
+});
+
 test('only enabled entries name a tool and every name is registered', () => {
   for (const { method, path, exposure, tool } of catalogue) {
     const key = catalogueKey(method, path);

@@ -170,7 +170,14 @@ async function fixture(t: TestContext) {
       .set(headers(id))
       .send({
         thread_id: null,
-        text: kind === 'find' ? 'Find companies like this' : 'Fill missing details',
+        // A person who wants other companies researched names them.
+        text:
+          kind === 'find'
+            ? 'Find companies like this'
+            : 'company_ids' in params
+              ? 'Fill missing details for companies ' +
+                (params as { company_ids: number[] }).company_ids.join(', ')
+              : 'Fill missing details',
         context: { view: 'leads', company_id: company },
         tz: 'UTC',
       })

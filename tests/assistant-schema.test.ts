@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { installAssistantSchema } from '../server/assistant/schema';
 import { openDatabase, type DB } from '../server/database';
 import { omittedTables } from '../server/export-projections';
 import { assertExportCoverage, exportedTables } from '../server/workspace-export';
@@ -107,7 +108,7 @@ test('workspace exports cover the schema but omit private conversations and coun
   }
 });
 
-test('the assignment-only schema upgrades and retains cards across a second startup', (t) => {
+test('the assignment-only upgrade preserves cards, children, indexes and triggers twice', (t) => {
   const { db, reopen } = fixture(t);
   const sql = db
     .prepare("SELECT sql FROM sqlite_master WHERE name='assistant_actions'")
@@ -124,7 +125,30 @@ test('the assignment-only schema upgrades and retains cards across a second star
   db.prepare(
     "INSERT INTO assistant_actions(id,project_id,thread_id,message_id,account_id,kind,plan_json,status,expires_at,created_at) VALUES('existing',1,?,1,1,'bda','{}','waiting',123,?)",
   ).run(id, at);
+  db.exec(`
+    CREATE TABLE action_children (
+      action_id TEXT PRIMARY KEY REFERENCES assistant_actions(id) ON DELETE CASCADE,
+      changes INTEGER NOT NULL
+    );
+    INSERT INTO action_children VALUES('existing',0);
+    CREATE INDEX custom_action_kind ON assistant_actions(project_id,kind);
+    CREATE TRIGGER custom_action_update AFTER UPDATE ON assistant_actions BEGIN
+      UPDATE action_children SET changes=changes+1 WHERE action_id=NEW.id;
+    END;
+  `);
+  const objects = (db: DB) =>
+    db
+      .prepare(
+        `SELECT name,sql FROM sqlite_master WHERE tbl_name='assistant_actions'
+      AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY name`,
+      )
+      .all();
+  const originalObjects = objects(db);
   const upgraded = reopen();
+  assert.deepEqual(objects(upgraded), originalObjects);
+  assert.deepEqual(upgraded.prepare('SELECT * FROM action_children').all(), [
+    { action_id: 'existing', changes: 0 },
+  ]);
   assert.equal(
     upgraded
       .prepare("SELECT kind FROM assistant_actions WHERE project_id=1 AND id='existing'")
@@ -140,6 +164,10 @@ test('the assignment-only schema upgrades and retains cards across a second star
   update.run('find_companies', 'failed');
   update.run('fill_details', 'processing');
   const again = reopen();
+  assert.deepEqual(objects(again), originalObjects);
+  assert.deepEqual(again.prepare('SELECT * FROM action_children').all(), [
+    { action_id: 'existing', changes: 4 },
+  ]);
   assert.deepEqual(
     again
       .prepare("SELECT kind,status FROM assistant_actions WHERE project_id=1 AND id='existing'")
@@ -147,4 +175,28 @@ test('the assignment-only schema upgrades and retains cards across a second star
     { kind: 'fill_details', status: 'processing' },
   );
   assert.deepEqual(again.pragma('foreign_key_check'), []);
+  again.exec("DELETE FROM assistant_actions WHERE project_id=1 AND id='existing'");
+  assert.deepEqual(again.prepare('SELECT * FROM action_children').all(), []);
+});
+
+test('a new foreign key violation rolls back the action rebuild and restores SQLite settings', (t) => {
+  const { db } = fixture(t);
+  // Simulate a legacy table that did not enforce the thread reference.
+  db.exec(`
+    CREATE TABLE old_actions AS SELECT * FROM assistant_actions;
+    DROP TABLE assistant_actions;
+    ALTER TABLE old_actions RENAME TO assistant_actions;
+    INSERT INTO assistant_actions VALUES('orphan',1,'missing',1,1,'bda','{}','waiting',123,'then',NULL);
+  `);
+  const schema = () =>
+    db.prepare("SELECT sql FROM sqlite_master WHERE name='assistant_actions'").pluck().get();
+  const original = schema();
+  assert.throws(() => installAssistantSchema(db), /foreign key validation/);
+  assert.equal(schema(), original);
+  assert.deepEqual(db.prepare('SELECT id FROM assistant_actions WHERE project_id=1').all(), [
+    { id: 'orphan' },
+  ]);
+  assert.equal(db.pragma('foreign_keys', { simple: true }), 1);
+  assert.equal(db.pragma('legacy_alter_table', { simple: true }), 0);
+  assert.deepEqual(db.pragma('foreign_key_check'), []);
 });

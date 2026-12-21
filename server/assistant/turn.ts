@@ -388,7 +388,8 @@ export function createTurns(deps: AssistantDeps) {
                   tz,
                   clock,
                   ownerLabels,
-                  seenIds: new Set([...shownBefore, ...links.keys()]),
+                  seenIds: shownBefore,
+                  foundIds: new Set(links.keys()),
                   companyOps: deps.discovery
                     ? {
                         model: config.model,

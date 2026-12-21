@@ -23,7 +23,13 @@ import { pipeline, pipelineOwner, results, revenue, scorecard, typed } from './m
 import { readDayQueues, type QueueHead } from './queues';
 import type { Skill } from './skills';
 import type { LinkTarget, ToolSpec } from './types';
-import { asksForPaidJob, scopeRefusal } from './intent';
+import {
+  asksForResearch,
+  asksForSearch,
+  campaignRefusal,
+  scopeRefusal,
+  sequenceRefusal,
+} from './intent';
 import { areas } from './tools/areas';
 import { areaSpec, runArea } from './tools/registry';
 
@@ -41,6 +47,7 @@ export interface ToolContext {
   ownerLabels?: Map<number, string>;
   /** Companies IMT linked in this turn or recent answers; proposals may reach only these. */
   seenIds?: ReadonlySet<number>;
+  foundIds?: ReadonlySet<number>;
 }
 
 export interface Result {
@@ -317,7 +324,7 @@ function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): 
   // Models send an empty list beside all_unassigned. Alone it means nothing was found.
   const ids = args.company_ids?.length || !all_unassigned ? args.company_ids : undefined;
   const company_ids = ids ?? (all_unassigned || companyId === null ? undefined : [companyId]);
-  const outOfScope = scopeRefusal(intentOf(ctx), company_ids ?? [], { bulk: !!all_unassigned });
+  const outOfScope = scopeRefusal(intentOf(ctx), company_ids ?? [], { wholeQueue: !!all_unassigned });
   if (outOfScope) return refuse(outOfScope);
   const plan = proposeAssign(
     db,
@@ -380,7 +387,12 @@ function proposal(
   }
 }
 function intentOf(ctx: ToolContext) {
-  return { text: ctx.text, companyId: ctx.companyId, seenIds: ctx.seenIds ?? new Set<number>() };
+  return {
+    text: ctx.text,
+    companyId: ctx.companyId,
+    seenIds: ctx.seenIds ?? new Set<number>(),
+    foundIds: ctx.foundIds,
+  };
 }
 function target(ctx: ToolContext, id?: number) {
   return [id ?? ctx.companyId ?? 0];
@@ -434,14 +446,20 @@ const tools = {
   propose_sequence: tool(
     'Prepare enrollment in a sequence. The card explains skips.',
     z.strictObject({ ...many, sequence_id: z.int().positive() }),
-    (ctx, args) =>
-      proposal(ctx, { kind: 'sequence', sequence_id: args.sequence_id }, args.company_ids),
+    (ctx, args) => {
+      const refusal = sequenceRefusal(ctx.text, args.sequence_id);
+      if (refusal) return refuse(refusal);
+      return proposal(ctx, { kind: 'sequence', sequence_id: args.sequence_id }, args.company_ids);
+    },
     ['admin', 'researcher'],
   ),
   propose_campaign: tool(
     'Pause or resume a campaign.',
     z.strictObject({ campaign_id: z.int().positive(), status: z.enum(['LIVE', 'PAUSED']) }),
-    (ctx, args) => proposal(ctx, { kind: 'campaign', ...args }),
+    (ctx, args) => {
+      const refusal = campaignRefusal(ctx.text, args.campaign_id, args.status);
+      return refusal ? refuse(refusal) : proposal(ctx, { kind: 'campaign', ...args });
+    },
     ['admin'],
   ),
   get_pipeline: tool(
@@ -546,8 +564,26 @@ export function toolSpecs(skill: Skill, role: Role): ToolSpec[] {
   return [...direct, ...grouped];
 }
 
-// Searches and research cost money: only when the person asked for one in this message.
-const paidTools: readonly string[] = ['propose_find_companies', 'propose_fill_details'];
+// Searches and research cost money: only when the person asked for that job in this message, and
+// only for companies within their intent.
+function paidRefusal(ctx: ToolContext, name: string, args: unknown): string | null {
+  const given = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+  const numbers = (value: unknown) =>
+    Array.isArray(value) ? value.filter((v): v is number => Number.isInteger(v)) : [];
+  if (name === 'propose_find_companies') {
+    if (!asksForSearch(ctx.text))
+      return 'Start an outside search only when the person asks for new companies in this message.';
+    const seed = Number.isInteger(given.company_id) ? [given.company_id as number] : [];
+    return scopeRefusal(intentOf(ctx), seed);
+  }
+  if (name === 'propose_fill_details') {
+    if (!asksForResearch(ctx.text))
+      return 'Start website research only when the person asks for it in this message.';
+    const ids = numbers(given.company_ids);
+    return scopeRefusal(intentOf(ctx), ids.length ? ids : ctx.companyId ? [ctx.companyId] : []);
+  }
+  return null;
+}
 
 export function runTool(
   ctx: ToolContext,
@@ -566,7 +602,7 @@ export function runTool(
     return refuse('Invalid arguments.');
   }
   if (area) return runArea(area, ctx.user.role, ctx, args, refuse);
-  if (paidTools.includes(name) && !asksForPaidJob(ctx.text))
-    return refuse('Start a search or research only when the person asks for one in this message.');
+  const paid = paidRefusal(ctx, name, args);
+  if (paid) return refuse(paid);
   return tools[name as keyof typeof tools].execute(ctx, args);
 }

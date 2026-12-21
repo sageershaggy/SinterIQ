@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { basename, dirname } from 'node:path';
+import { z } from 'zod';
 import type { DB } from '../database';
 import { secretStore } from '../secrets';
 import { isTool } from './tools';
@@ -77,6 +78,8 @@ function label(value: string) {
   return labels.has(value) || isTool(value) ? value : 'unknown';
 }
 
+const planIdSchema = z.uuid().optional();
+
 interface ToolEvent {
   turnId: string;
   accountId: number;
@@ -87,7 +90,7 @@ interface ToolEvent {
   outcome: 'ok' | 'refused' | 'error';
   code?: string;
   rows?: number;
-  planId?: number;
+  planId?: string;
   event?: 'call' | 'confirm' | 'cancel' | 'undo';
 }
 
@@ -115,7 +118,7 @@ export function recordToolEvent(db: DB, e: ToolEvent): void {
     e.outcome,
     e.code ? (codes.has(e.code) ? e.code : 'unknown') : null,
     Number.isSafeInteger(e.rows) ? e.rows : null,
-    Number.isSafeInteger(e.planId) ? e.planId : null,
+    planIdSchema.safeParse(e.planId).data ?? null,
     e.event ?? 'call',
   );
 }

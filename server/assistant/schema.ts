@@ -33,7 +33,7 @@ export function installAssistantSchema(db: DB) {
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       tool TEXT NOT NULL, action TEXT, args_fp TEXT,
       outcome TEXT NOT NULL CHECK(outcome IN ('ok','refused','error')),
-      code TEXT, rows INTEGER CHECK(rows >= 0), plan_id INTEGER,
+      code TEXT, rows INTEGER CHECK(rows >= 0), plan_id TEXT,
       event TEXT NOT NULL DEFAULT 'call' CHECK(event IN ('call','confirm','cancel','undo'))
     );
     CREATE INDEX IF NOT EXISTS assistant_tool_events_project
@@ -94,6 +94,17 @@ export function installAssistantSchema(db: DB) {
     db.exec(
       "ALTER TABLE assistant_budget ADD COLUMN funding TEXT NOT NULL DEFAULT 'workspace' CHECK(funding IN ('workspace','project'))",
     );
+  db.transaction(() => {
+    const planType = db
+      .prepare("SELECT type FROM pragma_table_info('assistant_tool_events') WHERE name='plan_id'")
+      .pluck()
+      .get();
+    if (planType === 'TEXT') return;
+    // The old writer accepted only integers. Keep the events without those invalid card IDs.
+    if (planType !== undefined) db.exec('ALTER TABLE assistant_tool_events DROP COLUMN plan_id');
+    db.exec('ALTER TABLE assistant_tool_events ADD COLUMN plan_id TEXT');
+  }).immediate();
+
   const actions = `
     CREATE TABLE IF NOT EXISTS assistant_actions (
       id TEXT PRIMARY KEY NOT NULL,
@@ -109,24 +120,50 @@ export function installAssistantSchema(db: DB) {
       expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, settled_at TEXT,
       FOREIGN KEY(project_id, thread_id) REFERENCES assistant_threads(project_id, id) ON DELETE CASCADE
     );`;
-  db.transaction(() => {
+  db.exec(actions);
+  const needsRebuild = () => {
     const sql = db
       .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='assistant_actions'")
       .pluck()
-      .get();
-    if (
-      typeof sql === 'string' &&
-      (!sql.includes("'fill_details'") ||
-        !sql.includes("'training'") ||
-        !sql.includes("'processing'") ||
-        !sql.includes("'sequence_resume'") ||
-        !sql.includes("'undone'"))
-    ) {
+      .get() as string;
+    return ['fill_details', 'training', 'processing', 'sequence_resume', 'undone'].some(
+      (value) => !sql.includes(`'${value}'`),
+    );
+  };
+  if (!needsRebuild()) return;
+
+  // Keep child references and external triggers pointing at the original table name.
+  // SQLite only allows changing foreign_keys outside a transaction.
+  if (db.inTransaction) throw new Error('Assistant action migration needs its own transaction.');
+  const foreignKeys = db.pragma('foreign_keys', { simple: true });
+  const legacyAlter = db.pragma('legacy_alter_table', { simple: true });
+  try {
+    db.pragma('foreign_keys = OFF');
+    db.pragma('legacy_alter_table = ON');
+    db.transaction(() => {
+      if (!needsRebuild()) return;
+      const objects = db
+        .prepare(
+          "SELECT sql FROM sqlite_master WHERE tbl_name='assistant_actions' AND type IN ('index','trigger') AND sql IS NOT NULL",
+        )
+        .pluck()
+        .all() as string[];
+      const issues = () =>
+        (db.pragma('foreign_key_check') as unknown[]).map((row) => JSON.stringify(row));
+      const before = new Set(issues());
+      const count = () => db.prepare('SELECT count(*) FROM assistant_actions').pluck().get();
+      const originalCount = count();
       db.exec('ALTER TABLE assistant_actions RENAME TO assistant_actions_v1');
       db.exec(actions);
       db.exec(
         'INSERT INTO assistant_actions SELECT * FROM assistant_actions_v1; DROP TABLE assistant_actions_v1',
       );
-    } else db.exec(actions);
-  }).immediate();
+      for (const definition of objects) db.exec(definition);
+      if (count() !== originalCount || issues().some((issue) => !before.has(issue)))
+        throw new Error('Assistant action migration failed row count or foreign key validation.');
+    }).immediate();
+  } finally {
+    db.pragma('legacy_alter_table = ' + (legacyAlter ? 'ON' : 'OFF'));
+    db.pragma('foreign_keys = ' + (foreignKeys ? 'ON' : 'OFF'));
+  }
 }
