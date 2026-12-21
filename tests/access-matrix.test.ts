@@ -85,7 +85,8 @@ function requiresManager(method: Method, path: string) {
       ].includes(path.slice('/api/settings/'.length))
     );
   }
-  if (['/api/lead-library/catalog', '/api/lead-library/jobs/active'].includes(path) && !write) return false;
+  if (['/api/lead-library/catalog', '/api/lead-library/jobs/active'].includes(path) && !write)
+    return false;
   if (/^\/api\/(admin|users|mailboxes|lead-library)(\/|$)/.test(path)) return true;
   if (/^\/api\/workspace(\/|$)/.test(path)) {
     return (
@@ -100,6 +101,9 @@ function requiresManager(method: Method, path: string) {
   if (/^\/(alerts|assignment-rules|mailboxes|mailbox|website-forms)(\/|$)/.test(rel)) return true;
   if (/^\/signals\/(queries|upwork\/sync-services|discover-boards)(\/|$)/.test(rel)) return true;
   if (rel === '/assistant/members') return true;
+  if (rel === '/assistant/audit') return true;
+  if (rel === '/assistant/tools') return true;
+  if (rel === '/assistant/members/:accountId/block') return true;
   if (rel.startsWith('/campaigns')) return write || /\/(link|submissions)$/.test(rel);
   return [
     'put /ai',
@@ -426,7 +430,9 @@ async function fixture(t: TestContext) {
     `INSERT INTO sales_handoffs(project_id,lead_id,note,source,given_by,given_at)
     VALUES(1,4,?,'NOTE','Manager',?)`,
   ).run(note, at);
-  db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members WHERE project_id=1');
+  db.exec(
+    'INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members WHERE project_id=1',
+  );
   for (const [index, [caller, role]] of accounts.slice(0, 3).entries()) {
     const owner = index + 1;
     const thread = String(owner) + uuid.slice(1);
@@ -596,7 +602,9 @@ function probe(
     'post /api/brands/reorder': { ids: [2, 1] },
     'put /api/brands/:brandId': { name, services: ['Research'], colour: '#113355' },
     'put /api/settings/qualification-limits': {
-      bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null,
+      bda_batch_size: 10,
+      bda_hourly_cap: 30,
+      monthly_limit_usd: null,
     },
     'put /api/settings/qualification': { qualify_threshold: 60 },
     'post /api/settings/signup-domains': { domain: 'example.org' },
@@ -725,7 +733,11 @@ function probe(
     'post /leads/:leadId/video/cost': { cost_usd: 1 },
     'delete /': { confirm_name: 'Project ' + id },
     'put /': { name, revision },
-    'put /ai': { source: 'workspace_key', ai_uid: projectAiUids?.get(id) ?? 'missing-uid', revision: 0 },
+    'put /ai': {
+      source: 'workspace_key',
+      ai_uid: projectAiUids?.get(id) ?? 'missing-uid',
+      revision: 0,
+    },
     'post /ai/test': { ai_uid: projectAiUids?.get(id) ?? 'missing-uid', revision: 0 },
     'post /sources': { title: name, content: note, revision },
     'post /sources/website': { url: 'https://matrix.example', revision },
@@ -733,7 +745,10 @@ function probe(
     'post /training/publish': { revision },
     'post /qualification-jobs': { scope: 'all' },
     'post /qualification-jobs/estimate': { selection: { scope: 'ids', lead_ids: ids } },
-    'post /qualification-jobs/code': { confirmation_token: 'invalid', selection: { scope: 'ids', lead_ids: [1, 2] } },
+    'post /qualification-jobs/code': {
+      confirmation_token: 'invalid',
+      selection: { scope: 'ids', lead_ids: [1, 2] },
+    },
     'post /leads': { name },
     'put /leads/:leadId': { name, revision },
     'post /leads/assign': { ids, mode: 'even' },
@@ -781,7 +796,12 @@ function probe(
     'put /website-forms/:formId': { name, daily_cap: 50, allowed_origins: [], active: true },
     'post /mailbox/incoming/:id/link': { lead_id: id },
     'put /alerts': { enabled: false },
-    'put /assistant/members': { account_ids: [2, 3], revision: memberRevisions.get(id) ?? 'missing' },
+    'put /assistant/members': {
+      account_ids: [2, 3],
+      revision: memberRevisions.get(id) ?? 'missing',
+    },
+    'put /assistant/tools': { off: true, daily_limit: 150 },
+    'put /assistant/members/:accountId/block': { blocked: true },
     'post /assistant/messages': {
       thread_id: null,
       text: 'Start my day',
@@ -899,6 +919,9 @@ const salesAccess = methods([
 // resolution. All other project probes must hide membership with exactly 404.
 const roleFirst = methods([
   'GET,PUT /assistant/members',
+  'GET /assistant/audit',
+  'PUT /assistant/tools',
+  'PUT /assistant/members/:accountId/block',
   'DELETE /',
   'PUT /ai',
   'POST /ai/test',
@@ -1161,7 +1184,9 @@ function expected(route: Route, caller: Caller): number[] | undefined {
       viewDenied.has(policyKey) ||
       (method !== 'get' && !sessionControls.has(key)) ||
       key === callback ||
-      (path.startsWith(project + '/assistant/') && !path.endsWith('/brief') && !path.endsWith('/suggestions'))
+      (path.startsWith(project + '/assistant/') &&
+        !path.endsWith('/brief') &&
+        !path.endsWith('/suggestions'))
     )
       return [403];
   }
@@ -1226,9 +1251,9 @@ test(
   async (t) => {
     const { db, call, sessions, routes } = await fixture(t);
     const projectAiUids = new Map<number, string>(
-      (db.prepare('SELECT id, ai_uid FROM projects').all() as Array<{ id: number; ai_uid: string }>).map(
-        (row) => [row.id, row.ai_uid],
-      ),
+      (
+        db.prepare('SELECT id, ai_uid FROM projects').all() as Array<{ id: number; ai_uid: string }>
+      ).map((row) => [row.id, row.ai_uid]),
     );
     for (const projectId of projectAiUids.keys())
       memberRevisions.set(projectId, assistantMembers(db, projectId).revision);

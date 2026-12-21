@@ -45,7 +45,7 @@ import { resolveContactSearch } from './contact-resolution';
 import { installLeadLibrarySettings } from './lead-library-settings';
 import type { DriveTransport } from './lead-library-drive';
 import { installExtensionStatus } from './extension-status';
-import { installAssistant } from './assistant/routes';
+import { installAssistant } from './assistant/audit-routes';
 import { createConverse, type Converse } from './assistant/converse';
 import { installAssistantQuality, observeAssistantConverse } from './assistant-quality';
 import { guideBookEnabled, installGuides } from './guides';

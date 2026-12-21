@@ -10,6 +10,39 @@ export function installAssistantSchema(db: DB) {
       PRIMARY KEY(project_id, account_id)
     );
 
+    -- Tool controls are separate from chat membership. Managers have no membership row.
+    CREATE TABLE IF NOT EXISTS assistant_blocked (
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      PRIMARY KEY(project_id, account_id)
+    );
+    CREATE TABLE IF NOT EXISTS assistant_tool_settings (
+      project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      off INTEGER NOT NULL DEFAULT 0 CHECK(off IN (0,1)),
+      daily_limit INTEGER NOT NULL DEFAULT 300 CHECK(daily_limit BETWEEN 50 AND 5000)
+    );
+    CREATE TABLE IF NOT EXISTS assistant_tool_usage (
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      day TEXT NOT NULL, runs INTEGER NOT NULL CHECK(runs >= 0),
+      PRIMARY KEY(project_id, account_id, day)
+    );
+    CREATE TABLE IF NOT EXISTS assistant_tool_events (
+      id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, turn_id TEXT NOT NULL,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      tool TEXT NOT NULL, action TEXT, args_fp TEXT,
+      outcome TEXT NOT NULL CHECK(outcome IN ('ok','refused','error')),
+      code TEXT, rows INTEGER CHECK(rows >= 0), plan_id INTEGER,
+      event TEXT NOT NULL DEFAULT 'call' CHECK(event IN ('call','confirm','cancel','undo'))
+    );
+    CREATE INDEX IF NOT EXISTS assistant_tool_events_project
+      ON assistant_tool_events(project_id, created_at);
+    CREATE INDEX IF NOT EXISTS assistant_tool_events_account
+      ON assistant_tool_events(account_id, created_at);
+    CREATE INDEX IF NOT EXISTS assistant_tool_events_page
+      ON assistant_tool_events(project_id, id);
+
     CREATE TABLE IF NOT EXISTS assistant_threads (
       id TEXT PRIMARY KEY NOT NULL,
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -68,10 +101,11 @@ export function installAssistantSchema(db: DB) {
       message_id INTEGER NOT NULL UNIQUE,
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       kind TEXT NOT NULL CHECK(kind IN ('sales','bda','call','next_step','stage','later','handoff','reopen','sequence','campaign','draft','decline',
-        'find_companies','fill_details','training'
+        'find_companies','fill_details','training','task','task_done','sales_take','schedule_call',
+        'reschedule_call','booked_result','company_update','sequence_pause','sequence_resume'
       )),
       plan_json TEXT NOT NULL,
-      status TEXT NOT NULL CHECK(status IN ('waiting','processing','failed','done','cancelled')),
+      status TEXT NOT NULL CHECK(status IN ('waiting','processing','failed','done','cancelled','undone')),
       expires_at INTEGER NOT NULL, created_at TEXT NOT NULL, settled_at TEXT,
       FOREIGN KEY(project_id, thread_id) REFERENCES assistant_threads(project_id, id) ON DELETE CASCADE
     );`;
@@ -84,7 +118,9 @@ export function installAssistantSchema(db: DB) {
       typeof sql === 'string' &&
       (!sql.includes("'fill_details'") ||
         !sql.includes("'training'") ||
-        !sql.includes("'processing'"))
+        !sql.includes("'processing'") ||
+        !sql.includes("'sequence_resume'") ||
+        !sql.includes("'undone'"))
     ) {
       db.exec('ALTER TABLE assistant_actions RENAME TO assistant_actions_v1');
       db.exec(actions);

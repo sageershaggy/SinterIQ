@@ -30,6 +30,13 @@ export function readAssistantSettings(db: DB): AssistantSettings {
 /** Raise this when the chat can do something new, so a model must pass the questions again. */
 export const testVersion = 10;
 
+export function readToolSettings(db: DB, projectId: number) {
+  const row = db
+    .prepare('SELECT off, daily_limit FROM assistant_tool_settings WHERE project_id=?')
+    .get(projectId) as { off: number; daily_limit: number } | undefined;
+  return { off: !!row?.off, daily_limit: row?.daily_limit ?? 300 };
+}
+
 type Keyed = {
   provider: string;
   base_url?: string;
@@ -140,7 +147,9 @@ export function assistantReady(
         !row.assistant_enabled
       ) {
         if (row.provider !== 'openai_compatible') return { ready: false, reason: 'wrong_provider' };
-        if (!isTestedConnection({ provider: row.provider, base_url: row.base_url, model: row.model }))
+        if (
+          !isTestedConnection({ provider: row.provider, base_url: row.base_url, model: row.model })
+        )
           return { ready: false, reason: 'untested_model' };
         return { ready: false, reason: 'off' };
       }
