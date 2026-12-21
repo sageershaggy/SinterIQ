@@ -1,11 +1,13 @@
-import type { Express, Request } from 'express';
+import type { Express } from 'express';
+import { assistantAccessDenied } from '../../shared/project-ai';
 import type { AiConfig } from '../ai';
 import { adminOnly } from '../auth';
 import type { DB } from '../database';
-import { canReach, getProject } from '../lead-query';
-import { HttpError, positiveId } from '../validation';
+import { getProject } from '../lead-query';
+import { positiveId } from '../validation';
 import { confirmCompany, recoverCompanyActions } from './company-actions';
-import { liveAccess } from './access';
+import { assistantAllowed, assistantProject, liveAccess } from './access';
+import { assistantMembers, replaceAssistantMembers } from './members';
 import type { ChangeContext } from './changes';
 import { listActions, readAction, settleAction } from './actions';
 import { readSuggestions } from './suggestions';
@@ -43,19 +45,17 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
         .map((rule) => rule.number),
     );
   });
-  function assistantProject(req: Request, allowViewAs = false) {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    if (allowViewAs && req.viewAs && !canReach(db, req.viewAs, project.id))
-      throw new HttpError(404, 'Project not found.');
-    if (project.archived_at)
-      throw new HttpError(409, 'This project is archived. Restore it first.');
-    if (req.viewAs && !allowViewAs)
-      throw new HttpError(403, 'Chat is unavailable while viewing as someone else.');
-    return project;
-  }
+  app.get('/api/projects/:projectId/assistant/members', adminOnly, (req, res) => {
+    const project = assistantProject(db, req);
+    res.set('Cache-Control', 'no-store').json(assistantMembers(db, project.id));
+  });
+  app.put('/api/projects/:projectId/assistant/members', adminOnly, (req, res) => {
+    const project = assistantProject(db, req);
+    res.json(replaceAssistantMembers(db, project.id, req.body, req.user.name));
+  });
 
   app.get('/api/projects/:projectId/assistant/brief', (req, res) => {
-    const project = assistantProject(req, true);
+    const project = assistantProject(db, req, 'preview');
     const person =
       req.viewAs?.id.toString() ??
       (typeof req.query.person === 'string' ? req.query.person : undefined);
@@ -64,7 +64,7 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   });
 
   app.get('/api/projects/:projectId/assistant/suggestions', (req, res) => {
-    const project = assistantProject(req, true);
+    const project = assistantProject(db, req, 'preview');
     const companyId =
       req.query.company_id === undefined ? undefined : positiveId(req.query.company_id);
     const view = typeof req.query.view === 'string' ? req.query.view : '';
@@ -86,20 +86,30 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   });
 
   app.get('/api/projects/:projectId/assistant/status', (req, res) => {
-    const project = assistantProject(req);
-    const status = assistantReady(db, getConfig(project.id), project.id);
+    const project = assistantProject(db, req, 'status');
+    res.set('Cache-Control', 'no-store');
+    if (!assistantAllowed(db, project.id, req.user)) {
+      res.json({ ready: false, allowed: false, reason: 'not_allowed', message: assistantAccessDenied });
+      return;
+    }
+    let status: ReturnType<typeof assistantReady>;
+    try {
+      status = assistantReady(db, getConfig(project.id), project.id);
+    } catch {
+      status = { ready: false, reason: 'locked' };
+    }
     res.json(req.user.role === 'admin' ? status : { ready: status.ready });
   });
   app.get('/api/projects/:projectId/assistant/threads', (req, res) => {
-    const project = assistantProject(req);
+    const project = assistantProject(db, req);
     res.json(listThreads(db, project.id, req.user, req.query.before));
   });
   app.get('/api/projects/:projectId/assistant/threads/:id', (req, res) => {
-    const project = assistantProject(req);
+    const project = assistantProject(db, req);
     res.json(readThread(db, project.id, req.user, req.params.id, req.query.before, clock));
   });
   app.get('/api/projects/:projectId/assistant/actions', (req, res) => {
-    const project = assistantProject(req);
+    const project = assistantProject(db, req);
     const current = liveAccess(db, {
       projectId: project.id,
       accountId: req.user.id,
@@ -117,7 +127,7 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     );
   });
   app.get('/api/projects/:projectId/assistant/actions/:id', (req, res) => {
-    const project = assistantProject(req);
+    const project = assistantProject(db, req);
     const current = liveAccess(db, {
       projectId: project.id,
       accountId: req.user.id,
@@ -128,7 +138,7 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   });
   for (const verb of ['confirm', 'cancel'] as const) {
     app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, async (req, res) => {
-      const { id: projectId } = assistantProject(req);
+      const { id: projectId } = assistantProject(db, req);
       const access = liveAccess(db, {
         projectId,
         accountId: req.user.id,
@@ -157,12 +167,12 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     });
   }
   app.delete('/api/projects/:projectId/assistant/threads/:id', (req, res) => {
-    const project = assistantProject(req);
+    const project = assistantProject(db, req);
     deleteThread(db, project.id, req.user, req.params.id);
     res.json({ ok: true });
   });
   app.post('/api/projects/:projectId/assistant/messages', async (req, res) => {
-    const project = assistantProject(req);
+    const project = assistantProject(db, req);
     try {
       res.json(await turns.run(project.id, req.user, req.sessionHash, req.body));
     } catch (error) {

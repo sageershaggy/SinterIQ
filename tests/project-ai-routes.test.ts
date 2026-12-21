@@ -129,6 +129,7 @@ async function createFixture(
     'INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(4,4,?,?)',
   ).run('Manager', stamp);
 
+  db.prepare("INSERT INTO assistant_members VALUES(1,2,'Manager',?)").run(stamp);
   // Configure a distinct workspace key in settings so we can prove project test never touches it.
   db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('provider','openai_compatible')").run();
   db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('preset','openai')").run();

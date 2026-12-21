@@ -2,6 +2,14 @@ import type { DB } from '../database';
 
 export function installAssistantSchema(db: DB) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS assistant_members (
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      added_by TEXT NOT NULL,
+      added_at TEXT NOT NULL,
+      PRIMARY KEY(project_id, account_id)
+    );
+
     CREATE TABLE IF NOT EXISTS assistant_threads (
       id TEXT PRIMARY KEY NOT NULL,
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

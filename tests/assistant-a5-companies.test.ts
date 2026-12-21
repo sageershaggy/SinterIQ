@@ -152,6 +152,7 @@ async function fixture(t: TestContext) {
   }
   db.exec(`INSERT INTO projects(id,name,created_at,updated_at) VALUES(1,'Here','${at}','${at}'),(2,'Other','${at}','${at}'),(3,'Secret','${at}','${at}');
  INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(1,2,'A','${at}'),(1,3,'A','${at}'),(2,2,'A','${at}');
+ INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members;
  INSERT INTO leads(id,project_id,name,name_key,website,website_key,industry,city,contact_name,notes,created_at,updated_at) VALUES
  (1,1,'Acme Pumps Ltd','acme','https://acme.example','acme.example','Pumps','Paris','Nora Swift','private-note','${at}','${at}'),
  (2,2,'Beta Ltd','beta','https://beta.example','beta.example','','','','','${at}','${at}'),

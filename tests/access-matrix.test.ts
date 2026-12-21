@@ -97,6 +97,7 @@ function requiresManager(method: Method, path: string) {
   const rel = path.slice(project.length);
   if (/^\/(alerts|assignment-rules|mailboxes|mailbox|website-forms)(\/|$)/.test(rel)) return true;
   if (/^\/signals\/(queries|upwork\/sync-services|discover-boards)(\/|$)/.test(rel)) return true;
+  if (rel === '/assistant/members') return true;
   if (rel.startsWith('/campaigns')) return write || /\/(link|submissions)$/.test(rel);
   return [
     'put /ai',
@@ -418,6 +419,7 @@ async function fixture(t: TestContext) {
     `INSERT INTO sales_handoffs(project_id,lead_id,note,source,given_by,given_at)
     VALUES(1,4,?,'NOTE','Manager',?)`,
   ).run(note, at);
+  db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members WHERE project_id=1');
   for (const [index, [caller, role]] of accounts.slice(0, 3).entries()) {
     const owner = index + 1;
     const thread = String(owner) + uuid.slice(1);
@@ -769,6 +771,7 @@ function probe(
     'put /website-forms/:formId': { name, daily_cap: 50, allowed_origins: [], active: true },
     'post /mailbox/incoming/:id/link': { lead_id: id },
     'put /alerts': { enabled: false },
+    'put /assistant/members': { account_ids: [2, 3] },
     'post /assistant/messages': {
       thread_id: null,
       text: 'Start my day',
@@ -884,6 +887,7 @@ const salesAccess = methods([
 // These routes explicitly require Manager or Sales privileges before project
 // resolution. All other project probes must hide membership with exactly 404.
 const roleFirst = methods([
+  'GET,PUT /assistant/members',
   'DELETE /',
   'PUT /ai',
   'POST /ai/test',

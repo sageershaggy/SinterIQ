@@ -1067,6 +1067,7 @@ export const pageHelp = {
       'Choose an allowed AI source, pick a provider and model, and paste the API key when using this project’s own key.',
       'Save your changes, then run Test connection to check the saved project key.',
       'For client projects, add search keys for web and local discovery and turn on Assistant chat once the model passes the Assistant test.',
+      'Tick the team members who can use the Assistant. Access changes save immediately.',
     ],
     roles: {
       admin: 'Only Managers can view key previews, save keys, or test this project’s AI connection.',

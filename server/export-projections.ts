@@ -172,6 +172,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   auth_events: 'Authentication history and hashed client addresses',
   install_usage: 'Install billing counters',
   account_tokens: 'Single-use account credentials',
+  assistant_members: 'Internal assistant access permissions',
   assistant_threads: 'Private assistant conversations',
   assistant_messages: 'Private assistant conversations',
   assistant_actions: 'Private assistant conversations',

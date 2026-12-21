@@ -59,6 +59,7 @@ function fixture(t: TestContext) {
       "INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(?,?,'Manager',?)",
     ).run(id === 7 ? 2 : 1, id, at);
   }
+  db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members WHERE account_id IN (2,4)');
   const project = getProject(db, 1);
   function lead(id: number, stage = 'NEW', projectId = 1) {
     db.prepare(

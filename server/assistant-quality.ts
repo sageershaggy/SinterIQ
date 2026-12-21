@@ -15,7 +15,7 @@ import { testVersion as assistantTestVersion, configKey, readAssistantSettings }
 import { installAssistantFeedbackSchema } from './assistant-feedback-schema';
 import { adminOnly } from './auth';
 import type { DB } from './database';
-import { getProject } from './lead-query';
+import { assistantProject } from './assistant/access';
 import { currentTraceId, identifier } from './request-telemetry';
 import { HttpError, positiveId } from './validation';
 
@@ -744,13 +744,7 @@ export function installAssistantQuality(
   });
 
   app.post('/api/projects/:projectId/assistant/messages/:messageId/feedback', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    if (project.archived_at) {
-      throw new HttpError(409, 'This project is archived. Restore it first.');
-    }
-    if (req.viewAs) {
-      throw new HttpError(403, 'Chat feedback is unavailable while viewing as someone else.');
-    }
+    const project = assistantProject(db, req);
     const messageId = positiveId(req.params.messageId);
     res.json(saveAssistantFeedback(db, project, req.user, messageId, req.body, clock));
   });
