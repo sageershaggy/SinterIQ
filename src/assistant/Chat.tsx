@@ -17,6 +17,7 @@ export type AssistantStatusReason =
   | 'wrong_provider'
   | 'no_key'
   | 'untested_model'
+  | 'unavailable'
   | 'off'
   | null;
 
@@ -282,6 +283,8 @@ export function ChatNotice({
   const message =
     state === 'viewing'
       ? 'Chat is unavailable while viewing as someone else.'
+      : reason === 'unavailable'
+        ? 'AI unavailable right now. Try again in a few minutes.'
       : reason === 'untested_model'
         ? 'The assistant is not switched on yet. This model has not passed the Assistant test yet.'
         : reason === 'wrong_provider'
