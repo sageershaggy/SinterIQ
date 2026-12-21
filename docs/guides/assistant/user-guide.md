@@ -52,7 +52,13 @@ Inside the **Assistant** panel are three parts:
 | Capability | Manager | BDA | Sales |
 |---|---|---|---|
 | Pipeline, scorecard, and revenue numbers | All project data | All project data | Hand-offs, scorecard, revenue |
-| Campaign and sequence numbers | Yes | Yes | No |
+| My tasks, shared company tasks, Calls, and company activity | Yes | Yes | Yes |
+| Campaign status and company counts | Yes | Yes | Yes |
+| Campaign results by date range | Yes | Yes | No |
+| Sequence counts and Inbox counts | Yes | Yes | No |
+| Team workload | Yes | No | No |
+| **Create task** / **Complete task** | Create for yourself, complete any open project task | Own tasks | Own tasks |
+| **Update company details**, **Pause sequence** / **Resume sequence** | Yes | Yes | No |
 | **Confirm** action cards & **Proposed changes** | All allowed actions (assign up to 50, reopen `Not a fit`, campaign status, and more) | Own allowed actions (log call, next step, stage, give to Sales, enroll sequence) | Own allowed actions (log call, next step, move to `Proposal`, set `Later`) |
 | **Email help** (drafts & reply triage) | All drafts + triage | All drafts + triage | Prepared video reply + triage |
 | **Prepare for this call** brief | Yes | Yes | Yes |
@@ -64,6 +70,49 @@ Inside the **Assistant** panel are three parts:
 | Thumbs up / down feedback | Yes | Yes | Yes |
 
 ---
+
+## Look things up in Ask IMT
+
+Open **Assistant → Ask IMT** in the project you want to check. Try these questions.
+
+| Ask | What IMT can look up |
+|---|---|
+| “What tasks are due?” or “What tasks are open for this company?” | Your tasks or the company's shared tasks, with counts, open or done status, due dates, and company links. |
+| “Which calls are coming up?” | Your Calls queue, including the latest outcome, last call, next action, and booked time. |
+| “How many companies qualified in each campaign?” | Campaign names, status, and total, qualified, and interested company counts. |
+| “How many are queued in each sequence?” | Sequence names, status, and enrolled, queued, and converted counts. |
+| “How many replies are waiting?” | Inbox counts for waiting, interested, and all replies, with company links. |
+| “Who has the most checks on the team?” | Managers can compare ownership, checks, calls, emails sent, and Sales hand-offs. |
+| “What happened most recently at this company?” | One company's activity, newest first. You get event types and dates, including calls, stage changes, and comments. |
+
+These lookups keep mailbox text, saved task titles and notes, and comment text out of the AI engine. Contact details stay locked before qualification. Team members appear to the engine as `you` or `Person 1`, and person records as `Person's record #…`. Company names can appear. A card can show you the real assignee or saved task title. Keep personal details out of anything you type yourself.
+
+## Ask for a change
+
+Ask directly in your message. A question about a task or an instruction in a record doesn't authorize a change. Use the open company, give its name, or type its number. **Typed company numbers take priority** over the open company and earlier links. Check the target on the card.
+
+| Try this in Ask IMT | What to check before you click **Confirm** |
+|---|---|
+| “Create a task for company 12 to Review terms.” | **Create task** copies the title from your message. You can include a due date. The task is yours. |
+| “Complete task 27.” | **Complete task** shows the saved title and `Open → Done`. Give the task number even when its company is open. |
+| “Update the city for company 12 to Lyon.” | **Update company details** shows the old and new values. You can change website, industry, city, country, size (employee count), and services. |
+| “Pause sequence 4 for company 12.” | **Pause sequence** affects just this company's queued enrollment. Give the sequence name or number. Include a future date or leave it paused indefinitely. |
+| “Resume sequence 4 for company 12.” | **Resume sequence** shows `Paused → Queued` for that company alone. |
+
+Each reply can hold **one card**. Choose **Confirm** to apply it or **Cancel** to leave things alone. Ask separately for the next change. For a group action such as assignment, explicitly ask for several companies and select up to **50**. IMT checks each assignment again at Confirm. If another person took a company, look for **Skipped** and the reason beside it. The remaining eligible rows still go through.
+
+### Undo a change
+
+Look for **Undo** on the completed card. You have **10 minutes from Confirm**, provided the record stays unchanged. Undo removes a task you created, reopens a task you completed, or restores the previous company details. Eligible assignments, next steps, and stage changes can also offer **Undo**. Look for **Undone**. To reverse a sequence pause or resume, ask for the opposite action and confirm its card.
+
+## Assistant tools and activity (Manager)
+
+In **Settings → Assistant**, **Enable assistant chat** controls workspace chat. The separate workspace tool switch is on the server. Setting `ASSISTANT_TOOLS=off` disables tools across projects. Chat can still answer without looking up records or preparing changes.
+
+1. Under **Assistant tools**, choose **Project**. **Enable tools for this project** saves immediately and applies to open cards too. The workspace switch takes priority.
+2. Under **People**, check **Turn off Assistant** beside one person to block tools in this project, even for a Manager. Clear it to restore their usual permissions.
+3. Set **Daily tool limit per person** and click **Save limit**. Each person starts with 300 runs per project per day. Choose a whole number from 50 to 5,000. One question can use several runs. Cached results count. The limit resets at midnight UTC (5:30 am in India).
+4. Under **Assistant activity**, filter by **Person** or **Outcome** (`OK`, `Refused`, or `Error`). Use **Refresh** for recent runs or **Load older** for earlier ones. The log keeps 180 days of tool activity, including confirmations, cancellations, and undos. Check **Refusal code** when a run fails. Project alerts flag five refusals or three daily limit hits by one person in the past hour.
 
 ## Key rules and safeguards
 
@@ -79,6 +128,8 @@ Inside the **Assistant** panel are three parts:
 ---
 
 ## Chat model rule and how a Manager unlocks Ask IMT
+
+This update raises the Assistant test to version 11. A model that passed an earlier version must pass again before the team can use chat.
 
 **Ask IMT** uses the model selected on the **Assistant chat** row in **Settings → Models by task** (or **Workspace default** if no custom model is set for **Assistant chat**). It shares the same workspace AI provider, endpoint, and encrypted key saved under **Settings → AI provider**. See [Models by task](../imt-guide-book.md#models-by-task) for full task model guidance.
 
