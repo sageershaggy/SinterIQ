@@ -118,6 +118,79 @@ function plainSnippet(body: string): string {
     .slice(0, 200);
 }
 
+export function inboxPage(
+  db: DB,
+  user: User,
+  projectId: number,
+  query: Record<string, unknown>,
+  clock: () => number,
+  viewAs?: Pick<User, 'id' | 'role'> | null,
+) {
+  if (user.role === 'sales') throw new HttpError(403, 'Sales cannot do this.');
+  const filter: InboxFilter = z.enum(inboxFilters).parse(query.filter || 'waiting');
+  const page = z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100000)
+    .parse(query.page || 1);
+  const offset = (page - 1) * PAGE_SIZE;
+  const focus = suggestionFilter('inbox', query.focus);
+  const { sql: scopeFrom, params } = inboxScope(
+    db,
+    viewAs ?? user,
+    projectId,
+    focus,
+    clock(),
+  );
+
+  const waitingCount = (
+    db
+      .prepare(`SELECT COUNT(*) AS n ${scopeFrom} AND ${WAITING_SQL}`)
+      .get(...params) as { n: number }
+  ).n;
+  const interestedCount = (
+    db
+      .prepare(`SELECT COUNT(*) AS n ${scopeFrom} AND i.reply_category='INTERESTED'`)
+      .get(...params) as { n: number }
+  ).n;
+  const allCount = (
+    db.prepare(`SELECT COUNT(*) AS n ${scopeFrom}`).get(...params) as { n: number }
+  ).n;
+
+  const filterClause =
+    filter === 'waiting'
+      ? ` AND ${WAITING_SQL}`
+      : filter === 'interested'
+        ? " AND i.reply_category='INTERESTED'"
+        : '';
+
+  // Keep the list, ordering and pagination identical without reading mail content for summaries.
+  const pageSql = `${scopeFrom}${filterClause}
+    ORDER BY (${WAITING_SQL}) DESC, CASE WHEN ${WAITING_SQL} THEN i.received_at END ASC, i.id DESC
+    LIMIT ? OFFSET ?`;
+  const args = [...params, PAGE_SIZE, offset];
+  const counts = { waiting: waitingCount, interested: interestedCount, all: allCount };
+  return {
+    page,
+    counts,
+    total: counts[filter],
+    companies: () =>
+      db.prepare(`SELECT i.lead_id, l.created_at ${pageSql}`).all(...args) as Array<{
+        lead_id: number;
+        created_at: string;
+      }>,
+    messages: () =>
+      db.prepare(`SELECT i.id, i.lead_id, l.name AS company, i.from_name, i.from_email, i.subject,
+                substr(i.body, 1, 1000) AS raw_snippet, i.received_at, i.reply_category,
+                i.ooo_return_date, i.handled_at, i.notice, l.assigned_to, a.name AS owner_name,
+                EXISTS(SELECT 1 FROM sales_handoffs h WHERE h.project_id=i.project_id AND h.lead_id=i.lead_id) AS handed_off,
+                (${stageSql}) AS stage,
+                EXISTS(SELECT 1 FROM email_suppressions s WHERE s.recipient=lower(trim(i.from_email)) AND s.source='auto_reply') AS auto_suppressed
+         ${pageSql}`).all(...args) as RawInboxRow[],
+  };
+}
+
 interface RawInboxRow {
   id: number;
   lead_id: number;
@@ -158,57 +231,10 @@ export function installInbox(
   app.get('/api/projects/:projectId/inbox', (req, res) => {
     if (req.user.role === 'sales') throw new HttpError(403, 'Sales cannot do this.');
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const filter: InboxFilter = z.enum(inboxFilters).parse(req.query.filter || 'waiting');
-    const page = z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(100000)
-      .parse(req.query.page || 1);
-    const offset = (page - 1) * PAGE_SIZE;
-    const focus = suggestionFilter('inbox', req.query.focus);
-    const { sql: scopeFrom, params } = inboxScope(
-      db,
-      req.viewAs ?? req.user,
-      project.id,
-      focus,
-      clock(),
+    const { page, counts, total, messages } = inboxPage(
+      db, req.user, project.id, req.query, clock, req.viewAs,
     );
-
-    const waitingCount = (
-      db
-        .prepare(`SELECT COUNT(*) AS n ${scopeFrom} AND ${WAITING_SQL}`)
-        .get(...params) as { n: number }
-    ).n;
-    const interestedCount = (
-      db
-        .prepare(`SELECT COUNT(*) AS n ${scopeFrom} AND i.reply_category='INTERESTED'`)
-        .get(...params) as { n: number }
-    ).n;
-    const allCount = (
-      db.prepare(`SELECT COUNT(*) AS n ${scopeFrom}`).get(...params) as { n: number }
-    ).n;
-
-    const filterClause =
-      filter === 'waiting'
-        ? ` AND ${WAITING_SQL}`
-        : filter === 'interested'
-          ? " AND i.reply_category='INTERESTED'"
-          : '';
-
-    const rows = db
-      .prepare(
-        `SELECT i.id, i.lead_id, l.name AS company, i.from_name, i.from_email, i.subject,
-                substr(i.body, 1, 1000) AS raw_snippet, i.received_at, i.reply_category,
-                i.ooo_return_date, i.handled_at, i.notice, l.assigned_to, a.name AS owner_name,
-                EXISTS(SELECT 1 FROM sales_handoffs h WHERE h.project_id=i.project_id AND h.lead_id=i.lead_id) AS handed_off,
-                (${stageSql}) AS stage,
-                EXISTS(SELECT 1 FROM email_suppressions s WHERE s.recipient=lower(trim(i.from_email)) AND s.source='auto_reply') AS auto_suppressed
-         ${scopeFrom}${filterClause}
-         ORDER BY (${WAITING_SQL}) DESC, CASE WHEN ${WAITING_SQL} THEN i.received_at END ASC, i.id DESC
-         LIMIT ? OFFSET ?`,
-      )
-      .all(...params, PAGE_SIZE, offset) as RawInboxRow[];
+    const rows = messages();
 
     const policy = readSendingPolicy(db);
     const workingHours = readWorkingHours(db);
@@ -274,16 +300,9 @@ export function installInbox(
       };
     });
 
-    const total =
-      filter === 'waiting' ? waitingCount : filter === 'interested' ? interestedCount : allCount;
-
     const payload: InboxResponse = {
       items,
-      counts: {
-        waiting: waitingCount,
-        interested: interestedCount,
-        all: allCount,
-      },
+      counts,
       target: {
         minutes: policy.reply_target_minutes,
         warn_minutes: policy.reply_warn_minutes,

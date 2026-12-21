@@ -231,11 +231,11 @@ function getCampaignRow(db: DB, projectId: number, campaignId: number): Campaign
   return serializeCampaign(row);
 }
 
-function listProjectCampaigns(db: DB, projectId: number): Campaign[] {
+export function listProjectCampaigns(db: DB, projectId: number, focus?: unknown): Campaign[] {
   const rows = db
     .prepare(CAMPAIGN_LIST_SQL + ' WHERE c.project_id = ? GROUP BY c.id ORDER BY c.id DESC')
     .all(projectId) as Array<Record<string, unknown>>;
-  return rows.map(serializeCampaign);
+  return rows.map(serializeCampaign).filter((c) => focus !== 'draft_campaigns' || c.status === 'DRAFT');
 }
 
 function listRecentCampaignLeads(db: DB, projectId: number): CampaignRecentLead[] {
@@ -548,7 +548,7 @@ export function installCampaigns(
   app.get('/api/projects/:projectId/campaigns', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json({
-      campaigns: listProjectCampaigns(db, project.id).filter(c=>req.query.focus!=='draft_campaigns'||c.status==='DRAFT'),
+      campaigns: listProjectCampaigns(db, project.id, req.query.focus),
       recent_leads: listRecentCampaignLeads(db, project.id),
     });
   });

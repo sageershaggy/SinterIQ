@@ -266,6 +266,56 @@ const queueQuery = z.object({
 });
 
 /**
+ * The same default queue and contact gate for the page and Assistant.
+ */
+export function visibleCalls(
+  db: DB,
+  project: Project,
+  viewer: Pick<User, 'role' | 'id'>,
+  input: unknown,
+): CallQueue {
+  const query = queueQuery.parse(input);
+  // Researchers start from their own calls; administrators from the whole team.
+  const assignee = query.assignee ?? (viewer.role === 'admin' ? 'all' : 'me');
+  const params: (number | string)[] = [project.id];
+  let where = 'l.project_id=? AND l.assigned_to IS NOT NULL';
+  if (assignee !== 'all') {
+    where += ' AND l.assigned_to=?';
+    params.push(assignee === 'me' ? viewer.id : assignee);
+  }
+  if (query.focus && query.day) {
+    where += callbacks(query.focus);
+    params.push(query.day);
+  }
+  // Dated next actions first (soonest first), then leads nobody has called, then the rest by
+  // how long ago they were last called; a lead that said no goes to the bottom.
+  const rows = db
+    .prepare(
+      'SELECT ' +
+        queueColumns +
+        ' WHERE ' +
+        where +
+        ` ORDER BY (c.next_action_at IS NULL), c.next_action_at,
+        (c.outcome IS 'NOT_INTERESTED'), (c.id IS NOT NULL), c.created_at,
+        l.name COLLATE NOCASE LIMIT 501`,
+    )
+    .all(...params) as RawCallQueueRow[];
+  const people = db
+    .prepare(
+      `SELECT DISTINCT a.id,a.name FROM accounts a
+      LEFT JOIN project_members m ON m.account_id=a.id AND m.project_id=?
+      WHERE a.active=1 AND (a.role='admin' OR m.project_id IS NOT NULL) ORDER BY a.name`,
+    )
+    .all(project.id) as CallQueue['people'];
+  return {
+    rows: rows.slice(0, 500).map(toRow),
+    people,
+    assignee,
+    truncated: rows.length > 500,
+  };
+}
+
+/**
  * The Calls page. Every lead with a calling assignment in the project, with where its calling
  * stands. Reaching it needs project access like every project route (404 otherwise); it lists
  * only leads of that project, so it shows a member nothing the lead list does not already.
@@ -280,46 +330,7 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
   }
   app.get('/api/projects/:projectId/calls', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const query = queueQuery.parse(req.query);
-    // Researchers start from their own calls; administrators from the whole team.
-    const assignee = query.assignee ?? ((req.viewAs ?? req.user).role === 'admin' ? 'all' : 'me');
-    const params: (number|string)[] = [project.id];
-    let where = 'l.project_id=? AND l.assigned_to IS NOT NULL';
-    if (assignee !== 'all') {
-      where += ' AND l.assigned_to=?';
-      params.push(assignee === 'me' ? (req.viewAs ?? req.user).id : assignee);
-    }
-    if (query.focus && query.day) {
-      where += callbacks(query.focus);
-      params.push(query.day);
-    }
-    // Dated next actions first (soonest first), then leads nobody has called, then the rest by
-    // how long ago they were last called; a lead that said no goes to the bottom.
-    const rows = db
-      .prepare(
-        'SELECT ' +
-          queueColumns +
-          ' WHERE ' +
-          where +
-          ` ORDER BY (c.next_action_at IS NULL), c.next_action_at,
-          (c.outcome IS 'NOT_INTERESTED'), (c.id IS NOT NULL), c.created_at,
-          l.name COLLATE NOCASE LIMIT 501`,
-      )
-      .all(...params) as RawCallQueueRow[];
-    const people = db
-      .prepare(
-        `SELECT DISTINCT a.id,a.name FROM accounts a
-        LEFT JOIN project_members m ON m.account_id=a.id AND m.project_id=?
-        WHERE a.active=1 AND (a.role='admin' OR m.project_id IS NOT NULL) ORDER BY a.name`,
-      )
-      .all(project.id) as CallQueue['people'];
-    const body: CallQueue = {
-      rows: rows.slice(0, 500).map(toRow),
-      people,
-      assignee,
-      truncated: rows.length > 500,
-    };
-    res.json(body);
+    res.json(visibleCalls(db, project, req.viewAs ?? req.user, req.query));
   });
   /**
    * Warm unassigned email leads: non-archived, non-assigned leads that opened emails 2+ times
