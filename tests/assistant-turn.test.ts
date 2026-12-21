@@ -1187,7 +1187,7 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
   );
   const batch = { sequence_id: 1, company_ids: [1, 3] };
   // Several companies need the person's own request for both.
-  const both = 'Add both, companies 1 and 3, to the sequence';
+  const both = 'Add both, companies 1 and 3, to sequence 1';
   const a = await propose('sequence', batch, 2, both);
   assert.match(a.change.rows[1].skip, /qualify/);
   assert.doesNotMatch(JSON.stringify(inputs), /Not checked|person@example|Nora/);

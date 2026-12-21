@@ -12,6 +12,9 @@ const secretPatterns: Array<[RegExp, string]> = [
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[hidden token]'],
   // Set-password, unsubscribe, open and click links (as in workspace-export).
   [/(\/(?:unsubscribe|e\/o|c)\/|#set-password=)[A-Za-z0-9_-]{20,}/g, '$1[removed]'],
+  [/\/f\/[a-f0-9]{64}\.[a-f0-9]{32}/gi, '/f/[removed]'],
+  // An email address is personal even inside a link (mailto:, ?email=).
+  [/\b[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[hidden email]'],
   // Links that carry a secret in the query string (reset links, signed or tokened URLs).
   [
     /\bhttps?:\/\/[^\s"]*[?&#](?:token|key|sig|signature|code|reset|auth|access_token|password)=[^\s"]*/gi,
@@ -25,11 +28,12 @@ const contactPatterns: Array<[RegExp, string]> = [
   [/\+\d[\d\s().-]{7,}\d/g, '[hidden phone]'],
   [/\(\d{2,5}\)\s?\d{2,5}[\s.-]?\d{3,5}\b/g, '[hidden phone]'],
   [/(?<![\d-])\d{2,5}[\s.-]\d{2,5}[\s.-]\d{3,5}(?:[\s.-]\d{2,5})?(?![\d-])/g, '[hidden phone]'],
-  [/(?<![\d.,])\d{10,13}(?![\d.,])/g, '[hidden phone]'],
+  [/(?<![\d.,])\d{10,13}(?![\d]|[.,]\d)/g, '[hidden phone]'],
 ];
 
 // Digit groups that are dates or amounts, not phone numbers.
 const date = /^(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{4})$/;
+const amountAfter = /^\s*(?:[$€£₹¥]|(?:usd|eur|gbp|inr|aed|sar|chf|jpy|cad|aud)\b)/i;
 const amountBefore = /(?:[$€£₹¥]|\b(?:usd|eur|gbp|inr|aed|sar|chf|jpy|cad|aud))\s*$/i;
 const url = /\bhttps?:\/\/[^\s"<>]+/g;
 
@@ -41,6 +45,7 @@ function contacts(text: string) {
       const whole = rest.find((r) => typeof r === 'string' && r.length >= match.length) as string;
       if (date.test(match)) return match;
       if (amountBefore.test(whole.slice(0, offset))) return match;
+      if (amountAfter.test(whole.slice(offset + match.length))) return match;
       return replacement;
     });
   return out;

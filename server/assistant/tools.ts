@@ -447,7 +447,8 @@ const tools = {
     'Prepare enrollment in a sequence. The card explains skips.',
     z.strictObject({ ...many, sequence_id: z.int().positive() }),
     (ctx, args) => {
-      const refusal = sequenceRefusal(ctx.text, args.sequence_id);
+      const name = ctx.funnels?.getFunnel(ctx.project.id, args.sequence_id)?.name;
+      const refusal = sequenceRefusal(ctx.text, args.sequence_id, name);
       if (refusal) return refuse(refusal);
       return proposal(ctx, { kind: 'sequence', sequence_id: args.sequence_id }, args.company_ids);
     },
@@ -457,7 +458,11 @@ const tools = {
     'Pause or resume a campaign.',
     z.strictObject({ campaign_id: z.int().positive(), status: z.enum(['LIVE', 'PAUSED']) }),
     (ctx, args) => {
-      const refusal = campaignRefusal(ctx.text, args.campaign_id, args.status);
+      const name = ctx.db
+        .prepare('SELECT name FROM campaigns WHERE project_id=? AND id=?')
+        .pluck()
+        .get(ctx.project.id, args.campaign_id) as string | undefined;
+      const refusal = campaignRefusal(ctx.text, args.campaign_id, args.status, name);
       return refusal ? refuse(refusal) : proposal(ctx, { kind: 'campaign', ...args });
     },
     ['admin'],

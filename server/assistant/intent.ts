@@ -30,21 +30,20 @@ function withoutOtherNumbers(text: string) {
     .replace(/\d[\d,.]*\s*(?:%|percent\b)/gi, ' ');
 }
 
-/** Company ids the person typed: "company 503", "companies 1 and 3", "#501", "id 7". */
+/** Company ids the person typed: "company 503", "companies 1, 2, and 3", "company #501", "id 7". */
 export function typedCompanyIds(text: string): Set<number> {
   const ids = new Set<number>();
   const clean = withoutOtherNumbers(text);
   const list =
-    /\b(?:company|companies|lead|leads|ids?)\b\s*(?:no\.?|number)?\s*(#?\d+(?:\s*(?:,|and|&|or|\/)\s*#?\d+)*)/gi;
+    /\b(?:company|companies|lead|leads|ids?)\b\s*(?:no\.?|number)?\s*(#?\d+(?:\s*(?:,\s*(?:and|or)?|and|&|or|\/)\s*#?\d+)*)/gi;
   for (const match of clean.matchAll(list))
     for (const n of match[1].matchAll(/\d+/g)) ids.add(Number(n[0]));
-  for (const match of clean.matchAll(/#(\d+)\b/g)) ids.add(Number(match[1]));
   return ids;
 }
 
 // Words that show the person meant more than one company.
 const bulkWords =
-  /\b(all|every|each|these|those|them|both|several|selected|bulk|everyone|\d+\s+(?:companies|leads|of\s+them))\b/i;
+  /\b(all|every|each|these|those|them|both|several|selected|bulk|everyone|whole|entire|\d+\s+(?:companies|leads|of\s+them))\b/i;
 
 export function asksForMany(text: string) {
   return bulkWords.test(text) || typedCompanyIds(text).size > 1;
@@ -53,6 +52,7 @@ export function asksForMany(text: string) {
 /** The whole unassigned queue needs "all" together with the queue itself; "both" is not enough. */
 export function asksForWholeQueue(text: string) {
   return (
+    /\b(assign|give|share|split|distribute|divide|hand|allocate|spread)\b/i.test(text) &&
     /\b(all|every|whole|entire|everything)\b/i.test(text) &&
     /\b(unassigned|queue|nobody|no one|not assigned|unowned|new companies|without an? (?:owner|bda|sales))\b/i.test(
       text,
@@ -60,16 +60,28 @@ export function asksForWholeQueue(text: string) {
   );
 }
 
-/** An outside search for new companies (costs money). "Find Acme in my pipeline" is not one. */
+// Words that point inside IMT rather than at the outside world.
+const inside =
+  /\b(?:in|from|on)\s+(?:my|our|the|this)\s+(?:pipeline|list|leads|queue|project|crm|imt|database|inbox|day|board)\b/i;
+
+/**
+ * An outside search for new companies (costs money). It needs a search verb and something to find
+ * outside IMT: "Find new companies like this one", "Find pump manufacturers in Germany". "Find Acme
+ * in my pipeline" and "Show me new companies" are not searches.
+ */
 export function asksForSearch(text: string) {
-  return /\b(?:new|more|other|similar|lookalike|external(?:ly)?)\s+(?:companies|leads|prospects|businesses|firms)\b|\blike\s+this\b|\bdiscover\b|\bexternal\s+search\b|\bsearch\s+(?:the\s+)?(?:web|internet|online|outside)\b|\bfind\s+(?:new|more|similar|other)\b/i.test(
+  if (inside.test(text)) return false;
+  if (/\b(?:discover|prospect|source)\b|\bexternal(?:ly)?\s+search\b|\bsearch\s+(?:the\s+)?(?:web|internet|online|outside)\b/i.test(text))
+    return true;
+  if (!/\b(?:find|search\s+for|look\s+for|get\s+me|suggest|research)\b/i.test(text)) return false;
+  return /\b(?:new|more|other|similar|lookalike)\s+(?:\w+\s+)?(?:companies|leads|prospects|businesses|firms|customers|clients)\b|\blike\s+this\b|\b(?:companies|businesses|firms|manufacturers|suppliers|distributors|dealers|makers|producers|vendors|wholesalers|retailers|exporters|importers|clinics|hospitals|schools|hotels|restaurants|agencies|factories|contractors|installers|stores|shops)\b/i.test(
     text,
   );
 }
 
-/** Website research for missing details (costs money). */
+/** Website research for missing details (costs money). "Look up Acme" is not research. */
 export function asksForResearch(text: string) {
-  return /\b(?:fill|enrich|research|look\s*up)\b|\bmissing\s+(?:company\s+)?(?:details|fields|info|information|data)\b|\bfrom\s+(?:the|its|their|this)(?:\s+\w+)?\s+website\b/i.test(
+  return /\b(?:fill|enrich|research)\b|\bmissing\s+(?:company\s+)?(?:details|fields|info|information|data)\b|\bfrom\s+(?:the|its|their|this)(?:\s+\w+)?\s+website\b/i.test(
     text,
   );
 }
@@ -88,8 +100,9 @@ export function scopeRefusal(
   const typed = typedCompanyIds(intent.text);
   for (const id of ids) {
     if (id === intent.companyId || intent.seenIds.has(id) || typed.has(id)) continue;
-    // A company looked up during this turn may be the one company the person described.
-    if (!many && intent.foundIds?.has(id)) continue;
+    // A company looked up during this turn may be the one company the person described, unless
+    // the person named a different one.
+    if (!many && !typed.size && intent.foundIds?.has(id)) continue;
     return 'Use the open company or companies shown in this conversation.';
   }
   return null;
@@ -103,25 +116,44 @@ function named(text: string, noun: string) {
   return ids;
 }
 
-/** A campaign card needs the person to ask for that change to a campaign. */
-export function campaignRefusal(text: string, campaignId: number, status: 'LIVE' | 'PAUSED') {
+// Questions about a campaign or sequence are not requests to change it.
+const question = /^\s*(?:when|what|how|why|who|which|did|does|do|is|was|has|have|can\s+you\s+tell)\b/i;
+
+function target(text: string, noun: string, id: number, name: string | undefined) {
+  const ids = named(text, noun);
+  if (ids.size) return ids.has(id);
+  // Without a number the person must name it.
+  return !!name && name.trim().length > 1 && text.toLowerCase().includes(name.trim().toLowerCase());
+}
+
+/** A campaign card needs the person to ask for that change to that campaign. */
+export function campaignRefusal(
+  text: string,
+  campaignId: number,
+  status: 'LIVE' | 'PAUSED',
+  name?: string,
+) {
   const verb =
     status === 'PAUSED'
       ? /\b(pause|stop|halt|hold)\b/i
       : /\b(resume|restart|start|unpause|reactivate|go\s+live|turn\s+on)\b/i;
-  if (!/\bcampaigns?\b/i.test(text) || !verb.test(text))
+  if (question.test(text) || !/\bcampaigns?\b/i.test(text) || !verb.test(text))
     return 'Change a campaign only when the person asked for it in this message.';
-  const ids = named(text, 'campaign');
-  if (ids.size && !ids.has(campaignId)) return 'Use the campaign the person named.';
+  if (!target(text, 'campaign', campaignId, name))
+    return 'Use the campaign the person named by its name or number.';
   return null;
 }
 
-/** A sequence card needs the person to ask to add companies to a sequence. */
-export function sequenceRefusal(text: string, sequenceId: number) {
-  if (!/\bsequences?\b/i.test(text) || !/\b(add|enrol+|put|start|sign\s+up|include)\b/i.test(text))
+/** A sequence card needs the person to ask to add companies to that sequence. */
+export function sequenceRefusal(text: string, sequenceId: number, name?: string) {
+  if (
+    question.test(text) ||
+    !/\bsequences?\b/i.test(text) ||
+    !/\b(add|enrol+|put|start|sign\s+up|include)\b/i.test(text)
+  )
     return 'Add companies to a sequence only when the person asked for it in this message.';
-  const ids = named(text, 'sequence');
-  if (ids.size && !ids.has(sequenceId)) return 'Use the sequence the person named.';
+  if (!target(text, 'sequence', sequenceId, name))
+    return 'Use the sequence the person named by its name or number.';
   return null;
 }
 

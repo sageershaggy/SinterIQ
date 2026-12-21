@@ -10,6 +10,7 @@ import {
   asksForSearch,
   campaignRefusal,
   scopeRefusal,
+  asksForWholeQueue,
   sequenceRefusal,
   typedCompanyIds,
   threadCompanyIds,
@@ -258,4 +259,33 @@ test('area tools: fixed names, role-filtered actions, validated arguments, none 
 test('a thread with no id has no shown companies', (t) => {
   const { db } = fixture(t);
   assert.deepEqual([...threadCompanyIds(db, 1, null)], []);
+});
+
+test('intent wording: second review cases', () => {
+  const none = new Set<number>();
+  assert.ok(!asksForResearch('Look up Acme in my pipeline'));
+  assert.ok(!asksForSearch('Show me new companies'));
+  assert.ok(asksForSearch('Find pump manufacturers in Germany'));
+  assert.ok(!asksForSearch('Find Acme in my pipeline'));
+  assert.deepEqual([...typedCompanyIds('Add company #1 to sequence #8')], [1]);
+  assert.deepEqual([...typedCompanyIds('Reopen companies 1, 2, and 3')], [1, 2, 3]);
+  assert.ok(!asksForWholeQueue('Show all companies in my queue'));
+  assert.ok(asksForWholeQueue('Assign the entire unassigned queue'));
+  assert.ok(asksForMany('Assign the entire unassigned queue'));
+  assert.notEqual(campaignRefusal('Pause the Spring campaign', 7, 'PAUSED', 'Autumn'), null);
+  assert.equal(campaignRefusal('Pause the Spring campaign', 7, 'PAUSED', 'Spring'), null);
+  assert.notEqual(campaignRefusal('When did campaign 7 start?', 7, 'LIVE'), null);
+  assert.notEqual(sequenceRefusal('Is company 5 in sequence 2?', 2), null);
+  // A company found this turn does not count when the person named a different one.
+  assert.notEqual(
+    scopeRefusal({ text: 'give company 5 to Lena', companyId: null, seenIds: none, foundIds: new Set([9]) }, [9]),
+    null,
+  );
+  assert.equal(
+    redactText('form https://x.io/f/' + 'a'.repeat(64) + '.' + 'b'.repeat(32)),
+    'form https://x.io/f/[removed]',
+  );
+  assert.ok(!redactText('mailto:ana@x.com').includes('ana@'));
+  assert.equal(redactText('call 9876543210.'), 'call [hidden phone].');
+  assert.equal(redactText('12 345 678 USD'), '12 345 678 USD');
 });
