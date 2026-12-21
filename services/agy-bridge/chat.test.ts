@@ -313,6 +313,11 @@ test('any tool use outside the relay ends the session; relay calls pass', () => 
     assert.deepEqual(run({ type: 'item.started', item: { type } }), ['error:agy_failed']);
   assert.deepEqual(run({ type: 'item.started', item: { type: 'mcp_tool_call', server: 'other', tool: 'lookup' } }), ['error:agy_failed']);
   assert.deepEqual(run({ type: 'item.started', item: { type: 'mcp_tool_call', server: 'imt', tool: 'lookup' } }), []);
+  // agy 1.6 real shape: tool_info.parameters carries ServerName/ToolName.
+  const agyTool = (server: string) => ({ event: 'step_update', step_update: { step_type: 'tool', state: 'ACTIVE', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { Arguments: {}, ServerName: server, ToolName: 'lookup' } } } });
+  assert.deepEqual(run(agyTool('imt')), []);
+  assert.deepEqual(run(agyTool('fs')), ['error:agy_failed']);
+  assert.deepEqual(run({ event: 'step_update', step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: 'Hi' } }), ['delta']);
   // codex code mode carries relay calls; any other tool_call is refused.
   assert.deepEqual(run({ type: 'item.started', item: { type: 'tool_call', tool: 'exec' } }), []);
   assert.deepEqual(run({ type: 'item.started', item: { type: 'tool_call', tool: 'shell' } }), ['error:agy_failed']);
@@ -547,7 +552,7 @@ test('chat uses the locked agy agent and a single fixed MCP configuration', asyn
   await agyChatConfig(dir);
   await agyChatConfig(dir, true);
   const args = chatArgs('agy', dir, 'default');
-  assert.equal(args.at(-1), '-p');
+  assert.deepEqual(args.slice(-2), ['-p', '']);
   assert.equal(args[args.indexOf('--agent') + 1], 'imt-chat');
   const codex = chatArgs('codex', dir, 'default');
   for (const flag of [

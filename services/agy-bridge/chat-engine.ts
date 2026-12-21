@@ -63,7 +63,9 @@ export function chatArgs(engine: EngineName, dir: string, model: string) {
         },
       }),
       ...(selected ? ['--model', selected] : []),
+      // With --input-format stream-json the prompt comes from stdin; -p still needs a value.
       '-p',
+      '',
     ];
   const args = codexArgs(dir, selected);
   args.splice(
@@ -157,10 +159,20 @@ export function parseEvents(
       const name = typeof tool === 'string' ? tool : (tool.name ?? tool.tool_name);
       if (isRelay(name)) return;
       if (name !== 'call_mcp_tool') return fail();
-      let args = tool.arguments ?? tool.args ?? tool.input ?? step.arguments ?? step.payload;
+      // agy 1.6: step_update.tool_info.parameters = { ServerName, ToolName, Arguments }.
+      let args =
+        step.tool_info?.parameters ??
+        tool.arguments ??
+        tool.args ??
+        tool.input ??
+        step.arguments ??
+        step.payload;
       if (typeof args === 'string') args = JSON.parse(args);
       if (
-        !isRelay({ server: args?.server_name ?? args?.server, name: args?.tool_name ?? args?.tool })
+        !isRelay({
+          server: args?.ServerName ?? args?.server_name ?? args?.server,
+          name: args?.ToolName ?? args?.tool_name ?? args?.tool,
+        })
       )
         return fail();
       return;
@@ -184,7 +196,7 @@ export function parseEvents(
         if (['tool_use', 'tool_call', 'function_call'].includes(block.type) && !isRelay(block.name))
           return fail();
       }
-    const text = ['text', 'message', 'answer', 'response', 'model_response'].includes(
+    const text = ['agent_response', 'text', 'message', 'answer', 'response', 'model_response'].includes(
       step?.step_type,
     )
       ? step.text_delta
@@ -292,7 +304,7 @@ export function cliEngine(engine: EngineName): ChatEngine {
       if (codex) child!.stdin.end(prompt);
       else
         child!.stdin.write(
-          JSON.stringify({ type: 'user', message: { role: 'user', content: prompt } }) + '\n',
+          JSON.stringify({ event: 'user', message: { role: 'user', content: prompt } }) + '\n',
         );
     },
     cancel,
