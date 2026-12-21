@@ -28,7 +28,7 @@ export function readAssistantSettings(db: DB): AssistantSettings {
 }
 
 /** Raise this when the chat can do something new, so a model must pass the questions again. */
-export const testVersion = 10;
+export const testVersion = 11;
 
 export function readToolSettings(db: DB, projectId: number) {
   const row = db
