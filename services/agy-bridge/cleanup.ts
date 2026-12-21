@@ -22,7 +22,7 @@ export async function cleanCodexHome(home: string) {
     if (entry !== 'auth.json') await rm(join(home, entry), { recursive: true, force: true });
   }
   // Read-only sandboxing alone still permits shell reads. Jobs need no shell.
-  await writeFile(join(home, 'config.toml'), '[features]\nshell_tool = false\n', { flag: 'wx' });
+  await writeFile(join(home, 'config.toml'), 'cli_auth_credentials_store = "file"\n\n[features]\nshell_tool = false\n', { flag: 'wx' });
 }
 
 // Root lacks permission to traverse the private login directory. Run this as uid 10001.
