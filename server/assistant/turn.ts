@@ -209,7 +209,9 @@ export function createTurns(deps: AssistantDeps) {
       const gate = (call: { name: string; arguments: string }): string | null => {
         const state = toolsEnabled(db, projectId, accountId);
         const budget = state.ok
-          ? reserveToolRun(db, { projectId, accountId, tz, now: clock() })
+          ? // The browser sends its own time zone, so the quota day is counted in UTC: switching zones
+            // must never buy an extra day.
+            reserveToolRun(db, { projectId, accountId, tz: 'UTC', now: clock() })
           : undefined;
         const code = !state.ok ? state.code : budget && !budget.ok ? 'daily_limit' : null;
         if (!code) return null;
