@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { CheckCircle2, Info, LockKeyhole, MessageSquare, RefreshCw } from 'lucide-react';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json } from './api';
+import { AuditSettings } from './assistant/AuditSettings';
 import { ActionWithTip, Alert, Badge, PageHelp, Spinner } from './ui';
+import { useViewAs } from './viewAsContext';
 
 export type AssistantReason =
   | 'locked'
@@ -369,6 +371,7 @@ export function AssistantSettings({
   readOnlyTip?: string;
   onSaved?: () => void;
 }) {
+  const { realUser, viewAs } = useViewAs();
   const [data, setData] = useState<AssistantSettingsResponse | null>(null);
   const [draft, setDraft] = useState<AssistantSettingsDraft>({
     enabled: false,
@@ -458,18 +461,21 @@ export function AssistantSettings({
   }
 
   return (
-    <AssistantSettingsView
-      data={data}
-      draft={draft}
-      loading={loading}
-      saving={saving}
-      error={error}
-      stale={stale}
-      readOnly={readOnly}
-      readOnlyTip={readOnlyTip}
-      onDraftChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
-      onSubmit={(e) => void save(e)}
-      onRefresh={() => void load()}
-    />
+    <>
+      <AssistantSettingsView
+        data={data}
+        draft={draft}
+        loading={loading}
+        saving={saving}
+        error={error}
+        stale={stale}
+        readOnly={readOnly}
+        readOnlyTip={readOnlyTip}
+        onDraftChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
+        onSubmit={(e) => void save(e)}
+        onRefresh={() => void load()}
+      />
+      {realUser.role === 'admin' && !viewAs && !readOnly && <AuditSettings />}
+    </>
   );
 }

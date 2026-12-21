@@ -81,6 +81,13 @@ export function pipelineOwner(ctx: ToolContext, person: string) {
   return matches.length === 1 ? matches[0].id : undefined;
 }
 
+export function ownerLabel(ctx: ToolContext, id: number) {
+  if (id === ctx.user.id) return 'you';
+  const labels = (ctx.ownerLabels ??= new Map<number, string>());
+  if (!labels.has(id)) labels.set(id, 'Person ' + (labels.size + 1));
+  return labels.get(id)!;
+}
+
 const dimensions = {
   brand: 'b.name',
   channel: "NULLIF(trim(l.channel),'') COLLATE NOCASE",
@@ -117,14 +124,10 @@ export function pipeline(ctx: ToolContext, by?: keyof typeof dimensions, ownerId
       )
       .all(args) as { bucket: string | number | null; totals: string }[];
     const { clean } = textMask(db);
-    const labels = ctx.ownerLabels ?? new Map<number, string>();
     function label(bucket: (typeof rows)[number]['bucket']) {
       if (!owner) return clean(String(bucket || 'Not set')).slice(0, 120);
       if (bucket === null) return 'nobody';
-      const id = Number(bucket);
-      if (id === user.id) return 'you';
-      if (!labels.has(id)) labels.set(id, 'Person ' + (labels.size + 1));
-      return labels.get(id)!;
+      return ownerLabel(ctx, Number(bucket));
     }
     for (const { bucket, totals } of rows)
       groups.push({ label: label(bucket), stages: JSON.parse(totals) });

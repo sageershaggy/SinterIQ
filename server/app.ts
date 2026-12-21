@@ -159,7 +159,8 @@ import { installScorecard } from './scorecard';
 import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './extension-usage';
 import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
-import { installCrm, leadCrm } from './crm';
+import { installCrm } from './crm';
+import { companyActivityRows } from './company-activity';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, runRecommendation, installCheckDecision } from './check-decision';
 import { installIntakeRoutes, latestIntakeByLead, recordIntake } from './intake';
@@ -2517,63 +2518,24 @@ export function createApp(options: {
   app.get('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
-    const runs = (
-      db
-        .prepare(
-          'SELECT * FROM qualification_runs WHERE lead_id=? AND project_id=? ORDER BY id DESC',
-        )
-        .all(lead.id, project.id) as Array<Record<string, unknown>>
-    ).map(({ result_json, evidence_json, ...row }) => ({
-      ...row,
-      result: JSON.parse(String(result_json)),
-      evidence: JSON.parse(String(evidence_json)),
-    }));
-    const reviews = db
-      .prepare(
-        'SELECT r.* FROM reviews r JOIN qualification_runs q ON q.id=r.run_id WHERE q.lead_id=? AND q.project_id=? ORDER BY r.id DESC',
-      )
-      .all(lead.id, project.id);
+    const { runs, campaigns, ...history } = companyActivityRows(db, project, lead.id, req.user, 'detail');
     res.json({
       ...lead,
-      runs,
-      reviews,
+      ...history,
+      runs: runs.map(({ result_json, evidence_json, ...row }) => ({
+        ...row,
+        result: JSON.parse(String(result_json)),
+        evidence: JSON.parse(String(evidence_json)),
+      })),
+      campaigns: campaigns.map(serializeEnrollment),
       quick_decision: quickDecisionFor(db, project, lead),
       preserved_records: preservedRecords(db, project.id, lead.id),
-      feedback: db
-        .prepare(
-          'SELECT f.*,l.name lead_name FROM lead_feedback f JOIN leads l ON l.id=f.lead_id WHERE f.lead_id=? AND f.project_id=? ORDER BY f.id DESC',
-        )
-        .all(lead.id, project.id),
-      calls: db
-        .prepare(
-          'SELECT * FROM call_logs WHERE lead_id=? AND project_id=? ORDER BY id DESC LIMIT 100',
-        )
-        .all(lead.id, project.id),
-      ...leadCrm(db, project.id, lead.id, req.user),
       handoff: readHandoff(db, project.id, lead.id),
       scheduled_call: readScheduledCall(db, project.id, lead.id),
       is_first_email: isFirstEmail(db, project.id, lead.id),
       ...(lead.stage === 'CONTACTED' && {
         follow_up_due: readContactPlan(db, project.id, lead, clock()).due ?? null,
       }),
-      emails: db
-        .prepare(
-          'SELECT * FROM email_messages WHERE lead_id=? AND project_id=? ORDER BY id DESC LIMIT 100',
-        )
-        .all(lead.id, project.id),
-      outreach_events: db
-        .prepare(
-          'SELECT * FROM outreach_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 100',
-        )
-        .all(project.id, lead.id),
-      campaigns: db
-        .prepare(
-          `SELECT e.*,${stageSql} lead_stage,f.name funnel_name,f.status funnel_status,json_array_length(f.steps_json) step_count
-        FROM funnel_enrollments e JOIN leads l ON l.project_id=e.project_id AND l.id=e.lead_id
-        JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
-        WHERE e.project_id=? AND e.lead_id=? ORDER BY e.id DESC LIMIT 100`,
-        )
-        .all(project.id, lead.id).map(serializeEnrollment),
       assigned_to_name: lead.assigned_to
         ? ((
             db.prepare('SELECT name FROM accounts WHERE id=?').get(lead.assigned_to) as

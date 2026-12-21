@@ -88,6 +88,66 @@
   cursor: not-allowed;
 }
 
+.assistant-audit,
+.assistant-audit-content,
+.assistant-activity {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.assistant-audit :is(.section-title, .ui-page-help) {
+  margin-bottom: 0;
+  flex-wrap: wrap;
+}
+
+.assistant-audit details[open] .ui-page-help-chevron {
+  transform: rotate(0);
+}
+
+.assistant-audit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.assistant-audit-row input[type='number'] {
+  max-width: 10rem;
+}
+
+.assistant-audit small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.assistant-audit small[role='alert'] {
+  color: var(--warn-ink);
+}
+
+.assistant-audit-person {
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--line-soft);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.assistant-audit-person > :is(.alert, [role='status']) {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.assistant-activity {
+  border-top: 1px solid var(--line);
+  padding-top: 18px;
+}
+
+.assistant-audit-filters > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
 @media (max-width: 640px) {
   .assistant-settings-summary {
     grid-template-columns: 1fr;

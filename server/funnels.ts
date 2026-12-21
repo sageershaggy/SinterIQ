@@ -530,6 +530,20 @@ export function countFocusedFunnels(
     .get(...params) as number;
 }
 
+export function listProjectFunnels(
+  db: DB,
+  projectId: number,
+  user: User,
+  now: number,
+  focus?: unknown,
+) {
+  if (user.role === 'sales') throw new HttpError(403, 'Sales cannot do this.');
+  const scope = funnelScope(projectId, suggestionFilter('funnels', focus), now);
+  return db
+    .prepare(selectFunnel + scope.sql + ' ORDER BY f.id DESC')
+    .all(...scope.params) as StoredFunnel[];
+}
+
 export function serializeEnrollment(row: unknown) {
   const { lead_stage, ...enrollment } = row as Record<string, unknown> & { lead_stage: Stage };
   const contact_locked = !lead_stage || !stageOpen(lead_stage);
@@ -1626,13 +1640,8 @@ export function createFunnels(options: {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const where = progress(p.id);
       const reached = counts(p.id);
-      const scope = funnelScope(p.id, suggestionFilter('funnels', req.query.focus), clock());
       res.json({
-        funnels: (
-          db
-            .prepare(selectFunnel + scope.sql + ' ORDER BY f.id DESC')
-            .all(...scope.params) as StoredFunnel[]
-        )
+        funnels: listProjectFunnels(db, p.id, req.user, clock(), req.query.focus)
           .map(serialize)
           .map((funnel) => ({
             ...funnel,

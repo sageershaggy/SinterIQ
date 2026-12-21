@@ -15,6 +15,7 @@ export type Entry = {
     | 'inbox'
     | 'training'
     | 'team'
+    | 'activity'
     | 'settings'
     | 'library'
     | 'assistant'
@@ -179,7 +180,6 @@ export const catalogue: readonly Entry[] = [
     ['GET', project + '/analytics/conversion', research, 'project', 'summary', 'read'],
     ['GET', project + '/decision-insights', manager, 'project', 'summary', 'read'],
     ['POST', lead + '/check-decision', research, 'assigned', 'never', 'write'],
-    ['GET', lead + '/crm', all, 'project', 'never', 'read'],
     ['GET', lead + '/handoff', all, 'project', 'never', 'read'],
     ['POST', lead + '/handoff', research, 'assigned', 'summary', 'write', 'propose_handoff'],
     ['PUT', lead + '/pipeline-status', all, 'project', 'summary', 'write', 'propose_stage'],
@@ -205,9 +205,14 @@ export const catalogue: readonly Entry[] = [
     ['GET', project + '/scorecard', all, 'project', 'summary', 'read', 'get_scorecard'],
   ]),
 
+  ...area('activity', [
+    // Company CRM events and the dates of activity in the company detail, never audit text.
+    ['GET', lead + '/crm', all, 'project', 'summary', 'read', 'activity'],
+  ]),
+
   ...area('tasks', [
-    ['GET', lead + '/tasks', all, 'project', 'summary', 'read'],
-    ['GET', project + '/my-tasks', all, 'owner', 'summary', 'read'],
+    ['GET', lead + '/tasks', all, 'project', 'summary', 'read', 'tasks'],
+    ['GET', project + '/my-tasks', all, 'owner', 'summary', 'read', 'tasks'],
     ['POST', project + '/my-tasks', all, 'owner', 'never', 'write'],
     ['PATCH', project + '/my-tasks/:taskId', all, 'owner', 'never', 'write'],
     ['DELETE', project + '/my-tasks/:taskId', all, 'owner', 'never', 'delete'],
@@ -218,7 +223,7 @@ export const catalogue: readonly Entry[] = [
   ]),
 
   ...area('calls', [
-    ['GET', project + '/calls', all, 'qualified-contact', 'summary', 'read'],
+    ['GET', project + '/calls', all, 'qualified-contact', 'summary', 'read', 'calls'],
     ['GET', project + '/calls/warm-leads', research, 'qualified-contact', 'summary', 'read'],
     ['POST', lead + '/call-status', all, 'qualified-contact', 'never', 'write'],
     ['POST', lead + '/calls', all, 'qualified-contact', 'summary', 'write', 'propose_call'],
@@ -229,8 +234,8 @@ export const catalogue: readonly Entry[] = [
   ]),
 
   ...area('campaigns', [
-    // Only aggregate outcomes in metrics.results, and only for Manager and BDA.
-    ['GET', project + '/campaigns', all, 'project', 'summary', 'read', 'get_campaign_results'],
+    // Listing is available to Sales too. The separate results tool remains Manager and BDA only.
+    ['GET', project + '/campaigns', all, 'project', 'summary', 'read', 'campaigns'],
     ['POST', project + '/campaigns', manager, 'project', 'never', 'write'],
     ['PUT', project + '/campaigns/:id', manager, 'project', 'never', 'write'],
     ['GET', project + '/campaigns/:id', all, 'project', 'summary', 'read'],
@@ -258,7 +263,7 @@ export const catalogue: readonly Entry[] = [
 
   ...area('sequences', [
     // Only aggregate outcomes by sequence and variant, never step copy or recipients.
-    ['GET', project + '/funnels', research, 'project', 'summary', 'read', 'get_sequence_results'],
+    ['GET', project + '/funnels', research, 'project', 'summary', 'read', 'sequences'],
     ['POST', project + '/funnels', manager, 'project', 'never', 'write'],
     ['PUT', project + '/funnels/:funnelId', manager, 'project', 'never', 'write'],
     ['PATCH', project + '/funnels/:funnelId', manager, 'project', 'never', 'write'],
@@ -331,8 +336,7 @@ export const catalogue: readonly Entry[] = [
   ]),
 
   ...area('inbox', [
-    // unsure: The inbox mixes counts with body snippets. Keep it forbidden until counts are isolated.
-    ['GET', project + '/inbox', research, 'assigned', 'never', 'read', 'forbidden'],
+    ['GET', project + '/inbox', research, 'assigned', 'summary', 'read', 'inbox'],
     ['POST', project + '/inbox/:messageId/handled', research, 'assigned', 'never', 'write'],
     ['GET', project + '/inquiries', research, 'qualified-contact', 'summary', 'read'],
     ['POST', project + '/inquiries/escalate', manager, 'project', 'never', 'write'],
@@ -381,7 +385,7 @@ export const catalogue: readonly Entry[] = [
 
   ...area('team', [
     ['GET', '/api/admin/daily-progress', manager, 'none', 'summary', 'read'],
-    ['GET', '/api/admin/team-activity', manager, 'none', 'summary', 'read'],
+    ['GET', '/api/admin/team-activity', manager, 'none', 'summary', 'read', 'team'],
     ['GET', '/api/admin/team-activity.csv', manager, 'none', 'never', 'read', 'forbidden'],
     ['GET', project + '/assignees', all, 'project', 'never', 'read'],
     ['GET', project + '/assignment-rules', manager, 'project', 'never', 'read'],

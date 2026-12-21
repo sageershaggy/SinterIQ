@@ -170,7 +170,7 @@ function readSession(db: DB, tokenHash: string) {
       })
     | undefined;
 }
-function requireAdmin(user: User) {
+export function requireAdmin(user: User) {
   if (user.role !== 'admin') throw new HttpError(403, 'Administrator access required.');
 }
 export function adminOnly(req: Request, _res: Response, next: NextFunction) {

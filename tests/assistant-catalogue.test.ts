@@ -9,7 +9,7 @@ import { adminOnly } from '../server/auth';
 import { SANDBOX_GUIDES_ORIGIN } from '../server/guides';
 import { salesAllowlist, salesOrAdmin } from '../server/roles';
 import { byTool, catalogue, catalogueKey } from '../server/assistant/catalogue';
-import { isTool } from '../server/assistant/tools';
+import { isKnownTool } from '../server/assistant/tools';
 
 const project = '/api/projects/:projectId';
 type Layer = {
@@ -173,7 +173,7 @@ test('only enabled entries name a tool and every name is registered', () => {
   for (const { method, path, exposure, tool } of catalogue) {
     const key = catalogueKey(method, path);
     if (exposure === 'enabled') {
-      assert.ok(tool && isTool(tool), key + ' references ' + tool);
+      assert.ok(tool && isKnownTool(tool), key + ' references ' + tool);
     } else {
       assert.equal(tool, null, key);
     }
