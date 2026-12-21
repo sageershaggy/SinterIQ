@@ -1,3 +1,4 @@
+import { screenRequest } from './redact';
 import { AiUnavailable, contextOf, guardConfig } from '../ai-dispatch';
 import { closedCompanyRun } from '../../shared/assistant';
 import { randomUUID } from 'node:crypto';
@@ -288,7 +289,7 @@ export async function confirmCompany(
         await discover(ctx, c, deps.discovery(), executionId);
       } else {
         if (!deps.fetchWebsite) throw new HttpError(409, 'Research unavailable.');
-        const send = job
+        const raw = job
           ? agySend(db, job, { projectId: project.id, executionId, clock, check })
           : meteredConverse(db, boundedConverse(deps), {
               projectId: project.id,
@@ -301,6 +302,9 @@ export async function confirmCompany(
                 return { monthlyTokens: projectAssistantSettings(db, project.id).monthly_tokens };
               },
             });
+        // Website research passes the same secret screen as chat, on both routes.
+        const send: typeof raw = (current, initial, rebuild) =>
+          raw(current, screenRequest(initial), rebuild && (() => screenRequest(rebuild())));
         // On agy the research calls go through agySend (agy jobs), never a key.
         await research(ctx, c, config, send, deps.fetchWebsite, check, deadline);
       }

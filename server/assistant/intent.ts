@@ -33,7 +33,11 @@ function withoutOtherNumbers(text: string) {
 /** Company ids the person typed: "company 503", "companies 1, 2, and 3", "company #501", "id 7". */
 export function typedCompanyIds(text: string): Set<number> {
   const ids = new Set<number>();
-  const clean = withoutOtherNumbers(text);
+  // "task ID 7" or "sequence 4" is never a company number.
+  const clean = withoutOtherNumbers(text).replace(
+    /\b(?:tasks?|sequences?|campaigns?|funnels?)\s*(?:ids?|no\.?|number)?\s*#?\d+/gi,
+    ' ',
+  );
   const list =
     /\b(?:company|companies|lead|leads|ids?)\b\s*(?:no\.?|number)?\s*(#?\d+(?:\s*(?:,\s*(?:and|or)?|and|&|or|\/)\s*#?\d+)*)/gi;
   for (const match of clean.matchAll(list))
@@ -123,7 +127,7 @@ function named(text: string, noun: string) {
   const ids = new Set<number>();
   const clean = withoutOtherNumbers(text);
   for (const match of clean.matchAll(
-    new RegExp(`\\b${noun}s?\\s*(?:no\\.?|number)?\\s*#?(\\d+)`, 'gi'),
+    new RegExp(`\\b${noun}s?\\s*(?:ids?|no\\.?|number)?\\s*#?(\\d+)`, 'gi'),
   ))
     ids.add(Number(match[1]));
   return ids;
@@ -175,7 +179,7 @@ export function sequenceRefusal(text: string, sequenceId: number, name?: string)
 // website, reply or note cannot turn a harmless question into a card.
 const operations: Record<string, RegExp[]> = {
   propose_company_update: [
-    /\b(update|set|change|correct|fix|edit|add|replace|put)\b/i,
+    /\b(update|set|change|correct|fix|edit|add|replace|put|clear|remove|delete|blank|empty|erase)\b/i,
     /\b(website|site|url|domain|industry|sector|city|town|country|location|size|employees?|headcount|staff|services?)\b/i,
   ],
   propose_task_create: [/\b(task|tasks|to-?do|remind(er)?|follow[- ]?up)\b/i],
@@ -192,6 +196,13 @@ export function operationRefusal(tool: string, text: string): string | null {
   if (!needed || (!question.test(text) && needed.every((pattern) => pattern.test(text))))
     return null;
   return 'Prepare this change only when the person asked for it in this message.';
+}
+
+/** A task card must use the task number the person typed. */
+export function taskRefusal(text: string, taskId: number) {
+  return named(text, 'task').has(taskId)
+    ? null
+    : 'Use the task number the person gave in this message.';
 }
 
 /** Sequence pause and resume need the sequence's number or name in the message. */

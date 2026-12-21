@@ -24,7 +24,7 @@ import { pickSkill, systemPrompt } from './skills';
 import { historyFor, linksJson, ownedThread, readThread } from './threads';
 import { runTool, toolSpecs, isKnownTool } from './tools';
 import { threadCompanyIds } from './intent';
-import { redactResult, redactSecrets } from './redact';
+import { redactResult, screenRequest } from './redact';
 import { toolsEnabled, type GuardCode } from './guard';
 import { reserveToolRun } from './limits';
 import { attachPlan, newTurnId, recordToolEvent } from './audit';
@@ -273,13 +273,7 @@ export function createTurns(deps: AssistantDeps) {
         });
       const metered = meteredConverse(db, base, { projectId, actor: user.name, clock, beforeSend });
       // Every text sent to an engine, on every route, passes the secret screen first.
-      const screen = (request: Parameters<typeof metered>[1]): typeof request => ({
-        ...request,
-        system: redactSecrets(request.system),
-        messages: request.messages.map((m) =>
-          typeof m.content === 'string' ? { ...m, content: redactSecrets(m.content) } : m,
-        ),
-      });
+      const screen = (request: Parameters<typeof metered>[1]) => screenRequest(request);
       const send = (
         current: typeof config,
         initial: Parameters<typeof metered>[1],

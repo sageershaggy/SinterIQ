@@ -8,7 +8,12 @@
 // Secrets that can sit inside a link: provider keys, tokens, and IMT's own one-time links.
 const secretPatterns: Array<[RegExp, string]> = [
   // Provider keys (sk-..., sk-proj-...): a long run of letters and digits, not a word slug.
-  [/\bsk-(?:[A-Za-z]+-){0,2}(?=[A-Za-z0-9_]*\d)[A-Za-z0-9_]{16,}[A-Za-z0-9_-]*/g, '[hidden key]'],
+  [
+    /\bsk-(?:[A-Za-z0-9]+-){0,3}(?=[A-Za-z0-9_]*\d)[A-Za-z0-9_]{16,}[A-Za-z0-9_-]*/g,
+    '[hidden key]',
+  ],
+  // Google (Gemini) API keys.
+  [/\bAIza[0-9A-Za-z_-]{35}\b/g, '[hidden key]'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[hidden token]'],
   // Set-password, unsubscribe, open and click links (as in workspace-export).
   [/(\/(?:unsubscribe|e\/o|c)\/|#set-password=)[A-Za-z0-9_-]{20,}/g, '$1[removed]'],
@@ -17,7 +22,8 @@ const secretPatterns: Array<[RegExp, string]> = [
   [/\b[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[hidden email]'],
   // Links that carry a secret in the query string (reset links, signed or tokened URLs).
   [
-    /\bhttps?:\/\/[^\s"]*[?&#](?:token|key|sig|signature|code|reset|auth|access_token|password)=[^\s"]*/gi,
+    // A backslash ends the link too, so a link inside serialised JSON keeps its escaped quote.
+    /\bhttps?:\/\/[^\s"\\]*[?&#](?:token|key|sig|signature|code|reset|auth|access_token|password)=[^\s"\\]*/gi,
     '[hidden link]',
   ],
 ];
@@ -35,6 +41,19 @@ export function redactSecrets(value: string): string {
     if (i !== emailPattern) out = out.replace(pattern, replacement);
   });
   return out;
+}
+
+/** The same secret screen for a whole engine request: system text and every message. */
+export function screenRequest<T extends { system: string; messages: Array<{ content?: unknown }> }>(
+  request: T,
+): T {
+  return {
+    ...request,
+    system: redactSecrets(request.system),
+    messages: request.messages.map((m) =>
+      typeof m.content === 'string' ? { ...m, content: redactSecrets(m.content) } : m,
+    ),
+  };
 }
 
 // Contact details in free text. Never applied inside a link, so citation pages stay intact.

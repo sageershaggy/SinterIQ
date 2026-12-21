@@ -10,13 +10,14 @@ import {
   asksForSearch,
   campaignRefusal,
   operationRefusal,
+  taskRefusal,
   scopeRefusal,
   asksForWholeQueue,
   sequenceRefusal,
   typedCompanyIds,
   threadCompanyIds,
 } from '../server/assistant/intent';
-import { redactResult, redactSecrets, redactText } from '../server/assistant/redact';
+import { redactResult, redactSecrets, redactText, screenRequest } from '../server/assistant/redact';
 import { pickSkill } from '../server/assistant/skills';
 import { runTool, toolSpecs, type Result, type ToolContext } from '../server/assistant/tools';
 import { areas } from '../server/assistant/tools/areas';
@@ -347,4 +348,26 @@ test('final review: typed companies win, new cards need the operation, secrets n
   assert.doesNotMatch(out, /sk-proj|token=abc/);
   assert.match(out, /ana@example\.com/);
   void none;
+});
+
+test('recheck: task and sequence numbers are not companies, other key formats, JSON stays valid', () => {
+  assert.equal(typedCompanyIds('Mark task ID 7 done').size, 0);
+  assert.equal(typedCompanyIds('Pause sequence 4 for company 2').has(4), false);
+  assert.equal(taskRefusal('Mark task 7 done', 7), null);
+  assert.notEqual(taskRefusal('Mark task 7 done', 8), null);
+  assert.equal(taskRefusal('Mark task ID 7 done', 7), null);
+  assert.equal(operationRefusal('propose_company_update', 'Clear the website'), null);
+  // Reopen may be offered for "What can I do about this decision?"; scope rules and Confirm still bind it.
+  assert.equal(operationRefusal('propose_reopen', 'What can I do about this decision?'), null);
+  const keys = [
+    'sk-or-v1-' + 'a1b2c3d4'.repeat(8),
+    'sk-ant-api03-' + 'Ab9_'.repeat(10),
+    'AIza' + 'Sy0123456789abcdefghijklmnopqrstuvw',
+  ];
+  for (const key of keys)
+    assert.doesNotMatch(redactSecrets('key ' + key), /a1b2c3d4a1b2|Ab9_Ab9_|AIzaSy/, key);
+  const inner = JSON.stringify({ note: JSON.stringify({ url: 'https://x.io/r?token=abc' }) });
+  const screened = screenRequest({ system: '', messages: [{ role: 'user', content: inner }] });
+  const parsed = JSON.parse(String(screened.messages[0].content));
+  assert.doesNotMatch(JSON.stringify(JSON.parse(parsed.note)), /token=abc/);
 });

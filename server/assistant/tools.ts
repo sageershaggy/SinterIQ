@@ -31,6 +31,7 @@ import {
   campaignRefusal,
   namedSequenceRefusal,
   operationRefusal,
+  taskRefusal,
   scopeRefusal,
   sequenceRefusal,
 } from './intent';
@@ -455,8 +456,11 @@ const tools = {
   propose_task_done: tool(
     'Mark one task done by task_id. Use the task number the person gave.',
     z.strictObject({ ...one, task_id: z.int().positive() }),
-    (ctx, { company_id, task_id }) =>
-      proposal(ctx, { kind: 'task_done', task_id }, company_id ? [company_id] : []),
+    (ctx, { company_id, task_id }) => {
+      const refusal = taskRefusal(ctx.text, task_id);
+      if (refusal) return refuse(refusal);
+      return proposal(ctx, { kind: 'task_done', task_id }, company_id ? [company_id] : []);
+    },
   ),
   propose_company_update: tool(
     'Update only the requested company details. Size is employee count. Never include contact information.',
