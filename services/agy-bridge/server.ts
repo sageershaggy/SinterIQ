@@ -158,6 +158,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   let refreshFailed = false;
   let lease: Lease | undefined;
   let rewriting: Promise<void> | undefined;
+  // The home rewrite is skipped while a chat runs; catch up as soon as chat is idle.
+  let homeDirty = false;
 
   function recordFailure(code: Failure) {
     if (codex && code === 'quota_exhausted') quotaBlockedUntil = Date.now() + 15 * 60_000;
@@ -174,6 +176,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     failure: recordFailure,
     unhealthy: () => {
       healthy = false;
+    },
+    idle: () => {
+      if (homeDirty) void probe();
     },
     // Only the job lane may probe (refresh wipes job files). Use its most
     // recent snapshot, applying the same conservative fallback on stale data.
@@ -213,7 +218,11 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     try {
       for (const entry of await readdir(deps.jobs))
         await rm(join(deps.jobs, entry), { recursive: true, force: true });
-      if (chat.active) return;
+      if (chat.active) {
+        homeDirty = true;
+        return;
+      }
+      homeDirty = false;
       rewriting = deps.cleanHome
         ? deps.cleanHome()
         : promisify(execFile)(

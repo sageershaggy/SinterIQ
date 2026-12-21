@@ -37,6 +37,8 @@ type Options = {
   homeReady: () => Promise<void> | undefined;
   failure: (code: Failure) => void;
   unhealthy: () => void;
+  /** Called when the last session has closed, so skipped home cleanup can run. */
+  idle?: () => void;
 };
 type Call = { id: string; name: string; arguments: string; reply: (result: Reply) => void };
 type Open = Session & { turn: string; deadline: number };
@@ -101,9 +103,9 @@ function results(messages: unknown[], calls: Call[]) {
   }
   if (messages.length === calls.length && calls.every((call) => values.has(call.id))) return values;
 }
+// A bad value turns the chat lane off; it must never stop the job lane from starting.
 function slots(value = '1') {
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))
-    throw Error('Invalid chat slots');
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) return 0;
   return Number(value);
 }
 function json(res: ServerResponse, body: object) {
@@ -189,7 +191,10 @@ export function chatLane(options: Options) {
         }
       })()
         .catch(options.unhealthy)
-        .finally(() => cleaning--);
+        .finally(() => {
+          cleaning--;
+          if (!sessions.size && !cleaning) options.idle?.();
+        });
     }
     const fail = (code: Failure = 'agy_failed') => finish({ type: 'error', code });
     const cancel = () => fail('cancelled');

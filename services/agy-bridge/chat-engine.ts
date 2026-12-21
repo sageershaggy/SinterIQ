@@ -121,7 +121,10 @@ export function parseEvents(tools: Tool[], emit: (event: EngineEvent) => void) {
       (result && result.status !== 'SUCCESS') ||
       /^(ERROR|FAILURE|FAILED)$/.test(e.status)
     ) {
-      return fail(new CodexFailure(JSON.stringify(result ?? e.error ?? e.message ?? '')).code);
+      // Classify from the error fields only: answer text that mentions "401" or "quota" must not
+      // sign the bridge out or block jobs.
+      const reason = result ? (result.error ?? result.status) : (e.error ?? e.message);
+      return fail(new CodexFailure(JSON.stringify(reason ?? '')).code);
     }
     if (e.type === 'init' || e.subtype === 'init' || e.event === 'init') {
       emit({ type: 'init', tools: e.init?.tools ?? e.tools });
