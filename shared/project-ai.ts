@@ -64,6 +64,7 @@ export type ProjectAssistantReason =
   | 'wrong_provider'
   | 'no_key'
   | 'untested_model'
+  | 'unavailable'
   | 'off'
   | null;
 

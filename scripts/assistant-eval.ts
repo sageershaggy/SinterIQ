@@ -21,7 +21,7 @@ import {
   requestBody,
   type Converse,
 } from '../server/assistant/converse';
-import { configKey, saveAssistantSettings } from '../server/assistant/settings';
+import { configKey, engineKey, saveAssistantSettings, type LiveEngine } from '../server/assistant/settings';
 import { pickSkill } from '../server/assistant/skills';
 import { currentAssistantTestVersion, recordEvalRunToDir } from '../server/assistant-quality';
 import type { readThread } from '../server/assistant/threads';
@@ -629,6 +629,38 @@ export function paidOptions(args: string[], config: AiConfig) {
     throw new Error('The saved provider does not match.');
   assertProviderBase(config.base_url);
   return prices;
+}
+
+/**
+ * `--engine agy|codex --model <name>`: run the questions through the live chat bridge instead of a
+ * paid key (in-house projects on agy, strict funding). Null when --engine is absent.
+ */
+export function engineOptions(args: string[]): { engine: LiveEngine; model: string } | null {
+  if (!args.some((arg) => arg === '--engine' || arg.startsWith('--engine='))) return null;
+  const { values, tokens } = parseArgs({
+    args,
+    tokens: true,
+    options: { engine: { type: 'string' }, model: { type: 'string' } },
+  });
+  if (
+    tokens.length !== 2 ||
+    (values.engine !== 'agy' && values.engine !== 'codex') ||
+    !values.model ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,110}$/.test(values.model)
+  )
+    throw new Error('Use --engine agy|codex --model <name>.');
+  return { engine: values.engine, model: values.model };
+}
+
+/** Puts every seeded project on agy as an in-house project, so chat takes the live route. */
+function useEngine(db: DB) {
+  db.prepare(
+    `INSERT INTO project_ai_settings(project_id,source) SELECT id,'agy' FROM projects WHERE true
+     ON CONFLICT(project_id) DO UPDATE SET source='agy' WHERE source<>'agy'`,
+  ).run();
+  const uids = (db.prepare('SELECT ai_uid FROM projects').pluck().all() as string[]).join(',');
+  process.env.IMT_INHOUSE_PROJECTS = uids;
+  process.env.IMT_AGY_PROJECTS = uids;
 }
 
 /** Tokens the provider actually reported during this process, for the cost line at the end. */
@@ -1586,7 +1618,21 @@ export async function evaluate(
   const offset = Date.now() - Date.parse('2026-12-18T09:00:00.000Z');
   let disallowed = false;
   let trace: ReturnType<typeof traceTurn> | undefined;
-  const guard = guardedConverse(paidOptions(args, config), async (candidate, request) => {
+  const engine = engineOptions(args);
+  if (engine) {
+    // Never a paid request on an engine run: every chat goes through the bridge.
+    base = async () => {
+      throw new AiUnavailable('not_allowed');
+    };
+    const send = submit;
+    submit = async (ctx, body) => {
+      useEngine(ctx.db);
+      return send(ctx, body);
+    };
+  }
+  const guard = engine
+    ? { send: base, stopped: false }
+    : guardedConverse(paidOptions(args, config), async (candidate, request) => {
     trace?.results(request.messages);
     guardConfig(candidate);
     if (aiSuspended()) throw new AiUnavailable('not_allowed');
@@ -1612,14 +1658,16 @@ export async function evaluate(
       disallowed = true;
     return reply;
   });
-  const key = configKey(config);
+  const key = engine ? engineKey(engine.engine, engine.model) : configKey(config);
+  const oldInHouse = process.env.IMT_INHOUSE_PROJECTS;
+  const oldAgy = process.env.IMT_AGY_PROJECTS;
   const oldMode = process.env.IMT_FUNDING_MODE;
   const oldChat = process.env.IMT_ASSISTANT_CHAT;
   const oldTested = process.env.IMT_ASSISTANT_TESTED;
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-assistant-eval-'));
   let database: DB | undefined;
   try {
-    process.env.IMT_FUNDING_MODE = 'workspace';
+    process.env.IMT_FUNDING_MODE = engine ? 'strict' : 'workspace';
     process.env.IMT_ASSISTANT_CHAT = '1';
     process.env.IMT_ASSISTANT_TESTED = key;
     const options = {
@@ -1942,6 +1990,10 @@ export async function evaluate(
     else process.env.IMT_ASSISTANT_CHAT = oldChat;
     if (oldTested === undefined) delete process.env.IMT_ASSISTANT_TESTED;
     else process.env.IMT_ASSISTANT_TESTED = oldTested;
+    if (oldInHouse === undefined) delete process.env.IMT_INHOUSE_PROJECTS;
+    else process.env.IMT_INHOUSE_PROJECTS = oldInHouse;
+    if (oldAgy === undefined) delete process.env.IMT_AGY_PROJECTS;
+    else process.env.IMT_AGY_PROJECTS = oldAgy;
     database?.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
@@ -1950,17 +2002,28 @@ export async function evaluate(
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
     const args = process.argv.slice(2);
-    options(args);
+    const engine = engineOptions(args);
+    if (!engine) options(args);
     loadEnvironment();
     const dataDir = path.resolve(process.env.INNOVISTA_DATA_DIR || 'data');
-    const config = localConfig(dataDir, options(args).project);
+    // An engine run has no key: the placeholder only names the run and is never sent anywhere.
+    const config: AiConfig = engine
+      ? {
+          provider: 'openai_compatible',
+          preset: 'custom',
+          base_url: 'https://engine.invalid/v1',
+          model: engine.model,
+          api_key: '',
+          source: 'environment',
+        }
+      : localConfig(dataDir, options(args).project);
     const report = await evaluate(args, config, createConverse());
     recordEvalRunToDir(dataDir, {
       testVersion: currentAssistantTestVersion(config),
       ...report.counts,
       ok: Boolean(report.configKey),
-      provider: config.provider,
-      model: config.model,
+      provider: engine ? 'agy' : config.provider,
+      model: engine ? (engine.engine === 'agy' ? 'agy/' : 'agy/codex-') + engine.model : config.model,
       configKey: report.configKey,
     });
     for (const row of report.results) console.log(JSON.stringify(row));
@@ -1993,7 +2056,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   } catch {
     console.error(
-      'Check the saved provider and --paid --max-usd=<n> --price-in=<n> --price-out=<n> --base-url=<url> --model=<name>. Prices are USD per million tokens.',
+      'Check the saved provider and --paid --max-usd=<n> --price-in=<n> --price-out=<n> --base-url=<url> --model=<name>. Prices are USD per million tokens. Or --engine agy|codex --model=<name> to test a bridge engine.',
     );
     process.exitCode = 1;
   }

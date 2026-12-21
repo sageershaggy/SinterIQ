@@ -186,7 +186,10 @@ function snapshot(
     // Invalidate an admitted client request if a workspace rotation could make its key ineligible.
     : [workspaceKeyRows(db), ...envCredentials()];
   let funding: DispatchContext['funding'] = 'workspace';
-  if (op === 'assistant' || op === 'search') funding = inHouse ? 'workspace' : 'project';
+  // Assistant chat: client projects use their own key; an in-house project on agy uses the live
+  // engine route (server/assistant/live.ts) and never the workspace key.
+  if (op === 'assistant') funding = !inHouse ? 'project' : source === 'agy' ? 'agy' : 'workspace';
+  else if (op === 'search') funding = inHouse ? 'workspace' : 'project';
   else if (op !== 'decisions') {
     if (source === 'project_key') funding = 'project';
     if (source === 'agy') funding = 'agy';

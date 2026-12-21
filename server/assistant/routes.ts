@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from 'express';
 import { z } from 'zod';
 import { assistantAccessDenied } from '../../shared/project-ai';
-import type { AiConfig } from '../ai';
+import type { AgyConfig, AiConfig } from '../ai';
 import { adminOnly } from '../auth';
 import type { DB } from '../database';
 import { getProject } from '../lead-query';
@@ -15,7 +15,13 @@ import { readSuggestions } from './suggestions';
 import { readBrief, type ListDueTasks } from './brief';
 import { usedThisMonth } from './budget';
 import { AiFailure, type Converse } from './converse';
-import { assistantReady, readAssistantSettings, saveAssistantSettings } from './settings';
+import { AI_UNAVAILABLE, isLiveUnavailable } from './live';
+import {
+  assistantReady,
+  readAssistantSettings,
+  saveAssistantSettings,
+  testedEngines,
+} from './settings';
 import { deleteThread, listThreads, readThread } from './threads';
 import { createTurns } from './turn';
 import { installAnswers } from './answers';
@@ -26,6 +32,8 @@ export interface AssistantDeps {
   fetchWebsite?: typeof import('../network').fetchWebsite;
   db: DB;
   getConfig: (id?: number) => AiConfig | null;
+  /** The agy route config for an in-house project on agy (live engine chat), else null. */
+  liveConfig?: (id: number) => AgyConfig | null;
   converse: Converse;
   clock: () => number;
   operations: () => import('./changes').Operations;
@@ -95,11 +103,18 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     }
     let status: ReturnType<typeof assistantReady>;
     try {
-      status = assistantReady(db, getConfig(project.id), project.id);
+      status = assistantReady(
+        db,
+        deps.liveConfig?.(project.id) ?? getConfig(project.id),
+        project.id,
+      );
     } catch {
       status = { ready: false, reason: 'locked' };
     }
-    res.json(req.user.role === 'admin' ? status : { ready: status.ready });
+    const message = status.reason === 'unavailable' ? { message: AI_UNAVAILABLE } : {};
+    res.json(
+      req.user.role === 'admin' ? { ...status, ...message } : { ready: status.ready, ...message },
+    );
   });
   app.get('/api/projects/:projectId/assistant/threads', (req, res) => {
     const project = assistantProject(db, req);
@@ -217,7 +232,9 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
         outcome = {
           status: 502,
           payload: {
-            error: 'The assistant could not answer. Your message was not lost. Try again.',
+            error: isLiveUnavailable(error)
+              ? AI_UNAVAILABLE
+              : 'The assistant could not answer. Your message was not lost. Try again.',
             ...(req.user.role === 'admin' ? { kind: error.kind } : {}),
           },
         };
@@ -244,7 +261,9 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     } catch (error) {
       if (!(error instanceof AiFailure)) throw error;
       res.status(502).json({
-        error: 'The assistant could not answer. Your message was not lost. Try again.',
+        error: isLiveUnavailable(error)
+          ? AI_UNAVAILABLE
+          : 'The assistant could not answer. Your message was not lost. Try again.',
         ...(req.user.role === 'admin' ? { kind: error.kind } : {}),
       });
     }
@@ -252,12 +271,29 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
 
   app.get('/api/settings/assistant', adminOnly, (_req, res) => {
     const config = getConfig()!;
+    const settings = readAssistantSettings(db);
+    let reason = assistantReady(db, config).reason;
+    // In-house projects on agy chat on the live engines: the switch reads engine readiness there.
+    const engines = testedEngines().map(({ engine, model }) => ({ engine, model }));
+    const agyProjects = () =>
+      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_ai_settings'").get()
+        ? (db.prepare("SELECT project_id FROM project_ai_settings WHERE source='agy'").pluck().all() as number[])
+        : [];
+    if (
+      reason !== null &&
+      reason !== 'off' &&
+      reason !== 'locked' &&
+      engines.length &&
+      agyProjects().some((id) => deps.liveConfig?.(id))
+    )
+      reason = settings.enabled ? null : 'off';
     res.json({
-      ...readAssistantSettings(db),
+      ...settings,
       used_this_month: usedThisMonth(db, clock(), null),
-      reason: assistantReady(db, config).reason,
+      reason,
       provider: config.provider,
       model: config.model,
+      ...(engines.length ? { engines } : {}),
     });
   });
   app.put('/api/settings/assistant', adminOnly, (req, res) => {

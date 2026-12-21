@@ -1010,7 +1010,12 @@ export function createApp(options: {
             undefined,
             options.assistantConfig,
           );
+      // The agy route never reaches a key: it chats on the live engines (liveConfig) instead.
       return config?.provider === 'agy' ? null : config;
+    },
+    liveConfig: (id) => {
+      const result = resolveProjectAi(db, secrets, 'assistant', id, 'assistant');
+      return result.ok && result.route.kind === 'agy' ? result.route.config : null;
     },
     converse: observeAssistantConverse(options.converse ?? createConverse()),
     clock,

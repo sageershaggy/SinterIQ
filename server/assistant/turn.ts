@@ -14,6 +14,7 @@ import { companySources } from './company-sources';
 import { activePracticeTurn, coachTurn, companyQuestion, parseCoachReply } from './coach-turn';
 import { hasCitation, hasCitationInValue } from './answers';
 import { boundedConverse, meteredConverse } from './metering';
+import { liveTransport, type LiveTransport } from './live';
 import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
 import { assistantReady, configKey, projectAssistantSettings } from './settings';
@@ -40,7 +41,8 @@ const question = z.strictObject({
 
 /** Progress for a live (streamed) answer. Tool names only, never arguments or results. */
 export type TurnEvent =
-  | { type: 'ack' }
+  | { type: 'ack'; engine?: 'agy' | 'codex' }
+  | { type: 'delta'; text: string }
   | { type: 'step'; tool: string; state: 'running' | 'done' | 'cached' | 'refused' }
   | { type: 'thinking'; pass: number };
 export interface TurnLive {
@@ -62,7 +64,9 @@ export function linksFor(answer: string, read: Array<{ target: LinkTarget; name:
 }
 
 export function createTurns(deps: AssistantDeps) {
-  const { db, getConfig, clock } = deps;
+  const { db, clock } = deps;
+  // An in-house project on agy chats on the live engine route; every other project on its key.
+  const getConfig = (id: number) => deps.liveConfig?.(id) ?? deps.getConfig(id);
   const base = boundedConverse(deps);
   const recent = new Map<number, number[]>();
   // One entry per answering account, even when several share the same project.
@@ -112,6 +116,7 @@ export function createTurns(deps: AssistantDeps) {
     recent.set(accountId, [...times, start]);
     if (active.has(accountId)) throw new HttpError(409, 'Wait for the current answer.');
     active.set(accountId, projectId);
+    let liveSession: LiveTransport | undefined;
     const emit = (event: TurnEvent) => {
       try {
         live.onEvent?.(event);
@@ -169,16 +174,32 @@ export function createTurns(deps: AssistantDeps) {
         )
           throw new HttpError(409, locked);
       }
-      const send = meteredConverse(db, base, {
-        projectId,
-        actor: user.name,
-        clock,
-        beforeSend() {
-          access();
-          checkLiveConfig();
-          return { monthlyTokens: projectAssistantSettings(db, projectId).monthly_tokens };
-        },
-      });
+      const beforeSend = () => {
+        access();
+        checkLiveConfig();
+        return { monthlyTokens: projectAssistantSettings(db, projectId).monthly_tokens };
+      };
+      if (config.provider === 'agy')
+        liveSession = liveTransport({
+          db,
+          config,
+          projectId,
+          actor: user.name,
+          clock,
+          beforeSend,
+          onEvent: emit,
+        });
+      const metered = meteredConverse(db, base, { projectId, actor: user.name, clock, beforeSend });
+      const send = (
+        current: typeof config,
+        request: Parameters<typeof metered>[1],
+        prepare?: Parameters<typeof metered>[2],
+      ) =>
+        liveSession
+          ? liveSession.send(current, request, prepare)
+          : current.provider === 'agy'
+            ? Promise.reject(new HttpError(409, locked))
+            : metered(current, request, prepare);
 
       const changed = () => new HttpError(409, 'The request changed. Ask again.');
       // Only serialize isolated inputs after admission. Use the same refreshed
@@ -423,10 +444,12 @@ export function createTurns(deps: AssistantDeps) {
           }
           const message = readThread(db, projectId, owner, id, undefined, clock).messages.at(-1)!;
           checkTime();
-          return { thread_id: id, message: { ...message, content: answer } };
+          const engine = liveSession?.engine();
+          return { thread_id: id, message: { ...message, content: answer }, ...(engine && { engine }) };
         })
         .immediate();
     } finally {
+      await liveSession?.close();
       active.delete(accountId);
     }
   }

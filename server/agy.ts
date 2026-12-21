@@ -150,6 +150,7 @@ export async function generateAgy(
     ctx.funding !== 'agy' ||
     ctx.projectUid !== config.projectUid ||
     (ctx.op !== op && !(ctx.op === 'qualification' && op === 'research')) ||
+    // Assistant chat runs on the live chat lane (server/assistant/live.ts), never as a job.
     op === 'assistant' ||
     op === 'diagnostic' ||
     op === 'decisions' ||
