@@ -195,7 +195,7 @@ test('agy answers with a tool round trip, streams held-back deltas and meters $0
   const list = events(res.body as string);
   assert.deepEqual(
     list.map((e) => e.event + (e.data.engine ? ':' + e.data.engine : '')),
-    ['ack', 'thinking', 'ack:agy', 'step', 'step', 'thinking', 'delta', 'delta', 'final:agy'],
+    ['ack', 'thinking', 'ack:agy', 'delta_reset', 'step', 'step', 'thinking', 'delta', 'delta', 'final:agy'],
   );
   // Deltas stop at the first citation-like marker; the answer comes in final.
   assert.deepEqual(

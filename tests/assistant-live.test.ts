@@ -111,7 +111,7 @@ test('a live answer streams ack, thinking and tool steps, then the same final bo
   const list = events(res.body as string);
   assert.deepEqual(
     list.map((e) => e.event + (e.data.tool ? ':' + e.data.tool + ':' + e.data.state : '')),
-    ['ack', 'thinking', 'step:get_my_day:running', 'step:get_my_day:done', 'thinking', 'final'],
+    ['ack', 'thinking', 'delta_reset', 'step:get_my_day:running', 'step:get_my_day:done', 'thinking', 'final'],
   );
   const final = list.at(-1)!.data;
   assert.equal(final.message.content, 'Your day is clear.');
