@@ -6,13 +6,33 @@ import { Children, createElement, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { DayBrief, DayItem } from '../shared/assistant';
 import { ActionCard, ActionView, saveAction, type Action, type CardState } from '../src/assistant/ActionCard';
-import { api, ApiError } from '../src/api';
+import {
+  api,
+  ApiError,
+  createSseParser,
+  setSession,
+  StreamError,
+  streamPost,
+  type StreamEvent,
+} from '../src/api';
 import { readRoute } from '../src/navigation';
 import { pageContext, requestKey } from '../src/assistant/pageContext';
 import { DayBriefView } from '../src/assistant/DayBriefView';
 import { Answer } from '../src/assistant/Answer';
 import { BriefButton, BriefLauncher } from '../src/assistant/CompanyBrief';
-import { Chat, ChatNotice, Composer, settleChat, suggestions } from '../src/assistant/Chat';
+import {
+  applyLiveEvent,
+  Chat,
+  ChatNotice,
+  Composer,
+  LiveTurnView,
+  pollSavedTurn,
+  settleChat,
+  suggestions,
+  TOOL_LABELS,
+  toolStepLabel,
+  type LiveTurn,
+} from '../src/assistant/Chat';
 import { ThreadList } from '../src/assistant/ThreadList';
 
 test('pageContext identifies the open company, list and active project on Today', () => {
@@ -639,4 +659,238 @@ test('change cards show both values, skipped rows, forms and the draft boundary'
  const draft=render({kind:'draft',mode:'first',subject:'Samples',body:'<script>test</script>'});
  assert.match(draft,/Confirm and open composer/);
  assert.doesNotMatch(draft,/<script>|>Send</);
+});
+
+test('SSE parser handles chunks split mid-line, CRLF, comments and ignores unknown events', () => {
+  const seen: StreamEvent[] = [];
+  const parser = createSseParser((event) => seen.push(event));
+  const chunks = [
+    ': keepalive\r\n\r\n',
+    'ev',
+    'ent: ack\r\ndata: {"type":"a',
+    'ck"}\r\n\r\nevent: future_notice\ndata: {"x":1}\n\n',
+    'event: step\ndata: {"tool":"get_company","state":"running"}\n\n',
+    'event: delta\ndata: {"text":"Hel',
+    'lo"}\n\nevent: delta_reset\ndata: {}\n\n',
+    'event: final\ndata: {"thread_id":"t1","message":{"author":"assistant","content":"Done","links":[]}}\r',
+    '\n\r\n',
+  ];
+  for (const chunk of chunks) parser.feed(chunk);
+  parser.end();
+  assert.deepEqual(
+    seen.map((e) => e.event),
+    ['ack', 'step', 'delta', 'delta_reset', 'final'],
+  );
+  assert.deepEqual(seen[2].data, { text: 'Hello' });
+  assert.equal(parser.hasTerminal, true);
+});
+
+test('SSE parser rejects malformed frames and EOF without a terminal event', () => {
+  for (const bad of [
+    'not a valid sse line\n\n',
+    'data: {"no_event":true}\n\n',
+    'event: delta\ndata: {broken\n\n',
+    'event: step\n\n',
+    'event: step\ndata: {"tool":123,"state":"running"}\n\n',
+  ]) {
+    const parser = createSseParser(() => {});
+    assert.throws(
+      () => parser.feed(bad),
+      (err) => err instanceof StreamError && err.code === 'malformed',
+      bad,
+    );
+  }
+  const missingTerminal = createSseParser(() => {});
+  missingTerminal.feed('event: ack\ndata: {"type":"ack"}\n\nevent: thinking\ndata: {"pass":1}\n\n');
+  assert.throws(
+    () => missingTerminal.end(),
+    (err) => err instanceof StreamError && err.code === 'incomplete',
+  );
+  const truncated = createSseParser(() => {});
+  truncated.feed('event: ack\ndata: {"type":"ack"}\n\nevent: delta\ndata: {"te');
+  assert.throws(
+    () => truncated.end(),
+    (err) => err instanceof StreamError && err.code === 'incomplete',
+  );
+});
+
+function sseResponse(chunks: string[]) {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+  });
+}
+
+test('streamPost sends CSRF/Accept headers, streams split chunks, and falls back to JSON', async (t) => {
+  setSession({ user: null, csrf_token: 'csrf-123', setup_required: false, view_as: null });
+  t.after(() => setSession({ user: null, csrf_token: '', setup_required: false, view_as: null }));
+
+  let captured: { url: string; init: RequestInit } | null = null;
+  const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    captured = { url, init };
+    return sseResponse([
+      'event: ack\ndata: {"type":"ack"}\n\nevent: ste',
+      'p\ndata: {"tool":"get_my_day","state":"running"}\n\n',
+      'event: unknown_evt\ndata: {"ignored":true}\n\n',
+      'event: final\ndata: {"thread_id":"t-1","message":{"author":"assistant","content":"Ready","links":[]}}\n\n',
+    ]);
+  });
+  const events: string[] = [];
+  const res = await streamPost<{ thread_id: string; message: { content: string } }>(
+    base + '/messages',
+    { text: 'Hi' },
+    { onEvent: (e) => events.push(e.event) },
+  );
+  assert.equal(captured!.url, '/api' + base + '/messages');
+  assert.equal(captured!.init.credentials, 'same-origin');
+  const headers = new Headers(captured!.init.headers);
+  assert.equal(headers.get('X-Requested-With'), 'Innovista');
+  assert.equal(headers.get('X-CSRF-Token'), 'csrf-123');
+  assert.equal(headers.get('Accept'), 'text/event-stream');
+  assert.deepEqual(events, ['ack', 'step', 'final']);
+  assert.equal(res.streamed, true);
+  if (res.streamed && res.terminal === 'final') {
+    assert.equal(res.data.thread_id, 't-1');
+    assert.equal(res.data.message.content, 'Ready');
+  } else {
+    assert.fail('expected final stream result');
+  }
+  mock.mock.restore();
+
+  const jsonMock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ thread_id: 't-2', message: { author: 'assistant', content: 'Plain', links: [] } }),
+  );
+  const fallback = await streamPost<{ thread_id: string }>(
+    base + '/messages',
+    { text: 'Hi' },
+    { onEvent: () => assert.fail('non-streaming response should not emit SSE events') },
+  );
+  assert.equal(fallback.streamed, false);
+  if (!fallback.streamed) assert.equal(fallback.data.thread_id, 't-2');
+  jsonMock.mock.restore();
+});
+
+test('streamPost surfaces server SSE error events as ApiError and rejects missing terminal', async (t) => {
+  const errMock = t.mock.method(globalThis, 'fetch', async () =>
+    sseResponse(['event: ack\ndata: {}\n\nevent: error\ndata: {"status":429,"error":"Too many messages."}\n\n']),
+  );
+  await assert.rejects(
+    streamPost(base + '/messages', { text: 'Hi' }, { onEvent: () => {} }),
+    (e) => e instanceof ApiError && e.status === 429 && e.message === 'Too many messages.',
+  );
+  errMock.mock.restore();
+
+  const eofMock = t.mock.method(globalThis, 'fetch', async () =>
+    sseResponse(['event: ack\ndata: {}\n\nevent: delta\ndata: {"text":"Partial"}\n\n']),
+  );
+  await assert.rejects(
+    streamPost(base + '/messages', { text: 'Hi' }, { onEvent: () => {} }),
+    (e) => e instanceof StreamError && e.code === 'incomplete',
+  );
+  eofMock.mock.restore();
+});
+
+test('tool label map gives friendly labels for known tools and a safe fallback for unknown ones', () => {
+  assert.equal(toolStepLabel('get_company'), 'Reading the company');
+  assert.equal(toolStepLabel('get_my_day'), 'Checking your day');
+  assert.equal(toolStepLabel('find_companies'), 'Searching for companies');
+  for (const [tool, label] of Object.entries(TOOL_LABELS)) {
+    assert.equal(toolStepLabel(tool), label);
+    assert.ok(label.length > 0 && !label.includes('_'));
+  }
+  for (const unknown of ['unknown', 'new_future_tool', 'toString', 'constructor', '']) {
+    assert.equal(toolStepLabel(unknown), 'Looking something up');
+  }
+});
+
+test('live turn state tracks steps, provisional deltas, reset and accessible Stop/live region', () => {
+  let live: LiveTurn = {
+    clientTurnId: 'turn-12345678',
+    question: 'Check <Acme>?',
+    freshThread: false,
+    phase: 'connecting',
+    steps: [],
+    provisional: '',
+  };
+  live = applyLiveEvent(live, { event: 'ack', data: {} });
+  assert.equal(live.phase, 'thinking');
+  live = applyLiveEvent(live, { event: 'step', data: { tool: 'get_company', state: 'running' } });
+  assert.equal(live.steps.length, 1);
+  assert.equal(live.steps[0].label, 'Reading the company');
+  assert.equal(live.steps[0].state, 'running');
+  live = applyLiveEvent(live, { event: 'step', data: { tool: 'get_company', state: 'done' } });
+  assert.equal(live.steps.length, 1);
+  assert.equal(live.steps[0].state, 'done');
+  live = applyLiveEvent(live, { event: 'delta', data: { text: 'First part' } });
+  assert.equal(live.phase, 'answering');
+  assert.equal(live.provisional, 'First part');
+  live = applyLiveEvent(live, { event: 'delta_reset', data: {} });
+  assert.equal(live.phase, 'thinking');
+  assert.equal(live.provisional, '');
+  live = applyLiveEvent(live, { event: 'delta', data: { text: 'Clean answer' } });
+
+  const html = renderToStaticMarkup(createElement(LiveTurnView, { live }));
+  assert.match(html, /Check &lt;Acme&gt;\?/);
+  assert.match(html, /<ul[^>]*class="assistant-steps"[^>]*aria-live="polite"/);
+  assert.match(html, /Reading the company/);
+  assert.match(html, /Clean answer/);
+
+  const thinkingHtml = renderToStaticMarkup(
+    createElement(LiveTurnView, { live: { ...live, phase: 'thinking', provisional: '' } }),
+  );
+  assert.match(thinkingHtml, /Thinking…/);
+
+  const composerHtml = renderToStaticMarkup(
+    createElement(Composer, {
+      draft: 'Check Acme?',
+      waiting: true,
+      error: '',
+      setDraft: idle,
+      send: idle,
+      stop: idle,
+      questions: [],
+    }),
+  );
+  assert.match(composerHtml, /<button[^>]*type="button"[^>]*aria-label="[^"]+"[^>]*>Stop<\/button>/);
+});
+
+test('pollSavedTurn retries on 202, resolves on 200, and reports Ask again on 404 without POSTing', async (t) => {
+  const calls: { url: string; method: string }[] = [];
+  let attempt = 0;
+  const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push({ url, method: init.method ?? 'GET' });
+    attempt++;
+    if (attempt < 3) return Response.json({ pending: true }, { status: 202 });
+    return Response.json({
+      thread_id: 't-saved',
+      message: { author: 'assistant', content: 'Recovered', links: [] },
+    });
+  });
+  const found = await pollSavedTurn(base, 'turn-12345678', new AbortController().signal, {
+    intervalMs: 1,
+    maxWaitMs: 500,
+  });
+  assert.equal(found.status, 'found');
+  if (found.status === 'found') assert.equal(found.data.thread_id, 't-saved');
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((c) => c.method === 'GET' && c.url === '/api' + base + '/turns/turn-12345678'));
+  mock.mock.restore();
+
+  const missingMock = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: 'This question has no saved answer. Ask again.' }, { status: 404 }),
+  );
+  const missing = await pollSavedTurn(base, 'turn-12345678', new AbortController().signal, {
+    intervalMs: 1,
+    maxWaitMs: 500,
+  });
+  assert.equal(missing.status, 'missing');
+  if (missing.status === 'missing') assert.match(missing.error, /Ask again/);
+  missingMock.mock.restore();
 });
