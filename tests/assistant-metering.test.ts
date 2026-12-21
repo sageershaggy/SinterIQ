@@ -402,3 +402,35 @@ test('no retry when access changed before it, or when the refusal reported usage
   assert.equal(sent, 1);
   assert.equal(usedThisMonth(db, Date.now()), 42);
 });
+
+test('Stop releases a turn waiting in the platform queue at once, with nothing reserved or sent', async (t) => {
+  const { db } = fixture(t);
+  let release!: () => void;
+  const held = new Promise<void>((done) => (release = done));
+  let sent = 0;
+  const send = meteredConverse(
+    db,
+    async () => {
+      sent++;
+      await held;
+      return reply;
+    },
+    ctx,
+  );
+  const first = send(config, request());
+  await turn();
+  const controller = new AbortController();
+  const waiting = send(config, { ...request(), signal: controller.signal });
+  await turn();
+  const started = Date.now();
+  controller.abort();
+  await assert.rejects(waiting, (error) => error instanceof AiFailure && error.kind === 'cancelled');
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(sent, 1);
+  assert.equal(db.prepare('SELECT count(*) FROM assistant_budget').pluck().get(), 1);
+  release();
+  await first;
+  // The queue still serves the next caller after the stopped one left it.
+  assert.deepEqual(await send(config, request()), reply);
+  assert.equal(sent, 2);
+});

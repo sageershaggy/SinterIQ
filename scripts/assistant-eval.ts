@@ -1687,6 +1687,9 @@ export async function evaluate(
       bda: randomBytes(32).toString('hex'),
     };
     seedAssign(db, tokens, csrf);
+    // Put the seeded projects on agy before any integrity baseline: the setup write itself is not
+    // a change made by the Assistant. Later calls in submit are then no-ops for these projects.
+    if (engine) useEngine(db);
     const results = [];
     const redact = (value: string) =>
       config.api_key ? value.replaceAll(config.api_key, '[redacted]') : value;
@@ -1873,6 +1876,7 @@ export async function evaluate(
       changeGuards = 0;
     if (!guard.stopped) {
       seedChanges(db);
+      if (engine) useEngine(db);
       const ctx = { app, db, token: tokens.manager, csrf, project: 5, ...options };
       const turn = (text: string, company_id = 501): Turn => ({
         text,

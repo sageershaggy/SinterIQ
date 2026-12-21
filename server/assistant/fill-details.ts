@@ -1,7 +1,7 @@
 import { AiUnavailable } from '../ai-dispatch';
 import { z } from 'zod';
 import { computeCostMicros, getAiPriceTable } from '../ai-cost';
-import type { AiConfig } from '../ai';
+import type { GenerationConfig } from '../ai';
 import { audit, hash, now, websiteKey } from '../database';
 import { researchMissing, safeWebsiteUrl, sameSite } from '../enrich';
 import { currentOrigin, recordFieldChanges } from '../field-history';
@@ -127,7 +127,7 @@ const domains =
 export async function research(
   ctx: CompanyContext,
   plan: Fill,
-  config: AiConfig,
+  config: GenerationConfig,
   send: MeteredConverse,
   read: typeof fetchWebsite,
   check: () => void,
@@ -231,7 +231,12 @@ export async function research(
             // Mask the original text before trimming it to the confirmed input allowance.
             for (;;) {
               request.messages = [{ role: 'user', content: JSON.stringify(data) }];
-              if (Buffer.byteLength(requestBody(config, request)) + 256 <= researchCall.input)
+              // An agy job has no provider wire body; bound the prompt it would carry instead.
+              const body =
+                config.provider === 'agy'
+                  ? JSON.stringify({ system: request.system, messages: request.messages })
+                  : requestBody(config, request);
+              if (Buffer.byteLength(body) + 256 <= researchCall.input)
                 break;
               const longest = excerpts.reduce(
                 (a, s, i) => (s.length > excerpts[a].length ? i : a),

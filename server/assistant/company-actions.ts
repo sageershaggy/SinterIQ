@@ -8,14 +8,15 @@ import { HttpError } from '../validation';
 import type { liveAccess } from './access';
 import type { AssistantDeps } from './routes';
 import type { ToolContext } from './tools';
-import { usedThisMonth } from './budget';
+import { reserve, settle, usedThisMonth } from './budget';
+import { AiFailure, type ConverseReply } from './converse';
 import {
   assistantBudgetProject,
   assistantReady,
   configKey,
   projectAssistantSettings,
 } from './settings';
-import { meteredConverse, boundedConverse } from './metering';
+import { meteredConverse, boundedConverse, type MeteredConverse } from './metering';
 import {
   checkSeed,
   discover,
@@ -214,8 +215,11 @@ export async function confirmCompany(
   if (!preview && z.strictObject({}).safeParse(body ?? {}).success) return;
   let expected = row.plan_json;
   let processing = false;
-  const config = deps.getConfig(project.id);
+  // An agy project has no key: its Assistant config is the agy route (never a paid key).
+  const configFor = (pid: number) => deps.liveConfig?.(pid) ?? deps.getConfig(pid);
+  const config = configFor(project.id);
   if (!config) throw new HttpError(409, 'Assistant settings changed. Ask again.');
+  const onAgy = config.provider === 'agy';
   const deadline = row.expires_at;
   const check = () => {
     const ctx = { db, clock, ...access() };
@@ -228,7 +232,7 @@ export async function confirmCompany(
     )
       throw new HttpError(409, 'The proposal changed. Reload it.');
     guardConfig(config, project.id);
-    const live = deps.getConfig(project.id);
+    const live = configFor(project.id);
     if (
       !live ||
       !assistantReady(db, live, project.id).ready ||
@@ -240,6 +244,11 @@ export async function confirmCompany(
     return ctx;
   };
   const ctx = { db, clock, ...access() };
+  // Fill details on agy makes its AI calls as agy jobs. Without that route it fails closed.
+  const job =
+    onAgy && preview && c.kind === 'fill_details' ? deps.agyJob?.(project.id, user.name) : null;
+  if (onAgy && preview && c.kind === 'fill_details' && !job)
+    throw new HttpError(409, 'AI unavailable right now.');
   if (active.has(user.id)) throw new HttpError(409, 'Wait for the current answer.');
   active.set(user.id, project.id);
   try {
@@ -279,17 +288,20 @@ export async function confirmCompany(
         await discover(ctx, c, deps.discovery(), executionId);
       } else {
         if (!deps.fetchWebsite) throw new HttpError(409, 'Research unavailable.');
-        const send = meteredConverse(db, boundedConverse(deps), {
-          projectId: project.id,
-          actor: user.name,
-          executionId,
-          reserveTokens: researchCall.input + researchCall.output,
-          clock,
-          beforeSend() {
-            check();
-            return { monthlyTokens: projectAssistantSettings(db, project.id).monthly_tokens };
-          },
-        });
+        const send = job
+          ? agySend(db, job, { projectId: project.id, executionId, clock, check })
+          : meteredConverse(db, boundedConverse(deps), {
+              projectId: project.id,
+              actor: user.name,
+              executionId,
+              reserveTokens: researchCall.input + researchCall.output,
+              clock,
+              beforeSend() {
+                check();
+                return { monthlyTokens: projectAssistantSettings(db, project.id).monthly_tokens };
+              },
+            });
+        // On agy the research calls go through agySend (agy jobs), never a key.
         await research(ctx, c, config, send, deps.fetchWebsite, check, deadline);
       }
     }
@@ -352,4 +364,60 @@ export async function confirmCompany(
   } finally {
     active.delete(user.id);
   }
+}
+
+/**
+ * One research call as an agy job (agy, then Codex; never a paid key), with the same admission,
+ * reservation and settlement as the metered key path. Usage the engine did not report keeps the
+ * reservation counted.
+ */
+function agySend(
+  db: DB,
+  job: NonNullable<ReturnType<NonNullable<AssistantDeps['agyJob']>>>,
+  ctx: { projectId: number; executionId: string; clock: () => number; check: () => void },
+): MeteredConverse {
+  return async (_config, initial, prepare) => {
+    const { request, id } = db
+      .transaction(() => {
+        ctx.check();
+        const request = prepare?.() ?? initial;
+        if (ctx.clock() >= request.deadline) throw new AiFailure('timeout');
+        const id = reserve(
+          db,
+          researchCall.input + researchCall.output,
+          projectAssistantSettings(db, ctx.projectId).monthly_tokens,
+          ctx.clock(),
+          ctx.executionId,
+          null,
+        );
+        return { request, id };
+      })
+      .immediate();
+    let usage: ConverseReply['usage'] = null;
+    let refused = false;
+    try {
+      const content = request.messages[0]?.content;
+      const data = await job.generate(
+        job.config,
+        request.system,
+        typeof content === 'string' ? JSON.parse(content) : {},
+        {
+          op: 'research',
+          onUsage: (u) => {
+            usage = {
+              input_tokens: (usage?.input_tokens ?? 0) + u.input_tokens,
+              output_tokens: (usage?.output_tokens ?? 0) + u.output_tokens,
+            };
+          },
+        },
+      );
+      return { content: JSON.stringify(data), tool_calls: [], usage };
+    } catch (error) {
+      refused = error instanceof AiUnavailable && !usage;
+      throw error;
+    } finally {
+      const used = usage as ConverseReply['usage'];
+      settle(db, id, used ? used.input_tokens + used.output_tokens : refused ? 0 : null);
+    }
+  };
 }

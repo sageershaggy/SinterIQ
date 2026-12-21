@@ -1,4 +1,5 @@
 import { guardConfig, contextOf, AiUnavailable } from '../ai-dispatch';
+import type { GenerationConfig } from '../ai';
 import type { AssistantDeps } from './routes';
 import { assertUsageModel, recordAiUsage } from '../ai-cost';
 import type { DB } from '../database';
@@ -18,7 +19,7 @@ import { configKey } from './settings';
 
 // Prepare sensitive requests only after the platform allowance queue has cleared.
 export type MeteredConverse = (
-  config: Parameters<Converse>[0],
+  config: GenerationConfig,
   request: ConverseRequest,
   prepare?: () => ConverseRequest,
 ) => Promise<ConverseReply>;
@@ -48,14 +49,14 @@ export function meteredConverse(
   };
 
   async function attempt(
-    current: Parameters<Converse>[0],
+    current: GenerationConfig,
     initial: ConverseRequest,
     prepare: (() => ConverseRequest) | undefined,
     reasoningOff: boolean,
   ): Promise<ConverseReply> {
     const dispatch = contextOf(current);
     // The agy route is metered by its own transport (live.ts); this path only sends to a key.
-    if ((current.provider as string) === 'agy' || dispatch?.funding === 'agy')
+    if (current.provider === 'agy' || dispatch?.funding === 'agy')
       throw new HttpError(409, 'The assistant is not switched on yet.');
     const config = dispatch ? current : { ...current };
     assertUsageModel(db, config.model, config.api_key);
@@ -66,6 +67,7 @@ export function meteredConverse(
         // The turn rechecks live access, readiness and the original credentials here.
         const { request, estimate, now, id } = db
           .transaction(() => {
+            if (initial.signal?.aborted) throw new AiFailure('cancelled');
             const { monthlyTokens } = ctx.beforeSend();
             const prepared = prepare?.() ?? initial;
             const request = reasoningOff
@@ -142,7 +144,13 @@ export function meteredConverse(
           }
         });
       },
-      { ms: initial.deadline - ctx.clock(), error: new AiFailure('timeout') },
+      {
+        ms: initial.deadline - ctx.clock(),
+        error: new AiFailure('timeout'),
+        // Stop releases a waiting turn at once instead of after the queue clears.
+        signal: initial.signal,
+        abortError: new AiFailure('cancelled'),
+      },
     );
   }
 }
