@@ -267,8 +267,8 @@ test('the profile and form render presence only when locked and keep status read
   const panel = renderToStaticMarkup(createElement(CompanyContactPanel, { lead }));
   const inputs = renderToStaticMarkup(createElement(CompanyContactInputs, { lead }));
   privateResponse(panel + inputs);
-  assert.equal(panel.match(/On file/g)?.length, 4);
-  assert.equal(inputs.match(/on file/g)?.length, 4);
+  assert.equal(panel.match(/Saved · hidden until qualified/g)?.length, 4);
+  assert.equal(inputs.match(/placeholder="Saved · hidden until qualified"/g)?.length, 4);
   assert.match(panel, /Finding contact/);
   assert.doesNotMatch(panel, /Edit details/);
   assert.doesNotMatch(inputs, /contact_status/);
@@ -453,7 +453,9 @@ test('fresh and upgraded lead columns default empty, survive reopen and appear i
       .get(pid, id);
   assert.deepEqual(read(), { name, ...blank, contact_status: '' });
   // Recreate the pre-contact schema, including the absence of phase 7 queue triggers.
-  db.exec('DROP TRIGGER contact_find_added; DROP TRIGGER contact_find_requested; DROP TRIGGER contact_find_cancelled');
+  db.exec(
+    'DROP TRIGGER contact_find_added; DROP TRIGGER contact_find_requested; DROP TRIGGER contact_find_cancelled',
+  );
   for (const key of [...companyContactFields, 'contact_status'])
     db.exec('ALTER TABLE leads DROP COLUMN ' + key);
   db.prepare("DELETE FROM meta WHERE key='list_addresses_v1'").run();
@@ -461,13 +463,21 @@ test('fresh and upgraded lead columns default empty, survive reopen and appear i
     .prepare(
       'INSERT INTO leads(project_id,name,name_key,list_data,created_at,updated_at) VALUES(?,?,?,?,?,?)',
     )
-    .run(pid, 'Old CSV', 'oldcsv', '{"Address":"14 South Street","Event":"Trade Fair"}', stamp, stamp)
-    .lastInsertRowid;
+    .run(
+      pid,
+      'Old CSV',
+      'oldcsv',
+      '{"Address":"14 South Street","Event":"Trade Fair"}',
+      stamp,
+      stamp,
+    ).lastInsertRowid;
   db.close();
   db = openDatabase(dir).db;
   assert.deepEqual(read(), { name, ...blank, contact_status: '' });
   assert.deepEqual(
-    db.prepare('SELECT address,list_data FROM leads WHERE project_id=? AND id=?').get(pid, legacyId),
+    db
+      .prepare('SELECT address,list_data FROM leads WHERE project_id=? AND id=?')
+      .get(pid, legacyId),
     { address: '14 South Street', list_data: '{"Event":"Trade Fair"}' },
   );
   assert.throws(() =>

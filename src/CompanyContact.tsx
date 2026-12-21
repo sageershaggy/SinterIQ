@@ -58,7 +58,7 @@ export function CompanyContactPanel({
             <dt>{companyContactLabels[field]}</dt>
             <dd>
               {lead.contact_locked && lead[`has_${field}`]
-                ? 'On file'
+                ? 'Saved · hidden until qualified'
                 : (!lead.contact_locked && lead[field]) || 'Not recorded'}
               {(lead[field] || lead[`has_${field}`]) && (
                 <ContactSource history={history} field={field} />
@@ -101,7 +101,7 @@ export function CompanyContactInputs({ lead }: { lead?: Lead }) {
               defaultValue={lead?.contact_locked ? '' : lead?.[field]}
               placeholder={
                 lead?.contact_locked && lead[`has_${field}`]
-                  ? companyContactLabels[field] + ' on file'
+                  ? 'Saved · hidden until qualified'
                   : undefined
               }
             />
@@ -109,7 +109,10 @@ export function CompanyContactInputs({ lead }: { lead?: Lead }) {
         ))}
       </div>
       {lead?.contact_locked && (
-        <small>Leave a hidden field empty to keep it, or enter a replacement.</small>
+        <small>
+          Saved details stay hidden until the company qualifies. Leave a hidden field empty to keep
+          it, or enter a replacement.
+        </small>
       )}
     </fieldset>
   );
