@@ -1,3 +1,4 @@
+import { assistantMembers } from '../server/assistant/members';
 import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
 import { once } from 'node:events';
@@ -476,6 +477,8 @@ function urlFor(route: Route, id: number, caller: Caller) {
     .replace(/:(\w+)/g, (_, name: string) => params[name] ?? '1');
 }
 
+// Each probe is rolled back, so a project's member-list revision stays the same.
+const memberRevisions = new Map<number, string>();
 function probe(
   req: request.Test,
   route: Route,
@@ -772,7 +775,7 @@ function probe(
     'put /website-forms/:formId': { name, daily_cap: 50, allowed_origins: [], active: true },
     'post /mailbox/incoming/:id/link': { lead_id: id },
     'put /alerts': { enabled: false },
-    'put /assistant/members': { account_ids: [2, 3] },
+    'put /assistant/members': { account_ids: [2, 3], revision: memberRevisions.get(id) ?? 'missing' },
     'post /assistant/messages': {
       thread_id: null,
       text: 'Start my day',
@@ -1221,6 +1224,8 @@ test(
         (row) => [row.id, row.ai_uid],
       ),
     );
+    for (const projectId of projectAiUids.keys())
+      memberRevisions.set(projectId, assistantMembers(db, projectId).revision);
     const failures: string[] = [];
     let checks = 0;
     for (const route of routes) {

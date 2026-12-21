@@ -60,7 +60,9 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   });
   app.put('/api/projects/:projectId/assistant/members', adminOnly, (req, res) => {
     const project = assistantProject(db, req);
-    res.json(replaceAssistantMembers(db, project.id, req.body, req.user.name));
+    res
+      .set('Cache-Control', 'no-store')
+      .json(replaceAssistantMembers(db, project.id, req.body, req.user.name));
   });
 
   app.get('/api/projects/:projectId/assistant/brief', (req, res) => {

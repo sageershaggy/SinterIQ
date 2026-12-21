@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -24,7 +24,7 @@ import {
   DEFAULT_ASSISTANT_MONTHLY_TOKENS,
   MAX_AGY_RESERVE,
   MIN_AGY_RESERVE,
-  type AssistantMember,
+  type AssistantMembersResponse,
   type ProjectAiManagerResponse,
   type ProjectAiMemberResponse,
   type ProjectAiSource,
@@ -34,7 +34,7 @@ import {
 } from '../shared/project-ai';
 import { roleLabels } from '../shared/roles';
 import type { Project } from '../shared/types';
-import { api, json } from './api';
+import { api, ApiError, json } from './api';
 import { ActionWithTip, Alert, Badge, InfoTip, PageHelp, Spinner, TipButton } from './ui';
 import './ProjectAiSettings.css';
 
@@ -454,44 +454,101 @@ const SOURCE_OPTIONS: ReadonlyArray<{
   },
 ];
 
+export type ToggleAssistantMemberResult =
+  | { status: 'saved'; data: AssistantMembersResponse }
+  | { status: 'conflict'; error: string; data: AssistantMembersResponse | null }
+  | { status: 'error'; error: string };
+
+export async function toggleAssistantMember(
+  projectId: number,
+  current: AssistantMembersResponse,
+  memberId: number,
+  signal?: AbortSignal,
+): Promise<ToggleAssistantMemberResult> {
+  const path = `/projects/${projectId}/assistant/members`;
+  const account_ids = current.members
+    .filter((m) => m.role !== 'admin' && (m.id === memberId ? !m.allowed : m.allowed))
+    .map((m) => m.id);
+  try {
+    const updated = await api<AssistantMembersResponse>(path, {
+      method: 'PUT',
+      body: json({ account_ids, revision: current.revision }),
+      signal,
+    });
+    return { status: 'saved', data: updated };
+  } catch (e) {
+    if (signal?.aborted) throw e;
+    if (e instanceof ApiError && e.status === 409) {
+      const message = e.message || 'Someone else changed this list. Reload and try again.';
+      try {
+        const reloaded = await api<AssistantMembersResponse>(path, { signal });
+        return { status: 'conflict', error: message, data: reloaded };
+      } catch (reloadErr) {
+        if (signal?.aborted) throw reloadErr;
+        return { status: 'conflict', error: message, data: null };
+      }
+    }
+    return { status: 'error', error: (e as Error).message };
+  }
+}
+
 function AssistantMembers({ projectId, disabled }: { projectId: number; disabled: boolean }) {
   const path = `/projects/${projectId}/assistant/members`;
-  const [members, setMembers] = useState<AssistantMember[] | null>(null);
+  const [data, setData] = useState<AssistantMembersResponse | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const pending = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     setError('');
-    api<AssistantMember[]>(path, { signal })
-      .then((rows) => {
-        if (!signal.aborted) setMembers(rows);
+    api<AssistantMembersResponse>(path, { signal })
+      .then((res) => {
+        if (!signal.aborted) setData(res);
       })
       .catch((e) => {
         if (!signal.aborted) setError((e as Error).message);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      pending.current?.abort();
+    };
   }, [path, attempt]);
 
   async function toggle(id: number) {
-    if (!members || saving || disabled) return;
-    const account_ids = members
-      .filter((m) => m.role !== 'admin' && (m.id === id ? !m.allowed : m.allowed))
-      .map((m) => m.id);
+    if (!data || saving || disabled) return;
+    const controller = new AbortController();
+    pending.current?.abort();
+    pending.current = controller;
+    const { signal } = controller;
     setSaving(true);
     setError('');
     try {
-      setMembers(await api<AssistantMember[]>(path, { method: 'PUT', body: json({ account_ids }) }));
-    } catch (e) {
-      // Reload before replacing the list again if the team changed or the response was lost.
-      setMembers(null);
-      setError((e as Error).message);
+      const result = await toggleAssistantMember(projectId, data, id, signal);
+      if (signal.aborted) return;
+      if (result.status === 'saved') {
+        setData(result.data);
+      } else if (result.status === 'conflict') {
+        setData(result.data);
+        setError(result.error);
+      } else {
+        // Reload before replacing the list again if the team changed or the response was lost.
+        setData(null);
+        setError(result.error);
+      }
+    } catch {
+      if (signal.aborted) return;
     } finally {
-      setSaving(false);
+      if (!signal.aborted) {
+        if (pending.current === controller) pending.current = null;
+        setSaving(false);
+      }
     }
   }
+
+  const members = data?.members ?? null;
 
   return (
     <fieldset>

@@ -11,6 +11,11 @@ export interface AssistantMember {
   allowed: boolean;
 }
 
+export interface AssistantMembersResponse {
+  members: AssistantMember[];
+  revision: string;
+}
+
 export const projectAiSources = ['workspace_key', 'project_key', 'agy'] as const;
 export type ProjectAiSource = (typeof projectAiSources)[number];
 
