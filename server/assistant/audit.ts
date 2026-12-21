@@ -3,7 +3,8 @@ import { basename, dirname } from 'node:path';
 import { z } from 'zod';
 import type { DB } from '../database';
 import { secretStore } from '../secrets';
-import { isTool } from './tools';
+import { isKnownTool } from './tools';
+import { areas } from './tools/areas';
 
 type AuditContext = { key: Buffer; clock: () => number };
 const contexts = new WeakMap<DB, AuditContext>();
@@ -53,9 +54,8 @@ export function argsFingerprint(args: unknown): string {
 // Unrecognized model-supplied names, actions and error text must never enter the log.
 const labels = new Set(
   `
-  tasks calls companies campaigns sequences inbox revenue team qualification activity pipeline
-  scorecard sales bda assignment list read get summary counts create done mark_done take schedule
-  reschedule result update pause resume explain workload timeline list_campaigns list_sequences
+  companies revenue qualification pipeline scorecard sales bda assignment list read get summary
+  counts create done mark_done take schedule reschedule result update pause resume explain workload timeline
   call next_step stage later handoff reopen sequence campaign draft decline find_companies
   fill_details training task task_done sales_take schedule_call reschedule_call booked_result
   company_update sequence_pause sequence_resume confirm cancel undo turn plan
@@ -63,6 +63,8 @@ const labels = new Set(
     .trim()
     .split(/\s+/),
 );
+for (const area of areas) for (const action of Object.keys(area.actions)) labels.add(action);
+
 const codes = new Set(
   `
   workspace_off project_off person_blocked plan_owner_mismatch daily_limit access_changed forbidden
@@ -75,7 +77,7 @@ const codes = new Set(
 );
 
 function label(value: string) {
-  return labels.has(value) || isTool(value) ? value : 'unknown';
+  return labels.has(value) || isKnownTool(value) ? value : 'unknown';
 }
 
 const planIdSchema = z.uuid().optional();

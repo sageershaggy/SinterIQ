@@ -4,7 +4,7 @@ import { calendarDayInWorkingHours } from '../../shared/sales';
 import type { Project, User } from '../../shared/types';
 import { applyAssignment, applyShares } from '../assign';
 import { listBdaPeople, openCheckCounts } from '../assign-even';
-import type { DB } from '../database';
+import { hash, type DB } from '../database';
 import { leadOrder } from '../lead-filters';
 import {
   listSalesLeads,
@@ -13,7 +13,7 @@ import {
   salesNewSql,
   setSalesOwner,
 } from '../sales';
-import { currentStage, stageSql } from '../stages';
+import { stageSql } from '../stages';
 import { noPersonSql } from '../today';
 import { HttpError } from '../validation';
 
@@ -26,11 +26,11 @@ export type Plan = (AssignPlan | ChangePlan | CompanyPlan) & { undo?: Undo };
 type Kind = 'sales' | 'bda';
 type StoredKind = Exclude<Plan['kind'], 'task_create'> | 'task';
 type Person = { account_id: number; name: string; open_count: number };
-type Company = { lead_id: number; lead_created_at: string; expected: string | null };
+type Company = { lead_id: number; lead_created_at: string; expected: string };
 
 export type AssignPlan = {
   kind: Kind;
-  steps: (Company & { account_id: number })[];
+  steps: (Company & { account_id: number; skip?: string })[];
   left_out: number;
 };
 
@@ -41,7 +41,7 @@ export type Action = {
   company?: ReturnType<typeof companyCard>;
   change?: Pick<ChangePlan, 'title' | 'rows' | 'request'>;
   status: Saved['status'] | 'expired';
-  groups: (Person & { companies: { id: number; name: string }[] })[];
+  groups: (Person & { companies: { id: number; name: string; skip?: string }[] })[];
   choices: Person[];
   left_out: number;
 };
@@ -80,17 +80,30 @@ export function eligiblePeople(db: DB, projectId: number, kind: Kind): Person[] 
 
 // A released company may still be Assigned. Only a named request can pick it up.
 function companyLookup(db: DB, projectId: number, kind: Kind, clock: () => number) {
-  const sql =
+  const eligible =
     kind === 'sales'
-      ? `SELECT l.id lead_id,l.created_at lead_created_at,h.updated_at expected
-       FROM leads l JOIN sales_handoffs h ON h.project_id=l.project_id AND h.lead_id=l.id
-       WHERE l.project_id=? AND l.id=? AND ${salesNewSql}`
-      : `SELECT l.id lead_id,l.created_at lead_created_at,NULL expected FROM leads l
-       WHERE l.project_id=? AND l.id=? AND l.archived_at IS NULL
-         AND l.assigned_to IS NULL AND (${stageSql}) IN ('NEW','ASSIGNED')`;
-  const lookup = db.prepare(sql);
+      ? `h.lead_id IS NOT NULL AND ${salesNewSql}`
+      : `l.archived_at IS NULL AND l.assigned_to IS NULL AND (${stageSql}) IN ('NEW','ASSIGNED')`;
+  const lookup = db.prepare(`
+    SELECT l.id,l.created_at,l.revision,l.updated_at,l.assigned_to,${stageSql} stage,
+      (SELECT max(e.id) FROM lead_status_events e
+       WHERE e.project_id=l.project_id AND e.lead_id=l.id) stage_event,
+      h.id handoff_id,h.owner_id,h.updated_at handoff_at,h.taken_at
+    FROM leads l LEFT JOIN sales_handoffs h ON h.project_id=l.project_id AND h.lead_id=l.id
+    WHERE l.project_id=? AND l.id=? AND ${eligible}`);
   const params = kind === 'sales' ? [calendarDayInWorkingHours(clock(), readWorkingHours(db))] : [];
-  return (id: number) => lookup.get(projectId, id, ...params) as Company | undefined;
+  return (id: number) => {
+    const row = lookup.get(projectId, id, ...params) as
+      | { created_at: string; stage: string; handoff_at: string | null; taken_at: string | null }
+      | undefined;
+    if (!row) return;
+    const company: Company = {
+      lead_id: id,
+      lead_created_at: row.created_at,
+      expected: hash(JSON.stringify(row)),
+    };
+    return { company, stage: row.stage, handoffAt: row.handoff_at, takenAt: row.taken_at };
+  };
 }
 
 function queue(db: DB, projectId: number, kind: Kind, clock: () => number) {
@@ -146,11 +159,11 @@ export function proposeAssign(
   const lookup = companyLookup(db, project.id, kind, clock);
   const steps: AssignPlan['steps'] = [];
   for (const id of ids) {
-    const company = lookup(id);
-    if (!company) return { error: 'A company cannot be assigned. Check the list and try again.' };
+    const current = lookup(id);
+    if (!current) return { error: 'A company cannot be assigned. Check the list and try again.' };
     // The pool is in name and ID order, so the first minimum wins a tie.
     const best = people.reduce((a, b) => (b.open_count < a.open_count ? b : a));
-    steps.push({ ...company, account_id: best.account_id });
+    steps.push({ ...current.company, account_id: best.account_id });
     best.open_count++;
   }
   return { kind, steps, left_out: total - ids.length };
@@ -255,7 +268,7 @@ function card(
   const company = db
     .prepare('SELECT name FROM leads WHERE project_id=? AND id=? AND created_at=?')
     .pluck();
-  for (const { account_id, lead_id, lead_created_at } of steps) {
+  for (const { account_id, lead_id, lead_created_at, skip } of steps) {
     let group = groups.get(account_id);
     if (!group) {
       const person = shown.find((p) => p.account_id === account_id) ?? {
@@ -270,6 +283,7 @@ function card(
     group.companies.push({
       id: lead_id,
       name: typeof name === 'string' ? name : 'Unavailable company',
+      skip,
     });
   }
   const choices = status === 'waiting' && steps.length === 1 ? shown : [];
@@ -359,42 +373,45 @@ function confirm(
   plan: AssignPlan,
   body: unknown,
   clock: () => number,
-) {
+): Compensation {
   const { account_id } = confirmBody.parse(body === undefined ? {} : body);
-  const { kind, steps } = plan;
+  const { kind, steps: proposed } = plan;
   const eligible = new Set(eligiblePeople(db, project.id, kind).map((p) => p.account_id));
   if (account_id !== undefined) {
-    if (steps.length !== 1)
+    if (proposed.length !== 1)
       throw new HttpError(400, 'Cancel and ask again to change a group assignment.');
     if (!eligible.has(account_id))
       throw new HttpError(400, 'Choose an eligible person on this project.');
-    steps[0].account_id = account_id;
+    proposed[0].account_id = account_id;
   }
   const lookup = companyLookup(db, project.id, kind, clock);
-  for (const step of steps) {
+  const steps = proposed.flatMap((step) => {
     const current = lookup(step.lead_id);
-    if (
-      !current ||
-      current.lead_created_at !== step.lead_created_at ||
-      current.expected !== step.expected
-    )
-      throw new HttpError(409, 'A company changed or was already assigned. Ask again.');
-    if (!eligible.has(step.account_id))
-      throw new HttpError(409, 'A chosen person can no longer take this work. Ask again.');
-  }
-
-  if (kind === 'sales') {
-    for (const step of steps)
-      setSalesOwner(db, project, step.lead_id, step.account_id, step.expected, user, clock);
-  } else if (steps.every((step) => step.account_id === steps[0].account_id)) {
-    applyAssignment(
-      db,
-      project,
-      steps.map((step) => step.lead_id),
-      steps[0].account_id,
-      user,
-      { requireAll: true },
+    if (!current || current.company.lead_created_at !== step.lead_created_at)
+      step.skip = 'Company unavailable or already assigned.';
+    else if (current.company.expected !== step.expected)
+      step.skip = 'Company or hand-off changed. Ask again.';
+    else if (!eligible.has(step.account_id))
+      step.skip = 'The chosen person can no longer take this work.';
+    else return [{ ...step, ...current }];
+    return [];
+  });
+  if (!steps.length)
+    throw new HttpError(
+      409,
+      proposed.length === 1 ? proposed[0].skip! : 'No assignments are still available. Ask again.',
     );
+
+  const ids = steps.map((step) => step.lead_id);
+  if (kind === 'sales') {
+    const untaken = steps.filter((step) => step.takenAt === null).map((step) => step.lead_id);
+    for (const step of steps)
+      setSalesOwner(db, project, step.lead_id, step.account_id, step.handoffAt, user, clock);
+    return { kind, ids, untaken };
+  }
+  const newIds = steps.filter((step) => step.stage === 'NEW').map((step) => step.lead_id);
+  if (steps.every((step) => step.account_id === steps[0].account_id)) {
+    applyAssignment(db, project, ids, steps[0].account_id, user, { requireAll: true });
   } else {
     applyShares(
       db,
@@ -403,6 +420,7 @@ function confirm(
       user,
     );
   }
+  return { kind, ids, newIds };
 }
 
 /** Called only inside the route's immediate transaction, after liveAccess. */
@@ -462,21 +480,7 @@ export function settleAction(
         change = applyChange({ db, project, user, clock: () => now, funnels }, plan, body, ops);
       else {
         if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can assign companies.');
-        const ids = plan.steps.map((step) => step.lead_id);
-        if (plan.kind === 'bda') {
-          const newIds = ids.filter((id) => currentStage(db, project.id, id) === 'NEW');
-          change = { kind: plan.kind, ids, newIds };
-        } else {
-          const taken = db
-            .prepare('SELECT taken_at FROM sales_handoffs WHERE project_id=? AND lead_id=?')
-            .pluck();
-          change = {
-            kind: plan.kind,
-            ids,
-            untaken: ids.filter((id) => taken.get(project.id, id) === null),
-          };
-        }
-        confirm(db, project, user, plan, body, () => now);
+        change = confirm(db, project, user, plan, body, () => now);
       }
       if (change) plan.undo = rememberUndo(db, project.id, change, now);
       row.plan_json = JSON.stringify(plan);

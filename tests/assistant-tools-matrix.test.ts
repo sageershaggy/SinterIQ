@@ -4,6 +4,7 @@ import request from 'supertest';
 import { pickSkill } from '../server/assistant/skills';
 import { toolSpecs } from '../server/assistant/tools';
 import { areas } from '../server/assistant/tools/areas';
+import { HttpError } from '../server/validation';
 import { roles, type Role } from '../shared/roles';
 import { at, call, toolFixture } from './assistant-tool-fixture';
 
@@ -35,7 +36,49 @@ const reads = [
 function proposal(name: string, text: string, args: object, allowed: readonly Role[] = roles) {
   return { name, text, allowed, tool: call(name, args) };
 }
+const taskAndCompanyProposals = [
+  proposal('propose_task_create', 'Create a task for company 1 to Review terms', {
+    company_id: 1,
+    title: 'Review terms',
+  }),
+  proposal('propose_task_done', 'Complete task 1 for company 1', { task_id: 1 }),
+  proposal(
+    'propose_sequence_pause',
+    'Pause sequence 2 for company 1',
+    { sequence_id: 2, company_id: 1 },
+    research,
+  ),
+  proposal(
+    'propose_sequence_resume',
+    'Resume sequence 3 for company 1',
+    { sequence_id: 3, company_id: 1 },
+    research,
+  ),
+  proposal(
+    'propose_company_update',
+    'Update the city for company 1 to Lyon',
+    { company_id: 1, city: 'Lyon' },
+    research,
+  ),
+];
+
+function seedTasksAndSequences(db: ReturnType<typeof toolFixture>['db'], user: number) {
+  db.prepare(
+    `INSERT INTO tasks(id,project_id,lead_id,owner_id,title,created_by_id,created_by,created_at,updated_at)
+    VALUES(1,1,1,?,'PrivateTask',1,'Manager',?,?)`,
+  ).run(user, at, at);
+  db.exec(`
+    INSERT INTO funnels(id,project_id,name,status,steps_json,created_at,created_by)
+      VALUES(2,1,'Summer','ACTIVE','[{"delay_days":0,"subject":"Hello","body":"PrivateBody"}]','${at}','Manager'),
+            (3,1,'Winter','ACTIVE','[{"delay_days":0,"subject":"Hello","body":"PrivateBody"}]','${at}','Manager');
+    INSERT INTO funnel_enrollments(project_id,funnel_id,lead_id,recipient,lead_revision,training_version,
+      account_id,created_by,next_send_at,created_at,updated_at,paused_at)
+      VALUES(1,2,1,'summer@example.org',1,1,2,'Manager',0,'${at}','${at}',NULL),
+            (1,3,1,'winter@example.org',1,1,2,'Manager',0,'${at}','${at}','${at}');
+  `);
+}
 const proposals = [
+  ...taskAndCompanyProposals,
   proposal('propose_call', 'Log my call', { outcome: 'CONNECTED' }),
   proposal('propose_next_step', 'Set the next step to demo', { step: 'Demo' }),
   proposal('propose_stage', 'Move this to Proposal', { to: 'PROPOSAL' }),
@@ -111,6 +154,7 @@ for (const [index, role] of roles.entries()) {
         .send({ api_key: 'tvly-test-key-123456789' })
         .expect(200);
       const user = index + 1;
+      seedTasksAndSequences(db, user);
       for (let i = 0; i < reads.length; i += 4) {
         const batch = reads.slice(i, i + 4);
         const company = batch.some((x) => x.name === 'find_companies') ? null : 1;
@@ -127,7 +171,7 @@ for (const [index, role] of roles.entries()) {
         });
         assert.doesNotMatch(
           JSON.stringify(inputs),
-          /PrivateOther|PrivateToken|PrivateBody|PrivateBuyer|PrivateMate|PrivateHandoff/,
+          /PrivateOther|PrivateToken|PrivateBody|PrivateBuyer|PrivateMate|PrivateHandoff|PrivateTask/,
         );
       }
       for (const item of proposals) {
@@ -156,6 +200,71 @@ for (const [index, role] of roles.entries()) {
         db.prepare('SELECT assigned_to FROM leads WHERE project_id=1 AND id=3').pluck().get(),
         null,
       );
+      const events = db
+        .prepare(
+          `SELECT tool,action,outcome,rows FROM assistant_tool_events
+           WHERE project_id=1 AND account_id=? AND event='call' ORDER BY id`,
+        )
+        .all(user) as {
+        tool: string;
+        action: string | null;
+        outcome: string;
+        rows: number | null;
+      }[];
+      assert.equal(events.length, all.length);
+      all.forEach((item, i) => {
+        const event = events[i];
+        const allowed = item.allowed.includes(role);
+        assert.equal(event.tool, item.name);
+        assert.equal(event.action, 'action' in item ? (item.action ?? null) : null);
+        assert.equal(event.outcome, allowed ? 'ok' : 'refused', item.name);
+        if (allowed && 'action' in item) assert.ok(Number.isInteger(event.rows), item.name);
+        else assert.equal(event.rows, null, item.name);
+      });
+    },
+  );
+
+  test(
+    role + ' rechecks access on Confirm and Undo for tasks, sequences and company edits',
+    async (t) => {
+      const { db, send, settle } = toolFixture(t);
+      const user = index + 1;
+      seedTasksAndSequences(db, user);
+      async function checkGuards(id: string, verb: 'confirm' | 'undo') {
+        process.env.ASSISTANT_TOOLS = 'off';
+        await settle(id, user, verb).expect(403);
+        delete process.env.ASSISTANT_TOOLS;
+        db.exec('INSERT INTO assistant_tool_settings(project_id,off) VALUES(1,1)');
+        await settle(id, user, verb).expect(403);
+        db.exec('DELETE FROM assistant_tool_settings WHERE project_id=1');
+        db.prepare('INSERT INTO assistant_blocked VALUES(1,?)').run(user);
+        await settle(id, user, verb).expect(403);
+        db.prepare('DELETE FROM assistant_blocked WHERE project_id=1 AND account_id=?').run(user);
+        if (role === 'admin') {
+          db.exec('UPDATE sessions SET view_as_account_id=2 WHERE account_id=1');
+          await settle(id, user, verb).expect(403);
+          db.exec('UPDATE sessions SET view_as_account_id=NULL WHERE account_id=1');
+        }
+        db.exec('UPDATE projects SET archived_at=created_at WHERE id=1');
+        await settle(id, user, verb).expect(409, /archived/i);
+        db.exec('UPDATE projects SET archived_at=NULL WHERE id=1');
+      }
+      for (const item of taskAndCompanyProposals.filter((p) => p.allowed.includes(role))) {
+        const { body } = await send(item.text, [[item.tool]], user).expect(200);
+        const id = body.message.action?.id;
+        assert.ok(id, item.name);
+        await checkGuards(id, 'confirm');
+        const confirmed = await settle(id, user).expect(200);
+        assert.equal(confirmed.body.action.status, 'done');
+        await checkGuards(id, 'undo');
+        if (item.name.startsWith('propose_sequence_')) {
+          assert.equal(confirmed.body.action.undo_until, undefined);
+          await settle(id, user, 'undo').expect(409, /cannot be undone/);
+        } else {
+          assert.ok(confirmed.body.action.undo_until);
+          assert.equal((await settle(id, user, 'undo').expect(200)).body.action.status, 'undone');
+        }
+      }
     },
   );
 }
@@ -163,6 +272,45 @@ for (const [index, role] of roles.entries()) {
 const next = call('propose_next_step', { step: 'Book a visit' });
 const change = 'Set next step to book a visit';
 const cached = call('tasks', { action: 'my_tasks' });
+test('audit counts returned rows for bounded, cached, empty and single-company reads', async (t) => {
+  const { db, send } = toolFixture(t);
+  const page = call('find_companies', { limit: 2 });
+  await send(
+    'Show project information',
+    [[page, page, cached, call('get_scorecard')]],
+    1,
+    null,
+  ).expect(200);
+  await send('Show this company', [[call('get_company')]]).expect(200);
+  assert.deepEqual(
+    db
+      .prepare('SELECT rows FROM assistant_tool_events WHERE project_id=1 ORDER BY id')
+      .pluck()
+      .all(),
+    [2, 2, 0, 5, 1],
+  );
+});
+
+test('a throwing tool leaves one sanitized error event and propagates its failure', async (t) => {
+  const { db, send } = toolFixture(t);
+  const action = areas.find((area) => area.name === 'tasks')!.actions.my_tasks;
+  t.mock.method(action, 'run', () => {
+    throw new HttpError(409, 'PrivateFailure');
+  });
+  await send('PrivateRequest', [
+    [call('tasks', { action: 'my_tasks', args: { filter: 'open' } })],
+  ]).expect(409, /PrivateFailure/);
+  const events = db.prepare('SELECT * FROM assistant_tool_events WHERE project_id=1').all();
+  assert.equal(events.length, 1);
+  assert.deepEqual(
+    db
+      .prepare('SELECT tool,action,outcome,code,rows FROM assistant_tool_events WHERE project_id=1')
+      .get(),
+    { tool: 'tasks', action: 'my_tasks', outcome: 'error', code: 'failed', rows: null },
+  );
+  assert.doesNotMatch(JSON.stringify(events), /Private|filter|open|Acme/);
+});
+
 test('a cache hit consumes the last daily run and later calls cannot read or propose', async (t) => {
   const { db, send, results } = toolFixture(t);
   db.exec(`

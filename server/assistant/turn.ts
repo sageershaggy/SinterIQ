@@ -191,20 +191,37 @@ export function createTurns(deps: AssistantDeps) {
         call: { name: string; arguments: string },
         outcome: 'ok' | 'refused' | 'error',
         code?: string,
-      ) =>
+        rows?: number,
+      ) => {
+        const args = parsedArgs(call.arguments) as { action?: unknown } | null;
         recordToolEvent(db, {
           turnId,
           accountId,
           projectId,
           tool: isKnownTool(call.name) ? call.name : 'unknown',
-          action: (() => {
-            const args = parsedArgs(call.arguments) as { action?: unknown } | null;
-            return args && typeof args.action === 'string' ? args.action : undefined;
-          })(),
-          args: parsedArgs(call.arguments),
+          action: typeof args?.action === 'string' ? args.action : undefined,
+          args,
           outcome,
           code,
+          rows,
         });
+      };
+      const auditResult = (call: { name: string; arguments: string }, content: string) => {
+        const data = parsedArgs(content);
+        if (!data || typeof data !== 'object') return audit(call, 'ok');
+        if ('error' in data) return audit(call, 'refused', 'not_allowed');
+        if (call.name.startsWith('propose_')) return audit(call, 'ok');
+        // Read tools return bounded lists at the top level. Count the retained rows,
+        // including both pipeline lists, without counting totals or nested evidence.
+        const rows =
+          call.name === 'get_company'
+            ? Number('id' in data)
+            : Object.values(data).reduce<number>(
+                (count, value) => count + (Array.isArray(value) ? value.length : 0),
+                0,
+              );
+        audit(call, 'ok', undefined, rows);
+      };
       // Every run, cached or not, passes the switches and the person's daily limit first.
       const gate = (call: { name: string; arguments: string }): string | null => {
         const state = toolsEnabled(db, projectId, accountId);
@@ -416,70 +433,67 @@ export function createTurns(deps: AssistantDeps) {
         if (pass === 8) throw new AiFailure('reply');
         messages.push({ role: 'assistant', content: safeText(content), tool_calls, provider_data });
         for (const [i, call] of tool_calls.entries()) {
-          checkTime();
-          const current = access();
           let result = refused;
-          let blocked: string | null = null;
-          if (plan && call.name.startsWith('propose_')) {
-            result =
-              call.name === 'propose_assignment'
-                ? onePlan
-                : '{"error":"One proposed change at a time."}';
-            audit(call, 'refused', 'proposal_limit');
-          } else if (i < 4 && (blocked = gate(call)) !== null) {
-            result = blocked;
-          } else if (i < 4) {
-            const cacheKey = JSON.stringify([call.name, call.arguments]);
-            let output = cache.get(cacheKey);
-            const label = isKnownTool(call.name) ? call.name : 'unknown';
-            if (output) emit({ type: 'step', tool: label, state: 'cached' });
-            else if (cache.size < 12) emit({ type: 'step', tool: label, state: 'running' });
-            if (!output && cache.size < 12) {
-              output = runTool(
-                {
-                  db,
-                  ...current,
-                  companyId,
-                  text,
-                  tz,
-                  clock,
-                  ownerLabels,
-                  seenIds: shownBefore,
-                  foundIds: new Set(links.keys()),
-                  companyOps: deps.discovery
-                    ? {
-                        model: config.model,
-                        key: contextOf(config)?.fingerprint ?? key,
-                        discovery: deps.discovery(),
-                      }
-                    : undefined,
-                  funnels: deps.funnels,
-                },
-                skill,
-                call.name,
-                call.arguments,
-              );
-              cache.set(cacheKey, output);
-              if (tools.some((tool) => tool.name === call.name)) names.push(call.name);
-              emit({ type: 'step', tool: label, state: 'done' });
-            }
-            if (output) {
-              let failed = false;
-              try {
-                failed = 'error' in (JSON.parse(output.content) as object);
-              } catch {
-                failed = false;
+          try {
+            checkTime();
+            const current = access();
+            let blocked: string | null = null;
+            if (plan && call.name.startsWith('propose_')) {
+              result =
+                call.name === 'propose_assignment'
+                  ? onePlan
+                  : '{"error":"One proposed change at a time."}';
+              audit(call, 'refused', 'proposal_limit');
+            } else if (i < 4 && (blocked = gate(call)) !== null) {
+              result = blocked;
+            } else if (i < 4) {
+              const cacheKey = JSON.stringify([call.name, call.arguments]);
+              let output = cache.get(cacheKey);
+              const label = isKnownTool(call.name) ? call.name : 'unknown';
+              if (output) emit({ type: 'step', tool: label, state: 'cached' });
+              else if (cache.size < 12) emit({ type: 'step', tool: label, state: 'running' });
+              if (!output && cache.size < 12) {
+                output = runTool(
+                  {
+                    db,
+                    ...current,
+                    companyId,
+                    text,
+                    tz,
+                    clock,
+                    ownerLabels,
+                    seenIds: shownBefore,
+                    foundIds: new Set(links.keys()),
+                    companyOps: deps.discovery
+                      ? {
+                          model: config.model,
+                          key: contextOf(config)?.fingerprint ?? key,
+                          discovery: deps.discovery(),
+                        }
+                      : undefined,
+                    funnels: deps.funnels,
+                  },
+                  skill,
+                  call.name,
+                  call.arguments,
+                );
+                cache.set(cacheKey, output);
+                if (tools.some((tool) => tool.name === call.name)) names.push(call.name);
+                emit({ type: 'step', tool: label, state: 'done' });
               }
-              audit(call, failed ? 'refused' : 'ok', failed ? 'not_allowed' : undefined);
+              const safe = output && redactResult(output.content);
+              if (output && safe && safe.length <= remaining) {
+                result = safe;
+                plan ??= output.plan;
+                for (const link of output.links) {
+                  if (link.company_id !== null) links.set(link.company_id, link);
+                }
+                auditResult(call, output.content);
+              } else audit(call, 'refused', 'tool_limit');
             } else audit(call, 'refused', 'tool_limit');
-            const safe = output && redactResult(output.content);
-            if (output && safe && safe.length <= remaining) {
-              result = safe;
-              plan ??= output.plan;
-              for (const link of output.links) {
-                if (link.company_id !== null) links.set(link.company_id, link);
-              }
-            }
+          } catch (error) {
+            audit(call, 'error', 'failed');
+            throw error;
           }
           remaining -= result.length;
           if (remaining < 0) throw new AiFailure('reply');
