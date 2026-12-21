@@ -205,6 +205,31 @@ test('parallel MCP calls use one pass and results match by id, with no prompt re
   await b.open();
 });
 
+test('usage distinguishes reported zero from missing or partial counters on the next step', async (t) => {
+  const b = await fixture(t);
+  const auth = await b.open();
+  const w = b.workers[0];
+  const parse = parseEvents(tools, w.emit, 'agy');
+  let reply!: Promise<void>;
+  w.run = () => {
+    parse('{"usage":{"input_tokens":0,"output_tokens":0}}');
+    reply = forward(w.session.dir, 'lookup', {}).then(() => {
+      parse(
+        '{"event":"result","result":{"status":"SUCCESS","response":"ok","usage":{"input_tokens":10}}}',
+      );
+    });
+  };
+  const [usage, calls] = events(await b.chat('step', { ...auth, seq: 1, messages }));
+  assert.deepEqual(usage, { type: 'usage', model: 'default', input_tokens: 0, output_tokens: 0 });
+  const result = { role: 'tool', tool_call_id: calls.calls[0].id, content: 'reply' };
+  const response = await b.chat('step', { ...auth, seq: 2, messages: [result] });
+  await reply;
+  assert.deepEqual(events(response), [
+    { type: 'usage', model: 'default', reported: false },
+    { type: 'done', text: 'ok' },
+  ]);
+});
+
 test('reject overlapping steps and interrupt the first stream once', async (t) => {
   const b = await fixture(t);
   const auth = await b.open();
@@ -219,8 +244,10 @@ test('reject overlapping steps and interrupt the first stream once', async (t) =
   await b.chat('cancel', auth).expect(200, { ok: true });
   worker.emit({ type: 'done', text: 'late' });
   const result = await stream;
-  assert.equal(result.length, 2);
-  assert.deepEqual(result.at(-1), { type: 'error', code: 'cancelled' });
+  assert.deepEqual(result, [
+    { type: 'usage', model: 'default', reported: false },
+    { type: 'error', code: 'cancelled' },
+  ]);
   assert(worker.cancelled);
   await b.open();
 });
@@ -297,6 +324,34 @@ test('fail closed when chat is disabled or the agy reserve is reached', async (t
   await reserved.chat('open', openBody()).expect(429, { error: 'quota_reserved' });
 });
 
+test('chat validates both reserve windows like leases and applies the project thresholds', async (t) => {
+  const b = await fixture(t, {}, 0.3);
+  for (const reserve of [
+    null,
+    [],
+    { weekly: 0.2 },
+    { weekly: '0.1', fiveHour: 0.1 },
+    { weekly: -0.1, fiveHour: 0.1 },
+    { weekly: 0.1, fiveHour: 0.91 },
+  ]) {
+    await b.post('lease', { op: 'dna', reserve }).expect(400);
+    await b.chat('open', { ...openBody(), reserve }).expect(400, { error: 'bad_request' });
+  }
+  for (const reserve of [
+    { weekly: 0.5, fiveHour: 0 },
+    { weekly: 0, fiveHour: 0.3 },
+  ])
+    await b.chat('open', { ...openBody(), reserve }).expect(429, { error: 'quota_reserved' });
+  assert.equal(b.workers.length, 0);
+  await b.open();
+  const low = await fixture(t, {}, 0.1);
+  await low.open(prod, { reserve: { weekly: 0, fiveHour: 0 } });
+  const floor = await fixture(t, {}, 0.05);
+  await floor
+    .chat('open', { ...openBody(), reserve: { weekly: 0, fiveHour: 0 } })
+    .expect(429, { error: 'quota_reserved' });
+});
+
 test('a call on the final pass is terminal and never reaches the app', async (t) => {
   const b = await fixture(t);
   const auth = await b.open();
@@ -312,15 +367,70 @@ test('a call on the final pass is terminal and never reaches the app', async (t)
   assert.equal(events(stream).at(-1).code, 'agy_failed');
 });
 
-test('Codex cooldown from chat also blocks jobs and sandbox', async (t) => {
+test('Codex turn.failed after a generic error blocks jobs and sandbox for 15 minutes', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const b = await fixture(t, { BRIDGE_ENGINE: 'codex' });
   const auth = await b.open();
   const w = b.workers[0];
-  w.run = () => w.emit({ type: 'error', code: 'quota_exhausted' });
+  w.run = () => {
+    const parse = parseEvents(tools, w.emit, 'codex');
+    parse('{"type":"error","message":"connection failed"}');
+    setImmediate(() => parse('{"type":"turn.failed","error":{"message":"Usage limit reached"}}'));
+  };
   const stream = await b.chat('step', { ...auth, seq: 1, messages });
-  assert.equal(events(stream).at(-1).code, 'quota_exhausted');
+  assert.deepEqual(events(stream), [
+    { type: 'usage', model: 'default', reported: false },
+    { type: 'error', code: 'quota_exhausted' },
+  ]);
+  t.mock.timers.tick(15 * 60_000 - 1);
   await b.chat('open', openBody(), sb).expect(429, { error: 'quota_exhausted' });
   await b.post('lease', { op: 'dna' }).expect(429);
+  t.mock.timers.tick(1);
+  await b.open(sb);
+});
+
+test('Codex AGY_ERROR after a generic error records sign-out', async (t) => {
+  const b = await fixture(t, { BRIDGE_ENGINE: 'codex' });
+  const auth = await b.open();
+  const w = b.workers[0];
+  w.run = () => {
+    const parse = parseEvents(tools, w.emit, 'codex');
+    parse('{"type":"error","message":"connection failed"}');
+    parse('AGY_ERROR: {"message":"401 Unauthorized"}');
+  };
+  const stream = await b.chat('step', { ...auth, seq: 1, messages });
+  assert.equal(events(stream).at(-1).code, 'signed_out');
+  await b.chat('open', openBody(), sb).expect(409, { error: 'signed_out' });
+});
+
+test('a buffered Codex refusal still triggers cooldown after a generic failure', async (t) => {
+  const b = await fixture(t, { BRIDGE_ENGINE: 'codex' });
+  const auth = await b.open();
+  const w = b.workers[0];
+  const abort = new AbortController();
+  w.cancel = () => abort.abort();
+  const parse = parseEvents(tools, w.emit, 'codex', abort.signal);
+  w.run = () => parse('{"type":"error","message":"connection failed"}');
+  const stream = await b.chat('step', { ...auth, seq: 1, messages });
+  assert.deepEqual(events(stream), [
+    { type: 'usage', model: 'default', reported: false },
+    { type: 'error', code: 'agy_failed' },
+  ]);
+  assert(abort.signal.aborted);
+  parse('{"type":"turn.failed","error":{"message":"quota exhausted"}}');
+  await b.post('lease', { op: 'dna' }).expect(429);
+});
+
+test('a generic Codex error still fails promptly and cannot become a success', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const seen: EngineEvent[] = [];
+  const parse = parseEvents(tools, (e) => seen.push(e), 'codex');
+  parse('{"type":"error","message":"connection failed"}');
+  parse('{"type":"item.completed","item":{"type":"agent_message","text":"partial"}}');
+  parse('{"type":"turn.completed"}');
+  assert.deepEqual(seen, []);
+  t.mock.timers.tick(250);
+  assert.deepEqual(seen, [{ type: 'error', code: 'agy_failed' }]);
 });
 
 test('MCP declares only tools, ignores notifications and correlates JSON-RPC replies', async () => {
@@ -410,7 +520,8 @@ test('the stdio relay reads the session tool list and returns the app result via
       worker.emit({ type: 'done', text: 'ok' });
     });
   };
-  const event = events(await b.chat('step', { ...auth, seq: 1, messages })).at(-1);
+  const [usage, event] = events(await b.chat('step', { ...auth, seq: 1, messages }));
+  assert.deepEqual(usage, { type: 'usage', model: 'default', reported: false });
   const reply = { role: 'tool', tool_call_id: event.calls[0].id, content: 'from app' };
   const response = await b.chat('step', { ...auth, seq: 2, messages: [reply] });
   await answer;

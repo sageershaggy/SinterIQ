@@ -14,6 +14,7 @@ import {
 import { streamRedactor } from './chat-redaction.ts';
 import { listenRelay, type Reply } from './mcp-relay.ts';
 import type { Caller } from './queue.ts';
+import { reserveFor, type Reserve } from './quota.ts';
 
 type Body = Record<string, unknown>;
 type AdmissionError = 'quota_reserved' | 'quota_exhausted' | 'unreachable' | 'signed_out';
@@ -33,7 +34,8 @@ type Options = {
   root: string;
   secrets: string[];
   env: NodeJS.ProcessEnv;
-  admit: () => AdmissionError | undefined;
+  floor: number;
+  admit: (reserve: Reserve) => AdmissionError | undefined;
   homeReady: () => Promise<void> | undefined;
   failure: (code: Failure) => void;
   unhealthy: () => void;
@@ -127,8 +129,8 @@ export function chatLane(options: Options) {
     const worker = options.create?.() ?? cliEngine(engine);
     const { dir, turn, deadline, tools } = s;
     const redactor = streamRedactor([...options.secrets, id]);
-    let closed = false,
-      ready = false,
+    let closed: 'done' | Failure | undefined;
+    let ready = false,
       seq = 0,
       final = false;
     let stream: ServerResponse | undefined;
@@ -140,9 +142,8 @@ export function chatLane(options: Options) {
       expiry: NodeJS.Timeout;
     let calls: Call[] = [],
       waiting: Call[] = [];
-    let input = 0,
-      output = 0,
-      model = s.model,
+    let usage: { input_tokens: number; output_tokens: number } | undefined;
+    let model = s.model,
       size = 0;
 
     function write(event: object) {
@@ -156,15 +157,15 @@ export function chatLane(options: Options) {
     ) {
       const tail = redactor.push('', true);
       if (tail && event.type !== 'error') write({ type: 'delta', text: tail });
-      write({ type: 'usage', model, input_tokens: input, output_tokens: output });
+      write({ type: 'usage', model, ...(usage ?? { reported: false }) });
       write(event);
       stream?.end();
       stream = undefined;
-      input = output = 0;
+      usage = undefined;
     }
     function finish(event: { type: 'error'; code: Failure } | { type: 'done'; text: string }) {
       if (closed) return;
-      closed = true;
+      closed = event.type === 'error' ? event.code : 'done';
       sessions.delete(id);
       for (const timer of [idle, batch, startup, expiry]) clearTimeout(timer);
       if (event.type === 'error') {
@@ -232,7 +233,19 @@ export function chatLane(options: Options) {
       });
     }
     function onEvent(event: EngineEvent) {
-      if (closed) return;
+      if (closed) {
+        // A final diagnostic may still be buffered when the generic failure closes the stream.
+        if (
+          closed === 'agy_failed' &&
+          engine === 'codex' &&
+          event.type === 'error' &&
+          (event.code === 'quota_exhausted' || event.code === 'signed_out')
+        ) {
+          closed = event.code;
+          options.failure(event.code);
+        }
+        return;
+      }
       if (Date.now() >= deadline) return fail('timeout');
       if (event.type === 'error') return fail(event.code);
       // Neither CLI can list its effective tools before input (agy's init lists its global
@@ -243,8 +256,7 @@ export function chatLane(options: Options) {
       resetIdle();
       if (event.type === 'usage') {
         if (modelName(event.model)) model = redactor.scrub(event.model);
-        input = event.input;
-        output = event.output;
+        usage = { input_tokens: event.input, output_tokens: event.output };
       } else if (event.type === 'delta') {
         if ((size += event.text.length) > 1024 * 1024) return fail('bad_output');
         const text = redactor.push(event.text, event.complete);
@@ -327,10 +339,11 @@ export function chatLane(options: Options) {
     if (action === 'open') {
       if ((env.CHAT_ENABLED ?? '1') !== '1') return reject('agy_failed');
       if (!validOpen(body)) return reject('bad_request');
+      const reserve = reserveFor(body.reserve, options.floor);
       if (Buffer.byteLength(body.system) > 60 * 1024) return reject('input_too_large');
       if ([...sessions.values()].filter((s) => s.caller === caller).length >= limit[caller])
         return reject('busy');
-      const denied = options.admit();
+      const denied = options.admit(reserve);
       if (denied) return reject(denied);
       const id = randomBytes(32).toString('hex');
       const dir = join(root, randomBytes(20).toString('hex'));

@@ -173,6 +173,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     root: join(dirname(deps.jobs), 'chat'),
     secrets: [...tokens.values()].map((token) => token.toString()),
     homeReady: () => rewriting,
+    floor,
     failure: recordFailure,
     unhealthy: () => {
       healthy = false;
@@ -182,8 +183,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     },
     // Only the job lane may probe (refresh wipes job files). Use its most
     // recent snapshot, applying the same conservative fallback on stale data.
-    admit() {
-      const reserve = reserveFor(undefined, floor);
+    admit(reserve) {
       const reason = blocked(reserve);
       if (reason === 'quota_unknown') return 'unreachable';
       if (reason) return reason;

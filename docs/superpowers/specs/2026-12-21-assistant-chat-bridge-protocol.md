@@ -17,8 +17,13 @@ engine `agy` or `codex`) for live Assistant chat. Part of design
 
 Request: `{ "turn": "<app turn id, 8-64 [A-Za-z0-9-]>", "model": "<optional model>",
 "system": "<system prompt>", "tools": [ { "name", "description", "parameters" } ],
-"max_tokens": 4000, "deadline": <epoch ms> }`
+"max_tokens": 4000, "deadline": <epoch ms>, "reserve": { "weekly": 0.2, "fiveHour": 0.15 } }`
 
+- `reserve` is optional. As on `/imt/lease`, both values are required when supplied and must
+  be numbers from 0 to 0.9 inclusive. Invalid reserves return HTTP 400 (`bad_request`).
+  agy defaults to 0.2 weekly and 0.15 for five hours and applies the bridge floor to each
+  threshold. Admission requires the remaining fraction in each window to exceed its threshold.
+  Codex uses its own cooldown and has no quota windows.
 - Admission: one open chat session per caller (`CHAT_SLOTS_PRODUCTION=1`,
   `CHAT_SLOTS_SANDBOX=1`), independent of the job queue. No waiting: when full, refuse at once.
 - Refusals use the existing error shape and status codes (`{ "error": "<code>" }`): `busy`,
@@ -46,8 +51,12 @@ Response stream events (NDJSON), in order:
 - `{"type":"tool_calls","calls":[{"id","name","arguments":"<json string>"}]}` the model wants
   these tools; the step ends after this event. All calls the model issued before waiting are
   included, at most 4; extra calls are refused by the bridge with a tool error to the model.
-- `{"type":"usage","model":"<model>","input_tokens":n,"output_tokens":n}` cumulative usage of
-  this step's model work, sent once before the terminal event.
+- The bridge sends one usage event immediately before each step's terminal event, including
+  tool calls and errors. `{"type":"usage","model":"<model>","input_tokens":n,"output_tokens":n}`
+  gives the engine's cumulative counters for this step. An absent `reported` flag means both
+  counters were reported, including explicit zeros. If the engine did not supply both counters
+  for this step, the bridge sends `{"type":"usage","model":"<model>","reported":false}` without
+  counters. The app should charge a conservative estimate for that step.
 - Terminal, exactly one: `{"type":"done","text":"<full answer>"}` (the step ended with an
   answer; the session is finished) or `{"type":"error","code":"<code>"}` with codes `timeout`,
   `cancelled`, `quota_exhausted`, `signed_out`, `agy_failed`, `bad_output`.

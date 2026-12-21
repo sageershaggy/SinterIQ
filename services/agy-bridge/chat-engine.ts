@@ -97,17 +97,38 @@ export function verifiedTools(advertised: unknown, tools: Tool[]) {
 
 // Tool arguments and results travel exclusively through MCP. Never forward raw
 // events, reasoning, diagnostics or the CLI's rendered tool transcripts.
-export function parseEvents(tools: Tool[], emit: (event: EngineEvent) => void) {
+export function parseEvents(
+  tools: Tool[],
+  emit: (event: EngineEvent) => void,
+  engine: EngineName = 'codex',
+  signal?: AbortSignal,
+) {
   let answer = '';
+  let pending: NodeJS.Timeout | undefined;
+  const fail = (code: Failure = 'agy_failed') => {
+    clearTimeout(pending);
+    pending = undefined;
+    emit({ type: 'error', code });
+  };
+  function diagnostic(message: string) {
+    const { code } = new CodexFailure(message);
+    // Codex can print a connection error before the actual refusal on either pipe.
+    // Process exit also fails the turn if no more specific diagnostic arrives.
+    if (engine === 'codex' && code === 'agy_failed') {
+      if (!signal?.aborted) pending ??= setTimeout(fail, 250).unref();
+      return;
+    }
+    fail(code);
+  }
+  signal?.addEventListener('abort', () => clearTimeout(pending), { once: true });
   return (line: string) => {
-    const fail = (code: Failure = 'agy_failed') => emit({ type: 'error', code });
-    if (line.startsWith('AGY_ERROR:')) return fail(new CodexFailure(line).code);
+    if (line.startsWith('AGY_ERROR:')) return diagnostic(line);
     const e = JSON.parse(line);
     const item = e.item;
     const step = e.step_update;
     const result = e.event === 'result' ? e.result : undefined;
     const usage = result?.usage ?? step?.usage ?? e.usage;
-    if (usage)
+    if (!signal?.aborted && usage?.input_tokens != null && usage.output_tokens != null)
       emit({
         type: 'usage',
         input: tokens(usage.input_tokens),
@@ -124,8 +145,9 @@ export function parseEvents(tools: Tool[], emit: (event: EngineEvent) => void) {
       // Classify from the error fields only: answer text that mentions "401" or "quota" must not
       // sign the bridge out or block jobs.
       const reason = result ? (result.error ?? result.status) : (e.error ?? e.message);
-      return fail(new CodexFailure(JSON.stringify(reason ?? '')).code);
+      return diagnostic(JSON.stringify(reason ?? ''));
     }
+    if (pending || signal?.aborted) return;
     if (e.type === 'init' || e.subtype === 'init' || e.event === 'init') {
       emit({ type: 'init', tools: e.init?.tools ?? e.tools });
     }
@@ -225,25 +247,31 @@ export function cliEngine(engine: EngineName): ChatEngine {
       );
       child.once('error', () => fail());
       child.stdin.on('error', () => fail());
+      const parse = parseEvents(s.tools, emit, engine, abort.signal);
       let stderr = '';
       child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
         const lines = (stderr + chunk).split('\n');
         stderr = lines.pop()!.slice(-8192);
-        for (const line of lines)
-          if (line.startsWith('AGY_ERROR:')) fail(new CodexFailure(line).code);
+        for (const line of lines) if (line.startsWith('AGY_ERROR:')) parse(line);
       });
-      const parse = parseEvents(s.tools, emit);
+      child.stderr.once('end', () => {
+        if (stderr.startsWith('AGY_ERROR:')) parse(stderr);
+      });
       let buffer = '',
         bytes = 0;
-      child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      function readOutput(chunk: string) {
         if ((bytes += Buffer.byteLength(chunk)) > 16 * 1024 * 1024) return fail('bad_output');
         const lines = (buffer + chunk).split('\n');
         buffer = lines.pop()!;
         try {
-          for (const line of lines) if (line.trim() && !abort.signal.aborted) parse(line);
+          for (const line of lines) if (line.trim()) parse(line);
         } catch {
           fail('bad_output');
         }
+      }
+      child.stdout.setEncoding('utf8').on('data', readOutput);
+      child.stdout.once('end', () => {
+        if (buffer.trim()) readOutput('\n');
       });
     },
     send(messages, final) {
