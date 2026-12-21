@@ -68,8 +68,10 @@ terminal error, the request deadline, or 90 s idle. Closing an unknown session i
 - Tools reach the model only through a local stdio MCP relay process started per session
   (`services/agy-bridge/mcp-relay.ts`) that declares the session's tools; it forwards each
   `tools/call` to the bridge over a private pipe/socket and waits for the app's result.
-  Native engine tools (shell, file read/write, web, images) are disabled; the adapter verifies the
-  engine's advertised tools before sending any user data and refuses otherwise (`agy_failed`).
+  Native engine tools (shell, file read/write, web, images) are removed by the locked configuration
+  (agy chat agent with `tools: []` and deny rules; Codex shell, web and image features off). Neither
+  CLI can list its effective tools before input (spike, 21 Dec 2026), so the adapter enforces at
+  runtime instead: any tool use other than an `imt` relay call ends the session (`agy_failed`).
 - agy: `agy -p --output-format stream-json --input-format stream-json` with the relay as its only
   MCP server and the locked permissions; a per-session working folder outside job cleanup.
 - Codex: `codex exec --json` (or app-server, decided by the spike) with the relay as its only
