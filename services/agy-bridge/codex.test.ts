@@ -207,7 +207,7 @@ test('invalid engine or model refuses startup', () => {
   const deps = { tokens, jobs: 'unused' };
   for (const engine of ['', 'other'])
     assert.throws(() => createBridge(deps, { BRIDGE_ENGINE: engine }), /BRIDGE_ENGINE/);
-  for (const model of ['', '-m', 'a b', 'a'.repeat(102)])
+  for (const model of ['-m', 'a b', 'a'.repeat(102)])
     assert.throws(
       () => createBridge(deps, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: model }),
       /CODEX_MODEL/,
@@ -243,4 +243,32 @@ test('Codex cleanup keeps login and replaces session files and user configuratio
   assert.deepEqual((await readdir(home)).sort(), ['auth.json', 'config.toml']);
   assert.equal(await readFile(join(home, 'auth.json'), 'utf8'), 'fixture');
   assert.match(await readFile(join(home, 'config.toml'), 'utf8'), /shell_tool = false/);
+});
+
+test('CODEX_TASK_MODELS picks the model per task and the response reports it', async (t) => {
+  const b = await setup(t, {
+    BRIDGE_ENGINE: 'codex',
+    CODEX_MODEL: 'gpt-6-sol',
+    CODEX_TASK_MODELS: 'screening=gpt-6-luna, dna=gpt-6-luna',
+  });
+  b.fake.run = async () =>
+    [
+      JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'done' } }),
+      JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } }),
+    ].join('\n');
+  const { lease } = (await b.lease().expect(200)).body;
+  const reply = (await b.run(lease, { schema: undefined }).expect(200)).body;
+  assert.equal(reply.model, 'gpt-6-luna');
+  const exec = b.calls.find((c) => c[0] === 'exec')!;
+  assert.equal(exec[exec.indexOf('-m') + 1], 'gpt-6-luna');
+});
+
+test('invalid CODEX_TASK_MODELS refuses to start and an empty CODEX_MODEL means the account default', () => {
+  const deps = { tokens, jobs: 'unused' };
+  for (const spec of ['screening', 'screening=', 'Screening=gpt', 'a=b=c', 'dna=--x'])
+    assert.throws(
+      () => createBridge(deps, { BRIDGE_ENGINE: 'codex', CODEX_TASK_MODELS: spec }),
+      /CODEX_TASK_MODELS/,
+    );
+  assert.doesNotThrow(() => createBridge(deps, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: '' }));
 });

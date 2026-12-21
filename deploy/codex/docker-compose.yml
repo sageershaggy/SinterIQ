@@ -23,7 +23,8 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       AGY_BRIDGE_TOKENS: ${AGY_BRIDGE_TOKENS:?Set both bridge tokens}
-      CODEX_MODEL:
+      CODEX_MODEL: ${CODEX_MODEL:-}
+      CODEX_TASK_MODELS: ${CODEX_TASK_MODELS:-}
       AGY_MAX_INPUT_BYTES: ${AGY_MAX_INPUT_BYTES:-1048576}
     networks: [imt-agy-prod, imt-agy-sb]
     volumes:

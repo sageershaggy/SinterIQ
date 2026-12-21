@@ -121,9 +121,19 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   const engine = env.BRIDGE_ENGINE ?? 'agy';
   if (engine !== 'agy' && engine !== 'codex') throw Error('Invalid BRIDGE_ENGINE');
   const codex = engine === 'codex';
-  const model = codex ? env.CODEX_MODEL : undefined;
-  if (model !== undefined && !/^[a-z0-9][a-z0-9._-]{0,100}$/i.test(model))
-    throw Error('Invalid CODEX_MODEL');
+  const model = (codex && env.CODEX_MODEL?.trim()) || undefined;
+  const validModel = (m: string) => /^[a-z0-9][a-z0-9._-]{0,100}$/i.test(m);
+  if (model !== undefined && !validModel(model)) throw Error('Invalid CODEX_MODEL');
+  // Per-task overrides, e.g. CODEX_TASK_MODELS=screening=gpt-6-luna,qualification=gpt-6-luna
+  const taskModels = new Map<string, string>();
+  for (const entry of (codex ? env.CODEX_TASK_MODELS ?? '' : '').split(',')) {
+    if (!entry.trim()) continue;
+    const [op, m, extra] = entry.split('=').map((x) => x.trim());
+    if (!op || !m || extra !== undefined || !/^[a-z]+$/.test(op) || !validModel(m))
+      throw Error('Invalid CODEX_TASK_MODELS');
+    taskModels.set(op, m);
+  }
+  const codexModel = (op: string) => taskModels.get(op) ?? model;
   const spawn: typeof runCodex = deps.spawn ?? (codex ? runCodex : runAgy);
   const tokens = credentials(deps.tokens);
   const floor = codex ? 0.05 : deps.floor ?? 0.05;
@@ -153,7 +163,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     signal.throwIfAborted();
     if (codex) {
       const prompt = codexPrompt(job.system, job.input);
-      const output = await spawn(codexArgs(dir, model, path), dir, runTimeout, signal, prompt);
+      const output = await spawn(codexArgs(dir, codexModel(job.op), path), dir, runTimeout, signal, prompt);
       return parseCodexOutput(output, !!path);
     }
     await writeFile(join(dir, 'instructions.md'), job.system);
@@ -385,7 +395,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         return sendError(failure);
       }
       const safe = redactSecrets(
-        { ...result, model: codex ? model ?? 'codex-default' : modelFor(job.op) },
+        { ...result, model: codex ? codexModel(job.op) ?? 'codex-default' : modelFor(job.op) },
         [...tokens.values()].map((token) => token.toString()),
         codex ? codexSecrets : undefined,
       );
