@@ -1,4 +1,4 @@
-import { readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const keep = new Set([
@@ -16,5 +16,17 @@ export async function cleanAgyHome(home: string) {
   }
 }
 
+export async function cleanCodexHome(home: string) {
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  for (const entry of await readdir(home)) {
+    if (entry !== 'auth.json') await rm(join(home, entry), { recursive: true, force: true });
+  }
+  // Read-only sandboxing alone still permits shell reads. Jobs need no shell.
+  await writeFile(join(home, 'config.toml'), '[features]\nshell_tool = false\n', { flag: 'wx' });
+}
+
 // Root lacks permission to traverse the private login directory. Run this as uid 10001.
-if (import.meta.main) await cleanAgyHome('/home/agy/.gemini/antigravity-cli');
+if (import.meta.main) {
+  if (process.env.CODEX_HOME === '/home/codex/.codex') await cleanCodexHome(process.env.CODEX_HOME);
+  else await cleanAgyHome('/home/agy/.gemini/antigravity-cli');
+}

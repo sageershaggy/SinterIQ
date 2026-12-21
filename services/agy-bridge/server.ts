@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
-  AgyTimeout,
   agyArgs,
   childOptions,
   modelFor,
@@ -14,8 +13,17 @@ import {
   parseLogin,
   redactSecrets,
   runAgy,
-  runTimeout,
 } from './agy.ts';
+import { CliTimeout, runTimeout } from './cli.ts';
+import {
+  codexArgs,
+  CodexFailure,
+  codexOptions,
+  codexPrompt,
+  codexSecrets,
+  parseCodexOutput,
+  runCodex,
+} from './codex.ts';
 import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input } from './input.ts';
 import { Queue, type Caller } from './queue.ts';
 import {
@@ -33,8 +41,8 @@ type Status = { auth: 'signed_in' | 'signed_out' | 'unknown'; quota: Snapshot | 
 interface Dependencies {
   tokens: string;
   jobs: string;
-  spawn: typeof runAgy;
-  cleanHome: () => Promise<void>;
+  spawn?: typeof runCodex;
+  cleanHome?: () => Promise<void>;
   initial?: Status;
   floor?: number;
   maxInputBytes?: number;
@@ -109,25 +117,16 @@ function validateJob(body: Record<string, unknown> & { op: string }, maxBytes: n
   return { op, system, input: validateInput(body.input, maxBytes), schema };
 }
 
-async function execute(deps: Dependencies, job: Job, signal: AbortSignal) {
-  const dir = await mkdtemp(join(deps.jobs, 'job-'));
-  // The root-owned job is readable but not writable by uid 10001.
-  await chmod(dir, 0o755);
-  await writeFile(join(dir, 'instructions.md'), job.system);
-  await writeFile(join(dir, 'manifest.md'), job.input.manifest);
-  for (const part of job.input.parts) {
-    signal.throwIfAborted();
-    await writeFile(join(dir, part.name), part.text);
-  }
-  const path = job.schema ? join(dir, 'schema.json') : undefined;
-  if (path) await writeFile(path, JSON.stringify(job.schema));
-  signal.throwIfAborted();
-  return parseAgyOutput(await deps.spawn(agyArgs(job.op, path), dir, runTimeout, signal), !!path);
-}
-
-export function createBridge(deps: Dependencies) {
+export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = process.env) {
+  const engine = env.BRIDGE_ENGINE ?? 'agy';
+  if (engine !== 'agy' && engine !== 'codex') throw Error('Invalid BRIDGE_ENGINE');
+  const codex = engine === 'codex';
+  const model = codex ? env.CODEX_MODEL : undefined;
+  if (model !== undefined && !/^[a-z0-9][a-z0-9._-]{0,100}$/i.test(model))
+    throw Error('Invalid CODEX_MODEL');
+  const spawn: typeof runCodex = deps.spawn ?? (codex ? runCodex : runAgy);
   const tokens = credentials(deps.tokens);
-  const floor = deps.floor ?? 0.05;
+  const floor = codex ? 0.05 : deps.floor ?? 0.05;
   const maxBytes = deps.maxInputBytes ?? defaultMaxInputBytes;
   const bodyLimit = 2 * maxBytes + 256 * 1024;
   if (!Number.isFinite(floor) || floor < 0.05 || floor > 0.9)
@@ -135,17 +134,49 @@ export function createBridge(deps: Dependencies) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || !Number.isSafeInteger(bodyLimit))
     throw Error('Invalid AGY_MAX_INPUT_BYTES');
   const queue = new Queue();
-  const status: Status = deps.initial ?? { auth: 'unknown', quota: null };
+  const status: Status = {
+    auth: deps.initial?.auth ?? 'unknown',
+    quota: codex ? null : deps.initial?.quota ?? null,
+  };
+  let quotaBlockedUntil = 0;
   let healthy = true;
   const requests: Record<string, { health: number; lease: number; run: number }> = {};
   let refreshFailed = false;
   let lease: Lease | undefined;
 
+  async function execute(job: Job, signal: AbortSignal) {
+    const dir = await mkdtemp(join(deps.jobs, 'job-'));
+    // The root-owned job is readable but not writable by uid 10001.
+    await chmod(dir, 0o755);
+    const path = job.schema ? join(dir, 'schema.json') : undefined;
+    if (path) await writeFile(path, JSON.stringify(job.schema));
+    signal.throwIfAborted();
+    if (codex) {
+      const prompt = codexPrompt(job.system, job.input);
+      const output = await spawn(codexArgs(dir, model, path), dir, runTimeout, signal, prompt);
+      return parseCodexOutput(output, !!path);
+    }
+    await writeFile(join(dir, 'instructions.md'), job.system);
+    await writeFile(join(dir, 'manifest.md'), job.input.manifest);
+    for (const part of job.input.parts) {
+      signal.throwIfAborted();
+      await writeFile(join(dir, part.name), part.text);
+    }
+    signal.throwIfAborted();
+    return parseAgyOutput(await spawn(agyArgs(job.op, path), dir, runTimeout, signal), !!path);
+  }
+
   async function clean() {
     try {
       for (const entry of await readdir(deps.jobs))
         await rm(join(deps.jobs, entry), { recursive: true, force: true });
-      await deps.cleanHome();
+      if (deps.cleanHome) await deps.cleanHome();
+      else
+        await promisify(execFile)(
+          process.execPath,
+          [fileURLToPath(new URL('./cleanup.ts', import.meta.url))],
+          { ...(codex ? codexOptions : childOptions), timeout: 5000 },
+        );
     } catch {
       healthy = false;
     }
@@ -155,12 +186,23 @@ export function createBridge(deps: Dependencies) {
   async function refresh() {
     await clean();
     if (!healthy) return;
+    if (codex) {
+      try {
+        const login = await spawn(['login', 'status'], deps.jobs, 20_000);
+        status.auth =
+          /\bLogged in\b/.test(login) && !/not logged in/i.test(login) ? 'signed_in' : 'signed_out';
+      } catch {
+        status.auth = 'signed_out';
+      }
+      await clean();
+      return;
+    }
     let auth: Status['auth'] = 'unknown';
     let quota: Snapshot | null = null;
     try {
-      auth = parseLogin(await deps.spawn(['login', '--status'], deps.jobs, 20_000));
+      auth = parseLogin(await spawn(['login', '--status'], deps.jobs, 20_000));
       if (auth === 'signed_in')
-        quota = parseUsage(JSON.parse(await deps.spawn(['usage', '--json'], deps.jobs, 20_000)));
+        quota = parseUsage(JSON.parse(await spawn(['usage', '--json'], deps.jobs, 20_000)));
     } catch {
       // A usage failure must not change the timestamp of the last good snapshot.
     }
@@ -170,18 +212,25 @@ export function createBridge(deps: Dependencies) {
     await clean();
   }
 
-  function blocked(reserve: Reserve) {
+  function statusRefusal() {
     if (!healthy) return 'unreachable';
+    if (codex && Date.now() < quotaBlockedUntil) return 'quota_exhausted';
     if (status.auth === 'signed_out') return 'signed_out';
+  }
+
+  function blocked(reserve: Reserve) {
+    const denied = statusRefusal();
+    if (denied) return denied;
     if (status.auth !== 'signed_in') return 'unreachable';
+    if (codex) return;
     if (!status.quota || (refreshFailed && !fallbackAllowed(status.quota, reserve)))
       return 'quota_unknown';
     return refusal(status.quota, reserve);
   }
 
   function immediateRefusal(reserve: Reserve) {
-    if (!healthy) return 'unreachable';
-    if (status.auth === 'signed_out') return 'signed_out';
+    const denied = statusRefusal();
+    if (denied) return denied;
     const q = status.quota;
     if (q && !refreshFailed && !stale(q)) return refusal(q, reserve);
   }
@@ -190,7 +239,8 @@ export function createBridge(deps: Dependencies) {
     const denied = immediateRefusal(reserve);
     if (denied) return denied;
     const q = status.quota;
-    if (!q || refreshFailed || needsRefresh(q, reserve)) await refresh();
+    if (codex ? status.auth === 'unknown' : !q || refreshFailed || needsRefresh(q, reserve))
+      await refresh();
     return blocked(reserve);
   }
 
@@ -231,7 +281,7 @@ export function createBridge(deps: Dependencies) {
         ...status,
         busy: queue.busy,
         queued: queue.queued,
-        version: process.env.AGY_VERSION ?? '1.6.1',
+        version: codex ? '0.178.0' : env.AGY_VERSION ?? '1.6.1',
         healthy,
         requests,
       });
@@ -247,7 +297,7 @@ export function createBridge(deps: Dependencies) {
     try {
       const body = await readBody(req, req.url === '/imt/lease' ? 4096 : bodyLimit);
       op = body.op;
-      if (req.url === '/imt/lease') reserve = reserveFor(body.reserve, floor);
+      if (req.url === '/imt/lease') reserve = reserveFor(codex ? undefined : body.reserve, floor);
       else if (
         !lease ||
         body.lease !== lease.id ||
@@ -287,7 +337,11 @@ export function createBridge(deps: Dependencies) {
           id: randomBytes(32).toString('hex'),
           timer: setTimeout(releaseLease, 20_000).unref(),
         };
-        send(200, { lease: lease.id, expiresAt: new Date(expires).toISOString() });
+        send(200, {
+          lease: lease.id,
+          expiresAt: new Date(expires).toISOString(),
+          ...(codex && { quota: null }),
+        });
       } finally {
         if (!lease) queue.release();
       }
@@ -310,13 +364,18 @@ export function createBridge(deps: Dependencies) {
       let result;
       let failure: keyof typeof errors = 'agy_failed';
       try {
-        result = await execute(deps, job, signal);
+        result = await execute(job, signal);
       } catch (error) {
         if (signal.aborted) failure = 'cancelled';
-        else if (error instanceof AgyTimeout) failure = 'timeout';
+        else if (error instanceof CliTimeout) failure = 'timeout';
+        else if (codex && error instanceof CodexFailure) {
+          failure = error.code;
+          if (failure === 'quota_exhausted') quotaBlockedUntil = Date.now() + 15 * 60_000;
+          if (failure === 'signed_out') status.auth = 'signed_out';
+        }
       }
       const ms = Date.now() - start;
-      if (result) await clean();
+      if (result || codex) await clean();
       else await refresh();
       if (!healthy) return sendError('unreachable');
       if (!result) {
@@ -326,10 +385,11 @@ export function createBridge(deps: Dependencies) {
         return sendError(failure);
       }
       const safe = redactSecrets(
-        result,
+        { ...result, model: codex ? model ?? 'codex-default' : modelFor(job.op) },
         [...tokens.values()].map((token) => token.toString()),
+        codex ? codexSecrets : undefined,
       );
-      send(200, { ...safe, model: modelFor(job.op), ms, quota: status.quota });
+      send(200, { ...safe, ms, quota: status.quota });
       // Keep the slot through the probes so the next lease sees the latest quota.
       await refresh();
     } catch {
@@ -361,19 +421,12 @@ export function createBridge(deps: Dependencies) {
 
 if (import.meta.main) {
   const jobs = '/tmp/jobs';
-  await mkdir(jobs, { recursive: true });
-  createBridge({
+  const server = createBridge({
     jobs,
     tokens: process.env.AGY_BRIDGE_TOKENS ?? '',
     floor: Number(process.env.AGY_RESERVE_FLOOR ?? 0.05),
     maxInputBytes: Number(process.env.AGY_MAX_INPUT_BYTES ?? defaultMaxInputBytes),
-    spawn: runAgy,
-    cleanHome: async () => {
-      await promisify(execFile)(
-        process.execPath,
-        [fileURLToPath(new URL('./cleanup.ts', import.meta.url))],
-        { ...childOptions, timeout: 5000 },
-      );
-    },
-  }).listen(8790);
+  });
+  await mkdir(jobs, { recursive: true });
+  server.listen(8790);
 }
