@@ -25,7 +25,7 @@ import { assertDecisionModel, assertSafeModel } from './ai-model';
 import { clearIncompatibleTasks, installAiTaskSettings } from './ai-task-settings';
 import { existsSync } from 'node:fs';
 import helmet from 'helmet';
-import {createCompanyImage,imageHistory,imageFacts} from './company-image';
+import { createCompanyImage, imageHistory, imageFacts } from './company-image';
 import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { parse } from 'csv-parse/sync';
@@ -136,11 +136,7 @@ import {
 import { installProjectAiRoutes } from './project-ai-routes';
 import { cleanKey, presetInfo, providerPresetIds } from '../shared/ai-providers';
 import { getJevKey, installJevSettings } from './jev';
-import {
-  installQuickDecisions,
-  quickDecisionFor,
-  quickSummarySql,
-} from './quick-decision';
+import { installQuickDecisions, quickDecisionFor, quickSummarySql } from './quick-decision';
 import {
   createDecision,
   healthDecisionQuestions,
@@ -214,27 +210,34 @@ import {
   type GooglePlacesSearchFn,
 } from './google-places';
 import { installApiUsageRoutes, canSpendWithinCap, withApiReservation } from './api-usage';
-import { checkModelCredentials, computeCostMicros, getAiPriceTable, costByFeatureSince, meteredGenerate, qualificationUsage } from './ai-cost';
+import {
+  checkModelCredentials,
+  computeCostMicros,
+  getAiPriceTable,
+  costByFeatureSince,
+  meteredGenerate,
+  qualificationUsage,
+} from './ai-cost';
 import { installAiCostRoutes } from './ai-cost-routes';
 import { installApolloIndex } from './apollo-index';
-import {
-  installTavilySettings,
-  searchTavily,
-  type TavilySearchFn,
-} from './tavily';
+import { installTavilySettings, searchTavily, type TavilySearchFn } from './tavily';
 import { ensureTemplates } from './discovery-plan';
 import { installOnboarding, createWorkspaceProject } from './onboarding';
 import { guardGeneration, enabled as featureEnabled, hasPlan, limitsFor } from './limits';
-import { traceGeneration, traceDecisions, tracePlaces, traceQualification, traceWebSearch, traceSend, traceModels, traceSearch } from './operations';
+import {
+  traceGeneration,
+  traceDecisions,
+  tracePlaces,
+  traceQualification,
+  traceWebSearch,
+  traceSend,
+  traceModels,
+  traceSearch,
+} from './operations';
 import { installInspection, eraseInspection } from './inspection';
 import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
 import { installDiscovery } from './discovery';
-import {
-  installLeadFilters,
-  enteredSql,
-  leadOrder,
-  leadSummary,
-} from './lead-filters';
+import { installLeadFilters, enteredSql, leadOrder, leadSummary } from './lead-filters';
 import {
   canReach,
   contactReasonSql,
@@ -251,8 +254,13 @@ import {
 import { createLeadResearch } from './lead-research';
 import { installDnaRoutes, type LeadDnaExecutionResult } from './dna';
 import {
-  addDnaCaptures, discoverCompanyPages, dnaEvidenceVersion, getDnaLimits,
-  pruneSupersededDnaSources, safeUnreadLinks, type RobotsRequestFn,
+  addDnaCaptures,
+  discoverCompanyPages,
+  dnaEvidenceVersion,
+  getDnaLimits,
+  pruneSupersededDnaSources,
+  safeUnreadLinks,
+  type RobotsRequestFn,
 } from './dna-sources';
 import { safeWebsiteUrl } from './enrich';
 import { createDnaRefresh, saveSnapshot } from './dna-refresh';
@@ -421,6 +429,8 @@ export function createApp(options: {
   generate?: Generate;
   assistantConfig?: () => AiConfig;
   converse?: Converse;
+  /** Test-only observer of Assistant chat requests and replies (scripts/assistant-eval.ts). */
+  assistantObserve?: import('./assistant/routes').AssistantDeps['observe'];
   assistantBusy?: (projectId: number) => boolean;
   createDecision?: typeof createDecision;
   fetchWebsite?: typeof fetchWebsite;
@@ -481,9 +491,9 @@ export function createApp(options: {
   if (process.env.INNOVISTA_TRUST_PROXY === '1') app.set('trust proxy', 1);
   const origin = options.origin ? new URL(options.origin).origin : '';
   const clock = options.clock ?? Date.now;
-  const outreach = createOutreach(db, deliver, origin, clock, (projectId,leadId)=>{
-    const project=getProject(db,projectId);
-    return JSON.stringify(imageFacts(db,project,getLead(db,project,leadId)));
+  const outreach = createOutreach(db, deliver, origin, clock, (projectId, leadId) => {
+    const project = getProject(db, projectId);
+    return JSON.stringify(imageFacts(db, project, getLead(db, project, leadId)));
   });
   const funnels = createFunnels({
     db,
@@ -629,7 +639,13 @@ export function createApp(options: {
   });
   installPublicWorkspace(app, db);
   installAuth(app, db, production, { secrets, deliver, origin });
-  const integrationOptions = { db, secrets, origin, clock, request: options.integrationRequest ?? integrationRequest };
+  const integrationOptions = {
+    db,
+    secrets,
+    origin,
+    clock,
+    request: options.integrationRequest ?? integrationRequest,
+  };
   const integrations = {
     calendar: installCalendar(app, integrationOptions),
     slack: installSlack(app, integrationOptions),
@@ -637,9 +653,9 @@ export function createApp(options: {
   installExtensionStatus(app, db, origin, clock);
   installWorkspaceProfile(app, db);
   installAgyQuota(app, db);
-  requestTelemetry.install(app,()=>{
-    const prices=getAiPriceTable(db);
-    return (model,input,output)=>computeCostMicros(input,output,model,prices);
+  requestTelemetry.install(app, () => {
+    const prices = getAiPriceTable(db);
+    return (model, input, output) => computeCostMicros(input, output, model, prices);
   });
   installWorkspaceExport(app, db, options.dataDir);
   installInspection(app, db, secrets, requestTelemetry);
@@ -651,8 +667,9 @@ export function createApp(options: {
     const { enabled } = z.object({ enabled: z.boolean() }).strict().parse(req.body);
     db.transaction(() => {
       if (guideBookEnabled(db) === enabled) return;
-      db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('guide_book_enabled',?)")
-        .run(enabled ? '1' : '0');
+      db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('guide_book_enabled',?)").run(
+        enabled ? '1' : '0',
+      );
       audit(
         db,
         null,
@@ -675,35 +692,54 @@ export function createApp(options: {
     if (method === 'POST' && /^\/(restore|archive)$/i.test(rel)) return next();
     if (method === 'DELETE' && rel === '') return next();
     const row = db.prepare('SELECT archived_at FROM projects WHERE id=?').get(projectId) as
-      | { archived_at: string | null }
-      | undefined;
+      { archived_at: string | null } | undefined;
     if (!row || !canReach(db, req.user, projectId)) return next();
     if (row.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
     next();
   });
-  installLeadLibrarySettings(app, db, secrets, clock, options.driveTransport, options.runJobs !== false);
+  installLeadLibrarySettings(
+    app,
+    db,
+    secrets,
+    clock,
+    options.driveTransport,
+    options.runJobs !== false,
+  );
   installAudits(app, db, canReach);
   installProjectBranding(app, db);
   installAdminAuditRoutes(app, db);
   installWorkspace(app, db, getProject);
-  const imageRoute='/api/projects/:projectId/leads/:leadId/image';
-  app.get(imageRoute,(req,res)=>{
-    const project=getProject(db,positiveId(req.params.projectId),req.user);
-    const lead=getLead(db,project,positiveId(req.params.leadId));
-    const {current,history}=imageHistory(db,project.id,lead.id);
-    let stale=true;
-    if(current && current.revision===lead.revision) {
-      try { stale=JSON.stringify(current.facts)!==JSON.stringify(imageFacts(db,project,lead)); }
-      catch(error){if(!(error instanceof HttpError && error.status===409)) throw error;}
+  const imageRoute = '/api/projects/:projectId/leads/:leadId/image';
+  app.get(imageRoute, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const lead = getLead(db, project, positiveId(req.params.leadId));
+    const { current, history } = imageHistory(db, project.id, lead.id);
+    let stale = true;
+    if (current && current.revision === lead.revision) {
+      try {
+        stale = JSON.stringify(current.facts) !== JSON.stringify(imageFacts(db, project, lead));
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 409)) throw error;
+      }
     }
-    res.json({current:current?{...current,stale}:null,history});
+    res.json({ current: current ? { ...current, stale } : null, history });
   });
-  app.post(imageRoute,rateLimit({windowMs:900000,limit:30,keyGenerator:req=>String(req.user.id),standardHeaders:'draft-8',legacyHeaders:false}),async(req,res)=>{
-    const project=getProject(db,positiveId(req.params.projectId),req.user);
-    const lead=getLead(db,project,positiveId(req.params.leadId));
-    const {created,image}=await createCompanyImage(db,project,lead,req.user);
-    res.status(created?201:200).json(image);
-  });
+  app.post(
+    imageRoute,
+    rateLimit({
+      windowMs: 900000,
+      limit: 30,
+      keyGenerator: (req) => String(req.user.id),
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+    }),
+    async (req, res) => {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const lead = getLead(db, project, positiveId(req.params.leadId));
+      const { created, image } = await createCompanyImage(db, project, lead, req.user);
+      res.status(created ? 201 : 200).json(image);
+    },
+  );
   installSavedViews(app, db, clock);
   installMondayPreferences(app, db);
   installPipelineSummary(app, db, clock);
@@ -715,7 +751,8 @@ export function createApp(options: {
   });
   installNotifications(app, db);
   installResearchLog(app, db, getProject);
-  const { getFunnel, previewEnrollment, enrollPrimary, pauseEnrollment, resumeEnrollment } = funnels.install(app);
+  const { getFunnel, previewEnrollment, enrollPrimary, pauseEnrollment, resumeEnrollment } =
+    funnels.install(app);
   mailbox.install(app);
   const { classifyIncoming } = installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
@@ -767,8 +804,8 @@ export function createApp(options: {
     res.json(limitsFor(db));
   });
   app.get('/api/account/extension', (_req, res) => {
-    if (!featureEnabled(db,'extension')) {
-      res.json({enabled:false,store_url:'',download_url:''});
+    if (!featureEnabled(db, 'extension')) {
+      res.json({ enabled: false, store_url: '', download_url: '' });
       return;
     }
     res.json({
@@ -778,7 +815,7 @@ export function createApp(options: {
     });
   });
   app.get('/api/admin/extension/usage', adminOnly, (req, res) => {
-    if (!featureEnabled(db, 'extension')) return void res.json({enabled:false, rows:[]});
+    if (!featureEnabled(db, 'extension')) return void res.json({ enabled: false, rows: [] });
     res.json({ rows: extensionUsage(db, req.query) });
   });
   installTeamActivity(app, db, options.clock);
@@ -847,7 +884,9 @@ export function createApp(options: {
   });
   app.post('/api/projects/:projectId/signals/:signalId/accept', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(acceptSignal(db, project, positiveId(req.params.signalId), req.user.name, req.user.id));
+    res.json(
+      acceptSignal(db, project, positiveId(req.params.signalId), req.user.name, req.user.id),
+    );
   });
   app.patch('/api/projects/:projectId/signals/:signalId/workflow', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -887,7 +926,7 @@ export function createApp(options: {
     },
   });
   const rawTavilySearch: TavilySearchFn = options.tavilySearch ?? searchTavily;
-  const tavilySearch=traceSearch(rawTavilySearch,false);
+  const tavilySearch = traceSearch(rawTavilySearch, false);
   const signalPulls = createSignalPulls({
     db,
     getProject,
@@ -931,7 +970,9 @@ export function createApp(options: {
         );
       if (!canSpendWithinCap(db, 'openrouter_web', 1))
         throw new HttpError(409, 'Monthly search allowance reached.');
-      return withApiReservation(db, {
+      return withApiReservation(
+        db,
+        {
           provider: 'openrouter_web',
           action: 'signals',
           projectId,
@@ -984,7 +1025,17 @@ export function createApp(options: {
   const trainingLibrary = createTrainingLibrary({ db, getProject });
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
-  installCompose(app, { db, secrets, getProject, getLead, outreach, funnels, generate: callAi, clock, videoAudit: createVideoAudit(db) });
+  installCompose(app, {
+    db,
+    secrets,
+    getProject,
+    getLead,
+    outreach,
+    funnels,
+    generate: callAi,
+    clock,
+    videoAudit: createVideoAudit(db),
+  });
   installTemplateLibrary(app, { db, getProject, getLead });
   const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });
   sendLater.install(app);
@@ -992,26 +1043,38 @@ export function createApp(options: {
   installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
   const assistant = installAssistant(app, {
-    discovery: () => discovery, fetchWebsite: readWebsite,
+    discovery: () => discovery,
+    fetchWebsite: readWebsite,
     operations: () => ({
-      setLater, reopenCompany, decideCompany, setCampaignStatus, setNextStep,
-      classifyIncoming, giveToSales, enrollPrimary, saveTraining,
-      ...taskOps, updateLead, pauseEnrollment, resumeEnrollment,
+      setLater,
+      reopenCompany,
+      decideCompany,
+      setCampaignStatus,
+      setNextStep,
+      classifyIncoming,
+      giveToSales,
+      enrollPrimary,
+      saveTraining,
+      ...taskOps,
+      updateLead,
+      pauseEnrollment,
+      resumeEnrollment,
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
     getConfig: (id) => {
-      const config = id === undefined
-        ? (options.assistantConfig?.() ?? aiConfigForTask(db, secrets, 'assistant'))
-        : availableConfig(
-            db,
-            secrets,
-            'assistant',
-            id,
-            'assistant',
-            undefined,
-            options.assistantConfig,
-          );
+      const config =
+        id === undefined
+          ? (options.assistantConfig?.() ?? aiConfigForTask(db, secrets, 'assistant'))
+          : availableConfig(
+              db,
+              secrets,
+              'assistant',
+              id,
+              'assistant',
+              undefined,
+              options.assistantConfig,
+            );
       // The agy route never reaches a key: it chats on the live engines (liveConfig) instead.
       return config?.provider === 'agy' ? null : config;
     },
@@ -1035,6 +1098,7 @@ export function createApp(options: {
       };
     },
     converse: observeAssistantConverse(options.converse ?? createConverse()),
+    observe: options.assistantObserve,
     clock,
   });
   installProjectDeletion(app, {
@@ -1090,7 +1154,14 @@ export function createApp(options: {
     list: traceModels(options.listModels || listModels),
     limit: expensiveLimit,
   });
-  installProjectAiRoutes(app, { db, secrets, getProject, generate: callAi, clock, limit: expensiveLimit });
+  installProjectAiRoutes(app, {
+    db,
+    secrets,
+    getProject,
+    generate: callAi,
+    clock,
+    limit: expensiveLimit,
+  });
   // Fast decisions (TypeSafe Jev): its own budget, since one call is a fraction of a cent and a
   // second, and screening a page of leads must not use up the detailed qualification's budget.
   const decisionLimit = rateLimit({
@@ -1281,9 +1352,7 @@ export function createApp(options: {
       if (!initialized) throw new Error('Database is not initialized.');
       res.json({ ok: true, application: 'IMT', database: 'connected', build });
     } catch {
-      res
-        .status(503)
-        .json({ ok: false, application: 'IMT', database: 'unavailable', build });
+      res.status(503).json({ ok: false, application: 'IMT', database: 'unavailable', build });
     }
   });
   app.get('/api/projects', (req, res) => {
@@ -1293,9 +1362,12 @@ export function createApp(options: {
     const agyIds = new Set(
       agyProjects(db, viewer.role === 'admin' ? undefined : viewer.id).map((p) => p.id),
     );
-    const archiveClause = req.query.archived_only === '1'
-      ? ' WHERE p.archived_at IS NOT NULL'
-      : includeArchived ? '' : ' WHERE p.archived_at IS NULL';
+    const archiveClause =
+      req.query.archived_only === '1'
+        ? ' WHERE p.archived_at IS NOT NULL'
+        : includeArchived
+          ? ''
+          : ' WHERE p.archived_at IS NULL';
     res.json(
       (
         db
@@ -1364,13 +1436,17 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const { revision, ...body } = req.body;
     assertRevision(project.revision, revision);
-    const input = projectSchema.extend({
-      first_email_max_words: z.number().int().min(20).max(500).optional(),
-      first_email_allow_links: z.boolean().optional(),
-      first_email_plain_text: z.boolean().optional(),
-    }).parse(body);
-    const editsEmailRules = input.first_email_max_words !== undefined ||
-      input.first_email_allow_links !== undefined || input.first_email_plain_text !== undefined;
+    const input = projectSchema
+      .extend({
+        first_email_max_words: z.number().int().min(20).max(500).optional(),
+        first_email_allow_links: z.boolean().optional(),
+        first_email_plain_text: z.boolean().optional(),
+      })
+      .parse(body);
+    const editsEmailRules =
+      input.first_email_max_words !== undefined ||
+      input.first_email_allow_links !== undefined ||
+      input.first_email_plain_text !== undefined;
     if (req.user.role !== 'admin' && editsEmailRules)
       throw new HttpError(403, 'Only Managers can change first email rules.');
     if (input.weak_site_opportunity !== undefined && req.user.role !== 'admin')
@@ -1381,8 +1457,11 @@ export function createApp(options: {
     if (input.website) checkedUrl(input.website);
     // Keep optimistic locking without making a current qualification stale for email edits.
     const weakSite = input.weak_site_opportunity ?? project.weak_site_opportunity;
-    const emailOnly = editsEmailRules && input.name === project.name &&
-      input.description === project.description && input.website === project.website &&
+    const emailOnly =
+      editsEmailRules &&
+      input.name === project.name &&
+      input.description === project.description &&
+      input.website === project.website &&
       weakSite === project.weak_site_opportunity;
     db.prepare(
       `UPDATE projects SET name=?,description=?,website=?,weak_site_opportunity=?,
@@ -1406,7 +1485,9 @@ export function createApp(options: {
       project.id,
       req.user.name,
       'project.updated',
-      emailOnly ? 'First email rules updated.' : 'Project context changed; training requires publishing again.',
+      emailOnly
+        ? 'First email rules updated.'
+        : 'Project context changed; training requires publishing again.',
     );
     res.json(getProject(db, project.id));
   });
@@ -1432,10 +1513,9 @@ export function createApp(options: {
     if (!project.archived_at) throw new HttpError(409, 'This project is not archived.');
     db.transaction(() => {
       const stamp = now();
-      db.prepare("UPDATE projects SET archived_at=NULL, archived_by='', updated_at=? WHERE id=?").run(
-        stamp,
-        project.id,
-      );
+      db.prepare(
+        "UPDATE projects SET archived_at=NULL, archived_by='', updated_at=? WHERE id=?",
+      ).run(stamp, project.id);
       audit(db, project.id, req.user.name, 'project.restored', project.name);
     })();
     res.json(getProject(db, project.id));
@@ -1663,15 +1743,17 @@ export function createApp(options: {
     );
     res.json({ ok: true });
   });
-  function saveTraining(project: Project, actor: string, body: { revision: unknown; rubric: unknown }) {
+  function saveTraining(
+    project: Project,
+    actor: string,
+    body: { revision: unknown; rubric: unknown },
+  ) {
     assertRevision(project.revision, body.revision);
     const rubric = rubricSchema.parse(body.rubric);
     db.transaction(() => {
-      db.prepare('UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?').run(
-        JSON.stringify(rubric),
-        now(),
-        project.id,
-      );
+      db.prepare(
+        'UPDATE projects SET rubric_json=?,revision=revision+1,updated_at=? WHERE id=?',
+      ).run(JSON.stringify(rubric), now(), project.id);
       const flags = db
         .prepare('SELECT rule_number, rule_hash FROM training_flags WHERE project_id=?')
         .all(project.id) as { rule_number: number; rule_hash: string }[];
@@ -1682,13 +1764,7 @@ export function createApp(options: {
           drop.run(project.id, flag.rule_number);
         }
       }
-      audit(
-        db,
-        project.id,
-        actor,
-        'training.rubric_saved',
-        'Draft qualification rules updated.',
-      );
+      audit(db, project.id, actor, 'training.rubric_saved', 'Draft qualification rules updated.');
     })();
   }
   app.put('/api/projects/:projectId/training/rubric', (req, res) => {
@@ -1841,13 +1917,22 @@ export function createApp(options: {
         page_size: z.coerce.number().int().min(1).max(100).default(50),
       })
       .parse(req.query);
-    const { where, params } = focusedCompanyListFilter(db, project, input, req.user, clock(), req.viewAs);
+    const { where, params } = focusedCompanyListFilter(
+      db,
+      project,
+      input,
+      req.user,
+      clock(),
+      req.viewAs,
+    );
     const { count } = db
       .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
       .get(...params) as { count: number };
     const { came_to_us } = db
       .prepare(
-        'SELECT COUNT(*) came_to_us FROM leads l WHERE ' + where + ' AND l.came_to_us_at IS NOT NULL',
+        'SELECT COUNT(*) came_to_us FROM leads l WHERE ' +
+          where +
+          ' AND l.came_to_us_at IS NOT NULL',
       )
       .get(...params) as { came_to_us: number };
     // A page past the end (a filter narrowed the list, or a lead was deleted) shows the last one.
@@ -1855,7 +1940,11 @@ export function createApp(options: {
     const page = Math.min(input.page, pages);
     const rows = db
       .prepare(
-        'SELECT l.*,' + contactReasonSql + ' contact_reason,' + enteredSql + ' entered_at,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.project_id=l.project_id AND c.lead_id=l.id) call_count,(' +
+        'SELECT l.*,' +
+          contactReasonSql +
+          ' contact_reason,' +
+          enteredSql +
+          ' entered_at,a.name assigned_to_name,(SELECT COUNT(*) FROM call_logs c WHERE c.project_id=l.project_id AND c.lead_id=l.id) call_count,(' +
           stageSql +
           ') stage,(' +
           contactedAgainSql +
@@ -1973,9 +2062,7 @@ export function createApp(options: {
           actor: req.user.name,
           actorId: req.user.id,
           via: intake ? 'inquiry' : chromeCapture ? 'extension' : 'manual',
-          intake: intake
-            ? { channel: 'inquiry', detail: inquiryWayLabels[intake.way] }
-            : undefined,
+          intake: intake ? { channel: 'inquiry', detail: inquiryWayLabels[intake.way] } : undefined,
         });
         if (result.duplicate) return { duplicate: result.duplicate };
         const id = result.id!;
@@ -2088,11 +2175,19 @@ export function createApp(options: {
         else throw new HttpError(400, 'reassign_existing must be true or false.');
       }
       let listName: string | undefined;
-      if (req.body?.list_name !== undefined && req.body?.list_name !== null && String(req.body.list_name) !== '') {
+      if (
+        req.body?.list_name !== undefined &&
+        req.body?.list_name !== null &&
+        String(req.body.list_name) !== ''
+      ) {
         listName = listNameSchema.parse(String(req.body.list_name));
       }
       let lane: string | null | undefined;
-      if (req.body?.lane !== undefined && req.body?.lane !== null && String(req.body.lane).trim() !== '') {
+      if (
+        req.body?.lane !== undefined &&
+        req.body?.lane !== null &&
+        String(req.body.lane).trim() !== ''
+      ) {
         const rawLane = String(req.body.lane).trim();
         if (!readLanes(db).includes(rawLane)) {
           throw new HttpError(400, 'Choose a lane from the workspace lanes list.');
@@ -2519,7 +2614,13 @@ export function createApp(options: {
   app.get('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
-    const { runs, campaigns, ...history } = companyActivityRows(db, project, lead.id, req.user, 'detail');
+    const { runs, campaigns, ...history } = companyActivityRows(
+      db,
+      project,
+      lead.id,
+      req.user,
+      'detail',
+    );
     res.json({
       ...lead,
       ...history,
@@ -2564,15 +2665,19 @@ export function createApp(options: {
     db.transaction(() => {
       const lead = getInternalLead(db, project, leadId);
       assertRevision(lead.revision, revision);
-      const input = leadSchema.parse(mode === 'form' ? body : {
-        name: lead.name,
-        website: lead.website,
-        industry: lead.industry,
-        city: lead.city,
-        country: lead.country,
-        employee_count: lead.employee_count,
-        ...body,
-      });
+      const input = leadSchema.parse(
+        mode === 'form'
+          ? body
+          : {
+              name: lead.name,
+              website: lead.website,
+              industry: lead.industry,
+              city: lead.city,
+              country: lead.country,
+              employee_count: lead.employee_count,
+              ...body,
+            },
+      );
       if (mode === 'company') {
         input.contact_name = lead.contact_name;
         input.contact_role = lead.contact_role;
@@ -2585,7 +2690,10 @@ export function createApp(options: {
         )
         .get(project.id, lead.id, nameKey(input.name), websiteKey(input.website));
       if (duplicate)
-        throw new HttpError(409, 'A lead with that name or website already exists in this project.');
+        throw new HttpError(
+          409,
+          'A lead with that name or website already exists in this project.',
+        );
       // Older forms omit company contacts. A locked form posts blanks for hidden fields.
       // Keep the effective values in input so an unrelated edit creates no contact history.
       const locked = !stageOpen(currentStage(db, project.id, lead.id));
@@ -2730,7 +2838,10 @@ export function createApp(options: {
       throw error;
     });
 
-    async function runCheck(config: GenerationConfig, usage: ReturnType<typeof qualificationUsage>) {
+    async function runCheck(
+      config: GenerationConfig,
+      usage: ReturnType<typeof qualificationUsage>,
+    ) {
       const dnaVersion = dnaEvidenceVersion(db, project.id, before.id);
       const { tokens, generate: meteredGenerate } = usage;
       /*
@@ -2752,10 +2863,12 @@ export function createApp(options: {
        */
       // Only this pass's own write may change the starting version. A second review
       // can have the same status and timestamp, so also track the append-only review ID.
-      const latestReview = db.prepare(
-        `SELECT MAX(r.id) FROM reviews r JOIN qualification_runs q ON q.id=r.run_id
+      const latestReview = db
+        .prepare(
+          `SELECT MAX(r.id) FROM reviews r JOIN qualification_runs q ON q.id=r.run_id
          WHERE q.project_id=? AND q.lead_id=? AND q.id=?`,
-      ).pluck();
+        )
+        .pluck();
       const reviewId = () => latestReview.get(project.id, before.id, before.latest_run_id);
       const initialReview = reviewId();
       function assertVersion(current: Lead, expected = before) {
@@ -2779,7 +2892,12 @@ export function createApp(options: {
         options.researchDeadlineMs ?? 5 * 60_000,
         async () => ({
           outcome: await leadResearch.beforeQualification({
-            project, lead: before, actor, config, generate: meteredGenerate, dnaCollected,
+            project,
+            lead: before,
+            actor,
+            config,
+            generate: meteredGenerate,
+            dnaCollected,
             beforeWrite: assertVersion,
           }),
           ranOut: false,
@@ -2794,9 +2912,12 @@ export function createApp(options: {
       };
       const lead = getInternalLead(db, project, before.id);
       const appliedAt = researched.outcome?.appliedAt;
-      assertVersion(lead, appliedAt
-        ? { ...before, revision: before.revision + 1, reviewed: false, updated_at: appliedAt }
-        : before);
+      assertVersion(
+        lead,
+        appliedAt
+          ? { ...before, revision: before.revision + 1, reviewed: false, updated_at: appliedAt }
+          : before,
+      );
       const found = leadResearch.qualificationContext(
         project,
         lead,
@@ -2849,7 +2970,9 @@ export function createApp(options: {
       const limits = getDnaLimits(db);
       const reading = !lead.website
         ? null
-        : pages.length && !pages[0].storedUrls && websiteKey(pages[0].page.url) === websiteKey(lead.website)
+        : pages.length &&
+            !pages[0].storedUrls &&
+            websiteKey(pages[0].page.url) === websiteKey(lead.website)
           ? { pages, failures: pages[0].failedUrls ?? [], notes: [] }
           : await readSite(lead.website, readForQualification, {
               limit: crawlLimit,
@@ -2862,12 +2985,19 @@ export function createApp(options: {
                 limit: Math.min(crawlLimit + 4, limits.pageLimit - 1),
               },
             });
-      const fetchFailures = [...new Set([...(dnaCrawl?.failedUrls ?? []), ...(reading?.failures ?? [])])];
-      const attempted = [...(dnaCrawl?.attemptedUrls ?? []), ...(reading?.pages[0]?.attemptedUrls ?? [])];
+      const fetchFailures = [
+        ...new Set([...(dnaCrawl?.failedUrls ?? []), ...(reading?.failures ?? [])]),
+      ];
+      const attempted = [
+        ...(dnaCrawl?.attemptedUrls ?? []),
+        ...(reading?.pages[0]?.attemptedUrls ?? []),
+      ];
       let unread = dnaCrawl?.unread ?? [];
       if (reading && !dnaCollected) {
         const extra = await discoverCompanyPages(lead.website, reading.pages, terms, limits, {
-          fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
+          fetchWebsite: readWebsite,
+          fetchText: options.fetchText,
+          robotsRequest: options.robotsRequest,
         });
         reading.pages.push(...extra.pages);
         attempted.push(...extra.attemptedUrls);
@@ -2885,7 +3015,7 @@ export function createApp(options: {
           });
       const read = reading ? pagesRead(reading) : [];
       if (project.weak_site_opportunity) {
-        const home = reading?.pages.find(item => item.category === 'home')?.page ?? null;
+        const home = reading?.pages.find((item) => item.category === 'home')?.page ?? null;
         const findings = home
           ? siteHealth(home).findings.map(({ text }) => text)
           : oversizedHome
@@ -2930,26 +3060,50 @@ export function createApp(options: {
           captured_at: now(),
           content: previous,
         });
-      const findings = found.evidence ? { ...found.evidence, id: 'E' + (evidence.length + 1) } : null;
+      const findings = found.evidence
+        ? { ...found.evidence, id: 'E' + (evidence.length + 1) }
+        : null;
       if (findings) evidence.push(findings);
-      const truncated = new Set(reading?.pages.filter(item => item.page.truncated).map(item => item.page.content));
-      await addDnaCaptures(db, project.id, lead, evidence, read, {
-        fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
-      }, [
-        ...(reading?.pages[0]?.storedUrls ?? []),
-        ...attempted,
-        ...fetchFailures,
-        ...unread.map(link => link.url),
-      ], truncated);
+      const truncated = new Set(
+        reading?.pages.filter((item) => item.page.truncated).map((item) => item.page.content),
+      );
+      await addDnaCaptures(
+        db,
+        project.id,
+        lead,
+        evidence,
+        read,
+        {
+          fetchWebsite: readWebsite,
+          fetchText: options.fetchText,
+          robotsRequest: options.robotsRequest,
+        },
+        [
+          ...(reading?.pages[0]?.storedUrls ?? []),
+          ...attempted,
+          ...fetchFailures,
+          ...unread.map((link) => link.url),
+        ],
+        truncated,
+      );
       // Only the evidence copies are shortened. Snapshot and health inputs keep their original text.
-      const website = evidence.filter(item => item.kind === 'website' && item !== findings);
-      const homeUrl = reading?.pages.find(item => item.category === 'home')?.page.url;
-      budgetWebsiteText(website, terms, truncated, 64_000 - (findings?.content.length ?? 0), homeUrl);
-      unread = safeUnreadLinks(unread.filter(link => !website.some(item => item.url === link.url))).slice(0, 10);
+      const website = evidence.filter((item) => item.kind === 'website' && item !== findings);
+      const homeUrl = reading?.pages.find((item) => item.category === 'home')?.page.url;
+      budgetWebsiteText(
+        website,
+        terms,
+        truncated,
+        64_000 - (findings?.content.length ?? 0),
+        homeUrl,
+      );
+      unread = safeUnreadLinks(
+        unread.filter((link) => !website.some((item) => item.url === link.url)),
+      ).slice(0, 10);
       for (const item of evidence) {
         if (!item.url) continue;
         const safe = safeWebsiteUrl(item.url);
-        if (safe !== item.url.split('#')[0] && item.kind === 'website' && item !== findings) item.title = new URL(item.url).hostname;
+        if (safe !== item.url.split('#')[0] && item.kind === 'website' && item !== findings)
+          item.title = new URL(item.url).hostname;
         item.url = safe;
       }
       const posts = signalEvidence(db, project.id, lead.id);
@@ -2967,7 +3121,9 @@ export function createApp(options: {
         linksNotRead: unread,
       });
       for (const link of unread.slice(0, 3))
-        qualified.gaps.push('Check by hand: ' + (link.text ? link.text + ' (' + link.url + ')' : link.url));
+        qualified.gaps.push(
+          'Check by hand: ' + (link.text ? link.text + ' (' + link.url + ')' : link.url),
+        );
       if (fetchFailures.length)
         qualified.next_steps.push('Some pages were unavailable: ' + fetchFailures.join(', '));
       // Which pages this verdict rests on, each with the kind of page it was read as.
@@ -2987,7 +3143,10 @@ export function createApp(options: {
         const current = getProject(db, project.id),
           currentLead = getInternalLead(db, current, lead.id);
         if (dnaVersion !== dnaEvidenceVersion(db, project.id, lead.id))
-          throw new HttpError(409, 'Company DNA changed during this check. Run qualification again to include the new evidence.');
+          throw new HttpError(
+            409,
+            'Company DNA changed during this check. Run qualification again to include the new evidence.',
+          );
         assertVersion(currentLead, lead);
         checkQualificationResult(db, project.id);
         const currentPosts = signalEvidence(db, project.id, lead.id);
@@ -3063,9 +3222,11 @@ export function createApp(options: {
         if (reading?.pages.length) {
           const alreadySnapshotted = Boolean(
             dnaCollected &&
-              db
-                .prepare('SELECT 1 FROM company_page_snapshots WHERE project_id=? AND lead_id=? LIMIT 1')
-                .get(project.id, lead.id),
+            db
+              .prepare(
+                'SELECT 1 FROM company_page_snapshots WHERE project_id=? AND lead_id=? LIMIT 1',
+              )
+              .get(project.id, lead.id),
           );
           if (!alreadySnapshotted) {
             saveSnapshot(db, project.id, lead.id, reading.pages);
@@ -3208,8 +3369,9 @@ export function createApp(options: {
     stopGraceMs: options.stopGraceMs,
   });
   qualificationJobs.install(app);
-  const googlePlacesSearch: GooglePlacesSearchFn =
-    tracePlaces(options.googlePlacesSearch ?? searchGooglePlaces);
+  const googlePlacesSearch: GooglePlacesSearchFn = tracePlaces(
+    options.googlePlacesSearch ?? searchGooglePlaces,
+  );
   installApiUsageRoutes(app, { db });
   installAiCostRoutes(app, { db, getProject });
   installAiTaskSettings(app, db, secrets);
@@ -3242,13 +3404,18 @@ export function createApp(options: {
     fetchPage: options.fetchPage ?? readWebsite,
     confirmQualification: qualificationJobs.confirm,
     startQualificationJob: (project, user, leadIds, input, context) =>
-      qualificationJobs.start(project, user, {
-        scope: 'ids',
-        lead_ids: leadIds,
-        confirmation_token: input.confirmation_token,
-        verification_code: input.verification_code,
-        include_qualified: false,
-      }, context),
+      qualificationJobs.start(
+        project,
+        user,
+        {
+          scope: 'ids',
+          lead_ids: leadIds,
+          confirmation_token: input.confirmation_token,
+          verification_code: input.verification_code,
+          include_qualified: false,
+        },
+        context,
+      ),
     limit: upworkPullLimit,
   });
   app.post('/api/projects/:projectId/signals/bulk', expensiveLimit, (req, res) => {
@@ -3261,13 +3428,18 @@ export function createApp(options: {
         req.body,
         qualificationJobs.confirm,
         (leadIds, input, context) =>
-          qualificationJobs.start(project, req.user, {
-            scope: 'ids',
-            lead_ids: leadIds,
-            confirmation_token: input.confirmation_token,
-            verification_code: input.verification_code,
-            include_qualified: false,
-          }, context),
+          qualificationJobs.start(
+            project,
+            req.user,
+            {
+              scope: 'ids',
+              lead_ids: leadIds,
+              confirmation_token: input.confirmation_token,
+              verification_code: input.verification_code,
+              include_qualified: false,
+            },
+            context,
+          ),
       ),
     );
   });
@@ -3375,7 +3547,8 @@ export function createApp(options: {
   }
   function assignEvenly(project: Project, ids: number[], user: User) {
     if (user.role === 'sales') throw new HttpError(403, 'Sales does not assign companies.');
-    if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can share companies evenly.');
+    if (user.role !== 'admin')
+      throw new HttpError(403, 'Only a Manager can share companies evenly.');
     return db.transaction(() => {
       const foundRows = db
         .prepare(
@@ -3396,7 +3569,7 @@ export function createApp(options: {
   app.get('/api/projects/:projectId/no-person-yet', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const where =
-      "l.project_id=? AND l.assigned_to IS NULL AND l.archived_at IS NULL AND (" +
+      'l.project_id=? AND l.assigned_to IS NULL AND l.archived_at IS NULL AND (' +
       stageSql +
       ") IN ('NEW','ASSIGNED')";
     const { count } = db
@@ -3404,7 +3577,9 @@ export function createApp(options: {
       .get(project.id) as { count: number };
     const { came_to_us } = db
       .prepare(
-        'SELECT COUNT(*) came_to_us FROM leads l WHERE ' + where + ' AND l.came_to_us_at IS NOT NULL',
+        'SELECT COUNT(*) came_to_us FROM leads l WHERE ' +
+          where +
+          ' AND l.came_to_us_at IS NOT NULL',
       )
       .get(project.id) as { came_to_us: number };
     const rows = db
@@ -3482,9 +3657,7 @@ export function createApp(options: {
     res.json({
       assigned: count,
       by_person:
-        input.account_id !== null && name
-          ? [{ account_id: input.account_id, name, count }]
-          : [],
+        input.account_id !== null && name ? [{ account_id: input.account_id, name, count }] : [],
     });
   });
   /**
@@ -3541,16 +3714,21 @@ export function createApp(options: {
       for (const row of rows) {
         const stage = currentStage(db, project.id, row.id);
         // A disagreement must be reviewed individually with an explanation.
-        if(row.latest_run_id && runRecommendation(db,project.id,row.id,row.latest_run_id)!==(input.decision==='QUALIFIED'?'QUALIFIED':'NOT_A_TARGET')){
-          skipped++; continue;
+        if (
+          row.latest_run_id &&
+          runRecommendation(db, project.id, row.id, row.latest_run_id) !==
+            (input.decision === 'QUALIFIED' ? 'QUALIFIED' : 'NOT_A_TARGET')
+        ) {
+          skipped++;
+          continue;
         }
         if (input.decision === 'QUALIFIED') {
           const stale = Boolean(
             row.latest_run_id &&
-              (freshProject.active_version === null ||
-                row.training_version !== freshProject.active_version ||
-                row.qualified_revision !== row.revision ||
-                freshProject.revision !== freshProject.trained_revision),
+            (freshProject.active_version === null ||
+              row.training_version !== freshProject.active_version ||
+              row.qualified_revision !== row.revision ||
+              freshProject.revision !== freshProject.trained_revision),
           );
           if (stage === 'NEW' || stage === 'ASSIGNED') {
             if (!qualifiesForStage({ latest_run_id: row.latest_run_id, stale, stage })) {
@@ -3686,9 +3864,18 @@ export function createApp(options: {
           lead.id,
           project.id,
         );
-        db.prepare('DELETE FROM lead_audits WHERE lead_id=? AND project_id=?').run(lead.id,project.id);
-        db.prepare('DELETE FROM lead_videos WHERE lead_id=? AND project_id=?').run(lead.id, project.id);
-        db.prepare('DELETE FROM company_images WHERE project_id=? AND lead_id=?').run(project.id,lead.id);
+        db.prepare('DELETE FROM lead_audits WHERE lead_id=? AND project_id=?').run(
+          lead.id,
+          project.id,
+        );
+        db.prepare('DELETE FROM lead_videos WHERE lead_id=? AND project_id=?').run(
+          lead.id,
+          project.id,
+        );
+        db.prepare('DELETE FROM company_images WHERE project_id=? AND lead_id=?').run(
+          project.id,
+          lead.id,
+        );
         db.prepare('DELETE FROM email_messages WHERE lead_id=? AND project_id=?').run(
           lead.id,
           project.id,
@@ -3763,13 +3950,16 @@ export function createApp(options: {
         .pluck()
         .get(project.id, lead.id) as string;
       eraseScheduledContact(db, project.id, lead.id, erasedEmail);
-      db.prepare('DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=?').run(project.id, lead.id);
+      db.prepare('DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=?').run(
+        project.id,
+        lead.id,
+      );
       db.prepare(
         `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
           company_email='',company_phone='',company_linkedin='',address='',contact_status='',
           revision=revision+1,updated_at=? WHERE id=? AND project_id=?`,
       ).run(stamp, lead.id, project.id);
-      eraseInspection(db,project.id);
+      eraseInspection(db, project.id);
       // The stored citation usually contains the personal detail itself, so removing the
       // contact removes its provenance rows too rather than leaving the quote behind.
       db.prepare(
@@ -3896,7 +4086,12 @@ export function createApp(options: {
       save.run('preset', preset);
       save.run('model', input.model);
       save.run('base_url', base_url);
-      clearIncompatibleTasks(db, current, { ...current, provider: input.provider, preset, base_url }, req.user.name);
+      clearIncompatibleTasks(
+        db,
+        current,
+        { ...current, provider: input.provider, preset, base_url },
+        req.user.name,
+      );
       if (input.clear_api_key) save.run('api_key', '');
       else if (api_key) save.run('api_key', secrets.encrypt(api_key));
       audit(
@@ -4123,7 +4318,9 @@ export function createApp(options: {
   app.use(errorHandler);
   // A job that was running when the server stopped carries on from where it was.
   const contactFinder = createContactFinder(db, clock, {
-    fetchWebsite: readWebsite, fetchText: options.fetchText, robotsRequest: options.robotsRequest,
+    fetchWebsite: readWebsite,
+    fetchText: options.fetchText,
+    robotsRequest: options.robotsRequest,
   });
   qualificationJobs.resume();
   if (options.runJobs !== false) {
@@ -4137,19 +4334,25 @@ export function createApp(options: {
       for (const worker of Object.values(integrations)) void worker.tick().catch(() => undefined);
     }, 15_000);
     integrationTimer.unref();
-    const dnaRetentionTimer = setInterval(() => {
-      if (db.open) {
-        try {
-          maintainExports(db, options.dataDir);
-        } catch {
-          // Retry cleanup on the next maintenance cycle.
+    const dnaRetentionTimer = setInterval(
+      () => {
+        if (db.open) {
+          try {
+            maintainExports(db, options.dataDir);
+          } catch {
+            // Retry cleanup on the next maintenance cycle.
+          }
+          void tracedJob(db, { name: 'dna-retention', project: null }, async () =>
+            pruneSupersededDnaSources(db),
+          ).catch(() => {
+            /* ignore transient lock */
+          });
+        } else {
+          clearInterval(dnaRetentionTimer);
         }
-        void tracedJob(db,{name:'dna-retention',project:null},async()=>pruneSupersededDnaSources(db))
-          .catch(()=>{ /* ignore transient lock */ });
-      } else {
-        clearInterval(dnaRetentionTimer);
-      }
-    }, 24 * 60 * 60_000);
+      },
+      24 * 60 * 60_000,
+    );
     dnaRetentionTimer.unref?.();
     const escalationTimer = setInterval(() => {
       if (db.open) {

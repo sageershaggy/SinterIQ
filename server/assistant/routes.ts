@@ -45,6 +45,11 @@ export interface AssistantDeps {
     actor: string,
   ) => { config: import('../ai').GenerationConfig; generate: import('../ai').Generate } | null;
   converse: Converse;
+  /** Test-only: sees every chat request and reply on every route. Never set in production. */
+  observe?: (
+    request: import('./converse').ConverseRequest,
+    reply: import('./converse').ConverseReply,
+  ) => void;
   clock: () => number;
   operations: () => import('./changes').Operations;
   funnels?: ChangeContext['funnels'];

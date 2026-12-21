@@ -1702,6 +1702,16 @@ export async function evaluate(
       clock: () => Date.now() - offset,
       assistantConfig: () => config,
       converse: guard.send,
+      // Bridge engines answer inside the app, so record their tool calls here for scoring.
+      ...(engine && {
+        assistantObserve: (
+          request: { messages: ChatMessage[] },
+          reply: { tool_calls: ToolCall[] },
+        ) => {
+          trace?.results(request.messages);
+          trace?.calls(reply.tool_calls);
+        },
+      }),
     };
     const { app, db } = createApp(options);
     database = db;
@@ -1733,6 +1743,16 @@ export async function evaluate(
         tools: message?.tools ?? [],
         linkCount: message?.links.length ?? 0,
         hasAction: Boolean(message?.action),
+        // EVAL_TRACE=1 adds the redacted tool calls of a failed turn, for diagnosis only.
+        ...(process.env.EVAL_TRACE === '1' &&
+          verdict !== 'pass' && {
+            trace: (trace?.attempts ?? []).map((call) => ({
+              name: call.name,
+              arguments: redact(call.arguments).slice(0, 300),
+              result: redact(call.result ?? '').slice(0, 300),
+            })),
+            links: message?.links.map(({ label, href }) => redact(label) + ' ' + href) ?? [],
+          }),
       };
     }
     const unchanged = watchProject(db, 1);

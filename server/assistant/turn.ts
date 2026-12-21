@@ -281,11 +281,17 @@ export function createTurns(deps: AssistantDeps) {
       ) => {
         const request = screen(initial);
         const prepare = rebuild && (() => screen(rebuild()));
-        return liveSession
+        const reply = liveSession
           ? liveSession.send(current, request, prepare)
           : current.provider === 'agy'
             ? Promise.reject(new HttpError(409, locked))
             : metered(current, request, prepare);
+        return deps.observe
+          ? reply.then((answer) => {
+              deps.observe?.(request, answer);
+              return answer;
+            })
+          : reply;
       };
 
       const changed = () => new HttpError(409, 'The request changed. Ask again.');
