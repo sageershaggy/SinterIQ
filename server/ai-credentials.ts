@@ -9,6 +9,7 @@ export function envCredentials(): string[] {
     process.env.TAVILY_API_KEY ?? '',
     process.env.GOOGLE_PLACES_API_KEY ?? '',
     process.env.AGY_BRIDGE_TOKEN ?? '',
+    process.env.CODEX_BRIDGE_TOKEN ?? '',
   ];
 }
 

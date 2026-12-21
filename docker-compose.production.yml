@@ -47,6 +47,9 @@ services:
       # agy bridge connection (private network imt-agy-prod). Blank values keep agy disabled.
       AGY_BRIDGE_URL: ${AGY_BRIDGE_URL:-}
       AGY_BRIDGE_TOKEN: ${AGY_BRIDGE_TOKEN:-}
+      # Codex (ChatGPT sign-in) bridge, used only when agy refuses a job. Blank keeps it off.
+      CODEX_BRIDGE_URL: ${CODEX_BRIDGE_URL:-}
+      CODEX_BRIDGE_TOKEN: ${CODEX_BRIDGE_TOKEN:-}
       IMT_AGY_PROJECTS: ${IMT_AGY_PROJECTS:-}
 
       # Exactly one trusted reverse proxy in front (the host nginx).

@@ -10,6 +10,7 @@ import {
 import { assertUsageModel } from './ai-cost';
 import { parseJson } from './validation';
 import { bridgeRequest } from './agy-http';
+import { agyBridge, codexBridge, type BridgeRoute } from './funding';
 import { readQuota, rememberQuota } from './agy-quota';
 import { quotaView, type AgyReserve, type AgySnapshot } from '../shared/agy-quota-view';
 import { isSandboxGuidesOrigin } from './guides';
@@ -172,37 +173,78 @@ export async function generateAgy(
   // A lease is 32 random bytes rendered in hex. Account for the full encoded envelope.
   if (Buffer.byteLength(JSON.stringify({ ...job, lease: '0'.repeat(64) })) > 2 * limit + 256 * 1024)
     tooLarge();
-  checkReserve(readQuota(db), reserve);
+  const routes = [agyBridge(), codexBridge()].filter((r): r is BridgeRoute => !!r);
+  if (!routes.length) throw failure('unreachable');
+  let last: unknown;
+  for (const route of routes) {
+    try {
+      return await runRoute(route, ctx, config, options, reserve, job);
+    } catch (error) {
+      last = error;
+      // agy refused or broke: hand the same job to the Codex bridge. Never fall back to a paid key.
+      if (!(error instanceof AiUnavailable) || !fallbackCodes.has(error.code)) throw error;
+      checkDispatchJob(ctx);
+    }
+  }
+  throw last;
+}
+
+const fallbackCodes = new Set<string>([
+  'quota_exhausted',
+  'quota_reserved',
+  'quota_unknown',
+  'signed_out',
+  'unreachable',
+  'busy',
+  'agy_failed',
+]);
+
+async function runRoute(
+  route: BridgeRoute,
+  ctx: NonNullable<ReturnType<typeof contextOf>>,
+  config: AgyConfig,
+  options: GenerateOptions,
+  reserve: AgyReserve,
+  job: { op: string; system: string; input: unknown; schema: unknown },
+): Promise<GenerateResult> {
+  const { db } = ctx;
+  const agy = route.engine === 'agy';
+  // Quota and reserve are measured for agy only; the Codex bridge reports its own refusals.
+  if (agy) checkReserve(readQuota(db), reserve);
   const sandbox = isSandboxGuidesOrigin(process.env.INNOVISTA_ORIGIN);
   const ticket = await bridgeRequest(
     '/imt/lease',
     sandbox ? 40000 : 130000,
-    JSON.stringify({ op, reserve }),
+    JSON.stringify({ op: job.op, reserve }),
     ctx,
+    undefined,
+    route,
   );
   if (ticket.status !== 200) {
-    const q = rememberQuota(db, ticket.body.quota);
-    throw failure(ticket.body.error, quotaView(q, reserve).resetsAt);
+    const q = agy ? rememberQuota(db, ticket.body.quota) : null;
+    throw failure(ticket.body.error, agy ? quotaView(q, reserve).resetsAt : undefined);
   }
   const lease = ticket.body.lease;
   if (typeof lease !== 'string' || !/^[a-f0-9]{64}$/.test(lease)) throw failure('busy');
   const payload = JSON.stringify({ ...job, lease });
-  const { body, status } = await bridgeRequest('/imt/run', 195000, payload, ctx);
-  const q = rememberQuota(db, body.quota);
+  const { body, status } = await bridgeRequest('/imt/run', 195000, payload, ctx, undefined, route);
+  const q = agy ? rememberQuota(db, body.quota) : null;
   const model = body.model;
   const usage = usageSchema.safeParse(body.usage).data;
+  const schema = job.schema;
+  const label = agy ? 'agy/' : 'agy/codex-';
   let actual = '';
   if (
     typeof model === 'string' &&
-    /^[a-z0-9][a-z0-9._-]{0,115}$/i.test(model) &&
-    !model.toLowerCase().includes(process.env.AGY_BRIDGE_TOKEN?.trim().toLowerCase() || ' ')
+    /^[a-z0-9][a-z0-9._-]{0,110}$/i.test(model) &&
+    !model.toLowerCase().includes(route.token.toLowerCase())
   ) {
     try {
-      assertUsageModel(db, 'agy/' + model, '', { allowAgy: true });
+      assertUsageModel(db, label + model, '', { allowAgy: true });
     } catch {
       throw failure('agy_failed');
     }
-    actual = 'agy/' + model;
+    actual = label + model;
     setActualModel(config, actual);
     if (usage) {
       const { input, output, thinking, cache_read } = usage;
@@ -215,7 +257,7 @@ export async function generateAgy(
       });
     }
   }
-  if (status !== 200) throw failure(body.error, quotaView(q, reserve).resetsAt);
+  if (status !== 200) throw failure(body.error, agy ? quotaView(q, reserve).resetsAt : undefined);
   checkDispatchJob(ctx);
   if (!actual || !usage) throw failure('agy_failed');
   if (body.data && typeof body.data === 'object' && !Array.isArray(body.data))

@@ -206,7 +206,14 @@ function snapshot(
       source,
       inHouse,
       workspace,
-      ...(source === 'agy' ? [process.env.AGY_BRIDGE_URL, process.env.AGY_BRIDGE_TOKEN] : []),
+      ...(source === 'agy'
+        ? [
+            process.env.AGY_BRIDGE_URL,
+            process.env.AGY_BRIDGE_TOKEN,
+            process.env.CODEX_BRIDGE_URL,
+            process.env.CODEX_BRIDGE_TOKEN,
+          ]
+        : []),
     ]),
   };
 }

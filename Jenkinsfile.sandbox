@@ -27,7 +27,7 @@
 // Use the same interpolation inputs for config and up, including in the rollback shell.
 def composeShell = '''
   set +x
-  unset IMT_FUNDING_MODE IMT_INHOUSE_PROJECTS IMT_AGY_PROJECTS IMT_AI_SUSPENDED AGY_BRIDGE_URL AGY_BRIDGE_TOKEN INNOVISTA_ORIGIN IMAGE_TAG
+  unset IMT_FUNDING_MODE IMT_INHOUSE_PROJECTS IMT_AGY_PROJECTS IMT_AI_SUSPENDED AGY_BRIDGE_URL AGY_BRIDGE_TOKEN CODEX_BRIDGE_URL CODEX_BRIDGE_TOKEN INNOVISTA_ORIGIN IMAGE_TAG
 
   compose() {
     # Even a syntax error can quote a secret from the credential file.
@@ -72,6 +72,14 @@ def composeShell = '''
         if ((bridgeUrl === "") !== (bridgeToken === "")) process.exit(13);
         if (bridgeUrl !== "" && bridgeUrl !== "http://imt-agy:8790") process.exit(13);
         if (bridgeToken !== "" && !/^[0-9a-fA-F]{64}$/.test(bridgeToken)) process.exit(13);
+        if (env.CODEX_BRIDGE_URL != null && typeof env.CODEX_BRIDGE_URL !== "string") process.exit(13);
+        if (env.CODEX_BRIDGE_TOKEN != null && typeof env.CODEX_BRIDGE_TOKEN !== "string") process.exit(13);
+        const codexUrl = env.CODEX_BRIDGE_URL ?? "";
+        const codexToken = env.CODEX_BRIDGE_TOKEN ?? "";
+        if ((codexUrl === "") !== (codexToken === "")) process.exit(13);
+        if (codexUrl !== "" && codexUrl !== "http://imt-codex:8790") process.exit(13);
+        if (codexToken !== "" && !/^[0-9a-fA-F]{64}$/.test(codexToken)) process.exit(13);
+        if (codexToken !== "" && codexToken.toLowerCase() === bridgeToken.toLowerCase()) process.exit(13);
       ' "https://${DOMAIN}" "${REPO_REF}:sandbox-${expected_tag}" "$strict_required" >/dev/null 2>&1
   )
 '''
@@ -177,7 +185,7 @@ pipeline {
                   echo "FATAL: Rendered sandbox image does not match the build tag."
                   exit 1
                 elif [ "$rc" -eq 13 ]; then
-                  echo "FATAL: imt-sandbox-env failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters)."
+                  echo "FATAL: imt-sandbox-env failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters; the same rule applies to CODEX_BRIDGE_URL=http://imt-codex:8790 and CODEX_BRIDGE_TOKEN, which must differ from the agy token)."
                   exit 1
                 elif [ "$rc" -ne 0 ]; then
                   echo "FATAL: Could not render or validate the sandbox Compose configuration."
@@ -269,7 +277,7 @@ pipeline {
                     echo "ALERT: Skipped sandbox rollback because the rendered image does not match the previous tag. Manual intervention required."
                     exit 0
                   elif [ "$rc" -eq 13 ]; then
-                    echo "ALERT: Refused automatic rollback for sandbox because .env.rollback failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters). Skipped rollback; manual intervention required."
+                    echo "ALERT: Refused automatic rollback for sandbox because .env.rollback failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters; the same rule applies to CODEX_BRIDGE_URL=http://imt-codex:8790 and CODEX_BRIDGE_TOKEN, which must differ from the agy token). Skipped rollback; manual intervention required."
                     exit 0
                   elif [ "$rc" -ne 0 ]; then
                     echo "ALERT: Could not render or validate the sandbox Compose configuration. Skipped rollback. Manual intervention required."

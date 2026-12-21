@@ -5,7 +5,7 @@ import {
   guardDispatch,
   type DispatchContext,
 } from './ai-dispatch';
-import { agyBridge } from './funding';
+import { agyBridge, type BridgeRoute } from './funding';
 
 const unreachable = () => new AiUnavailable('unreachable');
 type Reply = { status: number; body: Record<string, unknown> };
@@ -17,8 +17,9 @@ export async function bridgeRequest(
   payload?: string,
   ctx?: DispatchContext,
   signal?: AbortSignal,
+  route?: BridgeRoute | null,
 ): Promise<Reply> {
-  const bridge = agyBridge();
+  const bridge = route === undefined ? agyBridge() : route;
   if (!bridge || (path !== '/health' && ctx?.funding !== 'agy')) throw unreachable();
   if (ctx) guardDispatch(ctx.db, ctx);
   const jobSignal = ctx?.jobToken?.signal;

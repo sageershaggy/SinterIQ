@@ -41,18 +41,27 @@ export function isInHouse(project: ProjectIdentity): boolean {
 }
 
 // Only the private compose service or a local test server may receive the bearer.
-export function agyBridge() {
-  const raw = process.env.AGY_BRIDGE_URL?.trim();
-  const token = process.env.AGY_BRIDGE_TOKEN?.trim();
+export type BridgeRoute = { origin: string; token: string; engine: 'agy' | 'codex' };
+function readBridge(engine: 'agy' | 'codex'): BridgeRoute | null {
+  const prefix = engine === 'agy' ? 'AGY' : 'CODEX';
+  const raw = process.env[prefix + '_BRIDGE_URL']?.trim();
+  const token = process.env[prefix + '_BRIDGE_TOKEN']?.trim();
   if (!raw || !token || !URL.canParse(raw)) return null;
   const url = new URL(raw);
   if (
     url.protocol !== 'http:' ||
     url.href !== url.origin + '/' ||
-    !['imt-agy', 'localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    !['imt-' + engine, 'localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   )
     return null;
-  return { origin: url.origin, token };
+  return { origin: url.origin, token, engine };
+}
+export function agyBridge() {
+  return readBridge('agy');
+}
+// Codex (ChatGPT sign-in) bridge: same protocol, used when agy refuses a job.
+export function codexBridge() {
+  return readBridge('codex');
 }
 
 const warned = new Set<string>();
@@ -70,7 +79,7 @@ export function agyGranted(project: ProjectIdentity): boolean {
     }
     if (!uid || !inHouse.has(uid)) return false;
   }
-  return !!uid && grants.has(uid) && !!agyBridge();
+  return !!uid && grants.has(uid) && (!!agyBridge() || !!codexBridge());
 }
 
 /** Default AI source for a project before any per-project setting is saved. */

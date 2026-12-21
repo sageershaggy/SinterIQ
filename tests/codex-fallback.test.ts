@@ -1,0 +1,150 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer, type ServerResponse } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { createApp } from '../server/app';
+import { now } from '../server/database';
+import { generateData } from '../server/ai';
+import { AiUnavailable, jobToken } from '../server/ai-dispatch';
+import { meteredGenerate } from '../server/ai-cost';
+import { projectConfig } from '../server/ai-task-config';
+import { agyGranted } from '../server/funding';
+import { qualificationFormat } from '../server/qualification-format';
+import { saveProjectAi } from '../server/project-ai';
+
+const op = 'qualification';
+const agyToken = 'bc'.repeat(32);
+const codexToken = 'cd'.repeat(32);
+const lease = 'ab'.repeat(32);
+const usage = { input: 40, output: 12, thinking: 5, cache_read: 9 };
+const format = qualificationFormat(['rule'], ['exclude']);
+const options = { op, qualificationFormat: format } as const;
+const reply = (res: ServerResponse, body: unknown, status = 200) =>
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+
+type Fake = { lease: (res: ServerResponse) => void; run: (res: ServerResponse) => void };
+async function bridge(t: TestContext, name: string, calls: string[], model: string) {
+  const fake: Fake = {
+    lease: (res) => reply(res, { lease, expiresAt: new Date(Date.now() + 20000).toISOString() }),
+    run: (res) => reply(res, { data: { from: name }, text: '', model, ms: 5, usage, quota: null }),
+  };
+  const server = createServer(async (req, res) => {
+    for await (const _ of req);
+    calls.push(name + ' ' + req.url + ' ' + req.headers.authorization);
+    if (req.url === '/imt/lease') fake.lease(res);
+    else if (req.url === '/imt/run') fake.run(res);
+    else reply(res, { healthy: true, auth: 'signed_in', quota: null });
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  return { fake, url: 'http://127.0.0.1:' + address.port };
+}
+
+async function fixture(t: TestContext, withAgy = true) {
+  const calls: string[] = [];
+  const agy = await bridge(t, 'agy', calls, 'gemini-4-neon-high');
+  const codex = await bridge(t, 'codex', calls, 'gpt-5');
+  if (withAgy) Object.assign(process.env, { AGY_BRIDGE_URL: agy.url, AGY_BRIDGE_TOKEN: agyToken });
+  Object.assign(process.env, { CODEX_BRIDGE_URL: codex.url, CODEX_BRIDGE_TOKEN: codexToken });
+  const dir = mkdtempSync(resolve('.tmp-codex-'));
+  const { db, secrets } = createApp({ dataDir: dir, runJobs: false, fetchText: async () => '' });
+  t.after(() => {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+    for (const key of [
+      'AGY_BRIDGE_URL',
+      'AGY_BRIDGE_TOKEN',
+      'CODEX_BRIDGE_URL',
+      'CODEX_BRIDGE_TOKEN',
+      'IMT_AGY_PROJECTS',
+      'IMT_INHOUSE_PROJECTS',
+      'IMT_FUNDING_MODE',
+    ])
+      delete process.env[key];
+  });
+  db.prepare(
+    "INSERT INTO accounts(id,username,name,role,password_hash,password_set,created_at) VALUES(1,'manager','Manager','admin','unused',1,?)",
+  ).run(now());
+  db.prepare("INSERT INTO projects(id,name,created_at,updated_at) VALUES(1,'Example',?,?)").run(
+    now(),
+    now(),
+  );
+  const uid = String(db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get());
+  Object.assign(process.env, {
+    IMT_FUNDING_MODE: 'strict',
+    IMT_AGY_PROJECTS: uid,
+    IMT_INHOUSE_PROJECTS: uid,
+  });
+  saveProjectAi(
+    db,
+    secrets,
+    1,
+    { source: 'agy', revision: 0, agy_reserve_weekly: 0.3, agy_reserve_5h: 0.18 },
+    { id: 1, name: 'Manager', role: 'admin' },
+  );
+  const config = projectConfig(db, secrets, op, 1, op, jobToken());
+  return { db, config, calls, agy: agy.fake, codex: codex.fake };
+}
+
+test('agy quota refusal hands the same job to the Codex bridge and meters it as a $0 subscription run', async (t) => {
+  const { db, config, calls, agy } = await fixture(t);
+  agy.lease = (res) => reply(res, { error: 'quota_reserved', quota: null }, 429);
+  const metered = meteredGenerate(db, generateData, { feature: op, projectId: 1, op });
+  assert.deepEqual(await metered(config, 'rules', { id: 1 }, options), { from: 'codex' });
+  assert.deepEqual(calls, [
+    'agy /imt/lease Bearer ' + agyToken,
+    'codex /imt/lease Bearer ' + codexToken,
+    'codex /imt/run Bearer ' + codexToken,
+  ]);
+  assert.deepEqual(
+    db.prepare('SELECT provider,model,funding,cost_micros FROM ai_usage_events').get(),
+    { provider: 'agy', model: 'agy/codex-gpt-5', funding: 'agy', cost_micros: 0 },
+  );
+});
+
+test('agy success never touches the Codex bridge', async (t) => {
+  const { config, calls } = await fixture(t);
+  assert.deepEqual(await generateData(config, 'rules', { id: 1 }, options), { from: 'agy' });
+  assert.ok(calls.every((c) => c.startsWith('agy ')));
+});
+
+test('failed agy runs, sign-outs and unreachable agy fall back; cancellation and oversize input do not', async (t) => {
+  const { config, calls, agy } = await fixture(t);
+  for (const [status, error, falls] of [
+    [502, 'agy_failed', true],
+    [503, 'signed_out', true],
+    [503, 'busy', true],
+    [499, 'cancelled', false],
+  ] as const) {
+    calls.length = 0;
+    agy.run = (res) => reply(res, { error, quota: null }, status);
+    const result = generateData(config, 'rules', { id: 1 }, options);
+    if (falls) assert.deepEqual(await result, { from: 'codex' }, error);
+    else await assert.rejects(result, (e: unknown) => e instanceof AiUnavailable && e.code === error);
+    assert.equal(calls.some((c) => c.startsWith('codex ')), falls, error);
+  }
+});
+
+test('when both bridges refuse, the Codex refusal is reported and no paid key is tried', async (t) => {
+  const { config, agy, codex } = await fixture(t);
+  agy.lease = (res) => reply(res, { error: 'quota_reserved', quota: null }, 429);
+  codex.lease = (res) => reply(res, { error: 'quota_exhausted', quota: null }, 429);
+  await assert.rejects(
+    generateData(config, 'rules', { id: 1 }, options),
+    (e: unknown) => e instanceof AiUnavailable && e.code === 'quota_exhausted',
+  );
+});
+
+test('a Codex-only install still grants agy projects and routes to Codex', async (t) => {
+  const { db, config, calls } = await fixture(t, false);
+  const uid = String(db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get());
+  assert.equal(agyGranted({ ai_uid: uid }), true);
+  assert.deepEqual(await generateData(config, 'rules', { id: 1 }, options), { from: 'codex' });
+  assert.ok(calls.every((c) => c.startsWith('codex ')));
+});
