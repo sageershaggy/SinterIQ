@@ -466,6 +466,7 @@ function urlFor(route: Route, id: number, caller: Caller) {
     params.id = String(id);
   if (route.method === 'put' && route.path.endsWith('/templates/:id')) params.id = '3';
   params.taskId = params.commentId = params.viewId = String(owner);
+  params.clientTurnId = 'turn-matrix-' + String(owner);
   if (route.path.startsWith('/api/dna-questions/')) params.id = String(900 + id);
   if (route.path.startsWith('/api/users/')) params.id = '4';
   return route.path
@@ -807,6 +808,7 @@ const salesAccess = methods([
   'POST /assistant/messages/:messageId/feedback',
   'GET /assistant/status',
   'GET /assistant/threads',
+  'GET /assistant/turns/:clientTurnId',
   'DELETE,GET /assistant/threads/:id',
   'GET /calls',
   'GET /campaigns',
@@ -990,6 +992,7 @@ const viewDenied = methods([
 // Probes for missing child records, disabled integrations, workflow prerequisites
 // and invalid input have one specific expected error. New routes default to success.
 const missingRecord = methods([
+  'GET /assistant/turns/:clientTurnId',
   'GET /lead-library/jobs/:id',
   'POST /lead-library/jobs/:id/cancel',
   'POST /lead-library/jobs/:id/add',

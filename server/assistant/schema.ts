@@ -26,6 +26,15 @@ export function installAssistantSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS assistant_messages_thread
       ON assistant_messages(project_id, thread_id, id);
 
+    -- A browser-generated id per question, so a lost reply is fetched, never asked twice.
+    CREATE TABLE IF NOT EXISTS assistant_turns (
+      project_id INTEGER NOT NULL, account_id INTEGER NOT NULL, role TEXT NOT NULL,
+      client_turn_id TEXT NOT NULL, thread_id TEXT NOT NULL, message_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY(project_id, account_id, client_turn_id),
+      FOREIGN KEY(project_id, thread_id) REFERENCES assistant_threads(project_id, id) ON DELETE CASCADE
+    );
+
     -- Workspace usage survives deletion of any project or conversation.
     CREATE TABLE IF NOT EXISTS assistant_budget (
       id TEXT PRIMARY KEY NOT NULL, month TEXT NOT NULL,

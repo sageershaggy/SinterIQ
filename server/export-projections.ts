@@ -174,6 +174,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   account_tokens: 'Single-use account credentials',
   assistant_threads: 'Private assistant conversations',
   assistant_messages: 'Private assistant conversations',
+  assistant_turns: 'Private assistant conversations',
   assistant_actions: 'Private assistant conversations',
   qualification_charges: 'Workspace qualification spend ledger',
   qualification_reservations: 'Outstanding qualification call estimates',

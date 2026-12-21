@@ -150,9 +150,13 @@ export function boundedConverse({ converse, clock }: AssistantDeps): Converse {
   return async (config, request) => {
     const remaining = request.deadline - clock();
     if (remaining <= 0) throw new AiFailure('timeout');
+    if (request.signal?.aborted) throw new AiFailure('cancelled');
     let timer: NodeJS.Timeout | undefined;
+    let stop: (() => void) | undefined;
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new AiFailure('timeout', true)), remaining);
+      stop = () => reject(new AiFailure('cancelled', true));
+      request.signal?.addEventListener('abort', stop, { once: true });
     });
     try {
       return await Promise.race([converse(config, request), timeout]);
@@ -161,6 +165,7 @@ export function boundedConverse({ converse, clock }: AssistantDeps): Converse {
       throw new AiFailure('network', true);
     } finally {
       clearTimeout(timer);
+      if (stop) request.signal?.removeEventListener('abort', stop);
     }
   };
 }

@@ -20,7 +20,7 @@ import { assistantReady, configKey, projectAssistantSettings } from './settings'
 import { observeSelectedSkill } from '../assistant-quality';
 import { pickSkill, systemPrompt } from './skills';
 import { historyFor, linksJson, ownedThread, readThread } from './threads';
-import { runTool, toolSpecs } from './tools';
+import { runTool, toolSpecs, isTool } from './tools';
 import type { ChatMessage, LinkTarget } from './types';
 
 const question = z.strictObject({
@@ -35,7 +35,18 @@ const question = z.strictObject({
     company_id: z.int().positive().nullable(),
   }),
   tz: z.string().max(100),
+  client_turn_id: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
 });
+
+/** Progress for a live (streamed) answer. Tool names only, never arguments or results. */
+export type TurnEvent =
+  | { type: 'ack' }
+  | { type: 'step'; tool: string; state: 'running' | 'done' | 'cached' | 'refused' }
+  | { type: 'thinking'; pass: number };
+export interface TurnLive {
+  signal?: AbortSignal;
+  onEvent?: (event: TurnEvent) => void;
+}
 const locked = 'The assistant is not switched on yet.';
 const refused = '{"error":"Tool limit reached."}';
 const onePlan = '{"error":"One assignment at a time."}';
@@ -58,7 +69,29 @@ export function createTurns(deps: AssistantDeps) {
   const active = new Map<number, number>();
   const busy = (id: number) => [...active.values()].includes(id);
 
-  async function run(projectId: number, user: User, sessionHash: string, body: unknown) {
+  /** The saved answer for a question already answered, or null. */
+  function savedTurn(projectId: number, user: User, clientTurnId: string) {
+    const row = db
+      .prepare(
+        `SELECT thread_id,message_id FROM assistant_turns
+         WHERE project_id=? AND account_id=? AND role=? AND client_turn_id=?`,
+      )
+      .get(projectId, user.id, user.role, clientTurnId) as
+      | { thread_id: string; message_id: number }
+      | undefined;
+    if (!row) return null;
+    const message = readThread(db, projectId, user, row.thread_id, row.message_id + 1, clock)
+      .messages.find((m) => m.id === row.message_id);
+    return message ? { thread_id: row.thread_id, message } : null;
+  }
+
+  async function run(
+    projectId: number,
+    user: User,
+    sessionHash: string,
+    body: unknown,
+    live: TurnLive = {},
+  ) {
     const start = clock();
     const deadline = start + 60_000;
     const { id: accountId, role } = user;
@@ -69,13 +102,25 @@ export function createTurns(deps: AssistantDeps) {
       throw new HttpError(409, locked);
     const config = selected;
     const key = configKey(config);
-    const { thread_id, text, context, tz } = question.parse(body);
+    const { thread_id, text, context, tz, client_turn_id } = question.parse(body);
+    if (client_turn_id) {
+      const saved = savedTurn(projectId, access().user, client_turn_id);
+      if (saved) return saved;
+    }
     const times = (recent.get(accountId) ?? []).filter((time) => time > start - 15 * 60_000);
     if (times.length >= 20) throw new HttpError(429, 'You can send 20 messages in 15 minutes.');
     recent.set(accountId, [...times, start]);
     if (active.has(accountId)) throw new HttpError(409, 'Wait for the current answer.');
     active.set(accountId, projectId);
+    const emit = (event: TurnEvent) => {
+      try {
+        live.onEvent?.(event);
+      } catch {
+        // A closed stream must not break the answer; the signal stops the turn instead.
+      }
+    };
     try {
+      emit({ type: 'ack' });
       const hint = context.company_id;
       const thread = thread_id ? ownedThread(db, projectId, user, thread_id) : null;
       const coachCtx = { db, ...access(), clock };
@@ -109,6 +154,7 @@ export function createTurns(deps: AssistantDeps) {
       if (!coach && !email && !brief) messages.push({ role: 'user', content: text });
 
       function checkTime() {
+        if (live.signal?.aborted) throw new AiFailure('cancelled');
         if (clock() >= deadline) throw new AiFailure('timeout');
       }
       function checkLiveConfig() {
@@ -141,7 +187,14 @@ export function createTurns(deps: AssistantDeps) {
         max_tokens: number,
         prepare: () => { system: string; input: object },
       ) {
-        const initial = { system: '', messages: [], tools: [], max_tokens, deadline };
+        const initial = {
+          system: '',
+          messages: [],
+          tools: [],
+          max_tokens,
+          deadline,
+          signal: live.signal,
+        };
         const reply = await send(config, initial, () => {
           const { system, input } = prepare();
           return {
@@ -234,12 +287,14 @@ export function createTurns(deps: AssistantDeps) {
       for (let pass = 1; !coach && !email && !brief && pass <= 8; pass++) {
         checkTime();
         access();
+        emit({ type: 'thinking', pass });
         const reply = await send(config, {
           system,
           messages,
           tools: pass === 8 ? [] : tools,
           max_tokens: 4000,
           deadline,
+          signal: live.signal,
         });
         checkTime();
         const { tool_calls, provider_data, content } = reply;
@@ -262,6 +317,9 @@ export function createTurns(deps: AssistantDeps) {
           } else if (i < 4) {
             const cacheKey = JSON.stringify([call.name, call.arguments]);
             let output = cache.get(cacheKey);
+            const label = isTool(call.name) ? call.name : 'unknown';
+            if (output) emit({ type: 'step', tool: label, state: 'cached' });
+            else if (cache.size < 12) emit({ type: 'step', tool: label, state: 'running' });
             if (!output && cache.size < 12) {
               output = runTool(
                 {
@@ -287,6 +345,7 @@ export function createTurns(deps: AssistantDeps) {
               );
               cache.set(cacheKey, output);
               if (tools.some((tool) => tool.name === call.name)) names.push(call.name);
+              emit({ type: 'step', tool: label, state: 'done' });
             }
             if (output && output.content.length <= remaining) {
               result = output.content;
@@ -351,6 +410,12 @@ export function createTurns(deps: AssistantDeps) {
             linksJson(linksFor(answer, read)),
             at,
           );
+          if (client_turn_id)
+            db.prepare(
+              `INSERT INTO assistant_turns
+               (project_id,account_id,role,client_turn_id,thread_id,message_id,created_at)
+               VALUES(?,?,?,?,?,?,?)`,
+            ).run(projectId, accountId, role, client_turn_id, id, Number(lastInsertRowid), at);
           if (plan) {
             const messageId = Number(lastInsertRowid);
             saveAction(db, { projectId, threadId: id, messageId, accountId }, plan, clock);
@@ -366,5 +431,5 @@ export function createTurns(deps: AssistantDeps) {
     }
   }
 
-  return { run, busy, active };
+  return { run, busy, active, savedTurn };
 }

@@ -283,6 +283,7 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'GET', path: '/assistant/threads', pattern: /^\/assistant\/threads$/i },
   { method: 'GET', path: '/assistant/threads/:id', pattern: threadPath },
   { method: 'DELETE', path: '/assistant/threads/:id', pattern: threadPath },
+  { method: 'GET', path: '/assistant/turns/:clientTurnId', pattern: /^\/assistant\/turns\/[A-Za-z0-9-]{8,64}$/ },
   { method: 'POST', path: '/assistant/messages', pattern: /^\/assistant\/messages$/i },
   {
     method: 'POST',

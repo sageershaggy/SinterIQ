@@ -1,4 +1,5 @@
-import type { Express, Request } from 'express';
+import type { Express, Request, Response } from 'express';
+import { z } from 'zod';
 import type { AiConfig } from '../ai';
 import { adminOnly } from '../auth';
 import type { DB } from '../database';
@@ -161,8 +162,73 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     deleteThread(db, project.id, req.user, req.params.id);
     res.json({ ok: true });
   });
+  // A question whose live reply was lost: fetch the saved answer instead of asking again.
+  app.get('/api/projects/:projectId/assistant/turns/:clientTurnId', (req, res) => {
+    const project = assistantProject(req);
+    const id = String(req.params.clientTurnId);
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) throw new HttpError(400, 'Invalid question id.');
+    const saved = turns.savedTurn(project.id, req.user, id);
+    if (saved) return void res.json(saved);
+    if (turns.active.get(req.user.id) === project.id) return void res.status(202).json({ pending: true });
+    res.status(404).json({ error: 'This question has no saved answer. Ask again.' });
+  });
+  /**
+   * The live form of the message route: Server-Sent Events with ack, thinking and step progress,
+   * then one final event carrying exactly the JSON body of the plain route. Closing the
+   * connection stops the turn. The outcome is left in res.locals for the quality observer.
+   */
+  async function streamTurn(req: Request, res: Response, projectId: number) {
+    const controller = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+    res.status(200).set({
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'X-Accel-Buffering': 'no',
+    });
+    res.flushHeaders();
+    const write = (event: string, data: unknown) => {
+      if (!res.writableEnded && !res.destroyed)
+        res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    };
+    let outcome: { status: number; payload: Record<string, unknown> };
+    try {
+      const result = await turns.run(projectId, req.user, req.sessionHash, req.body, {
+        signal: controller.signal,
+        onEvent: (event) => write(event.type, event),
+      });
+      outcome = { status: 200, payload: result as unknown as Record<string, unknown> };
+      write('final', result);
+    } catch (error) {
+      if (error instanceof AiFailure && error.kind === 'cancelled')
+        outcome = { status: 499, payload: { error: 'The answer was stopped.' } };
+      else if (error instanceof AiFailure)
+        outcome = {
+          status: 502,
+          payload: {
+            error: 'The assistant could not answer. Your message was not lost. Try again.',
+            ...(req.user.role === 'admin' ? { kind: error.kind } : {}),
+          },
+        };
+      else if (error instanceof HttpError)
+        outcome = { status: error.status, payload: { error: error.message } };
+      else if (error instanceof z.ZodError)
+        outcome = { status: 400, payload: { error: 'Invalid request.' } };
+      else {
+        console.error('[assistant] Live answer failed:', (error as Error)?.name || 'UnknownError');
+        outcome = { status: 500, payload: { error: 'The request could not be completed. Please retry.' } };
+      }
+      write(outcome.status === 499 ? 'cancelled' : 'error', { status: outcome.status, ...outcome.payload });
+    }
+    res.locals.assistantOutcome = outcome;
+    res.end();
+  }
+
   app.post('/api/projects/:projectId/assistant/messages', async (req, res) => {
     const project = assistantProject(req);
+    if (String(req.headers.accept ?? '').includes('text/event-stream'))
+      return void (await streamTurn(req, res, project.id));
     try {
       res.json(await turns.run(project.id, req.user, req.sessionHash, req.body));
     } catch (error) {

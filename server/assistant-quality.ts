@@ -689,10 +689,10 @@ export function installAssistantQuality(
     let recorded = false;
     const originalJson = res.json.bind(res);
 
-    res.json = ((payload: unknown) => {
+    const record = (statusCode: number, payload: unknown) => {
       if (!recorded) {
         recorded = true;
-        const status = res.statusCode || 200;
+        const status = statusCode || 200;
         const elapsedClock = clock() - startedClock;
         const elapsedPerf = Math.round(performance.now() - startedPerf);
         const durationMs = Math.max(0, elapsedClock > 0 ? Math.round(elapsedClock) : elapsedPerf);
@@ -737,8 +737,16 @@ export function installAssistantQuality(
           });
         }
       }
+    };
+    res.json = ((payload: unknown) => {
+      record(res.statusCode, payload);
       return originalJson(payload);
     }) as typeof res.json;
+    // A live (streamed) answer never calls res.json; its route leaves the outcome here.
+    res.on('finish', () => {
+      const outcome = res.locals.assistantOutcome as { status: number; payload: unknown } | undefined;
+      if (outcome) record(outcome.status, outcome.payload);
+    });
 
     turnObservation.run(observation, () => next());
   });

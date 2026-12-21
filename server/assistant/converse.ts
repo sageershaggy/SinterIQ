@@ -15,6 +15,8 @@ export interface ConverseRequest {
   deadline: number;
   /** Set for the retry and subsequent calls after OpenAI refused tools with reasoning on. */
   reasoning_off?: boolean;
+  /** Aborted when the person presses Stop or leaves; never serialised to the provider. */
+  signal?: AbortSignal;
 }
 export interface ConverseReply {
   content: string;
@@ -32,6 +34,7 @@ const messages = {
   timeout: 'The AI request timed out.',
   reply: 'The AI provider returned an incomplete or invalid reply.',
   network: 'Could not reach the AI provider.',
+  cancelled: 'The answer was stopped.',
   tools:
     'The selected AI model cannot use Assistant tools. Choose another model for Assistant chat.',
 };
@@ -240,9 +243,11 @@ async function post(
       followRedirects: false,
       ...dispatchRequestOptions(contextOf(config), request.deadline),
       timeout: 60_000,
+      ...(request.signal ? { signal: request.signal } : {}),
     });
   } catch (error) {
     if (error instanceof AiUnavailable) throw error;
+    if (request.signal?.aborted) throw new AiFailure('cancelled', !(error instanceof UnsentTimeout));
     const timedOut =
       (error instanceof HttpError && error.status === 504) ||
       (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||
