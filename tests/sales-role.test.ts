@@ -1317,7 +1317,13 @@ test('12. self-updating router walk: every project route outside the allowlist a
         .slice('/api'.length)
         .replace(':projectId', String(p1.id))
         .replace(/:[A-Za-z0-9_]+/g, '1');
-      const res = await sales.call(entry.method, url, entry.method === 'get' ? undefined : {});
+      let res = await sales.call(entry.method, url, entry.method === 'get' ? undefined : {});
+      // The walk covers more routes than the per-minute API limit: wait out the window once.
+      if (res.status === 429) {
+        const reset = Number(/t=(\d+)/.exec(String(res.headers['ratelimit'] ?? ''))?.[1] ?? 60);
+        await new Promise((resolve) => setTimeout(resolve, (reset + 1) * 1000));
+        res = await sales.call(entry.method, url, entry.method === 'get' ? undefined : {});
+      }
       assert.equal(
         res.status,
         403,

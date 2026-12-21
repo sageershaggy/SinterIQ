@@ -328,6 +328,8 @@ test('F: Start my day includes overdue + due later today tasks in order, links t
   // Now = 2026-12-17 08:00 UTC (12:00 Asia/Dubai)
   const f = await setupWorkspace(t, '2026-12-17T08:00:00.000Z');
   const bda = await f.addMember('Sam BDA', 'tasks-bda', 'researcher', [f.project.id]);
+  // Only people the Manager allows may use the Assistant (Start my day included).
+  f.db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members');
 
   // 1. Overdue task (yesterday)
   await bda
