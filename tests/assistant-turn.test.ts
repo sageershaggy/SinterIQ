@@ -998,8 +998,10 @@ test('task cards check ownership, keep titles out of results and undo create or 
 
 test('personal tasks require an explicit number and a current version', async (t) => {
   const { db, propose, settle } = changes(t);
-  db.prepare(`INSERT INTO tasks(project_id,owner_id,title,created_by_id,created_by,created_at,updated_at)
-      VALUES(1,2,'Private task',2,'BDA',?,?)`).run(at, at);
+  db.prepare(
+    `INSERT INTO tasks(project_id,owner_id,title,created_by_id,created_by,created_at,updated_at)
+      VALUES(1,2,'Private task',2,'BDA',?,?)`,
+  ).run(at, at);
   const task = { task_id: 1 };
   assert.equal(await propose('task_done', task, 2, 'Complete task 11'), null);
   const a = await propose('task_done', task, 2, 'Complete task #1');
@@ -1032,11 +1034,29 @@ test('company edits preserve hidden contacts and unrelated details through confi
     services: 'Repairs',
   };
   assert.equal(
-    await propose('company_update', { ...fields, contact_email: 'evil@example.org' }),
+    await propose(
+      'company_update',
+      { ...fields, contact_email: 'evil@example.org' },
+      2,
+      'Update the website, industry, city, country, size and services',
+    ),
     null,
   );
-  assert.equal(await propose('company_update', fields, 3), null);
-  const a = await propose('company_update', fields);
+  assert.equal(
+    await propose(
+      'company_update',
+      fields,
+      3,
+      'Update the website, industry, city, country, size and services',
+    ),
+    null,
+  );
+  const a = await propose(
+    'company_update',
+    fields,
+    2,
+    'Update the website, industry, city, country, size and services',
+  );
   assert.deepEqual(read(), before);
   await settle(a.id, 2, { notes: 'extra' }).expect(400);
   await settle(a.id).expect(200);
@@ -1052,7 +1072,12 @@ test('company edits preserve hidden contacts and unrelated details through confi
   });
   await settle(a.id, 2, {}, 'undo').expect(200);
   assert.deepEqual(read(), { ...before, revision: 3 });
-  const b = await propose('company_update', fields);
+  const b = await propose(
+    'company_update',
+    fields,
+    2,
+    'Update the website, industry, city, country, size and services',
+  );
   db.exec('UPDATE leads SET revision=revision+1 WHERE project_id=1');
   await settle(b.id).expect(409);
   assert.doesNotMatch(

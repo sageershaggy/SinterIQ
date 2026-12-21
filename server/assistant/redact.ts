@@ -22,6 +22,21 @@ const secretPatterns: Array<[RegExp, string]> = [
   ],
 ];
 
+const emailPattern = secretPatterns.findIndex(([pattern]) => pattern.source.includes('%40'));
+
+/**
+ * Secrets only (keys, tokens, IMT one-time links, tokened URLs), for every text sent to an engine.
+ * Contact details are left alone here so the owner-approved inputs (the reply being answered, call
+ * briefs) still reach it as approved.
+ */
+export function redactSecrets(value: string): string {
+  let out = value;
+  secretPatterns.forEach(([pattern, replacement], i) => {
+    if (i !== emailPattern) out = out.replace(pattern, replacement);
+  });
+  return out;
+}
+
 // Contact details in free text. Never applied inside a link, so citation pages stay intact.
 const contactPatterns: Array<[RegExp, string]> = [
   [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[hidden email]'],

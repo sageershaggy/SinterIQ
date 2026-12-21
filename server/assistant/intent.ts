@@ -71,7 +71,11 @@ const inside =
  */
 export function asksForSearch(text: string) {
   if (inside.test(text)) return false;
-  if (/\b(?:discover|prospect|source)\b|\bexternal(?:ly)?\s+search\b|\bsearch\s+(?:the\s+)?(?:web|internet|online|outside)\b/i.test(text))
+  if (
+    /\b(?:discover|prospect|source)\b|\bexternal(?:ly)?\s+search\b|\bsearch\s+(?:the\s+)?(?:web|internet|online|outside)\b/i.test(
+      text,
+    )
+  )
     return true;
   if (!/\b(?:find|search\s+for|look\s+for|get\s+me|suggest|research)\b/i.test(text)) return false;
   return /\b(?:new|more|other|similar|lookalike)\s+(?:\w+\s+)?(?:companies|leads|prospects|businesses|firms|customers|clients)\b|\blike\s+this\b|\b(?:companies|businesses|firms|manufacturers|suppliers|distributors|dealers|makers|producers|vendors|wholesalers|retailers|exporters|importers|clinics|hospitals|schools|hotels|restaurants|agencies|factories|contractors|installers|stores|shops)\b/i.test(
@@ -99,7 +103,13 @@ export function scopeRefusal(
     return 'Change one company at a time unless the person asked for several in this message.';
   const typed = typedCompanyIds(intent.text);
   for (const id of ids) {
-    if (id === intent.companyId || intent.seenIds.has(id) || typed.has(id)) continue;
+    // When the person typed company numbers, only those count: "reopen company 1" never reaches the
+    // open company 2 or a company linked earlier.
+    if (typed.size) {
+      if (typed.has(id)) continue;
+      return 'Use only the companies the person named in this message.';
+    }
+    if (id === intent.companyId || intent.seenIds.has(id)) continue;
     // A company looked up during this turn may be the one company the person described, unless
     // the person named a different one.
     // With a company open, "this company" means that one: a lookup never redirects the change.
@@ -112,13 +122,16 @@ export function scopeRefusal(
 function named(text: string, noun: string) {
   const ids = new Set<number>();
   const clean = withoutOtherNumbers(text);
-  for (const match of clean.matchAll(new RegExp(`\\b${noun}s?\\s*(?:no\\.?|number)?\\s*#?(\\d+)`, 'gi')))
+  for (const match of clean.matchAll(
+    new RegExp(`\\b${noun}s?\\s*(?:no\\.?|number)?\\s*#?(\\d+)`, 'gi'),
+  ))
     ids.add(Number(match[1]));
   return ids;
 }
 
 // Questions about a campaign or sequence are not requests to change it.
-const question = /^\s*(?:when|what|how|why|who|which|did|does|do|is|was|has|have|can\s+you\s+tell)\b/i;
+const question =
+  /^\s*(?:when|what|how|why|who|which|did|does|do|is|was|has|have|can\s+you\s+tell)\b/i;
 
 function target(text: string, noun: string, id: number, name: string | undefined) {
   const ids = named(text, noun);
@@ -156,6 +169,36 @@ export function sequenceRefusal(text: string, sequenceId: number, name?: string)
   if (!target(text, 'sequence', sequenceId, name))
     return 'Use the sequence the person named by its name or number.';
   return null;
+}
+
+// The person's message must ask for this kind of change. Without it, an instruction planted in a
+// website, reply or note cannot turn a harmless question into a card.
+const operations: Record<string, RegExp[]> = {
+  propose_company_update: [
+    /\b(update|set|change|correct|fix|edit|add|replace|put)\b/i,
+    /\b(website|site|url|domain|industry|sector|city|town|country|location|size|employees?|headcount|staff|services?)\b/i,
+  ],
+  propose_task_create: [/\b(task|tasks|to-?do|remind(er)?|follow[- ]?up)\b/i],
+  propose_task_done: [
+    /\b(task|tasks|to-?do)\b/i,
+    /\b(done|complete[ds]?|finish(ed)?|tick(ed)?|close[ds]?|check(ed)?\s+off)\b/i,
+  ],
+  propose_sequence_pause: [/\bsequences?\b/i, /\b(pause|hold|stop|suspend)\b/i],
+  propose_sequence_resume: [/\bsequences?\b/i, /\b(resume|restart|continue|unpause|reactivate)\b/i],
+};
+
+export function operationRefusal(tool: string, text: string): string | null {
+  const needed = operations[tool];
+  if (!needed || (!question.test(text) && needed.every((pattern) => pattern.test(text))))
+    return null;
+  return 'Prepare this change only when the person asked for it in this message.';
+}
+
+/** Sequence pause and resume need the sequence's number or name in the message. */
+export function namedSequenceRefusal(text: string, sequenceId: number, name?: string) {
+  return target(text, 'sequence', sequenceId, name)
+    ? null
+    : 'Use the sequence the person named by its name or number.';
 }
 
 /** Companies linked in the last answers of this thread. */

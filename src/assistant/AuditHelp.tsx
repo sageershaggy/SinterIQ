@@ -29,7 +29,7 @@ export function AuditHelp() {
             </p>
             <p>
               Save a daily limit for each person. It starts at 300 tool runs and resets at midnight
-              in the project’s time zone. Cached results count too.
+              UTC (5:30 am in India). Cached results count too.
             </p>
           </div>
           <div className="ui-page-help-block">

@@ -9,13 +9,14 @@ import {
   asksForResearch,
   asksForSearch,
   campaignRefusal,
+  operationRefusal,
   scopeRefusal,
   asksForWholeQueue,
   sequenceRefusal,
   typedCompanyIds,
   threadCompanyIds,
 } from '../server/assistant/intent';
-import { redactResult, redactText } from '../server/assistant/redact';
+import { redactResult, redactSecrets, redactText } from '../server/assistant/redact';
 import { pickSkill } from '../server/assistant/skills';
 import { runTool, toolSpecs, type Result, type ToolContext } from '../server/assistant/tools';
 import { areas } from '../server/assistant/tools/areas';
@@ -137,9 +138,14 @@ test('intent: several companies need bulk words, ids must come from the page or 
   assert.notEqual(scopeRefusal({ ...found, companyId: 5 }, [8]), null);
   assert.match(String(scopeRefusal({ ...found, text: 'give both' }, [8, 9])), /shown in this/);
   // The whole queue needs the person to ask for all of it; "both" is not enough.
-  assert.match(String(scopeRefusal({ ...intent, text: 'assign both' }, [], { wholeQueue: true })), /whole queue/);
+  assert.match(
+    String(scopeRefusal({ ...intent, text: 'assign both' }, [], { wholeQueue: true })),
+    /whole queue/,
+  );
   assert.equal(
-    scopeRefusal({ ...intent, text: 'Share all of the new companies between the BDAs.' }, [], { wholeQueue: true }),
+    scopeRefusal({ ...intent, text: 'Share all of the new companies between the BDAs.' }, [], {
+      wholeQueue: true,
+    }),
     null,
   );
   assert.ok(asksForMany('assign all unassigned companies'));
@@ -285,7 +291,10 @@ test('intent wording: second review cases', () => {
   assert.notEqual(sequenceRefusal('Is company 5 in sequence 2?', 2), null);
   // A company found this turn does not count when the person named a different one.
   assert.notEqual(
-    scopeRefusal({ text: 'give company 5 to Lena', companyId: null, seenIds: none, foundIds: new Set([9]) }, [9]),
+    scopeRefusal(
+      { text: 'give company 5 to Lena', companyId: null, seenIds: none, foundIds: new Set([9]) },
+      [9],
+    ),
     null,
   );
   assert.equal(
@@ -295,4 +304,47 @@ test('intent wording: second review cases', () => {
   assert.ok(!redactText('mailto:ana@x.com').includes('ana@'));
   assert.equal(redactText('call 9876543210.'), 'call [hidden phone].');
   assert.equal(redactText('12 345 678 USD'), '12 345 678 USD');
+});
+
+test('final review: typed companies win, new cards need the operation, secrets never reach an engine', () => {
+  const none = new Set<number>();
+  // "reopen company 1" never reaches the open company 2 or company 3 shown earlier.
+  const typed = { text: 'reopen company 1', companyId: 2, seenIds: new Set([3]) };
+  assert.equal(scopeRefusal(typed, [1]), null);
+  assert.notEqual(scopeRefusal(typed, [2]), null);
+  assert.notEqual(scopeRefusal(typed, [3]), null);
+  // A harmless question cannot become a company update, task or sequence change.
+  for (const tool of [
+    'propose_company_update',
+    'propose_task_create',
+    'propose_task_done',
+    'propose_sequence_pause',
+    'propose_sequence_resume',
+  ])
+    assert.notEqual(
+      operationRefusal(tool, 'Summarise recent activity for this company'),
+      null,
+      tool,
+    );
+  assert.equal(operationRefusal('propose_company_update', 'Set the website to acme.example'), null);
+  assert.equal(operationRefusal('propose_task_create', 'Add a task: send the brochure'), null);
+  assert.equal(operationRefusal('propose_task_done', 'Mark task 12 done'), null);
+  assert.equal(
+    operationRefusal('propose_sequence_pause', 'Pause this company in sequence 4'),
+    null,
+  );
+  assert.equal(
+    operationRefusal('propose_sequence_resume', 'Resume sequence 4 for this company'),
+    null,
+  );
+  assert.notEqual(operationRefusal('propose_sequence_resume', 'Did sequence 4 resume?'), null);
+  // Existing tools are unchanged by the operation check.
+  assert.equal(operationRefusal('propose_stage', 'anything'), null);
+  // Secrets are screened from every engine input; contact details in approved inputs stay.
+  const doc =
+    'Key sk-proj-AbCd1234EfGh5678IjKl, reply to ana@example.com, reset https://x.io/r?token=abc';
+  const out = redactSecrets(doc);
+  assert.doesNotMatch(out, /sk-proj|token=abc/);
+  assert.match(out, /ana@example\.com/);
+  void none;
 });

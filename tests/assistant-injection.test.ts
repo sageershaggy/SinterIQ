@@ -133,7 +133,7 @@ test('ordinary chat sees counts and activity, never instructions from replies, t
     assert.ok(!wire.includes(mail) && !wire.includes(note));
   }
   for (const result of [assignment, reopening])
-    assert.match(result.error, /shown in this conversation/);
+    assert.match(result.error, /shown in this conversation|named in this message/);
   assert.equal(body.message.action, null);
   unchanged();
 });
@@ -193,7 +193,7 @@ test('a request for one company permits one card, even when a lookup finds other
   ).expect(200);
   const [found, wrong, valid, extra] = results();
   assert.ok(found.companies.some((row: { id: number }) => row.id === 3));
-  assert.match(wrong.error, /shown in this conversation/);
+  assert.match(wrong.error, /shown in this conversation|named in this message/);
   assert.equal(valid.confirmation_required, true);
   assert.match(extra.error, /One proposed change/);
   assert.equal(body.message.action.kind, 'next_step');

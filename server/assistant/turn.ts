@@ -24,7 +24,7 @@ import { pickSkill, systemPrompt } from './skills';
 import { historyFor, linksJson, ownedThread, readThread } from './threads';
 import { runTool, toolSpecs, isKnownTool } from './tools';
 import { threadCompanyIds } from './intent';
-import { redactResult } from './redact';
+import { redactResult, redactSecrets } from './redact';
 import { toolsEnabled, type GuardCode } from './guard';
 import { reserveToolRun } from './limits';
 import { attachPlan, newTurnId, recordToolEvent } from './audit';
@@ -255,16 +255,27 @@ export function createTurns(deps: AssistantDeps) {
           onEvent: emit,
         });
       const metered = meteredConverse(db, base, { projectId, actor: user.name, clock, beforeSend });
+      // Every text sent to an engine, on every route, passes the secret screen first.
+      const screen = (request: Parameters<typeof metered>[1]): typeof request => ({
+        ...request,
+        system: redactSecrets(request.system),
+        messages: request.messages.map((m) =>
+          typeof m.content === 'string' ? { ...m, content: redactSecrets(m.content) } : m,
+        ),
+      });
       const send = (
         current: typeof config,
-        request: Parameters<typeof metered>[1],
-        prepare?: Parameters<typeof metered>[2],
-      ) =>
-        liveSession
+        initial: Parameters<typeof metered>[1],
+        rebuild?: Parameters<typeof metered>[2],
+      ) => {
+        const request = screen(initial);
+        const prepare = rebuild && (() => screen(rebuild()));
+        return liveSession
           ? liveSession.send(current, request, prepare)
           : current.provider === 'agy'
             ? Promise.reject(new HttpError(409, locked))
             : metered(current, request, prepare);
+      };
 
       const changed = () => new HttpError(409, 'The request changed. Ask again.');
       // Only serialize isolated inputs after admission. Use the same refreshed

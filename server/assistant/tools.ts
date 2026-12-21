@@ -29,6 +29,8 @@ import {
   asksForResearch,
   asksForSearch,
   campaignRefusal,
+  namedSequenceRefusal,
+  operationRefusal,
   scopeRefusal,
   sequenceRefusal,
 } from './intent';
@@ -413,6 +415,15 @@ function intentOf(ctx: ToolContext) {
 function target(ctx: ToolContext, id?: number) {
   return [id ?? ctx.companyId ?? 0];
 }
+// An unknown sequence is a refusal for the model, never an error that ends the chat.
+function sequenceName(ctx: ToolContext, id: number): string | undefined {
+  try {
+    return ctx.funnels?.getFunnel(ctx.project.id, id)?.name;
+  } catch (error) {
+    if (error instanceof HttpError) return undefined;
+    throw error;
+  }
+}
 const enrollment = {
   ...one,
   sequence_id: z.int().positive(),
@@ -457,15 +468,29 @@ const tools = {
   propose_sequence_pause: tool(
     'Pause one company in a sequence. Optional until is a future date.',
     z.strictObject({ ...enrollment, until: z.iso.date().optional() }),
-    (ctx, { company_id, ...args }) =>
-      proposal(ctx, { kind: 'sequence_pause', ...args }, target(ctx, company_id)),
+    (ctx, { company_id, ...args }) => {
+      const refusal = namedSequenceRefusal(
+        ctx.text,
+        args.sequence_id,
+        sequenceName(ctx, args.sequence_id),
+      );
+      if (refusal) return refuse(refusal);
+      return proposal(ctx, { kind: 'sequence_pause', ...args }, target(ctx, company_id));
+    },
     ['admin', 'researcher'],
   ),
   propose_sequence_resume: tool(
     'Resume one paused company in a sequence.',
     z.strictObject(enrollment),
-    (ctx, { company_id, ...args }) =>
-      proposal(ctx, { kind: 'sequence_resume', ...args }, target(ctx, company_id)),
+    (ctx, { company_id, ...args }) => {
+      const refusal = namedSequenceRefusal(
+        ctx.text,
+        args.sequence_id,
+        sequenceName(ctx, args.sequence_id),
+      );
+      if (refusal) return refuse(refusal);
+      return proposal(ctx, { kind: 'sequence_resume', ...args }, target(ctx, company_id));
+    },
     ['admin', 'researcher'],
   ),
   propose_find_companies: companyTool('find_companies'),
@@ -517,8 +542,11 @@ const tools = {
     'Prepare enrollment in a sequence. The card explains skips.',
     z.strictObject({ ...many, sequence_id: z.int().positive() }),
     (ctx, args) => {
-      const name = ctx.funnels?.getFunnel(ctx.project.id, args.sequence_id)?.name;
-      const refusal = sequenceRefusal(ctx.text, args.sequence_id, name);
+      const refusal = sequenceRefusal(
+        ctx.text,
+        args.sequence_id,
+        sequenceName(ctx, args.sequence_id),
+      );
       if (refusal) return refuse(refusal);
       return proposal(ctx, { kind: 'sequence', sequence_id: args.sequence_id }, args.company_ids);
     },
@@ -682,5 +710,7 @@ export function runTool(
     return refuse(bulkError(ids.length));
   const paid = paidRefusal(ctx, name, args);
   if (paid) return refuse(paid);
+  const operation = operationRefusal(name, ctx.text);
+  if (operation) return refuse(operation);
   return tools[name as keyof typeof tools].execute(ctx, args);
 }

@@ -356,7 +356,13 @@ test('new proposals enforce role and company scope and refuse oversize requests 
   const run = (tool: string, args: object, user = bda) =>
     JSON.parse(
       runTool(
-        { ...ctx, user, companyId: 1, text: 'Please review estimates' },
+        {
+          ...ctx,
+          user,
+          companyId: 1,
+          // Asks for every kind of change, so these checks reach the role and company scope rules.
+          text: 'Add a task to review estimates, mark task 1 done, update the city, and pause or resume sequence 1',
+        },
         pickSkill('leads', 1, user.role),
         'propose_' + tool,
         JSON.stringify(args),
@@ -369,7 +375,7 @@ test('new proposals enforce role and company scope and refuse oversize requests 
   for (const tool of ['sequence_pause', 'sequence_resume', 'company_update']) {
     const args = tool === 'company_update' ? { city: 'Paris' } : { sequence_id: 1 };
     assert.equal(run(tool, args, sales).error, 'Tool not allowed.');
-    assert.match(run(tool, { ...args, company_id: 3 }).error, /open company/);
+    assert.match(run(tool, { ...args, company_id: 3 }).error, /open company|asked for it/);
   }
   assert.match(
     run('task_create', { company_id: 3, title: 'review estimates' }).error,
