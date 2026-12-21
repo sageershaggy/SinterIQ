@@ -8,6 +8,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createApp } from '../server/app';
 import { lastAdminGuard } from '../server/auth';
+import { installLimits } from '../server/limits';
 import type { Generate } from '../server/ai';
 import type { Account, Lead, Project } from '../shared/types';
 
@@ -675,6 +676,90 @@ test('last admin cannot be demoted, revoked or removed', async () => {
     assert.equal((await f.admin('patch', '/users/' + secondId, { active: true })).status, 200);
     assert.equal((await f.admin('delete', '/users/' + secondId)).status, 200);
     assert.throws(() => lastAdminGuard(f.db, 1), /Keep at least one active administrator\./);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('only a Manager can restore a removed account, keeping its password but no projects or companies', async () => {
+  const f = await fixture();
+  try {
+    const project = await f.addProject('Former project');
+    const lead = await f.addLead(project, 'Former company');
+    const member = await f.addResearcher('returning', 'Returning Member', [project.id]);
+    const path = '/users/' + member.id;
+    const restore = path + '/restore';
+    await f.assignment(project, lead, member.id).expect(200);
+    await f.admin('delete', path).expect(200);
+    const all = (await f.admin('get', '/users?include_removed=1')).body as Account[];
+    const removed = all.find((account) => account.id === member.id);
+    assert.ok(removed?.removed_at && Number.isFinite(Date.parse(removed.removed_at)));
+
+    await f.admin('post', '/users/99999/restore').expect(404);
+    await send(f.agent, 'post', restore, '').expect(403);
+    for (const role of ['researcher', 'sales']) {
+      await f
+        .admin('post', '/users', {
+          name: 'Other ' + role,
+          username: role,
+          role,
+          password: researcherPassword,
+        })
+        .expect(201);
+      const { agent, csrf } = await signIn(f.app, role, researcherPassword);
+      await send(agent, 'post', restore, csrf).expect(403);
+    }
+
+    await f.admin('post', restore).expect(200, { ok: true });
+    await f.admin('post', restore).expect(400, { error: 'This account is not removed.' });
+    assert.deepEqual(f.events('account.restored'), [
+      { actor: 'Accounts QA', detail: 'Returning Member restored.' },
+    ]);
+    assert.equal((await member.session.agent.get('/api/auth/me')).body.user, null);
+    const signedIn = await signIn(f.app, member.username, researcherPassword);
+    await signedIn.agent.get('/api/projects').expect(200, []);
+    assert.deepEqual(f.assignedTo(lead), { assigned_to: null, assigned_at: null });
+  } finally {
+    f.dispose();
+  }
+});
+
+test('restore cannot exceed the active account limit', async () => {
+  const f = await fixture();
+  try {
+    const member = await f.addResearcher('former', 'Former Member', []);
+    await f.admin('delete', '/users/' + member.id).expect(200);
+    installLimits(f.db, { seats: 1 });
+    await f.admin('post', '/users/' + member.id + '/restore').expect(409);
+    assert.deepEqual(f.events('account.restored'), []);
+    const users = (await f.admin('get', '/users')).body as Account[];
+    assert.ok(!users.some((account) => account.id === member.id));
+  } finally {
+    f.dispose();
+  }
+});
+
+test('restoring an invitee leaves them invited and allows a fresh link', async () => {
+  const f = await fixture();
+  try {
+    const invited = await f
+      .admin('post', '/users/invite', {
+        name: 'Pending Member',
+        email: 'pending@zengineering.in',
+        role: 'researcher',
+        project_ids: [],
+      })
+      .expect(201);
+    const path = '/users/' + invited.body.id;
+    await f.admin('delete', path).expect(200);
+    await f.admin('post', path + '/restore').expect(200);
+    const users = (await f.admin('get', '/users')).body as Account[];
+    const member = users.find((account) => account.id === invited.body.id);
+    assert.equal(member?.status, 'invited');
+    assert.equal(member.link_pending, false);
+    await f.configureSystemEmail();
+    await f.admin('post', path + '/link', { deliver: true }).expect(200);
+    assert.equal(f.mail.at(-1)?.to, member.email);
   } finally {
     f.dispose();
   }

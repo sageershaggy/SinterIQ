@@ -923,7 +923,7 @@ async function assistantChat(route: string, method: string, init?: RequestInit) 
 const routes: Array<[RegExp, (route: string) => unknown]> = [
   [/^\/projects\/\d+\/assistant\/brief(\?.*)?$/, assistantBrief],
   [
-    /^\/users$/,
+    /^\/users(?:\?include_removed=1)?$/,
     () =>
       Object.values(people).map((user) => ({
         ...user,

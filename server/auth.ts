@@ -675,6 +675,7 @@ export function installAuth(
         email: account.email,
         role: account.role,
         status: accountStatus(account),
+        ...(account.removed_at && { removed_at: account.removed_at }),
         project_ids: memberships
           .filter((row) => row.account_id === account.id)
           .map((row) => row.project_id),
@@ -1004,6 +1005,22 @@ export function installAuth(
       audit(db, null, req.user.name, 'account.removed', account.name + ' removed.');
     })();
     res.json({ ok: true, released });
+  });
+  app.post('/api/users/:id/restore', adminOnly, (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    db.transaction(() => {
+      const account = db.prepare('SELECT name,removed_at FROM accounts WHERE id=?').get(id) as
+        | { name: string; removed_at: string | null }
+        | undefined;
+      if (!account) throw new HttpError(404, 'Account not found.');
+      if (account.removed_at === null) throw new HttpError(400, 'This account is not removed.');
+      assertCanAdd(db, 'seats');
+      // Removal leaves membership rows behind. Reactivating them would grant access immediately.
+      db.prepare('DELETE FROM project_members WHERE account_id=?').run(id);
+      db.prepare('UPDATE accounts SET removed_at=NULL,active=1 WHERE id=?').run(id);
+      audit(db, null, req.user.name, 'account.restored', account.name + ' restored.');
+    })();
+    res.json({ ok: true });
   });
   // Manager-only, read-only "View as" display mode stored on the Manager's own session.
   // Never changes req.user or any authorization check; the read-only gate above blocks writes.

@@ -45,6 +45,7 @@ export type AccountStatus = 'invited' | 'active' | 'revoked' | 'removed';
 export interface Account extends User {
   email: string | null;
   status: AccountStatus;
+  removed_at?: string;
   project_ids: number[];
   last_seen_at: string | null;
   link_pending: boolean;

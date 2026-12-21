@@ -89,6 +89,8 @@ const statusBadge: Record<Account['status'], { value: string; label: string }> =
   removed: { value: 'blocked', label: 'Removed' },
 };
 
+const teamUrl = '/users?include_removed=1';
+
 // Keep in-progress edits when following Model prices or changing the related assistant
 // settings. The editors already refresh each other's estimates and readiness after saves.
 function AiEditor({ active, children }: { active: boolean; children: ReactNode }) {
@@ -117,13 +119,13 @@ export default function Settings({
   onWaitingCount?: (count: number) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [accounts, setAccounts] = useState<Account[]>([]),
+  const [allAccounts, setAccounts] = useState<Account[]>([]),
     [archivedProjects, setArchivedProjects] = useState<Project[]>([]),
     [activity30d, setActivity30d] = useState<TeamActivityRow[] | null>(null),
     [inviting, setInviting] = useState(false),
     [assigning, setAssigning] = useState<Account | null>(null),
     [editingEmail, setEditingEmail] = useState<Account | null>(null),
-    [removing, setRemoving] = useState<Account | null>(null),
+    [confirmAccount, setConfirmAccount] = useState<Account | null>(null),
     // Held only until the administrator closes the dialog: the server will not show it again.
     [issued, setIssued] = useState<{ name: string; password: string } | null>(null),
     [copiedLink, setCopiedLink] = useState<{ name: string; link: string } | null>(null);
@@ -140,14 +142,14 @@ export default function Settings({
   });
   const loadUsers = () =>
     Promise.all([
-      api<Account[]>('/users').then(setAccounts),
+      api<Account[]>(teamUrl).then(setAccounts),
       api<TeamActivityRow[]>('/admin/team-activity')
         .then(setActivity30d)
         .catch(() => undefined),
     ]).then(() => undefined);
   useEffect(() => {
     let cancelled = false;
-    (user.role === 'admin' ? api<Account[]>('/users') : Promise.resolve([]))
+    (user.role === 'admin' ? api<Account[]>(teamUrl) : Promise.resolve([]))
       .then((users) => {
         if (!cancelled) setAccounts(users);
       })
@@ -198,6 +200,8 @@ export default function Settings({
   });
   const section = resolveSettingsSection(groups, query);
 
+  const accounts = allAccounts.filter((account) => account.status !== 'removed');
+  const removed = allAccounts.filter((account) => account.status === 'removed');
   const waiting = accounts.filter(
     (account) =>
       account.role !== 'admin' &&
@@ -567,7 +571,7 @@ export default function Settings({
                                 type="button"
                                 className="text-button danger"
                                 disabled={!!busy}
-                                onClick={() => setRemoving(account)}
+                                onClick={() => setConfirmAccount(account)}
                               >
                                 <Trash2 size={14} />
                                 Remove
@@ -582,6 +586,7 @@ export default function Settings({
               </tbody>
             </table>
           </div>
+          <RemovedPeople accounts={removed} disabled={readOnly || !!busy} onRestore={setConfirmAccount} />
         </section>
         <TeamActivity projects={projects} query={query} />
       </>
@@ -978,16 +983,18 @@ export default function Settings({
           />
         </Modal>
       )}
-      {removing && (
-        <Modal title={'Remove ' + removing.name} onClose={() => setRemoving(null)}>
-          <RemoveAccount
-            account={removing}
-            onClose={() => setRemoving(null)}
-            onRemoved={(count) => {
-              const removedName = removing.name;
-              setRemoving(null);
+      {confirmAccount && !readOnly && (
+        <Modal
+          title={(confirmAccount.status === 'removed' ? 'Restore ' : 'Remove ') + confirmAccount.name}
+          onClose={() => setConfirmAccount(null)}
+        >
+          <ConfirmAccountChange
+            account={confirmAccount}
+            onClose={() => setConfirmAccount(null)}
+            onDone={(message) => {
+              setConfirmAccount(null);
               void loadUsers().catch((e) => setError(e.message));
-              notify(removedName + ' was removed.' + released(count));
+              notify(message);
             }}
           />
         </Modal>
@@ -1394,15 +1401,62 @@ function EditEmail({
     </form>
   );
 }
-function RemoveAccount({
+export function RemovedPeople({
+  accounts,
+  disabled,
+  onRestore,
+}: {
+  accounts: Account[];
+  disabled: boolean;
+  onRestore: (account: Account) => void;
+}) {
+  return (
+    <details className="team-removed">
+      <summary>Removed people ({accounts.length})</summary>
+      <div className="team-waiting-list">
+        {accounts.length === 0 && <p className="muted">No removed accounts.</p>}
+        {accounts.map((account) => (
+          <div className="team-waiting-item" key={account.id}>
+            <div>
+              <strong>{account.name}</strong>
+              <small className="muted">
+                {account.email || '@' + account.username}
+                {account.email &&
+                  account.username !== account.email &&
+                  ' (@' + account.username + ')'}
+                {' · '}
+                {roleLabels[account.role]}
+                {account.removed_at && ' · Removed ' + date(account.removed_at)}
+              </small>
+            </div>
+            <ActionWithTip id="settings.member_restore">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={disabled}
+                onClick={() => onRestore(account)}
+              >
+                <RotateCcw size={14} />
+                Restore
+              </button>
+            </ActionWithTip>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+function ConfirmAccountChange({
   account,
   onClose,
-  onRemoved,
+  onDone,
 }: {
   account: Account;
   onClose: () => void;
-  onRemoved: (releasedCount: number) => void;
+  onDone: (message: string) => void;
 }) {
+  const restoring = account.status === 'removed';
   const [typed, setTyped] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
@@ -1416,10 +1470,14 @@ function RemoveAccount({
         setBusy(true);
         setError('');
         try {
-          const result = await api<{ released: number }>('/users/' + account.id, {
-            method: 'DELETE',
-          });
-          onRemoved(result.released);
+          const url = '/users/' + account.id;
+          if (restoring) {
+            await api(url + '/restore', { method: 'POST' });
+            onDone('Restored. Add them back to their projects.');
+          } else {
+            const result = await api<{ released: number }>(url, { method: 'DELETE' });
+            onDone(account.name + ' was removed.' + released(result.released));
+          }
         } catch (err) {
           setError((err as Error).message);
           setBusy(false);
@@ -1427,11 +1485,21 @@ function RemoveAccount({
       }}
     >
       {error && <Alert>{error}</Alert>}
-      <p className="muted">
-        Removing {account.name} ends their sessions, voids open links and returns any assigned leads
-        to the calling pool. Their name stays on past calls, reviews and audit history, and their
-        email address stays reserved.
-      </p>
+      {restoring ? (
+        <p className="muted">
+          Restore {account.name} as {roleLabels[account.role]}? They can use their existing
+          password. If they never set one, use Send link to invite them again.{' '}
+          {account.role === 'admin'
+            ? 'Managers can access every project.'
+            : 'You will need to assign their projects again.'}
+        </p>
+      ) : (
+        <p className="muted">
+          Removing {account.name} ends their sessions, voids open links and returns any assigned
+          leads to the calling pool. Their name stays on past calls, reviews and audit history, and
+          their email address stays reserved.
+        </p>
+      )}
       <label>
         Type {account.name} to confirm
         <input
@@ -1445,9 +1513,18 @@ function RemoveAccount({
         <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
           Cancel
         </button>
-        <ActionWithTip id="settings.member_remove">
-          <button className="button danger" disabled={!matches || busy}>
-            {busy ? <Spinner text="Removing…" /> : 'Remove account'}
+        <ActionWithTip id={restoring ? 'settings.member_restore' : 'settings.member_remove'}>
+          <button
+            className={restoring ? 'button primary' : 'button danger'}
+            disabled={!matches || busy}
+          >
+            {busy ? (
+              <Spinner text={restoring ? 'Restoring…' : 'Removing…'} />
+            ) : restoring ? (
+              'Restore account'
+            ) : (
+              'Remove account'
+            )}
           </button>
         </ActionWithTip>
       </div>

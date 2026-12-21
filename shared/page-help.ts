@@ -1005,6 +1005,7 @@ export const pageHelp = {
       'Click Invite member to create an account and email an invite link (or use Copy link).',
       'Click Projects next to any BDA or Sales person to update their assigned projects.',
       'Change roles, revoke access, or remove departing accounts while preserving past history.',
+      'Open Removed people and click Restore to bring someone back. Assign their projects again and resend the invite if needed.',
     ],
     roles: {
       admin: 'The last active Manager cannot be demoted, revoked, or removed.',

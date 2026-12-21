@@ -323,6 +323,7 @@ export const actionHelp = {
   'settings.member_reset_password': 'Generate a new temporary password for an account without email.',
   'settings.member_edit_email': 'Update this teammate’s work email address.',
   'settings.member_remove': 'Remove this account, ending sessions and releasing assigned companies while keeping history.',
+  'settings.member_restore': 'Restore this account with its previous role. Assign projects and companies separately.',
   'settings.targets_save': 'Save monthly revenue targets for the selected project and month.',
   'settings.workspace_save': 'Save your workspace product name, logo, and email footer settings.',
   'settings.company_theme': 'Select a theme to change the workspace and sign-in colours for everyone.',

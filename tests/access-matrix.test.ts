@@ -17,6 +17,7 @@ import { chromeExtensionId } from '../shared/extension-capture';
 const project = '/api/projects/:projectId';
 const deletion = 'DELETE ' + project;
 const restore = 'POST ' + project + '/restore';
+const restoreAccount = 'POST /api/users/:id/restore';
 const callback = 'GET /api/integrations/upwork/callback';
 
 const archivedManagerAllowlist = new Map([
@@ -194,6 +195,7 @@ function assertCoverage(routes: Route[]) {
       'DELETE /campaigns/:id/members/:leadId',
     ].map((entry) => entry.replace(' ', ' ' + project)),
     ...sessionControls,
+    restoreAccount,
     ...archivedManagerAllowlist.keys(),
     callback,
   ]) {
@@ -341,6 +343,10 @@ async function fixture(t: TestContext) {
       VALUES(?,?,?,?,?,1,?)`,
     ).run(i + 1, name.toLowerCase(), name, role, hash, at);
   }
+  db.prepare(
+    `INSERT INTO accounts(id,username,name,role,password_hash,password_set,created_at,active,removed_at)
+     VALUES(5,'removed','Removed','researcher',?,1,?,0,?)`,
+  ).run(hash, at, at);
   // A current export prevents a background export worker from outliving this fixture.
   db.prepare(
     `INSERT INTO workspace_exports(requested_by_id,requested_by,status,created_at)
@@ -471,7 +477,7 @@ function urlFor(route: Route, id: number, caller: Caller) {
   params.taskId = params.commentId = params.viewId = String(owner);
   params.clientTurnId = 'turn-matrix-' + String(owner);
   if (route.path.startsWith('/api/dna-questions/')) params.id = String(900 + id);
-  if (route.path.startsWith('/api/users/')) params.id = '4';
+  if (route.path.startsWith('/api/users/')) params.id = route.key === restoreAccount ? '5' : '4';
   return route.path
     .replace('{*token}', route.path.startsWith('/f/') ? token + '.' + 'b'.repeat(32) : token)
     .replace(/:(\w+)/g, (_, name: string) => params[name] ?? '1');

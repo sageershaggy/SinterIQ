@@ -133,7 +133,7 @@ test('Settings renders the selected cards, current link and help for each destin
     },
   });
   t.after(() => hooks.deregister());
-  const { default: Settings } = await import('../src/Settings');
+  const { default: Settings, RemovedPeople } = await import('../src/Settings');
   function render(role: Role, query = '') {
     return renderToStaticMarkup(
       h(Settings, {
@@ -153,6 +153,36 @@ test('Settings renders the selected cards, current link and help for each destin
   assert.match(manager, /id="settings-workspace"/);
   assert.match(manager, /Open setup guide/);
   assert.doesNotMatch(manager, /name="current_password"|id="guide-book-heading"/);
+  const team = render('admin', 'section=team');
+  assert.match(team, /<summary>Removed people \(0\)<\/summary>/);
+  const removed = renderToStaticMarkup(
+    h(RemovedPeople, {
+      accounts: [
+        {
+          id: 2,
+          name: 'Robin',
+          username: 'robin',
+          email: 'robin@example.org',
+          role: 'researcher',
+          status: 'removed',
+          removed_at: '2026-05-12T12:00:00Z',
+          project_ids: [],
+          last_seen_at: null,
+          link_pending: false,
+          link_delivered: null,
+        },
+      ],
+      disabled: false,
+      onRestore: () => {},
+    }),
+  );
+  assert.doesNotMatch(removed, /<details[^>]* open/);
+  assert.match(
+    removed,
+    /Removed people \(1\).*Robin.*robin@example.org.*@robin.*BDA.*Removed .*2026/,
+  );
+  assert.match(removed, /Restore<\/button>/);
+  assert.match(removed, /data-action-help="settings.member_restore"/);
   for (const id of ['mailboxes', 'assistant-quality', 'audit', 'lead-library']) {
     const html = render('admin', 'section=' + id);
     assert.ok(html.includes('href="#settings?section=' + id + '" aria-current="page"'));
@@ -168,6 +198,7 @@ test('Settings renders the selected cards, current link and help for each destin
   assert.match(company, /appearance-preview/);
   assert.doesNotMatch(company, /Your view/);
   for (const role of ['sales', 'researcher'] as const) {
+    assert.doesNotMatch(render(role, 'section=team'), /Removed people/);
     const html = render(role, 'section=audit');
     assert.match(html, /name="current_password"/);
     assert.doesNotMatch(html, /section=audit|section=company-theme|id="settings-audit"/);

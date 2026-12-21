@@ -4156,6 +4156,14 @@ th:last-child {
   font-size: 11px;
   margin-bottom: 18px;
 }
+.team-removed {
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+.team-removed summary {
+  margin-bottom: 10px;
+  font-weight: 600;
+}
 .team-waiting {
   border: 1px solid var(--warning-border);
   background: var(--warning-bg);
