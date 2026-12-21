@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AiConfig } from '../ai';
 import { assertSafeModel } from '../ai-model';
 import { assertProviderBase } from '../ai-settings';
-import { publicRequest, UnsentTimeout } from '../network';
+import { isEventStream, publicRequest, UnsentTimeout } from '../network';
 import { HttpError } from '../validation';
 import type { ChatMessage, ToolCall, ToolSpec } from './types';
 
@@ -17,6 +17,8 @@ export interface ConverseRequest {
   reasoning_off?: boolean;
   /** Aborted when the person presses Stop or leaves; never serialised to the provider. */
   signal?: AbortSignal;
+  /** Provisional content only. Tool arguments and reasoning stay on the server. */
+  onDelta?: (text: string) => void;
 }
 export interface ConverseReply {
   content: string;
@@ -91,6 +93,7 @@ export function requestBody(config: AiConfig, request: ConverseRequest): string 
   const openai = isOpenAi(config);
   return JSON.stringify({
     model: config.model,
+    ...(request.onDelta && { stream: true, stream_options: { include_usage: true } }),
     messages: [{ role: 'system', content: request.system }, ...request.messages.map(wireMessage)],
     tools: request.tools.length
       ? request.tools.map((tool) => ({ type: 'function', function: tool }))
@@ -128,17 +131,26 @@ function failureKind(status: number, code: unknown): AiFailure['kind'] {
   return 'network';
 }
 
-function readReply(status: number, text: string): ConverseReply {
-  let data;
+function parseBody(text: string) {
   try {
-    data = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
     // Keep the HTTP failure kind even when the provider did not send JSON.
   }
-  const counts = tokenCounts.safeParse(data?.usage);
-  const usage = counts.success
+}
+
+function readUsage(value: unknown) {
+  const counts = tokenCounts.safeParse(value);
+  return counts.success
     ? { input_tokens: counts.data.prompt_tokens, output_tokens: counts.data.completion_tokens }
     : null;
+}
+
+function readReply(
+  status: number,
+  data: { usage?: unknown; error?: { code?: unknown }; choices?: unknown } | undefined,
+): ConverseReply {
+  const usage = readUsage(data?.usage);
   if (status < 200 || status >= 300 || data?.error) {
     const code = data?.error?.code;
     const kind = failureKind(status === 200 && typeof code === 'number' ? code : status, code);
@@ -172,6 +184,119 @@ function readReply(status: number, text: string): ConverseReply {
   };
 }
 
+const callFragment = z.object({
+  index: z.int().nonnegative(),
+  id: z.string().nullish(),
+  type: z.literal('function').nullish(),
+  function: z.object({ name: z.string().nullish(), arguments: z.string().nullish() }).nullish(),
+});
+const streamChunk = z.object({
+  choices: z
+    .array(
+      z.object({
+        index: z.literal(0).optional(),
+        delta: z.object({
+          content: z.string().nullish(),
+          reasoning_details: z.array(z.unknown()).nullish(),
+          tool_calls: z.array(callFragment).nullish(),
+        }),
+        finish_reason: z.string().nullish(),
+      }),
+    )
+    .max(1),
+});
+
+function replyStream(onDelta: (text: string) => void, signal?: AbortSignal) {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let pending = '';
+  let afterCR = false;
+  let lines: string[] = [];
+  let done = false;
+  let content = '';
+  let usage: unknown;
+  let finish_reason: string | undefined;
+  let reasoning_details: unknown[] | undefined;
+  const calls = new Map<
+    number,
+    {
+      id?: string;
+      type?: string;
+      function: { name?: string; arguments?: string };
+    }
+  >();
+  const invalid = () => new AiFailure('reply', true, readUsage(usage));
+
+  function event(payload: string) {
+    if (done) throw invalid();
+    if (payload.trim() === '[DONE]') {
+      done = true;
+      return;
+    }
+    const data = parseBody(payload);
+    if (data?.usage != null) usage = data.usage;
+    if (data?.error) return readReply(200, { error: data.error, usage });
+    const parsed = streamChunk.safeParse(data);
+    if (!parsed.success) throw invalid();
+    const choice = parsed.data.choices[0];
+    if (!choice) return; // The usage event has no choices.
+    if (finish_reason !== undefined) throw invalid();
+    finish_reason = choice.finish_reason ?? undefined;
+    const { delta } = choice;
+    if (delta.reasoning_details) (reasoning_details ??= []).push(...delta.reasoning_details);
+    for (const part of delta.tool_calls ?? []) {
+      const call = calls.get(part.index) ?? { function: {} };
+      if (part.id != null) {
+        if (call.id !== undefined && call.id !== part.id) throw invalid();
+        call.id = part.id;
+      }
+      if (part.type) call.type = part.type;
+      const fn = part.function;
+      if (fn?.name != null) call.function.name = (call.function.name ?? '') + fn.name;
+      if (fn?.arguments != null)
+        call.function.arguments = (call.function.arguments ?? '') + fn.arguments;
+      calls.set(part.index, call);
+    }
+    if (delta.content) {
+      content += delta.content;
+      onDelta(delta.content);
+      signal?.throwIfAborted();
+    }
+  }
+
+  // A network read can split a UTF-8 character, a CRLF, or any part of an SSE event.
+  function push(chunk?: Buffer) {
+    if (signal?.aborted) throw new AiFailure('cancelled', true, readUsage(usage));
+    let text;
+    try {
+      text = decoder.decode(chunk, { stream: chunk !== undefined });
+    } catch {
+      throw invalid();
+    }
+    if (!text) return;
+    if (afterCR && text.startsWith('\n')) text = text.slice(1);
+    afterCR = text.endsWith('\r');
+    const parts = text.split(/\r\n?|\n/);
+    parts[0] = pending + parts[0];
+    pending = parts.pop()!;
+    for (const line of parts) {
+      if (line.startsWith('data:')) lines.push(line.slice(5).replace(/^ /, ''));
+      else if (!line && lines.length) {
+        event(lines.join('\n'));
+        lines = [];
+      }
+    }
+  }
+
+  function finish(status: number) {
+    push();
+    if (!done || lines.length || pending.trim()) throw invalid();
+    const tool_calls = Array.from({ length: calls.size }, (_, i) => calls.get(i));
+    const message = { content, tool_calls, reasoning_details };
+    return readReply(status, { choices: [{ message, finish_reason }], usage });
+  }
+  return { push, finish };
+}
+
 export function createConverse(send: typeof publicRequest = publicRequest): Converse {
   return async (config, request) => {
     assertSafeModel(config.model, config.api_key);
@@ -179,7 +304,8 @@ export function createConverse(send: typeof publicRequest = publicRequest): Conv
     if (config.provider !== 'openai_compatible') throw new AiFailure('model');
     if (request.deadline <= Date.now()) throw new AiFailure('timeout');
     request = effectiveRequest(config, request);
-    const response = await post(send, config, request);
+    const stream = request.onDelta && replyStream(request.onDelta, request.signal);
+    const response = await post(send, config, request, stream?.push);
     if (response.status === 400 && isOpenAi(config) && request.tools.length > 0) {
       const message = errorMessage(response.text);
       if (request.reasoning_off && reasoningOffRefused.test(message)) {
@@ -198,13 +324,17 @@ export function createConverse(send: typeof publicRequest = publicRequest): Conv
         throw failure;
       }
     }
-    return readReply(response.status, response.text);
+    if (stream && isEventStream(response.status, response.contentType)) {
+      if (response.text) stream.push(Buffer.from(response.text));
+      return stream.finish(response.status);
+    }
+    return readReply(response.status, parseBody(response.text));
   };
 }
 
 function refusal(text: string): AiFailure {
   try {
-    readReply(400, text);
+    readReply(400, parseBody(text));
   } catch (error) {
     if (error instanceof AiFailure) return error;
   }
@@ -229,6 +359,7 @@ async function post(
   send: typeof publicRequest,
   config: AiConfig,
   request: ConverseRequest,
+  onEventStreamChunk?: (chunk: Buffer) => void,
 ) {
   let response;
   guardConfig(config);
@@ -243,11 +374,13 @@ async function post(
       followRedirects: false,
       ...dispatchRequestOptions(contextOf(config), request.deadline),
       timeout: 60_000,
+      ...(onEventStreamChunk && { onEventStreamChunk }),
       ...(request.signal ? { signal: request.signal } : {}),
     });
   } catch (error) {
-    if (error instanceof AiUnavailable) throw error;
-    if (request.signal?.aborted) throw new AiFailure('cancelled', !(error instanceof UnsentTimeout));
+    if (error instanceof AiUnavailable || error instanceof AiFailure) throw error;
+    if (request.signal?.aborted)
+      throw new AiFailure('cancelled', !(error instanceof UnsentTimeout));
     const timedOut =
       (error instanceof HttpError && error.status === 504) ||
       (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) ||

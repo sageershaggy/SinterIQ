@@ -25,6 +25,9 @@ export interface NetworkResponse {
   status: number;
   contentType: string;
 }
+export function isEventStream(status: number, contentType: string) {
+  return status >= 200 && status < 300 && /^text\/event-stream(?:\s*;|$)/i.test(contentType);
+}
 /** A timeout known to have happened before the HTTP request could be sent. */
 export class UnsentTimeout extends HttpError {
   constructor(message: string) {
@@ -38,6 +41,8 @@ export async function publicRequest(
 }
 type RequestOptions = {
   signal?: AbortSignal;
+  /** Consume successful event streams incrementally. Other responses still return text. */
+  onEventStreamChunk?: (chunk: Buffer) => void;
   /** Synchronous authorization after DNS, immediately before opening each pinned request. */
   beforeOpen?: () => void;
   method?: 'GET' | 'POST';
@@ -188,17 +193,21 @@ async function performPublicRequest(
     throw new HttpError(400, 'Website address is outside the allowed crawl.');
   }
   const res = await openPinned(url, { ...options, timeout: options.timeout || 12000 });
+  const status = res.statusCode || 502;
+  const type = String(res.headers['content-type'] || '');
+  const consume = isEventStream(status, type) ? options.onEventStreamChunk : undefined;
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of res) {
     size += chunk.length;
     if (size > (options.maxBytes || 1_000_000))
       throw new HttpError(413, 'The remote response is too large.');
-    chunks.push(chunk);
+    if (consume) consume(chunk);
+    else chunks.push(chunk);
   }
   const response = {
-    status: res.statusCode || 502,
-    type: String(res.headers['content-type'] || ''),
+    status,
+    type,
     location: res.headers.location,
     text: Buffer.concat(chunks).toString('utf8'),
   };
