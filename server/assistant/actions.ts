@@ -152,10 +152,11 @@ export function saveAction(
   ids: { projectId: number; threadId: string; messageId: number; accountId: number },
   plan: Plan,
   clock: () => number,
-): void {
+): string {
   if ('steps' in plan && !validSelection(plan.steps.map((step) => step.lead_id)))
     throw new HttpError(400, selectionError);
   const now = clock();
+  const actionId = randomUUID();
   const result = db
     .prepare(
       `INSERT INTO assistant_actions
@@ -166,7 +167,7 @@ export function saveAction(
       AND t.account_id=? AND t.role=?`,
     )
     .run(
-      randomUUID(),
+      actionId,
       plan.kind,
       JSON.stringify(plan),
       now + 15 * 60_000,
@@ -178,6 +179,7 @@ export function saveAction(
       'role' in plan ? plan.role : 'admin',
     );
   if (!result.changes) throw new HttpError(404, 'Answer not found.');
+  return actionId;
 }
 
 export type Saved = {
@@ -311,13 +313,7 @@ export function listActions(db: DB, projectId: number, user: User, now: number, 
   return { actions, next_before: rows.length > 25 ? rows[24].message_id : null };
 }
 
-export function readAction(
-  db: DB,
-  projectId: number,
-  user: User,
-  id: string,
-  now: number,
-): Action {
+export function readAction(db: DB, projectId: number, user: User, id: string, now: number): Action {
   const row = db
     .prepare(
       `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json

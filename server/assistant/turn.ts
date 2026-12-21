@@ -25,6 +25,24 @@ import { historyFor, linksJson, ownedThread, readThread } from './threads';
 import { runTool, toolSpecs, isKnownTool } from './tools';
 import { threadCompanyIds } from './intent';
 import { redactResult } from './redact';
+import { toolsEnabled, type GuardCode } from './guard';
+import { reserveToolRun } from './limits';
+import { attachPlan, newTurnId, recordToolEvent } from './audit';
+
+const gateText: Record<GuardCode | 'daily_limit', string> = {
+  workspace_off: 'Assistant tools are off for this workspace.',
+  project_off: 'Assistant tools are off for this project.',
+  person_blocked: 'Assistant tools are off for this person in this project.',
+  daily_limit: 'The daily limit for Assistant tool use is reached. Try again tomorrow.',
+};
+
+function parsedArgs(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
 import type { ChatMessage, LinkTarget } from './types';
 
 const question = z.strictObject({
@@ -113,6 +131,8 @@ export function createTurns(deps: AssistantDeps) {
     const { id: accountId, role } = user;
     const access = liveAccess(db, { projectId, accountId, role, sessionHash });
     access();
+    // Allocated before anything can fail, so refused and failed turns are logged too.
+    const turnId = newTurnId();
     const selected = getConfig(projectId);
     if (!selected || !assistantReady(db, selected, projectId).ready)
       throw new HttpError(409, locked);
@@ -165,7 +185,37 @@ export function createTurns(deps: AssistantDeps) {
         throw new HttpError(403, 'Only a BDA or Manager can ask why to contact a company.');
       const today = calendarDayInTimeZone(start, parseTimeZone(tz) ?? UTC_TIME_ZONE);
       const system = systemPrompt(skill, { role, today, companyId });
-      const tools = toolSpecs(skill, role);
+      // With tools switched off the Assistant still answers, but cannot read or prepare anything.
+      const tools = toolsEnabled(db, projectId, accountId).ok ? toolSpecs(skill, role) : [];
+      const audit = (
+        call: { name: string; arguments: string },
+        outcome: 'ok' | 'refused' | 'error',
+        code?: string,
+      ) =>
+        recordToolEvent(db, {
+          turnId,
+          accountId,
+          projectId,
+          tool: isKnownTool(call.name) ? call.name : 'unknown',
+          action: (() => {
+            const args = parsedArgs(call.arguments) as { action?: unknown } | null;
+            return args && typeof args.action === 'string' ? args.action : undefined;
+          })(),
+          args: parsedArgs(call.arguments),
+          outcome,
+          code,
+        });
+      // Every run, cached or not, passes the switches and the person's daily limit first.
+      const gate = (call: { name: string; arguments: string }): string | null => {
+        const state = toolsEnabled(db, projectId, accountId);
+        const budget = state.ok
+          ? reserveToolRun(db, { projectId, accountId, tz, now: clock() })
+          : undefined;
+        const code = !state.ok ? state.code : budget && !budget.ok ? 'daily_limit' : null;
+        if (!code) return null;
+        audit(call, 'refused', code);
+        return JSON.stringify({ error: gateText[code] });
+      };
       const messages: ChatMessage[] =
         thread && !coach && !email && !brief ? historyFor(db, thread, key, start) : [];
       if (!coach && !email && !brief) messages.push({ role: 'user', content: text });
@@ -367,11 +417,15 @@ export function createTurns(deps: AssistantDeps) {
           checkTime();
           const current = access();
           let result = refused;
+          let blocked: string | null = null;
           if (plan && call.name.startsWith('propose_')) {
             result =
               call.name === 'propose_assignment'
                 ? onePlan
                 : '{"error":"One proposed change at a time."}';
+            audit(call, 'refused', 'proposal_limit');
+          } else if (i < 4 && (blocked = gate(call)) !== null) {
+            result = blocked;
           } else if (i < 4) {
             const cacheKey = JSON.stringify([call.name, call.arguments]);
             let output = cache.get(cacheKey);
@@ -407,6 +461,15 @@ export function createTurns(deps: AssistantDeps) {
               if (tools.some((tool) => tool.name === call.name)) names.push(call.name);
               emit({ type: 'step', tool: label, state: 'done' });
             }
+            if (output) {
+              let failed = false;
+              try {
+                failed = 'error' in (JSON.parse(output.content) as object);
+              } catch {
+                failed = false;
+              }
+              audit(call, failed ? 'refused' : 'ok', failed ? 'not_allowed' : undefined);
+            } else audit(call, 'refused', 'tool_limit');
             const safe = output && redactResult(output.content);
             if (output && safe && safe.length <= remaining) {
               result = safe;
@@ -479,7 +542,13 @@ export function createTurns(deps: AssistantDeps) {
             ).run(projectId, accountId, role, client_turn_id, id, Number(lastInsertRowid), at);
           if (plan) {
             const messageId = Number(lastInsertRowid);
-            saveAction(db, { projectId, threadId: id, messageId, accountId }, plan, clock);
+            const planId = saveAction(
+              db,
+              { projectId, threadId: id, messageId, accountId },
+              plan,
+              clock,
+            );
+            attachPlan(db, turnId, planId);
             saveEmailOrigin?.();
           }
           const message = readThread(db, projectId, owner, id, undefined, clock).messages.at(-1)!;

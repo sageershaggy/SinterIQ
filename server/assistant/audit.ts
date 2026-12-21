@@ -123,6 +123,15 @@ export function recordToolEvent(db: DB, e: ToolEvent): void {
   );
 }
 
+/** Link a turn's successful proposal call to the card it produced. */
+export function attachPlan(db: DB, turnId: string, planId: string): void {
+  if (!planIdSchema.safeParse(planId).success) return;
+  db.prepare(
+    `UPDATE assistant_tool_events SET plan_id=?
+     WHERE turn_id=? AND event='call' AND outcome='ok' AND plan_id IS NULL AND tool LIKE 'propose%'`,
+  ).run(planId, turnId);
+}
+
 export function purgeToolEvents(db: DB, now: number): number {
   const cutoff = new Date(now - 180 * 86_400_000).toISOString();
   return db.prepare('DELETE FROM assistant_tool_events WHERE created_at < ?').run(cutoff).changes;

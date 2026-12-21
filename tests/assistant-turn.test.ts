@@ -1290,3 +1290,58 @@ test('the day tool sends only the due task count to the AI, never task titles', 
   assert.match(sent, /1 task is due/);
   assert.doesNotMatch(sent, /Priya|7700|secret offer/);
 });
+test('tool switches, the daily limit and the audit log cover tool calls, cards and Confirm', async (t) => {
+  const { db, propose, settle } = changes(t);
+  const events = () =>
+    db
+      .prepare(
+        'SELECT tool, outcome, code, plan_id, event FROM assistant_tool_events WHERE project_id=1 ORDER BY id',
+      )
+      .all() as {
+      tool: string;
+      outcome: string;
+      code: string | null;
+      plan_id: string | null;
+      event: string;
+    }[];
+  // A normal card: the call is logged as ok and linked to the card; Confirm is logged too.
+  const a = await propose('next_step', { step: 'Arrange a demo' });
+  assert.ok(a);
+  await settle(a.id).expect(200);
+  const first = events();
+  assert.deepEqual(
+    first.map((e) => [e.tool, e.outcome, e.event]),
+    [
+      ['propose_next_step', 'ok', 'call'],
+      ['confirm', 'ok', 'confirm'],
+    ],
+  );
+  assert.equal(first[0].plan_id, a.id);
+  assert.equal(first[1].plan_id, a.id);
+  assert.doesNotMatch(JSON.stringify(first), /Arrange a demo/);
+
+  // Turning tools off for the project: no new cards, and an open card cannot be confirmed.
+  const b = await propose('next_step', { step: 'Call back' });
+  db.prepare(
+    'INSERT INTO assistant_tool_settings(project_id, off, daily_limit) VALUES(1,1,300)',
+  ).run();
+  await settle(b.id).expect(403);
+  assert.equal(await propose('next_step', { step: 'Third' }), null);
+  // Cancel still works while tools are off.
+  await settle(b.id, 2, {}, 'cancel').expect(200);
+  assert.ok(events().some((e) => e.event === 'confirm' && e.code === 'project_off'));
+
+  // A blocked person (Managers included) is refused the same way.
+  db.exec('DELETE FROM assistant_tool_settings');
+  db.exec('INSERT INTO assistant_blocked(project_id, account_id) VALUES(1,2)');
+  assert.equal(await propose('next_step', { step: 'Fourth' }), null);
+  db.exec('DELETE FROM assistant_blocked');
+
+  // The daily limit refuses tool runs once used up, and the refusal is logged.
+  db.prepare(
+    'INSERT INTO assistant_tool_settings(project_id, off, daily_limit) VALUES(1,0,50)',
+  ).run();
+  assert.ok(db.prepare('UPDATE assistant_tool_usage SET runs=50').run().changes);
+  assert.equal(await propose('next_step', { step: 'Fifth' }), null);
+  assert.ok(events().some((e) => e.code === 'daily_limit'));
+});

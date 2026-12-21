@@ -8,6 +8,8 @@ import { getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
 import { confirmCompany, recoverCompanyActions } from './company-actions';
 import { assistantAllowed, assistantProject, liveAccess } from './access';
+import { newTurnId, recordToolEvent } from './audit';
+import { executionGuard } from './guard';
 import { assistantMembers, replaceAssistantMembers } from './members';
 import type { ChangeContext } from './changes';
 import { listActions, readAction, settleAction } from './actions';
@@ -108,7 +110,12 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     const project = assistantProject(db, req, 'status');
     res.set('Cache-Control', 'no-store');
     if (!assistantAllowed(db, project.id, req.user)) {
-      res.json({ ready: false, allowed: false, reason: 'not_allowed', message: assistantAccessDenied });
+      res.json({
+        ready: false,
+        allowed: false,
+        reason: 'not_allowed',
+        message: assistantAccessDenied,
+      });
       return;
     }
     let status: ReturnType<typeof assistantReady>;
@@ -165,31 +172,67 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
   for (const verb of ['confirm', 'cancel'] as const) {
     app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, async (req, res) => {
       const { id: projectId } = assistantProject(db, req);
-      const access = liveAccess(db, {
+      const start = {
         projectId,
         accountId: req.user.id,
         role: req.user.role,
         sessionHash: req.sessionHash,
-      });
-      if (verb === 'confirm')
-        await confirmCompany(deps, access, req.params.id, req.body, turns.active);
-      const action = db
-        .transaction(() => {
-          const { project, user } = access();
-          return settleAction(
-            db,
-            project,
-            user,
-            req.params.id,
-            verb,
-            req.body,
-            clock,
-            deps.operations(),
-            deps.funnels,
-          );
-        })
-        .immediate();
-      res.json({ action });
+      };
+      const owner = db
+        .prepare('SELECT account_id, kind FROM assistant_actions WHERE project_id=? AND id=?')
+        .get(projectId, req.params.id) as { account_id: number; kind: string } | undefined;
+      // Cancel always works. Confirm also needs the switches on. Someone else's card stays "not
+      // found" (settleAction scopes by owner), so its existence is never revealed.
+      const mine = owner?.account_id === req.user.id;
+      const access =
+        verb === 'confirm' && mine
+          ? executionGuard(db, start, { planAccountId: owner.account_id })
+          : liveAccess(db, start);
+      const log = (outcome: 'ok' | 'refused' | 'error', code?: string) =>
+        recordToolEvent(db, {
+          turnId: newTurnId(),
+          accountId: req.user.id,
+          projectId,
+          tool: verb,
+          action: mine ? owner.kind : undefined,
+          planId: mine ? req.params.id : undefined,
+          outcome,
+          code,
+          event: verb,
+        });
+      try {
+        if (verb === 'confirm')
+          await confirmCompany(deps, access, req.params.id, req.body, turns.active);
+        const action = db
+          .transaction(() => {
+            const { project, user } = access();
+            return settleAction(
+              db,
+              project,
+              user,
+              req.params.id,
+              verb,
+              req.body,
+              clock,
+              deps.operations(),
+              deps.funnels,
+            );
+          })
+          .immediate();
+        log('ok');
+        res.json({ action });
+      } catch (error) {
+        const code = (error as { code?: unknown }).code;
+        log(
+          error instanceof HttpError ? 'refused' : 'error',
+          typeof code === 'string'
+            ? code
+            : error instanceof HttpError && error.status === 404
+              ? 'not_found'
+              : 'forbidden',
+        );
+        throw error;
+      }
     });
   }
   app.delete('/api/projects/:projectId/assistant/threads/:id', (req, res) => {
@@ -204,7 +247,8 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) throw new HttpError(400, 'Invalid question id.');
     const saved = turns.savedTurn(project.id, req.user, id);
     if (saved) return void res.json(saved);
-    if (turns.active.get(req.user.id) === project.id) return void res.status(202).json({ pending: true });
+    if (turns.active.get(req.user.id) === project.id)
+      return void res.status(202).json({ pending: true });
     res.status(404).json({ error: 'This question has no saved answer. Ask again.' });
   });
   /**
@@ -254,9 +298,15 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
         outcome = { status: 400, payload: { error: 'Invalid request.' } };
       else {
         console.error('[assistant] Live answer failed:', (error as Error)?.name || 'UnknownError');
-        outcome = { status: 500, payload: { error: 'The request could not be completed. Please retry.' } };
+        outcome = {
+          status: 500,
+          payload: { error: 'The request could not be completed. Please retry.' },
+        };
       }
-      write(outcome.status === 499 ? 'cancelled' : 'error', { status: outcome.status, ...outcome.payload });
+      write(outcome.status === 499 ? 'cancelled' : 'error', {
+        status: outcome.status,
+        ...outcome.payload,
+      });
     }
     res.locals.assistantOutcome = outcome;
     res.end();
@@ -286,8 +336,13 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     // In-house projects on agy chat on the live engines: the switch reads engine readiness there.
     const engines = testedEngines().map(({ engine, model }) => ({ engine, model }));
     const agyProjects = () =>
-      db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_ai_settings'").get()
-        ? (db.prepare("SELECT project_id FROM project_ai_settings WHERE source='agy'").pluck().all() as number[])
+      db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_ai_settings'")
+        .get()
+        ? (db
+            .prepare("SELECT project_id FROM project_ai_settings WHERE source='agy'")
+            .pluck()
+            .all() as number[])
         : [];
     if (
       reason !== null &&
