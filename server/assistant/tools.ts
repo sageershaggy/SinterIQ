@@ -23,6 +23,9 @@ import { pipeline, pipelineOwner, results, revenue, scorecard, typed } from './m
 import { readDayQueues, type QueueHead } from './queues';
 import type { Skill } from './skills';
 import type { LinkTarget, ToolSpec } from './types';
+import { asksForPaidJob, scopeRefusal } from './intent';
+import { areas } from './tools/areas';
+import { areaSpec, runArea } from './tools/registry';
 
 export interface ToolContext {
   db: DB;
@@ -36,15 +39,17 @@ export interface ToolContext {
   funnels?: ChangeContext['funnels'];
   companyOps?: { model: string; key: string; discovery: import('./find-companies').Discovery };
   ownerLabels?: Map<number, string>;
+  /** Companies IMT linked in this turn or recent answers; proposals may reach only these. */
+  seenIds?: ReadonlySet<number>;
 }
 
-interface Result {
+export interface Result {
   content: string;
   links: LinkTarget[];
   plan?: Plan;
 }
 
-function refuse(error: string): Result {
+export function refuse(error: string): Result {
   return { content: JSON.stringify({ error }), links: [] };
 }
 
@@ -312,6 +317,8 @@ function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): 
   // Models send an empty list beside all_unassigned. Alone it means nothing was found.
   const ids = args.company_ids?.length || !all_unassigned ? args.company_ids : undefined;
   const company_ids = ids ?? (all_unassigned || companyId === null ? undefined : [companyId]);
+  const outOfScope = scopeRefusal(intentOf(ctx), company_ids ?? [], { bulk: !!all_unassigned });
+  if (outOfScope) return refuse(outOfScope);
   const plan = proposeAssign(
     db,
     project,
@@ -351,6 +358,8 @@ function proposal(
   request: Parameters<typeof planChange>[1],
   ids: number[] = [],
 ): Result {
+  const outOfScope = scopeRefusal(intentOf(ctx), ids);
+  if (outOfScope) return refuse(outOfScope);
   try {
     const plan = planChange(ctx, request, ids);
     return {
@@ -369,6 +378,9 @@ function proposal(
       );
     throw error;
   }
+}
+function intentOf(ctx: ToolContext) {
+  return { text: ctx.text, companyId: ctx.companyId, seenIds: ctx.seenIds ?? new Set<number>() };
 }
 function target(ctx: ToolContext, id?: number) {
   return [id ?? ctx.companyId ?? 0];
@@ -499,6 +511,15 @@ export function isTool(name: string): name is keyof typeof tools {
   return Object.hasOwn(tools, name);
 }
 
+function areaNamed(name: string) {
+  return areas.find((area) => area.name === name);
+}
+
+/** Any name the model may see: a direct tool or an area tool. */
+export function isKnownTool(name: string) {
+  return isTool(name) || !!areaNamed(name);
+}
+
 function allowed(skill: Skill, role: Role, name: string): name is keyof typeof tools {
   return (
     isTool(name) &&
@@ -508,14 +529,25 @@ function allowed(skill: Skill, role: Role, name: string): name is keyof typeof t
   );
 }
 
+// Area tools join ordinary skills only; skills built with no tools (briefs, coach) stay without.
+function areaAllowed(skill: Skill, role: Role) {
+  return skill.tools.length > 0 && skill.roles.includes(role);
+}
+
 export function toolSpecs(skill: Skill, role: Role): ToolSpec[] {
-  return skill.tools
+  const direct = skill.tools
     .filter((name) => allowed(skill, role, name))
     .map((name) => {
       const { description, parameters } = tools[name];
       return { name, description, parameters };
     });
+  if (!areaAllowed(skill, role)) return direct;
+  const grouped = areas.flatMap((area) => areaSpec(area, role) ?? []);
+  return [...direct, ...grouped];
 }
+
+// Searches and research cost money: only when the person asked for one in this message.
+const paidTools: readonly string[] = ['propose_find_companies', 'propose_fill_details'];
 
 export function runTool(
   ctx: ToolContext,
@@ -523,7 +555,9 @@ export function runTool(
   name: string,
   rawArguments: string,
 ): Result {
-  if (!allowed(skill, ctx.user.role, name)) return refuse('Tool not allowed.');
+  const area = areaNamed(name);
+  if (!area && !allowed(skill, ctx.user.role, name)) return refuse('Tool not allowed.');
+  if (area && !areaAllowed(skill, ctx.user.role)) return refuse('Tool not allowed.');
   if (rawArguments.length > 4000) return refuse('Invalid arguments.');
   let args: unknown;
   try {
@@ -531,5 +565,8 @@ export function runTool(
   } catch {
     return refuse('Invalid arguments.');
   }
-  return tools[name].execute(ctx, args);
+  if (area) return runArea(area, ctx.user.role, ctx, args, refuse);
+  if (paidTools.includes(name) && !asksForPaidJob(ctx.text))
+    return refuse('Start a search or research only when the person asks for one in this message.');
+  return tools[name as keyof typeof tools].execute(ctx, args);
 }

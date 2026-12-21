@@ -775,7 +775,8 @@ test('a proposal is saved with its answer, names stay out of every request, and 
   ];
   const { thread_id, message } = (await send({ text: 'assign it', context }).expect(200)).body;
   const outputs = results(inputs[3]).map((m) => JSON.parse(m.content));
-  assert.match(outputs[0].error, /cannot be assigned/);
+  // A company that was never open or shown is refused before anything else is checked.
+  assert.match(outputs[0].error, /cannot be assigned|shown in this conversation/);
   assert.deepEqual(outputs[1], { ready: true, companies: 1, left_out: 0 });
   for (const output of outputs.slice(2))
     assert.deepEqual(output, { error: 'One assignment at a time.' });
@@ -844,7 +845,7 @@ test('when the proposal cannot be saved, neither is the answer', async (t) => {
   t.mock.method(console, 'error', () => {});
   script.reply = async () =>
     inputs.length === 1 ? ask(call('propose_assignment', { to: 'bda', company_ids: [1] })) : answer;
-  await send().expect(500);
+  await send({ text: 'assign it', context: { view: 'leads', company_id: 1 } }).expect(500);
   empty();
 });
 
@@ -902,12 +903,15 @@ function changes(t: TestContext) {
     .exec(`UPDATE leads SET assigned_to=2,contact_name='Nora Sykes',contact_email='person@example.org' WHERE project_id=1;
  INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
  VALUES(1,1,'NEW','QUALIFIED','manager','${at}');`);
-  const propose = async (name: string, args: object, user = 2) => {
+  const propose = async (
+    name: string,
+    args: object,
+    user = 2,
+    text = 'Please prepare the change',
+  ) => {
     f.script.reply = async (_, input) =>
       results(input).length ? answer : ask(call('propose_' + name, args));
-    const r = await f
-      .send({ text: 'Please prepare the change', context: prep.context }, user)
-      .expect(200);
+    const r = await f.send({ text, context: prep.context }, user).expect(200);
     return r.body.message.action;
   };
   const settle = (id: string, user = 2, body = {}, verb = 'confirm') =>
@@ -1013,7 +1017,10 @@ test('Start my day shows my due task titles in the panel and sends only the coun
   assert.doesNotMatch(shown, /hidden-|Nora|Sykes|person@example|2026-01-01/);
   const sent = JSON.stringify(results(inputs[1]));
   assert.match(sent, /2 tasks are due/);
-  assert.doesNotMatch(sent, /Order samples|Pay invoice|hidden-|Nora|Sykes|person@example|2026-01-01/);
+  assert.doesNotMatch(
+    sent,
+    /Order samples|Pay invoice|hidden-|Nora|Sykes|person@example|2026-01-01/,
+  );
 });
 test('quality records timeout and provider failure under the selected company skill', async (t) => {
   const { db, send, script } = briefFixture(t);
@@ -1052,9 +1059,13 @@ test('confirmed assistant replies keep their incoming ID through preview, autosa
     VALUES(1,1,'NEW','REPLIED','manager','${at}');`);
   script.reply = async () => ({
     ...answer,
-    content: JSON.stringify({ subject: 'Pumps', body: 'We can discuss 12 world class pumps in 19 days.' }),
+    content: JSON.stringify({
+      subject: 'Pumps',
+      body: 'We can discuss 12 world class pumps in 19 days.',
+    }),
   });
-  const { message } = (await send({ text: 'Draft a reply', context: prep.context }, 2).expect(200)).body;
+  const { message } = (await send({ text: 'Draft a reply', context: prep.context }, 2).expect(200))
+    .body;
   const { composerDraft } = await import('../src/assistant/ChangeCard');
   const { composerMessage } = await import('../shared/email');
   const confirmed = await request(app)
@@ -1175,7 +1186,9 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
     'PAUSED',
   );
   const batch = { sequence_id: 1, company_ids: [1, 3] };
-  const a = await propose('sequence', batch);
+  // Several companies need the person's own request for both.
+  const both = 'Enrol both, companies 1 and 3';
+  const a = await propose('sequence', batch, 2, both);
   assert.match(a.change.rows[1].skip, /qualify/);
   assert.doesNotMatch(JSON.stringify(inputs), /Not checked|person@example|Nora/);
   db.exec(
@@ -1187,7 +1200,7 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
     0,
   );
   db.exec("DELETE FROM email_suppressions WHERE recipient='person@example.org'");
-  const b = await propose('sequence', batch);
+  const b = await propose('sequence', batch, 2, both);
   await settle(b.id).expect(200);
   assert.deepEqual(
     db.prepare('SELECT lead_id FROM funnel_enrollments WHERE project_id=1').pluck().all(),

@@ -302,14 +302,20 @@ test('only a Manager prepares an assignment, by typed name only, and nothing cha
     [[3, 2]],
   );
   // Models often fill unused fields with false or an empty list.
-  assert.ok(run({ to: 'bda', company_ids: [3], all_unassigned: false, person: '' }).plan);
-  assert.ok(run({ to: 'bda', company_ids: [], all_unassigned: true }, '', 1).plan);
+  assert.ok(run({ to: 'bda', company_ids: [3], all_unassigned: false, person: '' }, '', 3).plan);
+  assert.ok(
+    run({ to: 'bda', company_ids: [], all_unassigned: true }, 'assign all unassigned', 1).plan,
+  );
+  // Proposals reach only the open company or companies shown in the conversation, and the
+  // whole queue only when the person asked for it.
+  assert.match(error(run({ to: 'bda', company_ids: [3] })), /shown in this conversation/);
+  assert.match(error(run({ to: 'bda', all_unassigned: true }, 'hello', 1)), /one company/);
   assert.ok(
     run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give 3 to PrivateMate').plan,
   );
   db.exec("UPDATE accounts SET name='Ann' WHERE id=2");
   error(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to Annette'));
-  assert.ok(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to ann, please.').plan);
+  assert.ok(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to ann, please.', 3).plan);
   db.exec("UPDATE accounts SET name='PrivateMate' WHERE id=2");
   error(run({ to: 'bda', company_ids: [] }, '', 3));
   // A name the person did not type gets the same answer whether or not that person exists.

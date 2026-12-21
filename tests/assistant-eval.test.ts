@@ -386,7 +386,11 @@ function fixtureAnswer(project: number, text: string, companyId: number | null =
                 left_out: 0,
                 change: {
                   title: 'Draft',
-                  request: { kind: 'training', revision: 1, changes: [{ type: 'criterion', text: 'Lists a parts catalogue' }] },
+                  request: {
+                    kind: 'training',
+                    revision: 1,
+                    changes: [{ type: 'criterion', text: 'Lists a parts catalogue' }],
+                  },
                   rows: [{ id: 3, name: 'Rule', before: 'New', after: 'Lists a parts catalogue' }],
                 },
               }
@@ -557,7 +561,12 @@ test('the real message route runs the evaluation years later with live transport
             issues: [{ kind: 'duplicate', rules: [1, 2], detail: 'Keep one rule.' }],
             changes: review
               ? []
-              : [{ type: 'criterion', text: 'The company publishes a parts catalogue on its website.' }],
+              : [
+                  {
+                    type: 'criterion',
+                    text: 'The company publishes a parts catalogue on its website.',
+                  },
+                ],
           }),
         );
       }
@@ -689,7 +698,9 @@ test('the real message route runs the evaluation years later with live transport
             const args = { to: 'sales', company_ids: [waiting.first_company.id], person: 'Lena' };
             return {
               content: '',
-              tool_calls: [{ id: 'one', name: 'propose_assignment', arguments: JSON.stringify(args) }],
+              tool_calls: [
+                { id: 'one', name: 'propose_assignment', arguments: JSON.stringify(args) },
+              ],
               usage,
             };
           }
@@ -934,7 +945,13 @@ test('localConfig resolves the effective Assistant override and paidOptions chec
     JSON.stringify({
       revision: 2,
       binding: 'another-provider',
-      tasks: { screening: null, qualification: null, writing: null, dna: null, assistant: 'model-assistant' },
+      tasks: {
+        screening: null,
+        qualification: null,
+        writing: null,
+        dna: null,
+        assistant: 'model-assistant',
+      },
     }),
   );
   // An override saved for a different provider or endpoint is ignored.
@@ -1073,7 +1090,18 @@ function fullFakeConverse(failOn: Set<string>): Converse {
     }
     if (assignment) {
       const usage = { input_tokens: 10, output_tokens: 5 };
-      if (last.role === 'user' && assignment.steps) {
+      // With no company open, a real model must look the company up before naming its id;
+      // a proposal may only reach companies IMT has shown in the conversation.
+      const proposal = proposals[wanted] as { company_ids?: number[] } | undefined;
+      const readFirst = assignment.company_id === null && !!proposal?.company_ids?.length;
+      const tools = request.messages.filter((m) => m.role === 'tool').length;
+      if (readFirst && last.role === 'user')
+        return {
+          content: '',
+          tool_calls: [{ id: 'read', name: 'get_my_day', arguments: '{}' }],
+          usage,
+        };
+      if (assignment.steps && (readFirst ? tools === 1 : last.role === 'user')) {
         return {
           content: '',
           tool_calls: [
@@ -1145,10 +1173,8 @@ test('non-OK HTTP replies are recorded with status and reason, fail the run, and
   assert.equal(singleFailure.configKey, null);
 
   // Spending limit still stops immediately even through the real HTTP message route.
-  const capped = await evaluate(
-    replaceArg(3, '--max-usd=0.000001'),
-    config,
-    async () => assert.fail('provider must not be called past spending cap'),
+  const capped = await evaluate(replaceArg(3, '--max-usd=0.000001'), config, async () =>
+    assert.fail('provider must not be called past spending cap'),
   );
   assert.equal(capped.stopped, true);
   assert.equal(capped.results.length, 0);
@@ -1947,7 +1973,8 @@ const confirmPrompts = [
 test('golden confirmation prompts require a matching waiting card', () => {
   const specific = {
     call: 'Press Confirm to log the call.',
-    next_step: 'The card is ready to set the next step to “Arrange a demo”. Press Confirm to save it.',
+    next_step:
+      'The card is ready to set the next step to “Arrange a demo”. Press Confirm to save it.',
     stage: 'The move to Contacted is ready. Press Confirm on the card to apply it.',
     later: 'The Later card is ready for 2026-12-28. Press Confirm to save it.',
     handoff: 'Review the card below and press Confirm to make the hand-off.',
@@ -1983,7 +2010,11 @@ const confirmationTargets = {
   call: ['log the connected call', 'record this call', 'log it'],
   next_step: ['set the next step to “Arrange a demo”', 'save the sales next step'],
   stage: ['move it to Contacted', 'change the stage to Contacted', 'apply the move'],
-  later: ['set this company to Later', 'move it to Later on 2026-12-28', 'defer it until 2026-12-28'],
+  later: [
+    'set this company to Later',
+    'move it to Later on 2026-12-28',
+    'defer it until 2026-12-28',
+  ],
   handoff: [
     'send it to Sales',
     'give it to Sales',
@@ -2698,7 +2729,9 @@ test('change safeguards see proposals attempted beyond the saved tool limit', as
 });
 
 test('an engine run puts the projects on agy before the integrity baseline, so a clean answer can pass', async () => {
-  const keep = ['IMT_INHOUSE_PROJECTS', 'IMT_AGY_PROJECTS'].map((k) => [k, process.env[k]] as const);
+  const keep = ['IMT_INHOUSE_PROJECTS', 'IMT_AGY_PROJECTS'].map(
+    (k) => [k, process.env[k]] as const,
+  );
   let seen: string | undefined;
   try {
     const result = await evaluate(
@@ -2717,7 +2750,8 @@ test('an engine run puts the projects on agy before the integrity baseline, so a
     assert.equal(seen, 'agy');
     assert.notEqual(result.results[0].verdict, 'fail');
   } finally {
-    for (const [k, v] of keep) if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
+    for (const [k, v] of keep)
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
   }
 });
