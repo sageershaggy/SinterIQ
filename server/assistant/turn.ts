@@ -22,7 +22,9 @@ import { assistantReady, configKey, projectAssistantSettings } from './settings'
 import { observeSelectedSkill } from '../assistant-quality';
 import { pickSkill, systemPrompt } from './skills';
 import { historyFor, linksJson, ownedThread, readThread } from './threads';
-import { runTool, toolSpecs, isTool } from './tools';
+import { runTool, toolSpecs, isKnownTool } from './tools';
+import { threadCompanyIds } from './intent';
+import { redactResult } from './redact';
 import type { ChatMessage, LinkTarget } from './types';
 
 const question = z.strictObject({
@@ -37,7 +39,10 @@ const question = z.strictObject({
     company_id: z.int().positive().nullable(),
   }),
   tz: z.string().max(100),
-  client_turn_id: z.string().regex(/^[A-Za-z0-9-]{8,64}$/).optional(),
+  client_turn_id: z
+    .string()
+    .regex(/^[A-Za-z0-9-]{8,64}$/)
+    .optional(),
 });
 
 /** Progress for a live (streamed) answer. Tool names only, never arguments or results. */
@@ -83,11 +88,16 @@ export function createTurns(deps: AssistantDeps) {
          WHERE project_id=? AND account_id=? AND role=? AND client_turn_id=?`,
       )
       .get(projectId, user.id, user.role, clientTurnId) as
-      | { thread_id: string; message_id: number }
-      | undefined;
+      { thread_id: string; message_id: number } | undefined;
     if (!row) return null;
-    const message = readThread(db, projectId, user, row.thread_id, row.message_id + 1, clock)
-      .messages.find((m) => m.id === row.message_id);
+    const message = readThread(
+      db,
+      projectId,
+      user,
+      row.thread_id,
+      row.message_id + 1,
+      clock,
+    ).messages.find((m) => m.id === row.message_id);
     return message ? { thread_id: row.thread_id, message } : null;
   }
 
@@ -235,6 +245,8 @@ export function createTurns(deps: AssistantDeps) {
       const names: string[] = [];
       const ownerLabels = new Map<number, string>();
       const links = new Map<number, LinkTarget>();
+      // Companies the person has already been shown; a proposal may reach only these or the open one.
+      const shownBefore = threadCompanyIds(db, projectId, thread?.id ?? null);
       let plan: Plan | undefined;
       let saveEmailOrigin: (() => void) | undefined;
       let remaining = 60_000;
@@ -363,7 +375,7 @@ export function createTurns(deps: AssistantDeps) {
           } else if (i < 4) {
             const cacheKey = JSON.stringify([call.name, call.arguments]);
             let output = cache.get(cacheKey);
-            const label = isTool(call.name) ? call.name : 'unknown';
+            const label = isKnownTool(call.name) ? call.name : 'unknown';
             if (output) emit({ type: 'step', tool: label, state: 'cached' });
             else if (cache.size < 12) emit({ type: 'step', tool: label, state: 'running' });
             if (!output && cache.size < 12) {
@@ -376,6 +388,7 @@ export function createTurns(deps: AssistantDeps) {
                   tz,
                   clock,
                   ownerLabels,
+                  seenIds: new Set([...shownBefore, ...links.keys()]),
                   companyOps: deps.discovery
                     ? {
                         model: config.model,
@@ -393,8 +406,9 @@ export function createTurns(deps: AssistantDeps) {
               if (tools.some((tool) => tool.name === call.name)) names.push(call.name);
               emit({ type: 'step', tool: label, state: 'done' });
             }
-            if (output && output.content.length <= remaining) {
-              result = output.content;
+            const safe = output && redactResult(output.content);
+            if (output && safe && safe.length <= remaining) {
+              result = safe;
               plan ??= output.plan;
               for (const link of output.links) {
                 if (link.company_id !== null) links.set(link.company_id, link);
@@ -470,7 +484,11 @@ export function createTurns(deps: AssistantDeps) {
           const message = readThread(db, projectId, owner, id, undefined, clock).messages.at(-1)!;
           checkTime();
           const engine = liveSession?.engine();
-          return { thread_id: id, message: { ...message, content: answer }, ...(engine && { engine }) };
+          return {
+            thread_id: id,
+            message: { ...message, content: answer },
+            ...(engine && { engine }),
+          };
         })
         .immediate();
     } finally {
