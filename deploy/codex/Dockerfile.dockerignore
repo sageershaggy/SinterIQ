@@ -1,0 +1,4 @@
+**
+!services/agy-bridge/*.ts
+services/agy-bridge/*.test.ts
+!deploy/codex/entrypoint.sh
