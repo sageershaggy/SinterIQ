@@ -59,7 +59,9 @@ function fixture(t: TestContext) {
       "INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(?,?,'Manager',?)",
     ).run(id === 7 ? 2 : 1, id, at);
   }
-  db.exec('INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members WHERE account_id IN (2,4)');
+  db.exec(
+    'INSERT INTO assistant_members SELECT project_id,account_id,assigned_by,assigned_at FROM project_members WHERE account_id IN (2,4)',
+  );
   const project = getProject(db, 1);
   function lead(id: number, stage = 'NEW', projectId = 1) {
     db.prepare(
@@ -151,8 +153,12 @@ test('BDA proposals simulate open counts, break ties by name then id and use the
   f.db.exec(
     'UPDATE leads SET assigned_to=3 WHERE project_id=1 AND id=1; UPDATE leads SET came_to_us_at=created_at WHERE project_id=1 AND id=55',
   );
+  assert.deepEqual(f.propose({ kind: 'bda', all_unassigned: true }), {
+    error: 'This would change 53 companies; the limit is 50.',
+  });
+  f.db.exec('UPDATE leads SET archived_at=created_at WHERE project_id=1 AND id BETWEEN 50 AND 52');
   const batch = f.plan({ kind: 'bda', all_unassigned: true });
-  assert.equal(batch.left_out, 3);
+  assert.equal(batch.left_out, 0);
   assert.equal(batch.steps.length, 50);
   assert.deepEqual(
     batch.steps.slice(0, 4).map((s) => [s.lead_id, s.account_id]),
@@ -183,8 +189,12 @@ test('Sales proposals follow waiting order, exclude closed and later, simulate l
   f.db.exec(
     "UPDATE sales_handoffs SET owner_id=5 WHERE project_id=1 AND lead_id=3; UPDATE sales_handoffs SET later_on='2026-12-18' WHERE project_id=1 AND lead_id=4",
   );
+  assert.deepEqual(f.propose({ kind: 'sales', all_unassigned: true }), {
+    error: 'This would change 52 companies; the limit is 50.',
+  });
+  f.db.exec('UPDATE leads SET archived_at=created_at WHERE project_id=1 AND id BETWEEN 50 AND 51');
   const batch = f.plan({ kind: 'sales', all_unassigned: true });
-  assert.equal(batch.left_out, 2);
+  assert.equal(batch.left_out, 0);
   assert.equal(batch.steps.length, 50);
   assert.equal(batch.steps[0].lead_id, 56);
   assert.deepEqual(
@@ -293,7 +303,9 @@ test('single override is durable, retries and Cancel return Done without more au
   assert.equal(body.action.status, 'done');
   assert.deepEqual(body.action.choices, []);
   assert.equal(body.action.groups[0].account_id, 2);
+  assert.equal(body.action.undo_until, Date.parse(at) + 600000);
   f.advance(900000);
+  delete body.action.undo_until;
   for (const retry of [
     f.post(id).send({ account_id: 3 }),
     f.post(id).send({ invalid: true }),
@@ -464,7 +476,9 @@ test('Sales batch checks every version and owner before applying the saved hand-
 test('a first name finds one person, a full name wins and a shared first name is refused', (t) => {
   const f = fixture(t);
   f.lead(1);
-  f.db.exec("UPDATE accounts SET name='Bea Stone' WHERE id=2; UPDATE accounts SET name='Amy' WHERE id=3");
+  f.db.exec(
+    "UPDATE accounts SET name='Bea Stone' WHERE id=2; UPDATE accounts SET name='Amy' WHERE id=3",
+  );
   const chosen = (person: string) => {
     const result = f.propose({ kind: 'bda', company_ids: [1], all_unassigned: false, person });
     return 'error' in result ? null : result.steps[0].account_id;
@@ -486,8 +500,43 @@ test('people with the same name carry their number on every card, open or done',
   const saved = f.save(f.plan({ kind: 'bda', company_ids: [1], person: undefined }));
   const read = await request(f.app).get(saved.thread).set(f.headers(1)).expect(200);
   const { choices, groups } = read.body.messages[1].action;
-  assert.deepEqual(choices.map((p: { name: string }) => p.name), ['Amy #2', 'Amy #3']);
+  assert.deepEqual(
+    choices.map((p: { name: string }) => p.name),
+    ['Amy #2', 'Amy #3'],
+  );
   assert.equal(groups[0].name, 'Amy #2');
   const done = await f.post(saved.id).expect(200);
   assert.equal(done.body.action.groups[0].name, 'Amy #2');
+});
+
+test('Undo releases BDA and Sales assignments and restores only newly advanced stages', async (t) => {
+  const f = fixture(t);
+  f.lead(1);
+  f.lead(2, 'ASSIGNED');
+  f.handoff(3);
+  const a = f.save(f.plan({ kind: 'bda', company_ids: [1, 2] }));
+  await f.post(a.id).send({}).expect(200);
+  assert.ok(f.owners()[0]);
+  await f.post(a.id, 'undo').send({}).expect(200);
+  assert.deepEqual(f.owners(), [null, null, null]);
+  assert.deepEqual(
+    f.db
+      .prepare(
+        'SELECT lead_id,to_status FROM lead_status_events WHERE project_id=1 ORDER BY id DESC LIMIT 1',
+      )
+      .get(),
+    { lead_id: 1, to_status: 'NEW' },
+  );
+  const b = f.save(f.plan({ kind: 'sales', company_ids: [3] }));
+  await f.post(b.id).send({}).expect(200);
+  assert.ok(f.salesOwners()[0]);
+  await f.post(b.id, 'undo').send({}).expect(200);
+  assert.deepEqual(f.salesOwners(), [null]);
+  assert.equal(
+    f.db
+      .prepare('SELECT taken_at FROM sales_handoffs WHERE project_id=1 AND lead_id=3')
+      .pluck()
+      .get(),
+    null,
+  );
 });

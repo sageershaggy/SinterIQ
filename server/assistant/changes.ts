@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { callOutcomeLabels, datedCallOutcomes } from '../../shared/calls';
 import { allowedStageMoves, stageLabels, type Stage } from '../../shared/stages';
 import type { CallOutcome, Project, User } from '../../shared/types';
+import type { Compensation } from './undo';
+import { editableTask } from '../tasks';
+import { previousFields, updateCompany, type CompanyFields } from './company-update';
 import { recordCall } from '../calls';
 import { hash, type DB } from '../database';
 import type { createFunnels } from '../funnels';
@@ -25,6 +28,15 @@ export type ChangeContext = {
 };
 type Command = (
   | TrainingCommand
+  | { kind: 'task_create'; title: string; due_at?: string }
+  | { kind: 'task_done'; task_id: number }
+  | { kind: 'company_update'; fields: CompanyFields }
+  | {
+      kind: 'sequence_pause' | 'sequence_resume';
+      sequence_id: number;
+      enrollment_id?: number;
+      until?: string;
+    }
   | { kind: 'call'; outcome: CallOutcome; notes?: string; next_action_at?: string }
   | { kind: 'next_step'; step: string }
   | { kind: 'stage'; to: Stage; reason?: string }
@@ -43,7 +55,14 @@ type Command = (
   | { kind: 'decline' }
 ) & { reply_id?: number; category?: string };
 
-type Row = { id: number; name: string; before: string; after: string; skip?: string };
+type Row = {
+  id: number;
+  name: string;
+  before: string;
+  after: string;
+  skip?: string;
+  stamp?: string;
+};
 export type ChangePlan = {
   kind: Command['kind'];
   role: User['role'];
@@ -53,6 +72,11 @@ export type ChangePlan = {
   title: string;
 };
 const titles: Record<Command['kind'], string> = {
+  task_create: 'Create task',
+  task_done: 'Complete task',
+  company_update: 'Update company details',
+  sequence_pause: 'Pause sequence',
+  sequence_resume: 'Resume sequence',
   training: 'Save training draft',
   call: 'Log call result',
   next_step: 'Set sales next step',
@@ -108,6 +132,15 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
     title,
     stamp: hash(JSON.stringify(versions)),
   });
+  if (r.kind === 'task_done') {
+    const task = editableTask(db, pid, r.task_id, user);
+    requireState(!task.done_at && ids.length === 1 && ids[0] === task.id);
+    if (task.lead_id !== null)
+      requireState(!getInternalLead(db, project, task.lead_id).archived_at);
+    versions.push(task);
+    rows.push({ id: task.id, name: task.title, before: 'Open', after: 'Done' });
+    return finish();
+  }
   if (r.kind === 'campaign') {
     requireAccess(manager);
     const c = db
@@ -139,7 +172,18 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
     title += ' · ' + funnel.name + ' (' + funnel.status.toLowerCase() + ')';
     versions.push(funnel.updated_at, funnel.steps, project.active_version);
   }
+  // Enrolling another row also touches funnel.updated_at. Compare the actual
+  // sequence configuration for row checks while retaining the single-card stamp.
+  const common = funnel && [
+    funnel.created_at,
+    funnel.steps,
+    funnel.skip_weekends,
+    funnel.stop_on_reply,
+    funnel.track_opens,
+    project.active_version,
+  ];
   for (const id of ids) {
+    const start = versions.length;
     const lead = getInternalLead(db, project, id);
     const stage = lead.stage!;
     const h = db
@@ -182,6 +226,56 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
       versions.push(msg.id, msg.handled_at, msg.reply_category, msg.from_email);
     }
     switch (r.kind) {
+      case 'task_create':
+        row.before = 'New task';
+        row.after = r.title;
+        break;
+      case 'company_update': {
+        requireAccess(role !== 'sales');
+        const before = previousFields(lead, r.fields);
+        requireState(
+          Object.entries(before).some(
+            ([key, value]) => r.fields[key as keyof CompanyFields] !== value,
+          ),
+        );
+        const describe = (values: CompanyFields) =>
+          Object.entries(values)
+            .map(([key, value]) => key + ': ' + (value || 'Empty'))
+            .join(' \u00b7 ');
+        row.before = describe(before);
+        row.after = describe(r.fields);
+        break;
+      }
+      case 'sequence_pause':
+      case 'sequence_resume': {
+        requireAccess(role !== 'sales');
+        const sequence = funnels?.getFunnel(pid, r.sequence_id);
+        requireState(sequence);
+        const matches = db
+          .prepare(
+            `SELECT id,created_at,updated_at,paused_at,paused_until,next_step,next_send_at
+          FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND funnel_id=? AND status='QUEUED'
+          AND (? IS NULL OR id=?) LIMIT 2`,
+          )
+          .all(pid, id, sequence.id, r.enrollment_id ?? null, r.enrollment_id ?? null) as {
+          id: number;
+          paused_at: string | null;
+          paused_until: number | null;
+        }[];
+        requireState(matches.length === 1);
+        const enrollment = matches[0];
+        const paused =
+          !!enrollment.paused_at &&
+          (enrollment.paused_until === null || enrollment.paused_until > clock());
+        requireState(r.kind === 'sequence_resume' ? paused : !paused);
+        if (r.until) requireState(Date.parse(r.until + 'T09:00:00Z') > clock());
+        r.enrollment_id = enrollment.id;
+        versions.push(enrollment);
+        title += ' \u00b7 ' + sequence.name;
+        row.before = paused ? 'Paused' : 'Queued';
+        row.after = paused ? 'Queued' : r.until ? 'Paused until ' + r.until : 'Paused indefinitely';
+        break;
+      }
       case 'call': {
         requireAccess(manager || bda || sales);
         assertStageOpen(db, pid, id);
@@ -272,33 +366,91 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
         row.before = latestReply(db, pid, id)?.reply_category || 'Unclassified';
         row.after = 'Not interested · Mark handled';
     }
+    if (kind === 'reopen' || kind === 'sequence') {
+      const event = db
+        .prepare('SELECT max(id) FROM lead_status_events WHERE project_id=? AND lead_id=?')
+        .pluck()
+        .get(pid, id);
+      row.stamp = hash(JSON.stringify([common, versions.slice(start), event, row]));
+    }
   }
   return finish();
 }
 
 export type Operations = {
+  updateLead: (
+    project: Project,
+    user: User,
+    leadId: number,
+    revision: number,
+    body: Record<string, unknown>,
+  ) => void;
   saveTraining: (
     project: Project,
     actor: string,
     body: { revision: number; rubric: unknown },
   ) => void;
-} & Pick<Enrollment, 'enrollPrimary'> &
+} & Pick<Enrollment, 'enrollPrimary' | 'pauseEnrollment' | 'resumeEnrollment'> &
+  ReturnType<typeof import('../tasks').installTasks> &
   ReturnType<typeof import('../sales').installSales> &
   ReturnType<typeof import('../check-decision').installCheckDecision> &
   ReturnType<typeof import('../campaigns').installCampaigns> &
   ReturnType<typeof import('../deal-fields').installDealFields> &
   ReturnType<typeof import('../inbox').installInbox> &
   ReturnType<typeof import('../handoff').installHandoff>;
-export function applyChange(ctx: ChangeContext, plan: ChangePlan, body: unknown, ops: Operations) {
+export function applyChange(
+  ctx: ChangeContext,
+  plan: ChangePlan,
+  body: unknown,
+  ops: Operations,
+): Compensation | void {
   const { db, project, user, funnels } = ctx;
   const ids = plan.rows.map((row) => row.id);
   const r = plan.request;
-  const current = planChange(ctx, r, ids);
-  requireState(JSON.stringify(current) === JSON.stringify(plan));
+  if (ids.length > 1 && (r.kind === 'sequence' || r.kind === 'reopen')) {
+    requireState(plan.role === user.role && ids.length <= 50 && new Set(ids).size === ids.length);
+    for (const row of plan.rows) {
+      if (row.skip) continue;
+      try {
+        const fresh = planChange(ctx, r, [row.id]);
+        if (row.stamp && fresh.rows[0].stamp === row.stamp && fresh.title === plan.title) continue;
+      } catch (error) {
+        if (!(error instanceof HttpError) || ![404, 409].includes(error.status)) throw error;
+      }
+      row.skip = 'Company or eligibility changed. Ask again.';
+    }
+    requireState(plan.rows.some((row) => !row.skip));
+  } else {
+    const current = planChange(ctx, r, ids);
+    requireState(JSON.stringify(current) === JSON.stringify(plan));
+  }
   const id = ids[0];
   const data = body ?? {};
   if (!['call', 'stage', 'later', 'handoff'].includes(r.kind)) z.strictObject({}).parse(data);
   switch (r.kind) {
+    case 'task_create':
+      return {
+        kind: r.kind,
+        taskId: ops.createTask(project, user, { lead_id: id, title: r.title, due_at: r.due_at }).id,
+      };
+    case 'task_done':
+      ops.setTaskDone(project, user, r.task_id, true);
+      return { kind: r.kind, taskId: r.task_id };
+    case 'company_update': {
+      const lead = getInternalLead(db, project, id);
+      const fields = previousFields(lead, r.fields);
+      updateCompany(ctx, ops, lead, r.fields);
+      return { kind: r.kind, id, fields };
+    }
+    case 'sequence_pause':
+    case 'sequence_resume': {
+      requireState(funnels && r.enrollment_id);
+      const sequence = funnels.getFunnel(project.id, r.sequence_id);
+      if (r.kind === 'sequence_pause')
+        ops.pauseEnrollment(project, sequence, r.enrollment_id, user, { until: r.until });
+      else ops.resumeEnrollment(project, sequence, r.enrollment_id, user);
+      break;
+    }
     case 'training':
       return saveTrainingDraft(ctx, r, ops);
     case 'campaign':
@@ -335,7 +487,7 @@ export function applyChange(ctx: ChangeContext, plan: ChangePlan, body: unknown,
           reason: r.to === 'NOT_A_FIT' ? 'Other' : undefined,
           reason_text: r.reason,
         });
-      } else
+      } else {
         moveStage(db, {
           projectId: project.id,
           leadId: id,
@@ -344,14 +496,22 @@ export function applyChange(ctx: ChangeContext, plan: ChangePlan, body: unknown,
           to: r.to,
           reason: r.reason,
         });
+        const after = getInternalLead(db, project, id);
+        if (allowedStageMoves(after, r.to, user.role).includes(from))
+          return { kind: r.kind, id, from, to: r.to };
+      }
       break;
     }
-    case 'next_step':
+    case 'next_step': {
+      const lead = getInternalLead(db, project, id);
       ops.setNextStep(project, user, id, {
         sales_next_step: r.step,
-        updated_at: getInternalLead(db, project, id).sales_next_step_at ?? null,
+        updated_at: lead.sales_next_step_at ?? null,
       });
+      if (lead.sales_next_step !== r.step)
+        return { kind: r.kind, id, step: lead.sales_next_step ?? '' };
       break;
+    }
     case 'later':
       r.later_on =
         z.strictObject({ later_on: calendarDay.optional() }).parse(data).later_on ?? r.later_on;
@@ -367,8 +527,8 @@ export function applyChange(ctx: ChangeContext, plan: ChangePlan, body: unknown,
       });
       break;
     case 'reopen':
-      for (const company of ids)
-        ops.reopenCompany(project, user, company, { from_stage: 'NOT_A_FIT' });
+      for (const row of plan.rows)
+        if (!row.skip) ops.reopenCompany(project, user, row.id, { from_stage: 'NOT_A_FIT' });
       break;
     case 'sequence': {
       const eligible = plan.rows.filter((row) => !row.skip).map((row) => row.id);

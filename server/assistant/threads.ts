@@ -143,6 +143,7 @@ const outcomes = {
   processing: 'processing',
   failed: 'failed',
   done: 'confirmed',
+  undone: 'undone',
   cancelled: 'cancelled',
   expired: 'expired',
 };

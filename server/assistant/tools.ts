@@ -15,8 +15,10 @@ import type { DB } from '../database';
 import { leadOrder } from '../lead-filters';
 import { getLead, leadFilter, leadQuerySchema } from '../lead-query';
 import { HttpError } from '../validation';
+import { editableTask } from '../tasks';
 import { companyTool } from './company-actions';
-import { proposeAssign, type Plan } from './actions';
+import { companyFields } from './company-update';
+import { bulkError, proposeAssign, type Plan } from './actions';
 import { addDueTasks, rankDay } from './brief';
 import { modelName, safeCompany } from './projections';
 import { pipeline, pipelineOwner, results, revenue, scorecard, typed } from './metrics';
@@ -324,7 +326,9 @@ function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): 
   // Models send an empty list beside all_unassigned. Alone it means nothing was found.
   const ids = args.company_ids?.length || !all_unassigned ? args.company_ids : undefined;
   const company_ids = ids ?? (all_unassigned || companyId === null ? undefined : [companyId]);
-  const outOfScope = scopeRefusal(intentOf(ctx), company_ids ?? [], { wholeQueue: !!all_unassigned });
+  const outOfScope = scopeRefusal(intentOf(ctx), company_ids ?? [], {
+    wholeQueue: !!all_unassigned,
+  });
   if (outOfScope) return refuse(outOfScope);
   const plan = proposeAssign(
     db,
@@ -365,10 +369,22 @@ function proposal(
   request: Parameters<typeof planChange>[1],
   ids: number[] = [],
 ): Result {
-  const outOfScope = scopeRefusal(intentOf(ctx), ids);
-  if (outOfScope) return refuse(outOfScope);
   try {
-    const plan = planChange(ctx, request, ids);
+    // Scope a task against its real company, never a company supplied in its place.
+    let companies = ids;
+    if (request.kind === 'task_done') {
+      const task = editableTask(ctx.db, ctx.project.id, request.task_id, ctx.user);
+      if (ids.length && ids[0] !== task.lead_id) return refuse('Task unavailable.');
+      if (
+        task.lead_id === null &&
+        !new RegExp('\\btask\\s*#?' + request.task_id + '\\b', 'i').test(ctx.text)
+      )
+        return refuse('Use the task number the person gave.');
+      companies = task.lead_id === null ? [] : [task.lead_id];
+    }
+    const outOfScope = scopeRefusal(intentOf(ctx), companies);
+    if (outOfScope) return refuse(outOfScope);
+    const plan = planChange(ctx, request, request.kind === 'task_done' ? [request.task_id] : ids);
     return {
       plan,
       links: [],
@@ -397,7 +413,61 @@ function intentOf(ctx: ToolContext) {
 function target(ctx: ToolContext, id?: number) {
   return [id ?? ctx.companyId ?? 0];
 }
+const enrollment = {
+  ...one,
+  sequence_id: z.int().positive(),
+  enrollment_id: z.int().positive().optional(),
+};
 const tools = {
+  propose_task_create: tool(
+    'Create your task for one company. Copy the title from this message. Optional due_at is an ISO timestamp with zone or YYYY-MM-DD.',
+    z.strictObject({
+      ...one,
+      title: z.string().trim().min(1).max(160),
+      due_at: z
+        .union([
+          z.iso.datetime({ offset: true }).refine((value) => !/\.\d{4}/.test(value)),
+          z.iso.date(),
+        ])
+        .optional(),
+    }),
+    (ctx, { company_id, title, due_at }) => {
+      if (!ctx.text.toLowerCase().includes(title.toLowerCase()))
+        return refuse('Use only a task title from this message.');
+      if (due_at?.length === 10) {
+        const [y, m, d] = due_at.split('-').map(Number);
+        due_at = dayStartIsoInTimeZone(y, m, d, parseTimeZone(ctx.tz) ?? UTC_TIME_ZONE, 0);
+      }
+      return proposal(ctx, { kind: 'task_create', title, due_at }, target(ctx, company_id));
+    },
+  ),
+  propose_task_done: tool(
+    'Mark one task done by task_id. Use the task number the person gave.',
+    z.strictObject({ ...one, task_id: z.int().positive() }),
+    (ctx, { company_id, task_id }) =>
+      proposal(ctx, { kind: 'task_done', task_id }, company_id ? [company_id] : []),
+  ),
+  propose_company_update: tool(
+    'Update only the requested company details. Size is employee count. Never include contact information.',
+    z.strictObject({ ...one, ...companyFields.shape }),
+    (ctx, { company_id, ...fields }) =>
+      proposal(ctx, { kind: 'company_update', fields }, target(ctx, company_id)),
+    ['admin', 'researcher'],
+  ),
+  propose_sequence_pause: tool(
+    'Pause one company in a sequence. Optional until is a future date.',
+    z.strictObject({ ...enrollment, until: z.iso.date().optional() }),
+    (ctx, { company_id, ...args }) =>
+      proposal(ctx, { kind: 'sequence_pause', ...args }, target(ctx, company_id)),
+    ['admin', 'researcher'],
+  ),
+  propose_sequence_resume: tool(
+    'Resume one paused company in a sequence.',
+    z.strictObject(enrollment),
+    (ctx, { company_id, ...args }) =>
+      proposal(ctx, { kind: 'sequence_resume', ...args }, target(ctx, company_id)),
+    ['admin', 'researcher'],
+  ),
   propose_find_companies: companyTool('find_companies'),
   propose_fill_details: companyTool('fill_details'),
   propose_call: tool(
@@ -607,6 +677,9 @@ export function runTool(
     return refuse('Invalid arguments.');
   }
   if (area) return runArea(area, ctx.user.role, ctx, args, refuse);
+  const ids = (args as { company_ids?: unknown } | null)?.company_ids;
+  if (name.startsWith('propose_') && Array.isArray(ids) && ids.length > 50)
+    return refuse(bulkError(ids.length));
   const paid = paidRefusal(ctx, name, args);
   if (paid) return refuse(paid);
   return tools[name as keyof typeof tools].execute(ctx, args);

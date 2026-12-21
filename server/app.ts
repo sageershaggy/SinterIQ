@@ -715,7 +715,7 @@ export function createApp(options: {
   });
   installNotifications(app, db);
   installResearchLog(app, db, getProject);
-  const { getFunnel, previewEnrollment, enrollPrimary } = funnels.install(app);
+  const { getFunnel, previewEnrollment, enrollPrimary, pauseEnrollment, resumeEnrollment } = funnels.install(app);
   mailbox.install(app);
   const { classifyIncoming } = installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
@@ -750,7 +750,7 @@ export function createApp(options: {
   });
   installCallInvite(app, { db, getProject, origin, clock });
   const { setNextStep } = installDealFields(app, db, getProject, options.clock);
-  installTasks(app, db, getProject, options.clock);
+  const taskOps = installTasks(app, db, getProject, options.clock);
   installAnalytics(app, { db, getProject, getFunnelCounts: funnels.counts });
   installRuleSuggestions(app, {
     db,
@@ -996,6 +996,7 @@ export function createApp(options: {
     operations: () => ({
       setLater, reopenCompany, decideCompany, setCampaignStatus, setNextStep,
       classifyIncoming, giveToSales, enrollPrimary, saveTraining,
+      ...taskOps, updateLead, pauseEnrollment, resumeEnrollment,
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
@@ -2548,10 +2549,35 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
     const { revision, ...body } = req.body;
+    updateLead(project, req.user, leadId, revision, body, 'form');
+    res.json(getLead(db, project, leadId));
+  });
+
+  function updateLead(
+    project: Project,
+    user: User,
+    leadId: number,
+    revision: unknown,
+    body: Record<string, unknown>,
+    mode: 'form' | 'company' = 'company',
+  ) {
     db.transaction(() => {
       const lead = getInternalLead(db, project, leadId);
       assertRevision(lead.revision, revision);
-      const input = leadSchema.parse(body);
+      const input = leadSchema.parse(mode === 'form' ? body : {
+        name: lead.name,
+        website: lead.website,
+        industry: lead.industry,
+        city: lead.city,
+        country: lead.country,
+        employee_count: lead.employee_count,
+        ...body,
+      });
+      if (mode === 'company') {
+        input.contact_name = lead.contact_name;
+        input.contact_role = lead.contact_role;
+        input.notes = lead.notes;
+      }
       if (input.website) checkedUrl(input.website);
       const duplicate = db
         .prepare(
@@ -2622,12 +2648,12 @@ export function createApp(options: {
               : undefined,
         },
         origin: 'person',
-        actor: req.user.name,
+        actor: user.name,
       });
       audit(
         db,
         project.id,
-        req.user.name,
+        user.name,
         'lead.updated',
         input.name +
           (keepsVerdict
@@ -2635,8 +2661,7 @@ export function createApp(options: {
             : '. Previous qualification retained for comparison.'),
       );
     })();
-    res.json(getLead(db, project, leadId));
-  });
+  }
   /**
    * Researches what a lead record is missing, from the company's own website. Values arrive
    * with a citation that has been checked against the fetched page, so writing them is an

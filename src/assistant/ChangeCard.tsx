@@ -4,13 +4,14 @@ import type { VideoPrefill } from '../../shared/video';
 import { datedCallOutcomes } from '../../shared/calls';
 import { textToHtml } from '../../shared/email-html';
 import { ActionWithTip, Alert, Modal } from '../ui';
-import { api, json } from '../api';
+import { api, ApiError, json } from '../api';
 const EmailComposer = lazy(async () => ({
   default: (await import('../EmailComposer')).EmailComposer,
 }));
 const VideoEmailComposer = lazy(async () => ({
   default: (await import('../EmailComposer')).VideoEmailComposer,
 }));
+import { UndoButton } from './UndoButton';
 import type { Action } from './ActionCard';
 
 export function composerDraft(request: { subject: string; body: string; reply_id?: number }) {
@@ -26,9 +27,13 @@ export function ChangeCard({ action, base, onChanged }: Props) {
   const [saved, setSaved] = useState<Action>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [undoBlocked, setUndoBlocked] = useState(false);
   const [lead, setLead] = useState<Lead>();
   const [video, setVideo] = useState<VideoPrefill>();
-  const current = action.status === 'waiting' ? (saved ?? action) : action;
+  const current =
+    action.status === 'waiting' || (action.status === 'done' && saved?.status === 'undone')
+      ? (saved ?? action)
+      : action;
   const { title, rows, request: r } = current.change!;
   const waiting = current.status === 'waiting';
   const company = base.replace(/\/assistant$/, '') + '/leads/' + rows[0].id;
@@ -36,7 +41,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
     setLead(undefined);
     setVideo(undefined);
   }
-  async function settle(verb: 'confirm' | 'cancel', fields: Record<string, string> = {}) {
+  async function settle(verb: 'confirm' | 'cancel' | 'undo', fields: Record<string, string> = {}) {
     if (busy) return;
     setBusy(true);
     setError('');
@@ -46,6 +51,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         { method: 'POST', body: json(fields) },
       );
       setSaved(result);
+      if (result.status === 'undone') onChanged();
       if (result.status === 'done') {
         if (r.kind !== 'draft') onChanged();
         else if (verb === 'confirm') {
@@ -54,6 +60,8 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         }
       }
     } catch (e) {
+      if (verb === 'undo' && e instanceof ApiError && [403, 404, 409].includes(e.status))
+        setUndoBlocked(true);
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -80,6 +88,9 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         ))}
       </ul>
       {r.kind === 'draft' && !r.video && <p className="assistant-draft">{r.body}</p>}
+      {r.kind === 'task_create' && (
+        <p>{r.due_at ? 'Due ' + new Date(r.due_at).toLocaleString() : 'No due date'}</p>
+      )}
       {error && <Alert>{error}</Alert>}
       <form
         onSubmit={(e) => {
@@ -153,14 +164,19 @@ export function ChangeCard({ action, base, onChanged }: Props) {
           )}
         </fieldset>
       </form>
+      {current.status === 'done' && !undoBlocked && (
+        <UndoButton until={current.undo_until} disabled={busy} onUndo={() => void settle('undo')} />
+      )}
       <p role="status">
         {waiting
           ? 'Open · Expires 15 minutes after creation'
-          : current.status === 'done'
-            ? 'Done'
-            : current.status === 'expired'
-              ? 'Expired'
-              : 'Cancelled'}
+          : current.status === 'undone'
+            ? 'Undone'
+            : current.status === 'done'
+              ? 'Done'
+              : current.status === 'expired'
+                ? 'Expired'
+                : 'Cancelled'}
       </p>
       <Suspense fallback={<p>Opening composer...</p>}>
         {lead && r.kind === 'draft' && (

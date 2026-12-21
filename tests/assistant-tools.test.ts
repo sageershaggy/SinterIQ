@@ -93,6 +93,11 @@ test('every view and role gets exactly its tools, with an open company taking pr
             ...(role === 'sales' ? [] : ['propose_sequence']),
             ...(role === 'admin' ? ['propose_campaign'] : []),
             ...(role === 'sales' ? [] : ['propose_find_companies', 'propose_fill_details']),
+            'propose_task_create',
+            'propose_task_done',
+            ...(role === 'sales'
+              ? []
+              : ['propose_company_update', 'propose_sequence_pause', 'propose_sequence_resume']),
             'tasks',
             'calls',
             'campaigns',
@@ -317,7 +322,8 @@ test('only a Manager prepares an assignment, by typed name only, and nothing cha
   assert.match(error(run({ to: 'bda', company_ids: [3] })), /shown in this conversation/);
   assert.match(error(run({ to: 'bda', all_unassigned: true }, 'hello', 1)), /whole queue/);
   assert.ok(
-    run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give company 3 to PrivateMate').plan,
+    run({ to: 'bda', company_ids: [3], person: 'privatemate' }, 'Give company 3 to PrivateMate')
+      .plan,
   );
   db.exec("UPDATE accounts SET name='Ann' WHERE id=2");
   error(run({ to: 'bda', company_ids: [3], person: 'Ann' }, 'Give it to Annette'));
@@ -343,4 +349,39 @@ test('only a Manager prepares an assignment, by typed name only, and nothing cha
     null,
   );
   assert.equal(db.prepare('SELECT count(*) FROM assistant_actions').pluck().get(), 0);
+});
+
+test('new proposals enforce role and company scope and refuse oversize requests with counts', (t) => {
+  const { ctx, db } = fixture(t);
+  const run = (tool: string, args: object, user = bda) =>
+    JSON.parse(
+      runTool(
+        { ...ctx, user, companyId: 1, text: 'Please review estimates' },
+        pickSkill('leads', 1, user.role),
+        'propose_' + tool,
+        JSON.stringify(args),
+      ).content,
+    );
+  db.prepare(
+    `INSERT INTO tasks(project_id,lead_id,owner_id,title,created_by_id,created_by,created_at,updated_at)
+    VALUES(1,3,2,'Private task',2,'BDA',?,?)`,
+  ).run(at, at);
+  for (const tool of ['sequence_pause', 'sequence_resume', 'company_update']) {
+    const args = tool === 'company_update' ? { city: 'Paris' } : { sequence_id: 1 };
+    assert.equal(run(tool, args, sales).error, 'Tool not allowed.');
+    assert.match(run(tool, { ...args, company_id: 3 }).error, /open company/);
+  }
+  assert.match(
+    run('task_create', { company_id: 3, title: 'review estimates' }).error,
+    /open company/,
+  );
+  assert.match(run('task_done', { task_id: 1 }).error, /open company/);
+  assert.ok(run('task_done', { task_id: 1, company_id: 1 }).error);
+  for (const name of ['assignment', 'sequence', 'reopen']) {
+    const company_ids = Array.from({ length: 53 }, (_, i) => i + 1);
+    assert.equal(
+      run(name, { company_ids }, manager).error,
+      'This would change 53 companies; the limit is 50.',
+    );
+  }
 });

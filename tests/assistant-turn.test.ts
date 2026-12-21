@@ -484,6 +484,11 @@ test('a foreign hint is ignored, and the chosen skill refuses a tool without end
       'propose_campaign',
       'propose_find_companies',
       'propose_fill_details',
+      'propose_task_create',
+      'propose_task_done',
+      'propose_company_update',
+      'propose_sequence_pause',
+      'propose_sequence_resume',
       'tasks',
       'calls',
       'campaigns',
@@ -839,6 +844,11 @@ test('a BDA is never offered the tool, and a forced call makes no card', async (
       'propose_sequence',
       'propose_find_companies',
       'propose_fill_details',
+      'propose_task_create',
+      'propose_task_done',
+      'propose_company_update',
+      'propose_sequence_pause',
+      'propose_sequence_resume',
       'tasks',
       'calls',
       'campaigns',
@@ -938,6 +948,204 @@ function changes(t: TestContext) {
       .set(f.headers(id));
   return { ...f, propose, settle, list };
 }
+test('task cards check ownership, keep titles out of results and undo create or completion', async (t) => {
+  const { db, propose, settle, inputs } = changes(t);
+  const title = 'Review private estimates';
+  const task = () =>
+    db
+      .prepare('SELECT id,title,owner_id,lead_id,due_at,done_at FROM tasks WHERE project_id=1')
+      .get() as
+      | {
+          id: number;
+          title: string;
+          owner_id: number;
+          lead_id: number;
+          due_at: string;
+          done_at: string | null;
+        }
+      | undefined;
+  const due_at = '2027-01-15T12:00:00.000Z';
+  assert.equal(await propose('task_create', { title }), null);
+  const a = await propose('task_create', { title, due_at }, 3, 'Create task ' + title);
+  assert.equal(a.kind, 'task_create');
+  assert.equal(task(), undefined);
+  await settle(a.id, 3).expect(200);
+  assert.deepEqual(task(), { id: 1, title, owner_id: 3, lead_id: 1, due_at, done_at: null });
+  await settle(a.id, 3, {}, 'undo').expect(200);
+  assert.equal(task(), undefined);
+  const b = await propose('task_create', { title }, 2, 'Create task ' + title);
+  await settle(b.id).expect(200);
+  const args = { task_id: task()!.id };
+  assert.equal(await propose('task_done', args, 3, 'Complete task 2'), null);
+  const c = await propose('task_done', args, 2, 'Complete task 2');
+  assert.equal(c.change.rows[0].name, title);
+  assert.deepEqual(JSON.parse(results(inputs.at(-1)!)[0].content), {
+    confirmation_required: true,
+    changes: 1,
+    skipped: 0,
+  });
+  assert.equal(task()!.done_at, null);
+  await settle(c.id).expect(200);
+  assert.ok(task()!.done_at);
+  await settle(b.id, 2, {}, 'undo').expect(409);
+  await settle(c.id, 2, {}, 'undo').expect(200);
+  assert.equal(task()!.done_at, null);
+  assert.doesNotMatch(
+    JSON.stringify(inputs.flatMap(results)),
+    /private estimates|Nora|private-note/,
+  );
+});
+
+test('personal tasks require an explicit number and a current version', async (t) => {
+  const { db, propose, settle } = changes(t);
+  db.prepare(`INSERT INTO tasks(project_id,owner_id,title,created_by_id,created_by,created_at,updated_at)
+      VALUES(1,2,'Private task',2,'BDA',?,?)`).run(at, at);
+  const task = { task_id: 1 };
+  assert.equal(await propose('task_done', task, 2, 'Complete task 11'), null);
+  const a = await propose('task_done', task, 2, 'Complete task #1');
+  db.exec("UPDATE tasks SET title='Changed' WHERE project_id=1 AND id=1");
+  await settle(a.id).expect(409);
+  const b = await propose('task_done', task, 2, 'Complete task 1');
+  await settle(b.id).expect(200);
+  db.exec("UPDATE tasks SET title='Changed again' WHERE project_id=1 AND id=1");
+  await settle(b.id, 2, {}, 'undo').expect(409);
+  assert.ok(db.prepare('SELECT done_at FROM tasks WHERE project_id=1 AND id=1').pluck().get());
+});
+
+test('company edits preserve hidden contacts and unrelated details through confirm and undo', async (t) => {
+  const { db, propose, settle, inputs } = changes(t);
+  db.exec(`DELETE FROM lead_status_events WHERE project_id=1;
+    UPDATE leads SET company_email='box@example.org', list_data='{"Booth":"42"}' WHERE project_id=1`);
+  const read = () =>
+    db
+      .prepare(
+        'SELECT revision,website,industry,city,country,employee_count,list_data,contact_email,company_email,notes FROM leads WHERE project_id=1 AND id=1',
+      )
+      .get() as Record<string, unknown>;
+  const before = read();
+  const fields = {
+    website: 'https://pumps.example',
+    industry: 'Pumps',
+    city: 'Lyon',
+    country: 'France',
+    size: '100',
+    services: 'Repairs',
+  };
+  assert.equal(
+    await propose('company_update', { ...fields, contact_email: 'evil@example.org' }),
+    null,
+  );
+  assert.equal(await propose('company_update', fields, 3), null);
+  const a = await propose('company_update', fields);
+  assert.deepEqual(read(), before);
+  await settle(a.id, 2, { notes: 'extra' }).expect(400);
+  await settle(a.id).expect(200);
+  assert.deepEqual(read(), {
+    ...before,
+    revision: 2,
+    website: fields.website,
+    industry: 'Pumps',
+    city: 'Lyon',
+    country: 'France',
+    employee_count: '100',
+    list_data: '{"Booth":"42","Services":"Repairs"}',
+  });
+  await settle(a.id, 2, {}, 'undo').expect(200);
+  assert.deepEqual(read(), { ...before, revision: 3 });
+  const b = await propose('company_update', fields);
+  db.exec('UPDATE leads SET revision=revision+1 WHERE project_id=1');
+  await settle(b.id).expect(409);
+  assert.doesNotMatch(
+    JSON.stringify(inputs.flatMap(results)),
+    /Nora|example.org|private-note|Booth/,
+  );
+});
+
+test('Undo checks owner, version, switches and ten minutes from Confirm, and logs its own event', async (t) => {
+  const { db, propose, settle, script, list } = changes(t);
+  const a = await propose('next_step', { step: 'Review' });
+  script.now += 14 * 60_000;
+  const confirmed = await settle(a.id).expect(200);
+  assert.equal(confirmed.body.action.undo_until, script.now + 600000);
+  const undo = (id: string, user = 2) => settle(id, user, {}, 'undo');
+  await undo(a.id, 1).expect(404);
+  db.exec('INSERT INTO assistant_tool_settings(project_id,off,daily_limit) VALUES(1,1,300)');
+  await undo(a.id).expect(403);
+  db.exec('UPDATE assistant_tool_settings SET off=0 WHERE project_id=1');
+  assert.equal((await undo(a.id).expect(200)).body.action.status, 'undone');
+  assert.equal(
+    db.prepare('SELECT sales_next_step FROM leads WHERE project_id=1').pluck().get(),
+    '',
+  );
+  await undo(a.id).expect(409);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) FROM assistant_tool_events WHERE project_id=1 AND plan_id=? AND event='undo' AND outcome='ok'",
+      )
+      .pluck()
+      .get(a.id),
+    1,
+  );
+  const b = await propose('next_step', { step: 'Schedule' });
+  await settle(b.id).expect(200);
+  db.exec("UPDATE leads SET sales_next_step='Edited' WHERE project_id=1");
+  await undo(b.id).expect(409);
+  assert.equal((await list(2)).body.actions[0].undo_until, undefined);
+  const c = await propose('next_step', { step: 'Arrange' });
+  await settle(c.id).expect(200);
+  script.now += 600001;
+  await undo(c.id).expect(409);
+  assert.equal(
+    db.prepare('SELECT sales_next_step FROM leads WHERE project_id=1').pluck().get(),
+    'Arrange',
+  );
+});
+
+test('Undo appends a compensating stage event and refuses hand-offs and Later', async (t) => {
+  const { db, propose, settle } = changes(t);
+  db.exec("UPDATE leads SET status='QUALIFIED' WHERE project_id=1");
+  const stage = await propose('stage', { to: 'CONTACTED' });
+  await settle(stage.id).expect(200);
+  await settle(stage.id, 2, {}, 'undo').expect(200);
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT to_status FROM lead_status_events WHERE project_id=1 AND lead_id=1 ORDER BY id',
+      )
+      .pluck()
+      .all(),
+    ['QUALIFIED', 'CONTACTED', 'QUALIFIED'],
+  );
+  const handoff = await propose('handoff', { note: 'Discuss' });
+  await settle(handoff.id).expect(200);
+  await settle(handoff.id, 2, {}, 'undo').expect(409);
+  const later = await propose('later', { later_on: '2026-12-24' }, 1);
+  await settle(later.id, 1).expect(200);
+  await settle(later.id, 1, {}, 'undo').expect(409);
+});
+
+test('bulk reopen skips only stale rows and keeps the outcome on the card', async (t) => {
+  const { db, propose, settle, list } = changes(t);
+  db.exec(`INSERT INTO leads(id,project_id,name,name_key,created_at,updated_at) VALUES(3,1,'Third','third','${at}','${at}');
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+    VALUES(1,1,'QUALIFIED','NOT_A_FIT','Manager','${at}'),(1,3,'NEW','NOT_A_FIT','Manager','${at}')`);
+  const a = await propose('reopen', { company_ids: [1, 3] }, 1, 'Reopen companies 1 and 3');
+  db.exec('UPDATE leads SET revision=revision+1 WHERE project_id=1 AND id=1');
+  const result = await settle(a.id, 1).expect(200);
+  assert.match(result.body.action.change.rows[0].skip, /changed/);
+  assert.equal(result.body.action.change.rows[1].skip, undefined);
+  assert.deepEqual((await list(1)).body.actions[0].change.rows, result.body.action.change.rows);
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT lead_id,to_status FROM lead_status_events WHERE project_id=1 ORDER BY id DESC LIMIT 1',
+      )
+      .get(),
+    { lead_id: 3, to_status: 'NEW' },
+  );
+});
+
 test('owner changes require a private live card, expire and settle exactly once', async (t) => {
   const { db, propose, settle, list, script, inputs } = changes(t);
   const a = await propose('call', { outcome: 'CONNECTED' });
@@ -1213,12 +1421,37 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
     0,
   );
   db.exec("DELETE FROM email_suppressions WHERE recipient='person@example.org'");
+  db.exec(`INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+    VALUES(1,3,'NEW','QUALIFIED','Manager','${at}');
+    UPDATE leads SET latest_run_id=1,status='QUALIFIED',qualified_revision=revision,training_version=1,
+      contact_email='third@example.org' WHERE project_id=1 AND id=3`);
   const b = await propose('sequence', batch, 2, both);
-  await settle(b.id).expect(200);
+  assert.ok(b.change.rows.every((row: { skip?: string }) => !row.skip));
+  db.exec(
+    "INSERT INTO email_suppressions(recipient,reason,created_at) VALUES('third@example.org','Opted out','2026-12-17')",
+  );
+  const confirmed = await settle(b.id).expect(200);
+  assert.match(confirmed.body.action.change.rows[1].skip, /changed/);
   assert.deepEqual(
     db.prepare('SELECT lead_id FROM funnel_enrollments WHERE project_id=1').pluck().all(),
     [1],
   );
+  await settle(b.id, 2, {}, 'undo').expect(409);
+  const enrollment = { sequence_id: 1, enrollment_id: 1 };
+  const paused = () =>
+    db
+      .prepare('SELECT paused_at FROM funnel_enrollments WHERE project_id=1 AND lead_id=1')
+      .pluck()
+      .get();
+  assert.equal(await propose('sequence_pause', enrollment, 3, 'Pause sequence 1'), null);
+  const hold = await propose('sequence_pause', enrollment, 2, 'Pause sequence 1');
+  assert.equal(paused(), null);
+  await settle(hold.id).expect(200);
+  assert.ok(paused());
+  const resume = await propose('sequence_resume', enrollment, 2, 'Resume sequence 1');
+  await settle(resume.id).expect(200);
+  assert.equal(paused(), null);
+  assert.doesNotMatch(JSON.stringify(inputs.flatMap(results)), /person@example|Nora/);
 });
 
 test('reply triage produces one scoped card and classifies a decline only on confirmation', async (t) => {

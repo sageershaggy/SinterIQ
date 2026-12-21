@@ -468,6 +468,14 @@ export function companyTaskSummary(
   return summarizeTasks(tasks, 'all', zone, now, dayStartIso, dayEndIso);
 }
 
+export function editableTask(db: DB, projectId: number, taskId: number, user: User, tz = resolveTaskTimeZone(db, undefined)) {
+  const task = readTask(db, projectId, taskId, tz);
+  if (!task) throw new HttpError(404, 'Task not found.');
+  if (user.role !== 'admin' && task.owner_id !== user.id)
+    throw new HttpError(403, 'Only the task owner or a Manager can change this task.');
+  return task;
+}
+
 export function installTasks(
   app: Express,
   db: DB,
@@ -475,12 +483,6 @@ export function installTasks(
   clock: () => number = Date.now,
 ) {
   const nowIso = () => new Date(clock()).toISOString();
-
-  function assertCanModifyTask(task: TaskItem, user: User) {
-    if (user.role !== 'admin' && task.owner_id !== user.id) {
-      throw new HttpError(403, 'Only the task owner or a Manager can change this task.');
-    }
-  }
 
   // 1. GET /api/projects/:projectId/my-tasks (list mine; filters: overdue, today, upcoming, done, open, all)
   // For Managers, default listing also surfaces open tasks whose owner was removed ("Owner removed");
@@ -501,20 +503,24 @@ export function installTasks(
   // 3. POST /api/projects/:projectId/my-tasks (create)
   app.post('/api/projects/:projectId/my-tasks', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = createTaskSchema.parse(req.body ?? {});
+    res.status(201).json(createTask(project, req.user, req.body));
+  });
+
+  function createTask(project: Project, user: User, body: unknown) {
+    const input = createTaskSchema.parse(body ?? {});
     const dueAt = parseDueAt(input.due_at) ?? null;
     const tz = resolveTaskTimeZone(db, undefined);
 
-    let ownerId = req.user.id;
-    if (input.owner_id !== undefined && input.owner_id !== req.user.id) {
-      if (req.user.role !== 'admin') {
+    let ownerId = user.id;
+    if (input.owner_id !== undefined && input.owner_id !== user.id) {
+      if (user.role !== 'admin') {
         throw new HttpError(403, 'Only a Manager can assign tasks to someone else.');
       }
       assertValidOwner(db, project.id, input.owner_id);
       ownerId = input.owner_id;
     }
 
-    const created = db.transaction(() => {
+    return db.transaction(() => {
       let leadName: string | null = null;
       const leadId = input.lead_id ?? null;
       if (leadId !== null) {
@@ -529,22 +535,20 @@ export function installTasks(
               (project_id, lead_id, owner_id, title, due_at, done_at, created_by_id, created_by, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
           )
-          .run(project.id, leadId, ownerId, input.title, dueAt, req.user.id, req.user.name, stamp, stamp)
+          .run(project.id, leadId, ownerId, input.title, dueAt, user.id, user.name, stamp, stamp)
           .lastInsertRowid,
       );
 
       audit(
         db,
         project.id,
-        req.user.name,
+        user.name,
         'task.created',
         leadName ? `Task #${id} on ${leadName}` : `Task #${id}`,
       );
       return readTask(db, project.id, id, tz)!;
     })();
-
-    res.status(201).json(created);
-  });
+  }
 
   // 4. PATCH /api/projects/:projectId/my-tasks/:taskId (edit)
   app.patch('/api/projects/:projectId/my-tasks/:taskId', (req, res) => {
@@ -555,9 +559,7 @@ export function installTasks(
     const tz = resolveTaskTimeZone(db, undefined);
 
     const updated = db.transaction(() => {
-      const existing = readTask(db, project.id, taskId, tz);
-      if (!existing) throw new HttpError(404, 'Task not found.');
-      assertCanModifyTask(existing, req.user);
+      const existing = editableTask(db, project.id, taskId, req.user, tz);
 
       let nextOwnerId = existing.owner_id;
       if (input.owner_id !== undefined && input.owner_id !== existing.owner_id) {
@@ -597,70 +599,49 @@ export function installTasks(
   app.post('/api/projects/:projectId/my-tasks/:taskId/complete', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const taskId = positiveId(req.params.taskId);
-    const tz = resolveTaskTimeZone(db, undefined);
-
-    const updated = db.transaction(() => {
-      const existing = readTask(db, project.id, taskId, tz);
-      if (!existing) throw new HttpError(404, 'Task not found.');
-      assertCanModifyTask(existing, req.user);
-
-      if (existing.done_at === null) {
-        const stamp = nowIso();
-        db.prepare('UPDATE tasks SET done_at = ?, updated_at = ? WHERE id = ? AND project_id = ?').run(
-          stamp,
-          stamp,
-          existing.id,
-          project.id,
-        );
-        audit(db, project.id, req.user.name, 'task.completed', `Task #${existing.id}`);
-      }
-      return readTask(db, project.id, existing.id, tz)!;
-    })();
-
-    res.json(updated);
+    res.json(setTaskDone(project, req.user, taskId, true));
   });
 
   // 6. POST /api/projects/:projectId/my-tasks/:taskId/reopen
   app.post('/api/projects/:projectId/my-tasks/:taskId/reopen', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const taskId = positiveId(req.params.taskId);
+    res.json(setTaskDone(project, req.user, taskId, false));
+  });
+
+  function setTaskDone(project: Project, user: User, taskId: number, done: boolean) {
     const tz = resolveTaskTimeZone(db, undefined);
-
-    const updated = db.transaction(() => {
-      const existing = readTask(db, project.id, taskId, tz);
-      if (!existing) throw new HttpError(404, 'Task not found.');
-      assertCanModifyTask(existing, req.user);
-
-      if (existing.done_at !== null) {
+    return db.transaction(() => {
+      const existing = editableTask(db, project.id, taskId, user, tz);
+      if ((existing.done_at !== null) !== done) {
         const stamp = nowIso();
-        db.prepare('UPDATE tasks SET done_at = NULL, updated_at = ? WHERE id = ? AND project_id = ?').run(
-          stamp,
-          existing.id,
-          project.id,
+        db.prepare('UPDATE tasks SET done_at = ?, updated_at = ? WHERE id = ? AND project_id = ?').run(
+          done ? stamp : null, stamp, existing.id, project.id,
         );
-        audit(db, project.id, req.user.name, 'task.reopened', `Task #${existing.id}`);
+        audit(db, project.id, user.name, done ? 'task.completed' : 'task.reopened', `Task #${existing.id}`);
       }
       return readTask(db, project.id, existing.id, tz)!;
     })();
-
-    res.json(updated);
-  });
+  }
 
   // 7. DELETE /api/projects/:projectId/my-tasks/:taskId
   app.delete('/api/projects/:projectId/my-tasks/:taskId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const taskId = positiveId(req.params.taskId);
+    deleteTask(project, req.user, taskId);
+    res.json({ deleted: true, id: taskId });
+  });
+
+  function deleteTask(project: Project, user: User, taskId: number) {
     const tz = resolveTaskTimeZone(db, undefined);
 
     db.transaction(() => {
-      const existing = readTask(db, project.id, taskId, tz);
-      if (!existing) throw new HttpError(404, 'Task not found.');
-      assertCanModifyTask(existing, req.user);
+      const existing = editableTask(db, project.id, taskId, user, tz);
 
       db.prepare('DELETE FROM tasks WHERE id = ? AND project_id = ?').run(existing.id, project.id);
-      audit(db, project.id, req.user.name, 'task.deleted', `Task #${existing.id}`);
+      audit(db, project.id, user.name, 'task.deleted', `Task #${existing.id}`);
     })();
+  }
 
-    res.json({ deleted: true, id: taskId });
-  });
+  return { createTask, setTaskDone, deleteTask };
 }
