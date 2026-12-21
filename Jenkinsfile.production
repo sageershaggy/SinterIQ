@@ -80,6 +80,10 @@ def composeShell = '''
         if (codexUrl !== "" && codexUrl !== "http://imt-codex:8790") process.exit(13);
         if (codexToken !== "" && !/^[0-9a-fA-F]{64}$/.test(codexToken)) process.exit(13);
         if (codexToken !== "" && codexToken.toLowerCase() === bridgeToken.toLowerCase()) process.exit(13);
+        if (env.IMT_AGY_PROJECTS != null && typeof env.IMT_AGY_PROJECTS !== "string") process.exit(13);
+        const grants = (env.IMT_AGY_PROJECTS ?? "").split(",").map(uid => uid.trim().toLowerCase()).filter(Boolean);
+        const inHouse = new Set((env.IMT_INHOUSE_PROJECTS ?? "").split(",").map(uid => uid.trim().toLowerCase()).filter(Boolean));
+        if (!grants.every(uid => /^[0-9a-f]{32}$/.test(uid) && (mode !== "strict" || inHouse.has(uid)))) process.exit(13);
       ' "https://${DOMAIN}" "${REPO_REF}:production-${expected_tag}" "$strict_required" >/dev/null 2>&1
   )
 '''
@@ -186,7 +190,7 @@ pipeline {
                   echo "FATAL: Rendered production image does not match the build tag."
                   exit 1
                 elif [ "$rc" -eq 13 ]; then
-                  echo "FATAL: imt-production-env failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters; the same rule applies to CODEX_BRIDGE_URL=http://imt-codex:8790 and CODEX_BRIDGE_TOKEN, which must differ from the agy token)."
+                  echo "FATAL: imt-production-env failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters; the same rule applies to CODEX_BRIDGE_URL=http://imt-codex:8790 and CODEX_BRIDGE_TOKEN, which must differ from the agy token; IMT_AGY_PROJECTS must list only 32-hex in-house ai_uids)."
                   exit 1
                 elif [ "$rc" -ne 0 ]; then
                   echo "FATAL: Could not render or validate the production Compose configuration."
@@ -278,7 +282,7 @@ pipeline {
                     echo "ALERT: Skipped production rollback because the rendered image does not match the previous tag. Manual intervention required."
                     exit 0
                   elif [ "$rc" -eq 13 ]; then
-                    echo "ALERT: Refused automatic rollback for production because .env.rollback failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters; the same rule applies to CODEX_BRIDGE_URL=http://imt-codex:8790 and CODEX_BRIDGE_TOKEN, which must differ from the agy token). Skipped rollback; manual intervention required."
+                    echo "ALERT: Refused automatic rollback for production because .env.rollback failed agy bridge check (AGY_BRIDGE_URL and AGY_BRIDGE_TOKEN must both be empty, or AGY_BRIDGE_URL must be http://imt-agy:8790 and AGY_BRIDGE_TOKEN must be 64 hex characters; the same rule applies to CODEX_BRIDGE_URL=http://imt-codex:8790 and CODEX_BRIDGE_TOKEN, which must differ from the agy token; IMT_AGY_PROJECTS must list only 32-hex in-house ai_uids). Skipped rollback; manual intervention required."
                     exit 0
                   elif [ "$rc" -ne 0 ]; then
                     echo "ALERT: Could not render or validate the production Compose configuration. Skipped rollback. Manual intervention required."

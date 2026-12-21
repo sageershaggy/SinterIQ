@@ -148,3 +148,29 @@ test('a Codex-only install still grants agy projects and routes to Codex', async
   assert.deepEqual(await generateData(config, 'rules', { id: 1 }, options), { from: 'codex' });
   assert.ok(calls.every((c) => c.startsWith('codex ')));
 });
+
+test('a lost agy run reply is not retried on Codex, so a job never runs twice', async (t) => {
+  const { config, calls, agy } = await fixture(t);
+  agy.run = (res) => res.destroy();
+  await assert.rejects(
+    generateData(config, 'rules', { id: 1 }, options),
+    (e: unknown) => e instanceof AiUnavailable && e.code === 'unreachable',
+  );
+  assert.ok(!calls.some((c) => c.startsWith('codex ')));
+});
+
+test('usage from a failed agy answer and the Codex answer are recorded under their own models', async (t) => {
+  const { db, config, agy } = await fixture(t);
+  // agy is charged but returns an answer that is not the required structured output.
+  agy.run = (res) =>
+    reply(res, { text: 'not json', model: 'gemini-4-neon-high', ms: 5, usage, quota: null });
+  const metered = meteredGenerate(db, generateData, { feature: op, projectId: 1, op });
+  assert.deepEqual(await metered(config, 'rules', { id: 1 }, options), { from: 'codex' });
+  assert.deepEqual(
+    db.prepare('SELECT model,input_tokens,output_tokens FROM ai_usage_events ORDER BY id').all(),
+    [
+      { model: 'agy/gemini-4-neon-high', input_tokens: 40, output_tokens: 12 },
+      { model: 'agy/codex-gpt-5', input_tokens: 40, output_tokens: 12 },
+    ],
+  );
+});

@@ -182,13 +182,20 @@ export async function generateAgy(
     } catch (error) {
       last = error;
       // agy refused or broke: hand the same job to the Codex bridge. Never fall back to a paid key.
-      if (!(error instanceof AiUnavailable) || !fallbackCodes.has(error.code)) throw error;
+      // A run whose reply was lost may still have finished, so it is not retried elsewhere.
+      if (
+        !(error instanceof AiUnavailable) ||
+        !fallbackCodes.has(error.code) ||
+        ambiguous.has(error)
+      )
+        throw error;
       checkDispatchJob(ctx);
     }
   }
   throw last;
 }
 
+const ambiguous = new WeakSet<object>();
 const fallbackCodes = new Set<string>([
   'quota_exhausted',
   'quota_reserved',
@@ -227,7 +234,15 @@ async function runRoute(
   const lease = ticket.body.lease;
   if (typeof lease !== 'string' || !/^[a-f0-9]{64}$/.test(lease)) throw failure('busy');
   const payload = JSON.stringify({ ...job, lease });
-  const { body, status } = await bridgeRequest('/imt/run', 195000, payload, ctx, undefined, route);
+  let reply: Awaited<ReturnType<typeof bridgeRequest>>;
+  try {
+    reply = await bridgeRequest('/imt/run', 195000, payload, ctx, undefined, route);
+  } catch (error) {
+    // The job was handed over; without a reply we cannot tell whether it ran.
+    if (error instanceof AiUnavailable) ambiguous.add(error);
+    throw error;
+  }
+  const { body, status } = reply;
   const q = agy ? rememberQuota(db, body.quota) : null;
   const model = body.model;
   const usage = usageSchema.safeParse(body.usage).data;

@@ -94,9 +94,9 @@ services:
     ports:
       # Bound to localhost ONLY — the host nginx proxies the public domain here.
       - "127.0.0.1:${APP_PORT:-8111}:3000"
-    # imt-agy-sb is external and must exist on the host before this compose file is deployed
+    # imt-agy-sb and imt-codex-sb are external and must exist on the host before this compose file is deployed
     # (see deploy/agy/DEPLOY.md).
-    networks: [imt-sandbox_net, imt-agy-sb]
+    networks: [imt-sandbox_net, imt-agy-sb, imt-codex-sb]
     logging: *default-logging
     restart: unless-stopped
 
@@ -108,6 +108,9 @@ networks:
   # Must exist on the host before this compose file is deployed (see deploy/agy/DEPLOY.md).
   imt-agy-sb:
     name: imt-agy-sb
+    external: true
+  imt-codex-sb:
+    name: imt-codex-sb
     external: true
 
 volumes:

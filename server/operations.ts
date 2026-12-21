@@ -163,6 +163,7 @@ export function traceGeneration(base: Generate): Generate {
             details.output_tokens = (details.output_tokens ?? 0) + usage.output_tokens;
             options?.onUsage?.(usage);
             if (usage.model) details.model = usage.model;
+            if (usage.model?.startsWith('agy/codex-')) details.destination = 'imt-codex';
           },
         }),
       (result) => ({ system: safeSystem, input, result: result ?? null }),

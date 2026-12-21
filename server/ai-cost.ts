@@ -420,6 +420,21 @@ export function meteredGenerate(db: DB, base: Generate, ctx: MeteredGenerateCont
     let skipUsage = false;
     let inputTokens: number | null = null;
     let outputTokens: number | null = null;
+    let bucket = '';
+    const row = (model: string, input: number | null, output: number | null) =>
+      recordAiUsage(db, {
+        feature: ctx.feature,
+        task: ctx.task,
+        projectId: ctx.projectId,
+        leadId: ctx.leadId ?? null,
+        funding,
+        provider: config.provider,
+        model,
+        inputTokens: input,
+        outputTokens: output,
+        units: ctx.units ?? 1,
+        actor: ctx.actor ?? '',
+      });
     try {
       return await withFeature(ctx.feature, () =>
         generate(config, system, input, {
@@ -427,6 +442,12 @@ export function meteredGenerate(db: DB, base: Generate, ctx: MeteredGenerateCont
           onUsage: (usage) => {
             if (usage.model) {
               assertUsageModel(db, usage.model, config.api_key, { allowAgy });
+              // A fallback engine answered after another one was charged: keep each model's row.
+              if (inputTokens !== null && bucket && usage.model !== bucket) {
+                row(bucket, inputTokens, outputTokens);
+                inputTokens = outputTokens = null;
+              }
+              bucket = usage.model;
               setActualModel(config, usage.model);
             }
             inputTokens = (inputTokens ?? 0) + usage.input_tokens;
@@ -439,20 +460,7 @@ export function meteredGenerate(db: DB, base: Generate, ctx: MeteredGenerateCont
       skipUsage = inputTokens === null && (allowAgy || error instanceof AiUnavailable);
       throw error;
     } finally {
-      if (!skipUsage)
-        recordAiUsage(db, {
-          feature: ctx.feature,
-          task: ctx.task,
-          projectId: ctx.projectId,
-          leadId: ctx.leadId ?? null,
-          funding,
-          provider: config.provider,
-          model: actualModel(config),
-          inputTokens,
-          outputTokens,
-          units: ctx.units ?? 1,
-          actor: ctx.actor ?? '',
-        });
+      if (!skipUsage) row(actualModel(config), inputTokens, outputTokens);
     }
   };
 }
@@ -474,8 +482,9 @@ export function qualificationUsage(
   assertUsageModel(db, config.model, config.api_key, { allowAgy });
   const tokens = { input_tokens: null as number | null, output_tokens: null as number | null };
   let settled = false;
+  let bucket = '';
 
-  function recordSeparate(usage: typeof tokens) {
+  function recordSeparate(usage: typeof tokens, model = actualModel(config)) {
     if (!db.open || usage.input_tokens === null) return;
     const lead = db
       .prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?')
@@ -489,7 +498,7 @@ export function qualificationUsage(
       leadId: lead ? leadId : null,
       funding,
       provider: config.provider,
-      model: actualModel(config),
+      model,
       inputTokens: usage.input_tokens,
       outputTokens: usage.output_tokens,
     });
@@ -503,6 +512,12 @@ export function qualificationUsage(
         onUsage(usage) {
           if (usage.model) {
             assertUsageModel(db, usage.model, config.api_key, { allowAgy });
+            // The run row carries one model: usage from an earlier engine becomes its own event.
+            if (!settled && tokens.input_tokens !== null && bucket && usage.model !== bucket) {
+              recordSeparate({ ...tokens }, bucket);
+              tokens.input_tokens = tokens.output_tokens = null;
+            }
+            bucket = usage.model;
             setActualModel(config, usage.model);
           }
           if (settled) recordSeparate(usage);
