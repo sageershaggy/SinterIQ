@@ -23,6 +23,12 @@ web_search = "disabled"
 
 [features]
 shell_tool = false
+unified_exec = false
+browser_use = false
+computer_use = false
+apps = false
+tool_suggest = false
+sleep_tool = false
 view_image = false
 image_generation = false
 `;

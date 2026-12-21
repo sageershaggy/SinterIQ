@@ -167,6 +167,12 @@ export function parseEvents(
     }
     if (item?.type === 'mcp_tool_call') {
       if (!isRelay({ server: item.server, name: item.tool })) return fail();
+    } else if (item?.type === 'tool_call' && item.tool === 'exec') {
+      // Codex code mode: the model's script is the carrier for tool calls. With command,
+      // browser, computer and app tools turned off in the locked config, the only tools it can
+      // reach are the relay's, and each call still arrives as its own mcp_tool_call item.
+    } else if (item?.type === 'error' && item.severity === 'warning') {
+      // Non-fatal CLI notices.
     } else if (item && !['agent_message', 'reasoning', 'todo_list'].includes(item.type))
       return fail();
     if (e.type === 'tool_use' || e.type === 'tool_call' || e.type === 'function_call') {

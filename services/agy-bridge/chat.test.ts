@@ -313,6 +313,11 @@ test('any tool use outside the relay ends the session; relay calls pass', () => 
     assert.deepEqual(run({ type: 'item.started', item: { type } }), ['error:agy_failed']);
   assert.deepEqual(run({ type: 'item.started', item: { type: 'mcp_tool_call', server: 'other', tool: 'lookup' } }), ['error:agy_failed']);
   assert.deepEqual(run({ type: 'item.started', item: { type: 'mcp_tool_call', server: 'imt', tool: 'lookup' } }), []);
+  // codex code mode carries relay calls; any other tool_call is refused.
+  assert.deepEqual(run({ type: 'item.started', item: { type: 'tool_call', tool: 'exec' } }), []);
+  assert.deepEqual(run({ type: 'item.started', item: { type: 'tool_call', tool: 'shell' } }), ['error:agy_failed']);
+  assert.deepEqual(run({ type: 'item.completed', item: { type: 'error', severity: 'warning', message: 'x' } }), []);
+  assert.deepEqual(run({ type: 'item.completed', item: { type: 'error', message: 'x' } }), ['error:agy_failed']);
   // agy's init lists its global registry; it is not trusted and not refused.
   assert.deepEqual(run({ event: 'init', init: { tools: ['run_command', 'call_mcp_tool'] } }), ['init']);
 });
