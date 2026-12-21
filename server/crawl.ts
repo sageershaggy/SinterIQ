@@ -1,5 +1,6 @@
 import { canonicalHostname } from '../shared/public-url';
 import zlib from 'node:zlib';
+import { HttpError } from './validation';
 import { checkedUrl, extractSiteLinks, websiteText, type SiteLink, type WebsitePage } from './network';
 import { rankLinks, type RuleTerms } from './rule-search';
 import { DNA_MAX_HTML_BYTES } from '../shared/dna';
@@ -400,6 +401,16 @@ async function readAll<T>(items: T[], read: (item: T) => Promise<void>) {
  * Reads a company site: the given home page (already fetched, or fetched here) and up to
  * `limit` category pages from its links. Never follows a page off the site.
  */
+const transientCodes = /^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|EAI_AGAIN|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)$/;
+
+/** A dropped connection or TLS handshake, worth one retry. Refusals and HTTP errors are not. */
+function transientNetworkError(error: unknown): boolean {
+  if (!(error instanceof Error) || error instanceof HttpError) return false;
+  const code = (error as { code?: unknown }).code ?? (error.cause as { code?: unknown } | undefined)?.code;
+  return (typeof code === 'string' && transientCodes.test(code))
+    || /socket disconnected|secure TLS connection|socket hang up/i.test(error.message);
+}
+
 export async function readSite(
   start: string | WebsitePage,
   fetchPage: (url: string) => Promise<WebsitePage>,
@@ -424,7 +435,7 @@ export async function readSite(
     reading.pages.push(...stored);
     if (stored[0]?.category === 'home') return reading;
   }
-  let home: WebsitePage;
+  let home: WebsitePage | undefined;
   if (typeof start === 'string') {
     if (options.isAllowed && !options.isAllowed(start)) {
       reading.notes.push(start + ' is disallowed by robots.txt, so it was not read.');
@@ -432,7 +443,12 @@ export async function readSite(
     }
     try {
       home = await fetchPage(start);
-    } catch {
+    } catch (error) {
+      // Some company hosts drop a share of TLS handshakes. One retry of the home page keeps a
+      // single network blip from leaving the whole crawl empty. Refusals are not retried.
+      home = transientNetworkError(error) ? await fetchPage(start).catch(() => undefined) : undefined;
+    }
+    if (!home) {
       reading.failures.push(start);
       if (reading.pages.length) reading.pages[0].failedUrls = reading.failures;
       return reading;
