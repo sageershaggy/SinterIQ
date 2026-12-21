@@ -1,6 +1,6 @@
-# IMT "Ask anything, do anything" — design (draft v1, 22 Dec 2026)
+# IMT "Ask anything, do anything" — design (v2, 22 Dec 2026)
 
-Status: draft for the owner's approval. Nothing here is built. It extends the API-as-tools design
+Status: v2 after the owner's decisions (§8) and a Codex design review (§10). Nothing here is built. It extends the API-as-tools design
 (`2026-12-21-imt-api-tools-design.md`, test version 11), which gives the Assistant read areas,
 confirm cards, Undo, Manager switches, a daily limit and an activity log.
 
@@ -40,15 +40,21 @@ up to 5 items, unranked, no AI.
 3. **Builders make drafts.** Anything that creates something that will later act on its own (campaign,
    sequence, website form, template, assignment rule, signal query, schedule) is created as a **draft**
    and opened in its normal editor, pre-filled. A Manager publishes it there.
-4. **Sending stays human.** Chat can draft, improve, schedule-into-outbox-as-draft and cancel, but the
-   final Send of an email or WhatsApp stays a click in the composer (current rule), unless the owner
-   changes D3.
+4. **Sending from a confirmed card (owner decision D3).** A send card shows the full final email
+   (subject, body, attachments), recipient, mailbox, brand and send time. Confirm queues it with a
+   10-minute Undo window before it leaves. Opt-outs, suppressions, bounces, consent (WhatsApp), daily
+   mailbox limits and working hours are re-checked at Confirm and again at send time. Bulk sends show
+   every recipient, are capped at 50 per card and need one Confirm per batch. AI-written text is never
+   sent without being shown in the card.
 5. **Forever forbidden by chat:** credentials and keys (AI, mailbox, Slack, calendar, Tavily, Places,
    Upwork, JEV), login/password/set-password/signup, user invite/password/delete, View as, deleting a
    project, rotating secret links, workspace export, request-history capture. Chat may explain where to
    do these.
-6. **Privacy rules stay:** engines get IDs, counts and aliases; mailbox text and private notes never,
-   except the owner-approved exceptions (reply help, call/why-now briefs). New exceptions need D2.
+6. **Privacy (owner decision D2):** mailbox text (emails and replies) may go to **agy and Codex only**
+   (in-house subscription engines), for inbox summaries, reply drafting and NBA reasons. It never goes
+   to a paid key, a client's key, or another project's ranking. Private notes, task titles, individual
+   deal values and contact details stay out of engine inputs and saved explanations; contact values a
+   person types are collected in card fields on the page and never dispatched to an engine.
 7. **Undo where reversible**, 10 minutes, same as today. Irreversible actions say so on the card.
 8. **Every new tool family ships with eval questions** and a test-version bump; chat stays locked for an
    engine until it passes, as today.
@@ -98,7 +104,7 @@ dropped.
 ### 4.5 What people see
 
 Top of each record and page: **Next: <action>** — reason — **Do it**. Below: "Also" with up to 3.
-Each has **Not now** (hides it for this record for 7 days) and an info icon ("Why this?"). Do it opens
+Each has **Not now** (hides it for this person and record for 7 days) and an info icon ("Why this?"). Do it opens
 the confirm card or the pre-filled form.
 
 ### 4.6 Examples across pages (illustrative, not exhaustive)
@@ -266,18 +272,17 @@ AI/search quota or money, shown on the card; **Read** = answer only. Roles: M Ma
 
 Phases 2–5 can run in parallel worktrees (Claude + Codex), as in API-as-tools.
 
-## 8. Decisions for the owner
+## 8. Owner decisions (answered 22 Dec 2026)
 
-- **D1 NBA engine:** agy with Codex fallback, run on change with a daily per-project budget (recommended),
-  or on every view (fresher, uses much more quota), or rules only.
-- **D2 Mailbox text to engines:** keep "never" except today's exceptions (recommended), or allow reply
-  text for inbox summaries and reply drafting on agy/Codex only.
-- **D3 Sending from chat:** keep final Send in the composer (recommended), or allow a confirmed card to
-  schedule/send.
-- **D4 Plan cards:** allow multi-step plans confirmed once (each step still checked), or keep one card
-  per reply.
-- **D5 Client projects:** NBA ranking on the client's own key, or rules only for clients.
-- **D6 Order:** NBA first (recommended, visible everywhere), or Ask-anything writes first.
+- **D1 NBA engine: on change.** agy with Codex fallback re-ranks a record when it changes, saves the
+  result, under a daily per-project budget; rules when the engine is unavailable.
+- **D2 Mailbox text: allowed on agy/Codex only** (see principle 6).
+- **D3 Sending: a confirmed card may send or schedule** (see principle 4 for the safeguards).
+- **D4 Plan cards: allowed.** One card lists all steps; Confirm once; each step is re-checked at its own
+  run time and undone separately where reversible.
+- **D5 Client projects: the client's own key** when they turned Assistant on; otherwise rules only.
+  Never the shared agy/Codex subscription.
+- **D6 Order: both in parallel**, in separate worktrees, starting with a thin working slice (§11).
 
 ## 9. Risks
 
@@ -287,3 +292,70 @@ Phases 2–5 can run in parallel worktrees (Claude + Codex), as in API-as-tools.
 - Prompt injection from websites/replies: unchanged defences (intent checks, typed targets win,
   planted-instruction tests) extended to every new family.
 - Scope creep: each phase ships separately behind its own test version.
+
+## 10. Changes from the Codex design review (22 Dec)
+
+### 10.1 Coverage added
+- **Companies:** record an inbound inquiry; resolve conflicting research; capture DNA evidence; compare
+  research changes; screen imports; match Apollo records; mark "not duplicates"; stop a running
+  qualification job. Sales can create companies (role fix).
+- **Signals / pipeline / team / tasks:** update signal workflow and proposals; take or release BDA
+  ownership; test and reorder assignment rules; shared saved views; assign a task to someone else;
+  review warm leads and overdue callbacks; record audits; prepare video scripts.
+- **Outreach:** record WhatsApp consent and opt-outs; review blocked deliveries; update campaign member
+  status; edit campaign spend and dates; compare campaign payback; pause a **whole** sequence (not just
+  one enrollment).
+- **Revenue / training / library:** several deals per company, open and close them; win/loss reasons;
+  forecast by currency and confidence; analyse training sources; preview the effect of retraining;
+  compare published training versions; approve or retire templates; monitor or cancel library jobs.
+- **Admin / reports:** restore projects; usage and cost review; explain a check outcome; conversion by
+  source; personal notification preferences.
+- A **coverage table** (to be produced in the plan) maps every UI workflow to Read, Card, Editor or
+  Forbidden. `pageContext.ts` is extended with record types, selections and filters for every page,
+  including Projects and Settings.
+
+### 10.2 Safety fixes
+- **Filtered bulk actions:** filters ("unassigned Germany companies") are resolved on the server into an
+  exact frozen list of ids and revisions shown on the card; never silently widened; 50 per card.
+  The whole-queue intent check must also honour every filter the person typed.
+- **Typed sensitive values** (contacts, phone, email) are collected in card fields, not sent in the chat
+  message to the engine.
+- Qualification keeps its verification code and estimate in the existing confirmation UI. Quick
+  decisions never qualify a company.
+- Catalogue routes now `forbidden` for drafts, improve, schedule and Outbox move to Card only under the
+  D3 safeguards; each is re-reviewed before it is switched on.
+- **Website forms** are created inactive (today's route creates an active form; add a draft state).
+- **Archive is not undoable** (it stops sequences; restoring does not restart them). The card says so.
+- **Enrolled sequences** are not edited in place: "change step 2" duplicates into a new draft version.
+- Inquiry escalation acts only on the inquiries named, not all overdue ones.
+- Grouped write tools pass the same intent, scope and proposal checks as `propose_` tools (both code
+  paths tested).
+
+### 10.3 NBA engine refinements
+- Rankings and Not-now are stored **per viewer**, project and record, keyed by the permissions used.
+  Access is re-checked before showing a saved ranking and again on Do it.
+- **Time-based rules run on view** (overdue, due today, Later reached), so passing time is never missed.
+  Invalidate on ownership, permission, training, settings and related-record changes; discard late
+  results (version check).
+- The engine returns **candidate ids in order and the fact keys it relied on**; the server builds the
+  reason text and the arguments from verified facts. Deadlines and consent limits always outrank AI order.
+- Budgets reserved atomically per project and workspace, with capacity kept for live chat; repeated
+  changes coalesced; retries limited; fair queue so no project starves. Client projects never fall back
+  to shared engines.
+
+### 10.4 Effort and order
+The 11–16 days in §7 were too low. Realistic: **4–6 weeks** across phases, re-estimated after the first
+slice. Paid searches inside a plan card that change later steps require a fresh Confirm of the
+remaining steps.
+
+## 11. First slice (week 1, in parallel)
+
+- **Track A – NBA slice:** rules (reusing `suggestions.ts`) on Today, Companies and Sales leads; per-viewer
+  store; on-view time rules; agy/Codex ranking on change for company records; Next/Also UI; measure how
+  often Do it is used.
+- **Track B – Ask-anything slice:** filtered bulk actions done safely (frozen lists), company create /
+  comment / archive (no Undo) / restore, Sales call cards (take lead, book, reschedule, result), task
+  edit/reopen/delete.
+- **Track C – Builders slice:** sequence and campaign drafts from plain English (sequence generator,
+  campaign editor pre-filled), plus the send card under the D3 safeguards behind a Manager switch.
+- Each track: Codex and Claude cross-review, eval questions, test-version bump, guide pages.
