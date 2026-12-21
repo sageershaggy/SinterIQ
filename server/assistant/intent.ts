@@ -102,7 +102,8 @@ export function scopeRefusal(
     if (id === intent.companyId || intent.seenIds.has(id) || typed.has(id)) continue;
     // A company looked up during this turn may be the one company the person described, unless
     // the person named a different one.
-    if (!many && !typed.size && intent.foundIds?.has(id)) continue;
+    // With a company open, "this company" means that one: a lookup never redirects the change.
+    if (!many && !typed.size && intent.companyId === null && intent.foundIds?.has(id)) continue;
     return 'Use the open company or companies shown in this conversation.';
   }
   return null;

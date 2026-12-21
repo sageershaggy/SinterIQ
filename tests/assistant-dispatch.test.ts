@@ -126,8 +126,15 @@ test('intent: several companies need bulk words, ids must come from the page or 
   assert.deepEqual([...typedCompanyIds('Reopen companies #1 and #2')], [1, 2]);
   assert.ok(asksForMany('Reopen companies #1 and #2'));
   // Companies found during this turn are enough for one company, never for several.
-  const found = { ...intent, text: 'give the waiting company to Lena', foundIds: new Set([8, 9]) };
+  const found = {
+    ...intent,
+    companyId: null,
+    text: 'give the waiting company to Lena',
+    foundIds: new Set([8, 9]),
+  };
   assert.equal(scopeRefusal(found, [8]), null);
+  // With a company open, a lookup never redirects the change to another company.
+  assert.notEqual(scopeRefusal({ ...found, companyId: 5 }, [8]), null);
   assert.match(String(scopeRefusal({ ...found, text: 'give both' }, [8, 9])), /shown in this/);
   // The whole queue needs the person to ask for all of it; "both" is not enough.
   assert.match(String(scopeRefusal({ ...intent, text: 'assign both' }, [], { wholeQueue: true })), /whole queue/);
