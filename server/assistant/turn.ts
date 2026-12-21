@@ -13,6 +13,7 @@ import { briefRequest, renderBrief } from './company-brief';
 import { companySources } from './company-sources';
 import { activePracticeTurn, coachTurn, companyQuestion, parseCoachReply } from './coach-turn';
 import { hasCitation, hasCitationInValue } from './answers';
+import { holdback } from './holdback';
 import { boundedConverse, meteredConverse } from './metering';
 import { modelName, safeText } from './projections';
 import type { AssistantDeps } from './routes';
@@ -41,6 +42,8 @@ const question = z.strictObject({
 /** Progress for a live (streamed) answer. Tool names only, never arguments or results. */
 export type TurnEvent =
   | { type: 'ack' }
+  | { type: 'delta'; text: string }
+  | { type: 'delta_reset' }
   | { type: 'step'; tool: string; state: 'running' | 'done' | 'cached' | 'refused' }
   | { type: 'thinking'; pass: number };
 export interface TurnLive {
@@ -288,6 +291,14 @@ export function createTurns(deps: AssistantDeps) {
         checkTime();
         access();
         emit({ type: 'thinking', pass });
+        let released = false;
+        const stream =
+          live.onEvent &&
+          holdback((text) => {
+            if (live.signal?.aborted || clock() >= deadline) return;
+            released = true;
+            emit({ type: 'delta', text });
+          });
         const reply = await send(config, {
           system,
           messages,
@@ -295,14 +306,18 @@ export function createTurns(deps: AssistantDeps) {
           max_tokens: 4000,
           deadline,
           signal: live.signal,
+          ...(stream && { onDelta: stream.push }),
         });
         checkTime();
         const { tool_calls, provider_data, content } = reply;
         if (!tool_calls.length) {
           if (!content.trim()) throw new AiFailure('reply');
+          stream?.finish();
           answer = content;
           break;
         }
+        // A tool-only pass has no provisional answer to clear.
+        if (released) emit({ type: 'delta_reset' });
         if (pass === 8) throw new AiFailure('reply');
         messages.push({ role: 'assistant', content: safeText(content), tool_calls, provider_data });
         for (const [i, call] of tool_calls.entries()) {
