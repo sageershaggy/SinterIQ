@@ -305,6 +305,8 @@ export function projectAssistantStateText(
       return 'Assistant needs an OpenAI-compatible provider.';
     case 'untested_model':
       return 'This model has not passed the Assistant test yet.';
+    case 'unavailable':
+      return 'AI unavailable right now. No tested agy or Codex engine is ready.';
     case 'off':
       return 'Assistant is ready. Turn it on for this project.';
     case null:

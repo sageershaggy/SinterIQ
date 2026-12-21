@@ -17,7 +17,7 @@ import { AiUnavailable } from './ai-dispatch';
 import { assertProviderBase } from './ai-settings';
 import { availableConfig, resolveProjectAi, routeForDispatch } from './ai-task-config';
 import { usedThisMonth } from './assistant/budget';
-import { assistantReady, isTestedConnection } from './assistant/settings';
+import { assistantReady, isTestedConnection, testedEngines } from './assistant/settings';
 import { adminOnly } from './auth';
 import type { DB, Secrets } from './database';
 import { agyGranted, aiSuspended, isSourceAllowed } from './funding';
@@ -218,12 +218,15 @@ function projectAssistantState(
   used: number;
 } {
   if (summary.in_house) {
-    const candidate = availableConfig(db, secrets, 'assistant', projectId, 'assistant');
-    const config = candidate?.provider === 'agy' ? null : candidate;
+    const config = availableConfig(db, secrets, 'assistant', projectId, 'assistant');
     const status = assistantReady(db, config, projectId);
     return {
       ready: status.ready,
-      tested: Boolean(config && isTestedConnection(config)),
+      // On agy the Manager switch reads engine readiness, not API readiness.
+      tested: Boolean(
+        config &&
+          (config.provider === 'agy' ? testedEngines().length > 0 : isTestedConnection(config)),
+      ),
       reason: status.reason,
       used: usedThisMonth(db, clock(), null),
     };

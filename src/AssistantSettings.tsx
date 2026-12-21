@@ -29,6 +29,8 @@ export interface AssistantSettingsResponse {
   reason: AssistantReason;
   provider: string;
   model: string;
+  /** Tested live engines for in-house projects on agy (agy first, then Codex). */
+  engines?: Array<{ engine: 'agy' | 'codex'; model: string }>;
 }
 
 export interface AssistantSettingsSaved {
@@ -273,6 +275,13 @@ export function AssistantSettingsView({
                   {formatAssistantProvider(data.provider)} · Set under Models by task. Must pass
                   the Assistant AI test before chat can be switched on.
                 </small>
+                {data.engines?.length ? (
+                  <small>
+                    Projects on agy chat on{' '}
+                    {data.engines.map((e) => (e.engine === 'agy' ? 'agy' : 'Codex') + ' (' + e.model + ')').join(', then ')}
+                    , never on a paid key.
+                  </small>
+                ) : null}
               </div>
             </div>
 

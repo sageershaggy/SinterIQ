@@ -1,7 +1,7 @@
-import { aiSuspended, isInHouse } from '../funding';
+import { agyBridge, aiSuspended, codexBridge, isInHouse, type BridgeRoute } from '../funding';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { AiConfig } from '../ai';
+import type { GenerationConfig } from '../ai';
 import { audit, type DB } from '../database';
 import { HttpError } from '../validation';
 
@@ -30,22 +30,54 @@ export function readAssistantSettings(db: DB): AssistantSettings {
 /** Raise this when the chat can do something new, so a model must pass the questions again. */
 export const testVersion = 10;
 
-export function configKey(
-  config: Pick<AiConfig, 'provider' | 'base_url' | 'model'> & Partial<AiConfig>,
-): string {
+type Keyed = {
+  provider: string;
+  base_url?: string;
+  model: string;
+  api_key?: string;
+  preset?: string;
+  source?: string;
+};
+
+export function configKey(config: Keyed): string {
   return createHash('sha256')
     .update(JSON.stringify([config.provider, config.base_url, config.model, testVersion]))
     .digest('hex');
 }
 
-export function isTestedConnection(
-  config: Pick<AiConfig, 'provider' | 'base_url' | 'model'> & Partial<AiConfig>,
-): boolean {
+function testedEntries() {
+  return (process.env.IMT_ASSISTANT_TESTED ?? '').split(',').map((v) => v.trim());
+}
+
+export function isTestedConnection(config: Keyed): boolean {
   if (config.provider !== 'openai_compatible' || !config.model.trim()) return false;
-  return (process.env.IMT_ASSISTANT_TESTED ?? '')
-    .split(',')
-    .map((v) => v.trim())
-    .includes(configKey(config));
+  return testedEntries().includes(configKey(config));
+}
+
+export type LiveEngine = 'agy' | 'codex';
+/** Identity of a subscription engine that passed the questions, listed in IMT_ASSISTANT_TESTED. */
+export function engineKey(engine: LiveEngine, model: string) {
+  return engine + '-chat:' + model + ':' + testVersion;
+}
+const enginePattern = /^(agy|codex)-chat:([A-Za-z0-9][A-Za-z0-9._-]{0,110}):(\d{1,9})$/;
+/**
+ * Engines live chat may use, in order (agy first, then Codex): only an engine whose key for the
+ * current testVersion is listed and whose bridge is configured. The first listed model is used.
+ */
+export function testedEngines(): Array<{ engine: LiveEngine; model: string; route: BridgeRoute }> {
+  const engines: Array<{ engine: LiveEngine; model: string; route: BridgeRoute }> = [];
+  for (const engine of ['agy', 'codex'] as const) {
+    const route = engine === 'agy' ? agyBridge() : codexBridge();
+    if (!route) continue;
+    for (const entry of testedEntries()) {
+      const match = enginePattern.exec(entry);
+      if (match && match[1] === engine && Number(match[3]) === testVersion) {
+        engines.push({ engine, model: match[2], route });
+        break;
+      }
+    }
+  }
+  return engines;
 }
 
 export function assistantBudgetProject(db: DB, id: number) {
@@ -69,14 +101,20 @@ export function projectAssistantSettings(db: DB, id?: number) {
 }
 export function assistantReady(
   db: DB,
-  config: AiConfig | null,
+  config: GenerationConfig | null,
   projectId?: number,
 ): {
   ready: boolean;
-  reason: 'locked' | 'wrong_provider' | 'no_key' | 'untested_model' | 'off' | null;
+  reason: 'locked' | 'wrong_provider' | 'no_key' | 'untested_model' | 'unavailable' | 'off' | null;
 } {
   if (aiSuspended() || process.env.IMT_ASSISTANT_CHAT !== '1')
     return { ready: false, reason: 'locked' };
+  // In-house project on agy: engine readiness, never the API key (fail closed).
+  if (config?.provider === 'agy') {
+    if (!testedEngines().length) return { ready: false, reason: 'unavailable' };
+    if (!projectAssistantSettings(db, projectId).enabled) return { ready: false, reason: 'off' };
+    return { ready: true, reason: null };
+  }
   if (!config) {
     if (projectId !== undefined && assistantBudgetProject(db, projectId) !== null) {
       const row = db

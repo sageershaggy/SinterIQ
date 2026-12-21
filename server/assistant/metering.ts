@@ -54,6 +54,9 @@ export function meteredConverse(
     reasoningOff: boolean,
   ): Promise<ConverseReply> {
     const dispatch = contextOf(current);
+    // The agy route is metered by its own transport (live.ts); this path only sends to a key.
+    if ((current.provider as string) === 'agy' || dispatch?.funding === 'agy')
+      throw new HttpError(409, 'The assistant is not switched on yet.');
     const config = dispatch ? current : { ...current };
     assertUsageModel(db, config.model, config.api_key);
     return guardAiCall(
