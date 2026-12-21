@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { Action as ServerAction } from '../../server/assistant/actions';
 import { FindCompaniesCard } from './FindCompaniesCard';
+import { UndoButton } from './UndoButton';
 import { ChangeCard } from './ChangeCard';
 import type { DayBrief, DayItem } from '../../shared/assistant';
 import { api, ApiError, json } from '../api';
@@ -22,7 +23,7 @@ export interface CardState {
   next?: DayItem | null;
 }
 
-type Command = 'confirm' | 'cancel';
+type Command = 'confirm' | 'cancel' | 'undo';
 
 function singleGroup({ groups }: Action) {
   return groups.length === 1 && groups[0].companies.length === 1 ? groups[0] : null;
@@ -68,7 +69,7 @@ export async function saveAction(
   }
   if (!signal.aborted) update({ action: saved });
   // Cancel can also return an assignment already confirmed in another tab.
-  if (saved.status !== 'done') return;
+  if (saved.status !== 'done' && saved.status !== 'undone') return;
   // The change is made even if the person closed the panel, so the page still refreshes.
   onChanged();
   if (signal.aborted) return;
@@ -106,7 +107,10 @@ function AssignmentCard({
   }, [finished]);
 
   // A newly loaded thread can include a decision made in another tab.
-  const state: CardState = action.status !== 'waiting' ? { action } : (result ?? { action });
+  const state: CardState =
+    action.status === 'waiting' || (action.status === 'done' && result?.action.status === 'undone')
+      ? (result ?? { action })
+      : { ...result, action };
 
   function save(command: Command) {
     if (state.saving || (command === 'confirm' && state.blocked)) return;
@@ -217,9 +221,23 @@ export function ActionView({
           </ActionWithTip>
         </div>
       )}
+      {status === 'done' && (
+        <UndoButton
+          until={action.undo_until}
+          disabled={saving || blocked}
+          onUndo={() => save('undo')}
+        />
+      )}
       {(error || !waiting) && (
         <p ref={resultRef} tabIndex={-1} role="status">
-          {error || (status === 'done' ? 'Done' : status === 'expired' ? 'Expired' : 'Cancelled')}
+          {error ||
+            (status === 'undone'
+              ? 'Undone'
+              : status === 'done'
+                ? 'Done'
+                : status === 'expired'
+                  ? 'Expired'
+                  : 'Cancelled')}
         </p>
       )}
       {next === null && <p>Nothing else is waiting.</p>}

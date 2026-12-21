@@ -662,6 +662,26 @@ test('change cards show both values, skipped rows, forms and the draft boundary'
  assert.doesNotMatch(draft,/<script>|>Send</);
 });
 
+test('Undo appears on recent eligible change and assignment cards and disappears on expiry', () => {
+  const task: Action = {
+    kind: 'task_create', id: '1', status: 'done', groups: [], choices: [], left_out: 0,
+    change: {
+      title: 'Create task', request: { kind: 'task_create', title: 'Review samples' },
+      rows: [{ id: 1, name: 'Alpha', before: 'New task', after: 'Review samples' }],
+    },
+  };
+  for (const card of [task, proposal]) {
+    const render = (undo_until?: number, status: Action['status'] = 'done') =>
+      renderToStaticMarkup(createElement(ActionCard, {
+        action: { ...card, status, undo_until }, base, onChanged: idle,
+      }));
+    assert.match(render(Date.now() + 600000), />Undo</);
+    assert.doesNotMatch(render(), />Undo</);
+    assert.doesNotMatch(render(Date.now() - 1), />Undo</);
+    assert.match(render(undefined, 'undone'), /Undone/);
+  }
+});
+
 test('SSE parser handles chunks split mid-line, CRLF, comments and ignores unknown events', () => {
   const seen: StreamEvent[] = [];
   const parser = createSseParser((event) => seen.push(event));

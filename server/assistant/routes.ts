@@ -169,7 +169,7 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     })();
     res.json({ action: readAction(db, project.id, current.user, req.params.id, clock()) });
   });
-  for (const verb of ['confirm', 'cancel'] as const) {
+  for (const verb of ['confirm', 'cancel', 'undo'] as const) {
     app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, async (req, res) => {
       const { id: projectId } = assistantProject(db, req);
       const start = {
@@ -181,11 +181,11 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
       const owner = db
         .prepare('SELECT account_id, kind FROM assistant_actions WHERE project_id=? AND id=?')
         .get(projectId, req.params.id) as { account_id: number; kind: string } | undefined;
-      // Cancel always works. Confirm also needs the switches on. Someone else's card stays "not
+      // Cancel always works. Confirm and Undo also need the switches on. Someone else's card stays "not
       // found" (settleAction scopes by owner), so its existence is never revealed.
       const mine = owner?.account_id === req.user.id;
       const access =
-        verb === 'confirm' && mine
+        verb !== 'cancel' && mine
           ? executionGuard(db, start, { planAccountId: owner.account_id })
           : liveAccess(db, start);
       const log = (outcome: 'ok' | 'refused' | 'error', code?: string) =>

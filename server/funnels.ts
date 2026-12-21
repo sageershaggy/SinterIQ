@@ -1816,6 +1816,10 @@ export function createFunnels(options: {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const f = getFunnel(p.id, positiveId(req.params.funnelId));
       const enrollmentId = positiveId(req.params.enrollmentId);
+      res.json(pauseEnrollment(p, f, enrollmentId, req.user, req.body));
+    });
+
+    function pauseEnrollment(p: Project, f: Funnel, enrollmentId: number, user: User, body: unknown) {
       const input = z
         .object({
           until: z
@@ -1825,7 +1829,7 @@ export function createFunnels(options: {
           reason: text(300).default(''),
         })
         .strict()
-        .parse(req.body ?? {});
+        .parse(body ?? {});
       const row = db
         .prepare(
           'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
@@ -1859,15 +1863,15 @@ export function createFunnels(options: {
         `UPDATE funnel_enrollments
          SET paused_at=?, paused_until=?, paused_by=?, pause_reason=?, updated_at=?
          WHERE id=? AND project_id=? AND funnel_id=? AND status='QUEUED'`,
-      ).run(stamp, pausedUntil, req.user.name, input.reason, stamp, enrollmentId, p.id, f.id);
+      ).run(stamp, pausedUntil, user.name, input.reason, stamp, enrollmentId, p.id, f.id);
 
       audit(
         db,
         p.id,
-        req.user.name,
+        user.name,
         'funnel.enrollment_paused',
         `Paused ${row.lead_name} in ${f.name}${pausedUntil ? ' until ' + new Date(pausedUntil).toISOString() : ' indefinitely'}.`,
-        req.user.id,
+        user.id,
       );
 
       const updated = db
@@ -1875,14 +1879,18 @@ export function createFunnels(options: {
           'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
         )
         .get(enrollmentId, p.id, f.id) as Record<string, unknown>;
-      res.json({ ...serializeEnrollment(updated), paused: true });
-    });
+      return { ...serializeEnrollment(updated), paused: true };
+    }
 
     /** Resume a paused company's sequence early without waiting for the pause end date. */
     app.post(base + '/:funnelId/enrollments/:enrollmentId/resume', (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const f = getFunnel(p.id, positiveId(req.params.funnelId));
       const enrollmentId = positiveId(req.params.enrollmentId);
+      res.json(resumeEnrollment(p, f, enrollmentId, req.user));
+    });
+
+    function resumeEnrollment(p: Project, f: Funnel, enrollmentId: number, user: User) {
       const row = db
         .prepare(
           'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
@@ -1910,10 +1918,10 @@ export function createFunnels(options: {
       audit(
         db,
         p.id,
-        req.user.name,
+        user.name,
         'funnel.enrollment_resumed',
         `Resumed ${row.lead_name} in ${f.name}.`,
-        req.user.id,
+        user.id,
       );
 
       const updated = db
@@ -1921,8 +1929,8 @@ export function createFunnels(options: {
           'SELECT e.*, ' + stageSql + ' lead_stage,l.name lead_name FROM funnel_enrollments e JOIN leads l ON l.id=e.lead_id AND l.project_id=e.project_id WHERE e.id=? AND e.project_id=? AND e.funnel_id=?',
         )
         .get(enrollmentId, p.id, f.id) as Record<string, unknown>;
-      res.json({ ...serializeEnrollment(updated), paused: false });
-    });
+      return { ...serializeEnrollment(updated), paused: false };
+    }
     app.post(base + '/:funnelId/enrollments', (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const f = getFunnel(p.id, positiveId(req.params.funnelId));
@@ -2124,7 +2132,7 @@ export function createFunnels(options: {
         contactCampaignOptions(p, positiveId(req.params.leadId), positiveId(req.params.contactId)),
       );
     });
-    return { getFunnel, previewEnrollment, enrollPrimary };
+    return { getFunnel, previewEnrollment, enrollPrimary, pauseEnrollment, resumeEnrollment };
   }
 
   let running = false;

@@ -13,14 +13,18 @@ import {
   salesNewSql,
   setSalesOwner,
 } from '../sales';
-import { stageSql } from '../stages';
+import { currentStage, stageSql } from '../stages';
 import { noPersonSql } from '../today';
 import { HttpError } from '../validation';
 
 import { applyChange, type ChangeContext, type ChangePlan } from './changes';
 import { companyCard, type CompanyPlan } from './company-actions';
-export type Plan = AssignPlan | ChangePlan | CompanyPlan;
+import { canUndo, rememberUndo, undoChange, type Compensation, type Undo } from './undo';
+import { toolsEnabled } from './guard';
+
+export type Plan = (AssignPlan | ChangePlan | CompanyPlan) & { undo?: Undo };
 type Kind = 'sales' | 'bda';
+type StoredKind = Exclude<Plan['kind'], 'task_create'> | 'task';
 type Person = { account_id: number; name: string; open_count: number };
 type Company = { lead_id: number; lead_created_at: string; expected: string | null };
 
@@ -33,6 +37,7 @@ export type AssignPlan = {
 export type Action = {
   id: string;
   kind: Plan['kind'];
+  undo_until?: number;
   company?: ReturnType<typeof companyCard>;
   change?: Pick<ChangePlan, 'title' | 'rows' | 'request'>;
   status: Saved['status'] | 'expired';
@@ -42,6 +47,9 @@ export type Action = {
 };
 
 const limit = 50;
+export function bulkError(count: number) {
+  return `This would change ${count} companies; the limit is ${limit}.`;
+}
 const selectionError = 'Choose between 1 and 50 different companies.';
 
 function validSelection(ids: number[]) {
@@ -113,6 +121,7 @@ export function proposeAssign(
   const { ids, total } = all_unassigned
     ? queue(db, project.id, kind, clock)
     : { ids: company_ids ?? [], total: company_ids?.length ?? 0 };
+  if (total > limit) return { error: bulkError(total) };
   if (all_unassigned && !total) return { error: 'No company is waiting to be assigned.' };
   if (!validSelection(ids)) return { error: selectionError };
 
@@ -168,7 +177,8 @@ export function saveAction(
     )
     .run(
       actionId,
-      plan.kind,
+      // The existing schema and audit vocabulary use 'task' for task creation.
+      plan.kind === 'task_create' ? 'task' : plan.kind,
       JSON.stringify(plan),
       now + 15 * 60_000,
       new Date(now).toISOString(),
@@ -184,7 +194,7 @@ export function saveAction(
 
 export type Saved = {
   id: string;
-  status: 'waiting' | 'processing' | 'failed' | 'cancelled' | 'done';
+  status: 'waiting' | 'processing' | 'failed' | 'cancelled' | 'done' | 'undone';
   expires_at: number;
   plan_json: string;
 };
@@ -215,6 +225,13 @@ function card(
       left_out: 0,
       company: companyCard(db, projectId, user, plan, now),
     };
+  const undo_until =
+    row.status === 'done' &&
+    plan.undo &&
+    canUndo(db, projectId, plan.undo, now) &&
+    toolsEnabled(db, projectId, user.id).ok
+      ? plan.undo.until
+      : undefined;
   if ('request' in plan) {
     const { kind, title, rows, request } = plan;
     return {
@@ -224,7 +241,8 @@ function card(
       groups: [],
       choices: [],
       left_out: 0,
-      change: { title, rows, request },
+      undo_until,
+      change: { title, rows: rows.map(({ stamp, ...row }) => row), request },
     };
   }
   const { kind, steps, left_out } = plan;
@@ -255,7 +273,7 @@ function card(
     });
   }
   const choices = status === 'waiting' && steps.length === 1 ? shown : [];
-  return { id: row.id, kind, status, groups: [...groups.values()], choices, left_out };
+  return { id: row.id, kind, status, undo_until, groups: [...groups.values()], choices, left_out };
 }
 
 export function threadActions(
@@ -274,7 +292,7 @@ export function threadActions(
     WHERE project_id=? AND account_id=? AND thread_id=? AND message_id IN (${messageIds.map(() => '?').join(',')})`,
     )
     .all(projectId, user.id, threadId, ...messageIds) as (Saved & {
-    kind: Plan['kind'];
+    kind: StoredKind;
     message_id: number;
   })[];
   const pool = new Map<Kind, Person[]>();
@@ -301,7 +319,7 @@ export function listActions(db: DB, projectId: number, user: User, now: number, 
     )
     .all(projectId, user.id, user.role, before ?? null, before ?? null) as (Saved & {
     message_id: number;
-    kind: Plan['kind'];
+    kind: StoredKind;
   })[];
   const pool = new Map<Kind, Person[]>();
   const actions = rows.slice(0, 25).map((row) => {
@@ -321,7 +339,7 @@ export function readAction(db: DB, projectId: number, user: User, id: string, no
       ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
     WHERE a.project_id=? AND a.account_id=? AND t.role=? AND a.id=?`,
     )
-    .get(projectId, user.id, user.role, id) as (Saved & { kind: Plan['kind'] }) | undefined;
+    .get(projectId, user.id, user.role, id) as (Saved & { kind: StoredKind }) | undefined;
   if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
   return card(
     db,
@@ -393,7 +411,7 @@ export function settleAction(
   project: Project,
   user: User,
   id: string,
-  verb: 'confirm' | 'cancel',
+  verb: 'confirm' | 'cancel' | 'undo',
   body: unknown,
   clock: () => number,
   ops: import('./changes').Operations,
@@ -406,7 +424,7 @@ export function settleAction(
       ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
     WHERE a.project_id=? AND a.account_id=? AND t.role=? AND a.id=?`,
     )
-    .get(project.id, user.id, user.role, id) as (Saved & { kind: Plan['kind'] }) | undefined;
+    .get(project.id, user.id, user.role, id) as (Saved & { kind: StoredKind }) | undefined;
   if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
 
   const now = clock();
@@ -422,16 +440,45 @@ export function settleAction(
       ops,
     );
   }
-  if (status === 'waiting' || (status === 'processing' && verb === 'cancel')) {
+  if (verb === 'undo') {
+    z.strictObject({}).parse(body ?? {});
+    const plan = JSON.parse(row.plan_json) as Plan;
+    if (status !== 'done' || !plan.undo || plan.undo.change.kind !== plan.kind)
+      throw new HttpError(409, 'This change cannot be undone.');
+    undoChange({ db, project, user, clock: () => now }, ops, plan.undo);
+    row.status = 'undone';
+    delete plan.undo;
+    row.plan_json = JSON.stringify(plan);
+    db.prepare(
+      `UPDATE assistant_actions SET status='undone',plan_json=?
+      WHERE project_id=? AND account_id=? AND id=?`,
+    ).run(row.plan_json, project.id, user.id, id);
+  } else if (status === 'waiting' || (status === 'processing' && verb === 'cancel')) {
     if (verb === 'confirm') {
       const plan = JSON.parse(row.plan_json) as Plan;
       if ('company' in plan) return card(db, project.id, user, row, now, []);
+      let change: Compensation | void;
       if ('request' in plan)
-        applyChange({ db, project, user, clock: () => now, funnels }, plan, body, ops);
+        change = applyChange({ db, project, user, clock: () => now, funnels }, plan, body, ops);
       else {
         if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can assign companies.');
+        const ids = plan.steps.map((step) => step.lead_id);
+        if (plan.kind === 'bda') {
+          const newIds = ids.filter((id) => currentStage(db, project.id, id) === 'NEW');
+          change = { kind: plan.kind, ids, newIds };
+        } else {
+          const taken = db
+            .prepare('SELECT taken_at FROM sales_handoffs WHERE project_id=? AND lead_id=?')
+            .pluck();
+          change = {
+            kind: plan.kind,
+            ids,
+            untaken: ids.filter((id) => taken.get(project.id, id) === null),
+          };
+        }
         confirm(db, project, user, plan, body, () => now);
       }
+      if (change) plan.undo = rememberUndo(db, project.id, change, now);
       row.plan_json = JSON.stringify(plan);
       row.status = 'done';
     } else {
