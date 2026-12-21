@@ -413,6 +413,18 @@ test('batches group escaped company names by person and show the number left out
   assert.doesNotMatch(html, /<select|Someone else|<East>/);
 });
 
+test('partial assignments show the saved reason beside the skipped company', async () => {
+  const html = await card({
+    action: {
+      ...proposal,
+      status: 'done',
+      groups: [{ ...sami, companies: [pine, { id: 8, name: 'East', skip: 'Company changed.' }] }],
+    },
+  });
+  assert.match(html, /East.*Skipped. Company changed/);
+  assert.match(html, /Assigned 1 of 2. Skipped 1/);
+});
+
 test('saving disables both buttons and the list, settled and expired cards have no controls', async () => {
   const saving = await card({ action: proposal, saving: true });
   assert.match(saving, /<select[^>]*disabled/);

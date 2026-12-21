@@ -169,9 +169,9 @@ test('BDA proposals simulate open counts, break ties by name then id and use the
       [5, 3],
     ],
   );
-  assert.deepEqual(f.plan({ kind: 'bda', company_ids: [2], person: 'aMy' }).steps, [
-    { lead_id: 2, lead_created_at: at, expected: null, account_id: 3 },
-  ]);
+  const [{ expected, ...step }] = f.plan({ kind: 'bda', company_ids: [2], person: 'aMy' }).steps;
+  assert.match(expected, /^[a-f0-9]{64}$/);
+  assert.deepEqual(step, { lead_id: 2, lead_created_at: at, account_id: 3 });
   f.db.exec("UPDATE accounts SET name='Amy' WHERE id=2");
   assert.deepEqual(
     f.plan({ kind: 'bda', company_ids: [3, 4] }).steps.map((s) => s.account_id),
@@ -410,7 +410,7 @@ test('overrides reject Managers, Sales, outsiders, inactive and removed accounts
   assert.deepEqual(f.owners(), [null]);
 });
 
-test('BDA batch refuses overrides and stale company identity, archive or stage without partial writes', async (t) => {
+test('BDA batch refuses overrides and returns 409 when every company is stale', async (t) => {
   const f = fixture(t);
   f.lead(1);
   f.lead(2);
@@ -418,6 +418,7 @@ test('BDA batch refuses overrides and stale company identity, archive or stage w
   const { body } = await request(f.app).get(thread).set(f.headers(1)).expect(200);
   assert.deepEqual(body.messages[1].action.choices, []);
   await f.post(id).send({ account_id: 2 }).expect(400);
+  f.db.exec('UPDATE leads SET revision=revision+1 WHERE project_id=1 AND id=1');
   f.db.exec("UPDATE leads SET created_at='other' WHERE project_id=1 AND id=2");
   await f.post(id).expect(409);
   f.db.exec(
@@ -431,6 +432,34 @@ test('BDA batch refuses overrides and stale company identity, archive or stage w
   assert.deepEqual(f.owners(), [null, null]);
 });
 
+test('BDA Confirm skips edits, assignment cycles and lost membership and saves only applied rows for Undo', async (t) => {
+  const f = fixture(t);
+  for (let id = 1; id <= 5; id++) f.lead(id);
+  const { id, thread } = f.save(f.plan({ kind: 'bda', company_ids: [1, 2, 3, 4, 5] }));
+  f.db.exec(`
+    UPDATE leads SET revision=revision+1 WHERE project_id=1 AND id=1;
+    DELETE FROM project_members WHERE project_id=1 AND account_id=2;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(1,3,'NEW','ASSIGNED','Manager','${at}'),(1,3,'ASSIGNED','NEW','Manager','${at}');
+  `);
+  const { body } = await f.post(id).expect(200);
+  assert.deepEqual(f.owners(), [null, null, null, null, 3]);
+  const [amy, unavailable] = body.action.groups;
+  assert.match(amy.companies[0].skip, /changed/);
+  assert.match(amy.companies[1].skip, /changed/);
+  assert.equal(amy.companies[2].skip, undefined);
+  assert.match(unavailable.companies[0].skip, /person/);
+  assert.match(unavailable.companies[1].skip, /person/);
+  assert.deepEqual((await f.post(id).expect(200)).body, body);
+  assert.deepEqual(
+    (await request(f.app).get(thread).set(f.headers(1)).expect(200)).body.messages[1].action,
+    body.action,
+  );
+  f.db.exec('UPDATE leads SET assigned_to=3 WHERE project_id=1 AND id=1');
+  await f.post(id, 'undo').send({}).expect(200);
+  assert.deepEqual(f.owners(), [3, null, null, null, null]);
+});
+
 test('Confirm applies the proposed BDA groups even when open counts change', async (t) => {
   const f = fixture(t);
   f.lead(1);
@@ -442,26 +471,25 @@ test('Confirm applies the proposed BDA groups even when open counts change', asy
   assert.deepEqual(f.owners(), [3, 2, 3]);
 });
 
-test('Sales batch checks every version and owner before applying the saved hand-offs once', async (t) => {
+test('Sales Confirm and Undo leave changed hand-offs, lead revisions, owners and stages alone', async (t) => {
   const f = fixture(t);
-  f.handoff(1);
-  f.handoff(2);
-  const plan = f.plan({ kind: 'sales', company_ids: [1, 2] });
-  assert.equal(plan.steps[1].expected, at);
+  for (let id = 1; id <= 6; id++) f.handoff(id);
+  const plan = f.plan({ kind: 'sales', company_ids: [1, 2, 3, 4, 5, 6] });
+  assert.match(plan.steps[1].expected, /^[a-f0-9]{64}$/);
   const { id } = f.save(plan);
-  f.db.exec("UPDATE sales_handoffs SET updated_at='changed' WHERE project_id=1 AND lead_id=2");
-  await f.post(id).expect(409);
-  assert.deepEqual(f.salesOwners(), [null, null]);
-  f.db
-    .prepare('UPDATE sales_handoffs SET updated_at=?,owner_id=5 WHERE project_id=1 AND lead_id=2')
-    .run(at);
-  await f.post(id).expect(409);
-  assert.deepEqual(f.salesOwners(), [null, 5]);
-  f.db.exec('UPDATE sales_handoffs SET owner_id=NULL WHERE project_id=1 AND lead_id=2');
-  await f.post(id).expect(200);
-  await f.post(id).expect(200);
-  assert.deepEqual(f.salesOwners(), [5, 4]);
-  assert.deepEqual(f.owners(), [null, null]);
+  f.db.exec(`
+    UPDATE sales_handoffs SET updated_at='changed' WHERE project_id=1 AND lead_id=2;
+    UPDATE sales_handoffs SET owner_id=4 WHERE project_id=1 AND lead_id=3;
+    UPDATE leads SET revision=revision+1 WHERE project_id=1 AND id=4;
+    UPDATE leads SET assigned_to=2 WHERE project_id=1 AND id=5;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(1,6,'REPLIED','PROPOSAL','Manager','${at}');
+  `);
+  const { body } = await f.post(id).expect(200);
+  assert.deepEqual((await f.post(id).expect(200)).body, body);
+  assert.deepEqual(f.salesOwners(), [5, null, 4, null, null, null]);
+  for (const group of body.action.groups)
+    for (const company of group.companies) assert.equal(!!company.skip, company.id !== 1);
   assert.equal(
     f.db
       .prepare(
@@ -469,8 +497,11 @@ test('Sales batch checks every version and owner before applying the saved hand-
       )
       .pluck()
       .get(),
-    2,
+    1,
   );
+  await f.post(id, 'undo').send({}).expect(200);
+  assert.deepEqual(f.salesOwners(), [null, null, 4, null, null, null]);
+  assert.deepEqual(f.owners(), [null, null, null, null, 2, null]);
 });
 
 test('a first name finds one person, a full name wins and a shared first name is refused', (t) => {

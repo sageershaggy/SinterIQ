@@ -142,6 +142,8 @@ export function ActionView({
   save: (command: Command) => void;
 }) {
   const { groups, choices, status, left_out } = action;
+  const companies = groups.flatMap((group) => group.companies);
+  const skipped = companies.filter((company) => company.skip).length;
   const waiting = status === 'waiting';
   const single = singleGroup(action);
   const person = chosenPerson(action, selected) ?? single;
@@ -160,7 +162,10 @@ export function ActionView({
             <strong>{label(group)}</strong>
             <ul>
               {group.companies.map((company) => (
-                <li key={company.id}>{company.name}</li>
+                <li key={company.id}>
+                  {company.name}
+                  {company.skip && <strong> (Skipped. {company.skip})</strong>}
+                </li>
               ))}
             </ul>
           </div>
@@ -234,7 +239,9 @@ export function ActionView({
             (status === 'undone'
               ? 'Undone'
               : status === 'done'
-                ? 'Done'
+                ? skipped
+                  ? `Assigned ${companies.length - skipped} of ${companies.length}. Skipped ${skipped}.`
+                  : 'Done'
                 : status === 'expired'
                   ? 'Expired'
                   : 'Cancelled')}
