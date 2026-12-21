@@ -182,7 +182,10 @@ export async function pollSavedTurn<T extends { thread_id: string; message: unkn
             : 'This question has no saved answer. Ask again.';
           return { status: 'missing', error: message };
         }
-        return { status: 'error', error: error.message };
+        if (error.status < 500) {
+          return { status: 'error', error: error.message };
+        }
+        // Transient gateway/server error while reconnecting: retry until deadline.
       }
       // Transient network error while reconnecting: retry until deadline.
     }
@@ -193,6 +196,60 @@ export async function pollSavedTurn<T extends { thread_id: string; message: unkn
     await waitAbortable(Math.min(intervalMs, remaining), signal);
   }
   return { status: 'aborted' };
+}
+
+export type LiveTurnOutcome<T> =
+  | { status: 'done'; data: T }
+  | { status: 'cancelled'; error: string }
+  | { status: 'error'; error: string }
+  | { status: 'aborted' };
+
+export async function sendLiveTurn<T extends { thread_id: string; message: unknown }>(
+  base: string,
+  payload: Record<string, unknown> & { client_turn_id: string },
+  signal: AbortSignal,
+  callbacks: {
+    onEvent?: (event: StreamEvent) => void;
+    onReconnecting?: () => void;
+    pollOptions?: { intervalMs?: number; maxWaitMs?: number; now?: () => number };
+  } = {},
+): Promise<LiveTurnOutcome<T>> {
+  try {
+    const result = await streamPost<T>(base + '/messages', payload, {
+      signal,
+      onEvent(event) {
+        if (signal.aborted) return;
+        if (event.event === 'final' || event.event === 'error' || event.event === 'cancelled') {
+          return;
+        }
+        callbacks.onEvent?.(event);
+      },
+    });
+    if (signal.aborted) return { status: 'aborted' };
+    if (!result.streamed || result.terminal === 'final') {
+      const data = result.data as Partial<T> | null;
+      if (data && typeof data.thread_id === 'string' && data.message) {
+        return { status: 'done', data: result.data };
+      }
+      throw new StreamError('The server returned an incomplete answer.', 'malformed');
+    }
+    return { status: 'cancelled', error: result.error || 'The answer was stopped.' };
+  } catch (err) {
+    if (signal.aborted) return { status: 'aborted' };
+    if (err instanceof ApiError) {
+      return { status: 'error', error: err.message };
+    }
+    callbacks.onReconnecting?.();
+    const recovered = await pollSavedTurn<T>(
+      base,
+      payload.client_turn_id,
+      signal,
+      callbacks.pollOptions,
+    );
+    if (signal.aborted || recovered.status === 'aborted') return { status: 'aborted' };
+    if (recovered.status === 'found') return { status: 'done', data: recovered.data };
+    return { status: 'error', error: recovered.error };
+  }
 }
 
 export function LiveTurnView({ live }: { live: LiveTurn }) {
@@ -511,50 +568,25 @@ function Conversation({
 
     void (async () => {
       try {
-        const result = await streamPost<{ thread_id: string; message: Message }>(
-          base + '/messages',
+        const outcome = await sendLiveTurn<{ thread_id: string; message: Message }>(
+          base,
           payload,
+          signal,
           {
-            signal,
             onEvent(event) {
-              if (signal.aborted) return;
-              if (
-                event.event === 'final' ||
-                event.event === 'error' ||
-                event.event === 'cancelled'
-              ) {
-                return;
-              }
               setLive((current) => (current ? applyLiveEvent(current, event) : current));
+            },
+            onReconnecting() {
+              setLive((current) => (current ? { ...current, phase: 'reconnecting' } : current));
             },
           },
         );
-        if (signal.aborted) return;
-        if (!result.streamed || result.terminal === 'final') {
-          commit(result.data);
-        } else if (result.terminal === 'cancelled') {
-          setLive(null);
-          setError(result.error || 'The answer was stopped.');
-        }
-      } catch (err) {
-        if (signal.aborted) return;
-        if (err instanceof ApiError || (err instanceof StreamError && err.code === 'malformed')) {
-          setLive(null);
-          setError(err.message);
+        if (signal.aborted || outcome.status === 'aborted') return;
+        if (outcome.status === 'done') {
+          commit(outcome.data);
         } else {
-          setLive((current) => (current ? { ...current, phase: 'reconnecting' } : current));
-          const recovered = await pollSavedTurn<{ thread_id: string; message: Message }>(
-            base,
-            clientTurnId,
-            signal,
-          );
-          if (signal.aborted) return;
-          if (recovered.status === 'found') {
-            commit(recovered.data);
-          } else if (recovered.status === 'missing' || recovered.status === 'error') {
-            setLive(null);
-            setError(recovered.error);
-          }
+          setLive(null);
+          setError(outcome.error);
         }
       } finally {
         if (!signal.aborted) {

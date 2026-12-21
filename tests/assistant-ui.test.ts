@@ -27,6 +27,7 @@ import {
   Composer,
   LiveTurnView,
   pollSavedTurn,
+  sendLiveTurn,
   settleChat,
   suggestions,
   TOOL_LABELS,
@@ -893,4 +894,299 @@ test('pollSavedTurn retries on 202, resolves on 200, and reports Ask again on 40
   assert.equal(missing.status, 'missing');
   if (missing.status === 'missing') assert.match(missing.error, /Ask again/);
   missingMock.mock.restore();
+});
+
+test('streamPost classifies definite server rejections as ApiError and gateway or unreadable responses as StreamError', async (t) => {
+  for (const status of [400, 403, 409, 429]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () =>
+      Response.json({ error: `Rejected ${status}` }, { status }),
+    );
+    await assert.rejects(
+      streamPost(base + '/messages', { text: 'Hi' }, { onEvent: () => {} }),
+      (e) => e instanceof ApiError && e.status === status && e.message === `Rejected ${status}`,
+    );
+    mock.mock.restore();
+  }
+
+  for (const responseFactory of [
+    () => new Response('<html>502 Bad Gateway</html>', { status: 502, headers: { 'Content-Type': 'text/html' } }),
+    () => Response.json({ error: 'Service Unavailable' }, { status: 503 }),
+    () => new Response('', { status: 504 }),
+    () => Response.json({ error: 'Internal Server Error' }, { status: 500 }),
+    () => new Response('<html>Forbidden by proxy</html>', { status: 403, headers: { 'Content-Type': 'text/html' } }),
+    () => new Response('<html>Not JSON</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+    () => new Response('', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  ]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () => responseFactory());
+    await assert.rejects(
+      streamPost(base + '/messages', { text: 'Hi' }, { onEvent: () => {} }),
+      (e) => e instanceof StreamError && !(e instanceof ApiError),
+    );
+    mock.mock.restore();
+  }
+});
+
+test('sendLiveTurn recovers by polling GET /turns/:clientTurnId and never resends on non-definite failures', async (t) => {
+  const saved = {
+    thread_id: 't-recovered',
+    message: { author: 'assistant', content: 'Recovered answer', links: [] },
+  };
+  const failures: Array<{ name: string; post: () => Promise<Response> }> = [
+    {
+      name: '502 HTML gateway',
+      post: async () => new Response('<html>502</html>', { status: 502 }),
+    },
+    {
+      name: '503 JSON gateway',
+      post: async () => Response.json({ error: 'Unavailable' }, { status: 503 }),
+    },
+    {
+      name: '504 empty gateway',
+      post: async () => new Response('', { status: 504 }),
+    },
+    {
+      name: 'unreadable 200 body',
+      post: async () => new Response('<html>proxy</html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+    },
+    {
+      name: 'unreadable 403 body',
+      post: async () => new Response('<html>proxy 403</html>', { status: 403, headers: { 'Content-Type': 'text/html' } }),
+    },
+    {
+      name: 'malformed SSE frame',
+      post: async () => sseResponse(['event: ack\ndata: {}\n\nnot a valid sse line\n\n']),
+    },
+    {
+      name: 'incomplete SSE stream',
+      post: async () => sseResponse(['event: ack\ndata: {}\n\nevent: delta\ndata: {"text":"Part"}\n\n']),
+    },
+    {
+      name: 'malformed final payload',
+      post: async () => sseResponse(['event: final\ndata: {}\n\n']),
+    },
+    {
+      name: 'network error',
+      post: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    },
+  ];
+
+  for (const scenario of failures) {
+    const calls: Array<{ url: string; method: string }> = [];
+    let pollCount = 0;
+    let reconnecting = 0;
+    const mock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+      const method = (init.method ?? 'GET').toUpperCase();
+      calls.push({ url, method });
+      if (method === 'POST') return scenario.post();
+      pollCount++;
+      if (pollCount === 1) return new Response('<html>502</html>', { status: 502 });
+      if (pollCount === 2) return Response.json({ pending: true }, { status: 202 });
+      return Response.json(saved);
+    });
+    const outcome = await sendLiveTurn<typeof saved>(
+      base,
+      { text: 'Check Acme', client_turn_id: 'turn-recover-1' },
+      new AbortController().signal,
+      {
+        onReconnecting: () => reconnecting++,
+        pollOptions: { intervalMs: 1, maxWaitMs: 500 },
+      },
+    );
+    assert.equal(outcome.status, 'done', scenario.name);
+    if (outcome.status === 'done') assert.deepEqual(outcome.data, saved, scenario.name);
+    assert.equal(reconnecting, 1, scenario.name);
+    assert.equal(calls.filter((c) => c.method === 'POST').length, 1, `${scenario.name}: never resend POST`);
+    assert.equal(calls.filter((c) => c.method === 'GET').length, 3, scenario.name);
+    assert.ok(
+      calls
+        .filter((c) => c.method === 'GET')
+        .every((c) => c.url === '/api' + base + '/turns/turn-recover-1'),
+      scenario.name,
+    );
+    mock.mock.restore();
+  }
+});
+
+test('sendLiveTurn does not poll on definite server rejections or when stopped', async (t) => {
+  const rejections: Array<{ name: string; post: () => Promise<Response>; expected: string }> = [
+    {
+      name: 'SSE error event 429',
+      post: async () =>
+        sseResponse(['event: ack\ndata: {}\n\nevent: error\ndata: {"status":429,"error":"Too many messages."}\n\n']),
+      expected: 'Too many messages.',
+    },
+    {
+      name: 'SSE error event 502',
+      post: async () =>
+        sseResponse(['event: error\ndata: {"status":502,"error":"The assistant could not answer."}\n\n']),
+      expected: 'The assistant could not answer.',
+    },
+    {
+      name: 'HTTP 400 JSON reply',
+      post: async () => Response.json({ error: 'Invalid request.' }, { status: 400 }),
+      expected: 'Invalid request.',
+    },
+    {
+      name: 'HTTP 409 JSON reply',
+      post: async () => Response.json({ error: 'Wait for the current answer.' }, { status: 409 }),
+      expected: 'Wait for the current answer.',
+    },
+  ];
+
+  for (const scenario of rejections) {
+    let calls = 0;
+    let reconnecting = 0;
+    const mock = t.mock.method(globalThis, 'fetch', async () => {
+      calls++;
+      return scenario.post();
+    });
+    const outcome = await sendLiveTurn(
+      base,
+      { text: 'Check Acme', client_turn_id: 'turn-reject-1' },
+      new AbortController().signal,
+      {
+        onReconnecting: () => reconnecting++,
+        pollOptions: { intervalMs: 1, maxWaitMs: 500 },
+      },
+    );
+    assert.deepEqual(outcome, { status: 'error', error: scenario.expected }, scenario.name);
+    assert.equal(calls, 1, `${scenario.name}: must not poll`);
+    assert.equal(reconnecting, 0, scenario.name);
+    mock.mock.restore();
+  }
+
+  // Stop (abort) during POST must not poll or report an error.
+  const controller = new AbortController();
+  let calls = 0;
+  const abortMock = t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    controller.abort();
+    throw new DOMException('Aborted', 'AbortError');
+  });
+  const aborted = await sendLiveTurn(
+    base,
+    { text: 'Stop me', client_turn_id: 'turn-stop-1' },
+    controller.signal,
+    { pollOptions: { intervalMs: 1, maxWaitMs: 500 } },
+  );
+  assert.deepEqual(aborted, { status: 'aborted' });
+  assert.equal(calls, 1);
+  abortMock.mock.restore();
+
+  // Stop (abort) while polling must exit cleanly without resending.
+  const pollController = new AbortController();
+  const methods: string[] = [];
+  const pollAbortMock = t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const method = (init.method ?? 'GET').toUpperCase();
+    methods.push(method);
+    if (method === 'POST') return new Response('<html>502</html>', { status: 502 });
+    pollController.abort();
+    return Response.json({ pending: true }, { status: 202 });
+  });
+  const pollAborted = await sendLiveTurn(
+    base,
+    { text: 'Stop during poll', client_turn_id: 'turn-stop-2' },
+    pollController.signal,
+    { pollOptions: { intervalMs: 1, maxWaitMs: 500 } },
+  );
+  assert.deepEqual(pollAborted, { status: 'aborted' });
+  assert.deepEqual(methods, ['POST', 'GET']);
+  pollAbortMock.mock.restore();
+});
+
+test('toggleAssistantMember sends revision and reloads the list on 409 conflict', async (t) => {
+  const hooks = registerHooks({
+    load(url, context, next) {
+      return url.endsWith('.css')
+        ? { format: 'module', source: '', shortCircuit: true }
+        : next(url, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { toggleAssistantMember } = await import('../src/ProjectAiSettings');
+
+  const initial = {
+    members: [
+      { id: 1, name: 'Manager', role: 'admin' as const, allowed: true },
+      { id: 2, name: 'Dana', role: 'researcher' as const, allowed: true },
+      { id: 3, name: 'Sami', role: 'sales' as const, allowed: false },
+    ],
+    revision: 'rev-1',
+  };
+  const updated = {
+    members: [
+      { id: 1, name: 'Manager', role: 'admin' as const, allowed: true },
+      { id: 2, name: 'Dana', role: 'researcher' as const, allowed: true },
+      { id: 3, name: 'Sami', role: 'sales' as const, allowed: true },
+    ],
+    revision: 'rev-2',
+  };
+
+  // Normal save sends account_ids and revision.
+  const saveCalls: Array<{ url: string; method: string; body?: string }> = [];
+  const saveMock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    saveCalls.push({
+      url,
+      method: (init.method ?? 'GET').toUpperCase(),
+      body: typeof init.body === 'string' ? init.body : undefined,
+    });
+    return Response.json(updated);
+  });
+  const saved = await toggleAssistantMember(2, initial, 3);
+  assert.deepEqual(saved, { status: 'saved', data: updated });
+  assert.deepEqual(saveCalls, [
+    {
+      url: '/api/projects/2/assistant/members',
+      method: 'PUT',
+      body: JSON.stringify({ account_ids: [2, 3], revision: 'rev-1' }),
+    },
+  ]);
+  saveMock.mock.restore();
+
+  // 409 conflict shows server message and immediately reloads the fresh list via GET.
+  const reloaded = {
+    members: [
+      { id: 1, name: 'Manager', role: 'admin' as const, allowed: true },
+      { id: 2, name: 'Dana', role: 'researcher' as const, allowed: false },
+      { id: 3, name: 'Sami', role: 'sales' as const, allowed: false },
+    ],
+    revision: 'rev-3',
+  };
+  const conflictCalls: Array<{ url: string; method: string; body?: string }> = [];
+  const conflictMock = t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const method = (init.method ?? 'GET').toUpperCase();
+    conflictCalls.push({
+      url,
+      method,
+      body: typeof init.body === 'string' ? init.body : undefined,
+    });
+    if (method === 'PUT') {
+      return Response.json(
+        { error: 'Someone else changed this list. Reload and try again.' },
+        { status: 409 },
+      );
+    }
+    return Response.json(reloaded);
+  });
+  const conflict = await toggleAssistantMember(2, initial, 3);
+  assert.deepEqual(conflict, {
+    status: 'conflict',
+    error: 'Someone else changed this list. Reload and try again.',
+    data: reloaded,
+  });
+  assert.deepEqual(conflictCalls, [
+    {
+      url: '/api/projects/2/assistant/members',
+      method: 'PUT',
+      body: JSON.stringify({ account_ids: [2, 3], revision: 'rev-1' }),
+    },
+    {
+      url: '/api/projects/2/assistant/members',
+      method: 'GET',
+      body: undefined,
+    },
+  ]);
+  conflictMock.mock.restore();
 });

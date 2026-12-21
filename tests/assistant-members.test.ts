@@ -98,23 +98,28 @@ function fixture(t: TestContext) {
       .post(base + '/' + suffix)
       .set(headers(id))
       .send(body);
-  const put = (account_ids: number[], id = 1) =>
+  const rev = async (project = 1) =>
+    (await get(1, 'members', project).expect(200)).body.revision as string;
+  const put = (account_ids: number[], revision?: string, id = 1) =>
     request(app)
       .put(base + '/members')
       .set(headers(id))
-      .send({ account_ids });
-  return { app, db, get, put, post, headers, model };
+      .send(revision === undefined ? { account_ids } : { account_ids, revision });
+  return { app, db, get, rev, put, post, headers, model };
 }
 
 test('existing projects start with Managers only, status handles denial and unavailable config', async (t) => {
   const { db, get, put, post, model } = fixture(t);
   db.exec('DROP TABLE assistant_members');
   installAssistantSchema(db);
-  await get(1, 'members').expect(200, [
+  const initial = (await get(1, 'members').expect(200)).body;
+  assert.deepEqual(initial.members, [
     { id: 1, name: 'Person 1', role: 'admin', allowed: true },
     { id: 2, name: 'Person 2', role: 'researcher', allowed: false },
     { id: 3, name: 'Person 3', role: 'sales', allowed: false },
   ]);
+  assert.equal(typeof initial.revision, 'string');
+  assert.ok(initial.revision.length > 0);
   await get(1, 'status').expect(200, { ready: true, reason: null });
   await get(1, 'brief').expect(200);
   model.failConfig = true;
@@ -132,7 +137,8 @@ test('existing projects start with Managers only, status handles denial and unav
   }
   assert.equal(model.calls, 0);
   model.failConfig = false;
-  await put([1, 2, 3]).expect(200);
+  const granted = (await put([1, 2, 3], initial.revision).expect(200)).body;
+  assert.notEqual(granted.revision, initial.revision);
   installAssistantSchema(db);
   for (const id of [2, 3]) {
     await get(id, 'status').expect(200, { ready: true });
@@ -141,18 +147,18 @@ test('existing projects start with Managers only, status handles denial and unav
   }
   assert.equal((await get(2, 'status', 2).expect(200)).body.allowed, false);
   await get(4, 'status').expect(404);
-  await put([]).expect(200);
+  await put([], granted.revision).expect(200);
   await get(1, 'status').expect(200, { ready: true, reason: null });
 });
 
 test('only Managers can replace access, rejecting outsiders and inactive accounts atomically', async (t) => {
-  const { db, get, put } = fixture(t);
-  await put([2]).expect(200);
+  const { db, get, rev, put } = fixture(t);
+  const afterTwo = (await put([2], await rev()).expect(200)).body;
   for (const id of [2, 3]) {
     await get(id, 'members').expect(403);
-    await put([3], id).expect(403);
+    await put([3], afterTwo.revision, id).expect(403);
   }
-  for (const id of [4, 5, 99]) await put([3, id]).expect(400);
+  for (const id of [4, 5, 99]) await put([3, id], afterTwo.revision).expect(400);
   assert.deepEqual(
     db.prepare('SELECT account_id,added_by FROM assistant_members WHERE project_id=1').all(),
     [{ account_id: 2, added_by: 'Person 1' }],
@@ -166,18 +172,77 @@ test('only Managers can replace access, rejecting outsiders and inactive account
       .get(),
     1,
   );
-  await put([3]).expect(200);
+  await put([3], afterTwo.revision).expect(200);
+  await get(2, 'threads').expect(403);
+  await get(3, 'threads').expect(200);
+});
+
+test('members PUT requires a matching revision and returns 409 without restoring revoked access', async (t) => {
+  const { db, get, put } = fixture(t);
+  await put([2]).expect(400);
+  await put([2], '').expect(400);
+
+  const initial = (await get(1, 'members').expect(200)).body;
+  const withTwo = (await put([2], initial.revision).expect(200)).body;
+  assert.notEqual(withTwo.revision, initial.revision);
+
+  // Two Managers both read the same snapshot while Person 2 has access.
+  const managerA = (await get(1, 'members').expect(200)).body;
+  const managerB = (await get(1, 'members').expect(200)).body;
+  assert.equal(managerA.revision, withTwo.revision);
+  assert.equal(managerB.revision, withTwo.revision);
+
+  // Manager B revokes Person 2.
+  const afterRevoke = (await put([], managerB.revision).expect(200)).body;
+  assert.notEqual(afterRevoke.revision, managerA.revision);
+  const auditsBeforeConflict = db
+    .prepare("SELECT count(*) FROM audit_events WHERE project_id=1 AND action='assistant.members'")
+    .pluck()
+    .get();
+
+  // Manager A submits their stale checklist attempting to grant Person 3 (still including Person 2).
+  await put([2, 3], managerA.revision).expect(409, {
+    error: 'Someone else changed this list. Reload and try again.',
+  });
+  await put([3], 'wrong-revision').expect(409, {
+    error: 'Someone else changed this list. Reload and try again.',
+  });
+
+  // Person 2 remains revoked and no audit entry was recorded for the rejected writes.
+  assert.deepEqual(
+    db.prepare('SELECT account_id FROM assistant_members WHERE project_id=1').all(),
+    [],
+  );
+  assert.equal(
+    db
+      .prepare("SELECT count(*) FROM audit_events WHERE project_id=1 AND action='assistant.members'")
+      .pluck()
+      .get(),
+    auditsBeforeConflict,
+  );
+  await get(2, 'threads').expect(403);
+
+  // Reloading gives the current revision so Manager A can grant Person 3 without restoring Person 2.
+  const reloaded = (await get(1, 'members').expect(200)).body;
+  assert.equal(reloaded.revision, afterRevoke.revision);
+  assert.equal(reloaded.members.find((m: { id: number }) => m.id === 2).allowed, false);
+  const final = (await put([3], reloaded.revision).expect(200)).body;
+  assert.notEqual(final.revision, reloaded.revision);
+  assert.deepEqual(
+    db.prepare('SELECT account_id FROM assistant_members WHERE project_id=1').all(),
+    [{ account_id: 3 }],
+  );
   await get(2, 'threads').expect(403);
   await get(3, 'threads').expect(200);
 });
 
 test('removal blocks the next message, private history, feedback, Confirm and Cancel', async (t) => {
-  const { app, db, headers, get, put, post, model } = fixture(t);
-  await put([2]).expect(200);
+  const { app, db, headers, get, rev, put, post, model } = fixture(t);
+  const afterGrant = (await put([2], await rev()).expect(200)).body;
   const { thread_id, message } = (await post(2, 'messages', question).expect(200)).body;
   const action = 'actions/' + message.action.id;
   await get(2, action).expect(200);
-  await put([]).expect(200);
+  await put([], afterGrant.revision).expect(200);
   await post(2, 'messages', { ...question, thread_id }).expect(403);
   await post(2, 'messages/' + message.id + '/feedback', { rating: 'up' }).expect(403);
   await get(2, 'threads/' + thread_id).expect(403);
@@ -195,8 +260,8 @@ test('removal blocks the next message, private history, feedback, Confirm and Ca
 });
 
 test('revocation during a model call stops the next tool and saves no turn', async (t) => {
-  const { db, put, post, model } = fixture(t);
-  await put([2]).expect(200);
+  const { db, rev, put, post, model } = fixture(t);
+  await put([2], await rev()).expect(200);
   model.onCall = () => db.exec('DELETE FROM assistant_members WHERE project_id=1 AND account_id=2');
   await post(2, 'messages', question).expect(409, {
     error: 'Your access changed. Reload the page.',
@@ -209,13 +274,13 @@ test('revocation during a model call stops the next tool and saves no turn', asy
 });
 
 test('View as cannot confer access or use the viewed account to chat', async (t) => {
-  const { db, get, post, put } = fixture(t);
-  await put([3]).expect(200);
+  const { db, get, rev, post, put } = fixture(t);
+  const revision = (await put([3], await rev()).expect(200)).body.revision as string;
   for (const id of [2, 3]) {
     db.prepare('UPDATE sessions SET view_as_account_id=? WHERE account_id=1').run(id);
     await get(1, 'status').expect(403);
     await get(1, 'members').expect(403);
-    await put([2]).expect(403);
+    await put([2], revision).expect(403);
     await post(1, 'messages', question).expect(403);
     await get(1, 'brief').expect(id === 2 ? 403 : 200);
     await get(1, 'suggestions?view=calls').expect(id === 2 ? 403 : 200);
@@ -223,12 +288,13 @@ test('View as cannot confer access or use the viewed account to chat', async (t)
 });
 
 test('deleting a project removes only its own Assistant permissions', async (t) => {
-  const { app, headers, db, put } = fixture(t);
-  await put([2, 3]).expect(200);
+  const { app, headers, db, rev, put } = fixture(t);
+  await put([2, 3], await rev()).expect(200);
+  const project2Rev = await rev(2);
   await request(app)
     .put('/api/projects/2/assistant/members')
     .set(headers(1))
-    .send({ account_ids: [2] })
+    .send({ account_ids: [2], revision: project2Rev })
     .expect(200);
   await request(app)
     .delete('/api/projects/1')

@@ -31,7 +31,8 @@ export class ApiError extends Error {
 export class StreamError extends Error {
   constructor(
     message: string,
-    readonly code: 'malformed' | 'incomplete' | 'network',
+    readonly code: 'malformed' | 'incomplete' | 'network' | 'unreadable' | 'http',
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -232,19 +233,40 @@ export async function streamPost<T>(
     signal,
   });
   if (!response.ok) {
-    const data = await response
-      .json()
-      .catch(() => ({ error: 'The server returned an unreadable response.' }));
-    if (response.status === 401) notifySessionExpired(url);
-    throw new ApiError(data.error || 'The request failed. Please retry.', response.status);
+    let parsed: unknown;
+    let isJsonObject = false;
+    try {
+      parsed = await response.json();
+      isJsonObject = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed);
+    } catch {
+      isJsonObject = false;
+    }
+    const serverMessage =
+      isJsonObject && typeof (parsed as { error?: unknown }).error === 'string'
+        ? (parsed as { error: string }).error
+        : '';
+    if (response.status >= 400 && response.status < 500 && isJsonObject) {
+      if (response.status === 401) notifySessionExpired(url);
+      throw new ApiError(serverMessage || 'The request failed. Please retry.', response.status);
+    }
+    throw new StreamError(
+      serverMessage || 'The server returned an unreadable response.',
+      response.status >= 500 ? 'http' : 'unreadable',
+      response.status,
+    );
   }
   const contentType = response.headers.get('content-type') || '';
   if (!contentType.toLowerCase().includes('text/event-stream')) {
-    const data = await response
-      .json()
-      .catch(() => {
-        throw new ApiError('The server returned an unreadable response.', response.status);
-      });
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      throw new StreamError(
+        'The server returned an unreadable response.',
+        'unreadable',
+        response.status,
+      );
+    }
     return { streamed: false, data: data as T };
   }
   type TerminalOutcome =
@@ -274,7 +296,14 @@ export async function streamPost<T>(
     }
   });
   if (!response.body) {
-    parser.feed(await response.text());
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new StreamError('Connection lost while waiting for an answer.', 'network');
+    }
+    parser.feed(text);
     parser.end();
   } else {
     const reader = response.body.getReader();
