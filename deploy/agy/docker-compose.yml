@@ -16,6 +16,7 @@ services:
     cpus: '1.0'
     pids_limit: 256
     read_only: true
+    sysctls: { net.ipv4.ip_forward: 0 }
     tmpfs:
       - /tmp:size=512m,mode=1777
     cap_drop: [ALL]

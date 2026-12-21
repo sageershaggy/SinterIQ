@@ -21,8 +21,17 @@ export async function cleanCodexHome(home: string) {
   for (const entry of await readdir(home)) {
     if (entry !== 'auth.json') await rm(join(home, entry), { recursive: true, force: true });
   }
-  // Read-only sandboxing alone still permits shell reads. Jobs need no shell.
-  await writeFile(join(home, 'config.toml'), 'cli_auth_credentials_store = "file"\n\n[features]\nshell_tool = false\n', { flag: 'wx' });
+  // Read-only sandboxing alone still permits shell reads. Jobs need no tools.
+  const config = `cli_auth_credentials_store = "file"
+forced_login_method = "chatgpt"
+web_search = "disabled"
+
+[features]
+shell_tool = false
+view_image = false
+image_generation = false
+`;
+  await writeFile(join(home, 'config.toml'), config, { flag: 'wx' });
 }
 
 // Root lacks permission to traverse the private login directory. Run this as uid 10001.

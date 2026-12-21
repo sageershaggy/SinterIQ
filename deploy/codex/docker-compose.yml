@@ -16,6 +16,7 @@ services:
     cpus: '1.0'
     pids_limit: 256
     read_only: true
+    sysctls: { net.ipv4.ip_forward: 0 }
     tmpfs:
       - /tmp:size=512m,mode=1777
     cap_drop: [ALL]
@@ -26,7 +27,7 @@ services:
       CODEX_MODEL: ${CODEX_MODEL:-}
       CODEX_TASK_MODELS: ${CODEX_TASK_MODELS:-}
       AGY_MAX_INPUT_BYTES: ${AGY_MAX_INPUT_BYTES:-1048576}
-    networks: [imt-agy-prod, imt-agy-sb]
+    networks: [imt-codex-prod, imt-codex-sb]
     volumes:
       - imt-codex-home:/home/codex
     healthcheck:
@@ -46,7 +47,7 @@ volumes:
   imt-codex-home:
     name: imt-codex-home
 networks:
-  imt-agy-prod:
+  imt-codex-prod:
     external: true
-  imt-agy-sb:
+  imt-codex-sb:
     external: true

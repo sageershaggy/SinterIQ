@@ -1,17 +1,15 @@
 #!/bin/sh
-# Read-only network isolation verifier for imt-agy, imt-sandbox-app, and imt-production-app.
+# Read-only network isolation verifier for imt-agy, imt-codex, imt-sandbox-app, and imt-production-app.
 #
 # Verifies:
-#   1. Exact Docker network topology (imt-agy on imt-agy-prod + imt-agy-sb only; no shared
-#      networks between sandbox and production; no legacy, customer, Budai, or DB containers
-#      attached to imt-agy-prod or imt-agy-sb; zero host ports published on imt-agy;
-#      loopback-only published ports on app and database containers).
-#   2. imt-agy hardening (read-only rootfs, no database/docker.sock mounts, ip_forward=0).
+#   1. Each bridge on its own prod + sb networks with only the matching app per network.
+#      No shared app networks, zero published bridge ports and loopback-only app and DB ports.
+#   2. Both bridges have read-only rootfs, isolated home volumes, only /tmp tmpfs and ip_forward=0.
 #   3. Live read-only in-container DNS + TCP probes (both container bridge IPs and actual
 #      published host-gateway / host-IP / host-network endpoints) confirming:
 #      - imt-sandbox-app cannot reach imt-production-app (by name, container IP, or host port).
 #      - imt-production-app cannot reach imt-sandbox-app (by name, container IP, or host port).
-#      - imt-agy cannot reach the actual Budai application container(s), Budai's agy bridge,
+#      - Neither bridge can reach the actual Budai application container(s), Budai's agy bridge,
 #        any database container, or any legacy/customer IMT container (by name, container IP,
 #        published host port, or host-gateway path).
 #      - Required targets come strictly from explicit --budai-app and --db flags (plus any
@@ -22,7 +20,7 @@
 #        found = FAIL.
 #      - Inspection errors fail closed (no error suppression). An empty port-binding list is
 #        reported as a pass only when the inspection itself succeeded.
-#   4. Allowed bridge connectivity works (app -> http://imt-agy:8790/health returns HTTP 401
+#   4. Allowed bridge connectivity works (app -> each bridge /health returns HTTP 401
 #      without a token).
 #
 # Strictly read-only: never modifies containers, networks, volumes, or files.
@@ -37,11 +35,14 @@
 #     [--forbid <container>]... [--timeout-ms 2500]
 set -eu
 
-BRIDGE_CTR="${BRIDGE_CTR:-imt-agy}"
+CODEX_CTR="imt-codex"
+AGY_CTR="${BRIDGE_CTR:-imt-agy}"
 PROD_CTR="${PROD_CTR:-imt-production-app}"
 SB_CTR="${SB_CTR:-imt-sandbox-app}"
-PROD_NET="${PROD_NET:-imt-agy-prod}"
-SB_NET="${SB_NET:-imt-agy-sb}"
+CODEX_PROD_NET="imt-codex-prod"
+AGY_PROD_NET="${PROD_NET:-imt-agy-prod}"
+CODEX_SB_NET="imt-codex-sb"
+AGY_SB_NET="${SB_NET:-imt-agy-sb}"
 BRIDGE_PORT="${BRIDGE_PORT:-8790}"
 
 PHASE="production"
@@ -58,16 +59,16 @@ Usage: sh deploy/agy/check-isolation.sh [options] --budai-app <container> --db <
 Options:
   --phase production|sandbox   Rollout phase to validate (default: production).
                                In sandbox phase, imt-production-app is not yet
-                               required to be attached to imt-agy-prod, though
+                               required to be attached to either production network, though
                                sandbox <-> production isolation is still enforced.
   --budai-app <container>      REQUIRED (repeatable). Running Budai application container
                                (excluding *-agy bridges, databases, and pgadmin) that
-                               imt-agy must not reach.
+                               neither bridge may reach.
   --db <container>             REQUIRED (repeatable). Running database container that
-                               imt-agy must not reach (pgadmin / port 5050 never counts
+                               neither bridge may reach (pgadmin / port 5050 never counts
                                as a database).
   --forbid <container>         Optional (repeatable). Additional running container that
-                               imt-agy must not reach.
+                               neither bridge may reach.
   --timeout-ms <ms>            Per-probe TCP/HTTP timeout in ms (default: 2500).
   -h, --help                   Show this help text.
 EOF
@@ -756,11 +757,11 @@ run_probes() {
   fi
 }
 
-echo "=== IMT agy isolation check (phase=$PHASE, timeout=${TIMEOUT_MS}ms) ==="
+echo "=== IMT bridge isolation check (phase=$PHASE, timeout=${TIMEOUT_MS}ms) ==="
 
 # ---- 1. Required containers and networks ------------------------------------
 prereq_ok=1
-for ctr in "$BRIDGE_CTR" "$SB_CTR" "$PROD_CTR"; do
+for ctr in "$AGY_CTR" "$CODEX_CTR" "$SB_CTR" "$PROD_CTR"; do
   if is_running "$ctr"; then
     pass "container running: $ctr"
   else
@@ -769,7 +770,7 @@ for ctr in "$BRIDGE_CTR" "$SB_CTR" "$PROD_CTR"; do
   fi
 done
 
-for net in "$PROD_NET" "$SB_NET"; do
+for net in "$AGY_PROD_NET" "$AGY_SB_NET" "$CODEX_PROD_NET" "$CODEX_SB_NET"; do
   if docker network inspect "$net" >/dev/null 2>&1; then
     pass "external network exists: $net"
   else
@@ -801,19 +802,10 @@ else
   fail "could not determine Docker network gateway IP(s) for $PROD_CTR (cannot test host-published paths)"
 fi
 
-bridge_gateways=""
-if ! bridge_gateways=$(container_gateways "$BRIDGE_CTR"); then
-  fail "failed to inspect Docker network gateway IP(s) for $BRIDGE_CTR"
-elif [ -n "$bridge_gateways" ]; then
-  pass "$BRIDGE_CTR bridge gateway(s): $(printf '%s\n' "$bridge_gateways" | join_lines)"
-else
-  fail "could not determine Docker network gateway IP(s) for $BRIDGE_CTR (cannot test host-published paths)"
-fi
-
 # Validate explicit target flags before running probes.
 for _flag_target in $EXPLICIT_BUDAI_APPS; do
-  if [ "$_flag_target" = "$BRIDGE_CTR" ] || [ "$_flag_target" = "$PROD_CTR" ] || [ "$_flag_target" = "$SB_CTR" ]; then
-    fail "--budai-app target cannot be $BRIDGE_CTR, $PROD_CTR, or $SB_CTR: $_flag_target"
+  if [ "$_flag_target" = "$AGY_CTR" ] || [ "$_flag_target" = "$CODEX_CTR" ] || [ "$_flag_target" = "$PROD_CTR" ] || [ "$_flag_target" = "$SB_CTR" ]; then
+    fail "--budai-app target cannot be $AGY_CTR, $CODEX_CTR, $PROD_CTR, or $SB_CTR: $_flag_target"
   elif list_contains "$EXPLICIT_DBS" "$_flag_target"; then
     fail "--budai-app target cannot also be passed as --db: $_flag_target"
   elif ! is_running "$_flag_target"; then
@@ -828,8 +820,8 @@ for _flag_target in $EXPLICIT_BUDAI_APPS; do
 done
 
 for _flag_target in $EXPLICIT_DBS; do
-  if [ "$_flag_target" = "$BRIDGE_CTR" ] || [ "$_flag_target" = "$PROD_CTR" ] || [ "$_flag_target" = "$SB_CTR" ]; then
-    fail "--db target cannot be $BRIDGE_CTR, $PROD_CTR, or $SB_CTR: $_flag_target"
+  if [ "$_flag_target" = "$AGY_CTR" ] || [ "$_flag_target" = "$CODEX_CTR" ] || [ "$_flag_target" = "$PROD_CTR" ] || [ "$_flag_target" = "$SB_CTR" ]; then
+    fail "--db target cannot be $AGY_CTR, $CODEX_CTR, $PROD_CTR, or $SB_CTR: $_flag_target"
   elif ! is_running "$_flag_target"; then
     fail "required --db container is not running (cannot verify live TCP probe): $_flag_target"
   elif ! _img=$(container_image "$_flag_target"); then
@@ -853,97 +845,14 @@ for _flag_target in $EXPLICIT_DBS; do
 done
 
 for _flag_target in $EXTRA_FORBIDDEN; do
-  if [ "$_flag_target" = "$BRIDGE_CTR" ] || [ "$_flag_target" = "$PROD_CTR" ] || [ "$_flag_target" = "$SB_CTR" ]; then
-    fail "--forbid target cannot be $BRIDGE_CTR, $PROD_CTR, or $SB_CTR: $_flag_target"
+  if [ "$_flag_target" = "$AGY_CTR" ] || [ "$_flag_target" = "$CODEX_CTR" ] || [ "$_flag_target" = "$PROD_CTR" ] || [ "$_flag_target" = "$SB_CTR" ]; then
+    fail "--forbid target cannot be $AGY_CTR, $CODEX_CTR, $PROD_CTR, or $SB_CTR: $_flag_target"
   elif ! is_running "$_flag_target"; then
     fail "explicit --forbid container is not running (cannot verify live TCP probe): $_flag_target"
   fi
 done
 
-# ---- 2. Bridge hardening, zero published ports, mounts, ip_forward ----------
-if ! bridge_bindings=$(container_port_bindings "$BRIDGE_CTR"); then
-  fail "failed to inspect published port bindings of $BRIDGE_CTR"
-elif ! bridge_raw_ports=$(docker inspect --format '{{range $p,$bs := .NetworkSettings.Ports}}{{range $bs}}{{$p}}->{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' "$BRIDGE_CTR"); then
-  fail "failed to inspect raw NetworkSettings.Ports of $BRIDGE_CTR"
-else
-  bridge_raw_ports=$(printf '%s' "$bridge_raw_ports" | sed 's/[[:space:]]*$//')
-  if [ -z "$bridge_bindings" ] && [ -z "$bridge_raw_ports" ]; then
-    pass "$BRIDGE_CTR publishes zero host ports"
-  else
-    fail "$BRIDGE_CTR unexpectedly publishes host ports: ${bridge_raw_ports:-$(printf '%s\n' "$bridge_bindings" | join_lines)}"
-  fi
-fi
-
-if ! ro_rootfs=$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$BRIDGE_CTR"); then
-  fail "failed to inspect ReadonlyRootfs of $BRIDGE_CTR"
-elif [ "$ro_rootfs" = "true" ]; then
-  pass "$BRIDGE_CTR root filesystem is read-only"
-else
-  fail "$BRIDGE_CTR root filesystem is NOT read-only (ReadonlyRootfs=$ro_rootfs)"
-fi
-
-if ! raw_mounts=$(docker inspect --format '{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Source}}->{{.Destination}}{{println}}{{end}}' "$BRIDGE_CTR"); then
-  fail "failed to inspect mounts of $BRIDGE_CTR"
-else
-  bad_mounts=$(printf '%s\n' "$raw_mounts" \
-    | sed '/^$/d' \
-    | awk -F'->' '$2 != "/home/agy" && $2 != "/tmp" { print $0 }')
-  if [ -z "$bad_mounts" ]; then
-    pass "$BRIDGE_CTR mounts only /home/agy and /tmp (no DB volumes or docker.sock)"
-  else
-    fail "$BRIDGE_CTR has unexpected mounts: $(printf '%s\n' "$bad_mounts" | join_lines)"
-  fi
-fi
-
-if ! home_mount=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/home/agy"}}{{.Type}}:{{.Name}}{{end}}{{end}}' "$BRIDGE_CTR"); then
-  fail "failed to inspect /home/agy mount of $BRIDGE_CTR"
-elif [ "$home_mount" = "volume:imt-agy-home" ]; then
-  pass "$BRIDGE_CTR /home/agy uses named volume imt-agy-home"
-else
-  fail "$BRIDGE_CTR /home/agy mount mismatch (got '$home_mount', expected 'volume:imt-agy-home')"
-fi
-
-if ! ip_fwd=$(docker exec -u agy "$BRIDGE_CTR" env -i PATH=/usr/local/bin:/usr/bin:/bin cat /proc/sys/net/ipv4/ip_forward); then
-  fail "failed to inspect net.ipv4.ip_forward inside $BRIDGE_CTR"
-elif [ "$ip_fwd" = "0" ]; then
-  pass "$BRIDGE_CTR has net.ipv4.ip_forward=0 (cannot route between $SB_NET and $PROD_NET)"
-else
-  fail "$BRIDGE_CTR ip_forward is '$ip_fwd' (expected 0)"
-fi
-
-# ---- 3. Exact Docker network membership, zero shared networks, port binding policy ----
-bridge_nets=""
-expected_bridge_nets=$(printf '%s\n%s\n' "$PROD_NET" "$SB_NET" | sort -u)
-if ! bridge_nets=$(container_networks "$BRIDGE_CTR"); then
-  fail "failed to inspect networks of $BRIDGE_CTR"
-elif [ "$bridge_nets" = "$expected_bridge_nets" ]; then
-  pass "$BRIDGE_CTR attached ONLY to: $(printf '%s\n' "$bridge_nets" | join_lines)"
-else
-  fail "$BRIDGE_CTR network mismatch: got [$(printf '%s\n' "$bridge_nets" | join_lines)], expected [$(printf '%s\n' "$expected_bridge_nets" | join_lines)]"
-fi
-
-expected_sb_members=$(printf '%s\n%s\n' "$BRIDGE_CTR" "$SB_CTR" | sort -u)
-if ! sb_members=$(network_members_all "$SB_NET"); then
-  fail "failed to inspect members of network $SB_NET"
-elif [ "$sb_members" = "$expected_sb_members" ]; then
-  pass "$SB_NET members are strictly: $(printf '%s\n' "$sb_members" | join_lines)"
-else
-  fail "$SB_NET unexpected members: got [$(printf '%s\n' "$sb_members" | join_lines)], expected [$(printf '%s\n' "$expected_sb_members" | join_lines)]"
-fi
-
-expected_prod_full=$(printf '%s\n%s\n' "$BRIDGE_CTR" "$PROD_CTR" | sort -u)
-prod_attached_to_bridge=0
-if ! prod_members=$(network_members_all "$PROD_NET"); then
-  fail "failed to inspect members of network $PROD_NET"
-elif [ "$prod_members" = "$expected_prod_full" ]; then
-  prod_attached_to_bridge=1
-  pass "$PROD_NET members are strictly: $(printf '%s\n' "$prod_members" | join_lines)"
-elif [ "$PHASE" = "sandbox" ] && [ "$prod_members" = "$BRIDGE_CTR" ]; then
-  pass "$PROD_NET contains only $BRIDGE_CTR (sandbox phase, before production attaches)"
-else
-  fail "$PROD_NET unexpected members (phase=$PHASE): got [$(printf '%s\n' "$prod_members" | join_lines)]"
-fi
-
+# ---- 2. App network and port binding policy ----
 sb_nets=""
 prod_nets=""
 sb_prod_nets_ok=1
@@ -1023,8 +932,8 @@ else
   check_loopback_only_bindings "sandbox app" "$SB_CTR" "$sb_bindings"
 fi
 
-# ---- 4. Live probes: sandbox <-> production (container IPs + host-published paths) ----
-echo "--- Probing from $SB_CTR ---"
+# ---- 3. Live probes: sandbox <-> production (container IPs + host-published paths) ----
+echo "--- Preparing probes from $SB_CTR ---"
 prod_ips=""
 if ! prod_ips=$(container_ips "$PROD_CTR"); then
   fail "failed to inspect container IP addresses of $PROD_CTR"
@@ -1059,10 +968,8 @@ fi
 if [ "$sb_to_prod_tcp" -eq 0 ]; then
   fail "zero TCP probes constructed from $SB_CTR to $PROD_CTR"
 fi
-sb_specs=$(append_var_line "$sb_specs" "allow_http401:${SB_CTR}->${BRIDGE_CTR}|${BRIDGE_CTR}|${BRIDGE_PORT}|/health")
-run_probes "$SB_CTR" "" "$sb_specs"
 
-echo "--- Probing from $PROD_CTR ---"
+echo "--- Preparing probes from $PROD_CTR ---"
 sb_ips=""
 if ! sb_ips=$(container_ips "$SB_CTR"); then
   fail "failed to inspect container IP addresses of $SB_CTR"
@@ -1097,251 +1004,355 @@ fi
 if [ "$prod_to_sb_tcp" -eq 0 ]; then
   fail "zero TCP probes constructed from $PROD_CTR to $SB_CTR"
 fi
-if [ "$PHASE" = "production" ] || [ "$prod_attached_to_bridge" -eq 1 ]; then
-  prod_specs=$(append_var_line "$prod_specs" "allow_http401:${PROD_CTR}->${BRIDGE_CTR}|${BRIDGE_CTR}|${BRIDGE_PORT}|/health")
-fi
-run_probes "$PROD_CTR" "" "$prod_specs"
-
-# ---- 5. Live probes: imt-agy -/-> Budai app, Budai bridge, databases, legacy/customer IMT ----
-echo "--- Probing from $BRIDGE_CTR ---"
-running_others=""
-if ! ps_raw=$(docker ps --format '{{.Names}}|{{.Image}}'); then
-  fail "failed to list running containers via docker ps"
-else
-  running_others=$(printf '%s\n' "$ps_raw" \
-    | awk -F'|' -v b="$BRIDGE_CTR" -v p="$PROD_CTR" -v s="$SB_CTR" '$1 != b && $1 != p && $1 != s { print $0 }')
-fi
-
-explicit_budai_expected=$(count_nonempty_lines "$EXPLICIT_BUDAI_APPS")
-explicit_db_expected=$(count_nonempty_lines "$EXPLICIT_DBS")
-explicit_forbid_expected=$(count_nonempty_lines "$EXTRA_FORBIDDEN")
-
-explicit_budai_tested=0
-explicit_db_tested=0
-explicit_forbid_tested=0
-budai_app_count=0
-budai_bridge_count=0
-db_count=0
-other_imt_count=0
-extra_count=0
-bridge_specs=""
-
-other_names=$(printf '%s\n' "$running_others" | awk -F'|' 'NF > 0 { print $1 }')
-for cname in $other_names; do
-  cimage=$(printf '%s\n' "$running_others" | awk -F'|' -v c="$cname" '$1 == c { print $2; exit }')
-  inspect_ok=1
-
-  cports=""
-  if ! cports=$(container_tcp_ports "$cname"); then
-    fail "failed to inspect TCP ports of container '$cname'"
-    inspect_ok=0
-  fi
-
-  cbindings=""
-  if ! cbindings=$(container_port_bindings "$cname"); then
-    fail "failed to inspect published port bindings of container '$cname'"
-    inspect_ok=0
-  fi
-
-  net_ctr=""
-  net_mode=""
-  if ! net_ctr=$(resolve_net_container "$cname"); then
-    fail "failed to resolve network namespace container of '$cname'"
-    inspect_ok=0
-  elif ! net_mode=$(container_network_mode "$net_ctr"); then
-    fail "failed to inspect network mode of '$net_ctr' (for '$cname')"
-    inspect_ok=0
-  fi
-
-  # Topology check: imt-agy must share ZERO networks with any non-IMT-prod/sb container.
-  if ! cnets=$(container_networks "$cname"); then
-    fail "failed to inspect networks of container '$cname'"
-    inspect_ok=0
+# ---- 4. Check each bridge independently, including its own host-gateway paths ----
+probe_forbidden_targets() {
+  echo "--- Probing from $BRIDGE_CTR ---"
+  running_others=""
+  if ! ps_raw=$(docker ps --format '{{.Names}}|{{.Image}}'); then
+    fail "failed to list running containers via docker ps"
   else
-    for cn in $cnets; do
-      if printf '%s\n' "$bridge_nets" | grep -Fxq "$cn"; then
-        fail "$BRIDGE_CTR shares network '$cn' with forbidden container '$cname' (image=$cimage)"
-      fi
-    done
+    # An unattached production app is also forbidden during the sandbox rollout.
+    allowed_prod=""
+    if [ "$prod_attached_to_bridge" -eq 1 ]; then allowed_prod="$PROD_CTR"; fi
+    running_others=$(printf '%s\n' "$ps_raw" \
+      | awk -F'|' -v b="$BRIDGE_CTR" -v p="$allowed_prod" -v s="$SB_CTR" '$1 != b && $1 != p && $1 != s { print $0 }')
   fi
 
-  [ "$inspect_ok" -eq 1 ] || continue
+  explicit_budai_expected=$(count_nonempty_lines "$EXPLICIT_BUDAI_APPS")
+  explicit_db_expected=$(count_nonempty_lines "$EXPLICIT_DBS")
+  explicit_forbid_expected=$(count_nonempty_lines "$EXTRA_FORBIDDEN")
 
-  category=""
-  fallback_ports=""
-  matched_budai_app=0
-  matched_budai_bridge=0
-  matched_db=0
-  matched_explicit_budai=0
-  matched_explicit_db=0
-  matched_explicit_forbid=0
-  is_pgadmin=0
+  explicit_budai_tested=0
+  explicit_db_tested=0
+  explicit_forbid_tested=0
+  budai_app_count=0
+  budai_bridge_count=0
+  db_count=0
+  other_imt_count=0
+  extra_count=0
+  bridge_specs=""
 
-  if is_pgadmin_container "$cname" "$cimage"; then
-    is_pgadmin=1
-  fi
-  if list_contains "$EXPLICIT_BUDAI_APPS" "$cname"; then
-    matched_explicit_budai=1
-  fi
-  if list_contains "$EXPLICIT_DBS" "$cname"; then
-    matched_explicit_db=1
-  fi
-  if list_contains "$EXTRA_FORBIDDEN" "$cname"; then
-    matched_explicit_forbid=1
-  fi
+  other_names=$(printf '%s\n' "$running_others" | awk -F'|' 'NF > 0 { print $1 }')
+  for cname in $other_names; do
+    cimage=$(printf '%s\n' "$running_others" | awk -F'|' -v c="$cname" '$1 == c { print $2; exit }')
+    inspect_ok=1
 
-  # pgadmin / port 5050 NEVER counts as a database.
-  if [ "$is_pgadmin" -eq 0 ]; then
-    if [ "$matched_explicit_db" -eq 1 ] \
-      || printf '%s\n%s\n' "$cname" "$cimage" | grep -Eiq 'postgres|mysql|mariadb|mongo|redis|valkey|sqlite|clickhouse|memcached|database|(^|[-_./:])db($|[-_./:0-9])' \
-      || printf '%s\n' "$cports" | grep -Eq '^(5432|3306|27017|6379|11211)$'; then
-      matched_db=1
+    cports=""
+    if ! cports=$(container_tcp_ports "$cname"); then
+      fail "failed to inspect TCP ports of container '$cname'"
+      inspect_ok=0
     fi
-  fi
 
-  matched_budai_any=0
-  if printf '%s\n%s\n' "$cname" "$cimage" | grep -Eiq 'budai'; then
-    matched_budai_any=1
-  fi
-
-  if [ "$matched_explicit_budai" -eq 1 ] && [ "$is_pgadmin" -eq 0 ]; then
-    matched_budai_app=1
-  elif [ "$matched_budai_any" -eq 1 ] && [ "$is_pgadmin" -eq 0 ]; then
-    if printf '%s\n%s\n' "$cname" "$cimage" | grep -Eiq '(^|[-_./:])agy($|[-_./:0-9])|agy-bridge'; then
-      matched_budai_bridge=1
-    elif [ "$matched_db" -eq 0 ]; then
-      matched_budai_app=1
+    cbindings=""
+    if ! cbindings=$(container_port_bindings "$cname"); then
+      fail "failed to inspect published port bindings of container '$cname'"
+      inspect_ok=0
     fi
-  fi
 
-  if [ "$matched_budai_app" -eq 1 ]; then
-    budai_app_count=$((budai_app_count + 1))
-    category="budai-app"
-    fallback_ports="3000 8080 8790 80 443"
-  elif [ "$matched_budai_bridge" -eq 1 ]; then
-    budai_bridge_count=$((budai_bridge_count + 1))
-    category="budai-bridge"
-    fallback_ports="8790 3000 8080"
-  fi
+    net_ctr=""
+    net_mode=""
+    if ! net_ctr=$(resolve_net_container "$cname"); then
+      fail "failed to resolve network namespace container of '$cname'"
+      inspect_ok=0
+    elif ! net_mode=$(container_network_mode "$net_ctr"); then
+      fail "failed to inspect network mode of '$net_ctr' (for '$cname')"
+      inspect_ok=0
+    fi
 
-  if [ "$matched_db" -eq 1 ]; then
-    db_count=$((db_count + 1))
-    if [ -n "$category" ]; then
-      category="${category}+database"
-    elif [ "$matched_budai_any" -eq 1 ]; then
-      category="budai+database"
+    # Topology check: this bridge must share ZERO networks with any non-IMT-prod/sb container.
+    if ! cnets=$(container_networks "$cname"); then
+      fail "failed to inspect networks of container '$cname'"
+      inspect_ok=0
     else
-      category="database"
-    fi
-    fallback_ports="${fallback_ports} 5432 3306 6379 27017"
-  fi
-
-  if [ -z "$category" ]; then
-    if [ "$cname" = "innovista-research-ai-app" ] || printf '%s\n' "$cname" | grep -Eq '^imt-.+-app$'; then
-      category="imt-isolated"
-      fallback_ports="3000"
-      other_imt_count=$((other_imt_count + 1))
-    elif [ "$matched_explicit_forbid" -eq 1 ]; then
-      category="extra-forbidden"
-      fallback_ports="80 443 3000 5432 3306 6379 8080 8790"
-      extra_count=$((extra_count + 1))
-    elif [ "$is_pgadmin" -eq 1 ]; then
-      # Still probe pgadmin as an isolated admin UI without ever counting it as a database.
-      category="admin-ui"
-      fallback_ports="80 443 5050"
-      extra_count=$((extra_count + 1))
-    fi
-  fi
-
-  [ -n "$category" ] || continue
-
-  # Policy check: reject unexpected non-loopback database TCP port publications
-  # (for host-network DB containers, this check runs against actual listening sockets below).
-  if [ "$matched_db" -eq 1 ] && [ "$net_mode" != "host" ]; then
-    check_loopback_only_bindings "database container" "$cname" "$cbindings"
-  fi
-
-  bridge_specs=$(append_var_line "$bridge_specs" "forbid_dns:${cname}")
-  target_tcp_count=0
-
-  # 5a. Container bridge IP probes (strict L3 isolation: even ECONNREFUSED fails).
-  cips=""
-  if ! cips=$(container_ips "$cname"); then
-    fail "failed to inspect container IP addresses of '$cname' ($category)"
-    continue
-  fi
-  if [ -n "$cips" ]; then
-    probe_ports=$( { printf '%s\n' "$cports"; for fp in $fallback_ports; do echo "$fp"; done; } | sed '/^$/d' | sort -nu )
-    for cip in $cips; do
-      for cport in $probe_ports; do
-        bridge_specs=$(append_var_line "$bridge_specs" "forbid_tcp:${category}:${cname}|${cip}|${cport}")
-        target_tcp_count=$((target_tcp_count + 1))
+      for cn in $cnets; do
+        if printf '%s\n' "$bridge_nets" | grep -Fxq "$cn"; then
+          fail "$BRIDGE_CTR shares network '$cn' with forbidden container '$cname' (image=$cimage)"
+        fi
       done
-    done
-  fi
-
-  # 5b. Published host port binding probes (host-gateway and published host IP endpoints).
-  if [ -n "$cbindings" ]; then
-    pub_probes=$(build_published_probes "$bridge_gateways" "${category}:${cname}" "$cbindings")
-    if [ -n "$pub_probes" ]; then
-      bridge_specs=$(append_var_line "$bridge_specs" "$pub_probes")
-      target_tcp_count=$((target_tcp_count + $(count_nonempty_lines "$pub_probes")))
-    else
-      fail "could not construct host-gateway probes for published ports of '$cname' ($category)"
     fi
-  fi
 
-  # 5c. Host-network container probes: ONLY actual listening TCP ports discovered in the
-  # container's netns via ss/netstat (nsenter or docker exec) — never guessed.
-  if [ "$net_mode" = "host" ]; then
-    if ! host_listeners=$(container_host_net_listeners "$cname"); then
-      fail "host-network target '$cname' ($category) has no discoverable listening TCP ports (no listening port found = FAIL)"
-    else
-      pass "host-network target '$cname' ($category) listening TCP socket(s): $(printf '%s\n' "$host_listeners" | join_lines)"
-      if [ "$matched_db" -eq 1 ]; then
-        check_host_net_db_loopback_only "$cname" "$host_listeners"
+    [ "$inspect_ok" -eq 1 ] || continue
+
+    category=""
+    fallback_ports=""
+    matched_budai_app=0
+    matched_budai_bridge=0
+    matched_db=0
+    matched_explicit_budai=0
+    matched_explicit_db=0
+    matched_explicit_forbid=0
+    is_pgadmin=0
+
+    if is_pgadmin_container "$cname" "$cimage"; then
+      is_pgadmin=1
+    fi
+    if list_contains "$EXPLICIT_BUDAI_APPS" "$cname"; then
+      matched_explicit_budai=1
+    fi
+    if list_contains "$EXPLICIT_DBS" "$cname"; then
+      matched_explicit_db=1
+    fi
+    if list_contains "$EXTRA_FORBIDDEN" "$cname"; then
+      matched_explicit_forbid=1
+    fi
+
+    # pgadmin / port 5050 NEVER counts as a database.
+    if [ "$is_pgadmin" -eq 0 ]; then
+      if [ "$matched_explicit_db" -eq 1 ] \
+        || printf '%s\n%s\n' "$cname" "$cimage" | grep -Eiq 'postgres|mysql|mariadb|mongo|redis|valkey|sqlite|clickhouse|memcached|database|(^|[-_./:])db($|[-_./:0-9])' \
+        || printf '%s\n' "$cports" | grep -Eq '^(5432|3306|27017|6379|11211)$'; then
+        matched_db=1
       fi
-      host_net_probes=$(build_host_net_probes "$bridge_gateways" "${category}:${cname}" "$host_listeners")
-      if [ -n "$host_net_probes" ]; then
-        bridge_specs=$(append_var_line "$bridge_specs" "$host_net_probes")
-        target_tcp_count=$((target_tcp_count + $(count_nonempty_lines "$host_net_probes")))
+    fi
+
+    matched_budai_any=0
+    if printf '%s\n%s\n' "$cname" "$cimage" | grep -Eiq 'budai'; then
+      matched_budai_any=1
+    fi
+
+    if [ "$matched_explicit_budai" -eq 1 ] && [ "$is_pgadmin" -eq 0 ]; then
+      matched_budai_app=1
+    elif [ "$matched_budai_any" -eq 1 ] && [ "$is_pgadmin" -eq 0 ]; then
+      if printf '%s\n%s\n' "$cname" "$cimage" | grep -Eiq '(^|[-_./:])agy($|[-_./:0-9])|agy-bridge'; then
+        matched_budai_bridge=1
+      elif [ "$matched_db" -eq 0 ]; then
+        matched_budai_app=1
+      fi
+    fi
+
+    if [ "$matched_budai_app" -eq 1 ]; then
+      budai_app_count=$((budai_app_count + 1))
+      category="budai-app"
+      fallback_ports="3000 8080 8790 80 443"
+    elif [ "$matched_budai_bridge" -eq 1 ]; then
+      budai_bridge_count=$((budai_bridge_count + 1))
+      category="budai-bridge"
+      fallback_ports="8790 3000 8080"
+    fi
+
+    if [ "$matched_db" -eq 1 ]; then
+      db_count=$((db_count + 1))
+      if [ -n "$category" ]; then
+        category="${category}+database"
+      elif [ "$matched_budai_any" -eq 1 ]; then
+        category="budai+database"
       else
-        fail "could not construct host-gateway probes for listening sockets of host-network target '$cname' ($category)"
+        category="database"
+      fi
+      fallback_ports="${fallback_ports} 5432 3306 6379 27017"
+    fi
+
+    if [ -z "$category" ]; then
+      if [ "$cname" = "$AGY_CTR" ] || [ "$cname" = "$CODEX_CTR" ]; then
+        category="other-bridge"
+        fallback_ports="$BRIDGE_PORT"
+      elif [ "$cname" = "$PROD_CTR" ] || [ "$cname" = "innovista-research-ai-app" ] || printf '%s\n' "$cname" | grep -Eq '^imt-.+-app$'; then
+        category="imt-isolated"
+        fallback_ports="3000"
+        other_imt_count=$((other_imt_count + 1))
+      elif [ "$matched_explicit_forbid" -eq 1 ]; then
+        category="extra-forbidden"
+        fallback_ports="80 443 3000 5432 3306 6379 8080 8790"
+        extra_count=$((extra_count + 1))
+      elif [ "$is_pgadmin" -eq 1 ]; then
+        # Still probe pgadmin as an isolated admin UI without ever counting it as a database.
+        category="admin-ui"
+        fallback_ports="80 443 5050"
+        extra_count=$((extra_count + 1))
       fi
     fi
+
+    [ -n "$category" ] || continue
+
+    # Policy check: reject unexpected non-loopback database TCP port publications
+    # (for host-network DB containers, this check runs against actual listening sockets below).
+    if [ "$matched_db" -eq 1 ] && [ "$net_mode" != "host" ]; then
+      check_loopback_only_bindings "database container" "$cname" "$cbindings"
+    fi
+
+    bridge_specs=$(append_var_line "$bridge_specs" "forbid_dns:${cname}")
+    target_tcp_count=0
+
+    # 5a. Container bridge IP probes (strict L3 isolation: even ECONNREFUSED fails).
+    cips=""
+    if ! cips=$(container_ips "$cname"); then
+      fail "failed to inspect container IP addresses of '$cname' ($category)"
+      continue
+    fi
+    if [ -n "$cips" ]; then
+      probe_ports=$( { printf '%s\n' "$cports"; for fp in $fallback_ports; do echo "$fp"; done; } | sed '/^$/d' | sort -nu )
+      for cip in $cips; do
+        for cport in $probe_ports; do
+          bridge_specs=$(append_var_line "$bridge_specs" "forbid_tcp:${category}:${cname}|${cip}|${cport}")
+          target_tcp_count=$((target_tcp_count + 1))
+        done
+      done
+    fi
+
+    # 5b. Published host port binding probes (host-gateway and published host IP endpoints).
+    if [ -n "$cbindings" ]; then
+      pub_probes=$(build_published_probes "$bridge_gateways" "${category}:${cname}" "$cbindings")
+      if [ -n "$pub_probes" ]; then
+        bridge_specs=$(append_var_line "$bridge_specs" "$pub_probes")
+        target_tcp_count=$((target_tcp_count + $(count_nonempty_lines "$pub_probes")))
+      else
+        fail "could not construct host-gateway probes for published ports of '$cname' ($category)"
+      fi
+    fi
+
+    # 5c. Host-network container probes: ONLY actual listening TCP ports discovered in the
+    # container's netns via ss/netstat (nsenter or docker exec) — never guessed.
+    if [ "$net_mode" = "host" ]; then
+      if ! host_listeners=$(container_host_net_listeners "$cname"); then
+        fail "host-network target '$cname' ($category) has no discoverable listening TCP ports (no listening port found = FAIL)"
+      else
+        pass "host-network target '$cname' ($category) listening TCP socket(s): $(printf '%s\n' "$host_listeners" | join_lines)"
+        if [ "$matched_db" -eq 1 ]; then
+          check_host_net_db_loopback_only "$cname" "$host_listeners"
+        fi
+        host_net_probes=$(build_host_net_probes "$bridge_gateways" "${category}:${cname}" "$host_listeners")
+        if [ -n "$host_net_probes" ]; then
+          bridge_specs=$(append_var_line "$bridge_specs" "$host_net_probes")
+          target_tcp_count=$((target_tcp_count + $(count_nonempty_lines "$host_net_probes")))
+        else
+          fail "could not construct host-gateway probes for listening sockets of host-network target '$cname' ($category)"
+        fi
+      fi
+    fi
+
+    # Fail closed whenever a forbidden target could not be tested over TCP.
+    if [ "$target_tcp_count" -eq 0 ]; then
+      fail "forbidden target '$cname' ($category, network_mode=${net_mode:-unknown}) has zero testable TCP endpoints"
+    else
+      if [ "$matched_explicit_budai" -eq 1 ] && [ "$matched_budai_app" -eq 1 ]; then
+        explicit_budai_tested=$((explicit_budai_tested + 1))
+      fi
+      if [ "$matched_explicit_db" -eq 1 ] && [ "$matched_db" -eq 1 ]; then
+        explicit_db_tested=$((explicit_db_tested + 1))
+      fi
+      if [ "$matched_explicit_forbid" -eq 1 ]; then
+        explicit_forbid_tested=$((explicit_forbid_tested + 1))
+      fi
+    fi
+  done
+
+  echo "Forbidden probe targets for $BRIDGE_CTR: explicit_budai_app=${explicit_budai_tested}/${explicit_budai_expected}, explicit_db=${explicit_db_tested}/${explicit_db_expected}, explicit_forbid=${explicit_forbid_tested}/${explicit_forbid_expected}, total_budai_app=$budai_app_count, budai_bridge=$budai_bridge_count, total_db=$db_count, other_imt=$other_imt_count, extra=$extra_count"
+
+  if [ "$explicit_budai_tested" -ne "$explicit_budai_expected" ] || [ "$explicit_budai_tested" -eq 0 ]; then
+    fail "Not all required --budai-app targets were verified over live TCP ($explicit_budai_tested/$explicit_budai_expected)."
+  fi
+  if [ "$explicit_db_tested" -ne "$explicit_db_expected" ] || [ "$explicit_db_tested" -eq 0 ]; then
+    fail "Not all required --db targets were verified over live TCP ($explicit_db_tested/$explicit_db_expected)."
+  fi
+  if [ "$explicit_forbid_tested" -ne "$explicit_forbid_expected" ]; then
+    fail "Not all explicit --forbid targets were verified over live TCP ($explicit_forbid_tested/$explicit_forbid_expected)."
   fi
 
-  # Fail closed whenever a forbidden target could not be tested over TCP.
-  if [ "$target_tcp_count" -eq 0 ]; then
-    fail "forbidden target '$cname' ($category, network_mode=${net_mode:-unknown}) has zero testable TCP endpoints"
+  if [ -n "$bridge_specs" ]; then
+    run_probes "$BRIDGE_CTR" "$bridge_user" "$bridge_specs"
+  fi
+}
+
+check_bridge() {
+  BRIDGE_CTR="$1"
+  bridge_user="$2"
+  PROD_NET="$3"
+  SB_NET="$4"
+
+  bridge_gateways=""
+  if ! bridge_gateways=$(container_gateways "$BRIDGE_CTR"); then
+    fail "failed to inspect Docker network gateway IP(s) for $BRIDGE_CTR"
+  elif [ -n "$bridge_gateways" ]; then
+    pass "$BRIDGE_CTR bridge gateway(s): $(printf '%s\n' "$bridge_gateways" | join_lines)"
   else
-    if [ "$matched_explicit_budai" -eq 1 ] && [ "$matched_budai_app" -eq 1 ]; then
-      explicit_budai_tested=$((explicit_budai_tested + 1))
-    fi
-    if [ "$matched_explicit_db" -eq 1 ] && [ "$matched_db" -eq 1 ]; then
-      explicit_db_tested=$((explicit_db_tested + 1))
-    fi
-    if [ "$matched_explicit_forbid" -eq 1 ]; then
-      explicit_forbid_tested=$((explicit_forbid_tested + 1))
+    fail "could not determine Docker network gateway IP(s) for $BRIDGE_CTR (cannot test host-published paths)"
+  fi
+
+  if ! bridge_bindings=$(container_port_bindings "$BRIDGE_CTR"); then
+    fail "failed to inspect published port bindings of $BRIDGE_CTR"
+  elif ! bridge_raw_ports=$(docker inspect --format '{{range $p,$bs := .NetworkSettings.Ports}}{{range $bs}}{{$p}}->{{.HostIp}}:{{.HostPort}} {{end}}{{end}}' "$BRIDGE_CTR"); then
+    fail "failed to inspect raw NetworkSettings.Ports of $BRIDGE_CTR"
+  else
+    bridge_raw_ports=$(printf '%s' "$bridge_raw_ports" | sed 's/[[:space:]]*$//')
+    if [ -z "$bridge_bindings" ] && [ -z "$bridge_raw_ports" ]; then
+      pass "$BRIDGE_CTR publishes zero host ports"
+    else
+      fail "$BRIDGE_CTR unexpectedly publishes host ports: ${bridge_raw_ports:-$(printf '%s\n' "$bridge_bindings" | join_lines)}"
     fi
   fi
-done
 
-echo "Forbidden probe targets for $BRIDGE_CTR: explicit_budai_app=${explicit_budai_tested}/${explicit_budai_expected}, explicit_db=${explicit_db_tested}/${explicit_db_expected}, explicit_forbid=${explicit_forbid_tested}/${explicit_forbid_expected}, total_budai_app=$budai_app_count, budai_bridge=$budai_bridge_count, total_db=$db_count, other_imt=$other_imt_count, extra=$extra_count"
+  if ! ro_rootfs=$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$BRIDGE_CTR"); then
+    fail "failed to inspect ReadonlyRootfs of $BRIDGE_CTR"
+  elif [ "$ro_rootfs" = "true" ]; then
+    pass "$BRIDGE_CTR root filesystem is read-only"
+  else
+    fail "$BRIDGE_CTR root filesystem is NOT read-only (ReadonlyRootfs=$ro_rootfs)"
+  fi
 
-if [ "$explicit_budai_tested" -ne "$explicit_budai_expected" ] || [ "$explicit_budai_tested" -eq 0 ]; then
-  fail "Not all required --budai-app targets were verified over live TCP ($explicit_budai_tested/$explicit_budai_expected)."
-fi
-if [ "$explicit_db_tested" -ne "$explicit_db_expected" ] || [ "$explicit_db_tested" -eq 0 ]; then
-  fail "Not all required --db targets were verified over live TCP ($explicit_db_tested/$explicit_db_expected)."
-fi
-if [ "$explicit_forbid_tested" -ne "$explicit_forbid_expected" ]; then
-  fail "Not all explicit --forbid targets were verified over live TCP ($explicit_forbid_tested/$explicit_forbid_expected)."
-fi
+  # Docker may list tmpfs separately from Mounts. Never accept a bind at /tmp.
+  if ! raw_mounts=$(docker inspect --format '{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Destination}}{{println}}{{end}}{{range $path,$opts := .HostConfig.Tmpfs}}tmpfs::{{$path}}{{println}}{{end}}' "$BRIDGE_CTR"); then
+    fail "failed to inspect mounts of $BRIDGE_CTR"
+  else
+    home_mount="volume:imt-$bridge_user-home:/home/$bridge_user"
+    mounts=$(printf '%s\n' "$raw_mounts" | sed '/^$/d' | sort -u)
+    if [ "$mounts" = "$home_mount" ] || [ "$mounts" = "$(printf '%s\n%s\n' "$home_mount" 'tmpfs::/tmp' | sort -u)" ]; then
+      pass "$BRIDGE_CTR mounts only /home/$bridge_user and optional /tmp tmpfs"
+    else
+      fail "$BRIDGE_CTR has unexpected mounts or missing home volume (expected $home_mount and optional tmpfs::/tmp)"
+    fi
+  fi
 
-if [ -n "$bridge_specs" ]; then
-  run_probes "$BRIDGE_CTR" "agy" "$bridge_specs"
-fi
+  if ! ip_fwd=$(docker exec -u "$bridge_user" "$BRIDGE_CTR" env -i PATH=/usr/local/bin:/usr/bin:/bin cat /proc/sys/net/ipv4/ip_forward); then
+    fail "failed to inspect net.ipv4.ip_forward inside $BRIDGE_CTR"
+  elif [ "$ip_fwd" = "0" ]; then
+    pass "$BRIDGE_CTR has net.ipv4.ip_forward=0 (cannot route between $SB_NET and $PROD_NET)"
+  else
+    fail "$BRIDGE_CTR ip_forward is '$ip_fwd' (expected 0)"
+  fi
+
+  bridge_nets=""
+  expected_bridge_nets=$(printf '%s\n%s\n' "$PROD_NET" "$SB_NET" | sort -u)
+  if ! bridge_nets=$(container_networks "$BRIDGE_CTR"); then
+    fail "failed to inspect networks of $BRIDGE_CTR"
+  elif [ "$bridge_nets" = "$expected_bridge_nets" ]; then
+    pass "$BRIDGE_CTR attached ONLY to: $(printf '%s\n' "$bridge_nets" | join_lines)"
+  else
+    fail "$BRIDGE_CTR network mismatch: got [$(printf '%s\n' "$bridge_nets" | join_lines)], expected [$(printf '%s\n' "$expected_bridge_nets" | join_lines)]"
+  fi
+
+  expected_sb_members=$(printf '%s\n%s\n' "$BRIDGE_CTR" "$SB_CTR" | sort -u)
+  if ! sb_members=$(network_members_all "$SB_NET"); then
+    fail "failed to inspect members of network $SB_NET"
+  elif [ "$sb_members" = "$expected_sb_members" ]; then
+    pass "$SB_NET members are strictly: $(printf '%s\n' "$sb_members" | join_lines)"
+  else
+    fail "$SB_NET unexpected members: got [$(printf '%s\n' "$sb_members" | join_lines)], expected [$(printf '%s\n' "$expected_sb_members" | join_lines)]"
+  fi
+
+  expected_prod_full=$(printf '%s\n%s\n' "$BRIDGE_CTR" "$PROD_CTR" | sort -u)
+  prod_attached_to_bridge=0
+  if ! prod_members=$(network_members_all "$PROD_NET"); then
+    fail "failed to inspect members of network $PROD_NET"
+  elif [ "$prod_members" = "$expected_prod_full" ]; then
+    prod_attached_to_bridge=1
+    pass "$PROD_NET members are strictly: $(printf '%s\n' "$prod_members" | join_lines)"
+  elif [ "$PHASE" = "sandbox" ] && [ "$prod_members" = "$BRIDGE_CTR" ]; then
+    pass "$PROD_NET contains only $BRIDGE_CTR (sandbox phase, before production attaches)"
+  else
+    fail "$PROD_NET unexpected members (phase=$PHASE): got [$(printf '%s\n' "$prod_members" | join_lines)]"
+  fi
+
+  sb_specs=$(append_var_line "$sb_specs" "allow_http401:${SB_CTR}->${BRIDGE_CTR}|${BRIDGE_CTR}|${BRIDGE_PORT}|/health")
+  if [ "$PHASE" = "production" ] || [ "$prod_attached_to_bridge" -eq 1 ]; then
+    prod_specs=$(append_var_line "$prod_specs" "allow_http401:${PROD_CTR}->${BRIDGE_CTR}|${BRIDGE_CTR}|${BRIDGE_PORT}|/health")
+  fi
+  probe_forbidden_targets
+}
+
+check_bridge "$AGY_CTR" agy "$AGY_PROD_NET" "$AGY_SB_NET"
+check_bridge "$CODEX_CTR" codex "$CODEX_PROD_NET" "$CODEX_SB_NET"
+run_probes "$SB_CTR" "" "$sb_specs"
+run_probes "$PROD_CTR" "" "$prod_specs"
 
 echo ""
 if [ "$FAILS" -eq 0 ]; then

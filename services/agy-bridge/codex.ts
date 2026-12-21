@@ -61,6 +61,7 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
   let failure: CodexFailure | undefined;
   for (const line of stdout.split('\n')) {
     if (!line.trim()) continue;
+    if (usage) throw Error('Unexpected event after Codex completion');
     const event = JSON.parse(line);
     if (event.type === 'error' || event.type === 'turn.failed') {
       const message = event.error?.message ?? event.message ?? event.error;
@@ -70,15 +71,21 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
     }
     if (event.type === 'item.completed' && event.item?.type === 'agent_message')
       text = event.item.text;
-    if (event.type === 'turn.completed') usage = event.usage;
+    if (event.type === 'turn.completed') {
+      usage = event.usage;
+      // tokens() defaults absent optional counters to zero. These two are mandatory.
+      if (usage?.input_tokens == null || usage.output_tokens == null)
+        throw Error('Missing Codex usage');
+    }
   }
   if (failure) throw failure;
+  if (!usage) throw Error('Missing Codex completion');
   if (typeof text !== 'string' || !text.trim()) throw Error('Missing Codex answer');
   const counts = {
-    input: tokens(usage?.input_tokens),
-    output: tokens(usage?.output_tokens),
-    thinking: tokens(usage?.reasoning_output_tokens),
-    cache_read: tokens(usage?.cached_input_tokens),
+    input: tokens(usage.input_tokens),
+    output: tokens(usage.output_tokens),
+    thinking: tokens(usage.reasoning_output_tokens),
+    cache_read: tokens(usage.cached_input_tokens),
   };
   if (!requireSchema) return { text, usage: counts };
   const data: unknown = JSON.parse(text);
