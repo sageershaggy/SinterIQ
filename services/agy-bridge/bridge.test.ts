@@ -609,6 +609,24 @@ test('bridge deadline precedes CLI timeout by five seconds and returns 504', asy
   assert(!failed.text.includes('private'));
 });
 
+for (const failure of ['auth', 'cleanup']) {
+  test('timeout survives a subsequent ' + failure + ' failure', async (t) => {
+    const b = await setup(t);
+    b.fake.run = async () => {
+      if (failure === 'auth') b.fake.login = 'Logged out';
+      else
+        b.fake.clean = async () => {
+          throw Error('cleanup failed');
+        };
+      throw new AgyTimeout();
+    };
+    const reply = await b.run((await b.lease()).body.lease).expect(504);
+    assert.equal(reply.body.error, 'timeout');
+    const next = await b.lease().expect(failure === 'auth' ? 409 : 503);
+    assert.equal(next.body.error, failure === 'auth' ? 'signed_out' : 'unreachable');
+  });
+}
+
 test('response cap and secret redaction', async (t) => {
   const b = await setup(t);
   b.fake.run = async () => ok.replace('answer', '界'.repeat(400000));

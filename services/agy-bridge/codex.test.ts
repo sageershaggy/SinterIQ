@@ -42,7 +42,7 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
   const jobs = await folder(t);
   const calls: string[][] = [];
   const fake = {
-    login: 'Logged in using ChatGPT',
+    login: 'Logged in using ChatGPT\n',
     exit: 0,
     run: async (_dir: string, _stdin?: string) => success('answer'),
   };
@@ -143,7 +143,7 @@ test('default Codex model returns text with CLI and bridge secrets removed', asy
   ];
   b.fake.run = async () => success('answer ' + secrets.join(' '));
   const reply = await b.run((await b.lease()).body.lease).expect(200);
-  assert.equal(reply.body.model, 'codex-default');
+  assert.equal(reply.body.model, 'default');
   assert.equal(reply.body.text, 'answer ' + secrets.map(() => '[redacted]').join(' '));
   assert(!b.calls[1].includes('-m') && !b.calls[1].includes('--output-schema'));
 });
@@ -174,6 +174,59 @@ test('Codex auth errors and negative status deny leases without exposing diagnos
   const other = await setup(t);
   other.fake.login = 'Not logged in';
   await other.lease().expect(409, reply.body);
+});
+
+test('only the exact ChatGPT login status admits Codex jobs', async (t) => {
+  for (const login of [
+    'Logged in using access token',
+    'API key configured - sk-…',
+    'Logged in using personal access token',
+    'Logged in using Amazon Bedrock API key',
+    'Logged in using Amazon Bedrock AWS access keys',
+    'Logged in using workload identity',
+    'Logged in using unknown',
+    'Logged in using ChatGPT Plus',
+    'Logged in using ChatGPT\nLogged in using access token',
+    '',
+  ]) {
+    const b = await setup(t);
+    b.fake.login = login;
+    await b.lease().expect(409, { error: 'signed_out', quota: null });
+    assert.equal((await b.health()).body.auth, 'signed_out');
+  }
+});
+
+test('Codex requires a final completion with both integer token counts', () => {
+  const answer = message('{}');
+  const completed = (usage: unknown) => JSON.stringify({ type: 'turn.completed', usage });
+  const zero = { input_tokens: 0, output_tokens: 0 };
+  for (const stream of [
+    answer,
+    completed(zero),
+    success('{}') + answer,
+    success('{}') + completed(zero),
+    ...[
+      undefined,
+      null,
+      {},
+      { input_tokens: 1 },
+      { output_tokens: 1 },
+      { ...zero, input_tokens: null },
+      { ...zero, input_tokens: '1' },
+      { ...zero, output_tokens: 1.5 },
+      { ...zero, input_tokens: -1 },
+      { ...zero, output_tokens: Number.MAX_SAFE_INTEGER + 1 },
+    ].map((usage) => answer + '\n' + completed(usage)),
+  ]) {
+    for (const structured of [false, true])
+      assert.throws(() => parseCodexOutput(stream, structured));
+  }
+  assert.deepEqual(parseCodexOutput(answer + '\n' + completed(zero), true).usage, {
+    input: 0,
+    output: 0,
+    thinking: 0,
+    cache_read: 0,
+  });
 });
 
 test('Codex rejects bad output and maps only recognized errors', async (t) => {
@@ -242,7 +295,18 @@ test('Codex cleanup keeps login and replaces session files and user configuratio
   await cleanCodexHome(home);
   assert.deepEqual((await readdir(home)).sort(), ['auth.json', 'config.toml']);
   assert.equal(await readFile(join(home, 'auth.json'), 'utf8'), 'fixture');
-  assert.match(await readFile(join(home, 'config.toml'), 'utf8'), /shell_tool = false/);
+  assert.equal(
+    await readFile(join(home, 'config.toml'), 'utf8'),
+    `cli_auth_credentials_store = "file"
+forced_login_method = "chatgpt"
+web_search = "disabled"
+
+[features]
+shell_tool = false
+view_image = false
+image_generation = false
+`,
+  );
 });
 
 test('CODEX_TASK_MODELS picks the model per task and the response reports it', async (t) => {
@@ -265,7 +329,16 @@ test('CODEX_TASK_MODELS picks the model per task and the response reports it', a
 
 test('invalid CODEX_TASK_MODELS refuses to start and an empty CODEX_MODEL means the account default', () => {
   const deps = { tokens, jobs: 'unused' };
-  for (const spec of ['screening', 'screening=', 'Screening=gpt', 'a=b=c', 'dna=--x'])
+  for (const spec of [
+    'screening',
+    'screening=',
+    'Screening=gpt',
+    'dna=b=c',
+    'dna=--x',
+    'unknown=gpt',
+    'dna=gpt, dna=other',
+    'dna=gpt,dna=gpt',
+  ])
     assert.throws(
       () => createBridge(deps, { BRIDGE_ENGINE: 'codex', CODEX_TASK_MODELS: spec }),
       /CODEX_TASK_MODELS/,

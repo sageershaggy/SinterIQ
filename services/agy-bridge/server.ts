@@ -129,7 +129,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   for (const entry of (codex ? env.CODEX_TASK_MODELS ?? '' : '').split(',')) {
     if (!entry.trim()) continue;
     const [op, m, extra] = entry.split('=').map((x) => x.trim());
-    if (!op || !m || extra !== undefined || !/^[a-z]+$/.test(op) || !validModel(m))
+    if (!modelFor(op) || taskModels.has(op) || extra !== undefined || !m || !validModel(m))
       throw Error('Invalid CODEX_TASK_MODELS');
     taskModels.set(op, m);
   }
@@ -199,8 +199,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (codex) {
       try {
         const login = await spawn(['login', 'status'], deps.jobs, 20_000);
-        status.auth =
-          /\bLogged in\b/.test(login) && !/not logged in/i.test(login) ? 'signed_in' : 'signed_out';
+        status.auth = /^Logged in using ChatGPT(?:\r?\n)?$/.test(login) ? 'signed_in' : 'signed_out';
       } catch {
         status.auth = 'signed_out';
       }
@@ -387,6 +386,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       const ms = Date.now() - start;
       if (result || codex) await clean();
       else await refresh();
+      // Probe and cleanup failures affect future leases, even when this run already ended.
+      if (failure === 'timeout' || failure === 'cancelled') return sendError(failure);
       if (!healthy) return sendError('unreachable');
       if (!result) {
         if (status.auth === 'signed_out') return sendError('signed_out');
@@ -395,7 +396,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         return sendError(failure);
       }
       const safe = redactSecrets(
-        { ...result, model: codex ? codexModel(job.op) ?? 'codex-default' : modelFor(job.op) },
+        { ...result, model: codex ? codexModel(job.op) ?? 'default' : modelFor(job.op) },
         [...tokens.values()].map((token) => token.toString()),
         codex ? codexSecrets : undefined,
       );

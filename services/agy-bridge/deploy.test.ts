@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -7,6 +7,124 @@ import { test } from 'node:test';
 
 // The app's Docker build context deliberately omits Compose and .dockerignore.
 const checkout = { skip: !existsSync('Dockerfile') };
+
+test(
+  'each bridge disables forwarding and joins only its two external networks',
+  checkout,
+  async () => {
+    for (const name of ['imt-agy', 'imt-codex']) {
+      const path = 'deploy/' + name.slice(4) + '/docker-compose.yml';
+      const compose = (await readFile(path, 'utf8')).replaceAll('\r\n', '\n');
+      assert.match(compose, /^    sysctls: \{ net\.ipv4\.ip_forward: 0 \}$/m);
+      assert.equal(compose.match(/^    networks: (.+)$/m)?.[1], `[${name}-prod, ${name}-sb]`);
+      assert.equal(
+        compose.split('\nnetworks:\n')[1].trimEnd(),
+        `  ${name}-prod:\n    external: true\n  ${name}-sb:\n    external: true`,
+      );
+    }
+  },
+);
+
+// Shadow docker in the verifier's shell. Record the actual probe inputs without opening sockets.
+const dockerFixture = String.raw`
+docker() {
+  case "$1" in
+    info) ;;
+    ps)
+      if [ "$2" = -aq ]; then return 0; fi
+      printf '%s\n' 'imt-agy|agy' 'imt-codex|codex' 'imt-production-app|app' 'imt-sandbox-app|app' \
+        'budai-app|app' 'db|postgres' 'imt-other-app|app' ;;
+    network)
+      if [ "$3" != --format ]; then return 0; fi
+      case "$4" in
+        *Containers*)
+          case "$5" in imt-codex-*) echo imt-codex ;; imt-agy-*) echo imt-agy ;; esac
+          case "$5" in *-prod) echo imt-production-app ;; *-sb) echo imt-sandbox-app ;; esac
+          if [ "$broken:$5" = yes:imt-codex-sb ]; then echo db; fi ;;
+        *Gateway*) echo 10.0.0.1 ;;
+        *) return 1 ;;
+      esac ;;
+    inspect)
+      case "$3" in
+        *State.Running*) echo true ;;
+        *Config.Image*) echo "$4" ;;
+        *NetworkMode*) echo bridge ;;
+        *ReadonlyRootfs*) if [ "$broken:$4" = yes:imt-codex ]; then echo false; else echo true; fi ;;
+        *Mounts*)
+          case "$4" in imt-codex) echo volume:imt-codex-home:/home/codex ;; imt-agy) echo volume:imt-agy-home:/home/agy ;; esac
+          echo tmpfs::/tmp
+          if [ "$broken:$4" = yes:imt-codex ]; then echo bind::/data; fi ;;
+        *IPAddress*)
+          case "$4" in db) echo 10.0.1.2 ;; budai-app) echo 10.0.1.3 ;; imt-other-app) echo 10.0.1.4 ;; *) echo 10.0.1.5 ;; esac ;;
+        *Gateway*) echo 10.0.0.1 ;;
+        *Networks*)
+          case "$4" in
+            imt-codex|imt-agy) printf '%s\n' "$4-prod" "$4-sb" ;;
+            imt-production-app) printf '%s\n' imt-agy-prod imt-codex-prod ;;
+            imt-sandbox-app) printf '%s\n' imt-agy-sb imt-codex-sb ;;
+            *) echo separate ;;
+          esac
+          if [ "$broken:$4" = yes:imt-codex ]; then echo imt-agy-sb; fi ;;
+        *NetworkSettings.Ports*) if [ "$broken:$4" = yes:imt-codex ]; then echo '8790/tcp|127.0.0.1|8790'; fi ;;
+        *PortBindings*|*ExposedPorts*) ;;
+        *) return 1 ;;
+      esac ;;
+    exec)
+      if [ "$2" = -u ]; then
+        if [ "$broken:$4" = yes:imt-codex ]; then echo 1; else echo 0; fi
+      elif [ "$2" = -i ]; then
+        if [ "$3" = -u ]; then [ "imt-$4" = "$5" ] || return 1; shift 2; fi
+        while IFS= read -r spec; do echo "$3 $spec"; done
+      else return 1; fi ;;
+    *) return 1 ;;
+  esac
+}
+`;
+
+test(
+  'isolation checks both bridges and rejects Codex topology and hardening violations',
+  checkout,
+  async () => {
+    const script = await readFile('deploy/agy/check-isolation.sh', 'utf8');
+    const verify = (broken: string) =>
+      spawnSync('sh', ['-s', '--', '--budai-app', 'budai-app', '--db', 'db'], {
+        input: 'broken=' + broken + '\n' + dockerFixture + script,
+        encoding: 'utf8',
+      });
+    const valid = verify('no');
+    assert.equal(valid.status, 0, valid.stderr);
+    for (const bridge of ['imt-codex', 'imt-agy']) {
+      for (const target of ['budai-app', 'db', 'imt-other-app']) {
+        assert(valid.stdout.includes(`${bridge} forbid_dns:${target}`));
+        assert(
+          valid.stdout
+            .split('\n')
+            .some(
+              (line) =>
+                line.startsWith(bridge + ' forbid_tcp:') && line.includes(':' + target + '|'),
+            ),
+        );
+      }
+      for (const app of ['imt-production-app', 'imt-sandbox-app'])
+        assert(
+          valid.stdout.includes(`${app} allow_http401:${app}->${bridge}|${bridge}|8790|/health`),
+        );
+    }
+    assert(valid.stdout.includes('imt-sandbox-app forbid_dns:imt-production-app'));
+    assert(valid.stdout.includes('imt-production-app forbid_dns:imt-sandbox-app'));
+    const invalid = verify('yes');
+    assert.equal(invalid.status, 1);
+    for (const violation of [
+      'imt-codex-sb unexpected members',
+      'imt-codex network mismatch',
+      'imt-codex unexpectedly publishes host ports',
+      'imt-codex root filesystem is NOT read-only',
+      'imt-codex has unexpected mounts',
+      'imt-codex ip_forward',
+    ])
+      assert(invalid.stderr.includes(violation), invalid.stderr);
+  },
+);
 
 test('Compose caps resources and rotates bridge logs', checkout, async () => {
   const compose = await readFile('deploy/agy/docker-compose.yml', 'utf8');
