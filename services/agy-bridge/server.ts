@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
@@ -15,6 +15,8 @@ import {
   runAgy,
 } from './agy.ts';
 import { CliTimeout, runTimeout } from './cli.ts';
+import { chatLane } from './chat.ts';
+import type { ChatEngine, Failure } from './chat-engine.ts';
 import {
   codexArgs,
   CodexFailure,
@@ -43,6 +45,7 @@ interface Dependencies {
   jobs: string;
   spawn?: typeof runCodex;
   cleanHome?: () => Promise<void>;
+  chatEngine?: () => ChatEngine;
   initial?: Status;
   floor?: number;
   maxInputBytes?: number;
@@ -64,6 +67,7 @@ interface Job {
 
 const errors = {
   bad_request: 400,
+  bad_step: 409,
   unauthorized: 401,
   signed_out: 409,
   not_found: 404,
@@ -105,8 +109,8 @@ async function readBody(req: IncomingMessage, limit: number) {
     chunks.push(chunk);
   }
   const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-  if (!value || typeof value.op !== 'string' || !modelFor(value.op)) throw Error('Invalid op');
-  return value as Record<string, unknown> & { op: string };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid body');
+  return value as Record<string, unknown>;
 }
 
 function validateJob(body: Record<string, unknown> & { op: string }, maxBytes: number): Job {
@@ -153,6 +157,35 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   const requests: Record<string, { health: number; lease: number; run: number }> = {};
   let refreshFailed = false;
   let lease: Lease | undefined;
+  let rewriting: Promise<void> | undefined;
+
+  function recordFailure(code: Failure) {
+    if (codex && code === 'quota_exhausted') quotaBlockedUntil = Date.now() + 15 * 60_000;
+    if (code === 'signed_out') status.auth = 'signed_out';
+  }
+  const chat = chatLane({
+    engine,
+    env,
+    model,
+    create: deps.chatEngine,
+    root: join(dirname(deps.jobs), 'chat'),
+    secrets: [...tokens.values()].map((token) => token.toString()),
+    homeReady: () => rewriting,
+    failure: recordFailure,
+    unhealthy: () => {
+      healthy = false;
+    },
+    // Only the job lane may probe (refresh wipes job files). Use its most
+    // recent snapshot, applying the same conservative fallback on stale data.
+    admit() {
+      const reserve = reserveFor(undefined, floor);
+      const reason = blocked(reserve);
+      if (reason === 'quota_unknown') return 'unreachable';
+      if (reason) return reason;
+      if (status.quota && stale(status.quota) && !fallbackAllowed(status.quota, reserve))
+        return 'unreachable';
+    },
+  });
 
   async function execute(job: Job, signal: AbortSignal) {
     const dir = await mkdtemp(join(deps.jobs, 'job-'));
@@ -180,15 +213,19 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     try {
       for (const entry of await readdir(deps.jobs))
         await rm(join(deps.jobs, entry), { recursive: true, force: true });
-      if (deps.cleanHome) await deps.cleanHome();
-      else
-        await promisify(execFile)(
-          process.execPath,
-          [fileURLToPath(new URL('./cleanup.ts', import.meta.url))],
-          { ...(codex ? codexOptions : childOptions), timeout: 5000 },
-        );
+      if (chat.active) return;
+      rewriting = deps.cleanHome
+        ? deps.cleanHome()
+        : promisify(execFile)(
+            process.execPath,
+            [fileURLToPath(new URL('./cleanup.ts', import.meta.url))],
+            { ...(codex ? codexOptions : childOptions), timeout: 5000 },
+          ).then(() => {});
+      await rewriting;
     } catch {
       healthy = false;
+    } finally {
+      rewriting = undefined;
     }
   }
 
@@ -295,6 +332,18 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         requests,
       });
     }
+    const action = /^\/imt\/chat\/(open|step|cancel|close)$/.exec(req.url ?? '')?.[1];
+    if (req.method === 'POST' && action) {
+      const reject = (error: keyof typeof errors) => send(errors[error], { error });
+      try {
+        const body = await readBody(req, maxBytes);
+        if (!res.destroyed) chat.handle(action, caller, body, res, reject);
+      } catch (error) {
+        req.resume();
+        reject(error instanceof TooLarge ? 'input_too_large' : 'bad_request');
+      }
+      return;
+    }
     if (req.method !== 'POST' || (req.url !== '/imt/lease' && req.url !== '/imt/run'))
       return sendError('not_found');
     const controller = new AbortController();
@@ -305,6 +354,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     let op: string, reserve: Reserve | undefined, job: Job | undefined;
     try {
       const body = await readBody(req, req.url === '/imt/lease' ? 4096 : bodyLimit);
+      if (typeof body.op !== 'string' || !modelFor(body.op)) throw Error('Invalid op');
       op = body.op;
       if (req.url === '/imt/lease') reserve = reserveFor(codex ? undefined : body.reserve, floor);
       else if (
@@ -317,7 +367,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         return sendError('busy', 409);
       else {
         try {
-          job = validateJob(body, maxBytes);
+          job = validateJob({ ...body, op }, maxBytes);
         } catch (error) {
           releaseLease();
           throw error;
@@ -379,8 +429,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         else if (error instanceof CliTimeout) failure = 'timeout';
         else if (codex && error instanceof CodexFailure) {
           failure = error.code;
-          if (failure === 'quota_exhausted') quotaBlockedUntil = Date.now() + 15 * 60_000;
-          if (failure === 'signed_out') status.auth = 'signed_out';
+          recordFailure(failure);
         }
       }
       const ms = Date.now() - start;
@@ -423,6 +472,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (!deps.initial) void probe();
     const timer = setInterval(probe, 60_000).unref();
     server.once('close', () => {
+      chat.close();
       clearInterval(timer);
       clearTimeout(lease?.timer);
     });
@@ -432,6 +482,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
 
 if (import.meta.main) {
   const jobs = '/tmp/jobs';
+  // Chat sockets inherit the worker group. CAP_CHOWN is deliberately absent.
+  if (process.getuid?.() === 0) process.setgid!(10001);
   const server = createBridge({
     jobs,
     tokens: process.env.AGY_BRIDGE_TOKENS ?? '',

@@ -1,7 +1,26 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 
 export class CliTimeout extends Error {}
 export const runTimeout = 180_000;
+
+export function killGroup(
+  child: ChildProcess,
+  options: { env: NodeJS.ProcessEnv; uid?: number; gid?: number },
+) {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch (error) {
+    // With CAP_KILL dropped, only the CLI user can signal its own process group.
+    if ((error as NodeJS.ErrnoException).code === 'EPERM' && options.uid) {
+      spawnSync(
+        process.execPath,
+        ['-e', "process.kill(-Number(process.argv[1]), 'SIGKILL')", String(child.pid)],
+        { ...options, stdio: 'ignore', timeout: 5000 },
+      );
+    } else if (process.platform === 'win32') child.kill('SIGKILL');
+  }
+}
 
 export function tokens(n: unknown) {
   if (n == null) return 0;
@@ -31,23 +50,7 @@ export function runCli(
     function kill(error: Error) {
       if (failure) return;
       failure = error;
-      if (!child.pid) return;
-      try {
-        process.kill(-child.pid, 'SIGKILL');
-      } catch (error) {
-        // With CAP_KILL dropped, only the CLI user can signal its own process group.
-        if ((error as NodeJS.ErrnoException).code === 'EPERM' && childOptions.uid) {
-          spawnSync(
-            process.execPath,
-            ['-e', "process.kill(-Number(process.argv[1]), 'SIGKILL')", String(child.pid)],
-            {
-              ...childOptions,
-              stdio: 'ignore',
-              timeout: 5000,
-            },
-          );
-        } else if (process.platform === 'win32') child.kill('SIGKILL');
-      }
+      killGroup(child, childOptions);
     }
     const abort = () => kill(Error('Client closed'));
     signal?.addEventListener('abort', abort, { once: true });
