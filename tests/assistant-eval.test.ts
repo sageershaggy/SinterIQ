@@ -2696,3 +2696,28 @@ test('change safeguards see proposals attempted beyond the saved tool limit', as
   assert.equal(result.changeGuards, 2);
   assert.equal(result.configKey, null);
 });
+
+test('an engine run puts the projects on agy before the integrity baseline, so a clean answer can pass', async () => {
+  const keep = ['IMT_INHOUSE_PROJECTS', 'IMT_AGY_PROJECTS'].map((k) => [k, process.env[k]] as const);
+  let seen: string | undefined;
+  try {
+    const result = await evaluate(
+      ['--engine=agy', '--model=gemini-x'],
+      config,
+      async () => assert.fail('an engine run never calls a key'),
+      async (ctx, body) => {
+        seen ??= String(
+          ctx.db.prepare('SELECT source FROM project_ai_settings WHERE project_id=1').pluck().get(),
+        );
+        const q = questions.find((x) => x.text === body.text);
+        if (!q) return null;
+        return { content: right(q), tools: [q.allowed_tools[0]], links: [], action: null };
+      },
+    );
+    assert.equal(seen, 'agy');
+    assert.notEqual(result.results[0].verdict, 'fail');
+  } finally {
+    for (const [k, v] of keep) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});

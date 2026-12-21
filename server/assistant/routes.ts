@@ -34,6 +34,14 @@ export interface AssistantDeps {
   getConfig: (id?: number) => AiConfig | null;
   /** The agy route config for an in-house project on agy (live engine chat), else null. */
   liveConfig?: (id: number) => AgyConfig | null;
+  /**
+   * The agy job route (server/agy.ts, metered as research) for Assistant work that needs a single
+   * AI call, such as Fill details on an agy project. Null unless the project runs on agy.
+   */
+  agyJob?: (
+    projectId: number,
+    actor: string,
+  ) => { config: import('../ai').GenerationConfig; generate: import('../ai').Generate } | null;
   converse: Converse;
   clock: () => number;
   operations: () => import('./changes').Operations;

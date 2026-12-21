@@ -189,6 +189,7 @@ export function createTurns(deps: AssistantDeps) {
           actor: user.name,
           clock,
           beforeSend,
+          access: () => void access(),
           onEvent: emit,
         });
       const metered = meteredConverse(db, base, { projectId, actor: user.name, clock, beforeSend });
@@ -312,10 +313,18 @@ export function createTurns(deps: AssistantDeps) {
         access();
         emit({ type: 'thinking', pass });
         let released = false;
+        let revoked = false;
         const stream =
           live.onEvent &&
           holdback((text) => {
-            if (live.signal?.aborted || clock() >= deadline) return;
+            if (revoked || live.signal?.aborted || clock() >= deadline) return;
+            // Provisional text is only released while the person still has access.
+            try {
+              access();
+            } catch {
+              revoked = true;
+              return;
+            }
             released = true;
             emit({ type: 'delta', text });
           });
@@ -329,6 +338,7 @@ export function createTurns(deps: AssistantDeps) {
           ...(stream && { onDelta: stream.push }),
         });
         checkTime();
+        access();
         const { tool_calls, provider_data, content } = reply;
         if (!tool_calls.length) {
           if (!content.trim()) throw new AiFailure('reply');

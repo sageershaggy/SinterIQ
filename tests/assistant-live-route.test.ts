@@ -80,7 +80,11 @@ async function bridge(t: TestContext, engine: 'agy' | 'codex', calls: Call[], mo
   return { fake, url: 'http://127.0.0.1:' + (server.address() as AddressInfo).port };
 }
 
-async function fixture(t: TestContext, tested?: string[]) {
+async function fixture(
+  t: TestContext,
+  tested?: string[],
+  extra: Partial<Parameters<typeof createApp>[0]> = {},
+) {
   const calls: Call[] = [];
   const agy = await bridge(t, 'agy', calls, 'gemini-4-neon');
   const codex = await bridge(t, 'codex', calls, 'gpt-5');
@@ -104,6 +108,7 @@ async function fixture(t: TestContext, tested?: string[]) {
       paid.push({ config, request: input });
       return { content: 'Paid answer.', tool_calls: [], usage: null };
     },
+    ...extra,
   });
   t.after(() => {
     db.close();
@@ -399,4 +404,228 @@ test('with no tested engine the in-house agy project is locked, never on the wor
   await ask().expect(409);
   assert.equal(calls.length, 0);
   assert.equal(paid.length, 0);
+});
+
+/** Makes the signed-in person a BDA whose chat access comes from Assistant membership. */
+function asMember(db: import('../server/database').DB) {
+  db.exec("UPDATE accounts SET role='researcher' WHERE id=1");
+  db.exec(`INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at)
+           VALUES(1,1,'Manager','${at}')`);
+  db.exec(`INSERT INTO assistant_members(project_id,account_id,added_by,added_at)
+           VALUES(1,1,'Manager','${at}')`);
+}
+
+test('membership removed while the engine opens: no question is sent and no text is shown', async (t) => {
+  const { db, calls, paid, agy, live } = await fixture(t);
+  asMember(db);
+  agy.open = (res, body) => {
+    db.exec('DELETE FROM assistant_members');
+    json(res, { session: session('agy'), engine: 'agy', model: body.model });
+  };
+  const list = events((await live()).body as string);
+  assert.ok(!paths(calls).includes('agy /imt/chat/step'), paths(calls).join());
+  assert.equal(list.filter((e) => e.event === 'delta').length, 0);
+  assert.equal(list.at(-1)!.event, 'error');
+  assert.equal(list.at(-1)!.data.status, 409);
+  assert.equal(paid.length, 0);
+  // Nothing was asked: the reservation is released.
+  assert.deepEqual(db.prepare('SELECT used FROM assistant_budget').pluck().all(), [0]);
+});
+
+test('membership removed mid-answer: the step is cancelled and no further text is shown', async (t) => {
+  const { db, calls, agy, live } = await fixture(t);
+  asMember(db);
+  agy.step = (_seq, _body, res) => {
+    res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+    res.write(JSON.stringify({ type: 'delta', text: 'Your day ' }) + '\n');
+    setTimeout(() => {
+      db.exec('DELETE FROM assistant_members');
+      res.write(JSON.stringify({ type: 'delta', text: 'is clear. ' }) + '\n');
+      res.end(JSON.stringify({ type: 'done', text: 'Your day is clear.' }) + '\n');
+    }, 50);
+  };
+  const list = events((await live()).body as string);
+  assert.deepEqual(
+    list.filter((e) => e.event === 'delta').map((e) => e.data.text),
+    ['Your day '],
+  );
+  assert.equal(list.at(-1)!.event, 'error');
+  assert.equal(list.at(-1)!.data.status, 409);
+  assert.ok(paths(calls).includes('agy /imt/chat/cancel'), paths(calls).join());
+  assert.equal(db.prepare('SELECT count(*) FROM assistant_messages').pluck().get(), 0);
+});
+
+test('usage the engine did not report keeps the reservation counted, never zero', async (t) => {
+  const { db, agy, ask } = await fixture(t);
+  agy.step = (_seq, _body, res) =>
+    ndjson(res, [
+      { type: 'usage', model: 'gemini-4-neon', reported: false, input_tokens: 0, output_tokens: 0 },
+      { type: 'done', text: 'Your day is clear.' },
+    ]);
+  await ask().expect(200);
+  const rows = db.prepare('SELECT reserved,used,settled_at FROM assistant_budget').all() as Array<{
+    reserved: number;
+    used: number | null;
+    settled_at: string | null;
+  }>;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].used, null);
+  assert.ok(rows[0].reserved > 0 && rows[0].settled_at);
+  assert.deepEqual(
+    db.prepare('SELECT input_tokens,output_tokens FROM ai_usage_events').all(),
+    [{ input_tokens: null, output_tokens: null }],
+  );
+  // Omitted counters are unknown too.
+  agy.step = (_seq, _body, res) =>
+    ndjson(res, [
+      { type: 'usage', model: 'gemini-4-neon' },
+      { type: 'done', text: 'Your day is clear.' },
+    ]);
+  await ask().expect(200);
+  assert.deepEqual(db.prepare('SELECT used FROM assistant_budget').pluck().all(), [null, null]);
+});
+
+for (const [name, text] of [
+  ['a full-width citation', 'See ［Answer ＃１２３］ for this. '],
+  ['a bearer-like string', 'Bearer abcdefghijklmnopqrstuvwxyz0123 is here. '],
+]) {
+  test('the shared holdback releases nothing provisional before ' + name, async (t) => {
+    const { agy, live } = await fixture(t);
+    agy.step = (_seq, _body, res) =>
+      ndjson(res, [
+        // Split across chunks, the marker comes first so nothing before it is safe text.
+        { type: 'delta', text: text.slice(0, 7) },
+        { type: 'delta', text: text.slice(7) },
+        { type: 'usage', model: 'gemini-4-neon', input_tokens: 5, output_tokens: 5 },
+        { type: 'done', text: 'Your day is clear.' },
+      ]);
+    const list = events((await live()).body as string);
+    const deltas = list.filter((e) => e.event === 'delta').map((e) => e.data.text as string);
+    const shown = deltas.join('');
+    assert.doesNotMatch(shown, /Answer|＃|bearer|abcdefghij/i);
+    assert.equal(list.at(-1)!.event, 'final');
+    if (name === 'a bearer-like string') assert.deepEqual(deltas, []);
+  });
+}
+
+test('agy opens with the project quota reserve; a reserved agy falls through to Codex', async (t) => {
+  const { db, calls, paid, ask } = await fixture(t);
+  db.exec('UPDATE project_ai_settings SET agy_reserve_weekly=0.3, agy_reserve_5h=0.25 WHERE project_id=1');
+  await ask().expect(200);
+  assert.deepEqual(calls[0].body.reserve, { weekly: 0.3, fiveHour: 0.25 });
+  calls.length = 0;
+  const later = new Date(Date.now() + 3_600_000).toISOString();
+  db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('agy_quota_state',?)").run(
+    JSON.stringify({
+      weekly: { remaining: 0.2, resetsAt: later },
+      fiveHour: { remaining: 0.9, resetsAt: later },
+      observedAt: new Date().toISOString(),
+    }),
+  );
+  const res = await ask().expect(200);
+  assert.equal(res.body.engine, 'codex');
+  assert.ok(calls.every((c) => c.engine === 'codex'), paths(calls).join());
+  assert.equal(calls[0].body.reserve, undefined);
+  assert.equal(paid.length, 0);
+});
+
+test('Fill details Confirm on an agy project runs research as agy jobs, never on a key', async (t) => {
+  const evidence = 'Acme Pumps Ltd provides pump repairs in France.';
+  const jobs: Array<{ provider: string; op: string; system: string }> = [];
+  const { app, db, calls, paid, agy, headers } = await fixture(t, undefined, {
+    generate: async (config, system, _input, options) => {
+      jobs.push({ provider: config.provider, op: options.op, system });
+      options.onUsage?.({ model: 'agy/gemini-4-neon', input_tokens: 30, output_tokens: 7 });
+      return system.includes('domains')
+        ? { domains: ['acme.example'] }
+        : { fields: [{ field: 'country', value: 'France', evidence }] };
+    },
+    fetchWebsite: async (url) => ({ url, content: evidence, truncated: false, links: [] }),
+  });
+  db.exec(`INSERT INTO leads(id,project_id,name,name_key,website,website_key,industry,city,created_at,updated_at)
+    VALUES (1,1,'Acme Pumps Ltd','acme','https://acme.example','acme.example','Pumps','Paris','${at}','${at}')`);
+  agy.step = (seq, _body, res) =>
+    seq === 1
+      ? ndjson(res, [
+          { type: 'usage', model: 'gemini-4-neon', input_tokens: 10, output_tokens: 2 },
+          {
+            type: 'tool_calls',
+            calls: [{ id: 't1', name: 'propose_fill_details', arguments: '{}' }],
+          },
+        ])
+      : ndjson(res, [
+          { type: 'usage', model: 'gemini-4-neon', input_tokens: 10, output_tokens: 2 },
+          { type: 'done', text: 'Review and confirm.' },
+        ]);
+  const asked = await request(app)
+    .post('/api/projects/1/assistant/messages')
+    .set(headers)
+    .send({ ...question, text: 'Fill missing details', context: { view: 'leads', company_id: 1 } })
+    .expect(200);
+  const action = asked.body.message.action;
+  assert.equal(action?.kind, 'fill_details');
+  const confirm = (body: object = {}) =>
+    request(app)
+      .post('/api/projects/1/assistant/actions/' + action.id + '/confirm')
+      .set(headers)
+      .send(body);
+  const first = await confirm();
+  assert.equal(first.status, 200, JSON.stringify(first.body) + JSON.stringify(jobs));
+  const preview = first.body.action;
+  assert.ok(jobs.length > 0);
+  assert.ok(jobs.every((job) => job.provider === 'agy' && job.op === 'research'));
+  assert.deepEqual(
+    preview.company.details[0].changes.map((c: { field: string }) => c.field),
+    ['country'],
+  );
+  await confirm({ selected: ['1/country'] }).expect(200);
+  assert.equal(db.prepare('SELECT country FROM leads WHERE id=1').pluck().get(), 'France');
+  assert.equal(paid.length, 0);
+  assert.ok(calls.every((c) => c.path.startsWith('/imt/chat/')));
+});
+
+test('Fill details Confirm on agy fails closed when the agy job route is unavailable', async (t) => {
+  const { app, db, paid, agy, headers } = await fixture(t, undefined, {
+    fetchWebsite: async (url) => ({ url, content: 'x', truncated: false, links: [] }),
+  });
+  db.exec(`INSERT INTO leads(id,project_id,name,name_key,website,website_key,industry,city,created_at,updated_at)
+    VALUES (1,1,'Acme Pumps Ltd','acme','https://acme.example','acme.example','Pumps','Paris','${at}','${at}')`);
+  agy.step = (seq, _body, res) =>
+    seq === 1
+      ? ndjson(res, [
+          { type: 'tool_calls', calls: [{ id: 't1', name: 'propose_fill_details', arguments: '{}' }] },
+        ])
+      : ndjson(res, [{ type: 'done', text: 'Review and confirm.' }]);
+  const asked = await request(app)
+    .post('/api/projects/1/assistant/messages')
+    .set(headers)
+    .send({ ...question, text: 'Fill missing details', context: { view: 'leads', company_id: 1 } })
+    .expect(200);
+  const action = asked.body.message.action;
+  // The bridges stop answering jobs: no lease, so no paid fallback either.
+  delete process.env.AGY_BRIDGE_URL;
+  delete process.env.CODEX_BRIDGE_URL;
+  const res = await request(app)
+    .post('/api/projects/1/assistant/actions/' + action.id + '/confirm')
+    .set(headers)
+    .send({});
+  assert.ok(res.status >= 400, String(res.status));
+  assert.equal(paid.length, 0);
+  assert.equal(db.prepare("SELECT country FROM leads WHERE id=1").pluck().get(), '');
+});
+
+test('a streamed answer that fails is recorded in request history with its real status', async (t) => {
+  const { db, agy, codex, live } = await fixture(t);
+  agy.open = (res) => json(res, { error: 'signed_out' }, 503);
+  codex.open = (res) => json(res, { error: 'quota_exhausted' }, 429);
+  const res = await live();
+  assert.equal(res.status, 200);
+  assert.equal(events(res.body as string).at(-1)!.data.status, 502);
+  const status = () =>
+    db
+      .prepare("SELECT status FROM request_history WHERE route='/api/projects/:projectId/assistant/messages'")
+      .pluck()
+      .all();
+  for (let i = 0; i < 50 && !status().length; i++) await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(status(), [502]);
 });

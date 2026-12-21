@@ -130,7 +130,8 @@ export function assertWithinAiAllowance(db: DB, config: AiConfig) {
 }
 
 const queues = new WeakMap<DB, Set<() => void>>();
-type QueueTimeout = { ms: number; error: Error };
+/** `signal` lets a waiting caller (Stop) leave the queue at once with `abortError`. */
+type QueueTimeout = { ms: number; error: Error; signal?: AbortSignal; abortError?: Error };
 
 // A waiter must be removable even if the current provider call never returns.
 async function queued<T>(db: DB, run: () => Promise<T>, timeout?: QueueTimeout): Promise<T> {
@@ -139,15 +140,26 @@ async function queued<T>(db: DB, run: () => Promise<T>, timeout?: QueueTimeout):
     queues.set(db, queue);
     await Promise.resolve();
   } else {
+    const signal = timeout?.signal;
+    const aborted = () => timeout?.abortError ?? new Error('cancelled');
+    if (signal?.aborted) throw aborted();
     await new Promise<void>((resolve, reject) => {
       const start = () => {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', leave);
         resolve();
       };
+      const leave = () => {
+        clearTimeout(timer);
+        queue.delete(start);
+        reject(aborted());
+      };
       const timer = timeout && setTimeout(() => {
+        signal?.removeEventListener('abort', leave);
         queue.delete(start);
         reject(timeout.error);
       }, timeout.ms);
+      signal?.addEventListener('abort', leave, { once: true });
       queue.add(start);
     });
   }

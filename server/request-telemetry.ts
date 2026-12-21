@@ -238,7 +238,13 @@ export function createRequestTelemetry(db: DB) {
         typeof template === 'string' && template.startsWith('/api/')
           ? template.slice(0, 200)
           : '/api/*';
-      const status = res.writableFinished ? res.statusCode : 499;
+      // A streamed answer commits 200 before it runs; its real outcome is in assistantOutcome.
+      const streamed = (res.locals.assistantOutcome as { status?: unknown } | undefined)?.status;
+      const status = !res.writableFinished
+        ? 499
+        : typeof streamed === 'number' && Number.isInteger(streamed)
+          ? streamed
+          : res.statusCode;
       span.updateName(method + ' ' + route);
       span.setAttribute('http.response.status_code', status);
       if (status >= 400) span.setStatus({ code: SpanStatusCode.ERROR });

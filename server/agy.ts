@@ -127,7 +127,7 @@ function failure(code: unknown, resetsAt?: string): AiUnavailable {
   }
 }
 
-function checkReserve(q: AgySnapshot | null, reserve: AgyReserve) {
+export function checkReserve(q: AgySnapshot | null, reserve: AgyReserve) {
   // A stale denial could hide a reset. Let the bridge refresh it in the slot.
   if (!q || Date.now() - Date.parse(q.observedAt) > 60000) return;
   const view = quotaView(q, reserve);

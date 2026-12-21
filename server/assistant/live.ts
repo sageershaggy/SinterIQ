@@ -5,11 +5,15 @@ import { randomUUID } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import type { AgyConfig } from '../ai';
 import { contextOf, guardConfig, AiUnavailable } from '../ai-dispatch';
+import { checkReserve } from '../agy';
+import { readQuota } from '../agy-quota';
+import type { AgyReserve } from '../../shared/agy-quota-view';
 import { assertUsageModel, recordAiUsage } from '../ai-cost';
 import type { DB } from '../database';
 import type { BridgeRoute } from '../funding';
 import { HttpError } from '../validation';
 import { estimateTokens, reserve, settle } from './budget';
+import { holdback } from './holdback';
 import { AiFailure, type ConverseReply, type ConverseRequest } from './converse';
 import { testedEngines, type LiveEngine } from './settings';
 import type { TurnEvent } from './turn';
@@ -89,18 +93,6 @@ async function readJson(res: IncomingMessage): Promise<Json> {
   return body as Json;
 }
 
-/** Releases streamed text only up to the first citation-like or JSON-like marker. */
-function holdback(emit: (text: string) => void) {
-  let stopped = false;
-  return (chunk: string) => {
-    if (stopped || !chunk) return;
-    const at = chunk.search(/[[{<]/);
-    if (at >= 0) stopped = true;
-    const text = at >= 0 ? chunk.slice(0, at) : chunk;
-    if (text) emit(text);
-  };
-}
-
 const count = (value: unknown) =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 
@@ -148,6 +140,11 @@ export interface LiveTransportOptions {
   clock: () => number;
   /** Rechecks live access and readiness; returns the in-house monthly token cap. */
   beforeSend: () => { monthlyTokens: number };
+  /**
+   * Rechecks only the person's live access (session, View as, Assistant membership). Runs right
+   * before each step is sent and before any provisional text is released; throws when it is gone.
+   */
+  access?: () => void;
   onEvent: (event: TurnEvent) => void;
 }
 
@@ -176,10 +173,32 @@ export function liveTransport(options: LiveTransportOptions) {
   }
   const remaining = (request: ConverseRequest) => request.deadline - clock();
 
+  function agyReserve(): AgyReserve {
+    const row = db
+      .prepare(
+        "SELECT agy_reserve_weekly weekly,agy_reserve_5h fiveHour FROM project_ai_settings WHERE project_id=? AND source='agy'",
+      )
+      .get(projectId) as AgyReserve | undefined;
+    if (!row) throw new AiUnavailable('settings_changed');
+    return row;
+  }
+
   async function open(request: ConverseRequest): Promise<Session> {
     const engines = testedEngines();
     for (const { engine, model, route } of engines) {
       check(request);
+      let reserveBody: { reserve: AgyReserve } | undefined;
+      if (engine === 'agy') {
+        // The same quota reserve the agy job route keeps (server/agy.ts runRoute): a reserved or
+        // exhausted agy is an open refusal, so the turn falls through to Codex.
+        const reserve = agyReserve();
+        try {
+          checkReserve(readQuota(db), reserve);
+        } catch {
+          continue;
+        }
+        reserveBody = { reserve };
+      }
       let body: Json;
       let status: number;
       try {
@@ -194,6 +213,7 @@ export function liveTransport(options: LiveTransportOptions) {
             max_tokens: Math.min(request.max_tokens, 4000),
             // Wall-clock epoch ms for the bridge, whatever clock the app runs on.
             deadline: Date.now() + remaining(request),
+            ...reserveBody,
           },
           remaining(request),
           request.signal,
@@ -283,7 +303,19 @@ export function liveTransport(options: LiveTransportOptions) {
       },
       Math.max(1, remaining(request)),
     );
-    const forward = holdback((text) => options.onEvent({ type: 'delta', text }));
+    // Provisional text passes the shared holdback (NFKC, citations, JSON, secrets), and is only
+    // released while the person still has access.
+    let revoked: unknown = null;
+    const forward = holdback((text) => {
+      if (revoked || controller.signal.aborted) return;
+      try {
+        options.access?.();
+      } catch (error) {
+        revoked = error;
+        return;
+      }
+      options.onEvent({ type: 'delta', text });
+    });
     let usage: ConverseReply['usage'] = null;
     let usageModel: string | null = null;
     let text = '';
@@ -328,14 +360,28 @@ export function liveTransport(options: LiveTransportOptions) {
             case 'delta':
               if (typeof event.text !== 'string') throw new AiFailure('reply', true);
               text += event.text;
-              if (stream) forward(event.text);
+              if (stream) forward.push(event.text);
+              if (revoked) {
+                // Access was withdrawn: stop the engine and show nothing more.
+                cancelSession(current);
+                throw revoked;
+              }
               break;
             case 'usage': {
+              usageModel = typeof event.model === 'string' ? event.model : null;
+              // The engine did not report usage: leave it unknown so the reservation stays
+              // counted, never released as zero.
+              if (
+                event.reported === false ||
+                (event.input_tokens === undefined && event.output_tokens === undefined)
+              ) {
+                usage = null;
+                break;
+              }
               const input = count(event.input_tokens);
               const output = count(event.output_tokens);
               if (input === null || output === null) throw new AiFailure('reply', true);
               usage = { input_tokens: input, output_tokens: output };
-              usageModel = typeof event.model === 'string' ? event.model : null;
               break;
             }
             case 'tool_calls': {
@@ -360,6 +406,7 @@ export function liveTransport(options: LiveTransportOptions) {
     } catch (error) {
       if (controller.signal.aborted && controller.signal.reason instanceof AiFailure)
         throw Object.assign(controller.signal.reason, { usage });
+      if (revoked) throw revoked;
       if (error instanceof AiFailure) {
         error.usage ??= usage;
         throw error;
@@ -421,6 +468,14 @@ export function liveTransport(options: LiveTransportOptions) {
     } catch (error) {
       // No model work happened: release the reservation.
       settle(db, id, 0);
+      throw error;
+    }
+    try {
+      // Opening awaited the bridge: membership, View as or the session may have changed.
+      options.access?.();
+    } catch (error) {
+      settle(db, id, 0);
+      cancelSession(current);
       throw error;
     }
     if (seq === 0) options.onEvent({ type: 'ack', engine: current.engine });
