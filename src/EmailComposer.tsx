@@ -52,7 +52,7 @@ import { RichEmailEditor } from './RichEmailEditor';
 import { CompanyImage } from './CompanyImage';
 import { CampaignPicker } from './CampaignPicker';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
-import type { FirstEmailProblem } from '../shared/first-email-guards';
+import type { FirstEmailProblem, FirstEmailRules } from '../shared/first-email-guards';
 import {
   attachmentAccept,
   emailFileLimits,
@@ -312,6 +312,7 @@ export function EmailComposer({
   const [preview, setPreview] = useState(''),
     [warnings, setWarnings] = useState<string[]>([]),
     [missing, setMissing] = useState<string[]>([]),
+    [emailRules, setEmailRules] = useState<FirstEmailRules>(),
     [firstEmail, setFirstEmail] = useState<boolean | null>(null),
     [imageRecipient, setImageRecipient] = useState(''),
     [wordCount, setWordCount] = useState(0),
@@ -559,6 +560,7 @@ export function EmailComposer({
         warnings: string[];
         missing_merge_fields: string[];
         first_email: boolean;
+        first_email_rules: FirstEmailRules;
         recipient_has_sent: boolean;
         word_count: number;
         guard_problems: FirstEmailProblem[];
@@ -574,6 +576,7 @@ export function EmailComposer({
           setPreview(result.html);
           setWarnings(result.warnings || []);
           setMissing(result.missing_merge_fields || []);
+          setEmailRules(result.first_email_rules);
           setFirstEmail(Boolean(result.first_email));
           setImageRecipient(result.recipient_has_sent ? doc.to : '');
           setWordCount(result.word_count ?? 0);
@@ -1276,6 +1279,7 @@ export function EmailComposer({
           {firstEmail !== null && (
             <FirstEmailChecklist
               firstEmail={firstEmail}
+              rules={emailRules}
               wordCount={wordCount}
               problems={guardProblems}
               missingMergeFields={missing}

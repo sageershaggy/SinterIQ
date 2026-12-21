@@ -70,6 +70,7 @@ import {
 import { ViewAsBar, ViewAsContext, ViewAsSwitcher } from './ViewAs';
 import {
   ActionWithTip,
+  InfoTip,
   Alert,
   Badge,
   Brand,
@@ -1602,7 +1603,7 @@ export default function App({
         <ProjectForm
           key={editProject ? project?.id : 'new'}
           project={editProject ? project : undefined}
-          canEditWebsiteOpportunity={effectiveUser.role === 'admin'}
+          canEditProjectRules={effectiveUser.role === 'admin'}
           onBrandingSaved={
             editProject && project && effectiveUser.role === 'admin' && !readOnly && !project.archived_at
               ? (updated) => {
@@ -1730,7 +1731,7 @@ function Stat({
 }
 function ProjectForm({
   project: liveProject,
-  canEditWebsiteOpportunity,
+  canEditProjectRules,
   onBrandingSaved,
   onAiSaved,
   onNotify,
@@ -1740,7 +1741,7 @@ function ProjectForm({
   onDelete,
 }: {
   project?: Project;
-  canEditWebsiteOpportunity: boolean;
+  canEditProjectRules: boolean;
   onBrandingSaved?: (project: Project) => void;
   onAiSaved?: () => void;
   onNotify: (message: string) => void;
@@ -1777,7 +1778,9 @@ function ProjectForm({
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy || archiving || brandingBusy || aiBusy) return;
-    const { weak_site_opportunity, ...data } = Object.fromEntries(new FormData(e.currentTarget));
+    const form = new FormData(e.currentTarget);
+    const { weak_site_opportunity, first_email_max_words, first_email_allow_links,
+      first_email_plain_text, ...data } = Object.fromEntries(form);
     setBusy(true);
     setError('');
     try {
@@ -1785,9 +1788,14 @@ function ProjectForm({
         method: project ? 'PUT' : 'POST',
         body: json({
           ...data,
-          ...(canEditWebsiteOpportunity
+          ...(canEditProjectRules
             ? { weak_site_opportunity: weak_site_opportunity === 'on' }
             : {}),
+          ...(project && canEditProjectRules ? {
+            first_email_max_words: Number(first_email_max_words),
+            first_email_allow_links: first_email_allow_links === 'on',
+            first_email_plain_text: first_email_plain_text === 'on',
+          } : {}),
           ...(project ? { revision: project.revision } : {}),
         }),
       });
@@ -1839,7 +1847,28 @@ function ProjectForm({
             placeholder="What does this business do, and who are you researching?"
           />
         </label>
-        {canEditWebsiteOpportunity && (
+        {project && canEditProjectRules && (
+          <fieldset className="form-stack">
+            <legend>First email rules</legend>
+            <label>
+              Fewer than this many words <InfoTip id="project.email_words" />
+              <input type="number" name="first_email_max_words" required min={20} max={500}
+                defaultValue={project.first_email_max_words} />
+            </label>
+            <label className="checkbox-label">
+              <input type="checkbox" name="first_email_allow_links"
+                defaultChecked={project.first_email_allow_links} />
+              Allow links <InfoTip id="project.email_links" />
+            </label>
+            <label className="checkbox-label">
+              <input type="checkbox" name="first_email_plain_text"
+                defaultChecked={project.first_email_plain_text} />
+              Require plain text <InfoTip id="project.email_plain" />
+            </label>
+            <small>Always fill in every placeholder before sending.</small>
+          </fieldset>
+        )}
+        {canEditProjectRules && (
           <label className="checkbox-label">
             <input
               name="weak_site_opportunity"

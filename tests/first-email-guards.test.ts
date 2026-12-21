@@ -1,4 +1,7 @@
 import { test } from 'node:test';
+import { registerHooks } from 'node:module';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -424,6 +427,55 @@ test('3. placeholders catch every blank shape, pass resolved fallback merges and
     }),
     [],
   );
+});
+
+test('project rules apply to preview, the checklist and actual first delivery', async () => {
+  const f = await fixture();
+  try {
+    const lead = await f.lead();
+    const { name, website, description, revision } = f.project;
+    const settings = { name, website, description, revision };
+    for (const limit of [19, 501, 23.5]) {
+      await f.req('put', f.base, { ...settings, first_email_max_words: limit }).expect(400);
+    }
+    const rules = {
+      first_email_max_words: 120,
+      first_email_allow_links: true,
+      first_email_plain_text: false,
+    };
+    const saved = await f.req('put', f.base, { ...settings, ...rules }).expect(200);
+    assert.equal(saved.body.trained_revision, saved.body.revision);
+    assert.deepEqual(firstEmailProblems({
+      subject: 'Hi', text: 'Chart', html: '<p><img src="https://example.org/chart.png" alt="Chart"></p>',
+      inline_images: 1, attachments: 0, designed: true,
+    }, { rules: { ...rules, first_email_allow_links: false } }), []);
+    const url = f.base + '/leads/' + lead.id + '/email';
+    const message = { subject: 'Hello', html: '<p>' + words(127) + '</p>' };
+    const preview = await f.req('post', url + '/preview', message).expect(200);
+    assert.deepEqual(preview.body.first_email_rules, rules);
+    const hooks = registerHooks({
+      load(url, context, next) {
+        if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+        return next(url, context);
+      },
+    });
+    const { FirstEmailChecklist } = await import('../src/FirstEmailChecklist');
+    hooks.deregister();
+    const markup = renderToStaticMarkup(createElement(FirstEmailChecklist, {
+      firstEmail: true, rules: preview.body.first_email_rules,
+      wordCount: preview.body.word_count, problems: preview.body.guard_problems,
+    }));
+    assert.match(markup, /127 of 120 words/);
+    assert.match(markup, /Nothing left to fill in/);
+    const send = (html: string) => f.req('post', url, { to: lead.contact_email, subject: 'Hello', html });
+    const blocked = await send('<p>' + words(120) + '</p>').expect(400);
+    assert.equal(blocked.body.error, 'Under 120 words please. This one is 120.');
+    await send('<p>[Your name]</p>').expect(400);
+    await send('<p><strong>Hi</strong> <a href="https://example.org">here</a> ' + words(85) + '</p>').expect(201);
+    assert.equal(f.messages[0].plainTextOnly, false);
+  } finally {
+    f.dispose();
+  }
 });
 
 // 4. Composer: 100-word first email 400 with no DB rows; same text as second email sends

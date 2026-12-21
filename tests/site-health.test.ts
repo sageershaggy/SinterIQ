@@ -190,6 +190,10 @@ test('the administrator setting lets website checks support a criterion without 
     .expect(200);
   await member.put(settingsPath).set(memberHeaders).send(settings).expect(403);
 
+  await member.put(settingsPath).set(memberHeaders).send({
+    revision: disabled.revision, name: disabled.name, first_email_allow_links: true,
+  }).expect(403);
+
   publishFixture(disabled, []);
   const baseline = await qualify(disabled);
   assert.equal(

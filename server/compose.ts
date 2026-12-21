@@ -634,7 +634,7 @@ export function installCompose(
         attachments: input.attachment_ids.length,
         inline_images: Math.max(inline.length, built.inlineImages),
         designed: built.designed,
-      }).find((problem) => problem.severity === 'error');
+      }, { rules: project }).find((problem) => problem.severity === 'error');
       if (guardError) throw new HttpError(400, guardError.message);
     }
     // Every file must belong to this project and together fit in one message.
@@ -767,6 +767,11 @@ export function installCompose(
         )
         .get(address)
     );
+    const first_email_rules = {
+      first_email_max_words: project.first_email_max_words,
+      first_email_allow_links: project.first_email_allow_links,
+      first_email_plain_text: project.first_email_plain_text,
+    };
     const guardsFor = (
       bodyText: string,
       bodyHtml: string | null,
@@ -781,7 +786,7 @@ export function installCompose(
             attachments: input.attachment_ids.length,
             inline_images: inlineImages,
             designed,
-          })
+          }, { rules: project })
         : placeholderProblems({
             subject: subject.merged,
             text: bodyText,
@@ -825,6 +830,7 @@ export function installCompose(
         first_email: firstEmail,
         recipient_has_sent,
         word_count: countWords(bodyText),
+        first_email_rules,
         guard_problems: guardsFor(bodyText, bodyHtml, countImagesInNodes(rendered.nodes), false),
       });
     }
@@ -866,6 +872,7 @@ export function installCompose(
         first_email: firstEmail,
         recipient_has_sent,
         word_count: countWords(body.merged),
+        first_email_rules,
         guard_problems: guardsFor(body.merged, null, 0, false),
       });
     }
@@ -880,6 +887,7 @@ export function installCompose(
         first_email: firstEmail,
         recipient_has_sent,
         word_count: 0,
+        first_email_rules,
         guard_problems: guardsFor('', null, 0, Boolean(input.blocks?.length)),
       });
     const rendered = renderBlocks(blocks, frame);
@@ -892,6 +900,7 @@ export function installCompose(
       first_email: firstEmail,
       recipient_has_sent,
       word_count: countWords(rendered.bodyText),
+      first_email_rules,
       guard_problems: guardsFor(rendered.bodyText, null, 0, true),
     });
   });

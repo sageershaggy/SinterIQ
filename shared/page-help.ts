@@ -492,7 +492,7 @@ export const pageHelp = {
     how: [
       'Check the top summary cards and training badge to confirm the project is ready.',
       'Review conversion trends, AI usage, and any unassigned or waiting company queues.',
-      'Managers can open Project settings to edit project details.',
+      'Managers can edit project details and set the word limit, links and formatting under First email rules in Project settings.',
     ],
     roles: {
       admin: 'Managers see team email progress, unassigned companies, recent Not a fit reviews, and project archive or delete controls.',
@@ -834,7 +834,7 @@ export const pageHelp = {
     what: 'Review replies and log calls here. Managers and BDAs can also write emails, schedule sends and manage sequences.',
     how: [
       'Choose a section to jump to replies, calls or other tools available to your role.',
-      'For a first email, choose a matching brand mailbox and use plain text under 80 words with no links, images or attachments.',
+      'Choose a matching brand mailbox and follow the project?s first email checklist. By default, use plain text under 80 words with no links or images. Always remove attachments from first emails and fill in every placeholder.',
       'Track replies, sequence pauses, and logged calls in one place so every touch stays coordinated.',
     ],
     roles: {

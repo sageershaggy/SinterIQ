@@ -1362,20 +1362,40 @@ export function createApp(options: {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const { revision, ...body } = req.body;
     assertRevision(project.revision, revision);
-    const input = projectSchema.parse(body);
+    const input = projectSchema.extend({
+      first_email_max_words: z.number().int().min(20).max(500).optional(),
+      first_email_allow_links: z.boolean().optional(),
+      first_email_plain_text: z.boolean().optional(),
+    }).parse(body);
+    const editsEmailRules = input.first_email_max_words !== undefined ||
+      input.first_email_allow_links !== undefined || input.first_email_plain_text !== undefined;
+    if (req.user.role !== 'admin' && editsEmailRules)
+      throw new HttpError(403, 'Only Managers can change first email rules.');
     if (input.weak_site_opportunity !== undefined && req.user.role !== 'admin')
       throw new HttpError(
         403,
         'Administrator access is required to change the website opportunity setting.',
       );
     if (input.website) checkedUrl(input.website);
+    // Keep optimistic locking without making a current qualification stale for email edits.
+    const weakSite = input.weak_site_opportunity ?? project.weak_site_opportunity;
+    const emailOnly = editsEmailRules && input.name === project.name &&
+      input.description === project.description && input.website === project.website &&
+      weakSite === project.weak_site_opportunity;
     db.prepare(
-      'UPDATE projects SET name=?,description=?,website=?,weak_site_opportunity=?,revision=revision+1,updated_at=? WHERE id=?',
+      `UPDATE projects SET name=?,description=?,website=?,weak_site_opportunity=?,
+       first_email_max_words=?,first_email_allow_links=?,first_email_plain_text=?,
+       trained_revision=CASE WHEN ? AND trained_revision=revision THEN revision+1 ELSE trained_revision END,
+       revision=revision+1,updated_at=? WHERE id=?`,
     ).run(
       input.name,
       input.description,
       input.website,
-      Number(input.weak_site_opportunity ?? project.weak_site_opportunity),
+      Number(weakSite),
+      input.first_email_max_words ?? project.first_email_max_words,
+      Number(input.first_email_allow_links ?? project.first_email_allow_links),
+      Number(input.first_email_plain_text ?? project.first_email_plain_text),
+      Number(emailOnly),
       now(),
       project.id,
     );
@@ -1384,7 +1404,7 @@ export function createApp(options: {
       project.id,
       req.user.name,
       'project.updated',
-      'Project context changed; training requires publishing again.',
+      emailOnly ? 'First email rules updated.' : 'Project context changed; training requires publishing again.',
     );
     res.json(getProject(db, project.id));
   });

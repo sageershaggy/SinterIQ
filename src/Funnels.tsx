@@ -2008,7 +2008,7 @@ function FunnelEditor({
                         inline_images: countImagesInNodes(nodes),
                         designed: false,
                       },
-                      { allowMergeTags: true },
+                      { allowMergeTags: true, rules: project },
                     ),
                   };
                 })()
@@ -2030,7 +2030,7 @@ function FunnelEditor({
                         inline_images: countImagesInNodes(nodesB),
                         designed: false,
                       },
-                      { allowMergeTags: true },
+                      { allowMergeTags: true, rules: project },
                     ),
                   };
                 })()
@@ -2171,7 +2171,7 @@ function FunnelEditor({
               />
               {step1Guard && (
                 <FirstEmailChecklist
-                  firstEmail={true}
+                  firstEmail rules={project}
                   wordCount={step1Guard.wordCount}
                   problems={step1Guard.problems}
                 />
@@ -2242,7 +2242,7 @@ function FunnelEditor({
                     )}
                     {step1BGuard && (
                       <FirstEmailChecklist
-                        firstEmail={true}
+                        firstEmail rules={project}
                         wordCount={step1BGuard.wordCount}
                         problems={step1BGuard.problems}
                       />

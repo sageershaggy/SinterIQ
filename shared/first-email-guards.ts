@@ -23,6 +23,12 @@ export interface FirstEmailCheckInput {
 }
 
 export const firstEmailMaxWords = 80;
+export const defaultFirstEmailRules = {
+  first_email_max_words: firstEmailMaxWords,
+  first_email_allow_links: false,
+  first_email_plain_text: true,
+};
+export type FirstEmailRules = typeof defaultFirstEmailRules;
 
 const aiPlaceholderLeftover = /\b(?:your\s+name|insert|lorem\s+ipsum|xx+|tbd)\b/i;
 
@@ -268,8 +274,9 @@ export function placeholderProblems(
  */
 export function firstEmailProblems(
   input: FirstEmailCheckInput,
-  options?: { allowMergeTags?: boolean },
+  options?: { allowMergeTags?: boolean; rules?: FirstEmailRules },
 ): FirstEmailProblem[] {
+  const rules = options?.rules ?? defaultFirstEmailRules;
   const problems: FirstEmailProblem[] = [];
   const { parsedNodes, hasFormattingTag, hasAnchorTag, hasImgTag } = inspectHtml(input.html);
   const allowMergeTags = options?.allowMergeTags ?? false;
@@ -294,25 +301,27 @@ export function firstEmailProblems(
   }
 
   // 2. ATTACHMENT (attachments or inline images)
-  if (input.attachments > 0 || input.inline_images > 0 || hasImgTag) {
+  if (input.attachments > 0 || (rules.first_email_plain_text && (input.inline_images > 0 || hasImgTag))) {
     problems.push({
       code: 'ATTACHMENT',
       severity: 'error',
-      message: 'A first email has no attachments or images.',
+      message: rules.first_email_plain_text
+        ? 'A first email has no attachments or images.'
+        : 'A first email has no attachments.',
     });
   }
 
   // 3. LINKS (<a>, <img>, scheme://, www. -> error; bare domain -> warning)
   const bodyText = input.text || '';
   const hasLinkError =
-    hasAnchorTag || hasImgTag || schemeUrlPattern.test(bodyText) || wwwUrlPattern.test(bodyText);
-  if (hasLinkError) {
+    hasAnchorTag || (rules.first_email_plain_text && hasImgTag) || schemeUrlPattern.test(bodyText) || wwwUrlPattern.test(bodyText);
+  if (!rules.first_email_allow_links && hasLinkError) {
     problems.push({
       code: 'LINKS',
       severity: 'error',
       message: 'A first email has no links. Add the link in your second email.',
     });
-  } else if (bareDomainPattern.test(bodyText)) {
+  } else if (!rules.first_email_allow_links && bareDomainPattern.test(bodyText)) {
     problems.push({
       code: 'LINKS',
       severity: 'warning',
@@ -321,7 +330,7 @@ export function firstEmailProblems(
   }
 
   // 4. PLAIN_TEXT (block design or formatting tags beyond p and br)
-  if (input.designed || hasFormattingTag) {
+  if (rules.first_email_plain_text && (input.designed || hasFormattingTag)) {
     problems.push({
       code: 'PLAIN_TEXT',
       severity: 'error',
@@ -329,13 +338,14 @@ export function firstEmailProblems(
     });
   }
 
-  // 5. TOO_LONG (80 or more words)
+  // 5. TOO_LONG
+  const limit = rules.first_email_max_words;
   const words = countWords(bodyText);
-  if (words >= firstEmailMaxWords) {
+  if (words >= limit) {
     problems.push({
       code: 'TOO_LONG',
       severity: 'error',
-      message: `Under ${firstEmailMaxWords} words please. This one is ${words}.`,
+      message: `Under ${limit} words please. This one is ${words}.`,
     });
   }
 

@@ -1,4 +1,5 @@
 import type { CompanyContact, CompanyContactFlags } from './company-contact';
+import type { FirstEmailRules } from './first-email-guards';
 import type { Role } from './roles';
 
 export type Decision = 'QUALIFIED' | 'NOT_A_TARGET' | 'NEEDS_REVIEW';
@@ -106,7 +107,7 @@ export interface CriteriaTemplate {
   title: string;
   summary: string;
 }
-export interface Project {
+export interface Project extends FirstEmailRules {
   uses_agy?: boolean;
   brand_colour: string | null;
   has_logo: boolean;

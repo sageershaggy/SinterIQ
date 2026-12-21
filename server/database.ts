@@ -272,6 +272,14 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installFieldHistorySchema(db);
   installAiUsageSchema(db);
   addFundingColumn(db, 'qualification_runs');
+  for (const [name, value] of Object.entries({
+    first_email_max_words: 80,
+    first_email_allow_links: 0,
+    first_email_plain_text: 1,
+  })) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name=?").get(name))
+      db.exec(`ALTER TABLE projects ADD COLUMN ${name} INTEGER NOT NULL DEFAULT ${value}`);
+  }
   installProjectAiSchema(db, secrets);
   installAiCostSchema(db, secrets);
   installWorkspaceProfileSchema(db);

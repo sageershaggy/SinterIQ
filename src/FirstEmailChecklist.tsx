@@ -1,5 +1,5 @@
 import { Check, TriangleAlert, X } from 'lucide-react';
-import { firstEmailMaxWords, type FirstEmailProblem } from '../shared/first-email-guards';
+import { defaultFirstEmailRules, type FirstEmailRules, type FirstEmailProblem } from '../shared/first-email-guards';
 import './FirstEmailChecklist.css';
 
 interface CheckRow {
@@ -15,11 +15,13 @@ interface CheckRow {
  */
 export function FirstEmailChecklist({
   firstEmail,
+  rules = defaultFirstEmailRules,
   wordCount,
   problems,
   missingMergeFields = [],
 }: {
   firstEmail: boolean;
+  rules?: FirstEmailRules;
   wordCount: number;
   problems: FirstEmailProblem[];
   missingMergeFields?: string[];
@@ -42,19 +44,19 @@ export function FirstEmailChecklist({
       ? [
           {
             key: 'plain-text',
-            label: 'Plain text',
+            label: rules.first_email_plain_text ? 'Plain text' : 'No attachments',
             state: plainMessages ? ('error' as const) : ('ok' as const),
             message: plainMessages || undefined,
           },
           {
             key: 'no-links',
-            label: 'No links',
+            label: rules.first_email_allow_links ? 'Links allowed' : 'No links',
             state: linkProblem ? linkProblem.severity : ('ok' as const),
             message: linkProblem?.message,
           },
           {
             key: 'word-count',
-            label: `${wordCount} of ${firstEmailMaxWords} words`,
+            label: `${wordCount} of ${rules.first_email_max_words} words`,
             state: lengthProblem ? ('error' as const) : ('ok' as const),
             message: lengthProblem?.message,
           },

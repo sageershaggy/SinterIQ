@@ -43,6 +43,7 @@ import { renderHtmlEmail, unfilledPlaceholdersInNodes, type ImageLoader } from '
 import {
   countImagesInNodes,
   firstEmailProblems,
+  firstEmailRules,
   isFirstEmail,
 } from './first-email-guards';
 import { fileMeta, imageLoader, loadFiles } from './email-files';
@@ -846,7 +847,7 @@ export function createFunnels(options: {
           inline_images: countImagesInNodes(nodes),
           designed,
         },
-        { allowMergeTags: true },
+        { allowMergeTags: true, rules: firstEmailRules(db, projectId) },
       ).find((problem) => problem.severity === 'error');
       if (err) throw new HttpError(400, 'Message 1 — ' + err.message);
     };
@@ -2509,7 +2510,7 @@ export function createFunnels(options: {
             attachments: built.attachmentCount,
             inline_images: built.inlineCount,
             designed: built.designed,
-          }).find((problem) => problem.severity === 'error');
+          }, { rules: firstEmailRules(db, job.project_id) }).find((problem) => problem.severity === 'error');
           if (guardError) throw new HttpError(400, guardError.message);
         }
         const html =

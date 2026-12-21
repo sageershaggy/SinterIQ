@@ -462,7 +462,7 @@ export function createSendLater(options: {
         attachments: params.attachmentIds.length,
         inline_images: Math.max(inline.length, built.inlineImages),
         designed: false,
-      }).find((problem) => problem.severity === 'error');
+      }, { rules: params.project }).find((problem) => problem.severity === 'error');
       if (guardError) throw new HttpError(400, guardError.message);
     }
 

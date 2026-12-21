@@ -127,8 +127,8 @@ function parseBlocks(raw: string | null | undefined): EmailBlock[] {
   }
 }
 
-function evaluateFirstEmailGuard(projectId: number, subject: string, html: string) {
-  const nodes = parseEmailHtml(html, { projectId });
+function evaluateFirstEmailGuard(project: Project, subject: string, html: string) {
+  const nodes = parseEmailHtml(html, { projectId: project.id });
   const plain = emailText(nodes);
   const problems = firstEmailProblems(
     {
@@ -139,7 +139,7 @@ function evaluateFirstEmailGuard(projectId: number, subject: string, html: strin
       inline_images: countImagesInNodes(nodes),
       designed: false,
     },
-    { allowMergeTags: true },
+    { allowMergeTags: true, rules: project },
   );
   return {
     first_email_problems: problems,
@@ -147,7 +147,7 @@ function evaluateFirstEmailGuard(projectId: number, subject: string, html: strin
   };
 }
 
-function serializeTemplate(row: RawTemplateRow): LibraryTemplate {
+function serializeTemplate(row: RawTemplateRow, project: Project): LibraryTemplate {
   const blocks = parseBlocks(row.blocks_json);
   const html = row.html || (blocks.length ? blocksToHtml(blocks) : '');
   const purpose = (templatePurposes as readonly string[]).includes(row.purpose)
@@ -157,7 +157,7 @@ function serializeTemplate(row: RawTemplateRow): LibraryTemplate {
     ? (row.status as TemplateStatus)
     : 'DRAFT';
   const availability: TemplateAvailability = row.availability === 'me' ? 'me' : 'project';
-  const guard = evaluateFirstEmailGuard(row.project_id, row.subject, html);
+  const guard = evaluateFirstEmailGuard(project, row.subject, html);
 
   return {
     id: row.id,
@@ -222,12 +222,12 @@ export function installTemplateLibrary(
 ) {
   const { db, getProject, getLead } = deps;
 
-  function readTemplate(projectId: number, templateId: number): LibraryTemplate {
+  function readTemplate(project: Project, templateId: number): LibraryTemplate {
     const row = db
       .prepare(`${TEMPLATE_SELECT} WHERE t.project_id=? AND t.id=?`)
-      .get(projectId, templateId) as RawTemplateRow | undefined;
+      .get(project.id, templateId) as RawTemplateRow | undefined;
     if (!row) throw new HttpError(404, 'Template not found in this project.');
-    return serializeTemplate(row);
+    return serializeTemplate(row, project);
   }
 
   // GET /api/projects/:projectId/templates
@@ -252,7 +252,7 @@ export function installTemplateLibrary(
         .all(project.id) as RawTemplateRow[];
 
       let templates = rows
-        .map(serializeTemplate)
+        .map((row) => serializeTemplate(row, project))
         .filter((t) => canViewTemplate(t, req.user, forComposer));
 
       if (purposeFilter && (templatePurposes as readonly string[]).includes(purposeFilter)) {
@@ -267,7 +267,7 @@ export function installTemplateLibrary(
 
       const starters = starterTemplates.map((s) => ({
         ...s,
-        ...evaluateFirstEmailGuard(project.id, s.subject, s.html),
+        ...evaluateFirstEmailGuard(project, s.subject, s.html),
       }));
 
       if (legacy) {
@@ -292,7 +292,7 @@ export function installTemplateLibrary(
   // GET /api/projects/:projectId/templates/:id
   app.get('/api/projects/:projectId/templates/:id', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const tpl = readTemplate(project.id, positiveId(req.params.id));
+    const tpl = readTemplate(project, positiveId(req.params.id));
     if (!canViewTemplate(tpl, req.user, req.user.role === 'sales')) {
       throw new HttpError(404, 'Template not found in this project.');
     }
@@ -302,7 +302,7 @@ export function installTemplateLibrary(
   // GET /api/projects/:projectId/templates/:id/revisions
   app.get('/api/projects/:projectId/templates/:id/revisions', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const tpl = readTemplate(project.id, positiveId(req.params.id));
+    const tpl = readTemplate(project, positiveId(req.params.id));
     if (!canViewTemplate(tpl, req.user, req.user.role === 'sales')) {
       throw new HttpError(404, 'Template not found in this project.');
     }
@@ -327,7 +327,7 @@ export function installTemplateLibrary(
   // GET /api/projects/:projectId/templates/:id/preview?lead_id=123&revision=1
   app.get('/api/projects/:projectId/templates/:id/preview', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const tpl = readTemplate(project.id, positiveId(req.params.id));
+    const tpl = readTemplate(project, positiveId(req.params.id));
     if (!canViewTemplate(tpl, req.user, req.user.role === 'sales')) {
       throw new HttpError(404, 'Template not found in this project.');
     }
@@ -397,7 +397,7 @@ export function installTemplateLibrary(
       attachments: 0,
       inline_images: countImagesInNodes(rendered.nodes),
       designed: false,
-    });
+    }, { rules: project });
 
     const result: TemplatePreviewResult = {
       template_id: tpl.id,
@@ -499,7 +499,7 @@ export function installTemplateLibrary(
           stamp,
         );
         audit(db, project.id, req.user.name, 'email.template_created', input.name);
-        return readTemplate(project.id, id);
+        return readTemplate(project, id);
       })();
 
       res
@@ -516,7 +516,7 @@ export function installTemplateLibrary(
   app.put('/api/projects/:projectId/templates/:id', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const templateId = positiveId(req.params.id);
-    const existing = readTemplate(project.id, templateId);
+    const existing = readTemplate(project, templateId);
     if (!canViewTemplate(existing, req.user, false))
       throw new HttpError(404, 'Template not found.');
 
@@ -626,7 +626,7 @@ export function installTemplateLibrary(
         'email.template_updated',
         `${input.name} (rev ${nextRevision})`,
       );
-      return readTemplate(project.id, existing.id);
+      return readTemplate(project, existing.id);
     })();
 
     res.json(updated);
@@ -635,7 +635,7 @@ export function installTemplateLibrary(
   // POST /api/projects/:projectId/templates/:id/approve (Manager only)
   app.post('/api/projects/:projectId/templates/:id/approve', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const existing = readTemplate(project.id, positiveId(req.params.id));
+    const existing = readTemplate(project, positiveId(req.params.id));
     if (!canViewTemplate(existing, req.user, false))
       throw new HttpError(404, 'Template not found.');
     const stamp = now();
@@ -656,7 +656,7 @@ export function installTemplateLibrary(
         'email.template_approved',
         `${existing.name} (rev ${existing.revision})`,
       );
-      return readTemplate(project.id, existing.id);
+      return readTemplate(project, existing.id);
     })();
     res.json(updated);
   });
@@ -664,7 +664,7 @@ export function installTemplateLibrary(
   // POST /api/projects/:projectId/templates/:id/retire (Manager only)
   app.post('/api/projects/:projectId/templates/:id/retire', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const existing = readTemplate(project.id, positiveId(req.params.id));
+    const existing = readTemplate(project, positiveId(req.params.id));
     if (!canViewTemplate(existing, req.user, false))
       throw new HttpError(404, 'Template not found.');
     const stamp = now();
@@ -675,7 +675,7 @@ export function installTemplateLibrary(
          WHERE id=? AND project_id=?`,
       ).run(req.user.name, stamp, stamp, existing.id, project.id);
       audit(db, project.id, req.user.name, 'email.template_retired', existing.name);
-      return readTemplate(project.id, existing.id);
+      return readTemplate(project, existing.id);
     })();
     res.json(updated);
   });

@@ -1,6 +1,6 @@
 import { recipientZone } from '../shared/send-later';
 import { workspaceFooter } from './workspace-profile-schema';
-import { firstEmailProblems, isFirstEmail, placeholderProblems } from './first-email-guards';
+import { firstEmailRules, firstEmailProblems, isFirstEmail, placeholderProblems } from './first-email-guards';
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { audit, hash, now, type DB } from './database';
@@ -599,13 +599,15 @@ export function createOutreach(
           );
         const mailboxRow = verifyDelivery();
         // Determine the format before this reservation counts as a delivery.
-        plainTextOnly = isFirstEmail(db, options.projectId, options.leadId);
+        const rules = isFirstEmail(db, options.projectId, options.leadId)
+          ? firstEmailRules(db, options.projectId) : undefined;
+        plainTextOnly = rules?.first_email_plain_text ?? false;
         workspaceLines = workspaceFooter(db, options.config.signature || '');
         if (workspaceLines.length) {
           const text = workspaceLines.join('\n');
-          const problems = plainTextOnly
+          const problems = rules
             ? firstEmailProblems({ subject: '', text: options.text + '\n' + text, html: null,
-                attachments: 0, inline_images: 0, designed: false })
+                attachments: 0, inline_images: 0, designed: false }, { rules })
             : placeholderProblems({ subject: '', text, html: null });
           const problem = problems.find((item) => item.severity === 'error');
           if (problem) throw new HttpError(409, problem.message);
