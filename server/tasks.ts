@@ -298,6 +298,8 @@ export function visibleTasks(
   query: Record<string, unknown>,
   clock: () => number,
   viewAs?: Pick<User, 'id'> | null,
+  // The task list page shows at most 500 rows. The assistant counts every task.
+  limit: number | null = 500,
 ): TaskListResponse {
   const rawFilter = typeof query.filter === 'string' ? query.filter.trim() : 'all';
   if (!(taskFilters as readonly string[]).includes(rawFilter)) {
@@ -368,7 +370,7 @@ export function visibleTasks(
          CASE WHEN t.done_at IS NULL AND t.due_at IS NULL THEN 1 ELSE 0 END ASC,
          CASE WHEN t.done_at IS NULL THEN julianday(t.due_at) ELSE -julianday(t.done_at) END ASC,
          t.id ASC
-       LIMIT 500`,
+       ${limit === null ? '' : 'LIMIT ' + Math.max(1, Math.floor(limit))}`,
     )
     .all(...whereParams) as RawTaskRow[];
 
@@ -436,6 +438,7 @@ export function companyTasks(
   project: Project,
   leadId: number,
   rawTz: string | undefined,
+  limit: number | null = 200,
 ) {
   assertLeadInProject(db, project.id, leadId);
   const tz = resolveTaskTimeZone(db, rawTz);
@@ -449,7 +452,7 @@ export function companyTasks(
          CASE WHEN t.done_at IS NULL AND t.due_at IS NULL THEN 1 ELSE 0 END ASC,
          CASE WHEN t.done_at IS NULL THEN julianday(t.due_at) ELSE -julianday(t.done_at) END ASC,
          t.id ASC
-       LIMIT 200`,
+       ${limit === null ? '' : 'LIMIT ' + Math.max(1, Math.floor(limit))}`,
     )
     .all(project.id, leadId) as RawTaskRow[];
 
@@ -463,7 +466,8 @@ export function companyTaskSummary(
   zone: string,
   now: number,
 ) {
-  const tasks = companyTasks(db, project, leadId, zone);
+  // Counts cover every task of the company, not the first page.
+  const tasks = companyTasks(db, project, leadId, zone, null);
   const { dayStartIso, dayEndIso } = taskDay(now, resolveTaskTimeZone(db, zone));
   return summarizeTasks(tasks, 'all', zone, now, dayStartIso, dayEndIso);
 }

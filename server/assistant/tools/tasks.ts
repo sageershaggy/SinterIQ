@@ -3,6 +3,7 @@ import { taskFilters, type TaskListResponse } from '../../../shared/tasks';
 import { getLead } from '../../lead-query';
 import { companyTaskSummary, visibleTasks } from '../../tasks';
 import { refuse, type ToolContext } from '../tools';
+import { taskRef } from '../task-refs';
 import { companyId, companyLink, offset, page, read, type ReadArea } from './read';
 
 function taskPage(ctx: ToolContext, data: TaskListResponse, start = 0) {
@@ -11,8 +12,14 @@ function taskPage(ctx: ToolContext, data: TaskListResponse, start = 0) {
     'tasks',
     data.tasks,
     start,
-    ({ lead_id, done_at, due_at }) => ({
-      item: { status: done_at ? 'done' : 'open', due_at, company_id: lead_id },
+    ({ id, lead_id, done_at, due_at }) => ({
+      // Titles stay out: an opaque ref lets a follow-up name the task without a number.
+      item: {
+        ref: taskRef(ctx.project.id, ctx.user.id, id),
+        status: done_at ? 'done' : 'open',
+        due_at,
+        company_id: lead_id,
+      },
       link:
         lead_id === null
           ? undefined
@@ -24,7 +31,8 @@ function taskPage(ctx: ToolContext, data: TaskListResponse, start = 0) {
 
 export const tasks: ReadArea = {
   name: 'tasks',
-  summary: 'Task counts, due dates and company links only. Use offset to continue.',
+  summary:
+    'Task counts, due dates, company links and a ref per task (titles are private). Use offset to continue. To complete, reopen or delete a task the person picked from this list, pass its ref as task_ref.',
   actions: {
     my_tasks: read(
       'My task list. Optional filter: all, open, done, overdue, today or upcoming. Counts cover all filters.',
@@ -38,6 +46,8 @@ export const tasks: ReadArea = {
             ctx.user,
             { filter: args.filter, tz: ctx.tz },
             ctx.clock,
+            undefined,
+            null,
           ),
           args.offset,
         ),

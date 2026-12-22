@@ -54,6 +54,7 @@ import {
   sequenceRefusal,
 } from './intent';
 import { areas } from './tools/areas';
+import { readTaskRef } from './task-refs';
 import { areaSpec, runArea } from './tools/registry';
 
 export interface ToolContext {
@@ -229,10 +230,19 @@ function searchKey(args: z.infer<typeof filters>, order: string) {
 function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result {
   const { db, project, user } = ctx;
   const sales = user.role === 'sales';
+  // A BDA's calls due are their own queue, as on Today, unless they ask for everyone's.
+  const mine = args.mine ?? (args.calls_due && user.role === 'researcher' ? true : undefined);
+  const scope = !args.calls_due
+    ? undefined
+    : sales
+      ? 'your booked calls'
+      : mine
+        ? 'your queue'
+        : 'everyone in the project';
   const input = leadQuerySchema.parse({
     search: args.words,
     lead_status: args.stage,
-    assignee: args.mine ? 'me' : undefined,
+    assignee: mine ? 'me' : undefined,
   });
   let { where, params } = leadFilter(project, input, user.id, false, {
     role: user.role,
@@ -267,7 +277,7 @@ function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result 
       ? [`(${fit} IS NULL)`, `-COALESCE(${fit},0)`, "''", 'l.id']
       : ['(l.came_to_us_at IS NULL)', "COALESCE(l.came_to_us_at,'')", 'l.created_at', 'l.id'];
   const keyParams = order === 'fit_score' ? [...fitParams, ...fitParams] : [];
-  const fingerprint = searchKey(args, order);
+  const fingerprint = searchKey({ ...args, mine }, order);
   let after = '';
   const afterParams: unknown[] = [];
   if (args.cursor) {
@@ -334,6 +344,7 @@ function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result 
       return {
         total,
         order,
+        scope,
         companies: kept.map((row) => row.company),
         next_cursor: more
           ? Buffer.from(JSON.stringify({ v: 1, q: fingerprint, k: last.slice(1) })).toString(
@@ -524,6 +535,8 @@ function proposal(
   ctx: ToolContext,
   request: Parameters<typeof planChange>[1],
   ids: number[] = [],
+  // The task came from a ref in a list this person was shown, not from a typed number.
+  byRef = false,
 ): Result {
   try {
     // Scope a task against its real company, never a company supplied in its place.
@@ -533,6 +546,7 @@ function proposal(
       if (ids.length && ids[0] !== task.lead_id) return refuse('Task unavailable.');
       if (
         task.lead_id === null &&
+        !byRef &&
         !new RegExp('\\btask\\s*#?' + request.task_id + '\\b', 'i').test(ctx.text)
       )
         return refuse('Use the task number the person gave.');
@@ -626,6 +640,23 @@ const enrollment = {
   enrollment_id: z.int().positive().optional(),
 };
 const taskId = z.int().positive();
+const taskRefArg = z.string().max(120);
+
+/**
+ * The task a card may reach: a number the person typed, or a ref from a task list this person
+ * was shown (bound to them and this project), never a number the model chose.
+ */
+function chosenTask(ctx: ToolContext, task_id?: number, task_ref?: string): number | Result {
+  if ((task_id === undefined) === (task_ref === undefined))
+    return refuse('Give either the task number the person typed or the task ref from the list.');
+  if (task_ref !== undefined) {
+    const id = readTaskRef(task_ref, ctx.project.id, ctx.user.id);
+    return id ?? refuse('That task reference is not valid here. Read the task list again.');
+  }
+  const reason = taskRefusal(ctx.text, task_id!);
+  return reason ? refuse(reason) : task_id!;
+}
+
 const tools = {
   propose_task_update: tool(
     'Edit tasks by typed task_id or task_ids. For "my overdue tasks" omit both IDs. Use ISO with zone or YYYY-MM-DD for due_at.',
@@ -677,19 +708,23 @@ const tools = {
     },
   ),
   propose_task_reopen: tool(
-    'Reopen a completed task by typed number.',
-    z.strictObject({ task_id: taskId }),
-    (ctx, { task_id }) => {
-      const reason = taskRefusal(ctx.text, task_id);
-      return reason ? refuse(reason) : proposal(ctx, { kind: 'task_reopen' }, [task_id]);
+    'Reopen a completed task by typed number or by its ref from the task list.',
+    z.strictObject({ task_id: taskId.optional(), task_ref: taskRefArg.optional() }),
+    (ctx, { task_id, task_ref }) => {
+      const id = chosenTask(ctx, task_id, task_ref);
+      return typeof id !== 'number'
+        ? id
+        : proposal(ctx, { kind: 'task_reopen' }, [id], task_ref !== undefined);
     },
   ),
   propose_task_delete: tool(
-    'Permanently delete one task by typed number.',
-    z.strictObject({ task_id: taskId }),
-    (ctx, { task_id }) => {
-      const reason = taskRefusal(ctx.text, task_id);
-      return reason ? refuse(reason) : proposal(ctx, { kind: 'task_delete' }, [task_id]);
+    'Permanently delete one task by typed number or by its ref from the task list.',
+    z.strictObject({ task_id: taskId.optional(), task_ref: taskRefArg.optional() }),
+    (ctx, { task_id, task_ref }) => {
+      const id = chosenTask(ctx, task_id, task_ref);
+      return typeof id !== 'number'
+        ? id
+        : proposal(ctx, { kind: 'task_delete' }, [id], task_ref !== undefined);
     },
   ),
   propose_sales_take: tool(
@@ -798,12 +833,17 @@ const tools = {
     },
   ),
   propose_task_done: tool(
-    'Mark one task done by task_id. Use the task number the person gave.',
-    z.strictObject({ ...one, task_id: z.int().positive() }),
-    (ctx, { company_id, task_id }) => {
-      const refusal = taskRefusal(ctx.text, task_id);
-      if (refusal) return refuse(refusal);
-      return proposal(ctx, { kind: 'task_done', task_id }, company_id ? [company_id] : []);
+    'Mark one task done: task_id for a number the person gave, or task_ref for a task they picked from a task list you read ("the first one").',
+    z.strictObject({ ...one, task_id: taskId.optional(), task_ref: taskRefArg.optional() }),
+    (ctx, { company_id, task_id, task_ref }) => {
+      const id = chosenTask(ctx, task_id, task_ref);
+      if (typeof id !== 'number') return id;
+      return proposal(
+        ctx,
+        { kind: 'task_done', task_id: id },
+        company_id ? [company_id] : [],
+        task_ref !== undefined,
+      );
     },
   ),
   propose_company_update: tool(
@@ -1041,7 +1081,7 @@ const tools = {
   ),
   get_my_day: tool('Read your work for today in priority order.', z.strictObject({}), myDay),
   find_companies: tool(
-    'Search only existing companies in this project. Never use this for external discovery. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today. Total counts every match, even when the list is shorter. fit_score is the score of the current check (null when unchecked or out of date). For top, best or highest-scoring companies use order fit_score. For "next 20" or "show more" call again with the same filters and next_cursor; in a later message without it, give offset as the number already shown.',
+    'Search only existing companies in this project. Never use this for external discovery. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today; for a BDA they default to their own queue (mine false for everyone’s), and scope says whose calls were counted. Total counts every match, even when the list is shorter. fit_score is the score of the current check (null when unchecked or out of date). For top, best or highest-scoring companies use order fit_score. For "next 20" or "show more" call again with the same filters and next_cursor; in a later message without it, give offset as the number already shown.',
     filters,
     findCompanies,
   ),
