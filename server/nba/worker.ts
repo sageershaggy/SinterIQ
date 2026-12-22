@@ -2,7 +2,7 @@ import type { Viewer } from './candidates';
 import { candidatesFor } from './candidates';
 import { getProject } from '../lead-query';
 import { nextBatch, readDailyLimit, recordVersion, reserveRanking } from './queue';
-import { rankFor, saveRanking, type NbaDeps } from './rank';
+import { accessKey, rankFor, saveRanking, type NbaDeps } from './rank';
 
 export const NBA_INTERVAL_MS = 120_000;
 export const NBA_BATCH = 20;
@@ -31,6 +31,13 @@ export function rankViewers(deps: NbaDeps, projectId: number, leadId: number): V
   return rows;
 }
 
+// The viewer as they are now (account active, same role, still a member and still one of
+// this company's viewers), or null. Checked again after every await.
+function current(deps: NbaDeps, projectId: number, leadId: number, viewer: Viewer) {
+  const now = rankViewers(deps, projectId, leadId).find((v) => v.id === viewer.id);
+  return now && now.role === viewer.role ? now : null;
+}
+
 /** Ranks one changed company for each of its viewers, within the project's daily budget. */
 export async function rankRecord(deps: NbaDeps, projectId: number, leadId: number) {
   const { db, clock } = deps;
@@ -49,7 +56,11 @@ export async function rankRecord(deps: NbaDeps, projectId: number, leadId: numbe
   // and nothing is reserved from the budget.
   if (!deps.engine(projectId)) return 0;
   let saved = 0;
-  for (const viewer of rankViewers(deps, projectId, leadId)) {
+  for (const listed of rankViewers(deps, projectId, leadId)) {
+    // An earlier ranking in this loop awaited the engine: re-check before dispatch.
+    const viewer = current(deps, projectId, leadId, listed);
+    if (!viewer) continue;
+    const key = accessKey(db, projectId, viewer, leadId);
     const version = recordVersion(db, projectId, leadId);
     const record = { type: 'company' as const, id: leadId };
     let candidates;
@@ -64,6 +75,9 @@ export async function rankRecord(deps: NbaDeps, projectId: number, leadId: numbe
     if (!reserveRanking(db, projectId, day, readDailyLimit(db, projectId))) break;
     const ranking = await rankFor(deps, project, viewer, record, candidates);
     if (!ranking || !db.open) continue;
+    // And again before saving: the account, role, membership or ownership may have changed.
+    const after = current(deps, projectId, leadId, viewer);
+    if (!after || accessKey(db, projectId, after, leadId) !== key) continue;
     if (
       saveRanking(db, {
         projectId,

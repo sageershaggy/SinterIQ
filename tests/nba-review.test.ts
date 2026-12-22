@@ -53,8 +53,20 @@ test('1. client ranking needs live Assistant readiness and uses the monthly Assi
     return { order: ['check'], facts: {} };
   };
   const manager = { id: 1, name: 'Manager', role: 'admin' as const };
-  saveProjectAi(f.db, f.secrets, 1, { source: 'project_key', ...client, api_key: clientKey, revision: 0 }, manager);
-  saveProjectAi(f.db, f.secrets, 1, { source: 'project_key', assistant_enabled: true, revision: 1 }, manager);
+  saveProjectAi(
+    f.db,
+    f.secrets,
+    1,
+    { source: 'project_key', ...client, api_key: clientKey, revision: 0 },
+    manager,
+  );
+  saveProjectAi(
+    f.db,
+    f.secrets,
+    1,
+    { source: 'project_key', assistant_enabled: true, revision: 1 },
+    manager,
+  );
   // Chat is locked on this server (IMT_ASSISTANT_CHAT unset): no paid ranking.
   assert.equal(resolveNbaEngine(f.db, f.secrets, spy, 1), null);
   process.env.IMT_ASSISTANT_CHAT = '1';
@@ -72,9 +84,11 @@ test('1. client ranking needs live Assistant readiness and uses the monthly Assi
   assert.equal(row.used, 120);
   assert.ok(row.settled_at);
   // Monthly budget spent: refused before the provider is called.
-  f.db.prepare(
-    "INSERT INTO assistant_budget(id,month,reserved,used,created_at,project_id,funding,settled_at) VALUES('spent',?,5000000,5000000,?,1,'project',?)",
-  ).run(now.slice(0, 7), now, now);
+  f.db
+    .prepare(
+      "INSERT INTO assistant_budget(id,month,reserved,used,created_at,project_id,funding,settled_at) VALUES('spent',?,5000000,5000000,?,1,'project',?)",
+    )
+    .run(now.slice(0, 7), now, now);
   const before = calls.length;
   await assert.rejects(engine!.send('system', { candidates: [] }));
   assert.equal(calls.length, before);
@@ -86,7 +100,9 @@ test('2. a workspace-wide daily ceiling and a Manager-only project limit', async
   assert.equal(q.readWorkspaceLimit(f.db), 1000);
   assert.throws(() => q.saveWorkspaceLimit(f.db, 20001));
   q.saveWorkspaceLimit(f.db, 2);
-  f.db.exec(`INSERT INTO projects(id,name,created_at,updated_at) VALUES(3,'Third','${old}','${old}')`);
+  f.db.exec(
+    `INSERT INTO projects(id,name,created_at,updated_at) VALUES(3,'Third','${old}','${old}')`,
+  );
   const day = '2026-12-17';
   assert.equal(q.reserveRanking(f.db, 1, day, 200), true);
   assert.equal(q.reserveRanking(f.db, 2, day, 200), true);
@@ -96,7 +112,10 @@ test('2. a workspace-wide daily ceiling and a Manager-only project limit', async
   assert.equal(q.reserveRanking(f.db, 1, '2026-12-18', 200), false, '0 means rules only');
   const put = (body: object, user = 1) =>
     request(f.app).put('/api/projects/1/nba/settings').set(headers(user)).send(body);
-  const { body } = await request(f.app).get('/api/projects/1/nba/settings').set(headers(1)).expect(200);
+  const { body } = await request(f.app)
+    .get('/api/projects/1/nba/settings')
+    .set(headers(1))
+    .expect(200);
   assert.deepEqual(body, { daily_limit: 200, used_today: 1 });
   await request(f.app).get('/api/projects/1/nba/settings').set(headers(2)).expect(403);
   await put({ daily_limit: 0 }, 2).expect(403);
@@ -123,7 +142,9 @@ test('3. a saved order applies only with the same version, permissions and a liv
   // Engine off or limit 0: rules.
   assert.equal(read(false), 'rules');
   // Through the route there is no engine in tests, so the saved order must not show.
-  const { body } = await request(f.app).get('/api/projects/1/nba?type=company&id=5').set(headers(2));
+  const { body } = await request(f.app)
+    .get('/api/projects/1/nba?type=company&id=5')
+    .set(headers(2));
   assert.equal(body.source, 'rules');
   // The company changed after ranking (a note-free revision bump): rules again.
   f.db.prepare('UPDATE leads SET revision=revision+1 WHERE id=5').run();
@@ -138,7 +159,9 @@ test('3. a saved order applies only with the same version, permissions and a liv
 test('4. the worker re-checks each viewer before dispatch and before saving', async (t) => {
   const { rankRecord } = await import('../server/nba/worker');
   const f = company(t);
-  f.db.exec(`INSERT INTO nba_views(project_id,account_id,record_id,viewed_at) VALUES(1,1,5,'${daysAgo(1)}')`);
+  f.db.exec(
+    `INSERT INTO nba_views(project_id,account_id,record_id,viewed_at) VALUES(1,1,5,'${daysAgo(1)}')`,
+  );
   // While the Manager's ranking is pending, the BDA is removed from the project.
   const first = stubEngine(() => {
     f.db.prepare('DELETE FROM project_members WHERE project_id=1 AND account_id=2').run();
@@ -148,7 +171,11 @@ test('4. the worker re-checks each viewer before dispatch and before saving', as
   assert.equal(first.sent.length, 1, 'the removed BDA is never dispatched');
   // While the BDA's own ranking is pending, the account is deactivated: nothing is saved.
   f.db.exec('DELETE FROM nba_rankings; DELETE FROM nba_views;');
-  f.db.prepare("INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(1,2,'Manager',?)").run(old);
+  f.db
+    .prepare(
+      "INSERT INTO project_members(project_id,account_id,assigned_by,assigned_at) VALUES(1,2,'Manager',?)",
+    )
+    .run(old);
   const second = stubEngine(() => {
     f.db.prepare('UPDATE accounts SET active=0 WHERE id=2').run();
     return { order: ['check'], facts: {} };
@@ -161,9 +188,12 @@ test('5. qualification, task deletion and relinking, contact status and comments
   const f = company(t);
   f.lead(6, 'ASSIGNED');
   const version = (id: number) =>
-    (f.db.prepare("SELECT version FROM nba_versions WHERE record_type='company' AND record_id=?").pluck().get(id) as number) ?? 0;
+    (f.db
+      .prepare("SELECT version FROM nba_versions WHERE record_type='company' AND record_id=?")
+      .pluck()
+      .get(id) as number) ?? 0;
   const queued = () =>
-    (f.db.prepare('SELECT record_id FROM nba_queue ORDER BY record_id').pluck().all() as number[]);
+    f.db.prepare('SELECT record_id FROM nba_queue ORDER BY record_id').pluck().all() as number[];
   let v = version(5);
   f.db.prepare('UPDATE leads SET latest_run_id=NULL, qualified_revision=NULL WHERE id=5').run();
   assert.ok(version(5) > v, 'qualification fields');
@@ -181,9 +211,11 @@ test('5. qualification, task deletion and relinking, contact status and comments
   assert.ok(version(6) > v, 'task deletion');
   assert.deepEqual(queued(), [6]);
   v = version(5);
-  f.db.prepare(
-    "INSERT INTO lead_comments(project_id,lead_id,author_id,author,body,created_at) VALUES(1,5,1,'Manager','Private comment',?)",
-  ).run(old);
+  f.db
+    .prepare(
+      "INSERT INTO lead_comments(project_id,lead_id,author_id,author,body,created_at) VALUES(1,5,1,'Manager','Private comment',?)",
+    )
+    .run(old);
   assert.ok(version(5) > v, 'comment');
 });
 
@@ -191,7 +223,9 @@ test('6. batches rotate across more projects than the batch size', async (t) => 
   const { nextBatch } = await import('../server/nba/queue');
   const f = nbaFixture(t);
   for (let p = 3; p <= 21; p++)
-    f.db.prepare('INSERT INTO projects(id,name,created_at,updated_at) VALUES(?,?,?,?)').run(p, 'P' + p, old, old);
+    f.db
+      .prepare('INSERT INTO projects(id,name,created_at,updated_at) VALUES(?,?,?,?)')
+      .run(p, 'P' + p, old, old);
   f.db.exec('DELETE FROM nba_queue');
   const insert = f.db.prepare(
     "INSERT INTO nba_queue(project_id,record_type,record_id,queued_at) VALUES(?,'company',?,?)",
@@ -208,8 +242,19 @@ test('7. outreach candidates respect suppression and the recipient limit', async
   const f = nbaFixture(t);
   f.lead(6, 'QUALIFIED');
   f.db.exec("UPDATE leads SET contact_email='Opted.Out@example.org' WHERE id=6");
-  f.db.prepare("INSERT INTO email_suppressions(recipient,reason,created_at) VALUES('opted.out@example.org','Unsubscribed',?)").run(old);
-  const ids = candidatesFor(f.db, f.project(), f.viewer(2), { type: 'company', id: 6 }, at, 'UTC').map((c) => c.id);
+  f.db
+    .prepare(
+      "INSERT INTO email_suppressions(recipient,reason,created_at) VALUES('opted.out@example.org','Unsubscribed',?)",
+    )
+    .run(old);
+  const ids = candidatesFor(
+    f.db,
+    f.project(),
+    f.viewer(2),
+    { type: 'company', id: 6 },
+    at,
+    'UTC',
+  ).map((c) => c.id);
   assert.ok(!ids.includes('draft') && !ids.includes('sequence'), ids.join());
 });
 
@@ -234,9 +279,14 @@ test('9. chat prompts are left out when chat is not available', async (t) => {
   f.lead(10, 'CALL_BOOKED');
   f.handoff(10, 3);
   f.call(10, '2026-12-18T10:00:00.000Z');
-  const { body } = await request(f.app).get('/api/projects/1/nba?type=company&id=10').set(headers(1)).expect(200);
+  const { body } = await request(f.app)
+    .get('/api/projects/1/nba?type=company&id=10')
+    .set(headers(1))
+    .expect(200);
   const all = [body.next, ...body.also].filter(Boolean).map((i: { id: string }) => i.id);
   assert.ok(!all.includes('prepare'), all.join());
-  const live = readRanking(f.db, f.project(), f.viewer(1), { type: 'company', id: 10 }, at, { chat: true });
+  const live = readRanking(f.db, f.project(), f.viewer(1), { type: 'company', id: 10 }, at, {
+    chat: true,
+  });
   assert.equal(live.next?.id, 'prepare');
 });
