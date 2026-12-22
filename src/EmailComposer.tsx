@@ -150,7 +150,7 @@ export function VideoEmailComposer({
   );
 }
 
-function RecipientPicker({ base, onPick }: { base: string; onPick: (email: string) => void }) {
+function RecipientPicker({ base, onPick }: { base: string; onPick: (contact: LeadContact) => void }) {
   const [contacts, setContacts] = useState<LeadContact[]>([]);
   useEffect(() => {
     let cancelled = false;
@@ -170,12 +170,18 @@ function RecipientPicker({ base, onPick }: { base: string; onPick: (email: strin
   return (
     <label>
       Company contacts
-      <select value="" onChange={(event) => onPick(event.target.value)}>
+      <select
+        value=""
+        onChange={(event) => {
+          const contact = contacts.find(({ id }) => id === Number(event.target.value));
+          if (contact) onPick(contact);
+        }}
+      >
         <option value="" disabled>
           Choose a contact
         </option>
         {contacts.map(({ id, name, email }) => (
-          <option key={id} value={email.trim()}>
+          <option key={id} value={id}>
             {name} · {email.trim()}
           </option>
         ))}
@@ -221,6 +227,7 @@ interface Offer {
 }
 interface Doc {
   reply_to_message_id?: number;
+  contact_id?: number;
   to: string;
   subject: string;
   preview_text: string;
@@ -489,6 +496,7 @@ export function EmailComposer({
         if (saved) {
           const restored: Doc = {
             reply_to_message_id: saved.reply_to_message_id,
+            contact_id: saved.contact_id,
             to: saved.to,
             subject: saved.subject,
             preview_text: saved.preview_text,
@@ -634,7 +642,7 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.reply_to_message_id, doc.to, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base, readOnly]);
+  }, [doc.reply_to_message_id, doc.to, doc.contact_id, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base, readOnly]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
@@ -817,7 +825,7 @@ export function EmailComposer({
   const size = attachments.reduce((sum, file) => sum + file.size, 0);
   useEffect(() => {
     setSendError('');
-  }, [doc.subject, doc.preview_text, doc.html, doc.to]);
+  }, [doc.subject, doc.preview_text, doc.html, doc.to, doc.contact_id]);
 
   async function send() {
     setSending(true);
@@ -1308,14 +1316,19 @@ export function EmailComposer({
                 maxLength={200}
                 disabled={readOnly}
                 placeholder="Recipient email"
-                onChange={(e) => setDoc((current) => ({ ...current, to: e.target.value }))}
+                onChange={(e) => {
+                  const to = e.target.value;
+                  setDoc((current) => ({ ...current, to, contact_id: undefined }));
+                }}
               />
             </label>
             {!doc.to.trim() && (
               <RecipientPicker
                 key={base}
                 base={base}
-                onPick={(to) => setDoc((current) => ({ ...current, to }))}
+                onPick={({ id, email }) =>
+                  setDoc((current) => ({ ...current, to: email.trim(), contact_id: id }))
+                }
               />
             )}
             <label>

@@ -24,6 +24,7 @@ interface BatchDraftItem {
   reply_to_message_id?: number;
   lead_name: string;
   to: string;
+  contact_id?: number;
   contacts: Array<{ id: number; name: string; role: string; email: string }>;
   subject: string;
   html: string;
@@ -172,6 +173,7 @@ export function BulkEmailDrafts({
               template_id: item.template_id,
               template_revision: item.template_revision,
               to: item.to,
+              contact_id: item.contact_id,
               subject: item.subject,
               preview_text: '',
               html: item.html,
@@ -204,6 +206,7 @@ export function BulkEmailDrafts({
           template_id: item.template_id,
           template_revision: item.template_revision,
           to: item.to.trim(),
+          contact_id: item.contact_id,
           subject: item.subject.trim(),
           html: item.html,
           clear_draft: true,
@@ -423,7 +426,11 @@ export function BulkEmailDrafts({
                                 disabled={readOnly || Boolean(active.sent)}
                                 placeholder="name@company.com"
                                 onChange={(e) =>
-                                  updateItem(active.lead_id, { to: e.target.value, send_error: '' })
+                                  updateItem(active.lead_id, {
+                                    to: e.target.value,
+                                    contact_id: undefined,
+                                    send_error: '',
+                                  })
                                 }
                               />
                             </label>
@@ -431,18 +438,20 @@ export function BulkEmailDrafts({
                               <label>
                                 Pick decision-maker
                                 <select
-                                  value={active.to}
+                                  value={active.contact_id ?? ''}
                                   disabled={readOnly || Boolean(active.sent)}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const picked = active.contacts.find((c) => c.id === Number(e.target.value));
                                     updateItem(active.lead_id, {
-                                      to: e.target.value,
+                                      to: picked?.email ?? '',
+                                      contact_id: picked?.id,
                                       send_error: '',
-                                    })
-                                  }
+                                    });
+                                  }}
                                 >
                                   <option value="">Choose contact…</option>
                                   {active.contacts.map((c) => (
-                                    <option key={c.id} value={c.email}>
+                                    <option key={c.id} value={c.id}>
                                       {c.name}
                                       {c.role ? ` (${c.role})` : ''} — {c.email}
                                     </option>

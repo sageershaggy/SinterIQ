@@ -9,7 +9,7 @@ import { SuggestedHere } from './SuggestedHere';
 import { Chat } from './Chat';
 import type { BriefRequest } from './CompanyBrief';
 import { DayBriefView } from './DayBriefView';
-import { requestKey, type PageContext } from './pageContext';
+import { chatDestination, requestKey, type PageContext } from './pageContext';
 import './AssistantPanel.css';
 
 export function useAssistantOpen(
@@ -143,7 +143,7 @@ function PanelDialog({
   const viewedId = viewAs?.id ?? null;
   const key = requestKey(context, realUser.id, viewedId, null);
   const panel = useRef<HTMLDialogElement>(null);
-  const fromChat = useRef(false);
+  const fromChat = useRef<PageContext | null>(null);
 
   useLayoutEffect(() => {
     const dialog = panel.current!;
@@ -213,7 +213,7 @@ function PanelDialog({
           event.altKey
         )
           return;
-        fromChat.current = true;
+        fromChat.current = chatDestination(link.hash, context);
         if (
           link.hash === window.location.hash &&
           context.company_id === null

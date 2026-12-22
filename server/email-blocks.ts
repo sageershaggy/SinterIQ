@@ -213,16 +213,21 @@ export function currentQualificationContext(db: DB, lead: Lead): CurrentQualific
   };
 }
 
-export function mergeContext(db: DB, lead: Lead, senderName: string): MergeContext {
+export function mergeContext(
+  db: DB,
+  lead: Lead,
+  senderName: string,
+  recipient: Pick<Lead, 'contact_name' | 'contact_role' | 'contact_email'> = lead,
+): MergeContext {
   const signal = latestAcceptedSignal(db, lead.project_id, lead.id);
   const qual = currentQualificationContext(db, lead);
   const mailbox = getProjectMailSettings(db, lead.project_id);
   return {
     company: lead.name,
-    contact_name: lead.contact_name,
-    contact_first_name: lead.contact_name.split(' ')[0] || '',
-    contact_role: lead.contact_role,
-    contact_email: lead.contact_email,
+    contact_name: recipient.contact_name,
+    contact_first_name: recipient.contact_name.split(' ')[0] || '',
+    contact_role: recipient.contact_role,
+    contact_email: recipient.contact_email,
     city: lead.city,
     country: lead.country,
     industry: lead.industry,

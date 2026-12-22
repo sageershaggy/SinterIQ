@@ -187,7 +187,9 @@ export async function generateAgy(
       if (
         !(error instanceof AiUnavailable) ||
         !fallbackCodes.has(error.code) ||
-        ambiguous.has(error)
+        ambiguous.has(error) ||
+        // The job itself ran out of time or was cancelled: report that, start nothing new.
+        ctx.jobToken?.signal.aborted
       )
         throw error;
       checkDispatchJob(ctx);
@@ -205,6 +207,8 @@ const fallbackCodes = new Set<string>([
   'unreachable',
   'busy',
   'agy_failed',
+  // The bridge killed the run at its limit, so it cannot also finish.
+  'timeout',
 ]);
 
 async function runRoute(
@@ -237,7 +241,9 @@ async function runRoute(
   const payload = JSON.stringify({ ...job, lease });
   let reply: Awaited<ReturnType<typeof bridgeRequest>>;
   try {
-    reply = await bridgeRequest('/imt/run', 195000, payload, ctx, undefined, route);
+    // The bridge allows a run 180 s, plus up to 50 s before and 50 s after it to clean up and
+    // recheck sign-in and quota. Giving up sooner would hide a timeout that Codex can take over.
+    reply = await bridgeRequest('/imt/run', 300000, payload, ctx, undefined, route);
   } catch (error) {
     // The job was handed over; without a reply we cannot tell whether it ran.
     if (error instanceof AiUnavailable) ambiguous.add(error);

@@ -1196,13 +1196,19 @@ export function createFunnels(options: {
     followups: string[] | undefined,
     config: SmtpConfig,
     sender: string,
+    contactId: number | null,
     scheduledStart?: number,
   ) {
     const start = scheduledStart ?? clock();
     const funnel = getFunnel(project.id, funnelId);
-    const reason = blockedReason(project, leadId, funnel);
-    if (reason) throw new HttpError(409, reason);
-    const lead = eligible(project, leadId);
+    let lead: Lead;
+    if (contactId !== null) {
+      lead = contactCanJoin(project, leadId, funnel, contactId).person;
+    } else {
+      const reason = blockedReason(project, leadId, funnel);
+      if (reason) throw new HttpError(409, reason);
+      lead = eligible(project, leadId);
+    }
     const recipient = recipientKey(lead.contact_email);
     if (recipientKey(to) !== recipient)
       throw new HttpError(
@@ -1252,7 +1258,7 @@ export function createFunnels(options: {
         previous = time;
       }
     }
-    return { funnel, lead, recipient, schedule: [null, ...times] as Array<number | null> };
+    return { funnel, lead, recipient, contactId, schedule: [null, ...times] as Array<number | null> };
   }
   /** Enrolls the lead with its first message already sent and its follow-ups scheduled. */
   function startCampaign(
@@ -1267,13 +1273,14 @@ export function createFunnels(options: {
       const variant = nextVariant(project.id, plan.funnel);
       db.prepare(
         `INSERT INTO funnel_enrollments
-        (project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,
+        (project_id,funnel_id,lead_id,contact_id,recipient,lead_revision,training_version,account_id,created_by,
          status,next_step,next_send_at,schedule_json,mailbox_id,variant,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)`,
+        VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)`,
       ).run(
         project.id,
         plan.funnel.id,
         plan.lead.id,
+        plan.contactId,
         plan.recipient,
         plan.lead.revision,
         project.active_version,

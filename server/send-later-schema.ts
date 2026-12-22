@@ -52,6 +52,7 @@ export function installSendLaterSchema(db: DB) {
 
   for (const [table, column, definition] of [
     ['scheduled_emails', 'original_scheduled_for', 'INTEGER'],
+    ['scheduled_emails', 'contact_id', 'INTEGER'],
     ['scheduled_emails', 'approval_hash', 'TEXT'],
     ['scheduled_emails', 'revision', 'INTEGER NOT NULL DEFAULT 1'],
     ['scheduled_emails', 'recipient_zone', "TEXT NOT NULL DEFAULT ''"],
@@ -89,15 +90,23 @@ export function installSendLaterSchema(db: DB) {
 }
 
 // Retain delivery history and suppression, but remove scheduled copies of erased data.
-export function eraseScheduledContact(db: DB, projectId: number, leadId: number, email: string) {
-  if (!email.trim()) return;
+export function eraseScheduledContact(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  email: string,
+  contactId: number | null = null,
+) {
+  const address = email.trim().toLowerCase() || null;
+  if (!address && contactId === null) return;
   db.prepare(
-    `UPDATE scheduled_emails SET to_email='',subject='',preview_text='',body='',html='',
+    `UPDATE scheduled_emails SET to_email='',contact_id=NULL,subject='',preview_text='',body='',html='',
   attachment_ids_json='[]',blocked_reason='',revision=revision+1,
   status=CASE WHEN status='SCHEDULED' THEN 'CANCELLED' ELSE status END
-  WHERE project_id=? AND lead_id=? AND lower(trim(to_email))=lower(trim(?))`,
-  ).run(projectId, leadId, email);
+  WHERE project_id=? AND lead_id=? AND (contact_id=? OR lower(trim(to_email))=?)`,
+  ).run(projectId, leadId, contactId, address);
   db.prepare(
-    `DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND lower(trim(json_extract(document_json,'$.to')))=lower(trim(?))`,
-  ).run(projectId, leadId, email);
+    `DELETE FROM email_drafts WHERE project_id=? AND lead_id=?
+     AND (json_extract(document_json,'$.contact_id')=? OR lower(trim(json_extract(document_json,'$.to')))=?)`,
+  ).run(projectId, leadId, contactId, address);
 }

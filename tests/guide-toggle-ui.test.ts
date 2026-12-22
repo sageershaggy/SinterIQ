@@ -825,7 +825,7 @@ test('composer explains disabled sends, fills To from unlocked contacts and dist
   assert.match(textContent(reason()!), /recipient email/);
   const picker = nodes('select').find((n) => textContent(n).includes('Choose a contact'))!;
   assert.equal(textContent(picker), 'Choose a contact Alex · alex@example.com');
-  (picker.props.onChange as Function)({ target: { value: 'alex@example.com' } });
+  (picker.props.onChange as Function)({ target: { value: '1' } });
   assert.equal(nodes('input').find((n) => n.props.type === 'email')?.props.value, 'alex@example.com');
   assert.doesNotMatch(textContent(mounted.getTree()), /Choose a contact/);
   t.mock.timers.tick(450);

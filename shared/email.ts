@@ -57,6 +57,7 @@ export interface CampaignSuggestion {
 /** What the composer saves as a private draft while someone writes. */
 export interface EmailDraftDocument {
   reply_to_message_id?: number;
+  contact_id?: number;
   to: string;
   subject: string;
   preview_text: string;
@@ -82,6 +83,7 @@ export function composerMessage(
   const { to, subject, preview_text, html, reply_to_message_id } = draft;
   return {
     to,
+    contact_id: draft.contact_id,
     subject,
     preview_text,
     html,
