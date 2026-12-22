@@ -1063,3 +1063,27 @@ test('waiting close to the reserve keeps the order and ends as busy, then all sl
   await b.lease().expect(200);
   assert.equal((await b.health()).body.active, 2);
 });
+
+test('a request that gave its slot back goes before its equals, even in a full queue', async () => {
+  const queue = new Queue(1);
+  const { signal } = new AbortController();
+  assert(await queue.acquire('production', signal));
+  const order: string[] = [];
+  const wait = (name: string, ...args: Parameters<Queue['acquire']>) =>
+    queue.acquire(...args).then((ok) => ok && order.push(name));
+  const all = Array.from({ length: 64 }, (_, i) =>
+    i ? wait('bulk', 'production', signal, true) : wait('person', 'production', signal),
+  );
+  all.push(wait('refused', 'production', signal));
+  all.push(wait('sandbox again', 'sandbox', signal, false, 5));
+  all.push(wait('bulk again', 'production', signal, true, 5));
+  all.push(wait('person again', 'production', signal, false, 5));
+  for (let i = 0; i < 67; i++) {
+    queue.release();
+    await Promise.resolve();
+  }
+  await Promise.all(all);
+  assert.deepEqual(order.slice(0, 4), ['person again', 'person', 'bulk again', 'bulk']);
+  assert.equal(order.at(-1), 'sandbox again');
+  assert.equal(order.length, 67);
+});

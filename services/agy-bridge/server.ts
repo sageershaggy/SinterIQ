@@ -512,8 +512,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       const error = immediateRefusal(reserve);
       if (error) return sendError(error);
       const waiting = Date.now();
-      for (;;) {
-        const waited = Date.now() - waiting;
+      for (let waited: number | undefined; ; waited = Date.now() - waiting) {
         const acquired = await queue.acquire(caller, signal, bulk, waited);
         log.queue_ms = Date.now() - waiting;
         if (!acquired) return sendError('busy');
