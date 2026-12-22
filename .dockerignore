@@ -94,6 +94,11 @@ deploy/customer/**
 !deploy/customer/nginx-customer.conf.tpl
 !deploy/customer/nginx-suspended.conf.tpl
 
+# Its test runs in the build stage when Jenkins runs every test itself.
+!deploy/jenkins
+deploy/jenkins/**
+!deploy/jenkins/tested-on-github.mjs
+
 # The classic builder reads this file for the agy image too.
 !deploy/agy
 deploy/agy/**

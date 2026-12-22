@@ -111,6 +111,8 @@ pipeline {
   options {
     timestamps()
     disableConcurrentBuilds()
+    // Restarting at a later stage would skip Verify, and could build a newer commit.
+    disableRestartFromStage()
     buildDiscarder(logRotator(numToKeepStr: '20'))
   }
 
