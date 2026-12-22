@@ -1340,14 +1340,14 @@ export function createApp(options: {
   }
   function pool(limit: number, sameKey: string, atCapacity: string, deadlineMs: number) {
     const busy = new Set<string>();
-    return async function run<T>(key: string, work: () => Promise<T>) {
+    return async function run<T>(key: string, work: () => Promise<T>, ms = deadlineMs) {
       if (busy.has(key)) throw new HttpError(409, sameKey);
       if (busy.size >= limit) throw new HttpError(429, atCapacity);
       busy.add(key);
       const started = Date.now();
       workStages.set(key, { stage: 'start', since: started, done: [] });
       try {
-        return await withDeadline(deadlineMs, work, () => {
+        return await withDeadline(ms, work, () => {
           const held = Math.round((Date.now() - started) / 1000);
           console.error(
             '[pool] Reclaimed a slot held ' + held + 's by ' + key + describeStage(key),
@@ -1355,7 +1355,7 @@ export function createApp(options: {
           throw new HttpError(
             504,
             'This took longer than ' +
-              Math.round(deadlineMs / 60000) +
+              Math.round(ms / 60000) +
               ' minutes and was abandoned so other work can continue. Nothing was saved — please retry.',
           );
         });
@@ -1371,12 +1371,11 @@ export function createApp(options: {
    * them — about one in six — were abandoned at exactly five minutes, counted as failures and
    * left unqualified while the job reported itself finished.
    *
-   * The honest ceiling is the sum of what a lead may legitimately do, and every part of it is
-   * already bounded: up to six model calls at 90 seconds each (website discovery, facts,
-   * opportunity, the person record, the qualification itself and one repair pass) and up to
-   * eight page fetches at 12 seconds. That is about eleven minutes in the worst case, so fifteen
-   * is a ceiling that catches work which has genuinely stopped and never interrupts work that
-   * has not. A lead that reaches it is now put back and tried again rather than written off.
+   * The honest ceiling is the sum of what a lead may legitimately do. Research stops at five
+   * minutes. One AI request can wait 130 seconds for a bridge and 300 for its reply, on agy and
+   * then again on Codex: about 14 minutes. A repair pass on Codex adds about 7, and reading the
+   * website a few more. So a lead gets 30 minutes and everything else keeps 15. Stop still ends
+   * a job without waiting for this. A lead that reaches it is put back once, not written off.
    */
   const single = pool(
     3,
@@ -1384,6 +1383,7 @@ export function createApp(options: {
     'Three analyses are already running. Please retry when one finishes.',
     options.poolDeadlineMs ?? 15 * 60_000,
   );
+  const leadDeadlineMs = options.poolDeadlineMs ?? 30 * 60_000;
   installSendingPolicy(app, { db });
   installDailyProgress(app, { db, clock });
   installMailboxes(app, {
@@ -2906,7 +2906,7 @@ export function createApp(options: {
         if (starter && error instanceof ProviderBusy) releaseCompanyCheck(db, starter);
         throw error;
       }
-    }).catch((error) => {
+    }, leadDeadlineMs).catch((error) => {
       // The pool can abandon a call that never returns. Keep usage from earlier
       // calls immediately. Late reports are counted separately after settlement.
       usage?.settle(false);

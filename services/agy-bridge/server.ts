@@ -498,8 +498,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       else await refresh();
       // Probe and cleanup failures affect future leases, even when this run already ended.
       if (failure === 'timeout' || failure === 'cancelled') return sendError(failure);
-      if (!healthy) return sendError('unreachable');
+      // A finished answer is still returned: refusing it would make the caller run the work again.
       if (!result) {
+        if (!healthy) return sendError('unreachable');
         if (status.auth === 'signed_out') return sendError('signed_out');
         if (failure === 'agy_failed' && blocked(granted.reserve) === 'quota_exhausted')
           return sendError('quota_exhausted');

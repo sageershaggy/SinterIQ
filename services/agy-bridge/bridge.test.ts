@@ -635,8 +635,8 @@ for (const failure of ['quota', 'auth', 'cleanup']) {
         };
       return ok;
     };
-    const reply = await b.run(id).expect(failure === 'cleanup' ? 503 : 200);
-    if (failure === 'cleanup') assert.equal(reply.body.error, 'unreachable');
+    // The finished answer comes back even when cleaning up afterwards fails.
+    await b.run(id).expect(200);
     const result = await waiting;
     assert.equal(
       result.body.error,
