@@ -1,8 +1,7 @@
 // Next best action: shared types for the rule candidates, the saved ranking and the API.
 
 export type NbaRecord =
-  | { type: 'company' | 'sales_lead'; id: number }
-  | { type: 'page'; view: 'today' };
+  { type: 'company' | 'sales_lead'; id: number } | { type: 'page'; view: 'today' };
 
 export const factKeys = [
   'stage',
@@ -80,7 +79,11 @@ const factLabels: Record<FactKey, (value: FactValue) => string | null> = {
         : null,
   overdue_tasks: (v) => v + ' overdue task' + (v === 1 ? '' : 's'),
   call_due: (v) =>
-    typeof v === 'number' ? v + ' call' + (v === 1 ? '' : 's') + ' due' : v ? 'The call time has passed' : null,
+    typeof v === 'number'
+      ? v + ' call' + (v === 1 ? '' : 's') + ' due'
+      : v
+        ? 'The call time has passed'
+        : null,
   later_due: (v) => (v ? 'The revisit date has arrived' : null),
   deal_next_step_days: (v) => 'No activity for ' + v + ' day' + (v === 1 ? '' : 's'),
   deal_stage: (v) => 'Deal is ' + String(v).toLowerCase().replace(/_/g, ' '),

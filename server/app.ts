@@ -82,6 +82,8 @@ import { installResearchLog, recordResearchPass } from './research-log';
 import { installCompose } from './compose';
 import { installTemplateLibrary } from './template-library';
 import { createSendLater } from './send-later';
+import { resolveNbaEngine } from './nba/rank';
+import { startNbaWorker } from './nba/worker';
 import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
@@ -4376,6 +4378,9 @@ export function createApp(options: {
       }
     }, 30_000);
     sendLaterTimer.unref?.();
+    // Next best action: rank changed companies on the project's own route (agy/Codex for
+    // in-house agy projects, the client's key with Assistant on), else rules only.
+    startNbaWorker({ db, clock, engine: (id) => resolveNbaEngine(db, secrets, callAi, id) });
   }
   return {
     app,

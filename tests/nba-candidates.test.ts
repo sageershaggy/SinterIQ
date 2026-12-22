@@ -40,7 +40,14 @@ test('assigned company with a 40-day-old check offers re-check first', async (t)
   // A fresh check is not offered again.
   f.lead(4, 'ASSIGNED');
   f.checkRun(4, daysAgo(5));
-  const fresh = candidatesFor(f.db, f.project(), f.viewer(2), { type: 'company', id: 4 }, at, 'UTC');
+  const fresh = candidatesFor(
+    f.db,
+    f.project(),
+    f.viewer(2),
+    { type: 'company', id: 4 },
+    at,
+    'UTC',
+  );
   assert.ok(!fresh.some((c) => c.id === 'check'));
 });
 
@@ -50,13 +57,27 @@ test('time rules fire on view without a change', async (t) => {
   f.lead(5, 'ASSIGNED');
   f.checkRun(5, daysAgo(40));
   f.task(5, 2, daysAgo(1));
-  const company = candidatesFor(f.db, f.project(), f.viewer(2), { type: 'company', id: 5 }, at, 'UTC');
+  const company = candidatesFor(
+    f.db,
+    f.project(),
+    f.viewer(2),
+    { type: 'company', id: 5 },
+    at,
+    'UTC',
+  );
   assert.equal(company[0].id, 'overdue');
   assert.equal(company[0].urgency, 'overdue');
   assert.equal(company[0].facts.overdue_tasks, 1);
   assert.doesNotMatch(JSON.stringify(company), /Secret task title/);
   // Today: the same overdue task is the first thing, read on view.
-  const today = candidatesFor(f.db, f.project(), f.viewer(2), { type: 'page', view: 'today' }, at, 'UTC');
+  const today = candidatesFor(
+    f.db,
+    f.project(),
+    f.viewer(2),
+    { type: 'page', view: 'today' },
+    at,
+    'UTC',
+  );
   assert.equal(today[0].urgency, 'overdue');
   assert.equal(today[0].facts.overdue_tasks, 1);
   assert.doesNotMatch(JSON.stringify(today), /Secret task title/);
@@ -78,7 +99,14 @@ test('sales lead with proposal idle 14 days offers next step', async (t) => {
     )
     .run(daysAgo(14), daysAgo(14));
   f.db.prepare("UPDATE leads SET sales_next_step='Send pricing' WHERE id=6").run();
-  const list = candidatesFor(f.db, f.project(), f.viewer(3), { type: 'sales_lead', id: 6 }, at, 'UTC');
+  const list = candidatesFor(
+    f.db,
+    f.project(),
+    f.viewer(3),
+    { type: 'sales_lead', id: 6 },
+    at,
+    'UTC',
+  );
   const step = list.find((c) => c.id === 'next_step');
   assert.ok(step, list.map((c) => c.id).join());
   assert.equal(step.facts.deal_next_step_days, 14);
@@ -99,9 +127,14 @@ test('sales role never gets research candidates', async (t) => {
   f.checkRun(2, daysAgo(60));
   f.lead(3, 'QUALIFIED', 3);
   for (const id of [1, 2, 3]) {
-    const ids = candidatesFor(f.db, f.project(), f.viewer(3), { type: 'company', id }, at, 'UTC').map(
-      (c) => c.id,
-    );
+    const ids = candidatesFor(
+      f.db,
+      f.project(),
+      f.viewer(3),
+      { type: 'company', id },
+      at,
+      'UTC',
+    ).map((c) => c.id);
     for (const research of ['check', 'details', 'contact', 'assign', 'sequence', 'draft'])
       assert.ok(!ids.includes(research), id + ': ' + ids.join());
   }
@@ -114,7 +147,14 @@ test('candidates are ordered by urgency, then rule order', async (t) => {
   f.handoff(11, 3);
   f.call(11, daysAgo(1));
   f.task(11, 1, daysAgo(2));
-  const list = candidatesFor(f.db, f.project(), f.viewer(1), { type: 'company', id: 11 }, at, 'UTC');
+  const list = candidatesFor(
+    f.db,
+    f.project(),
+    f.viewer(1),
+    { type: 'company', id: 11 },
+    at,
+    'UTC',
+  );
   const rank = { overdue: 0, due: 1, blocked: 2, opportunity: 3 };
   for (let i = 1; i < list.length; i++)
     assert.ok(rank[list[i - 1].urgency] <= rank[list[i].urgency], list.map((c) => c.id).join());
