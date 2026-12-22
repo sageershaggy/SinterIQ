@@ -1,14 +1,19 @@
 import { TipButton } from '../ui/InfoTip';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeedbackButtons } from '../AssistantQuality';
 import { assistantAccessDenied } from '../../shared/project-ai';
 import { api, ApiError, StreamError, streamPost, type StreamEvent } from '../api';
 import { ActionWithTip, Alert, Spinner } from '../ui';
+import { ChoiceCard } from './ChoiceCard';
+import type { Choice } from '../../server/assistant/followups';
 import { Answer } from './Answer';
 import type { BriefRequest } from './CompanyBrief';
 import { ActionCard, type Action } from './ActionCard';
 import { ThreadList, type Threads } from './ThreadList';
 import { consumeChatLink, keepsConversation, requestKey, type PageContext } from './pageContext';
+import { Composer } from './Composer';
+import { useReportTurn } from './PanelStatus';
+import { UserMessage } from './UserMessage';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
 export type AssistantStatusReason =
@@ -38,6 +43,17 @@ interface Message {
   content: string;
   links: { label: string; href: string }[];
   action?: Action | null;
+  question?: Choice;
+  results?: { label: string }[];
+  retry?: {
+    client_turn_id: string;
+    context: Pick<PageContext, 'view' | 'company_id'>;
+    tz: string;
+    answer?: { question_id: string; option_ids: string[] };
+    retry_action_id?: string;
+  };
+  suggested_request?: string;
+  undo_action_id?: string;
 }
 interface History {
   messages: Message[];
@@ -58,6 +74,14 @@ interface Draft {
 }
 
 export const TOOL_LABELS: Readonly<Record<string, string>> = {
+  ask_user: 'Preparing choices',
+  calls: 'Checking calls',
+  tasks: 'Checking tasks',
+  campaigns: 'Checking campaigns',
+  sequences: 'Checking sequences',
+  inbox: 'Checking the inbox',
+  activity: 'Checking activity',
+  team: 'Checking the team',
   get_company: 'Reading the company',
   get_my_day: 'Checking your day',
   find_companies: 'Searching for companies',
@@ -66,6 +90,16 @@ export const TOOL_LABELS: Readonly<Record<string, string>> = {
   get_campaign_results: 'Checking campaign results',
   get_sequence_results: 'Checking sequence results',
   get_revenue: 'Checking revenue',
+  propose_company_create: 'Preparing a new company',
+  propose_comment: 'Preparing a comment',
+  propose_archive: 'Preparing to archive companies',
+  propose_restore: 'Preparing to restore companies',
+  propose_sales_take: 'Preparing to take a Sales lead',
+  propose_sales_call: 'Preparing a Sales call',
+  propose_sales_call_result: 'Preparing a Sales call result',
+  propose_task_update: 'Preparing task changes',
+  propose_task_reopen: 'Preparing to reopen a task',
+  propose_task_delete: 'Preparing to delete a task',
   propose_task_create: 'Preparing a task',
   propose_task_done: 'Preparing to complete a task',
   propose_company_update: 'Preparing a company update',
@@ -79,6 +113,9 @@ export const TOOL_LABELS: Readonly<Record<string, string>> = {
   propose_later: 'Preparing a Later reminder',
   propose_reopen: 'Preparing to reopen companies',
   propose_sequence: 'Preparing a sequence enrollment',
+  propose_sequence_draft: 'Preparing a sequence draft',
+  propose_campaign_draft: 'Preparing a campaign draft',
+  propose_email_send: 'Preparing an email for review',
   propose_campaign: 'Preparing a campaign change',
   propose_find_companies: 'Preparing company discovery',
   propose_fill_details: 'Preparing company details',
@@ -91,7 +128,7 @@ export function toolStepLabel(tool: string): string {
 export interface LiveStep {
   tool: string;
   label: string;
-  state: 'running' | 'done' | 'cached' | 'refused';
+  state: 'running' | 'done' | 'cached' | 'refused' | 'failed';
 }
 
 export interface LiveTurn {
@@ -115,9 +152,10 @@ export function applyLiveEvent(live: LiveTurn, event: StreamEvent): LiveTurn {
       rawState === 'running' ||
       rawState === 'done' ||
       rawState === 'cached' ||
+      rawState === 'failed' ||
       rawState === 'refused'
         ? rawState
-        : 'done';
+        : 'failed';
     const label = toolStepLabel(tool);
     const steps = [...live.steps];
     if (state === 'running') {
@@ -267,12 +305,17 @@ export async function sendLiveTurn<T extends { thread_id: string; message: unkno
 }
 
 export function LiveTurnView({ live }: { live: LiveTurn }) {
-  const statusText =
-    live.phase === 'reconnecting'
+  const running = live.steps
+    .slice()
+    .reverse()
+    .find((s) => s.state === 'running');
+  const statusText = running
+    ? 'Looking up · ' + running.label
+    : live.phase === 'reconnecting'
       ? 'Connection lost — checking for your answer…'
       : live.phase === 'connecting' || live.phase === 'thinking'
         ? 'Thinking…'
-        : null;
+        : 'Writing…';
   return (
     <div className="assistant-live">
       <p className="assistant-question">{live.question}</p>
@@ -280,16 +323,23 @@ export function LiveTurnView({ live }: { live: LiveTurn }) {
         {live.steps.map((step, i) => (
           <li key={i} className={`assistant-step assistant-step-${step.state}`}>
             <span className="assistant-step-mark" aria-hidden="true">
-              {step.state === 'running' ? '…' : step.state === 'refused' ? '×' : '✓'}
+              {step.state === 'running'
+                ? '…'
+                : step.state === 'refused' || step.state === 'failed'
+                  ? '×'
+                  : '✓'}
             </span>
-            <span>{step.label}</span>
+            <span>
+              {step.label}
+              {step.state === 'failed' ? ' · Failed' : step.state === 'refused' ? ' · Refused' : ''}
+            </span>
             <span className="visually-hidden">
               {step.state === 'running'
                 ? ' (in progress)'
                 : step.state === 'cached'
                   ? ' (reused)'
-                  : step.state === 'refused'
-                    ? ' (skipped)'
+                  : step.state === 'refused' || step.state === 'failed'
+                    ? ''
                     : ' (done)'}
             </span>
           </li>
@@ -346,7 +396,12 @@ export function ChatNotice({
     return (
       <Alert>
         Could not load chat.{' '}
-        <TipButton tip="Try this assistant request again." type="button" className="text-button" onClick={retry}>
+        <TipButton
+          tip="Try this assistant request again."
+          type="button"
+          className="text-button"
+          onClick={retry}
+        >
           Retry
         </TipButton>
       </Alert>
@@ -356,110 +411,17 @@ export function ChatNotice({
       ? 'Chat is unavailable while viewing as someone else.'
       : reason === 'unavailable'
         ? 'AI unavailable right now. Try again in a few minutes.'
-      : reason === 'untested_model'
-        ? 'The assistant is not switched on yet. This model has not passed the Assistant test yet.'
-        : reason === 'wrong_provider'
-          ? 'The assistant is not switched on yet. Assistant chat needs an OpenAI-compatible provider.'
-          : reason === 'no_key'
-            ? 'The assistant is not switched on yet. Add an AI key first.'
-            : 'The assistant is not switched on yet.';
+        : reason === 'untested_model'
+          ? 'The assistant is not switched on yet. This model has not passed the Assistant test yet.'
+          : reason === 'wrong_provider'
+            ? 'The assistant is not switched on yet. Assistant chat needs an OpenAI-compatible provider.'
+            : reason === 'no_key'
+              ? 'The assistant is not switched on yet. Add an AI key first.'
+              : 'The assistant is not switched on yet.';
   return <p className="assistant-note">{message}</p>;
 }
 
-export function Composer({
-  draft,
-  setDraft,
-  questions,
-  waiting,
-  loading,
-  error,
-  send,
-  stop,
-}: Draft & {
-  questions: string[];
-  waiting: boolean;
-  loading?: boolean;
-  error: string;
-  send: () => void;
-  stop?: () => void;
-}) {
-  const box = useRef<HTMLTextAreaElement>(null);
-  return (
-    <form
-      className="assistant-compose"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (draft.trim() && !waiting && !loading) send();
-      }}
-    >
-      {!draft &&
-        questions.map((question) => (
-          <TipButton
-            tip="Place this question in the editor for review."
-            key={question}
-            type="button"
-            className="text-button"
-            onClick={() => {
-              setDraft(question);
-              box.current?.focus();
-            }}
-          >
-            {question}
-          </TipButton>
-        ))}
-      {error && <Alert>{error}</Alert>}
-      <textarea
-        aria-label="Ask IMT"
-        aria-describedby="assistant-privacy"
-        ref={box}
-        rows={3}
-        maxLength={4000}
-        readOnly={waiting}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          // Shift+Enter makes a new line. Enter that picks a suggestion in an input method does not send.
-          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          event.currentTarget.form?.requestSubmit();
-        }}
-      />
-      <div className="assistant-row">
-        {waiting && <Spinner text="Looking…" />}
-        <div className="assistant-compose-actions">
-          {waiting && stop && (
-            <button
-              className="button small"
-              type="button"
-              aria-label="Stop generating answer"
-              onClick={stop}
-            >
-              Stop
-            </button>
-          )}
-          <ActionWithTip id="assistant.send">
-            <button
-              className="button primary small"
-              type="submit"
-              disabled={loading || waiting || !draft.trim()}
-            >
-              Send
-            </button>
-          </ActionWithTip>
-        </div>
-      </div>
-      <p id="assistant-privacy" className="assistant-note">
-        AI can be wrong. Check before you act. What you type, and website quotes that may include
-        names, are sent to the AI provider. Call prep also uses this company’s hand-off and last
-        call note. Reply help uses the latest reply with quotes, signatures and known contact
-        details removed. The AI receives only the number of tasks due. Task titles appear only
-        in the panel. Practice uses only this company’s
-        website quotes and the current practice conversation. Answer lookup uses approved questions,
-        brands and tags.
-      </p>
-    </form>
-  );
-}
+export { Composer } from './Composer';
 
 interface Page {
   suggested?: (ask?: (request: BriefRequest) => void) => ReactNode;
@@ -499,10 +461,19 @@ function Conversation({
   const [busy, setBusy] = useState<'sending' | 'loading' | null>(null);
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [error, setError] = useState('');
+  type Followup = {
+    resume?: Message['retry'];
+    text: string;
+    answer?: { question_id: string; option_ids: string[] };
+    retry_action_id?: string;
+    thread?: string;
+  };
+  const [failed, setFailed] = useState<{ text: string; retry: () => void } | null>(null);
   const pending = useRef<AbortController | null>(null);
   const key = requestKey(context, accountId, null, threadId);
   useLayoutEffect(() => {
     setBusy(null);
+    setFailed(null);
     setLive(null);
     setError('');
     return () => pending.current?.abort();
@@ -525,11 +496,8 @@ function Conversation({
     if (!signal.aborted) setBusy(null);
   }
 
-  const onAction = useCallback((action: Action) => {
-    setHistory((current) => updateCard(current, action));
-  }, []);
-
   function show(id: string | null, page: History | ((current: History) => History)) {
+    setFailed(null);
     setChanges(null);
     setThreadId(id);
     setHistory(page);
@@ -545,19 +513,41 @@ function Conversation({
     setBusy(null);
   }
 
-  function send(request?: BriefRequest) {
+  function updateAction(action: Action) {
+    setHistory((h) => updateCard(h, action));
+    setChanges(
+      (c) => c && { ...c, actions: c.actions.map((a) => (a.id === action.id ? action : a)) },
+    );
+  }
+  const cardProps = {
+    base,
+    onChanged,
+    onUpdate: updateAction,
+    busy: !!busy,
+    onRetry: (action: Action) =>
+      send(undefined, {
+        text: 'Try again',
+        retry_action_id: action.id,
+        thread: action.retry_thread_id,
+      }),
+  };
+  function send(request?: BriefRequest, follow?: Followup, retryId?: string) {
     if (busy) return;
     const { view } = context;
     const company_id = request?.company_id ?? context.company_id;
-    const text = request?.text ?? draft;
+    const text = follow?.text ?? request?.text ?? draft;
+    const target = request ? null : (follow?.thread ?? threadId);
     if (!text.trim()) return;
     const clientTurnId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      retryId ??
+      (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
     const controller = new AbortController();
     pending.current = controller;
     const { signal } = controller;
+    setFailed(null);
+    const fresh = target !== threadId || !!request;
     setChanges(null);
     setList(null);
     setBusy('sending');
@@ -565,26 +555,43 @@ function Conversation({
     setLive({
       clientTurnId,
       question: text,
-      freshThread: Boolean(request),
+      freshThread: fresh,
       phase: 'connecting',
       steps: [],
       provisional: '',
     });
 
-    const commit = ({ thread_id, message }: { thread_id: string; message: Message }) => {
+    const commit = async ({ thread_id, message }: { thread_id: string; message: Message }) => {
       const person: Message = { author: 'person', content: text, links: [] };
-      show(thread_id, (current) => ({
-        next_before: request ? null : current.next_before,
-        messages: [...(request ? [] : current.messages), person, message],
-      }));
-      if (!request) setDraft('');
+      if (follow?.retry_action_id && fresh) {
+        await settleChat(
+          signal,
+          api<History>(base + '/threads/' + thread_id, { signal }),
+          (page) => show(thread_id, page),
+          (error) => {
+            show(thread_id, { messages: [person, message], next_before: null });
+            setError(error);
+          },
+        );
+      } else {
+        setThreadId(thread_id);
+        setHistory((h) =>
+          fresh
+            ? { messages: [person, message], next_before: null }
+            : { ...h, messages: [...h.messages, ...(follow?.resume ? [] : [person]), message] },
+        );
+      }
+      setLive(null);
+      if (!request && !follow) setDraft('');
     };
 
     const payload = {
-      thread_id: request ? null : threadId,
+      thread_id: target,
+      answer: follow?.resume?.answer ?? follow?.answer,
+      retry_action_id: follow?.resume?.retry_action_id ?? follow?.retry_action_id,
       text,
-      context: { view, company_id },
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      context: follow?.resume?.context ?? { view, company_id },
+      tz: follow?.resume?.tz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       client_turn_id: clientTurnId,
     };
 
@@ -605,10 +612,13 @@ function Conversation({
         );
         if (signal.aborted || outcome.status === 'aborted') return;
         if (outcome.status === 'done') {
-          commit(outcome.data);
+          await commit(outcome.data);
         } else {
           setLive(null);
-          setError(outcome.error);
+          if (outcome.status === 'error') {
+            setFailed({ text, retry: () => send(request, follow, clientTurnId) });
+            if (!/could not answer|ask again/i.test(outcome.error)) setError(outcome.error);
+          } else setError(outcome.error);
         }
       } finally {
         if (!signal.aborted) {
@@ -669,6 +679,9 @@ function Conversation({
 
   const { messages, next_before } = history;
   shown.current = messages;
+  useReportTurn(notice ? null : { busy, live, historyOpen: !!list }, () =>
+    list ? setList(null) : listThreads(),
+  );
   if (notice)
     return (
       <>
@@ -684,23 +697,20 @@ function Conversation({
       <section className="assistant-chat" aria-label="Ask IMT">
         <div className="assistant-row">
           <h2>Ask IMT</h2>
-          <ActionWithTip id="assistant.threads">
-            <button
-              type="button"
-              className="text-button"
-              disabled={!!busy}
-              aria-expanded={!!list}
-              onClick={() => (list ? setList(null) : listThreads())}
-            >
-              Conversations
-            </button>
-          </ActionWithTip>
           <ActionWithTip id="assistant.new_chat">
             <button
               type="button"
               className="text-button"
               disabled={!!busy}
-              onClick={() => show(null, { messages: [], next_before: null })}
+              onClick={() => {
+                const reset = () => {
+                  setDraft('');
+                  show(null, { messages: [], next_before: null });
+                };
+                if (threadId)
+                  void run('/threads/' + threadId + '/state', { method: 'DELETE' }, reset);
+                else reset();
+              }}
             >
               New
             </button>
@@ -725,7 +735,7 @@ function Conversation({
           <section aria-label="Proposed changes">
             {!changes.actions.length && <p>No proposed changes yet.</p>}
             {changes.actions.map((action) => (
-              <ActionCard key={action.id} action={action} base={base} onChanged={onChanged} onAction={onAction} />
+              <ActionCard key={action.id} action={action} {...cardProps} />
             ))}
             {changes.next_before && (
               <button
@@ -756,21 +766,87 @@ function Conversation({
           <div role="log" aria-label="Messages">
             {(!live?.freshThread ? messages : []).map((message, i) =>
               message.author === 'person' ? (
-                <p key={i} className="assistant-question">
-                  {message.content}
-                </p>
+                <UserMessage key={i} content={message.content} setDraft={setDraft} disabled={!!busy}>
+                  {message === last && message.retry && !failed && !live && (
+                    <>
+                      That didn't go through.{' '}
+                      <button
+                        type="button"
+                        className="text-button"
+                        disabled={!!busy}
+                        onClick={() =>
+                          send(
+                            undefined,
+                            { text: message.content, resume: message.retry },
+                            message.retry!.client_turn_id,
+                          )
+                        }
+                      >
+                        Retry
+                      </button>
+                    </>
+                  )}
+                </UserMessage>
               ) : (
                 <div
                   key={message.action?.id ?? i}
                   ref={!live && i === messages.length - 1 ? latest : null}
                 >
-                  <Answer {...message} />
+                  {message.question && message === last ? (
+                    <ChoiceCard
+                      question={message.question}
+                      disabled={!!busy}
+                      onAnswer={(ids) => {
+                        const q = message.question!;
+                        send(undefined, {
+                          text: q.options
+                            .filter((o) => ids.includes(o.id))
+                            .map((o) => o.label)
+                            .join(', ')
+                            .slice(0, 4000),
+                          answer: { question_id: q.question_id, option_ids: ids },
+                        });
+                      }}
+                    />
+                  ) : (
+                    <Answer {...message} />
+                  )}
+                  {!!message.results?.length && !message.question && (
+                    <ol>
+                      {message.results.map((r, i) => (
+                        <li key={i}>{r.label}</li>
+                      ))}
+                    </ol>
+                  )}
+                  {message.suggested_request && message === last && (
+                    <button
+                      className="button small"
+                      type="button"
+                      disabled={!!busy}
+                      onClick={() => send(undefined, { text: message.suggested_request! })}
+                    >
+                      Prepare: {message.suggested_request}
+                    </button>
+                  )}
+                  {message.undo_action_id && message === last && (
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() =>
+                        document.getElementById('proposal-' + message.undo_action_id)?.focus()
+                      }
+                    >
+                      Show Undo
+                    </button>
+                  )}
                   {message.author === 'assistant' && typeof message.id === 'number' && (
                     <FeedbackButtons projectId={context.project_id} messageId={message.id} />
                   )}
                   {message.action &&
                     (canAssign || message.action.change || message.action.company) && (
-                      <ActionCard action={message.action} base={base} onChanged={onChanged} onAction={onAction} />
+                      <div tabIndex={-1} id={'proposal-' + message.action.id}>
+                        <ActionCard action={message.action} {...cardProps} />
+                      </div>
                     )}
                 </div>
               ),
@@ -825,6 +901,15 @@ function Conversation({
             {sales && <p>Sales can only use a prepared video reply.</p>}
           </details>
         )}
+        {failed && (
+          <Alert>
+            <strong>That didn't go through</strong>
+            <p>{failed.text}</p>
+            <button type="button" className="button small" disabled={!!busy} onClick={failed.retry}>
+              Retry
+            </button>
+          </Alert>
+        )}
         <Composer
           draft={draft}
           setDraft={setDraft}
@@ -832,7 +917,7 @@ function Conversation({
           waiting={busy === 'sending'}
           loading={busy === 'loading'}
           error={error}
-          send={send}
+          send={() => send()}
           stop={stop}
         />
       </section>

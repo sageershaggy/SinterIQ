@@ -228,7 +228,7 @@ test('links store targets only and resolve current names only for the original c
   assert.deepEqual((await read()).links, []);
 });
 
-test('history stops at a config change, masks only assistant text and stays in the project', (t) => {
+test('history stops at a config change, masks addresses on both sides and stays in the project', (t) => {
   const { db, thread, message } = fixture(t);
   const id = thread();
   message(id, 'old A');
@@ -237,7 +237,7 @@ test('history stops at a config change, masks only assistant text and stays in t
   message(id, 'reply@example.org', 'assistant');
   const ref = { id, project_id: 1 };
   assert.deepEqual(historyFor(db, ref, 'A', 0), [
-    { role: 'user', content: 'typed@example.org' },
+    { role: 'user', content: '[hidden email]' },
     { role: 'assistant', content: '[redacted]', tool_calls: [] },
   ]);
   assert.deepEqual(historyFor(db, ref, 'B', 0), []);

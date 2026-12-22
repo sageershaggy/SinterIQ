@@ -280,10 +280,17 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'POST', path: '/assistant/actions/:id/cancel', pattern: /^\/assistant\/actions\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/cancel$/i },
   { method: 'GET', path: '/assistant/brief', pattern: /^\/assistant\/brief$/i },
   { method: 'GET', path: '/assistant/suggestions', pattern: /^\/assistant\/suggestions$/i },
+  { method: 'GET', path: '/nba', pattern: /^\/nba$/i },
+  { method: 'POST', path: '/nba/dismiss', pattern: /^\/nba\/dismiss$/i },
   { method: 'GET', path: '/assistant/status', pattern: /^\/assistant\/status$/i },
   { method: 'GET', path: '/assistant/threads', pattern: /^\/assistant\/threads$/i },
   { method: 'GET', path: '/assistant/threads/:id', pattern: threadPath },
   { method: 'DELETE', path: '/assistant/threads/:id', pattern: threadPath },
+  {
+    method: 'DELETE',
+    path: '/assistant/threads/:id/state',
+    pattern: new RegExp(threadPath.source.slice(0, -1) + '/state$', 'i'),
+  },
   { method: 'GET', path: '/assistant/turns/:clientTurnId', pattern: /^\/assistant\/turns\/[A-Za-z0-9-]{8,64}$/ },
   { method: 'POST', path: '/assistant/messages', pattern: /^\/assistant\/messages$/i },
   {

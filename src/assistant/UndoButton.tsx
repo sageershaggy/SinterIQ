@@ -17,7 +17,7 @@ export function UndoButton({
   }, [until]);
   if (!until || expired === until || until <= Date.now()) return null;
   return (
-    <button type="button" className="button secondary small" disabled={disabled} onClick={onUndo}>
+    <button type="button" className="button secondary small assistant-undo" disabled={disabled} onClick={onUndo}>
       Undo
     </button>
   );

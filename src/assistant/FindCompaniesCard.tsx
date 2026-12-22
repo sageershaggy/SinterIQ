@@ -1,11 +1,11 @@
 import { closedCompanyRun } from '../../shared/assistant';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { publicUrl } from '../../shared/public-url';
 import { formatUsd } from '../../shared/ai-cost';
 import { api, json } from '../api';
 import { isActionExpiry } from './actionExpiry';
 import { ActionWithTip, Alert } from '../ui';
-import type { Action, CardProps } from './ActionCard';
+import type { Action } from './ActionCard';
 
 export function companyStageRank(action: Action): number {
   if (action.status === 'processing') return 1;
@@ -91,8 +91,17 @@ function Source({ url }: { url: string }) {
   );
 }
 
-export function FindCompaniesCard({ action, base, onChanged, onAction }: CardProps) {
-  const [saved, setSaved] = useState<Action>();
+export function FindCompaniesCard({
+  action,
+  base,
+  onChanged,
+  onUpdate,
+}: import('./ActionCard').ActionProps) {
+  const [saved, setLocal] = useState<Action>();
+  function setSaved(next: Action) {
+    setLocal(next);
+    onUpdate?.(next);
+  }
   const [error, setError] = useState<{ rank: number; message: string } | null>(null);
   const [pollError, setPollError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,9 +110,6 @@ export function FindCompaniesCard({ action, base, onChanged, onAction }: CardPro
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
   const current = pickCompanyAction(action, saved);
-  useLayoutEffect(() => {
-    if (current !== action) onAction?.(current);
-  }, [current, action, onAction]);
   const rank = companyStageRank(current);
   const c = current.company!;
   const waiting = current.status === 'waiting';
@@ -180,11 +186,18 @@ export function FindCompaniesCard({ action, base, onChanged, onAction }: CardPro
         setSaved({
           ...current,
           status: 'failed',
+          failure_code: /expired/i.test(message)
+            ? 'expired'
+            : /limit|budget/i.test(message)
+              ? 'limit'
+              : /changed/i.test(message)
+                ? 'stale'
+                : 'provider_error',
           company: current.company ? { ...current.company, failure: message } : current.company,
         });
       } else {
         setError({ rank, message });
-        if (processing) {
+        if (processing || verb === 'confirm') {
           try {
             const latest = await refreshCompanyAction(base, action.id);
             if (latest.status !== 'processing') {

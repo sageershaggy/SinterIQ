@@ -26,7 +26,10 @@ export function call(name: string, args: object = {}) {
 }
 
 // Script the model only. Session checks, skill selection, dispatch, cards and audit use the app.
-export function toolFixture(t: TestContext) {
+export function toolFixture(
+  t: TestContext,
+  generate?: Parameters<typeof createApp>[0]['generate'],
+) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-tools-'));
   const previous = process.env.ASSISTANT_TOOLS;
   delete process.env.ASSISTANT_TOOLS;
@@ -36,14 +39,22 @@ export function toolFixture(t: TestContext) {
   const script: { passes: ReturnType<typeof call>[][]; beforeReply?: (pass: number) => void } = {
     passes: [],
   };
-  const { db, app } = createApp({
+  let now = Date.parse(at);
+  const sent: string[] = [];
+  const { db, app, sendLater } = createApp({
+    sendMail: async (_, msg) => {
+      msg.beforeSend?.();
+      sent.push(msg.subject);
+    },
     dataDir,
+    generate,
     runJobs: false,
-    clock: () => Date.parse(at),
+    clock: () => now,
     assistantConfig: () => config,
     converse: async (_, input) => {
       const pass = inputs.length;
-      inputs.push(structuredClone(input));
+      const { onDelta, signal, ...serializable } = input;
+      inputs.push(structuredClone(serializable));
       script.beforeReply?.(pass);
       const calls = script.passes[pass] ?? [];
       return {
@@ -117,5 +128,19 @@ export function toolFixture(t: TestContext) {
       .at(-1)!
       .messages.filter((m) => m.role === 'tool')
       .map((m) => JSON.parse(m.content));
-  return { db, app, inputs, script, send, results, settle, headers };
+  return {
+    db,
+    app,
+    sent,
+    sendLater,
+    advance: (ms: number) => {
+      now += ms;
+    },
+    inputs,
+    script,
+    send,
+    results,
+    settle,
+    headers,
+  };
 }

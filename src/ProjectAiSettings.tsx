@@ -36,6 +36,7 @@ import { roleLabels } from '../shared/roles';
 import type { Project } from '../shared/types';
 import { api, ApiError, json } from './api';
 import { ActionWithTip, Alert, Badge, InfoTip, PageHelp, Spinner, TipButton } from './ui';
+import { NbaLimitSetting } from './NbaLimitSettings';
 import './ProjectAiSettings.css';
 
 const notACredential = {
@@ -1051,6 +1052,11 @@ export function ProjectAiSettingsView({
             )}
 
             {data.in_house && assistantMembers}
+            <NbaLimitSetting
+              key={'nba:' + data.ai_uid}
+              projectId={data.project_id}
+              disabled={formDisabled}
+            />
             {data.agy_granted && (
               <div className="project-ai-block">
                 <h3>agy quota reserve</h3>

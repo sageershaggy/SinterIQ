@@ -1,5 +1,17 @@
+import { salesState } from './sales-cards';
+import { cardValue, intentText } from './card-input';
+import { salesCallResults } from '../../shared/sales';
+import { callRefusal } from './intent';
+import {
+  selectionFilter,
+  describeSelection,
+  resolveSelection,
+  filterRefusal,
+  laterDatePattern,
+} from './selection';
+import { stageLabels } from '../../shared/stages';
 import { callOutcomes } from '../../shared/calls';
-import { planChange, type ChangeContext } from './changes';
+import { sequenceDraftSchema, planChange, type ChangeContext } from './changes';
 import { z } from 'zod';
 import {
   calendarDayInTimeZone,
@@ -14,8 +26,10 @@ import { latestCallSql } from '../calls';
 import type { DB } from '../database';
 import { leadOrder } from '../lead-filters';
 import { getLead, leadFilter, leadQuerySchema } from '../lead-query';
+import { sendEnabled } from './guard';
+import { CampaignDraftError } from '../campaigns';
 import { HttpError } from '../validation';
-import { editableTask } from '../tasks';
+import { editableTask, listDueTasks } from '../tasks';
 import { companyTool } from './company-actions';
 import { companyFields } from './company-update';
 import { bulkError, proposeAssign, type Plan } from './actions';
@@ -26,15 +40,19 @@ import { readDayQueues, type QueueHead } from './queues';
 import type { Skill } from './skills';
 import type { LinkTarget, ToolSpec } from './types';
 import {
+  selectionIntent,
+  asksForWholeQueue,
   asksForResearch,
   asksForSearch,
   campaignRefusal,
   namedSequenceRefusal,
   operationRefusal,
   taskRefusal,
+  typedCompanyIds,
   scopeRefusal,
   sequenceRefusal,
 } from './intent';
+import { askInput, makeChoice, type Choice, type Entity, type Row } from './followups';
 import { areas } from './tools/areas';
 import { areaSpec, runArea } from './tools/registry';
 
@@ -45,20 +63,31 @@ export interface ToolContext {
   companyId: number | null;
   /** What the person typed this time. */
   text: string;
+  /**
+   * Only for the verb checks (operation, and which paid action was asked for) of a server-built
+   * offer: the person's text plus the offer wording. Scope and target checks always read `text`.
+   */
+  operationText?: string;
   tz: string;
   clock: () => number;
   funnels?: ChangeContext['funnels'];
+  previewEmail?: ChangeContext['previewEmail'];
   companyOps?: { model: string; key: string; discovery: import('./find-companies').Discovery };
   ownerLabels?: Map<number, string>;
   /** Companies IMT linked in this turn or recent answers; proposals may reach only these. */
   seenIds?: ReadonlySet<number>;
   foundIds?: ReadonlySet<number>;
+  results?: Row[];
+  boundCompanies?: number[];
 }
 
 export interface Result {
   content: string;
   links: LinkTarget[];
   plan?: Plan;
+  question?: Choice;
+  entities?: Entity[];
+  intentOnly?: boolean;
 }
 
 export function refuse(error: string): Result {
@@ -248,15 +277,22 @@ function getCompany(ctx: ToolContext, args: { company_id?: number }): Result {
     throw error;
   }
   const company = safeCompany(db, project, user, lead);
+  const state =
+    !lead.archived_at && user.role !== 'researcher' ? salesState(db, project.id, id) : undefined;
+  const booking =
+    state?.call && (user.role === 'admin' || state.owner?.owner_id === user.id)
+      ? { call_id: state.call.id, scheduled_at: state.call.scheduled_at }
+      : undefined;
   const check = company.check;
   return bounded(
     check?.rules ?? [],
-    (rules) => ({ ...company, check: check && { ...check, rules } }),
+    (rules) => ({ ...company, booking, check: check && { ...check, rules } }),
     () => [link(lead)],
   );
 }
 
 const assignment = z.strictObject({
+  filter: selectionFilter.optional(),
   to: z.enum(['sales', 'bda']),
   company_ids: z.array(z.int().positive()).max(50).optional(),
   all_unassigned: z.boolean().optional(),
@@ -327,6 +363,41 @@ function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): 
   if (person && !typed(ctx.text, person))
     return refuse('Use a name only when the person typed it in this message.');
   // Models send an empty list beside all_unassigned. Alone it means nothing was found.
+  if (selectionIntent(ctx.text, true) && !args.filter && !all_unassigned)
+    return refuse('Use a filter for a group of companies.');
+  if (args.filter || all_unassigned) {
+    if (!selectionIntent(ctx.text, true) || args.company_ids?.length)
+      return refuse(
+        'Use the whole queue only for an explicit request for all unassigned companies.',
+      );
+    const filter = { assigned: 'none' as const, ...args.filter };
+    if (!asksForWholeQueue(ctx.text) && !filter.country && !filter.industry)
+      return refuse('Use a country or industry filter for this group.');
+    const source = ctx.text.trim().replace(/[.!?]+$/, '');
+    // The existing BDA queue is exactly New and unassigned.
+    const queueWords =
+      !args.filter && args.to === 'bda'
+        ? source
+            .replace(/\bnobody is working on the new companies\.?\s*/i, 'unassigned ')
+            .replace(/\bnew companies\b/i, 'unassigned companies')
+            .replace(/\bthem\b/i, 'companies')
+        : source;
+    const refusal = filterRefusal(queueWords, filter, person);
+    if (refusal) return refuse(refusal);
+    if (args.filter) {
+      const { ids, total } = resolveSelection(ctx, filter, args.to);
+      if (!ids.length) return refuse('No matching companies.');
+      const plan = proposeAssign(db, project, { kind: args.to, company_ids: ids, person }, clock);
+      if ('error' in plan) return refuse(plan.error);
+      plan.selection = describeSelection(filter, total);
+      plan.left_out = total - ids.length;
+      return {
+        plan,
+        links: [],
+        content: JSON.stringify({ ready: true, companies: ids.length, left_out: plan.left_out }),
+      };
+    }
+  }
   const ids = args.company_ids?.length || !all_unassigned ? args.company_ids : undefined;
   const company_ids = ids ?? (all_unassigned || companyId === null ? undefined : [companyId]);
   const outOfScope = scopeRefusal(intentOf(ctx), company_ids ?? [], {
@@ -385,6 +456,21 @@ function proposal(
         return refuse('Use the task number the person gave.');
       companies = task.lead_id === null ? [] : [task.lead_id];
     }
+    if (
+      request.kind === 'task_update' ||
+      request.kind === 'task_reopen' ||
+      request.kind === 'task_delete'
+    ) {
+      const named = typedCompanyIds(ctx.text);
+      companies = [];
+      for (const id of ids) {
+        const task = editableTask(ctx.db, ctx.project.id, id, ctx.user);
+        if (named.size && (task.lead_id === null || !named.has(task.lead_id)))
+          return refuse('Task unavailable.');
+      }
+    }
+    // A server-resolved group has already passed selectionIntent and filterRefusal.
+    if (request.selection) companies = [];
     const outOfScope = scopeRefusal(intentOf(ctx), companies);
     if (outOfScope) return refuse(outOfScope);
     const plan = planChange(ctx, request, request.kind === 'task_done' ? [request.task_id] : ids);
@@ -398,6 +484,7 @@ function proposal(
       }),
     };
   } catch (error) {
+    if (error instanceof CampaignDraftError) return refuse(error.message);
     if (error instanceof HttpError)
       return refuse(
         'This change is not allowed or the record is unavailable. Check the company, ownership and stage.',
@@ -405,9 +492,37 @@ function proposal(
     throw error;
   }
 }
+function moveProposal(
+  ctx: ToolContext,
+  companyId: number | undefined,
+  filter: z.infer<typeof selectionFilter> | undefined,
+  request: Extract<Parameters<typeof planChange>[1], { kind: 'stage' | 'later' }>,
+) {
+  if (!filter) {
+    if (selectionIntent(ctx.text, false)) return refuse('Use a filter for a group of companies.');
+    return proposal(ctx, request, target(ctx, companyId));
+  }
+  if (companyId || !Object.keys(filter).length || !selectionIntent(ctx.text, false))
+    return refuse('Ask explicitly for a filtered group.');
+  const destination = request.kind === 'stage' ? stageLabels[request.to] : 'Later';
+  const match = new RegExp('\\b(?:to|as|for) ' + destination + '\\b', 'i').exec(ctx.text);
+  if (!match) return refuse('Name the destination stage.');
+  let tail = ctx.text.slice(match.index + match[0].length);
+  if (request.kind === 'later' && request.later_on)
+    tail = tail.replace(laterDatePattern(ctx, request.later_on), ' ');
+  if (/^\s*until\b/i.test(tail)) return refuse('Use the Later date given with the filter.');
+  const refusal = filterRefusal(ctx.text.slice(0, match.index) + ' ' + tail, filter);
+  if (refusal) return refuse(refusal);
+  const { ids, total } = resolveSelection(ctx, filter);
+  if (!ids.length) return refuse('No matching companies.');
+  return proposal(ctx, { ...request, selection: describeSelection(filter, total) }, ids);
+}
+
 function intentOf(ctx: ToolContext) {
   return {
-    text: ctx.text,
+    text: ctx.boundCompanies?.length
+      ? 'companies ' + ctx.boundCompanies.join(', ')
+      : intentText(ctx.text),
     companyId: ctx.companyId,
     seenIds: ctx.seenIds ?? new Set<number>(),
     foundIds: ctx.foundIds,
@@ -430,7 +545,165 @@ const enrollment = {
   sequence_id: z.int().positive(),
   enrollment_id: z.int().positive().optional(),
 };
+const taskId = z.int().positive();
 const tools = {
+  ask_user: tool(
+    'Ask one short question, then stop. Give 2-6 options with unique id and label. Use entity_id only for an item in the latest returned list. Set multi for multiple selections.',
+    askInput,
+    (ctx, args) => {
+      const question = makeChoice(args, ctx.results ?? []);
+      return question
+        ? { question, links: [], content: '{"asked":true}' }
+        : refuse('Choose distinct available options.');
+    },
+  ),
+  propose_task_update: tool(
+    'Edit tasks by typed task_id or task_ids. For "my overdue tasks" omit both IDs. Use ISO with zone or YYYY-MM-DD for due_at.',
+    z.strictObject({
+      task_id: taskId.optional(),
+      task_ids: z.array(taskId).min(1).max(50).optional(),
+      due_at: z.union([z.iso.date(), z.iso.datetime({ offset: true })]).optional(),
+      title: z.string().trim().min(1).max(160).optional(),
+    }),
+    (ctx, { task_id, task_ids, due_at, title }) => {
+      if (title) title = cardValue(ctx.text, title, '[task title]');
+      if (
+        (title && title.length > 160) ||
+        (!title && !due_at) ||
+        (title && !ctx.text.includes(title)) ||
+        (task_id && task_ids)
+      )
+        return refuse('Use only changes requested in this message.');
+      if (due_at?.length === 10) {
+        const [y, m, d] = due_at.split('-').map(Number);
+        due_at = dayStartIsoInTimeZone(y, m, d, parseTimeZone(ctx.tz) ?? UTC_TIME_ZONE, 0);
+      }
+      let ids = task_id ? [task_id] : task_ids;
+      let total: number | undefined;
+      if (/\bmy overdue tasks\b/i.test(ctx.text)) {
+        if (
+          ids?.length ||
+          title ||
+          !due_at ||
+          typedCompanyIds(ctx.text).size ||
+          !/\bmy overdue tasks (?:to|until|for) (?:next )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today|\d{4}-\d{2}-\d{2})[.!]?$/i.test(
+            ctx.text,
+          )
+        )
+          return refuse('Ask for a date for your overdue tasks only.');
+        ids = listDueTasks(
+          ctx.db,
+          ctx.project.id,
+          ctx.user.id,
+          ctx.clock(),
+          (n) => {
+            total = n;
+          },
+          new Date(ctx.clock()).toISOString(),
+        ).map((t) => t.id);
+      } else if (!ids || ids.some((id) => taskRefusal(ctx.text, id)))
+        return refuse('Use the task numbers the person gave.');
+      return proposal(ctx, { kind: 'task_update', due_at, title, total }, ids);
+    },
+  ),
+  propose_task_reopen: tool(
+    'Reopen a completed task by typed number.',
+    z.strictObject({ task_id: taskId }),
+    (ctx, { task_id }) => {
+      const reason = taskRefusal(ctx.text, task_id);
+      return reason ? refuse(reason) : proposal(ctx, { kind: 'task_reopen' }, [task_id]);
+    },
+  ),
+  propose_task_delete: tool(
+    'Permanently delete one task by typed number.',
+    z.strictObject({ task_id: taskId }),
+    (ctx, { task_id }) => {
+      const reason = taskRefusal(ctx.text, task_id);
+      return reason ? refuse(reason) : proposal(ctx, { kind: 'task_delete' }, [task_id]);
+    },
+  ),
+  propose_sales_take: tool(
+    'Take an unowned Sales hand-off for yourself. Only Sales can take it.',
+    z.strictObject(one),
+    (ctx, { company_id }) => proposal(ctx, { kind: 'sales_take' }, target(ctx, company_id)),
+    ['admin', 'sales'],
+  ),
+  propose_sales_call: tool(
+    'Book a Sales call at starts_at with time zone. Use get_company to find the booking call_id and include it to reschedule.',
+    z.strictObject({
+      ...one,
+      starts_at: z.iso.datetime({ offset: true }),
+      call_id: z.int().positive().optional(),
+    }),
+    (ctx, { company_id, call_id, starts_at }) => {
+      const refusal = callRefusal(ctx.text, call_id);
+      if (refusal) return refuse(refusal);
+      return proposal(
+        ctx,
+        call_id
+          ? { kind: 'reschedule_call', starts_at, call_id }
+          : { kind: 'schedule_call', starts_at },
+        target(ctx, company_id),
+      );
+    },
+    ['admin', 'sales'],
+  ),
+  propose_sales_call_result: tool(
+    'Record the result of a booked Sales call. Get the booking call_id from get_company. Additional details are entered privately on the card.',
+    z.strictObject({
+      ...one,
+      call_id: z.int().positive(),
+      result: z.enum(salesCallResults),
+      note: z.string().max(4000).optional(),
+    }),
+    (ctx, { company_id, ...args }) => {
+      const refusal = callRefusal(ctx.text, args.call_id);
+      if (refusal) return refuse(refusal);
+      if (args.note) {
+        args.note = cardValue(ctx.text, args.note, '[call note]');
+        if (args.note.length > 4000 || !ctx.text.includes(args.note))
+          return refuse('Use only a note from this message.');
+      }
+      return proposal(ctx, { kind: 'booked_result', ...args }, target(ctx, company_id));
+    },
+    ['admin', 'sales'],
+  ),
+  propose_company_create: tool(
+    'Add a company named in this message. No contact details.',
+    z.strictObject({
+      name: z.string().trim().min(1).max(200),
+      website: z.string().max(500).optional(),
+      country: z.string().max(120).optional(),
+      industry: z.string().max(200).optional(),
+      size: z.string().max(60).optional(),
+    }),
+    (ctx, args) =>
+      typed(ctx.text, args.name)
+        ? proposal(ctx, { kind: 'company_create', ...args })
+        : refuse('Use the company name the person typed.'),
+  ),
+  propose_comment: tool(
+    'Add a team comment. Copy the exact comment from this message.',
+    z.strictObject({ ...one, text: z.string().min(1).max(2000) }),
+    (ctx, { company_id, text }) => {
+      text = cardValue(ctx.text, text, '[comment]');
+      return text.length <= 2000 && text.trim() && ctx.text.includes(text)
+        ? proposal(ctx, { kind: 'comment', text }, target(ctx, company_id))
+        : refuse('Use the exact comment from this message.');
+    },
+  ),
+  propose_archive: tool(
+    'Archive these companies and stop active sequences.',
+    z.strictObject(many),
+    (ctx, { company_ids }) => proposal(ctx, { kind: 'archive' }, company_ids),
+    ['admin', 'researcher'],
+  ),
+  propose_restore: tool(
+    'Restore archived companies by number.',
+    z.strictObject(many),
+    (ctx, { company_ids }) => proposal(ctx, { kind: 'restore' }, company_ids),
+    ['admin', 'researcher'],
+  ),
   propose_task_create: tool(
     'Create your task for one company. Copy the title from this message. Optional due_at is an ISO timestamp with zone or YYYY-MM-DD.',
     z.strictObject({
@@ -444,7 +717,8 @@ const tools = {
         .optional(),
     }),
     (ctx, { company_id, title, due_at }) => {
-      if (!ctx.text.toLowerCase().includes(title.toLowerCase()))
+      title = cardValue(ctx.text, title, '[task title]');
+      if (title.length > 160 || !ctx.text.toLowerCase().includes(title.toLowerCase()))
         return refuse('Use only a task title from this message.');
       if (due_at?.length === 10) {
         const [y, m, d] = due_at.split('-').map(Number);
@@ -517,16 +791,25 @@ const tools = {
       proposal(ctx, { kind: 'next_step', step }, target(ctx, company_id)),
   ),
   propose_stage: tool(
-    'Prepare an allowed stage move. Never use it for Call booked, Won or Lost: those are set on Sales leads, so do not call this tool for them; just say so. Use propose_later for Later.',
-    z.strictObject({ ...one, to: z.enum(stages), reason: z.string().max(200).optional() }),
-    (ctx, { company_id, ...args }) =>
-      proposal(ctx, { kind: 'stage', ...args }, target(ctx, company_id)),
+    'Use filter for explicit groups. Prepare an allowed stage move. Never use it for Call booked, Won or Lost: those are set on Sales leads, so do not call this tool for them; just say so. Use propose_later for Later.',
+    z.strictObject({
+      ...one,
+      filter: selectionFilter.optional(),
+      to: z.enum(stages),
+      reason: z.string().max(200).optional(),
+    }),
+    (ctx, { company_id, filter, ...args }) =>
+      moveProposal(ctx, company_id, filter, { kind: 'stage', ...args }),
   ),
   propose_later: tool(
-    'Set Later for a Sales hand-off. The person can choose a future date on the card.',
-    z.strictObject({ ...one, later_on: z.iso.date().optional() }),
-    (ctx, { company_id, later_on }) =>
-      proposal(ctx, { kind: 'later', later_on }, target(ctx, company_id)),
+    'Use filter for explicit groups. Set Later for a Sales hand-off. The person can choose a future date on the card.',
+    z.strictObject({
+      ...one,
+      filter: selectionFilter.optional(),
+      later_on: z.iso.date().optional(),
+    }),
+    (ctx, { company_id, filter, later_on }) =>
+      moveProposal(ctx, company_id, filter, { kind: 'later', later_on }),
     ['sales', 'admin'],
   ),
   propose_handoff: tool(
@@ -551,8 +834,81 @@ const tools = {
         args.sequence_id,
         sequenceName(ctx, args.sequence_id),
       );
-      if (refusal) return refuse(refusal);
+      if (refusal) return { ...refuse(refusal), intentOnly: true };
       return proposal(ctx, { kind: 'sequence', sequence_id: args.sequence_id }, args.company_ids);
+    },
+    ['admin', 'researcher'],
+  ),
+  propose_sequence_draft: tool(
+    'Create a draft only. Start with email, then wait at least one day per step. Give email writing briefs, never recipient details. To change timing supply based_on_sequence_id and the requested timing. For a numbered step change the server preserves all other steps. Copies retain existing content.',
+    sequenceDraftSchema,
+    (ctx, args) => {
+      if (args.based_on_sequence_id) {
+        const id = args.based_on_sequence_id;
+        const sourceName = sequenceName(ctx, id);
+        if (!sourceName) return refuse('Choose an existing sequence.');
+        const refusal = namedSequenceRefusal(ctx.text, id, sourceName);
+        if (refusal) return refuse(refusal);
+        // A timing edit needs no source copy or recipient data from the model.
+        // Derive all other steps directly from the named sequence.
+        const timing = /\bstep\s*#?(\d+)\b.*?\b(?:to|wait|after)\s+(\d+)\s+days?\b/i.exec(ctx.text);
+        if (timing) {
+          const source = ctx.funnels?.getFunnel(ctx.project.id, id);
+          const index = Number(timing[1]) - 1;
+          if (!source?.steps[index]) return refuse('Choose an existing sequence step.');
+          const copy = sequenceDraftSchema.safeParse({
+            ...args,
+            steps: source.steps.map((s, i) => ({
+              channel: s.channel ?? 'email',
+              brief: 'Keep existing content',
+              wait_days: i === index ? Number(timing[2]) : s.delay_days,
+            })),
+          });
+          return copy.success
+            ? proposal(ctx, { kind: 'sequence_draft', ...copy.data })
+            : refuse('Check the sequence timing.');
+        }
+      } else if (
+        !/\b(create|make|draft|build|design|prepare|write)\b/i.test(ctx.text) ||
+        !/\b(sequence|funnel)\b/i.test(ctx.text)
+      )
+        return refuse('Name the sequence to copy.');
+      return proposal(ctx, { kind: 'sequence_draft', ...args });
+    },
+    ['admin'],
+  ),
+  propose_campaign_draft: tool(
+    'Prepare a draft campaign in a workspace lane. No audience, launch or spend. Omit brand and channel for workspace defaults.',
+    z.strictObject({
+      name: z.string().trim().min(1).max(120),
+      lane: z.string().trim().min(1).max(40),
+      channel: z.string().trim().min(1).max(40).optional(),
+      brand_id: z.int().positive().optional(),
+    }),
+    (ctx, args) => proposal(ctx, { kind: 'campaign_draft', ...args }),
+    ['admin'],
+  ),
+  propose_email_send: tool(
+    'Only for an explicit request to send or schedule email. Plain text, no placeholders. One open company or up to 50 explicitly selected company_ids. Never include addresses. Confirm schedules with ten minutes for Undo.',
+    z.strictObject({
+      ...one,
+      company_ids: many.company_ids.optional(),
+      subject: z
+        .string()
+        .trim()
+        .min(3)
+        .max(200)
+        .regex(/^[^\r\n]+$/),
+      body: z.string().trim().min(20).max(10000),
+      send_at: z.iso.datetime({ offset: true }).optional(),
+    }),
+    (ctx, { company_id, company_ids, ...message }) => {
+      if (company_id && company_ids) return refuse('Choose one company or one list.');
+      const ids = company_ids ?? target(ctx, company_id);
+      const typed = typedCompanyIds(ctx.text);
+      if ((typed.size && typed.size !== ids.length) || typed.size > 50)
+        return refuse('Use every named company, up to 50 per card.');
+      return proposal(ctx, { kind: 'email_send', ...message, preview_at: ctx.clock() }, ids);
     },
     ['admin', 'researcher'],
   ),
@@ -565,7 +921,9 @@ const tools = {
         .pluck()
         .get(ctx.project.id, args.campaign_id) as string | undefined;
       const refusal = campaignRefusal(ctx.text, args.campaign_id, args.status, name);
-      return refusal ? refuse(refusal) : proposal(ctx, { kind: 'campaign', ...args });
+      return refusal
+        ? { ...refuse(refusal), intentOnly: true }
+        : proposal(ctx, { kind: 'campaign', ...args });
     },
     ['admin'],
   ),
@@ -625,7 +983,7 @@ const tools = {
     getCompany,
   ),
   propose_assignment: tool(
-    'Prepare a card that gives companies with nobody assigned to a Sales person or a BDA. It changes nothing until the person presses Confirm. IMT picks whoever has the fewest open companies and shows the name on the card. Use to=sales for companies that need a Sales person and to=bda for companies nobody is working on. Give company_ids, or all_unassigned for the whole queue, or neither for the open company. Give person only when the person typed a name.',
+    'Prepare a card that gives companies with nobody assigned to a Sales person or a BDA. It changes nothing until the person presses Confirm. IMT picks whoever has the fewest open companies and shows the name on the card. Use to=sales for companies that need a Sales person and to=bda for companies nobody is working on. Use filter for a subset of the queue, including every requested filter. Give company_ids, or all_unassigned for the whole queue, or neither for the open company. Give person only when the person typed a name.',
     assignment,
     proposeAssignment,
     ['admin'],
@@ -659,9 +1017,10 @@ function areaAllowed(skill: Skill, role: Role) {
   return skill.tools.length > 0 && skill.roles.includes(role);
 }
 
-export function toolSpecs(skill: Skill, role: Role): ToolSpec[] {
+export function toolSpecs(skill: Skill, role: Role, allowSending = false): ToolSpec[] {
   const direct = skill.tools
     .filter((name) => allowed(skill, role, name))
+    .filter((name) => name !== 'propose_email_send' || allowSending)
     .map((name) => {
       const { description, parameters } = tools[name];
       return { name, description, parameters };
@@ -678,13 +1037,13 @@ function paidRefusal(ctx: ToolContext, name: string, args: unknown): string | nu
   const numbers = (value: unknown) =>
     Array.isArray(value) ? value.filter((v): v is number => Number.isInteger(v)) : [];
   if (name === 'propose_find_companies') {
-    if (!asksForSearch(ctx.text))
+    if (!asksForSearch(ctx.operationText ?? ctx.text))
       return 'Start an outside search only when the person asks for new companies in this message.';
     const seed = Number.isInteger(given.company_id) ? [given.company_id as number] : [];
     return scopeRefusal(intentOf(ctx), seed);
   }
   if (name === 'propose_fill_details') {
-    if (!asksForResearch(ctx.text))
+    if (!asksForResearch(ctx.operationText ?? ctx.text))
       return 'Start website research only when the person asks for it in this message.';
     const ids = numbers(given.company_ids);
     return scopeRefusal(intentOf(ctx), ids.length ? ids : ctx.companyId ? [ctx.companyId] : []);
@@ -701,7 +1060,10 @@ export function runTool(
   const area = areaNamed(name);
   if (!area && !allowed(skill, ctx.user.role, name)) return refuse('Tool not allowed.');
   if (area && !areaAllowed(skill, ctx.user.role)) return refuse('Tool not allowed.');
-  if (rawArguments.length > 4000) return refuse('Invalid arguments.');
+  if (name === 'propose_email_send' && !sendEnabled(ctx.db, ctx.project.id))
+    return refuse('Tool not allowed.');
+  if (rawArguments.length > (name === 'propose_email_send' ? 64000 : 4000))
+    return refuse('Invalid arguments.');
   let args: unknown;
   try {
     args = JSON.parse(rawArguments);
@@ -713,8 +1075,8 @@ export function runTool(
   if (name.startsWith('propose_') && Array.isArray(ids) && ids.length > 50)
     return refuse(bulkError(ids.length));
   const paid = paidRefusal(ctx, name, args);
-  if (paid) return refuse(paid);
-  const operation = operationRefusal(name, ctx.text);
-  if (operation) return refuse(operation);
+  if (paid) return { ...refuse(paid), intentOnly: paid.includes('only when the person asks') };
+  const operation = operationRefusal(name, intentText(ctx.operationText ?? ctx.text));
+  if (operation) return { ...refuse(operation), intentOnly: true };
   return tools[name as keyof typeof tools].execute(ctx, args);
 }

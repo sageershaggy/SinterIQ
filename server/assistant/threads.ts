@@ -1,7 +1,10 @@
+import { threadState } from './followups';
+import { engineText } from './card-input';
 import type { User } from '../../shared/types';
 import type { DB } from '../database';
 import { HttpError, positiveId } from '../validation';
 import { statusOf, threadActions, type Saved } from './actions';
+import { builderOrSendRequest } from './intent';
 import { safeText } from './projections';
 import type { ChatMessage, LinkTarget } from './types';
 
@@ -114,6 +117,15 @@ export function readThread(
   const company = db
     .prepare('SELECT name FROM leads WHERE project_id=? AND id=? AND created_at=?')
     .pluck();
+  const { state } = threadState(db, projectId, user, id, clock());
+  const pending = db
+    .prepare(
+      `SELECT client_turn_id,message_id,pending_json FROM assistant_turns
+    WHERE project_id=? AND account_id=? AND role=? AND thread_id=? AND pending_json IS NOT NULL
+    ORDER BY message_id DESC LIMIT 1`,
+    )
+    .get(projectId, user.id, user.role, id) as
+    { client_turn_id: string; message_id: number; pending_json: string } | undefined;
   const messages = rows
     .reverse()
     .map(({ tools_json, links_json, feedback_rating, feedback_reason, ...message }) => {
@@ -127,6 +139,17 @@ export function readThread(
       });
       return {
         ...message,
+        ...(pending?.message_id === message.id && {
+          retry: { client_turn_id: pending.client_turn_id, ...JSON.parse(pending.pending_json) },
+        }),
+        ...(state.last_results?.message_id === message.id &&
+          state.last_results.rows[0]?.kind !== 'company' && { results: state.last_results.rows }),
+        ...(state.pending_question?.message_id === message.id && {
+          question: state.pending_question.choice,
+        }),
+        ...(state.pending_offer?.message_id === message.id && {
+          suggested_request: state.pending_offer.reason,
+        }),
         tools: JSON.parse(tools_json) as string[],
         links,
         action: actions.get(message.id) ?? null,
@@ -159,7 +182,7 @@ export function historyFor(
     .prepare(
       `SELECT m.author,m.content,m.config_key,m.skill,a.kind,a.status,a.expires_at FROM assistant_messages m
        LEFT JOIN assistant_actions a ON a.project_id=m.project_id AND a.message_id=m.id
-       WHERE m.project_id=? AND m.thread_id=? ORDER BY m.id DESC LIMIT 12`,
+       WHERE m.project_id=? AND m.thread_id=? AND NOT EXISTS (SELECT 1 FROM assistant_turns t WHERE t.project_id=m.project_id AND t.thread_id=m.thread_id AND t.message_id=m.id AND t.pending_json IS NOT NULL) ORDER BY m.id DESC LIMIT 12`,
     )
     .all(thread.project_id, thread.id) as {
     author: Message['author'];
@@ -184,7 +207,8 @@ export function historyFor(
       row.skill === 'email-help'
     )
       break;
-    let content = row.author === 'assistant' ? safeText(row.content) : row.content;
+    let content = row.author === 'assistant' ? safeText(row.content) : engineText(row.content);
+    if (row.author === 'person' && builderOrSendRequest(row.content)) content = safeText(content);
     // Written by code, so the AI knows what the person did with the card.
     if (row.status)
       content += `\n[${row.kind === 'bda' || row.kind === 'sales' ? 'Assignment' : 'Change'}: ${outcomes[statusOf({ status: row.status, expires_at: row.expires_at }, now)]}]`;

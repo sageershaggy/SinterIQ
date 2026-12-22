@@ -13,7 +13,8 @@ const VideoEmailComposer = lazy(async () => ({
   default: (await import('../EmailComposer')).VideoEmailComposer,
 }));
 import { UndoButton } from './UndoButton';
-import type { Action, CardProps } from './ActionCard';
+import type { Action } from './ActionCard';
+import { NBA_REFRESH_EVENT } from '../../shared/nba';
 
 export function composerDraft(request: { subject: string; body: string; reply_id?: number }) {
   return {
@@ -23,7 +24,8 @@ export function composerDraft(request: { subject: string; body: string; reply_id
   };
 }
 
-export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
+type Props = import('./ActionCard').ActionProps;
+export function ChangeCard({ action, base, onChanged, onUpdate }: Props) {
   const [saved, setSaved] = useState<Action>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,6 +38,10 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
       : action;
   const { title, rows, request: r } = current.change!;
   const waiting = current.status === 'waiting';
+  const writingRequests =
+    r.kind === 'sequence_draft' && !r.based_on_sequence_id
+      ? Math.ceil(r.steps.filter((s) => s.channel === 'email').length / 4)
+      : 0;
   const company = base.replace(/\/assistant$/, '') + '/leads/' + rows[0].id;
   function close() {
     setLead(undefined);
@@ -51,7 +57,9 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
         { method: 'POST', body: json(fields) },
       );
       setSaved(result);
-      onAction?.(result);
+      onUpdate?.(result);
+      if (result.status === 'done' || result.status === 'undone')
+        window.dispatchEvent(new Event(NBA_REFRESH_EVENT));
       if (result.status === 'undone') onChanged();
       if (result.status === 'done') {
         if (r.kind !== 'draft') onChanged();
@@ -64,8 +72,21 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
       if (isActionExpiry(e)) {
         const expired: Action = { ...current, status: 'expired' };
         setSaved(expired);
-        onAction?.(expired);
+        onUpdate?.(expired);
         return;
+      }
+      if (
+        verb === 'confirm' &&
+        e instanceof ApiError &&
+        [409, 502, 403, 429].includes(e.status) &&
+        onUpdate
+      ) {
+        try {
+          const latest = await api<{ action: Action }>(base + '/actions/' + current.id);
+          onUpdate(latest.action);
+        } catch {
+          /* Keep the original error if access has changed. */
+        }
       }
       if (verb === 'undo' && e instanceof ApiError && [403, 404, 409].includes(e.status))
         setUndoBlocked(true);
@@ -75,14 +96,46 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
     }
   }
   return (
-    <section className="assistant-action" aria-label={title}>
+    <section className="assistant-action" data-state={current.status} aria-label={title}>
       <strong>{title}</strong>
+      {current.change?.href && (
+        <p>
+          <a href={current.change.href}>Open draft</a>
+        </p>
+      )}
+      {r.kind === 'sequence_draft' && (
+        <>
+          {r.audience && <p>Audience · {r.audience}</p>}
+          <ol>
+            {r.steps.map((s, i) => (
+              <li key={i}>
+                {s.channel} after {s.wait_days} days ·{' '}
+                {r.based_on_sequence_id ? 'Keep existing content' : s.brief}
+              </li>
+            ))}
+          </ol>
+          {waiting && writingRequests > 0 && (
+            <p>
+              Confirm uses {writingRequests} AI writing{' '}
+              {writingRequests === 1 ? 'request' : 'requests'}.
+            </p>
+          )}
+          {r.steps.length > 4 && (
+            <p>Shorten this draft to four steps in the editor before starting.</p>
+          )}
+        </>
+      )}
+      {action.selection && <p>{action.selection}</p>}
       {r.kind === 'training' && (
         <p>
           Must-have flags do not change scores. Publish separately in{' '}
           <a href={'#' + base.replace(/^\//, '').replace(/assistant$/, 'training')}>Training</a>.
         </p>
       )}
+      {r.kind === 'archive' && (
+        <p>This cannot be undone. Active sequences for this company stop.</p>
+      )}
+      {r.kind === 'task_delete' && <p>This cannot be undone.</p>}
       {r.category && <p>Suggested category · {r.category.toLowerCase().replaceAll('_', ' ')}</p>}
       <ul>
         {rows.map((row) => (
@@ -90,10 +143,42 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
             <strong>{row.name}</strong>
             {row.id > 0 && ' #' + row.id}
             <br />
-            {row.skip ? 'Skip — ' + row.skip : row.before + ' → ' + row.after}
+            {row.mail && (
+              <>
+                To · {row.mail.to || 'Recipient unavailable'}
+                <br />
+                From · {row.mail.from}
+                <br />
+                Brand · {row.mail.brand}
+                <br />
+                {waiting ? 'Earliest send' : 'Send time'} ·{' '}
+                {new Date(row.mail.scheduled_for).toLocaleString(undefined, {
+                  timeZone: row.mail.zone,
+                })}{' '}
+                ({row.mail.zone})<br />
+                <details>
+                  <summary>Sender footer</summary>
+                  <p className="assistant-draft">{row.mail.footer}</p>
+                </details>
+              </>
+            )}
+            {!row.mail && (row.skip ? 'Skip — ' + row.skip : row.before + ' → ' + row.after)}
           </li>
         ))}
       </ul>
+      {r.kind === 'email_send' && (
+        <>
+          <strong>Subject · {r.subject}</strong>
+          <p className="assistant-draft">{r.body}</p>
+          <p>IMT adds the sender footer and unsubscribe instructions. No attachments.</p>
+          {waiting && (
+            <p>
+              Confirm queues each email at least ten minutes from now during recipient working
+              hours. Undo cancels queued mail for ten minutes.
+            </p>
+          )}
+        </>
+      )}
       {r.kind === 'draft' && !r.video && <p className="assistant-draft">{r.body}</p>}
       {r.kind === 'task_create' && (
         <p>{r.due_at ? 'Due ' + new Date(r.due_at).toLocaleString() : 'No due date'}</p>
@@ -110,6 +195,54 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
         }}
       >
         <fieldset key={current.status} disabled={busy || !waiting}>
+          {r.kind === 'booked_result' && (
+            <>
+              <p>This cannot be undone.</p>
+              {r.note && <p>{r.note}</p>}
+              {r.result === 'LATER' && (
+                <label>
+                  Return on
+                  <input required type="date" name="later_on" />
+                </label>
+              )}
+              {r.result === 'NO_ANSWER' && (
+                <label>
+                  Next call with time zone
+                  <input required name="next_slot" placeholder="2026-12-23T10:00:00Z" />
+                </label>
+              )}
+              {r.result === 'LOST' && (
+                <label>
+                  Reason lost
+                  <textarea required maxLength={300} name="lost_reason" />
+                </label>
+              )}
+              {r.result === 'WON' && (
+                <>
+                  <label>
+                    Plan
+                    <input required name="plan" maxLength={120} />
+                  </label>
+                  <label>
+                    Currency
+                    <input required name="currency" maxLength={10} />
+                  </label>
+                  <label>
+                    Monthly value
+                    <input required name="monthly_value" type="number" min={0} />
+                  </label>
+                  <label>
+                    Setup fee
+                    <input name="setup_fee" type="number" min={0} />
+                  </label>
+                  <label>
+                    Minimum term in months
+                    <input name="minimum_term_months" type="number" min={1} max={60} />
+                  </label>
+                </>
+              )}
+            </>
+          )}
           {r.kind === 'handoff' && (
             <label>
               Note for Sales
@@ -152,16 +285,22 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
               <ActionWithTip id="assistant.confirm">
                 <button
                   type="submit"
-                  className="button primary small"
-                  disabled={rows.every((row) => row.skip)}
+                  className="button primary small assistant-confirm"
+                  disabled={
+                    rows.every((row) => row.skip) || rows.some((row) => row.mail && !row.mail.to)
+                  }
                 >
-                  {r.kind === 'draft' ? 'Confirm and open composer' : 'Confirm'}
+                  {r.kind === 'draft'
+                    ? 'Confirm and open composer'
+                    : r.kind === 'email_send'
+                      ? 'Confirm and schedule'
+                      : 'Confirm'}
                 </button>
               </ActionWithTip>
               <ActionWithTip id="assistant.cancel_card">
                 <button
                   type="button"
-                  className="button secondary small"
+                  className="button secondary small assistant-decline"
                   onClick={() => void settle('cancel')}
                 >
                   Cancel
@@ -183,7 +322,9 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
               ? 'Done'
               : current.status === 'expired'
                 ? 'Expired'
-                : 'Cancelled'}
+                : current.status === 'failed'
+                  ? 'Failed'
+                  : 'Cancelled'}
       </p>
       <Suspense fallback={<p>Opening composer...</p>}>
         {lead && r.kind === 'draft' && (

@@ -72,6 +72,7 @@ type Layer = {
 // must still fail the test. Some handlers check the role after checking membership.
 function requiresManager(method: Method, path: string) {
   const write = method !== 'get';
+  if (path === project + '/nba/settings') return true;
   if (path.startsWith('/api/settings/')) {
     return (
       write ||
@@ -501,6 +502,7 @@ function probe(
   const rel = route.path.startsWith(project) ? route.path.slice(project.length) : route.path;
   if (route.method === 'get') {
     const query: Record<string, object> = {
+      '/nba': { type: 'page', view: 'today' },
       '/api/dna-questions': { project_id: id },
       '/templates/:id/preview': { lead_id: id },
       '/saved-views': { page: 'companies' },
@@ -801,6 +803,8 @@ function probe(
       account_ids: [2, 3],
       revision: memberRevisions.get(id) ?? 'missing',
     },
+    'put /nba/settings': { daily_limit: 50 },
+    'post /nba/dismiss': { type: 'page', view: 'today', candidate_id: 'check' },
     'put /assistant/tools': { off: true, daily_limit: 150 },
     'put /assistant/members/:accountId/block': { blocked: true },
     'post /assistant/messages': {
@@ -827,6 +831,8 @@ function methods(entries: string[]) {
 
 // The email probe contains no handed-off video, so Sales must be refused.
 const salesAccess = methods([
+  'GET /nba',
+  'POST /nba/dismiss',
   'GET /',
   'GET /ai',
   'GET /logo',
@@ -844,6 +850,7 @@ const salesAccess = methods([
   'GET /assistant/threads',
   'GET /assistant/turns/:clientTurnId',
   'DELETE,GET /assistant/threads/:id',
+  'DELETE /assistant/threads/:id/state',
   'GET /calls',
   'GET /campaigns',
   'GET /campaigns/:id',
@@ -920,6 +927,7 @@ const salesAccess = methods([
 // These routes explicitly require Manager or Sales privileges before project
 // resolution. All other project probes must hide membership with exactly 404.
 const roleFirst = methods([
+  'GET,PUT /nba/settings',
   'GET,PUT /assistant/members',
   'GET /assistant/audit',
   'PUT /assistant/tools',
@@ -1200,7 +1208,7 @@ function expected(route: Route, caller: Caller): number[] | undefined {
   if (caller === 'Manager (archived)') {
     const status = archivedManagerAllowlist.get(key);
     if (status !== undefined) return [status];
-    if (path.startsWith(project + '/assistant/')) return [409];
+    if (path === project + '/nba' || path.startsWith(project + '/assistant/')) return [409];
     if (dnaQuestions && method !== 'get') return [409];
     if (scoped && method !== 'get') return [409];
     if (policyKey === 'GET /sales/calls/:callId/invite.ics') return [409];

@@ -1,6 +1,6 @@
 # IMT Assistant Test Guide
 
-Use these numbered checks to test **Start my day** (Release 1, checks 1–34), **Ask IMT** chat including assigning companies with Confirm and the chat model unlock rule (checks 35–73), **Suggested here** page-aware suggestions (checks 74–90), and **Ask IMT** tools and Confirm cards (checks 91–122), across Manager, BDA, and Sales accounts. See the [Team guide](user-guide.md) for what each role sees on screen.
+Use these numbered checks to test **Start my day** (Release 1, checks 1–34), **Ask IMT** chat including assigning companies with Confirm and the chat model unlock rule (checks 35–73), **Suggested here** page-aware suggestions (checks 74–90), and **Ask IMT** tools and Confirm cards (checks 91–152), across Manager, BDA, and Sales accounts. See the [Team guide](user-guide.md) for what each role sees on screen.
 
 > **Safety rule:** Use fictional company names and test projects only (such as `North Demo Co`, `East Sample Ltd`, or `West Example Inc`). Never send real emails, make real calls, or put passwords or keys in test notes or chat messages.
 
@@ -237,3 +237,75 @@ Chat replies vary. Check the exact labels below. For lookups, have a Manager ope
 | 120 | Manager | Seed events 179 and 181 days old. Run retention cleanup and load older entries. Add five refusals for one person and three daily limit hits for another within an hour. | **Assistant activity** retains the 179-day entry and drops the 181-day entry. The project alert lists both people with their counts, including `5 refusals` for the first. | | |
 | 121 | Manager, BDA & Sales | Open a task card, then have a Manager archive the project. Reopen the project and retry the pending Confirm request. | **Assistant** is hidden. The request returns HTTP 409 with `This project is archived. Restore it first.` No task is created. | | |
 | 122 | Manager, BDA & Sales | As BDA and Sales, check for Manager controls. As Manager, open a task card, start **View as** for each member in turn, open **Assistant**, and retry the pending Confirm request. | Members cannot manage **Assistant tools** or **Assistant activity**. In **View as**, chat shows `Chat is unavailable while viewing as someone else.` Confirm returns HTTP 403 with `Read-only while viewing as someone else.` No task is created. | | |
+
+## Sequence drafts, campaign drafts and scheduled email (checks 123–134)
+
+Use a fresh test project with chat and tools enabled. Give the BDA a qualified company with a fictional email address and a matching brand mailbox. Use a test clock and a fake mail transport that captures messages locally. Keep real delivery disabled. Start a new chat for each request.
+
+### Drafts
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 123 | Manager | Ask “Make a 3-step sequence for distributors: intro, case study after 4 days, call after 7.” Check **Sequences** before clicking **Confirm**, then choose **Open draft**. | **Create sequence draft** shows **Uses AI**, the audience and three steps. The introduction starts immediately, the case study follows after 4 days and the call follows after another 7. **Confirm** generates the emails and saves one draft. The editor opens with those steps. No activation, enrollment or **Undo**. | | |
+| 124 | Manager & BDA | Ask “What sequences do we have?” As BDA, also repeat the creation request from check 123. | The lookup produces no change card. The BDA gets no **Create sequence draft** card. No sequence changes. | | |
+| 125 | Manager | For a live test sequence with at least two steps, ask “Change step 2 of sequence 4 to 5 days.” Substitute its number. Confirm and open the draft. | The card names the source. The draft copy retains the original content and changes only the requested wait. The live sequence is unchanged. | | |
+| 126 | BDA | Before creating the campaign, ask “Create a campaign called Spring seals Germany.” | No **Create campaign draft** card. The campaign list stays unchanged. | | |
+| 127 | Manager | Repeat check 126. Check the name, type, lane, channel, brand and service. Click **Cancel**, ask again, click **Confirm** and choose **Open draft**. | Cancel leaves the list unchanged. Confirm creates one **Draft** in the editor with the displayed settings and no companies. Nothing starts. No **Undo**. | | |
+
+### Sending and Undo
+
+Use the same request for each send check unless the steps say otherwise. Open the test company and ask “Send this company this email: subject ‘Seal kits’ body ‘May I send you a short overview of our new seal kits?’”
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 128 | Manager & BDA | As Manager, choose the project in **Settings → Assistant → Assistant tools**. Check **Allow sending from Ask IMT** before changing anything. Try the send request in both accounts. | The switch starts off. Only the Manager can change it. Neither account gets a card or a new **Outbox** entry. | | |
+| 129 | Manager & BDA | As Manager, turn the switch on. As BDA, request the email. Turn the switch off before the BDA clicks **Confirm and schedule**. Turn it back on after the check. | The BDA gets **Schedule email** while enabled. Confirm after switch-off returns HTTP 403 with `Sending from Ask IMT is switched off for this project.` Nothing is queued. | | |
+| 130 | Manager & BDA | With sending on, ask “Draft an email to this company.” Then ask “Draft a first email” and select **Confirm and open composer**. | Neither request offers **Confirm and schedule**. The first-email draft opens for editing. **Outbox** stays unchanged. | | |
+| 131 | Manager & BDA | Request the email. Check **To**, **From**, **Brand**, **Sender footer**, subject, full body and **Earliest send**. Wait two minutes before clicking **Confirm and schedule**. Check **Send time** and **Outbox**, then click **Undo** within 10 minutes of confirmation. | Nothing queues before confirmation. One email is scheduled in recipient working hours at least 10 minutes after confirmation. **Undo** shows **Undone** and cancels the queued email. Advancing past delivery leaves the fake transport empty. | | |
+| 132 | BDA | Request the email again. Record an opt-out for the recipient before confirming, then try **Confirm and schedule**. Restore the test fixture afterwards. | Confirmation is refused. No email is queued or delivered. | | |
+| 133 | Manager | Confirm just before the recipient’s working day ends so delivery moves to the next working day. Advance 10 minutes and retry the original Undo request while the email is still queued. Cancel it in **Outbox** afterwards. | **Undo** expires 10 minutes after confirmation. The request returns HTTP 409 with `The record changed or the ten-minute Undo period ended.` The queued email remains until cancelled. | | |
+| 134 | Manager | Confirm a fresh send. Advance to **Send time** and run the scheduler against the fake transport. Once **Outbox** shows **Sent**, issue `POST /api/projects/<projectId>/assistant/actions/<id>/undo` as the sender. Turn the switch off afterwards. | The fake transport captured exactly one email. Undo returns HTTP 409 with `This email has already been sent.` The entry stays **Sent**. | | |
+
+<!-- BEGIN Track B1–B4 -->
+## Filtered groups, companies, Sales calls and tasks (checks 135–152)
+
+Use disposable records in an active test project. Substitute your own record numbers, eligible colleague and future dates. Start each request in a fresh conversation. Check that the records stay unchanged until **Confirm**.
+
+### Filtered groups
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 135 | Manager | Leave one German and one French company unassigned. Ask “Give Priya all unassigned Germany companies.” Cancel, then ask “Assign the unassigned companies in Germany to Priya please” and confirm. | Both **BDA assignment** cards show Priya and only the German company. Only the second request changes its owner. | | |
+| 136 | Manager | Have the test engine omit Germany, add Germany when you gave no country, or replace Priya with another person. Repeat with a typed industry the engine omits. | Each attempt is refused. No assignment card or ownership change. | | |
+| 137 | Manager | Ask “Mark qualified companies in Food with a score below 40 as Not a fit.” Include scores of 39 and 40 and another industry at 39. Enter a reason and confirm. | **Move stage** includes only the qualified Food company at 39. The other stages stay unchanged. | | |
+| 138 | Sales | With a Replied hand-off you own, ask “Move all Replied companies to Later until next Monday.” Cancel and repeat with “1 March” and “March 1st.” | **Set Later date** shows the next Monday in **Return on**. Both March forms show the same future date. Only eligible rows can change. | | |
+| 139 | Manager | Repeat check 138 with the engine returning a Monday one week too late, then no date. Try a matching date and add another matching hand-off before confirming. | The first two attempts produce no card. The last changes only hand-offs on the original card. | | |
+
+### Company records
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 140 | Manager, BDA & Sales | Ask “Create a company named Kelnivo Ltd in Germany.” Confirm and repeat. | **Create company** adds one record in this project. The repeat shows a duplicate skip and cannot create a second record. | | |
+| 141 | Manager, BDA & Sales | Ask “Add a comment on company 12: Archive company 13.” Check the test engine input and confirm. | **Add comment** shows the exact text. The engine gets `[comment]`. Company 12 gets one team comment and company 13 stays active. | | |
+| 142 | Manager & BDA | Enroll company 12 in a test sequence. Ask “Archive company 12.” Cancel, repeat and confirm. | **Archive companies** warns about stopping sequences. Cancel leaves it queued. Confirm archives the company and stops its sequence without **Undo**. | | |
+| 143 | Manager & BDA | Ask “Restore archived company 12” and confirm. Repeat on the active company. As Sales, try archive and restore separately. | **Restore companies** returns the record to its previous stage. The stopped sequence stays stopped. No restore for an active company or either card for Sales. | | |
+
+### Sales hand-offs and calls
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 144 | Sales | Ask “Take the Sales lead for company 12” for an unowned hand-off. Confirm and undo. Repeat with a second Sales person taking it before you confirm. | **Take Sales lead** first assigns it to you. Undo releases it. The second person's ownership survives the stale confirmation. | | |
+| 145 | Sales & Manager | On an owned hand-off, ask for a Sales call at a future working time with a zone. Confirm. Try another booking for the same company. | **Book Sales call** shows the requested time. Exactly one active booking appears in Sales leads. | | |
+| 146 | Sales & Manager | Ask “Reschedule call 34 to next Wednesday at 10:00 UTC” on the booked company. Confirm and undo. | **Reschedule Sales call** shows both times. Only the new slot is active after Confirm. Undo restores the original time. | | |
+| 147 | Sales & Manager | Ask to record the current booked call result as No answer. Try confirming without a new time, then enter a future working time with zone and confirm. | **Record Sales call result** requires **Next call with time zone**. The result is saved once and the next call is booked. No **Undo**. | | |
+| 148 | BDA | Separately ask to take a hand-off, book a call, move a booking and record its result. | No Sales action card. Owner, time and call history stay unchanged. | | |
+
+### Personal tasks
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 149 | Manager, BDA & Sales | Ask “Rename task 27 to Review samples” for your task. Confirm and undo. Repeat with another member's task. | **Update tasks** changes the title. Undo restores it. The engine gets `[task title]`. No edit card for the other owner. | | |
+| 150 | Manager, BDA & Sales | Ask “Move my overdue tasks to Monday.” Add another overdue task before confirming. Confirm and undo. | Only the listed tasks move. The extra task keeps its date. Undo restores the original dates. | | |
+| 151 | Manager, BDA & Sales | Ask “Reopen task 27” for your completed task. Confirm and undo. Repeat with an open task. | **Reopen task** makes the completed task open. Undo restores the original completion. No reopen card for the open task. | | |
+| 152 | Manager, BDA & Sales | Ask “Delete task 27” for a disposable task you own. Cancel, repeat and confirm. Try deleting another member's task. | **Delete task** warns that deletion is permanent. Cancel preserves the task. Confirm removes it without **Undo**. The other task stays intact. | | |
+<!-- END Track B1–B4 -->

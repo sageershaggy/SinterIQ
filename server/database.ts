@@ -82,6 +82,7 @@ import { installLeadLibrarySchema } from './lead-library-schema';
 import { installExtensionStatusSchema } from './extension-status';
 import { installTemplateLibrarySchema } from './template-library-schema';
 import { installSendLaterSchema } from './send-later-schema';
+import { installNbaSchema } from './nba/schema';
 import { installSequencePauseSchema } from './sequence-pause-schema';
 
 export const now = () => new Date().toISOString();
@@ -343,6 +344,8 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     migrateToMailboxes(db, dataDir);
     backfillBounceMailboxes(db);
     backfillIncomingHandled(db);
+    // Last, so imports and backfills above do not queue every company for ranking.
+    installNbaSchema(db);
     return { db, secrets };
   } catch (error) {
     if (db.open) db.close();

@@ -61,7 +61,9 @@ function target({ db, project }: CompanyContext, id: number): Target {
           );
         const value = lead[field] ?? '';
         const origin = currentOrigin(db, project.id, id, field, value);
-        return origin !== 'person' && (!value.trim() || (field !== 'website' && origin === 'import'));
+        return (
+          origin !== 'person' && (!value.trim() || (field !== 'website' && origin === 'import'))
+        );
       });
   return {
     id,
@@ -138,6 +140,7 @@ export async function research(
   plan.actual_micros = 0;
   let spent = 0;
   let authorizedCost = 0;
+  let repaired = false;
   const unit = researchCall.input + researchCall.output;
   for (const item of plan.details) {
     if (!item.wanted.length) continue;
@@ -190,108 +193,129 @@ export async function research(
             : wanted;
           if (!reading && !item.wanted.includes('website')) return { domains: [] };
           if (reading && !requested.length) return { fields: [] };
-          const request: ConverseRequest = {
-            system: reading ? extract : domains,
-            messages: [],
-            tools: [],
-            max_tokens: researchCall.output,
-            deadline,
-          };
-          let callPrice = 0;
-          const reply = await send(config, request, () => {
-            checkTarget(ctx, item);
-            const fresh = getInternalLead(db, project, item.id);
-            const mask = privacy(db, fresh);
-            if (mask.person) throw stale();
-            const clean = (s: string) => mask.clean(original.clean(s));
-            const company = clean(fresh.name).slice(0, 160);
-            const excerpts = (source.pages ?? []).slice(0, 8).map(page => clean(page.text));
-            const data = reading
-              ? {
-                  company,
-                  requested_fields: requested,
-                  pages: excerpts,
-                  correction: source.correction,
-                }
-              : {
-                  company,
-                  city: clean(fresh.city).slice(0, 120),
-                  country: clean(fresh.country).slice(0, 120),
-                  industry: clean(fresh.industry).slice(0, 120),
-                };
-            const price = estimate(db, config.model, 1).ai_micros;
-            if (
-              ++calls > callsFor(item) ||
-              spent + unit > plan.tokens ||
-              (plan.ai_micros !== null &&
-                (price === null || authorizedCost + price > plan.ai_micros))
-            )
-              throw new HttpError(409, 'Research would exceed the confirmed cost.');
-            // Bound the entire encoded prompt in bytes, leaving room for chat framing.
-            // Mask the original text before trimming it to the confirmed input allowance.
-            for (;;) {
-              request.messages = [{ role: 'user', content: JSON.stringify(data) }];
-              // An agy job has no provider wire body; bound the prompt it would carry instead.
-              const body =
-                config.provider === 'agy'
-                  ? JSON.stringify({ system: request.system, messages: request.messages })
-                  : requestBody(config, request);
-              if (Buffer.byteLength(body) + 256 <= researchCall.input)
-                break;
-              const longest = excerpts.reduce(
-                (a, s, i) => (s.length > excerpts[a].length ? i : a),
-                0,
-              );
-              if (!reading || !excerpts[longest])
-                throw new HttpError(409, 'Research input exceeds the confirmed limit.');
-              excerpts[longest] = excerpts[longest].slice(
-                0,
-                Math.floor(excerpts[longest].length * 0.8),
-              );
-            }
-            callPrice = price ?? 0;
-            spent += unit;
-            authorizedCost += callPrice;
-            return request;
-          });
-          check();
-          const cost = reply.usage
-            ? computeCostMicros(
-                reply.usage.input_tokens,
-                reply.usage.output_tokens,
-                config.model,
-                getAiPriceTable(db),
+          for (let attempt = 0; ; attempt++) {
+            check();
+            const request: ConverseRequest = {
+              system:
+                (reading ? extract : domains) +
+                (attempt
+                  ? ' Your last response was invalid or incomplete. Return exactly one valid JSON object matching this schema. Include the required array even if empty. No markdown or commentary.'
+                  : ''),
+              messages: [],
+              tools: [],
+              max_tokens: researchCall.output,
+              deadline,
+            };
+            let callPrice = 0;
+            const reply = await send(config, request, () => {
+              checkTarget(ctx, item);
+              const fresh = getInternalLead(db, project, item.id);
+              const mask = privacy(db, fresh);
+              if (mask.person) throw stale();
+              const clean = (s: string) => mask.clean(original.clean(s));
+              const company = clean(fresh.name).slice(0, 160);
+              const excerpts = (source.pages ?? []).slice(0, 8).map((page) => clean(page.text));
+              const data = reading
+                ? {
+                    company,
+                    requested_fields: requested,
+                    pages: excerpts,
+                    correction: source.correction,
+                  }
+                : {
+                    company,
+                    city: clean(fresh.city).slice(0, 120),
+                    country: clean(fresh.country).slice(0, 120),
+                    industry: clean(fresh.industry).slice(0, 120),
+                  };
+              const price = estimate(db, config.model, 1).ai_micros;
+              if (
+                ++calls > callsFor(item) ||
+                spent + unit > plan.tokens ||
+                (plan.ai_micros !== null &&
+                  (price === null || authorizedCost + price > plan.ai_micros))
               )
-            : null;
-          plan.actual_micros =
-            cost === null || plan.actual_micros == null ? null : plan.actual_micros + cost;
-          if (reply.usage)
-            spent += Math.max(0, reply.usage.input_tokens + reply.usage.output_tokens - unit);
-          if (cost !== null) authorizedCost += Math.max(0, cost - callPrice);
-          checkTarget(ctx, item);
-          const { clean } = privacy(db, getInternalLead(db, project, item.id));
-          if (reply.tool_calls.length) throw new AiFailure('reply');
-          let result: unknown;
-          try {
-            result = JSON.parse(reply.content);
-          } catch {
-            throw new AiFailure('reply');
+                throw new HttpError(409, 'Research would exceed the confirmed cost.');
+              // Bound the entire encoded prompt in bytes, leaving room for chat framing.
+              // Mask the original text before trimming it to the confirmed input allowance.
+              for (;;) {
+                request.messages = [{ role: 'user', content: JSON.stringify(data) }];
+                // An agy job has no provider wire body; bound the prompt it would carry instead.
+                const body =
+                  config.provider === 'agy'
+                    ? JSON.stringify({ system: request.system, messages: request.messages })
+                    : requestBody(config, request);
+                if (Buffer.byteLength(body) + 256 <= researchCall.input) break;
+                const longest = excerpts.reduce(
+                  (a, s, i) => (s.length > excerpts[a].length ? i : a),
+                  0,
+                );
+                if (!reading || !excerpts[longest])
+                  throw new HttpError(409, 'Research input exceeds the confirmed limit.');
+                excerpts[longest] = excerpts[longest].slice(
+                  0,
+                  Math.floor(excerpts[longest].length * 0.8),
+                );
+              }
+              callPrice = price ?? 0;
+              spent += unit;
+              authorizedCost += callPrice;
+              return request;
+            });
+            check();
+            const cost = reply.usage
+              ? computeCostMicros(
+                  reply.usage.input_tokens,
+                  reply.usage.output_tokens,
+                  config.model,
+                  getAiPriceTable(db),
+                )
+              : null;
+            plan.actual_micros =
+              cost === null || plan.actual_micros == null ? null : plan.actual_micros + cost;
+            if (reply.usage)
+              spent += Math.max(0, reply.usage.input_tokens + reply.usage.output_tokens - unit);
+            if (cost !== null) authorizedCost += Math.max(0, cost - callPrice);
+            checkTarget(ctx, item);
+            const { clean } = privacy(db, getInternalLead(db, project, item.id));
+            if (reply.tool_calls.length) throw new AiFailure('reply');
+            let result: unknown;
+            try {
+              result = JSON.parse(reply.content);
+            } catch {
+              result = undefined;
+            }
+            const parsed = fieldReply.safeParse(result);
+            if (
+              !reading &&
+              z.object({ domains: z.array(z.string()).max(3) }).safeParse(result).success
+            )
+              return result;
+            if (!reading || !parsed.success) {
+              // Share the correction allowance. A repair never adds to the confirmed maximum.
+              const reserveExtraction = Number(!reading && wanted.length > 0);
+              if (
+                repaired ||
+                calls + reserveExtraction >= callsFor(item) ||
+                spent + unit > plan.tokens
+              )
+                throw new AiFailure('reply');
+              repaired = true;
+              continue;
+            }
+            const safe = parsed.data.fields.filter(
+              (f) =>
+                requested.some((w) => w === f.field) &&
+                ![f.value, f.evidence].some((v) => clean(v) !== v || v.includes('[redacted]')),
+            );
+            // Reuse the enrichment engine's exact-page check for a service statement.
+            return {
+              fields: safe.filter((f) => f.field !== 'services'),
+              opportunities: safe
+                .filter((f) => f.field === 'services' && f.evidence.includes(f.value))
+                .map((f) => ({ rule: f.value, quote: f.evidence })),
+            };
           }
-          if (!reading) return result;
-          const parsed = fieldReply.safeParse(result);
-          if (!parsed.success) throw new AiFailure('reply');
-          const safe = parsed.data.fields.filter(
-            (f) =>
-              requested.some((w) => w === f.field) &&
-              ![f.value, f.evidence].some((v) => clean(v) !== v || v.includes('[redacted]')),
-          );
-          // Reuse the enrichment engine's exact-page check for a service statement.
-          return {
-            fields: safe.filter((f) => f.field !== 'services'),
-            opportunities: safe
-              .filter((f) => f.field === 'services' && f.evidence.includes(f.value))
-              .map((f) => ({ rule: f.value, quote: f.evidence })),
-          };
         } catch (e) {
           stopped = e;
           throw e;

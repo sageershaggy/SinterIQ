@@ -1,6 +1,13 @@
 # Innovista Marketing Tool (IMT) — Current Status
 
-Last updated: 2026-12-18
+Last updated: 2026-12-22
+
+## Handoff — 22 Dec 2026 (Claude weekly limit ~97%)
+
+- **API-as-tools released.** `feat/imt-api-tools` at `30e365a` pushed to `production` and `sandbox`. Full suite 0 failures; Codex engine eval v11 passed 20/20 (try 2, `/root/imt-eval-v11/` on the VPS). Jenkins credential `imt-production-env` now holds `IMT_ASSISTANT_TESTED=codex-chat:gpt-6-sol:11` (backup `credentials.xml.bak-imt-20261222`). To verify: `docker inspect imt-production-app` shows `production-30e365abb98a` healthy, then open Ask IMT on production and confirm chat answers on Codex.
+- **Ask anything + next best action.** Design v2 and first-slice plan on branch `docs/imt-nl-everything` (worktree `D:/Furquan/Projects/SinterIQ-nl-design`): `docs/superpowers/specs/2026-12-22-imt-ask-anything-design.md`, `docs/superpowers/plans/2026-12-22-imt-ask-anything-slice-1.md`. Owner decisions D1–D6 are recorded in the design §8. Waiting on the owner to approve the plan; then run tracks A/B/C in parallel worktrees (Claude + Codex), merge (M1), bump test version to 12, eval, deploy.
+- **Cleanup after production is verified:** remove the `SinterIQ-tools-*` worktrees (unlink node_modules junctions first), VPS `/tmp/evalsrc`, `/tmp/eval-retry.sh`, `/tmp/jk-idle.sh` and optionally the `imt-eval` image.
+- **Deferred:** paid gpt-6-sol eval (OpenAI credits exhausted); admission-failure audit.
 
 ## Handoff — batch 2 (evening of 2026-12-18)
 

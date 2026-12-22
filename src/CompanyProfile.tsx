@@ -24,6 +24,7 @@ import { IntakePanel } from './IntakePanel';
 import { LeadSales } from './LeadSales';
 import { ContactsCard } from './LeadInsight';
 import { lockMessageFor } from './GateLock';
+import { NextAction } from './assistant/NextAction';
 
 /**
  * Profile tab: company details, contact records and outreach tools.
@@ -122,6 +123,14 @@ export function CompanyProfile({
   return (
     <div className="company-profile">
       <div className="company-profile-main" data-profile-section="contacts">
+        {!lead.archived_at && !project.archived_at && (
+          <NextAction
+            projectId={project.id}
+            // A company handed to Sales is a Sales lead: its box leads with the Sales steps.
+            record={{ type: lead.handoff || lead.has_handoff ? 'sales_lead' : 'company', id: lead.id }}
+            refreshKey={refreshKey + lead.revision}
+          />
+        )}
         {error && <Alert>{error}</Alert>}
 
         <CompanyContactPanel lead={lead} history={profile?.history} onEdit={writable ? onEditDetails : undefined} />

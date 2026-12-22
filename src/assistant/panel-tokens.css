@@ -1,0 +1,114 @@
+/*
+ * Ask IMT panel tokens. They follow the app's own tokens, so workspace colour themes and
+ * dark mode carry through. In the default light theme they are exactly the approved values:
+ * ground #EEF1EE, panel #FBFCFB, ink #17211E, teal #0F6E6A, lines #D5DDD8 / #E3E8E4,
+ * muted #5A6763, success #1E7A4C / #E3F3EA, warning #8A3B12 / #F7E3D6, signal #E0A526,
+ * danger #B42318.
+ */
+.assistant-panel {
+  --ai-ground: var(--ground);
+  --ai-panel: var(--panel);
+  --ai-surface: var(--card-surface);
+  --ai-ink: var(--ink);
+  --ai-ink-2: #36423e;
+  --ai-teal: var(--action);
+  --ai-teal-hover: var(--action-hover);
+  --ai-teal-ink: var(--action-ink);
+  --ai-line: var(--line);
+  --ai-line-soft: var(--line-soft);
+  --ai-muted: var(--muted);
+  --ai-ok: var(--ok-ink);
+  --ai-ok-bg: var(--ok-bg);
+  --ai-warn: var(--warn-ink);
+  --ai-warn-bg: var(--warn-bg);
+  --ai-signal: var(--signal);
+  --ai-danger: var(--bad-ink);
+
+  /* Component roles */
+  --ai-busy-bg: color-mix(in srgb, var(--ai-teal) 10%, transparent);
+  --ai-rest-bg: var(--ai-ground);
+  --ai-rest-ink: var(--ai-ink-2);
+  --ai-bubble: var(--ai-ground);
+  --ai-bubble-ink: var(--ai-ink);
+  --ai-wash: rgba(23, 33, 30, 0.08);
+  --ai-stop: var(--ai-ink);
+  --ai-stop-ink: var(--ai-panel);
+  /* The composer box edge and other control outlines */
+  --ai-field-line: var(--ai-line);
+
+  /* Shape: radii 6 · 8 · 12 · 16 on a 4 px grid */
+  --ai-r-sm: 6px;
+  --ai-r-md: 8px;
+  --ai-r-lg: 12px;
+  --ai-r-xl: 16px;
+
+  /* Motion: one curve, three speeds */
+  --ai-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ai-fast: 100ms;
+  --ai-mid: 200ms;
+  --ai-slow: 280ms;
+}
+
+/* Dark mode keeps text at 4.5:1 and boundaries at 3:1 against the dark panel. */
+[data-theme='dark'] .assistant-panel {
+  --ai-ink-2: #c9d3ce;
+  --ai-busy-bg: color-mix(in srgb, var(--ai-teal) 16%, transparent);
+  --ai-rest-bg: #26302c;
+  --ai-bubble: #26302c;
+  --ai-wash: rgba(232, 237, 234, 0.1);
+  --ai-field-line: #6b7a74;
+  --ai-stop: var(--ai-ink);
+  --ai-stop-ink: var(--ground);
+}
+
+@keyframes ai-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ai-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ai-pulse {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Reduce Motion: every movement becomes a plain fade, and pulses stop. */
+@media (prefers-reduced-motion: reduce) {
+  .assistant-panel *,
+  .assistant-panel *::before,
+  .assistant-panel *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .assistant-panel [role='log'] > *,
+  .assistant-panel .assistant-live {
+    animation-name: ai-fade !important;
+  }
+
+  .assistant-panel .assistant-status-dot {
+    animation: none !important;
+  }
+
+  .assistant-panel button:active:not(:disabled) {
+    transform: none !important;
+  }
+}

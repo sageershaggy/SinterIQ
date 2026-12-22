@@ -1,3 +1,4 @@
+import { failureCode } from './audit';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { calendarDayInWorkingHours } from '../../shared/sales';
@@ -13,33 +14,49 @@ import {
   salesNewSql,
   setSalesOwner,
 } from '../sales';
-import { stageSql } from '../stages';
+import { stageOpen } from '../gate';
+import { currentStage, stageSql } from '../stages';
 import { noPersonSql } from '../today';
 import { HttpError } from '../validation';
 
 import { applyChange, type ChangeContext, type ChangePlan } from './changes';
 import { companyCard, type CompanyPlan } from './company-actions';
 import { canUndo, rememberUndo, undoChange, type Compensation, type Undo } from './undo';
-import { toolsEnabled } from './guard';
+import { requireSendEnabled, toolsEnabled } from './guard';
 
-export type Plan = (AssignPlan | ChangePlan | CompanyPlan) & { undo?: Undo };
+export type Plan = (AssignPlan | ChangePlan | CompanyPlan) & {
+  undo?: Undo;
+  replay?: import('./followups').Template;
+};
 type Kind = 'sales' | 'bda';
 type StoredKind = Exclude<Plan['kind'], 'task_create'> | 'task';
 type Person = { account_id: number; name: string; open_count: number };
 type Company = { lead_id: number; lead_created_at: string; expected: string };
 
 export type AssignPlan = {
+  selection?: string;
   kind: Kind;
   steps: (Company & { account_id: number; skip?: string })[];
   left_out: number;
 };
 
 export type Action = {
+  failure_code?: string;
+  expires_at?: number;
+  retry_thread_id?: string;
+  selection?: string;
   id: string;
   kind: Plan['kind'];
   undo_until?: number;
   company?: ReturnType<typeof companyCard>;
-  change?: Pick<ChangePlan, 'title' | 'rows' | 'request'>;
+  change?: Pick<ChangePlan, 'title' | 'request' | 'href'> & {
+    rows: (Omit<ChangePlan['rows'][number], 'mail' | 'stamp'> & {
+      mail?: Omit<
+        NonNullable<ChangePlan['rows'][number]['mail']>,
+        'recipientHash' | 'senderHash'
+      > & { to?: string };
+    })[];
+  };
   status: Saved['status'] | 'expired';
   groups: (Person & { companies: { id: number; name: string; skip?: string }[] })[];
   choices: Person[];
@@ -228,8 +245,23 @@ function card(
   people: Person[],
 ): Action {
   const plan = JSON.parse(row.plan_json) as Plan;
+  const recovery = plan.replay
+    ? {
+        expires_at: row.expires_at,
+        retry_thread_id: plan.replay.thread,
+        ...(row.status === 'failed' && {
+          failure_code:
+            'failureCode' in plan && typeof plan.failureCode === 'string'
+              ? plan.failureCode
+              : 'company' in plan && plan.failure
+                ? failureCode(plan.failure.status, plan.failure.message)
+                : 'provider_error',
+        }),
+      }
+    : {};
   if ('company' in plan)
     return {
+      ...recovery,
       id: row.id,
       kind: plan.kind,
       status: statusOf(row, now),
@@ -247,7 +279,33 @@ function card(
       : undefined;
   if ('request' in plan) {
     const { kind, title, rows, request } = plan;
+    // Resolve recipients for this private card only. Never persist a contact
+    // address in the plan or reveal one after erasure or a stage lock.
+    const lookup =
+      kind === 'email_send'
+        ? db
+            .prepare(
+              'SELECT contact_email FROM leads WHERE project_id=? AND id=? AND archived_at IS NULL',
+            )
+            .pluck()
+        : null;
+    const visibleRows: NonNullable<Action['change']>['rows'] = rows.map(
+      ({ stamp, mail, ...item }) => {
+        if (!mail || !lookup) return item;
+        const { recipientHash, senderHash, ...visible } = mail;
+        const to = lookup.get(projectId, item.id) as string | undefined;
+        const open =
+          to && hash(to) === recipientHash && stageOpen(currentStage(db, projectId, item.id));
+        return { ...item, mail: { ...visible, to: open ? to : undefined } };
+      },
+    );
+    // A bulk card has one shared message, so every recipient must still be open.
+    if (request.kind === 'email_send' && visibleRows.some((row) => !row.mail?.to)) {
+      request.subject = '';
+      request.body = '';
+    }
     return {
+      ...recovery,
       id: row.id,
       kind,
       status: statusOf(row, now),
@@ -255,7 +313,8 @@ function card(
       choices: [],
       left_out: 0,
       undo_until,
-      change: { title, rows: rows.map(({ stamp, ...row }) => row), request },
+      selection: request.selection,
+      change: { href: plan.href, title, rows: visibleRows, request },
     };
   }
   const { kind, steps, left_out } = plan;
@@ -287,7 +346,17 @@ function card(
     });
   }
   const choices = status === 'waiting' && steps.length === 1 ? shown : [];
-  return { id: row.id, kind, status, undo_until, groups: [...groups.values()], choices, left_out };
+  return {
+    ...recovery,
+    id: row.id,
+    kind,
+    status,
+    undo_until,
+    selection: plan.selection,
+    groups: [...groups.values()],
+    choices,
+    left_out,
+  };
 }
 
 export function threadActions(
@@ -345,7 +414,7 @@ export function listActions(db: DB, projectId: number, user: User, now: number, 
   return { actions, next_before: rows.length > 25 ? rows[24].message_id : null };
 }
 
-export function readAction(db: DB, projectId: number, user: User, id: string, now: number): Action {
+export function savedAction(db: DB, projectId: number, user: User, id: string) {
   const row = db
     .prepare(
       `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json
@@ -355,6 +424,10 @@ export function readAction(db: DB, projectId: number, user: User, id: string, no
     )
     .get(projectId, user.id, user.role, id) as (Saved & { kind: StoredKind }) | undefined;
   if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
+  return row;
+}
+export function readAction(db: DB, projectId: number, user: User, id: string, now: number): Action {
+  const row = savedAction(db, projectId, user, id);
   return card(
     db,
     projectId,
@@ -434,21 +507,14 @@ export function settleAction(
   clock: () => number,
   ops: import('./changes').Operations,
   funnels?: ChangeContext['funnels'],
+  emails?: import('../../shared/funnels').FunnelStep[],
 ): Action {
-  const row = db
-    .prepare(
-      `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json
-    FROM assistant_actions a JOIN assistant_threads t
-      ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
-    WHERE a.project_id=? AND a.account_id=? AND t.role=? AND a.id=?`,
-    )
-    .get(project.id, user.id, user.role, id) as (Saved & { kind: StoredKind }) | undefined;
-  if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
-
+  const row = savedAction(db, project.id, user, id);
   const now = clock();
   const status = statusOf(row, now);
   if (status === 'expired') throw new HttpError(409, 'This change expired. Ask again.');
   if (status === 'cancelled') throw new HttpError(409, 'This change was cancelled.');
+  if (row.kind === 'email_send' && verb === 'confirm') requireSendEnabled(db, project.id);
   if (row.kind === 'draft' && status === 'done' && verb === 'confirm') {
     if (now >= row.expires_at) throw new HttpError(409, 'This draft expired. Ask again.');
     applyChange(
@@ -471,13 +537,24 @@ export function settleAction(
       `UPDATE assistant_actions SET status='undone',plan_json=?
       WHERE project_id=? AND account_id=? AND id=?`,
     ).run(row.plan_json, project.id, user.id, id);
-  } else if (status === 'waiting' || (status === 'processing' && verb === 'cancel')) {
+  } else if (
+    status === 'waiting' ||
+    ((status === 'processing' ||
+      (status === 'failed' && JSON.parse(row.plan_json).failureCode === 'stale')) &&
+      verb === 'cancel')
+  ) {
     if (verb === 'confirm') {
       const plan = JSON.parse(row.plan_json) as Plan;
       if ('company' in plan) return card(db, project.id, user, row, now, []);
       let change: Compensation | void;
       if ('request' in plan)
-        change = applyChange({ db, project, user, clock: () => now, funnels }, plan, body, ops);
+        change = applyChange(
+          { db, project, user, clock: () => now, funnels, actionId: id },
+          plan,
+          body,
+          ops,
+          emails,
+        );
       else {
         if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can assign companies.');
         change = confirm(db, project, user, plan, body, () => now);

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { Express, Request } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
-import { serializeBrandRow } from './brand-schema';
+import { getDefaultBrand, serializeBrandRow } from './brand-schema';
 import { audit, hash, now, type DB, type Secrets } from './database';
 import { redactContact } from './gate';
 import { stageSql } from './stages';
@@ -275,6 +275,40 @@ function listRecentCampaignLeads(db: DB, projectId: number): CampaignRecentLead[
     ),
     created_at: String(row.created_at),
   }));
+}
+
+function checkCampaignName(db: DB, projectId: number, name: string) {
+  const duplicate = db
+    .prepare('SELECT 1 FROM campaigns WHERE project_id=? AND lower(name)=lower(?)')
+    .get(projectId, name);
+  if (duplicate) {
+    throw new CampaignDraftError(409, 'A campaign with that name already exists in this project.');
+  }
+}
+
+export class CampaignDraftError extends HttpError {}
+export function campaignDraft(
+  db: DB,
+  projectId: number,
+  r: { name: string; lane: string; channel?: string; brand_id?: number },
+) {
+  const brand = r.brand_id ? readActiveBrand(db, r.brand_id) : getDefaultBrand(db);
+  if (!brand?.services.length)
+    throw new CampaignDraftError(400, 'Choose an active brand with a service.');
+  const channels = readChannels(db);
+  const channel = r.channel ?? (channels.includes('Database') ? 'Database' : channels[0]);
+  if (!channels.includes(channel) || !readLanes(db).includes(r.lane))
+    throw new CampaignDraftError(400, 'Choose a lane and channel from workspace settings.');
+  checkCampaignName(db, projectId, r.name);
+  const input = {
+    name: r.name,
+    lane: r.lane,
+    channel,
+    brand_id: brand.id,
+    service: brand.services[0],
+    campaign_type: isAdChannel(channel) ? 'AD' : 'OUTBOUND_LIST',
+  };
+  return { input, brandName: brand.name };
 }
 
 export function installCampaigns(
@@ -555,14 +589,12 @@ export function installCampaigns(
 
   app.post('/api/projects/:projectId/campaigns', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = validateCampaignFields(project, req.body);
-    const created = db.transaction(() => {
-      const duplicate = db
-        .prepare('SELECT 1 FROM campaigns WHERE project_id=? AND lower(name)=lower(?)')
-        .get(project.id, input.name);
-      if (duplicate) {
-        throw new HttpError(409, 'A campaign with that name already exists in this project.');
-      }
+    res.status(201).json(createCampaign(project, req.user, req.body));
+  });
+  function createCampaign(project: Project, user: User, body: unknown) {
+    const input = validateCampaignFields(project, body);
+    return db.transaction(() => {
+      checkCampaignName(db, project.id, input.name);
       const token = crypto.randomBytes(32).toString('hex');
       const tokenHash = hash(token);
       const tokenEnc = secrets.encrypt(token);
@@ -598,17 +630,16 @@ export function installCampaigns(
             input.daily_cap,
             tokenHash,
             tokenEnc,
-            req.user.id,
-            req.user.name,
+            user.id,
+            user.name,
             stamp,
             stamp,
           ).lastInsertRowid,
       );
-      audit(db, project.id, req.user.name, 'campaign.created', input.name);
+      audit(db, project.id, user.name, 'campaign.created', input.name);
       return getCampaignRow(db, project.id, id);
     })();
-    res.status(201).json(created);
-  });
+  }
 
   app.put('/api/projects/:projectId/campaigns/:id', adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -1257,5 +1288,5 @@ export function installCampaigns(
     });
   });
 
-  return { setCampaignStatus };
+  return { setCampaignStatus, createCampaign };
 }

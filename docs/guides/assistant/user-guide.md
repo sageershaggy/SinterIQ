@@ -59,6 +59,8 @@ Inside the **Assistant** panel are three parts:
 | Team workload | Yes | No | No |
 | **Create task** / **Complete task** | Create for yourself, complete any open project task | Own tasks | Own tasks |
 | **Update company details**, **Pause sequence** / **Resume sequence** | Yes | Yes | No |
+| **Create sequence draft** / **Create campaign draft** | Yes | No | No |
+| **Schedule email** with project sending enabled | Yes | Companies you own | No |
 | **Confirm** action cards & **Proposed changes** | All allowed actions (assign up to 50, reopen `Not a fit`, campaign status, and more) | Own allowed actions (log call, next step, stage, give to Sales, enroll sequence) | Own allowed actions (log call, next step, move to `Proposal`, set `Later`) |
 | **Email help** (drafts & reply triage) | All drafts + triage | All drafts + triage | Prepared video reply + triage |
 | **Prepare for this call** brief | Yes | Yes | Yes |
@@ -101,9 +103,89 @@ Ask directly in your message. A question about a task or an instruction in a rec
 
 Each reply can hold **one card**. Choose **Confirm** to apply it or **Cancel** to leave things alone. Ask separately for the next change. For a group action such as assignment, explicitly ask for several companies and select up to **50**. IMT checks each assignment again at Confirm. If another person took a company, look for **Skipped** and the reason beside it. The remaining eligible rows still go through.
 
+### Create a sequence draft (Manager)
+
+Try “Make a 3-step sequence for distributors: intro, case study after 4 days, call after 7.” Check the name, audience, and each step's channel, wait and instructions. **Uses AI** means **Confirm** asks AI to write the emails and saves a draft. Choose **Open draft** to review the wording and timing in the editor. Starting the sequence is a separate step.
+
+Changing the timing of a live sequence creates a draft copy. The original keeps running unchanged. Neither kind of draft offers **Undo**.
+
+### Create a campaign draft (Manager)
+
+Try “Create a campaign called Spring seals Germany.” You can include a lane from your workspace. Check the name, type, lane, channel, brand and service on the card. **Confirm** saves the campaign as a draft. Choose **Open draft** to continue in the editor. You still need to add companies and start the campaign separately. There’s no **Undo** for creating a draft.
+
+### Schedule an email (Manager or BDA)
+
+**Allow sending from Ask IMT** starts **off** for each project. A Manager can turn it on under **Settings → Assistant → Assistant tools** after choosing the project. Turning it off also blocks confirmation of open send cards.
+
+Open a qualified company with a saved email address. As a BDA, choose one you own. Try “Send this company this email: subject ‘Seal kits’ body ‘May I send you a short overview of our new seal kits?’” Check **To**, **From**, **Brand**, the subject, full message, **Sender footer** and **Earliest send** in the recipient’s time zone. For writing help alone, ask “Draft a first email” and choose **Confirm and open composer**.
+
+**Confirm and schedule** puts the email in **Outbox** for a working time at least 10 minutes after you confirm. Check **Send time** on the completed card. **Undo** cancels the unchanged, queued email for 10 minutes from confirmation, even if delivery is scheduled much later. Once the email has gone out, IMT can’t recall it.
+
 ### Undo a change
 
 Look for **Undo** on the completed card. You have **10 minutes from Confirm**, provided the record stays unchanged. Undo removes a task you created, reopens a task you completed, or restores the previous company details. Eligible assignments, next steps, and stage changes can also offer **Undo**. Look for **Undone**. To reverse a sequence pause or resume, ask for the opposite action and confirm its card.
+
+<!-- BEGIN Track B1–B4 -->
+## Filtered groups, companies, Sales calls and tasks
+
+Use one request per message. Check the project, names and numbers before **Confirm**. A filtered card lists up to 50 matches. Its list stays fixed while you review it. Check the total and any skipped rows before continuing.
+
+### BDA assignment or Sales assignment
+
+Managers can ask “Give Priya all unassigned Germany companies” or “Assign the unassigned companies in Germany to Priya please.” Check the country and recipient. For Sales, specify the Sales queue and an eligible Sales person.
+
+### Move stage
+
+Try “Mark qualified companies in Food with a score below 40 as Not a fit.” Check the starting stage, industry and score limit. A score of 40 is outside this group. Enter the required **Reason** for the eligible companies.
+
+### Set Later date
+
+Managers and Sales can ask “Move all Replied companies to Later until next Monday.” Check **Return on** and the eligible Sales hand-offs. You can also give a date such as “1 March” or “March 1st.” Choose a future date within 365 days. Confirming cancels any booked call on the affected hand-offs.
+
+### Create company
+
+All three roles can ask “Create a company named Kelnivo Ltd in Germany.” You can include a website, industry and size. Leave out personal contacts. A matching name or domain appears as a skipped duplicate.
+
+### Add comment
+
+Ask “Add a comment on company 12: Ask about samples.” Check the exact wording after the colon. Everyone on the project can read the saved comment. All three roles can add one.
+
+### Archive companies
+
+Managers and BDAs can ask “Archive companies 12 and 13.” Confirming stops active sequences for those companies. There is no **Undo**.
+
+### Restore companies
+
+Managers and BDAs can ask “Restore archived company 12.” Use the archived company's number. Check the stage it will return to. Stopped sequences stay stopped.
+
+### Take Sales lead
+
+As Sales, ask “Take the Sales lead for company 12.” This claims an unowned hand-off for you. If someone takes it first, refresh **Sales leads**.
+
+### Book Sales call
+
+Sales and Managers can ask “Book a Sales call for company 12 next Tuesday at 10:00 UTC.” Pick a future time within working hours. Managers need an assigned Sales owner. Sales can book their own lead or take an unowned one when booking.
+
+### Reschedule Sales call
+
+Open the company and ask “Reschedule call 34 to next Wednesday at 10:00 UTC.” Check the call number, old time and new time. **Undo** can restore the previous slot while the booking is unchanged.
+
+### Record Sales call result
+
+As the Sales owner or a Manager, ask “Record the result of booked call 34 for company 12 as Send an offer.” Enter any required details directly on the card, such as a return date for Later or a new time for No answer. A recorded result has no **Undo**.
+
+### Update tasks
+
+All three roles can edit their own tasks. Try “Rename task 27 to Review samples” or “Move my overdue tasks to Monday.” Check each title and date. The overdue request changes due dates for up to 50 tasks. **Undo** restores the previous values.
+
+### Reopen task
+
+Ask “Reopen task 27” for one of your completed tasks. Check the title and number. **Undo** restores its original completion.
+
+### Delete task
+
+Ask “Delete task 27” for one of your own tasks. Check the saved title carefully. **Confirm** permanently deletes it without **Undo**.
+<!-- END Track B1–B4 -->
 
 ## Assistant tools and activity (Manager)
 

@@ -83,6 +83,13 @@ import { installResearchLog, recordResearchPass } from './research-log';
 import { installCompose } from './compose';
 import { installTemplateLibrary } from './template-library';
 import { createSendLater } from './send-later';
+import { resolveNbaEngine } from './nba/rank';
+import { startNbaWorker } from './nba/worker';
+import { installNba } from './nba/routes';
+import { readDailyLimit, readWorkspaceLimit } from './nba/queue';
+import { assistantReady } from './assistant/settings';
+import { assistantAllowed } from './assistant/access';
+import type { Role } from '../shared/roles';
 import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
@@ -755,8 +762,16 @@ export function createApp(options: {
   });
   installNotifications(app, db);
   installResearchLog(app, db, getProject);
-  const { getFunnel, previewEnrollment, enrollPrimary, pauseEnrollment, resumeEnrollment } =
-    funnels.install(app);
+  const {
+    generateFunnelDraft,
+    createFunnel,
+    duplicateFunnel,
+    getFunnel,
+    previewEnrollment,
+    enrollPrimary,
+    pauseEnrollment,
+    resumeEnrollment,
+  } = funnels.install(app);
   mailbox.install(app);
   const { classifyIncoming } = installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
@@ -769,8 +784,8 @@ export function createApp(options: {
     sendWebhook: options.sendWebhook,
     clock,
   });
-  installCrm(app, db, getProject);
-  const { setCampaignStatus } = installCampaigns(app, {
+  const { addComment } = installCrm(app, db, getProject);
+  const { setCampaignStatus, createCampaign } = installCampaigns(app, {
     db,
     secrets,
     getProject,
@@ -784,7 +799,7 @@ export function createApp(options: {
   const { giveToSales } = installHandoff(app, db, getProject);
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });
-  const { setLater } = installSales(app, db, getProject, options.clock, {
+  const salesOps = installSales(app, db, getProject, options.clock, {
     onCallBooked: (callId) => {
       reminders.alertCallIfSoon(callId);
     },
@@ -1044,29 +1059,10 @@ export function createApp(options: {
   const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });
   sendLater.install(app);
   installEmailReports(app, { db, getProject });
-  installArchive(app, { db, getProject });
+  const archiveOps = installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
-  const assistant = installAssistant(app, {
-    discovery: () => discovery,
-    fetchWebsite: readWebsite,
-    operations: () => ({
-      setLater,
-      reopenCompany,
-      decideCompany,
-      setCampaignStatus,
-      setNextStep,
-      classifyIncoming,
-      giveToSales,
-      enrollPrimary,
-      saveTraining,
-      ...taskOps,
-      updateLead,
-      pauseEnrollment,
-      resumeEnrollment,
-    }),
-    funnels: { getFunnel, previewEnrollment },
-    db,
-    getConfig: (id) => {
+  // Assistant chat configs, shared by chat and the Next box (which offers chat prompts only when chat is ready).
+  const assistantConfigFor = (id: number | undefined) => {
       const config =
         id === undefined
           ? (options.assistantConfig?.() ?? aiConfigForTask(db, secrets, 'assistant'))
@@ -1081,11 +1077,65 @@ export function createApp(options: {
             );
       // The agy route never reaches a key: it chats on the live engines (liveConfig) instead.
       return config?.provider === 'agy' ? null : config;
-    },
-    liveConfig: (id) => {
+    };
+  const assistantLiveConfig = (id: number) => {
       const result = resolveProjectAi(db, secrets, 'assistant', id, 'assistant');
       return result.ok && result.route.kind === 'agy' ? result.route.config : null;
-    },
+    };
+  const chatReady = (projectId: number, user: { id: number; role: Role }) => {
+    if (!assistantAllowed(db, projectId, user)) return false;
+    try {
+      return assistantReady(
+        db,
+        assistantLiveConfig(projectId) ?? assistantConfigFor(projectId),
+        projectId,
+      ).ready;
+    } catch {
+      return false;
+    }
+  };
+  const nbaEngine = (id: number) => resolveNbaEngine(db, secrets, callAi, id, clock);
+  installNba(app, {
+    db,
+    clock,
+    // A saved AI order shows only while that project could still be ranked.
+    eligible: (id) =>
+      readDailyLimit(db, id) > 0 && readWorkspaceLimit(db) > 0 && nbaEngine(id) !== null,
+    chat: chatReady,
+  });
+  const assistant = installAssistant(app, {
+    discovery: () => discovery,
+    fetchWebsite: readWebsite,
+    operations: () => ({
+      ...salesOps,
+      reopenCompany,
+      decideCompany,
+      setCampaignStatus,
+      createCampaign,
+      scheduleEmail: sendLater.scheduleEmail,
+      cancelScheduled: sendLater.cancelScheduled,
+      previewEmail: sendLater.previewEmail,
+      setNextStep,
+      classifyIncoming,
+      giveToSales,
+      generateFunnelDraft,
+      createFunnel,
+      duplicateFunnel,
+      enrollPrimary,
+      saveTraining,
+      ...taskOps,
+      createLead,
+      addComment,
+      ...archiveOps,
+      updateLead,
+      pauseEnrollment,
+      resumeEnrollment,
+    }),
+    funnels: { getFunnel, previewEnrollment },
+    previewEmail: sendLater.previewEmail,
+    db,
+    getConfig: (id) => assistantConfigFor(id),
+    liveConfig: (id) => assistantLiveConfig(id),
     // Fill details on an agy project: the same agy job route (agy, then Codex) as lead research.
     agyJob: (id, actor) => {
       const result = resolveProjectAi(db, secrets, 'qualification', id, 'research');
@@ -2047,66 +2097,70 @@ export function createApp(options: {
       assign_to: z.number().int().positive().nullable().optional(),
     })
     .strict();
+  function createLead(project: Project, user: User, body: unknown, chromeCapture = false) {
+    const { intake, assign_to: assignTo, ...input } = createLeadSchema.parse(body);
+    if (input.website) checkedUrl(input.website);
+    if (intake && !input.contact_phone && !input.contact_email) {
+      throw new HttpError(400, 'Write a phone number or an email address.');
+    }
+    if (assignTo !== undefined && assignTo !== null) {
+      if (user.role === 'sales') {
+        throw new HttpError(403, 'Sales cannot assign companies.');
+      }
+      if (user.role !== 'admin' && assignTo !== user.id) {
+        throw new HttpError(403, 'Only a Manager can assign a company to someone else.');
+      }
+      assertAssignee(db, project, assignTo);
+    }
+    // Typed by a person, so research never replaces these values on its own.
+    const outcome = db.transaction(() => {
+      const result = insertLead(db, project.id, input, {
+        origin: 'person',
+        actor: user.name,
+        actorId: user.id,
+        via: intake ? 'inquiry' : chromeCapture ? 'extension' : 'manual',
+        intake: intake ? { channel: 'inquiry', detail: inquiryWayLabels[intake.way] } : undefined,
+      });
+      if (result.duplicate) return { duplicate: result.duplicate };
+      const id = result.id!;
+      if (intake) {
+        recordIntake(db, {
+          projectId: project.id,
+          leadId: id,
+          how: inquiryHowMap[intake.way],
+          detail: intake.ask,
+          actorId: user.id,
+        });
+        if (intake.ask) {
+          // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
+          db.prepare(
+            'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
+          ).run(project.id, id, user.id, user.name, intake.ask, now());
+        }
+      }
+      if (assignTo !== undefined && assignTo !== null) {
+        const stamp = now();
+        db.prepare(
+          'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+        ).run(assignTo, stamp, stamp, id, project.id);
+        advanceStage(db, { projectId: project.id, leadId: id, to: 'ASSIGNED' });
+        notifyLeadAssignment(db, project, id, 1, assignTo, user.name);
+      } else if (assignTo === undefined) {
+        applyAssignmentRulesOnCreate(db, project, [id]);
+      }
+      audit(db, project.id, user.name, 'lead.created', input.name);
+      notifyLead(db, project.id, id, 'created', input.name + ' was added.');
+      return { id };
+    })();
+    return outcome;
+  }
   app.post('/api/projects/:projectId/leads', (req, res) => {
     const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
     let scopedProject: number | null = null;
     try {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       scopedProject = project.id;
-      const { intake, assign_to: assignTo, ...input } = createLeadSchema.parse(req.body);
-      if (input.website) checkedUrl(input.website);
-      if (intake && !input.contact_phone && !input.contact_email) {
-        throw new HttpError(400, 'Write a phone number or an email address.');
-      }
-      if (assignTo !== undefined && assignTo !== null) {
-        if (req.user.role === 'sales') {
-          throw new HttpError(403, 'Sales cannot assign companies.');
-        }
-        if (req.user.role !== 'admin' && assignTo !== req.user.id) {
-          throw new HttpError(403, 'Only a Manager can assign a company to someone else.');
-        }
-        assertAssignee(db, project, assignTo);
-      }
-      // Typed by a person, so research never replaces these values on its own.
-      const outcome = db.transaction(() => {
-        const result = insertLead(db, project.id, input, {
-          origin: 'person',
-          actor: req.user.name,
-          actorId: req.user.id,
-          via: intake ? 'inquiry' : chromeCapture ? 'extension' : 'manual',
-          intake: intake ? { channel: 'inquiry', detail: inquiryWayLabels[intake.way] } : undefined,
-        });
-        if (result.duplicate) return { duplicate: result.duplicate };
-        const id = result.id!;
-        if (intake) {
-          recordIntake(db, {
-            projectId: project.id,
-            leadId: id,
-            how: inquiryHowMap[intake.way],
-            detail: intake.ask,
-            actorId: req.user.id,
-          });
-          if (intake.ask) {
-            // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
-            db.prepare(
-              'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
-            ).run(project.id, id, req.user.id, req.user.name, intake.ask, now());
-          }
-        }
-        if (assignTo !== undefined && assignTo !== null) {
-          const stamp = now();
-          db.prepare(
-            'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
-          ).run(assignTo, stamp, stamp, id, project.id);
-          advanceStage(db, { projectId: project.id, leadId: id, to: 'ASSIGNED' });
-          notifyLeadAssignment(db, project, id, 1, assignTo, req.user.name);
-        } else if (assignTo === undefined) {
-          applyAssignmentRulesOnCreate(db, project, [id]);
-        }
-        audit(db, project.id, req.user.name, 'lead.created', input.name);
-        notifyLead(db, project.id, id, 'created', input.name + ' was added.');
-        return { id };
-      })();
+      const outcome = createLead(project, req.user, req.body, chromeCapture);
       if (outcome.duplicate) {
         if (chromeCapture)
           recordExtensionCapture(
@@ -4424,6 +4478,9 @@ export function createApp(options: {
       }
     }, 30_000);
     sendLaterTimer.unref?.();
+    // Next best action: rank changed companies on the project's own route (agy/Codex for
+    // in-house agy projects, the client's key with Assistant on), else rules only.
+    startNbaWorker({ db, clock, engine: nbaEngine });
   }
   return {
     app,

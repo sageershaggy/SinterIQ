@@ -1,8 +1,15 @@
+import { previewSales, applySales, type SalesCommand } from './sales-cards';
+import { findDuplicate } from '../lead-import';
+import { checkedUrl } from '../network';
+import { leadSchema } from '../validation';
 import { z } from 'zod';
 import { callOutcomeLabels, datedCallOutcomes } from '../../shared/calls';
 import { allowedStageMoves, stageLabels, type Stage } from '../../shared/stages';
 import type { CallOutcome, Project, User } from '../../shared/types';
+import { nextWorkingSlot, recipientZone, validateSendLaterTime } from '../../shared/send-later';
+import { requireSendEnabled } from './guard';
 import type { Compensation } from './undo';
+import { campaignDraft } from '../campaigns';
 import { editableTask } from '../tasks';
 import { previousFields, updateCompany, type CompanyFields } from './company-update';
 import { recordCall } from '../calls';
@@ -18,15 +25,48 @@ import { HttpError, calendarDay, requiredText, text } from '../validation';
 import { prefill } from '../video';
 import { planTraining, saveTrainingDraft, type TrainingCommand } from './coach';
 
+type Scheduler = ReturnType<typeof import('../send-later').createSendLater>;
 type Enrollment = ReturnType<ReturnType<typeof createFunnels>['install']>;
 export type ChangeContext = {
   db: DB;
   project: Project;
   user: User;
   clock: () => number;
+  actionId?: string;
+  previewEmail?: Scheduler['previewEmail'];
   funnels?: Pick<Enrollment, 'getFunnel' | 'previewEnrollment'>;
 };
+export const sequenceDraftSchema = z.strictObject({
+  name: requiredText(120),
+  audience: text(300).optional(),
+  based_on_sequence_id: z.int().positive().optional(),
+  steps: z
+    .array(
+      z.strictObject({
+        channel: z.enum(['email', 'call', 'task']),
+        wait_days: z.int().min(0).max(60),
+        brief: requiredText(300),
+      }),
+    )
+    .min(1)
+    .max(8),
+});
 type Command = (
+  | ({ kind: 'sequence_draft' } & z.infer<typeof sequenceDraftSchema>)
+  | { kind: 'email_send'; subject: string; body: string; send_at?: string; preview_at: number }
+  | {
+      kind: 'company_create';
+      name: string;
+      website?: string;
+      country?: string;
+      industry?: string;
+      size?: string;
+    }
+  | { kind: 'comment'; text: string }
+  | { kind: 'archive' | 'restore' }
+  | { kind: 'task_update'; title?: string; due_at?: string; total?: number }
+  | { kind: 'task_reopen' | 'task_delete' }
+  | SalesCommand
   | TrainingCommand
   | { kind: 'task_create'; title: string; due_at?: string }
   | { kind: 'task_done'; task_id: number }
@@ -44,6 +84,7 @@ type Command = (
   | { kind: 'handoff'; note: string }
   | { kind: 'reopen' }
   | { kind: 'sequence'; sequence_id: number }
+  | { kind: 'campaign_draft'; name: string; lane: string; channel?: string; brand_id?: number }
   | { kind: 'campaign'; campaign_id: number; status: 'LIVE' | 'PAUSED' }
   | {
       kind: 'draft';
@@ -53,7 +94,7 @@ type Command = (
       video?: boolean;
     }
   | { kind: 'decline' }
-) & { reply_id?: number; category?: string };
+) & { selection?: string; reply_id?: number; category?: string };
 
 type Row = {
   id: number;
@@ -62,16 +103,39 @@ type Row = {
   after: string;
   skip?: string;
   stamp?: string;
+  mail?: ReturnType<Scheduler['previewEmail']> & {
+    scheduled_for: number;
+    zone: string;
+    recipientHash: string;
+  };
 };
 export type ChangePlan = {
   kind: Command['kind'];
+  generationAttempts?: number;
   role: User['role'];
   request: Command;
   rows: Row[];
   stamp: string;
+  href?: string;
   title: string;
 };
+// Retry bookkeeping is server-owned and separate from the proposed change.
+export function matchesChangePlan(current: ChangePlan, saved: ChangePlan) {
+  const { generationAttempts, replay, ...proposal } = saved as ChangePlan & { replay?: unknown };
+  return JSON.stringify(current) === JSON.stringify(proposal);
+}
 const titles: Record<Command['kind'], string> = {
+  sales_take: 'Take Sales lead',
+  schedule_call: 'Book Sales call',
+  reschedule_call: 'Reschedule Sales call',
+  booked_result: 'Record Sales call result',
+  company_create: 'Create company',
+  comment: 'Add comment',
+  archive: 'Archive companies',
+  restore: 'Restore companies',
+  task_update: 'Update tasks',
+  task_reopen: 'Reopen task',
+  task_delete: 'Delete task',
   task_create: 'Create task',
   task_done: 'Complete task',
   company_update: 'Update company details',
@@ -85,7 +149,10 @@ const titles: Record<Command['kind'], string> = {
   handoff: 'Give to Sales',
   reopen: 'Reopen companies',
   sequence: 'Add to sequence',
+  sequence_draft: 'Create sequence draft',
+  campaign_draft: 'Create campaign draft',
   campaign: 'Change campaign status',
+  email_send: 'Schedule email',
   draft: 'Open draft in composer',
   decline: 'Log not interested',
 };
@@ -132,6 +199,53 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
     title,
     stamp: hash(JSON.stringify(versions)),
   });
+  if (r.kind === 'company_create') {
+    const { kind: _, size, ...fields } = r;
+    const input = leadSchema.safeParse({ ...fields, employee_count: size });
+    requireState(input.success);
+    if (input.data.website) checkedUrl(input.data.website);
+    const duplicate = findDuplicate(db, pid, input.data);
+    rows.push({
+      id: 0,
+      name: r.name,
+      before: 'New company',
+      after:
+        [r.website, r.country, r.industry, size].filter(Boolean).join(' / ') || 'Add to project',
+      ...(duplicate ? { skip: 'Company name or domain already exists.' } : {}),
+    });
+    versions.push(duplicate?.id);
+    return finish();
+  }
+  if (kind === 'archive' || kind === 'restore') requireAccess(role !== 'sales');
+  if (r.kind === 'task_update' || r.kind === 'task_reopen' || r.kind === 'task_delete') {
+    requireState(
+      ids.length > 0 &&
+        ids.length <= 50 &&
+        new Set(ids).size === ids.length &&
+        (ids.length === 1 || r.kind === 'task_update'),
+    );
+    if (r.kind === 'task_update' && r.total)
+      title += ' (first ' + ids.length + ' of ' + r.total + ' overdue)';
+    for (const id of ids) {
+      const task = editableTask(db, pid, id, user);
+      requireAccess(task.owner_id === user.id);
+      if (task.lead_id !== null)
+        requireState(!getInternalLead(db, project, task.lead_id).archived_at);
+      versions.push(task);
+      if (r.kind === 'task_reopen') requireState(task.done_at);
+      if (r.kind === 'task_update' && r.total)
+        requireState(!task.done_at && task.due_at && Date.parse(task.due_at) < clock());
+      const before = (task.done_at ? 'Done' : 'Open') + ' / ' + (task.due_at ?? 'No due date');
+      const after =
+        r.kind === 'task_update'
+          ? [r.title, r.due_at].filter(Boolean).join(' / ')
+          : r.kind === 'task_delete'
+            ? 'Permanently deleted'
+            : 'Open';
+      rows.push({ id, name: task.title, before, after });
+    }
+    return finish();
+  }
   if (r.kind === 'task_done') {
     const task = editableTask(db, pid, r.task_id, user);
     requireState(!task.done_at && ids.length === 1 && ids[0] === task.id);
@@ -139,6 +253,46 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
       requireState(!getInternalLead(db, project, task.lead_id).archived_at);
     versions.push(task);
     rows.push({ id: task.id, name: task.title, before: 'Open', after: 'Done' });
+    return finish();
+  }
+  if (r.kind === 'sequence_draft') {
+    requireAccess(manager);
+    const source = r.based_on_sequence_id
+      ? funnels?.getFunnel(pid, r.based_on_sequence_id)
+      : undefined;
+    requireState(r.steps[0].channel === 'email' && r.steps.slice(1).every((s) => s.wait_days > 0));
+    if (r.based_on_sequence_id) {
+      requireState(
+        source &&
+          r.steps.length === source.steps.length &&
+          r.steps.every((s, i) => s.channel === (source.steps[i].channel ?? 'email')),
+      );
+      title += ' · Copy of ' + source.name;
+    } else {
+      requireState(r.steps.every((s) => s.channel === 'email' || s.brief.length >= 3));
+      title += ' · Uses AI';
+    }
+    versions.push(project.revision, project.active_version, source);
+    rows.push({ id: 0, name: r.name, before: source?.status ?? 'New', after: 'Draft' });
+    return finish();
+  }
+  if (r.kind === 'campaign_draft') {
+    requireAccess(manager);
+    const { input, brandName } = campaignDraft(db, pid, r);
+    versions.push(input, brandName);
+    rows.push({
+      id: 0,
+      name: r.name,
+      before: 'New',
+      after: [
+        'Draft',
+        input.campaign_type,
+        input.lane,
+        input.channel,
+        brandName,
+        input.service,
+      ].join(' · '),
+    });
     return finish();
   }
   if (r.kind === 'campaign') {
@@ -162,8 +316,39 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
     ids.length >= 1 &&
       ids.length <= 50 &&
       new Set(ids).size === ids.length &&
-      (ids.length === 1 || kind === 'sequence' || kind === 'reopen'),
+      (ids.length === 1 ||
+        kind === 'email_send' ||
+        kind === 'archive' ||
+        kind === 'restore' ||
+        !!r.selection ||
+        kind === 'sequence' ||
+        kind === 'reopen'),
   );
+  if (kind === 'email_send') {
+    requireSendEnabled(db, pid);
+    requireAccess(role !== 'sales');
+  }
+  if (r.selection && ids.length > 1) {
+    for (const id of ids) {
+      try {
+        const single = planChange(ctx, r, [id]);
+        rows.push(single.rows[0]);
+        versions.push(single.stamp);
+      } catch (error) {
+        if (!(error instanceof HttpError) || ![403, 409].includes(error.status)) throw error;
+        const lead = getInternalLead(db, project, id);
+        rows.push({
+          id,
+          name: lead.name,
+          before: stageLabels[lead.stage!],
+          after: '',
+          skip: 'Not eligible for this change.',
+        });
+      }
+    }
+    requireState(rows.some((row) => !row.skip));
+    return finish();
+  }
   if (kind === 'reopen') requireAccess(manager);
   if (kind === 'sequence') requireAccess(role !== 'sales');
   const funnel = r.kind === 'sequence' ? funnels?.getFunnel(pid, r.sequence_id) : undefined;
@@ -219,13 +404,33 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
         lead.training_version,
         lead.qualified_revision,
       );
-    if (kind !== 'sequence') requireState(!lead.archived_at);
+    if (kind === 'restore') {
+      requireState(lead.archived_at);
+      versions.push(lead.archived_at);
+    } else if (kind !== 'sequence') requireState(!lead.archived_at);
     if (r.reply_id) {
       const msg = latestReply(db, pid, id);
       requireState(msg && msg.id === r.reply_id);
       versions.push(msg.id, msg.handled_at, msg.reply_category, msg.from_email);
     }
     switch (r.kind) {
+      case 'sales_take':
+      case 'schedule_call':
+      case 'reschedule_call':
+      case 'booked_result':
+        row.after = previewSales(ctx, id, stage, r, versions);
+        break;
+      case 'comment':
+        row.before = 'Team comment';
+        row.after = r.text;
+        break;
+      case 'archive':
+        row.after = 'Archived';
+        break;
+      case 'restore':
+        row.before = 'Archived';
+        row.after = stageLabels[stage];
+        break;
       case 'task_create':
         row.before = 'New task';
         row.after = r.title;
@@ -342,6 +547,28 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
             row.skip = error.message;
           }
         break;
+      case 'email_send': {
+        requireAccess(manager || bda);
+        requireState(ctx.previewEmail);
+        const recipient = recipientKey(lead.contact_email);
+        requireState(!pending.has(recipient));
+        pending.add(recipient);
+        const zone = recipientZone(lead.country);
+        const scheduled_for = nextWorkingSlot(
+          Math.max(r.preview_at + 600000, r.send_at ? Date.parse(r.send_at) : 0),
+          zone,
+        );
+        requireState(validateSendLaterTime(scheduled_for, r.preview_at, lead.country).ok);
+        row.mail = {
+          ...ctx.previewEmail(project, lead, user, r),
+          scheduled_for,
+          zone,
+          recipientHash: hash(lead.contact_email),
+        };
+        row.after = 'Scheduled email';
+        versions.push(row.mail, r.subject, r.body);
+        break;
+      }
       case 'draft':
         assertStageOpen(db, pid, id);
         requireAccess(manager || bda || (role === 'sales' && r.video));
@@ -366,7 +593,7 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
         row.before = latestReply(db, pid, id)?.reply_category || 'Unclassified';
         row.after = 'Not interested · Mark handled';
     }
-    if (kind === 'reopen' || kind === 'sequence') {
+    if (r.selection || kind === 'reopen' || kind === 'sequence') {
       const event = db
         .prepare('SELECT max(id) FROM lead_status_events WHERE project_id=? AND lead_id=?')
         .pluck()
@@ -378,6 +605,8 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
 }
 
 export type Operations = {
+  createLead: (project: Project, user: User, body: unknown) => { id?: number; duplicate?: unknown };
+
   updateLead: (
     project: Project,
     user: User,
@@ -390,7 +619,18 @@ export type Operations = {
     actor: string,
     body: { revision: number; rubric: unknown },
   ) => void;
-} & Pick<Enrollment, 'enrollPrimary' | 'pauseEnrollment' | 'resumeEnrollment'> &
+} & Pick<Scheduler, 'scheduleEmail' | 'previewEmail' | 'cancelScheduled'> &
+  Pick<
+    Enrollment,
+    | 'generateFunnelDraft'
+    | 'createFunnel'
+    | 'duplicateFunnel'
+    | 'enrollPrimary'
+    | 'pauseEnrollment'
+    | 'resumeEnrollment'
+  > &
+  ReturnType<typeof import('../archive').installArchive> &
+  ReturnType<typeof import('../crm').installCrm> &
   ReturnType<typeof import('../tasks').installTasks> &
   ReturnType<typeof import('../sales').installSales> &
   ReturnType<typeof import('../check-decision').installCheckDecision> &
@@ -403,11 +643,12 @@ export function applyChange(
   plan: ChangePlan,
   body: unknown,
   ops: Operations,
+  emails?: import('../../shared/funnels').FunnelStep[],
 ): Compensation | void {
   const { db, project, user, funnels } = ctx;
   const ids = plan.rows.map((row) => row.id);
   const r = plan.request;
-  if (ids.length > 1 && (r.kind === 'sequence' || r.kind === 'reopen')) {
+  if (ids.length > 1 && (r.selection || r.kind === 'sequence' || r.kind === 'reopen')) {
     requireState(plan.role === user.role && ids.length <= 50 && new Set(ids).size === ids.length);
     for (const row of plan.rows) {
       if (row.skip) continue;
@@ -415,19 +656,133 @@ export function applyChange(
         const fresh = planChange(ctx, r, [row.id]);
         if (row.stamp && fresh.rows[0].stamp === row.stamp && fresh.title === plan.title) continue;
       } catch (error) {
-        if (!(error instanceof HttpError) || ![404, 409].includes(error.status)) throw error;
+        if (
+          !(error instanceof HttpError) ||
+          (![404, 409].includes(error.status) && !(r.selection && error.status === 403))
+        )
+          throw error;
       }
       row.skip = 'Company or eligibility changed. Ask again.';
     }
     requireState(plan.rows.some((row) => !row.skip));
   } else {
-    const current = planChange(ctx, r, ids);
-    requireState(JSON.stringify(current) === JSON.stringify(plan));
+    const current = planChange({ ...ctx, previewEmail: ops.previewEmail }, r, ids);
+    requireState(matchesChangePlan(current, plan));
   }
   const id = ids[0];
   const data = body ?? {};
-  if (!['call', 'stage', 'later', 'handoff'].includes(r.kind)) z.strictObject({}).parse(data);
+  if (!['call', 'stage', 'later', 'handoff', 'booked_result'].includes(r.kind))
+    z.strictObject({}).parse(data);
   switch (r.kind) {
+    case 'email_send': {
+      // The scheduler scopes request IDs by lead. Two distinct cards with
+      // identical copy must never share an Outbox row or its Undo.
+      const request_id = ctx.actionId;
+      requireState(request_id);
+      const scheduled = plan.rows.map((row) => {
+        const mail = row.mail;
+        requireState(mail);
+        const lead = getInternalLead(db, project, row.id);
+        mail.scheduled_for = nextWorkingSlot(
+          Math.max(mail.scheduled_for, ctx.clock() + 600000),
+          mail.zone,
+        );
+        const item = ops.scheduleEmail(
+          project,
+          lead,
+          user,
+          {
+            to: lead.contact_email,
+            subject: r.subject,
+            body: r.body,
+            scheduled_for: mail.scheduled_for,
+            request_id,
+          },
+          mail.senderHash,
+        );
+        return { id: item.id, revision: item.revision };
+      });
+      return { kind: r.kind, scheduled };
+    }
+    case 'sequence_draft': {
+      let draft;
+      if (r.based_on_sequence_id) {
+        requireState(funnels);
+        draft = ops.duplicateFunnel(
+          project,
+          user,
+          funnels.getFunnel(project.id, r.based_on_sequence_id),
+          r.name,
+          r.audience,
+          r.steps.map((s) => s.wait_days),
+        );
+      } else {
+        requireState(
+          emails && emails.length === r.steps.filter((s) => s.channel === 'email').length,
+        );
+        let next = 0;
+        const steps = r.steps.map((s) =>
+          s.channel === 'email'
+            ? { ...emails[next++], delay_days: s.wait_days }
+            : {
+                channel: s.channel,
+                delay_days: s.wait_days,
+                send_time: '09:30',
+                title: s.brief.slice(0, 120),
+                note: s.brief.length > 120 ? s.brief : '',
+              },
+        );
+        draft = ops.createFunnel(
+          project,
+          user,
+          { name: r.name, audience: r.audience, steps },
+          true,
+        );
+      }
+      plan.href = '#projects/' + project.id + '/funnels/' + draft.id;
+      break;
+    }
+    case 'sales_take':
+    case 'schedule_call':
+    case 'reschedule_call':
+    case 'booked_result':
+      return applySales(ctx, ops, id, r, data);
+    case 'company_create': {
+      if (!plan.rows[0].skip) {
+        const { kind: _, size, ...fields } = r;
+        requireState(ops.createLead(project, user, { ...fields, employee_count: size }).id);
+      }
+      break;
+    }
+    case 'comment':
+      ops.addComment(project.id, id, user, { body: r.text });
+      break;
+    case 'archive':
+      for (const leadId of ids)
+        ops.archiveLead(project, user, leadId, {
+          reason: 'OTHER',
+          note: 'Archived by request in Assistant',
+        });
+      break;
+    case 'restore':
+      for (const leadId of ids) ops.restoreLead(project, user, leadId);
+      break;
+    case 'task_update': {
+      const previous = ids.map((id) => {
+        const { title, due_at } = editableTask(db, project.id, id, user);
+        ops.updateTask(project, user, id, { title: r.title, due_at: r.due_at });
+        return { id, title, due_at };
+      });
+      return { kind: r.kind, previous };
+    }
+    case 'task_delete':
+      ops.deleteTask(project, user, id);
+      break;
+    case 'task_reopen': {
+      const completed = editableTask(db, project.id, id, user).done_at!;
+      ops.reopenTask(project, user, id);
+      return { kind: r.kind, taskId: id, completed };
+    }
     case 'task_create':
       return {
         kind: r.kind,
@@ -453,6 +808,11 @@ export function applyChange(
     }
     case 'training':
       return saveTrainingDraft(ctx, r, ops);
+    case 'campaign_draft': {
+      const draft = ops.createCampaign(project, user, campaignDraft(db, project.id, r).input);
+      plan.href = '#projects/' + project.id + '/campaigns/' + draft.id;
+      break;
+    }
     case 'campaign':
       ops.setCampaignStatus(project, user, r.campaign_id, { status: r.status });
       break;
@@ -476,30 +836,35 @@ export function applyChange(
       break;
     }
     case 'stage': {
-      const from = getInternalLead(db, project, id).stage!;
+      const moves: { id: number; from: Stage }[] = [];
       const { reason } = z.strictObject({ reason: text(200).optional() }).parse(data);
       r.reason = reason ?? r.reason;
-      if (r.to === 'NOT_A_FIT' || (r.to === 'QUALIFIED' && ['NEW', 'ASSIGNED'].includes(from))) {
-        if (r.to === 'NOT_A_FIT') requiredText(200).parse(r.reason);
-        ops.decideCompany(project, user, id, {
-          from_stage: from,
-          decision: r.to,
-          reason: r.to === 'NOT_A_FIT' ? 'Other' : undefined,
-          reason_text: r.reason,
-        });
-      } else {
-        moveStage(db, {
-          projectId: project.id,
-          leadId: id,
-          user,
-          from,
-          to: r.to,
-          reason: r.reason,
-        });
-        const after = getInternalLead(db, project, id);
-        if (allowedStageMoves(after, r.to, user.role).includes(from))
-          return { kind: r.kind, id, from, to: r.to };
+      const eligible = plan.rows.filter((row) => !row.skip);
+      for (const { id } of eligible) {
+        const from = getInternalLead(db, project, id).stage!;
+        if (r.to === 'NOT_A_FIT' || (r.to === 'QUALIFIED' && ['NEW', 'ASSIGNED'].includes(from))) {
+          if (r.to === 'NOT_A_FIT') requiredText(200).parse(r.reason);
+          ops.decideCompany(project, user, id, {
+            from_stage: from,
+            decision: r.to,
+            reason: r.to === 'NOT_A_FIT' ? 'Other' : undefined,
+            reason_text: r.reason,
+          });
+        } else {
+          moveStage(db, {
+            projectId: project.id,
+            leadId: id,
+            user,
+            from,
+            to: r.to,
+            reason: r.reason,
+          });
+          const after = getInternalLead(db, project, id);
+          if (allowedStageMoves(after, r.to, user.role).includes(from)) moves.push({ id, from });
+        }
       }
+      if (moves.length === eligible.length)
+        return { kind: 'stage', id: moves[0].id, from: moves[0].from, to: r.to, moves };
       break;
     }
     case 'next_step': {
@@ -515,7 +880,8 @@ export function applyChange(
     case 'later':
       r.later_on =
         z.strictObject({ later_on: calendarDay.optional() }).parse(data).later_on ?? r.later_on;
-      ops.setLater(project, user, id, { later_on: r.later_on });
+      for (const { id, skip } of plan.rows)
+        if (!skip) ops.setLater(project, user, id, { later_on: r.later_on });
       break;
     case 'handoff':
       r.note = z.strictObject({ note: requiredText(4000).optional() }).parse(data).note ?? r.note;

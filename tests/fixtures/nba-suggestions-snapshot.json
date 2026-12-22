@@ -1,0 +1,1720 @@
+{
+ "1:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 1",
+  "items": [
+   {
+    "id": "assign",
+    "title": "Assign this company",
+    "reason": "Nobody owns this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/1/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/1/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "1:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 1",
+  "items": [
+   {
+    "id": "assign",
+    "title": "View check",
+    "reason": "Nobody owns this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/1/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/1/profile/details"
+   }
+  ]
+ },
+ "1:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 1",
+  "items": [
+   {
+    "id": "assign",
+    "title": "Take this company",
+    "reason": "Nobody owns this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/1/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/1/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "1:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 1",
+  "items": [
+   {
+    "id": "assign",
+    "title": "View check",
+    "reason": "Nobody owns this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/1/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/1/profile/details"
+   }
+  ]
+ },
+ "1:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 1",
+  "items": []
+ },
+ "1:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 1",
+  "items": []
+ },
+ "2:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 2",
+  "items": [
+   {
+    "id": "check",
+    "title": "Run a check",
+    "reason": "There is no check yet.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/2/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/2/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "2:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 2",
+  "items": [
+   {
+    "id": "check",
+    "title": "View check",
+    "reason": "There is no check yet.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/2/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/2/profile/details"
+   }
+  ]
+ },
+ "2:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 2",
+  "items": [
+   {
+    "id": "check",
+    "title": "Run a check",
+    "reason": "There is no check yet.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/2/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/2/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "2:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 2",
+  "items": [
+   {
+    "id": "check",
+    "title": "View check",
+    "reason": "There is no check yet.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/2/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/2/profile/details"
+   }
+  ]
+ },
+ "2:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 2",
+  "items": []
+ },
+ "2:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 2",
+  "items": []
+ },
+ "3:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 3",
+  "items": [
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/3/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "3:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 3",
+  "items": [
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/3/profile/details"
+   }
+  ]
+ },
+ "3:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 3",
+  "items": [
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/3/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "3:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 3",
+  "items": [
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/3/profile/details"
+   }
+  ]
+ },
+ "3:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 3",
+  "items": []
+ },
+ "3:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 3",
+  "items": []
+ },
+ "4:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 4",
+  "items": [
+   {
+    "id": "check",
+    "title": "Run a new check",
+    "reason": "The last check is out of date.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/4/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/4/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "4:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 4",
+  "items": [
+   {
+    "id": "check",
+    "title": "View check",
+    "reason": "The last check is out of date.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/4/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/4/profile/details"
+   }
+  ]
+ },
+ "4:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 4",
+  "items": [
+   {
+    "id": "check",
+    "title": "Run a new check",
+    "reason": "The last check is out of date.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/4/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/4/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "4:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 4",
+  "items": [
+   {
+    "id": "check",
+    "title": "View check",
+    "reason": "The last check is out of date.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/4/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/4/profile/details"
+   }
+  ]
+ },
+ "4:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 4",
+  "items": []
+ },
+ "4:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 4",
+  "items": []
+ },
+ "5:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 5",
+  "items": [
+   {
+    "id": "contact",
+    "title": "Find a decision-maker",
+    "reason": "No business contact is saved.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/5/profile/contacts"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/5/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "5:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 5",
+  "items": [
+   {
+    "id": "contact",
+    "title": "View contacts",
+    "reason": "No business contact is saved.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/5/profile/contacts"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/5/profile/details"
+   }
+  ]
+ },
+ "5:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 5",
+  "items": [
+   {
+    "id": "contact",
+    "title": "Find a decision-maker",
+    "reason": "No business contact is saved.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/5/profile/contacts"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/5/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "5:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 5",
+  "items": [
+   {
+    "id": "contact",
+    "title": "View contacts",
+    "reason": "No business contact is saved.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/5/profile/contacts"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/5/profile/details"
+   }
+  ]
+ },
+ "5:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 5",
+  "items": []
+ },
+ "5:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 5",
+  "items": []
+ },
+ "6:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 6",
+  "items": [
+   {
+    "id": "draft",
+    "title": "Draft the first email",
+    "reason": "A contact is available and outreach has not started.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/6/outreach/email"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/6/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "6:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 6",
+  "items": [
+   {
+    "id": "draft",
+    "title": "View email",
+    "reason": "A contact is available and outreach has not started.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/6/outreach/email"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/6/profile/details"
+   }
+  ]
+ },
+ "6:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 6",
+  "items": [
+   {
+    "id": "draft",
+    "title": "Draft the first email",
+    "reason": "A contact is available and outreach has not started.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/6/outreach/email"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/6/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "6:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 6",
+  "items": [
+   {
+    "id": "draft",
+    "title": "View email",
+    "reason": "A contact is available and outreach has not started.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/6/outreach/email"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/6/profile/details"
+   }
+  ]
+ },
+ "6:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 6",
+  "items": []
+ },
+ "6:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 6",
+  "items": []
+ },
+ "7:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 7",
+  "items": [
+   {
+    "id": "draft",
+    "title": "Draft the first email",
+    "reason": "A contact is available and outreach has not started.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/7/outreach/email"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/7/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "7:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 7",
+  "items": [
+   {
+    "id": "draft",
+    "title": "View email",
+    "reason": "A contact is available and outreach has not started.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/7/outreach/email"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/7/profile/details"
+   }
+  ]
+ },
+ "7:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 7",
+  "items": [
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/7/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "7:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 7",
+  "items": [
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/7/profile/details"
+   }
+  ]
+ },
+ "7:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 7",
+  "items": []
+ },
+ "7:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 7",
+  "items": []
+ },
+ "8:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 8",
+  "items": [
+   {
+    "id": "thread",
+    "title": "Open the thread",
+    "reason": "An incoming reply is still waiting.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/outreach/email"
+   },
+   {
+    "id": "book",
+    "title": "Book a call",
+    "reason": "Sales has the hand-off and no call is booked.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/profile/sales"
+   }
+  ]
+ },
+ "8:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 8",
+  "items": [
+   {
+    "id": "thread",
+    "title": "View email",
+    "reason": "An incoming reply is still waiting.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/outreach/email"
+   },
+   {
+    "id": "book",
+    "title": "View Sales details",
+    "reason": "Sales has the hand-off and no call is booked.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/profile/sales"
+   }
+  ]
+ },
+ "8:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 8",
+  "items": [
+   {
+    "id": "thread",
+    "title": "Open the thread",
+    "reason": "An incoming reply is still waiting.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/outreach/email"
+   }
+  ]
+ },
+ "8:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 8",
+  "items": [
+   {
+    "id": "thread",
+    "title": "View email",
+    "reason": "An incoming reply is still waiting.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/outreach/email"
+   }
+  ]
+ },
+ "8:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 8",
+  "items": [
+   {
+    "id": "thread",
+    "title": "Open the thread",
+    "reason": "An incoming reply is still waiting.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/outreach/email"
+   },
+   {
+    "id": "book",
+    "title": "Book a call",
+    "reason": "Sales has the hand-off and no call is booked.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/profile/sales"
+   }
+  ]
+ },
+ "8:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 8",
+  "items": [
+   {
+    "id": "thread",
+    "title": "View email",
+    "reason": "An incoming reply is still waiting.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/outreach/email"
+   },
+   {
+    "id": "book",
+    "title": "View Sales details",
+    "reason": "Sales has the hand-off and no call is booked.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/8/profile/sales"
+   }
+  ]
+ },
+ "9:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 9",
+  "items": []
+ },
+ "9:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 9",
+  "items": []
+ },
+ "9:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 9",
+  "items": []
+ },
+ "9:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 9",
+  "items": []
+ },
+ "9:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 9",
+  "items": []
+ },
+ "9:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 9",
+  "items": []
+ },
+ "10:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 10",
+  "items": [
+   {
+    "id": "prepare",
+    "title": "Prepare for this call",
+    "reason": "Review the company facts and call history.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Prepare for this call"
+   }
+  ]
+ },
+ "10:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 10",
+  "items": []
+ },
+ "10:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 10",
+  "items": [
+   {
+    "id": "prepare",
+    "title": "Prepare for this call",
+    "reason": "Review the company facts and call history.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Prepare for this call"
+   }
+  ]
+ },
+ "10:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 10",
+  "items": []
+ },
+ "10:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 10",
+  "items": [
+   {
+    "id": "prepare",
+    "title": "Prepare for this call",
+    "reason": "Review the company facts and call history.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Prepare for this call"
+   }
+  ]
+ },
+ "10:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 10",
+  "items": []
+ },
+ "11:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 11",
+  "items": [
+   {
+    "id": "outcome",
+    "title": "Log the call outcome",
+    "reason": "The booked time has passed without a result.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/11/profile/sales"
+   },
+   {
+    "id": "prepare",
+    "title": "Prepare for this call",
+    "reason": "Review the company facts and call history.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Prepare for this call"
+   }
+  ]
+ },
+ "11:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 11",
+  "items": [
+   {
+    "id": "outcome",
+    "title": "View Sales details",
+    "reason": "The booked time has passed without a result.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/11/profile/sales"
+   }
+  ]
+ },
+ "11:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 11",
+  "items": [
+   {
+    "id": "prepare",
+    "title": "Prepare for this call",
+    "reason": "Review the company facts and call history.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Prepare for this call"
+   }
+  ]
+ },
+ "11:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 11",
+  "items": []
+ },
+ "11:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 11",
+  "items": [
+   {
+    "id": "outcome",
+    "title": "Log the call outcome",
+    "reason": "The booked time has passed without a result.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/11/profile/sales"
+   },
+   {
+    "id": "prepare",
+    "title": "Prepare for this call",
+    "reason": "Review the company facts and call history.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Prepare for this call"
+   }
+  ]
+ },
+ "11:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 11",
+  "items": [
+   {
+    "id": "outcome",
+    "title": "View Sales details",
+    "reason": "The booked time has passed without a result.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/11/profile/sales"
+   }
+  ]
+ },
+ "12:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 12",
+  "items": [
+   {
+    "id": "overdue",
+    "title": "Overdue tasks",
+    "reason": "Open tasks for this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/tasks?focus=overdue&tz=UTC&lead_id=12",
+    "count": 1
+   },
+   {
+    "id": "check",
+    "title": "Run a check",
+    "reason": "There is no check yet.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/12/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/12/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "12:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 12",
+  "items": [
+   {
+    "id": "overdue",
+    "title": "Overdue tasks",
+    "reason": "Open tasks for this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/tasks?focus=overdue&tz=UTC&lead_id=12",
+    "count": 1
+   },
+   {
+    "id": "check",
+    "title": "View check",
+    "reason": "There is no check yet.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/12/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/12/profile/details"
+   }
+  ]
+ },
+ "12:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 12",
+  "items": [
+   {
+    "id": "overdue",
+    "title": "Overdue tasks",
+    "reason": "Open tasks for this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/tasks?focus=overdue&tz=UTC&lead_id=12",
+    "count": 1
+   },
+   {
+    "id": "check",
+    "title": "Run a check",
+    "reason": "There is no check yet.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/12/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/12/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "12:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 12",
+  "items": [
+   {
+    "id": "overdue",
+    "title": "Overdue tasks",
+    "reason": "Open tasks for this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/tasks?focus=overdue&tz=UTC&lead_id=12",
+    "count": 1
+   },
+   {
+    "id": "check",
+    "title": "View check",
+    "reason": "There is no check yet.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/12/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/12/profile/details"
+   }
+  ]
+ },
+ "12:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 12",
+  "items": []
+ },
+ "12:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 12",
+  "items": []
+ },
+ "13:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 13",
+  "items": [
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "13:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 13",
+  "items": []
+ },
+ "13:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 13",
+  "items": [
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "13:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 13",
+  "items": []
+ },
+ "13:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 13",
+  "items": []
+ },
+ "13:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 13",
+  "items": []
+ },
+ "14:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 14",
+  "items": [
+   {
+    "id": "assign",
+    "title": "Assign this company",
+    "reason": "Nobody owns this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/14/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/14/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "14:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 14",
+  "items": [
+   {
+    "id": "assign",
+    "title": "View check",
+    "reason": "Nobody owns this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/14/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/14/profile/details"
+   }
+  ]
+ },
+ "14:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 14",
+  "items": [
+   {
+    "id": "assign",
+    "title": "Take this company",
+    "reason": "Nobody owns this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/14/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "Fill in company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/14/profile/details"
+   },
+   {
+    "id": "why",
+    "title": "Why contact this company now?",
+    "reason": "Review the check and recent activity.",
+    "kind": "ask",
+    "uses_ai": true,
+    "prompt": "Why contact this company now?"
+   }
+  ]
+ },
+ "14:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 14",
+  "items": [
+   {
+    "id": "assign",
+    "title": "View check",
+    "reason": "Nobody owns this company.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/14/profile/check"
+   },
+   {
+    "id": "details",
+    "title": "View company details",
+    "reason": "Missing website, industry, country.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/14/profile/details"
+   }
+  ]
+ },
+ "14:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 14",
+  "items": []
+ },
+ "14:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 14",
+  "items": []
+ },
+ "15:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 15",
+  "items": [
+   {
+    "id": "follow_up",
+    "title": "Make and log a follow-up call",
+    "reason": "The contact plan is due and no reply has arrived.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/15/outreach/calls"
+   }
+  ]
+ },
+ "15:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 15",
+  "items": [
+   {
+    "id": "follow_up",
+    "title": "View calls",
+    "reason": "The contact plan is due and no reply has arrived.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/15/outreach/calls"
+   }
+  ]
+ },
+ "15:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 15",
+  "items": [
+   {
+    "id": "follow_up",
+    "title": "Make and log a follow-up call",
+    "reason": "The contact plan is due and no reply has arrived.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/15/outreach/calls"
+   }
+  ]
+ },
+ "15:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 15",
+  "items": [
+   {
+    "id": "follow_up",
+    "title": "View calls",
+    "reason": "The contact plan is due and no reply has arrived.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/15/outreach/calls"
+   }
+  ]
+ },
+ "15:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 15",
+  "items": []
+ },
+ "15:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 15",
+  "items": []
+ },
+ "16:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 16",
+  "items": [
+   {
+    "id": "close_date",
+    "title": "Set a close date",
+    "reason": "A proposal has a missing or past close date.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   },
+   {
+    "id": "next_step",
+    "title": "Set the next step",
+    "reason": "The proposal has no next step.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   }
+  ]
+ },
+ "16:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 16",
+  "items": [
+   {
+    "id": "close_date",
+    "title": "View deal",
+    "reason": "A proposal has a missing or past close date.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   },
+   {
+    "id": "next_step",
+    "title": "View deal",
+    "reason": "The proposal has no next step.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   }
+  ]
+ },
+ "16:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 16",
+  "items": [
+   {
+    "id": "next_step",
+    "title": "Set the next step",
+    "reason": "The proposal has no next step.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   }
+  ]
+ },
+ "16:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 16",
+  "items": [
+   {
+    "id": "next_step",
+    "title": "View deal",
+    "reason": "The proposal has no next step.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   }
+  ]
+ },
+ "16:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 16",
+  "items": [
+   {
+    "id": "close_date",
+    "title": "Set a close date",
+    "reason": "A proposal has a missing or past close date.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   },
+   {
+    "id": "next_step",
+    "title": "Set the next step",
+    "reason": "The proposal has no next step.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   }
+  ]
+ },
+ "16:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 16",
+  "items": [
+   {
+    "id": "close_date",
+    "title": "View deal",
+    "reason": "A proposal has a missing or past close date.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   },
+   {
+    "id": "next_step",
+    "title": "View deal",
+    "reason": "The proposal has no next step.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/16/profile/deals"
+   }
+  ]
+ },
+ "17:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 17",
+  "items": [
+   {
+    "id": "reason",
+    "title": "Record why in a comment",
+    "reason": "The outcome has no recorded reason.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/17/activity/comments"
+   }
+  ]
+ },
+ "17:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 17",
+  "items": [
+   {
+    "id": "reason",
+    "title": "View comments",
+    "reason": "The outcome has no recorded reason.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/17/activity/comments"
+   }
+  ]
+ },
+ "17:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 17",
+  "items": [
+   {
+    "id": "reason",
+    "title": "Record why in a comment",
+    "reason": "The outcome has no recorded reason.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/17/activity/comments"
+   }
+  ]
+ },
+ "17:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 17",
+  "items": [
+   {
+    "id": "reason",
+    "title": "View comments",
+    "reason": "The outcome has no recorded reason.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/17/activity/comments"
+   }
+  ]
+ },
+ "17:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 17",
+  "items": []
+ },
+ "17:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 17",
+  "items": []
+ },
+ "18:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 18",
+  "items": [
+   {
+    "id": "revisit",
+    "title": "Revisit this company",
+    "reason": "The revisit date has arrived.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/18/profile/sales"
+   }
+  ]
+ },
+ "18:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 18",
+  "items": [
+   {
+    "id": "revisit",
+    "title": "View Sales details",
+    "reason": "The revisit date has arrived.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/18/profile/sales"
+   }
+  ]
+ },
+ "18:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 18",
+  "items": []
+ },
+ "18:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 18",
+  "items": []
+ },
+ "18:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 18",
+  "items": [
+   {
+    "id": "revisit",
+    "title": "Revisit this company",
+    "reason": "The revisit date has arrived.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/18/profile/sales"
+   }
+  ]
+ },
+ "18:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 18",
+  "items": [
+   {
+    "id": "revisit",
+    "title": "View Sales details",
+    "reason": "The revisit date has arrived.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/18/profile/sales"
+   }
+  ]
+ },
+ "19:1:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 19",
+  "items": [
+   {
+    "id": "reason",
+    "title": "Record why in a comment",
+    "reason": "The outcome has no recorded reason.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/19/activity/comments"
+   }
+  ]
+ },
+ "19:1:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 19",
+  "items": [
+   {
+    "id": "reason",
+    "title": "View comments",
+    "reason": "The outcome has no recorded reason.",
+    "kind": "link",
+    "uses_ai": false,
+    "href": "#projects/1/leads/19/activity/comments"
+   }
+  ]
+ },
+ "19:2:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 19",
+  "items": []
+ },
+ "19:2:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 19",
+  "items": []
+ },
+ "19:3:false": {
+  "scope": "record",
+  "title": "For Acme Ltd 19",
+  "items": []
+ },
+ "19:3:true": {
+  "scope": "record",
+  "title": "For Acme Ltd 19",
+  "items": []
+ }
+}

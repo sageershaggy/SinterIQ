@@ -9,6 +9,7 @@ import { AuditActivity, type ActivityPage } from './AuditActivity';
 import { AuditHelp, AuditTip } from './AuditHelp';
 
 interface ToolSettings {
+  assistant_send_enabled: boolean;
   off: boolean;
   daily_limit: number;
 }
@@ -158,7 +159,12 @@ export function AuditControls({
   ) {
     if (saving) return;
     setSaving(true);
-    const target = 'member' in change ? change.member.id : 'off' in change ? 'tools' : 'limit';
+    const target =
+      'member' in change
+        ? change.member.id
+        : 'off' in change || 'assistant_send_enabled' in change
+          ? 'tools'
+          : 'limit';
     setFeedback({ target, message: 'Saving…' });
     try {
       if ('member' in change) {
@@ -219,6 +225,19 @@ export function AuditControls({
           Enable tools for this project
         </label>
         <AuditTip text="Switch tools on or off for everyone in this project immediately." />
+      </div>
+      <div className="ui-action-tip">
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={settings.assistant_send_enabled}
+            disabled={saving}
+            onChange={(e) => void save({ assistant_send_enabled: e.target.checked })}
+          />
+          Allow sending from Ask IMT
+        </label>
+        <AuditTip text="Managers and assigned BDAs can confirm emails for this project. Each queued email has ten minutes for Undo." />
       </div>
       {feedback?.target === 'tools' && status}
       <form

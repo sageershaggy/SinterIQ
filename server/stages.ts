@@ -364,10 +364,15 @@ export function moveSalesStage(
     reason?: string;
     user: Pick<User, 'id' | 'name'>;
     at?: string;
+    undoBooking?: boolean;
   },
 ): { from: Stage; to: Stage } {
   const { projectId, leadId, to, from, user } = options;
-  if (!salesOwnedStages.has(to)) {
+  // A cancelled booking returns to its previous stage, including Replied or Audit sent.
+  if (
+    !salesOwnedStages.has(to) &&
+    !(from === 'CALL_BOOKED' && (to === 'REPLIED' || to === 'AUDIT_SENT') && options.undoBooking)
+  ) {
     throw new HttpError(400, 'Invalid Sales stage.');
   }
   const lead = db

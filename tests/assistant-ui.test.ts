@@ -36,6 +36,7 @@ import {
   type LiveTurn,
 } from '../src/assistant/Chat';
 import { ThreadList } from '../src/assistant/ThreadList';
+import { ChoiceCard } from '../src/assistant/ChoiceCard';
 
 test('pageContext identifies the open company, list and active project on Today', () => {
   for (const view of ['leads', 'review']) {
@@ -370,20 +371,23 @@ test('ready chat offers questions, limits text and explains what is sent', () =>
   const html = composer('');
   assert.ok(html.includes(suggestions(today)[0]));
   assert.match(html, /maxLength="4000"/i);
-  assert.match(html, /disabled="">Send/);
+  assert.match(html, /<button[^>]*type="submit"[^>]*aria-label="Send"[^>]*disabled=""/);
   assert.ok(
     html.includes(
       'AI can be wrong. Check before you act. What you type, and website quotes that may include names, are sent to the AI provider.',
     ),
   );
-  assert.doesNotMatch(composer('Ask me'), /disabled|Looking…/);
+  assert.doesNotMatch(composer('Ask me'), /disabled|aria-busy/);
 });
 
 test('waiting and failed turns retain the text and only waiting blocks resubmission', () => {
   const waiting = composer('Why <East>?', true);
-  assert.match(waiting, /Looking…/);
+  // Without a way to stop, Send stays in place as a disabled, busy button.
+  assert.match(
+    waiting,
+    /<button[^>]*type="submit"[^>]*aria-label="Waiting for the answer"[^>]*aria-busy="true"[^>]*disabled=""/,
+  );
   assert.match(waiting, /Why &lt;East&gt;\?/);
-  assert.match(waiting, /disabled="">Send/);
   for (const error of [
     'Wait for the current answer.',
     'Too many messages.',
@@ -392,7 +396,7 @@ test('waiting and failed turns retain the text and only waiting blocks resubmiss
     const failed = composer('Why <East>?', false, error);
     assert.ok(failed.includes(error));
     assert.match(failed, /Why &lt;East&gt;\?/);
-    assert.doesNotMatch(failed, /disabled|Looking…/);
+    assert.doesNotMatch(failed, /disabled|aria-busy/);
   }
 });
 
@@ -971,7 +975,50 @@ test('live turn state tracks steps, provisional deltas, reset and accessible Sto
       questions: [],
     }),
   );
-  assert.match(composerHtml, /<button[^>]*type="button"[^>]*aria-label="[^"]+"[^>]*>Stop<\/button>/);
+  // While answering, the round Send button becomes Stop, and Send is gone.
+  assert.match(
+    composerHtml,
+    /<button[^>]*class="assistant-send is-stop"[^>]*type="button"[^>]*aria-label="Stop generating answer"/,
+  );
+  assert.doesNotMatch(composerHtml, /type="submit"/);
+  for (const state of ['failed', 'refused']) {
+    const next = applyLiveEvent(
+      { ...live, steps: [] },
+      { event: 'step', data: { tool: 'get_company', state } },
+    );
+    const view = renderToStaticMarkup(createElement(LiveTurnView, { live: next }));
+    assert.doesNotMatch(view, /✓/);
+    assert.match(view, new RegExp(state, 'i'));
+  }
+});
+
+test('choice controls and expired cards have keyboard actions and no stale Confirm', () => {
+  const question = {
+    question_id: 'id',
+    question: 'Which companies?',
+    multi: true,
+    options: [
+      { id: '1', label: 'Acme' },
+      { id: '2', label: 'Beta' },
+    ],
+  };
+  const html = renderToStaticMarkup(
+    createElement(ChoiceCard, { question, disabled: false, onAnswer: idle }),
+  );
+  assert.match(html, /type="checkbox"/);
+  assert.match(html, /Prepare for 0 selected/);
+  for (const status of ['expired', 'failed'] as const) {
+    const card = renderToStaticMarkup(
+      createElement(ActionCard, {
+        action: { ...proposal, status, retry_thread_id: 'thread', failure_code: 'provider_error' },
+        base,
+        onChanged: idle,
+        onRetry: idle,
+      }),
+    );
+    assert.doesNotMatch(card, />Confirm</);
+    assert.match(card, status === 'expired' ? /Prepare updated proposal/ : /Try again/);
+  }
 });
 
 test('pollSavedTurn retries on 202, resolves on 200, and reports Ask again on 404 without POSTing', async (t) => {

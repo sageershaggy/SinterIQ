@@ -2,14 +2,14 @@ import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import { projectConfig } from './ai-task-config';
 import { providerKit, screenDraftInput } from './email-projection';
 import { approvedTemplate } from './template-access';
-import type { Express } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import type { Express, Response } from 'express';
+import { redactResult } from './assistant/redact';
 import { createCompanyImage } from './company-image';
 import { notifyLead } from './workspace';
 import { z } from 'zod';
 import { type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
-import { audit, now, type DB, type Secrets } from './database';
+import { audit, hash, now, type DB, type Secrets } from './database';
 import { stageOpen } from './gate';
 import { lockedStages, type Stage } from '../shared/stages';
 import { advanceStage, currentStage, stageSql } from './stages';
@@ -202,7 +202,7 @@ function assertDesignedSteps(body: unknown) {
       throw new HttpError(400, 'Message ' + (index + 1) + ' — ' + problems[0].message);
   });
 }
-export const funnelSchema = z
+const sequenceSchema = (limit: number) => z
   .object({
     name: requiredText(120),
     audience: text(500).default(''),
@@ -306,7 +306,7 @@ export const funnelSchema = z
           }),
       )
       .min(1)
-      .max(4),
+      .max(limit),
   })
   .strict()
   .refine((f) => (f.steps[0]?.channel ?? 'email') === 'email', 'The first step must be an email.')
@@ -318,6 +318,9 @@ export const funnelSchema = z
     (f) => f.steps.slice(1).every((s) => s.delay_days >= 1),
     'Follow-ups must be at least one day apart.',
   );
+export const funnelSchema = sequenceSchema(4);
+// Longer outlines must be shortened in the editor before activation.
+const extendedDraftSchema = sequenceSchema(8);
 type StoredFunnel = Omit<Funnel, 'steps' | 'stop_on_reply' | 'skip_weekends' | 'track_opens'> & {
   steps_json: string;
   stop_on_reply: number;
@@ -1450,24 +1453,53 @@ export function createFunnels(options: {
 
   function install(app: Express) {
     const base = '/api/projects/:projectId/funnels';
-    const aiLimit = rateLimit({
-      windowMs: 15 * 60_000,
-      limit: 20,
-      keyGenerator: (req) => String(req.user.id),
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-      message: { error: 'AI sequence generation limit reached. Please retry in 15 minutes.' },
-    });
+    // The editor and every Assistant batch draw from the same per-account window.
+    type GenerationSource = { response: Response } | { emailBriefs: string[]; onAdmitted?: () => void };
+    const generations = new Map<number, { count: number; resetAt: number }>();
+    function reserveGeneration(userId: number, source: GenerationSource) {
+      const limit = 20;
+      const minutes = 15;
+      const nowMs = clock();
+      let window = generations.get(userId);
+      if (!window || nowMs >= window.resetAt) {
+        window = { count: 0, resetAt: nowMs + minutes * 60_000 };
+        generations.set(userId, window);
+      }
+      // Preserve the editor route's draft-8 headers, including Retry-After on refusal.
+      if ('response' in source) {
+        const res = source.response;
+        const reset = Math.ceil((window.resetAt - nowMs) / 1000);
+        const name = `"${limit}-in-${minutes}min"`;
+        const key = Buffer.from(hash(String(userId)).slice(0, 12)).toString('base64');
+        res.append('RateLimit', `${name}; r=${Math.max(0, limit - window.count - 1)}; t=${reset}`);
+        res.append('RateLimit-Policy', `${name}; q=${limit}; w=${minutes * 60}; pk=:${key}:`);
+        if (window.count >= limit) res.set('Retry-After', String(reset));
+      }
+      if (window.count >= limit)
+        throw new HttpError(429, 'AI sequence generation limit reached. Please retry in 15 minutes.');
+      if ('emailBriefs' in source) source.onAdmitted?.();
+      window.count++;
+    }
     // Resolve membership before role checks so inaccessible projects always return 404.
     app.use(base, (req, _res, next) => {
       getProject(db, positiveId(req.params.projectId), req.user);
       next();
     });
-    app.post(base + '/generate', adminOnly, aiLimit, async (req, res) => {
+    app.post(base + '/generate', adminOnly, async (req, res) => {
+      const p = getProject(db, positiveId(req.params.projectId), req.user);
+      res.json(await generateFunnelDraft(p, req.user, req.body, { response: res }));
+    });
+    async function generateFunnelDraft(
+      p: Project,
+      user: User,
+      body: unknown,
+      source: GenerationSource,
+    ) {
       if (!generate)
         throw new HttpError(501, 'AI sequence generation is not enabled on this server.');
-      const p = getProject(db, positiveId(req.params.projectId), req.user);
-      const input = generateFunnelInputSchema.parse(req.body ?? {});
+      const input = generateFunnelInputSchema.parse(body ?? {});
+      reserveGeneration(user.id, source);
+      const emailBriefs = 'emailBriefs' in source ? source.emailBriefs : undefined;
 
       // Read published rubric snapshot if available, falling back to project.rubric.
       let rubric = p.rubric;
@@ -1512,15 +1544,21 @@ export function createFunnels(options: {
       const voiceKit = readBrandVoiceKit(db, brandId);
       const verifiedFacts = verifiedFactsForProject(db, p);
 
-      const raw = await meteredGenerate(db, generate, {
+      const write: Generate = emailBriefs
+        ? (config, system, input, options) =>
+            generate(config, system, JSON.parse(redactResult(JSON.stringify(input))), options)
+        : generate;
+      const raw = await meteredGenerate(db, write, {
         op: 'writing',
         feature: 'drafts',
         task: 'writing',
         projectId: p.id,
-        actor: req.user.name,
+        actor: user.name,
       })(
         projectConfig(db, secrets, 'writing', p.id, 'writing'),
-        generateFunnelPrompt,
+        emailBriefs
+          ? generateFunnelPrompt + ' Follow email_briefs_in_order, one brief per email, in order.'
+          : generateFunnelPrompt,
         screenDraftInput({
           project: {
             name: p.name,
@@ -1537,6 +1575,7 @@ export function createFunnels(options: {
           request: {
             service_focus: input.service_focus || 'All project services',
             audience: input.audience || 'Qualified B2B leads',
+            ...(emailBriefs ? { email_briefs_in_order: emailBriefs } : {}),
             angle: input.angle,
             step_count: input.step_count,
             include_ab_test: input.include_ab_test,
@@ -1653,8 +1692,8 @@ export function createFunnels(options: {
           flagged_numbers: [...flaggedNumbersSet],
         },
       };
-      res.json(draft);
-    });
+      return draft;
+    }
     app.get(base, (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const where = progress(p.id);
@@ -1682,10 +1721,13 @@ export function createFunnels(options: {
     });
     app.post(base, adminOnly, (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
-      assertDesignedSteps(req.body);
-      const input = funnelSchema.parse(req.body);
+      res.status(201).json(createFunnel(p, req.user, req.body));
+    });
+    function createFunnel(p: Project, user: User, body: unknown, assistantDraft = false) {
+      assertDesignedSteps(body);
+      const input = (assistantDraft ? extendedDraftSchema : funnelSchema).parse(body);
       for (const step of input.steps) {
-        const tpl = approvedTemplate(db, p.id, req.user, step);
+        const tpl = approvedTemplate(db, p.id, user, step);
         if (tpl) step.template_revision = tpl.revision;
       }
       const steps = storedSteps(p.id, input.steps);
@@ -1706,12 +1748,38 @@ export function createFunnels(options: {
             input.fit_band,
             createdAt,
             createdAt,
-            req.user.name,
+            user.name,
           ).lastInsertRowid,
       );
-      audit(db, p.id, req.user.name, 'funnel.created', input.name);
-      res.status(201).json(getFunnel(p.id, id));
-    });
+      audit(db, p.id, user.name, 'funnel.created', input.name);
+      return getFunnel(p.id, id);
+    }
+    function duplicateFunnel(
+      p: Project,
+      user: User,
+      source: Funnel,
+      name: string,
+      audience: string | undefined,
+      delays: number[],
+    ) {
+      return createFunnel(
+        p,
+        user,
+        {
+          name,
+          audience: audience ?? source.audience,
+          fit_band: source.fit_band,
+          skip_weekends: source.skip_weekends,
+          stop_on_reply: source.stop_on_reply,
+          track_opens: source.track_opens,
+          steps: source.steps.map((step, i) => ({
+            ...step,
+            delay_days: delays[i] ?? step.delay_days,
+          })),
+        },
+        true,
+      );
+    }
     app.put(base + '/:funnelId', adminOnly, (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
       const f = getFunnel(p.id, positiveId(req.params.funnelId));
@@ -1724,7 +1792,11 @@ export function createFunnels(options: {
           'This sequence is already in use. Create a new sequence to change its messages.',
         );
       assertDesignedSteps(body);
-      const input = funnelSchema.parse(body);
+      // The normal editor can save a long assistant draft. Starting still
+      // requires the normal four-step validation below.
+      const schema =
+        f.status === 'DRAFT' && f.steps.length > 4 ? extendedDraftSchema : funnelSchema;
+      const input = schema.parse(body);
       for (const step of input.steps) {
         const tpl = approvedTemplate(db, p.id, req.user, step);
         if (tpl) step.template_revision = tpl.revision;
@@ -2151,7 +2223,16 @@ export function createFunnels(options: {
         contactCampaignOptions(p, positiveId(req.params.leadId), positiveId(req.params.contactId)),
       );
     });
-    return { getFunnel, previewEnrollment, enrollPrimary, pauseEnrollment, resumeEnrollment };
+    return {
+      generateFunnelDraft,
+      createFunnel,
+      duplicateFunnel,
+      getFunnel,
+      previewEnrollment,
+      enrollPrimary,
+      pauseEnrollment,
+      resumeEnrollment,
+    };
   }
 
   let running = false;

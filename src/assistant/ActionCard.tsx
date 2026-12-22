@@ -1,3 +1,4 @@
+import { cardFailureReason } from '../../shared/assistant';
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { Action as ServerAction } from '../../server/assistant/actions';
 import { FindCompaniesCard } from './FindCompaniesCard';
@@ -91,19 +92,50 @@ export async function saveAction(
   }
 }
 
-export interface CardProps {
+export type ActionProps = {
   action: Action;
   base: string;
   onChanged: () => void;
-  onAction?: (action: Action) => void;
+  onUpdate?: (next: Action) => void;
+  onRetry?: (card: Action) => void;
+  busy?: boolean;
+};
+export function ActionCard(props: ActionProps) {
+  const { action, onRetry } = props;
+  const [expired, setExpired] = useState(false);
+  useLayoutEffect(() => {
+    if (!action.expires_at || action.status !== 'waiting') return;
+    const timer = setTimeout(() => setExpired(true), Math.max(0, action.expires_at - Date.now()));
+    return () => clearTimeout(timer);
+  }, [action.status, action.expires_at]);
+  const status = expired && action.status === 'waiting' ? 'expired' : action.status;
+  if ((status === 'expired' || status === 'failed') && onRetry && action.retry_thread_id)
+    return (
+      <section className="assistant-action" role="status">
+        <strong>
+          {action.change?.title ??
+            (action.company
+              ? action.company.kind === 'fill_details'
+                ? 'Company research'
+                : 'Company search'
+              : 'Assignment')}
+        </strong>
+        <p>{cardFailureReason(status === 'expired' ? 'expired' : action.failure_code)}</p>
+        <button
+          type="button"
+          className="button small"
+          disabled={props.busy}
+          onClick={() => onRetry(action)}
+        >
+          {status === 'expired' ? 'Prepare updated proposal' : 'Try again'}
+        </button>
+      </section>
+    );
+  if (action.company) return <FindCompaniesCard {...props} />;
+  return action.change ? <ChangeCard {...props} /> : <AssignmentCard {...props} />;
 }
 
-export function ActionCard(props: CardProps) {
-  if (props.action.company) return <FindCompaniesCard {...props} />;
-  return props.action.change ? <ChangeCard {...props} /> : <AssignmentCard {...props} />;
-}
-
-function AssignmentCard({ action, base, onChanged, onAction }: CardProps) {
+function AssignmentCard({ action, base, onChanged, onUpdate }: ActionProps) {
   const [selected, choose] = useState<number>();
   const [result, update] = useState<CardState>();
   const pending = useRef<AbortController | null>(null);
@@ -125,7 +157,20 @@ function AssignmentCard({ action, base, onChanged, onAction }: CardProps) {
     const controller = new AbortController();
     pending.current = controller;
     update({ ...state, saving: true, error: undefined });
-    void saveAction(base, state, command, selected, controller.signal, update, onChanged, onAction);
+    void saveAction(
+      base,
+      state,
+      command,
+      selected,
+      controller.signal,
+      (next) => {
+        update(next);
+        if (!next.error) onUpdate?.(next.action);
+        else if (next.blocked && command === 'confirm')
+          onUpdate?.({ ...action, status: 'failed', failure_code: 'stale' });
+      },
+      onChanged,
+    );
   }
 
   return (
@@ -161,8 +206,9 @@ export function ActionView({
   }
 
   return (
-    <section className="assistant-action" aria-label="Assignment">
+    <section className="assistant-action" data-state={status} aria-label="Assignment">
       <strong>{action.kind === 'sales' ? 'Sales' : 'BDA'} assignment</strong>
+      {action.selection && <p>{action.selection}</p>}
       {waiting && <p className="assistant-note">Currently unassigned</p>}
       {!single &&
         groups.map((group) => (
@@ -172,6 +218,7 @@ export function ActionView({
               {group.companies.map((company) => (
                 <li key={company.id}>
                   {company.name}
+                  {action.selection && ' #' + company.id}
                   {company.skip && <strong> (Skipped. {company.skip})</strong>}
                 </li>
               ))}
@@ -186,7 +233,8 @@ export function ActionView({
       {single && person && (
         <p>
           {waiting && 'Give '}
-          {single.companies[0].name} to {label(person)}
+          {single.companies[0].name}
+          {action.selection && ' #' + single.companies[0].id} to {label(person)}
         </p>
       )}
       {waiting && single && person && choices.some((p) => p.account_id !== single.account_id) && (
@@ -215,7 +263,7 @@ export function ActionView({
           <ActionWithTip id="assistant.confirm">
             <button
               type="button"
-              className="button primary small"
+              className="button primary small assistant-confirm"
               disabled={saving || blocked}
               onClick={() => save('confirm')}
             >
@@ -225,7 +273,7 @@ export function ActionView({
           <ActionWithTip id="assistant.cancel_card">
             <button
               type="button"
-              className="button secondary small"
+              className="button secondary small assistant-decline"
               disabled={saving}
               onClick={() => save('cancel')}
             >

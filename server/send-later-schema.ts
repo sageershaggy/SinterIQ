@@ -54,6 +54,7 @@ export function installSendLaterSchema(db: DB) {
     ['scheduled_emails', 'original_scheduled_for', 'INTEGER'],
     ['scheduled_emails', 'contact_id', 'INTEGER'],
     ['scheduled_emails', 'approval_hash', 'TEXT'],
+    ['scheduled_emails', 'assistant_sender_hash', 'TEXT'],
     ['scheduled_emails', 'revision', 'INTEGER NOT NULL DEFAULT 1'],
     ['scheduled_emails', 'recipient_zone', "TEXT NOT NULL DEFAULT ''"],
     ['email_messages', 'recipient_zone', "TEXT NOT NULL DEFAULT ''"],
@@ -99,6 +100,17 @@ export function eraseScheduledContact(
   email: string,
   contactId: number | null = null,
 ) {
+  // Send cards store company IDs, not addresses. Erase the shared copy even
+  // if the address has changed or was already cleared.
+  db.prepare(
+    `UPDATE assistant_actions SET status='cancelled',
+       settled_at=COALESCE(settled_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+       plan_json=json_set(plan_json,'$.request.subject','','$.request.body','')
+     WHERE project_id=? AND kind='email_send' AND EXISTS (
+       SELECT 1 FROM json_each(assistant_actions.plan_json,'$.rows') AS recipient
+       WHERE json_extract(recipient.value,'$.id')=?
+     )`,
+  ).run(projectId, leadId);
   const address = email.trim().toLowerCase() || null;
   if (!address && contactId === null) return;
   db.prepare(
