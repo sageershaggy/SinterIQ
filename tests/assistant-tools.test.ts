@@ -104,9 +104,7 @@ test('every view and role gets exactly its tools, with an open company taking pr
             'propose_comment',
             ...(role === 'sales' ? [] : ['propose_archive', 'propose_restore']),
             ...(role === 'sales' ? ['propose_sales_take'] : []),
-            ...(role === 'researcher'
-              ? []
-              : ['propose_sales_call', 'propose_sales_call_result']),
+            ...(role === 'researcher' ? [] : ['propose_sales_call', 'propose_sales_call_result']),
             'propose_task_update',
             'propose_task_reopen',
             'propose_task_delete',
@@ -319,7 +317,12 @@ test('only a Manager prepares an assignment, by typed name only, and nothing cha
   for (const user of [bda, sales])
     assert.equal(error(run({ to: 'bda' }, '', 3, user)), 'Tool not allowed.');
   const open = run({ to: 'bda' }, 'give it to whoever is free', 3);
-  assert.deepEqual(JSON.parse(open.content), { ready: true, companies: 1, left_out: 0 });
+  assert.deepEqual(JSON.parse(open.content), {
+    ready: true,
+    companies: 1,
+    left_out: 0,
+    confirm_sentence: 'Press Confirm to make this assignment.',
+  });
   assert.ok(open.plan && 'steps' in open.plan);
   assert.deepEqual(
     open.plan.steps.map((s) => [s.lead_id, s.account_id]),

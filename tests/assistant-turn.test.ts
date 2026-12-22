@@ -808,7 +808,12 @@ test('a proposal is saved with its answer, names stay out of every request, and 
   const outputs = results(inputs[3]).map((m) => JSON.parse(m.content));
   // A company that was never open or shown is refused before anything else is checked.
   assert.match(outputs[0].error, /cannot be assigned|shown in this conversation/);
-  assert.deepEqual(outputs[1], { ready: true, companies: 1, left_out: 0 });
+  assert.deepEqual(outputs[1], {
+    ready: true,
+    companies: 1,
+    left_out: 0,
+    confirm_sentence: 'Press Confirm to make this assignment.',
+  });
   for (const output of outputs.slice(2))
     assert.deepEqual(output, { error: 'One assignment at a time.' });
   assert.equal(message.action.status, 'waiting');
@@ -1010,6 +1015,7 @@ test('task cards check ownership, keep titles out of results and undo create or 
     confirmation_required: true,
     changes: 1,
     skipped: 0,
+    confirm_sentence: 'Press Confirm to complete this task.',
   });
   assert.equal(task()!.done_at, null);
   await settle(c.id).expect(200);
@@ -1387,7 +1393,7 @@ test('confirmed assistant replies keep their incoming ID through preview, autosa
 test('first email after a company lookup stays isolated and masked', async (t) => {
   const { send, inputs, script, config } = changes(t);
   const context = prep.context;
-  script.reply = async (_, input) => results(input).length ? answer : ask(call('get_company'));
+  script.reply = async (_, input) => (results(input).length ? answer : ask(call('get_company')));
   const { thread_id } = (await send({ text: 'Show this company', context }, 2).expect(200)).body;
   script.reply = async () => ({
     ...answer,

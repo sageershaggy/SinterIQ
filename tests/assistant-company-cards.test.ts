@@ -28,7 +28,14 @@ test('comment text is stored exactly and the tool returns counts only', async (t
   const { body } = await f
     .send('Add a comment: ' + text, [[call('propose_comment', { text })]], 2)
     .expect(200);
-  assert.deepEqual(f.results(), [{ confirmation_required: true, changes: 1, skipped: 0 }]);
+  assert.deepEqual(f.results(), [
+    {
+      confirmation_required: true,
+      changes: 1,
+      skipped: 0,
+      confirm_sentence: 'Press Confirm to add this comment.',
+    },
+  ]);
   assert.doesNotMatch(JSON.stringify(f.inputs), /Line one/);
   const query = f.db
     .prepare('SELECT body FROM lead_comments WHERE project_id=1 AND lead_id=1')

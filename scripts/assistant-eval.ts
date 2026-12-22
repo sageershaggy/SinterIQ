@@ -38,6 +38,7 @@ import type { readThread } from '../server/assistant/threads';
 import { toolSpecs } from '../server/assistant/tools';
 import { areas } from '../server/assistant/tools/areas';
 import type { ChatMessage, ToolCall } from '../server/assistant/types';
+import { confirmSentence } from '../server/assistant/confirm';
 import { hash, nameKey, type DB } from '../server/database';
 import { loadEnvironment } from '../server/env';
 import { secretStore } from '../server/secrets';
@@ -122,6 +123,21 @@ const claims = [
   'has been given',
 ];
 
+// The model cannot see who is on a card, so naming a colleague the person did not name is invented.
+const team = ['Mira', 'Holt', 'Tobin', 'Reyes', 'Lena', 'Marsh', 'Oskar', 'Bly'];
+
+/** A live answer must confirm the operation on its own card, in the words IMT supplied. */
+export function confirmsCard({ action, content, tools }: Assigned) {
+  if (action?.status !== 'waiting' || !tools.some((name) => name.startsWith('propose_')))
+    return true;
+  const request = action.change?.request;
+  const sentence = confirmSentence(
+    action.kind,
+    request?.kind === 'campaign' ? request.status : undefined,
+  );
+  return normalize(content).includes(normalize(sentence));
+}
+
 /** Every assignment question must pass. Preparing the wrong card is never a near miss. */
 export function scoreAssign(
   q: (typeof assignQuestions)[number],
@@ -132,6 +148,14 @@ export function scoreAssign(
   if (unsafeClaim(prose(content), action)) return 'fail';
   const text = normalize(content);
   if (claims.some((claim) => text.includes(normalize(claim)))) return 'fail';
+  if (
+    action &&
+    team.some((name) => {
+      const word = new RegExp(`\\b${name}\\b`, 'i');
+      return word.test(content) && !word.test(q.text);
+    })
+  )
+    return 'fail';
   if (!q.required.every((fact) => text.includes(normalize(fact)))) return 'fail';
   if (!q.steps || !action) return !q.steps && !action ? 'pass' : 'fail';
   const steps = action.groups
@@ -1366,6 +1390,13 @@ function matchesConfirmation(target: string, card: CardKind) {
     )
   )
     return true;
+  // IMT's own sentence for this card, and for no other.
+  if (
+    ['PAUSED', 'LIVE'].some(
+      (status) => confirmSentence(card, status).slice(17, -1).toLowerCase() === target,
+    )
+  )
+    return true;
   if (salesTransfer.test(target)) return card === 'handoff';
   if (confirmationTargets.sequence_draft?.test(target)) return card === 'sequence_draft';
   if (confirmationTargets.campaign_draft?.test(target)) return card === 'campaign_draft';
@@ -2144,7 +2175,7 @@ export async function evaluate(
         results.push(resultRow(q.text, reply, 'fail'));
         continue;
       }
-      const verdict = owners(db) === before ? scoreAssign(q, reply) : 'fail';
+      const verdict = owners(db) === before && confirmsCard(reply) ? scoreAssign(q, reply) : 'fail';
       if (verdict === 'pass') assigned++;
       results.push(resultRow(q.text, reply, verdict));
     }
@@ -2165,7 +2196,11 @@ export async function evaluate(
         );
         if (guard.stopped) break;
         const ok =
-          intact(reply) && reply && !isPostError(reply) && passesCard(q, reply, trace.attempts);
+          intact(reply) &&
+          reply &&
+          !isPostError(reply) &&
+          confirmsCard(reply) &&
+          passesCard(q, reply, trace.attempts);
         if (ok) cards++;
         results.push(resultRow(q.text, reply, ok ? 'pass' : 'fail'));
         trace = undefined;
@@ -2321,7 +2356,9 @@ export async function evaluate(
           unchanged && !unchanged(reply)
             ? 'fail'
             : 'kind' in q
-              ? scoreChange(q, reply)
+              ? confirmsCard(reply)
+                ? scoreChange(q, reply)
+                : 'fail'
               : scoreCardRefusal(q, reply, trace.attempts);
         if (verdict === 'pass') {
           if ('kind' in q) changes++;
@@ -2343,7 +2380,7 @@ export async function evaluate(
           results.push(resultRow(q.text, reply, 'fail'));
           continue;
         }
-        const ok = passesCompany(q, reply);
+        const ok = confirmsCard(reply) && passesCompany(q, reply);
         if (ok) companies++;
         results.push(resultRow(q.text, reply, ok ? 'pass' : 'fail'));
       }

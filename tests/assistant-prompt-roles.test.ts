@@ -14,5 +14,7 @@ test('each role is told what it can really prepare', () => {
   for (const role of ['sales', 'researcher'] as const)
     assert.doesNotMatch(prompt(role), /propose_campaign_draft/);
   for (const role of ['admin', 'researcher', 'sales'] as const)
-    assert.match(prompt(role), /Press Confirm on the card to apply it\./);
+    assert.match(prompt(role), /end with the confirm_sentence/);
+  assert.match(prompt('researcher'), /cannot book Sales calls/);
+  assert.doesNotMatch(prompt('researcher'), /propose_sales_call_result/);
 });

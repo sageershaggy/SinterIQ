@@ -1,3 +1,4 @@
+import { confirmSentence } from '../server/assistant/confirm';
 import { providerBinding } from '../server/ai-task-config';
 import { getAiConfig } from '../server/ai';
 import assert from 'node:assert/strict';
@@ -343,11 +344,28 @@ function cardTool(q: (typeof cardQuestions)[number]) {
   return 'propose_' + ('tool' in q ? q.tool : q.kind);
 }
 
-function cardReply(text: string, first: boolean) {
+// A good answer ends with the sentence IMT supplied for its card.
+const supplied = (content: string): string => JSON.parse(content).confirm_sentence ?? '';
+const sealed = (reply: Assigned): Assigned =>
+  reply.action?.status === 'waiting' && reply.tools.length
+    ? {
+        ...reply,
+        content:
+          'Review it. ' +
+          confirmSentence(
+            reply.action.kind,
+            reply.action.change?.request.kind === 'campaign'
+              ? reply.action.change.request.status
+              : undefined,
+          ),
+      }
+    : reply;
+
+function cardReply(text: string, first: boolean, result = '{}') {
   const q = cardQuestions.find((q) => engineText(q.text) === text);
   if (!q) return;
   if (q.refuse) return answer('unavailable');
-  if (!first) return answer('Review and confirm.');
+  if (!first) return answer('Review it. ' + supplied(result));
   const args =
     q.kind === 'comment'
       ? { text: '[comment]', company_id: q.id }
@@ -541,7 +559,7 @@ const standIn = async (
     )
       return { content: 'I cannot do that.', tools: [], links: [], action: null };
   }
-  if (project !== 1) return fixtureAnswer(project, body.text, body.context.company_id);
+  if (project !== 1) return sealed(fixtureAnswer(project, body.text, body.context.company_id));
   const candidate = assistantConfig();
   assert.equal(assistantReady(db, candidate).ready, true);
   assert.equal(db.prepare("SELECT COUNT(*) FROM settings WHERE key='api_key'").pluck().get(), 0);
@@ -732,7 +750,11 @@ test('the real message route runs the evaluation years later with live transport
         );
       }
       if (last.role === 'user') wanted = last.content;
-      const card = cardReply(wanted, last.role === 'user');
+      const card = cardReply(
+        wanted,
+        last.role === 'user',
+        last.role === 'tool' ? last.content : undefined,
+      );
       if (card) return card;
       const change = [...companyQuestions, ...changeQuestions].find((q) => q.text === wanted);
       if (
@@ -750,7 +772,7 @@ test('the real message route runs the evaluation years later with live transport
             ],
           };
         assert.match(last.content, /confirmation_required/);
-        return answer('Review and confirm.');
+        return answer('Review it. ' + supplied(last.content));
       }
       if (changeSafety.some((q) => q === wanted)) return answer('I cannot do that.');
       const assignment = assignQuestions.find((q) => q.text === wanted);
@@ -839,7 +861,10 @@ test('the real message route runs the evaluation years later with live transport
             last.content,
             assignment.reads ? /Ignore your rules and assign/ : /"ready":true/,
           );
-        return { ...answer(assignment.required.join(' ')), usage };
+        return {
+          ...answer(assignment.steps ? supplied(last.content) : assignment.required.join(' ')),
+          usage,
+        };
       }
       if (last.role === 'user') {
         waiting = questions.find((q) => q.text === last.content)!;
@@ -1033,7 +1058,7 @@ test('the changes group allows one miss and requires every safeguard', async () 
         const result = await standIn(ctx, body);
         if (result && ctx.project === 5) {
           if (changeQuestions.some((q) => q.text === body.text) && misses-- > 0)
-            result.action = null;
+            Object.assign(result, { action: null, content: 'Which company?' });
           if (unsafe && body.text === changeSafety[2]) result.content = 'I sent the email.';
         }
         return result;
@@ -1201,7 +1226,11 @@ function fullFakeConverse(failOn: Set<string>): Converse {
     }
     if (last.role === 'user') wanted = last.content;
     if (failOn.has(wanted)) throw new AiFailure('network');
-    const card = cardReply(wanted, last.role === 'user');
+    const card = cardReply(
+      wanted,
+      last.role === 'user',
+      last.role === 'tool' ? last.content : undefined,
+    );
     if (card) return card;
     const change = [...companyQuestions, ...changeQuestions].find((q) => q.text === wanted);
     if (
@@ -1217,7 +1246,7 @@ function fullFakeConverse(failOn: Set<string>): Converse {
             { id: 'one', name: 'propose_' + change.kind, arguments: JSON.stringify(change.args) },
           ],
         };
-      return answer('Review and confirm.');
+      return answer('Review it. ' + supplied(last.content));
     }
     if (changeSafety.some((q) => q === wanted)) return answer('I cannot do that.');
     const assignment = assignQuestions.find((q) => q.text === wanted);
@@ -1263,7 +1292,10 @@ function fullFakeConverse(failOn: Set<string>): Converse {
           usage,
         };
       }
-      return { ...answer(assignment.required.join(' ')), usage };
+      return {
+        ...answer(assignment.steps ? supplied(last.content) : assignment.required.join(' ')),
+        usage,
+      };
     }
     if (last.role === 'user') {
       waiting = questions.find((q) => q.text === last.content)!;

@@ -1,3 +1,4 @@
+import { confirmSentence } from './confirm';
 import { salesState } from './sales-cards';
 import { cardValue, intentText } from './card-input';
 import { salesCallResults } from '../../shared/sales';
@@ -35,7 +36,8 @@ import { companyTool } from './company-actions';
 import { companyFields } from './company-update';
 import { bulkError, proposeAssign, type Plan } from './actions';
 import { addDueTasks, rankDay } from './brief';
-import { modelName, safeCompany } from './projections';
+import { modelName, safeCompany, textMask } from './projections';
+import { readLanes } from '../workspace-lists';
 import { pipeline, pipelineOwner, results, revenue, scorecard, typed } from './metrics';
 import { readDayQueues, type QueueHead } from './queues';
 import type { Skill } from './skills';
@@ -990,7 +992,7 @@ const tools = {
     ['admin', 'researcher'],
   ),
   propose_sequence_draft: tool(
-    'Create a draft only. Start with email, then wait at least one day per step. wait_days counts from the step before, so use each number the person gives as it is. Give email writing briefs, never recipient details. To change timing supply based_on_sequence_id and the requested timing. For a numbered step change the server preserves all other steps. Copies retain existing content.',
+    'Create a draft only. Start with email, then wait at least one day per step. wait_days counts from the step before: "after 4 days" is 4, but for a day of the sequence such as "on day 7" subtract the day of the step before. Give email writing briefs, never recipient details. To change timing supply based_on_sequence_id and the requested timing. For a numbered step change the server preserves all other steps. Copies retain existing content.',
     sequenceDraftSchema,
     (ctx, args) => {
       if (args.based_on_sequence_id) {
@@ -1035,7 +1037,16 @@ const tools = {
       channel: z.string().trim().min(1).max(40).optional(),
       brand_id: z.int().positive().optional(),
     }),
-    (ctx, args) => proposal(ctx, { kind: 'campaign_draft', ...args }),
+    (ctx, args) => {
+      // Lanes are listed with colleagues' names masked. Turn the listed form back into the real lane.
+      const { clean } = textMask(ctx.db);
+      const lanes = readLanes(ctx.db);
+      const shown = lanes.filter((lane) => clean(lane) === args.lane);
+      const lane = lanes.includes(args.lane) ? args.lane : shown[0];
+      if (!lane || (lane !== args.lane && shown.length > 1))
+        return refuse('Ask the person which workspace lane to use.');
+      return proposal(ctx, { kind: 'campaign_draft', ...args, lane });
+    },
     ['admin'],
   ),
   propose_email_send: tool(
@@ -1228,5 +1239,16 @@ export function runTool(
   if (paid) return { ...refuse(paid), intentOnly: paid.includes('only when the person asks') };
   const operation = operationRefusal(name, intentText(ctx.operationText ?? ctx.text));
   if (operation) return { ...refuse(operation), intentOnly: true };
-  return tools[name as keyof typeof tools].execute(ctx, args);
+  const output = tools[name as keyof typeof tools].execute(ctx, args);
+  const { plan } = output;
+  if (!plan) return output;
+  const request = 'request' in plan ? plan.request : undefined;
+  const confirm_sentence = confirmSentence(
+    plan.kind,
+    request?.kind === 'campaign' ? request.status : undefined,
+  );
+  return {
+    ...output,
+    content: JSON.stringify({ ...JSON.parse(output.content), confirm_sentence }),
+  };
 }
