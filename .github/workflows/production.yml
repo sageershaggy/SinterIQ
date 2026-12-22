@@ -66,17 +66,9 @@ jobs:
             echo "::error::JENKINS_USER and JENKINS_API_TOKEN repository secrets are required."
             exit 1
           fi
-          queue() {
-            curl --proto =https -sS -o /dev/null -w '%{http_code}' -X POST \
-              -u "$JENKINS_USER:$JENKINS_API_TOKEN" "$JENKINS_URL/job/$JENKINS_JOB/$1"
-          }
-          # Tell Jenkins which commit passed here, so it does not repeat the same tests.
-          code=$(queue "buildWithParameters?TESTED_SHA=$GITHUB_SHA")
-          if [ "$code" = "400" ] || [ "$code" = "500" ]; then
-            # Jenkins learns the parameter from its first build. Until then it runs every test itself.
-            echo "Jenkins does not know TESTED_SHA yet (HTTP $code). Starting a build with full tests."
-            code=$(queue "build")
-          fi
+          code=$(curl --proto =https -sS -o /dev/null -w '%{http_code}' -X POST \
+            -u "$JENKINS_USER:$JENKINS_API_TOKEN" \
+            "$JENKINS_URL/job/$JENKINS_JOB/build?cause=GitHub+Actions+production+${GITHUB_SHA::12}")
           if [ "$code" != "201" ]; then
             echo "::error::Jenkins refused the production build request (HTTP $code)."
             exit 1
