@@ -9,7 +9,7 @@
   gap: 8px;
   min-height: 36px;
   padding: 3px 8px 3px 11px;
-  border: 1px solid transparent;
+  border: 1px solid var(--muted);
   border-radius: 999px;
   color: var(--muted, #64748b);
   font-size: 12px;
@@ -23,7 +23,7 @@
 .account-trigger[aria-expanded='true'],
 .account-trigger.is-active {
   background: var(--surface-subtle, #f1f5f9);
-  border-color: var(--line, #e2e8f0);
+  border-color: var(--muted);
   color: var(--ink, #0f172a);
 }
 
@@ -281,7 +281,7 @@
   min-height: 48px;
   gap: 10px;
   padding: 6px 10px 6px 8px;
-  border: 1px solid var(--rail-line);
+  border: 1px solid var(--rail-muted);
   border-radius: var(--r-control);
   background: var(--rail-hover);
   color: var(--rail-ink);
@@ -294,7 +294,7 @@
 .account-trigger.account-trigger-sidebar[aria-expanded='true'],
 .account-trigger.account-trigger-sidebar.is-active {
   background: var(--rail-active-bg);
-  border-color: var(--rail-line);
+  border-color: var(--rail-muted);
   color: var(--rail-active-ink);
 }
 

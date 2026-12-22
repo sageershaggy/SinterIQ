@@ -46,6 +46,18 @@ function over(layer: string, surface: string) {
 }
 
 test('focus and switcher indicators use the tested theme colours', () => {
+  for (const [file, selector] of [
+    ['ProjectSwitcher', '.project-switcher-trigger'],
+    ['AccountMenu', '.account-trigger'],
+    ['Shell', '.sidebar-search-btn'],
+    ['ViewAs', '.view-as-seg'],
+    ['AnalysisIndicator', '.analysis-pill'],
+  ]) {
+    assert.equal(cssBlock(file, selector).border, '1px solid var(--muted)');
+  }
+  const sidebar = cssBlock('ProjectSwitcher', '.project-switcher-trigger.is-sidebar');
+  assert.equal(sidebar['border-color'], 'var(--rail-muted)');
+  assert.equal(sidebar.color, 'var(--rail-ink)');
   const editor = cssBlock('RichEmailEditor', '.rte:focus-within');
   assert.equal(editor['border-color'], 'var(--action)');
   assert.equal(editor['box-shadow'], 'var(--focus-ring)');
@@ -87,6 +99,15 @@ test('text, focus and rail indicators pass contrast in every light and dark pale
       }
 
       const { action, signal, rail, panel, muted } = tokens;
+      for (const bg of [panel, tokens['panel-2']]) {
+        check('header border', muted, bg, 3);
+        check('header label', muted, bg);
+        check('project label', tokens.ink, bg);
+      }
+      for (const bg of [rail, over(tokens['rail-hover'], rail), over(tokens['rail-active-bg'], rail)]) {
+        check('sidebar border', tokens['rail-muted'], bg, 3);
+        check('sidebar label', tokens['rail-ink'], bg);
+      }
       check('button and default project badge', tokens['action-ink'], action);
       check('signal text', tokens['signal-ink'], signal);
       assert.equal(tokens['rail-warn'], root['rail-warn']);

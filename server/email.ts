@@ -335,9 +335,9 @@ export function renderEmail(options: {
     escapeHtml(options.fromName || options.fromEmail) +
     ' &lt;' +
     escapeHtml(options.fromEmail) +
-    '&gt;<br />You are receiving this because we believe ' +
+    '&gt;<br />I thought this might be useful to ' +
     escapeHtml(options.leadName) +
-    ' may have a relevant technical requirement. Reply with “unsubscribe” and we will not contact you again.' +
+    '. Reply with “unsubscribe” and we will not contact you again.' +
     '</div>';
   return (
     '<!doctype html><html><body style="margin:0;padding:0;background:#f6f7f3;">' +

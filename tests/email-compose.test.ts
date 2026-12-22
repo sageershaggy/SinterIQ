@@ -7,7 +7,7 @@ import request from 'supertest';
 import nodemailer from 'nodemailer';
 import type { FetchMessageObject } from 'imapflow';
 import { createApp } from '../server/app';
-import { RecipientRejected, sendMail, type Send, type SmtpConfig } from '../server/email';
+import { RecipientRejected, renderEmail, sendMail, type Send, type SmtpConfig } from '../server/email';
 import { unfilledPlaceholders } from '../server/email-blocks';
 import { parseReceived, type ReceivedMail } from '../server/imap';
 import { detectBounce } from '../server/bounces';
@@ -18,6 +18,15 @@ import type { Lead, Project, TrainingSnapshot } from '../shared/types';
 import type { Enrollment, Funnel, FunnelStep } from '../shared/funnels';
 
 delete process.env.INNOVISTA_SETUP_TOKEN;
+test('plain outreach footer names the sender, escapes the company and offers opt-out', () => {
+  const html = renderEmail({
+    fromName: 'Alex', fromEmail: 'alex@example.com', signature: '', body: 'Hello', leadName: 'A & B',
+  });
+  assert.match(html, /Alex &lt;alex@example.com&gt;/);
+  assert.match(html, /I thought this might be useful to A &amp; B\./);
+  assert.match(html, /Reply with “unsubscribe” and we will not contact you again/);
+  assert.doesNotMatch(html, /technical requirement/);
+});
 const day = 86_400_000;
 const criteria = [
   'Manufactures industrial pumps',

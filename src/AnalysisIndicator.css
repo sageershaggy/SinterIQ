@@ -1,15 +1,11 @@
 /* The header's "Analysis running" indicator (src/AnalysisIndicator.tsx): a quiet pill beside the
    updates bell while an analysis runs or has just ended, and a panel with Stop analysis. */
 .analysis-indicator {
-  --analysis-stopped-border: #eedfb8;
   position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
-}
-[data-theme="dark"] .analysis-indicator {
-  --analysis-stopped-border: var(--warning-border);
 }
 /* Nothing to show: no box, so the header keeps its spacing. */
 .analysis-indicator.is-empty {
@@ -31,7 +27,7 @@
   max-width: 250px;
   min-height: 40px;
   padding: 4px 12px 7px 11px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--muted);
   border-radius: 10px;
   background: var(--brand-soft);
   color: var(--brand);
@@ -42,7 +38,7 @@
   background: var(--accent);
 }
 .analysis-indicator.is-stopped .analysis-pill {
-  border-color: var(--analysis-stopped-border);
+  border-color: var(--notice-ink);
   background: var(--notice-bg);
   color: var(--notice-ink);
 }

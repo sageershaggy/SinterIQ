@@ -1,4 +1,4 @@
-import { TipButton } from './ui/InfoTip';
+import { focusWithoutTip, TipButton } from './ui/InfoTip';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   BookOpen,
@@ -76,14 +76,14 @@ export function AccountMenu({
         '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)',
       ) ?? []),
     ];
-    items()[0]?.focus();
+    focusWithoutTip(items()[0]);
     const outside = (event: MouseEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setOpen(false);
-        trigger.current?.focus();
+        focusWithoutTip(trigger.current);
       } else if (event.key === 'Tab') setOpen(false);
       else if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
         const list = items();

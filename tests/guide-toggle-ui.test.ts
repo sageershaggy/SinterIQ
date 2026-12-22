@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import * as RealReact from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { GuideMode } from '../shared/guides';
-import type { Project, User } from '../shared/types';
+import type { Lead, Project, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP, type ViewAsTarget } from '../shared/view-as';
 
 type ReactElementLike = {
@@ -169,6 +169,8 @@ const { GuideContext, useGuides } = await import('../src/GuideContext');
 const { ViewAsContext } = await import('../src/viewAsContext');
 type ViewAsContextValue = import('../src/viewAsContext').ViewAsContextValue;
 const { AccountMenu } = await import('../src/AccountMenu');
+const { EmailComposer } = await import('../src/EmailComposer');
+const { ContactUnlock } = await import('../src/GuidedDecision');
 const { PageHelp } = await import('../src/ui/PageHelp');
 const { default: Settings } = await import('../src/Settings');
 const { default: App } = await import('../src/App');
@@ -715,6 +717,129 @@ test('1. Settings shows GuideBookSettings only to Managers and hides it from BDA
     /<Settings[\s\S]*?user=\{effectiveUser\}/,
     'App.tsx must pass effectiveUser to Settings so View as hides admin cards',
   );
+});
+
+test('Account menu skips the initial focus tip but supports keyboard and pointer tips', (t) => {
+  installBrowserStubs(t);
+  const mounted = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() },
+      h(AccountMenu, { user: adminUser, active: false, onSettings: noop, onLogout: noop })),
+  );
+  t.after(mounted.unmount);
+  const first = () => findAll(mounted.getTree(), (n) => n.props.role === 'menuitem')[0];
+  const tip = () => findAll(mounted.getTree(), (n) => n.props.role === 'tooltip').map(textContent);
+  let visible = true;
+  let focused = false;
+  const target = {
+    dataset: {},
+    matches: (selector: string) => visible && selector === ':focus-visible',
+    focus() {
+      focused = true;
+      (first().props.onFocus as Function)({ currentTarget: target });
+    },
+  };
+  const root = findAll(mounted.getTree(), (n) => n.props.className === 'account-menu')[0];
+  (root.props.ref as { current: unknown }).current = { querySelectorAll: () => [target] };
+  const trigger = findAll([root], (n) => n.props['aria-haspopup'] === 'menu')[0];
+  (trigger.props.onClick as Function)();
+  assert.ok(focused);
+  assert.deepEqual(tip(), []);
+  visible = false;
+  target.focus();
+  assert.deepEqual(tip(), []);
+  visible = true;
+  target.focus();
+  assert.deepEqual(tip(), ['Return to your own workspace view.']);
+  (first().props.onPointerLeave as Function)({ pointerType: 'mouse' });
+  assert.deepEqual(tip(), []);
+  (first().props.onPointerEnter as Function)({ pointerType: 'mouse' });
+  assert.equal(tip().length, 1);
+  window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape' }));
+  assert.deepEqual(tip(), []);
+  assert.equal(first(), undefined);
+});
+
+test('current Qualified check offers the existing decision only to a Manager or assigned BDA', async (t) => {
+  installBrowserStubs(t);
+  const calls = mockFetch(t, () => ({ status: 200, body: { stage: 'QUALIFIED' } }));
+  const lead = {
+    name: 'Acme', stage: 'ASSIGNED', assigned_to: bdaUser.id, contact_locked: true,
+    latest_run_id: 4, runs: [{ id: 4, result: { decision: 'QUALIFIED' } }],
+  } as Lead;
+  let updated: Lead | undefined;
+  const props = {
+    lead, user: bdaUser, base: '/projects/1/leads/2', readOnly: false, notify: noop,
+    onQualified: (value: Lead) => { updated = value; },
+  };
+  const render = (patch: Partial<Lead>, user = bdaUser, readOnly = false) =>
+    renderToStaticMarkup(h(ContactUnlock, { ...props, lead: { ...lead, ...patch }, user, readOnly }));
+  assert.match(render({}, bdaUser), /Check says Qualified. Mark qualified to unlock contacts./);
+  assert.match(render({ stage: 'NEW', assigned_to: null }, adminUser), /company.decision_qualify/);
+  for (const html of [render({}, salesUser), render({ assigned_to: 3 }), render({ stage: 'NEW' }), render({}, adminUser, true)]) {
+    assert.doesNotMatch(html, /<button/);
+  }
+  for (const patch of [{ stale: true }, { latest_run_id: 5 }, { contact_locked: false }, { stage: 'QUALIFIED' as const }]) {
+    assert.equal(render(patch), '');
+  }
+  const mounted = mountTree(() => h(ContactUnlock, props));
+  t.after(mounted.unmount);
+  const button = findAll(mounted.getTree(), (n) => n.tag === 'button' && textContent(n) === 'Mark qualified')[0];
+  await (button.props.onClick as Function)();
+  assert.equal(calls[0].url, '/api/projects/1/leads/2/check-decision');
+  assert.deepEqual(calls[0].body, { decision: 'QUALIFIED', from_stage: 'ASSIGNED', run_id: 4, reason_text: '' });
+  assert.equal(updated?.stage, 'QUALIFIED');
+});
+
+test('composer explains disabled sends, fills To from unlocked contacts and distinguishes scheduling', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const saved = { to: '', subject: 'Hello', html: '<p>Hi</p>', preview_text: '' };
+  let mailbox = true;
+  mockFetch(t, ({ url, method }) => {
+    if (url.endsWith('/contacts')) return { status: 200, body: [
+      { id: 1, name: 'Alex', email: 'alex@example.com' },
+      { id: 2, name: 'No address', email: '' },
+      { id: 3, name: 'Hidden', email: 'hidden@example.com', locked: true },
+    ] };
+    if (url.endsWith('/email/preview')) return { status: 200, body: { html: saved.html } };
+    if (method === 'PUT') return { status: 200, body: { revision: 2, ai_unapproved: true } };
+    if (url.endsWith('/email/draft')) return { status: 200, body: {
+      saved: { revision: 1, document: saved }, files: [], campaigns: [], ai_unapproved: true,
+      mailbox: mailbox ? { from_email: 'sender@example.com', brand_name: 'Acme' } : null,
+      mailbox_brand: 'Acme', mailbox_error: 'There is no mailbox for Acme yet.',
+    } };
+    return { status: 200, body: {} };
+  });
+  const mount = () => mountTree(() => h(ViewAsContext.Provider, { value: viewAsValue() },
+    h(EmailComposer, {
+      lead: { id: 2, stage: 'QUALIFIED', contact_email: '' } as Lead,
+      base: '/projects/1/leads/2', onSent: noop, onCampaign: noop,
+    })), { stopAt: (fn) => ['RichEmailEditor', 'CompanyImage'].includes(fn.name) });
+  let mounted = mount();
+  t.after(() => mounted.unmount());
+  await flushAsync();
+  const nodes = (tag: string) => findAll(mounted.getTree(), (n) => n.tag === tag);
+  const button = (name: string) => nodes('button').find((n) => textContent(n) === name)!;
+  const reason = () => nodes('p').find((n) => n.props.role === 'status');
+  assert.equal(button('Send email').props.disabled, true);
+  assert.match(textContent(reason()!), /recipient email/);
+  const picker = nodes('select').find((n) => textContent(n).includes('Choose a contact'))!;
+  assert.equal(textContent(picker), 'Choose a contact Alex · alex@example.com');
+  (picker.props.onChange as Function)({ target: { value: 'alex@example.com' } });
+  assert.equal(nodes('input').find((n) => n.props.type === 'email')?.props.value, 'alex@example.com');
+  assert.doesNotMatch(textContent(mounted.getTree()), /Choose a contact/);
+  t.mock.timers.tick(450);
+  await flushAsync();
+  assert.equal(button('Send email').props.disabled, false);
+  assert.equal(button('Send later').props.disabled, true);
+  assert.match(textContent(reason()!), /approve this AI draft/);
+  mounted.unmount();
+  mailbox = false;
+  saved.to = 'alex@example.com';
+  mounted = mount();
+  await flushAsync();
+  assert.equal(button('Send email').props.disabled, true);
+  assert.match(textContent(reason()!), /Manager.*mailbox for Acme/);
 });
 
 test('2. AccountMenu renders Testing guides on sandbox, Guide book in reader mode, and no guide link when off', (t) => {

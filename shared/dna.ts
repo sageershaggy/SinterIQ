@@ -164,7 +164,11 @@ export function isPersonProfileUrl(rawUrl: string): boolean {
     if (/(^|\.)xing\.com$/i.test(host)) {
       return !/^\/pages\/[^/]+/.test(path);
     }
-    if (/(^|\.)(facebook|fb)\.com$/.test(host)) return /^\/(people|profile\.php)(\/|$)/.test(path);
+    if (/(^|\.)(facebook|fb)\.com$/.test(host)) {
+      // Pages without usernames also use /people/<page name>/<page ID>.
+      if (/^\/people\/[^/]+\/\d+\/?$/.test(path)) return false;
+      return /^\/(people|profile\.php)(\/|$)/.test(path);
+    }
     if (/(^|\.)theorg\.com$/.test(host)) return /\/org-chart\//.test(path);
     return false;
   } catch {

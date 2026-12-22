@@ -8,6 +8,7 @@ import type { LeadSection, LeadTab } from './navigation';
 import { api } from './api';
 import { Alert } from './ui';
 import { CheckCompany } from './CheckCompany';
+import { ContactUnlock } from './GuidedDecision';
 import { CompanyDna } from './CompanyDna';
 import { CompanyProfileFacts } from './CompanyTabsView';
 import { CompanyWhatChanged } from './CompanyWhatChanged';
@@ -112,12 +113,27 @@ export function CompanyProfile({
     };
   }, [base, lead.revision, lead.updated_at, lead.stage, lead.latest_run_id, refreshKey]);
 
+  function onQualified(updated: Lead) {
+    onLeadPatch(updated);
+    onChanged();
+    onTab('outreach', 'email');
+  }
+
   return (
     <div className="company-profile">
       <div className="company-profile-main" data-profile-section="contacts">
         {error && <Alert>{error}</Alert>}
 
         <CompanyContactPanel lead={lead} history={profile?.history} onEdit={writable ? onEditDetails : undefined} />
+        <ContactUnlock
+          key={base + ':' + lead.latest_run_id}
+          lead={lead}
+          base={base}
+          user={user}
+          readOnly={!writable}
+          onQualified={onQualified}
+          notify={notify}
+        />
         <RelatedContacts
           key={'contacts:' + base}
           contacts={profile?.contacts ?? []}
@@ -169,11 +185,7 @@ export function CompanyProfile({
             onTraining={onTraining}
             notify={notify}
             onChanged={onChanged}
-            onQualified={(updated) => {
-              onLeadPatch(updated);
-              onChanged();
-              onTab('outreach', 'email');
-            }}
+            onQualified={onQualified}
           />
         </div>
 

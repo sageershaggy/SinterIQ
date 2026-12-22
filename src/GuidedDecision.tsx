@@ -1,12 +1,100 @@
 import { TipButton } from './ui/InfoTip';
 import { useRef, useEffect, useState, type FormEvent } from 'react';
 import { Sparkles, WandSparkles } from 'lucide-react';
-import type { Decision, Lead, Run } from '../shared/types';
+import type { Decision, Lead, Run, User } from '../shared/types';
 import { notFitReasons, type NotFitReason } from '../shared/qualify';
 import type { Stage } from '../shared/stages';
 import { api, json, label } from './api';
 import { ActionWithTip, Alert } from './ui';
 import './GuidedDecision.css';
+
+function saveDecision(
+  base: string,
+  stage: Stage,
+  runId: number,
+  choice: Decision,
+  notes = '',
+  reason?: NotFitReason | null,
+) {
+  const reject = choice === 'NOT_A_TARGET';
+  return api<Lead>(base + '/check-decision', {
+    method: 'POST',
+    body: json({
+      decision: reject ? 'NOT_A_FIT' : choice,
+      from_stage: stage,
+      run_id: runId,
+      ...(reject ? { reason } : {}),
+      reason_text: notes.trim(),
+    }),
+  });
+}
+
+export function ContactUnlock({
+  lead,
+  base,
+  user,
+  readOnly,
+  onQualified,
+  notify,
+}: {
+  lead: Lead;
+  base: string;
+  user: User;
+  readOnly: boolean;
+  onQualified: (updated: Lead) => void;
+  notify: (message: string) => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const stage = lead.stage || lead.pipeline_status;
+  const run = lead.runs?.find((item) => item.id === lead.latest_run_id);
+  if (
+    !lead.contact_locked ||
+    lead.archived_at ||
+    lead.stale ||
+    (stage !== 'NEW' && stage !== 'ASSIGNED') ||
+    run?.result.decision !== 'QUALIFIED'
+  ) return null;
+
+  const canDecide =
+    !readOnly &&
+    (user.role === 'admin' ||
+      (stage === 'ASSIGNED' && user.role === 'researcher' && lead.assigned_to === user.id));
+  return (
+    <div className="check-actions">
+      <span>
+        Check says Qualified.{' '}
+        {canDecide
+          ? 'Mark qualified to unlock contacts.'
+          : 'Ask a Manager to mark it qualified to unlock contacts.'}
+      </span>
+      {canDecide && (
+        <ActionWithTip id="company.decision_qualify">
+          <button
+            type="button"
+            className="button primary small"
+            disabled={pending}
+            onClick={async () => {
+              setPending(true);
+              setError('');
+              try {
+                const updated = await saveDecision(base, stage, run.id, 'QUALIFIED');
+                notify(lead.name + ' · Qualified');
+                onQualified(updated);
+              } catch (e) {
+                setError((e as Error).message);
+                setPending(false);
+              }
+            }}
+          >
+            {pending ? 'Saving…' : 'Mark qualified'}
+          </button>
+        </ActionWithTip>
+      )}
+      {error && <Alert>{error}</Alert>}
+    </div>
+  );
+}
 
 const choices = [
   ['QUALIFIED', 'Qualify', 'Move to Qualified and unlock email and calls.'],
@@ -84,16 +172,7 @@ export function GuidedDecision({
     setPending(true);
     setError('');
     try {
-      const updated = await api<Lead>(base + '/check-decision', {
-        method: 'POST',
-        body: json({
-          decision: reject ? 'NOT_A_FIT' : choice,
-          from_stage: stage,
-          run_id: run.id,
-          ...(reject ? { reason } : {}),
-          reason_text: notes.trim(),
-        }),
-      });
+      const updated = await saveDecision(base, stage, run.id, choice, notes, reason);
       notify(lead.name + ' · ' + label(choice));
       if (choice === 'QUALIFIED') onQualified(updated);
       else onChanged();

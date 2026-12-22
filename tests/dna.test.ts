@@ -10,9 +10,9 @@ import { createApp } from '../server/app';
 import { hash, now } from '../server/database';
 import { checkedUrl, fetchWebsite, type WebsitePage } from '../server/network';
 import { crawlLimit, readSite } from '../server/crawl';
-import { collectSources, pruneSupersededDnaSources } from '../server/dna-sources';
+import { collectSources, missingProfilesForLead, pruneSupersededDnaSources } from '../server/dna-sources';
 import { canRunDna, runDna } from '../server/dna';
-import { DNA_NOT_FOUND } from '../shared/dna';
+import { DNA_NOT_FOUND, isPersonProfileUrl } from '../shared/dna';
 import { VIEW_AS_READ_ONLY_ERROR } from '../shared/view-as';
 import type { Generate } from '../server/ai';
 import type { Evidence, TrainingSnapshot } from '../shared/types';
@@ -731,12 +731,50 @@ test('2. Crawl stays on site, refuses private IPs, stops at page limit and 2 MB 
   }
 });
 
+test('Facebook Page IDs are allowed while personal and incomplete paths stay blocked', () => {
+  assert.equal(isPersonProfileUrl('https://www.facebook.com/people/Acme-Tools/123456789012345/'), false);
+  for (const path of ['people/Alex', 'people/Alex/abc', 'people/Alex/123/posts', 'profile.php?id=123']) {
+    assert.equal(isPersonProfileUrl('https://facebook.com/' + path), true, path);
+  }
+  assert.equal(isPersonProfileUrl('https://linkedin.com/in/alex'), true);
+});
+
+test('social searches match the handle against company or domain and resolve legacy Page IDs', async (t) => {
+  const ws = await setupWorkspace({ generate: makeEchoAi() });
+  t.after(ws.cleanup);
+  const project = await ws.createProject('Page suggestions');
+  const lead = await ws.createLead(project.id, {
+    name: 'Copper Tools Ltd',
+    website: 'https://copperworks.example/',
+    contact_phone: '+49 30 5550199',
+    notes: 'https://facebook.com/people/Copper-Tools/49305550199/',
+  });
+  ws.db.prepare(`INSERT INTO lead_research_runs
+    (project_id,lead_id,origin,lead_revision,result_revision,summary_json,created_at,created_by)
+    VALUES (?,?,'manual',1,1,?,?,'Test')`).run(project.id, lead.id, JSON.stringify([
+      'https://facebook.com/BigRetailer/posts/Copper-Tools?ref=copperworks',
+      'https://facebook.com/pages/Copper-Tools/no-id',
+      'https://instagram.com/BigRetailer',
+      'https://instagram.com/copperworks',
+    ]), now());
+  const urls = () => missingProfilesForLead(ws.db, project.id, lead.id).map((item) => item.url);
+  assert.deepEqual(urls(), ['https://instagram.com/copperworks']);
+  ws.db.prepare(`INSERT INTO research_log_passes
+    (project_id,lead_id,website,discovered,tried_json,applied_json,notes_json,refused_count,created_at,created_by,searches_json)
+    VALUES (?,?,'',0,'[]','[]','[]',0,?,'Test',?)`).run(project.id, lead.id, now(), JSON.stringify([
+      'https://facebook.com/pages/BigRetailer/123456789123456',
+      'https://facebook.com/pages/Copper-Tools/987654321012345/?ref=search',
+    ]));
+  assert.deepEqual(urls(), ['https://instagram.com/copperworks', 'https://www.facebook.com/987654321012345']);
+});
+
 test('3. LinkedIn/Facebook URLs on a company are never fetched and stay in missing until captured', async (t) => {
+  const page = 'https://www.facebook.com/people/Rooftop-Power/123456789012345/';
   const site = await startFakeSite({
     'social.example/': htmlPage(
       'Social Co',
       'Social Co develops solar inverters for commercial rooftops across Southern Europe.',
-      ['https://www.linkedin.com/company/social-co', 'https://www.facebook.com/socialco'],
+      ['https://www.linkedin.com/company/social-co', page],
     ),
   });
   const ws = await setupWorkspace({
@@ -753,8 +791,14 @@ test('3. LinkedIn/Facebook URLs on a company are never fetched and stay in missi
   const lead = await ws.createLead(project.id, {
     name: 'Social Co',
     website: 'https://social.example/',
-    notes: 'Company LinkedIn: https://www.linkedin.com/company/social-co and Facebook: https://www.facebook.com/socialco',
+    notes: 'Company LinkedIn: https://www.linkedin.com/company/social-co',
   });
+  ws.db.prepare(`INSERT INTO lead_research_runs
+    (project_id,lead_id,origin,lead_revision,result_revision,summary_json,created_at,created_by)
+    VALUES (?,?,'manual',1,1,?,?,'Test')`).run(project.id, lead.id, JSON.stringify(['https://www.facebook.com/social-co']), now());
+  const facebook = () => missingProfilesForLead(ws.db, project.id, lead.id)
+    .find((item) => item.site === 'facebook')?.url;
+  assert.equal(facebook(), 'https://www.facebook.com/social-co');
 
   await ws.admin
     .post(`/api/projects/${project.id}/leads/${lead.id}/dna`)
@@ -773,6 +817,7 @@ test('3. LinkedIn/Facebook URLs on a company are never fetched and stay in missi
   );
   assert.ok(missingSites.includes('linkedin'), 'LinkedIn should be listed in missing');
   assert.ok(missingSites.includes('facebook'), 'Facebook should be listed in missing');
+  assert.equal(facebook(), page);
 
   // Capture LinkedIn company page through the capture endpoint.
   await ws.admin
@@ -792,6 +837,12 @@ test('3. LinkedIn/Facebook URLs on a company are never fetched and stay in missi
   const remainingSites = (afterCapture.body.missing as Array<{ site: string }>).map((m) => m.site);
   assert.ok(!remainingSites.includes('linkedin'), 'LinkedIn should no longer be in missing');
   assert.ok(remainingSites.includes('facebook'), 'Facebook should remain in missing');
+  await ws.admin
+    .post(`/api/projects/${project.id}/leads/${lead.id}/dna/capture`)
+    .set(ws.adminHeaders)
+    .send({ url: page, title: 'Rooftop Power', text: 'Social Co supplies rooftop solar equipment across Southern Europe.' })
+    .expect(201);
+  assert.deepEqual(missingProfilesForLead(ws.db, project.id, lead.id), []);
 
   // Also ensure a company whose website field itself is a LinkedIn URL is never fetched.
   const liLead = await ws.createLead(project.id, {

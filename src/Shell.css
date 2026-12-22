@@ -282,7 +282,7 @@
   padding: 8px 10px;
   margin-bottom: 6px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--muted);
   border-radius: var(--r-control);
   color: var(--muted);
   font-size: var(--fs-13);
@@ -301,7 +301,7 @@
 
 .app-shell .sidebar .sidebar-search-btn {
   background: var(--rail-hover);
-  border-color: var(--rail-line);
+  border-color: var(--rail-muted);
   color: var(--rail-muted);
 }
 

@@ -11,7 +11,15 @@ import type { RuleTerms } from './rule-search';
 import { crawlCategories } from '../shared/research';
 import { upsertSnapshots } from './dna-snapshots';
 import { storedListData } from './import';
-import { safeWebsiteUrl, scrubPublicContacts, sensitiveLinkText, sensitivePath } from './enrich';
+import {
+  namePhrase,
+  pageNamesCompany,
+  safeWebsiteUrl,
+  sameSite,
+  scrubPublicContacts,
+  sensitiveLinkText,
+  sensitivePath,
+} from './enrich';
 import { HttpError } from './validation';
 import { isCapturedPost } from '../shared/extension-capture';
 import {
@@ -1168,6 +1176,37 @@ function extractHtmlHrefs(html: string): string[] {
   return out;
 }
 
+// Match the handle itself, never a tracking parameter, post title or the social site's host.
+function matchesCompanyProfile(url: URL, name: string, domain: string) {
+  const parts = url.pathname.split('/').filter(Boolean);
+  const handle = /^(company|people|pages|org)$/i.test(parts[0]) ? parts[1] : parts[0];
+  if (!handle) return false;
+  const words = decodeURIComponent(handle).replace(/[^\p{L}\p{N}]+/gu, ' ');
+  const compact = namePhrase(words).replaceAll(' ', '');
+  return [name, domain.split('.')[0]].some((identity) => {
+    const key = namePhrase(identity).replaceAll(' ', '');
+    return key.length >= 3 && (compact === key || pageNamesCompany(identity, words));
+  });
+}
+
+function suggestedProfileUrl(url: URL, site: string) {
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password) return '';
+  if (site === 'facebook') {
+    // Keep a Page ID only in a recognized Facebook path. The general URL scrubber
+    // strips long digit strings as possible phone numbers. Never copy the query.
+    const page = /^\/(pages|people)\/([^/]+)\/(\d+)\/?$/i.exec(url.pathname);
+    if (page) {
+      if (page[1].toLowerCase() === 'pages') return 'https://www.facebook.com/' + page[3];
+      if (sensitiveLinkText(decodeURIComponent(page[2]))) return '';
+      return 'https://www.facebook.com' + url.pathname;
+    }
+    if (/^\/pages(?:\/|$)/i.test(url.pathname)) return '';
+    if (/^\/\d+\/?$/.test(url.pathname)) return 'https://www.facebook.com' + url.pathname;
+  }
+  const safe = safeWebsiteUrl(url.href);
+  return safe && new URL(safe).pathname !== '/' ? safe : '';
+}
+
 function normalizeProfileKey(rawUrl: string): string {
   try {
     const u = new URL(rawUrl);
@@ -1193,12 +1232,16 @@ export function missingProfilesForLead(
 ): DnaMissingProfile[] {
   const lead = db
     .prepare(
-      'SELECT id, name_key, website, website_key, notes, list_data FROM leads WHERE id = ? AND project_id = ?',
+      `SELECT id, name, name_key, website, website_key, notes, list_data, contact_phone, company_phone
+       FROM leads WHERE id = ? AND project_id = ?`,
     )
     .get(leadId, projectId) as
     | {
         id: number;
+        name: string;
         name_key: string;
+        contact_phone: string;
+        company_phone: string;
         website: string;
         website_key: string;
         notes: string;
@@ -1208,33 +1251,41 @@ export function missingProfilesForLead(
   if (!lead) return [];
 
   const candidates: string[] = [];
+  // Outgoing profile links from the company's crawled website HTML
+  const siteHtmlRows = db
+    .prepare(
+      `SELECT url, html_gz FROM dna_sources
+       WHERE project_id = ? AND lead_id = ? AND kind = 'website' AND superseded_at IS NULL AND html_gz IS NOT NULL`,
+    )
+    .all(projectId, leadId) as Array<{ url: string; html_gz: Buffer }>;
+  for (const row of siteHtmlRows) {
+    if (!lead.website_key || !sameSite(lead.website_key, row.url)) continue;
+    try {
+      const html = zlib.gunzipSync(row.html_gz).toString('utf8');
+      candidates.push(...extractHtmlHrefs(html));
+    } catch {
+      // ignore corrupted gzip
+    }
+  }
+
   if (lead.website && isProfileSiteUrl(lead.website)) candidates.push(lead.website);
   candidates.push(...extractUrls(lead.notes || ''));
   for (const value of Object.values(storedListData(lead.list_data))) {
     candidates.push(...extractUrls(value));
   }
 
-  // Profile links from research runs / searches
-  const researchRuns = db
-    .prepare('SELECT summary_json FROM lead_research_runs WHERE project_id = ? AND lead_id = ?')
-    .all(projectId, leadId) as Array<{ summary_json: string }>;
-  for (const r of researchRuns) {
-    candidates.push(...extractUrls(r.summary_json));
-  }
-  const searchPasses = db
-    .prepare('SELECT searches_json FROM research_log_passes WHERE project_id = ? AND lead_id = ?')
-    .all(projectId, leadId) as Array<{ searches_json: string }>;
-  for (const p of searchPasses) {
-    candidates.push(...extractUrls(p.searches_json));
-  }
-
   // Contacts & Apollo index (filtered by D14 so person /in/ profiles are not nudged by default)
   const contactProfiles = db
     .prepare(
-      "SELECT profile_url FROM lead_contacts WHERE project_id = ? AND lead_id = ? AND profile_url <> ''",
+      "SELECT profile_url, phone FROM lead_contacts WHERE project_id = ? AND lead_id = ? AND (profile_url <> '' OR phone <> '')",
     )
-    .all(projectId, leadId) as Array<{ profile_url: string }>;
-  for (const c of contactProfiles) candidates.push(c.profile_url);
+    .all(projectId, leadId) as Array<{ profile_url: string; phone: string }>;
+  const phones = new Set(
+    [lead.contact_phone, lead.company_phone, ...contactProfiles.map((c) => c.phone)]
+      .filter(Boolean)
+      .map((phone) => phone.replace(/\D/g, '')),
+  );
+  for (const c of contactProfiles) if (c.profile_url) candidates.push(c.profile_url);
 
   if (lead.website_key || lead.name_key) {
     const apolloProfiles = db
@@ -1250,20 +1301,19 @@ export function missingProfilesForLead(
     for (const a of apolloProfiles) candidates.push(a.profile_url);
   }
 
-  // Outgoing profile links from the company's crawled website HTML
-  const siteHtmlRows = db
-    .prepare(
-      `SELECT html_gz FROM dna_sources
-       WHERE project_id = ? AND lead_id = ? AND kind = 'website' AND superseded_at IS NULL AND html_gz IS NOT NULL`,
-    )
-    .all(projectId, leadId) as Array<{ html_gz: Buffer }>;
-  for (const row of siteHtmlRows) {
-    try {
-      const html = zlib.gunzipSync(row.html_gz).toString('utf8');
-      candidates.push(...extractHtmlHrefs(html));
-    } catch {
-      // ignore corrupted gzip
-    }
+  const searchStart = candidates.length;
+  // Profile links from research runs / searches
+  const researchRuns = db
+    .prepare('SELECT summary_json FROM lead_research_runs WHERE project_id = ? AND lead_id = ?')
+    .all(projectId, leadId) as Array<{ summary_json: string }>;
+  for (const r of researchRuns) {
+    candidates.push(...extractUrls(r.summary_json));
+  }
+  const searchPasses = db
+    .prepare('SELECT searches_json FROM research_log_passes WHERE project_id = ? AND lead_id = ?')
+    .all(projectId, leadId) as Array<{ searches_json: string }>;
+  for (const p of searchPasses) {
+    candidates.push(...extractUrls(p.searches_json));
   }
 
   // Captures already present for this lead
@@ -1285,29 +1335,35 @@ export function missingProfilesForLead(
 
   const seenSites = new Set<string>();
   const missing: DnaMissingProfile[] = [];
-  for (const raw of candidates) {
+  for (const [index, raw] of candidates.entries()) {
     const clean = canonicalSourceUrl(raw);
     const info = profileSiteInfo(clean);
-    if (!info) continue;
+    if (!info || capturedSites.has(info.site) || seenSites.has(info.site)) continue;
     if (isPersonProfileUrl(clean)) continue;
     // Skip generic share/intent links like facebook.com/sharer or linkedin.com/shareArticle
+    let suggestion: string;
     try {
-      const pathLower = new URL(clean).pathname.toLowerCase();
+      const url = new URL(clean);
+      const pathLower = url.pathname.toLowerCase();
       if (
         pathLower === '/' ||
         pathLower === '' ||
-        /^\/(sharer|share|intent|login|signup|home|hashtag|search)\b/.test(pathLower)
+        /^\/(sharer|share|sharearticle|intent|login|signup|home|hashtag|search)\b/.test(pathLower)
       ) {
         continue;
       }
+      if (index >= searchStart && !matchesCompanyProfile(url, lead.name, lead.website_key)) continue;
+      suggestion = suggestedProfileUrl(url, info.site);
+      if (!suggestion) continue;
+      // A numeric Page ID must never restore a known contact number.
+      const pageId = info.site === 'facebook' && /\/(\d+)\/?$/.exec(suggestion)?.[1];
+      if (pageId && phones.has(pageId)) continue;
     } catch {
       continue;
     }
-    const key = normalizeProfileKey(clean);
-    if (capturedSites.has(info.site) || (key && capturedKeys.has(key))) continue;
-    if (seenSites.has(info.site)) continue;
+    if (capturedKeys.has(normalizeProfileKey(suggestion))) continue;
     seenSites.add(info.site);
-    missing.push({ site: info.site, label: info.label, url: safeWebsiteUrl(clean) });
+    missing.push({ site: info.site, label: info.label, url: suggestion });
   }
   return missing;
 }

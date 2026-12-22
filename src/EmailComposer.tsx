@@ -24,6 +24,7 @@ import {
 import { stepChannelLabels, stepTitle } from '../shared/funnels';
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
+import type { LeadContact } from '../shared/research';
 import { composerMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
 import type { VoiceKitFlags } from '../shared/brand-voice';
@@ -146,6 +147,40 @@ export function VideoEmailComposer({
         </div>
       </div>
     </Modal>
+  );
+}
+
+function RecipientPicker({ base, onPick }: { base: string; onPick: (email: string) => void }) {
+  const [contacts, setContacts] = useState<LeadContact[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    api<LeadContact[]>(base + '/contacts')
+      .then((rows) => {
+        if (!cancelled) setContacts(rows.filter((row) => !row.locked && row.email.trim()));
+      })
+      .catch(() => {
+        // The To field still accepts a typed address if contacts are unavailable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [base]);
+
+  if (!contacts.length) return null;
+  return (
+    <label>
+      Company contacts
+      <select value="" onChange={(event) => onPick(event.target.value)}>
+        <option value="" disabled>
+          Choose a contact
+        </option>
+        {contacts.map(({ id, name, email }) => (
+          <option key={id} value={email.trim()}>
+            {name} · {email.trim()}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -853,7 +888,10 @@ export function EmailComposer({
     'this brand';
   const mailboxError = offer.mailbox
     ? ''
-    : offer.mailbox_error || 'No mailbox for ' + brandLabel + ' is ready. Ask a Manager.';
+    : !offer.mailbox_error ||
+        /^(This project has no mailbox|There is no mailbox|No mailbox for )/.test(offer.mailbox_error)
+      ? 'Ask a Manager to connect or resume a mailbox for ' + brandLabel + ' in this project.'
+      : offer.mailbox_error;
   const from = offer.mailbox
     ? 'Sending as ' +
       (offer.mailbox.from_name
@@ -975,6 +1013,27 @@ export function EmailComposer({
         </p>
       </div>
     );
+
+  const guardError = guardProblems.find((problem) => problem.severity === 'error');
+  const sendReason =
+    (sending && 'Sending email…') ||
+    (preserveDraft && 'Replace the saved draft before sending this one.') ||
+    (!doc.to.trim() && 'No recipient email. Add a contact or choose one for To.') ||
+    mailboxError ||
+    (bouncedHere && 'This address bounced. Choose another recipient.') ||
+    (!doc.subject.trim() && 'Add a subject.') ||
+    blocked ||
+    followupProblem ||
+    (previewPending && 'Checking the email preview…') ||
+    (missing.length > 0 && 'Fill in {{' + missing[0] + '}} before sending.') ||
+    (guardError && (guardError.message || 'Resolve the email checks before sending.')) ||
+    (!preview && 'Check the message and wait for a preview before sending.') ||
+    '';
+  const scheduleReason =
+    sendReason ||
+    (scheduling && 'Scheduling email…') ||
+    (aiUnapproved && 'Review and approve this AI draft to use Send later.') ||
+    '';
 
   return (
     <div className="composer compose">
@@ -1114,7 +1173,6 @@ export function EmailComposer({
           </ActionWithTip>
         </div>
       </div>
-      {!offer.mailbox && <Alert>{mailboxError}</Alert>}
       {offer.blocked_reason && (
         <Alert>Your scheduled email was returned to drafts: {offer.blocked_reason}</Alert>
       )}
@@ -1239,10 +1297,17 @@ export function EmailComposer({
                 value={doc.to}
                 maxLength={200}
                 disabled={readOnly}
-                placeholder="No contact email on this lead yet"
+                placeholder="Recipient email"
                 onChange={(e) => setDoc((current) => ({ ...current, to: e.target.value }))}
               />
             </label>
+            {!doc.to.trim() && (
+              <RecipientPicker
+                key={base}
+                base={base}
+                onPick={(to) => setDoc((current) => ({ ...current, to }))}
+              />
+            )}
             <label>
               Subject
               <input
@@ -1636,32 +1701,8 @@ export function EmailComposer({
           <button
             type="button"
             className="button secondary"
-            title={
-              readOnly
-                ? readOnlyTip
-                : aiUnapproved
-                  ? 'Approve this AI draft before scheduling it.'
-                  : !offer.mailbox
-                    ? mailboxError
-                    : 'Schedule this email in the recipient’s working hours'
-            }
-            disabled={
-              readOnly ||
-              preserveDraft ||
-              aiUnapproved ||
-              sending ||
-              scheduling ||
-              previewPending ||
-              !preview ||
-              missing.length > 0 ||
-              guardProblems.some((problem) => problem.severity === 'error') ||
-              !offer.mailbox ||
-              !doc.subject.trim() ||
-              !doc.to.trim() ||
-              Boolean(bouncedHere) ||
-              Boolean(blocked) ||
-              Boolean(followupProblem)
-            }
+            title={scheduleReason || 'Schedule this email in the recipient’s working hours'}
+            disabled={Boolean(scheduleReason)}
             onClick={() => {
               setSendError('');
               setScheduleOpen(true);
@@ -1675,22 +1716,8 @@ export function EmailComposer({
           <button
             type="button"
             className="button primary"
-            title={readOnly ? readOnlyTip : !offer.mailbox ? mailboxError : undefined}
-            disabled={
-              readOnly ||
-              sending ||
-              preserveDraft ||
-              previewPending ||
-              !preview ||
-              missing.length > 0 ||
-              guardProblems.some((problem) => problem.severity === 'error') ||
-              !offer.mailbox ||
-              !doc.subject.trim() ||
-              !doc.to.trim() ||
-              Boolean(bouncedHere) ||
-              Boolean(blocked) ||
-              Boolean(followupProblem)
-            }
+            title={sendReason || undefined}
+            disabled={Boolean(sendReason)}
             onClick={() => void send()}
           >
             {sending ? (
@@ -1704,6 +1731,11 @@ export function EmailComposer({
           </button>
         </ActionWithTip>
       </div>
+      {scheduleReason && (
+        <p className="fine-print" role="status">
+          {scheduleReason}
+        </p>
+      )}
       {!readOnly && scheduleOpen && (
         <Modal title="Schedule email" onClose={() => !scheduling && setScheduleOpen(false)}>
           <form

@@ -21,6 +21,21 @@ import { actionHelp, type ActionHelpId } from '../../shared/action-help';
 
 export type TipPlacement = 'auto' | 'right';
 
+// Scripted focus can inherit :focus-visible from the previous keyboard action.
+export function focusWithoutTip(element?: HTMLElement | null) {
+  if (!element) return;
+  element.dataset.skipFocusTip = '1';
+  try {
+    element.focus();
+  } finally {
+    delete element.dataset.skipFocusTip;
+  }
+}
+
+function showFocusTip(element: HTMLElement) {
+  return !element.dataset.skipFocusTip && element.matches(':focus-visible');
+}
+
 function placeTooltip(
   anchor: HTMLElement,
   tip: HTMLElement,
@@ -171,7 +186,9 @@ export function useHoverTip(text: string | undefined, placement: TipPlacement = 
         onPointerLeave: (event: PointerEvent<HTMLElement>) => {
           if (event.pointerType !== 'touch') hide();
         },
-        onFocus: () => show(),
+        onFocus: (event: FocusEvent<HTMLElement>) => {
+          if (showFocusTip(event.currentTarget)) show();
+        },
         onBlur: () => hide(),
         onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
           if (event.key === 'Escape' && open) {
@@ -246,15 +263,19 @@ export function InfoTip({
   }
 
   function onPointerLeave(event: PointerEvent<HTMLButtonElement>) {
-    if (event.pointerType !== 'touch' && !pinned) setOpen(false);
+    if (event.pointerType !== 'touch') {
+      setPinned(false);
+      setOpen(false);
+    }
   }
 
-  function onFocus(_event: FocusEvent<HTMLButtonElement>) {
-    setOpen(true);
+  function onFocus(event: FocusEvent<HTMLButtonElement>) {
+    if (showFocusTip(event.currentTarget)) setOpen(true);
   }
 
   function onBlur(_event: FocusEvent<HTMLButtonElement>) {
-    if (!pinned) setOpen(false);
+    setPinned(false);
+    setOpen(false);
   }
 
   function onClick(event: MouseEvent<HTMLButtonElement>) {
@@ -390,7 +411,7 @@ export function TipButton({
           onPointerLeave?.(event);
         }}
         onFocus={(event) => {
-          if (tip) setOpen(true);
+          if (tip && showFocusTip(event.currentTarget)) setOpen(true);
           onFocus?.(event);
         }}
         onBlur={(event) => {
@@ -400,7 +421,7 @@ export function TipButton({
         onKeyDown={(event) => {
           if (event.key === 'Escape' && open) {
             event.preventDefault();
-            event.stopPropagation();
+            if (!event.currentTarget.closest('[role="menu"]')) event.stopPropagation();
             setOpen(false);
           }
           onKeyDown?.(event);
@@ -467,7 +488,7 @@ export function TipLink({
           onPointerLeave?.(event);
         }}
         onFocus={(event) => {
-          if (tip) setOpen(true);
+          if (tip && showFocusTip(event.currentTarget)) setOpen(true);
           onFocus?.(event);
         }}
         onBlur={(event) => {
