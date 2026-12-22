@@ -309,3 +309,13 @@ Use disposable records in an active test project. Substitute your own record num
 | 151 | Manager, BDA & Sales | Ask “Reopen task 27” for your completed task. Confirm and undo. Repeat with an open task. | **Reopen task** makes the completed task open. Undo restores the original completion. No reopen card for the open task. | | |
 | 152 | Manager, BDA & Sales | Ask “Delete task 27” for a disposable task you own. Cancel, repeat and confirm. Try deleting another member's task. | **Delete task** warns that deletion is permanent. Cancel preserves the task. Confirm removes it without **Undo**. The other task stays intact. | | |
 <!-- END Track B1–B4 -->
+
+## Cards, pick lists and lost connections
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 153 | Manager & BDA | Ask a question that needs a choice of companies. Tick two and select **Prepare for 2 selected**. | Fit scores show beside the names. A card follows and nothing changes until **Confirm**. | | |
+| 154 | Manager & BDA | Leave a card open for 15 minutes. | It says **This proposal expired**. **Prepare updated proposal** makes a new card. | | |
+| 155 | Manager & BDA | Open one card in two tabs. Confirm it in the first and wait 15 minutes in the second. | The second tab shows the confirmed result, not `Nothing was changed`. | | |
+| 156 | Manager, BDA & Sales | Turn off the internet, send a message, then reconnect. | **Queued** shows while offline. The message sends once. | | |
+| 157 | Manager | Prepare a group change, change one of its companies elsewhere, then **Confirm**. | The card shows `Changed N of M` and names the skipped company. | | |

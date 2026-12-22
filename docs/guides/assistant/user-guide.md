@@ -101,7 +101,16 @@ Ask directly in your message. A question about a task or an instruction in a rec
 | “Pause sequence 4 for company 12.” | **Pause sequence** affects just this company's queued enrollment. Give the sequence name or number. Include a future date or leave it paused indefinitely. |
 | “Resume sequence 4 for company 12.” | **Resume sequence** shows `Paused → Queued` for that company alone. |
 
-Each reply can hold **one card**. Choose **Confirm** to apply it or **Cancel** to leave things alone. Ask separately for the next change. For a group action such as assignment, explicitly ask for several companies and select up to **50**. IMT checks each assignment again at Confirm. If another person took a company, look for **Skipped** and the reason beside it. The remaining eligible rows still go through.
+Each reply can hold **one card**. Choose **Confirm** to apply it or **Decline** to leave things alone. Ask separately for the next change. For a group action such as assignment, explicitly ask for several companies and select up to **50**. IMT checks each assignment again at Confirm. If another person took a company, look for **Skipped** and the reason beside it. The remaining eligible rows still go through.
+
+### Cards and pick lists
+
+- **Waiting for you** at the top of the panel means a card or question needs your answer.
+- **Pick lists:** When Ask IMT needs you to choose, tick one or more companies and select **Prepare for N selected**. The number beside a company is its fit score. You can also type your own answer, or select **Skip**. Picking never changes a record. You still confirm the card that follows.
+- **Expired cards:** A card stays open for 15 minutes. After that, select **Prepare updated proposal** for a new card based on today's records.
+- **Cards that didn't finish:** The card says why. Select **Try again**, or **Edit and retry** to change your request first. Send or clear any message you are already writing before you use **Edit and retry**.
+- **Skipped companies:** After a group change, open `Changed N of M` to see which companies were skipped and why.
+- **No internet:** Your message shows **Queued** and sends once when you are back. Keep the panel open, or select the stop button to take it back.
 
 ### Create a sequence draft (Manager)
 

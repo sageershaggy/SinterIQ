@@ -411,7 +411,7 @@ export function FindCompaniesCard({
               disabled={busy}
               onClick={() => void settle('cancel')}
             >
-              Decline
+              {processing ? 'Stop' : 'Decline'}
             </button>
           </ActionWithTip>
         </div>
