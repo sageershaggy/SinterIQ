@@ -117,13 +117,23 @@ export function eraseScheduledContact(
     `UPDATE scheduled_emails SET to_email='',contact_id=NULL,subject='',preview_text='',body='',html='',
   attachment_ids_json='[]',blocked_reason='',revision=revision+1,
   status=CASE WHEN status='SCHEDULED' THEN 'CANCELLED' ELSE status END
-  WHERE project_id=? AND lead_id=? AND (contact_id=? OR (NOT EXISTS (SELECT 1 FROM lead_contacts c WHERE c.id=scheduled_emails.contact_id)
+  WHERE project_id=? AND lead_id=? AND (contact_id=? OR (NOT EXISTS (SELECT 1 FROM lead_contacts c WHERE c.project_id=scheduled_emails.project_id
+    AND c.lead_id=scheduled_emails.lead_id AND c.id=scheduled_emails.contact_id)
     AND lower(trim(to_email))=?))`,
   ).run(projectId, leadId, contactId, address);
   db.prepare(
-    `DELETE FROM email_drafts WHERE project_id=? AND lead_id=?
-     AND (json_extract(document_json,'$.contact_id')=?
-       OR (NOT EXISTS (SELECT 1 FROM lead_contacts c WHERE c.id=json_extract(email_drafts.document_json,'$.contact_id'))
-         AND lower(trim(json_extract(document_json,'$.to')))=?))`,
+    `DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND EXISTS (
+      SELECT 1 FROM (
+        SELECT json_extract(document_json,'$.contact_id') AS id, json_extract(document_json,'$.to') AS email
+          WHERE json_extract(document_json,'$.contacts') IS NULL
+        UNION ALL
+        SELECT json_extract(value,'$.id'), json_extract(value,'$.email')
+          FROM json_each(document_json,'$.contacts')
+      ) AS person
+      WHERE person.id=? OR (lower(trim(person.email))=? AND NOT EXISTS (
+        SELECT 1 FROM lead_contacts c WHERE c.project_id=email_drafts.project_id
+          AND c.lead_id=email_drafts.lead_id AND c.id=person.id
+      ))
+    )`,
   ).run(projectId, leadId, contactId, address);
 }

@@ -133,6 +133,7 @@ export function renderHtmlEmail(
     fromName: string;
     fromEmail: string;
     signature: string;
+    signatureDesign?: import('../shared/signature').Signature | null;
     previewText: string;
     includeFooter?: boolean;
     /** cid: attach uploaded images for delivery. data: embed them for the preview frame. */

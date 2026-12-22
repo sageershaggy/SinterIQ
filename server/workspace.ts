@@ -1,5 +1,5 @@
+import { recipients, messageRecipients } from './contact-mail';
 import { generatedFlags, snapshot } from './draft-review';
-import { emailRecipient, pickedContact } from './email-recipient';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
@@ -51,6 +51,7 @@ const draftSchema = z
   .object({
     revision: z.number().int().min(0),
     to: z.string().max(200),
+    contacts: recipients.optional(),
     contact_id: z.number().int().positive().optional(),
     subject: z.string().max(200),
     preview_text: z.string().max(200),
@@ -65,6 +66,17 @@ const draftSchema = z
     followups: z.array(z.string().max(40)).max(3).optional(),
   })
   .strict();
+
+function draftLead(db: DB, projectId: number, leadId: number) {
+  const lead = db
+    .prepare(
+      'SELECT id,project_id,contact_email,contact_name,contact_role FROM leads WHERE project_id=? AND id=?',
+    )
+    .get(projectId, leadId) as
+    Pick<Lead, 'id' | 'project_id' | 'contact_email' | 'contact_name' | 'contact_role'> | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found.');
+  return lead;
+}
 
 export function savedDraft(db: DB, projectId: number, leadId: number, accountId: number) {
   const row = db
@@ -86,20 +98,18 @@ export function savedDraft(db: DB, projectId: number, leadId: number, accountId:
   let needsReview = !!row?.ai_unapproved;
   if (row?.ai_approved_at) {
     // Keep a stale draft editable and let the sender approve it again without changing the text.
-    const lead = db.prepare(
-      'SELECT id,project_id,contact_email,contact_name,contact_role FROM leads WHERE project_id=? AND id=?',
-    ).get(projectId, leadId) as Pick<Lead, 'id' | 'project_id' | 'contact_email' | 'contact_name' | 'contact_role'>;
+    const lead = draftLead(db, projectId, leadId);
     try {
-      const recipient = emailRecipient(db, lead, document.to, document.contact_id);
-      needsReview ||= row.approval_hash !== snapshot(document, recipient);
+      const selected = messageRecipients(db, lead, document);
+      needsReview ||= row.approval_hash !== snapshot(document, selected);
     } catch (error) {
-      if (!(error instanceof HttpError && error.status === 400)) throw error;
+      if (!(error instanceof HttpError && [400, 409].includes(error.status))) throw error;
       needsReview = true;
     }
   }
   return {
     ai_unapproved: needsReview,
-    ai_approved_at: needsReview ? null : row?.ai_approved_at ?? null,
+    ai_approved_at: needsReview ? null : (row?.ai_approved_at ?? null),
     voice_flags:
       row?.voice_flags_json && row.voice_flags_json !== '{}'
         ? JSON.parse(row.voice_flags_json)
@@ -167,16 +177,14 @@ export function installWorkspace(
   const scope = (projectId: unknown, leadId: unknown, user: User) => {
     const project = getProject(db, positiveId(projectId), user);
     const id = positiveId(leadId);
-    if (!db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(project.id, id))
-      throw new HttpError(404, 'Lead not found.');
-    return { project, id };
+    const lead = draftLead(db, project.id, id);
+    return { project, id, lead };
   };
   app.put('/api/projects/:projectId/leads/:leadId/email/draft', (req, res) => {
-    const { project, id } = scope(req.params.projectId, req.params.leadId, req.user);
+    const { project, id, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     assertStageOpen(db, project.id, id);
     const { revision, ...document } = draftSchema.parse(req.body);
-    if (document.contact_id)
-      pickedContact(db, project.id, id, document.contact_id, document.to);
+    messageRecipients(db, lead, document);
     const tpl = approvedTemplate(db, project.id, req.user, document);
     if (tpl) document.template_revision = tpl.revision;
     // A draft is stored in the same allowlisted form it will be sent in.

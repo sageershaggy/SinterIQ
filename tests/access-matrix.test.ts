@@ -835,6 +835,7 @@ const salesAccess = methods([
   'POST /nba/dismiss',
   'GET /',
   'GET /ai',
+  'GET /signatures',
   'GET /logo',
   'GET /approved-answers',
   'GET /assignees',

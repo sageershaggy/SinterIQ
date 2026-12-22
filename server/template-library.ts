@@ -1,3 +1,4 @@
+import { mailboxDesign } from './signature';
 import { canViewTemplate, visibleRevision } from './template-access';
 import type { Express } from 'express';
 import { z } from 'zod';
@@ -370,9 +371,10 @@ export function installTemplateLibrary(
 
     const mbRow = db
       .prepare(
-        'SELECT from_name, from_email, signature FROM mailboxes WHERE project_id=? AND active=1 ORDER BY id LIMIT 1',
+        'SELECT id,from_name, from_email, signature FROM mailboxes WHERE project_id=? AND active=1 ORDER BY id LIMIT 1',
       )
-      .get(project.id) as { from_name: string; from_email: string; signature: string } | undefined;
+      .get(project.id) as
+      { id: number; from_name: string; from_email: string; signature: string } | undefined;
     const senderName = (mbRow?.from_name || '').trim() || req.user.name;
     const ctx = mergeContext(db, safeLead, senderName);
     const mergedSubject = applyMerge(subjectSource, ctx);
@@ -382,6 +384,7 @@ export function installTemplateLibrary(
       fromName: senderName,
       fromEmail: (mbRow?.from_email || '').trim() || 'not-configured@example.invalid',
       signature: mbRow?.signature || '',
+      signatureDesign: mbRow ? mailboxDesign(db, project.id, mbRow.id) : null,
       previewText: previewTextSource,
       images: 'data',
       loadImages: imageLoader(db, project.id),

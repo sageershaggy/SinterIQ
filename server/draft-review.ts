@@ -7,6 +7,7 @@ import { HttpError } from './validation';
 
 type Message = {
   to: string;
+  contacts?: { id: number; email: string }[];
   contact_id?: number | null;
   subject: string;
   preview_text?: string;
@@ -28,14 +29,42 @@ function fingerprint(projectId: number, doc: Pick<Message, 'html' | 'body'>) {
 }
 type Recipient = ReturnType<typeof emailRecipient>;
 
-/** Fingerprint of the personal details a preview showed, so an approval can prove it saw them. */
-export const recipientDetails = (recipient: Recipient) =>
-  hash(JSON.stringify([recipient.contact_name, recipient.contact_role]));
+/** Bind the preview to the ordered recipients, including details outside the merge fields. */
+export function recipientDetails(recipients: Recipient[]) {
+  return hash(
+    JSON.stringify(
+      recipients.map((person) => [
+        person.contact_id,
+        person.contact_email.trim().toLowerCase(),
+        person.contact_name,
+        person.contact_role,
+      ]),
+    ),
+  );
+}
 
-export function snapshot(doc: Message, recipient?: Recipient) {
+export function snapshot(doc: Message, resolved?: Recipient | Recipient[]): string {
+  // Bind the ordered set to the same individual snapshots used at delivery.
+  if (doc.contacts) {
+    return hash(
+      JSON.stringify(
+        doc.contacts.map(({ id, email }, index) =>
+          snapshot(
+            { ...doc, contacts: undefined, contact_id: id, to: email },
+            Array.isArray(resolved) ? resolved[index] : undefined,
+          ),
+        ),
+      ),
+    );
+  }
+  const recipient = Array.isArray(resolved) ? resolved[0] : resolved;
   // Document comparisons omit the recipient. Approvals also cover live personalization.
   const fields = recipient
-    ? mergeFieldsIn(doc.subject, doc.preview_text ?? '', doc.html ? decodeEntities(doc.html) : doc.body ?? '')
+    ? mergeFieldsIn(
+        doc.subject,
+        doc.preview_text ?? '',
+        doc.html ? decodeEntities(doc.html) : (doc.body ?? ''),
+      )
     : [];
   return hash(
     JSON.stringify([
@@ -97,7 +126,7 @@ export function checkApproval(
   leadId: number,
   userId: number,
   doc: Message,
-  recipient: Recipient,
+  recipient: Recipient[],
 ) {
   const row = db
     .prepare(

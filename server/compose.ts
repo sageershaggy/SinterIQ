@@ -1,5 +1,7 @@
 import { getLatestDnaRun } from './dna';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
+import { messageSignature } from './signature';
+import { contactDeliverySlot, messageRecipients, recipients } from './contact-mail';
 import { AiUnavailable } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { providerPrivacy, providerKit, providerScreen, screenDraftInput } from './email-projection';
@@ -35,7 +37,7 @@ import {
   voiceKitSystemRule,
   type VoiceKitFlags,
 } from './brand-voice';
-import { defaultSendLaterSlot } from '../shared/send-later';
+import { defaultSendLaterSlot, recipientZone } from '../shared/send-later';
 import { pickMailbox, summaryMailboxForCaller, tryPickMailboxForPreview } from './mailbox-pick';
 import { checkHtml, renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import {
@@ -533,7 +535,7 @@ export function installCompose(
               context,
               fromName: config.from_name,
               fromEmail: config.from_email,
-              signature: config.signature,
+              ...messageSignature(db, project.id, lead.id, config),
               previewText: input.preview_text,
               includeFooter: false,
               images: 'cid',
@@ -585,7 +587,7 @@ export function installCompose(
                 context,
                 fromName: config.from_name,
                 fromEmail: config.from_email,
-                signature: config.signature,
+                ...messageSignature(db, project.id, lead.id, config),
                 previewText: input.preview_text,
                 includeFooter: false,
               });
@@ -638,7 +640,7 @@ export function installCompose(
                   body: body.merged,
                   fromName: config.from_name,
                   fromEmail: config.from_email,
-                  signature: config.signature,
+                  ...messageSignature(db, project.id, lead.id, config),
                   leadName: lead.name,
                   includeFooter: false,
                 }),
@@ -711,6 +713,14 @@ export function installCompose(
           const current = getLead(db, project, lead.id);
           if (recipient.contact_id)
             pickedContact(db, project.id, lead.id, recipient.contact_id, to);
+          if (mailKind === 'outreach' && recipient.saved) {
+            const nowMs = clock();
+            const slot = contactDeliverySlot(
+              db, project.id, lead.id, to.toLowerCase(), nowMs, recipientZone(current.country), 'individual',
+            );
+            if (slot > nowMs)
+              throw new HttpError(409, 'Allow two working hours between contacts at this company. Use Send later.');
+          }
           video?.verify(current, account);
           if (current.revision !== lead.revision)
             throw new HttpError(409, 'Lead details changed. Review the message again.');
@@ -749,6 +759,7 @@ export function installCompose(
     const input = z
       .object({
         to: text(320).optional(),
+        contacts: recipients.optional(),
         contact_id: z.number().int().positive().optional(),
         reply_to_message_id: z.number().int().positive().optional(),
         subject: text(200).default(''),
@@ -772,161 +783,176 @@ export function installCompose(
       nowMs: clock(),
     });
     const to = input.to ?? lead.contact_email;
-    const recipient = emailRecipient(db, lead, to, input.contact_id);
-    const context = mergeContext(db, lead, config.from_name || req.user.name, recipient);
-    const subject = applyMerge(input.subject, context);
-    const mergedPreviewText = input.preview_text
-      ? applyMerge(input.preview_text, context).merged
-      : '';
+    const selected = messageRecipients(db, lead, { ...input, to });
     const firstEmail = isFirstEmail(db, project.id, lead.id);
-    const address = to.trim().toLowerCase();
-    const recipient_has_sent = !!(
-      address &&
-      recipient.saved &&
-      db
-        .prepare(
-          "SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1",
-        )
-        .get(address)
-    );
-    const first_email_rules = {
-      first_email_max_words: project.first_email_max_words,
-      first_email_allow_links: project.first_email_allow_links,
-      first_email_plain_text: project.first_email_plain_text,
-    };
-    const guardsFor = (
-      bodyText: string,
-      bodyHtml: string | null,
-      inlineImages: number,
-      designed: boolean,
-    ) => {
-      const list = firstEmail
-        ? firstEmailProblems({
-            subject: subject.merged,
-            text: bodyText,
-            html: bodyHtml,
-            attachments: input.attachment_ids.length,
-            inline_images: inlineImages,
-            designed,
-          }, { rules: project })
-        : placeholderProblems({
-            subject: subject.merged,
-            text: bodyText,
-            html: bodyHtml,
-            previewText: mergedPreviewText,
-          });
-      if (firstEmail && mergedPreviewText && !list.some((p) => p.code === 'PLACEHOLDER')) {
-        const previewPh = findPlaceholders(mergedPreviewText);
-        if (previewPh.length) {
-          list.unshift({
-            code: 'PLACEHOLDER',
-            severity: 'error',
-            message: `Fill in ${previewPh[0]} before sending.`,
-          });
+    const signature = messageSignature(db, project.id, lead.id, config);
+    // Render the whole selection from the same details used for approval.
+    const [first, ...others] = selected.map((recipient) => {
+      const context = mergeContext(db, lead, config.from_name || req.user.name, recipient);
+      const subject = applyMerge(input.subject.replace(/[\r\n]+/g, ' ').trim(), context);
+      const mergedPreviewText = input.preview_text
+        ? applyMerge(input.preview_text, context).merged
+        : '';
+      const address = recipient.contact_email.trim().toLowerCase();
+      const recipient_has_sent = !!(
+        address &&
+        recipient.saved &&
+        db
+          .prepare(
+            "SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1",
+          )
+          .get(address)
+      );
+      const first_email_rules = {
+        first_email_max_words: project.first_email_max_words,
+        first_email_allow_links: project.first_email_allow_links,
+        first_email_plain_text: project.first_email_plain_text,
+      };
+      const guardsFor = (
+        bodyText: string,
+        bodyHtml: string | null,
+        inlineImages: number,
+        designed: boolean,
+      ) => {
+        const list = firstEmail
+          ? firstEmailProblems({
+              subject: subject.merged,
+              text: bodyText,
+              html: bodyHtml,
+              attachments: input.attachment_ids.length,
+              inline_images: inlineImages,
+              designed,
+            }, { rules: project })
+          : placeholderProblems({
+              subject: subject.merged,
+              text: bodyText,
+              html: bodyHtml,
+              previewText: mergedPreviewText,
+            });
+        if (firstEmail && mergedPreviewText && !list.some((p) => p.code === 'PLACEHOLDER')) {
+          const previewPh = findPlaceholders(mergedPreviewText);
+          if (previewPh.length) {
+            list.unshift({
+              code: 'PLACEHOLDER',
+              severity: 'error',
+              message: `Fill in ${previewPh[0]} before sending.`,
+            });
+          }
         }
+        return list;
+      };
+      const frame = {
+        context,
+        fromName: config.from_name,
+        fromEmail: config.from_email || 'not-configured@example.invalid',
+        ...signature,
+        previewText: input.preview_text,
+      };
+      if (input.html !== undefined) {
+        const rendered = renderHtmlEmail(input.html, {
+          ...frame,
+          projectId: project.id,
+          images: 'data',
+          loadImages: imageLoader(db, project.id),
+        });
+        const bodyText = emailText(rendered.nodes);
+        const bodyHtml = serializeEmailHtml(rendered.nodes);
+        return {
+          subject: subject.merged,
+          preview_line: mergedPreviewText,
+          html: rendered.html,
+          text: rendered.text,
+          missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
+          warnings: checkHtml(rendered, subject.merged),
+          block_problems: [],
+          first_email: firstEmail,
+          recipient_has_sent,
+          word_count: countWords(bodyText),
+          first_email_rules,
+          guard_problems: guardsFor(bodyText, bodyHtml, countImagesInNodes(rendered.nodes), false),
+        };
       }
-      return list;
-    };
-    const frame = {
-      context,
-      fromName: config.from_name,
-      fromEmail: config.from_email || 'not-configured@example.invalid',
-      signature: config.signature,
-      previewText: input.preview_text,
-    };
-    if (input.html !== undefined) {
-      const rendered = renderHtmlEmail(input.html, {
-        ...frame,
-        projectId: project.id,
-        images: 'data',
-        loadImages: imageLoader(db, project.id),
-      });
-      const bodyText = emailText(rendered.nodes);
-      const bodyHtml = serializeEmailHtml(rendered.nodes);
-      return void res.json({
+      if (!input.blocks && input.body !== undefined) {
+        const body = applyMerge(input.body, context);
+        const missing = [...new Set([...body.missing, ...subject.missing])];
+        const warnings: string[] = [];
+        if (missing.length)
+          warnings.push(
+            'Unresolved merge field' +
+              (missing.length === 1 ? '' : 's') +
+              ': ' +
+              missing.map((field) => '{{' + field + '}}').join(', ') +
+              ' — fill these fields or edit the message before sending.',
+          );
+        const placeholders = [
+          ...new Set([...unfilledPlaceholders(subject.merged), ...unfilledPlaceholders(body.merged)]),
+        ];
+        if (placeholders.length)
+          warnings.push('Placeholder left in the message: ' + placeholders.join(', '));
+        if (subject.merged.length > 70)
+          warnings.push(
+            'The subject is ' + subject.merged.length + ' characters; most inboxes cut off near 70.',
+          );
+        if (/\b(guarantee[d]?|risk[- ]free|act now|limited time|100% free)\b/i.test(body.merged))
+          warnings.push('The wording contains claim language that commonly trips spam filters.');
+        return {
+          subject: subject.merged,
+          preview_line: mergedPreviewText,
+          html: renderEmail({
+            body: body.merged,
+            fromName: frame.fromName,
+            fromEmail: frame.fromEmail,
+            signature: frame.signature,
+            signatureDesign: frame.signatureDesign,
+            leadName: lead.name,
+          }),
+          text: [body.merged, frame.signature].filter(Boolean).join('\n\n'),
+          missing_merge_fields: missing,
+          warnings,
+          block_problems: [],
+          first_email: firstEmail,
+          recipient_has_sent,
+          word_count: countWords(body.merged),
+          first_email_rules,
+          guard_problems: guardsFor(body.merged, null, 0, false),
+        };
+      }
+      // Problems are reported, not thrown: the editor shows them beside the block.
+      const { blocks, problems } = validateBlocks(input.blocks || []);
+      if (!blocks.length)
+        return {
+          subject: subject.merged,
+          preview_line: mergedPreviewText,
+          html: '',
+          text: '',
+          warnings: [],
+          block_problems: problems,
+          first_email: firstEmail,
+          recipient_has_sent,
+          word_count: 0,
+          first_email_rules,
+          guard_problems: guardsFor('', null, 0, Boolean(input.blocks?.length)),
+        };
+      const rendered = renderBlocks(blocks, frame);
+      return {
+        subject: subject.merged,
+        preview_line: mergedPreviewText,
         html: rendered.html,
         text: rendered.text,
         missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
-        warnings: checkHtml(rendered, subject.merged),
-        block_problems: [],
-        recipient_details: recipientDetails(recipient),
-        subject: subject.merged,
-        preview_line: mergedPreviewText,
-        first_email: firstEmail,
-        recipient_has_sent,
-        word_count: countWords(bodyText),
-        first_email_rules,
-        guard_problems: guardsFor(bodyText, bodyHtml, countImagesInNodes(rendered.nodes), false),
-      });
-    }
-    if (!input.blocks && input.body !== undefined) {
-      const body = applyMerge(input.body, context);
-      const missing = [...new Set([...body.missing, ...subject.missing])];
-      const warnings: string[] = [];
-      if (missing.length)
-        warnings.push(
-          'Unresolved merge field' +
-            (missing.length === 1 ? '' : 's') +
-            ': ' +
-            missing.map((field) => '{{' + field + '}}').join(', ') +
-            ' — fill these fields or edit the message before sending.',
-        );
-      const placeholders = [
-        ...new Set([...unfilledPlaceholders(subject.merged), ...unfilledPlaceholders(body.merged)]),
-      ];
-      if (placeholders.length)
-        warnings.push('Placeholder left in the message: ' + placeholders.join(', '));
-      if (subject.merged.length > 70)
-        warnings.push(
-          'The subject is ' + subject.merged.length + ' characters; most inboxes cut off near 70.',
-        );
-      if (/\b(guarantee[d]?|risk[- ]free|act now|limited time|100% free)\b/i.test(body.merged))
-        warnings.push('The wording contains claim language that commonly trips spam filters.');
-      return void res.json({
-        html: renderEmail({
-          body: body.merged,
-          fromName: frame.fromName,
-          fromEmail: frame.fromEmail,
-          signature: frame.signature,
-          leadName: lead.name,
-        }),
-        text: body.merged,
-        missing_merge_fields: missing,
-        warnings,
-        block_problems: [],
-        first_email: firstEmail,
-        recipient_has_sent,
-        word_count: countWords(body.merged),
-        first_email_rules,
-        guard_problems: guardsFor(body.merged, null, 0, false),
-      });
-    }
-    // Problems are reported, not thrown: the editor shows them beside the block.
-    const { blocks, problems } = validateBlocks(input.blocks || []);
-    if (!blocks.length)
-      return void res.json({
-        html: '',
-        text: '',
-        warnings: [],
+        warnings: checkBlocks(blocks, rendered, subject.merged),
         block_problems: problems,
         first_email: firstEmail,
         recipient_has_sent,
-        word_count: 0,
+        word_count: countWords(rendered.bodyText),
         first_email_rules,
-        guard_problems: guardsFor('', null, 0, Boolean(input.blocks?.length)),
-      });
-    const rendered = renderBlocks(blocks, frame);
+        guard_problems: guardsFor(rendered.bodyText, null, 0, true),
+      };
+    });
     res.json({
-      html: rendered.html,
-      text: rendered.text,
-      missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
-      warnings: checkBlocks(blocks, rendered, subject.merged),
-      block_problems: problems,
-      first_email: firstEmail,
-      recipient_has_sent,
-      word_count: countWords(rendered.bodyText),
-      first_email_rules,
-      guard_problems: guardsFor(rendered.bodyText, null, 0, true),
+      ...first,
+      ...(others.length ? { other_previews: others } : {}),
+      recipient_details: recipientDetails(selected),
     });
   });
 
@@ -1160,6 +1186,22 @@ export function installCompose(
 
       const existing = savedDraft(db, project.id, leadRow.id, req.user.id);
       const existingDoc = existing.document as EmailDraftDocument | null;
+      // Batch review edits one recipient per company. Never flatten a saved group.
+      if (!input.overwrite_existing && existingDoc?.contacts?.length) {
+        drafts.push({
+          lead_id: leadRow.id,
+          lead_name: leadRow.name,
+          to: '',
+          contacts: [],
+          subject: '',
+          html: '',
+          notes: '',
+          draft_revision: existing.revision,
+          status: 'skipped',
+          reason: 'Open this company’s email composer to review the selected contacts together.',
+        });
+        continue;
+      }
       if (!input.overwrite_existing && existingDoc && (existingDoc.html || existingDoc.subject)) {
         const existingHtml =
           existingDoc.html ??

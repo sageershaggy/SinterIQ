@@ -1,4 +1,5 @@
 import { retryChecks, ProviderBusy } from './provider-retry';
+import { mailboxTestBody } from './signature';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
 import { projectSearch, missingTavily } from './project-search';
 import {
@@ -4386,8 +4387,7 @@ export function createApp(options: {
         deliver(config, {
           to: config.from_email,
           subject: workspaceProductName(db) + ' — mailbox test',
-          text: 'The mailbox for ' + project.name + ' is configured correctly.',
-          html: '<p>This project mailbox is configured correctly.</p>',
+          ...mailboxTestBody(config, project.name),
           replyTo: config.reply_to || config.from_email,
         }),
       );

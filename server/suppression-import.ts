@@ -63,7 +63,9 @@ export function importSuppressions(db: DB, bytes: Buffer, actor: string) {
     db.prepare(
       "UPDATE funnel_enrollments SET status='STOPPED',stop_cause='OPTED_OUT'," +
         "reason='Someone at this company opted out, so the follow-ups stopped.',updated_at=? " +
-        "WHERE status IN ('QUEUED','SENDING','BLOCKED') AND lead_id IN " +
+        "WHERE status IN ('QUEUED','SENDING','BLOCKED') AND EXISTS " +
+        '(SELECT 1 FROM funnels f WHERE f.project_id=funnel_enrollments.project_id ' +
+        'AND f.id=funnel_enrollments.funnel_id AND f.stop_on_reply=1) AND lead_id IN ' +
         "(SELECT d.lead_id FROM email_deliveries d JOIN import_optouts i ON i.recipient=d.recipient WHERE d.status IN ('SENDING','SENT','UNKNOWN'))",
     ).run(stamp);
     db.exec(

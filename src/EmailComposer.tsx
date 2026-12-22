@@ -1,3 +1,4 @@
+import { ContactPicker, useContactCampaigns } from './ContactPicker';
 import { TipButton } from './ui/InfoTip';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -21,11 +22,11 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
-import { stepChannelLabels, stepTitle } from '../shared/funnels';
+import { stepChannelLabels, stepTitle, suggestCampaign } from '../shared/funnels';
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import type { LeadContact } from '../shared/research';
-import { campaignsFor, composerMessage, startingMessage } from '../shared/email';
+import { composerMessage, startingMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import {
@@ -150,46 +151,6 @@ export function VideoEmailComposer({
   );
 }
 
-function RecipientPicker({ base, onPick }: { base: string; onPick: (contact: LeadContact) => void }) {
-  const [contacts, setContacts] = useState<LeadContact[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    api<LeadContact[]>(base + '/contacts')
-      .then((rows) => {
-        if (!cancelled) setContacts(rows.filter((row) => !row.locked && row.email.trim()));
-      })
-      .catch(() => {
-        // The To field still accepts a typed address if contacts are unavailable.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [base]);
-
-  if (!contacts.length) return null;
-  return (
-    <label>
-      Company contacts
-      <select
-        value=""
-        onChange={(event) => {
-          const contact = contacts.find(({ id }) => id === Number(event.target.value));
-          if (contact) onPick(contact);
-        }}
-      >
-        <option value="" disabled>
-          Choose a contact
-        </option>
-        {contacts.map(({ id, name, email }) => (
-          <option key={id} value={id}>
-            {name} · {email.trim()}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
 interface Offer {
   subject: string;
   body: string;
@@ -227,11 +188,26 @@ interface Offer {
 }
 interface Doc {
   reply_to_message_id?: number;
-  contact_id?: number;
   to: string;
   subject: string;
   preview_text: string;
   html: string;
+}
+interface PersonPreview {
+  html: string;
+  warnings: string[];
+  missing_merge_fields: string[];
+  first_email: boolean;
+  first_email_rules: FirstEmailRules;
+  recipient_has_sent: boolean;
+  word_count: number;
+  guard_problems: FirstEmailProblem[];
+  subject: string;
+  preview_line: string;
+}
+interface PreviewResponse extends PersonPreview {
+  recipient_details: string;
+  other_previews?: PersonPreview[];
 }
 interface Followup {
   date: string;
@@ -328,6 +304,11 @@ export function EmailComposer({
   const [voiceFlags, setVoiceFlags] = useState<VoiceKitFlags>();
   const [approvingAi, setApprovingAi] = useState(false);
   const [leadScheduled, setLeadScheduled] = useState<ScheduledEmailItem[]>([]);
+  const [people, setPeople] = useState<Pick<LeadContact, 'id' | 'email'>[]>([]);
+  const [previewId, setPreviewId] = useState<number>();
+  const previewIndex = Math.max(0, people.findIndex((person) => person.id === previewId));
+  const previewPerson = people[previewIndex];
+  const contactCampaigns = useContactCampaigns(base, people, offer?.campaigns ?? []);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const [scheduleTime, setScheduleTime] = useState('09:00');
@@ -352,19 +333,21 @@ export function EmailComposer({
   const revision = useRef(0),
     savedJson = useRef(''),
     seedJson = useRef('');
-  const [preview, setPreview] = useState(''),
-    [warnings, setWarnings] = useState<string[]>([]),
-    [missing, setMissing] = useState<string[]>([]),
-    [emailRules, setEmailRules] = useState<FirstEmailRules>(),
-    [firstEmail, setFirstEmail] = useState<boolean | null>(null),
-    [imageRecipient, setImageRecipient] = useState(''),
-    [wordCount, setWordCount] = useState(0),
-    [guardProblems, setGuardProblems] = useState<FirstEmailProblem[]>([]),
-    [previewPending, setPreviewPending] = useState(false),
-    [seenRecipient, setSeenRecipient] = useState(''),
-    [shownLines, setShownLines] = useState({ subject: '', preview: '' }),
-    [previewRound, setPreviewRound] = useState(0);
-  const [picked, setPicked] = useState<{ id: number; campaigns: CampaignOption[] | null } | null>(null);
+  const [previewResult, setPreviewResult] = useState<PreviewResponse>();
+  const [previewPending, setPreviewPending] = useState(false);
+  const [previewRound, setPreviewRound] = useState(0);
+  const [previewError, setPreviewError] = useState('');
+  const previews = previewResult ? [previewResult, ...(previewResult.other_previews ?? [])] : [];
+  const shown = previews[previewIndex];
+  const preview = shown?.html ?? '';
+  const seenRecipient = previewResult?.recipient_details;
+  const warnings = shown?.warnings ?? [];
+  const missing = [...new Set(previews.flatMap((item) => item.missing_merge_fields ?? []))];
+  const emailRules = shown?.first_email_rules;
+  const firstEmail = shown?.first_email ?? null;
+  const imageRecipient = shown?.recipient_has_sent ? (previewPerson?.email ?? doc.to) : '';
+  const wordCount = shown?.word_count ?? 0;
+  const guardProblems = shown?.guard_problems ?? [];
   const [device, setDevice] = useState<Device>('desktop');
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false),
@@ -402,19 +385,18 @@ export function EmailComposer({
       window.document.removeEventListener('keydown', key);
     };
   }, [templateMenu]);
-  const campaigns = campaignsFor(offer?.campaigns ?? [], picked, doc.contact_id);
-  const campaign = campaigns.find((item) => item.id === campaignId);
+  const campaign = contactCampaigns.find((item) => item.id === campaignId);
 
   /** The campaign's defaults: its first message, its files and its follow-up times. */
   async function seed(
     id: number | null,
     source: Offer,
     library: EmailTemplate[],
-    recipient: { to: string; contact_id?: number } = { to: source.to || lead.contact_email },
+    to = source.to || lead.contact_email,
   ) {
     const chosen = source.campaigns.find((item) => item.id === id);
     const support = library.find((template) => template.id === 'support');
-    const next: Doc = startingMessage(chosen, support, recipient);
+    const next: Doc = startingMessage(chosen, support, { to });
     const ids = chosen?.steps[0]?.attachment_ids || [];
     const files = ids.length
       ? await api<EmailFile[]>(projectBase + '/email/files?ids=' + ids.join(','))
@@ -429,6 +411,7 @@ export function EmailComposer({
     if (locked || viewAs) return;
     let cancelled = false;
     setStage('loading');
+    setPeople([]);
     Promise.all([
       api<{ templates: LibraryTemplate[]; starters: EmailTemplate[]; merge_fields: string[] }>(
         projectBase + '/templates?composer=1',
@@ -494,7 +477,6 @@ export function EmailComposer({
         if (saved) {
           const restored: Doc = {
             reply_to_message_id: saved.reply_to_message_id,
-            contact_id: saved.contact_id,
             to: saved.to,
             subject: saved.subject,
             preview_text: saved.preview_text,
@@ -502,6 +484,7 @@ export function EmailComposer({
           };
           const id = saved.funnel_id ?? null;
           setDoc(restored);
+          setPeople(saved.contacts ?? (saved.contact_id ? [{id:saved.contact_id,email:saved.to}] : []));
           setCampaignId(id);
           setAttachments(loaded.files);
           const chosen = loaded.campaigns.find((item) => item.id === id);
@@ -537,6 +520,8 @@ export function EmailComposer({
     : [];
   const draftDocument = {
     ...doc,
+    contact_id: people.length === 1 ? people[0].id : undefined,
+    contacts: people.length > 1 ? people.map(({ id, email }) => ({ id, email })) : undefined,
     template_id: selectedTemplate?.id,
     template_revision: selectedTemplate?.revision,
     funnel_id: campaignId,
@@ -545,7 +530,7 @@ export function EmailComposer({
   } satisfies EmailDraftDocument;
   const documentJson = JSON.stringify(draftDocument);
   const outgoingMessage = {
-    ...composerMessage(doc, draftDocument.attachment_ids, !preserveDraft),
+    ...composerMessage(draftDocument, draftDocument.attachment_ids, !preserveDraft),
     template_id: draftDocument.template_id,
     template_revision: draftDocument.template_revision,
   };
@@ -591,55 +576,26 @@ export function EmailComposer({
     return () => clearTimeout(timer);
   }, [readOnly, documentJson, stage, conflict, offer, preserveDraft]);
 
-  const attachmentKey = attachments.map((file) => file.id).join(',');
-  // The preview is rendered by the server, so what is shown is what will be delivered.
+  const previewRequest = json({
+    ...doc,
+    contact_id: draftDocument.contact_id,
+    contacts: draftDocument.contacts,
+    attachment_ids: draftDocument.attachment_ids,
+  });
+  // Resolve every selected person together. Switching the displayed person keeps the same proof.
   useEffect(() => {
     if (readOnly || stage !== 'edit') return;
     let cancelled = false;
     setPreviewPending(true);
-    setSeenRecipient('');
-    const attachmentIds = attachmentKey ? attachmentKey.split(',').map(Number) : [];
+    setPreviewError('');
+    setPreviewResult(undefined);
     const timer = setTimeout(() => {
-      api<{
-        html: string;
-        warnings: string[];
-        missing_merge_fields: string[];
-        first_email: boolean;
-        first_email_rules: FirstEmailRules;
-        recipient_has_sent: boolean;
-        word_count: number;
-        guard_problems: FirstEmailProblem[];
-        recipient_details: string;
-        subject: string;
-        preview_line: string;
-      }>(base + '/email/preview', {
-        method: 'POST',
-        body: json({
-          ...doc,
-          attachment_ids: attachmentIds,
-        }),
-      })
+      api<PreviewResponse>(base + '/email/preview', { method: 'POST', body: previewRequest })
         .then((result) => {
-          if (cancelled) return;
-          setPreview(result.html);
-          setSeenRecipient(result.recipient_details);
-          setShownLines({ subject: result.subject, preview: result.preview_line });
-          setWarnings(result.warnings || []);
-          setMissing(result.missing_merge_fields || []);
-          setEmailRules(result.first_email_rules);
-          setFirstEmail(Boolean(result.first_email));
-          setImageRecipient(result.recipient_has_sent ? doc.to : '');
-          setWordCount(result.word_count ?? 0);
-          setGuardProblems(result.guard_problems || []);
+          if (!cancelled) setPreviewResult(result);
         })
         .catch((e) => {
-          if (!cancelled) {
-            // An old preview may show details that have changed; without one, Send stays off.
-            setPreview('');
-            setShownLines({ subject: '', preview: '' });
-            setImageRecipient('');
-            setError((e as Error).message);
-          }
+          if (!cancelled) setPreviewError((e as Error).message);
         })
         .finally(() => {
           if (!cancelled) setPreviewPending(false);
@@ -649,29 +605,22 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.reply_to_message_id, doc.to, doc.contact_id, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base, readOnly, previewRound]);
-
-  // The offer says which sequences the primary contact can join; a picked person has their own answer.
-  useEffect(() => {
-    const id = doc.contact_id;
-    setPicked(null);
-    if (id === undefined || readOnly) return;
-    let cancelled = false;
-    api<{ campaigns: CampaignOption[] }>(`${base}/contacts/${id}/campaigns`)
-      .then((result) => !cancelled && setPicked({ id, campaigns: result.campaigns }))
-      .catch(() => !cancelled && setPicked({ id, campaigns: null }));
-    return () => {
-      cancelled = true;
-    };
-  }, [base, doc.contact_id, readOnly]);
+  }, [previewRequest, stage, base, readOnly, previewRound]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
+  function selectPeople(rows: LeadContact[]) {
+    setPreviewId(undefined);
+    const next = { ...doc, to: rows[0]?.email.trim() ?? offer?.to ?? '' };
+    if (!touched) seedJson.current = JSON.stringify([next, draftDocument.attachment_ids]);
+    setPeople(rows);
+    setDoc(next);
+    scheduleRequest.current = null;
+  }
   async function chooseCampaign(id: number | null) {
     if (!offer) return;
     setCustomDates(false);
     // Until someone writes anything, the campaign's own first message follows the choice.
-    if (!touched)
-      await seed(id, offer, templates, doc.to ? { to: doc.to, contact_id: doc.contact_id } : undefined);
+    if (!touched) await seed(id, offer, templates, doc.to);
     else {
       setCampaignId(id);
       setFollowups(
@@ -733,13 +682,13 @@ export function EmailComposer({
     }
   }
   const scheduleRequest = useRef<string | null>(null);
-  async function scheduleSend() {
+  async function scheduleSend(next = false) {
     if (scheduling || readOnly || preserveDraft || !offer) return;
     setScheduling(true);
     setSendError('');
     try {
       const zone = offer.default_send_later?.zone ?? 'UTC';
-      const utcMs = recipientLocalToUtcMs(scheduleDate, scheduleTime, zone);
+      const utcMs = next ? 0 : recipientLocalToUtcMs(scheduleDate, scheduleTime, zone);
       if (utcMs === null) {
         setSendError('Choose a valid date and time.');
         return;
@@ -753,7 +702,8 @@ export function EmailComposer({
           ...outgoingMessage,
           request_id: (scheduleRequest.current ??= crypto.randomUUID()),
           draft_revision: revision.current || undefined,
-          scheduled_for: new Date(utcMs).toISOString(),
+          scheduled_for: next ? 'next' : new Date(utcMs).toISOString(),
+          contacts: draftDocument.contacts,
           ...(campaign
             ? { funnel_id: campaign.id, followups: customDates ? followupIso : [] }
             : {}),
@@ -851,7 +801,7 @@ export function EmailComposer({
   const size = attachments.reduce((sum, file) => sum + file.size, 0);
   useEffect(() => {
     setSendError('');
-  }, [doc.subject, doc.preview_text, doc.html, doc.to, doc.contact_id]);
+  }, [doc.subject, doc.preview_text, doc.html, doc.to, people]);
 
   async function send() {
     setSending(true);
@@ -950,13 +900,15 @@ export function EmailComposer({
       <div className="composer composer-sent" role="status">
         <Clock size={22} />
         <div>
-          <strong>Email scheduled for {scheduledItem.to_email}.</strong>
+          <strong>
+            {people.length > 1
+              ? people.length + ' separate emails scheduled. First recipient'
+              : 'Email scheduled for'}{' '}
+            {scheduledItem.to_email}.
+          </strong>
           <p>
-            Scheduled for{' '}
-            <strong>
-              {formatScheduledTime(scheduledItem)}
-            </strong>{' '}
-            ({scheduledItem.recipient_tz_label}). Every sending rule will be checked again before it
+            Scheduled for <strong>{formatScheduledTime(scheduledItem)}</strong> (
+            {scheduledItem.recipient_tz_label}). Every sending rule will be checked again before it
             leaves the mailbox. You can edit, reschedule, or cancel it in Outbox.
           </p>
         </div>
@@ -1041,9 +993,16 @@ export function EmailComposer({
           ) : (
             <Alert>{error}</Alert>
           ))}
+        <ContactPicker
+          key={base}
+          base={base}
+          disabled={readOnly}
+          selected={people}
+          onChange={selectPeople}
+        />
         <CampaignPicker
-          campaigns={campaigns}
-          suggested={offer.suggested}
+          campaigns={contactCampaigns}
+          suggested={people.length ? suggestCampaign(lead, contactCampaigns) : offer.suggested}
           selected={campaignId}
           score={lead.stale ? null : lead.score}
           readOnly={readOnly}
@@ -1057,7 +1016,9 @@ export function EmailComposer({
       </div>
     );
 
-  const guardError = guardProblems.find((problem) => problem.severity === 'error');
+  const guardError = previews
+    .flatMap((item) => item.guard_problems ?? [])
+    .find((problem) => problem.severity === 'error');
   const sendReason =
     (lead.outreach_hold && 'Review the new check before sending or scheduling email.') ||
     (sending && 'Sending email…') ||
@@ -1348,18 +1309,24 @@ export function EmailComposer({
                 placeholder="Recipient email"
                 onChange={(e) => {
                   const to = e.target.value;
-                  setDoc((current) => ({ ...current, to, contact_id: undefined }));
+                  setPeople([]);
+                  setDoc((current) => ({ ...current, to }));
                 }}
               />
             </label>
-            {!doc.to.trim() && (
-              <RecipientPicker
+            {!doc.reply_to_message_id && (
+              <ContactPicker
                 key={base}
                 base={base}
-                onPick={({ id, email }) =>
-                  setDoc((current) => ({ ...current, to: email.trim(), contact_id: id }))
-                }
+                disabled={readOnly || scheduling || sending}
+                selected={people}
+                onChange={selectPeople}
               />
+            )}
+            {people.length > 1 && (
+              <small>
+                To shows the first recipient. Each selected contact gets a separate email.
+              </small>
             )}
             <label>
               Subject
@@ -1539,6 +1506,16 @@ export function EmailComposer({
               </button>
             </div>
           </div>
+          {people.length > 1 && (
+            <label>
+              Preview for
+              <select value={previewPerson.id} onChange={(e) => setPreviewId(Number(e.target.value))}>
+                {people.map((person) => (
+                  <option key={person.id} value={person.id}>{person.email}</option>
+                ))}
+              </select>
+            </label>
+          )}
           {missing.length > 0 && (
             <Alert>
               Fill these fields or edit the message before sending:{' '}
@@ -1567,16 +1544,26 @@ export function EmailComposer({
               </ul>
             </div>
           )}
-          {shownLines.subject && (
+          {previewError && (
+            <Alert>
+              {previewError}{' '}
+              {!aiUnapproved && (
+                <button type="button" className="text-button" onClick={() => setPreviewRound((n) => n + 1)}>
+                  Reload preview
+                </button>
+              )}
+            </Alert>
+          )}
+          {shown?.subject && (
             <p className="ai-subject">
               <small>Subject</small>
-              {shownLines.subject}
+              {shown.subject}
             </p>
           )}
-          {shownLines.preview && (
+          {shown?.preview_line && (
             <p className="ai-subject">
               <small>Inbox preview</small>
-              {shownLines.preview}
+              {shown.preview_line}
             </p>
           )}
           <div className={'preview-frame ' + device}>
@@ -1777,20 +1764,24 @@ export function EmailComposer({
             Send later
           </button>
         </ActionWithTip>
-        <ActionWithTip id="company.email_send">
+        <ActionWithTip id={people.length > 1 ? 'company.email_contacts' : 'company.email_send'}>
           <button
             type="button"
             className="button primary"
-            title={sendReason || undefined}
-            disabled={Boolean(sendReason)}
-            onClick={() => void send()}
+            title={(people.length > 1 ? scheduleReason : sendReason) || undefined}
+            disabled={Boolean(people.length > 1 ? scheduleReason : sendReason)}
+            onClick={() => (people.length > 1 ? void scheduleSend(true) : void send())}
           >
             {sending ? (
               <Spinner text="Sending…" />
             ) : (
               <>
                 <Mail size={15} />
-                {campaign ? 'Send & start sequence' : 'Send email'}
+                {people.length > 1
+                  ? 'Queue ' + people.length + ' for next working slot'
+                  : campaign
+                    ? 'Send & start sequence'
+                    : 'Send email'}
               </>
             )}
           </button>

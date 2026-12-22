@@ -602,7 +602,8 @@ export function ruleCandidates(
   // Outreach steps pass the same suppression and recipient-limit checks as a send.
   const outreach = new Set(['draft', 'sequence']);
   const emailable =
-    !rules.some((r) => outreach.has(r.id)) || canEmail(db, lead.contact_email ?? '');
+    !rules.some((r) => outreach.has(r.id)) ||
+    (!lead.outreach_hold && canEmail(db, lead.contact_email ?? ''));
   return rules.filter((r) => emailable || !outreach.has(r.id)).map(candidate);
 }
 

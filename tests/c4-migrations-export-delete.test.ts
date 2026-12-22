@@ -60,6 +60,9 @@ test('migrations: fresh DB, upgraded pre-C4 DB, and idempotent reopen all pass w
 
     // Reopen twice (idempotent).
     const reopen = track(openDatabase(freshDir));
+    assert.ok(tableColumns(reopen.db, 'scheduled_emails').has('contact_id'));
+    assert.ok(tableColumns(reopen.db, 'mailboxes').has('signature_design'));
+    assert.ok(tableColumns(reopen.db, 'mailboxes').has('signature_logo'));
     assert.deepEqual(reopen.db.pragma('foreign_key_check'), []);
     reopen.db.close();
 
@@ -109,12 +112,24 @@ test('migrations: fresh DB, upgraded pre-C4 DB, and idempotent reopen all pass w
     const raw = new Database(path.join(upgradeDir, 'innovista.db'));
     openDbs.push(raw);
     raw.pragma('foreign_keys = OFF');
+    raw.exec('ALTER TABLE mailboxes DROP COLUMN signature_design');
+    raw.exec('ALTER TABLE mailboxes DROP COLUMN signature_logo');
+    const mailboxId = raw.prepare(
+      "INSERT INTO mailboxes(project_id,brand_id,signature,created_at,created_by) VALUES (?,?,'Legacy text',?,'Mgr')",
+    ).run(projId, brandId, stamp).lastInsertRowid;
     for (const tbl of NEW_TABLES) {
       raw.exec(`DROP TABLE IF EXISTS "${tbl}"`);
     }
     raw.close();
 
     const upgraded = track(openDatabase(upgradeDir));
+    assert.ok(tableColumns(upgraded.db, 'scheduled_emails').has('contact_id'));
+    assert.deepEqual(
+      upgraded.db.prepare(
+        'SELECT signature,signature_design,signature_logo FROM mailboxes WHERE project_id=? AND id=?',
+      ).get(projId, mailboxId),
+      { signature: 'Legacy text', signature_design: null, signature_logo: null },
+    );
     for (const tbl of NEW_TABLES) {
       assert.ok(hasTable(upgraded.db, tbl), `upgraded DB missing ${tbl}`);
     }

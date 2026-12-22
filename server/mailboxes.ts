@@ -1,3 +1,5 @@
+import { signatureSchema, signatureText } from '../shared/signature';
+import { designFromRow, saveDesign, mailboxTestBody, type SignatureRow } from './signature';
 import { assertCanAdd, assertSenderAllowed } from './limits';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -56,7 +58,10 @@ const createMailboxSchema = z
     secure: z.boolean().default(false),
     username: text(200).default(''),
     password: text(400).default(''),
-    from_name: text(120).default(''),
+    signature_design: signatureSchema.nullable().optional(),
+    from_name: text(120)
+      .refine((value) => !/[\r\n]/.test(value), 'Use one line for the From name.')
+      .default(''),
     from_email: emailAddress.default(''),
     reply_to: emailAddress.default(''),
     copy_to: emailAddress.default(''),
@@ -79,7 +84,10 @@ const updateMailboxSchema = z
     username: text(200).optional(),
     password: text(400).optional(),
     clear_password: z.boolean().optional(),
-    from_name: text(120).optional(),
+    signature_design: signatureSchema.nullable().optional(),
+    from_name: text(120)
+      .refine((value) => !/[\r\n]/.test(value), 'Use one line for the From name.')
+      .optional(),
     from_email: emailAddress.optional(),
     reply_to: emailAddress.optional(),
     copy_to: emailAddress.optional(),
@@ -114,7 +122,7 @@ const projectMailSchema = z
   })
   .strict();
 
-interface JoinedMailboxRow {
+interface JoinedMailboxRow extends SignatureRow {
   id: number;
   project_id: number;
   project_name: string;
@@ -162,7 +170,7 @@ const selectMailboxJoined = `
     m.id, m.project_id, p.name AS project_name, p.archived_at AS project_archived_at,
     m.brand_id, b.name AS brand_name, b.colour AS brand_colour,
     m.owner_id, a.name AS owner_name,
-    m.active, m.from_name, m.from_email, m.reply_to, m.copy_to, m.signature,
+    m.active, m.from_name, m.from_email, m.reply_to, m.copy_to, m.signature, m.signature_design,m.signature_logo,
     m.smtp_host, m.smtp_port, m.smtp_secure, m.smtp_username, m.smtp_password,
     m.imap_host, m.imap_username, m.imap_password, m.imap_folder, m.imap_enabled,
     m.imap_last_sync, m.imap_last_error, m.daily_cap, m.warmup_started_on,
@@ -192,8 +200,7 @@ export function installMailboxes(
   const { db, secrets, getProject, deliver, mailbox, mailLimit, single } = deps;
   const clock = deps.clock ?? Date.now;
   const resolveTxt = deps.resolveTxt ?? defaultResolveTxt;
-  const dnsCheckLimit: RequestHandler =
-    deps.dnsCheckLimit ?? ((_req, _res, next) => next());
+  const dnsCheckLimit: RequestHandler = deps.dnsCheckLimit ?? ((_req, _res, next) => next());
 
   function serialize(
     row: JoinedMailboxRow,
@@ -219,17 +226,21 @@ export function installMailboxes(
     const base: MailboxPublic = {
       id: row.id,
       project_id: row.project_id,
-      ...(includeProjectName ? { project_name: row.project_name, project_archived_at: row.project_archived_at } : {}),
+      ...(includeProjectName
+        ? { project_name: row.project_name, project_archived_at: row.project_archived_at }
+        : {}),
       brand_id: row.brand_id,
       brand_name: row.brand_name,
       brand_colour: row.brand_colour,
-      owner: row.owner_id !== null && row.owner_name ? { id: row.owner_id, name: row.owner_name } : null,
+      owner:
+        row.owner_id !== null && row.owner_name ? { id: row.owner_id, name: row.owner_name } : null,
       active: Boolean(row.active),
       from_name: row.from_name,
       from_email: row.from_email,
       reply_to: row.reply_to,
       copy_to: row.copy_to,
       signature: row.signature,
+      signature_design: designFromRow(row),
       host: row.smtp_host,
       port: Number(row.smtp_port || 587),
       secure: Boolean(row.smtp_secure),
@@ -273,7 +284,11 @@ export function installMailboxes(
     return base;
   }
 
-  function readMailbox(projectId: number, mailboxId: number, includeProjectName = false): MailboxPublic {
+  function readMailbox(
+    projectId: number,
+    mailboxId: number,
+    includeProjectName = false,
+  ): MailboxPublic {
     const row = db
       .prepare(selectMailboxJoined + ' WHERE m.id=? AND m.project_id=?')
       .get(mailboxId, projectId) as JoinedMailboxRow | undefined;
@@ -282,9 +297,8 @@ export function installMailboxes(
   }
 
   function assertBrand(brandId: number, allowArchivedId?: number) {
-    const row = db
-      .prepare('SELECT id, archived_at FROM brands WHERE id=?')
-      .get(brandId) as { id: number; archived_at: string | null } | undefined;
+    const row = db.prepare('SELECT id, archived_at FROM brands WHERE id=?').get(brandId) as
+      { id: number; archived_at: string | null } | undefined;
     if (!row || (row.archived_at !== null && row.id !== allowArchivedId)) {
       throw new HttpError(404, 'Brand not found.');
     }
@@ -356,6 +370,23 @@ export function installMailboxes(
     res.json({
       items: rows.map((row) => serialize(row, true, { policy, nowMs, sentCounts })),
     });
+  });
+
+  // Only public-facing sender material is visible to project members.
+  app.get('/api/projects/:projectId/signatures', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const rows = db
+      .prepare(
+        "SELECT from_name,signature,signature_design,signature_logo FROM mailboxes WHERE project_id=? AND active=1 AND signature<>'' ORDER BY id",
+      )
+      .all(project.id) as (SignatureRow & { from_name: string; signature: string })[];
+    res.set('Cache-Control', 'no-store').json(
+      rows.map((row) => ({
+        from_name: row.from_name,
+        signature: row.signature,
+        design: designFromRow(row),
+      })),
+    );
   });
 
   // Project-scoped mailbox routes: resolve membership BEFORE adminOnly so an unreachable project
@@ -446,11 +477,11 @@ export function installMailboxes(
             input.brand_id,
             input.owner_id,
             input.active ? 1 : 0,
-            input.from_name,
+            input.from_name || input.signature_design?.name || '',
             fromEmail,
             replyTo,
             copyTo,
-            input.signature,
+            input.signature_design ? signatureText(input.signature_design) : input.signature,
             input.host,
             input.port,
             input.secure ? 1 : 0,
@@ -468,6 +499,7 @@ export function installMailboxes(
             req.user.name,
           ).lastInsertRowid,
       );
+      if (input.signature_design) saveDesign(db, project.id, id, input.signature_design);
       audit(
         db,
         project.id,
@@ -506,12 +538,13 @@ export function installMailboxes(
     const nextSecure = input.secure !== undefined ? input.secure : Boolean(current.smtp_secure);
     const nextUsername = input.username !== undefined ? input.username : current.smtp_username;
     const nextFromName = input.from_name !== undefined ? input.from_name : current.from_name;
-    const nextFromEmailRaw =
-      input.from_email !== undefined ? input.from_email : current.from_email;
+    const nextFromEmailRaw = input.from_email !== undefined ? input.from_email : current.from_email;
     assertSenderAllowed(db, nextFromEmailRaw);
     const nextReplyToRaw = input.reply_to !== undefined ? input.reply_to : current.reply_to;
     const nextCopyToRaw = input.copy_to !== undefined ? input.copy_to : current.copy_to;
-    const nextSignature = input.signature !== undefined ? input.signature : current.signature;
+    const nextSignature = input.signature_design
+      ? signatureText(input.signature_design)
+      : (input.signature ?? current.signature);
     const nextDailyCap =
       input.daily_cap !== undefined
         ? input.daily_cap
@@ -623,7 +656,7 @@ export function installMailboxes(
         nextBrandId,
         nextOwnerId,
         nextActive ? 1 : 0,
-        nextFromName,
+        nextFromName || input.signature_design?.name || '',
         fromEmail,
         replyTo,
         copyTo,
@@ -644,6 +677,11 @@ export function installMailboxes(
         mailboxId,
         project.id,
       );
+      if (
+        input.signature_design !== undefined ||
+        (input.signature !== undefined && input.signature !== current.signature)
+      )
+        saveDesign(db, project.id, mailboxId, input.signature_design ?? null);
       audit(
         db,
         project.id,
@@ -689,8 +727,7 @@ export function installMailboxes(
       deliver(config, {
         to: config.from_email,
         subject: 'IMT — mailbox test',
-        text: 'The mailbox for ' + project.name + ' is configured correctly.',
-        html: '<p>This project mailbox is configured correctly.</p>',
+        ...mailboxTestBody(config, project.name),
         replyTo: config.reply_to || config.from_email,
       }),
     );
@@ -707,11 +744,7 @@ export function installMailboxes(
       input.dkim_selector !== undefined
         ? normalizeDkimSelector(input.dkim_selector)
         : current.dkim_selector || '';
-    const result = await checkSendingDns(
-      domainFromEmail(current.from_email),
-      selector,
-      resolveTxt,
-    );
+    const result = await checkSendingDns(domainFromEmail(current.from_email), selector, resolveTxt);
     const checkedAt = new Date(clock()).toISOString();
     db.prepare(
       `UPDATE mailboxes

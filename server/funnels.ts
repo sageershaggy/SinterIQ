@@ -1,3 +1,7 @@
+import { messageSignature } from './signature';
+import { contactLimit } from '../shared/contact-rank';
+import { nextContactSlot, nextWorkingSlot, recipientZone } from '../shared/send-later';
+import { contactDeliverySlot } from './contact-mail';
 import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import { projectConfig } from './ai-task-config';
 import { providerKit, screenDraftInput } from './email-projection';
@@ -742,7 +746,7 @@ export function createFunnels(options: {
       (Lead & { outreach_status: string; archived_at: string | null }) | undefined;
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
     if (lead.archived_at)
-      throw new HttpError(409, lead.name + ' is archived. Restore it before emailing it.');
+      throw new HttpError(409, 'This company is archived. Restore it before emailing it.');
     assertOutreachAllowed(db, project.id, lead.id);
     if (
       lead.status !== 'QUALIFIED' ||
@@ -754,12 +758,12 @@ export function createFunnels(options: {
     )
       throw new HttpError(
         409,
-        lead.name + ' needs a current, qualified result before enrollment or sending.',
+        'This company needs a current, qualified result before enrollment or sending.',
       );
     if (lead.outreach_status === 'BOUNCED' && !rules.allowBounced)
-      throw new HttpError(409, 'Email to ' + lead.name + ' bounced. Update the contact first.');
+      throw new HttpError(409, 'Email to this company bounced. Update the contact first.');
     if (stopsFollowUp(lead.outreach_status, rules.allowReplied))
-      throw new HttpError(409, lead.name + ' has a response or stop recorded.');
+      throw new HttpError(409, 'This company has a response or stop recorded.');
     return lead;
   }
   /** Checks that every file a step names still belongs to the project and fits one message. */
@@ -948,7 +952,7 @@ export function createFunnels(options: {
       if (missing.length)
         throw new HttpError(
           409,
-          'Fill missing merge fields for ' + lead.name + ': ' + missing.join(', '),
+          'Fill missing merge fields: ' + missing.join(', '),
         );
     };
     if (to?.missing.length) {
@@ -974,7 +978,7 @@ export function createFunnels(options: {
         context,
         fromName: sender,
         fromEmail: config.from_email,
-        signature: config.signature,
+        ...messageSignature(db, lead.project_id, lead.id, config),
         previewText: '',
         includeFooter: false,
         images: mode === 'send' ? 'cid' : 'data',
@@ -1015,7 +1019,7 @@ export function createFunnels(options: {
         context,
         fromName: sender,
         fromEmail: config.from_email,
-        signature: config.signature,
+        ...messageSignature(db, lead.project_id, lead.id, config),
         previewText: '',
         includeFooter: false,
       });
@@ -1072,6 +1076,15 @@ export function createFunnels(options: {
   function stepRecipient(built: { to?: string }, fallback: string) {
     return recipientKey((built.to || '').trim() || fallback);
   }
+  function assertContactStep(index: number, sendTo: string, recipient: string) {
+    if (sendTo !== recipient)
+      throw new HttpError(
+        409,
+        'Message ' +
+          (index + 1) +
+          ' of this sequence is addressed to someone else, so it cannot be used for one person at a company.',
+      );
+  }
   /**
    * One of the lead's researched contacts as a campaign recipient. The lead is held to every
    * rule the primary contact is (current qualification, not archived, no response or stop
@@ -1093,11 +1106,58 @@ export function createFunnels(options: {
       recipient: recipientKey(contact.email),
     };
   }
+  // Pending composer sends reserve a place until delivery, cancellation or refusal.
+  function assertRoom(
+    projectId: number,
+    funnelId: number,
+    leadId: number,
+    recipient: string,
+    scheduledId = 0,
+  ) {
+    const count = db
+      .prepare(
+        `SELECT
+      (SELECT count(*) FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=?) +
+      (SELECT count(*) FROM scheduled_emails WHERE project_id=? AND funnel_id=? AND lead_id=?
+        AND id<>? AND status IN ('SCHEDULED','SENDING'))`,
+      )
+      .pluck()
+      .get(projectId, funnelId, leadId, projectId, funnelId, leadId, scheduledId) as number;
+    if (count >= 3) throw new HttpError(409, contactLimit);
+    if (
+      db
+        .prepare(
+          `SELECT 1 FROM scheduled_emails WHERE project_id=? AND lead_id=? AND funnel_id=?
+        AND id<>? AND lower(trim(to_email))=? AND status IN ('SCHEDULED','SENDING')`,
+        )
+        .get(projectId, leadId, funnelId, scheduledId, recipient)
+    )
+      throw new HttpError(409, 'This person is already scheduled to join this sequence.');
+  }
+
+  function firstSlot(lead: Lead, proposed: number, group = false) {
+    const { last } = db
+      .prepare(
+        "SELECT max(next_send_at) last FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND next_step=0 AND status IN ('QUEUED','SENDING')",
+      )
+      .get(lead.project_id, lead.id) as { last: number | null };
+    const zone = recipientZone(lead.country);
+    if (last !== null)
+      return nextWorkingSlot(Math.max(proposed, nextContactSlot(last, zone)), zone);
+    return group ? nextWorkingSlot(proposed, zone) : proposed;
+  }
+
   /**
    * Throws the reason this contact cannot join this sequence now. A blocked scheduled email
    * records the reason in the audit trail, so it never names the person.
    */
-  function contactCanJoin(project: Project, leadId: number, funnel: Funnel, contactId: number) {
+  function contactCanJoin(
+    project: Project,
+    leadId: number,
+    funnel: Funnel,
+    contactId: number,
+    scheduledId = 0,
+  ) {
     const target = contactTarget(project, leadId, contactId);
     const { lead, contact, recipient } = target;
     if (funnel.status !== 'ACTIVE')
@@ -1122,13 +1182,25 @@ export function createFunnels(options: {
         .get(recipient)
     )
       throw new HttpError(409, 'This contact already has an active sequence.');
+    assertRoom(project.id, funnel.id, leadId, recipient, scheduledId);
     return target;
   }
   /** The reason this lead (or one of its contacts) cannot start this sequence, or '' when it can. */
-  function blockedReason(project: Project, leadId: number, funnel: Funnel, contactId?: number) {
+  function blockedReason(
+    project: Project,
+    leadId: number,
+    funnel: Funnel,
+    contactId?: number,
+    scheduledId = 0,
+  ) {
     try {
       if (contactId !== undefined) {
-        contactCanJoin(project, leadId, funnel, contactId);
+        const { recipient } = contactCanJoin(project, leadId, funnel, contactId, scheduledId);
+        // Flag fixed follow-up addresses in the picker. The send plan also resolves dynamic fields.
+        for (const [index, step] of funnel.steps.entries()) {
+          if (index === 0 || isNonEmailStep(step) || !step.to || step.to.includes('{{')) continue;
+          assertContactStep(index, stepRecipient(step, recipient), recipient);
+        }
         return '';
       }
       const lead = eligible(project, leadId);
@@ -1144,7 +1216,8 @@ export function createFunnels(options: {
           )
           .get(project.id, funnel.id, lead.id, recipient)
       )
-        return lead.name + ' has already been in this sequence.';
+        return 'This company has already been in this sequence.';
+      assertRoom(project.id, funnel.id, leadId, recipient, scheduledId);
       // Other people at the company may be in sequences of their own at the same time.
       if (
         db
@@ -1153,7 +1226,7 @@ export function createFunnels(options: {
           )
           .get(lead.id, recipient)
       )
-        return lead.name + ' already has an active sequence.';
+        return 'This company already has an active sequence.';
       if (funnel.steps.length > 4) return 'This sequence has too many steps.';
       return '';
     } catch (error) {
@@ -1204,14 +1277,15 @@ export function createFunnels(options: {
     sender: string,
     contactId: number | null,
     scheduledStart?: number,
+    scheduledId = 0,
   ) {
     const start = scheduledStart ?? clock();
     const funnel = getFunnel(project.id, funnelId);
     let lead: Lead;
     if (contactId !== null) {
-      lead = contactCanJoin(project, leadId, funnel, contactId).person;
+      lead = contactCanJoin(project, leadId, funnel, contactId, scheduledId).person;
     } else {
-      const reason = blockedReason(project, leadId, funnel);
+      const reason = blockedReason(project, leadId, funnel, undefined, scheduledId);
       if (reason) throw new HttpError(409, reason);
       lead = eligible(project, leadId);
     }
@@ -1219,21 +1293,13 @@ export function createFunnels(options: {
     if (recipientKey(to) !== recipient)
       throw new HttpError(
         400,
-        'A sequence continues to the lead’s contact email (' +
-          lead.contact_email +
-          '). Send to that address, or choose One-off email.',
+        'Send to the selected contact?s saved address, or choose One-off email.',
       );
     for (const [index, step] of funnel.steps.entries()) {
       if (index === 0 || isNonEmailStep(step)) continue;
       const built = compose(step, lead, config, sender, 'check');
       const sendTo = stepRecipient(built, lead.contact_email);
-      if (contactId !== null && sendTo !== recipient)
-        throw new HttpError(
-          409,
-          'Message ' +
-            (index + 1) +
-            ' of this sequence is addressed to someone else, so it cannot be used for one person at a company.',
-        );
+      if (contactId !== null) assertContactStep(index, sendTo, recipient);
       assertCanContact(db, sendTo);
       if (stepHasVariantB(step)) {
         compose(stepForVariant(step, 'B'), lead, config, sender, 'check');
@@ -1284,6 +1350,7 @@ export function createFunnels(options: {
     const next = plan.schedule[1] ?? clock();
     const done = plan.funnel.steps.length <= 1;
     db.transaction(() => {
+      assertRoom(project.id, plan.funnel.id, plan.lead.id, plan.recipient);
       const variant = nextVariant(project.id, plan.funnel);
       db.prepare(
         `INSERT INTO funnel_enrollments
@@ -1375,6 +1442,7 @@ export function createFunnels(options: {
     leadId: number,
     contactId: number,
     user: User,
+    group = false,
   ) {
     return db.transaction(() => {
       const { lead, person, recipient } = contactCanJoin(project, leadId, funnel, contactId);
@@ -1388,14 +1456,9 @@ export function createFunnels(options: {
       });
       funnel.steps.forEach((step, index) => {
         if (isNonEmailStep(step)) return;
+        approvedTemplate(db, project.id, user, step);
         const built = compose(step, person, config, config.from_name || user.name, 'check');
-        if (stepRecipient(built, recipient) !== recipient)
-          throw new HttpError(
-            409,
-            'Message ' +
-              (index + 1) +
-              ' of this sequence is addressed to someone else, so it cannot be used for one person at a company.',
-          );
+        assertContactStep(index, stepRecipient(built, recipient), recipient);
         if (stepHasVariantB(step)) {
           compose(stepForVariant(step, 'B'), person, config, config.from_name || user.name, 'check');
         }
@@ -1409,6 +1472,7 @@ export function createFunnels(options: {
           skipWeekends: funnel.skip_weekends,
           country: lead.country,
         });
+        if (!schedule.length) previous = firstSlot(lead, previous, group);
         schedule.push(previous);
       }
       const variant = nextVariant(project.id, funnel);
@@ -2030,13 +2094,30 @@ export function createFunnels(options: {
           lead_ids: z.array(z.number().int().positive()).min(1).max(100),
           /** One of the lead's researched contacts, mailed instead of its primary contact. */
           contact_id: z.number().int().positive().optional(),
+          contact_ids: z.array(z.number().int().positive()).min(1)
+            .refine((ids) => ids.length <= 3, contactLimit).optional(),
         })
         .strict()
         .refine(
-          (value) => value.contact_id === undefined || value.lead_ids.length === 1,
-          'Add one person at a time.',
+          (value) =>
+            !(value.contact_id && value.contact_ids) &&
+            (!(value.contact_id || value.contact_ids) || value.lead_ids.length === 1),
+          'Select contacts from one company at a time.',
         )
         .parse(req.body);
+      if (input.contact_ids) {
+        const ids = input.contact_ids;
+        const results = db
+          .transaction(() =>
+            ids.map((id) => enrollContact(p, f, input.lead_ids[0], id, req.user, ids.length > 1)),
+          )
+          .immediate();
+        return void res.status(201).json({
+          ...results[0],
+          enrolled: results.length,
+          schedules: results.map((r) => r.schedule),
+        });
+      }
       if (input.contact_id !== undefined)
         return void res
           .status(201)
@@ -2069,6 +2150,7 @@ export function createFunnels(options: {
       // merge to a different address — assert and de-conflict every address that will
       // actually be mailed, not only contact_email.
       const recipient = recipientKey(lead.contact_email);
+      assertRoom(p.id, f.id, lead.id, recipient);
       if (
         db
           .prepare(
@@ -2078,7 +2160,7 @@ export function createFunnels(options: {
       )
         throw new HttpError(
           409,
-          lead.name + ' already has an active sequence for this recipient.',
+          'This company already has an active sequence for this recipient.',
         );
       const stepRecipients = new Set([recipient]);
       for (const step of f.steps) {
@@ -2109,7 +2191,7 @@ export function createFunnels(options: {
         )
           throw new HttpError(
             409,
-            lead.name + ' already has an active sequence for this recipient.',
+            'This company already has an active sequence for this recipient.',
           );
       }
       for (const stepTo of stepRecipients) pending?.add(stepTo);
@@ -2146,10 +2228,13 @@ export function createFunnels(options: {
             p.active_version,
             user.id,
             user.name,
-            scheduleNextSend(clock(), f.steps[0].delay_days, f.steps[0].send_time, {
-              skipWeekends: f.skip_weekends,
-              country: lead.country,
-            }),
+            firstSlot(
+              lead,
+              scheduleNextSend(clock(), f.steps[0].delay_days, f.steps[0].send_time, {
+                skipWeekends: f.skip_weekends,
+                country: lead.country,
+              }),
+            ),
             variant,
             new Date(clock()).toISOString(),
             new Date(clock()).toISOString(),
@@ -2175,6 +2260,7 @@ export function createFunnels(options: {
       const input = z
         .object({
           lead_id: z.number().int().positive(),
+          contact_id: z.number().int().positive().optional(),
           step: z.number().int().min(0).max(3),
           variant: z.enum(['A', 'B']).default('A'),
         })
@@ -2185,7 +2271,9 @@ export function createFunnels(options: {
         throw new HttpError(400, 'This step is a call task. There is nothing to preview.');
       if (isNonEmailStep(f.steps[input.step]))
         throw new HttpError(400, 'This step is not an email. There is nothing to preview.');
-      const lead = eligible(p, input.lead_id);
+      const lead = input.contact_id
+        ? contactTarget(p, input.lead_id, input.contact_id).person
+        : eligible(p, input.lead_id);
       const { config } = tryPickMailboxForPreview(db, secrets, {
         projectId: p.id,
         brandId: leadEffectiveBrandId(db, lead),
@@ -2200,7 +2288,17 @@ export function createFunnels(options: {
         to: stepRecipient(built, lead.contact_email),
         subject: built.subject,
         body: built.body,
-        html: built.html,
+        html:
+          built.html ||
+          (config.signatureDesign
+            ? renderEmail({
+                body: built.body,
+                fromName: config.from_name,
+                fromEmail: config.from_email,
+                ...messageSignature(db, p.id, lead.id, config),
+                leadName: lead.name,
+              })
+            : ''),
         attachments: fileMeta(db, p.id, step.attachment_ids || []),
       });
     });
@@ -2471,6 +2569,25 @@ export function createFunnels(options: {
       })();
     }
   }
+  // Only a saved contact can share a company with a second sequence recipient.
+  // Older primary-only enrollments may contain a superseded company address.
+  function deliverySlot(job: Job, time: number, country: string) {
+    const multiple = db.prepare(
+      `SELECT 1 FROM funnel_enrollments WHERE project_id=@project AND lead_id=@lead
+         AND recipient<>@recipient AND (contact_id IS NOT NULL OR @contact IS NOT NULL)
+         AND status IN ('QUEUED','SENDING','COMPLETED')
+       UNION ALL SELECT 1 FROM scheduled_emails WHERE project_id=@project AND lead_id=@lead
+         AND lower(trim(to_email))<>@recipient AND (contact_id IS NOT NULL OR @contact IS NOT NULL)
+         AND reply_to_message_id IS NULL AND status IN ('SCHEDULED','SENDING','SENT') LIMIT 1`,
+    ).get({
+      project: job.project_id, lead: job.lead_id, recipient: job.recipient, contact: job.contact_id,
+    });
+    return contactDeliverySlot(
+      db, job.project_id, job.lead_id, job.recipient, time, recipientZone(country),
+      multiple ? 'scheduled' : 'individual',
+    );
+  }
+
   async function tick(time = clock()) {
     if (running) return;
     running = true;
@@ -2530,18 +2647,25 @@ export function createFunnels(options: {
           'SELECT id,username,name,role FROM accounts WHERE id=? AND active=1',
         );
         const leadStmt = db.prepare(
-          'SELECT id,project_id,brand_id FROM leads WHERE id=? AND project_id=?',
+          'SELECT id,project_id,brand_id,country FROM leads WHERE id=? AND project_id=?',
         );
         let selected: Job | undefined;
         let waitingForCap = 0;
         for (const candidate of candidates) {
           const account = accountStmt.get(candidate.account_id) as User | undefined;
           const leadRow = leadStmt.get(candidate.lead_id, candidate.project_id) as
-            | { id: number; project_id: number; brand_id: number | null }
+            | { id: number; project_id: number; brand_id: number | null; country: string }
             | undefined;
           if (!account || account.role === 'sales' || !leadRow) {
             selected = candidate;
             break;
+          }
+          const slot = deliverySlot(candidate, time, leadRow.country);
+          if (slot > time) {
+            db.prepare(
+              "UPDATE funnel_enrollments SET next_send_at=? WHERE project_id=? AND id=? AND status='QUEUED'",
+            ).run(slot, candidate.project_id, candidate.id);
+            continue;
           }
           try {
             pickMailbox(db, secrets, {
@@ -2639,7 +2763,7 @@ export function createFunnels(options: {
             body: built.body,
             fromName: config.from_name,
             fromEmail: config.from_email,
-            signature: config.signature,
+            ...messageSignature(db, lead.project_id, lead.id, config),
             leadName: lead.name,
             includeFooter: false,
           });
@@ -2659,6 +2783,7 @@ export function createFunnels(options: {
           await outreach.send({
             projectId: job.project_id,
             leadId: job.lead_id,
+            contactId: job.contact_id,
             actor: job.created_by,
             sentByAccountId: job.account_id,
             kind: 'outreach',
@@ -2677,6 +2802,9 @@ export function createFunnels(options: {
               // Do not call assertCanContact here: outreach already reserved a SENDING row,
               // which counts toward the three-email limit and would falsely block the 3rd send.
               const { lead: current } = verify();
+              const nowMs = Math.max(time, clock());
+              const slot = deliverySlot({ ...job, recipient: sendTo }, nowMs, current.country);
+              if (slot > nowMs) throw new DeliveryHold('Waiting for the next contact slot.', slot);
               const again = compose(step, current, config, config.from_name, 'check');
               if (stepRecipient(again, job.recipient) !== sendTo)
                 throw new HttpError(

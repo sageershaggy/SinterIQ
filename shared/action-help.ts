@@ -203,6 +203,7 @@ export const actionHelp = {
   'inbox.remove_auto_block': 'Undo a mistaken automatic reply opt-out block without restarting stopped sequences.',
 
   // Mailbox
+  'mailbox.signature': 'Design the signature for this mailbox. First emails use a shortened plain text version without links or a logo.',
   'mailbox.add': 'Connect a new sending and incoming mailbox for one brand in this project.',
   'mailbox.defaults': 'Set this project’s shared booking link and outreach proof for AI emails.',
   'mailbox.save_defaults': 'Save the shared booking link and proof for every mailbox in this project.',
@@ -273,6 +274,7 @@ export const actionHelp = {
   'company.contact_new': 'Add a business contact and buying role to this qualified company.',
   'company.contact_save': 'Save changes to this contact’s details and buying role.',
   'company.contact_erase': 'Erase this contact’s personal details and stop any queued sequences for them.',
+  'company.email_contacts': 'Select up to three saved contacts. Each gets a separate message with their own details, at least two working hours apart.',
   'company.email_send': 'Send this email now through a matching brand mailbox after safety checks.',
   'company.email_send_later': 'Schedule for a weekday from 8 am to 6 pm in the recipient’s estimated local time.',
   'company.email_save_draft': 'Save this message as a draft without sending yet.',
