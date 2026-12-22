@@ -778,7 +778,7 @@ test('New problem 1: processing card settles in UI on reload or poll, shows clea
       createElement(ActionCard, { action: processingAction, base, onChanged: () => {} }),
     );
     assert.match(html, /already in progress/i);
-    assert.match(html, /Decline/);
+    assert.match(html, /Stop/);
     assert.match(html, /Check status/);
     assert.doesNotMatch(html, /Confirm search/);
 
