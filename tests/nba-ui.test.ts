@@ -89,3 +89,37 @@ test('rules badge when source is rules, empty and read-only states', async () =>
     'IMT picks this from the record’s current state. Do it opens the card or page; nothing changes until you confirm.',
   );
 });
+
+test('10. stale items are cleared on 404 or 409 and when the record changes', async () => {
+  const hooks = registerHooks({
+    load(url, ctx, next) {
+      if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+      return next(url, ctx);
+    },
+  });
+  const mod = await import('../src/assistant/NextAction');
+  hooks.deregister();
+  const { nbaReduce, visibleReading } = mod as unknown as {
+    nbaReduce: (s: unknown, a: unknown) => { key: string; data: NbaReading | null; error: string };
+    visibleReading: (s: unknown, key: string) => NbaReading | null;
+  };
+  assert.equal(typeof nbaReduce, 'function');
+  const data: NbaReading = {
+    next: item('check', 'Run a check', 'There is no check yet.'),
+    also: [],
+    source: 'rules',
+    ranked_at: null,
+  };
+  let state = nbaReduce({ key: '', data: null, error: '' }, { type: 'loaded', key: 'a', data });
+  assert.equal(visibleReading(state, 'a'), data);
+  // Another record: the old items are not shown while the new one loads.
+  assert.equal(visibleReading(state, 'b'), null);
+  // A transient failure keeps the items; archive or lost access clears them.
+  state = nbaReduce(state, { type: 'failed', key: 'a', status: 500, message: 'Busy' });
+  assert.equal(visibleReading(state, 'a'), data);
+  for (const status of [404, 409]) {
+    const cleared = nbaReduce(state, { type: 'failed', key: 'a', status, message: 'Gone' });
+    assert.equal(visibleReading(cleared, 'a'), null);
+    assert.equal(cleared.error, 'Gone');
+  }
+});

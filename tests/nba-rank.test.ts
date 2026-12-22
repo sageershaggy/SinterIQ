@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import type { Generate } from '../server/ai';
+import { configKey } from '../server/assistant/settings';
 import { saveProjectAi } from '../server/project-ai';
 import { daysAgo, nbaFixture, now } from './nba-fixture';
 
@@ -198,7 +199,13 @@ test('client project without Assistant gets rules and never calls the engine', a
   };
   Object.assign(process.env, env);
   t.after(() => {
-    for (const key of [...Object.keys(env), 'IMT_INHOUSE_PROJECTS', 'IMT_AGY_PROJECTS'])
+    for (const key of [
+      ...Object.keys(env),
+      'IMT_INHOUSE_PROJECTS',
+      'IMT_AGY_PROJECTS',
+      'IMT_ASSISTANT_CHAT',
+      'IMT_ASSISTANT_TESTED',
+    ])
       delete process.env[key];
   });
   const f = company(t);
@@ -232,7 +239,9 @@ test('client project without Assistant gets rules and never calls the engine', a
   const uid = String(f.db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get());
   process.env.IMT_AGY_PROJECTS = uid;
   assert.equal(engineFor(1), null);
-  // Assistant on: the client's own key.
+  // Assistant on, chat unlocked and the model tested (as chat requires): the client's own key.
+  process.env.IMT_ASSISTANT_CHAT = '1';
+  process.env.IMT_ASSISTANT_TESTED = configKey({ ...client, api_key: 'client-project-key-123456' });
   saveProjectAi(
     f.db,
     f.secrets,

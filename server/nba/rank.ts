@@ -13,6 +13,13 @@ import {
 import type { Project } from '../../shared/types';
 import type { Generate } from '../ai';
 import { meteredGenerate } from '../ai-cost';
+import { AiUnavailable } from '../ai-dispatch';
+import { estimateTokens, reserve, settle } from '../assistant/budget';
+import {
+  assistantBudgetProject,
+  assistantReady,
+  projectAssistantSettings,
+} from '../assistant/settings';
 import { resolveProjectAi } from '../ai-task-config';
 import type { DB, Secrets } from '../database';
 import { isInHouse } from '../funding';
@@ -45,6 +52,7 @@ export function resolveNbaEngine(
   secrets: Secrets,
   generate: Generate,
   projectId: number,
+  clock: () => number = Date.now,
 ): NbaEngine | null {
   const project = db
     .prepare('SELECT ai_uid,archived_at FROM projects WHERE id=?')
@@ -60,6 +68,10 @@ export function resolveNbaEngine(
     )
       return null;
     const { config } = result.route;
+    // The same locks as chat: chat switched on for this server, a tested model, Assistant on.
+    if (!assistantReady(db, config, projectId).ready) return null;
+    const budgetProject = assistantBudgetProject(db, projectId);
+    if (budgetProject === null) return null;
     const send = meteredGenerate(db, generate, {
       op: 'assistant',
       task: 'assistant',
@@ -69,7 +81,34 @@ export function resolveNbaEngine(
     });
     return {
       kind: 'client',
-      send: (system, input) => send(config, system, input, { op: 'assistant', temperature: 0 }),
+      // Reserved and settled against the client's monthly Assistant budget, as chat is.
+      send: async (system, input) => {
+        const estimate = estimateTokens(JSON.stringify({ system, input }), NBA_MAX_OUTPUT_TOKENS);
+        const id = reserve(
+          db,
+          estimate,
+          projectAssistantSettings(db, projectId).monthly_tokens,
+          clock(),
+          'nba',
+          budgetProject,
+        );
+        let used: number | null = null;
+        let refused = false;
+        try {
+          return await send(config, system, input, {
+            op: 'assistant',
+            temperature: 0,
+            onUsage: (u) => {
+              used = (used ?? 0) + u.input_tokens + u.output_tokens;
+            },
+          });
+        } catch (error) {
+          refused = error instanceof AiUnavailable && used === null;
+          throw error;
+        } finally {
+          settle(db, id, used ?? (refused ? 0 : null));
+        }
+      },
     };
   }
   const result = resolveProjectAi(db, secrets, 'screening', projectId, 'screening');
@@ -87,6 +126,9 @@ export function resolveNbaEngine(
     send: (system, input) => send(config, system, input, { op: 'screening' }),
   };
 }
+
+/** Output allowance reserved per ranking (an order of up to four ids and their fact keys). */
+export const NBA_MAX_OUTPUT_TOKENS = 600;
 
 export const NBA_SYSTEM = `You order next-best-action candidates for one record in a B2B lead research and sales tool.
 The input lists candidate actions by id with an urgency and a few facts (counts, days, flags and status codes).

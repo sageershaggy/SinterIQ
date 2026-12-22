@@ -4382,7 +4382,7 @@ export function createApp(options: {
     sendLaterTimer.unref?.();
     // Next best action: rank changed companies on the project's own route (agy/Codex for
     // in-house agy projects, the client's key with Assistant on), else rules only.
-    startNbaWorker({ db, clock, engine: (id) => resolveNbaEngine(db, secrets, callAi, id) });
+    startNbaWorker({ db, clock, engine: (id) => resolveNbaEngine(db, secrets, callAi, id, clock) });
   }
   return {
     app,
