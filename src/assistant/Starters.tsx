@@ -30,10 +30,10 @@ const scorecard: Starter = {
 };
 
 /** Questions that fit the open page. A new chat lists them all. */
-export function starters({
-  company_id,
-  view,
-}: Pick<PageContext, 'company_id' | 'view'>): Starter[] {
+export function starters(
+  { company_id, view }: Pick<PageContext, 'company_id' | 'view'>,
+  sales = false,
+): Starter[] {
   if (company_id !== null)
     return [
       { text: 'What is next for this company?', label: 'What is next?', icon: Compass },
@@ -51,7 +51,10 @@ export function starters({
   return [
     { text: 'What should I do first today?', label: 'First today', icon: Sun },
     scorecard,
-    { text: 'Which replies are waiting in the inbox?', label: 'Replies', icon: Inbox },
+    // Sales has no Inbox.
+    ...(sales
+      ? []
+      : [{ text: 'Which replies are waiting in the inbox?', label: 'Replies', icon: Inbox }]),
     { text: 'Which companies have calls due?', label: 'Calls due', icon: Phone },
     everything,
   ];
@@ -61,9 +64,10 @@ export function starters({
 export function followUps(
   context: Pick<PageContext, 'company_id' | 'view'>,
   asked: string | undefined,
+  sales = false,
 ): Starter[] {
   const plain = (text = '') => text.trim().toLowerCase().replace(/[’']/g, '');
-  const rest = starters(context).filter(
+  const rest = starters(context, sales).filter(
     (starter) => starter !== everything && plain(starter.text) !== plain(asked),
   );
   return plain(asked) === plain(everything.text)
@@ -74,21 +78,29 @@ export function followUps(
 export function StarterRows({
   items,
   disabled,
+  draft = '',
   pick,
 }: {
   items: Starter[];
   disabled?: boolean;
+  /** What is in the message box. A question must not replace the person's own words. */
+  draft?: string;
   pick: (text: string) => void;
 }) {
+  const typed = !!draft.trim() && !items.some((item) => item.text === draft);
   return (
     <ul className="assistant-starter-rows" aria-label="Suggested questions">
       {items.map(({ text, icon: Icon }) => (
         <li key={text}>
           <TipButton
-            tip="Put this question in the message box. You send it."
+            tip={
+              typed
+                ? 'Send or clear your message first.'
+                : 'Put this question in the message box. You send it.'
+            }
             type="button"
             className="assistant-starter-row"
-            disabled={disabled}
+            disabled={disabled || typed}
             onClick={() => pick(text)}
           >
             <Icon size={20} strokeWidth={1.8} aria-hidden="true" />

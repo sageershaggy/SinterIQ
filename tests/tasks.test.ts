@@ -472,3 +472,28 @@ test('QA 10 - task dates validate the local calendar day before UTC conversion',
   await create('2027-02-29T23:00:00-05:00').expect(400);
   await create('2028-02-29T23:00:00-05:00').expect(201);
 });
+
+test('the top bar count is overdue plus due today, without archived companies or other owners', async () => {
+  const f = await createFixture('2026-12-15T10:00:00.000Z');
+  try {
+    const path = `/projects/${f.p1.id}/my-tasks`;
+    const active = f.seedLead(f.p1.id);
+    const archived = f.seedLead(f.p1.id);
+    const add = (body: object) => f.sales.call('post', path, body).expect(201);
+    await add({ title: 'Overdue', lead_id: active.id, due_at: '2026-12-15T08:00:00.000Z' });
+    await add({ title: 'Later today', due_at: '2026-12-15T15:00:00.000Z' });
+    await add({ title: 'Tomorrow in Dubai', due_at: '2026-12-15T21:00:00.000Z' });
+    await add({ title: 'No date' });
+    await add({ title: 'Old', lead_id: archived.id, due_at: '2026-12-14T08:00:00.000Z' });
+    f.db.prepare('UPDATE leads SET archived_at=? WHERE id=?').run('2026-12-15T09:00:00.000Z', archived.id);
+
+    const due = async (call: typeof f.sales.call) => (await call('get', path + '?count=due').expect(200)).body;
+    assert.deepEqual(await due(f.sales.call), { due: 2 });
+    assert.deepEqual(await due(f.bda.call), { due: 0 });
+    f.setClock('2026-12-16T10:00:00.000Z');
+    assert.deepEqual(await due(f.sales.call), { due: 3 });
+    assert.equal((await f.outsider.call('get', path + '?count=due')).status, 404);
+  } finally {
+    f.dispose();
+  }
+});

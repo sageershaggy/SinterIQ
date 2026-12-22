@@ -315,7 +315,7 @@ export const actionHelp = {
   'assistant.training_coach': 'Open Training, where the coach helps you improve the qualification rules.',
   'assistant.proposed_changes': 'See the changes Ask IMT prepared. Nothing changes until you confirm.',
   'assistant.practice_call': 'Practise a call for this company with the AI. Nothing is sent to the company.',
-  'assistant.email_help': 'Ask the AI for email help on this company. You review everything before it is sent.',
+  'assistant.email_help': 'Ask the AI for email help on this company. You review everything before it is sent. Sales can only use a prepared video reply.',
   'assistant.new_chat': 'Start a fresh private conversation in Ask IMT.',
   'assistant.threads': 'Switch between your earlier private conversations in this project.',
   'assistant.confirm': 'Apply the previewed changes shown in this Confirm card.',

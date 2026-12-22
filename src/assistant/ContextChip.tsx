@@ -56,7 +56,8 @@ export function ContextChip({
   return (
     <div className="assistant-context">
       <span className="assistant-context-text">
-        Looking at {record}
+        <span className="assistant-context-prefix">Looking at </span>
+        {record}
         {detail && <>, {detail}</>}
       </span>
       {usesCompany && onDetach && (

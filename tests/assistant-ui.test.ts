@@ -34,7 +34,7 @@ import {
   updateCard,
   type LiveTurn,
 } from '../src/assistant/Chat';
-import { starters } from '../src/assistant/Starters';
+import { followUps, starters } from '../src/assistant/Starters';
 import { ThreadList } from '../src/assistant/ThreadList';
 import { ChoiceCard } from '../src/assistant/ChoiceCard';
 
@@ -369,14 +369,14 @@ function composer(draft: string, waiting = false, error = '') {
       error,
       setDraft: idle,
       send: idle,
-      questions: starters(today),
+      questions: followUps(today, undefined),
     }),
   );
 }
 
 test('ready chat offers questions, limits text and explains what is sent', () => {
   const html = composer('');
-  assert.ok(html.includes(starters(today)[0].label));
+  assert.ok(html.includes(followUps(today, undefined)[0].label));
   assert.match(html, /maxLength="4000"/i);
   assert.match(html, /<button[^>]*type="submit"[^>]*aria-label="Send"[^>]*disabled=""/);
   assert.ok(

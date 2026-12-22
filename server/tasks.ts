@@ -291,6 +291,14 @@ export function countFocusedTasks(
     .get(projectId, owner, ...params) as number;
 }
 
+/** Open tasks that are overdue or due today: the same tasks Start my day counts. */
+export function countDueTasks(db: DB, projectId: number, owner: number, now: number) {
+  return (
+    countFocusedTasks(db, projectId, owner, now, 'overdue') +
+    countFocusedTasks(db, projectId, owner, now, 'due_today')
+  );
+}
+
 export function visibleTasks(
   db: DB,
   project: Project,
@@ -493,6 +501,12 @@ export function installTasks(
   // Manager can also filter by owner_id=removed or a specific account id.
   app.get('/api/projects/:projectId/my-tasks', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    // The top bar needs only the number, not the tasks.
+    if (req.query.count === 'due') {
+      const due = countDueTasks(db, project.id, (req.viewAs ?? req.user).id, clock());
+      res.json({ due });
+      return;
+    }
     res.json(visibleTasks(db, project, req.user, req.query, clock, req.viewAs));
   });
 

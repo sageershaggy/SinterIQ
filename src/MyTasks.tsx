@@ -531,15 +531,6 @@ export function MyTasks({
     </div>
   );
 }
-/** Open tasks that are overdue or due today, on the task list's own calendar day. */
-export function dueCount({ tasks, tz }: Pick<TaskListResponse, 'tasks' | 'tz'>, now = Date.now()) {
-  const zone = parseTimeZone(tz) ?? UTC_TIME_ZONE;
-  const today = calendarDayInTimeZone(now, zone);
-  return tasks.filter(
-    (t) => !t.done_at && t.due_at && calendarDayInTimeZone(Date.parse(t.due_at), zone) <= today,
-  ).length;
-}
-
 /** My tasks in the top bar: a count of what is due, and the list below it. */
 export function TaskDock(props: Props) {
   const { project, owner, refresh } = props;
@@ -549,26 +540,31 @@ export function TaskDock(props: Props) {
   const version = useTaskVersion();
   useEffect(() => {
     let live = true;
-    api<TaskListResponse>(
-      `/projects/${project.id}/my-tasks?filter=open` + (owner ? `&owner_id=${owner}` : ''),
-    )
-      .then((data) => {
-        if (live) setDue(dueCount(data));
-      })
-      .catch(() => {
-        // The list itself reports a load problem; the button only loses its count.
-        if (live) setDue(0);
-      });
+    const load = () => {
+      if (document.hidden) return;
+      api<{ due: number }>(`/projects/${project.id}/my-tasks?count=due`)
+        .then((data) => {
+          if (live) setDue(data.due);
+        })
+        .catch(() => {
+          // The list itself reports a load problem; the button only loses its count.
+          if (live) setDue(0);
+        });
+    };
+    load();
+    // Tasks become due as time passes, so a page left open must ask again.
+    const timer = window.setInterval(load, 15 * 60_000);
+    document.addEventListener('visibilitychange', load);
     return () => {
       live = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', load);
     };
-  }, [project.id, owner, version, refresh]);
+  }, [project.id, owner, version, refresh, open]);
   useEffect(() => {
     if (!open) return;
     const close = () => set(false);
-    const away = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) close();
-    };
+    // A click elsewhere keeps the list open: it may hold a half-written task.
     // Before other Escape handlers, so only this list closes and Ask IMT stays open.
     const escape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector(':modal')) return;
@@ -577,11 +573,9 @@ export function TaskDock(props: Props) {
       root.current?.querySelector('button')?.focus();
     };
     window.addEventListener('hashchange', close);
-    document.addEventListener('pointerdown', away);
     document.addEventListener('keydown', escape, true);
     return () => {
       window.removeEventListener('hashchange', close);
-      document.removeEventListener('pointerdown', away);
       document.removeEventListener('keydown', escape, true);
     };
   }, [open]);

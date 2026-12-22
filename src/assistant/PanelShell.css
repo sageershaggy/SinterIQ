@@ -152,6 +152,19 @@
   white-space: nowrap;
 }
 
+/* A small phone gives the space to the name itself. */
+@media (width <= 480px) {
+  .assistant-context-prefix {
+    display: none;
+  }
+}
+
+@media (width <= 360px) {
+  .assistant-mark {
+    display: none;
+  }
+}
+
 .assistant-context-remove {
   display: inline-grid;
   place-items: center;
@@ -537,6 +550,10 @@
   background: var(--ai-panel);
   box-shadow: var(--shadow-float);
   font-size: var(--fs-13);
+}
+
+.assistant-privacy-text:focus {
+  outline: none;
 }
 
 .assistant-privacy-text .assistant-note {

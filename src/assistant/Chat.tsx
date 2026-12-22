@@ -957,7 +957,8 @@ function Conversation({
         <>
           {intro}
           <StarterRows
-            items={starters(context)}
+            items={starters(context, sales)}
+            draft={draft}
             disabled={!!busy}
             pick={(text) => {
               setDraft(text);
@@ -1203,9 +1204,15 @@ function Conversation({
             aside ||
             busy ||
             live ||
+            // A practice conversation takes only practice answers.
+            messages.some((m) => m.skill?.startsWith('practice-')) ||
             (last?.question && skipped !== last.question.question_id)
               ? []
-              : followUps(context, messages.filter((m) => m.author === 'person').at(-1)?.content)
+              : followUps(
+                  context,
+                  messages.filter((m) => m.author === 'person').at(-1)?.content,
+                  sales,
+                )
           }
           tools={tools}
           waiting={busy === 'sending'}

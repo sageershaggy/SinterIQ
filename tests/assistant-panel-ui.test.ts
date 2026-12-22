@@ -15,8 +15,6 @@ import {
 } from '../src/assistant/PanelStatus';
 import { groupThreads, ThreadList } from '../src/assistant/ThreadList';
 import { followUps, StarterRows, starters } from '../src/assistant/Starters';
-import { dueCount } from '../src/MyTasks';
-import type { TaskItem } from '../shared/tasks';
 import { editQuestion, UserMessage } from '../src/assistant/UserMessage';
 import { ChoiceCard, choiceKey } from '../src/assistant/ChoiceCard';
 import { expiryLine, minutesLeft, undoLabel, failureSentence } from '../src/assistant/cardCopy';
@@ -25,6 +23,7 @@ import { waitUntilOnline, LiveTurnView, type LiveStep } from '../src/assistant/C
 const idle = () => {};
 const css = (file: string) =>
   readFileSync(new URL('../src/assistant/' + file, import.meta.url), 'utf8');
+const today = { view: 'today' as const, company_id: null };
 const step = (tool: string, state: LiveStep['state'] = 'running'): LiveStep => ({
   tool,
   label: tool,
@@ -372,7 +371,6 @@ test('connection status takes precedence over waiting cards and preserves light 
 });
 
 test('a new chat lists questions for the open page, and follow-ups skip the one just asked', () => {
-  const today = { view: 'today' as const, company_id: null };
   const company = { view: 'leads' as const, company_id: 7 };
   const html = renderToStaticMarkup(
     createElement(StarterRows, { items: starters(today), pick: idle }),
@@ -390,20 +388,19 @@ test('a new chat lists questions for the open page, and follow-ups skip the one 
   assert.ok(!texts('What can I do?').includes('What can I do?'));
 });
 
-test('the My tasks count is what is overdue or due today, each task once', () => {
-  const now = Date.parse('2026-12-22T10:00:00Z');
-  const task = (due_at: string | null, done_at: string | null = null) =>
-    ({ due_at, done_at }) as TaskItem;
-  const tasks = [
-    task('2026-12-20T09:00:00Z'),
-    task('2026-12-22T08:00:00Z'), // Overdue and today: counted once.
-    task('2026-12-22T17:00:00Z'),
-    task('2026-12-22T19:30:00Z'), // Already 23 December in India.
-    task('2026-12-25T09:00:00Z'),
-    task(null),
-    task('2026-12-20T09:00:00Z', '2026-12-21T09:00:00Z'),
-  ];
-  assert.equal(dueCount({ tasks, tz: 'UTC' }, now), 4);
-  assert.equal(dueCount({ tasks, tz: 'Asia/Kolkata' }, now), 3);
-  assert.equal(dueCount({ tasks: [], tz: 'UTC' }, now), 0);
+test('starter questions never replace words the person typed', () => {
+  const rows = (draft: string) =>
+    renderToStaticMarkup(
+      createElement(StarterRows, { items: starters(today), draft, pick: idle }),
+    ).match(/disabled=""/g)?.length ?? 0;
+  assert.equal(rows(''), 0);
+  assert.equal(rows(starters(today)[0].text), 0, 'another question may replace a question');
+  assert.equal(rows('Call Mr Khan about'), starters(today).length);
+});
+
+test('Sales is not offered the Inbox question', () => {
+  const inbox = (sales: boolean) => starters(today, sales).some((s) => /inbox/i.test(s.text));
+  assert.equal(inbox(false), true);
+  assert.equal(inbox(true), false);
+  assert.ok(!followUps(today, undefined, true).some((s) => /inbox/i.test(s.text)));
 });

@@ -127,13 +127,18 @@ export function Composer({
           event.stopPropagation();
           event.currentTarget.open = false;
         }}
+        onBlur={(event) => {
+          // Moving on to another control closes the text, so it never covers what has focus.
+          const next = event.relatedTarget;
+          if (next && !event.currentTarget.contains(next)) event.currentTarget.open = false;
+        }}
       >
         <summary>
           <span>AI can be wrong. Nothing changes until you confirm.</span>
           <Info size={14} aria-hidden="true" />
           <span className="visually-hidden">What is sent to the AI</span>
         </summary>
-        <div className="assistant-privacy-text">
+        <div className="assistant-privacy-text" tabIndex={-1}>
           <strong>What is sent to the AI</strong>
           <p id="assistant-privacy" className="assistant-note">
             Answers come from your IMT data. AI can be wrong. Check before you act. What you type,
