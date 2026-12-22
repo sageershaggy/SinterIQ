@@ -61,7 +61,11 @@ test('"No verified quote saved" appears once, not on every matched rule', () => 
     page: null,
   });
   const { fit, gaps } = ruleFacts(
-    [rule('Commercial business', null), rule('UAE office', null), rule('Sells pets', 'We sell pets')],
+    [
+      rule('Commercial business', null),
+      rule('UAE office', null),
+      rule('Sells pets', 'We sell pets'),
+    ],
     164,
     field,
   );
@@ -79,7 +83,8 @@ test('briefs show plain source labels instead of internal tags', () => {
   assert.equal(briefSourceLabel('Hand-off'), 'Hand-off');
   const html = renderToStaticMarkup(
     createElement(CompanyBrief, {
-      content: '## Why it fits\n- Matched · Sells pets [Check #164 rule 3]\n- “We sell pets” [DNA #59]',
+      content:
+        '## Why it fits\n- Matched · Sells pets [Check #164 rule 3]\n- “We sell pets” [DNA #59]',
     }),
   );
   assert.doesNotMatch(html, /Check #|DNA #/);
