@@ -114,12 +114,20 @@ pipeline {
     buildDiscarder(logRotator(numToKeepStr: '20'))
   }
 
+  parameters {
+    string(name: 'TESTED_SHA', defaultValue: '',
+      description: 'Full commit that already passed every check in GitHub Actions. Leave empty to run all tests here.')
+  }
+
   stages {
     stage('Checkout') {
       steps { checkout scm }
     }
 
+    // Skipped only when GitHub Actions tested exactly this commit. A build started by hand,
+    // or a branch that has moved on since, still runs everything.
     stage('Verify') {
+      when { expression { params.TESTED_SHA != env.GIT_COMMIT } }
       steps {
         sh '''
           docker build --target build --build-arg INNOVISTA_ORIGIN=https://${DOMAIN} --build-arg INNOVISTA_EXTENSION_VARIANT=production -t ${REPO_REF}:production-verify-${TAG} .

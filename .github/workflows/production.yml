@@ -22,7 +22,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm test
+      - run: npm run test:bridge
       - run: npm run build
       - run: npm run build:extension
         env:
@@ -33,8 +33,23 @@ jobs:
           name: imt-production-extension
           path: dist-extension.zip
           if-no-files-found: error
+  # The full test suite, split by file so the parts run at the same time.
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsx --import ./tests/env.ts --test --test-shard=${{ matrix.part }}/4 tests/*.test.ts
   deploy:
-    needs: validate
+    # Every check and every test part must pass first.
+    needs: [validate, tests]
     if: github.ref == 'refs/heads/production'
     runs-on: ubuntu-latest
     concurrency:
@@ -51,9 +66,17 @@ jobs:
             echo "::error::JENKINS_USER and JENKINS_API_TOKEN repository secrets are required."
             exit 1
           fi
-          code=$(curl --proto =https -sS -o /dev/null -w '%{http_code}' -X POST \
-            -u "$JENKINS_USER:$JENKINS_API_TOKEN" \
-            "$JENKINS_URL/job/$JENKINS_JOB/build?cause=GitHub+Actions+production+${GITHUB_SHA::12}")
+          queue() {
+            curl --proto =https -sS -o /dev/null -w '%{http_code}' -X POST \
+              -u "$JENKINS_USER:$JENKINS_API_TOKEN" "$JENKINS_URL/job/$JENKINS_JOB/$1"
+          }
+          # Tell Jenkins which commit passed here, so it does not repeat the same tests.
+          code=$(queue "buildWithParameters?TESTED_SHA=$GITHUB_SHA")
+          if [ "$code" = "400" ] || [ "$code" = "500" ]; then
+            # Jenkins learns the parameter from its first build. Until then it runs every test itself.
+            echo "Jenkins does not know TESTED_SHA yet (HTTP $code). Starting a build with full tests."
+            code=$(queue "build")
+          fi
           if [ "$code" != "201" ]; then
             echo "::error::Jenkins refused the production build request (HTTP $code)."
             exit 1
