@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { agyBridge, codexBridge, type BridgeRoute } from './funding';
+import { agyBridge, claudeBridge, codexBridge, maxClaudeWorkers, type BridgeRoute } from './funding';
 import { canSwitchBridge } from './agy';
 import { ProviderBusy } from './provider-retry';
 import {
@@ -186,6 +186,13 @@ function isBusy(error: unknown) {
   );
 }
 /** Failures every following lead would hit too: the provider, its key or its budget. */
+/** The owner's computer went away or could not answer. Our own refusals keep their meaning. */
+function lostComputer(error: unknown): error is AiUnavailable {
+  return (
+    error instanceof AiUnavailable &&
+    !['cancelled', 'settings_changed', 'not_allowed', 'input_too_large'].includes(error.code)
+  );
+}
 function isSystemic(error: unknown) {
   return (
     !(error instanceof AiUnavailable) &&
@@ -248,6 +255,10 @@ export function createQualificationJobs(deps: {
   haltPollMs?: number;
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
   stopGraceMs?: number;
+  /** How long a bulk worker waits before looking again. Tests shorten it. */
+  workerPollMs?: number;
+  /** How long a worker on the owner's computer rests after a failure. Tests shorten it. */
+  workerPauseMs?: number;
 }) {
   const { db } = deps;
   const autoRun = deps.autoRun !== false;
@@ -565,7 +576,7 @@ export function createQualificationJobs(deps: {
   function haltReason(job: JobRow) {
     if (job.stop_requested_by) return 'Stopped by ' + job.stop_requested_by + '.';
     if (job.last_error) return job.last_error;
-    if (job.codex_since && job.codex_unavailable) return 'Both agy and Codex are unavailable.';
+    if (job.codex_since && job.codex_unavailable && !claudeBridge()) return 'Both agy and Codex are unavailable.';
     if (job.failure_streak >= SYSTEMIC_LIMIT) {
       const last = db
         .prepare(
@@ -731,6 +742,17 @@ export function createQualificationJobs(deps: {
       token.cancel();
       const current = jobById(job.id)!;
       const halt = haltReason(current);
+      if (token.engine === 'claude' && lostComputer(error)) {
+        // The computer went offline or refused. Only this server saves verdicts, so the company can
+        // safely go to any worker. It goes behind the others, and is not passed around for ever.
+        // Being offline or out of quota says nothing about the company, so it is not counted.
+        if (!['agy_failed', 'timeout'].includes(error.code)) return 'pause' as const;
+        if (item.attempts >= 4) return settle(job, item, 'FAILED', { error: shortReason(error) });
+        db.prepare(`UPDATE qualification_job_items SET attempts=attempts+1,updated_at=?
+          WHERE project_id=? AND job_id=? AND id=? AND claim_id=?`)
+          .run(now(), job.project_id, job.id, item.id, item.claim_id);
+        return 'pause' as const;
+      }
       if (token.engine && canSwitchBridge(error)) {
         // Only the other worker can retry this item. Persist the switch before releasing it.
         if (token.engine === 'agy') token.handover!.record();
@@ -865,18 +887,18 @@ export function createQualificationJobs(deps: {
       job.total > 1 && agy && codex && agy.origin !== codex.origin &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
     const workers: Worker[] = parallel ? ['agy', 'codex'] : ['serial'];
+    // The owner's computer may connect or drop out during a job, so its workers are always present
+    // and wait while it is away.
+    const extra: Worker[] = parallel ? Array(maxClaudeWorkers).fill('claude') : [];
     const active = new Map<Claim, JobToken>();
     let stopping = false;
     let wait = false;
 
-    const work = async (worker: Worker) => {
+    const run = async (worker: Worker): Promise<'none' | 'pause' | 'wait' | void> => {
       do {
         const item = claim.immediate(job, worker);
-        if (!item) return;
-        if (item === 'wait') {
-          wait = true;
-          return;
-        }
+        if (!item) return 'none';
+        if (item === 'wait') return item;
         const token = jobToken(Infinity, () => db.open && !!db.prepare(`
           SELECT 1 FROM qualification_job_items i JOIN qualification_jobs j ON j.id=i.job_id
           WHERE i.project_id=? AND i.job_id=? AND i.id=? AND i.lead_id=? AND i.claim_id=?
@@ -895,18 +917,55 @@ export function createQualificationJobs(deps: {
         };
         active.set(item, token);
         try {
-          if (await processItem(job, item, token) === 'wait') {
-            wait = true;
-            return;
-          }
+          const step = await processItem(job, item, token);
+          if (step) return step;
         } finally {
           if (active.delete(item) && db.open) release.immediate(job, item);
         }
+        if (worker === 'claude') return;
       } while (parallel && !stopping && db.open);
+    };
+    const rest = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms).unref());
+    let others = workers.length;
+    const work = async (worker: Worker) => {
+      try {
+        // A busy slot clears in seconds. In a shared job the other workers may run for days, so
+        // this one waits here instead of sitting out until they finish.
+        while ((await run(worker)) === 'wait') {
+          if (!parallel) {
+            wait = true;
+            return;
+          }
+          await rest(deps.workerPollMs ?? RETRY_MS);
+          if (stopping || !unclaimed()) return;
+        }
+      } finally {
+        others--;
+      }
+    };
+    const unclaimed = () => db.open && !!db.prepare(`SELECT 1 FROM qualification_job_items
+      WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NULL LIMIT 1`)
+      .get(projectId, job.id);
+    const assist = async (index: number) => {
+      let resumeAt = 0;
+      while (!stopping && unclaimed()) {
+        const here = claudeBridge();
+        if (here && index < here.workers && Date.now() >= resumeAt) {
+          const step = await run('claude');
+          if (step === 'pause') resumeAt = Date.now() + (deps.workerPauseMs ?? 60_000);
+          if (!step) continue;
+        }
+        // Nobody else is left to finish the job: end this pass so its state is reviewed.
+        if (!others && !here) return;
+        await rest(deps.workerPollMs ?? RETRY_MS);
+      }
     };
 
     const watch = watchForHalt(job.id);
-    const workDone = Promise.all(workers.map(work)).then(() => '');
+    const workDone = Promise.all([
+      ...workers.map(work),
+      ...extra.map((_, index) => assist(index)),
+    ]).then(() => '');
     let reason = '';
     try {
       reason = await Promise.race([workDone, watch.halted]);

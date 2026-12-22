@@ -42,7 +42,7 @@ async function readBridge(
   route: BridgeRoute | null,
   since: string,
 ): Promise<{
-  status: ServicePage['bridges'][Engine];
+  status: ServicePage['bridges']['agy'];
   entries: Remote[];
 }> {
   if (!route) return { status: 'not configured', entries: [] };

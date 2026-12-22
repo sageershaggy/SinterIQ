@@ -40,7 +40,7 @@ export function serviceModel(value: unknown) {
     ? value
     : null;
 }
-export type Engine = 'agy' | 'codex';
+export type Engine = 'agy' | 'codex' | 'claude';
 export interface ServiceEntry {
   engine: Engine;
   started_at: string;
@@ -69,5 +69,5 @@ export interface ServiceRow extends ServiceEntry {
 }
 export interface ServicePage {
   entries: ServiceRow[];
-  bridges: Record<Engine, 'online' | 'not configured' | 'log not available yet' | 'unreachable'>;
+  bridges: Record<'agy' | 'codex', 'online' | 'not configured' | 'log not available yet' | 'unreachable'>;
 }

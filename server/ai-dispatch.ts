@@ -66,7 +66,7 @@ export interface JobToken {
   parent?: JobToken;
   signal: AbortSignal;
   /** Bulk workers own one bridge through research, judgement and repairs. */
-  engine?: 'agy' | 'codex';
+  engine?: 'agy' | 'codex' | 'claude';
   /** Set by a job that stays with Codex once Codex has finished work agy could not. */
   handover?: { done: boolean; record(): void };
   readonly cancelled: boolean;

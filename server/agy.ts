@@ -11,7 +11,7 @@ import { assertUsageModel } from './ai-cost';
 import { parseJson } from './validation';
 import { serviceCall } from './service-attempt';
 import { bridgeRequest } from './agy-http';
-import { agyBridge, codexBridge, type BridgeRoute } from './funding';
+import { agyBridge, claudeBridge, codexBridge, type BridgeRoute } from './funding';
 import { readQuota, rememberQuota } from './agy-quota';
 import { quotaView, type AgyReserve, type AgySnapshot } from '../shared/agy-quota-view';
 import { isSandboxGuidesOrigin } from './guides';
@@ -179,9 +179,12 @@ export async function generateAgy(
   const codex = codexBridge();
   // agy already failed in this job and Codex took over: do not wait for agy on every company.
   const engine = ctx.jobToken?.engine;
-  const routes = [handover?.done && codex ? null : agyBridge(), codex].filter(
-    (r): r is BridgeRoute => !!r && (!engine || r.engine === engine),
-  );
+  // The owner's computer is only ever used by the bulk workers assigned to it.
+  const routes = (
+    engine === 'claude'
+      ? [claudeBridge()]
+      : [handover?.done && codex ? null : agyBridge(), codex]
+  ).filter((r): r is BridgeRoute => !!r && (!engine || r.engine === engine));
   if (!routes.length) throw failure('unreachable');
   const call = serviceCall(ctx.projectId);
   let last: unknown;
@@ -198,7 +201,7 @@ export async function generateAgy(
         call.headers,
         attempt,
       );
-      attempt.finish('ok', result.model.replace(/^agy\/(?:codex-)?/, ''));
+      attempt.finish('ok', result.model.replace(/^agy\/(?:codex-|claude-(?=claude-))?/, ''));
       // Only an answer from Codex after agy gave up counts, so two failures change nothing.
       if (last) handover?.record();
       return result;
@@ -282,7 +285,7 @@ async function runRoute(
   const model = body.model;
   const usage = usageSchema.safeParse(body.usage).data;
   const schema = job.schema;
-  const label = agy ? 'agy/' : 'agy/codex-';
+  const label = agy ? 'agy/' : 'agy/' + route.engine + '-';
   let actual = '';
   if (
     typeof model === 'string' &&

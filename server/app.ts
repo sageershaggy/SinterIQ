@@ -1,5 +1,6 @@
 import { retryChecks, ProviderBusy } from './provider-retry';
 import { canSwitchBridge } from './agy';
+import { claudeBridge } from './funding';
 import { mailboxTestBody } from './signature';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
 import { projectSearch, missingTavily } from './project-search';
@@ -482,6 +483,8 @@ export function createApp(options: {
   haltPollMs?: number;
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
   stopGraceMs?: number;
+  workerPollMs?: number;
+  workerPauseMs?: number;
   /** Interval for the scheduled DNA refresh timer (defaults to 5 minutes). Tests shorten it. */
   dnaRefreshIntervalMs?: number;
   /** Optional wall clock override used by the sales module so tests can fix "now". */
@@ -1343,11 +1346,11 @@ export function createApp(options: {
       (entry.done.length ? ' after ' + entry.done.join(', ') : '')
     );
   }
-  function pool(limit: number, sameKey: string, atCapacity: string, deadlineMs: number) {
+  function pool(limit: number | (() => number), sameKey: string, atCapacity: string, deadlineMs: number) {
     const busy = new Set<string>();
     return async function run<T>(key: string, work: () => Promise<T>, ms = deadlineMs) {
       if (busy.has(key)) throw new HttpError(409, sameKey);
-      if (busy.size >= limit) throw new HttpError(429, atCapacity);
+      if (busy.size >= (typeof limit === 'number' ? limit : limit())) throw new HttpError(429, atCapacity);
       busy.add(key);
       const started = Date.now();
       workStages.set(key, { stage: 'start', since: started, done: [] });
@@ -1384,7 +1387,8 @@ export function createApp(options: {
    * Stop still ends a job without waiting. A lead that reaches the limit is put back once.
    */
   const single = pool(
-    3,
+    // Checks on the owner's computer come on top, so they never take a person's slot.
+    () => 3 + (claudeBridge()?.workers ?? 0),
     'Analysis is already running for this item.',
     'Three analyses are already running. Please retry when one finishes.',
     options.poolDeadlineMs ?? 15 * 60_000,
@@ -3454,6 +3458,8 @@ export function createApp(options: {
     autoRun: options.runJobs !== false,
     haltPollMs: options.haltPollMs,
     stopGraceMs: options.stopGraceMs,
+    workerPollMs: options.workerPollMs,
+    workerPauseMs: options.workerPauseMs,
   });
   qualificationJobs.install(app);
   const googlePlacesSearch: GooglePlacesSearchFn = tracePlaces(

@@ -93,7 +93,9 @@ export interface QualificationJob {
 
 export function currentChecks(job: QualificationJob) {
   const leads = job.current_leads ?? (job.current_lead ? [job.current_lead] : []);
-  return leads.length ? 'Checking ' + leads.map((lead) => lead.name).join(' and ') : '';
+  const names = leads.slice(0, 2).map((lead) => lead.name);
+  if (leads.length > 2) return 'Checking ' + names.join(', ') + ' and ' + (leads.length - 2) + ' more';
+  return names.length ? 'Checking ' + names.join(' and ') : '';
 }
 
 /** A job as the header's "Analysis running" indicator lists it, with the project it runs in. */

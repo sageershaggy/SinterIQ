@@ -1,3 +1,5 @@
+import { readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
 import type { FundingMode, ProjectAiSource } from '../shared/project-ai';
 
 export type { FundingMode, ProjectAiSource };
@@ -41,7 +43,7 @@ export function isInHouse(project: ProjectIdentity): boolean {
 }
 
 // Only the private compose service or a local test server may receive the bearer.
-export type BridgeRoute = { origin: string; token: string; engine: 'agy' | 'codex' };
+export type BridgeRoute = { origin: string; token: string; engine: 'agy' | 'codex' | 'claude' };
 function readBridge(engine: 'agy' | 'codex'): BridgeRoute | null {
   const prefix = engine === 'agy' ? 'AGY' : 'CODEX';
   const raw = process.env[prefix + '_BRIDGE_URL']?.trim();
@@ -63,6 +65,31 @@ export function agyBridge() {
 export function codexBridge() {
   return readBridge('codex');
 }
+
+export const claudeWorkerFile = 'claude-worker.json';
+/**
+ * Extra bulk-qualification capacity from the owner's own computer. scripts/claude-relay.ts runs
+ * inside this container while that computer is connected, listens on loopback only, and writes
+ * this file with a fresh token. No file means no extra capacity. Only bulk jobs use it.
+ */
+export function claudeBridge(): (BridgeRoute & { workers: number }) | null {
+  try {
+    const file = path.join(path.resolve(process.env.INNOVISTA_DATA_DIR || 'data'), claudeWorkerFile);
+    // The relay touches the file every few seconds. A stale one was left by a lost connection.
+    if (Date.now() - statSync(file).mtimeMs > 60_000) return null;
+    const { port, token, workers } = JSON.parse(readFileSync(file, 'utf8'));
+    if (
+      !Number.isInteger(port) || port < 1024 || port > 65535 ||
+      typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) ||
+      !Number.isInteger(workers) || workers < 1 || workers > maxClaudeWorkers
+    )
+      return null;
+    return { origin: 'http://127.0.0.1:' + port, token, engine: 'claude', workers };
+  } catch {
+    return null;
+  }
+}
+export const maxClaudeWorkers = 8;
 
 const warned = new Set<string>();
 export function agyGranted(project: ProjectIdentity): boolean {
