@@ -1122,6 +1122,18 @@ export const pageHelp = {
     ],
     guide: guide('Monitoring, replies, quality, and audit', 'monitoring-replies-quality-and-audit'),
   },
+  'settings:ai-service-log': {
+    title: 'AI service log',
+    short: 'Find delays and failures in agy and Codex requests.',
+    what: 'Each row shows one engine attempt. IMT keeps the latest 5,000 attempts even when a service log is unavailable. A handover shows why agy stopped and how Codex finished. Prompts and replies stay out of this log.',
+    how: [
+      'Choose a time range, engine, task or outcome to narrow the list.',
+      'Compare the median with p90, the time within which 90% of attempts finished. Failures include timeouts and cancellations.',
+      'Expand a duration to compare IMT and service timings, queue wait and response size.',
+      'Open a job to see the related request in Request history.',
+    ],
+    guide: guide('Monitoring, replies, quality, and audit', 'monitoring-replies-quality-and-audit'),
+  },
   'settings:audit': {
     title: 'Audit history & request history',
     short: 'Filter workspace audit events, sign-in records, and export Audit history CSV.',

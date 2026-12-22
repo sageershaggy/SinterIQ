@@ -9,6 +9,7 @@ import {
 } from './ai-dispatch';
 import { assertUsageModel } from './ai-cost';
 import { parseJson } from './validation';
+import { serviceCall } from './service-attempt';
 import { bridgeRequest } from './agy-http';
 import { agyBridge, codexBridge, type BridgeRoute } from './funding';
 import { readQuota, rememberQuota } from './agy-quota';
@@ -176,11 +177,25 @@ export async function generateAgy(
     tooLarge();
   const routes = [agyBridge(), codexBridge()].filter((r): r is BridgeRoute => !!r);
   if (!routes.length) throw failure('unreachable');
+  const call = serviceCall(ctx.projectId);
   let last: unknown;
   for (const route of routes) {
+    const attempt = call.attempt(db, route.engine, op, 'lease');
     try {
-      return await runRoute(route, ctx, config, options, reserve, job);
+      const result = await runRoute(
+        route,
+        ctx,
+        config,
+        options,
+        reserve,
+        job,
+        call.headers,
+        attempt,
+      );
+      attempt.finish('ok', result.model.replace(/^agy\/(?:codex-)?/, ''));
+      return result;
     } catch (error) {
+      attempt.finish(error instanceof AiUnavailable ? error.code : 'failed');
       last = error;
       // agy refused or broke: hand the same job to the Codex bridge. Never fall back to a paid key.
       // A run whose reply was lost may still have finished, so it is not retried elsewhere.
@@ -218,6 +233,8 @@ async function runRoute(
   options: GenerateOptions,
   reserve: AgyReserve,
   job: { op: string; system: string; input: unknown; schema: unknown },
+  metadata: ReturnType<typeof serviceCall>['headers'],
+  attempt: { phase: string },
 ): Promise<GenerateResult> {
   const { db } = ctx;
   const agy = route.engine === 'agy';
@@ -231,6 +248,7 @@ async function runRoute(
     ctx,
     undefined,
     route,
+    metadata,
   );
   if (ticket.status !== 200) {
     const q = agy ? rememberQuota(db, ticket.body.quota) : null;
@@ -243,7 +261,8 @@ async function runRoute(
   try {
     // The bridge allows a run 180 s, plus up to 50 s before and 50 s after it to clean up and
     // recheck sign-in and quota. Giving up sooner would hide a timeout that Codex can take over.
-    reply = await bridgeRequest('/imt/run', 300000, payload, ctx, undefined, route);
+    attempt.phase = 'run';
+    reply = await bridgeRequest('/imt/run', 300000, payload, ctx, undefined, route, metadata);
   } catch (error) {
     // The job was handed over; without a reply we cannot tell whether it ran.
     if (error instanceof AiUnavailable) ambiguous.add(error);

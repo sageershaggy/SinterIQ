@@ -1294,11 +1294,13 @@ check_bridge() {
     fail "failed to inspect mounts of $BRIDGE_CTR"
   else
     home_mount="volume:imt-$bridge_user-home:/home/$bridge_user"
+    log_mount="volume:imt-$bridge_user-logs:/var/lib/imt-logs"
+    expected=$(printf '%s\n%s\n' "$home_mount" "$log_mount" | sort -u)
     mounts=$(printf '%s\n' "$raw_mounts" | sed '/^$/d' | sort -u)
-    if [ "$mounts" = "$home_mount" ] || [ "$mounts" = "$(printf '%s\n%s\n' "$home_mount" 'tmpfs::/tmp' | sort -u)" ]; then
-      pass "$BRIDGE_CTR mounts only /home/$bridge_user and optional /tmp tmpfs"
+    if [ "$mounts" = "$expected" ] || [ "$mounts" = "$(printf '%s\n%s\n' "$expected" 'tmpfs::/tmp' | sort -u)" ]; then
+      pass "$BRIDGE_CTR mounts only private home and logs and optional /tmp tmpfs"
     else
-      fail "$BRIDGE_CTR has unexpected mounts or missing home volume (expected $home_mount and optional tmpfs::/tmp)"
+      fail "$BRIDGE_CTR has unexpected mounts or missing home volume (expected $home_mount, $log_mount and optional tmpfs::/tmp)"
     fi
   fi
 

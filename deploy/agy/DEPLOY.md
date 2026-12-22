@@ -450,7 +450,7 @@ Notes:
 
 Point `REPO_DIR` at the VPS repo mirror (default `/srv/imt-agy/repo`) and check out the exact reviewed commit/branch that contains `services/agy-bridge/` and `deploy/agy/`.
 
-> **Build context note:** `deploy/agy/Dockerfile.dockerignore` restricts the BuildKit context to `services/agy-bridge/*.ts` (excluding tests) and the three runtime files in `deploy/agy/`. Root `.dockerignore` also explicitly re-includes those three `deploy/agy/` files for the classic builder, so `docker compose ... build` works under either builder; setting `DOCKER_BUILDKIT=1` keeps the build context minimal.
+> **Build context note:** `deploy/agy/Dockerfile.dockerignore` restricts the BuildKit context to `services/agy-bridge/*.ts` (excluding tests), `shared/ai-service-log.ts` and the three runtime files in `deploy/agy/`. Root `.dockerignore` also explicitly re-includes those three `deploy/agy/` files for the classic builder, so `docker compose ... build` works under either builder; setting `DOCKER_BUILDKIT=1` keeps the build context minimal.
 
 ```sh
 # 4a. Update (or clone) the repo mirror on hostinger at the reviewed branch/commit
@@ -875,7 +875,7 @@ EOF
 
 **Who runs:** Owner / operator on `https://imt.sb.zengineeringapp.com`, plus Claude / operator running read-only verification queries on `hostinger`.
 
-> **Bridge request evidence:** `services/agy-bridge/server.ts` intentionally emits **no per-request HTTP access logs** (so credentials and payloads are never written to logs) and instead exposes per-endpoint in-memory request counters in `GET /health`: `requests.lease`, `requests.run`, and `requests.health` (counts only, reset at container start). Prove exact-request (Case A) and zero-request (Cases B & C) behavior using:
+> **Bridge request evidence:** Both bridges write one metadata-only JSON line per request to stdout. Each keeps the last 5,000 AI requests and 500 control requests under `/var/lib/imt-logs` on its own volume (`imt-agy-logs` or `imt-codex-logs`). Rebuild and recreate both services with their updated Compose files and existing credentials. Keep the login volumes. Each caller's bearer token can read its own records at `GET /logs`. Managers can compare them with IMT attempts in Settings > AI service log. The in-memory counters in `GET /health` still reset at container start. Prove exact-request (Case A) and zero-request (Cases B & C) behavior using:
 > 1. **Bridge `GET /health` per-endpoint counters (`requests.lease`, `requests.run`, `requests.health`)** recorded immediately before and after each case window (production is not wired to `imt-agy` yet in Section 9, so no other IMT stack is calling the bridge during these windows). For any project without `agy` (Cases B & C), `requests.lease` and `requests.run` **must not change** (`delta === 0` for both); `requests.health` may increment from background health polls and your snapshot calls.
 > 2. **IMT SQLite ledgers** (`ai_usage_events`, `api_usage_events`, `qualification_runs`, `dna_refresh_runs`, `qualification_charges`, `assistant_budget`, and `request_history`).
 

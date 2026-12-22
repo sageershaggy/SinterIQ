@@ -136,7 +136,7 @@ test('workspace zip covers the live schema, chunks 5,000 leads, protects spreads
   assert.match(read('whatsapp_consents.csv'), /OPT_OUT/);
   assert.doesNotMatch(
     files.join(','),
-    /sessions|request_history|inspection_payloads|unsubscribe_tokens|system_email|workspace_exports/,
+    /sessions|request_history|ai_service_attempts|inspection_payloads|unsubscribe_tokens|system_email|workspace_exports/,
   );
   assert.ok(files.every((name) => !name.includes('..')));
   assert.equal(read(files.find((n) => n.startsWith('files/'))!), 'PDF');

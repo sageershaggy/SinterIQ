@@ -1,0 +1,66 @@
+.service-log {
+  min-width: 0;
+}
+.service-log .service-filters,
+.service-log .service-summary,
+.service-log .service-auto {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+.service-log .service-filters {
+  margin: 18px 0;
+  align-items: end;
+}
+.service-log select {
+  display: block;
+  margin-top: 4px;
+}
+.service-log .service-auto input {
+  width: auto;
+}
+.service-log .service-summary {
+  background: var(--panel-2);
+  padding: 12px;
+  margin: 6px 0;
+  border-radius: var(--r-tag);
+  font-variant-numeric: tabular-nums;
+}
+.service-log .service-summary strong {
+  min-width: 5em;
+}
+.service-log .service-table {
+  overflow: auto;
+  margin: 16px 0;
+}
+.service-log table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.service-log :is(td, th) {
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  min-width: 6rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.service-log :is(td, th):nth-child(2),
+.service-log td:last-child {
+  min-width: 9rem;
+}
+.service-log small {
+  display: block;
+  color: var(--ink-2);
+  margin-top: 5px;
+}
+.service-log summary {
+  cursor: pointer;
+  white-space: nowrap;
+  color: var(--action);
+}
+.service-log details[open] {
+  min-width: 12rem;
+}

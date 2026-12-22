@@ -33,6 +33,7 @@ services:
     networks: [imt-codex-prod, imt-codex-sb]
     volumes:
       - imt-codex-home:/home/codex
+      - imt-codex-logs:/var/lib/imt-logs
     healthcheck:
       test:
         - CMD
@@ -47,6 +48,8 @@ services:
       retries: 3
       start_period: 60s
 volumes:
+  imt-codex-logs:
+    name: imt-codex-logs
   imt-codex-home:
     name: imt-codex-home
 networks:

@@ -58,6 +58,7 @@ async function folder(t: TestContext) {
 async function setup(
   t: TestContext,
   opts: {
+    logDir?: string;
     weekly?: number;
     fiveHour?: number;
     age?: number;
@@ -78,6 +79,7 @@ async function setup(
   const server = createBridge({
     tokens,
     jobs,
+    logDir: opts.logDir,
     floor: opts.floor,
     maxInputBytes: opts.maxInputBytes,
     initial: {
@@ -115,6 +117,93 @@ async function setup(
   }
   return { jobs, fake, calls, probeTimeouts, client, health, post, lease, run, queued };
 }
+
+test('logs isolate callers, persist across restart and never save input, output or exceptions', async (t) => {
+  const logDir = await folder(t);
+  const { client, lease, run, fake } = await setup(t, { logDir });
+  const lines: string[] = [];
+  t.mock.method(console, 'log', (line: string) => lines.push(line));
+  await client.get('/logs').expect(401);
+  await client.get('/logs').auth('wrong', { type: 'bearer' }).expect(401);
+  const sentinel = 'prompt-secret-sentinel';
+  const trace = '12'.repeat(16);
+  fake.run = async () => ok.replace('answer', sentinel);
+  await run((await lease()).body.lease, { system: sentinel })
+    .set('X-IMT-Trace-Id', trace)
+    .set('X-IMT-Project-Id', '8')
+    .expect(200);
+  fake.run = async () => {
+    throw new AgyTimeout('/tmp/' + sentinel + prod);
+  };
+  await run((await lease()).body.lease).expect(504);
+  const fetchLog = (token: string) =>
+    client.get('/logs?op=qualification&outcome=timeout&limit=1').auth(token, { type: 'bearer' });
+  assert.deepEqual((await fetchLog(sb)).body.entries, []);
+  const [failure] = (await fetchLog(prod)).body.entries;
+  assert.equal(failure.error_code, 'timeout');
+  assert.equal(failure.error_message, 'The time limit expired.');
+  const restarted = await setup(t, { logDir });
+  const logs = await restarted.client
+    .get('/logs?op=qualification&since=0')
+    .auth(prod, { type: 'bearer' })
+    .expect(200);
+  assert.equal(logs.body.entries.length, 4);
+  const row = logs.body.entries.find((r: { trace_id: string }) => r.trace_id === trace);
+  assert.equal(row.project_id, 8);
+  assert.equal(row.output_chars, sentinel.length);
+  assert.equal(lines.map((l) => JSON.parse(l)).filter((r) => r.phase === 'run').length, 2);
+  for (const value of [
+    lines.join(''),
+    logs.text,
+    await readFile(join(logDir, 'calls.jsonl'), 'utf8'),
+  ]) {
+    assert.ok(!value.includes(sentinel) && !value.includes(prod) && !value.includes(sb));
+  }
+});
+
+test('CLI metrics capture first output and a non-zero exit without retaining the output', async (t) => {
+  const { runCli } = await import('./cli.ts');
+  const metrics = {
+    started_at: new Date().toISOString(),
+    exit_code: null as number | null,
+    first_output_ms: null as number | null,
+  };
+  await runCli(
+    process.execPath,
+    { env: {} },
+    ['-e', "console.log('private'); process.exitCode=2"],
+    await folder(t),
+    10000,
+    undefined,
+    undefined,
+    false,
+    metrics,
+  );
+  assert.equal(metrics.exit_code, 2);
+  assert.ok(metrics.first_output_ms !== null && metrics.first_output_ms >= 0);
+  assert.doesNotMatch(JSON.stringify(metrics), /private/);
+});
+
+test('the disk ring rotates and reloads only recent requests', async (t) => {
+  const { requestLog } = await import('./request-log.ts');
+  const { ServerResponse, IncomingMessage } = await import('node:http');
+  const { Socket } = await import('node:net');
+  const dir = await folder(t);
+  const logs = requestLog('agy', dir, 3);
+  for (let i = 1; i <= 9; i++) {
+    const req = new IncomingMessage(new Socket());
+    req.headers['x-imt-project-id'] = String(i);
+    const res = new ServerResponse(req);
+    logs.start(req, res, 'production', 'run');
+    res.emit('close');
+  }
+  const restored = requestLog('agy', dir, 3);
+  assert.deepEqual(
+    restored.list('production', new URLSearchParams())?.map((r) => r.project_id),
+    [9, 8, 7],
+  );
+  assert.equal((await readFile(join(dir, 'calls.jsonl'), 'utf8')).trim().split('\n').length, 3);
+});
 
 test('locked arguments, fixed prompt and all nine model choices', () => {
   const start = [

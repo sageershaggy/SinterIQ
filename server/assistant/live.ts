@@ -6,6 +6,7 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import type { AgyConfig } from '../ai';
 import { contextOf, guardConfig, AiUnavailable } from '../ai-dispatch';
 import { checkReserve } from '../agy';
+import { serviceCall } from '../service-attempt';
 import { readQuota } from '../agy-quota';
 import type { AgyReserve } from '../../shared/agy-quota-view';
 import { assertUsageModel, recordAiUsage } from '../ai-cost';
@@ -45,6 +46,7 @@ function post(
   path: string,
   body: Json,
   timeoutMs: number,
+  call: ReturnType<typeof serviceCall>,
   signal?: AbortSignal,
 ): Promise<IncomingMessage> {
   const payload = JSON.stringify(body);
@@ -55,6 +57,7 @@ function post(
       method: 'POST',
       signal,
       headers: {
+        ...call.headers,
         Authorization: 'Bearer ' + route.token,
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(payload),
@@ -183,10 +186,14 @@ export function liveTransport(options: LiveTransportOptions) {
     return row;
   }
 
-  async function open(request: ConverseRequest): Promise<Session> {
+  async function open(
+    request: ConverseRequest,
+    call: ReturnType<typeof serviceCall>,
+  ): Promise<Session> {
     const engines = testedEngines();
     for (const { engine, model, route } of engines) {
       check(request);
+      const attempt = call.attempt(db, engine, 'assistant', 'chat_open');
       let reserveBody: { reserve: AgyReserve } | undefined;
       if (engine === 'agy') {
         // The same quota reserve the agy job route keeps (server/agy.ts runRoute): a reserved or
@@ -194,7 +201,8 @@ export function liveTransport(options: LiveTransportOptions) {
         const reserve = agyReserve();
         try {
           checkReserve(readQuota(db), reserve);
-        } catch {
+        } catch (error) {
+          attempt.finish(error instanceof AiUnavailable ? error.code : 'failed', model);
           continue;
         }
         reserveBody = { reserve };
@@ -216,11 +224,20 @@ export function liveTransport(options: LiveTransportOptions) {
             ...reserveBody,
           },
           remaining(request),
+          call,
           request.signal,
         );
         status = res.statusCode ?? 0;
         body = await readJson(res);
       } catch (error) {
+        attempt.finish(
+          request.signal?.aborted
+            ? 'cancelled'
+            : error instanceof AiFailure
+              ? error.kind
+              : 'unreachable',
+          model,
+        );
         if (request.signal?.aborted) throw new AiFailure('cancelled');
         if (error instanceof AiFailure && error.kind === 'timeout') throw error;
         // Nothing was sent to a model yet, so the next engine may take the turn.
@@ -238,20 +255,33 @@ export function liveTransport(options: LiveTransportOptions) {
         // A different engine or model than the one that passed the questions: refuse it.
         await closeSession(opened);
       }
+      attempt.finish(body.error, model);
     }
     throw liveUnavailable();
   }
 
   async function closeSession(target: Session) {
     try {
-      const res = await post(target.route, '/imt/chat/close', { session: target.id, turn }, 3000);
+      const res = await post(
+        target.route,
+        '/imt/chat/close',
+        { session: target.id, turn },
+        3000,
+        serviceCall(projectId),
+      );
       res.resume();
     } catch {
       // The bridge also closes idle sessions after 90 s.
     }
   }
   function cancelSession(target: Session) {
-    void post(target.route, '/imt/chat/cancel', { session: target.id, turn }, 3000)
+    void post(
+      target.route,
+      '/imt/chat/cancel',
+      { session: target.id, turn },
+      3000,
+      serviceCall(projectId),
+    )
       .then((res) => res.resume())
       .catch(() => {});
   }
@@ -286,6 +316,8 @@ export function liveTransport(options: LiveTransportOptions) {
     current: Session,
     request: ConverseRequest,
     stream: boolean,
+    call: ReturnType<typeof serviceCall>,
+    diagnostics: { failure?: unknown },
   ): Promise<{ reply: ConverseReply; usageModel: string | null }> {
     const messages = stepMessages(request);
     const final = !request.tools.length;
@@ -331,10 +363,12 @@ export function liveTransport(options: LiveTransportOptions) {
           ...(final && { final: true }),
         },
         remaining(request),
+        call,
         controller.signal,
       );
       if (res.statusCode !== 200) {
         const body = await readJson(res).catch(() => ({}) as Json);
+        diagnostics.failure = body.error;
         throw stepFailure(body.error);
       }
       let buffer = '';
@@ -395,6 +429,7 @@ export function liveTransport(options: LiveTransportOptions) {
               pending = null;
               return { reply: { content: event.text, tool_calls: [], usage }, usageModel };
             case 'error':
+              diagnostics.failure = event.code;
               throw stepFailure(event.code);
             default:
               throw new AiFailure('reply', true);
@@ -462,9 +497,10 @@ export function liveTransport(options: LiveTransportOptions) {
         return { request, id, now };
       })
       .immediate();
+    const call = serviceCall(projectId);
     let current: Session;
     try {
-      current = session ?? (session = await open(request));
+      current = session ?? (session = await open(request, call));
     } catch (error) {
       // No model work happened: release the reservation.
       settle(db, id, 0);
@@ -493,13 +529,20 @@ export function liveTransport(options: LiveTransportOptions) {
     }
     let usage: ConverseReply['usage'] = null;
     let usageModel: string | null = null;
+    const attempt = call.attempt(db, current.engine, 'assistant', 'chat_step');
+    const diagnostics: { failure?: unknown } = {};
     try {
-      const result = await step(current, request, !prepare);
+      const result = await step(current, request, !prepare, call, diagnostics);
+      attempt.finish('ok', current.model);
       usage = result.reply.usage;
       usageModel = result.usageModel;
       sent = request.messages.length;
       return result.reply;
     } catch (error) {
+      attempt.finish(
+        diagnostics.failure ?? (error instanceof AiFailure ? error.kind : 'failed'),
+        current.model,
+      );
       if (error instanceof AiFailure) usage = error.usage;
       throw error;
     } finally {

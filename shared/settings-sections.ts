@@ -75,6 +75,7 @@ export const settingsGroups = [
       item('ai-provider', 'AI provider', 'models by task api key openai gemini openrouter'),
       item('assistant', 'Assistant', 'chat budget limits'),
       item('assistant-quality', 'Assistant quality', 'feedback ratings evaluation metrics'),
+      item('ai-service-log', 'AI service log', 'agy codex timeouts requests failures', 'manager-self'),
       item('ai-cost', 'AI cost', 'planner prices pricing tokens usage estimates'),
       item('jev', 'Jev', 'fast decisions openrouter triage'),
     ],

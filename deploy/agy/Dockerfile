@@ -21,6 +21,7 @@ RUN chmod 755 /opt/agy/entrypoint.sh
 # Use the same login and restricted environment for interactive docker exec agy commands.
 RUN ln -s /opt/agy/entrypoint.sh /usr/local/bin/agy
 WORKDIR /app
+COPY shared/ai-service-log.ts /shared/ai-service-log.ts
 COPY services/agy-bridge/*.ts ./
 RUN rm -f /app/*.test.ts
 ENTRYPOINT ["/usr/bin/tini", "--", "/opt/agy/entrypoint.sh"]

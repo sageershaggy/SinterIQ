@@ -1,4 +1,5 @@
 **
+!shared/ai-service-log.ts
 !services/agy-bridge/*.ts
 services/agy-bridge/*.test.ts
 !deploy/agy/entrypoint.sh

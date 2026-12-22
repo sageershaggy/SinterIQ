@@ -235,6 +235,7 @@ import {
   traceSearch,
 } from './operations';
 import { installInspection, eraseInspection } from './inspection';
+import { installServiceLog } from './ai-service-log';
 import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
 import { installDiscovery } from './discovery';
 import { installLeadFilters, enteredSql, leadOrder, leadSummary } from './lead-filters';
@@ -653,6 +654,7 @@ export function createApp(options: {
   installExtensionStatus(app, db, origin, clock);
   installWorkspaceProfile(app, db);
   installAgyQuota(app, db);
+  installServiceLog(app, db);
   requestTelemetry.install(app, () => {
     const prices = getAiPriceTable(db);
     return (model, input, output) => computeCostMicros(input, output, model, prices);
