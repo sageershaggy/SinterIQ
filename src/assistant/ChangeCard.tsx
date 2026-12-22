@@ -13,6 +13,7 @@ const VideoEmailComposer = lazy(async () => ({
 }));
 import { UndoButton } from './UndoButton';
 import type { Action } from './ActionCard';
+import { NBA_REFRESH_EVENT } from '../../shared/nba';
 
 export function composerDraft(request: { subject: string; body: string; reply_id?: number }) {
   return {
@@ -55,6 +56,8 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         { method: 'POST', body: json(fields) },
       );
       setSaved(result);
+      if (result.status === 'done' || result.status === 'undone')
+        window.dispatchEvent(new Event(NBA_REFRESH_EVENT));
       if (result.status === 'undone') onChanged();
       if (result.status === 'done') {
         if (r.kind !== 'draft') onChanged();

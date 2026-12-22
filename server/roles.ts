@@ -280,6 +280,8 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'POST', path: '/assistant/actions/:id/cancel', pattern: /^\/assistant\/actions\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/cancel$/i },
   { method: 'GET', path: '/assistant/brief', pattern: /^\/assistant\/brief$/i },
   { method: 'GET', path: '/assistant/suggestions', pattern: /^\/assistant\/suggestions$/i },
+  { method: 'GET', path: '/nba', pattern: /^\/nba$/i },
+  { method: 'POST', path: '/nba/dismiss', pattern: /^\/nba\/dismiss$/i },
   { method: 'GET', path: '/assistant/status', pattern: /^\/assistant\/status$/i },
   { method: 'GET', path: '/assistant/threads', pattern: /^\/assistant\/threads$/i },
   { method: 'GET', path: '/assistant/threads/:id', pattern: threadPath },
