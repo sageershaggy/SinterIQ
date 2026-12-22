@@ -567,6 +567,8 @@ export const catalogue: readonly Entry[] = [
     // Next best action box: read and Not now for the viewer only. Never an engine tool.
     ['GET', project + '/nba', all, 'private', 'never', 'read', 'forbidden'],
     ['POST', project + '/nba/dismiss', all, 'private', 'never', 'write', 'forbidden'],
+    ['GET', project + '/nba/settings', manager, 'project', 'never', 'read', 'forbidden'],
+    ['PUT', project + '/nba/settings', manager, 'project', 'never', 'admin', 'forbidden'],
     ['GET', project + '/assistant/threads', all, 'private', 'never', 'read'],
     ['GET', project + '/assistant/threads/:id', all, 'private', 'never', 'read'],
     ['DELETE', project + '/assistant/threads/:id', all, 'private', 'never', 'delete'],

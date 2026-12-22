@@ -123,3 +123,30 @@ test('10. stale items are cleared on 404 or 409 and when the record changes', as
     assert.equal(cleared.error, 'Gone');
   }
 });
+
+test('2. the project AI settings offer the daily ranking limit with its info tip', async () => {
+  const hooks = registerHooks({
+    load(url, ctx, next) {
+      if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+      return next(url, ctx);
+    },
+  });
+  const { NbaLimitSettingView } = await import('../src/NbaLimitSettings');
+  hooks.deregister();
+  const html = renderToStaticMarkup(
+    createElement(NbaLimitSettingView, {
+      value: '0',
+      usedToday: 3,
+      disabled: false,
+      saving: false,
+      error: '',
+      onChange: () => {},
+      onSave: () => {},
+    }),
+  );
+  assert.match(html, /name="nba_daily_limit"/);
+  assert.match(html, /max="5000"/);
+  assert.match(html, /0 shows the rules order only/);
+  assert.match(html, /Used today: 3/);
+  assert.ok(actionHelp['project.nba_daily_limit']);
+});

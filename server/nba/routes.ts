@@ -6,11 +6,15 @@ import { canReach, getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
 import { candidatesFor } from './candidates';
 import { dismiss, readRanking } from './rank';
+import { readDailyLimit, saveDailyLimit, usedToday } from './queue';
+import { adminOnly } from '../auth';
+import { audit } from '../database';
 
 const recordQuery = z.discriminatedUnion('type', [
   z.object({ type: z.enum(['company', 'sales_lead']), id: z.coerce.number().int().positive() }),
   z.object({ type: z.literal('page'), view: z.literal('today') }),
 ]);
+const settingsBody = z.object({ daily_limit: z.number().int().min(0).max(5000) }).strict();
 const dismissBody = z
   .object({
     type: z.enum(['company', 'sales_lead', 'page']),
@@ -59,6 +63,32 @@ export function installNba(app: Express, deps: { db: DB; clock: () => number }) 
          ON CONFLICT(project_id,account_id,record_id) DO UPDATE SET viewed_at=excluded.viewed_at`,
       ).run(project.id, req.user.id, record.id, new Date(now).toISOString());
     res.set('Cache-Control', 'no-store').json(reading);
+  });
+
+  // Manager-only: this project's daily ranking allowance. 0 means rules only.
+  app.get('/api/projects/:projectId/nba/settings', adminOnly, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const day = new Date(clock()).toISOString().slice(0, 10);
+    res.set('Cache-Control', 'no-store').json({
+      daily_limit: readDailyLimit(db, project.id),
+      used_today: usedToday(db, project.id, day),
+    });
+  });
+  app.put('/api/projects/:projectId/nba/settings', adminOnly, (req, res) => {
+    const { project } = access(db, req);
+    const parsed = settingsBody.safeParse(req.body);
+    if (!parsed.success) throw new HttpError(400, 'Choose a daily limit from 0 to 5000.');
+    saveDailyLimit(db, project.id, parsed.data.daily_limit);
+    audit(
+      db,
+      project.id,
+      req.user.name,
+      'nba.daily_limit',
+      'Next action daily limit ' + parsed.data.daily_limit,
+      req.user.id,
+    );
+    const day = new Date(clock()).toISOString().slice(0, 10);
+    res.json({ daily_limit: parsed.data.daily_limit, used_today: usedToday(db, project.id, day) });
   });
 
   app.post('/api/projects/:projectId/nba/dismiss', (req, res) => {

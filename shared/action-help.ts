@@ -33,6 +33,7 @@ export const actionHelp = {
   'project.ai_test': 'Uses AI. Test the saved key with its provider.',
   'project.ai_assistant_switch': 'Allow Assistant chat on this client project using its own tested API key and token budget.',
   'project.ai_assistant_members': 'Choose who can use the Assistant in this project. Managers always have access.',
+  'project.nba_daily_limit': 'How many times a day AI may order the Next action for this project. 0 shows the rules order only and uses no AI.',
   'project.archive': 'Hide this project from default lists and switch it to read-only. You can restore it later.',
   'project.restore': 'Make this archived project active and editable again.',
   'project.delete': 'Permanently remove this project and its records after saving a database backup.',

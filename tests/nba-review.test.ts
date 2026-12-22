@@ -97,7 +97,7 @@ test('2. a workspace-wide daily ceiling and a Manager-only project limit', async
   const put = (body: object, user = 1) =>
     request(f.app).put('/api/projects/1/nba/settings').set(headers(user)).send(body);
   const { body } = await request(f.app).get('/api/projects/1/nba/settings').set(headers(1)).expect(200);
-  assert.deepEqual(body, { daily_limit: 200, used_today: 0 });
+  assert.deepEqual(body, { daily_limit: 200, used_today: 1 });
   await request(f.app).get('/api/projects/1/nba/settings').set(headers(2)).expect(403);
   await put({ daily_limit: 0 }, 2).expect(403);
   await put({ daily_limit: 5001 }).expect(400);

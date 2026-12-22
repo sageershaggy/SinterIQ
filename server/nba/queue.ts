@@ -55,22 +55,64 @@ export function recordVersion(db: DB, projectId: number, recordId: number): numb
   );
 }
 
-/** Atomically reserves one ranking from the project's daily budget. 0 means rules only. */
-export function reserveRanking(db: DB, projectId: number, day: string, limit: number): boolean {
+/** nba_usage row that counts the whole workspace (project ids start at 1). */
+const WORKSPACE = 0;
+export const DEFAULT_WORKSPACE_LIMIT = 1000;
+export const MAX_WORKSPACE_LIMIT = 20000;
+const workspaceKey = 'nba_workspace_daily_limit';
+
+/**
+ * Atomically reserves one ranking from both the project's and the workspace's daily budget,
+ * in one immediate transaction. Either limit at 0 means rules only.
+ */
+export function reserveRanking(
+  db: DB,
+  projectId: number,
+  day: string,
+  limit: number,
+  workspaceLimit = readWorkspaceLimit(db),
+): boolean {
   if (!Number.isSafeInteger(limit) || limit <= 0) return false;
+  if (!Number.isSafeInteger(workspaceLimit) || workspaceLimit <= 0) return false;
   return db
     .transaction(() => {
-      db.prepare('INSERT OR IGNORE INTO nba_usage(project_id,day,used) VALUES(?,?,0)').run(
-        projectId,
-        day,
-      );
-      return (
-        db
-          .prepare('UPDATE nba_usage SET used=used+1 WHERE project_id=? AND day=? AND used<?')
-          .run(projectId, day, limit).changes === 1
-      );
+      const row = db.prepare('INSERT OR IGNORE INTO nba_usage(project_id,day,used) VALUES(?,?,0)');
+      row.run(projectId, day);
+      row.run(WORKSPACE, day);
+      const used = (id: number) =>
+        db.prepare('SELECT used FROM nba_usage WHERE project_id=? AND day=?').pluck().get(id, day) as number;
+      if (used(WORKSPACE) >= workspaceLimit || used(projectId) >= limit) return false;
+      const take = db.prepare('UPDATE nba_usage SET used=used+1 WHERE project_id=? AND day=?');
+      take.run(projectId, day);
+      take.run(WORKSPACE, day);
+      return true;
     })
     .immediate();
+}
+
+export function usedToday(db: DB, projectId: number, day: string): number {
+  return (
+    (db
+      .prepare('SELECT used FROM nba_usage WHERE project_id=? AND day=?')
+      .pluck()
+      .get(projectId, day) as number | undefined) ?? 0
+  );
+}
+
+export function readWorkspaceLimit(db: DB): number {
+  const raw = db.prepare('SELECT value FROM settings WHERE key=?').pluck().get(workspaceKey);
+  const n = Number(raw);
+  return raw !== undefined && Number.isSafeInteger(n) && n >= 0 && n <= MAX_WORKSPACE_LIMIT
+    ? n
+    : DEFAULT_WORKSPACE_LIMIT;
+}
+
+export function saveWorkspaceLimit(db: DB, limit: number) {
+  if (!Number.isSafeInteger(limit) || limit < 0 || limit > MAX_WORKSPACE_LIMIT)
+    throw new HttpError(400, `Choose a workspace daily limit from 0 to ${MAX_WORKSPACE_LIMIT}.`);
+  db.prepare(
+    'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+  ).run(workspaceKey, String(limit));
 }
 
 export function readDailyLimit(db: DB, projectId: number): number {
