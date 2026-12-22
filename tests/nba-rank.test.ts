@@ -100,7 +100,7 @@ test('invented candidate id is dropped', async (t) => {
   const bad = stubEngine(() => ({ order: ['made_up'] }));
   await rankRecord({ db: f.db, clock: () => at, engine: bad.engine }, 1, 5);
   assert.equal(f.db.prepare('SELECT count(*) FROM nba_rankings').pluck().get(), 0);
-  const reading = readRanking(f.db, f.project(), f.viewer(2), { type: 'company', id: 5 }, at);
+  const reading = readRanking(f.db, f.project(), f.viewer(2), { type: 'company', id: 5 }, at, { eligible: true });
   assert.equal(reading.source, 'rules');
 });
 
@@ -112,7 +112,7 @@ test('overdue stays first even if the engine ranks it last', async (t) => {
     facts: { details: ['missing_fields'], check: ['check_age_days'] },
   }));
   await rankRecord({ db: f.db, clock: () => at, engine }, 1, 5);
-  const reading = readRanking(f.db, f.project(), f.viewer(2), { type: 'company', id: 5 }, at);
+  const reading = readRanking(f.db, f.project(), f.viewer(2), { type: 'company', id: 5 }, at, { eligible: true, chat: true });
   assert.equal(reading.source, 'ai');
   assert.ok(reading.ranked_at);
   assert.equal(reading.next?.id, 'overdue');
@@ -131,19 +131,22 @@ test('saved ranking is re-checked for the viewer', async (t) => {
   const { engine } = stubEngine(() => ({ order: ['details', 'check'], facts: {} }));
   await rankRecord({ db: f.db, clock: () => at, engine }, 1, 5);
   const record = { type: 'company' as const, id: 5 };
-  assert.equal(readRanking(f.db, f.project(), f.viewer(2), record, at).source, 'ai');
+  assert.equal(readRanking(f.db, f.project(), f.viewer(2), record, at, { eligible: true }).source, 'ai');
   // Reassigned to the Manager after ranking: the old owner sees their own rules, not the
   // saved order.
   f.db.prepare('UPDATE leads SET assigned_to=1 WHERE id=5').run();
-  const reading = readRanking(f.db, f.project(), f.viewer(2), record, at);
+  const reading = readRanking(f.db, f.project(), f.viewer(2), record, at, { eligible: true });
   assert.equal(reading.source, 'rules');
   assert.ok(![reading.next, ...reading.also].some((i) => i?.id === 'check'));
   // Losing project access drops it too; and a removed project member cannot read at all
   // through the route (see nba-routes).
   f.db.prepare('UPDATE leads SET assigned_to=2 WHERE id=5').run();
-  assert.equal(readRanking(f.db, f.project(), f.viewer(2), record, at).source, 'ai');
+  // Moving it back is a change too, so the old order stays unused until it is ranked again.
+  assert.equal(readRanking(f.db, f.project(), f.viewer(2), record, at, { eligible: true }).source, 'rules');
+  await rankRecord({ db: f.db, clock: () => at, engine }, 1, 5);
+  assert.equal(readRanking(f.db, f.project(), f.viewer(2), record, at, { eligible: true }).source, 'ai');
   f.db.prepare('DELETE FROM project_members WHERE project_id=1 AND account_id=2').run();
-  assert.equal(readRanking(f.db, f.project(), f.viewer(2), record, at).source, 'rules');
+  assert.equal(readRanking(f.db, f.project(), f.viewer(2), record, at, { eligible: true }).source, 'rules');
 });
 
 test('late result is discarded', async (t) => {
@@ -231,7 +234,7 @@ test('client project without Assistant gets rules and never calls the engine', a
   assert.equal(await rankRecord({ db: f.db, clock: () => at, engine: engineFor }, 1, 5), 0);
   assert.equal(calls.length, 0);
   assert.equal(
-    readRanking(f.db, f.project(), f.viewer(2), { type: 'company', id: 5 }, at).source,
+    readRanking(f.db, f.project(), f.viewer(2), { type: 'company', id: 5 }, at, { eligible: true }).source,
     'rules',
   );
   assert.equal(f.db.prepare('SELECT count(*) FROM nba_usage').pluck().get(), 0);

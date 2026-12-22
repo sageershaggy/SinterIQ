@@ -85,6 +85,10 @@ import { createSendLater } from './send-later';
 import { resolveNbaEngine } from './nba/rank';
 import { startNbaWorker } from './nba/worker';
 import { installNba } from './nba/routes';
+import { readDailyLimit, readWorkspaceLimit } from './nba/queue';
+import { assistantReady } from './assistant/settings';
+import { assistantAllowed } from './assistant/access';
+import type { Role } from '../shared/roles';
 import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
@@ -1045,7 +1049,48 @@ export function createApp(options: {
   installEmailReports(app, { db, getProject });
   installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
-  installNba(app, { db, clock });
+  // Assistant chat configs, shared by chat and the Next box (which offers chat prompts only when chat is ready).
+  const assistantConfigFor = (id: number | undefined) => {
+      const config =
+        id === undefined
+          ? (options.assistantConfig?.() ?? aiConfigForTask(db, secrets, 'assistant'))
+          : availableConfig(
+              db,
+              secrets,
+              'assistant',
+              id,
+              'assistant',
+              undefined,
+              options.assistantConfig,
+            );
+      // The agy route never reaches a key: it chats on the live engines (liveConfig) instead.
+      return config?.provider === 'agy' ? null : config;
+    };
+  const assistantLiveConfig = (id: number) => {
+      const result = resolveProjectAi(db, secrets, 'assistant', id, 'assistant');
+      return result.ok && result.route.kind === 'agy' ? result.route.config : null;
+    };
+  const chatReady = (projectId: number, user: { id: number; role: Role }) => {
+    if (!assistantAllowed(db, projectId, user)) return false;
+    try {
+      return assistantReady(
+        db,
+        assistantLiveConfig(projectId) ?? assistantConfigFor(projectId),
+        projectId,
+      ).ready;
+    } catch {
+      return false;
+    }
+  };
+  const nbaEngine = (id: number) => resolveNbaEngine(db, secrets, callAi, id, clock);
+  installNba(app, {
+    db,
+    clock,
+    // A saved AI order shows only while that project could still be ranked.
+    eligible: (id) =>
+      readDailyLimit(db, id) > 0 && readWorkspaceLimit(db) > 0 && nbaEngine(id) !== null,
+    chat: chatReady,
+  });
   const assistant = installAssistant(app, {
     discovery: () => discovery,
     fetchWebsite: readWebsite,
@@ -1066,26 +1111,8 @@ export function createApp(options: {
     }),
     funnels: { getFunnel, previewEnrollment },
     db,
-    getConfig: (id) => {
-      const config =
-        id === undefined
-          ? (options.assistantConfig?.() ?? aiConfigForTask(db, secrets, 'assistant'))
-          : availableConfig(
-              db,
-              secrets,
-              'assistant',
-              id,
-              'assistant',
-              undefined,
-              options.assistantConfig,
-            );
-      // The agy route never reaches a key: it chats on the live engines (liveConfig) instead.
-      return config?.provider === 'agy' ? null : config;
-    },
-    liveConfig: (id) => {
-      const result = resolveProjectAi(db, secrets, 'assistant', id, 'assistant');
-      return result.ok && result.route.kind === 'agy' ? result.route.config : null;
-    },
+    getConfig: (id) => assistantConfigFor(id),
+    liveConfig: (id) => assistantLiveConfig(id),
     // Fill details on an agy project: the same agy job route (agy, then Codex) as lead research.
     agyJob: (id, actor) => {
       const result = resolveProjectAi(db, secrets, 'qualification', id, 'research');
@@ -4382,7 +4409,7 @@ export function createApp(options: {
     sendLaterTimer.unref?.();
     // Next best action: rank changed companies on the project's own route (agy/Codex for
     // in-house agy projects, the client's key with Assistant on), else rules only.
-    startNbaWorker({ db, clock, engine: (id) => resolveNbaEngine(db, secrets, callAi, id, clock) });
+    startNbaWorker({ db, clock, engine: nbaEngine });
   }
   return {
     app,

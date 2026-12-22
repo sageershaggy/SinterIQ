@@ -100,6 +100,7 @@ export function installNbaSchema(db: DB) {
       record_id INTEGER NOT NULL,
       candidate_id TEXT NOT NULL,
       until TEXT NOT NULL,
+      access_key TEXT NOT NULL DEFAULT '',
       PRIMARY KEY(project_id, account_id, record_type, record_id, candidate_id)
     );
     CREATE TABLE IF NOT EXISTS nba_usage (
@@ -120,6 +121,13 @@ export function installNbaSchema(db: DB) {
       PRIMARY KEY(project_id, account_id, record_id)
     );
   `);
+  // Not now is kept per permission key (an older copy of the table lacks it).
+  if (
+    !db
+      .prepare("SELECT 1 FROM pragma_table_info('nba_dismissed') WHERE name='access_key'")
+      .get()
+  )
+    db.exec("ALTER TABLE nba_dismissed ADD COLUMN access_key TEXT NOT NULL DEFAULT ''");
   for (const s of sources) {
     const exists = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")

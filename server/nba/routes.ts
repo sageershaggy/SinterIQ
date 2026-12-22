@@ -9,6 +9,7 @@ import { dismiss, readRanking } from './rank';
 import { readDailyLimit, saveDailyLimit, usedToday } from './queue';
 import { adminOnly } from '../auth';
 import { audit } from '../database';
+import type { Role } from '../../shared/roles';
 
 const recordQuery = z.discriminatedUnion('type', [
   z.object({ type: z.enum(['company', 'sales_lead']), id: z.coerce.number().int().positive() }),
@@ -45,7 +46,17 @@ function parseRecord(input: unknown): NbaRecord {
  * Next best action box. Rules decide what is offered, for the viewer, on every read; a saved
  * AI order only reorders those. Never an engine tool (catalogue: forbidden).
  */
-export function installNba(app: Express, deps: { db: DB; clock: () => number }) {
+export function installNba(
+  app: Express,
+  deps: {
+    db: DB;
+    clock: () => number;
+    /** True while the project could still be ranked (route and daily budget left). */
+    eligible?: (projectId: number) => boolean;
+    /** True when Assistant chat is ready for this person on this project. */
+    chat?: (projectId: number, user: { id: number; role: Role }) => boolean;
+  },
+) {
   const { db, clock } = deps;
   app.get('/api/projects/:projectId/nba', (req, res) => {
     const { project, viewer } = access(db, req);
@@ -55,6 +66,8 @@ export function installNba(app: Express, deps: { db: DB; clock: () => number }) 
     const reading = readRanking(db, project, viewer, record, now, {
       zone: tz,
       viewing: !!req.viewAs,
+      eligible: deps.eligible?.(project.id) ?? false,
+      chat: !req.viewAs && (deps.chat?.(project.id, req.user) ?? false),
     });
     // A Manager who opens a company is ranked for it on its next change (seven days).
     if (record.type !== 'page' && req.user.role === 'admin' && !req.viewAs)

@@ -221,11 +221,37 @@ export function accessKey(db: DB, projectId: number, viewer: Viewer, leadId: num
   const relation = (id: number | null | undefined) =>
     id === undefined || id === null ? 'none' : id === viewer.id ? 'me' : 'other';
   return JSON.stringify([
-    viewer.role,
-    canReach(db, viewer, projectId),
+    ...basis(db, projectId, viewer),
     relation(row?.owner),
     row?.handoff ? relation(row.sales_owner) : 'no_handoff',
   ]);
+}
+
+// Role, project access, the published training version and the project's AI settings: a
+// change to any of them invalidates saved rankings and Not now choices.
+function basis(db: DB, projectId: number, viewer: Viewer) {
+  const project = db
+    .prepare(
+      `SELECT p.active_version, p.trained_revision, s.revision ai_revision
+       FROM projects p LEFT JOIN project_ai_settings s ON s.project_id=p.id WHERE p.id=?`,
+    )
+    .get(projectId) as
+    | { active_version: number | null; trained_revision: number | null; ai_revision: number | null }
+    | undefined;
+  return [
+    viewer.role,
+    canReach(db, viewer, projectId),
+    project?.active_version ?? null,
+    project?.trained_revision ?? null,
+    project?.ai_revision ?? null,
+  ];
+}
+
+/** The permission key for any NBA record (a company, its Sales lead view, or Today). */
+export function permissionKey(db: DB, projectId: number, viewer: Viewer, record: NbaRecord) {
+  return record.type === 'page'
+    ? JSON.stringify(basis(db, projectId, viewer))
+    : accessKey(db, projectId, viewer, record.id);
 }
 
 /** Saves only if nothing changed on the record since the ranking started (version check). */
@@ -279,8 +305,8 @@ export function dismiss(
 ) {
   const [type, id] = storageKey(record);
   db.prepare(
-    `INSERT INTO nba_dismissed(project_id,account_id,record_type,record_id,candidate_id,until) VALUES(?,?,?,?,?,?)
-     ON CONFLICT(project_id,account_id,record_type,record_id,candidate_id) DO UPDATE SET until=excluded.until`,
+    `INSERT INTO nba_dismissed(project_id,account_id,record_type,record_id,candidate_id,until,access_key) VALUES(?,?,?,?,?,?,?)
+     ON CONFLICT(project_id,account_id,record_type,record_id,candidate_id) DO UPDATE SET until=excluded.until,access_key=excluded.access_key`,
   ).run(
     projectId,
     viewer.id,
@@ -288,6 +314,7 @@ export function dismiss(
     id,
     candidateId,
     new Date(now + DISMISS_DAYS * dayMs).toISOString(),
+    permissionKey(db, projectId, viewer, record),
   );
 }
 
@@ -302,8 +329,10 @@ function item(candidate: NbaCandidate, keys?: FactKey[]): NbaItem {
 
 /**
  * Recomputes the viewer's own candidates on every read (so time rules such as overdue fire
- * without any change), drops Not now, and applies a saved AI order only if it was made under
- * the same permissions and only to ids still present. Overdue and due work stays ahead of it.
+ * without any change) and drops Not now made under the same permissions. A saved AI order is
+ * applied only while the record version, the permissions and engine eligibility (`eligible`:
+ * a route and budget left) all still hold, and only to ids still present. Overdue and due work
+ * stays ahead of it. Chat prompts are offered only when `chat` says chat is available.
  */
 export function readRanking(
   db: DB,
@@ -311,32 +340,44 @@ export function readRanking(
   viewer: Viewer,
   record: NbaRecord,
   now: number,
-  options: { zone?: string; viewing?: boolean } = {},
+  options: { zone?: string; viewing?: boolean; eligible?: boolean; chat?: boolean } = {},
 ): NbaReading {
   const [type, id] = storageKey(record);
+  const key = permissionKey(db, project.id, viewer, record);
   const hidden = new Set(
     db
       .prepare(
-        'SELECT candidate_id FROM nba_dismissed WHERE project_id=? AND account_id=? AND record_type=? AND record_id=? AND until>?',
+        'SELECT candidate_id FROM nba_dismissed WHERE project_id=? AND account_id=? AND record_type=? AND record_id=? AND until>? AND access_key=?',
       )
       .pluck()
-      .all(project.id, viewer.id, type, id, new Date(now).toISOString()) as string[],
+      .all(project.id, viewer.id, type, id, new Date(now).toISOString(), key) as string[],
   );
+  const chat = !!options.chat && !options.viewing;
   const candidates = candidatesFor(db, project, viewer, record, now, options.zone).filter(
-    (c) => !hidden.has(c.id) && !(options.viewing && c.action.kind === 'ask'),
+    (c) => !hidden.has(c.id) && (chat || c.action.kind !== 'ask'),
   );
   let source: NbaReading['source'] = 'rules';
   let rankedAt: string | null = null;
   let items = candidates.map((c) => item(c));
-  if (type === 'company') {
+  if (type === 'company' && options.eligible) {
     const saved = db
       .prepare(
-        'SELECT access_key,order_json,facts_json,created_at FROM nba_rankings WHERE project_id=? AND account_id=? AND record_type=? AND record_id=?',
+        'SELECT version,access_key,order_json,facts_json,created_at FROM nba_rankings WHERE project_id=? AND account_id=? AND record_type=? AND record_id=?',
       )
       .get(project.id, viewer.id, type, id) as
-      | { access_key: string; order_json: string; facts_json: string; created_at: string }
+      | {
+          version: number;
+          access_key: string;
+          order_json: string;
+          facts_json: string;
+          created_at: string;
+        }
       | undefined;
-    if (saved && saved.access_key === accessKey(db, project.id, viewer, id)) {
+    if (
+      saved &&
+      saved.version === recordVersion(db, project.id, id) &&
+      saved.access_key === key
+    ) {
       const order = (JSON.parse(saved.order_json) as string[]).filter((x) =>
         candidates.some((c) => c.id === x),
       );
