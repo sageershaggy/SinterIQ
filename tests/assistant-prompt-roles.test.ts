@@ -15,6 +15,11 @@ test('each role is told what it can really prepare', () => {
     assert.doesNotMatch(prompt(role), /propose_campaign_draft/);
   for (const role of ['admin', 'researcher', 'sales'] as const)
     assert.match(prompt(role), /end with the confirm_sentence/);
+  for (const role of ['sales', 'admin'] as const)
+    assert.match(prompt(role), /For Today or later prepare it/);
+  for (const role of ['sales', 'researcher'] as const)
+    assert.match(prompt(role), /only their own tasks/);
+  assert.doesNotMatch(prompt('admin'), /only their own tasks/);
   assert.match(prompt('researcher'), /cannot book Sales calls/);
   assert.doesNotMatch(prompt('researcher'), /propose_sales_call_result/);
 });

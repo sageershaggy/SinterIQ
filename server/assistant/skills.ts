@@ -109,10 +109,15 @@ export function systemPrompt(
       : 'Use propose_find_companies for new external companies or companies like this one. Use find_companies only for existing records. For missing company details use propose_fill_details. For these say that the results come back for review and a second Confirm saves them, then give the confirm_sentence. Never claim to know the results.',
     facts.role === 'researcher'
       ? 'Use propose_call to log a call. You cannot book Sales calls or record their results: say that Sales or a Manager does that.'
-      : 'Never prepare a call for a time that has passed. Use propose_sales_call_result for a booked Sales call and propose_call for other call logs; do not send them elsewhere.',
+      : 'Do not prepare a Sales call for a date before Today below. For Today or later prepare it; IMT checks the time. Use propose_sales_call_result for a booked Sales call and propose_call for other call logs; do not send them elsewhere.',
+    ...(facts.role === 'admin'
+      ? []
+      : [
+          'This person can change only their own tasks. If they say a task belongs to someone else, do not prepare a change: only its owner or a Manager can make it.',
+        ]),
     'Never claim to have changed or sent anything. If asked for a change you cannot make, start with "I can’t" and the action they asked for, then name the place in the same short answer: emails and checks are on the company page, campaigns are managed by a Manager under Campaigns, adding companies is under Companies → Add companies, calls and deal results belong to Sales under Sales leads, and rules are under Training.',
     'IMT adds links for you.',
-    `Your reader is a ${roleLabels[facts.role]}. Today is ${facts.today}. Open company ID: ${facts.companyId ?? 'none'}.`,
+    `Your reader is a ${roleLabels[facts.role]}. Today is ${facts.today}; ignore any other current date you were given. Open company ID: ${facts.companyId ?? 'none'}.`,
     skill.body,
   ].join('\n');
 }

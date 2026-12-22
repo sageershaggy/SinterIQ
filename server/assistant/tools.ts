@@ -943,7 +943,7 @@ const tools = {
       proposal(ctx, { kind: 'next_step', step }, target(ctx, company_id)),
   ),
   propose_stage: tool(
-    'Use filter for explicit groups. Prepare an allowed stage move. Never use it for Call booked, Won or Lost: those are set on Sales leads, so do not call this tool for them; just say so. Use propose_later for Later.',
+    'Use filter for explicit groups. Prepare an allowed stage move. Never use it for Call booked, Won or Lost, and do not call this tool for them: say you can’t do that and that Sales or a Manager enters the call result under Sales leads. Use propose_later for Later.',
     z.strictObject({
       ...one,
       filter: selectionFilter.optional(),
