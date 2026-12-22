@@ -1,12 +1,14 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
-import { claudeBridge, claudeWorkerFile } from '../server/funding';
+import { bridgeSlots, learnBridgeSlots } from '../server/bridge-slots';
+import { claudeBridge, claudeWorkerFile, type BridgeRoute } from '../server/funding';
 import { HttpError } from '../server/validation';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
@@ -39,13 +41,14 @@ async function lane(
   count: number,
   judge: (engine: string | undefined, name: string) => Promise<unknown> | unknown,
   workerPauseMs = 40,
+  more: { AGY_BRIDGE_URL?: string; CODEX_BRIDGE_URL?: string; busyPatienceMs?: number } = {},
 ) {
   // The real server stays open by itself. Waiting workers do not hold a process open.
   const open = setInterval(() => {}, 1000);
   t.after(() => clearInterval(open));
   const calls: [string | undefined, string][] = [];
   const f = fixture(t, {
-    haltPollMs: 20, stopGraceMs: 500, workerPollMs: 10, workerPauseMs,
+    haltPollMs: 20, stopGraceMs: 500, workerPollMs: 10, workerPauseMs, busyPatienceMs: more.busyPatienceMs,
     generate: async (config, _system, input, options) => {
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       const engine = contextOf(config)?.jobToken?.engine;
@@ -57,8 +60,8 @@ async function lane(
   const uid = f.db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get();
   const env = {
     IMT_FUNDING_MODE: 'strict', IMT_INHOUSE_PROJECTS: uid, IMT_AGY_PROJECTS: uid,
-    AGY_BRIDGE_URL: 'http://imt-agy', AGY_BRIDGE_TOKEN: 'a'.repeat(64),
-    CODEX_BRIDGE_URL: 'http://imt-codex', CODEX_BRIDGE_TOKEN: 'b'.repeat(64),
+    AGY_BRIDGE_URL: more.AGY_BRIDGE_URL ?? 'http://imt-agy', AGY_BRIDGE_TOKEN: 'a'.repeat(64),
+    CODEX_BRIDGE_URL: more.CODEX_BRIDGE_URL ?? 'http://imt-codex', CODEX_BRIDGE_TOKEN: 'b'.repeat(64),
   };
   Object.assign(process.env, env);
   t.after(() => { for (const key of Object.keys(env)) delete process.env[key]; });
@@ -285,4 +288,147 @@ test('the relay passes one leased job to the computer, checks its token and clea
   child.stdin.end();
   await new Promise((resolve) => child.once('exit', resolve));
   assert.equal(fs.existsSync(worker.file), false);
+});
+
+/** A bridge that only answers GET /health. */
+async function healthBridge(t: TestContext, body: object | (() => object)) {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+      .end(JSON.stringify(typeof body === 'function' ? body() : body));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  return 'http://127.0.0.1:' + (server.address() as { port: number }).port;
+}
+const slotted = async (t: TestContext, agy: object, codex: object) => ({
+  AGY_BRIDGE_URL: await healthBridge(t, agy),
+  CODEX_BRIDGE_URL: await healthBridge(t, codex),
+});
+function gate() {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { open, wait };
+}
+
+test('a bulk job fills every slot the bridges report and leaves room for a person', async (t) => {
+  workerDir(t);
+  const full = gate(), release = gate();
+  const now: Record<string, number> = { agy: 0, codex: 0 };
+  const most: Record<string, number> = { agy: 0, codex: 0 };
+  const f = await lane(t, 10, async (engine) => {
+    if (!engine) return;
+    most[engine] = Math.max(most[engine], ++now[engine]);
+    if (now.agy + now.codex === 5) full.open();
+    await release.wait;
+    now[engine]--;
+  }, 40, await slotted(t, { slots: 3 }, { slots: 2 }));
+  const step = f.qualificationJobs.drain(1);
+  try {
+    await full.wait;
+    assert.deepEqual(
+      f.db.prepare('SELECT worker FROM qualification_job_items WHERE claim_id IS NOT NULL ORDER BY worker').pluck().all(),
+      ['agy', 'agy:2', 'agy:3', 'codex', 'codex:2'],
+    );
+    const other = await f.lead({ name: 'Interactive', website: 'https://person.example.org' });
+    await f.post('leads/' + other + '/qualify').expect(200);
+    assert.deepEqual(f.calls.at(-1), [undefined, 'Interactive']);
+  } finally {
+    release.open();
+    await step;
+  }
+  assert.deepEqual(f.status(), { status: 'DONE', done: 10, failed: 0, skipped: 0 });
+  assert.deepEqual(most, { agy: 3, codex: 2 });
+  assert.equal(f.calls.length, 11, 'each company once');
+});
+
+test('bridges that report no slot count run one check each', async (t) => {
+  workerDir(t);
+  const now: Record<string, number> = { agy: 0, codex: 0 };
+  const f = await lane(t, 6, async (engine) => {
+    assert.equal(++now[engine!], 1);
+    await pause(60);
+    now[engine!]--;
+  }, 40, await slotted(t, { healthy: true }, { healthy: true }));
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 6, failed: 0, skipped: 0 });
+});
+
+test('the slot count is bounded, and an unanswered question keeps the last one', async (t) => {
+  let slots: unknown = 3;
+  const origin = await healthBridge(t, () => ({ slots }));
+  const route: BridgeRoute = { origin, token: 'a'.repeat(64), engine: 'agy' };
+  assert.equal(bridgeSlots(route), 1);
+  for (const [reported, used] of [[3, 3], [99, 4], [0, 1], ['3', 1], [2.5, 1], [2, 2]]) {
+    slots = reported;
+    await learnBridgeSlots(route);
+    assert.equal(bridgeSlots(route), used, String(reported));
+  }
+  await learnBridgeSlots(route, AbortSignal.abort());
+  assert.equal(bridgeSlots(route), 2);
+});
+
+test('one agy failure ends agy for the job while its other checks finish', async (t) => {
+  workerDir(t);
+  const three = gate(), failed = gate();
+  let agy = 0;
+  const f = await lane(t, 9, async (engine) => {
+    if (engine !== 'agy') return void (await three.wait);
+    const mine = ++agy;
+    if (agy === 3) three.open();
+    await three.wait;
+    if (mine === 1) {
+      failed.open();
+      throw new AiUnavailable('timeout');
+    }
+    await failed.wait;
+    await pause(80);
+  }, 40, await slotted(t, { slots: 3 }, { slots: 2 }));
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 9, failed: 0, skipped: 0 });
+  assert.equal(f.calls.filter(([engine]) => engine === 'agy').length, 3);
+  assert.equal(f.calls.length, 10, 'only the failed company ran twice');
+});
+
+test('with both bridges out, checks still running on them are kept before the job stops', async (t) => {
+  workerDir(t);
+  const all = gate();
+  const seen: Record<string, number> = { agy: 0, codex: 0 };
+  const f = await lane(t, 8, async (engine) => {
+    const mine = ++seen[engine!];
+    if (seen.agy + seen.codex === 4) all.open();
+    await all.wait;
+    if (mine === 1) throw new AiUnavailable('quota_exhausted');
+    await pause(900);
+  }, 40, await slotted(t, { slots: 2 }, { slots: 2 }));
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 2, failed: 0, skipped: 0 },
+    'longer than the grace period, still saved');
+  assert.match(f.db.prepare('SELECT last_error FROM qualification_jobs').pluck().get() as string, /Both agy and Codex/);
+  assert.equal(f.db.prepare(`SELECT COUNT(*) FROM qualification_job_items
+    WHERE status='PENDING' AND claim_id IS NULL AND worker IS NULL AND attempts=0`).pluck().get(), 6);
+});
+
+test('a full bridge is waited for, but not for ever', async (t) => {
+  workerDir(t);
+  let refusals = 0;
+  const f = await lane(t, 6, async (engine) => {
+    if (engine === 'agy' && refusals++ < 2) throw new AiUnavailable('busy');
+    await pause(60);
+  });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 6, failed: 0, skipped: 0 });
+  assert.ok(refusals > 2, 'agy went on after it was busy');
+  assert.equal(f.db.prepare('SELECT codex_since FROM qualification_jobs').pluck().get(), null);
+});
+
+test('a bridge that stays full hands the job over', async (t) => {
+  workerDir(t);
+  const f = await lane(t, 5, async (engine) => {
+    if (engine === 'agy') throw new AiUnavailable('busy');
+    await pause(60);
+  }, 40, { busyPatienceMs: 50 });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 5, failed: 0, skipped: 0 });
+  assert.ok(f.db.prepare('SELECT codex_since FROM qualification_jobs').pluck().get());
+  assert.equal(f.db.prepare('SELECT SUM(attempts) FROM qualification_job_items').pluck().get(), 0);
 });

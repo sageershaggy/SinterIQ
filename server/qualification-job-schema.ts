@@ -102,6 +102,10 @@ export function installQualificationJobSchema(db: DB) {
     db.exec('ALTER TABLE qualification_job_items ADD COLUMN worker TEXT');
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS qualification_bridge_worker
     ON qualification_job_items(worker) WHERE worker IN ('agy','codex');
+    -- A bridge with several slots names its workers agy, agy:2, agy:3. Each name holds one company
+    -- across all jobs. The index above stays, so an earlier version can still open the database.
+    CREATE UNIQUE INDEX IF NOT EXISTS qualification_bridge_lane
+      ON qualification_job_items(worker) WHERE worker NOT IN ('serial','claude');
     CREATE INDEX IF NOT EXISTS qualification_items_unclaimed
       ON qualification_job_items(project_id,job_id,attempts,id) WHERE status='PENDING' AND claim_id IS NULL;
     CREATE INDEX IF NOT EXISTS qualification_items_claimed

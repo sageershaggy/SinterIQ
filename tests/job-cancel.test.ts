@@ -491,7 +491,7 @@ for (const down of ['agy', 'codex'] as const) {
 }
 
 test('bulk stops with all work pending when both bridges refuse', async (t) => {
-  const f = await bulkFixture(t, 3, async () => { throw new AiUnavailable('busy'); });
+  const f = await bulkFixture(t, 3, async () => { throw new AiUnavailable('unreachable'); });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
   assert.equal(f.calls.length, 2);

@@ -3,6 +3,7 @@ import { canSwitchBridge } from './agy';
 import { claudeBridge } from './funding';
 import { mailboxTestBody } from './signature';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
+import { allBridgeSlots } from './bridge-slots';
 import { projectSearch, missingTavily } from './project-search';
 import {
   actualModel,
@@ -485,6 +486,7 @@ export function createApp(options: {
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
   stopGraceMs?: number;
   workerPollMs?: number;
+  busyPatienceMs?: number;
   workerPauseMs?: number;
   /** Interval for the scheduled DNA refresh timer (defaults to 5 minutes). Tests shorten it. */
   dnaRefreshIntervalMs?: number;
@@ -1394,8 +1396,9 @@ export function createApp(options: {
    * Stop still ends a job without waiting. A lead that reaches the limit is put back once.
    */
   const single = pool(
-    // Checks on the owner's computer come on top, so they never take a person's slot.
-    () => 3 + (claudeBridge()?.workers ?? 0),
+    // One for each check a bulk job can have on the bridges, and one for a person. Checks on the
+    // owner's computer come on top, so they never take a person's slot.
+    () => 1 + allBridgeSlots() + (claudeBridge()?.workers ?? 0),
     'Analysis is already running for this item.',
     'Three analyses are already running. Please retry when one finishes.',
     options.poolDeadlineMs ?? 15 * 60_000,
@@ -3470,6 +3473,7 @@ export function createApp(options: {
     haltPollMs: options.haltPollMs,
     stopGraceMs: options.stopGraceMs,
     workerPollMs: options.workerPollMs,
+    busyPatienceMs: options.busyPatienceMs,
     workerPauseMs: options.workerPauseMs,
   });
   qualificationJobs.install(app);

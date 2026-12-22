@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { agyBridge, claudeBridge, codexBridge, maxClaudeWorkers, type BridgeRoute } from './funding';
 import { canSwitchBridge } from './agy';
+import { bridgeSlots, learnBridgeSlots, maxBridgeSlots } from './bridge-slots';
 import { ProviderBusy } from './provider-retry';
 import {
   AiUnavailable,
@@ -63,7 +64,8 @@ import type { Decision, Project, User } from '../shared/types';
  * them pressing it four hundred times, and keeps going when they close the tab.
  *
  * - One running job per project (a partial unique index), so two people cannot spend the budget
- *   twice. Only a bulk job with both subscription bridges may occupy two of the three slots.
+ *   twice. Only a bulk job with both subscription bridges runs several checks at once, as many as
+ *   the bridges report slots.
  * - The leads are fixed when the job starts. A lead whose turn comes when it is already current on
  *   the job's training is skipped: someone qualified it meanwhile, or (for 'all') this job did.
  * - Stop lets checks in progress finish within the grace period.
@@ -114,6 +116,8 @@ interface JobRow {
   finished_at: string | null;
 }
 type Worker = BridgeRoute['engine'] | 'serial';
+/** When a bridge first refused as busy with no finished check since; 0 while it is serving. */
+type Lane = { busySince: number };
 interface Claim {
   id: number;
   lead_id: number;
@@ -132,6 +136,10 @@ interface LeadState {
 
 /** A busy analysis slot clears in seconds; an unexpected runner error is given longer. */
 const RETRY_MS = 5_000;
+/** How long a full bridge is waited for before the job goes on without it. */
+const BUSY_PATIENCE_MS = 5 * 60_000;
+/** How often a running bulk job asks the bridges how many checks they run at once. */
+const SLOT_CHECK_MS = 60_000;
 const ERROR_RETRY_MS = 60_000;
 /** Consecutive provider-shaped failures that stop a job. */
 const SYSTEMIC_LIMIT = 3;
@@ -242,6 +250,9 @@ function shortReason(error: unknown) {
   if (error instanceof HttpError && error.status < 500) return message.slice(0, 200);
   return 'The analysis could not be completed; nothing was saved for this lead.';
 }
+/** Worker names of a bridge's slots. The first is the plain name earlier versions used. */
+const laneNames = (engine: 'agy' | 'codex') =>
+  Array.from({ length: maxBridgeSlots }, (_, i) => (i ? engine + ':' + (i + 1) : engine));
 const plural = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many);
 
 export function createQualificationJobs(deps: {
@@ -261,6 +272,8 @@ export function createQualificationJobs(deps: {
   stopGraceMs?: number;
   /** How long a bulk worker waits before looking again. Tests shorten it. */
   workerPollMs?: number;
+  /** How long a full bridge is waited for before the job goes on without it. Tests shorten it. */
+  busyPatienceMs?: number;
   /** How long a worker on the owner's computer rests after a failure. Tests shorten it. */
   workerPauseMs?: number;
 }) {
@@ -713,6 +726,7 @@ export function createQualificationJobs(deps: {
     job: JobRow,
     item: Claim,
     token: JobToken,
+    lane?: Lane,
   ) {
     const connection = computer.token;
     const lead = db
@@ -753,6 +767,7 @@ export function createQualificationJobs(deps: {
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
       );
       if (token.engine === 'claude') computer.failures = 0;
+      if (lane) lane.busySince = 0;
     } catch (error) {
       if (!db.open || token.cancelled || !token.running()) return;
       token.cancel();
@@ -782,6 +797,13 @@ export function createQualificationJobs(deps: {
           WHERE project_id=? AND job_id=? AND id=? AND claim_id=?`)
           .run(now(), job.project_id, job.id, item.id, item.claim_id);
         return;
+      }
+      // People's checks go first and the bridge pauses now and then to clean up, so a full bridge
+      // is not a broken one. Give the company back and keep the worker, but not for ever.
+      if (lane && error instanceof AiUnavailable && error.code === 'busy' && canSwitchBridge(error)) {
+        lane.busySince ||= Date.now();
+        if (Date.now() - lane.busySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
+          return 'wait' as const;
       }
       if (token.engine && canSwitchBridge(error)) {
         // Only the other worker can retry this item. Persist the switch before releasing it.
@@ -844,7 +866,14 @@ export function createQualificationJobs(deps: {
       const tick = setInterval(() => {
         const job = db.open && jobById(jobId);
         // A recorded limit or failure only ends new claims: a check already admitted may finish.
-        const reason = !job || job.status !== 'RUNNING' ? 'Stopped.' : haltReason({ ...job, last_error: '' });
+        // So may one on a bridge that has just failed another company.
+        const reason = !job || job.status !== 'RUNNING'
+          ? 'Stopped.'
+          : haltReason({
+              ...job,
+              last_error: '',
+              codex_unavailable: bridgeClaims(jobId) ? 0 : job.codex_unavailable,
+            });
         if (reason) {
           clearInterval(tick);
           resolve(reason);
@@ -855,6 +884,11 @@ export function createQualificationJobs(deps: {
     });
     return { halted, cancel };
   }
+
+  /** Checks this job has on the bridges now. */
+  const bridgeClaims = (jobId: number) =>
+    count(`SELECT COUNT(*) n FROM qualification_job_items
+      WHERE worker NOT IN ('serial','claude') AND job_id=?`, jobId);
 
   function stopAfterClaims(job: JobRow, reason: string) {
     db.prepare("UPDATE qualification_jobs SET last_error=? WHERE project_id=? AND id=? AND last_error=''")
@@ -870,18 +904,22 @@ export function createQualificationJobs(deps: {
     if (current.provider_reset_at && current.provider_reset_at > Date.now()) return 'wait';
     if (worker === 'agy' && current.codex_since) return;
     if (worker === 'codex' && current.codex_unavailable) return;
-    if (
-      worker !== 'serial' &&
-      db.prepare("SELECT 1 FROM qualification_job_items WHERE worker IN ('agy','codex') AND worker=?")
-        .get(worker)
-    ) return 'wait';
+    // The bridge's slots are shared by every project's job. Take the first free name.
+    let name: string | undefined = worker;
+    if (worker === 'agy' || worker === 'codex') {
+      const taken = new Set(db.prepare(`SELECT worker FROM qualification_job_items
+        WHERE worker NOT IN ('serial','claude')`).pluck().all());
+      name = laneNames(worker).slice(0, bridgeSlots(worker === 'agy' ? agyBridge() : codexBridge()))
+        .find((lane) => !taken.has(lane));
+      if (!name) return 'wait';
+    }
     const item = db.prepare(`
       UPDATE qualification_job_items SET claim_id=?,worker=?
       WHERE id=(SELECT id FROM qualification_job_items
         WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NULL
         ORDER BY attempts,id LIMIT 1)
       RETURNING id,lead_id,attempts,claim_id
-    `).get(randomUUID(), worker, job.project_id, job.id) as Claim | undefined;
+    `).get(randomUUID(), name, job.project_id, job.id) as Claim | undefined;
     if (item)
       db.prepare(`UPDATE qualification_jobs SET provider_reset_at=NULL,
         current_lead_id=COALESCE(current_lead_id,?),updated_at=? WHERE project_id=? AND id=?`)
@@ -917,7 +955,12 @@ export function createQualificationJobs(deps: {
     const parallel =
       job.total > 1 && agy && codex && agy.origin !== codex.origin &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
-    const workers: Worker[] = parallel ? ['agy', 'codex'] : ['serial'];
+    // As many workers as a bridge can ever have slots. Those above its present count wait, so a
+    // bridge that changes its count, or answers late, is used fully without a new job.
+    const workers: Worker[] = parallel
+      ? [...Array(maxBridgeSlots).fill('agy'), ...Array(maxBridgeSlots).fill('codex')]
+      : ['serial'];
+    const lanes: Partial<Record<Worker, Lane>> = { agy: { busySince: 0 }, codex: { busySince: 0 } };
     // The owner's computer may connect or drop out during a job, so its workers are always present
     // and wait while it is away.
     const extra: Worker[] = parallel ? Array(maxClaudeWorkers).fill('claude') : [];
@@ -948,12 +991,13 @@ export function createQualificationJobs(deps: {
         };
         active.set(item, token);
         try {
-          const step = await processItem(job, item, token);
+          const step = await processItem(job, item, token, parallel ? lanes[worker] : undefined);
           if (step) return step;
         } finally {
           if (active.delete(item) && db.open) release.immediate(job, item);
           // Never wake on a returned company: workers waiting for a slot would wake each other.
-          if (!unclaimed()) wake();
+          // A bridge that is out, or a limit, is news to them once.
+          if (!unclaimed() || changed()) wake();
         }
         if (worker === 'claude') return;
       } while (parallel && !stopping && db.open);
@@ -961,6 +1005,14 @@ export function createQualificationJobs(deps: {
     // Resting workers wake at once when there is nothing left to wait for.
     const resting = new Set<() => void>();
     const wake = () => { for (const resume of resting) resume(); };
+    const limits = (row = jobById(job.id)) =>
+      [row?.status, row?.codex_since, row?.codex_unavailable, row?.last_error].join();
+    let seen = limits(job);
+    const changed = () => {
+      const before = seen;
+      seen = db.open ? limits() : '';
+      return seen !== before;
+    };
     const rest = (ms: number) => new Promise<void>((resolve) => {
       const resume = () => {
         clearTimeout(timer);
@@ -1008,6 +1060,16 @@ export function createQualificationJobs(deps: {
       }
     };
 
+    const learning = new AbortController();
+    const learn = async () => {
+      if (!parallel) return;
+      const before = bridgeSlots(agy) + bridgeSlots(codex);
+      await Promise.all([agy, codex].map((route) => learnBridgeSlots(route, learning.signal)));
+      if (!stopping && bridgeSlots(agy) + bridgeSlots(codex) > before) wake();
+    };
+    const learner = setInterval(learn, SLOT_CHECK_MS).unref();
+    void learn();
+
     const watch = watchForHalt(job.id);
     const workDone = Promise.all([
       ...workers.map(work),
@@ -1019,7 +1081,7 @@ export function createQualificationJobs(deps: {
       if (reason) {
         stopping = true;
         wake();
-        // Both claims get the same grace period, even if one finishes immediately.
+        // All claims get the same grace period, even if one finishes immediately.
         const finished = await Promise.race([
           workDone.then(() => true),
           new Promise<false>((resolve) => {
@@ -1033,6 +1095,8 @@ export function createQualificationJobs(deps: {
       }
     } finally {
       watch.cancel();
+      clearInterval(learner);
+      learning.abort();
       stopping = true;
       wake();
       for (const [item, token] of active) {

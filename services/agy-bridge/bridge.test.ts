@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { qualificationFormat } from '../../server/qualification-format.ts';
@@ -66,6 +66,7 @@ async function setup(
     age?: number;
     floor?: number;
     maxInputBytes?: number;
+    slots?: number;
   } = {},
 ) {
   const jobs = await folder(t);
@@ -78,29 +79,33 @@ async function setup(
     clean: async () => {},
     run: async (_cwd: string, _signal: AbortSignal, _stdin?: string) => ok,
   };
-  const server = createBridge({
-    tokens,
-    jobs,
-    logDir: opts.logDir,
-    floor: opts.floor,
-    maxInputBytes: opts.maxInputBytes,
-    initial: {
-      auth: 'signed_in',
-      quota: parseUsage(usage(opts.weekly, opts.fiveHour), Date.now() - (opts.age ?? 0)),
+  const env = opts.slots === undefined ? {} : { JOB_SLOTS: String(opts.slots) };
+  const server = createBridge(
+    {
+      tokens,
+      jobs,
+        logDir: opts.logDir,
+      floor: opts.floor,
+      maxInputBytes: opts.maxInputBytes,
+      initial: {
+        auth: 'signed_in',
+        quota: parseUsage(usage(opts.weekly, opts.fiveHour), Date.now() - (opts.age ?? 0)),
+      },
+      cleanHome: () => fake.clean(),
+      spawn: async (args, cwd, ms, signal, stdin) => {
+        calls.push(args);
+        if (args[0] !== '-p') probeTimeouts.push(ms);
+        if (args[0] === 'login') {
+          await fake.beforeLogin();
+          return fake.login;
+        }
+        if (args[0] === 'usage') return fake.usage;
+        assert.equal(ms, 180000);
+        return fake.run(cwd, signal!, stdin);
+      },
     },
-    cleanHome: () => fake.clean(),
-    spawn: async (args, cwd, ms, signal, stdin) => {
-      calls.push(args);
-      if (args[0] !== '-p') probeTimeouts.push(ms);
-      if (args[0] === 'login') {
-        await fake.beforeLogin();
-        return fake.login;
-      }
-      if (args[0] === 'usage') return fake.usage;
-      assert.equal(ms, 180000);
-      return fake.run(cwd, signal!, stdin);
-    },
-  });
+    env,
+  );
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   t.after(() => {
     server.close();
@@ -773,4 +778,216 @@ test('health reports per-caller request counts without payloads', async (t) => {
   assert.deepEqual(requests.production, { health: 1, lease: 1, run: 1 });
   assert.deepEqual(requests.sandbox, { health: 1, lease: 0, run: 0 });
   assert.equal(Object.keys(requests).length, 2);
+});
+
+/** Runs that stay open until told to end, in the order they started. */
+function held(b: Awaited<ReturnType<typeof setup>>) {
+  const open: { cwd: string; end: (output?: string) => void }[] = [];
+  b.fake.run = (cwd) =>
+    new Promise((done) => open.push({ cwd, end: (output = ok) => done(output) }));
+  async function started(n: number) {
+    for (let i = 0; i < 200 && open.length < n; i++) await b.health();
+    assert.equal(open.length, n);
+  }
+  const begin = async (extra: object = {}, token = prod) => {
+    const { lease } = (await b.lease(extra, token).expect(200)).body;
+    return { lease, reply: b.run(lease, {}, token).then((r) => r) };
+  };
+  return { open, started, begin };
+}
+
+test('JOB_SLOTS defaults to one, is bounded and is reported by /health', async (t) => {
+  assert.equal((await (await setup(t)).health()).body.slots, 1);
+  const b = await setup(t, { slots: 3 });
+  const { body } = await b.health();
+  assert.deepEqual([body.slots, body.active, body.busy], [3, 0, false]);
+  const bridge = (JOB_SLOTS: string) => createBridge({ tokens, jobs: '.' }, { JOB_SLOTS });
+  for (const bad of ['0', '5', '-1', '1.5', 'many'])
+    assert.throws(() => bridge(bad), /Invalid JOB_SLOTS/, bad);
+  for (const good of ['', ' 2 ', '4']) bridge(good);
+});
+
+test('several jobs run at once, each with its own lease and folder', async (t) => {
+  const b = await setup(t, { slots: 3 });
+  const { open, started, begin } = held(b);
+  const [first, second, third] = [await begin(), await begin(), await begin()];
+  await started(3);
+  assert.equal(new Set([first.lease, second.lease, third.lease]).size, 3);
+  assert.equal(new Set(open.map((run) => run.cwd)).size, 3);
+  await b.run(second.lease).expect(409);
+  const waiting = b.lease().then((r) => r);
+  await b.queued(1);
+  assert.equal((await b.health()).body.active, 3);
+  open[1].end();
+  // Runs start in the order their requests arrive, which need not be the order they were sent.
+  await Promise.race([first.reply, second.reply, third.reply]);
+  assert.equal((await waiting).status, 200);
+  assert.deepEqual(
+    (await readdir(b.jobs)).sort(),
+    [open[0].cwd, open[2].cwd].map((cwd) => basename(cwd)).sort(),
+    'the finished job removed only its own folder',
+  );
+  open[0].end();
+  open[2].end();
+  for (const { reply } of [first, second, third]) assert.equal((await reply).status, 200);
+  assert.deepEqual(await readdir(b.jobs), []);
+});
+
+test('the home folder is cleaned only when no other job uses it, and jobs wait for that', async (t) => {
+  const b = await setup(t, { slots: 2 });
+  const { open, started, begin } = held(b);
+  let cleaning = false;
+  let cleans = 0;
+  const go = { now: () => {} };
+  b.fake.clean = async () => {
+    assert.equal(open.length - ended, 0, 'a job was using the home folder');
+    cleans++;
+  };
+  let ended = 0;
+  const one = await begin();
+  const two = await begin();
+  await started(2);
+  const before = cleans;
+  ended++;
+  open[0].end();
+  await Promise.race([one.reply, two.reply]);
+  await b.lease().expect(200);
+  assert.equal(cleans, before, 'the second job is still running');
+  ended++;
+  open[1].end();
+  await Promise.all([one.reply, two.reply]);
+  for (let i = 0; i < 50 && cleans === before; i++) await b.health();
+  assert(cleans > before);
+  // A job that starts during a rewrite waits until it is over.
+  const gated = await setup(t, { slots: 2 });
+  b.fake.clean = async () => {};
+  gated.fake.clean = async () => {
+    cleaning = true;
+    await new Promise<void>((done) => {
+      go.now = done;
+    });
+    cleaning = false;
+  };
+  let overlapped: boolean | undefined;
+  gated.fake.run = async () => {
+    overlapped = cleaning;
+    gated.fake.clean = async () => {};
+    return ok;
+  };
+  const reply = gated.run((await gated.lease()).body.lease).then((r) => r);
+  while (!cleaning) await gated.health();
+  go.now();
+  assert.equal((await reply).status, 200);
+  assert.equal(overlapped, false);
+});
+
+test('under constant load the bridge drains, cleans the home folder and goes on', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const b = await setup(t, { slots: 2 });
+  const { open, started, begin } = held(b);
+  let cleans = 0;
+  b.fake.clean = async () => {
+    cleans++;
+  };
+  // Two jobs overlap all the time: one always starts before the other ends.
+  const replies = [(await begin()).reply, (await begin()).reply];
+  await started(2);
+  const before = cleans;
+  open[0].end();
+  replies.push((await begin()).reply);
+  await started(3);
+  assert.equal(cleans, before, 'never idle, so not cleaned yet');
+  t.mock.timers.tick(10 * 60_000);
+  b.fake.usage = JSON.stringify(usage());
+  open[1].end();
+  const next = b.lease().then((r) => r);
+  await b.queued(1);
+  await new Promise((done) => setTimeout(done, 100));
+  assert.equal((await b.health()).body.active, 1, 'no new job while the last one runs');
+  open[2].end();
+  assert.equal((await next).status, 200);
+  assert(cleans > before);
+  await Promise.all(replies);
+});
+
+test('a paused queue grants nothing until it resumes', async () => {
+  const queue = new Queue(2);
+  const { signal } = new AbortController();
+  assert(await queue.acquire('production', signal));
+  queue.pause();
+  let granted = false;
+  const waiting = queue.acquire('production', signal).then((ok) => (granted = ok));
+  queue.release();
+  await Promise.resolve();
+  assert.equal(granted, false);
+  assert.equal(queue.busy, false);
+  queue.resume();
+  assert.equal(await waiting, true);
+  assert.equal(queue.active, 1);
+});
+
+test('people go before bulk jobs, and production before sandbox', async () => {
+  const queue = new Queue(2);
+  const { signal } = new AbortController();
+  for (let i = 0; i < 2; i++) assert(await queue.acquire('production', signal, true));
+  const order: string[] = [];
+  const wait = (name: string, caller: 'production' | 'sandbox', bulk: boolean) =>
+    queue.acquire(caller, signal, bulk).then(() => order.push(name));
+  const all = [
+    wait('sandbox bulk', 'sandbox', true),
+    wait('sandbox person', 'sandbox', false),
+    wait('bulk 1', 'production', true),
+    wait('bulk 2', 'production', true),
+    wait('person', 'production', false),
+  ];
+  for (let i = 0; i < 5; i++) {
+    queue.release();
+    await Promise.resolve();
+  }
+  await Promise.all(all);
+  assert.deepEqual(order, ['person', 'bulk 1', 'bulk 2', 'sandbox person', 'sandbox bulk']);
+  assert.equal(queue.active, 2);
+});
+
+test('a waiting bulk lease lets a later person through first', async (t) => {
+  const b = await setup(t);
+  const first = (await b.lease()).body.lease;
+  const bulk = b.lease({ bulk: true }).then((r) => r);
+  await b.queued(1);
+  const person = b.lease().then((r) => r);
+  await b.queued(2);
+  await b.run(first).expect(200);
+  const { lease } = (await person).body;
+  assert.equal((await b.health()).body.queued, 1);
+  await b.run(lease).expect(200);
+  assert.equal((await bulk).status, 200);
+});
+
+test('status probes never overlap, and a failed run is judged by a probe that began after it', async (t) => {
+  const b = await setup(t, { slots: 3 });
+  const { open, started, begin } = held(b);
+  let probing = 0;
+  let probes = 0;
+  const gates: (() => void)[] = [];
+  const runs = [await begin(), await begin(), await begin()];
+  await started(3);
+  b.fake.beforeLogin = async () => {
+    assert.equal(++probing, 1);
+    probes++;
+    await new Promise<void>((done) => gates.push(done));
+    probing--;
+  };
+  open[0].end();
+  while (gates.length < 1) await b.health();
+  // These end while the first probe is running. They share the one that follows it.
+  open[1].end('broken');
+  open[2].end('broken');
+  await new Promise((done) => setTimeout(done, 50));
+  b.fake.login = 'Logged out';
+  gates[0]();
+  while (gates.length < 2) await b.health();
+  gates[1]();
+  const statuses = (await Promise.all(runs.map((run) => run.reply))).map((r) => r.status);
+  assert.deepEqual(statuses.sort(), [200, 409, 409]);
+  assert.equal(probes, 2);
 });

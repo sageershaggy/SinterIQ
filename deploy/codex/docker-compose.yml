@@ -23,6 +23,7 @@ services:
     cap_add: [SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
     environment:
+      JOB_SLOTS: ${JOB_SLOTS:-2}
       CHAT_ENABLED: ${CHAT_ENABLED:-1}
       CHAT_SLOTS_PRODUCTION: ${CHAT_SLOTS_PRODUCTION:-1}
       CHAT_SLOTS_SANDBOX: ${CHAT_SLOTS_SANDBOX:-1}

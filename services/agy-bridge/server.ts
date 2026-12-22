@@ -69,6 +69,11 @@ interface Job {
   schema?: unknown;
 }
 
+/** Each CLI run needs about 235 MB. deploy/agy and deploy/codex size the containers for this. */
+const maxSlots = 4;
+/** How long a home folder may stay uncleaned under constant load. */
+const drainAfterMs = 10 * 60_000;
+
 const errors = {
   bad_request: 400,
   bad_step: 409,
@@ -151,8 +156,10 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     throw Error('Invalid AGY_RESERVE_FLOOR');
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || !Number.isSafeInteger(bodyLimit))
     throw Error('Invalid AGY_MAX_INPUT_BYTES');
+  const slots = Number(env.JOB_SLOTS?.trim() || 1);
+  if (!Number.isInteger(slots) || slots < 1 || slots > maxSlots) throw Error('Invalid JOB_SLOTS');
   const logs = requestLog(engine, deps.logDir);
-  const queue = new Queue();
+  const queue = new Queue(slots);
   const status: Status = {
     auth: deps.initial?.auth ?? 'unknown',
     quota: codex ? null : (deps.initial?.quota ?? null),
@@ -161,10 +168,15 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   let healthy = true;
   const requests: Record<string, { health: number; lease: number; run: number }> = {};
   let refreshFailed = false;
-  let lease: Lease | undefined;
+  const leases = new Map<string, Lease>();
   let rewriting: Promise<void> | undefined;
-  // The home rewrite is skipped while a chat runs; catch up as soon as chat is idle.
-  let homeDirty = false;
+  /** CLI processes of the job lane, probes included, that are using the home folder. */
+  let using = 0;
+  // The home rewrite is skipped while a chat or another job runs. It catches up when chat is
+  // idle, when a job ends with nothing beside it, or at the latest through a drain.
+  let dirtySince: number | undefined;
+  let refreshing: Promise<void> | undefined;
+  let nextRefresh: Promise<void> | undefined;
 
   function recordFailure(code: Failure) {
     if (codex && code === 'quota_exhausted') quotaBlockedUntil = Date.now() + 15 * 60_000;
@@ -184,9 +196,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       healthy = false;
     },
     idle: () => {
-      if (homeDirty) void probe();
+      if (dirtySince) void probe();
     },
-    // Only the job lane may probe (refresh wipes job files). Use its most
+    // Only the job lane may probe (it owns the home cleanup). Use its most
     // recent snapshot, applying the same conservative fallback on stale data.
     admit(reserve) {
       const reason = blocked(reserve);
@@ -197,54 +209,70 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     },
   });
 
-  async function execute(job: Job, signal: AbortSignal, metrics: CliMetrics) {
-    const dir = await mkdtemp(join(deps.jobs, 'job-'));
-    // The root-owned job is readable but not writable by uid 10001.
-    await chmod(dir, 0o755);
-    const path = job.schema ? join(dir, 'schema.json') : undefined;
-    if (path) await writeFile(path, JSON.stringify(job.schema));
-    signal.throwIfAborted();
-    if (codex) {
-      const prompt = codexPrompt(job.system, job.input);
-      const output = await spawn(
-        codexArgs(dir, codexModel(job.op), path),
-        dir,
-        runTimeout,
-        signal,
-        prompt,
-        metrics,
-      );
-      return parseCodexOutput(output, !!path);
+  /** Runs a CLI that reads and writes the home folder, never during a rewrite of it. */
+  async function withHome<T>(work: () => Promise<T>) {
+    while (rewriting) await rewriting.catch(() => {});
+    using++;
+    try {
+      return await work();
+    } finally {
+      using--;
     }
-    return parseAgyOutput(
-      await spawn(
-        agyArgs(job.op, path),
-        dir,
-        runTimeout,
-        signal,
-        agyMessage(job.system, job.input),
-        metrics,
-      ),
-      !!path,
-    );
   }
 
+  const execute = (job: Job, signal: AbortSignal, metrics: CliMetrics) =>
+    withHome(async () => {
+      if (!healthy) throw Error('Unhealthy');
+      const dir = await mkdtemp(join(deps.jobs, 'job-'));
+      try {
+        // The root-owned job is readable but not writable by uid 10001.
+        await chmod(dir, 0o755);
+        const path = job.schema ? join(dir, 'schema.json') : undefined;
+        if (path) await writeFile(path, JSON.stringify(job.schema));
+        signal.throwIfAborted();
+        if (codex) {
+          const prompt = codexPrompt(job.system, job.input);
+          const args = codexArgs(dir, codexModel(job.op), path);
+          const output = await spawn(args, dir, runTimeout, signal, prompt, metrics);
+          return parseCodexOutput(output, !!path);
+        }
+        const message = agyMessage(job.system, job.input);
+        const args = agyArgs(job.op, path);
+        return parseAgyOutput(await spawn(args, dir, runTimeout, signal, message, metrics), !!path);
+      } finally {
+        // Other jobs may be running, so each one removes only its own folder.
+        await rm(dir, { recursive: true, force: true }).catch(() => {
+          healthy = false;
+        });
+      }
+    });
+
+  /** Clears the home folder and leftover job folders, unless a job or chat is using them. */
   async function clean() {
-    try {
+    // Nothing can have used the home since this rewrite began.
+    if (rewriting) return void (await rewriting.catch(() => {}));
+    if (using) {
+      dirtySince ??= Date.now();
+      return;
+    }
+    // Assigned before the first await: a job or chat that starts now waits for it.
+    rewriting = (async () => {
       for (const entry of await readdir(deps.jobs))
         await rm(join(deps.jobs, entry), { recursive: true, force: true });
       if (chat.active) {
-        homeDirty = true;
+        dirtySince ??= Date.now();
         return;
       }
-      homeDirty = false;
-      rewriting = deps.cleanHome
-        ? deps.cleanHome()
-        : promisify(execFile)(
-            process.execPath,
-            [fileURLToPath(new URL('./cleanup.ts', import.meta.url))],
-            { ...(codex ? codexOptions : childOptions), timeout: 5000 },
-          ).then(() => {});
+      if (deps.cleanHome) await deps.cleanHome();
+      else
+        await promisify(execFile)(
+          process.execPath,
+          [fileURLToPath(new URL('./cleanup.ts', import.meta.url))],
+          { ...(codex ? codexOptions : childOptions), timeout: 5000 },
+        );
+      dirtySince = undefined;
+    })();
+    try {
       await rewriting;
     } catch {
       healthy = false;
@@ -253,13 +281,27 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     }
   }
 
-  // Status probes also write CLI history. They always run under the same slot.
-  async function refresh() {
+  // One status probe at a time. A caller that needs a result from after its own run gets the
+  // next probe, shared with everyone else who asked meanwhile.
+  function refresh(join = false): Promise<void> {
+    if (!refreshing)
+      return (refreshing = checkStatus().finally(() => {
+        refreshing = undefined;
+      }));
+    if (join) return refreshing;
+    return (nextRefresh ??= refreshing.then(() => {
+      nextRefresh = undefined;
+      return refresh(true);
+    }));
+  }
+
+  // Status probes also write CLI history. They always run under a slot.
+  async function checkStatus() {
     await clean();
     if (!healthy) return;
     if (codex) {
       try {
-        const login = await spawn(['login', 'status'], deps.jobs, 20_000);
+        const login = await withHome(() => spawn(['login', 'status'], deps.jobs, 20_000));
         status.auth = /^Logged in using ChatGPT(?:\r?\n)?$/.test(login)
           ? 'signed_in'
           : 'signed_out';
@@ -272,9 +314,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     let auth: Status['auth'] = 'unknown';
     let quota: Snapshot | null = null;
     try {
-      auth = parseLogin(await spawn(['login', '--status'], deps.jobs, 20_000));
-      if (auth === 'signed_in')
-        quota = parseUsage(JSON.parse(await spawn(['usage', '--json'], deps.jobs, 20_000)));
+      const ask = (args: string[]) => withHome(() => spawn(args, deps.jobs, 20_000));
+      auth = parseLogin(await ask(['login', '--status']));
+      if (auth === 'signed_in') quota = parseUsage(JSON.parse(await ask(['usage', '--json'])));
     } catch {
       // A usage failure must not change the timestamp of the last good snapshot.
     }
@@ -312,15 +354,30 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (denied) return denied;
     const q = status.quota;
     if (codex ? status.auth === 'unknown' : !q || refreshFailed || needsRefresh(q, reserve))
-      await refresh();
+      await refresh(true);
     return blocked(reserve);
   }
 
-  function releaseLease() {
-    if (!lease) return;
-    clearTimeout(lease.timer);
-    lease = undefined;
+  /**
+   * Gives a slot back. Under constant load some job is always using the home folder, which keeps
+   * conversations with company text, so once it has waited long enough no new job starts until
+   * the running ones end and it is cleaned.
+   */
+  function releaseSlot() {
+    if (dirtySince && Date.now() - dirtySince >= drainAfterMs && !chat.active) queue.pause();
     queue.release();
+    if (queue.paused && (!queue.active || !dirtySince)) void finishDrain();
+  }
+  async function finishDrain() {
+    if (dirtySince) await clean();
+    // A chat that opened meanwhile keeps the home. Try again after another interval.
+    if (dirtySince) dirtySince = Date.now();
+    queue.resume();
+  }
+
+  function releaseLease(lease: Lease) {
+    clearTimeout(lease.timer);
+    if (leases.delete(lease.id)) releaseSlot();
   }
 
   const server = createServer(async (req, res) => {
@@ -375,6 +432,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       return send(200, {
         ...status,
         busy: queue.busy,
+        slots,
+        active: queue.active,
         queued: queue.queued,
         version: codex ? '0.178.0' : (env.AGY_VERSION ?? '1.6.1'),
         healthy,
@@ -404,22 +463,27 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       if (!res.writableEnded) controller.abort();
     });
     let op: string, reserve: Reserve | undefined, job: Job | undefined;
+    let granted: Lease | undefined;
+    let bulk = false;
     try {
       const body = await readBody(req, req.url === '/imt/lease' ? 4096 : bodyLimit);
       if (typeof body.op !== 'string' || !modelFor(body.op)) throw Error('Invalid op');
       op = body.op;
       log.op = op;
       log.model = serviceModel(codex ? (codexModel(op) ?? 'default') : modelFor(op));
-      if (req.url === '/imt/lease') reserve = reserveFor(codex ? undefined : body.reserve, floor);
-      else if (
-        !lease ||
-        body.lease !== lease.id ||
-        lease.caller !== caller ||
-        lease.op !== body.op ||
-        Date.now() >= lease.expires
-      )
-        return sendError('busy', 409);
-      else {
+      if (req.url === '/imt/lease') {
+        reserve = reserveFor(codex ? undefined : body.reserve, floor);
+        bulk = body.bulk === true;
+      } else {
+        const lease = typeof body.lease === 'string' ? leases.get(body.lease) : undefined;
+        if (
+          !lease ||
+          lease.caller !== caller ||
+          lease.op !== body.op ||
+          Date.now() >= lease.expires
+        )
+          return sendError('busy', 409);
+        granted = lease;
         try {
           job = validateJob({ ...body, op }, maxBytes);
           log.input_chars =
@@ -427,7 +491,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
             job.input.manifest.length +
             job.input.parts.reduce((n, p) => n + p.text.length, 0);
         } catch (error) {
-          releaseLease();
+          releaseLease(lease);
           throw error;
         }
       }
@@ -440,42 +504,43 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       const error = immediateRefusal(reserve);
       if (error) return sendError(error);
       const waiting = Date.now();
-      const acquired = await queue.acquire(caller, signal);
+      const acquired = await queue.acquire(caller, signal, bulk);
       log.queue_ms = Date.now() - waiting;
       if (!acquired) return sendError('busy');
+      let lease: Lease | undefined;
       try {
         if (signal.aborted) return;
         const denied = await admit(reserve);
         if (denied) return sendError(denied);
         if (signal.aborted) return;
         const expires = Date.now() + 20_000;
-        lease = {
+        const issued: Lease = {
           caller,
           op,
           reserve,
           expires,
           id: randomBytes(32).toString('hex'),
-          timer: setTimeout(releaseLease, 20_000).unref(),
+          timer: setTimeout(() => releaseLease(issued), 20_000).unref(),
         };
+        lease = issued;
+        leases.set(lease.id, lease);
         send(200, {
           lease: lease.id,
           expiresAt: new Date(expires).toISOString(),
           ...(codex && { quota: null }),
         });
       } finally {
-        if (!lease) queue.release();
+        if (!lease) releaseSlot();
       }
       return;
     }
 
     // Consume before the first await. Only this request can own the slot now.
-    if (!lease || !job) return sendError('busy', 409);
-    clearTimeout(lease.timer);
-    const granted = lease;
-    lease = undefined;
+    if (!granted || !job || !leases.delete(granted.id)) return sendError('busy', 409);
+    clearTimeout(granted.timer);
     try {
       const refreshNeeded = status.quota && stale(status.quota);
-      if (refreshNeeded) await refresh();
+      if (refreshNeeded) await refresh(true);
       const denied = blocked(granted.reserve);
       if (denied) return sendError(denied);
       if (!refreshNeeded) await clean();
@@ -495,10 +560,13 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         }
       }
       const ms = Date.now() - start;
+      if (failure === 'timeout' || failure === 'cancelled') {
+        // The probes cannot change this answer, and the caller has waited long enough.
+        sendError(failure);
+        return await refresh();
+      }
       if (result || codex) await clean();
       else await refresh();
-      // Probe and cleanup failures affect future leases, even when this run already ended.
-      if (failure === 'timeout' || failure === 'cancelled') return sendError(failure);
       // A finished answer is still returned: refusing it would make the caller run the work again.
       if (!result) {
         if (!healthy) return sendError('unreachable');
@@ -518,17 +586,17 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     } catch {
       sendError('agy_failed');
     } finally {
-      queue.release();
+      releaseSlot();
     }
   });
 
   async function probe() {
-    if (queue.busy || !healthy) return;
-    queue.busy = true;
+    if (queue.busy || queue.paused || !healthy) return;
+    queue.active++;
     try {
-      await refresh();
+      await refresh(true);
     } finally {
-      queue.release();
+      releaseSlot();
     }
   }
   server.once('listening', () => {
@@ -537,7 +605,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     server.once('close', () => {
       chat.close();
       clearInterval(timer);
-      clearTimeout(lease?.timer);
+      for (const { timer } of leases.values()) clearTimeout(timer);
     });
   });
   return server;

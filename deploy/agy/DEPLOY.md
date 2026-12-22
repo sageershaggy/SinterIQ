@@ -26,6 +26,14 @@ Owner-approved operator runbook for deploying the `imt-agy` bridge container and
 
 ---
 
+### Jobs at once
+
+`JOB_SLOTS` sets how many jobs a bridge runs at the same time: 3 for `imt-agy` and 2 for `imt-codex` in their Compose files, 1 when the variable is missing, 4 at most. An `imt-agy` run needs about 235 MB, so raise `mem_limit` with it. To change it, set `JOB_SLOTS` in the service's `.env` and recreate the container. `GET /health` reports `slots` and `active`.
+
+A bulk qualification reads `slots` every minute and runs that many checks on each bridge. The bridge serves people's checks before a bulk job's. When jobs overlap for 10 minutes, it starts no new one until the running ones end and the home folder is clean, then goes on.
+
+Update both bridges before the app. The app treats a bridge that reports no `slots` as one slot, and a new bridge works with the earlier app.
+
 ## Prerequisites & owner gates before starting
 
 Confirm all of the following before running Section 1:

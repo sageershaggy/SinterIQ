@@ -256,7 +256,8 @@ async function runRoute(
   const ticket = await bridgeRequest(
     '/imt/lease',
     sandbox ? 40000 : 130000,
-    JSON.stringify({ op: job.op, reserve }),
+    // A bulk job's worker says so, and the bridge then serves people's checks first.
+    JSON.stringify({ op: job.op, reserve, ...(ctx.jobToken?.engine && { bulk: true }) }),
     ctx,
     undefined,
     route,

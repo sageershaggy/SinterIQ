@@ -1,22 +1,34 @@
 export type Caller = 'production' | 'sandbox';
 
 // A slot covers the status check, lease, run and cleanup. Waiting requests hold
-// only an operation and reserve. Production takes priority, FIFO within each tier.
+// only an operation and reserve. Production takes priority over sandbox, and in each a
+// person's check goes before a bulk job's. FIFO within each tier.
 export class Queue {
-  private waiting = { production: new Set<() => void>(), sandbox: new Set<() => void>() };
-  busy = false;
+  private waiting = [0, 1, 2, 3].map(() => new Set<() => void>());
+  /** Slots in use. */
+  active = 0;
+  /** No slot is granted while the bridge waits for running jobs to end. */
+  paused = false;
+  readonly slots: number;
 
-  get queued() {
-    return this.waiting.production.size + this.waiting.sandbox.size;
+  constructor(slots = 1) {
+    this.slots = slots;
   }
 
-  acquire(caller: Caller, signal: AbortSignal): Promise<boolean> {
-    if (!this.busy) {
-      this.busy = true;
+  get busy() {
+    return this.active > 0;
+  }
+  get queued() {
+    return this.waiting.reduce((n, tier) => n + tier.size, 0);
+  }
+
+  acquire(caller: Caller, signal: AbortSignal, bulk = false): Promise<boolean> {
+    if (!this.paused && this.active < this.slots) {
+      this.active++;
       return Promise.resolve(true);
     }
     if (this.queued >= 64) return Promise.resolve(false);
-    const queue = this.waiting[caller];
+    const queue = this.waiting[(caller === 'production' ? 0 : 2) + (bulk ? 1 : 0)];
     return new Promise((resolve) => {
       const finish = (granted: boolean) => {
         clearTimeout(timer);
@@ -33,9 +45,27 @@ export class Queue {
   }
 
   release() {
-    const next =
-      this.waiting.production.values().next().value ?? this.waiting.sandbox.values().next().value;
-    if (next) next();
-    else this.busy = false;
+    this.active--;
+    this.grant();
+  }
+
+  pause() {
+    this.paused = true;
+  }
+  resume() {
+    this.paused = false;
+    this.grant();
+  }
+
+  private grant() {
+    while (!this.paused && this.active < this.slots) {
+      const next = this.waiting
+        .find((tier) => tier.size)
+        ?.values()
+        .next().value;
+      if (!next) return;
+      this.active++;
+      next();
+    }
   }
 }

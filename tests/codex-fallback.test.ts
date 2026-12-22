@@ -23,19 +23,20 @@ const options = { op, qualificationFormat: format } as const;
 const reply = (res: ServerResponse, body: unknown, status = 200) =>
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
-type Fake = { lease: (res: ServerResponse) => void; run: (res: ServerResponse) => void };
+type Fake = { lease: (res: ServerResponse, body?: string) => void; run: (res: ServerResponse) => void };
 async function bridge(t: TestContext, name: string, calls: string[], model: string) {
   const fake: Fake = {
     lease: (res) => reply(res, { lease, expiresAt: new Date(Date.now() + 20000).toISOString() }),
     run: (res) => reply(res, { data: { from: name }, text: '', model, ms: 5, usage, quota: null }),
   };
   const server = createServer(async (req, res) => {
-    for await (const _ of req);
+    let body = '';
+    for await (const chunk of req) body += chunk;
     assert.match(String(req.headers['x-imt-trace-id']), /^[a-f0-9]{32}$/);
     assert.match(String(req.headers['x-imt-call-id']), /^[a-f0-9]{32}$/);
     assert.equal(req.headers['x-imt-project-id'], '1');
     calls.push(name + ' ' + req.url + ' ' + req.headers.authorization);
-    if (req.url === '/imt/lease') fake.lease(res);
+    if (req.url === '/imt/lease') fake.lease(res, body);
     else if (req.url === '/imt/run') fake.run(res);
     else reply(res, { healthy: true, auth: 'signed_in', quota: null });
   });
@@ -272,4 +273,21 @@ test('a job that switched to Codex stays there, and the next job tries agy first
   assert.deepEqual(engines(), ['codex', 'codex']);
   await run(job());
   assert.deepEqual(engines(), ['agy', 'codex']);
+});
+
+test('only a bulk worker asks the bridge to let people go first', async (t) => {
+  const { db, secrets, config, agy } = await fixture(t);
+  const asked: unknown[] = [];
+  const answer = agy.lease;
+  agy.lease = (res, body) => {
+    asked.push(JSON.parse(body!).bulk);
+    answer(res);
+  };
+  await generateData(config, 'rules', { id: 1 }, options);
+  const token = jobToken();
+  token.engine = 'agy';
+  // Research runs under a child token of the worker.
+  const child = jobToken(Infinity, undefined, token);
+  await generateData(projectConfig(db, secrets, op, 1, op, child), 'rules', { id: 1 }, options);
+  assert.deepEqual(asked, [undefined, true]);
 });
