@@ -28,6 +28,7 @@ import { installOpportunitiesSchema } from './opportunities-schema';
 import { installDealFieldsSchema } from './deal-fields-schema';
 import { assertStageMigrationAllowed, runStageMigration } from './stage-migration';
 import { backfillOutreachHolds } from './stages';
+import { backfillPotentialPartners } from './potential-partners';
 import { installActivitySchema } from './activity-schema';
 import { installIntelSchema } from './intel-schema';
 import { installAuditSchema } from './audit-schema';
@@ -238,6 +239,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     ['leads', 'contact_status', "TEXT NOT NULL DEFAULT '' CHECK(contact_status IN ('','FINDING','NOT_FOUND','NEEDS_AI'))"],
     ['leads', 'assigned_to', 'INTEGER REFERENCES accounts(id)'],
     ['leads', 'assigned_at', 'TEXT'],
+    ['leads', 'partner_run_id', 'INTEGER'],
     ['leads', 'outreach_hold', "TEXT CHECK(outreach_hold IN ('NEEDS_REVIEW','NOT_A_TARGET'))"],
   ] as const)
     if (
@@ -344,6 +346,9 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     migrateToMailboxes(db, dataDir);
     backfillBounceMailboxes(db);
     backfillIncomingHandled(db);
+    backfillPotentialPartners(db);
+    db.exec(`CREATE INDEX IF NOT EXISTS leads_partner_list ON leads(project_id,updated_at DESC,id DESC)
+      WHERE partner_run_id IS NOT NULL AND archived_at IS NULL`);
     // Last, so imports and backfills above do not queue every company for ranking.
     installNbaSchema(db);
     return { db, secrets };

@@ -7,7 +7,11 @@ import request from 'supertest';
 import { z } from 'zod';
 import { createApp } from '../server/app';
 import { getLead, getProject, leadFilter, leadQuerySchema } from '../server/lead-query';
-import { addedRange, leadFacetShape } from '../server/lead-filters';
+import { addedRange, leadFacetShape, leadOrder } from '../server/lead-filters';
+import { backfillPotentialPartners, competitorOnly } from '../server/potential-partners';
+import { previewAssignmentRules } from '../server/assign-rules';
+import { assertStageOpen } from '../server/gate';
+import { parse } from 'csv-parse/sync';
 import { HttpError } from '../server/validation';
 import { type Generate } from '../server/ai';
 import {
@@ -70,11 +74,11 @@ const generated: Generate = async (_config, system, input) => {
   };
 };
 
-function fixture() {
+function fixture(generate: Generate = generated) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-filters-'));
   const { app, db } = createApp({
     dataDir: dir,
-    generate: generated,
+    generate,
     fetchWebsite: async (url) => ({
       url,
       content:
@@ -115,7 +119,7 @@ function fixture() {
 }
 type Fixture = ReturnType<typeof fixture>;
 
-async function readyProject(f: Fixture, name = 'Pump Research') {
+async function readyProject(f: Fixture, name = 'Pump Research', training = rubric) {
   const created = await f.post('/projects', { name, website: 'https://example.org' });
   assert.equal(created.status, 201);
   const id = created.body.id as number;
@@ -135,7 +139,7 @@ async function readyProject(f: Fixture, name = 'Pump Research') {
   project = (await f.agent.get('/api/projects/' + id)).body.project;
   const saved = await f.put('/projects/' + id + '/training/rubric', {
     revision: project.revision,
-    rubric,
+    rubric: training,
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   const published = await f.post('/projects/' + id + '/training/publish', {
@@ -829,6 +833,7 @@ test('the counts above the table cover the whole project and each one is a worki
       qualified: 1,
       needs_review: 2,
       not_qualified: 1,
+      potential_partners: 0,
       requalify: 1,
     };
     assert.deepEqual((await list('')).body.summary, expected);
@@ -839,12 +844,13 @@ test('the counts above the table cover the whole project and each one is a worki
       ['RAW', 'raw'],
       ['QUALIFIED', 'qualified'],
       ['NOT_QUALIFIED', 'not_qualified'],
+      ['POTENTIAL_PARTNER', 'potential_partners'],
       ['NEEDS_REVIEW', 'needs_review'],
       ['REQUALIFY', 'requalify'],
     ] as const)
       assert.equal((await list('qualification=' + state)).body.total, expected[key], state);
     // "AI qualified" and "Qualified by AI" are offered beside the partition, not inside it: the
-    // counts keep their five states, and "AI qualified" finds exactly the leads outside Raw.
+    // counts keep their six states, and "AI qualified" finds exactly the leads outside Raw.
     assert.deepEqual(
       qualificationFilters.filter((value) => value !== AI_QUALIFIED && value !== AI_SAID_QUALIFIED),
       [...qualificationStates],
@@ -855,6 +861,158 @@ test('the counts above the table cover the whole project and each one is a worki
   } finally {
     f.dispose();
   }
+});
+
+test('only supported competitor exclusions identify potential partners', () => {
+  const evidence = [{ id: 'E2', kind: 'website' }];
+  const rule = (criterion: string, outcome = 'MATCH', id = 'E2') =>
+    ({ criterion, outcome, source_ids: [id] });
+  for (const label of [
+    'Competitor', ' DIRECT  competitor: the company itself sells digital services',
+    'The company is a direct competitor.', 'Sells the same or similar services',
+    'Company provides similar services to ours', 'Offers the same services as us',
+    'Exclude direct competitors', 'Companies that sell the same or similar services',
+    'Exclude if the company itself sells the same services',
+  ]) {
+    const result = { exclusions: [rule(label), rule('Government', 'NO_MATCH')] };
+    assert.equal(competitorOnly(result, evidence), true, label);
+    assert.equal(competitorOnly(result, [{ id: 'E2', kind: 'provided_list' }]), true);
+    assert.equal(competitorOnly(result, [{ id: 'E2', kind: 'job_posting' }]), true);
+    assert.equal(competitorOnly(result, [{ id: 'E2', kind: 'site_health' }]), false);
+    assert.equal(competitorOnly(result, [{ id: 'E2', kind: 'dna_capture' }]), false);
+  }
+  for (const label of [
+    'Not a competitor', 'Competitor research', 'Competitor of a customer',
+    'The company is not a direct competitor', 'Companies that buy similar services',
+    'Buys similar services', 'Does not sell the same or similar services',
+    'Sells similar products', 'Closed', 'Government', 'Non-competitor', 'Competitor-led research',
+  ]) assert.equal(competitorOnly({ exclusions: [rule(label)] }, evidence), false, label);
+  for (const exclusions of [
+    [], [rule('Competitor', 'UNKNOWN')], [rule('Competitor', 'NO_MATCH')],
+    [rule('Competitor', 'MATCH', 'E9')], [rule('Competitor'), rule('Closed')],
+    [rule('Restricted sector'), rule('Competitor')], [null],
+  ]) assert.equal(competitorOnly({ exclusions }, evidence), false);
+});
+
+test('current partners have their own count, export and access checks, with no sales hand-out', async (t) => {
+  let competitor = true;
+  const f = fixture(async (...args) => {
+    const result = await generated(...args);
+    if (!competitor && result && typeof result === 'object' && 'exclusions' in result)
+      result.exclusions = [{ criterion: 'Direct competitor', outcome: 'NO_MATCH',
+        source_ids: ['E2'], evidence: 'Only manufactures pumps.' }];
+    return result;
+  });
+  t.after(() => f.dispose());
+  await f.setup();
+  const project = await readyProject(f, 'Bearings', { ...rubric, exclusions: ['Direct competitor'] });
+  const root = '/projects/' + project.id;
+  const base = root + '/leads';
+  const created = await f.post(base, {
+    name: 'Bearings Works', website: 'https://bearings-works.example.com',
+    country: 'Germany', industry: 'Bearings',
+  }).expect(201);
+  const id = created.body.id;
+  const item = base + '/' + id;
+  const detail = async () => (await f.agent.get('/api' + item).expect(200)).body as Lead;
+  const query = '?qualification=POTENTIAL_PARTNER';
+  const list = async (suffix = query) => (await f.agent.get('/api' + base + suffix).expect(200)).body;
+  await f.post(item + '/qualify', {}).expect(200);
+  const first = await detail();
+  assert.equal(first.status, 'NOT_A_TARGET');
+  assert.equal(first.score, 0);
+  assert.equal(first.potential_partner, true);
+  assert.equal(first.next_step, 'NONE');
+  assert.equal(first.contact_locked, true);
+
+  // Simulate an upgrade with the historical check and no cached marker.
+  f.db.prepare('UPDATE leads SET partner_run_id=NULL WHERE project_id=? AND id=?').run(project.id, id);
+  f.db.prepare("DELETE FROM meta WHERE key='potential_partners_v1'").run();
+  backfillPotentialPartners(f.db);
+  backfillPotentialPartners(f.db);
+  assert.equal((await detail()).latest_run_id, first.latest_run_id);
+  const page = await list();
+  assert.deepEqual(page.summary, { total: 1, raw: 0, needs_review: 0, qualified: 0,
+    not_qualified: 0, potential_partners: 1, requalify: 0 });
+  assert.equal(page.leads[0].potential_partner, true);
+  assert.equal((await list('?status=POTENTIAL_PARTNER')).total, 1);
+  for (const suffix of ['?qualification=NOT_QUALIFIED', '?status=NOT_A_TARGET',
+    '?status=UNASSIGNED', '?status=REVIEW_QUEUE', query + '&country=India'])
+    assert.equal((await list(suffix)).total, 0, suffix);
+  const csv = await f.agent.get('/api' + base + '/export' + query).expect(200);
+  const exported = parse<Record<string, string>>(csv.text, { columns: true, bom: true });
+  assert.equal(exported.length, 1);
+  assert.equal(exported[0].potential_partner, 'true');
+  assert.equal(exported[0].decision, 'NOT_A_TARGET');
+  assert.equal(exported[0].score, '0');
+  assert.equal(previewAssignmentRules(f.db, project.id).total_unassigned, 0);
+  assert.equal((await f.agent.get('/api' + root + '/no-person-yet')).body.total, 0);
+  await f.post(base + '/qualify-many', { ids: [id] }).expect(409);
+
+  const other = await readyProject(f, 'Other');
+  assert.equal((await f.agent.get('/api/projects/' + other.id + '/leads' + query)).body.total, 0);
+  const credentials = { username: 'partner-bda', password: 'A-long-researcher-password-2026' };
+  const member = await f.post('/users', { ...credentials, name: 'Partner BDA', role: 'researcher' }).expect(201);
+  const bda = request.agent(f.app);
+  await bda.post('/api/auth/login').set('X-Requested-With', 'Innovista').send(credentials).expect(200);
+  for (const path of [base, base + '/export']) {
+    await request(f.app).get('/api' + path + query).expect(401);
+    await bda.get('/api' + path + query).expect(404);
+  }
+  await f.put('/users/' + member.body.id + '/projects', { project_ids: [project.id] }).expect(200);
+  assert.equal((await bda.get('/api' + base + query).expect(200)).body.total, 1);
+  await bda.get('/api' + base + '/export' + query).expect(200);
+  await f.post(base + '/assign', { ids: [id], mode: 'even' }).expect(404);
+  await f.post(item + '/check-decision', {
+    from_stage: 'NEW', run_id: first.latest_run_id, decision: 'NOT_A_FIT',
+    reason: 'Other', reason_text: 'They provide our services.',
+  }).expect(200);
+  assert.equal((await list()).total, 1);
+  assert.equal((await list()).summary.not_qualified, 0);
+  await f.post(item + '/reopen', { from_stage: 'NOT_A_FIT' }).expect(200);
+  f.db.prepare('UPDATE leads SET revision=revision+1 WHERE project_id=? AND id=?').run(project.id, id);
+  assert.equal((await list()).summary.requalify, 1);
+  assert.equal((await detail()).potential_partner, false);
+  competitor = false;
+  await f.post(item + '/qualify', {}).expect(200);
+  assert.equal((await detail()).potential_partner, false);
+  competitor = true;
+  await f.post(item + '/qualify', {}).expect(200);
+  const rechecked = await detail();
+  assert.equal(rechecked.potential_partner, true);
+  await f.post(item + '/review', { run_id: rechecked.latest_run_id, decision: 'QUALIFIED',
+    notes: 'The team confirmed a separate buying department.' }).expect(200);
+  assert.equal((await detail()).potential_partner, false);
+  assert.equal((await list()).summary.qualified, 1);
+  await f.post(item + '/qualify', {}).expect(200);
+  assert.equal((await detail()).stage, 'QUALIFIED');
+  assert.throws(() => assertStageOpen(f.db, project.id, id), /potential partner/);
+  const batch = await f.post(root + '/email/draft-ai/batch', { lead_ids: [id] }).expect(200);
+  assert.equal(batch.body.drafts[0].status, 'skipped');
+  assert.deepEqual(batch.body.drafts[0].contacts, []);
+});
+
+test('partner list uses project indexes without reading qualification history at 10,000 companies', async (t) => {
+  const f = fixture();
+  t.after(() => f.dispose());
+  await f.setup();
+  const project = await readyProject(f);
+  f.db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10000)
+    INSERT INTO leads(project_id,name,name_key,created_at,updated_at,status,score,training_version,
+      qualified_revision,latest_run_id,partner_run_id)
+    SELECT ?, 'Company '||i, 'company '||i, '2026-01-01','2026-01-01','NOT_A_TARGET',0,?,1,i,
+      CASE WHEN i%10=0 THEN i END FROM n`).run(project.id, project.active_version);
+  const input = leadQuerySchema.parse({ qualification: 'POTENTIAL_PARTNER' });
+  const { where, params } = leadFilter(project, input, 1);
+  const sql = 'SELECT l.id FROM leads l WHERE ' + where + ' ORDER BY ' + leadOrder(input.sort) + ' LIMIT 50';
+  const plan = f.db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params) as { detail: string }[];
+  t.diagnostic(plan.map((row) => row.detail).join(' / '));
+  assert.ok(plan.some((row) => /SEARCH l USING INDEX leads_partner_list/.test(row.detail)));
+  assert.ok(plan.every((row) => !row.detail.includes('TEMP B-TREE FOR ORDER BY')));
+  assert.ok(plan.every((row) => !/qualification_runs|json_each|SCAN l\b/.test(row.detail)));
+  const response = await f.agent.get('/api/projects/' + project.id + '/leads?qualification=POTENTIAL_PARTNER').expect(200);
+  assert.equal(response.body.total, 1000);
+  assert.equal(response.body.summary.not_qualified, 9000);
 });
 
 test('company detail reports first email eligibility from the delivery ledger', async (t) => {

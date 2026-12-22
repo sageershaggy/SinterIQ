@@ -108,6 +108,7 @@ export const pageHelp = {
       'Start with your current view or choose a saved view. BDAs start with their own companies.',
       'Use Search and Filters to narrow by stage, owner, fit score, channel, email availability, or days without activity.',
       'Select Find contact to see website-only imports. Needs AI explains why the website search found no usable email or phone. No AI runs automatically.',
+      'Open Summary and select Potential partners to see companies ruled out only because they sell similar services.',
       'Managers and BDAs can also upload a list or use Find online.',
       'Select companies, qualify new imports or use Import and qualify in Discovery. Review the AI estimate and monthly budget. If prompted, enter the six-digit code from your account email within 10 minutes. Follow progress or stop checks from Analysis running.',
     ],
@@ -811,6 +812,7 @@ export const pageHelp = {
       'Check the header and stage. If a new check pauses outreach, a Manager or the owning BDA can keep the company qualified or move it to the suggested stage.',
       'Use the four tabs—Profile, Outreach, Qualification, and Activity—to move between research, messaging, evidence, and history.',
       'Remember that contact email and phone stay locked until a person marks the company Qualified on a current check.',
+      'Potential partner means the check found a competitor and no other exclusion. Qualifying the company removes the badge.',
       'Next at the top of Profile picks the action that matters most for this company now (after a hand-off, the Sales steps). Do it opens the card or tab; nothing changes until you confirm.',
     ],
     roles: {

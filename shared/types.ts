@@ -323,6 +323,7 @@ export interface Lead extends CompanyContact, Partial<CompanyContactFlags> {
   /** Workspace qualifying score threshold (settings.qualify_threshold, default 60). */
   qualify_threshold?: number;
   outreach_hold?: 'NEEDS_REVIEW' | 'NOT_A_TARGET' | null;
+  potential_partner?: boolean;
   /**
    * The imported list's other columns (shared/lead-import.ts ListData), label → value. Written
    * only by an import, never by the lead form; empty when the list had none.
@@ -444,6 +445,7 @@ export const leadStatusFilters = [
   'UNASSIGNED',
   'NEEDS_REVIEW',
   'NOT_A_TARGET',
+  'POTENTIAL_PARTNER',
   'DISQUALIFIED',
   'STALE',
   'NEEDS_RESEARCH',

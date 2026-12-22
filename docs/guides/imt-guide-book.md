@@ -92,7 +92,12 @@ Across the top of IMT you will find:
 
 ### Saved views and filters on Companies
 
-Open **Project → Companies**:
+Open **Project → Companies**.
+
+Choose **Summary → Potential partners** to see companies whose current check found evidence that they sell the same or similar services and matched no other exclusion. Each scores zero and stays out of sales outreach and automatic assignment. The summary counts them separately from **Not a fit**. Use **Export → Potential partners** for a CSV. The **potential_partner** column also appears in the full company export.
+
+The badge appears on the company row and in its record. Confirming **Not a fit** keeps it. The badge disappears when someone marks the company **Qualified**, requests more research or the check becomes outdated. A new check updates the badge.
+
 - Use the view picker beside the page title to switch between **All companies**, **Mine**, **Unassigned**, and your pinned or shared saved views. BDAs start on **Mine** by default.
 - Open **Filters** to narrow by stage, channel, email address, overdue calls, or **No activity for** (`7`, `14`, or `30` days).
 - Open **View actions** to **Save as new view**, pick **Columns**, **Pin** or **Unpin** a view at the top, **Save**, **Rename**, **Share with project** (or **Stop sharing** on a shared view), or **Delete** it.

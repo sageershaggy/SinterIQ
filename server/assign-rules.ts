@@ -5,6 +5,7 @@ import { applyAssignment, assertAssignee } from './assign';
 import { openCheckCounts, pickFewestOpen } from './assign-even';
 import { audit, hash, now, type DB } from './database';
 import { stageSql } from './stages';
+import { potentialPartnerSql } from './potential-partners';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import {
   assignRuleTargetTypes,
@@ -343,8 +344,8 @@ function loadLeadContexts(db: DB, projectId: number, leadIds?: number[]): LeadRu
       .prepare(
         `SELECT id, name, country, industry, lane, channel, campaign_id,
                 service_fit, brand_id, came_to_us_at, assigned_to
-         FROM leads
-         WHERE project_id = ? AND archived_at IS NULL AND id IN (${unique.map(() => '?').join(',')})
+         FROM leads l
+         WHERE project_id = ? AND archived_at IS NULL AND NOT ${potentialPartnerSql} AND id IN (${unique.map(() => '?').join(',')})
          ORDER BY id ASC`,
       )
       .all(projectId, ...unique) as LeadRuleContext[];
@@ -355,7 +356,7 @@ function loadLeadContexts(db: DB, projectId: number, leadIds?: number[]): LeadRu
               l.service_fit, l.brand_id, l.came_to_us_at, l.assigned_to
        FROM leads l
        WHERE l.project_id = ? AND l.archived_at IS NULL AND l.assigned_to IS NULL
-         AND (${stageSql}) IN ('NEW', 'ASSIGNED')
+         AND (${stageSql}) IN ('NEW', 'ASSIGNED') AND NOT ${potentialPartnerSql}
        ORDER BY CASE WHEN l.came_to_us_at IS NOT NULL THEN 0 ELSE 1 END,
                 l.came_to_us_at ASC, l.id ASC`,
     )

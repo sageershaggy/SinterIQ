@@ -1,5 +1,5 @@
 import { suggestionFilters } from '../shared/assistant';
-import { TipButton } from './ui/InfoTip';
+import { InfoTip, TipButton } from './ui/InfoTip';
 import { quickVerdictHints, quickVerdictLabels } from '../shared/quick-decision';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
@@ -14,6 +14,7 @@ import {
   ChevronsRight,
   CircleAlert,
   CircleDashed,
+  Handshake,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
@@ -641,38 +642,47 @@ export function LeadCounts({
     {
       key: 'NOT_QUALIFIED',
       label: 'Not a fit',
-      detail: 'AI recommendation',
+      detail: 'Other rejections',
       count: summary?.not_qualified,
       icon: <XCircle size={16} />,
+    },
+    {
+      key: 'POTENTIAL_PARTNER',
+      label: 'Potential partners',
+      detail: 'Similar services',
+      count: summary?.potential_partners,
+      icon: <Handshake size={16} />,
     },
   ];
   return (
     <div className="lead-counts-row">
       <div className="lead-counts" role="group" aria-label="Company counts">
         {tiles.map((tile) => (
-          <button
-            key={tile.key}
-            type="button"
-            className={
-              'lead-count lead-count-' +
-              tile.key.toLowerCase() +
-              (tile.attention && tile.count ? ' needs-attention' : '')
-            }
-            aria-pressed={active === tile.key}
-            title={
-              tile.key === 'total' ? 'Show all companies' : 'Show only ' + tile.label.toLowerCase()
-            }
-            onClick={() => onPick(tile.key === 'total' ? null : tile.key)}
-          >
-            <span className="lead-count-label">{tile.label}</span>
-            <span className="lead-count-value">
-              <strong>{value(tile.count)}</strong>
-              <span className="lead-count-icon" aria-hidden="true">
-                {tile.icon}
+          <div key={tile.key} className="lead-count-wrap">
+            <button
+              type="button"
+              className={
+                'lead-count lead-count-' +
+                tile.key.toLowerCase() +
+                (tile.attention && tile.count ? ' needs-attention' : '')
+              }
+              aria-pressed={active === tile.key}
+              title={
+                tile.key === 'total' ? 'Show all companies' : 'Show only ' + tile.label.toLowerCase()
+              }
+              onClick={() => onPick(tile.key === 'total' ? null : tile.key)}
+            >
+              <span className="lead-count-label">{tile.label}</span>
+              <span className="lead-count-value">
+                <strong>{value(tile.count)}</strong>
+                <span className="lead-count-icon" aria-hidden="true">
+                  {tile.icon}
+                </span>
               </span>
-            </span>
-            <small>{tile.detail}</small>
-          </button>
+              <small>{tile.detail}</small>
+            </button>
+            {tile.key === 'POTENTIAL_PARTNER' && <InfoTip id="companies.partners" />}
+          </div>
         ))}
       </div>
     </div>

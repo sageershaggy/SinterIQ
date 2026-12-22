@@ -1,5 +1,6 @@
 import type { DB } from './database';
 import { currentStage } from './stages';
+import { potentialPartnerSql } from './potential-partners';
 import { HttpError } from './validation';
 import type { Stage } from '../shared/stages';
 import { stageOpen } from './contact-privacy';
@@ -17,6 +18,11 @@ export function assertStageOpen(db: DB, projectId: number, leadId: number): void
   const stage = currentStage(db, projectId, leadId);
   if (!stageOpen(stage)) {
     throw new HttpError(409, gateMessage(stage));
+  }
+  // A re-check may leave a company at an advanced stage.
+  if (db.prepare(`SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND ${potentialPartnerSql}`)
+      .get(projectId, leadId)) {
+    throw new HttpError(409, 'This company is a potential partner.');
   }
 }
 

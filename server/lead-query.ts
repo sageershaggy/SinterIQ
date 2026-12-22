@@ -1,4 +1,5 @@
 import { priorEmailLeadsSql } from './first-email-guards';
+import { potentialPartnerSql } from './potential-partners';
 import { z } from 'zod';
 import type { DB } from './database';
 import { listActiveBrands } from './brand-schema';
@@ -114,8 +115,10 @@ function serializeLeadBase(
   const service_fit = storedServiceFit(row.service_fit);
   const brand_id = row.brand_id ?? null;
   const brand_fixed_at = row.brand_fixed_at ?? null;
+  const { partner_run_id, ...fields } = row as Lead & { partner_run_id?: number };
   return {
-    ...row,
+    ...fields,
+    potential_partner: Boolean(row.potential_partner),
     stage,
     reviewed: Boolean(row.reviewed),
     stale,
@@ -252,6 +255,7 @@ export function leadFilter(
       " AND (" +
       stageSql +
       ") IN ('NEW','ASSIGNED') AND (SELECT r.decision FROM reviews r JOIN qualification_runs q ON q.id=r.run_id WHERE q.project_id=l.project_id AND q.lead_id=l.id ORDER BY r.id DESC LIMIT 1)='NEEDS_REVIEW'";
+    where += ' AND NOT ' + potentialPartnerSql;
   } else if (input.status === 'REVIEW_QUEUE') {
     // A lead someone disqualified by hand is off the queue: the decision it was waiting for
     // has been made, and nothing a later run says puts it back without someone asking.
@@ -261,6 +265,9 @@ export function leadFilter(
       stale +
       '))';
     params.push(...current);
+    where += ' AND NOT ' + potentialPartnerSql;
+  } else if (input.status === 'POTENTIAL_PARTNER') {
+    where += ' AND ' + potentialPartnerSql;
   } else if (input.status === 'STALE') {
     where += ' AND l.latest_run_id IS NOT NULL AND ' + stale;
     params.push(...current);
@@ -274,7 +281,7 @@ export function leadFilter(
   } else if (input.status === 'ASSIGNED') {
     where += ' AND l.assigned_to IS NOT NULL';
   } else if (input.status === 'UNASSIGNED') {
-    where += " AND l.assigned_to IS NULL AND (" + stageSql + ") IN ('NEW','ASSIGNED')";
+    where += ` AND l.assigned_to IS NULL AND (${stageSql}) IN ('NEW','ASSIGNED') AND NOT ${potentialPartnerSql}`;
   } else if (
     input.status === 'CALL_READY' ||
     input.status === 'SEND_EMAIL' ||
@@ -301,6 +308,8 @@ export function leadFilter(
   } else if (input.status !== 'ALL') {
     where += ' AND ' + fitVerdictSql + '=?';
     params.push(input.status);
+    if (input.status === 'NOT_A_TARGET' || input.status === 'DISQUALIFIED')
+      where += ' AND NOT ' + potentialPartnerSql;
   }
   if (input.assigned_to === 'me') {
     where += display?.role === 'sales'
@@ -315,7 +324,7 @@ export function leadFilter(
 function getRawLead(db: DB, project: Project, id: number): Lead {
   const row = db
     .prepare(
-      'SELECT l.*,' + contactReasonSql + ' contact_reason,(' +
+      `SELECT l.*,${potentialPartnerSql} potential_partner,` + contactReasonSql + ' contact_reason,(' +
         stageSql +
         ') stage,(' +
         contactedAgainSql +

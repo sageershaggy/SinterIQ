@@ -37,6 +37,7 @@ import {
   ActionWithTip,
   Alert,
   CameToUsRowMeta,
+  Badge,
   ContactedAgainBadge,
   DataTable,
   EmptyState,
@@ -1236,6 +1237,7 @@ export default function Leads({
                             </div>
                           )}
                           <StageAge entered={lead.entered_at} />
+                          {lead.potential_partner && <Badge>Potential partner</Badge>}
                           <ContactedAgainBadge lead={lead} />
                           <CameToUsRowMeta lead={lead} workingHours={workingHours} />
                         </div>
@@ -2513,6 +2515,7 @@ const exportLists = [
   { value: 'DISQUALIFIED', label: 'Not a fit', hint: 'Rejected by hand by your team' },
   { value: 'NEEDS_REVIEW', label: 'Needs review', hint: 'Waiting for a person to decide' },
   { value: 'NOT_A_TARGET', label: 'AI suggests not a fit', hint: 'The analysis ruled these out' },
+  { value: 'POTENTIAL_PARTNER', label: 'Potential partners', hint: 'Companies selling similar services' },
 ] as const;
 
 /**
@@ -2542,6 +2545,7 @@ function statusFilterGroups(queue: boolean): FilterGroup[] {
         { value: 'QUALIFIED', label: 'Qualified' },
         { value: 'NEEDS_REVIEW', label: 'Needs review' },
         { value: 'NOT_A_TARGET', label: 'AI suggests not a fit' },
+        { value: 'POTENTIAL_PARTNER', label: 'Potential partners' },
         // A person's own rejection, which no analysis produces.
         { value: 'DISQUALIFIED', label: 'Not a fit' },
         { value: 'UNREVIEWED', label: 'Unreviewed' },

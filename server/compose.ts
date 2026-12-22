@@ -1139,8 +1139,8 @@ export function installCompose(
         continue;
       }
       const leadStage = currentStage(db, project.id, leadRow.id);
-      if (!stageOpen(leadStage)) {
-        const message = gateMessage(leadStage);
+      if (!stageOpen(leadStage) || leadRow.potential_partner) {
+        const message = leadRow.potential_partner ? 'This company is a potential partner.' : gateMessage(leadStage);
         drafts.push({
           lead_id: leadRow.id,
           lead_name: leadRow.name,
@@ -1256,6 +1256,7 @@ export function installCompose(
           ),
           { op: 'writing' },
         );
+        assertStageOpen(db, project.id, leadRow.id);
         const parsed = suggestionSchema.safeParse(raw);
         if (!parsed.success) {
           drafts.push({

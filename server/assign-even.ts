@@ -1,5 +1,6 @@
 import type { DB } from './database';
 import { stageSql } from './stages';
+import { potentialPartnerSql } from './potential-partners';
 import { HttpError } from './validation';
 
 export const noBdaMessage =
@@ -24,7 +25,7 @@ export function openCheckCounts(
       'SELECT l.assigned_to account_id, COUNT(*) open_count FROM leads l' +
         " WHERE l.project_id=? AND l.assigned_to IS NOT NULL AND l.archived_at IS NULL AND (" +
         stageSql +
-        ")='ASSIGNED'" +
+        `)='ASSIGNED' AND NOT ${potentialPartnerSql}` +
         excludeClause +
         ' GROUP BY l.assigned_to',
     )
