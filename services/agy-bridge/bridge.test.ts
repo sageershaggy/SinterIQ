@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { qualificationFormat } from '../../server/qualification-format.ts';
-import { AgyTimeout, agyArgs, parseAgyOutput, runTimeout } from './agy.ts';
+import { AgyTimeout, agyArgs, inlinePrompt, parseAgyOutput, runTimeout } from './agy.ts';
 import { cleanAgyHome } from './cleanup.ts';
 import { buildInput, schemaGuard, TooLarge, validateInput } from './input.ts';
 import { Queue } from './queue.ts';
@@ -218,12 +218,13 @@ test('locked arguments, fixed prompt and all nine model choices', () => {
     '--output-format',
     'json',
   ];
-  for (const [level, ops] of Object.entries({
-    low: ['screening', 'reply', 'discovery'],
-    high: ['qualification', 'dna', 'training', 'writing', 'research', 'video'],
+  for (const [model, ops] of Object.entries({
+    'gemini-4-neon-low': ['screening', 'reply', 'discovery'],
+    'gemini-4-neon-high': ['dna', 'training', 'writing', 'video'],
+    'gemini-helium-high': ['qualification', 'research'],
   })) {
     for (const name of ops) {
-      const end = ['--model', 'gemini-4-neon-' + level, '--print-timeout', '185s'];
+      const end = ['--model', model, '--print-timeout', '185s'];
       assert.deepEqual(agyArgs(name), [...start, ...end]);
       assert.deepEqual(agyArgs(name, 'schema.json'), [
         ...start,
@@ -231,6 +232,7 @@ test('locked arguments, fixed prompt and all nine model choices', () => {
         'schema.json',
         ...end,
       ]);
+      assert.deepEqual(agyArgs(name, undefined, 'job'), ['-p', 'job', ...start.slice(2), ...end]);
       assert(!agyArgs(name).includes('--dangerously-skip-permissions'));
     }
   }
@@ -331,9 +333,33 @@ test('bearer required, unknown op 400, lease bound to caller and op and single u
   assert.equal(b.calls.filter((a) => a[0] === '-p').length, 1);
 });
 
+test('a job that fits is sent as one message, a large one as files', async (t) => {
+  const b = await setup(t);
+  b.fake.run = async (cwd) => {
+    assert.deepEqual(await readdir(cwd), []);
+    return ok;
+  };
+  await b.run((await b.lease()).body.lease).expect(200);
+  const sent = b.calls.find((args) => args[0] === '-p')![1];
+  assert(sent.startsWith('rules\n'));
+  for (const part of input.parts) assert(sent.includes(part.text));
+
+  const fence = (text: string) => /BEGIN DATA input\.json ([a-f0-9]{32})/.exec(text)![1];
+  assert.notEqual(fence(sent), fence(inlinePrompt('rules', input)!));
+  const sized = (text: string) => ({ manifest: 'input.json', parts: [{ name: 'input.json', text }] });
+  assert(inlinePrompt('', sized('x'.repeat(119 * 1024))));
+  assert.equal(inlinePrompt('', sized('x'.repeat(120 * 1024))), undefined);
+  assert.equal(inlinePrompt('', sized('न'.repeat(41 * 1024))), undefined);
+  assert.equal(inlinePrompt('', sized('a\0b')), undefined);
+});
+
 test('named files, schema, response and wipe before reply', async (t) => {
   const b = await setup(t);
   const schema = { type: 'object' };
+  const input = {
+    manifest: 'input.json\ntraining-1.md\n' + [1, 2, 3, 4, 5].map((n) => `pages-${n}.md`).join('\n'),
+    parts: [...job.input.parts, ...[1, 2, 3, 4, 5].map((n) => ({ name: `pages-${n}.md`, text: 'x'.repeat(29_000) }))],
+  };
   b.fake.run = async (cwd) => {
     for (const [file, value] of Object.entries({
       'instructions.md': 'rules',
@@ -358,8 +384,8 @@ test('named files, schema, response and wipe before reply', async (t) => {
       .expect(400);
   }
   await b.run((await b.lease()).body.lease, { schema: { pattern: 'x' } }).expect(400);
-  const { body } = await b.run((await b.lease()).body.lease, { schema }).expect(200);
-  assert.equal(body.model, 'gemini-4-neon-high');
+  const { body } = await b.run((await b.lease()).body.lease, { schema, input }).expect(200);
+  assert.equal(body.model, 'gemini-helium-high');
   assert.equal(body.data.pass, true);
   assert.equal(body.usage.cache_read, 4540);
   assert.deepEqual(await readdir(b.jobs), []);

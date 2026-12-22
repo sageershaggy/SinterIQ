@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 import {
   agyArgs,
   childOptions,
+  inlinePrompt,
   modelFor,
   parseAgyOutput,
   parseLogin,
@@ -215,15 +216,18 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       );
       return parseCodexOutput(output, !!path);
     }
-    await writeFile(join(dir, 'instructions.md'), job.system);
-    await writeFile(join(dir, 'manifest.md'), job.input.manifest);
-    for (const part of job.input.parts) {
-      signal.throwIfAborted();
-      await writeFile(join(dir, part.name), part.text);
+    const inline = inlinePrompt(job.system, job.input);
+    if (!inline) {
+      await writeFile(join(dir, 'instructions.md'), job.system);
+      await writeFile(join(dir, 'manifest.md'), job.input.manifest);
+      for (const part of job.input.parts) {
+        signal.throwIfAborted();
+        await writeFile(join(dir, part.name), part.text);
+      }
     }
     signal.throwIfAborted();
     return parseAgyOutput(
-      await spawn(agyArgs(job.op, path), dir, runTimeout, signal, undefined, metrics),
+      await spawn(agyArgs(job.op, path, inline), dir, runTimeout, signal, undefined, metrics),
       !!path,
     );
   }
