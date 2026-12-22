@@ -1,3 +1,6 @@
+import { nextContactSlot, nextWorkingSlot, recipientZone } from '../shared/send-later';
+import { rankedContacts, seniority } from '../shared/contact-rank';
+import type { LeadContact } from '../shared/research';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -122,8 +125,9 @@ async function fixture() {
   });
   assert.equal(setup.status, 201, setup.text);
   csrf = setup.body.csrf_token;
-  const created = (await req('post', '/projects', { name: 'QA Pumps', website: 'https://example.org' }))
-    .body as Project;
+  const created = (
+    await req('post', '/projects', { name: 'QA Pumps', website: 'https://example.org' })
+  ).body as Project;
   const source = await req('post', `/projects/${created.id}/sources`, {
     revision: created.revision,
     title: 'Training brief',
@@ -177,6 +181,9 @@ async function fixture() {
     },
     get app() {
       return instance.app;
+    },
+    get outbox() {
+      return instance.sendLater;
     },
     get worker() {
       return instance.funnels;
@@ -402,9 +409,7 @@ test('a contact from another lead or project, or without an email address, is re
     const stranger = f.contact(foreign, 'Stan Stranger', 'Buyer', 'stan@pumps.example');
     assert.equal((await f.add(funnel, foreign, stranger)).status, 404);
     assert.equal(
-      (
-        await f.req('get', `${f.base}/leads/${foreign.id}/contacts/${stranger}/campaigns`)
-      ).status,
+      (await f.req('get', `${f.base}/leads/${foreign.id}/contacts/${stranger}/campaigns`)).status,
       404,
     );
     assert.equal(
@@ -420,7 +425,10 @@ test('a contact from another lead or project, or without an email address, is re
     const unreachable = await f.add(funnel, lead, silent);
     assert.equal(unreachable.status, 409);
     assert.match(unreachable.body.error, /no published email address/);
-    assert.match(((await f.options(lead, silent)).body as ContactCampaigns).campaigns[0].blocked, /no published email/);
+    assert.match(
+      ((await f.options(lead, silent)).body as ContactCampaigns).campaigns[0].blocked,
+      /no published email/,
+    );
     // One person at a time.
     assert.equal(
       (
@@ -460,7 +468,7 @@ test('suppression, bounces and the three-email limit apply to each contact’s o
         .prepare(
           "INSERT INTO email_deliveries (delivery_key,project_id,lead_id,recipient,status,started_at) VALUES (?,?,?,?,'SENT',?)",
         )
-        .run('qa:' + i, lead.project_id, lead.id, 'ben@pumps.example', Date.now());
+        .run('qa:' + i, lead.project_id, lead.id, 'ben@pumps.example', Date.now() - 7 * day);
     const limited = await f.add(funnel, lead, ben);
     assert.equal(limited.status, 409);
     assert.match(limited.body.error, /three-email limit/);
@@ -475,8 +483,16 @@ test('suppression, bounces and the three-email limit apply to each contact’s o
     // Gil's address bounces. That is one dead address: the company's other sequences go on.
     f.rejected.add('gone@pumps.example');
     const time = Date.now() + 100;
-    for (let i = 0; i < 3; i++) await f.worker.tick(time + i * 60_000);
-    assert.deepEqual(f.messages.map((m) => m.to).sort(), ['cy@pumps.example', 'primary@pumps.example']);
+    const zone = recipientZone(lead.country);
+    let slot = nextWorkingSlot(time, zone);
+    for (let i = 0; i < 3; i++) {
+      await f.worker.tick(slot);
+      slot = nextContactSlot(slot, zone);
+    }
+    assert.deepEqual(f.messages.map((m) => m.to).sort(), [
+      'cy@pumps.example',
+      'primary@pumps.example',
+    ]);
     assert.equal(f.row(lead.id, gone).status, 'STOPPED');
     assert.equal(f.row(lead.id, gone).stop_cause, 'BOUNCED');
     assert.equal(f.row(lead.id, cy).status, 'QUEUED');
@@ -495,7 +511,9 @@ test('suppression, bounces and the three-email limit apply to each contact’s o
     assert.equal(primaryRow().status, 'STOPPED');
     assert.equal(primaryRow().stop_cause, 'OPTED_OUT');
     assert.equal(
-      f.db.prepare("SELECT 1 FROM email_suppressions WHERE recipient='primary@pumps.example'").get(),
+      f.db
+        .prepare("SELECT 1 FROM email_suppressions WHERE recipient='primary@pumps.example'")
+        .get(),
       undefined,
     );
     const sent = f.messages.length;
@@ -554,7 +572,10 @@ test('erasing a contact stops their sequence, and delivery never falls back to t
     assert.match(f.row(lead.id, cy).reason, /never sent to anyone else/);
 
     // Erased at the very moment the message is handed over: the last check stops it too.
-    assert.equal((await f.add(funnel, lead, dee)).status, 201);
+    // The previous sequence has reached its three-person limit.
+    const second = await f.funnel();
+    await f.activate(second);
+    assert.equal((await f.add(second, lead, dee)).status, 201);
     f.beforeDeliver = () => f.db.prepare('DELETE FROM lead_contacts WHERE id=?').run(dee);
     await f.worker.tick(Date.now() + 4 * 60_000);
     f.beforeDeliver = null;
@@ -562,7 +583,7 @@ test('erasing a contact stops their sequence, and delivery never falls back to t
     assert.equal(f.row(lead.id, dee).stop_cause, 'CONTACT_ERASED');
 
     // Erasing everyone stops what was queued for each of them.
-    assert.equal((await f.add(funnel, lead, eve)).status, 201);
+    assert.equal((await f.add(second, lead, eve)).status, 201);
     assert.equal((await f.req('delete', `${leadUrl}/contacts`)).status, 200);
     assert.equal(f.row(lead.id, eve).status, 'STOPPED');
     assert.equal(f.row(lead.id, eve).stop_cause, 'CONTACT_ERASED');
@@ -574,7 +595,9 @@ test('erasing a contact stops their sequence, and delivery never falls back to t
       'only the message that went before erasure was ever sent',
     );
     assert.ok(!f.messages.some((m) => /Pat|Owner/.test(m.subject + m.text)));
-    const audit = f.db.prepare('SELECT detail FROM audit_events').all() as Array<{ detail: string }>;
+    const audit = f.db.prepare('SELECT detail FROM audit_events').all() as Array<{
+      detail: string;
+    }>;
     assert.ok(!audit.some((row) => /Ann|Ben|Cy |Dee|Eve/.test(row.detail)));
   } finally {
     f.dispose();
@@ -627,15 +650,17 @@ test('two contacts of one lead, and its primary contact, can be in the same camp
         .run(lead.project_id, funnel.id, lead.id),
     );
     const time = Date.now() + 100;
-    for (let i = 0; i < 3; i++) await f.worker.tick(time + i * 60_000);
-    assert.deepEqual(
-      f.messages.map((m) => [m.to, m.subject]).sort(),
-      [
-        ['ann@pumps.example', 'For Ann Buyer at ' + lead.name],
-        ['ben@pumps.example', 'For Ben Buyer at ' + lead.name],
-        ['primary@pumps.example', 'For Pat Primary at ' + lead.name],
-      ],
-    );
+    const zone = recipientZone(lead.country);
+    let slot = nextWorkingSlot(time, zone);
+    for (let i = 0; i < 3; i++) {
+      await f.worker.tick(slot);
+      slot = nextContactSlot(slot, zone);
+    }
+    assert.deepEqual(f.messages.map((m) => [m.to, m.subject]).sort(), [
+      ['ann@pumps.example', 'For Ann Buyer at ' + lead.name],
+      ['ben@pumps.example', 'For Ben Buyer at ' + lead.name],
+      ['primary@pumps.example', 'For Pat Primary at ' + lead.name],
+    ]);
   } finally {
     f.dispose();
   }
@@ -657,7 +682,12 @@ test('a reply from one person stops the company’s other sequences when stop-on
     assert.equal((await f.add(stopping, lead, ben)).status, 201);
     assert.equal((await f.add(continuing, lead, cy)).status, 201);
     const time = Date.now() + 100;
-    for (let i = 0; i < 3; i++) await f.worker.tick(time + i * 60_000);
+    const zone = recipientZone(lead.country);
+    let slot = nextWorkingSlot(time, zone);
+    for (let i = 0; i < 3; i++) {
+      await f.worker.tick(slot);
+      slot = nextContactSlot(slot, zone);
+    }
     assert.equal(f.messages.length, 3);
     const toAnn = f.messages.find((m) => m.to === 'ann@pumps.example')!;
     const synced = await f.reply('ann@pumps.example', toAnn.messageId!);
@@ -697,11 +727,14 @@ test('the enrollment key migration keeps every row and its id, and runs once', a
       assert.equal(result.body.enrolled, 1, result.text);
     }
     f.db
-      .prepare("UPDATE funnel_enrollments SET status='COMPLETED',next_step=3,schedule_json='[1,2]' WHERE lead_id=?")
+      .prepare(
+        "UPDATE funnel_enrollments SET status='COMPLETED',next_step=3,schedule_json='[1,2]' WHERE lead_id=?",
+      )
       .run(leads[0].id);
     // The newest enrollment is removed, as deleting a lead does: its id must never be reused.
-    const highest = (f.db.prepare('SELECT max(id) id FROM funnel_enrollments').get() as { id: number })
-      .id;
+    const highest = (
+      f.db.prepare('SELECT max(id) id FROM funnel_enrollments').get() as { id: number }
+    ).id;
     f.db.prepare('DELETE FROM funnel_enrollments WHERE id=?').run(highest);
     const snapshot = () =>
       f.db
@@ -729,7 +762,9 @@ test('the enrollment key migration keeps every row and its id, and runs once', a
       reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
       UNIQUE(funnel_id,lead_id)
     )`);
-        raw.exec("ALTER TABLE funnel_enrollments ADD COLUMN schedule_json TEXT NOT NULL DEFAULT ''");
+        raw.exec(
+          "ALTER TABLE funnel_enrollments ADD COLUMN schedule_json TEXT NOT NULL DEFAULT ''",
+        );
         raw.exec("ALTER TABLE funnel_enrollments ADD COLUMN stop_cause TEXT NOT NULL DEFAULT ''");
         raw.exec(`INSERT INTO funnel_enrollments
           (id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause)
@@ -741,12 +776,16 @@ test('the enrollment key migration keeps every row and its id, and runs once', a
           CREATE UNIQUE INDEX one_active_funnel_per_recipient
             ON funnel_enrollments(recipient) WHERE status IN ('QUEUED','SENDING');
           CREATE INDEX enrollments_project_status ON funnel_enrollments(project_id,status);`);
-        raw.prepare("UPDATE sqlite_sequence SET seq=? WHERE name='funnel_enrollments'").run(highest);
+        raw
+          .prepare("UPDATE sqlite_sequence SET seq=? WHERE name='funnel_enrollments'")
+          .run(highest);
       })();
       assert.match(
-        (raw.prepare("SELECT sql FROM sqlite_master WHERE name='funnel_enrollments'").get() as {
-          sql: string;
-        }).sql,
+        (
+          raw.prepare("SELECT sql FROM sqlite_master WHERE name='funnel_enrollments'").get() as {
+            sql: string;
+          }
+        ).sql,
         /UNIQUE\(funnel_id,lead_id\)/,
       );
       raw.close();
@@ -754,20 +793,26 @@ test('the enrollment key migration keeps every row and its id, and runs once', a
 
     const table = () =>
       f.db
-        .prepare("SELECT sql,rootpage FROM sqlite_master WHERE type='table' AND name='funnel_enrollments'")
+        .prepare(
+          "SELECT sql,rootpage FROM sqlite_master WHERE type='table' AND name='funnel_enrollments'",
+        )
         .get() as { sql: string; rootpage: number };
     const migrated = table();
     assert.match(migrated.sql, /UNIQUE\(funnel_id,lead_id,recipient\)/);
     assert.doesNotMatch(migrated.sql, /UNIQUE\(funnel_id,lead_id\)/);
     assert.deepEqual(snapshot(), before);
     assert.ok(
-      (f.db.prepare('SELECT contact_id FROM funnel_enrollments').all() as Array<{
-        contact_id: number | null;
-      }>).every((row) => row.contact_id === null),
+      (
+        f.db.prepare('SELECT contact_id FROM funnel_enrollments').all() as Array<{
+          contact_id: number | null;
+        }>
+      ).every((row) => row.contact_id === null),
     );
     const indexes = (
       f.db
-        .prepare("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='funnel_enrollments' AND sql IS NOT NULL")
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='funnel_enrollments' AND sql IS NOT NULL",
+        )
         .all() as Array<{ name: string }>
     ).map((row) => row.name);
     for (const name of [
@@ -795,6 +840,107 @@ test('the enrollment key migration keeps every row and its id, and runs once', a
     assert.equal(
       (f.db.prepare('SELECT count(*) n FROM funnel_enrollments').get() as { n: number }).n,
       3,
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('rank, two working hours across a DST weekend, and the per-company cap', async () => {
+  assert.equal(seniority({ title: 'Chief Revenue Officer', role: 'Sales' }).rank, 0);
+  const people = [
+    { name: 'A', role: 'Manager', email: 'a@example.org' },
+    { name: 'B', role: 'Manager', buying_role: 'Decision maker', email: 'b@example.org' },
+    { name: 'C', role: 'CEO', email: 'c@example.org', locked: true },
+    { name: 'D', role: 'VP', email: '' },
+    { name: 'E', role: 'Cofounder', email: 'e@example.org' },
+  ] as LeadContact[];
+  assert.deepEqual(
+    rankedContacts(people).map((c) => c.name),
+    ['E', 'B', 'A'],
+  );
+  assert.match(seniority(people[1]).reason, /Decision maker/);
+  assert.deepEqual(
+    ['Co-founder', 'CEO', 'VP Sales', 'Director', 'Head of Quality', 'Manager', 'Buyer'].map(
+      (role) => seniority({ role }).rank,
+    ),
+    [0, 0, 1, 1, 1, 2, 3],
+  );
+  assert.equal(
+    new Date(nextContactSlot(Date.parse('2026-03-27T16:30:00Z'), 'Europe/Berlin')).toISOString(),
+    '2026-03-30T07:30:00.000Z',
+  );
+  const f = await fixture();
+  try {
+    const lead = await f.lead('primary@pumps.example');
+    const ids = ['Ann', 'Ben', 'Cy', 'Dee'].map((name) =>
+      f.contact(lead, name, 'Owner', name.toLowerCase() + '@pumps.example'),
+    );
+    const funnel = await f.funnel();
+    await f.activate(funnel);
+    const add = (contact_ids: number[]) =>
+      f.req('post', f.base + '/funnels/' + funnel.id + '/enrollments', {
+        lead_ids: [lead.id],
+        contact_ids,
+      });
+    assert.equal((await add(ids)).status, 400);
+    assert.equal((await add(ids.slice(0, 2))).body.enrolled, 2);
+    assert.equal((await add(ids.slice(2))).status, 409);
+    const rows = f.rows(lead.id);
+    assert.equal(rows.length, 2);
+    const zone = recipientZone(lead.country);
+    assert.equal(rows[1].next_send_at, nextContactSlot(rows[0].next_send_at, zone));
+    await f.worker.tick(rows[1].next_send_at);
+    await f.worker.tick(rows[1].next_send_at + 60_000);
+    assert.equal(f.messages.length, 1);
+    await f.worker.tick(nextContactSlot(rows[1].next_send_at, zone));
+    assert.equal(f.messages.length, 2);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a scheduled composer batch reserves sequence places and hands off individual follow-ups', async () => {
+  const f = await fixture();
+  try {
+    const lead = await f.lead('');
+    const contacts = ['Amy', 'Ben', 'Clara'].map((name) => {
+      const email = name.toLowerCase() + '@pumps.example';
+      return { id: f.contact(lead, name, 'Director', email), email };
+    });
+    const funnel = await f.funnel();
+    await f.activate(funnel);
+    const options = (await f.options(lead, contacts[0].id)).body;
+    assert.equal(options.campaigns[0].blocked, '');
+    const preview = await f.req('post', f.base + '/funnels/' + funnel.id + '/preview', {
+      contact_id: contacts[0].id,
+      lead_id: lead.id,
+      step: 0,
+    });
+    assert.equal(preview.body.to, contacts[0].email);
+    assert.match(preview.body.body, /Hello Amy/);
+    const scheduled = await f.req('post', f.base + '/leads/' + lead.id + '/email/schedule', {
+      contacts,
+      to: contacts[0].email,
+      subject: 'For {{contact_name}}',
+      body: 'Hello {{contact_name}}, may we send some information?',
+      funnel_id: funnel.id,
+      scheduled_for: 'next',
+    });
+    assert.equal(scheduled.status, 201, scheduled.text);
+    const fourth = f.contact(lead, 'Dan', 'Manager', 'dan@pumps.example');
+    const full = await f.add(funnel, lead, fourth);
+    assert.equal(full.status, 409);
+    assert.match(full.body.error, /3 people/);
+    let slot = scheduled.body.scheduled_for;
+    for (const contact of contacts) {
+      await f.outbox.tick(slot);
+      assert.equal(f.row(lead.id, contact.id)?.recipient, contact.email);
+      slot = nextContactSlot(slot, recipientZone(lead.country));
+    }
+    assert.deepEqual(
+      f.messages.map((m) => m.subject),
+      ['For Amy', 'For Ben', 'For Clara'],
     );
   } finally {
     f.dispose();

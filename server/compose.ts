@@ -1,3 +1,5 @@
+import { messageSignature } from './signature';
+import { forRecipient } from './contact-mail';
 import { AiUnavailable } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { providerPrivacy, providerKit, screenDraftInput } from './email-projection';
@@ -483,7 +485,7 @@ export function installCompose(
     });
     const config = picked.config;
     const sender = config.from_name || req.user.name;
-    const context = mergeContext(db, lead, sender);
+    const context = mergeContext(db, forRecipient(db, lead, to), sender);
     // The subject carries merge fields too. A template subject is the most visible place
     // an unresolved {{company}} would surface, so it is merged like the body.
     const mergedSubject = applyMerge(input.subject.replace(/[\r\n]+/g, ' ').trim(), context);
@@ -510,7 +512,7 @@ export function installCompose(
               context,
               fromName: config.from_name,
               fromEmail: config.from_email,
-              signature: config.signature,
+              ...messageSignature(db, project.id, lead.id, config),
               previewText: input.preview_text,
               includeFooter: false,
               images: 'cid',
@@ -562,7 +564,7 @@ export function installCompose(
                 context,
                 fromName: config.from_name,
                 fromEmail: config.from_email,
-                signature: config.signature,
+                ...messageSignature(db, project.id, lead.id, config),
                 previewText: input.preview_text,
                 includeFooter: false,
               });
@@ -615,7 +617,7 @@ export function installCompose(
                   body: body.merged,
                   fromName: config.from_name,
                   fromEmail: config.from_email,
-                  signature: config.signature,
+                  ...messageSignature(db, project.id, lead.id, config),
                   leadName: lead.name,
                   includeFooter: false,
                 }),
@@ -723,6 +725,7 @@ export function installCompose(
     const input = z
       .object({
         to: text(320).optional(),
+        contact_id: z.number().int().positive().optional(),
         reply_to_message_id: z.number().int().positive().optional(),
         subject: text(200).default(''),
         preview_text: text(200).default(''),
@@ -744,7 +747,8 @@ export function installCompose(
       pinnedMailboxId: reply?.mailbox_id ?? undefined,
       nowMs: clock(),
     });
-    const context = mergeContext(db, lead, config.from_name || req.user.name);
+    const person = forRecipient(db, lead, input.to ?? lead.contact_email, input.contact_id);
+    const context = mergeContext(db, person, config.from_name || req.user.name);
     const subject = applyMerge(input.subject, context);
     const mergedPreviewText = input.preview_text
       ? applyMerge(input.preview_text, context).merged
@@ -809,7 +813,7 @@ export function installCompose(
       context,
       fromName: config.from_name,
       fromEmail: config.from_email || 'not-configured@example.invalid',
-      signature: config.signature,
+      ...messageSignature(db, project.id, lead.id, config),
       previewText: input.preview_text,
     };
     if (input.html !== undefined) {
@@ -863,9 +867,10 @@ export function installCompose(
           fromName: frame.fromName,
           fromEmail: frame.fromEmail,
           signature: frame.signature,
+          signatureDesign: frame.signatureDesign,
           leadName: lead.name,
         }),
-        text: body.merged,
+        text: [body.merged, frame.signature].filter(Boolean).join('\n\n'),
         missing_merge_fields: missing,
         warnings,
         block_problems: [],

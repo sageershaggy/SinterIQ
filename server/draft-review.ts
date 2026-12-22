@@ -6,6 +6,7 @@ import { HttpError } from './validation';
 
 type Message = {
   to: string;
+  contacts?: { id: number; email: string }[];
   subject: string;
   preview_text?: string;
   html?: string;
@@ -38,6 +39,8 @@ export function snapshot(doc: Message) {
       doc.template_id ?? null,
       doc.template_revision ?? null,
       doc.reply_to_message_id ?? null,
+      // Preserve existing single-address approvals. A batch binds the entire ordered list.
+      ...(doc.contacts ? [doc.contacts.map(c => [c.id, c.email.trim().toLowerCase()])] : []),
     ]),
   );
 }

@@ -316,6 +316,7 @@ export const catalogue: readonly Entry[] = [
     ['GET', project + '/mailbox/settings', manager, 'project', 'never', 'read', 'forbidden'],
     ['PUT', project + '/mailbox/settings', manager, 'project', 'never', 'admin', 'forbidden'],
     ['POST', project + '/mailbox/sync', manager, 'project', 'never', 'write', 'forbidden'],
+    ['GET', project + '/signatures', all, 'project', 'never', 'read', 'forbidden'],
     ['GET', project + '/mailboxes', manager, 'project', 'never', 'read', 'forbidden'],
     ['POST', project + '/mailboxes', manager, 'project', 'never', 'admin', 'forbidden'],
     ['PUT', project + '/mailboxes/:mailboxId', manager, 'project', 'never', 'admin', 'forbidden'],

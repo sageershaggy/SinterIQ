@@ -828,6 +828,7 @@ function methods(entries: string[]) {
 const salesAccess = methods([
   'GET /',
   'GET /ai',
+  'GET /signatures',
   'GET /logo',
   'GET /approved-answers',
   'GET /assignees',

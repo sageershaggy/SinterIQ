@@ -1,3 +1,5 @@
+import { ContactPicker } from './ContactPicker';
+import type { LeadContact } from '../shared/research';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
@@ -2465,6 +2467,7 @@ export function EnrollmentPicker({
   onSaved: (message: string) => void;
 }) {
   const base = '/projects/' + projectId;
+  const [people, setPeople] = useState<LeadContact[]>([]);
   const [funnels, setFunnels] = useState<Funnel[]>(preset ? [preset] : []),
     [funnelId, setFunnelId] = useState(preset?.id || 0);
   const [leads, setLeads] = useState<Lead[]>([]),
@@ -2520,6 +2523,7 @@ export function EnrollmentPicker({
           <select
             value={funnelId}
             onChange={(e) => {
+              setPeople([]);
               setFunnelId(Number(e.target.value));
               setPreview(null);
             }}
@@ -2555,11 +2559,12 @@ export function EnrollmentPicker({
                         checked={chosen.includes(lead.id)}
                         disabled={
                           lead.stale ||
-                          !lead.contact_email ||
+                          lead.contact_locked ||
                           (chosen.length >= 100 && !chosen.includes(lead.id))
                         }
                         onChange={(e) => {
                           setPreview(null);
+                          setPeople([]);
                           setChosen((list) =>
                             e.target.checked
                               ? [...list, lead.id]
@@ -2574,7 +2579,7 @@ export function EnrollmentPicker({
                             ? lockMessageFor(lead)
                             : lead.stale
                               ? 'Needs requalification'
-                              : lead.contact_email || 'Add a contact email first'}
+                              : lead.contact_email || 'Select to choose saved contacts'}
                         </small>
                       </span>
                     </label>
@@ -2587,6 +2592,25 @@ export function EnrollmentPicker({
             <small>Showing up to 50 matches. Refine the search to find more leads.</small>
           </>
         )}
+        {chosen.length === 1 && active?.status === 'ACTIVE' && (
+          <>
+            <ContactPicker
+              key={chosen[0]}
+              base={base + '/leads/' + chosen[0]}
+              disabled={busy}
+              selected={people}
+              onChange={(rows) => {
+                setPeople(rows);
+                setPreview(null);
+              }}
+            />
+            <small>
+              {people.length
+                ? 'Only the selected contacts will join.'
+                : 'Leave contacts unchecked to enroll the primary address.'}
+            </small>
+          </>
+        )}
         <p>
           {chosen.length} selected. Each needs a current qualification and email address. Existing
           enrollments are skipped. If a lead has conflicting or missing data, no new enrollments are
@@ -2595,8 +2619,7 @@ export function EnrollmentPicker({
         {active?.status === 'ACTIVE' && (
           <Alert>
             This sequence is active. Enrolled companies become eligible for delivery at their
-            scheduled
-            time.
+            scheduled time.
           </Alert>
         )}
         {preview && (
@@ -2631,7 +2654,7 @@ export function EnrollmentPicker({
                 setPreview(
                   await api(base + '/funnels/' + funnelId + '/preview', {
                     method: 'POST',
-                    body: json({ lead_id: chosen[0], step: 0 }),
+                    body: json({ lead_id: chosen[0], contact_id: people[0]?.id, step: 0 }),
                   }),
                 );
               } catch (e) {
@@ -2653,7 +2676,13 @@ export function EnrollmentPicker({
                 try {
                   const result = await api<{ enrolled: number; skipped: number }>(
                     base + '/funnels/' + funnelId + '/enrollments',
-                    { method: 'POST', body: json({ lead_ids: chosen }) },
+                    {
+                      method: 'POST',
+                      body: json({
+                        lead_ids: chosen,
+                        contact_ids: people.length ? people.map((c) => c.id) : undefined,
+                      }),
+                    },
                   );
                   onSaved(
                     result.enrolled + ' enrolled; ' + result.skipped + ' already in this sequence.',

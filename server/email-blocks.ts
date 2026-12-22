@@ -1,3 +1,4 @@
+import { signatureHtml } from '../shared/signature';
 import { z } from 'zod';
 import { text, requiredText, webUrl } from './validation';
 import type { Evidence, Lead, LeadServiceFit, Qualification } from '../shared/types';
@@ -444,6 +445,7 @@ export function renderBlocks(
     fromName: string;
     fromEmail: string;
     signature: string;
+    signatureDesign?: import('../shared/signature').Signature | null;
     previewText: string;
     includeFooter?: boolean;
   },
@@ -505,17 +507,20 @@ export function emailDocument(
     fromName: string;
     fromEmail: string;
     signature: string;
+    signatureDesign?: import('../shared/signature').Signature | null;
     previewText: string;
     includeFooter?: boolean;
   },
 ) {
-  const signature = options.signature.trim()
-    ? row(
-        '<div style="padding-top:16px;border-top:1px solid #e5e8e0;font-size:13px;line-height:1.6;color:#6b7566;">' +
-          inline(options.signature) +
-          '</div>',
-      )
-    : '';
+  const signature = options.signatureDesign
+    ? row(signatureHtml(options.signatureDesign))
+    : options.signature.trim()
+      ? row(
+          '<div style="padding-top:16px;border-top:1px solid #e5e8e0;font-size:13px;line-height:1.6;color:#6b7566;">' +
+            inline(options.signature) +
+            '</div>',
+        )
+      : '';
   const footer = row(
     '<div style="font-size:11px;line-height:1.6;color:#8a9184;">' +
       escapeHtml(options.fromName || options.fromEmail) +

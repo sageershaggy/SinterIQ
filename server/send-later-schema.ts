@@ -52,6 +52,7 @@ export function installSendLaterSchema(db: DB) {
 
   for (const [table, column, definition] of [
     ['scheduled_emails', 'original_scheduled_for', 'INTEGER'],
+    ['scheduled_emails', 'contact_id', 'INTEGER'],
     ['scheduled_emails', 'approval_hash', 'TEXT'],
     ['scheduled_emails', 'revision', 'INTEGER NOT NULL DEFAULT 1'],
     ['scheduled_emails', 'recipient_zone', "TEXT NOT NULL DEFAULT ''"],
@@ -98,6 +99,9 @@ export function eraseScheduledContact(db: DB, projectId: number, leadId: number,
   WHERE project_id=? AND lead_id=? AND lower(trim(to_email))=lower(trim(?))`,
   ).run(projectId, leadId, email);
   db.prepare(
-    `DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND lower(trim(json_extract(document_json,'$.to')))=lower(trim(?))`,
-  ).run(projectId, leadId, email);
+    `DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND (
+      lower(trim(json_extract(document_json,'$.to')))=lower(trim(?)) OR
+      EXISTS (SELECT 1 FROM json_each(document_json,'$.contacts')
+        WHERE lower(trim(json_extract(value,'$.email')))=lower(trim(?))))`,
+  ).run(projectId, leadId, email, email);
 }

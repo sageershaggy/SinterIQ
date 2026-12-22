@@ -1,3 +1,5 @@
+import { mailboxDesign } from './signature';
+import { signatureHtml, type Signature } from '../shared/signature';
 import { assertSenderAllowed, assertCanAdd } from './limits';
 import dns from 'node:dns/promises';
 import net from 'node:net';
@@ -16,6 +18,7 @@ export { hasPostalAddress, missingPostalAddressWarning };
 const allowedPorts = [465, 587, 2525];
 
 export interface SmtpConfig extends EmailSettings {
+  signatureDesign?: Signature | null;
   mailbox_id?: number;
   brand_id?: number;
   password: string;
@@ -111,6 +114,7 @@ export function mailboxRowToSmtpConfig(
     reply_to: row.reply_to || '',
     copy_to: row.copy_to || '',
     signature: row.signature || '',
+    signatureDesign: mailboxDesign(db, row.project_id, row.id),
     booking_link: projectDefaults.booking_link,
     outreach_proof: projectDefaults.outreach_proof,
     configured: Boolean(row.smtp_host && row.from_email && row.smtp_password),
@@ -207,12 +211,16 @@ export function saveEmailConfig(
   }
   db.prepare(
     `UPDATE mailboxes SET smtp_host=?,smtp_port=?,smtp_secure=?,smtp_username=?,
+      signature_design=CASE WHEN signature=? THEN signature_design END,
+      signature_logo=CASE WHEN signature=? THEN signature_logo END,
       from_name=?,from_email=?,reply_to=?,copy_to=?,signature=? WHERE id=? AND project_id=?`,
   ).run(
     values.host,
     values.port,
     values.secure ? 1 : 0,
     values.username,
+    values.signature,
+    values.signature,
     values.from_name,
     values.from_email,
     values.reply_to,
@@ -237,7 +245,7 @@ export function saveEmailConfig(
   return mailboxId;
 }
 export function publicEmailSettings(config: SmtpConfig): EmailSettings {
-  const { password: _password, ...rest } = config;
+  const { password: _password, signatureDesign: _design, ...rest } = config;
   return hasPostalAddress(config.signature)
     ? rest
     : { ...rest, warning: missingPostalAddressWarning };
@@ -310,6 +318,7 @@ export function renderEmail(options: {
   fromName: string;
   fromEmail: string;
   signature: string;
+  signatureDesign?: Signature | null;
   leadName: string;
   includeFooter?: boolean;
 }) {
@@ -324,11 +333,13 @@ export function renderEmail(options: {
         '</p>',
     )
     .join('');
-  const signature = options.signature.trim()
-    ? '<div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e8e0;font-size:13px;line-height:1.6;color:#6b7566;">' +
-      escapeHtml(options.signature).replace(/\n/g, '<br />') +
-      '</div>'
-    : '';
+  const signature = options.signatureDesign
+    ? signatureHtml(options.signatureDesign)
+    : options.signature.trim()
+      ? '<div style="margin-top:24px;padding-top:16px;border-top:1px solid #e5e8e0;font-size:13px;line-height:1.6;color:#6b7566;">' +
+        escapeHtml(options.signature).replace(/\n/g, '<br />') +
+        '</div>'
+      : '';
   // A named sender and a working opt-out are required for commercial mail in the EU and US.
   const footer =
     '<div style="margin-top:20px;font-size:11px;line-height:1.6;color:#8a9184;">' +

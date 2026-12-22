@@ -1,3 +1,5 @@
+import { messageSignature } from './signature';
+import { contactDeliverySlot, forRecipient, recipients, validateRecipients } from './contact-mail';
 import { endGeneration, checkApproval, generatedFlags, snapshot } from './draft-review';
 import { approvedTemplate } from './template-access';
 import { submission } from './submissions';
@@ -14,7 +16,14 @@ import { renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import { countImagesInNodes, firstEmailProblems, isFirstEmail } from './first-email-guards';
 import { imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
-import { DeliveryHold, inboxHealthySql, assertCanContact, recipientKey, type createOutreach, type OutgoingFile } from './outreach';
+import {
+  DeliveryHold,
+  inboxHealthySql,
+  assertCanContact,
+  recipientKey,
+  type createOutreach,
+  type OutgoingFile,
+} from './outreach';
 import type { createFunnels } from './funnels';
 import { notifyLead, savedDraft } from './workspace';
 import { calendarDay, HttpError, positiveId, requiredText, text } from './validation';
@@ -29,6 +38,7 @@ import {
   serializeEmailHtml,
 } from '../shared/email-html';
 import {
+  nextContactSlot,
   nextWorkingSlot,
   recipientZone,
   scheduledEmailStatuses,
@@ -44,6 +54,7 @@ const scheduledTimeSchema = z.union([z.string().trim().min(1).max(60), z.number(
 const scheduleSchema = z
   .object({
     to: requiredText(200),
+    contacts: recipients.optional(),
     subject: requiredText(200).min(3),
     preview_text: text(200).default(''),
     html: z.string().max(maxEmailHtml).optional(),
@@ -87,6 +98,7 @@ const cancelSchema = z
   .strict();
 
 interface ScheduledRow {
+  contact_id: number | null;
   revision: number;
   recipient_zone: string;
   id: number;
@@ -157,7 +169,10 @@ function scheduledDocument(row: ScheduledRow) {
 
 function requireSavedRecipient(db: DB, projectId: number, lead: Lead, email: string) {
   if (!isRecipientOnLead(db, projectId, lead, email))
-    throw new HttpError(400, 'Choose an email address saved on this company or add the contact first.');
+    throw new HttpError(
+      400,
+      'Choose an email address saved on this company or add the contact first.',
+    );
 }
 
 function isRecipientOnLead(db: DB, projectId: number, lead: Lead, email: string): boolean {
@@ -230,6 +245,7 @@ function writeDraftForBlocked(
   const existing = savedDraft(db, row.project_id, row.lead_id, row.account_id);
   if (existing.document || !row.to_email) return false;
   const nextDoc: EmailDraftDocument = {
+    contacts: row.contact_id ? [{ id: row.contact_id, email: row.to_email }] : undefined,
     reply_to_message_id: row.reply_to_message_id ?? undefined,
     to: row.to_email,
     subject: row.subject,
@@ -303,6 +319,8 @@ export function createSendLater(options: {
     followups?: string[];
     nowMs: number;
     firstSendMs?: number;
+    contactId?: number | null;
+    scheduledId?: number;
   }) {
     const to = assertAddress(params.to, 'The recipient address');
     let inReplyTo: string | undefined;
@@ -359,6 +377,8 @@ export function createSendLater(options: {
           config,
           sender,
           params.firstSendMs,
+          params.contactId,
+          params.scheduledId,
         )
       : null;
 
@@ -373,7 +393,7 @@ export function createSendLater(options: {
             context,
             fromName: config.from_name,
             fromEmail: config.from_email,
-            signature: config.signature,
+            ...messageSignature(db, params.project.id, params.lead.id, config),
             previewText: params.previewText,
             includeFooter: false,
             images: 'cid',
@@ -443,7 +463,7 @@ export function createSendLater(options: {
               body: body.merged,
               fromName: config.from_name,
               fromEmail: config.from_email,
-              signature: config.signature,
+              ...messageSignature(db, params.project.id, params.lead.id, config),
               leadName: params.lead.name,
               includeFooter: false,
             }),
@@ -455,14 +475,17 @@ export function createSendLater(options: {
         })();
 
     if (isFirstEmail(db, params.project.id, params.lead.id)) {
-      const guardError = firstEmailProblems({
-        subject,
-        text: built.bodyText,
-        html: built.bodyHtml,
-        attachments: params.attachmentIds.length,
-        inline_images: Math.max(inline.length, built.inlineImages),
-        designed: false,
-      }, { rules: params.project }).find((problem) => problem.severity === 'error');
+      const guardError = firstEmailProblems(
+        {
+          subject,
+          text: built.bodyText,
+          html: built.bodyHtml,
+          attachments: params.attachmentIds.length,
+          inline_images: Math.max(inline.length, built.inlineImages),
+          designed: false,
+        },
+        { rules: params.project },
+      ).find((problem) => problem.severity === 'error');
       if (guardError) throw new HttpError(400, guardError.message);
     }
 
@@ -555,7 +578,7 @@ export function createSendLater(options: {
         row.project_id,
         'System',
         'email.schedule_blocked',
-        `Scheduled email #${row.id} for lead #${row.lead_id} blocked: ${cleanReason}`,
+        `Scheduled email #${row.id} for lead #${row.lead_id} blocked.`,
       );
     })();
   }
@@ -623,7 +646,7 @@ export function createSendLater(options: {
 
     if (lead.revision !== row.lead_revision)
       throw new HttpError(409, 'Lead details changed. Review the message again.');
-    return { project, lead, account };
+    return { project, lead: forRecipient(db, lead, row.to_email, row.contact_id), account };
   }
 
   async function processOne(row: ScheduledRow, timeMs: number) {
@@ -638,7 +661,16 @@ export function createSendLater(options: {
       const { project, lead, account } = verifySender(row);
       const checkHours = () => {
         const now = Math.max(timeMs, clock());
-        const slot = nextWorkingSlot(now, row.recipient_zone || recipientZone(lead.country));
+        const slot = !row.reply_to_message_id
+          ? contactDeliverySlot(
+              db,
+              project.id,
+              lead.id,
+              recipientKey(row.to_email),
+              now,
+              lead.country,
+            )
+          : nextWorkingSlot(now, row.recipient_zone || recipientZone(lead.country));
         if (slot > now) throw new DeliveryHold('Outside recipient working hours.', slot);
       };
       checkHours();
@@ -660,6 +692,8 @@ export function createSendLater(options: {
         attachmentIds,
         replyToMessageId: row.reply_to_message_id,
         funnelId: row.funnel_id,
+        contactId: row.contact_id,
+        scheduledId: row.id,
         followups: followups.length ? followups : undefined,
         firstSendMs: Math.max(row.scheduled_for, timeMs),
         nowMs: timeMs,
@@ -856,11 +890,13 @@ export function createSendLater(options: {
       const input = scheduleSchema.parse(req.body ?? {});
 
       const nowMs = clock();
-      const scheduledForMs = parseScheduledForMs(input.scheduled_for);
-      const timeCheck = validateSendLaterTime(scheduledForMs, nowMs, lead.country);
-      if (!timeCheck.ok) {
-        throw new HttpError(400, timeCheck.error);
-      }
+      const zone = recipientZone(lead.country);
+      let scheduledForMs =
+        input.contacts && input.scheduled_for === 'next'
+          ? nextWorkingSlot(nowMs + 60_000, zone)
+          : parseScheduledForMs(input.scheduled_for);
+      const firstTime = validateSendLaterTime(scheduledForMs, nowMs, lead.country);
+      if (!firstTime.ok) throw new HttpError(400, firstTime.error);
 
       const sanitizedHtml =
         input.html !== undefined ? sanitizeEmailHtml(input.html, { projectId: project.id }) : '';
@@ -871,102 +907,118 @@ export function createSendLater(options: {
       const tpl = approvedTemplate(db, project.id, req.user, input);
       const resolvedTemplateId = tpl?.id ?? null;
       const resolvedTemplateRevision = tpl?.revision ?? null;
-      // Pre-check recipient suppression / 3-email cap and all email guards now.
-      const to = assertAddress(input.to, 'The recipient address');
-      assertCanContact(db, recipientKey(to));
-      const prepared = buildAndValidateMessage({
-        project,
-        lead,
-        actor: req.user,
-        to,
-        subject: input.subject,
-        previewText: input.preview_text,
-        html: sanitizedHtml,
-        body: input.body,
-        attachmentIds: input.attachment_ids,
-        replyToMessageId: input.reply_to_message_id,
-        funnelId: input.funnel_id,
-        followups: input.followups?.length ? input.followups : undefined,
-        firstSendMs: scheduledForMs,
-        nowMs,
-      });
-
       const stamp = new Date(nowMs).toISOString();
-      const id = db.transaction(() => {
-        const request = submission(db, project.id, lead.id, req.user.id, 'schedule', input);
-        if (request.previous) return request.previous;
-        const message = {
-          ...input,
-          subject: input.subject.replace(/[\r\n]+/g, ' ').trim(),
-          html: sanitizedHtml,
-          template_revision: resolvedTemplateRevision,
-        };
-        const aiApprovedAt = checkApproval(db, project.id, lead.id, req.user.id, message);
-        requireSavedRecipient(db, project.id, lead, to);
-        const aiOrigin = Boolean(aiApprovedAt);
-        const aiApprovedBy = aiOrigin ? req.user.id : null;
-        const insertedId = Number(
-          db
-            .prepare(
-              `INSERT INTO scheduled_emails (
-                project_id, lead_id, account_id, created_by, to_email, subject, preview_text,
+      const id = db
+        .transaction(() => {
+          const request = submission(db, project.id, lead.id, req.user.id, 'schedule', input);
+          if (request.previous) return request.previous;
+          validateRecipients(db, project.id, lead.id, input);
+          const document = {
+            ...input,
+            subject: input.subject.replace(/[\r\n]+/g, ' ').trim(),
+            html: sanitizedHtml,
+            template_revision: resolvedTemplateRevision,
+          };
+          const aiApprovedAt = checkApproval(db, project.id, lead.id, req.user.id, document);
+          let firstId = 0;
+          for (const contact of input.contacts ?? [null]) {
+            if (firstId) scheduledForMs = nextContactSlot(scheduledForMs, zone);
+            const timeCheck = firstId
+              ? validateSendLaterTime(scheduledForMs, nowMs, lead.country)
+              : firstTime;
+            if (!timeCheck.ok) throw new HttpError(400, timeCheck.error);
+            // Pre-check recipient suppression / 3-email cap and all email guards now.
+            const to = assertAddress(contact?.email ?? input.to, 'The recipient address');
+            assertCanContact(db, recipientKey(to));
+            const prepared = buildAndValidateMessage({
+              project,
+              lead: forRecipient(db, lead, to, contact?.id),
+              actor: req.user,
+              to,
+              subject: input.subject,
+              previewText: input.preview_text,
+              html: sanitizedHtml,
+              body: input.body,
+              attachmentIds: input.attachment_ids,
+              replyToMessageId: input.reply_to_message_id,
+              funnelId: input.funnel_id,
+              contactId: contact?.id,
+              followups: input.followups?.length ? input.followups : undefined,
+              firstSendMs: scheduledForMs,
+              nowMs,
+            });
+
+            // At delivery each row must still match its own portion of the approved draft.
+            const message = { ...document, contacts: undefined, to };
+            requireSavedRecipient(db, project.id, lead, to);
+            const aiOrigin = Boolean(aiApprovedAt);
+            const aiApprovedBy = aiOrigin ? req.user.id : null;
+            const insertedId = Number(
+              db
+                .prepare(
+                  `INSERT INTO scheduled_emails (
+                contact_id, project_id, lead_id, account_id, created_by, to_email, subject, preview_text,
                 html, body, attachment_ids_json, funnel_id, followups_json,
                 template_id, template_revision, reply_to_message_id, lead_revision, brand_id,
                 scheduled_for, recipient_tz_label, recipient_zone, status, blocked_reason,
                 ai_origin, ai_approved_at, ai_approved_by_id, approval_hash,created_at, updated_at
-              ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?)`,
-            )
-            .run(
+              ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?)`,
+                )
+                .run(
+                  contact?.id ?? null,
+                  project.id,
+                  lead.id,
+                  req.user.id,
+                  req.user.name,
+                  to,
+                  input.subject.replace(/[\r\n]+/g, ' ').trim(),
+                  input.preview_text,
+                  sanitizedHtml,
+                  input.body,
+                  JSON.stringify(input.attachment_ids),
+                  input.funnel_id ?? null,
+                  JSON.stringify(input.followups ?? []),
+                  resolvedTemplateId,
+                  resolvedTemplateRevision,
+                  input.reply_to_message_id ?? null,
+                  lead.revision,
+                  prepared.brandId,
+                  scheduledForMs,
+                  timeCheck.timezoneLabel,
+                  timeCheck.zone,
+                  aiOrigin ? 1 : 0,
+                  aiApprovedAt,
+                  aiApprovedBy,
+                  aiOrigin ? snapshot(message) : null,
+                  stamp,
+                  stamp,
+                ).lastInsertRowid,
+            );
+            audit(
+              db,
               project.id,
-              lead.id,
-              req.user.id,
               req.user.name,
-              to,
-              input.subject.replace(/[\r\n]+/g, ' ').trim(),
-              input.preview_text,
-              sanitizedHtml,
-              input.body,
-              JSON.stringify(input.attachment_ids),
-              input.funnel_id ?? null,
-              JSON.stringify(input.followups ?? []),
-              resolvedTemplateId,
-              resolvedTemplateRevision,
-              input.reply_to_message_id ?? null,
-              lead.revision,
-              prepared.brandId,
-              scheduledForMs,
-              timeCheck.timezoneLabel,
-              timeCheck.zone,
-              aiOrigin ? 1 : 0,
-              aiApprovedAt,
-              aiApprovedBy,
-              aiOrigin ? snapshot(message) : null,
-              stamp,
-              stamp,
-            ).lastInsertRowid,
-        );
-        if (input.clear_draft) {
-          const current = savedDraft(db, project.id, lead.id, req.user.id);
-          if (
-            (input.draft_revision !== undefined && input.draft_revision !== current.revision) ||
-            (current.document && snapshot(current.document) !== snapshot(message))
-          )
-            throw new HttpError(409, 'The draft changed. Reload it before scheduling.');
-          db.prepare(
-            'DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=? AND revision=?',
-          ).run(project.id, lead.id, req.user.id, current.revision);
-        }
-        request.record(insertedId);
-        audit(
-          db,
-          project.id,
-          req.user.name,
-          'email.scheduled',
-          `Scheduled email #${insertedId} for lead #${lead.id} at ${new Date(scheduledForMs).toISOString()}.`,
-          req.user.id,
-        );
-        return insertedId;
-      }).immediate();
+              'email.scheduled',
+              `Scheduled email #${insertedId} for lead #${lead.id} at ${new Date(scheduledForMs).toISOString()}.`,
+              req.user.id,
+            );
+            firstId ||= insertedId;
+          }
+          if (input.clear_draft) {
+            const current = savedDraft(db, project.id, lead.id, req.user.id);
+            if (
+              (input.draft_revision !== undefined && input.draft_revision !== current.revision) ||
+              (current.document && snapshot(current.document) !== snapshot(document))
+            )
+              throw new HttpError(409, 'The draft changed. Reload it before scheduling.');
+            db.prepare(
+              'DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=? AND revision=?',
+            ).run(project.id, lead.id, req.user.id, current.revision);
+          }
+          request.record(firstId);
+          return firstId;
+        })
+        .immediate();
 
       const created = db
         .prepare(
@@ -1005,7 +1057,10 @@ export function createSendLater(options: {
       }
 
       const scope = clauses.join(' AND ');
-      if (rawStatus !== 'ALL' && !(scheduledEmailStatuses as readonly string[]).includes(rawStatus)) {
+      if (
+        rawStatus !== 'ALL' &&
+        !(scheduledEmailStatuses as readonly string[]).includes(rawStatus)
+      ) {
         throw new HttpError(400, 'Invalid Outbox status filter.');
       }
       const rows = db
@@ -1123,7 +1178,7 @@ export function createSendLater(options: {
       assertCanContact(db, recipientKey(nextTo));
       buildAndValidateMessage({
         project,
-        lead,
+        lead: forRecipient(db, lead, nextTo, existing.contact_id),
         actor: req.user,
         to: nextTo,
         subject: nextSubject,
@@ -1133,6 +1188,8 @@ export function createSendLater(options: {
         attachmentIds: nextAttachmentIds,
         replyToMessageId: existing.reply_to_message_id,
         funnelId: nextFunnelId,
+        contactId: existing.contact_id,
+        scheduledId: existing.id,
         firstSendMs: nextScheduledFor,
         followups: nextFollowups.length ? nextFollowups : undefined,
         nowMs,

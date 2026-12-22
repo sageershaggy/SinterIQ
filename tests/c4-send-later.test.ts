@@ -910,3 +910,190 @@ test('delta: archived interrupted sends release recipient and deletion locks wit
     'UNKNOWN',
   );
 });
+
+test('contact batches are atomic, personal, staggered and recheck each address', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.dispose());
+  const lead = await fx.createQualifiedLead('Pump Makers');
+  const base = '/projects/' + fx.proj.id + '/leads/' + lead.id + '/email/schedule';
+  const contacts = ['Amal', 'Bea', 'Carl'].map((name) => {
+    const email = name.toLowerCase() + '@pumps.example';
+    const id = Number(
+      fx.db
+        .prepare(
+          "INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by) VALUES (?,?,?,?,'Manager','management',?,'','https://pumps.example','Team',?,'QA')",
+        )
+        .run(fx.proj.id, lead.id, name, name.toLowerCase(), email, new Date().toISOString())
+        .lastInsertRowid,
+    );
+    return { id, email };
+  });
+  const data = {
+    to: contacts[0].email,
+    contacts,
+    subject: 'For {{contact_name}}',
+    html: '<p>Hello {{contact_first_name}}, interested in a call?</p>',
+    scheduled_for: 'next',
+  };
+  assert.equal((await fx.sales('post', base, data)).status, 403);
+  assert.equal(
+    (await fx.bda('post', base, { ...data, contacts: [...contacts, contacts[0]] })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await fx.bda('post', base, {
+        ...data,
+        contacts: [contacts[0], { ...contacts[1], id: contacts[2].id }],
+      })
+    ).status,
+    409,
+  );
+  // A single review covers only the exact saved set. It cannot be reused for a different group.
+  const email = base.slice(0, -'/schedule'.length);
+  await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
+  const draft = { to: data.to, contacts, subject: data.subject, html: data.html, preview_text: '' };
+  const saved = await fx.bda('put', email + '/draft', { revision: 0, ...draft }).expect(200);
+  assert.equal(saved.body.ai_unapproved, true);
+  await fx.bda('post', email + '/draft/approve', { revision: saved.body.revision }).expect(200);
+  await fx.bda('post', base, { ...data, contacts: contacts.slice(0, 2) }).expect(409);
+  const batch = {
+    ...data,
+    clear_draft: true,
+    draft_revision: saved.body.revision,
+    request_id: randomUUID(),
+  };
+  const response = await fx.bda('post', base, batch);
+  assert.equal(response.status, 201, response.text);
+  assert.equal(response.body.ai_origin, true);
+  const repeated = await fx.bda('post', base, batch).expect(201);
+  assert.equal(repeated.body.id, response.body.id);
+  const rows = fx.db
+    .prepare(
+      'SELECT scheduled_for FROM scheduled_emails WHERE project_id=? AND lead_id=? ORDER BY id',
+    )
+    .all(fx.proj.id, lead.id) as { scheduled_for: number }[];
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].scheduled_for - rows[0].scheduled_for, 7200000);
+  fx.db
+    .prepare("INSERT INTO email_suppressions(recipient,reason,created_at) VALUES (?,'Opt out',?)")
+    .run(contacts[1].email, new Date().toISOString());
+  for (const row of rows) {
+    fx.setNow(row.scheduled_for);
+    await fx.sendLater.tick();
+  }
+  assert.deepEqual(
+    fx.sent.map((m) => [m.to, m.subject]),
+    [
+      [contacts[0].email, 'For Amal'],
+      [contacts[2].email, 'For Carl'],
+    ],
+  );
+  assert.match(fx.sent[1].text, /Hello Carl/);
+  assert.notEqual(fx.sent[0].unsubscribeUrl, fx.sent[1].unsubscribeUrl);
+  const audits = fx.db
+    .prepare("SELECT detail FROM audit_events WHERE project_id=? AND action='email.scheduled'")
+    .pluck()
+    .all(fx.proj.id);
+  assert.equal(audits.length, 3);
+  assert.doesNotMatch(audits.join(' '), /Amal|Bea|Carl|@pumps/i);
+  await fx.admin('put', email + '/draft', { revision: 0, ...draft }).expect(200);
+  await fx
+    .admin('delete', email.slice(0, -'/email'.length) + '/contacts/' + contacts[1].id)
+    .expect(200);
+  assert.equal((await fx.admin('get', email + '/draft')).body.saved.document, null);
+});
+
+test('signature designer restricts editing and embeds validated logos only in follow-ups', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.dispose());
+  const p = '/projects/' + fx.proj.id;
+  const path = p + '/mailboxes/' + fx.mailboxId;
+  const revision = (await fx.admin('get', p + '/mailboxes')).body.items[0].revision;
+  const design = {
+    name: 'A <script>alert(1)</script>',
+    title: 'Director',
+    company: 'Pumps & Co',
+    phone: '+49 123',
+    website: 'https://pumps.example',
+    links: [{ label: 'Book <now>', url: 'https://pumps.example/meet' }],
+    layout: 'side',
+    logo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9tE6ukQAAAABJRU5ErkJggg==',
+  };
+  const input = { revision, signature_design: design, from_name: 'Pump Team' };
+  await fx
+    .admin('put', path, { ...input, from_name: 'Team\r\nBcc: extra@example.org' })
+    .expect(400);
+  for (const member of [fx.bda, fx.sales])
+    assert.equal((await member('put', path, input)).status, 403);
+  await fx.admin('post', '/admin/view-as', { account_id: fx.bdaId }).expect(200);
+  await fx.admin('put', path, input).expect(403);
+  await fx.admin('delete', '/admin/view-as');
+  const other = (await fx.admin('post', '/projects', { name: 'Other project' })).body;
+  for (const member of [fx.bda, fx.sales])
+    await member('get', '/projects/' + other.id + '/signatures').expect(404);
+  await fx
+    .admin('put', path, {
+      ...input,
+      signature_design: {
+        ...design,
+        logo: 'data:image/png;base64,' + Buffer.alloc(204801).toString('base64'),
+      },
+    })
+    .expect(413);
+  for (const patch of [
+    { website: 'javascript:alert(1)' },
+    { logo: 'data:image/png;base64,YWJj' },
+    { logo: 'data:image/png;base64,' + 'A'.repeat(280000) },
+    { links: Array(4).fill(design.links[0]) },
+  ]) {
+    const res = await fx.admin('put', path, {
+      ...input,
+      signature_design: { ...design, ...patch },
+    });
+    assert.equal(res.status, 400);
+  }
+  const saved = await fx.admin('put', path, input);
+  assert.equal(saved.status, 200, saved.text);
+  assert.equal(saved.body.from_name, 'Pump Team');
+  assert.match(saved.body.signature, /Director\nPumps & Co\n\+49 123/);
+  await fx.admin('put', path, { ...input, signature_design: null }).expect(409);
+  for (const member of [fx.bda, fx.sales]) {
+    const preview = await member('get', p + '/signatures');
+    assert.equal(preview.status, 200);
+    assert.deepEqual(preview.body[0].design, design);
+    assert.deepEqual(Object.keys(preview.body[0]).sort(), ['design', 'from_name', 'signature']);
+  }
+  const lead = await fx.createQualifiedLead('Test Company');
+  const mail = p + '/leads/' + lead.id + '/email';
+  const msg = {
+    to: lead.contact_email,
+    subject: 'Quick question',
+    html: '<p>May we arrange a short call?</p>',
+  };
+  const first = await fx.bda('post', mail, msg);
+  assert.equal(first.status, 201, first.text);
+  assert.match(fx.sent[0].text, /Director\nPumps & Co/);
+  assert.ok(fx.sent[0].plainTextOnly);
+  assert.doesNotMatch(fx.sent[0].text, /pumps\.example/);
+  assert.equal(fx.sent[0].attachments?.length ?? 0, 0);
+  const preview = await fx.bda('post', mail + '/preview', msg);
+  assert.match(preview.body.html, /data:image\/png/);
+  assert.doesNotMatch(preview.body.html, /<script>/);
+  const second = await fx.bda('post', mail, msg);
+  assert.equal(second.status, 201, second.text);
+  const m = fx.sent[1];
+  assert.match(m.text, /https:\/\/pumps.example\/meet/);
+  assert.match(m.html, /cid:signature-logo@innovista/);
+  assert.match(m.html, /alt="Pumps &amp; Co logo"/);
+  assert.doesNotMatch(m.html, /<script>|data:image/);
+  assert.equal(m.attachments?.[0].cid, 'signature-logo@innovista');
+  const plain = await fx
+    .admin('put', path, { revision: saved.body.revision, signature: 'Regards <Team>' })
+    .expect(200);
+  assert.equal(plain.body.signature_design, null);
+  const legacy = await fx.bda('post', mail + '/preview', msg).expect(200);
+  assert.match(legacy.body.html, /Regards &lt;Team&gt;/);
+  assert.match(legacy.body.text, /Regards <Team>/);
+  assert.doesNotMatch(legacy.body.html, /data:image/);
+});

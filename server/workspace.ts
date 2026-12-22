@@ -1,3 +1,4 @@
+import { recipients, validateRecipients } from './contact-mail';
 import { generatedFlags, snapshot } from './draft-review';
 import type { Express } from 'express';
 import { z } from 'zod';
@@ -50,6 +51,7 @@ const draftSchema = z
   .object({
     revision: z.number().int().min(0),
     to: z.string().max(200),
+    contacts: recipients.optional(),
     subject: z.string().max(200),
     preview_text: z.string().max(200),
     // Drafts from the block editor keep their blocks; the rich-text editor saves HTML.
@@ -157,6 +159,7 @@ export function installWorkspace(
     const { project, id } = scope(req.params.projectId, req.params.leadId, req.user);
     assertStageOpen(db, project.id, id);
     const { revision, ...document } = draftSchema.parse(req.body);
+    validateRecipients(db,project.id,id,document);
     const tpl = approvedTemplate(db, project.id, req.user, document);
     if (tpl) document.template_revision = tpl.revision;
     // A draft is stored in the same allowlisted form it will be sent in.

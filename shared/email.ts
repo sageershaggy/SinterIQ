@@ -49,6 +49,7 @@ export interface ContactEnrolled {
   funnel_status: 'DRAFT' | 'ACTIVE' | 'PAUSED';
   /** One ISO time per message, message 1 first. */
   schedule: string[];
+  schedules?: string[][];
 }
 export interface CampaignSuggestion {
   funnel_id: number | null;
@@ -57,6 +58,7 @@ export interface CampaignSuggestion {
 /** What the composer saves as a private draft while someone writes. */
 export interface EmailDraftDocument {
   reply_to_message_id?: number;
+  contacts?: { id: number; email: string }[];
   to: string;
   subject: string;
   preview_text: string;

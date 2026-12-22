@@ -243,6 +243,8 @@ export function installMailboxesSchema(db: DB) {
     ['mailboxes', 'dkim_status', "TEXT NOT NULL DEFAULT 'unknown'"],
     ['mailboxes', 'dmarc_status', "TEXT NOT NULL DEFAULT 'unknown'"],
     ['mailboxes', 'dmarc_policy', "TEXT NOT NULL DEFAULT ''"],
+    ['mailboxes', 'signature_design', 'TEXT'],
+    ['mailboxes', 'signature_logo', 'BLOB'],
     ['mailboxes', 'dns_checked_at', "TEXT NOT NULL DEFAULT ''"],
     ['mailboxes', 'paused_at', 'TEXT'],
     ['mailboxes', 'pause_reason', "TEXT NOT NULL DEFAULT ''"],

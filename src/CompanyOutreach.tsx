@@ -1,3 +1,4 @@
+import { ProjectSignatures } from './SignatureDesigner';
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play, Plus } from 'lucide-react';
 import type { Brand } from '../shared/brands';
@@ -338,6 +339,7 @@ export function CompanyOutreach({
       emailHeader={
         <>
           <LeadAiCostLine base={base} refresh={refresh} />
+          <ProjectSignatures key={project.id} projectId={project.id} />
           {!locked && (
             <CompanyVideo
               key={base}

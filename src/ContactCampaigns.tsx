@@ -1,3 +1,4 @@
+import { ContactPicker, useContactCampaigns } from './ContactPicker';
 import { TipButton } from './ui/InfoTip';
 import { isNonEmailStep, stepChannelLabels } from '../shared/funnels';
 import { useState } from 'react';
@@ -77,6 +78,7 @@ export function ContactCampaigns({
   base,
   lead,
   contact,
+  contacts,
   disabled,
   onEnrolled,
   onOpenCheck,
@@ -85,6 +87,7 @@ export function ContactCampaigns({
   base: string;
   lead: Lead;
   contact: LeadContact;
+  contacts: LeadContact[];
   disabled?: boolean;
   onEnrolled?: (message: string) => void;
   onOpenCheck?: () => void;
@@ -93,6 +96,7 @@ export function ContactCampaigns({
   const locked = isLeadLocked(lead) || Boolean(contact.locked);
   const enrollments = (lead.campaigns || []).filter((item) => item.contact_id === contact.id);
   const running = enrollments.some((item) => item.status === 'QUEUED' || item.status === 'SENDING');
+  const [people, setPeople] = useState<LeadContact[]>([]);
   const [open, setOpen] = useState(false),
     [offer, setOffer] = useState<Offer | null>(null),
     [selected, setSelected] = useState<number | null>(null),
@@ -101,6 +105,7 @@ export function ContactCampaigns({
     [joined, setJoined] = useState<ContactEnrolled | null>(null);
   const projectBase = base.split('/leads/')[0];
   async function show() {
+    setPeople([contact]);
     setOpen(true);
     setJoined(null);
     setError('');
@@ -120,17 +125,21 @@ export function ContactCampaigns({
     try {
       const result = await api<ContactEnrolled>(
         projectBase + '/funnels/' + selected + '/enrollments',
-        { method: 'POST', body: json({ lead_ids: [lead.id], contact_id: contact.id }) },
+        {
+          method: 'POST',
+          body: json({ lead_ids: [lead.id], contact_ids: people.map((c) => c.id) }),
+        },
       );
       setJoined(result);
-      onEnrolled?.(contact.name + ' was added to ' + result.funnel_name + '.');
+      onEnrolled?.(people.length + ' added to ' + result.funnel_name + '.');
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setSaving(false);
     }
   }
-  const chosen = offer?.campaigns.find((campaign) => campaign.id === selected);
+  const campaigns = useContactCampaigns(base, people, offer?.campaigns ?? []);
+  const chosen = campaigns.find((campaign) => campaign.id === selected);
   return (
     <div className="contact-campaigns">
       {!!enrollments.length && (
@@ -201,41 +210,49 @@ export function ContactCampaigns({
               <CircleCheck size={16} />
               <div>
                 <p>
-                  {contact.name} is now in <strong>{joined.funnel_name}</strong>. Each message goes
-                  to {contact.email} from this project’s mailbox, with their own name and role.
+                  {people.map((c) => c.name).join(', ')} joined{' '}
+                  <strong>{joined.funnel_name}</strong>.
                 </p>
-                <ol>
-                  {joined.schedule.map((time, index) => {
-                    const channel = chosen?.steps[index]?.channel ?? 'email';
-                    return (
-                      <li key={index}>
-                        <CalendarClock size={12} aria-hidden="true" />
-                        Step {index + 1} · {stepChannelLabels[channel]} on {when(time)}
-                      </li>
-                    );
-                  })}
-                </ol>
+                {(joined.schedules ?? [joined.schedule]).map((schedule, i) => (
+                  <div key={i}>
+                    <strong>{people[i].name}</strong>
+                    <ol>
+                      {schedule.map((time, index) => {
+                        const channel = chosen?.steps[index]?.channel ?? 'email';
+                        return (
+                          <li key={index}>
+                            <CalendarClock size={12} aria-hidden="true" />
+                            Step {index + 1} · {stepChannelLabels[channel]} on {when(time)}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                ))}
                 {chosen?.stop_on_reply && (
-                  <p className="muted">
-                    It stops as soon as anyone at {lead.name} replies.
-                  </p>
+                  <p className="muted">It stops as soon as anyone at {lead.name} replies.</p>
                 )}
               </div>
             </div>
           ) : !offer ? (
-            error ? null : <Spinner text="Loading sequences…" />
+            error ? null : (
+              <Spinner text="Loading sequences…" />
+            )
           ) : !offer.campaigns.length ? (
             <p className="muted">
               This project has no sequences yet. A Manager creates them under Sequences.
             </p>
           ) : (
             <>
-              <p className="muted">
-                Messages go to {contact.email} with {contact.name}’s name and role in the merge
-                fields, never the primary contact’s.
-              </p>
+              <ContactPicker
+                base={base}
+                contacts={contacts}
+                selected={people}
+                disabled={saving}
+                onChange={setPeople}
+              />
               <div className="contact-campaign-options" role="radiogroup" aria-label="Sequence">
-                {offer.campaigns.map((campaign) => (
+                {campaigns.map((campaign) => (
                   <label
                     key={campaign.id}
                     className={
@@ -277,7 +294,7 @@ export function ContactCampaigns({
                   tip="Add the contact to the selected sequence."
                   type="button"
                   className="button primary"
-                  disabled={selected === null || saving}
+                  disabled={!chosen || !!chosen.blocked || !people.length || saving}
                   onClick={() => void add()}
                 >
                   {saving ? <Spinner text="Adding…" /> : 'Add to sequence'}

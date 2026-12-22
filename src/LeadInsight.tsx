@@ -808,6 +808,7 @@ export function ContactsCard({
               )}
               {base && (
                 <ContactCampaigns
+                  contacts={contacts}
                   base={base}
                   lead={lead}
                   contact={contact}

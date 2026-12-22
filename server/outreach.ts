@@ -1,6 +1,13 @@
+import { embedSignatureLogo } from './signature';
+import { signatureText } from '../shared/signature';
 import { recipientZone } from '../shared/send-later';
 import { workspaceFooter } from './workspace-profile-schema';
-import { firstEmailRules, firstEmailProblems, isFirstEmail, placeholderProblems } from './first-email-guards';
+import {
+  firstEmailRules,
+  firstEmailProblems,
+  isFirstEmail,
+  placeholderProblems,
+} from './first-email-guards';
 import crypto from 'node:crypto';
 import type { Express } from 'express';
 import { audit, hash, now, type DB } from './database';
@@ -585,6 +592,7 @@ export function createOutreach(
     }
 
     let plainTextOnly = false;
+    let shortSignature = false;
     let workspaceLines: string[] = [];
     let deliveryId: number;
     let mailboxRevision: number;
@@ -600,8 +608,10 @@ export function createOutreach(
         const mailboxRow = verifyDelivery();
         // Determine the format before this reservation counts as a delivery.
         const rules = isFirstEmail(db, options.projectId, options.leadId)
-          ? firstEmailRules(db, options.projectId) : undefined;
+          ? firstEmailRules(db, options.projectId)
+          : undefined;
         plainTextOnly = rules?.first_email_plain_text ?? false;
+        shortSignature = Boolean(rules);
         workspaceLines = workspaceFooter(db, options.config.signature || '');
         if (workspaceLines.length) {
           const text = workspaceLines.join('\n');
@@ -699,9 +709,11 @@ export function createOutreach(
       db.prepare('INSERT INTO unsubscribe_tokens VALUES (?,?)').run(hash(token), recipient);
     const sender = assertAddress(options.config.from_email, 'Sender');
     const replyTo = assertAddress(options.config.reply_to || sender, 'Reply-to');
+    const design = options.config.signatureDesign;
+    const signature = design ? signatureText(design, shortSignature) : options.config.signature;
     const footer =
       '\n\n' +
-      (options.config.signature ? options.config.signature + '\n' : '') +
+      (signature ? signature + '\n' : '') +
       workspaceLines.map((line) => line + '\n').join('') +
       options.config.from_name +
       ' <' +
@@ -726,6 +738,12 @@ export function createOutreach(
       : options.html.includes('</body>')
         ? options.html.replace('</body>', footerHtml + '</body>')
         : options.html + footerHtml;
+    const attachments = (options.files ?? []).map(({ filename, content, contentType, cid }) => ({
+      filename,
+      content,
+      contentType,
+      cid,
+    }));
     try {
       await deliver(options.config, {
         to: recipient,
@@ -733,19 +751,13 @@ export function createOutreach(
         text: options.text + footer,
         messageId: internetMessageId,
         inReplyTo: options.inReplyTo,
-        html,
+        ...embedSignatureLogo(html, shortSignature ? null : design, attachments),
         plainTextOnly,
         replyTo,
         bcc: options.config.copy_to
           ? assertAddress(options.config.copy_to, 'Copy address')
           : undefined,
         unsubscribeUrl: unsubscribeUrl || undefined,
-        attachments: options.files?.map((file) => ({
-          filename: file.filename,
-          content: file.content,
-          contentType: file.contentType,
-          cid: file.cid,
-        })),
         beforeSend: () => {
           const mailbox = verifyDelivery(key);
           if (
