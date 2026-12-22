@@ -73,6 +73,14 @@ export function updateCard(history: History, action: Action): History {
     ),
   };
 }
+/** The list after a delete. The next page starts after the last conversation still shown. */
+export function withoutThread(list: Threads, id: string): Threads | null {
+  const threads = list.threads.filter((thread) => thread.id !== id);
+  const next_before = list.next_before === id ? (threads.at(-1)?.id ?? null) : list.next_before;
+  // Nothing left to page from: closing the list makes the next opening load it fresh.
+  if (list.next_before === id && !next_before) return null;
+  return { threads, next_before };
+}
 interface Draft {
   draft: string;
   setDraft: (value: string) => void;
@@ -832,7 +840,14 @@ function Conversation({
       return;
     }
     // Another conversation goes in the background, apart from any message being sent.
-    setList((l) => l && { ...l, threads: l.threads.filter((thread) => thread.id !== id) });
+    setList((l) => l && withoutThread(l, id));
+    setChanges(
+      (c) =>
+        c && {
+          ...c,
+          actions: c.actions.filter((a) => (a.retry_thread_id ?? a.original?.thread) !== id),
+        },
+    );
     api(`${base}/threads/${id}`, { method: 'DELETE' }).then(
       () => {},
       (error) => setError(error instanceof Error ? error.message : 'Please try again.'),

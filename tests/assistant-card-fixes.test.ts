@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ActionCard, checkExpired, type Action } from '../src/assistant/ActionCard';
+import { withoutThread } from '../src/assistant/Chat';
 import { recoveryCopy } from '../src/assistant/cardCopy';
 
 const base = '/projects/1/assistant';
@@ -50,4 +51,14 @@ test('a confirmed bulk change names the companies it skipped', () => {
     renderToStaticMarkup(createElement(ActionCard, { action: value, base, onChanged() {} }));
   assert.match(card(done), /Changed 1 of 2\. Skipped 1\..*Example Valves.*It changed since/s);
   assert.doesNotMatch(card({ ...action, status: 'done' }), /Skipped/);
+});
+
+test('deleting a conversation never leaves the next page pointing at it', () => {
+  const threads = ['a', 'b'].map((id) => ({ id, title: id, updated_at: '' }));
+  assert.deepEqual(withoutThread({ threads, next_before: 'b' }, 'b'), {
+    threads: [threads[0]],
+    next_before: 'a',
+  });
+  assert.equal(withoutThread({ threads, next_before: 'b' }, 'a')?.next_before, 'b');
+  assert.equal(withoutThread({ threads: [threads[1]], next_before: 'b' }, 'b'), null);
 });
