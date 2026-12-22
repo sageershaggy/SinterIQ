@@ -12,6 +12,7 @@ import {
 import { stageLabels } from '../../shared/stages';
 import { callOutcomes } from '../../shared/calls';
 import { sequenceDraftSchema, planChange, type ChangeContext } from './changes';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   calendarDayInTimeZone,
@@ -198,7 +199,32 @@ const filters = z.strictObject({
   mine: z.boolean().optional(),
   calls_due: z.boolean().optional(),
   limit: z.int().min(1).max(20).optional(),
+  order: z.enum(['queue', 'fit_score']).optional(),
+  cursor: z.string().max(300).optional(),
+  offset: z.int().min(0).max(100000).optional(),
 });
+
+// "Top", "best" or "highest scoring" means the fit score of the current check.
+const rankingWords =
+  /\b(?:top|best|highest|strongest|most promising|hottest|leading)\b|\b(?:highest|best)[- ]scor/i;
+
+const cursorSchema = z.strictObject({
+  v: z.literal(1),
+  q: z.string().length(16),
+  k: z.tuple([z.number(), z.union([z.string(), z.number()]), z.string(), z.int()]),
+});
+
+/**
+ * One stable position in one search: the sort key of the last company shown, bound to the filters
+ * and order, so a page never repeats or skips a company when others join the list meanwhile.
+ */
+function searchKey(args: z.infer<typeof filters>, order: string) {
+  const { words, stage, mine, calls_due } = args;
+  return createHash('sha256')
+    .update(JSON.stringify([words ?? '', stage ?? '', !!mine, !!calls_due, order]))
+    .digest('base64url')
+    .slice(0, 16);
+}
 
 function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result {
   const { db, project, user } = ctx;
@@ -230,11 +256,52 @@ function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result 
     .prepare(`SELECT COUNT(*) FROM leads l WHERE ${where}`)
     .pluck()
     .get(...params) as number;
-  const ids = db
-    .prepare(`SELECT l.id FROM leads l WHERE ${where} ORDER BY ${leadOrder('queue')} LIMIT ?`)
-    .pluck()
-    .all(...params, args.limit ?? 20) as number[];
-  const rows = ids.map((id) => {
+  const order = args.order ?? (rankingWords.test(ctx.text) ? 'fit_score' : 'queue');
+  // A score counts only from a check that is still current (same training and record revision).
+  const fit = `(CASE WHEN l.latest_run_id IS NOT NULL AND l.training_version IS ?
+    AND l.qualified_revision IS l.revision AND ? IS ? THEN l.score END)`;
+  const fitParams = [project.active_version || 0, project.trained_revision || 0, project.revision];
+  // Four sort keys, always ending on the id, so the order is total and a cursor is exact.
+  const keys =
+    order === 'fit_score'
+      ? [`(${fit} IS NULL)`, `-COALESCE(${fit},0)`, "''", 'l.id']
+      : ['(l.came_to_us_at IS NULL)', "COALESCE(l.came_to_us_at,'')", 'l.created_at', 'l.id'];
+  const keyParams = order === 'fit_score' ? [...fitParams, ...fitParams] : [];
+  const fingerprint = searchKey(args, order);
+  let after = '';
+  const afterParams: unknown[] = [];
+  if (args.cursor) {
+    let position: z.infer<typeof cursorSchema> | undefined;
+    try {
+      position = cursorSchema.parse(
+        JSON.parse(Buffer.from(args.cursor, 'base64url').toString('utf8')),
+      );
+    } catch {
+      position = undefined;
+    }
+    if (!position || position.q !== fingerprint)
+      return refuse('This cursor belongs to another list. Search again with the same filters.');
+    after = ` AND (${keys.join(',')}) > (?,?,?,?)`;
+    afterParams.push(...keyParams, ...position.k);
+  }
+  const limit = args.limit ?? 20;
+  const skip = args.cursor ? 0 : (args.offset ?? 0);
+  // One extra row says whether the list goes on.
+  const found = db
+    .prepare(
+      `SELECT l.id, ${keys.join(',')} FROM leads l
+       WHERE ${where}${after} ORDER BY ${keys.join(',')} LIMIT ? OFFSET ?`,
+    )
+    .raw()
+    .all(...keyParams, ...params, ...afterParams, ...keyParams, limit + 1, skip) as [
+    number,
+    number,
+    string | number,
+    string,
+    number,
+  ][];
+  const page = found.slice(0, limit);
+  const rows = page.map(([id]) => {
     const lead = getLead(db, project, id);
     const { name, city, country, industry, website_host, stage, owner, next_step } = safeCompany(
       db,
@@ -242,14 +309,40 @@ function findCompanies(ctx: ToolContext, args: z.infer<typeof filters>): Result 
       user,
       lead,
     );
+    const fit_score = lead.latest_run_id && !lead.stale ? lead.score : null;
     return {
-      company: { id, name, city, country, industry, website_host, stage, owner, next_step },
+      company: {
+        id: lead.id,
+        name,
+        city,
+        country,
+        industry,
+        website_host,
+        stage,
+        owner,
+        next_step,
+        fit_score,
+      },
       target: link(lead),
     };
   });
   return bounded(
     rows,
-    (kept) => ({ total, companies: kept.map((row) => row.company) }),
+    (kept) => {
+      const last = page[kept.length - 1];
+      const more = !!last && (kept.length < page.length || found.length > limit);
+      return {
+        total,
+        order,
+        companies: kept.map((row) => row.company),
+        next_cursor: more
+          ? Buffer.from(JSON.stringify({ v: 1, q: fingerprint, k: last.slice(1) })).toString(
+              'base64url',
+            )
+          : undefined,
+        next_offset: more && !args.cursor ? skip + kept.length : undefined,
+      };
+    },
     (kept) => kept.map((row) => row.target),
   );
 }
@@ -948,7 +1041,7 @@ const tools = {
   ),
   get_my_day: tool('Read your work for today in priority order.', z.strictObject({}), myDay),
   find_companies: tool(
-    'Search only existing companies in this project. Never use this for external discovery. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today. Total counts every match, even when the list is shorter.',
+    'Search only existing companies in this project. Never use this for external discovery. Mine means your companies or your Sales hand-offs. Calls due include overdue calls and calls due today. Total counts every match, even when the list is shorter. fit_score is the score of the current check (null when unchecked or out of date). For top, best or highest-scoring companies use order fit_score. For "next 20" or "show more" call again with the same filters and next_cursor; in a later message without it, give offset as the number already shown.',
     filters,
     findCompanies,
   ),
