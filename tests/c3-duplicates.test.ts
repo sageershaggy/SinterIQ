@@ -926,6 +926,19 @@ test('merge: moves every related table row exactly once (including runtime tasks
   assert.equal(preview.body.moves.intake, 1);
 
   fx.db.prepare("UPDATE lead_contacts SET source_kind='manual', source_url='', evidence='' WHERE project_id=? AND lead_id=? AND name_key='maxshared'").run(fx.proj1, dropId);
+  const shared = (lead: number) =>
+    fx.db
+      .prepare("SELECT id FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key='maxshared'")
+      .pluck()
+      .get(fx.proj1, lead) as number;
+  const named = Number(
+    fx.db
+      .prepare(
+        `INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at,contact_id)
+         VALUES('merge-named',?,?,'max@shared.example','SENT',1,?)`,
+      )
+      .run(fx.proj1, dropId, shared(dropId)).lastInsertRowid,
+  );
   // Execute merge choosing drop's city, industry, notes and trying to overwrite fixed brand_id.
   const mergeRes = await fx.admin.call('post', `/projects/${fx.proj1}/duplicates/merge`, {
     keep_id: keepId,
@@ -941,6 +954,10 @@ test('merge: moves every related table row exactly once (including runtime tasks
   assert.equal(mergeRes.status, 200, mergeRes.text);
   assert.equal(mergeRes.body.kept_id, keepId);
   assert.equal(mergeRes.body.dropped_id, dropId);
+  assert.equal(
+    fx.db.prepare('SELECT contact_id FROM email_deliveries WHERE id=?').pluck().get(named),
+    shared(keepId),
+  );
 
   const sources = JSON.parse(
     String(

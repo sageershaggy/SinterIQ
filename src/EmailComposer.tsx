@@ -25,7 +25,7 @@ import { stepChannelLabels, stepTitle } from '../shared/funnels';
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import type { LeadContact } from '../shared/research';
-import { campaignsFor, composerMessage } from '../shared/email';
+import { campaignsFor, composerMessage, startingMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import {
@@ -404,22 +404,15 @@ export function EmailComposer({
   const campaign = campaigns.find((item) => item.id === campaignId);
 
   /** The campaign's defaults: its first message, its files and its follow-up times. */
-  async function seed(id: number | null, source: Offer, library: EmailTemplate[]) {
+  async function seed(
+    id: number | null,
+    source: Offer,
+    library: EmailTemplate[],
+    recipient: { to: string; contact_id?: number } = { to: source.to || lead.contact_email },
+  ) {
     const chosen = source.campaigns.find((item) => item.id === id);
     const support = library.find((template) => template.id === 'support');
-    const next: Doc = chosen
-      ? {
-          to: source.to || lead.contact_email,
-          subject: chosen.steps[0]?.subject || '',
-          preview_text: '',
-          html: chosen.steps[0]?.html || '',
-        }
-      : {
-          to: source.to || lead.contact_email,
-          subject: support?.subject || '',
-          preview_text: support?.preview_text || '',
-          html: support?.html || '',
-        };
+    const next: Doc = startingMessage(chosen, support, recipient);
     const ids = chosen?.steps[0]?.attachment_ids || [];
     const files = ids.length
       ? await api<EmailFile[]>(projectBase + '/email/files?ids=' + ids.join(','))
@@ -667,7 +660,8 @@ export function EmailComposer({
     if (!offer) return;
     setCustomDates(false);
     // Until someone writes anything, the campaign's own first message follows the choice.
-    if (!touched) await seed(id, offer, templates);
+    if (!touched)
+      await seed(id, offer, templates, doc.to ? { to: doc.to, contact_id: doc.contact_id } : undefined);
     else {
       setCampaignId(id);
       setFollowups(
@@ -703,7 +697,9 @@ export function EmailComposer({
     }));
   }
   async function approveAiDraft() {
-    if (approvingAi || readOnly || preserveDraft || !seenRecipient) return;
+    if (approvingAi || readOnly || preserveDraft || previewPending) return;
+    // The last preview failed to load, so there is nothing to approve yet: load it again.
+    if (!seenRecipient) return setPreviewRound((round) => round + 1);
     setApprovingAi(true);
     setError('');
     try {
@@ -1218,11 +1214,15 @@ export function EmailComposer({
             <button
               type="button"
               className="button primary small"
-              disabled={readOnly || preserveDraft || approvingAi || !seenRecipient}
+              disabled={readOnly || preserveDraft || approvingAi || previewPending}
               onClick={() => void approveAiDraft()}
             >
               <CheckCircle2 size={14} />
-              {approvingAi ? 'Approving…' : 'Approve AI draft'}
+              {approvingAi
+                ? 'Approving…'
+                : seenRecipient || previewPending
+                  ? 'Approve AI draft'
+                  : 'Reload preview'}
             </button>
           </ActionWithTip>
         </div>

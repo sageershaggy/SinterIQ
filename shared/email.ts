@@ -116,3 +116,19 @@ export function campaignsFor(
       : 'Checking whether this contact can join…';
   return primary.map((campaign) => ({ ...campaign, blocked }));
 }
+
+/** A sequence's first message, or the one-off starter, addressed to the current recipient. */
+export function startingMessage(
+  chosen: CampaignOption | undefined,
+  support: { subject: string; preview_text: string; html?: string } | undefined,
+  recipient: { to: string; contact_id?: number },
+) {
+  const first = chosen?.steps[0];
+  return {
+    to: recipient.to,
+    contact_id: recipient.contact_id,
+    subject: (chosen ? first?.subject : support?.subject) || '',
+    preview_text: (chosen ? '' : support?.preview_text) || '',
+    html: (chosen ? first?.html : support?.html) || '',
+  };
+}

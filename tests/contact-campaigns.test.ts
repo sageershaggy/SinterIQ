@@ -7,7 +7,7 @@ import request from 'supertest';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app';
 import { defaultSendLaterSlot } from '../shared/send-later';
-import { campaignsFor, type CampaignOption } from '../shared/email';
+import { campaignsFor, startingMessage, type CampaignOption } from '../shared/email';
 import { RecipientRejected, type Send } from '../server/email';
 import type { ReceivedMail } from '../server/imap';
 import type { Lead, Project, TrainingSnapshot } from '../shared/types';
@@ -910,4 +910,15 @@ test('review: the composer judges sequences for the picked person, not the prima
   assert.match(campaignsFor(primary, { id: 8, campaigns: [option('')] }, 7)[0].blocked, /Checking/);
   assert.equal(campaignsFor(primary, { id: 7, campaigns: [option('')] }, 7)[0].blocked, '');
   assert.match(campaignsFor(primary, { id: 7, campaigns: null }, 7)[0].blocked, /could not be checked/);
+});
+
+test('review: changing the sequence of an untouched draft keeps the picked person', () => {
+  const sequence = { steps: [{ subject: 'Hello', html: '<p>Hi</p>' }] } as CampaignOption;
+  assert.deepEqual(startingMessage(sequence, undefined, { to: 'nadia@pumps.example', contact_id: 7 }), {
+    to: 'nadia@pumps.example', contact_id: 7, subject: 'Hello', preview_text: '', html: '<p>Hi</p>',
+  });
+  const support = { subject: 'Support', preview_text: 'Short', html: '<p>Help</p>' };
+  assert.deepEqual(startingMessage(undefined, support, { to: 'pat@pumps.example' }), {
+    to: 'pat@pumps.example', contact_id: undefined, subject: 'Support', preview_text: 'Short', html: '<p>Help</p>',
+  });
 });

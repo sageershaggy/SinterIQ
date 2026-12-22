@@ -808,7 +808,7 @@ export function createSendLater(options: {
       const { revision, recipient_details } = z
         .object({
           revision: z.number().int().positive(),
-          recipient_details: z.string().max(64).optional(),
+          recipient_details: z.string().max(64).default(''),
         })
         .strict()
         .parse(req.body);
@@ -817,10 +817,10 @@ export function createSendLater(options: {
       if (!draft.document || draft.revision !== revision || !draft.ai_unapproved)
         throw new HttpError(409, 'Reload the current AI draft before approving.');
       const recipient = emailRecipient(db, lead, draft.document.to, draft.document.contact_id);
-      if (recipient_details !== undefined && recipient_details !== recipientDetails(recipient))
+      if (recipient_details !== recipientDetails(recipient))
         throw new HttpError(
           409,
-          'The contact’s details changed after this preview. Read the updated preview, then approve.',
+          'The contact’s details changed after this preview, or this page is out of date. Read the updated preview, then approve. If this repeats, reload the page.',
         );
       const changed = db
         .prepare(
