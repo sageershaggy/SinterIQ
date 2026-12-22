@@ -817,18 +817,24 @@ function Conversation({
   }
 
   function remove(id: string) {
-    // This can run while a message is being sent or queued, so it never shares that request's
-    // controller. A conversation that was just written to is kept.
-    if (sendingTo.current === id) {
-      setError('This conversation was kept because you sent a message in it.');
+    const open = openThread.current === id;
+    const sending = sendingTo.current !== undefined;
+    // Closing the open conversation would stop a message on its way, even one to a new conversation.
+    if (sending && (open || sendingTo.current === id)) {
+      setError('This conversation was kept because you sent a message.');
       return;
     }
+    // Nothing is being sent, so the panel can wait. A new message can't go to a deleted conversation.
+    if (open) {
+      void run(`/threads/${id}`, { method: 'DELETE' }, () =>
+        show(null, { messages: [], next_before: null }),
+      );
+      return;
+    }
+    // Another conversation goes in the background, apart from any message being sent.
+    setList((l) => l && { ...l, threads: l.threads.filter((thread) => thread.id !== id) });
     api(`${base}/threads/${id}`, { method: 'DELETE' }).then(
-      () => {
-        if (openThread.current === id && sendingTo.current !== id)
-          show(null, { messages: [], next_before: null });
-        else setList(null);
-      },
+      () => {},
       (error) => setError(error instanceof Error ? error.message : 'Please try again.'),
     );
   }

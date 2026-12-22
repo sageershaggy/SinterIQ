@@ -122,25 +122,29 @@ export async function checkExpired(
 export function ActionCard(props: ActionProps) {
   const { action, base, onRetry, onEditRetry, onUpdate, busy } = props;
   const [expired, setExpired] = useState<Action>();
+  // The card re-renders on every keystroke in the composer. Only the card itself restarts this.
+  const current = useRef({ action, onUpdate });
+  current.current = { action, onUpdate };
+  const { id, expires_at, status: saved } = action;
   useLayoutEffect(() => {
-    if (!action.expires_at || action.status !== 'waiting') return;
+    if (!expires_at || saved !== 'waiting') return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: number;
     // Another tab may have confirmed it, so the server decides what this card became.
     async function expire() {
-      const latest = await checkExpired(base, action, signal);
+      const latest = await checkExpired(base, current.current.action, signal);
       if (signal.aborted) return;
       if (latest.status === 'waiting') timer = window.setTimeout(expire, 30_000);
-      else if (onUpdate) onUpdate(latest);
+      else if (current.current.onUpdate) current.current.onUpdate(latest);
       else setExpired(latest);
     }
-    timer = window.setTimeout(expire, Math.max(0, action.expires_at - Date.now()));
+    timer = window.setTimeout(expire, Math.max(0, expires_at - Date.now()));
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [action, base, onUpdate]);
+  }, [id, expires_at, saved, base]);
   const shown = expired?.id === action.id && action.status === 'waiting' ? expired : action;
   const { status } = shown;
   if (status === 'expired' || status === 'failed') {

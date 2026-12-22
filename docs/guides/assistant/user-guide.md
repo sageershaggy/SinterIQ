@@ -106,7 +106,7 @@ Each reply can hold **one card**. Choose **Confirm** to apply it or **Decline** 
 ### Cards and pick lists
 
 - **Waiting for you** at the top of the panel means a card or question needs your answer.
-- **Pick lists:** When Ask IMT needs you to choose, tick one or more companies and select **Prepare for N selected**. The number beside a company is its fit score. You can also type your own answer, or select **Skip**. Picking never changes a record. You still confirm the card that follows.
+- **Pick lists:** When Ask IMT needs you to choose, pick an answer. If you can pick several, tick them and select **Prepare for N selected**. A single choice is sent as soon as you pick it. Companies with an up-to-date check show their fit score. You can also type your own answer, or select **Skip**. Picking never changes a record. You still confirm the card that follows.
 - **Expired cards:** A card stays open for 15 minutes. After that, select **Prepare updated proposal** for a new card based on today's records.
 - **Cards that didn't finish:** The card says why. Select **Try again**, or **Edit and retry** to change your request first. Send or clear any message you are already writing before you use **Edit and retry**.
 - **Skipped companies:** After a group change, open `Changed N of M` to see which companies were skipped and why.
@@ -207,7 +207,7 @@ In **Settings → Assistant**, **Enable assistant chat** controls workspace chat
 
 ## Key rules and safeguards
 
-- **Nothing changes without your click:** Every record update, draft-rule save, and paid search/research step appears as a **Confirm** card (`Before → After`, valid for 15 minutes, tracked under **Proposed changes**). Paid runs show upfront cost estimates and caps before you click **Confirm search** / **Confirm research**, with **Check status** and **Cancel** controls while running.
+- **Nothing changes without your click:** Every record update, draft-rule save, and paid search/research step appears as a **Confirm** card (`Before → After`, valid for 15 minutes, tracked under **Proposed changes**). Paid runs show upfront cost estimates and caps before you click **Confirm search** / **Confirm research**, with **Check status** and **Stop** controls while running.
 - **Drafts never send automatically:** **Email help** drafts open in the email composer via **Confirm and open composer** so you can review, edit, and approve before sending or scheduling.
 - **Safe imports and website research:** **Find companies like this** lets you tick candidates (`Confirm import (N)`) without automatically running qualification checks. **Fill missing details** reads public company websites to propose company-field updates (`Confirm updates (N companies, M changes)`) and never modifies personal contact details.
 - **Stays within your role and project:** Ask **Ask IMT** to log a call you made and it prepares a call **Confirm** card instead of sending you to the company page. It searches only companies already in this project; when you ask Sales for new companies outside IMT, it says plainly that external search is not available to your role. Ask about campaigns as a BDA and it explains that a Manager manages them under **Campaigns**.
