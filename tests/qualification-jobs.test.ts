@@ -54,6 +54,7 @@ function model() {
   const ai = {
     calls: [] as string[],
     research: 0,
+    partial: false,
     onResearch: undefined as (() => Promise<unknown>) | undefined,
     inputs: [] as unknown[],
     active: 0,
@@ -105,9 +106,9 @@ function model() {
           summary: bearing
             ? 'The company manufactures bearings, so it is a competitor.'
             : 'The company manufactures pumps with its own engineering team.',
-          criteria: snapshot.rubric.criteria.map((criterion) => ({
+          criteria: snapshot.rubric.criteria.map((criterion, i) => ({
             criterion,
-            outcome: 'MATCH',
+            outcome: ai.partial && i === 1 ? 'NO_MATCH' : 'MATCH',
             evidence: 'The website describes pump manufacturing and an engineering team.',
             source_ids: ['E2'],
           })),
@@ -1701,12 +1702,98 @@ test('missing prices block bulk confirmation and limited singles before any prov
   assert.deepEqual(f.ai.calls, [a.name]);
 });
 
-test('quota and throttling both stop jobs after three failures with distinct advice', async (t) => {
+test('rate limits pause on the same company and resume after the reset', async t => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  await f.lead(p, 'First Pumps');
+  await f.lead(p, 'Second Pumps');
+  f.ai.fail = () => providerFailure('AI analysis', 429, 'rate_limit_exceeded');
+  assert.equal((await f.start(p, { scope: 'raw' })).status, 201);
+  assert.equal(await f.jobs.drain(p.id), 'wait');
+  const job = (await f.state(p)).job!;
+  assert.equal(job.failed, 0);
+  assert.equal(job.done, 0);
+  assert.ok(job.provider_reset_at! > Date.now());
+  await f.restart();
+  assert.equal((await f.state(p)).job!.provider_reset_at, job.provider_reset_at);
+  assert.equal(await f.jobs.runNext(p.id), 'wait');
+  assert.deepEqual(f.ai.calls, Array(3).fill('First Pumps'));
+  f.ai.fail = undefined;
+  f.db.prepare('UPDATE qualification_jobs SET provider_reset_at=? WHERE project_id=? AND id=?').run(Date.now()-1,p.id,job.id);
+  assert.equal(await f.jobs.drain(p.id), 'finished');
+  assert.equal((await f.state(p)).job!.done, 2);
+});
+
+test('a recheck keeps the stage and only the owner or Manager can resolve its hold', async t => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const owner = await f.researcher('reviewer', [p.id]);
+  const other = await f.researcher('another', [p.id]);
+  const lead = await f.lead(p, 'Northern Bearings');
+  const base = '/projects/' + p.id + '/leads/' + lead.id;
+  await f.qualify(p, lead);
+  f.db.prepare('UPDATE leads SET assigned_to=? WHERE project_id=? AND id=?').run(owner.id,p.id,lead.id);
+  f.db.prepare("INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause,reason) VALUES(?,?,'NEW','QUALIFIED','Test',?,'person','')").run(p.id,lead.id,new Date().toISOString());
+  await f.qualify(p, lead);
+  const current = () => f.db.prepare('SELECT latest_run_id AS run_id,outreach_hold,status FROM leads WHERE project_id=? AND id=?').get(p.id,lead.id) as {run_id:number;outreach_hold:string|null;status:string};
+  const stage = () => f.db.prepare('SELECT to_status FROM lead_status_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1').pluck().get(p.id,lead.id);
+  assert.equal(stage(),'QUALIFIED');
+  assert.equal(current().outreach_hold,'NOT_A_TARGET');
+  const keep = {run_id:current().run_id,action:'keep'};
+  await send(other,'post',base+'/outreach-hold',keep).expect(403);
+  await send(owner,'post',base+'/outreach-hold',keep).expect(200);
+  assert.equal(current().outreach_hold,null);
+  assert.equal(current().status,'QUALIFIED');
+  assert.equal(f.db.prepare("SELECT COUNT(*) FROM audit_events WHERE project_id=? AND action='lead.outreach_hold_resolved'").pluck().get(p.id), 1);
+  await f.qualify(p,lead);
+  await send(owner,'post',base+'/outreach-hold',keep).expect(409);
+  await send(f.admin,'post',base+'/outreach-hold',{run_id:current().run_id,action:'move'}).expect(200);
+  assert.equal(stage(),'NOT_A_FIT');
+  assert.equal(current().outreach_hold,null);
+
+  const partial = await f.lead(p, 'Review Pumps');
+  await f.qualify(p,partial);
+  f.db.prepare('UPDATE leads SET assigned_to=? WHERE project_id=? AND id=?').run(owner.id,p.id,partial.id);
+  f.db.prepare("INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause,reason) VALUES(?,?,'QUALIFIED','CONTACTED','Test',?,'person','')").run(p.id,partial.id,new Date().toISOString());
+  f.ai.partial = true;
+  await f.qualify(p,partial);
+  const held = f.db.prepare('SELECT latest_run_id,outreach_hold FROM leads WHERE project_id=? AND id=?').get(p.id,partial.id) as Lead;
+  assert.equal(held.outreach_hold,'NEEDS_REVIEW');
+  await send(owner,'post','/projects/'+p.id+'/leads/'+partial.id+'/outreach-hold',{run_id:held.latest_run_id,action:'move'}).expect(200);
+  assert.equal(f.db.prepare('SELECT to_status FROM lead_status_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1').pluck().get(p.id,partial.id),'ASSIGNED');
+});
+
+test('only a Manager can mark required criteria and publishing freezes those rules', async t => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  // Simulate a pre-upgrade workspace. The second open must preserve both additions.
+  f.db.exec('ALTER TABLE leads DROP COLUMN outreach_hold; ALTER TABLE qualification_jobs DROP COLUMN provider_reset_at');
+  await f.restart();
+  await f.restart();
+  f.db.prepare('SELECT outreach_hold FROM leads WHERE project_id=?').all(p.id);
+  f.db.prepare('SELECT provider_reset_at FROM qualification_jobs WHERE project_id=?').all(p.id);
+  const bda = await f.researcher('writer',[p.id]);
+  const base = '/projects/'+p.id+'/training';
+  const required_criteria = [rubric.criteria[0]];
+  const body = {revision:p.revision,rubric:{...rubric,required_criteria}};
+  await send(bda,'put',base+'/rubric',body).expect(403);
+  const saved = await send(f.admin,'put',base+'/rubric',body).expect(200);
+  const revision = saved.body.revision;
+  await send(bda,'put',base+'/rubric',{revision,rubric:{...rubric,required_criteria:[]}}).expect(403);
+  const published = await send(bda,'post',base+'/publish',{revision}).expect(200);
+  const snapshot = f.db.prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?').pluck().get(p.id,published.body.active_version);
+  assert.deepEqual(JSON.parse(String(snapshot)).rubric.required_criteria,required_criteria);
+});
+
+test('quota stops jobs after three failures with billing advice', async (t) => {
   const f = await fixture();
   t.after(() => f.dispose());
   const p = await f.project();
   for (const name of ['Alpha', 'Bravo', 'Charlie', 'Delta']) await f.lead(p, name + ' Pumps');
-  for (const code of ['insufficient_quota', 'rate_limit_exceeded']) {
+  for (const code of ['insufficient_quota']) {
     const failure = providerFailure('AI analysis', 429, code);
     f.ai.fail = () => failure;
     assert.equal((await f.start(p, { scope: 'raw' })).status, 201);

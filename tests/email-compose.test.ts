@@ -854,6 +854,13 @@ test('sending the first email starts the chosen campaign with its follow-ups at 
       followups,
       clear_draft: true,
     };
+    const hold = f.db.prepare('UPDATE leads SET outreach_hold=? WHERE project_id=? AND id=?');
+    hold.run('NEEDS_REVIEW', f.project.id, lead.id);
+    const held = await f.req('post', url, { ...message, funnel_id: null, followups: [] });
+    assert.equal(held.status, 409, held.text);
+    assert.match(held.body.error, /Review before more outreach/);
+    assert.equal(f.messages.length, 0);
+    hold.run(null, f.project.id, lead.id);
     // Checked before anything is sent: another address, or follow-ups too close together.
     const elsewhere = await f.req('post', url, { ...message, to: 'someone@else.example' });
     assert.equal(elsewhere.status, 400);

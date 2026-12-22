@@ -351,13 +351,14 @@ test('every Filters facet narrows the lead list on the server', async () => {
 
     // Qualification: a partition that matches the badge the table shows.
     assert.deepEqual(await names('qualification=RAW'), ['Delta Trading', 'Eta Raw Researched']);
-    assert.deepEqual(await names('qualification=QUALIFIED'), ['Alpha Pumps', 'Beta Law']);
-    assert.deepEqual(await names('qualification=NEEDS_REVIEW'), ['Gamma Legal']);
+    // Beta has a legacy Qualified verdict at 65. Both views must follow today's badge.
+    assert.deepEqual(await names('qualification=QUALIFIED'), ['Alpha Pumps']);
+    assert.deepEqual(await names('qualification=NEEDS_REVIEW'), ['Beta Law', 'Gamma Legal']);
+    assert.deepEqual(await names('status=NEEDS_REVIEW'), ['Beta Law', 'Gamma Legal']);
     assert.deepEqual(await names('qualification=NOT_QUALIFIED'), ['Epsilon Works']);
     assert.deepEqual(await names('qualification=REQUALIFY'), ['Zeta Stale']);
     assert.deepEqual(await names('qualification=RAW&qualification=QUALIFIED'), [
       'Alpha Pumps',
-      'Beta Law',
       'Delta Trading',
       'Eta Raw Researched',
     ]);
@@ -499,7 +500,7 @@ test('every Filters facet narrows the lead list on the server', async () => {
     assert.deepEqual(await names('added=CUSTOM&added_to=2020-01-01'), ['Zeta Stale']);
 
     // Facets AND with each other, with the status view and with the search box.
-    assert.deepEqual(await names('qualification=QUALIFIED&country=Germany&search=Beta'), [
+    assert.deepEqual(await names('qualification=NEEDS_REVIEW&country=Germany&search=Beta'), [
       'Beta Law',
     ]);
     assert.deepEqual(await names('status=NOT_A_TARGET&score=BELOW_50'), ['Epsilon Works']);
@@ -822,8 +823,8 @@ test('the counts above the table cover the whole project and each one is a worki
     const expected = {
       total: 7,
       raw: 2,
-      qualified: 2,
-      needs_review: 1,
+      qualified: 1,
+      needs_review: 2,
       not_qualified: 1,
       requalify: 1,
     };

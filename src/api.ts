@@ -1,3 +1,4 @@
+import { providerBusyMessage } from '../shared/provider-busy';
 import type { ThemeId } from '../shared/appearance';
 import type { GuideMode } from '../shared/guides';
 import type { User } from '../shared/types';
@@ -195,6 +196,8 @@ export async function api<T>(url: string, options: RequestInit = {}): Promise<T>
     .catch(() => ({ error: 'The server returned an unreadable response.' }));
   if (!response.ok) {
     if (response.status === 401) notifySessionExpired(url);
+    if (response.status === 429 && typeof data.provider_reset_at === 'number')
+      throw new ApiError(providerBusyMessage(data.provider_reset_at), response.status);
     throw new ApiError(data.error || 'The request failed. Please retry.', response.status);
   }
   if (method !== 'GET' && method !== 'HEAD' && typeof window !== 'undefined') {
@@ -351,7 +354,7 @@ export const label = (value: string) =>
   value === 'NOT_A_TARGET'
     ? 'Not a fit'
     : value === 'NEEDS_REVIEW'
-      ? 'Needs research'
+      ? 'Review with client'
       : value
           .toLowerCase()
           .replace(/_/g, ' ')

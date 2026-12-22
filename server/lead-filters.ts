@@ -143,6 +143,12 @@ export function staleSql(project: Project) {
   );
 }
 
+// Mirror fitVerdict for older checks without rewriting a run, review or stage.
+export const fitVerdictSql = `(CASE
+  WHEN l.status='QUALIFIED' AND l.score<${nextStepBands.review} THEN 'NOT_A_TARGET'
+  WHEN l.status='QUALIFIED' AND l.score<${nextStepBands.email} THEN 'NEEDS_REVIEW'
+  ELSE l.status END)`;
+
 function qualificationStateCase(staleExpr: string) {
   return (
     // Disqualified comes first and outranks everything: a person decided this lead by hand, so
@@ -151,8 +157,8 @@ function qualificationStateCase(staleExpr: string) {
     "(CASE WHEN l.status='DISQUALIFIED' THEN 'NOT_QUALIFIED'" +
     " WHEN l.latest_run_id IS NULL THEN 'RAW' WHEN " +
     staleExpr +
-    " THEN 'REQUALIFY' WHEN l.status='QUALIFIED' THEN 'QUALIFIED'" +
-    " WHEN l.status='NOT_A_TARGET' THEN 'NOT_QUALIFIED' ELSE 'NEEDS_REVIEW' END)"
+    ` THEN 'REQUALIFY' WHEN ${fitVerdictSql}='QUALIFIED' THEN 'QUALIFIED'` +
+    ` WHEN ${fitVerdictSql}='NOT_A_TARGET' THEN 'NOT_QUALIFIED' ELSE 'NEEDS_REVIEW' END)`
   );
 }
 
@@ -201,7 +207,7 @@ export function aiSaidQualifiedSql(project: Project) {
     '(l.latest_run_id IS NOT NULL AND NOT ' +
     staleSql(project) +
     ' AND EXISTS (SELECT 1 FROM qualification_runs q WHERE q.id=l.latest_run_id AND q.project_id=l.project_id' +
-    " AND json_extract(q.result_json,'$.decision')='QUALIFIED'))"
+    ` AND q.lead_id=l.id AND l.score>=${nextStepBands.email} AND json_extract(q.result_json,'$.decision')='QUALIFIED'))`
   );
 }
 /** Stage: the one stage people see and filter on (server/stages.ts). */

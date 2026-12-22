@@ -97,7 +97,7 @@ export function readAnswers(rubric: Rubric, answers: DecisionAnswers) {
     criteria,
     exclusions,
     overall: level === null ? null : { level, label: overallFitLevels[level] },
-    ...quickVerdict(criteria, exclusions),
+    ...quickVerdict(criteria, exclusions, rubric.required_criteria),
   };
 }
 

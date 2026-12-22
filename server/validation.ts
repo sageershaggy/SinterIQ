@@ -87,6 +87,7 @@ export const rubricSchema = z
   .object({
     summary: requiredText(6000),
     criteria: z.array(requiredText(800)).min(1).max(20),
+    required_criteria: z.array(requiredText(800)).max(20).optional(),
     exclusions: z.array(requiredText(800)).max(20),
     questions: z.array(requiredText(800)).max(20).default([]),
     // Added after rubrics were first stored and published: one without them offers none.
@@ -99,7 +100,9 @@ export const rubricSchema = z
       )
       .default([]),
   })
-  .strict();
+  .strict()
+  .refine(r => r.required_criteria?.every(c => r.criteria.includes(c)) ?? true,
+    'Required rules must be positive criteria.');
 export const emailAddress = text(200).refine(
   (value) => !value || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value),
   'Enter a valid email address.',

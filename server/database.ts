@@ -236,6 +236,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     ['leads', 'contact_status', "TEXT NOT NULL DEFAULT '' CHECK(contact_status IN ('','FINDING','NOT_FOUND','NEEDS_AI'))"],
     ['leads', 'assigned_to', 'INTEGER REFERENCES accounts(id)'],
     ['leads', 'assigned_at', 'TEXT'],
+    ['leads', 'outreach_hold', "TEXT CHECK(outreach_hold IN ('NEEDS_REVIEW','NOT_A_TARGET'))"],
   ] as const)
     if (
       !(

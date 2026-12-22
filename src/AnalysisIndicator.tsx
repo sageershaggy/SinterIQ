@@ -1,3 +1,4 @@
+import { providerBusyMessage } from '../shared/provider-busy';
 import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -69,6 +70,7 @@ function jobRow(
         : 'after ' + processed + ' of ' + job.total,
     detail: running
       ? [
+          job.provider_reset_at ? providerBusyMessage(job.provider_reset_at) : '',
           job.current_lead ? 'Now: ' + job.current_lead.name : '',
           job.done + ' done',
           job.failed ? job.failed + ' failed' : '',

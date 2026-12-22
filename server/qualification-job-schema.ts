@@ -80,6 +80,8 @@ export function installQualificationJobSchema(db: DB) {
     (
       db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>
     ).some((info) => info.name === column);
+  if (!has('qualification_jobs', 'provider_reset_at'))
+    db.exec('ALTER TABLE qualification_jobs ADD COLUMN provider_reset_at INTEGER');
   if (!has('qualification_jobs', 'route_fingerprint'))
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN route_fingerprint TEXT');
   if (!has('qualification_jobs', 'pricing'))

@@ -17,11 +17,15 @@ export const decidedByHand = (status: LeadStatus) => status === 'DISQUALIFIED';
 /** Outreach readiness derived from the server-computed fit score. */
 export type NextStep = 'CALL_READY' | 'SEND_EMAIL' | 'REVIEW_WITH_CLIENT' | 'NONE';
 export const nextStepBands = { call: 80, email: 70, review: 50 } as const;
-/**
- * The fit score from which a lead with no exclusion and no research blocker is Qualified; below
- * it the lead is Not a target. Missing information lowers the score, it never causes a review.
- */
-export const qualifiedFloor = 50;
+export const qualifiedFloor = nextStepBands.email;
+
+/** Apply today's bands when showing older results without rewriting a run or human decision. */
+export function fitVerdict(decision: Decision, score: number | null): Decision;
+export function fitVerdict(decision: LeadStatus, score: number | null): LeadStatus;
+export function fitVerdict(decision: LeadStatus, score: number | null): LeadStatus {
+  if (decision !== 'QUALIFIED' || score === null || score >= qualifiedFloor) return decision;
+  return score >= nextStepBands.review ? 'NEEDS_REVIEW' : 'NOT_A_TARGET';
+}
 export function nextStepFor(decision: LeadStatus, score: number | null): NextStep {
   // A lead someone rejected by hand is not approached, whatever it scored.
   if (decision === 'DISQUALIFIED') return 'NONE';
@@ -55,6 +59,7 @@ export interface Account extends User {
 export interface Rubric {
   summary: string;
   criteria: string[];
+  required_criteria?: string[];
   exclusions: string[];
   questions: string[];
   /**
@@ -317,6 +322,7 @@ export interface Lead extends CompanyContact, Partial<CompanyContactFlags> {
   brand?: import('./brands').LeadBrandInfo;
   /** Workspace qualifying score threshold (settings.qualify_threshold, default 60). */
   qualify_threshold?: number;
+  outreach_hold?: 'NEEDS_REVIEW' | 'NOT_A_TARGET' | null;
   /**
    * The imported list's other columns (shared/lead-import.ts ListData), label → value. Written
    * only by an import, never by the lead form; empty when the list had none.

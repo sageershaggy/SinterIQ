@@ -471,7 +471,7 @@ export const pageHelp = {
     what: 'Training defines what makes a company a good fit for this project. Add reference documents or websites, draft and refine criteria and exclusions, then publish a version so checks can run.',
     how: [
       'Upload documents, capture your website, or add notes to the training library.',
-      'Click Train AI to draft updated rules from your sources, or edit criteria, exclusions, and service categories directly.',
+      'Click Train AI to draft updated rules from your sources, or edit criteria, exclusions, and service categories directly. Managers can mark criteria required before publishing.',
       'Save your draft and resolve any open questions.',
       'Publish when ready. Managers can choose a group to requalify and review the AI estimate and remaining budget. Enter your emailed code if prompted.',
     ],
@@ -805,7 +805,7 @@ export const pageHelp = {
     short: 'Full workspace for one company: stage path, DNA, outreach, qualification, and activity.',
     what: 'A company record brings together its current stage, key fields, Company DNA, contacts, outreach, qualification evidence, deals, and full history in one place.',
     how: [
-      'Check the top header and stage Path to see where the company is and what step comes next.',
+      'Check the header and stage. If a new check pauses outreach, a Manager or the owning BDA can keep the company qualified or move it to the suggested stage.',
       'Use the four tabs—Profile, Outreach, Qualification, and Activity—to move between research, messaging, evidence, and history.',
       'Remember that contact email and phone stay locked until a person marks the company Qualified on a current check.',
     ],
@@ -849,7 +849,7 @@ export const pageHelp = {
     short: 'Compose emails, schedule Send later, check replies, video replies, and WhatsApp.',
     what: 'Jump to the email composer, incoming replies, video reply tools, WhatsApp links, and sent email history.',
     how: [
-      'Managers and BDAs can write an email, insert templates or snippets and send now or later.',
+      'Choose a template before Draft with AI to keep its purpose and use screened DNA and current check evidence.',
       'Review replies. A Manager or the BDA who owns the company can hand it to Sales.',
       'Review sent email history and delivery status below.',
     ],
@@ -882,8 +882,8 @@ export const pageHelp = {
     short: 'Rule-by-rule check reasoning, quoted website evidence, past runs, and feedback.',
     what: 'Qualification shows how this company scored against the project’s published rules, with verbatim website quotes, past checks, and human decisions.',
     how: [
-      'Expand Reasoning to inspect every criterion, exclusion, service fit rating, and gap.',
-      'Expand Evidence to check the exact pages and sources cited.',
+      'Expand Reasoning to inspect each criterion. A score of at least 70 and all required criteria are needed for a Qualified recommendation.',
+      'Expand Evidence to check cited sources. If the provider is busy, bulk checks pause until the displayed time.',
       'Expand History to compare earlier qualification checks and human decisions.',
     ],
     roles: {

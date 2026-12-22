@@ -1888,6 +1888,18 @@ function LeadDetail({
     setTab('outreach', 'email');
   }
   const { readOnly, readOnlyTip } = useViewAs();
+  async function resolveHold(action: 'keep' | 'move') {
+    try {
+      setError('');
+      await api(base + '/outreach-hold', {
+        method: 'POST', body: json({ action, run_id: lead?.latest_run_id }),
+      });
+      setRefresh(n => n + 1);
+      onChange();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   const crmLocked = readOnly || !!project.archived_at || !!lead?.archived_at;
   const crmChanged = () => {
     setRefresh((n) => n + 1);
@@ -2227,7 +2239,24 @@ function LeadDetail({
                 )}
               </div>
             )}
-            {lead.result_changed_after_retraining && (
+            {lead.outreach_hold && (
+              <div className="inline-notice" role="alert">
+                <CircleAlert size={18} />
+                <span>New check disagrees: {label(lead.outreach_hold)}. Review before more outreach.
+                  {' '}Scheduled mail is paused.{lead.stale && ' Run a new check to resolve this hold.'}</span>
+                {!crmLocked && !lead.stale && !isSales && (user.role === 'admin' || lead.assigned_to === user.id) && (
+                  <>
+                    <TipButton tip="Record your review and allow pending emails to resume." className="text-button"
+                      onClick={() => void resolveHold('keep')}>Keep qualified</TipButton>
+                    <TipButton tip="Accept this check and lock outreach for the company." className="text-button"
+                      onClick={() => void resolveHold('move')}>
+                      Move to {lead.outreach_hold === 'NOT_A_TARGET' ? 'Not a fit' : lead.assigned_to ? 'Assigned' : 'New'}
+                    </TipButton>
+                  </>
+                )}
+              </div>
+            )}
+            {!lead.outreach_hold && lead.result_changed_after_retraining && (
               <div className="inline-notice" role="status">
                 <CircleAlert size={18} />
                 <span>

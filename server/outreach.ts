@@ -397,6 +397,12 @@ export class DeliveryHold extends HttpError {
   }
 }
 
+export function assertOutreachAllowed(db: DB, projectId: number, leadId: number) {
+  assertStageOpen(db, projectId, leadId);
+  if (db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=? AND outreach_hold IS NOT NULL').get(projectId, leadId))
+    throw new DeliveryHold('New check disagrees. Review before more outreach.');
+}
+
 export function createOutreach(
   db: DB,
   deliver: Send,
@@ -554,7 +560,7 @@ export function createOutreach(
           'An inbox in this project is failing. Wait for inbox sync to recover.',
         );
       assertCanContact(db, recipient, reservedKey);
-      assertStageOpen(db, options.projectId, options.leadId);
+      assertOutreachAllowed(db, options.projectId, options.leadId);
       const mailboxRow = db
         .prepare(
           `SELECT id, revision, brand_id, owner_id, active, daily_cap, warmup_started_on,

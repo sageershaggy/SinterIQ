@@ -129,7 +129,7 @@ test('a rule call is only made when Jev is sure enough, and the verdict follows 
     call,
     probabilities: { meets: 0, does_not_meet: 0, unknown: 0 },
   });
-  assert.deepEqual(quickVerdict([met('MEETS'), met('UNKNOWN')], []).verdict, 'LIKELY_QUALIFIED');
+  assert.deepEqual(quickVerdict([met('MEETS'), met('UNKNOWN')], []).verdict, 'UNSURE');
   assert.equal(quickVerdict([met('MEETS'), met('UNKNOWN')], []).score, 50);
   assert.equal(quickVerdict([met('UNKNOWN'), met('UNKNOWN'), met('DOES_NOT_MEET')], []).verdict, 'UNSURE');
   assert.equal(quickVerdict([met('DOES_NOT_MEET'), met('DOES_NOT_MEET')], []).verdict, 'LIKELY_NOT');

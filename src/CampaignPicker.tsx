@@ -10,13 +10,13 @@ import './CampaignPicker.css';
 const sequenceBandLabels: Record<FitBand, string> = {
   ANY: 'Any fit score',
   HIGH: 'Fit 80–100 · high-priority sequence',
-  EMAIL: 'Fit 50–79 · email sequence',
+  EMAIL: 'Fit 70–79 · email sequence',
 };
 
 /**
  * The first question when someone emails a lead: which campaign is this email for? Every
  * campaign in the project is offered, plus a one-off email. The suggestion follows the fit
- * score (80+ to the high-quality campaign, 50–79 to the email campaign), and any other
+ * score (80+ to the high-quality campaign, 70–79 to the email campaign), and any other
  * campaign the lead can join can still be chosen.
  */
 export function CampaignPicker({

@@ -340,7 +340,7 @@ export const fitBands = [
   {
     min: nextStepBands.review,
     max: nextStepBands.email - 1,
-    label: 'Review with the client',
+    label: 'Review with client',
     hint: 'Partial fit: confirm with the client first.',
   },
   { min: 0, max: nextStepBands.review - 1, label: 'Not a fit', hint: 'Below 50: no outreach.' },

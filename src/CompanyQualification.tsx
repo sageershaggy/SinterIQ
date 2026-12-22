@@ -19,6 +19,7 @@ import type {
   Run,
   User,
 } from '../shared/types';
+import { fitVerdict } from '../shared/types';
 import type { LeadSection, LeadTab } from './navigation';
 import { api, date, json, label } from './api';
 import { ActionWithTip, Alert, Badge, Empty, ExternalLink, Spinner } from './ui';
@@ -345,7 +346,7 @@ export function CompanyQualification({
           notify={notify}
         /></details>
       )}
-      {run && runId===lead.latest_run_id && !lead.stale && lead.result_changed_after_retraining && !isSales && (
+      {run && runId===lead.latest_run_id && !lead.stale && !lead.outreach_hold && lead.result_changed_after_retraining && !isSales && (
         <RetrainingReview key={run.id} run={run} base={base} disabled={readOnly} onChanged={onChanged} />
       )}
       {run && runId !== lead.latest_run_id && (
@@ -373,7 +374,7 @@ export function CompanyQualification({
       <div className={'result-metrics' + (isSales ? ' is-three' : '')}>
         <div>
           <small>AI RECOMMENDATION</small>
-          <Badge value={run.result.decision} />
+          <Badge value={run.id === lead.latest_run_id ? fitVerdict(run.result.decision, run.result.score) : run.result.decision} />
         </div>
         <div title={fitBandsText}>
           <small>FIT SCORE</small>
@@ -397,6 +398,7 @@ export function CompanyQualification({
         )}
       </div>
       <FitBands
+        review={run.result.decision === 'NEEDS_REVIEW'}
         inline
         score={run.id === lead.latest_run_id && !lead.stale ? run.result.score : null}
       />

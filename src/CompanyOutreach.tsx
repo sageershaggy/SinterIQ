@@ -178,7 +178,7 @@ export function CompanyOutreach({
           <button
             type="button"
             className="button primary"
-            disabled={readOnly || locked || lead.stale || lead.status !== 'QUALIFIED' || !ready}
+            disabled={readOnly || locked || !!lead.outreach_hold || lead.stale || lead.status !== 'QUALIFIED' || !ready}
             title={readOnly ? readOnlyTip : undefined}
             onClick={onEnroll}
           >

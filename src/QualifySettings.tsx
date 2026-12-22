@@ -89,8 +89,8 @@ export function QualifySettings({ notify }: { notify: (message: string) => void 
               onChange={(e) => setValue(e.target.value)}
             />
             <small>
-              A company scoring this or more is suggested as qualified. People can still qualify
-              below it or say not a fit.
+              This team target guides human decisions. AI recommends Qualified from 70
+              when required criteria are met and there are no blockers.
             </small>
           </label>
           <div className="form-actions">

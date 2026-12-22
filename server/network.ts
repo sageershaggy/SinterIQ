@@ -20,6 +20,7 @@ export function checkedUrl(raw: string): URL {
   return url;
 }
 export interface NetworkResponse {
+  headers?: Record<string, string | string[] | undefined>;
   text: string;
   url: string;
   status: number;
@@ -227,6 +228,10 @@ async function performPublicRequest(
     url: url.href,
     status: response.status,
     contentType: response.type,
+    ...(status >= 400 ? {
+      headers: Object.fromEntries(Object.entries(res.headers)
+        .filter(([k]) => /^(retry-after|(?:x-)?ratelimit-reset(?:-requests|-tokens)?)$/.test(k))),
+    } : {}),
   };
 }
 const productLinks =

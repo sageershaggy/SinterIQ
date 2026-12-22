@@ -11,7 +11,7 @@ import { retrainingChangedForLead, stageSql } from './stages';
 import { countSalesNew } from './sales';
 import { redactContact } from './gate';
 import { defaultStage, normalizeStageParam, type Stage } from '../shared/stages';
-import { facetWhere, leadFacetShape } from './lead-filters';
+import { facetWhere, fitVerdictSql, leadFacetShape } from './lead-filters';
 import { HttpError, text } from './validation';
 import { storedListData } from './import';
 import { nextStepFor, nextStepBands, leadStatusFilters } from '../shared/types';
@@ -37,8 +37,8 @@ export const projectSelect = `SELECT p.id,p.name,p.description,p.website,p.revis
   (SELECT COUNT(*) FROM project_members m JOIN accounts a ON a.id=m.account_id WHERE m.project_id=p.id AND a.removed_at IS NULL) member_count,
   (SELECT COUNT(*) FROM lead_feedback WHERE project_id=p.id AND applied_version IS NULL) pending_feedback_count,
   (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL) lead_count,
-  (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL AND status='QUALIFIED' AND training_version=p.active_version AND qualified_revision=revision AND p.trained_revision=p.revision) qualified_count,
-  (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND archived_at IS NULL AND contact_status NOT IN ('FINDING','NEEDS_AI') AND status<>'DISQUALIFIED' AND (status IN ('UNREVIEWED','NEEDS_REVIEW') OR training_version IS NOT p.active_version OR qualified_revision IS NOT revision OR p.trained_revision IS NOT p.revision)) review_count
+  (SELECT COUNT(*) FROM leads l WHERE project_id=p.id AND archived_at IS NULL AND ${fitVerdictSql}='QUALIFIED' AND training_version=p.active_version AND qualified_revision=revision AND p.trained_revision=p.revision) qualified_count,
+  (SELECT COUNT(*) FROM leads l WHERE project_id=p.id AND archived_at IS NULL AND contact_status NOT IN ('FINDING','NEEDS_AI') AND status<>'DISQUALIFIED' AND (${fitVerdictSql} IN ('UNREVIEWED','NEEDS_REVIEW') OR training_version IS NOT p.active_version OR qualified_revision IS NOT revision OR p.trained_revision IS NOT p.revision)) review_count
   FROM projects p`;
 
 export const serializeProject = (row: Record<string, unknown>) => {
@@ -253,7 +253,7 @@ export function leadFilter(
     // A lead someone disqualified by hand is off the queue: the decision it was waiting for
     // has been made, and nothing a later run says puts it back without someone asking.
     where +=
-      " AND l.status<>'DISQUALIFIED' AND (l.status IN ('UNREVIEWED','NEEDS_REVIEW')" +
+      ` AND l.status<>'DISQUALIFIED' AND (${fitVerdictSql} IN ('UNREVIEWED','NEEDS_REVIEW')` +
       ' OR l.assigned_to IS NOT NULL OR (l.latest_run_id IS NOT NULL AND ' +
       stale +
       '))';
@@ -296,7 +296,7 @@ export function leadFilter(
       ' AND l.latest_run_id IS NOT NULL AND l.training_version IS ? AND l.qualified_revision IS l.revision AND ? IS ?';
     params.push(...current);
   } else if (input.status !== 'ALL') {
-    where += ' AND l.status=?';
+    where += ' AND ' + fitVerdictSql + '=?';
     params.push(input.status);
   }
   if (input.assigned_to === 'me') {

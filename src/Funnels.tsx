@@ -108,12 +108,12 @@ import './Funnels.css';
 const sequenceBandLabels: Record<FitBand, string> = {
   ANY: 'Any fit score',
   HIGH: 'Fit 80–100 · high-priority sequence',
-  EMAIL: 'Fit 50–79 · email sequence',
+  EMAIL: 'Fit 70–79 · email sequence',
 };
 
 const sequenceBandFilterLabels: Record<FitBand, string> = {
   HIGH: 'High-priority sequence (fit 80–100)',
-  EMAIL: 'Email sequence (fit 50–79)',
+  EMAIL: 'Email sequence (fit 70–79)',
   ANY: 'Any fit score',
 };
 

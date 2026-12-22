@@ -1,3 +1,4 @@
+import { providerBusyMessage } from '../shared/provider-busy';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CircleStop, History, LoaderCircle, RotateCw, X } from 'lucide-react';
@@ -231,6 +232,7 @@ export function QualificationJob({
           </div>
           <small className="job-panel-detail">
             {[
+              job.provider_reset_at ? providerBusyMessage(job.provider_reset_at) : '',
               job.current_lead ? 'Now: ' + job.current_lead.name : '',
               job.done + ' done',
               job.failed ? job.failed + ' failed' : '',

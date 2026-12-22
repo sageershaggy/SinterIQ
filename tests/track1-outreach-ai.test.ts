@@ -467,9 +467,22 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
 
     f.generateCalls.length = 0;
 
+    const db = f.instance.db;
+    const source = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,text,content_hash,fetched_at)
+      VALUES(?,?,'website','Factory expansion','hash',?)`).run(f.project.id,leadId,new Date().toISOString());
+    const dna = db.prepare(`INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
+      VALUES(?,?,?,'[]','stub','stub','Test',?)`).run(f.project.id,leadId,JSON.stringify([Number(source.lastInsertRowid)]),new Date().toISOString());
+    for (let i=0;i<8;i++) {
+      db.prepare(`INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json)
+        VALUES(?,?,?,?,1,?)`).run(dna.lastInsertRowid,i+1,i===7?'needs':'detail'+i,
+        (i===7?'Factory expansion Nadia Khan hidden%40private.example +971509876543 ':'')+'detail '.repeat(80),
+        JSON.stringify([{source_id:Number(source.lastInsertRowid),quote:'Factory expansion'}]));
+    }
+
     // 1. Call POST .../email/draft-ai
     const drafted = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/email/draft-ai`, {
       angle: 'weak_website',
+      template_id: 'first-contact',
     });
     assert.equal(drafted.status, 200, drafted.text);
     assert.equal(drafted.body.subject, 'Quick note for {{company}} Injected');
@@ -481,6 +494,12 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
     const draftCall = f.generateCalls[0];
     assert.ok(draftCall, 'Expected generate to be called for draft-ai');
     const draftJson = JSON.stringify(draftCall.input);
+    const personal = draftCall.input as { profile: string; base_template: {purpose:string} };
+    assert.equal(personal.base_template.purpose, 'first_email');
+    assert.match(personal.profile, /Factory expansion/);
+    assert.match(personal.profile, /Check:/);
+    assert.doesNotMatch(personal.profile, /Nadia|Khan|private|971509876543/);
+    assert.ok(personal.profile.length <= 1500);
     assert.match(draftJson, /custom valves/i);
     assert.match(draftJson, /Web Redesign/);
     assert.match(draftJson, /HTTP|viewport|copyright/i);
@@ -509,6 +528,16 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
     assert.match(improveJson, /https:\/\/cal\.com\/innovista\/intro/);
     assert.doesNotMatch(improveJson, /nadia-secret@acme-industrial\.example/);
     assert.doesNotMatch(improveJson, /\+971509876543/);
+
+    db.prepare('UPDATE leads SET revision=revision+1 WHERE project_id=? AND id=?').run(f.project.id,leadId);
+    f.generateCalls.length = 0;
+    const stale = await f.req('post', '/projects/'+f.project.id+'/leads/'+leadId+'/email/draft-ai', {});
+    assert.equal(stale.status,200,stale.text);
+    const context = f.generateCalls[0].input as { profile:string; why_qualified:string; service_fit:unknown[] };
+    assert.match(context.profile,/Factory expansion/);
+    assert.doesNotMatch(context.profile,/Check:/);
+    assert.equal(context.why_qualified,'');
+    assert.deepEqual(context.service_fit,[]);
 
     // 3. Unassigned researcher receives 404 on draft-ai and improve
     const outsider = await f.req('post', '/users', {

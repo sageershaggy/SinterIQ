@@ -7,7 +7,7 @@
  * The filters map onto what a funnel actually records: its status (and whether it has run its
  * course), its type (one email, or a sequence with follow-ups), the audience it was written
  * for, the campaign it belongs to — the fit-score band the composer files it under (the
- * high-quality campaign for fit 80–100, the email campaign for 50–79, or any score) — when it
+ * high-quality campaign for fit 80–100, the email campaign for 70–79, or any score) — when it
  * was created, and how it performed.
  */
 import { emptyCounts, fitBandLabels, funnelCompleted, type FitBand, type Funnel } from './funnels';
@@ -43,7 +43,7 @@ export const funnelTypeOf = (funnel: Pick<Funnel, 'steps'>): FunnelType =>
 export const funnelCampaigns: FitBand[] = ['HIGH', 'EMAIL', 'ANY'];
 export const funnelCampaignLabels: Record<FitBand, string> = {
   HIGH: 'High-quality campaign (fit 80–100)',
-  EMAIL: 'Email campaign (fit 50–79)',
+  EMAIL: 'Email campaign (fit 70–79)',
   ANY: 'Any fit score',
 };
 

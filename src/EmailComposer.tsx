@@ -310,6 +310,7 @@ export function EmailComposer({
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [libraryTemplates, setLibraryTemplates] = useState<LibraryTemplate[]>([]);
   const [snippets, setSnippets] = useState<EmailSnippet[]>([]);
+  const [starterId, setStarterId] = useState<string>();
   const [selectedTemplate, setSelectedTemplate] = useState<{
     id: number;
     revision: number;
@@ -461,6 +462,7 @@ export function EmailComposer({
           setDoc(initial);
           setAiUnapproved(true);
           setVoiceFlags(undefined);
+          setStarterId(undefined);
           setSelectedTemplate(null);
           // Preserve an existing private draft unless the person deliberately replaces it.
           if (saved) {
@@ -472,6 +474,7 @@ export function EmailComposer({
         }
         setAiUnapproved(Boolean(loaded.ai_unapproved));
         setVoiceFlags(loaded.saved.voice_flags);
+        setStarterId(undefined);
         setSelectedTemplate(
           saved?.template_id && saved.template_revision
             ? {
@@ -654,6 +657,7 @@ export function EmailComposer({
     if (touched && !window.confirm('Replace the current message with “' + template.name + '”?'))
       return;
     setSelectedTemplate(null);
+    setStarterId(template.id);
     setDoc((current) => ({
       ...current,
       subject: template.subject,
@@ -665,6 +669,7 @@ export function EmailComposer({
     setTemplateMenu(false);
     if (touched && !window.confirm('Replace the current message with “' + template.name + '”?'))
       return;
+    setStarterId(undefined);
     setSelectedTemplate({ id: template.id, revision: template.revision, name: template.name });
     setDoc((current) => ({
       ...current,
@@ -779,7 +784,11 @@ export function EmailComposer({
       setSuggestion(
         await api(base + '/email/draft-ai', {
           method: 'POST',
-          body: json({ angle }),
+          body: json({
+            angle,
+            template_id: selectedTemplate ? 'project:' + selectedTemplate.id : starterId,
+            template_revision: selectedTemplate?.revision,
+          }),
         }),
       );
     } catch (e) {
@@ -1016,6 +1025,7 @@ export function EmailComposer({
 
   const guardError = guardProblems.find((problem) => problem.severity === 'error');
   const sendReason =
+    (lead.outreach_hold && 'Review the new check before sending or scheduling email.') ||
     (sending && 'Sending email…') ||
     (preserveDraft && 'Replace the saved draft before sending this one.') ||
     (!doc.to.trim() && 'No recipient email. Add a contact or choose one for To.') ||
@@ -1736,7 +1746,7 @@ export function EmailComposer({
           {scheduleReason}
         </p>
       )}
-      {!readOnly && scheduleOpen && (
+      {!readOnly && !lead.outreach_hold && scheduleOpen && (
         <Modal title="Schedule email" onClose={() => !scheduling && setScheduleOpen(false)}>
           <form
             className="form-stack"

@@ -95,6 +95,7 @@ export type MergeContext = Record<(typeof mergeFields)[number], string>;
 
 export interface CurrentQualificationContext {
   current: boolean;
+  reasons: string[];
   why_qualified: string;
   call_script: string;
   opportunity_summary: string;
@@ -126,6 +127,7 @@ function parseLeadServiceFit(value: unknown): LeadServiceFit {
 export function currentQualificationContext(db: DB, lead: Lead): CurrentQualificationContext {
   const empty: CurrentQualificationContext = {
     current: false,
+    reasons: [],
     why_qualified: '',
     call_script: '',
     opportunity_summary: '',
@@ -196,6 +198,11 @@ export function currentQualificationContext(db: DB, lead: Lead): CurrentQualific
   const whyQualified = (result?.outreach?.why_qualified || opportunitySummary).trim();
   return {
     current: true,
+    reasons: [
+      result?.summary,
+      ...(result?.service_fit ?? []).filter(s => s.fit !== 'NONE').map(s => s.category + ': ' + s.reason),
+      ...(result?.criteria ?? []).filter(c => c.outcome === 'MATCH').map(c => c.evidence),
+    ].filter((s): s is string => Boolean(s)),
     why_qualified: whyQualified,
     call_script: (result?.outreach?.call_script || '').trim(),
     opportunity_summary: opportunitySummary,

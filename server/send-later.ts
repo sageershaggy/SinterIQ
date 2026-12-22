@@ -14,7 +14,7 @@ import { renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import { countImagesInNodes, firstEmailProblems, isFirstEmail } from './first-email-guards';
 import { imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
-import { DeliveryHold, inboxHealthySql, assertCanContact, recipientKey, type createOutreach, type OutgoingFile } from './outreach';
+import { assertOutreachAllowed, DeliveryHold, inboxHealthySql, assertCanContact, recipientKey, type createOutreach, type OutgoingFile } from './outreach';
 import type { createFunnels } from './funnels';
 import { notifyLead, savedDraft } from './workspace';
 import { calendarDay, HttpError, positiveId, requiredText, text } from './validation';
@@ -602,7 +602,7 @@ export function createSendLater(options: {
 
     approvedTemplate(db, project.id, account, row);
     // Gate 1: qualified stage gate.
-    assertStageOpen(db, project.id, lead.id);
+    assertOutreachAllowed(db, project.id, lead.id);
 
     // Gate 2: brand consistency check before picking mailbox.
     const currentBrandId = leadEffectiveBrandId(db, lead);
@@ -770,7 +770,8 @@ export function createSendLater(options: {
           `SELECT s.id,s.project_id,s.revision,s.scheduled_for
            FROM scheduled_emails s
            JOIN projects p ON p.id = s.project_id
-           WHERE s.status='SCHEDULED' AND s.scheduled_for <= ? AND p.archived_at IS NULL AND ${inboxHealthySql('s.project_id')}
+           WHERE s.status='SCHEDULED' AND s.scheduled_for <= ?
+           AND NOT EXISTS (SELECT 1 FROM leads held WHERE held.project_id=s.project_id AND held.id=s.lead_id AND held.outreach_hold IS NOT NULL) AND p.archived_at IS NULL AND ${inboxHealthySql('s.project_id')}
            ORDER BY s.scheduled_for ASC, s.id ASC
            LIMIT 50`,
         )
@@ -806,7 +807,7 @@ export function createSendLater(options: {
         throw new HttpError(403, 'Sales cannot approve outreach drafts.');
       }
       const { project, lead } = scopeLead(req.params.projectId, req.params.leadId, req.user);
-      assertStageOpen(db, project.id, lead.id);
+      assertOutreachAllowed(db, project.id, lead.id);
       const { revision } = z
         .object({ revision: z.number().int().positive() })
         .strict()
@@ -849,7 +850,7 @@ export function createSendLater(options: {
         throw new HttpError(403, 'Sales cannot schedule outreach emails.');
       }
       const { project, lead } = scopeLead(req.params.projectId, req.params.leadId, req.user);
-      assertStageOpen(db, project.id, lead.id);
+      assertOutreachAllowed(db, project.id, lead.id);
       if ((lead as Lead & { archived_at?: string | null }).archived_at) {
         throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
       }
@@ -1068,7 +1069,7 @@ export function createSendLater(options: {
 
       const input = editScheduledSchema.parse(req.body ?? {});
       const lead = getLead(db, project, existing.lead_id);
-      assertStageOpen(db, project.id, lead.id);
+      assertOutreachAllowed(db, project.id, lead.id);
       if ((lead as Lead & { archived_at?: string | null }).archived_at) {
         throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
       }

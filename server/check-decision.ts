@@ -1,3 +1,4 @@
+import { qualifiedFloor } from '../shared/types';
 import { dispatchContext, withDispatch } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -207,7 +208,7 @@ export function installCheckDecision(
       }>;
       if (!rows.length) throw new HttpError(404, 'No matching leads in this project.');
 
-      const threshold = getQualifyThreshold(db);
+      const threshold = Math.max(qualifiedFloor, getQualifyThreshold(db));
       const eligible = rows.filter((row) => {
         if (req.user.role !== 'admin' && row.assigned_to !== req.user.id) return false;
         if (currentStage(db, project.id, row.id) !== 'ASSIGNED') return false;

@@ -81,6 +81,7 @@ export interface QualificationJob {
   stopping: boolean;
   /** Why it stopped (who stopped it, a training change, repeated provider failures). */
   stop_reason: string;
+  provider_reset_at?: number;
   /** Decisions reached by this job's own runs. */
   outcomes: Record<Decision, number>;
   /** The first few leads that failed, with a short reason (never a raw provider error). */

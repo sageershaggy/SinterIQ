@@ -1029,7 +1029,7 @@ test('10. qualify-many: qualifies eligible checked >= threshold owned leads, ret
       ids: [low.id, unchecked.id],
     });
     assert.equal(none.status, 409, none.text);
-    assert.equal(none.body.error, 'None of these is checked with a score of 60 or more.');
+    assert.equal(none.body.error, 'None of these is checked with a score of 70 or more.');
 
     // BDA selecting another BDA's eligible lead skips it (so all ineligible -> 409; or mixed -> skips otherHigh).
     const otherOnly = await f.bda.call('post', `/projects/${f.project.id}/leads/qualify-many`, {
@@ -1039,7 +1039,7 @@ test('10. qualify-many: qualifies eligible checked >= threshold owned leads, ret
     assert.equal(currentStage(f.db, f.project.id, otherHigh.id), 'ASSIGNED');
 
     // Mixed: another own eligible lead + otherHigh -> qualifies own, skips otherHigh.
-    f.planByName.set('Bulk High 2 Co', { met: 3 }); // 60 >= 60
+    f.planByName.set('Bulk High 2 Co', { met: 4 }); // 80 meets both thresholds
     const high2 = await f.addLead('Bulk High 2 Co', { assignTo: f.bda.id });
     assert.equal(
       (await f.bda.call('post', `/projects/${f.project.id}/leads/${high2.id}/qualify`, {})).status,
@@ -1232,7 +1232,7 @@ test('12. reopen: Manager moves NOT_A_FIT back to ASSIGNED (owned) or NEW (unown
 // 15. AI decision is unchanged by qualify_threshold
 // ---------------------------------------------------------------------------
 
-test('15. qualify_threshold=80 does not change the AI server decision: a run scoring 60 is still QUALIFIED', async () => {
+test('15. qualify_threshold=80 does not change the AI server decision: a run scoring 60 needs client review', async () => {
   const f = await createFixture();
   try {
     assert.equal(
@@ -1244,7 +1244,7 @@ test('15. qualify_threshold=80 does not change the AI server decision: a run sco
     const run = await f.bda.call('post', `/projects/${f.project.id}/leads/${lead.id}/qualify`, {});
     assert.equal(run.status, 200, run.text);
     assert.equal(run.body.result.score, 60);
-    assert.equal(run.body.result.decision, 'QUALIFIED');
+    assert.equal(run.body.result.decision, 'NEEDS_REVIEW');
     // Stage remains ASSIGNED until a person decides.
     assert.equal(currentStage(f.db, f.project.id, lead.id), 'ASSIGNED');
   } finally {

@@ -59,7 +59,7 @@ import {
   type ListFacet,
   type QualificationState,
 } from '../shared/lead-filters';
-import type { Lead } from '../shared/types';
+import { fitVerdict, type Lead } from '../shared/types';
 import { api, date, label } from './api';
 import { Badge } from './ui';
 import './LeadFilters.css';
@@ -820,6 +820,7 @@ export function FitQualification({
   showTrainingVersion?: boolean;
 }) {
   const scored = lead.score !== null;
+  const verdict = fitVerdict(lead.status, lead.score);
   const meta = [
     showTrainingVersion
       ? lead.training_version
@@ -863,8 +864,8 @@ export function FitQualification({
       </span>
       {/* A superseded result keeps its decision on show, marked out of date: requalifying is
           the next step, but the earlier rating is never hidden. */}
-      <Badge value={lead.stale ? 'stale' : lead.status}>
-        {lead.stale ? label(lead.status) + ' · out of date' : label(lead.status)}
+      <Badge value={lead.stale ? 'stale' : verdict}>
+        {lead.stale ? label(lead.status) + ' · out of date' : label(verdict)}
       </Badge>
       {lead.result_changed_after_retraining && (
         <Badge value="stale">Result changed after retraining</Badge>

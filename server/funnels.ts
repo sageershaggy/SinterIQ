@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { audit, now, type DB, type Secrets } from './database';
-import { assertStageOpen, stageOpen } from './gate';
+import { stageOpen } from './gate';
 import { lockedStages, type Stage } from '../shared/stages';
 import { advanceStage, currentStage, stageSql } from './stages';
 import { adminOnly } from './auth';
@@ -49,6 +49,7 @@ import {
 import { fileMeta, imageLoader, loadFiles } from './email-files';
 import {
   DeliveryHold,
+  assertOutreachAllowed,
   inboxHealthySql,
   assertCanContact,
   outreachEventLead,
@@ -739,7 +740,7 @@ export function createFunnels(options: {
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
     if (lead.archived_at)
       throw new HttpError(409, lead.name + ' is archived. Restore it before emailing it.');
-    assertStageOpen(db, project.id, lead.id);
+    assertOutreachAllowed(db, project.id, lead.id);
     if (
       lead.status !== 'QUALIFIED' ||
       !lead.latest_run_id ||
@@ -2215,6 +2216,7 @@ export function createFunnels(options: {
         `SELECT e.* FROM funnel_enrollments e
          JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
          WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.paused_at IS NULL AND e.next_send_at<=?
+            AND NOT EXISTS (SELECT 1 FROM leads held WHERE held.project_id=e.project_id AND held.id=e.lead_id AND held.outreach_hold IS NOT NULL)
            AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.archived_at IS NOT NULL)
            AND json_extract(f.steps_json, '$[' || e.next_step || '].channel') IN ('call','task','stop')
          ORDER BY e.next_send_at, e.id
@@ -2396,6 +2398,7 @@ export function createFunnels(options: {
             `SELECT DISTINCT e.project_id FROM funnel_enrollments e
             JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.paused_at IS NULL AND e.next_send_at<=?
+            AND NOT EXISTS (SELECT 1 FROM leads held WHERE held.project_id=e.project_id AND held.id=e.lead_id AND held.outreach_hold IS NOT NULL)
             AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.archived_at IS NOT NULL)
             AND COALESCE(json_extract(f.steps_json, '$[' || e.next_step || '].channel'), 'email')='email'
             AND ${inboxHealthySql('e.project_id')}
@@ -2418,6 +2421,7 @@ export function createFunnels(options: {
           .prepare(
             `SELECT e.* FROM funnel_enrollments e JOIN funnels f ON f.id=e.funnel_id AND f.project_id=e.project_id
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.paused_at IS NULL AND e.next_send_at<=?
+            AND NOT EXISTS (SELECT 1 FROM leads held WHERE held.project_id=e.project_id AND held.id=e.lead_id AND held.outreach_hold IS NOT NULL)
             AND COALESCE(json_extract(f.steps_json, '$[' || e.next_step || '].channel'), 'email')='email'
             AND e.project_id IN (${ready.map(() => '?').join(',')})
           ORDER BY e.next_send_at,e.id LIMIT 200`,

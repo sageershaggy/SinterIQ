@@ -177,7 +177,7 @@ test('dialog, tabs, field, status, identity, badge and empty state', () => {
   );
   check(h(Spinner, { text: 'Waiting' }), /role="status"/, /Waiting/);
   check(h(Avatar, { name: 'Kim Lee' }), /aria-label="Kim Lee"/, />KL</);
-  check(h(Badge, { value: 'NEEDS_REVIEW' }), /badge-needs_review/, /Needs research/);
+  check(h(Badge, { value: 'NEEDS_REVIEW' }), /badge-needs_review/, /Review with client/);
   check(h(Badge, { children: 'Won' }), />Won</);
   check(
     h(EmptyState, { title: 'No records', action: h('button', null, 'Add') }),

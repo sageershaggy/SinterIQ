@@ -300,6 +300,14 @@ test('send later: schedule, edit, reschedule, cancel, send on tick, AI draft app
     await fx.sendLater.tick(Date.parse('2026-12-17T09:59:00.000Z'));
     assert.equal(fx.sent.length, 0);
 
+    const held = '/projects/' + fx.proj.id + '/leads/' + lead.id;
+    fx.db.prepare("UPDATE leads SET outreach_hold='NEEDS_REVIEW' WHERE project_id=? AND id=?").run(fx.proj.id,lead.id);
+    await fx.sales('post',held+'/outreach-hold',{run_id:1,action:'keep'}).expect(403);
+    await fx.bda('post',held+'/email/schedule',{}).expect(409);
+    await fx.sendLater.tick(Date.parse(newTimeIso));
+    assert.equal(fx.sent.length,0);
+    assert.equal(fx.db.prepare('SELECT status FROM scheduled_emails WHERE project_id=? AND id=?').pluck().get(fx.proj.id,schedId),'SCHEDULED');
+    fx.db.prepare('UPDATE leads SET outreach_hold=NULL WHERE project_id=? AND id=?').run(fx.proj.id,lead.id);
     // At due time, tick sends the email!
     fx.setNow(Date.parse(newTimeIso));
     await fx.sendLater.tick(Date.parse(newTimeIso));

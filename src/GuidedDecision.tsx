@@ -1,7 +1,7 @@
 import { TipButton } from './ui/InfoTip';
 import { useRef, useEffect, useState, type FormEvent } from 'react';
 import { Sparkles, WandSparkles } from 'lucide-react';
-import type { Decision, Lead, Run, User } from '../shared/types';
+import { fitVerdict, type Decision, type Lead, type Run, type User } from '../shared/types';
 import { notFitReasons, type NotFitReason } from '../shared/qualify';
 import type { Stage } from '../shared/stages';
 import { api, json, label } from './api';
@@ -136,7 +136,7 @@ export function GuidedDecision({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const r = run.result,
-    ai = r.decision;
+    ai = fitVerdict(r.decision, r.score);
   const exclusion = r.exclusions.find((x) => x.outcome === 'MATCH');
   const positive = r.criteria.find((x) => x.outcome === 'MATCH');
   const negative = exclusion || r.criteria.find((x) => x.outcome === 'NO_MATCH');
@@ -191,7 +191,7 @@ export function GuidedDecision({
           <strong
             className="guide-gauge"
             style={{
-              background: `radial-gradient(closest-side, var(--card-surface) 84%, transparent 86%), conic-gradient(${r.score >= threshold ? 'var(--guide-pass)' : 'var(--guide-below)'} ${r.score}%, var(--guide-track) 0)`,
+              background: `radial-gradient(closest-side, var(--card-surface) 84%, transparent 86%), conic-gradient(${ai === 'QUALIFIED' ? 'var(--guide-pass)' : 'var(--guide-below)'} ${r.score}%, var(--guide-track) 0)`,
             }}
           >
             {r.score}
@@ -200,7 +200,7 @@ export function GuidedDecision({
           <div>
             <h3>{label(ai)}</h3>
             <small>
-              Fit threshold {threshold}
+              Qualified from 70 · Team target {threshold}
               {showTrainingVersion ? ` · Training v${run.training_version}` : ''}
             </small>
           </div>

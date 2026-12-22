@@ -1,3 +1,4 @@
+import { ProviderBusy } from './provider-retry';
 import {
   AiUnavailable,
   contextOf,
@@ -99,6 +100,7 @@ interface JobRow {
   current_lead_id: number | null;
   stop_requested_by: string | null;
   last_error: string;
+  provider_reset_at: number | null;
   created_by_id: number;
   created_by: string;
   created_at: string;
@@ -206,8 +208,8 @@ function shortReason(error: unknown) {
     return 'The AI provider refused the API key.';
   if (/HTTP 402|insufficient credits/i.test(message))
     return 'The AI provider account is out of credits.';
-  if (/rate limit|quota|HTTP 429/i.test(message))
-    return 'The AI provider rate limit or quota was reached.';
+  if (/quota/i.test(message)) return providerQuota;
+  if (/rate limit|HTTP 429/i.test(message)) return providerRateLimit;
   if (/model .*not found/i.test(message)) return 'The AI model in Settings was not found.';
   if (/timed out/i.test(message)) return 'The AI provider took too long to answer.';
   if (/could not connect/i.test(message)) return 'The AI provider could not be reached.';
@@ -676,7 +678,7 @@ export function createQualificationJobs(deps: {
       return settle(job, item.id, 'SKIPPED', {
         error: 'Already qualified on training v' + job.training_version + '.',
       });
-    db.prepare('UPDATE qualification_jobs SET current_lead_id=?,updated_at=? WHERE id=?').run(
+    db.prepare('UPDATE qualification_jobs SET provider_reset_at=NULL,current_lead_id=?,updated_at=? WHERE id=?').run(
       lead.id,
       now(),
       job.id,
@@ -710,6 +712,11 @@ export function createQualificationJobs(deps: {
       const current = jobById(job.id);
       // Deleted with its project while this lead was being qualified: nothing left to record.
       if (!current || current.status !== 'RUNNING') return;
+      if (error instanceof ProviderBusy && !haltReason(current)) {
+        db.prepare('UPDATE qualification_jobs SET provider_reset_at=?,current_lead_id=NULL,updated_at=? WHERE project_id=? AND id=?')
+          .run(error.reset, now(), job.project_id, job.id);
+        return 'wait' as const;
+      }
       if (error instanceof AiUnavailable || error instanceof QualificationStop) {
         finish(job.id, 'STOPPED', current.stop_requested_by ? haltReason(current) : error.message);
         return;
@@ -785,6 +792,7 @@ export function createQualificationJobs(deps: {
       finish(job.id, 'STOPPED', halt);
       return 'finished';
     }
+    if (job.provider_reset_at && job.provider_reset_at > Date.now()) return 'wait';
     const item = nextItem(job.id);
     if (!item) {
       finish(job.id, 'DONE', '');
@@ -937,6 +945,7 @@ export function createQualificationJobs(deps: {
       finished_at: job.finished_at,
       stopping: job.status === 'RUNNING' && Boolean(job.stop_requested_by),
       stop_reason: job.last_error,
+      ...(job.status === 'RUNNING' && job.provider_reset_at ? { provider_reset_at: job.provider_reset_at } : {}),
       outcomes: outcomes(job.id),
       failures,
       can_stop:

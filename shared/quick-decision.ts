@@ -1,4 +1,4 @@
-import { qualifiedFloor } from './types';
+import { qualifiedFloor, nextStepBands } from './types';
 
 /**
  * The fast decision: TypeSafe Jev (a small judgement model on OpenRouter's Decisions API) judges
@@ -100,7 +100,7 @@ export function judgedRule(
  * Not a target at 0; otherwise the share of criteria met decides from qualifiedFloor; and when
  * most criteria cannot be settled from what is known, a low score is "unsure" rather than "no".
  */
-export function quickVerdict(criteria: JudgedRule[], exclusions: JudgedRule[]) {
+export function quickVerdict(criteria: JudgedRule[], exclusions: JudgedRule[], required: string[] = []) {
   const excludedBy = exclusions.find((item) => item.call === 'MEETS')?.rule || '';
   const met = criteria.filter((item) => item.call === 'MEETS').length;
   const unknown = criteria.filter((item) => item.call === 'UNKNOWN').length;
@@ -108,9 +108,9 @@ export function quickVerdict(criteria: JudgedRule[], exclusions: JudgedRule[]) {
   const score = excludedBy || !criteria.length ? 0 : Math.round((met / criteria.length) * 100);
   const verdict: QuickVerdict = excludedBy
     ? 'LIKELY_NOT'
-    : score >= qualifiedFloor
+    : score >= qualifiedFloor && !criteria.some(c => required.includes(c.rule) && c.call !== 'MEETS')
       ? 'LIKELY_QUALIFIED'
-      : unknown_share >= unsureShare
+      : score >= nextStepBands.review || unknown_share >= unsureShare || criteria.some(c => required.includes(c.rule) && c.call === 'UNKNOWN')
         ? 'UNSURE'
         : 'LIKELY_NOT';
   return { verdict, score, excluded_by: excludedBy, unknown_share };

@@ -23,10 +23,11 @@ import {
   type FlowAction,
   type FlowGuide,
 } from '../shared/flow';
-import { defaultQualifyThreshold } from '../shared/qualify';
 import { stageLabel, defaultStage } from '../shared/stages';
 import {
   qualifiedFloor,
+  fitVerdict,
+  nextStepBands,
   type CriterionResult,
   type Evidence,
   type Lead,
@@ -77,8 +78,8 @@ export function ruleOutcomeLabel(outcome: CriterionResult['outcome'], kind: 'cri
 }
 
 /** What each band means, with the current one marked. */
-export function FitBands({ score, inline }: { score: number | null; inline?: boolean }) {
-  const current = fitBandFor(score);
+export function FitBands({ score, inline, review }: { score: number | null; inline?: boolean; review?: boolean }) {
+  const current = fitBandFor(review && score !== null ? nextStepBands.review : score);
   return (
     <ul className={'fit-bands' + (inline ? ' is-inline' : '')} aria-label="What the fit score means">
       {fitBands.map((band) => (
@@ -87,7 +88,8 @@ export function FitBands({ score, inline }: { score: number | null; inline?: boo
           className={current?.label === band.label ? 'is-current' : ''}
           aria-current={current?.label === band.label ? 'true' : undefined}
         >
-          <strong>{bandRange(band)}</strong>
+          <strong>{review && current === band && score !== null && (score < band.min || score > band.max)
+            ? 'Check needs review' : bandRange(band)}</strong>
           <span>{band.label}</span>
         </li>
       ))}
@@ -105,11 +107,10 @@ export function FitBands({ score, inline }: { score: number | null; inline?: boo
 export function FitScore({ lead }: { lead: Lead }) {
   const [open, setOpen] = useState(false);
   const legendId = useId();
-  const threshold = lead.qualify_threshold ?? defaultQualifyThreshold;
+  const verdict = fitVerdict(lead.status, lead.score);
+  const review = verdict === 'NEEDS_REVIEW';
   const band = lead.stale ? null : fitBandFor(lead.score);
   const scored = lead.score !== null;
-  const inReviewBand =
-    !lead.stale && lead.score !== null && lead.score >= qualifiedFloor && lead.score < threshold;
   return (
     <section className={'lead-fit' + (lead.stale ? ' is-stale' : '')} aria-label="Fit score">
       <small className="lead-fit-label">FIT SCORE</small>
@@ -128,14 +129,16 @@ export function FitScore({ lead }: { lead: Lead }) {
           ? 'Not scored yet'
           : lead.stale
             ? 'Out of date'
-            : inReviewBand
-              ? 'Score to review'
-              : band?.label}
+            : review
+              ? 'Review with client'
+              : verdict === 'DISQUALIFIED' || verdict === 'NOT_A_TARGET'
+                ? 'Not a fit'
+                : band?.label}
       </p>
       <div className="lead-fit-badges">
         {/* The earlier decision stays on show; the band line above already says out of date. */}
-        <Badge value={lead.stale ? 'stale' : lead.status}>
-          {lead.stale ? label(lead.status) + ' · requalify' : label(lead.status)}
+        <Badge value={lead.stale ? 'stale' : verdict}>
+          {lead.stale ? label(lead.status) + ' · requalify' : label(verdict)}
         </Badge>
         {lead.reviewed && <Badge value="ready">Human reviewed</Badge>}
         {lead.result_changed_after_retraining && (
@@ -153,19 +156,15 @@ export function FitScore({ lead }: { lead: Lead }) {
       </button>
       {open && (
         <div className="lead-fit-legend" id={legendId}>
-          <FitBands score={lead.stale ? null : lead.score} />
+          <FitBands review={review} score={lead.stale || verdict === 'DISQUALIFIED' || verdict === 'NOT_A_TARGET' ? null : lead.score} />
           <p>
             The score is the share of the project’s positive criteria this company meets, with a web
             source or your lead list behind each. A supported exclusion sets it to 0.
           </p>
           <p>
-            Qualifying score: {threshold} or more is suggested as qualified
-            {threshold > qualifiedFloor
-              ? ` (${qualifiedFloor}–${threshold - 1} is Score to review)`
-              : ''}
-            . Status: {qualifiedFloor}–100 Qualified, 0–{qualifiedFloor - 1} Not a fit. The bands
-            above are the outreach step. The AI suggests research when research or verification is blocked,
-            such as a website that cannot be read.
+            Qualified starts at {qualifiedFloor}. Scores from 50 to 69 need client review.
+            Scores below 50 mean Not a fit. Unverified evidence or a missing required
+            criterion can send a check to review even at a high score.
           </p>
         </div>
       )}

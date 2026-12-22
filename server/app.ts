@@ -1,3 +1,4 @@
+import { retryChecks, ProviderBusy } from './provider-retry';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
 import { projectSearch, missingTavily } from './project-search';
 import {
@@ -166,6 +167,8 @@ import type { IntakeHow } from '../shared/intake';
 import {
   advanceStage,
   currentStage,
+  moveStage,
+  retrainingFlagStages,
   markNotAFit,
   markQualified,
   qualifiesForStage,
@@ -476,7 +479,7 @@ export function createApp(options: {
   const build = readBuildInfo();
   const { db, secrets } = openDatabase(options.dataDir, options.legacyPath);
   if (options.generate) registerGenerationFixture(db);
-  const tracedAi = traceGeneration(options.generate || generateData);
+  const tracedAi = retryChecks(traceGeneration(options.generate || generateData));
   const callAi = guardGeneration(db, tracedAi);
   const decide = traceDecisions(options.createDecision || createDecision);
   const readWebsite = options.fetchWebsite || fetchWebsite;
@@ -1769,7 +1772,15 @@ export function createApp(options: {
   }
   app.put('/api/projects/:projectId/training/rubric', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    saveTraining(project, req.user.name, req.body);
+    const rubric = rubricSchema.parse(req.body.rubric);
+    if (req.user.role !== 'admin') {
+      const required = project.rubric.required_criteria ?? [];
+      if (required.some(c => !rubric.criteria.includes(c)) ||
+          (rubric.required_criteria && JSON.stringify([...rubric.required_criteria].sort()) !== JSON.stringify([...required].sort())))
+        throw new HttpError(403, 'Only Managers can change required criteria.');
+      if (required.length) rubric.required_criteria = required;
+    }
+    saveTraining(project, req.user.name, { revision: req.body.revision, rubric });
     res.json(getProject(db, project.id));
   });
   app.post('/api/projects/:projectId/training/analyze', expensiveLimit, async (req, res) => {
@@ -3198,7 +3209,7 @@ export function createApp(options: {
         // service_fit is the list's copy of this run's GOOD and POSSIBLE services, replaced with
         // the status and score so the two never describe different runs.
         db.prepare(
-          `UPDATE leads SET status=?,score=?,confidence=?,latest_run_id=?,training_version=?,qualified_revision=?,
+          `UPDATE leads SET status=?,score=?,confidence=?,outreach_hold=?,latest_run_id=?,training_version=?,qualified_revision=?,
             service_fit=?,
             contact_name=CASE WHEN ?<>'' THEN ? ELSE contact_name END,
             contact_role=CASE WHEN ?<>'' THEN ? ELSE contact_role END,
@@ -3207,6 +3218,8 @@ export function createApp(options: {
           qualified.decision,
           qualified.score,
           qualified.confidence,
+          qualified.decision !== 'QUALIFIED' && retrainingFlagStages.has(currentStage(db, project.id, lead.id))
+            ? qualified.decision : null,
           id,
           project.active_version,
           found.revision,
@@ -3443,6 +3456,36 @@ export function createApp(options: {
       ),
     );
   });
+  app.post('/api/projects/:projectId/leads/:leadId/outreach-hold', (req, res) => {
+    db.transaction(() => {
+      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const input = z.object({
+        run_id: z.number().int().positive(),
+        action: z.enum(['keep', 'move']),
+      }).strict().parse(req.body);
+      const lead = getLead(db, project, positiveId(req.params.leadId));
+      if (req.user.role !== 'admin' && !(req.user.role === 'researcher' && lead.assigned_to === req.user.id))
+        throw new HttpError(403, 'Only a Manager or the company owner can resolve this hold.');
+      if (!lead.outreach_hold || lead.latest_run_id !== input.run_id || lead.stale ||
+          lead.archived_at || !lead.stage || !retrainingFlagStages.has(lead.stage))
+        throw new HttpError(409, 'The hold or check has changed. Refresh and check the company again.');
+      const keep = input.action === 'keep';
+      const target = lead.outreach_hold === 'NOT_A_TARGET' ? 'NOT_A_FIT' : lead.assigned_to ? 'ASSIGNED' : 'NEW';
+      if (!keep) moveStage(db, {
+        projectId: project.id, leadId: lead.id, from: lead.stage, to: target,
+        reason: 'Accepted the latest check', user: req.user,
+      });
+      const decision = keep ? 'QUALIFIED' : lead.outreach_hold;
+      db.prepare('INSERT INTO reviews (run_id,decision,notes,created_by,created_at) VALUES (?,?,?,?,?)')
+        .run(input.run_id, decision, keep ? 'Kept qualified after review.' : 'Accepted the latest check.', req.user.name, now());
+      db.prepare('UPDATE leads SET outreach_hold=NULL,status=?,reviewed=1,updated_at=? WHERE project_id=? AND id=?')
+        .run(decision, now(), project.id, lead.id);
+      audit(db, project.id, req.user.name, 'lead.outreach_hold_resolved',
+        'Lead #' + lead.id + ', run #' + input.run_id + (keep ? ', kept qualified.' : ', moved to ' + target + '.'), req.user.id);
+    }).immediate();
+    res.json({ ok: true });
+  });
+
   app.post('/api/projects/:projectId/leads/:leadId/review', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
@@ -4300,6 +4343,8 @@ export function createApp(options: {
   app.use('/api', (_req, res) => res.status(404).json({ error: 'API route not found.' }));
   const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
     if (res.headersSent) return;
+    if (error instanceof ProviderBusy)
+      return void res.status(429).json({ error: error.message, provider_reset_at: error.reset });
     if (error instanceof HttpError)
       return void res.status(error.status).json({ error: error.message });
     if (error instanceof z.ZodError)

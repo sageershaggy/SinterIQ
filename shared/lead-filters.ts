@@ -60,7 +60,7 @@ export const qualificationLabels: Record<QualificationFilter, string> = {
   AI_QUALIFIED: 'AI qualified',
   AI_SAID_QUALIFIED: 'Qualified by AI',
   QUALIFIED: 'Qualified',
-  NEEDS_REVIEW: 'Needs review',
+  NEEDS_REVIEW: 'Review with client',
   NOT_QUALIFIED: 'Not qualified',
   REQUALIFY: 'Requalification needed',
 };
@@ -70,7 +70,7 @@ export const qualificationHints: Record<QualificationFilter, string> = {
   AI_SAID_QUALIFIED:
     'The AI’s own verdict on the current training was Qualified, whatever a reviewer decided since',
   QUALIFIED: 'Qualified on the current training',
-  NEEDS_REVIEW: 'Research or verification could not finish; a person decides',
+  NEEDS_REVIEW: 'Partial fit, missing evidence or an unmet required criterion',
   NOT_QUALIFIED: 'Not a target on the current training',
   REQUALIFY: 'Training or the lead changed since the last run',
 };

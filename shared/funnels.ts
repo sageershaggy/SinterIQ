@@ -90,14 +90,14 @@ import type { EmailBlock } from './types';
 export type FunnelStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED';
 /**
  * The fit scores a campaign is meant for. The composer pre-selects by band: 80 and above to the
- * high-quality campaign, 50–79 to the email campaign. Anyone can still pick another.
+ * high-quality campaign, 70–79 to the email campaign. Anyone can still pick another.
  */
 export type FitBand = 'ANY' | 'HIGH' | 'EMAIL';
-export const fitBandFloors = { high: 80, email: 50 } as const;
+export const fitBandFloors = { high: 80, email: 70 } as const;
 export const fitBandLabels: Record<FitBand, string> = {
   ANY: 'Any fit score',
   HIGH: 'Fit 80–100 · high-quality campaign',
-  EMAIL: 'Fit 50–79 · email campaign',
+  EMAIL: 'Fit 70–79 · email campaign',
 };
 export function bandForScore(score: number | null): 'HIGH' | 'EMAIL' | 'LOW' | null {
   if (score === null || score === undefined) return null;
@@ -128,14 +128,16 @@ export function suggestCampaign(
   if (band === 'LOW')
     return {
       funnel_id: null,
-      reason: 'Fit ' + lead.score + ' is below 50, so a one-off email is suggested.',
+      reason: lead.score! < 50
+        ? 'Fit ' + lead.score + ' is below 50. Not a fit.'
+        : 'Not qualified. Review with client before outreach.',
     };
   const rank = (status: FunnelStatus) => (status === 'ACTIVE' ? 0 : status === 'DRAFT' ? 1 : 2);
   const matches = campaigns
     .filter((campaign) => campaign.fit_band === band)
     .sort((a, b) => rank(a.status) - rank(b.status) || b.id - a.id);
   const match = matches.find((campaign) => !campaign.blocked);
-  const range = band === 'HIGH' ? '80–100' : '50–79';
+  const range = band === 'HIGH' ? '80–100' : '70–79';
   if (match)
     return {
       funnel_id: match.id,

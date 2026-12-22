@@ -403,7 +403,7 @@ export function moveSalesStage(
   return { from: current, to };
 }
 
-const retrainingFlagStages: ReadonlySet<Stage> = new Set([
+export const retrainingFlagStages: ReadonlySet<Stage> = new Set([
   'QUALIFIED',
   'CONTACTED',
   'REPLIED',

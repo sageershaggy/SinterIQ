@@ -1206,6 +1206,24 @@ const judge = (raw: unknown) =>
   validateQualification(raw, fiveRules, [recordItem, pageItem], { name: 'Status Pumps' });
 const nonprofit = fiveRules.rubric.exclusions[1];
 
+test('required criteria limit the verdict without changing the fit score', () => {
+  const rule = fiveRules.rubric.criteria[4];
+  const snapshot = {...fiveRules,rubric:{...fiveRules.rubric,required_criteria:[rule]}};
+  for (const outcome of ['NO_MATCH','UNKNOWN']) {
+    const raw = answer(4);
+    Object.assign(raw.criteria[4], {outcome,source_ids:['E2']});
+    const result = validateQualification(raw,snapshot,[recordItem,pageItem]);
+    assert.equal(result.score,80);
+    assert.equal(result.decision,'NEEDS_REVIEW');
+    assert.ok(result.summary.includes(rule));
+  }
+  assert.equal(judge(answer(3)).decision,'NEEDS_REVIEW');
+  assert.equal(judge(answer(4)).decision,'QUALIFIED');
+  const low = answer(1);
+  Object.assign(low.criteria[4],{outcome:'NO_MATCH',source_ids:['E2']});
+  assert.equal(validateQualification(low,snapshot,[recordItem,pageItem]).decision,'NOT_A_TARGET');
+});
+
 test('research summaries prove exclusions only inside a single quoted website passage', async () => {
   const summary = { ...pageItem, title: researchSummaryTitle, content: [
     'Opportunity (Rule “We sell only to members”): “We make pumps for export.” (https://example.org/)',
@@ -1251,10 +1269,10 @@ test('missing information lowers the score and never causes review: 20/100 is No
   assert.equal(result.outreach.call_script, '');
 });
 
-test('from 50 a lead is Qualified, whatever the model suggested or how sure it was', () => {
+test('a score of 60 requires client review, whatever the model suggested or how sure it was', () => {
   const result = judge(answer(3));
   assert.equal(result.score, 60);
-  assert.equal(result.decision, 'QUALIFIED');
+  assert.equal(result.decision, 'NEEDS_REVIEW');
   assert.deepEqual(result.blockers, []);
   assert.equal(result.outreach.call_script, 'Ask about their pump lines.');
   assert.equal(judge(answer(2)).decision, 'NOT_A_TARGET');
@@ -1316,7 +1334,7 @@ test('a specific verification blocker is kept and a generic one is ignored', () 
       blocker: 'Limited public information about Status Pumps; no LinkedIn profile found.',
     }),
   );
-  assert.equal(generic.decision, 'QUALIFIED');
+  assert.equal(generic.decision, 'NEEDS_REVIEW');
   assert.deepEqual(generic.blockers, []);
   const specific =
     'The website describes Status Dental, a clinic, not the pump maker in the record.';
@@ -1360,7 +1378,7 @@ test('an opportunity is kept only with a retrieved source', () => {
   // An answer without the newer fields still validates, with neither filled.
   const older = judge(answer(3));
   assert.deepEqual(older.opportunity, { summary: '', source_ids: [] });
-  assert.equal(older.decision, 'QUALIFIED');
+  assert.equal(older.decision, 'NEEDS_REVIEW');
 });
 
 // --- The team's own lead list as a source ------------------------------------------------
@@ -1412,7 +1430,7 @@ test('a rule met from the team’s own lead list counts and scores; the record a
     JSON.stringify(result.gaps),
   );
   assert.equal(result.score, 60);
-  assert.equal(result.decision, 'QUALIFIED');
+  assert.equal(result.decision, 'NEEDS_REVIEW');
 
   // An exclusion the list shows is met like one a page shows: Not a target at 0.
   const excluded = answer(5);
@@ -1596,15 +1614,13 @@ test('the lead list’s own columns reach qualification as a source of their own
     assert.equal(result.score, 100);
     assert.equal(result.decision, 'QUALIFIED');
 
-    // An unreadable website is still a blocker: the list says nothing about the site. The lead
-    // was judged on the list, though, and half the rules went unmet, so the score means
-    // something and it is at the floor — a blocker does not send that to a person to confirm.
+    // Half the rules matched. Keep the website blocker visible in client review.
     const blocked = await f.post(base + '/' + unreadId + '/qualify');
     assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
     const held = blocked.body.result as Qualification;
     assert.equal(held.criteria[1].outcome, 'MATCH');
     assert.equal(held.score, 50);
-    assert.equal(held.decision, 'NOT_A_TARGET');
+    assert.equal(held.decision, 'NEEDS_REVIEW');
     assert.deepEqual(held.blockers, [
       'The website on record (' +
         unread +
@@ -1955,8 +1971,8 @@ test('fit bands follow the owner’s thresholds', () => {
   assert.equal(fitBandFor(80)?.label, 'Call-ready');
   assert.equal(fitBandFor(79)?.label, 'Send an email');
   assert.equal(fitBandFor(70)?.label, 'Send an email');
-  assert.equal(fitBandFor(69)?.label, 'Review with the client');
-  assert.equal(fitBandFor(50)?.label, 'Review with the client');
+  assert.equal(fitBandFor(69)?.label, 'Review with client');
+  assert.equal(fitBandFor(50)?.label, 'Review with client');
   assert.equal(fitBandFor(49)?.label, 'Not a fit');
   assert.equal(fitBandFor(0)?.label, 'Not a fit');
   assert.equal(fitBandFor(null), null);
@@ -1991,13 +2007,7 @@ test('a contact’s address and number are checked before either is stored', () 
   assert.match(checkPhone('2026').reason, /too few digits/);
 });
 
-test('a blocker reaches review only on a lead that scored above the floor', () => {
-  /*
-   * Suggestions 3, line 10: only leads scoring above 50 belong in Needs review; at or below it
-   * they are Not a target. The score has to mean something first — a lead nothing could be found
-   * for scores zero because nothing was checked, and that must never read as a rejection
-   * (Suggestions 1, line 14: a name and a country is researched, then put to a person).
-   */
+test('blockers require review at 50 and above or when there is no evidence', () => {
   const snapshot = {
     rubric: { summary: '', criteria: ['Makes pumps', 'Has engineers'], exclusions: [], questions: [], categories: [] },
   } as unknown as TrainingSnapshot;
@@ -2023,11 +2033,10 @@ test('a blocker reaches review only on a lead that scored above the floor', () =
   assert.equal(high.score, 100);
   assert.equal(high.decision, 'NEEDS_REVIEW');
 
-  // Judged on the same page, one rule of two met: 50 is not above the floor, so it is rejected
-  // — and the blocker stays on the record, which is the whole reason it is still reported.
+  // A score of 50 is the lower edge of client review.
   const low = validateQualification(answer(1), snapshot, [page], blocker);
   assert.equal(low.score, 50);
-  assert.equal(low.decision, 'NOT_A_TARGET');
+  assert.equal(low.decision, 'NEEDS_REVIEW');
   assert.deepEqual(low.blockers ?? [], ['The contact page could not be read.']);
 
   // Nothing found at all: the zero says nothing was checked, so it goes to a person regardless.

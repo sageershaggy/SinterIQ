@@ -1,3 +1,4 @@
+import { providerLimit } from './provider-retry';
 import { generateAgy } from './agy';
 import { guardConfig, contextOf, dispatchRequestOptions, setActualModel, type DispatchOp } from './ai-dispatch';
 import { assertUsageModel } from './ai-cost';
@@ -11,6 +12,8 @@ import type { DB, Secrets } from './database';
 import {
   conflictFields,
   qualifiedFloor,
+  fitVerdict,
+  nextStepBands,
   type ConflictField,
   type CriterionResult,
   type DetailConflict,
@@ -168,7 +171,7 @@ export interface GenerateOptions {
    * asked again without it.
    */
   temperature?: number;
-  /** Re-admit a qualification call before a compatibility retry. */
+  /** Re-admit a qualification call before a compatibility or rate-limit retry. */
   beforeRetry?: () => void;
   qualificationFormat?: ReturnType<typeof qualificationFormat>;
   onUsage?: (usage: {
@@ -324,7 +327,8 @@ export async function generate(
         response = await post();
       }
       if (response.status < 200 || response.status >= 300)
-        throw providerFailure('AI analysis', response.status, providerErrorCode(response.text));
+        throw providerLimit(response.status, response.text, response.headers) ??
+          providerFailure('AI analysis', response.status, providerErrorCode(response.text));
       let data: Record<string, unknown> | undefined;
       try {
         data = JSON.parse(response.text);
@@ -361,6 +365,8 @@ export async function generate(
     const errCode = errObj?.code || '';
     const errMsg = errObj?.message || '';
 
+    const limit = providerLimit(errObj?.status, errMsg, (error as { headers?: Headers })?.headers);
+    if (limit) throw limit;
     // Never log the message, which may quote a prompt or key.
     const invalidKey = /API_KEY_INVALID|api key not valid|invalid api key/i.test(errMsg);
     console.error('[ai] Provider call failed', errObj.status, invalidKey ? 'API_KEY_INVALID' : errCode || errName);
@@ -376,8 +382,6 @@ export async function generate(
         throw new HttpError(502, 'The provider declined this request. Check the selected model in Settings.');
       if (errObj.status === 404 || /not found|models\//i.test(errMsg))
         throw new HttpError(502, 'The selected model was not found. Check the model in Settings.');
-      if (errObj.status === 429 || /quota|resource_exhausted/i.test(errMsg))
-        throw new HttpError(502, 'The provider rate limit or quota was reached. Try again later.');
     }
     throw new HttpError(
       502,
@@ -853,15 +857,7 @@ export const organisationTypeExclusion = (rule: string) => organisationType.test
 
 /**
  * Checks the model's answer and sets the final status; the model's own decision is advisory.
- * In order: an exclusion met with a retrieved source (or the team's own list data) is Not a
- * target at score 0; otherwise a research or verification blocker is Needs review, but only on a
- * lead scoring above qualifiedFloor — a blocked lead at or below it is Not a target, because
- * asking a person to look at a lead the rules already failed is asking them to confirm a no;
- * otherwise the score alone decides, Qualified from qualifiedFloor and Not a target below it.
- * Missing information lowers the score and stays visible as a gap; on its own it never causes
- * review. Nothing to judge at all — no page read from the web and no list data, after research
- * has looked — is a research blocker ("Not enough found to judge"), and that too now reaches
- * review only on a lead that scored above the floor.
+ * A supported exclusion overrides the score. Required criteria cap the verdict, never the score.
  */
 export function validateQualification(
   raw: unknown,
@@ -993,34 +989,22 @@ export function validateQualification(
   if (reported) blockers.push(reported);
   // Below the floor an unverified exclusion changes nothing. At or above it the lead cannot be
   // called Qualified while something that might exclude it is unchecked.
-  if (!excluded && result.score >= qualifiedFloor)
+  if (!excluded && result.score >= nextStepBands.review)
     for (const item of result.exclusions)
       if (item.outcome === 'UNKNOWN')
         blockers.push('Could not verify the exclusion: ' + item.criterion);
+  const required = result.criteria.filter(c => snapshot.rubric.required_criteria?.includes(c.criterion)
+    && c.outcome !== 'MATCH');
+  const reasons = required.map(c =>
+    (c.outcome === 'UNKNOWN' ? 'Unable to verify required rule: ' : 'Required rule not met: ') + c.criterion);
+  blockers.push(...reasons);
+  if (reasons.length) result.summary = reasons.join('. ') + '. ' + result.summary;
   result.blockers = blockers;
-  /*
-   * A blocker sends the lead to a person only if the score it carries means something and is
-   * above the floor. Below the floor the lead failed on rules that were actually checked, and
-   * what could not be checked would have to carry it the whole way for the answer to change:
-   * sending it to review asks somebody to confirm a no. Those are Not a target, with their
-   * blockers kept on the record for anyone who looks.
-   *
-   * Unless nothing was found at all. A lead with no evidence scores zero
-   * because nothing was checked, not because it failed — judging it on that zero would turn
-   * "we could not look it up" into "not a target", which is the one thing this must never do
-   * (a lead with only a name and a country is researched and then put to a person, never
-   * rejected unseen). So the score only decides where there was evidence to score against.
-   */
-  const worthReviewing = !shown.size || result.score > qualifiedFloor;
-  result.decision = excluded
-    ? 'NOT_A_TARGET'
-    : blockers.length
-      ? worthReviewing
-        ? 'NEEDS_REVIEW'
-        : 'NOT_A_TARGET'
-      : result.score >= qualifiedFloor
-        ? 'QUALIFIED'
-        : 'NOT_A_TARGET';
+  result.decision = excluded ? 'NOT_A_TARGET'
+    : !shown.size || required.some(c => c.outcome === 'UNKNOWN') ? 'NEEDS_REVIEW'
+    : result.score < nextStepBands.review ? 'NOT_A_TARGET'
+    : blockers.length ? 'NEEDS_REVIEW'
+    : fitVerdict('QUALIFIED', result.score);
   const unknown = result.criteria.filter((rule) => rule.outcome === 'UNKNOWN').length;
   const couldQualify = Math.round(((matched + unknown) / result.criteria.length) * 100) >= qualifiedFloor;
   const missingPage = found.incompleteRead || result.criteria.some((rule) =>
@@ -1037,6 +1021,8 @@ export function validateQualification(
       ? 'An exclusion could not be confirmed after a second check. Review the cited evidence.'
       : 'Missing evidence could change the decision. Check the sources and run qualification again.');
   }
+  if (result.score < nextStepBands.review && required.some(c => c.outcome === 'NO_MATCH'))
+    result.decision = 'NOT_A_TARGET';
   if (excluded) result.score = 0;
   if (!website.size) {
     const sources = [

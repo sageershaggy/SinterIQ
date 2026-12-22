@@ -53,15 +53,16 @@ export function approvedTemplate(
   if (!canViewTemplate(tpl, user, true)) throw missing();
   const rev = db
     .prepare(
-      `SELECT revision,status,availability FROM email_template_revisions WHERE project_id=? AND template_id=? AND revision=?`,
+      `SELECT revision,status,availability,purpose,name,subject,html,blocks_json FROM email_template_revisions WHERE project_id=? AND template_id=? AND revision=?`,
     )
-    .get(projectId, tpl.id, ref.template_revision ?? tpl.revision) as TemplateRevision | undefined;
+    .get(projectId, tpl.id, ref.template_revision ?? tpl.revision) as (TemplateRevision & { blocks_json: string }) | undefined;
   if (!rev || rev.status !== 'APPROVED' || !visibleRevision(tpl, rev, user)) throw missing();
   return {
     id: tpl.id,
     revision: rev.revision,
-    name: tpl.name,
-    subject: tpl.subject,
-    html: tpl.html || blocksToHtml(JSON.parse(tpl.blocks_json)),
+    name: rev.name,
+    purpose: rev.purpose,
+    subject: rev.subject,
+    html: rev.html || blocksToHtml(JSON.parse(rev.blocks_json)),
   };
 }

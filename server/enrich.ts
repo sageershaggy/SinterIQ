@@ -1,4 +1,5 @@
 import { AiUnavailable } from './ai-dispatch';
+import { ProviderBusy } from './provider-retry';
 import { looksLikePerson, nameKey } from './person-record';
 export { looksLikePerson } from './person-record';
 import { canonicalHostname } from '../shared/public-url';
@@ -1389,7 +1390,7 @@ export async function researchMissing(options: {
               );
             }
           } catch (error) {
-            if (error instanceof AiUnavailable) throw error;
+            if (error instanceof AiUnavailable || error instanceof ProviderBusy) throw error;
             outcome.notes.push('The country evidence retry could not be completed.');
           }
         }

@@ -1,4 +1,4 @@
-import { TipButton } from './ui/InfoTip';
+import { InfoTip, TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Coach, CoachDocument } from './assistant/Coach';
 import {
@@ -70,6 +70,7 @@ interface Version {
   added_rules?: TrainingVersionAddedRule[];
 }
 type Editor = {
+  required: string[];
   summary: string;
   criteria: string;
   exclusions: string;
@@ -80,6 +81,7 @@ type Editor = {
 const categoryLine = (category: ServiceCategory) =>
   category.description ? category.name + ': ' + category.description : category.name;
 const edit = (rubric: Rubric): Editor => ({
+  required: rubric.required_criteria ?? [],
   summary: rubric.summary,
   criteria: rubric.criteria.join('\n'),
   exclusions: rubric.exclusions.join('\n'),
@@ -253,6 +255,7 @@ export default function Training({
           rubric: {
             summary: next.summary,
             criteria: lines(next.criteria),
+            required_criteria: next.required.filter(c => lines(next.criteria).includes(c)),
             exclusions: lines(next.exclusions),
             questions: lines(next.questions),
             categories: categoryList(next.categories),
@@ -909,6 +912,24 @@ export default function Training({
                 required
               />
             </label>
+            {lines(editor.criteria).length > 0 && (
+              <fieldset>
+                <legend>Required criteria <InfoTip id="training.required" /></legend>
+                {[...new Set(lines(editor.criteria))].map(rule => (
+                  <label key={rule} className="check">
+                    <input type="checkbox" disabled={!isManager || !canEditRules}
+                      checked={editor.required.includes(rule)}
+                      onChange={event => {
+                        const required = event.target.checked
+                          ? [...editor.required, rule] : editor.required.filter(c => c !== rule);
+                        setEditor({ ...editor, required });
+                        setDirty(true);
+                      }} />
+                    {rule}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <label>
               Exclusion rules
               <small>One exclusion per line. A supported exclusion can disqualify a lead.</small>
@@ -1334,7 +1355,7 @@ export default function Training({
             <h4>Positive criteria</h4>
             <ul>
               {oldVersion.snapshot.rubric.criteria.map((c) => (
-                <li key={c}>{c}</li>
+                <li key={c}>{oldVersion.snapshot.rubric.required_criteria?.includes(c) && "Required · "}{c}</li>
               ))}
             </ul>
             <h4>Exclusions</h4>
