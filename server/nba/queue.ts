@@ -22,15 +22,23 @@ export function nextBatch(db: DB, limit: number): QueuedRecord[] {
       const rows = db
         .prepare(
           `SELECT project_id,record_type,record_id FROM (
-           SELECT q.*, row_number() OVER (PARTITION BY project_id ORDER BY queued_at, rowid) turn
-           FROM nba_queue q)
-         ORDER BY turn, project_id LIMIT ?`,
+           SELECT q.*, row_number() OVER (PARTITION BY q.project_id ORDER BY queued_at, q.rowid) turn,
+             COALESCE(s.served, 0) served
+           FROM nba_queue q LEFT JOIN nba_service s ON s.project_id=q.project_id)
+         ORDER BY turn, served, project_id LIMIT ?`,
         )
         .all(limit) as QueuedRecord[];
       const take = db.prepare(
         'DELETE FROM nba_queue WHERE project_id=? AND record_type=? AND record_id=?',
       );
       for (const row of rows) take.run(row.project_id, row.record_type, row.record_id);
+      // Projects served now go behind those that waited, in the next batch.
+      const turn =
+        ((db.prepare('SELECT MAX(served) FROM nba_service').pluck().get() as number | null) ?? 0) + 1;
+      const served = db.prepare(
+        'INSERT INTO nba_service(project_id,served) VALUES(?,?) ON CONFLICT(project_id) DO UPDATE SET served=excluded.served',
+      );
+      for (const id of new Set(rows.map((r) => r.project_id))) served.run(id, turn);
       return rows;
     })
     .immediate();

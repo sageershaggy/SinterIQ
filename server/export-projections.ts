@@ -197,6 +197,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   nba_usage: 'Internal next-best-action daily ranking counters',
   nba_settings: 'Internal next-best-action ranking limits',
   nba_views: 'Private record view times used to choose who is ranked',
+  nba_service: 'Worker bookkeeping: when each project was last served',
   funnel_message_opens: 'Tracking tokens and open counters',
   email_ai_origins: 'Internal AI output fingerprints',
   request_history: 'Diagnostic request metadata',

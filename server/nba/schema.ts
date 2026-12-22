@@ -82,6 +82,7 @@ export const nbaTables = [
   'nba_usage',
   'nba_settings',
   'nba_views',
+  'nba_service',
 ] as const;
 
 export function installNbaSchema(db: DB) {
@@ -123,6 +124,11 @@ export function installNbaSchema(db: DB) {
       until TEXT NOT NULL,
       access_key TEXT NOT NULL DEFAULT '',
       PRIMARY KEY(project_id, account_id, record_type, record_id, candidate_id)
+    );
+    -- When each project was last served by the worker, so batches rotate fairly.
+    CREATE TABLE IF NOT EXISTS nba_service (
+      project_id INTEGER PRIMARY KEY,
+      served INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS nba_usage (
       project_id INTEGER NOT NULL,
