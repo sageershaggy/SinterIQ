@@ -11,7 +11,10 @@ type Group = 'Find out' | 'Get things done' | 'Build';
 export const toolLabels: Readonly<Record<string, readonly [Group, string]>> = {
   get_company: ['Find out', 'Explain the open company: stage, next step and what the check found'],
   get_my_day: ['Find out', 'Plan your day: what to do first and what is due'],
-  find_companies: ['Find out', 'Search this project’s companies by name, stage, owner or calls due'],
+  find_companies: [
+    'Find out',
+    'Search this project’s companies by name, stage, owner or calls due',
+  ],
   get_pipeline: ['Find out', 'Pipeline counts by stage and stalled companies'],
   get_scorecard: ['Find out', 'This week’s scorecard'],
   get_campaign_results: ['Find out', 'Campaign and sequence results'],
@@ -111,7 +114,9 @@ export function capabilityAnswer(
   const { db, project, user } = ctx;
   const skill = pickSkill(view, companyId, user.role);
   const on = toolsEnabled(db, project.id, user.id).ok;
-  const names = on ? toolSpecs(skill, user.role, sendEnabled(db, project.id)).map((t) => t.name) : [];
+  const names = on
+    ? toolSpecs(skill, user.role, sendEnabled(db, project.id)).map((t) => t.name)
+    : [];
   const available = new Set<string>(names);
   const found: Feature[] = names.flatMap((name) => {
     const label = toolLabels[name];
@@ -126,7 +131,9 @@ export function capabilityAnswer(
       : 'Assistant tools are off for you here, so I cannot read or prepare anything. These still work:',
   ];
   for (const group of groups) {
-    const items = [...new Set([...found, ...extra].filter((f) => f.group === group).map((f) => f.text))];
+    const items = [
+      ...new Set([...found, ...extra].filter((f) => f.group === group).map((f) => f.text)),
+    ];
     if (items.length) lines.push('', `**${group}**`, ...items.map((item) => '- ' + item));
   }
   const starters = (skill.starters ?? []).filter((s) => available.has(s.tool)).slice(0, 4);

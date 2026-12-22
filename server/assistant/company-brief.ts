@@ -3,16 +3,33 @@ import type { DB } from '../database';
 import { HttpError } from '../validation';
 import type { BriefKind, companySources, Fact } from './company-sources';
 
+// Natural wordings seen in use: "prepare me for a sales call too", "help me for a pre sales call",
+// "call prep for Acme". Words after a comma are a typo or an aside, not a company name.
+const callKind = '(?:(?:upcoming|next|booked|sales|pre[- ]?sales|discovery|intro|first|follow[- ]?up)\\s+)*';
+const callBrief = new RegExp(
+  '^(?:(?:help me\\s+)?(?:prepare|prep|get ready)(?:\\s+me)?(?:\\s+for)?|help me(?:\\s+for)?)\\s+' +
+    '(?:(?:this|my|the|a|an|our)\\s+)?' +
+    callKind +
+    'call(?:\\s+(?:with|for)\\s+(.+?))?$',
+  'i',
+);
+const callPrep = new RegExp(
+  '^(?:' + callKind + 'call\\s+prep(?:aration)?|pre[- ]?call\\s+(?:brief|prep))(?:\\s+(?:with|for)\\s+(.+?))?$',
+  'i',
+);
+
 // Never let a model, a tool or the previous conversation select a company for this projection.
 export function briefRequest(db: DB, projectId: number, text: string, hint: number | null) {
   const request = text
     .trim()
     .replace(/[.?!]+$/, '')
-    .replace(/^(?:please |(?:can|could) you )/i, '');
-  const call =
-    /^(?:prepare(?: me)?|prep(?: me)?|help me prepare) for (?:this|my|the|a|our)(?: upcoming| next| booked)? call(?: (?:with|for) (.+))?$/i.exec(
-      request,
-    );
+    .replace(/^(?:please |(?:can|could) (?:you|yo|u) )/i, '');
+  const spoken = request
+    .replace(/\s*,.*$/s, '')
+    .replace(/[.?!]+$/, '')
+    .replace(/(?:\s+(?:too|also|please|now|for me))+$/i, '')
+    .trim();
+  const call = callBrief.exec(spoken) ?? callPrep.exec(spoken);
   const why = /^why (?:should (?:we|I) )?(?:contact|reach out to) (.+) now$/i.exec(request);
   if (!call && !why) return null;
   const kind: BriefKind = call ? 'prepare-call' : 'why-now';
