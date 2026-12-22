@@ -241,7 +241,9 @@ async function runRoute(
   const payload = JSON.stringify({ ...job, lease });
   let reply: Awaited<ReturnType<typeof bridgeRequest>>;
   try {
-    reply = await bridgeRequest('/imt/run', 195000, payload, ctx, undefined, route);
+    // The bridge allows a run 180 s, plus up to 50 s before and 50 s after it to clean up and
+    // recheck sign-in and quota. Giving up sooner would hide a timeout that Codex can take over.
+    reply = await bridgeRequest('/imt/run', 300000, payload, ctx, undefined, route);
   } catch (error) {
     // The job was handed over; without a reply we cannot tell whether it ran.
     if (error instanceof AiUnavailable) ambiguous.add(error);
