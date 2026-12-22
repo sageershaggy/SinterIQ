@@ -16,7 +16,7 @@ test('each role is told what it can really prepare', () => {
   for (const role of ['admin', 'researcher', 'sales'] as const)
     assert.match(prompt(role), /end with the confirm_sentence/);
   for (const role of ['sales', 'admin'] as const)
-    assert.match(prompt(role), /For Today or later prepare it/);
+    assert.match(prompt(role), /Otherwise prepare it; IMT checks the exact time/);
   for (const role of ['sales', 'researcher'] as const)
     assert.match(prompt(role), /only their own tasks/);
   assert.doesNotMatch(prompt('admin'), /only their own tasks/);

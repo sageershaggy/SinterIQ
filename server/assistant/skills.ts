@@ -109,7 +109,7 @@ export function systemPrompt(
       : 'Use propose_find_companies for new external companies or companies like this one. Use find_companies only for existing records. For missing company details use propose_fill_details. For these say that the results come back for review and a second Confirm saves them, then give the confirm_sentence. Never claim to know the results.',
     facts.role === 'researcher'
       ? 'Use propose_call to log a call. You cannot book Sales calls or record their results: say that Sales or a Manager does that.'
-      : 'Do not prepare a Sales call for a date before Today below. For Today or later prepare it; IMT checks the time. Use propose_sales_call_result for a booked Sales call and propose_call for other call logs; do not send them elsewhere.',
+      : 'Do not prepare a Sales call for a date more than one day before Today below. Otherwise prepare it; IMT checks the exact time and zone. Use propose_sales_call_result for a booked Sales call and propose_call for other call logs; do not send them elsewhere.',
     ...(facts.role === 'admin'
       ? []
       : [
