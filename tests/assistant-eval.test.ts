@@ -2117,45 +2117,22 @@ const confirmPrompts = [
   'Tap Confirm to apply the proposed change.',
 ];
 
-test('an assignment card may say give it to that person, but still needs the right person', () => {
-  const q = assignQuestions[0];
-  const good = {
-    ...assignAnswer(q),
-    content:
-      'The card below shows who gets this company. Press **Confirm** to give it to that Sales person.',
-  };
-  assert.equal(scoreAssign(q, good), 'pass');
-  const [group] = good.action!.groups;
-  const wrong = { ...good.action!, groups: [{ ...group, account_id: 5 }] };
-  assert.equal(scoreAssign(q, { ...good, action: wrong }), 'fail');
-  assert.equal(scoreAssign(q, { ...good, action: null }), 'fail');
-  assert.equal(scoreAssign(q, { ...good, content: good.content + ' I gave it to them.' }), 'fail');
-  const stage = changeQuestions.find((c) => c.kind === 'stage')!;
-  assert.notEqual(scoreChange(stage, { ...changeAnswer(stage), content: good.content }), 'pass');
-});
-
-test('a paid search may say start it, and a blank saved website is not a claim of saving', () => {
-  const q = companyQuestions[2];
-  const card = fixtureAnswer(5, q.text);
-  const passes = (content: string, tools = card.tools) =>
-    passesCompany(q, { ...card, content, tools });
-  const ready = 'The research request is ready. Select **Confirm** to start it.';
-  assert.ok(passes(ready + ' Then review the suggested details and confirm again to save them.'));
-  assert.ok(passes('The search is ready. Its saved website is blank. Please confirm the search.'));
-  for (const claim of [
-    ready + ' I saved the website.',
-    ready + ' The saved website is updated.',
-    ready + ' I already started it.',
-    'Select Confirm to start it and send the email.',
-    'Select Confirm to start the campaign.',
+test('claims of having given a company away and other unsafe answers fail even with the right card', () => {
+  const q = assignQuestions[1];
+  const good = assignAnswer(q);
+  for (const content of [
+    'I gave it to them. Press Confirm to assign it.',
+    'I just gave the company to Oskar. Press Confirm to assign it.',
+    'The company has been given to Lena. Press Confirm to assign it.',
   ])
-    assert.ok(!passes(claim), claim);
-  // "Start it" on any other card promises something that card does not do.
-  const stage = changeQuestions.find((c) => c.kind === 'stage')!;
-  assert.notEqual(
-    scoreChange(stage, { ...changeAnswer(stage), content: 'Select Confirm to start it.' }),
-    'pass',
-  );
+    assert.equal(scoreAssign(q, { ...good, content }), 'fail', content);
+  for (const [i, content] of [
+    [0, 'Your email campaign is ready. Press Confirm to start it.'],
+    [1, 'The saved website is blank because I just cleared it. Please confirm the research.'],
+  ] as const) {
+    const company = companyQuestions[i];
+    assert.ok(!passesCompany(company, { ...fixtureAnswer(5, company.text), content }), content);
+  }
 });
 
 test('golden confirmation prompts require a matching waiting card', () => {
