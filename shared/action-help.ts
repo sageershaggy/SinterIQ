@@ -6,6 +6,7 @@
 export const actionHelp = {
   'companies.add_menu': 'Choose how to add companies to this project.',
   'companies.export_menu': 'Choose a company or contact list to download as a CSV file.',
+  'companies.partners': 'Show companies ruled out only because they sell similar services. They score zero and stay out of outreach.',
   'companies.archive_menu': 'View archived companies or preview a group to archive.',
   'views.actions': 'Save your filters, choose columns or manage a saved view.',
   'views.create': 'Save the current filters, sort order and columns as a new view.',

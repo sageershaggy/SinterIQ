@@ -1,4 +1,5 @@
 import { quickVerdictSql } from './quick-decision';
+import { potentialPartnerSql } from './potential-partners';
 import type { Express } from 'express';
 import { z } from 'zod';
 import type { DB } from './database';
@@ -153,10 +154,10 @@ export const fitVerdictSql = `(CASE
 
 function qualificationStateCase(staleExpr: string) {
   return (
-    // Disqualified comes first and outranks everything: a person decided this lead by hand, so
-    // it is neither raw (it may never have been analysed) nor out of date (no run supersedes a
-    // decision). It sits with Not qualified, which is what it is.
-    "(CASE WHEN l.status='DISQUALIFIED' THEN 'NOT_QUALIFIED'" +
+    // Split current partners out before counting other rejections. A manual rejection
+    // still takes precedence over Raw and Requalification needed.
+    `(CASE WHEN ${potentialPartnerSql} THEN 'POTENTIAL_PARTNER'` +
+    " WHEN l.status='DISQUALIFIED' THEN 'NOT_QUALIFIED'" +
     " WHEN l.latest_run_id IS NULL THEN 'RAW' WHEN " +
     staleExpr +
     ` THEN 'REQUALIFY' WHEN ${fitVerdictSql}='QUALIFIED' THEN 'QUALIFIED'` +
@@ -369,7 +370,10 @@ export function facetWhere(
   const oneOf = (expression: string, values: readonly Param[]) =>
     ' AND ' + inList(expression, values);
   const anyOf = (parts: string[]) => (parts.length ? ' AND (' + parts.join(' OR ') + ')' : '');
-  if (input.qualification.length) {
+  if (input.qualification.length === 1 && input.qualification[0] === 'POTENTIAL_PARTNER') {
+    // Expose the partial index predicate for the count tile and the default list order.
+    where += ' AND ' + potentialPartnerSql;
+  } else if (input.qualification.length) {
     // "AI qualified" is every lead a run has looked at and "Qualified by AI" every lead whose
     // current run said Qualified; each ORs with any state chosen beside it.
     const states = input.qualification.filter(
@@ -441,7 +445,7 @@ export function facetWhere(
           ]
         : []),
       ...(input.contact_email.includes('find_contact') ? ["l.contact_status IN ('FINDING','NEEDS_AI')"] : []),
-      ...(input.contact_email.includes('check_queue') ? ["l.contact_status NOT IN ('FINDING','NEEDS_AI')"] : []),
+      ...(input.contact_email.includes('check_queue') ? [`l.contact_status NOT IN ('FINDING','NEEDS_AI') AND NOT ${potentialPartnerSql}`] : []),
       ...(input.contact_email.includes('any_channel') ? [hasChannelSql] : []),
       ...(input.contact_email.includes('no_channel') ? ['NOT ' + hasChannelSql] : []),
     ]);
@@ -614,6 +618,7 @@ export function leadSummary(
     qualified: count('QUALIFIED'),
     needs_review: count('NEEDS_REVIEW'),
     not_qualified: count('NOT_QUALIFIED'),
+    potential_partners: count('POTENTIAL_PARTNER'),
     requalify: count('REQUALIFY'),
   };
 }

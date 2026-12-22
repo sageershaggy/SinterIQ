@@ -3,6 +3,7 @@ import { stages, stageLabels } from '../../shared/stages';
 import { calendarDayInWorkingHours } from '../../shared/sales';
 import { getProject } from '../lead-query';
 import { stageSql } from '../stages';
+import { potentialPartnerSql } from '../potential-partners';
 import { salesNewSql, readWorkingHours } from '../sales';
 import type { ToolContext } from './tools';
 
@@ -26,6 +27,7 @@ export function resolveSelection(ctx: ToolContext, f: SelectionFilter, queue?: '
   };
   if (getProject(db, project.id, user).archived_at) where.push('0');
   if (f.stage) add('(' + stageSql + ')=?', f.stage);
+  if (queue) where.push('NOT ' + potentialPartnerSql);
   if (queue === 'sales')
     add(
       'h.lead_id IS NOT NULL AND ' + salesNewSql,

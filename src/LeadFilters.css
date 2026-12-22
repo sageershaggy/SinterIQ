@@ -7,10 +7,22 @@
   margin: 20px 0 22px;
   container: lead-counts / inline-size;
 }
-/* Six in a row when there is room, three by two below that, two by three on a phone. */
+.lead-count-wrap {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+.lead-count-wrap > .ui-info-tip-btn {
+  position: absolute;
+  right: 6px;
+  bottom: 4px;
+}
+.lead-count-potential_partner small {
+  padding-right: 18px;
+}
 .lead-counts {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 10px;
 }
 .lead-count {
@@ -128,7 +140,7 @@
   box-shadow: inset 0 0 0 1px var(--green);
 }
 /* Below this a card is too narrow for "Requalification needed" on one line. */
-@container lead-counts (max-width: 960px) {
+@container lead-counts (max-width: 1080px) {
   .lead-counts {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
