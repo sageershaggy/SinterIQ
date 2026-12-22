@@ -187,7 +187,9 @@ export async function generateAgy(
       if (
         !(error instanceof AiUnavailable) ||
         !fallbackCodes.has(error.code) ||
-        ambiguous.has(error)
+        ambiguous.has(error) ||
+        // The job itself ran out of time or was cancelled: report that, start nothing new.
+        ctx.jobToken?.signal.aborted
       )
         throw error;
       checkDispatchJob(ctx);
@@ -205,6 +207,8 @@ const fallbackCodes = new Set<string>([
   'unreachable',
   'busy',
   'agy_failed',
+  // The bridge killed the run at its limit, so it cannot also finish.
+  'timeout',
 ]);
 
 async function runRoute(

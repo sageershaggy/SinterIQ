@@ -89,7 +89,7 @@ async function fixture(t: TestContext, withAgy = true) {
     { id: 1, name: 'Manager', role: 'admin' },
   );
   const config = projectConfig(db, secrets, op, 1, op, jobToken());
-  return { db, config, calls, agy: agy.fake, codex: codex.fake };
+  return { db, secrets, config, calls, agy: agy.fake, codex: codex.fake };
 }
 
 test('agy quota refusal hands the same job to the Codex bridge and meters it as a $0 subscription run', async (t) => {
@@ -173,4 +173,31 @@ test('usage from a failed agy answer and the Codex answer are recorded under the
       { model: 'agy/codex-gpt-5', input_tokens: 40, output_tokens: 12 },
     ],
   );
+});
+
+test('a run the agy bridge stopped at its time limit is handed to Codex once', async (t) => {
+  const { config, calls, agy, codex } = await fixture(t);
+  agy.run = (res) => reply(res, { error: 'timeout', quota: null }, 504);
+  assert.deepEqual(await generateData(config, 'rules', { id: 1 }, options), { from: 'codex' });
+  assert.equal(calls.filter((c) => c.startsWith('codex /imt/run')).length, 1);
+  codex.run = (res) => reply(res, { error: 'timeout', quota: null }, 504);
+  await assert.rejects(
+    generateData(config, 'rules', { id: 1 }, options),
+    (e: unknown) => e instanceof AiUnavailable && e.code === 'timeout',
+  );
+});
+
+test('a job whose own deadline passes while agy is busy stops with that timeout and never reaches Codex', async (t) => {
+  const { db, secrets, calls, agy } = await fixture(t);
+  const token = jobToken();
+  const config = projectConfig(db, secrets, op, 1, op, token);
+  let reason: unknown;
+  agy.lease = () => {
+    reason = token.expire();
+  };
+  await assert.rejects(
+    generateData(config, 'rules', { id: 1 }, options),
+    (e: unknown) => e === reason,
+  );
+  assert.ok(!calls.some((c) => c.startsWith('codex ')));
 });
