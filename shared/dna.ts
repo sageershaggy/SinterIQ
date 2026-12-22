@@ -153,7 +153,7 @@ export function profileSiteInfo(rawUrl: string): { site: string; label: string }
  * D14: company pages only. Detects person profile URLs (e.g. LinkedIn /in/... or /pub/...,
  * Xing /profile/...) so captures can refuse them even if a stale setting is present.
  */
-export function isPersonProfileUrl(rawUrl: string): boolean {
+export function isPersonProfileUrl(rawUrl: string, isCompanyPage?: (url: URL) => boolean): boolean {
   try {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
@@ -165,8 +165,10 @@ export function isPersonProfileUrl(rawUrl: string): boolean {
       return !/^\/pages\/[^/]+/.test(path);
     }
     if (/(^|\.)(facebook|fb)\.com$/.test(host)) {
-      // Pages without usernames also use /people/<page name>/<page ID>.
-      if (/^\/people\/[^/]+\/\d+\/?$/.test(path)) return false;
+      // Pages without usernames use /people/<page name>/<page ID>, but so do personal
+      // profiles. Treat it as a company Page only when the caller confirms the name
+      // matches the company; otherwise it stays a person's profile.
+      if (/^\/people\/[^/]+\/\d+\/?$/.test(path)) return !(isCompanyPage?.(parsed) ?? false);
       return /^\/(people|profile\.php)(\/|$)/.test(path);
     }
     if (/(^|\.)theorg\.com$/.test(host)) return /\/org-chart\//.test(path);
@@ -174,6 +176,16 @@ export function isPersonProfileUrl(rawUrl: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** Loose client-side check that a /people/<name>/<id> Page name matches a company name. */
+export function facebookPageNamesCompany(url: URL, companyName: string): boolean {
+  const compact = (v: string) => v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const segment = url.pathname.split('/').filter(Boolean)[1] ?? '';
+  let handle = '';
+  try { handle = compact(decodeURIComponent(segment)); } catch { return false; }
+  const company = compact(companyName);
+  return handle.length >= 3 && company.length >= 3 && (handle === company || handle.startsWith(company) || company.startsWith(handle));
 }
 
 /** The sample import files use subdomains of reserved example domains. */

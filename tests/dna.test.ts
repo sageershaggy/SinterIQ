@@ -12,7 +12,7 @@ import { checkedUrl, fetchWebsite, type WebsitePage } from '../server/network';
 import { crawlLimit, readSite } from '../server/crawl';
 import { collectSources, missingProfilesForLead, pruneSupersededDnaSources } from '../server/dna-sources';
 import { canRunDna, runDna } from '../server/dna';
-import { DNA_NOT_FOUND, isPersonProfileUrl } from '../shared/dna';
+import { DNA_NOT_FOUND, facebookPageNamesCompany, isPersonProfileUrl } from '../shared/dna';
 import { VIEW_AS_READ_ONLY_ERROR } from '../shared/view-as';
 import type { Generate } from '../server/ai';
 import type { Evidence, TrainingSnapshot } from '../shared/types';
@@ -732,7 +732,11 @@ test('2. Crawl stays on site, refuses private IPs, stops at page limit and 2 MB 
 });
 
 test('Facebook Page IDs are allowed while personal and incomplete paths stay blocked', () => {
-  assert.equal(isPersonProfileUrl('https://www.facebook.com/people/Acme-Tools/123456789012345/'), false);
+  const page = 'https://www.facebook.com/people/Acme-Tools/123456789012345/';
+  // Ambiguous: personal profiles use the same shape, so it stays personal by default.
+  assert.equal(isPersonProfileUrl(page), true);
+  assert.equal(isPersonProfileUrl(page, (u) => facebookPageNamesCompany(u, 'Acme Tools')), false);
+  assert.equal(isPersonProfileUrl('https://www.facebook.com/people/Alex-Smith/100012345678901/', (u) => facebookPageNamesCompany(u, 'Acme Tools')), true);
   for (const path of ['people/Alex', 'people/Alex/abc', 'people/Alex/123/posts', 'profile.php?id=123']) {
     assert.equal(isPersonProfileUrl('https://facebook.com/' + path), true, path);
   }

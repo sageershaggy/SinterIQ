@@ -1107,16 +1107,18 @@ export function captureDnaSource(
   }
 
   const limits = getDnaLimits(db);
-  if (isPersonProfileUrl(body.url)) {
-    throw new HttpError(400, "Save the company's page, not a person's profile.");
-  }
-
   const lead = db
-    .prepare('SELECT id, contact_email, contact_phone, company_email, company_phone, company_linkedin, address FROM leads WHERE id = ? AND project_id = ?')
+    .prepare('SELECT id, name, website_key, contact_email, contact_phone, company_email, company_phone, company_linkedin, address FROM leads WHERE id = ? AND project_id = ?')
     .get(leadId, projectId) as
-    | (LeadContactValues & { id: number })
+    | (LeadContactValues & { id: number; name: string | null; website_key: string | null })
     | undefined;
   if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  const isCompanyPage = (u: URL) =>
+    matchesCompanyProfile(u, lead.name ?? '', lead.website_key ?? '') ||
+    missingProfilesForLead(db, projectId, leadId).some((m) => canonicalSourceUrl(m.url) === canonicalSourceUrl(u.toString()));
+  if (isPersonProfileUrl(body.url, isCompanyPage)) {
+    throw new HttpError(400, "Save the company's page, not a person's profile.");
+  }
 
   const redact = contactRedactListForLead(db, projectId, lead);
   const profile = profileSiteInfo(body.url);
@@ -1339,7 +1341,8 @@ export function missingProfilesForLead(
     const clean = canonicalSourceUrl(raw);
     const info = profileSiteInfo(clean);
     if (!info || capturedSites.has(info.site) || seenSites.has(info.site)) continue;
-    if (isPersonProfileUrl(clean)) continue;
+    // Links on the company's own site are trusted; search results must name the company.
+    if (isPersonProfileUrl(clean, (u) => index < searchStart || matchesCompanyProfile(u, lead.name ?? '', lead.website_key ?? ''))) continue;
     // Skip generic share/intent links like facebook.com/sharer or linkedin.com/shareArticle
     let suggestion: string;
     try {

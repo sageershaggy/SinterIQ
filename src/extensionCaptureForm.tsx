@@ -1,7 +1,7 @@
 import type { FormEvent } from 'react';
 import type { CrossProjectMatch } from '../shared/duplicates';
 import type { CapturedPost } from '../shared/extension-capture';
-import { isPersonProfileUrl } from '../shared/dna';
+import { facebookPageNamesCompany, isPersonProfileUrl } from '../shared/dna';
 import { pageHelp } from '../shared/page-help';
 import { label } from './api';
 import { leadLink } from './navigation';
@@ -305,7 +305,7 @@ export function Capture({
           <p className="muted">
             Save a company page (LinkedIn, Facebook, website) into that company’s DNA sources.
           </p>
-          {isPersonProfileUrl(post.url) && (
+          {isPersonProfileUrl(post.url, dnaSelectedLead ? (u) => facebookPageNamesCompany(u, dnaSelectedLead.name) : undefined) && (
             <Alert>Save the company’s page, not a person’s profile.</Alert>
           )}
           {projectId && dnaMatching && <p className="muted">Matching company…</p>}
