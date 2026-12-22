@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
+import { onLines, toLine } from './claude-lines.mjs';
 import { claudeWorkerFile, maxClaudeWorkers } from '../server/funding';
 
 /*
@@ -64,29 +64,25 @@ const server = createServer((req, res) => {
     const id = randomBytes(8).toString('hex');
     waiting.set(id, res);
     res.once('close', () => {
-      if (waiting.delete(id)) process.stdout.write(JSON.stringify({ id, cancel: true }) + '\n');
+      if (waiting.delete(id)) process.stdout.write(toLine({ id, cancel: true }));
     });
     const { op, system, input, schema } = body;
-    process.stdout.write(JSON.stringify({ id, op, system, input, schema }) + '\n');
+    process.stdout.write(toLine({ id, op, system, input, schema }));
   });
 });
 
-createInterface({ input: process.stdin }).on('line', (line) => {
+onLines(process.stdin, (answer) => {
   heard = Date.now();
-  let answer;
-  try {
-    answer = JSON.parse(line);
-  } catch {
-    return;
-  }
+  if (typeof answer.id !== 'string') return;
   const res = waiting.get(answer.id);
   if (!res) return;
   waiting.delete(answer.id);
   if (answer.error) {
-    const error = answer.error in status ? answer.error : 'agy_failed';
+    const error = typeof answer.error === 'string' && Object.hasOwn(status, answer.error) ? answer.error : 'agy_failed';
     send(res, status[error], { error });
   } else send(res, 200, { data: answer.data, usage: answer.usage, model: answer.model });
-}).on('close', () => stop());
+});
+process.stdin.on('close', () => stop());
 
 function stop() {
   rmSync(file, { force: true });
@@ -99,7 +95,7 @@ server.listen(0, '127.0.0.1', () => {
   writeFileSync(file + '.tmp', JSON.stringify({ port, token, workers }), { mode: 0o600 });
   chmodSync(file + '.tmp', 0o600);
   renameSync(file + '.tmp', file);
-  process.stdout.write(JSON.stringify({ ready: workers }) + '\n');
+  process.stdout.write(toLine({ ready: workers }));
   setInterval(() => {
     // The computer sends a line every 10 seconds. Silence means the connection is gone.
     if (Date.now() - heard > 45_000) return stop();

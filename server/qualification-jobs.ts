@@ -262,6 +262,9 @@ export function createQualificationJobs(deps: {
 }) {
   const { db } = deps;
   const autoRun = deps.autoRun !== false;
+  // Shared by every worker on the owner's computer: one failed sign-in or limit affects them all.
+  const computer = { failures: 0, until: 0 };
+  const computerWorks = () => !!claudeBridge() && computer.failures < 6;
   /** Concurrent callers join the same project runner. */
   const inFlight = new Map<number, Promise<JobStep>>();
   /** Background loops per project, while autoRun is on. */
@@ -576,7 +579,7 @@ export function createQualificationJobs(deps: {
   function haltReason(job: JobRow) {
     if (job.stop_requested_by) return 'Stopped by ' + job.stop_requested_by + '.';
     if (job.last_error) return job.last_error;
-    if (job.codex_since && job.codex_unavailable && !claudeBridge()) return 'Both agy and Codex are unavailable.';
+    if (job.codex_since && job.codex_unavailable && !computerWorks()) return 'Both agy and Codex are unavailable.';
     if (job.failure_streak >= SYSTEMIC_LIMIT) {
       const last = db
         .prepare(
@@ -737,6 +740,7 @@ export function createQualificationJobs(deps: {
         },
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
       );
+      if (token.engine === 'claude') computer.failures = 0;
     } catch (error) {
       if (!db.open || token.cancelled || !token.running()) return;
       token.cancel();
@@ -745,13 +749,23 @@ export function createQualificationJobs(deps: {
       if (token.engine === 'claude' && lostComputer(error)) {
         // The computer went offline or refused. Only this server saves verdicts, so the company can
         // safely go to any worker. It goes behind the others, and is not passed around for ever.
-        // Being offline or out of quota says nothing about the company, so it is not counted.
-        if (!['agy_failed', 'timeout'].includes(error.code)) return 'pause' as const;
+        // Being offline or out of quota says nothing about the company, so it is not counted. Nor
+        // do several failures in a row: then the computer is the problem.
+        const pause = deps.workerPauseMs ?? 60_000;
+        if (!['agy_failed', 'timeout'].includes(error.code)) {
+          const long = ['quota_exhausted', 'signed_out'].includes(error.code);
+          computer.until = Date.now() + pause * (long ? 10 : 1);
+          return 'pause' as const;
+        }
+        if (++computer.failures >= 3) {
+          computer.until = Date.now() + pause;
+          return 'pause' as const;
+        }
         if (item.attempts >= 4) return settle(job, item, 'FAILED', { error: shortReason(error) });
         db.prepare(`UPDATE qualification_job_items SET attempts=attempts+1,updated_at=?
           WHERE project_id=? AND job_id=? AND id=? AND claim_id=?`)
           .run(now(), job.project_id, job.id, item.id, item.claim_id);
-        return 'pause' as const;
+        return;
       }
       if (token.engine && canSwitchBridge(error)) {
         // Only the other worker can retry this item. Persist the switch before releasing it.
@@ -921,11 +935,23 @@ export function createQualificationJobs(deps: {
           if (step) return step;
         } finally {
           if (active.delete(item) && db.open) release.immediate(job, item);
+          if (!active.size || !unclaimed()) wake();
         }
         if (worker === 'claude') return;
       } while (parallel && !stopping && db.open);
     };
-    const rest = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms).unref());
+    // Resting workers wake at once when there is nothing left to wait for.
+    const resting = new Set<() => void>();
+    const wake = () => { for (const resume of resting) resume(); };
+    const rest = (ms: number) => new Promise<void>((resolve) => {
+      const resume = () => {
+        clearTimeout(timer);
+        resting.delete(resume);
+        resolve();
+      };
+      const timer = setTimeout(resume, ms).unref();
+      resting.add(resume);
+    });
     let others = workers.length;
     const work = async (worker: Worker) => {
       try {
@@ -941,22 +967,23 @@ export function createQualificationJobs(deps: {
         }
       } finally {
         others--;
+        wake();
       }
     };
     const unclaimed = () => db.open && !!db.prepare(`SELECT 1 FROM qualification_job_items
       WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NULL LIMIT 1`)
       .get(projectId, job.id);
     const assist = async (index: number) => {
-      let resumeAt = 0;
       while (!stopping && unclaimed()) {
         const here = claudeBridge();
-        if (here && index < here.workers && Date.now() >= resumeAt) {
-          const step = await run('claude');
-          if (step === 'pause') resumeAt = Date.now() + (deps.workerPauseMs ?? 60_000);
-          if (!step) continue;
+        const ready = here && Date.now() >= computer.until;
+        if (ready && index < here.workers && !(await run('claude'))) continue;
+        // Nobody is working on this job now: end the pass, so its state is reviewed and agy and
+        // Codex can take what was given back.
+        if (!others && !active.size && !(here && Date.now() >= computer.until)) {
+          wait = true;
+          return;
         }
-        // Nobody else is left to finish the job: end this pass so its state is reviewed.
-        if (!others && !here) return;
         await rest(deps.workerPollMs ?? RETRY_MS);
       }
     };
@@ -971,6 +998,7 @@ export function createQualificationJobs(deps: {
       reason = await Promise.race([workDone, watch.halted]);
       if (reason) {
         stopping = true;
+        wake();
         // Both claims get the same grace period, even if one finishes immediately.
         const finished = await Promise.race([
           workDone.then(() => true),
@@ -986,6 +1014,7 @@ export function createQualificationJobs(deps: {
     } finally {
       watch.cancel();
       stopping = true;
+      wake();
       for (const [item, token] of active) {
         token.cancel();
         if (db.open) release.immediate(job, item);
