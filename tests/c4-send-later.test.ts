@@ -1520,3 +1520,31 @@ test('group erasure respects shared first and later mailboxes and falls back for
   await fx.admin('delete', path + '/contacts/' + survivor).expect(200);
   assert.equal((await fx.bda('get', email + '/draft')).body.saved.document, null);
 });
+
+test('release: an outreach hold stops an email to several people and one confirmed in Ask IMT', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  const { email, doc, lead } = await pickedRecipient(fx, 'Held Works', 'nadia@held.example');
+  const hold = fx.db.prepare('UPDATE leads SET outreach_hold=? WHERE project_id=? AND id=?');
+  const rows = () =>
+    fx.db.prepare('SELECT count(*) FROM scheduled_emails WHERE project_id=? AND lead_id=?').pluck().get(fx.proj.id, lead.id);
+  const several = { ...doc, contact_id: undefined, contacts: [{ id: doc.contact_id, email: doc.to }], scheduled_for: due };
+  const project = fx.db.prepare('SELECT * FROM projects WHERE id=?').get(fx.proj.id) as never;
+  const held = () => fx.db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(fx.proj.id, lead.id) as never;
+  const user = fx.db.prepare("SELECT id,username,name,role FROM accounts WHERE role='admin' LIMIT 1").get() as never;
+  hold.run('NEEDS_REVIEW', fx.proj.id, lead.id);
+  await fx.bda('post', email + '/schedule', several).expect(409);
+  assert.throws(
+    () => fx.sendLater.previewEmail(project, held(), user, { subject: 'Hello', body: 'Could we speak?' }),
+    { status: 409 },
+  );
+  assert.throws(
+    () => fx.sendLater.scheduleEmail(project, held(), user, { to: 'x@held.example', subject: 'Hello', body: 'Hi', scheduled_for: due }, 'sender'),
+    { status: 409 },
+  );
+  assert.equal(rows(), 0);
+  hold.run(null, fx.proj.id, lead.id);
+  await fx.bda('post', email + '/schedule', several).expect(201);
+  assert.equal(rows(), 1);
+});

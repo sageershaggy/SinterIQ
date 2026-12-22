@@ -312,7 +312,6 @@ export const actionHelp = {
   // Assistant
   'assistant.send': 'Send your question to Ask IMT for this project or open company.',
   'assistant.new_chat': 'Start a fresh private conversation in Ask IMT.',
-  'assistant.threads': 'Switch between your earlier private conversations in this project.',
   'assistant.confirm': 'Apply the previewed changes shown in this Confirm card.',
   'assistant.cancel_card': 'Dismiss or stop this proposed card without applying remaining changes.',
   'assistant.check_status': 'Refresh progress on this running search or research card.',
