@@ -1,0 +1,104 @@
+import { createContext, useContext, useEffect, useRef } from 'react';
+import type { LiveTurn } from './Chat';
+
+export type PanelTone = 'rest' | 'busy' | 'waiting';
+export interface PanelState {
+  text: string;
+  tone: PanelTone;
+}
+
+// Short subjects for the header slot. The slot is a fixed width, so these stay brief.
+const LOOKUP_SUBJECTS: Readonly<Record<string, string>> = {
+  get_company: 'company',
+  get_my_day: 'your day',
+  find_companies: 'companies',
+  get_pipeline: 'pipeline',
+  get_scorecard: 'scorecard',
+  get_campaign_results: 'campaigns',
+  get_sequence_results: 'sequences',
+  get_revenue: 'revenue',
+};
+
+export const READY: PanelState = { text: 'Ready', tone: 'rest' };
+
+/** What the header slot says, from the real turn events Chat already has. */
+export function panelState(
+  busy: 'sending' | 'loading' | null,
+  live: Pick<LiveTurn, 'phase' | 'steps'> | null,
+  waitingCard: boolean,
+): PanelState {
+  if (busy === 'sending' && live) {
+    if (live.phase === 'reconnecting') return { text: 'Reconnecting', tone: 'waiting' };
+    if (live.phase === 'answering') return { text: 'Writing', tone: 'busy' };
+    const running = [...live.steps].reverse().find((step) => step.state === 'running');
+    if (running) {
+      if (running.tool.startsWith('propose_')) return { text: 'Preparing a change', tone: 'busy' };
+      const subject = Object.hasOwn(LOOKUP_SUBJECTS, running.tool)
+        ? LOOKUP_SUBJECTS[running.tool]
+        : null;
+      return { text: subject ? `Looking up ${subject}` : 'Looking things up', tone: 'busy' };
+    }
+    return { text: 'Thinking', tone: 'busy' };
+  }
+  if (busy === 'sending') return { text: 'Thinking', tone: 'busy' };
+  if (waitingCard) return { text: 'Waiting for you', tone: 'waiting' };
+  return READY;
+}
+
+export function PanelStatus({ state }: { state: PanelState }) {
+  return (
+    <span className={`assistant-status is-${state.tone}`} role="status" title={state.text}>
+      <span className="assistant-status-dot" aria-hidden="true" />
+      <span className="assistant-status-text">{state.text}</span>
+    </span>
+  );
+}
+
+/** What a conversation tells the panel frame around it. */
+export interface TurnReport {
+  busy: 'sending' | 'loading' | null;
+  live: Pick<LiveTurn, 'phase' | 'steps'> | null;
+  historyOpen: boolean;
+}
+
+export interface PanelBridge {
+  /** Where the composer sits: the panel footer. Null until the footer mounts. */
+  composerSlot: HTMLElement | null;
+  report: (turn: TurnReport | null) => void;
+  /** The conversation's own history toggle, kept current on each render. */
+  history: { current: (() => void) | null };
+}
+
+export const PanelBridgeContext = createContext<PanelBridge | null>(null);
+
+export function usePanelBridge() {
+  return useContext(PanelBridgeContext);
+}
+
+/** Tells the panel header what the conversation is doing. A no-op outside the panel. */
+export function useReportTurn(turn: TurnReport, toggleHistory: () => void) {
+  const bridge = usePanelBridge();
+  const toggle = useRef(toggleHistory);
+  toggle.current = toggleHistory;
+  const report = bridge?.report;
+  const history = bridge?.history;
+  const steps = turn.live?.steps;
+  const key = JSON.stringify([
+    turn.busy,
+    turn.live?.phase ?? null,
+    steps?.map((step) => [step.tool, step.state]) ?? null,
+    turn.historyOpen,
+  ]);
+  useEffect(() => {
+    report?.(turn);
+    // The key carries everything the header reads from the turn.
+  }, [report, key]);
+  useEffect(() => {
+    if (!history || !report) return;
+    history.current = () => toggle.current();
+    return () => {
+      history.current = null;
+      report(null);
+    };
+  }, [history, report]);
+}

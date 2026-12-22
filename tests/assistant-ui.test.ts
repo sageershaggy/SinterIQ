@@ -304,20 +304,23 @@ test('ready chat offers questions, limits text and explains what is sent', () =>
   const html = composer('');
   assert.ok(html.includes(suggestions(today)[0]));
   assert.match(html, /maxLength="4000"/i);
-  assert.match(html, /disabled="">Send/);
+  assert.match(html, /<button[^>]*type="submit"[^>]*aria-label="Send"[^>]*disabled=""/);
   assert.ok(
     html.includes(
       'AI can be wrong. Check before you act. What you type, and website quotes that may include names, are sent to the AI provider.',
     ),
   );
-  assert.doesNotMatch(composer('Ask me'), /disabled|Looking…/);
+  assert.doesNotMatch(composer('Ask me'), /disabled|aria-busy/);
 });
 
 test('waiting and failed turns retain the text and only waiting blocks resubmission', () => {
   const waiting = composer('Why <East>?', true);
-  assert.match(waiting, /Looking…/);
+  // Without a way to stop, Send stays in place as a disabled, busy button.
+  assert.match(
+    waiting,
+    /<button[^>]*type="submit"[^>]*aria-label="Waiting for the answer"[^>]*aria-busy="true"[^>]*disabled=""/,
+  );
   assert.match(waiting, /Why &lt;East&gt;\?/);
-  assert.match(waiting, /disabled="">Send/);
   for (const error of [
     'Wait for the current answer.',
     'Too many messages.',
@@ -326,7 +329,7 @@ test('waiting and failed turns retain the text and only waiting blocks resubmiss
     const failed = composer('Why <East>?', false, error);
     assert.ok(failed.includes(error));
     assert.match(failed, /Why &lt;East&gt;\?/);
-    assert.doesNotMatch(failed, /disabled|Looking…/);
+    assert.doesNotMatch(failed, /disabled|aria-busy/);
   }
 });
 
@@ -905,7 +908,12 @@ test('live turn state tracks steps, provisional deltas, reset and accessible Sto
       questions: [],
     }),
   );
-  assert.match(composerHtml, /<button[^>]*type="button"[^>]*aria-label="[^"]+"[^>]*>Stop<\/button>/);
+  // While answering, the round Send button becomes Stop, and Send is gone.
+  assert.match(
+    composerHtml,
+    /<button[^>]*class="assistant-send is-stop"[^>]*type="button"[^>]*aria-label="Stop generating answer"/,
+  );
+  assert.doesNotMatch(composerHtml, /type="submit"/);
 });
 
 test('pollSavedTurn retries on 202, resolves on 200, and reports Ask again on 404 without POSTing', async (t) => {
