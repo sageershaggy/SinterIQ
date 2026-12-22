@@ -219,3 +219,38 @@ test('a job whose own deadline passes while agy is busy stops with that timeout 
   );
   assert.ok(!calls.some((c) => c.startsWith('codex ')));
 });
+
+test('a job that switched to Codex stays there, and the next job tries agy first again', async (t) => {
+  const { db, secrets, calls, agy, codex } = await fixture(t);
+  const run = (handover: { done: boolean; record(): void }) => {
+    const token = jobToken();
+    token.handover = handover;
+    // Research runs under a child token, which must follow the same choice.
+    return generateData(
+      projectConfig(db, secrets, op, 1, op, jobToken(Infinity, undefined, token)),
+      'rules',
+      { id: 1 },
+      options,
+    );
+  };
+  const job = () => {
+    const handover = { done: false, record: () => void (handover.done = true) };
+    return handover;
+  };
+  const engines = () => calls.splice(0).filter((c) => c.includes('/imt/run')).map((c) => c.split(' ')[0]);
+  agy.run = (res) => reply(res, { error: 'timeout', quota: null }, 504);
+  const answer = codex.run;
+  const first = job();
+  codex.run = (res) => reply(res, { error: 'agy_failed', quota: null }, 502);
+  await assert.rejects(run(first));
+  assert.equal(first.done, false, 'a Codex failure is no reason to stay with Codex');
+  codex.run = answer;
+  calls.length = 0;
+  await run(first);
+  assert.deepEqual(engines(), ['agy', 'codex']);
+  await run(first);
+  await run(first);
+  assert.deepEqual(engines(), ['codex', 'codex']);
+  await run(job());
+  assert.deepEqual(engines(), ['agy', 'codex']);
+});

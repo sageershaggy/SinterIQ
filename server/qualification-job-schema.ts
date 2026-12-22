@@ -88,6 +88,9 @@ export function installQualificationJobSchema(db: DB) {
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN pricing TEXT');
   if (!has('qualification_jobs', 'parent_trace_id'))
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN parent_trace_id TEXT');
+  // When Codex took over from agy in this job; later companies then go straight to Codex.
+  if (!has('qualification_jobs', 'codex_since'))
+    db.exec('ALTER TABLE qualification_jobs ADD COLUMN codex_since TEXT');
   if (!has('qualification_job_items', 'attempts'))
     db.exec('ALTER TABLE qualification_job_items ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
 }

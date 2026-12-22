@@ -175,7 +175,12 @@ export async function generateAgy(
   // A lease is 32 random bytes rendered in hex. Account for the full encoded envelope.
   if (Buffer.byteLength(JSON.stringify({ ...job, lease: '0'.repeat(64) })) > 2 * limit + 256 * 1024)
     tooLarge();
-  const routes = [agyBridge(), codexBridge()].filter((r): r is BridgeRoute => !!r);
+  const handover = ctx.jobToken?.handover;
+  const codex = codexBridge();
+  // agy already failed in this job and Codex took over: do not wait for agy on every company.
+  const routes = [handover?.done && codex ? null : agyBridge(), codex].filter(
+    (r): r is BridgeRoute => !!r,
+  );
   if (!routes.length) throw failure('unreachable');
   const call = serviceCall(ctx.projectId);
   let last: unknown;
@@ -193,6 +198,8 @@ export async function generateAgy(
         attempt,
       );
       attempt.finish('ok', result.model.replace(/^agy\/(?:codex-)?/, ''));
+      // Only an answer from Codex after agy gave up counts, so two failures change nothing.
+      if (last) handover?.record();
       return result;
     } catch (error) {
       attempt.finish(error instanceof AiUnavailable ? error.code : 'failed');

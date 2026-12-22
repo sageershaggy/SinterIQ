@@ -347,3 +347,34 @@ test('pool expiry cancels its token and blocks late repair calls', async (t) => 
   assert.equal(f.db.prepare('SELECT count(*) FROM qualification_runs').pluck().get(), 0);
   assert.equal(f.db.prepare('SELECT count(*) FROM ai_usage_events').pluck().get(), 1);
 });
+
+test('a job remembers its switch to Codex for later companies and across a restart', async (t) => {
+  const seen: (boolean | undefined)[] = [];
+  const generate = async (config: Parameters<typeof contextOf>[0], _s: string, _i: unknown, opts?: { qualificationFormat?: unknown }) => {
+    if (!opts?.qualificationFormat) return { fields: [], notes: [] };
+    const handover = contextOf(config)?.jobToken?.handover;
+    seen.push(handover?.done);
+    if (seen.length === 1) handover?.record();
+    return judgement;
+  };
+  const f = fixture(t, { generate });
+  const company = (n: number) => f.lead({ name: 'Works ' + n, website: `https://works${n}.example.org` });
+  const ids = [await company(1), await company(2), await company(3)];
+  await f.post('qualification-jobs', { scope: 'ids', lead_ids: ids.slice(0, 1) }).expect(201);
+  // More companies join the same job without the batch confirmation this test is not about.
+  const add = f.db.prepare(
+    "INSERT INTO qualification_job_items (job_id,project_id,lead_id,status) SELECT id,1,?,'PENDING' FROM qualification_jobs",
+  );
+  for (const id of ids.slice(1)) add.run(id);
+  await f.qualificationJobs.runNext(1);
+  await f.qualificationJobs.runNext(1);
+  assert.deepEqual(seen, [false, true]);
+  const { qualificationJobs, db } = f.restart();
+  await qualificationJobs.drain(1);
+  assert.deepEqual(seen, [false, true, true]);
+  assert.equal(db.prepare('SELECT status FROM qualification_jobs').pluck().get(), 'DONE');
+  const another = await company(4);
+  await f.post('qualification-jobs', { scope: 'ids', lead_ids: [another] }).expect(201);
+  await qualificationJobs.drain(1);
+  assert.equal(seen.at(-1), false, 'a new job tries agy first');
+});
