@@ -714,6 +714,7 @@ export function createQualificationJobs(deps: {
     item: Claim,
     token: JobToken,
   ) {
+    const connection = computer.token;
     const lead = db
       .prepare(
         'SELECT id,name,archived_at,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE id=? AND project_id=?',
@@ -763,6 +764,9 @@ export function createQualificationJobs(deps: {
         // Being offline or out of quota says nothing about the company, so it is not counted. Nor
         // do several failures in a row: then the computer is the problem.
         const pause = deps.workerPauseMs ?? 60_000;
+        // Requests cut off with an earlier connection say nothing about the new one.
+        connectedComputer();
+        if (connection !== computer.token) return;
         if (error instanceof AiUnavailable && !['agy_failed', 'timeout'].includes(error.code)) {
           computer.failures++;
           const long = ['quota_exhausted', 'signed_out'].includes(error.code);
