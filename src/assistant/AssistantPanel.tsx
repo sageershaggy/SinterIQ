@@ -6,6 +6,7 @@ import { api } from '../api';
 import { Alert, PageHelp, Spinner } from '../ui';
 import { useViewAs } from '../ViewAs';
 import { SuggestedHere } from './SuggestedHere';
+import { askEvent } from './Answer';
 import { Chat } from './Chat';
 import type { BriefRequest } from './CompanyBrief';
 import { DayBriefView } from './DayBriefView';
@@ -22,6 +23,30 @@ import { chatDestination, requestKey, type PageContext } from './pageContext';
 import './panel-tokens.css';
 import './AssistantPanel.css';
 import './PanelShell.css';
+
+/**
+ * A starter button in an answer asks its question here. While an answer is being written the
+ * question waits in the box instead.
+ */
+export function AskBridge({
+  ask,
+  fill,
+}: {
+  ask?: (text: string) => void;
+  fill: (text: string) => void;
+}) {
+  useEffect(() => {
+    function listen(event: Event) {
+      const text = (event as CustomEvent<unknown>).detail;
+      if (typeof text !== 'string' || !text.trim()) return;
+      if (ask) ask(text);
+      else fill(text);
+    }
+    window.addEventListener(askEvent, listen);
+    return () => window.removeEventListener(askEvent, listen);
+  }, [ask, fill]);
+  return null;
+}
 
 export function useAssistantOpen(
   accountId: number,
@@ -335,7 +360,13 @@ function PanelDialog({
           <PageHelp id="assistant" role={viewAs?.role ?? realUser.role} compact />
           <Chat
             suggested={(ask) => (
-              <SuggestedHere key={`${key}:${refresh}`} context={context} ask={ask} />
+              <>
+                <AskBridge
+                  ask={ask && ((text) => ask({ company_id: context.company_id, text }))}
+                  fill={setDraft}
+                />
+                <SuggestedHere key={`${key}:${refresh}`} context={context} ask={ask} />
+              </>
             )}
             brief={brief}
             onBriefStart={onBriefStart}

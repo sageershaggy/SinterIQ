@@ -24,6 +24,10 @@ export interface SafeCompany {
   brand: string | null;
   next_step: string;
   person_decision: { outcome: string; reason: string } | null;
+  /** How many people at the company have an email saved (primary contact included). Never the addresses. */
+  contacts_with_email: number;
+  /** Whether the company's own general email is saved. Never the address. */
+  company_email_saved: boolean;
   check: null | {
     recommendation: string;
     score: number | null;
@@ -80,6 +84,21 @@ const ordinaryWords = new Set(
   ).split(' '),
 );
 
+/**
+ * Team and role words that show up in account display names ("Business Development", "Sales
+ * Team"). As one part of a longer name they are never masked on their own, because masking them
+ * spoils ordinary company text. The whole name is still masked.
+ */
+const roleWords = new Set(
+  (
+    'business development sales marketing support team office ops operations admin administrator ' +
+    'manager management account accounts service services customer customers success growth ' +
+    'partner partners department desk group research lead leads director head executive assistant ' +
+    'finance engineering product project projects info contact general enquiries inquiries hr it ' +
+    'tech technical new the and of'
+  ).split(' '),
+);
+
 export function isPersonRecord(db: DB, lead: Lead): boolean {
   return namesPerson(lead, contactNames(db, lead));
 }
@@ -121,6 +140,7 @@ export function textMask(db: DB, names: string[] = []) {
     for (const word of words) {
       if (words.length > 1 && [...word].length < 3) continue;
       const small = word.toLowerCase();
+      if (words.length > 1 && roleWords.has(small)) continue;
       const forms = [word, word[0].toUpperCase() + word.slice(1), word.toUpperCase()];
       if (!ordinaryWords.has(small)) forms.push(small);
       for (const form of forms)
@@ -360,6 +380,17 @@ export function safeCompany(
     person_decision: decision
       ? { outcome: decision.outcome, reason: clean(decision.reason) }
       : null,
+    // Yes/no facts only, so "no recipient" errors can be explained without any address.
+    contacts_with_email:
+      (db
+        .prepare(
+          `SELECT COUNT(*) FROM lead_contacts WHERE project_id=? AND lead_id=? AND trim(email)<>''
+             AND lower(trim(email))<>lower(trim(?))`,
+        )
+        .pluck()
+        .get(project.id, lead.id, lead.contact_email ?? '') as number) +
+      (lead.contact_email?.trim() ? 1 : 0),
+    company_email_saved: !!lead.company_email?.trim(),
     check,
   };
 }

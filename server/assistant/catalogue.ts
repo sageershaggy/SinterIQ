@@ -275,6 +275,7 @@ export const catalogue: readonly Entry[] = [
     ['POST', project + '/funnels/generate', manager, 'project', 'never', 'paid'],
     ['GET', lead + '/contacts/:contactId/campaigns', research, 'qualified-contact', 'never', 'read'],
     ['POST', lead + '/outreach-events', research, 'project', 'never', 'write'],
+    ['POST', lead + '/outreach-hold', research, 'assigned', 'never', 'write', 'forbidden'],
   ]),
 
   ...area('revenue', [

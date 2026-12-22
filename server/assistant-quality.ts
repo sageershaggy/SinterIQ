@@ -38,6 +38,7 @@ const SKILL_LABELS: Record<string, string> = {
   'find-companies': 'Find companies',
   'prepare-call': 'Prepare for this call',
   'why-now': 'Why contact now',
+  capabilities: 'What I can do',
 };
 
 const feedbackBodySchema = z.discriminatedUnion('rating', [

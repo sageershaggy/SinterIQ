@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { View } from '../../shared/project-nav';
+import { capabilityAnswer, capabilityQuestion } from './capabilities';
 import { getInternalLead } from '../lead-query';
 import { HttpError, requiredText } from '../validation';
 import type { ChangeContext, ChangePlan } from './changes';
@@ -193,8 +195,21 @@ export function coachTurn(
   text: string,
   hint: number | null,
   key: string,
+  // The page the panel is on. Without it, an open company means the company page, else Today.
+  view?: View,
 ): IsolatedTurn | null {
   const request = text.trim().replace(politePrefix, '');
+  // Answered from the tool catalogue by code: no engine call, the same answer every time.
+  if (capabilityQuestion(text)) {
+    // A page hint only counts for a company in this project.
+    const open =
+      hint !== null &&
+      !!ctx.db.prepare('SELECT 1 FROM leads WHERE project_id=? AND id=?').get(ctx.project.id, hint)
+        ? hint
+        : null;
+    const answer = capabilityAnswer(ctx, view ?? (open === null ? 'today' : 'leads'), open);
+    return { skill: 'capabilities', system: '', input: null, finish: () => ({ answer }) };
+  }
   if (practiceStart.test(request)) return practice(ctx, hint, request, [], key);
   const coached = coachRequest(ctx, request);
   if (coached) return coached;

@@ -9,6 +9,56 @@ import { getInternalLead } from '../lead-query';
 import { HttpError } from '../validation';
 import { omitPrivateText, privacy, safeCompany } from './projections';
 
+/** Clip at a word boundary and mark the cut, so no line ends mid-word ("Unabl"). */
+export function clip(text: string, max: number) {
+  if (text.length <= max) return text;
+  const room = text.slice(0, max - 1);
+  const space = room.lastIndexOf(' ');
+  return (space > max / 3 ? room.slice(0, space) : room).replace(/[\s,;:.·-]+$/, '') + '…';
+}
+
+type Rule = NonNullable<ReturnType<typeof safeCompany>['check']>['rules'][number];
+
+/**
+ * Brief lines for the check's rules. A matched rule shows its quote; rules without a saved quote
+ * are counted in one line instead of repeating "No verified quote saved" on each.
+ */
+export function ruleFacts(rules: Rule[], runId: number | null, field: (value: string) => string) {
+  const fit: Fact[] = [];
+  const gaps: Fact[] = [];
+  const quotes = new Map<string, string>();
+  let unquoted = 0;
+  const indexed = rules.map((rule, index) => ({ rule, index }));
+  const matches = indexed.filter(({ rule }) => rule.outcome === 'MATCH');
+  const unknown = indexed.filter(({ rule }) => rule.outcome === 'UNKNOWN');
+  const selected = matches.slice(0, Math.max(3, 6 - unknown.length));
+  for (const { index, rule } of [...selected, ...unknown.slice(0, 6 - selected.length)]) {
+    const source = 'Check #' + runId + ' rule ' + (index + 1);
+    const label = (rule.kind === 'exclude' ? 'Exclusion · ' : '') + field(rule.rule);
+    if (rule.outcome === 'UNKNOWN') {
+      gaps.push({ source, text: 'Unverified rule · ' + label });
+      continue;
+    }
+    const quote = rule.quote ? ' · “' + field(rule.quote) + '”' : '';
+    if (!rule.quote) unquoted++;
+    if (rule.kind === 'exclude')
+      gaps.push({ source, text: 'Check this exclusion · ' + field(rule.rule) + quote });
+    else {
+      fit.push({ source, text: 'Matched · ' + label + quote });
+      if (rule.quote) quotes.set(source, '“' + field(rule.quote) + '”');
+    }
+  }
+  if (unquoted)
+    gaps.push({
+      source: 'Check #' + runId,
+      text:
+        'No verified quote saved for ' +
+        unquoted +
+        (unquoted === 1 ? ' matched rule.' : ' matched rules.'),
+    });
+  return { fit, gaps, quotes };
+}
+
 export type BriefKind = 'prepare-call' | 'why-now';
 export interface Fact {
   source: string;
@@ -284,32 +334,17 @@ export function companySources(
   if (kind === 'why-now' && !['NEW', 'ASSIGNED', 'QUALIFIED'].includes(company.stage))
     throw new HttpError(409, 'Choose a New, Assigned or Qualified company.');
   const { clean } = privacy(db, lead);
-  const field = (value: string, max = 300) =>
-    clean(value).replace(/\s+/g, ' ').trim().slice(0, max);
+  const field = (value: string, max = 300) => clip(clean(value).replace(/\s+/g, ' ').trim(), max);
   const dna = dnaFacts(db, lead, clean);
   const verifiedQuotes = new Map(dna.map(({ source, text }) => [source, text]));
   const fit: Fact[] = [];
   const gaps: Fact[] = [];
   const check = company.check;
   if (check?.current) {
-    const rules = check.rules.map((rule, index) => ({ rule, index }));
-    const matches = rules.filter(({ rule }) => rule.outcome === 'MATCH');
-    const unknown = rules.filter(({ rule }) => rule.outcome === 'UNKNOWN');
-    const selected = matches.slice(0, Math.max(3, 6 - unknown.length));
-    for (const { index, rule } of [...selected, ...unknown.slice(0, 6 - selected.length)]) {
-      const source = 'Check #' + lead.latest_run_id + ' rule ' + (index + 1);
-      const label = (rule.kind === 'exclude' ? 'Exclusion · ' : '') + field(rule.rule);
-      if (rule.outcome === 'UNKNOWN') gaps.push({ source, text: 'Unverified rule · ' + label });
-      else {
-        const quote = rule.quote ? ' · “' + field(rule.quote) + '”' : ' · No verified quote saved.';
-        if (rule.kind === 'exclude')
-          gaps.push({ source, text: 'Check this exclusion · ' + field(rule.rule) + quote });
-        else {
-          fit.push({ source, text: 'Matched · ' + label + quote });
-          if (rule.quote) verifiedQuotes.set(source, '“' + field(rule.quote) + '”');
-        }
-      }
-    }
+    const rules = ruleFacts(check.rules, lead.latest_run_id, field);
+    fit.push(...rules.fit);
+    gaps.push(...rules.gaps);
+    for (const [source, quote] of rules.quotes) verifiedQuotes.set(source, quote);
     if (check.score !== null)
       fit.push({ source: 'Check score', text: 'Fit score ' + check.score + '/100' });
   } else

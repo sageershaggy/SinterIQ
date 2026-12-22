@@ -47,6 +47,16 @@ export function BriefButton({
   return inMenu ? <MenuItem tip={tipId}>{btn}</MenuItem> : <ActionWithTip id={tipId}>{btn}</ActionWithTip>;
 }
 
+/** Plain words for the brief's source tags; the stored answer keeps the exact tags. */
+export function briefSourceLabel(source: string) {
+  if (/^Check #\d+(?: rule \d+)?$/.test(source) || source === 'Check score')
+    return 'Qualification check';
+  if (/^DNA #\d+$/.test(source)) return 'Website';
+  if (/^Website change #\d+$/.test(source)) return 'Website change';
+  if (source === 'Company flow') return 'Next step';
+  return source;
+}
+
 export function CompanyBrief({ content }: { content: string }) {
   const [status, setStatus] = useState('');
   const sections = content.split(/\n\n/).flatMap((block) => {
@@ -54,7 +64,7 @@ export function CompanyBrief({ content }: { content: string }) {
     if (!heading.startsWith('## ')) return [];
     const lines = items.flatMap((item) => {
       const match = /^- (.+) \[([^\[\]]+)\]$/.exec(item);
-      return match ? [{ text: match[1], source: match[2] }] : [];
+      return match ? [{ text: match[1], source: briefSourceLabel(match[2]) }] : [];
     });
     return lines.length ? [{ title: heading.slice(3), lines }] : [];
   });

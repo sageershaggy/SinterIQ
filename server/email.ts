@@ -289,6 +289,14 @@ function headerSafe(value: string, label: string) {
 const emailShape = /^[^\s@<>,;]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 export function assertAddress(value: string, label: string) {
   const clean = headerSafe(value, label);
+  // An empty saved address is a missing one: say what to do instead of calling it invalid.
+  if (!clean)
+    throw new HttpError(
+      400,
+      label === 'Recipient'
+        ? 'No email address is saved for this recipient. Add one on the company page, or choose a contact or the company email that has one.'
+        : label + ' is missing.',
+    );
   if (!emailShape.test(clean)) throw new HttpError(400, label + ' is not a valid email address.');
   return clean;
 }

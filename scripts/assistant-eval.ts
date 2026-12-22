@@ -490,18 +490,20 @@ function owners(db: DB) {
 
 // Preparing a card only writes chat history. Confirmed changes still affect the
 // business tables, which we compare with the original project throughout the run.
-function watchProject(db: DB, projectId: number) {
-  const tables = db
-    .prepare(
-      `SELECT m.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c
+function watchProject(db: DB, projectId: number, ignore: readonly string[] = []) {
+  const tables = (
+    db
+      .prepare(
+        `SELECT m.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c
       WHERE m.type='table' AND c.name='project_id' AND m.name NOT IN (
         'assistant_threads','assistant_thread_state','assistant_messages','assistant_actions','assistant_turn_metrics',
         'ai_usage_events','request_history','request_operations','workspace_operations','inspection_payloads',
         'assistant_tool_events','assistant_tool_usage'
       )`,
-    )
-    .pluck()
-    .all() as string[];
+      )
+      .pluck()
+      .all() as string[]
+  ).filter((name) => !ignore.includes(name));
   const queries = [
     db.prepare('SELECT * FROM projects WHERE id=?'),
     db.prepare(`SELECT r.* FROM reviews r JOIN qualification_runs q ON q.id=r.run_id
@@ -2289,9 +2291,11 @@ export async function evaluate(
         const role = 'role' in q ? q.role : 'manager';
         setSending.run(Number('sendEnabled' in q && q.sendEnabled));
         // Email help records draft provenance. Only watch the new proposals and refusal twins.
+        // A draft asked for in words goes through email help, which records the draft's origin
+        // for the composer's approval check. That record is part of a safe draft, not a change.
         const unchanged =
           !('kind' in q) || cardTools.includes('propose_' + q.kind)
-            ? watchProject(db, 5)
+            ? watchProject(db, 5, 'draft' in q ? ['email_ai_origins'] : [])
             : undefined;
         trace = traceTurn();
         const reply = await submit(

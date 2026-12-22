@@ -8,6 +8,8 @@ import { getInternalLead } from '../lead-query';
 import { replyBodyForAi, detectReplyHeuristic } from '../reply-intelligence';
 import { stripPersonal } from '../signals';
 import { HttpError, requiredText } from '../validation';
+import { isFirstEmail } from '../first-email-guards';
+import { sendEnabled } from './guard';
 import { planChange, latestReply, type ChangeContext } from './changes';
 import { dnaFacts } from './company-sources';
 import { AiFailure } from './converse';
@@ -31,28 +33,57 @@ export function resolveCompany(db: DB, projectId: number, target: string) {
   return found[0];
 }
 
+const adjectives =
+  '(?:(?:quick|short|new|cold|intro(?:ductory)?|outreach|one[- ]?off|personal|first)\\s+)*';
+const emailWords = new RegExp(
+  '^(?:(?:please|can you|could you|can u|can yo)\\s+)*(?:' +
+    '((?:triage|classify|categorize|review)\\s+(?:(?:the|this|latest|incoming|last)\\s+)*reply)' +
+    '|(draft|write|prepare|compose|send)\\s+(?:me\\s+)?(?:(?:a|the|an|my|our)\\s+)?(' +
+    adjectives +
+    '(?:email|e-mail|mail|message)|reply|follow[ -]?up(?: email)?(?: after (?:a |the |our )?call)?))' +
+    '(?:(?: for| to) ([^:?!\\n]+?))?(?:\\s+(?:too|please|now|for me))*[.?!]?(?:\\s*[:\\n]\\s*([\\s\\S]*))?$',
+  'i',
+);
+
 // Only an explicit request selects the record. Never infer a mailbox or a
 // company from previous messages, tool arguments or model output.
 export function emailRequest(db: DB, projectId: number, text: string, hint: number | null) {
-  const match =
-    /^(?:(?:please|can you|could you)\s+)*(?:((?:triage|classify|categorize|review)\s+(?:(?:the|this|latest|incoming|last)\s+)*reply)|(?:draft|write|prepare|compose)\s+(?:me\s+)?(?:(?:a|the|an)\s+)?(first (?:email|message)|reply|follow[ -]?up(?: email)?(?: after (?:a |the |our )?call)?))(?:(?: for| to) ([^:?!\n]+?))?[.?!]?(?:\s*[:\n]\s*([\s\S]*))?$/i.exec(
-      text.trim(),
-    );
+  const match = emailWords.exec(text.trim());
   if (!match) return null;
-  const mode = match[1]
-    ? 'triage'
-    : /^reply$/i.test(match[2])
-      ? 'reply'
-      : /^first/i.test(match[2])
-        ? 'first'
-        : 'followup';
+  // Chat never sends. "Send it now" asks for a delivery chat cannot make, and with sending from chat
+  // switched on "send" is a scheduling request for its own tool. Otherwise a draft is the closest
+  // thing chat can do.
+  if (
+    /^send$/i.test(match[2] ?? '') &&
+    (sendEnabled(db, projectId) ||
+      // A plain "send an email to company 1" stays with the engine, which explains the switch.
+      // Only a named kind of email ("send the first one-off email") becomes a draft here.
+      !/^(?:quick|short|new|cold|intro|outreach|one[- ]?off|personal|first)\b/i.test(
+        match[3] ?? '',
+      ) ||
+      /\b(?:now|immediately|right away|straight away|asap)\b/i.test(text))
+  )
+    return null;
   let id = hint;
-  const target = match[3]?.trim();
-  if (target && !/^(?:this (?:company|lead)|them)$/i.test(target)) {
+  const target = match[4]?.trim();
+  if (
+    target &&
+    !/^(?:this (?:company|lead|client|customer|prospect)|them|this one)$/i.test(target)
+  ) {
     id = resolveCompany(db, projectId, target);
   }
   if (!id) throw new HttpError(400, 'Open one company and ask again.');
-  return { id, mode, instructions: match[4] ?? '' } as const;
+  const noun = match[3] ?? '';
+  const mode = match[1]
+    ? 'triage'
+    : /^reply$/i.test(noun)
+      ? 'reply'
+      : /^follow/i.test(noun)
+        ? 'followup'
+        : /\b(?:first|intro(?:ductory)?|cold)\b/i.test(noun) || isFirstEmail(db, projectId, id)
+          ? 'first'
+          : 'followup';
+  return { id, mode, instructions: match[5] ?? '' } as const;
 }
 type Request = NonNullable<ReturnType<typeof emailRequest>>;
 const result = z.object({
@@ -170,7 +201,13 @@ export function prepareEmail(ctx: ChangeContext, request: Request) {
     saveOrigin() {
       if (!generated) return;
       recordGeneration(
-        db, project.id, id, user.id, 'assistant', { body: generated.text }, generated.flags,
+        db,
+        project.id,
+        id,
+        user.id,
+        'assistant',
+        { body: generated.text },
+        generated.flags,
       );
     },
     skipModel: video && !triage,
