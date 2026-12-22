@@ -1,4 +1,3 @@
-import { needsAssignment } from '../../shared/flow';
 import type { FilterPage, Suggestion, SuggestionFilter, Suggestions } from '../../shared/assistant';
 import {
   ASSIGNED_TO_ANYONE,
@@ -10,22 +9,17 @@ import {
   parseTimeZone,
   type LeadFacets,
 } from '../../shared/lead-filters';
-import { calendarDayInWorkingHours } from '../../shared/sales';
 import type { Project, User } from '../../shared/types';
 import { countCallbacks } from '../calls';
-import { readContactPlan } from '../contact-rhythm';
 import type { DB } from '../database';
-import { isFirstEmail } from '../first-email-guards';
 import { countFocusedFunnels } from '../funnels';
-import { countFocusedReplies, WAITING_SQL } from '../inbox';
-import { hasChannelSql } from '../lead-filters';
-import { getInternalLead, leadFilter, leadQuerySchema } from '../lead-query';
-import { listOpportunities } from '../opportunities';
+import { countFocusedReplies } from '../inbox';
+import { leadFilter, leadQuerySchema } from '../lead-query';
 import { countBoardCards } from '../pipeline-board';
-import { readWorkingHours, scheduledCallCounts } from '../sales';
+import { scheduledCallCounts } from '../sales';
 import { signalCounts } from '../signals';
 import { countFocusedTasks } from '../tasks';
-import { HttpError } from '../validation';
+import { recordRules } from '../nba/candidates';
 import { savedWorkspaceZone } from '../workspace-profile-schema';
 import { modelName } from './projections';
 
@@ -239,180 +233,35 @@ export function readSuggestions(
   return { scope: 'page', title: 'Suggested here', items };
 
   function recordSuggestions(companyId: number): Suggestions {
-    const lead = getInternalLead(db, project, companyId);
-    if (lead.archived_at) throw new HttpError(404, 'Company not found.');
-    const stage = lead.stage;
-    const mine = admin || (!sales && lead.assigned_to === viewer.id);
-    const record = 'leads/' + companyId + '/';
-    function open(
-      id: string,
-      title: string,
-      reason: string,
-      tab: keyof typeof recordLabels = 'profile/details',
-    ) {
-      link(id, viewing ? recordLabels[tab] : title, reason, record + tab);
-    }
-    function ask(id: string, prompt: string, reason: string) {
-      if (!viewing && items.length < 5)
-        items.push({ id, title: prompt, reason, kind: 'ask', uses_ai: true, prompt });
-    }
-    const handoff = db
-      .prepare('SELECT owner_id,later_on FROM sales_handoffs WHERE project_id=? AND lead_id=?')
-      .get(pid, companyId) as { owner_id: number | null; later_on: string | null } | undefined;
-    const canManage =
-      admin || (sales && !!handoff && (!handoff.owner_id || handoff.owner_id === viewer.id));
-    const today = calendarDayInWorkingHours(now, readWorkingHours(db));
-    const call = db
-      .prepare(
-        "SELECT scheduled_at,caller_id FROM sales_calls WHERE project_id=? AND lead_id=? AND status='SCHEDULED'",
-      )
-      .get(pid, companyId) as { scheduled_at: string; caller_id: number } | undefined;
-    if (
-      call &&
-      canManage &&
-      Date.parse(call.scheduled_at) < now &&
-      (admin || (sales && call.caller_id === viewer.id))
-    )
-      open(
-        'outcome',
-        'Log the call outcome',
-        'The booked time has passed without a result.',
-        'profile/sales',
-      );
-    if (
-      stage === 'REPLIED' &&
-      db
-        .prepare(
-          `SELECT 1 FROM incoming_messages i WHERE i.project_id=? AND i.lead_id=? AND ${WAITING_SQL}`,
-        )
-        .get(pid, companyId)
-    )
-      open('thread', 'Open the thread', 'An incoming reply is still waiting.', 'outreach/email');
-    tasks('overdue', companyId);
-    if (stage === 'LATER' && handoff?.later_on && handoff.later_on <= today && canManage)
-      open('revisit', 'Revisit this company', 'The revisit date has arrived.', 'profile/sales');
-    if (stage === 'REPLIED' && handoff && canManage && !call)
-      open('book', 'Book a call', 'Sales has the hand-off and no call is booked.', 'profile/sales');
-    if (stage === 'CALL_BOOKED' || call)
-      ask('prepare', 'Prepare for this call', 'Review the company facts and call history.');
-    if (stage === 'PROPOSAL') {
-      const deals = listOpportunities(db, pid, companyId).filter((d) => d.stage === 'OPEN');
-      const editable = deals.filter((d) => admin || (sales && d.owner_id === viewer.id));
-      if (
-        editable.some((d) => !d.expected_close_date || d.expected_close_date < today) ||
-        (!deals.length && handoff && canManage)
-      )
-        open(
-          'close_date',
-          'Set a close date',
-          'A proposal has a missing or past close date.',
-          'profile/deals',
-        );
-      if (
-        editable.some((d) => !d.sales_next_step?.trim()) ||
-        ((mine || canManage) && !lead.sales_next_step?.trim() && !deals.length)
-      )
-        open('next_step', 'Set the next step', 'The proposal has no next step.', 'profile/deals');
-    }
-    if (stage === 'WON' || stage === 'LOST') {
-      const deals = listOpportunities(db, pid, companyId);
-      const closed = deals.filter((d) => d.stage === stage);
-      const recorded = closed.length
-        ? closed.every((d) => d.reason_code || d.lost_reason)
-        : db
-            .prepare(
-              "SELECT 1 FROM deals WHERE project_id=? AND lead_id=? AND outcome=? AND (coalesce(reason_code,'')<>'' OR coalesce(lost_reason,'')<>'')",
-            )
-            .get(pid, companyId, stage);
-      const reason = db
-        .prepare(
-          'SELECT reason FROM lead_status_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1',
-        )
-        .pluck()
-        .get(pid, companyId);
-      if (!recorded && !reason && (mine || canManage)) {
-        // Only a single deal linked to the original Sales form can be edited after closing.
-        const editable =
-          canManage &&
-          handoff &&
-          deals.length === 1 &&
-          closed[0]?.legacy_deal_id &&
-          (admin || closed[0].owner_id === viewer.id);
-        open(
-          'reason',
-          editable ? 'Record the deal reason' : 'Record why in a comment',
-          'The outcome has no recorded reason.',
-          editable ? 'profile/sales' : 'activity/comments',
-        );
+    // The record rules live in server/nba/candidates.ts. Only the rules this panel always
+    // showed (legacy) reach it, in rule order, so its output is unchanged.
+    const { lead, rules } = recordRules(db, project, viewer, companyId, now, zone);
+    for (const rule of rules) {
+      if (!rule.legacy) continue;
+      if (rule.action.kind === 'ask') {
+        if (!viewing && items.length < 5)
+          items.push({
+            id: rule.id,
+            title: rule.action.prompt,
+            reason: rule.reason,
+            kind: 'ask',
+            uses_ai: true,
+            prompt: rule.action.prompt,
+          });
+        continue;
       }
-    }
-    if (!sales && (stage === 'NEW' || stage === 'ASSIGNED' || stage === 'QUALIFIED')) {
-      if (needsAssignment(stage, lead.assigned_to))
-        open(
-          'assign',
-          admin ? 'Assign this company' : 'Take this company',
-          'Nobody owns this company.',
-          'profile/check',
-        );
-      else if (mine && stage !== 'QUALIFIED' && (!lead.latest_run_id || lead.stale))
-        open(
-          'check',
-          lead.latest_run_id ? 'Run a new check' : 'Run a check',
-          lead.latest_run_id ? 'The last check is out of date.' : 'There is no check yet.',
-          'profile/check',
-        );
-      if (stage === 'QUALIFIED') {
-        if (
-          !db
-            .prepare(`SELECT ${hasChannelSql} FROM leads l WHERE project_id=? AND id=?`)
-            .pluck()
-            .get(pid, companyId)
-        )
-          open(
-            'contact',
-            'Find a decision-maker',
-            'No business contact is saved.',
-            'profile/contacts',
-          );
-        else if (
-          mine &&
-          lead.contact_email &&
-          lead.outreach_status === 'NOT_CONTACTED' &&
-          isFirstEmail(db, pid, companyId)
-        )
-          open(
-            'draft',
-            'Draft the first email',
-            'A contact is available and outreach has not started.',
-            'outreach/email',
-          );
-      }
-      const missing = (['website', 'industry', 'country'] as const).filter((k) => !lead[k]?.trim());
-      if (missing.length)
-        open('details', 'Fill in company details', 'Missing ' + missing.join(', ') + '.');
-      ask('why', 'Why contact this company now?', 'Review the check and recent activity.');
-    }
-    if (stage === 'CONTACTED' && mine) {
-      const { due } = readContactPlan(db, pid, lead, now);
-      if (due)
-        open(
-          'follow_up',
-          due === 'call' ? 'Make and log a follow-up call' : 'Follow up by email',
-          'The contact plan is due and no reply has arrived.',
-          due === 'call' ? 'outreach/calls' : 'outreach/email',
-        );
+      if (items.length >= 5) continue;
+      items.push({
+        id: rule.id,
+        title: viewing && rule.viewTitle ? rule.viewTitle : rule.title,
+        reason: rule.reason,
+        kind: 'link',
+        uses_ai: false,
+        href: rule.action.href,
+        ...(rule.count !== undefined && { count: rule.count }),
+        ...(rule.truncated && { truncated: rule.truncated }),
+      });
     }
     return { scope: 'record', title: 'For ' + modelName(db, lead), items };
   }
 }
-
-const recordLabels = {
-  'profile/check': 'View check',
-  'profile/sales': 'View Sales details',
-  'profile/contacts': 'View contacts',
-  'profile/deals': 'View deal',
-  'profile/details': 'View company details',
-  'outreach/email': 'View email',
-  'outreach/calls': 'View calls',
-  'activity/comments': 'View comments',
-};
