@@ -29,6 +29,20 @@ function fingerprint(projectId: number, doc: Pick<Message, 'html' | 'body'>) {
 }
 type Recipient = ReturnType<typeof emailRecipient>;
 
+/** Bind the preview to the ordered recipients, including details outside the merge fields. */
+export function recipientDetails(recipients: Recipient[]) {
+  return hash(
+    JSON.stringify(
+      recipients.map((person) => [
+        person.contact_id,
+        person.contact_email.trim().toLowerCase(),
+        person.contact_name,
+        person.contact_role,
+      ]),
+    ),
+  );
+}
+
 export function snapshot(doc: Message, resolved?: Recipient | Recipient[]): string {
   // Bind the ordered set to the same individual snapshots used at delivery.
   if (doc.contacts) {

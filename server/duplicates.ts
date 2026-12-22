@@ -1047,6 +1047,29 @@ export function executeMerge(
           project.id,
           cId,
         );
+        // Mail that names the merged person follows the record that stays.
+        db.prepare('UPDATE scheduled_emails SET contact_id=? WHERE project_id=? AND contact_id=?').run(
+          existingId,
+          project.id,
+          cId,
+        );
+        db.prepare('UPDATE email_deliveries SET contact_id=? WHERE project_id=? AND contact_id=?').run(
+          existingId,
+          project.id,
+          cId,
+        );
+        db.prepare(
+          `UPDATE email_drafts SET document_json=json_set(document_json,'$.contact_id',CAST(? AS INTEGER))
+           WHERE project_id=? AND json_extract(document_json,'$.contact_id')=?`,
+        ).run(existingId, project.id, cId);
+        // A grouped draft stores each picked id in its ordered contacts array.
+        db.prepare(
+          `UPDATE email_drafts AS draft
+             SET document_json=json_set(draft.document_json, person.fullkey || '.id', CAST(? AS INTEGER))
+            FROM email_drafts AS source, json_each(source.document_json,'$.contacts') AS person
+           WHERE source.project_id=? AND source.lead_id=? AND draft.rowid=source.rowid
+             AND json_extract(person.value,'$.id')=?`,
+        ).run(existingId, project.id, drop.id, cId);
         for (const ref of contactFkRefs) {
           if (ref.table === 'whatsapp_consents' || ref.table === 'funnel_enrollments') continue;
           db.prepare(`UPDATE OR IGNORE "${ref.table}" SET "${ref.col}"=? WHERE "${ref.col}"=?`).run(
@@ -1250,6 +1273,13 @@ export function executeMerge(
     );
 
     // 5. Move unique-constrained auxiliary tables cleanly.
+    // The old lead's revision cannot authorize delivery for the surviving company.
+    db.prepare(
+      `UPDATE scheduled_emails SET lead_id=?, revision=revision+1,
+         status=CASE WHEN status='SCHEDULED' THEN 'BLOCKED' ELSE status END,
+         blocked_reason=CASE WHEN status='SCHEDULED' THEN 'Company merged. Review the message again.' ELSE blocked_reason END
+       WHERE project_id=? AND lead_id=?`,
+    ).run(keep.id, project.id, drop.id);
     db.prepare('UPDATE OR IGNORE email_drafts SET lead_id=? WHERE project_id=? AND lead_id=?').run(
       keep.id,
       project.id,

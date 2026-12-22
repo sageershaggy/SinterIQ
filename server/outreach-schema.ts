@@ -51,4 +51,8 @@ export function installOutreachSchema(db: DB) {
   const columns = db.prepare('PRAGMA table_info(leads)').all() as Array<{ name: string }>;
   if (!columns.some((column) => column.name === 'outreach_status'))
     db.exec("ALTER TABLE leads ADD COLUMN outreach_status TEXT NOT NULL DEFAULT 'NOT_CONTACTED'");
+  // The researched contact a message was written to, when it was not the lead's primary contact.
+  const deliveries = db.prepare('PRAGMA table_info(email_deliveries)').all() as Array<{ name: string }>;
+  if (!deliveries.some((column) => column.name === 'contact_id'))
+    db.exec('ALTER TABLE email_deliveries ADD COLUMN contact_id INTEGER');
 }

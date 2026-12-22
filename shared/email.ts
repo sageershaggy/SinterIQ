@@ -100,3 +100,54 @@ export interface BounceNotice {
   source: 'SMTP' | 'DSN';
   created_at: string;
 }
+
+/**
+ * The sequences as they apply to the person the email is for. The offer judges the primary
+ * contact; a picked contact is judged separately, and stays blocked until that answer arrives.
+ */
+export function campaignsFor(
+  primary: CampaignOption[],
+  picked: { id: number; campaigns: CampaignOption[] | null } | null,
+  contactId: number | undefined,
+): CampaignOption[] {
+  if (contactId === undefined) return primary;
+  if (picked?.id === contactId && picked.campaigns) return picked.campaigns;
+  const blocked =
+    picked?.id === contactId
+      ? 'This contact could not be checked. Choose them again.'
+      : 'Checking whether this contact can join…';
+  return primary.map((campaign) => ({ ...campaign, blocked }));
+}
+
+/** All picked people must be eligible, even if the primary contact is blocked. */
+export function campaignsForPeople(
+  primary: CampaignOption[],
+  people: { id: number }[],
+  checks: { id: number; campaigns: CampaignOption[] | null }[],
+): CampaignOption[] {
+  if (!people.length) return primary;
+  const options = people.map(({ id }) =>
+    campaignsFor(primary, checks.find((check) => check.id === id) ?? null, id),
+  );
+  return primary.map((campaign) => {
+    const matches = options.map((list) => list.find((item) => item.id === campaign.id));
+    const blocked = matches.map((item) => item?.blocked ?? 'This sequence is unavailable.').find(Boolean);
+    return { ...(matches[0] ?? campaign), blocked: blocked ?? '' };
+  });
+}
+
+/** A sequence's first message, or the one-off starter, addressed to the current recipient. */
+export function startingMessage(
+  chosen: CampaignOption | undefined,
+  support: { subject: string; preview_text: string; html?: string } | undefined,
+  recipient: { to: string; contact_id?: number },
+) {
+  const first = chosen?.steps[0];
+  return {
+    to: recipient.to,
+    contact_id: recipient.contact_id,
+    subject: (chosen ? first?.subject : support?.subject) || '',
+    preview_text: (chosen ? '' : support?.preview_text) || '',
+    html: (chosen ? first?.html : support?.html) || '',
+  };
+}

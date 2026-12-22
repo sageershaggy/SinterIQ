@@ -232,10 +232,11 @@ test('send later: schedule, edit, reschedule, cancel, send on tick, AI draft app
     assert.match(blockedSchedule.body.error, /approve/i);
 
     // Person opens & approves the AI draft.
-    const approved = await fx.bda(
-      'post',
-      `/projects/${fx.proj.id}/leads/${lead.id}/email/draft/approve`,
-      { revision: draftCheck.body.saved.revision },
+    const approved = await approve(
+      fx,
+      `/projects/${fx.proj.id}/leads/${lead.id}/email`,
+      draftCheck.body.saved.revision,
+      200,
     );
     assert.equal(approved.status, 200, approved.text);
     assert.equal(approved.body.ai_unapproved, false);
@@ -472,6 +473,20 @@ test('send later re-checks every gate at send time and turns blocked sends into 
 
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
 
+/** Approves as the composer does: it proves which contact details the preview showed. */
+async function approve(fx: Fixture, email: string, revision: number, status: number) {
+  const { to, contact_id, contacts, subject, preview_text, html } = (await fx.bda('get', email + '/draft')).body.saved.document;
+  const preview = await fx
+    .bda('post', email + '/preview', { to, contact_id, contacts, subject, preview_text, html: html || '' })
+    .expect(200);
+  return fx
+    .bda('post', email + '/draft/approve', {
+      revision,
+      recipient_details: preview.body.recipient_details,
+    })
+    .expect(status);
+}
+
 async function pickedRecipient(fx: Fixture, company: string, to: string) {
   const lead = await fx.createQualifiedLead(company);
   const path = `/projects/${fx.proj.id}/leads/${lead.id}`;
@@ -499,14 +514,14 @@ test('review: changed contact merge values require fresh AI approval through tra
   const { email, doc, lead } = await pickedRecipient(fx, 'Review Works', 'buyer@review.example');
   await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
   await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
-  await fx.bda('post', email + '/draft/approve', { revision: 1 }).expect(200);
+  await approve(fx, email, 1, 200);
   const schedule = () =>
     fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due, clear_draft: true });
   fx.db.prepare("UPDATE lead_contacts SET role='Manager' WHERE project_id=? AND lead_id=? AND id=?")
     .run(fx.proj.id, lead.id, doc.contact_id);
   await schedule().expect(409);
   assert.equal((await fx.bda('get', email + '/draft')).body.ai_unapproved, true);
-  await fx.bda('post', email + '/draft/approve', { revision: 1 }).expect(200);
+  await approve(fx, email, 1, 200);
   await schedule().expect(201);
   fx.db.prepare("UPDATE lead_contacts SET name='Anna' WHERE project_id=? AND lead_id=? AND id=?")
     .run(fx.proj.id, lead.id, doc.contact_id);
@@ -514,7 +529,7 @@ test('review: changed contact merge values require fresh AI approval through tra
   assert.equal(fx.sent.length, 0);
   const draft = (await fx.bda('get', email + '/draft').expect(200)).body.saved;
   assert.equal(draft.ai_unapproved, true);
-  await fx.bda('post', email + '/draft/approve', { revision: draft.revision }).expect(200);
+  await approve(fx, email, draft.revision, 200);
   await schedule().expect(201);
   fx.hooks.before = async () => {
     fx.db.prepare("UPDATE lead_contacts SET role='Buyer' WHERE project_id=? AND lead_id=? AND id=?")
@@ -801,8 +816,8 @@ test('4 · forged flags and changed AI snapshots cannot schedule', async (t) => 
   const payload = { ...message, scheduled_for: due, ai_approved: true, ai_origin: true };
   await fx.bda('post', email + '/schedule', payload).expect(409);
   await fx.bda('put', email + '/draft', { revision: 0, ...message }).expect(200);
-  await fx.bda('post', email + '/draft/approve', { revision: 2 }).expect(409);
-  await fx.bda('post', email + '/draft/approve', { revision: 1 }).expect(200);
+  await approve(fx, email, 2, 409);
+  await approve(fx, email, 1, 200);
   await fx
     .bda('post', email + '/schedule', { ...payload, to: 'different@example.org' })
     .expect(409);
@@ -1165,7 +1180,7 @@ test('contact batches are atomic, personal, staggered and recheck each address',
   const draft = { to: data.to, contacts, subject: data.subject, html: data.html, preview_text: '' };
   const saved = await fx.bda('put', email + '/draft', { revision: 0, ...draft }).expect(200);
   assert.equal(saved.body.ai_unapproved, true);
-  await fx.bda('post', email + '/draft/approve', { revision: saved.body.revision }).expect(200);
+  await approve(fx, email, saved.body.revision, 200);
   await fx.bda('post', base, { ...data, contacts: contacts.slice(0, 2) }).expect(409);
   const batch = {
     ...data,
@@ -1232,16 +1247,15 @@ test('group approval covers later recipients and batch review leaves the group i
   }).expect(200);
   assert.equal(review.body.drafts[0].status, 'skipped');
   assert.deepEqual((await fx.bda('get', email + '/draft')).body.saved.document.contacts, contacts);
-  const approve = () => fx.bda('post', email + '/draft/approve', { revision: 1 }).expect(200);
   const schedule = () => fx.bda('post', email + '/schedule', {
     ...draft, scheduled_for: 'next', clear_draft: true,
   });
-  await approve();
+  await approve(fx, email, 1, 200);
   fx.db.prepare("UPDATE lead_contacts SET role='Owner' WHERE project_id=? AND lead_id=? AND id=?")
     .run(fx.proj.id, lead.id, second.id);
   await schedule().expect(409);
   assert.equal((await fx.bda('get', email + '/draft')).body.ai_unapproved, true);
-  await approve();
+  await approve(fx, email, 1, 200);
   const first = (await schedule().expect(201)).body.scheduled_for;
   await fx.sendLater.tick(first);
   assert.equal(fx.sent[0].to, doc.to);
@@ -1359,4 +1373,142 @@ test('signature designer restricts editing and embeds validated logos only in fo
   assert.match(legacy.body.html, /Regards &lt;Team&gt;/);
   assert.match(legacy.body.text, /Regards <Team>/);
   assert.doesNotMatch(legacy.body.html, /data:image/);
+});
+
+test('review: erasing one person keeps mail addressed to a colleague at the same mailbox', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  const { email, doc, lead, path } = await pickedRecipient(fx, 'Shared Works', 'sales@shared.example');
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due }).expect(201);
+  const other = Number(
+    fx.db
+      .prepare(
+        `INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by)
+         VALUES(?,?,'Alex Roy','alex roy','Buyer','purchasing',?,'','','',?,'QA')`,
+      )
+      .run(fx.proj.id, lead.id, doc.to, new Date().toISOString()).lastInsertRowid,
+  );
+  await fx.admin('delete', path + '/contacts/' + other).expect(200);
+  assert.deepEqual(
+    fx.db
+      .prepare('SELECT status,to_email,contact_id FROM scheduled_emails WHERE project_id=? AND lead_id=?')
+      .get(fx.proj.id, lead.id),
+    { status: 'SCHEDULED', to_email: doc.to, contact_id: doc.contact_id },
+  );
+  assert.equal((await fx.bda('get', email + '/draft')).body.saved.document.contact_id, doc.contact_id);
+});
+
+test('review: approval is refused when the contact changed after the preview the sender read', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { email, doc, lead } = await pickedRecipient(fx, 'Seen Works', 'buyer@seen.example');
+  await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  const preview = async () =>
+    (await fx.bda('post', email + '/preview', doc).expect(200)).body.recipient_details as string;
+  const seen = await preview();
+  const shown = (await fx.bda('post', email + '/preview', doc).expect(200)).body;
+  assert.equal(shown.subject, 'Question for Nadia Haddad');
+  assert.equal(shown.preview_line, 'For Nadia');
+  assert.match(seen, /^[a-f0-9]{64}$/);
+  fx.db.prepare("UPDATE lead_contacts SET name='Anna Haddad' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(fx.proj.id, lead.id, doc.contact_id);
+  const refused = await fx
+    .bda('post', email + '/draft/approve', { revision: 1, recipient_details: seen })
+    .expect(409);
+  assert.match(refused.body.error, /contact.*changed/i);
+  assert.equal((await fx.bda('get', email + '/draft')).body.ai_unapproved, true);
+  await fx
+    .bda('post', email + '/draft/approve', { revision: 1, recipient_details: await preview() })
+    .expect(200);
+});
+
+test('review: approval without proof of the preview is refused', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { email, doc } = await pickedRecipient(fx, 'Old Tab Works', 'buyer@oldtab.example');
+  await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  const refused = await fx.bda('post', email + '/draft/approve', { revision: 1 }).expect(409);
+  assert.match(refused.body.error, /preview/i);
+});
+
+test('review: erasing a contact also removes mail that names a contact record that no longer exists', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  const { email, doc, lead, path } = await pickedRecipient(fx, 'Merged Works', 'nadia@merged.example');
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due }).expect(201);
+  // As an earlier company merge left it: the person survives under another record.
+  const survivor = doc.contact_id + 1000;
+  fx.db.prepare('UPDATE lead_contacts SET id=? WHERE project_id=? AND lead_id=? AND id=?')
+    .run(survivor, fx.proj.id, lead.id, doc.contact_id);
+  await fx.admin('delete', path + '/contacts/' + survivor).expect(200);
+  assert.deepEqual(
+    fx.db.prepare('SELECT status,to_email FROM scheduled_emails WHERE project_id=? AND lead_id=?')
+      .get(fx.proj.id, lead.id),
+    { status: 'CANCELLED', to_email: '' },
+  );
+  assert.equal((await fx.bda('get', email + '/draft')).body.saved.document, null);
+});
+
+test('group approval needs the preview of every person, including later names and roles', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { email, path, doc, lead } = await pickedRecipient(fx, 'Preview Works', 'nadia@preview.example');
+  const contacts = [{ id: doc.contact_id, email: doc.to }];
+  for (const name of ['Ben', 'Clara']) {
+    const added = await fx.bda('post', path + '/contacts', {
+      name, role: 'Manager', email: name.toLowerCase() + '@preview.example',
+    }).expect(201);
+    const { id, email } = added.body.contact;
+    contacts.push({ id, email });
+  }
+  const group = { ...doc, contact_id: undefined, contacts };
+  await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
+  await fx.bda('put', email + '/draft', { ...group, revision: 0 }).expect(200);
+  const preview = async () => (await fx.bda('post', email + '/preview', group).expect(200)).body;
+  const check = (recipient_details?: string) =>
+    fx.bda('post', email + '/draft/approve', { revision: 1, recipient_details });
+  await check().expect(409);
+  await check((await fx.bda('post', email + '/preview', doc)).body.recipient_details).expect(409);
+  const original = await preview();
+  assert.match(original.recipient_details, /^[a-f0-9]{64}$/);
+  assert.equal(original.subject, 'Question for Nadia Haddad');
+  assert.equal(original.other_previews[0].preview_line, 'For Ben');
+  assert.equal(original.other_previews[1].subject, 'Question for Clara');
+  assert.match(original.other_previews[1].html, /Hello Clara/);
+  fx.db.prepare("UPDATE lead_contacts SET name='Ben Jones' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(fx.proj.id, lead.id, contacts[1].id);
+  await check(original.recipient_details).expect(409);
+  const renamed = await preview();
+  fx.db.prepare("UPDATE lead_contacts SET role='Owner' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(fx.proj.id, lead.id, contacts[2].id);
+  await check(renamed.recipient_details).expect(409);
+  await check((await preview()).recipient_details).expect(200);
+});
+
+test('group erasure respects shared first and later mailboxes and falls back for missing ids', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { email, path, doc, lead } = await pickedRecipient(fx, 'Shared Group', 'first@shared.example');
+  const add = (name: string, address: string) => Number(fx.db.prepare(
+    `INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by)
+     VALUES(?,?,?,?,'Buyer','purchasing',?,'','','',?,'QA')`,
+  ).run(fx.proj.id, lead.id, name, name, address, new Date().toISOString()).lastInsertRowid);
+  const second = 'second@shared.example';
+  const contacts = [{ id: doc.contact_id, email: doc.to }, { id: add('Ben', second), email: second }];
+  await fx.bda('put', email + '/draft', { ...doc, contact_id: undefined, contacts, revision: 0 }).expect(200);
+  for (const address of [doc.to, second]) {
+    await fx.admin('delete', path + '/contacts/' + add('Other', address)).expect(200);
+    assert.deepEqual((await fx.bda('get', email + '/draft')).body.saved.document.contacts, contacts);
+  }
+  const survivor = add('Merged', second);
+  fx.db.prepare('DELETE FROM lead_contacts WHERE project_id=? AND lead_id=? AND id=?')
+    .run(fx.proj.id, lead.id, contacts[1].id);
+  await fx.admin('delete', path + '/contacts/' + survivor).expect(200);
+  assert.equal((await fx.bda('get', email + '/draft')).body.saved.document, null);
 });
