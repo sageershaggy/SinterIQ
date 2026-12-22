@@ -29,8 +29,8 @@ function workerDir(t: TestContext) {
   const file = path.join(dir, claudeWorkerFile);
   return {
     file,
-    connect: (workers: number) =>
-      fs.writeFileSync(file, JSON.stringify({ port: 45678, token: 'c'.repeat(64), workers })),
+    connect: (workers: number, token = 'c'.repeat(64)) =>
+      fs.writeFileSync(file, JSON.stringify({ port: 45678, token, workers })),
   };
 }
 
@@ -71,10 +71,14 @@ async function lane(
   for (let i = 1; i <= count; i++)
     ids.push(await f.lead({ name: 'Works ' + i, website: 'https://works' + i + '.example.org' }));
   const selection = { scope: 'ids', lead_ids: ids };
-  const estimate = await f.post('qualification-jobs/estimate', { selection }).expect(200);
-  await f.post('qualification-jobs', { ...selection, confirmation_token: estimate.body.confirmation_token }).expect(201);
-  const status = () => f.db.prepare('SELECT status,done,failed,skipped FROM qualification_jobs WHERE project_id=1').get();
-  return { ...f, calls, status };
+  const start = async () => {
+    const estimate = await f.post('qualification-jobs/estimate', { selection }).expect(200);
+    await f.post('qualification-jobs', { ...selection, confirmation_token: estimate.body.confirmation_token }).expect(201);
+  };
+  await start();
+  const status = () => f.db.prepare(
+    'SELECT status,done,failed,skipped FROM qualification_jobs WHERE project_id=1 ORDER BY id DESC').get();
+  return { ...f, calls, status, start };
 }
 async function finish(f: { qualificationJobs: { drain(id: number): Promise<string> } }) {
   for (let pass = 0; pass < 40 && (await f.qualificationJobs.drain(1)) === 'wait'; pass++) await pause(45);
@@ -175,6 +179,34 @@ test('a signed-out computer cannot keep a job running for ever', async (t) => {
   }, 4);
   await finish(f);
   assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
+});
+
+test('a reconnected computer starts with a clean record', async (t) => {
+  const worker = workerDir(t);
+  worker.connect(1);
+  let broken = true;
+  const f = await lane(t, 3, async (engine) => {
+    if (engine !== 'claude' || broken) throw new AiUnavailable('signed_out');
+  });
+  await finish(f);
+  assert.equal((f.status() as { status: string }).status, 'STOPPED');
+  broken = false;
+  worker.connect(1, 'd'.repeat(64));
+  await f.start();
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 3, failed: 0, skipped: 0 });
+});
+
+test('a company given back after the only computer worker ran out of work is still checked', async (t) => {
+  workerDir(t).connect(1);
+  let returned = 0;
+  const f = await lane(t, 3, async (engine) => {
+    if (engine === 'claude') return;
+    await pause(60);
+    if (returned++ < 2) throw new AiUnavailable('quota_exhausted');
+  });
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 3, failed: 0, skipped: 0 });
 });
 
 test('workers waiting for a busy slot leave the server free', async (t) => {

@@ -267,8 +267,15 @@ export function createQualificationJobs(deps: {
   const { db } = deps;
   const autoRun = deps.autoRun !== false;
   // Shared by every worker on the owner's computer: one failed sign-in or limit affects them all.
-  const computer = { failures: 0, until: 0 };
-  const computerWorks = () => !!claudeBridge() && computer.failures < 6;
+  const computer = { failures: 0, until: 0, token: '' };
+  function connectedComputer() {
+    const here = claudeBridge();
+    // Every connection has its own token, so a new one starts with a clean record.
+    if (here && here.token !== computer.token)
+      Object.assign(computer, { failures: 0, until: 0, token: here.token });
+    return here;
+  }
+  const computerWorks = () => !!connectedComputer() && computer.failures < 6;
   /** Concurrent callers join the same project runner. */
   const inFlight = new Map<number, Promise<JobStep>>();
   /** Background loops per project, while autoRun is on. */
@@ -984,12 +991,12 @@ export function createQualificationJobs(deps: {
       while (!stopping && unclaimed()) {
         const current = jobById(job.id);
         if (!current || haltReason(current) || qualificationStopReason(db, projectId)) return;
-        const here = claudeBridge();
-        const ready = here && Date.now() >= computer.until;
-        if (ready && index < here.workers && !(await run('claude'))) continue;
+        const here = connectedComputer();
+        const usable = () => !!here && index < here.workers && Date.now() >= computer.until;
+        if (usable() && !(await run('claude'))) continue;
         // Nobody is working on this job now: end the pass, so its state is reviewed and agy and
         // Codex can take what was given back.
-        if (!others && !active.size && !(here && Date.now() >= computer.until)) {
+        if (!others && !active.size && !usable()) {
           wait = true;
           return;
         }
