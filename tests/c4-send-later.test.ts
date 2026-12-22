@@ -471,6 +471,134 @@ test('send later re-checks every gate at send time and turns blocked sends into 
 });
 
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
+
+async function pickedRecipient(fx: Fixture, company: string, to: string) {
+  const lead = await fx.createQualifiedLead(company);
+  const path = `/projects/${fx.proj.id}/leads/${lead.id}`;
+  const added = await fx
+    .bda('post', path + '/contacts', {
+      name: 'Nadia Haddad',
+      role: 'Director',
+      email: to,
+    })
+    .expect(201);
+  const doc = {
+    to,
+    contact_id: added.body.contact.id as number,
+    subject: 'Question for {{contact_name|the team}}',
+    preview_text: 'For {{contact_first_name|you}}',
+    html: '<p>Hello {{contact_first_name|there}}, are you the {{contact_role|right person}}?</p>',
+  };
+  return { lead, path, doc, email: path + '/email' };
+}
+
+test('picked contact fills preview and immediate send, including a restored draft', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { composerMessage } = await import('../shared/email');
+  const { email, doc, lead } = await pickedRecipient(fx, 'Picker Works', 'nadia@picker.example');
+  const draft = await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  const restored = draft.body.document;
+  assert.equal(restored.contact_id, doc.contact_id);
+  const preview = await fx.bda('post', email + '/preview', restored).expect(200);
+  assert.match(preview.body.html, /Hello Nadia, are you the Director/);
+  assert.doesNotMatch(preview.body.html, /Alex/);
+  const typed = await fx
+    .bda('post', email + '/preview', {
+      ...doc,
+      contact_id: undefined,
+      to: doc.to.toUpperCase(),
+    })
+    .expect(200);
+  assert.match(typed.body.text, /Hello Nadia/);
+  const message = composerMessage(restored, [], false);
+  assert.equal(message.contact_id, doc.contact_id);
+  await fx.bda('post', email, message).expect(201);
+  assert.equal(fx.sent[0].subject, 'Question for Nadia Haddad');
+  assert.match(fx.sent[0].text, /Hello Nadia, are you the Director/);
+  const unknown = { ...doc, contact_id: undefined, to: 'new@picker.example' };
+  const fallback = await fx.bda('post', email + '/preview', unknown).expect(200);
+  assert.match(fallback.body.text, /Hello there, are you the right person/);
+  assert.doesNotMatch(fallback.body.html, /Alex|Nadia/);
+  await fx.bda('post', email, unknown).expect(201);
+  assert.equal(fx.sent[1].subject, 'Question for the team');
+  assert.match(fx.sent[1].text, /Hello there/);
+  const missing = await fx
+    .bda('post', email + '/preview', {
+      ...unknown,
+      html: '<p>Hello {{contact_name}}</p>',
+    })
+    .expect(200);
+  assert.deepEqual(missing.body.missing_merge_fields, ['contact_name']);
+  await fx.bda('post', email, { ...doc, to: lead.contact_email }).expect(400);
+  assert.equal(fx.sent.length, 2);
+});
+
+test('a picked contact must match both the company and address on every route', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { email, doc, lead } = await pickedRecipient(fx, 'First Works', 'nadia@first.example');
+  const other = await fx.createQualifiedLead('Second Works');
+  const otherEmail = `/projects/${fx.proj.id}/leads/${other.id}/email`;
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  for (const url of [email, otherEmail]) {
+    const invalid = url === email ? { ...doc, to: lead.contact_email } : doc;
+    await fx.bda('post', url + '/preview', invalid).expect(400);
+    await fx.bda('put', url + '/draft', { ...invalid, revision: 0 }).expect(400);
+    await fx.bda('post', url, invalid).expect(400);
+    await fx.bda('post', url + '/schedule', { ...invalid, scheduled_for: due }).expect(400);
+  }
+  assert.equal(fx.sent.length, 0);
+});
+
+test('Outbox keeps the picked person across edits and rechecks their address on delivery', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  for (const name of ['Sent', 'Stale']) {
+    const { email, doc, lead } = await pickedRecipient(
+      fx,
+      name + ' Works',
+      name.toLowerCase() + '@works.example',
+    );
+    // A second person with this address makes an address-only lookup insufficient.
+    fx.db
+      .prepare(`UPDATE leads SET contact_email=? WHERE project_id=? AND id=?`)
+      .run(doc.to, fx.proj.id, lead.id);
+    const scheduled = await fx
+      .bda('post', email + '/schedule', { ...doc, scheduled_for: due })
+      .expect(201);
+    const id = scheduled.body.id;
+    await fx.bda('put', `/projects/${fx.proj.id}/outbox/${id}`, { to: doc.to }).expect(200);
+    assert.equal(
+      fx.db
+        .prepare('SELECT contact_id FROM scheduled_emails WHERE project_id=? AND id=?')
+        .pluck()
+        .get(fx.proj.id, id),
+      doc.contact_id,
+    );
+    if (name === 'Stale') {
+      fx.db
+        .prepare(
+          "UPDATE lead_contacts SET email='changed@works.example' WHERE project_id=? AND lead_id=? AND id=?",
+        )
+        .run(fx.proj.id, lead.id, doc.contact_id);
+    }
+  }
+  await fx.sendLater.tick(due);
+  assert.equal(fx.sent.length, 1);
+  assert.equal(fx.sent[0].to, 'sent@works.example');
+  assert.equal(fx.sent[0].subject, 'Question for Nadia Haddad');
+  assert.match(fx.sent[0].text, /Hello Nadia, are you the Director/);
+  assert.equal(
+    fx.db
+      .prepare('SELECT status FROM scheduled_emails WHERE project_id=? AND to_email=?')
+      .pluck()
+      .get(fx.proj.id, 'stale@works.example'),
+    'BLOCKED',
+  );
+});
+
 async function queued(fx: Fixture, name: string) {
   const lead = await fx.createQualifiedLead(name);
   const base = `/projects/${fx.proj.id}`;

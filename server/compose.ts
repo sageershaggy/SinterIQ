@@ -63,6 +63,7 @@ import {
   type EmailNode,
 } from '../shared/email-html';
 import type { EmailDraftDocument } from '../shared/email';
+import { emailRecipient, pickedContact } from './email-recipient';
 import type { Lead, Project, User } from '../shared/types';
 
 /**
@@ -75,6 +76,7 @@ const sendSchema = z
     video_id: z.number().int().positive().optional(),
     reply_to_message_id: z.number().int().positive().optional(),
     to: requiredText(200),
+    contact_id: z.number().int().positive().optional(),
     subject: requiredText(200).min(3),
     preview_text: text(200).default(''),
     // A rich-text body, a block document from the earlier editor, or a plain note.
@@ -483,7 +485,8 @@ export function installCompose(
     });
     const config = picked.config;
     const sender = config.from_name || req.user.name;
-    const context = mergeContext(db, lead, sender);
+    const recipient = emailRecipient(db, lead, to, input.contact_id);
+    const context = mergeContext(db, lead, sender, recipient);
     // The subject carries merge fields too. A template subject is the most visible place
     // an unresolved {{company}} would surface, so it is merged like the body.
     const mergedSubject = applyMerge(input.subject.replace(/[\r\n]+/g, ' ').trim(), context);
@@ -685,6 +688,8 @@ export function installCompose(
             );
           getProject(db, project.id, account);
           const current = getLead(db, project, lead.id);
+          if (recipient.contact_id)
+            pickedContact(db, project.id, lead.id, recipient.contact_id, to);
           video?.verify(current, account);
           if (current.revision !== lead.revision)
             throw new HttpError(409, 'Lead details changed. Review the message again.');
@@ -723,6 +728,7 @@ export function installCompose(
     const input = z
       .object({
         to: text(320).optional(),
+        contact_id: z.number().int().positive().optional(),
         reply_to_message_id: z.number().int().positive().optional(),
         subject: text(200).default(''),
         preview_text: text(200).default(''),
@@ -744,23 +750,18 @@ export function installCompose(
       pinnedMailboxId: reply?.mailbox_id ?? undefined,
       nowMs: clock(),
     });
-    const context = mergeContext(db, lead, config.from_name || req.user.name);
+    const to = input.to ?? lead.contact_email;
+    const recipient = emailRecipient(db, lead, to, input.contact_id);
+    const context = mergeContext(db, lead, config.from_name || req.user.name, recipient);
     const subject = applyMerge(input.subject, context);
     const mergedPreviewText = input.preview_text
       ? applyMerge(input.preview_text, context).merged
       : '';
     const firstEmail = isFirstEmail(db, project.id, lead.id);
-    const address = (input.to ?? lead.contact_email).trim().toLowerCase();
-    const known =
-      address === lead.contact_email.trim().toLowerCase() ||
-      db
-        .prepare(
-          'SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=?',
-        )
-        .get(project.id, lead.id, address);
+    const address = to.trim().toLowerCase();
     const recipient_has_sent = !!(
       address &&
-      known &&
+      recipient.saved &&
       db
         .prepare(
           "SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1",

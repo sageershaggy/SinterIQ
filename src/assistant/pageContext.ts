@@ -1,4 +1,4 @@
-import type { readRoute, View } from '../navigation';
+import { readRoute, type View } from '../navigation';
 
 export interface PageContext {
   view: View;
@@ -13,6 +13,25 @@ export function pageContext(
   const { view, leadId } = route;
   if (view === 'projects' || view === 'settings' || view === 'welcome') return null;
   return { view, project_id: activeProjectId, company_id: leadId };
+}
+
+export function chatDestination(hash: string, current: PageContext): PageContext | null {
+  const route = readRoute(hash);
+  if (route.projectId !== current.project_id || route.leadId === current.company_id) return null;
+  return pageContext(route, current.project_id);
+}
+
+export function consumeChatLink(
+  link: { current: PageContext | null } | undefined,
+  next: PageContext,
+) {
+  const target = link?.current;
+  if (link) link.current = null;
+  return (
+    target?.project_id === next.project_id &&
+    target.view === next.view &&
+    target.company_id === next.company_id
+  );
 }
 
 type Kept = { author?: string; action?: { status: string } | null };

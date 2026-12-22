@@ -6,6 +6,7 @@ import { HttpError } from './validation';
 
 type Message = {
   to: string;
+  contact_id?: number | null;
   subject: string;
   preview_text?: string;
   html?: string;
@@ -38,6 +39,8 @@ export function snapshot(doc: Message) {
       doc.template_id ?? null,
       doc.template_revision ?? null,
       doc.reply_to_message_id ?? null,
+      // Preserve existing approval hashes for messages without a picked contact.
+      ...(doc.contact_id == null ? [] : [doc.contact_id]),
     ]),
   );
 }

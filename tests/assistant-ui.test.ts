@@ -16,7 +16,7 @@ import {
   type StreamEvent,
 } from '../src/api';
 import { readRoute } from '../src/navigation';
-import { keepsConversation, pageContext, requestKey } from '../src/assistant/pageContext';
+import { chatDestination, consumeChatLink, keepsConversation, pageContext, requestKey } from '../src/assistant/pageContext';
 import { DayBriefView } from '../src/assistant/DayBriefView';
 import { Answer } from '../src/assistant/Answer';
 import { BriefButton, BriefLauncher } from '../src/assistant/CompanyBrief';
@@ -32,6 +32,7 @@ import {
   suggestions,
   TOOL_LABELS,
   toolStepLabel,
+  updateCard,
   type LiveTurn,
 } from '../src/assistant/Chat';
 import { ThreadList } from '../src/assistant/ThreadList';
@@ -120,7 +121,55 @@ test('moving to another record keeps the conversation when a card is open or a c
   const chat = source('assistant/Chat');
   assert.doesNotMatch(chat, /<Conversation key=\{page\.context\.company_id\}/);
   assert.match(chat, /keepsConversation\(/);
-  assert.match(source('assistant/AssistantPanel'), /fromChat\.current = true/);
+});
+
+test('only a chat link to the next company and view keeps a thread, once', () => {
+  const context = (hash: string) => pageContext(readRoute(hash), 2)!;
+  const company = context('#projects/2/leads/7/profile');
+  const list = context('#projects/2/leads');
+  const next = context('#projects/2/leads/8/profile');
+  for (const target of [
+    chatDestination('#projects/2/leads/7/calls', company),
+    chatDestination('#projects/2/leads?stage=NEW', list),
+    chatDestination('#projects/2/leads/9/profile', company),
+    chatDestination('#projects/2/review/8/profile', company),
+  ]) {
+    const link = { current: target };
+    assert.equal(keepsConversation([], consumeChatLink(link, next)), false);
+    assert.equal(link.current, null);
+  }
+  const link = { current: chatDestination('#projects/2/leads/8/profile', company) };
+  assert.equal(keepsConversation([], consumeChatLink(link, next)), true);
+  assert.equal(keepsConversation([], consumeChatLink(link, company)), false);
+});
+
+test('navigating to another company retains a pending card only until confirm or cancel', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('/brief')) return Response.json({ top: [] });
+    return Response.json({
+      action: { ...proposal, status: url.endsWith('/confirm') ? 'done' : 'cancelled' },
+    });
+  });
+  for (const command of ['confirm', 'cancel'] as const) {
+    let history: Parameters<typeof updateCard>[0] = {
+      messages: [{ author: 'assistant', action: proposal, content: '', links: [] }],
+      next_before: null,
+    };
+    assert.equal(keepsConversation(history.messages, false), true);
+    await saveAction(
+      base,
+      { action: proposal },
+      command,
+      undefined,
+      new AbortController().signal,
+      idle,
+      idle,
+      (saved) => {
+        history = updateCard(history, saved);
+      },
+    );
+    assert.equal(keepsConversation(history.messages, false), false);
+  }
 });
 
 test('Settings, Projects and Welcome have no assistant context', () => {

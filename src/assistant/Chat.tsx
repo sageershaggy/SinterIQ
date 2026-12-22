@@ -1,5 +1,5 @@
 import { TipButton } from '../ui/InfoTip';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeedbackButtons } from '../AssistantQuality';
 import { assistantAccessDenied } from '../../shared/project-ai';
 import { api, ApiError, StreamError, streamPost, type StreamEvent } from '../api';
@@ -8,7 +8,7 @@ import { Answer } from './Answer';
 import type { BriefRequest } from './CompanyBrief';
 import { ActionCard, type Action } from './ActionCard';
 import { ThreadList, type Threads } from './ThreadList';
-import { keepsConversation, requestKey, type PageContext } from './pageContext';
+import { consumeChatLink, keepsConversation, requestKey, type PageContext } from './pageContext';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
 export type AssistantStatusReason =
@@ -42,6 +42,15 @@ interface Message {
 interface History {
   messages: Message[];
   next_before: number | null;
+}
+
+export function updateCard(history: History, action: Action): History {
+  return {
+    ...history,
+    messages: history.messages.map((message) =>
+      message.action?.id === action.id ? { ...message, action } : message,
+    ),
+  };
 }
 interface Draft {
   draft: string;
@@ -462,7 +471,7 @@ interface Page {
   sales?: boolean;
   onChanged: () => void;
   children: ReactNode;
-  fromChat?: { current: boolean };
+  fromChat?: { current: PageContext | null };
 }
 
 function Conversation({
@@ -516,7 +525,11 @@ function Conversation({
     if (!signal.aborted) setBusy(null);
   }
 
-  function show(id: string | null, page: History) {
+  const onAction = useCallback((action: Action) => {
+    setHistory((current) => updateCard(current, action));
+  }, []);
+
+  function show(id: string | null, page: History | ((current: History) => History)) {
     setChanges(null);
     setThreadId(id);
     setHistory(page);
@@ -545,7 +558,6 @@ function Conversation({
     const controller = new AbortController();
     pending.current = controller;
     const { signal } = controller;
-    const previous = request ? { messages: [], next_before: null } : history;
     setChanges(null);
     setList(null);
     setBusy('sending');
@@ -561,7 +573,10 @@ function Conversation({
 
     const commit = ({ thread_id, message }: { thread_id: string; message: Message }) => {
       const person: Message = { author: 'person', content: text, links: [] };
-      show(thread_id, { ...previous, messages: [...previous.messages, person, message] });
+      show(thread_id, (current) => ({
+        next_before: request ? null : current.next_before,
+        messages: [...(request ? [] : current.messages), person, message],
+      }));
       if (!request) setDraft('');
     };
 
@@ -638,10 +653,10 @@ function Conversation({
   function read(id: string, before?: number) {
     const query = before ? '?before=' + before : '';
     void run<History>(`/threads/${id}${query}`, {}, (page) => {
-      show(id, {
+      show(id, (current) => ({
         next_before: page.next_before,
-        messages: before ? [...page.messages, ...history.messages] : page.messages,
-      });
+        messages: before ? [...page.messages, ...current.messages] : page.messages,
+      }));
     });
   }
 
@@ -710,7 +725,7 @@ function Conversation({
           <section aria-label="Proposed changes">
             {!changes.actions.length && <p>No proposed changes yet.</p>}
             {changes.actions.map((action) => (
-              <ActionCard key={action.id} action={action} base={base} onChanged={onChanged} />
+              <ActionCard key={action.id} action={action} base={base} onChanged={onChanged} onAction={onAction} />
             ))}
             {changes.next_before && (
               <button
@@ -755,7 +770,7 @@ function Conversation({
                   )}
                   {message.action &&
                     (canAssign || message.action.change || message.action.company) && (
-                      <ActionCard action={message.action} base={base} onChanged={onChanged} />
+                      <ActionCard action={message.action} base={base} onChanged={onChanged} onAction={onAction} />
                     )}
                 </div>
               ),
@@ -874,8 +889,7 @@ export function Chat({
     const before = seen.current;
     seen.current = page.context;
     if (before.company_id === company_id && before.view === view) return;
-    const fromChat = !!page.fromChat?.current;
-    if (page.fromChat) page.fromChat.current = false;
+    const fromChat = consumeChatLink(page.fromChat, page.context);
     if (before.company_id !== company_id && !keepsConversation(shown.current, fromChat))
       setConversation((n) => n + 1);
   }, [company_id, view]);

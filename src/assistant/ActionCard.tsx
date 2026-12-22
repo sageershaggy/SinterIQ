@@ -42,6 +42,7 @@ export async function saveAction(
   signal: AbortSignal,
   update: (state: CardState) => void,
   onChanged: () => void,
+  onAction?: (action: Action) => void,
 ) {
   const { action, blocked } = state;
   const person = chosenPerson(action, selected);
@@ -68,6 +69,7 @@ export async function saveAction(
     return;
   }
   if (!signal.aborted) update({ action: saved });
+  onAction?.(saved);
   // Cancel can also return an assignment already confirmed in another tab.
   if (saved.status !== 'done' && saved.status !== 'undone') return;
   // The change is made even if the person closed the panel, so the page still refreshes.
@@ -82,20 +84,19 @@ export async function saveAction(
   }
 }
 
-export function ActionCard(props: { action: Action; base: string; onChanged: () => void }) {
+export interface CardProps {
+  action: Action;
+  base: string;
+  onChanged: () => void;
+  onAction?: (action: Action) => void;
+}
+
+export function ActionCard(props: CardProps) {
   if (props.action.company) return <FindCompaniesCard {...props} />;
   return props.action.change ? <ChangeCard {...props} /> : <AssignmentCard {...props} />;
 }
 
-function AssignmentCard({
-  action,
-  base,
-  onChanged,
-}: {
-  action: Action;
-  base: string;
-  onChanged: () => void;
-}) {
+function AssignmentCard({ action, base, onChanged, onAction }: CardProps) {
   const [selected, choose] = useState<number>();
   const [result, update] = useState<CardState>();
   const pending = useRef<AbortController | null>(null);
@@ -117,7 +118,7 @@ function AssignmentCard({
     const controller = new AbortController();
     pending.current = controller;
     update({ ...state, saving: true, error: undefined });
-    void saveAction(base, state, command, selected, controller.signal, update, onChanged);
+    void saveAction(base, state, command, selected, controller.signal, update, onChanged, onAction);
   }
 
   return (
