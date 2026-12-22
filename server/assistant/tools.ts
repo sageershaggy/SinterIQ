@@ -1033,7 +1033,8 @@ const tools = {
     'Prepare a draft campaign in a workspace lane. No audience, launch or spend. Omit brand and channel for workspace defaults.',
     z.strictObject({
       name: z.string().trim().min(1).max(120),
-      lane: z.string().trim().min(1).max(40),
+      // A masked name can be longer than the 40 characters of a real lane.
+      lane: z.string().trim().min(1).max(200),
       channel: z.string().trim().min(1).max(40).optional(),
       brand_id: z.int().positive().optional(),
     }),
@@ -1042,9 +1043,8 @@ const tools = {
       const { clean } = textMask(ctx.db);
       const lanes = readLanes(ctx.db);
       const shown = lanes.filter((lane) => clean(lane) === args.lane);
-      const lane = lanes.includes(args.lane) ? args.lane : shown[0];
-      if (!lane || (lane !== args.lane && shown.length > 1))
-        return refuse('Ask the person which workspace lane to use.');
+      const lane = shown[0] ?? lanes.find((lane) => lane === args.lane);
+      if (!lane || shown.length > 1) return refuse('Ask the person which workspace lane to use.');
       return proposal(ctx, { kind: 'campaign_draft', ...args, lane });
     },
     ['admin'],
@@ -1242,11 +1242,7 @@ export function runTool(
   const output = tools[name as keyof typeof tools].execute(ctx, args);
   const { plan } = output;
   if (!plan) return output;
-  const request = 'request' in plan ? plan.request : undefined;
-  const confirm_sentence = confirmSentence(
-    plan.kind,
-    request?.kind === 'campaign' ? request.status : undefined,
-  );
+  const confirm_sentence = confirmSentence(plan) ?? undefined;
   return {
     ...output,
     content: JSON.stringify({ ...JSON.parse(output.content), confirm_sentence }),

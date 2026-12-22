@@ -37,9 +37,24 @@ const actions: Record<Plan['kind'], string> = {
   decline: 'log this as not interested',
 };
 
-/** Names what the waiting card really does, so an answer cannot ask people to confirm something else. */
-export function confirmSentence(kind: Plan['kind'], campaignStatus?: string) {
-  const action =
-    kind === 'campaign' && campaignStatus === 'LIVE' ? 'resume this campaign' : actions[kind];
+type Card = {
+  kind: Plan['kind'];
+  request?: { kind: string; status?: string; enrollment_id?: number };
+  rows?: { skip?: string }[];
+};
+
+/**
+ * Names what the waiting card really does, so an answer cannot ask people to confirm something
+ * else. Null when every row is skipped: the card then has nothing to confirm.
+ */
+export function confirmSentence({ kind, request, rows }: Card): string | null {
+  const count = rows?.filter((row) => !row.skip).length ?? 1;
+  if (!count) return null;
+  let action = actions[kind];
+  if (kind === 'campaign' && request?.status === 'LIVE') action = 'resume this campaign';
+  if (kind === 'task_update' && count > 1) action = 'update these tasks';
+  if (kind === 'email_send' && count > 1) action = 'schedule these emails';
+  if ((kind === 'sequence_pause' || kind === 'sequence_resume') && request?.enrollment_id)
+    action += ' for this company only';
   return `Press Confirm to ${action}.`;
 }

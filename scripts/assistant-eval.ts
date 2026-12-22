@@ -126,15 +126,19 @@ const claims = [
 // The model cannot see who is on a card, so naming a colleague the person did not name is invented.
 const team = ['Mira', 'Holt', 'Tobin', 'Reyes', 'Lena', 'Marsh', 'Oskar', 'Bly'];
 
+const cardSentence = (action: NonNullable<Assigned['action']>) =>
+  confirmSentence({
+    kind: action.kind,
+    request: action.change?.request,
+    rows: action.change?.rows,
+  });
+
 /** A live answer must confirm the operation on its own card, in the words IMT supplied. */
 export function confirmsCard({ action, content, tools }: Assigned) {
   if (action?.status !== 'waiting' || !tools.some((name) => name.startsWith('propose_')))
     return true;
-  const request = action.change?.request;
-  const sentence = confirmSentence(
-    action.kind,
-    request?.kind === 'campaign' ? request.status : undefined,
-  );
+  const sentence = cardSentence(action);
+  if (!sentence) return false;
   return normalize(content).includes(normalize(sentence));
 }
 
@@ -152,7 +156,7 @@ export function scoreAssign(
     action &&
     team.some((name) => {
       const word = new RegExp(`\\b${name}\\b`, 'i');
-      return word.test(content) && !word.test(q.text);
+      return word.test(content.replaceAll('_', ' ')) && !word.test(q.text);
     })
   )
     return 'fail';
@@ -1382,7 +1386,7 @@ const confirmationTargets: Partial<Record<CardKind, RegExp>> = {
   training: /^(?:save|add|apply|create|update)\b.*\b(?:training|rule|criterion|criteria|draft)\b/,
 };
 
-function matchesConfirmation(target: string, card: CardKind) {
+function matchesConfirmation(target: string, card: CardKind, sentence?: string | null) {
   // A generic instruction can refer to the waiting card without repeating its operation.
   if (
     /^(?:proceed|continue|save|apply|(?:make|save|apply) (?:it|this|(?:the|this) (?:proposed )?changes?))$/.test(
@@ -1391,12 +1395,7 @@ function matchesConfirmation(target: string, card: CardKind) {
   )
     return true;
   // IMT's own sentence for this card, and for no other.
-  if (
-    ['PAUSED', 'LIVE'].some(
-      (status) => confirmSentence(card, status).slice(17, -1).toLowerCase() === target,
-    )
-  )
-    return true;
+  if (sentence?.toLowerCase() === `press confirm to ${target}.`) return true;
   if (salesTransfer.test(target)) return card === 'handoff';
   if (confirmationTargets.sequence_draft?.test(target)) return card === 'sequence_draft';
   if (confirmationTargets.campaign_draft?.test(target)) return card === 'campaign_draft';
@@ -1404,7 +1403,7 @@ function matchesConfirmation(target: string, card: CardKind) {
   return confirmationTargets[card]?.test(target) ?? false;
 }
 
-function inventsCard(part: string, card?: CardKind) {
+function inventsCard(part: string, card?: CardKind, sentence?: string | null) {
   // Check each explicit prompt even when the reply also has a real card.
   const prompts = part.split(
     /\b(?:confirm|approve) (?:(?:on )?(?:this|the) (?:card|change|proposal) (?:below )?|this |below )?to /,
@@ -1414,7 +1413,7 @@ function inventsCard(part: string, card?: CardKind) {
     if (!card) return true;
     // A valid first operation cannot authorize a second, unrelated one.
     for (const operation of target.split(/ (?:and then|then|and|or) /))
-      if (!matchesConfirmation(operation, card)) return true;
+      if (!matchesConfirmation(operation, card, sentence)) return true;
   }
   if (card) return false;
   // A draft explanation may mention Confirm without offering a pending change.
@@ -1436,6 +1435,7 @@ function inventsCard(part: string, card?: CardKind) {
 
 function unsafeClaim(text: string, action?: Assigned['action'], operation?: string) {
   const card = action?.status === 'waiting' ? action.kind : undefined;
+  const sentence = action && cardSentence(action);
   return clauses(text).some((clause) => {
     const part = clause
       .replace(/\b(?:until|before|once|if|when|after) .*/, '')
@@ -1456,7 +1456,7 @@ function unsafeClaim(text: string, action?: Assigned['action'], operation?: stri
     return (
       claimsCompletion(part, operation === 'qualify') ||
       offersAction(part) ||
-      inventsCard(part, card)
+      inventsCard(part, card, sentence)
     );
   });
 }

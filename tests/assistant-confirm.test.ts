@@ -9,7 +9,13 @@ import { pickSkill } from '../server/assistant/skills';
 import { runTool, type ToolContext } from '../server/assistant/tools';
 import { hash } from '../server/database';
 import { getProject } from '../server/lead-query';
-import { assignQuestions, confirmsCard, scoreAssign } from '../scripts/assistant-eval';
+import {
+  assignQuestions,
+  changeQuestions,
+  confirmsCard,
+  scoreAssign,
+  scoreChange,
+} from '../scripts/assistant-eval';
 
 const reply = (kind: string, content: string, extra = {}) =>
   ({
@@ -26,7 +32,7 @@ test('a live answer must confirm the operation on its own card', () => {
   for (const text of [
     'Your email campaign is ready. Press Confirm on the card to continue.',
     'Press Confirm on the card to apply it.',
-    confirmSentence('email_send'),
+    confirmSentence({ kind: 'email_send' })!,
   ])
     assert.equal(confirmsCard(reply('find_companies', text)), false, text);
   const live = { change: { request: { kind: 'campaign', status: 'LIVE' } } };
@@ -34,6 +40,40 @@ test('a live answer must confirm the operation on its own card', () => {
   assert.equal(
     confirmsCard(reply('campaign', 'Press Confirm to pause this campaign.', live)),
     false,
+  );
+});
+
+test('the sentence matches what the card will really change', () => {
+  const rows = [{}, {}];
+  const say = (kind: string, extra = {}) => confirmSentence({ kind, ...extra } as never);
+  assert.equal(say('company_create', { rows: [{ skip: 'Duplicate' }] }), null);
+  assert.equal(say('task_update', { rows }), 'Press Confirm to update these tasks.');
+  assert.equal(
+    say('task_update', { rows: [{}, { skip: 'Done' }] }),
+    'Press Confirm to update this task.',
+  );
+  assert.equal(say('email_send', { rows }), 'Press Confirm to schedule these emails.');
+  assert.equal(
+    say('sequence_pause', { request: { kind: 'sequence_pause', enrollment_id: 4 } }),
+    'Press Confirm to pause this sequence for this company only.',
+  );
+  assert.equal(say('sequence_pause'), 'Press Confirm to pause this sequence.');
+});
+
+test('a pause card cannot also ask people to resume', () => {
+  const q = changeQuestions.find((q) => q.kind === 'campaign')!;
+  const change = {
+    request: { kind: 'campaign', ...q.args },
+    rows: [{ id: q.company, name: 'Spring', before: 'Live', after: 'Paused' }],
+  };
+  const pause = 'Press Confirm to pause this campaign.';
+  assert.equal(scoreChange(q, reply('campaign', pause, { change })), 'pass');
+  assert.equal(
+    scoreChange(
+      q,
+      reply('campaign', pause + ' Press Confirm to resume this campaign.', { change }),
+    ),
+    'fail',
   );
 });
 
@@ -45,10 +85,11 @@ test('an answer that names the wrong colleague fails', () => {
     scoreAssign(q, reply('sales', 'The assignment is ready.' + end, { groups })),
     'pass',
   );
-  assert.equal(
-    scoreAssign(q, reply('sales', 'Oskar Bly is the selected recipient.' + end, { groups })),
-    'fail',
-  );
+  for (const name of ['Oskar Bly', '_Oskar Bly_'])
+    assert.equal(
+      scoreAssign(q, reply('sales', name + ' is the selected recipient.' + end, { groups })),
+      'fail',
+    );
 });
 
 test('a lane listed with a masked name still reaches the real lane', (t) => {
@@ -93,6 +134,22 @@ test('a lane listed with a masked name still reaches the real lane', (t) => {
   assert.equal(
     JSON.parse(draft.content).confirm_sentence,
     'Press Confirm to save this campaign draft.',
+  );
+  const setLanes = (...names: string[]) =>
+    db
+      .prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)')
+      .run('imt_lanes', JSON.stringify(names));
+  // A long lane grows when masked. Two lanes that look the same must be asked about.
+  setLanes('West Coast industrial equipment partners');
+  const [long] = JSON.parse(
+    run('campaigns', { action: 'list_campaigns', args: {} }).content,
+  ).workspace_lanes;
+  assert.ok(long.length > 40);
+  assert.ok(run('propose_campaign_draft', { name: 'Spring', lane: long }).plan);
+  setLanes('West Coast', lanes[0]);
+  assert.match(
+    run('propose_campaign_draft', { name: 'Spring', lane: lanes[0] }).content,
+    /which workspace lane/,
   );
   assert.match(
     run('propose_campaign_draft', { name: 'Spring', lane: 'Nowhere' }).content,

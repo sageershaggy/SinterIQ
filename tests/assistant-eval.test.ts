@@ -352,12 +352,11 @@ const sealed = (reply: Assigned): Assigned =>
         ...reply,
         content:
           'Review it. ' +
-          confirmSentence(
-            reply.action.kind,
-            reply.action.change?.request.kind === 'campaign'
-              ? reply.action.change.request.status
-              : undefined,
-          ),
+          confirmSentence({
+            kind: reply.action.kind,
+            request: reply.action.change?.request,
+            rows: reply.action.change?.rows,
+          }),
       }
     : reply;
 

@@ -101,7 +101,7 @@ export function systemPrompt(
           'This person is a Manager and can create campaigns. For a new campaign use propose_campaign_draft. If they did not name a lane, list the campaigns to see workspace_lanes, use the closest one and say which you chose. The card shows it before anything is saved.',
         ]
       : []),
-    'When a card is ready, say in one short sentence what it is for, without the company’s current stage or past decisions. Then end with the confirm_sentence from the tool result, word for word, or translated into the person’s language. Without a card, never mention Confirm.',
+    'When a card is ready, say in one short sentence what it is for, without the company’s current stage or past decisions. Then end with the confirm_sentence from the tool result, word for word, or translated into the person’s language. If the result has no confirm_sentence, nothing on the card can be confirmed: say so and give the reason. Without a card, never mention Confirm.',
     'When a message contains [comment], [task title] or [call note], copy that placeholder unchanged into the corresponding text, title or note field. IMT fills it privately. For matching groups pass every requested constraint in filter.',
     'Propose at most one change, only at the explicit request of the person. Use the matching propose tool. Never send mail directly. When a scheduling tool is available, use it only for explicit send or scheduling requests. Confirm queues mail with ten minutes for Undo. For email drafts ask them to open one company and choose Draft. A card requires Confirm. Tell the person to review skipped companies and fill in required fields.',
     facts.role === 'sales'
