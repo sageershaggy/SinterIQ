@@ -65,3 +65,20 @@ export interface AssignRuleApplyResult {
   by_person: Array<{ account_id: number; name: string; count: number }>;
   left_unassigned: number;
 }
+
+export interface DailyShareSettings {
+  enabled: boolean;
+  daily_limit: number;
+  account_ids: number[];
+  country: string;
+}
+
+export interface DailyShareStatus {
+  settings: DailyShareSettings;
+  people: Array<{ id: number; name: string }>;
+  today: Array<{ id: number; name: string; count: number }>;
+  total: number;
+  ready: { qualified: number; review: number };
+  time_zone: string;
+  next: 'off' | 'today' | 'tomorrow' | 'top_up' | 'archived';
+}

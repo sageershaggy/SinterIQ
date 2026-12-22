@@ -237,6 +237,8 @@ export const actionHelp = {
   'assign_rules.save': 'Save this assignment rule’s conditions and target.',
   'assign_rules.move': 'Move this rule up or down. The first matching rule wins.',
   'assign_rules.delete': 'Delete this assignment rule from the project.',
+  'assign_rules.save_daily': 'Save the daily total, BDAs and country. Changes keep today’s count.',
+  'assign_rules.run_daily': 'Confirm an early hand-out or top up today’s share. The same daily limit applies.',
   'website_forms.new': 'Create a new signed HTML inquiry form for your website.',
   'website_forms.save': 'Update this form’s campaign, allowed websites and submission limits.',
   'website_forms.snippet': 'Open the ready-to-paste HTML form snippet and signed submission URL.',

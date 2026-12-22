@@ -10,6 +10,8 @@ export const exportedTables: Readonly<Record<string, string>> = {
   api_usage_events: 'id,month,provider,action,project_id,units,actor,detail,created_at',
   assignment_rules:
     'id,project_id,name,position,enabled,conditions_json,target_type,target_account_id,target_account_ids_json,created_by,created_at,updated_at',
+  daily_shares: 'project_id,enabled,daily_limit,account_ids_json,country',
+  daily_share_assignments: 'project_id,day,lead_id,account_id',
   audit_events: 'id,project_id,actor,action,detail,created_at,account_id',
   brands:
     'id,name,services_json,colour,sort_order,archived_at,created_by,created_at,updated_at,voice_kit_json',

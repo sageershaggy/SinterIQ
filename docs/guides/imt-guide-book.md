@@ -179,6 +179,12 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 
 ### Lead flow: Assignment rules, Duplicates, Inquiries, and Website forms
 
+**Daily share** is off by default. In **More → Assignment rules**, a Manager can choose project BDAs, enter a daily total from 1 to 1,000 and optionally limit it to one country. Select **Enable daily share** and **Save daily share**. For 100 companies and two BDAs, each gets 50 if enough are ready. The extra company goes to the person with fewer open companies.
+
+At 08:00 workspace time, IMT starts with unassigned New companies that have a current check. It takes Qualified first, then Needs review, highest score first within each group. It skips archived companies, outreach holds and Not a fit. Incoming rules still run first, so leave companies unassigned on import to use Daily share.
+
+The panel shows today’s counts, ready companies and the next run. Confirm **Give out today's share now** to start early. IMT checks every minute from 08:00 until the total is reached or the day ends. Edits keep today’s count. Missed days do not carry over. Each BDA gets one bell update per hand-out. If someone leaves, the remaining BDAs share the work. If nobody is available, Managers get one alert to choose someone else.
+
 - **Assignment rules (`More → Assignment rules`):** Build ordered rules matching country, industry, lane, channel, campaign, service fit, brand, or inquiry flag. Assign matching companies to a specific active BDA/Manager, an even-share BDA group (**Fewest open companies among…**), or **Leave unassigned** (never Sales or removed accounts). Use the test form to check a sample company, then click **Apply rules to unassigned** to preview matches and **Confirm (N)** to apply them. Rules also run automatically whenever an unassigned company arrives. Applying rules never overwrites an existing owner.
 - **Duplicates (`More → Duplicates`):** Review possible duplicate pairs (same domain, name, email domain, phone, or close name in the same country). Mark pairs **Different companies** or **Decide later**, or click **Same company — merge** to review and merge two records in one transaction.
   - Pre-qualification pairs never reveal locked phone numbers (`Same phone number` is shown instead).
