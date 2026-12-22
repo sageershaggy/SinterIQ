@@ -46,6 +46,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Some tests check the built pages, and skip themselves without a build.
+      - run: npm run build
       - run: npx tsx --import ./tests/env.ts --test --test-shard=${{ matrix.part }}/4 tests/*.test.ts
   deploy:
     # Every check and every test part must pass first.

@@ -116,7 +116,9 @@ pipeline {
 
   stages {
     stage('Checkout') {
-      steps { checkout scm }
+      // Jenkins has already checked out GIT_COMMIT. A second checkout could pick up a newer
+      // commit than the one that is verified, tagged and reported.
+      steps { sh 'test "$(git rev-parse HEAD)" = "$GIT_COMMIT"' }
     }
 
     // Skipped only when GitHub itself reports that every production check passed for exactly
