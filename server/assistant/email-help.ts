@@ -33,7 +33,8 @@ export function resolveCompany(db: DB, projectId: number, target: string) {
   return found[0];
 }
 
-const adjectives = '(?:(?:quick|short|new|cold|intro(?:ductory)?|outreach|one[- ]?off|personal|first)\\s+)*';
+const adjectives =
+  '(?:(?:quick|short|new|cold|intro(?:ductory)?|outreach|one[- ]?off|personal|first)\\s+)*';
 const emailWords = new RegExp(
   '^(?:(?:please|can you|could you|can u|can yo)\\s+)*(?:' +
     '((?:triage|classify|categorize|review)\\s+(?:(?:the|this|latest|incoming|last)\\s+)*reply)' +
@@ -55,12 +56,20 @@ export function emailRequest(db: DB, projectId: number, text: string, hint: numb
   if (
     /^send$/i.test(match[2] ?? '') &&
     (sendEnabled(db, projectId) ||
+      // A plain "send an email to company 1" stays with the engine, which explains the switch.
+      // Only a named kind of email ("send the first one-off email") becomes a draft here.
+      !/^(?:quick|short|new|cold|intro|outreach|one[- ]?off|personal|first)\b/i.test(
+        match[3] ?? '',
+      ) ||
       /\b(?:now|immediately|right away|straight away|asap)\b/i.test(text))
   )
     return null;
   let id = hint;
   const target = match[4]?.trim();
-  if (target && !/^(?:this (?:company|lead|client|customer|prospect)|them|this one)$/i.test(target)) {
+  if (
+    target &&
+    !/^(?:this (?:company|lead|client|customer|prospect)|them|this one)$/i.test(target)
+  ) {
     id = resolveCompany(db, projectId, target);
   }
   if (!id) throw new HttpError(400, 'Open one company and ask again.');
@@ -192,7 +201,13 @@ export function prepareEmail(ctx: ChangeContext, request: Request) {
     saveOrigin() {
       if (!generated) return;
       recordGeneration(
-        db, project.id, id, user.id, 'assistant', { body: generated.text }, generated.flags,
+        db,
+        project.id,
+        id,
+        user.id,
+        'assistant',
+        { body: generated.text },
+        generated.flags,
       );
     },
     skipModel: video && !triage,

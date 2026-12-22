@@ -139,7 +139,9 @@ test('read areas share the HTTP row queries and return only the allowed fields',
         const before = db.prepare('SELECT total_changes()').pluck().get();
         const output = run(name === 'inbox' ? { filter: 'all' } : {});
         assert.equal(db.prepare('SELECT total_changes()').pluck().get(), before);
-        assert.equal(sharedRead, allowed, user.role + ' tool ' + reader);
+        // Sales "my calls" reads Sales bookings, not the BDA Calls queue (tested in my-queues).
+        const salesCalls = name === 'calls' && user.role === 'sales';
+        assert.equal(sharedRead, allowed && !salesCalls, user.role + ' tool ' + reader);
         assert.doesNotMatch(JSON.stringify(output), /private|@|snippet|subject|title|notes|body/i);
         assert.equal(output.plan, undefined);
         const data = JSON.parse(output.content);
@@ -161,8 +163,9 @@ test('read areas share the HTTP row queries and return only the allowed fields',
             assert.deepEqual(data.counts, body.counts);
             assert.ok(rows.every((row) => row.owner_id === user.id));
           } else assert.equal(rows.length, 2);
+          assert.ok(data.tasks.every((task: { ref: string }) => /^task-/.test(task.ref)));
           assert.deepEqual(
-            data.tasks,
+            data.tasks.map(({ ref: _ref, ...task }: { ref: string }) => task),
             rows.map((r) => ({
               status: r.done_at ? 'done' : 'open',
               due_at: r.due_at,
@@ -170,6 +173,12 @@ test('read areas share the HTTP row queries and return only the allowed fields',
             })),
           );
           assert.deepEqual(ids, [...new Set(rows.map((r) => r.lead_id).filter(Boolean))]);
+        } else if (salesCalls) {
+          assert.equal(
+            data.queue ?? data.summary?.queue,
+            'Your booked Sales calls',
+            JSON.stringify(data),
+          );
         } else if (name === 'calls') {
           assert.deepEqual(
             ids,
