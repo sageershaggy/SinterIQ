@@ -40,6 +40,7 @@ export const pageHelp = {
       'Open a company from its name to review details and available actions.',
       'Check the recent website changes list to spot fresh reasons to reach out.',
       'Managers can use Add companies here. Use the project switcher to change projects.',
+      'Next shows the one thing that matters most now, with up to three more under Also. Do it opens the page; Not now hides it for you for 7 days.',
     ],
     roles: {
       admin: 'Managers see the whole project day, including unassigned companies, waiting hand-offs, and team progress.',
@@ -808,6 +809,7 @@ export const pageHelp = {
       'Check the top header and stage Path to see where the company is and what step comes next.',
       'Use the four tabs—Profile, Outreach, Qualification, and Activity—to move between research, messaging, evidence, and history.',
       'Remember that contact email and phone stay locked until a person marks the company Qualified on a current check.',
+      'Next at the top of Profile picks the action that matters most for this company now (after a hand-off, the Sales steps). Do it opens the card or tab; nothing changes until you confirm.',
     ],
     roles: {
       admin: 'Managers can edit details, assign owners, qualify, choose brands, send outreach, manage deals, and archive or reopen the company.',

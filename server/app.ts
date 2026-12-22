@@ -84,6 +84,7 @@ import { installTemplateLibrary } from './template-library';
 import { createSendLater } from './send-later';
 import { resolveNbaEngine } from './nba/rank';
 import { startNbaWorker } from './nba/worker';
+import { installNba } from './nba/routes';
 import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
@@ -1044,6 +1045,7 @@ export function createApp(options: {
   installEmailReports(app, { db, getProject });
   installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
+  installNba(app, { db, clock });
   const assistant = installAssistant(app, {
     discovery: () => discovery,
     fetchWebsite: readWebsite,

@@ -1,0 +1,89 @@
+.nba {
+  margin-block: 0 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-tag);
+  background: var(--panel);
+}
+
+.nba-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nba-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-16, 1rem);
+}
+
+.nba-badge {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: var(--fs-12, 0.75rem);
+}
+
+.nba h3 {
+  margin: 12px 0 4px;
+  color: var(--muted);
+  font-size: var(--fs-12, 0.75rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.nba-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px;
+}
+
+.nba-row.is-next strong {
+  color: var(--ink);
+}
+
+.nba-text p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: var(--fs-14, 0.875rem);
+}
+
+.nba-text small {
+  display: block;
+  color: var(--action);
+  font-weight: 600;
+}
+
+.nba-buttons {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.nba-also {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nba-also li + li {
+  border-top: 1px solid var(--line);
+}
+
+.nba-empty,
+.nba-error {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
+@media (width < 640px) {
+  .nba-row {
+    flex-direction: column;
+  }
+}

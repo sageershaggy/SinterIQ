@@ -47,6 +47,7 @@ import {
 } from './SalesDialogs';
 import { ActionWithTip, Alert, Avatar, DataTable, Menu, MenuItem, PageHeader, Spinner } from './ui';
 import { TodayWhatChanged } from './TodayWhatChanged';
+import { NextAction } from './assistant/NextAction';
 import { useViewAs } from './ViewAs';
 import './AssignDialog.css';
 import './BrandPanel.css';
@@ -400,6 +401,9 @@ export default function Today({
 
       <ScorecardTodayLine projectId={project.id} />
       <AuditWeek />
+      {!project.archived_at && (
+        <NextAction projectId={project.id} record={{ type: 'page', view: 'today' }} refreshKey={refresh} />
+      )}
       {error && <Alert>{error}</Alert>}
 
       {loading && !data ? (

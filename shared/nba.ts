@@ -1,5 +1,8 @@
 // Next best action: shared types for the rule candidates, the saved ranking and the API.
 
+/** Browser event fired after an Ask IMT card is confirmed or undone; the Next box re-reads. */
+export const NBA_REFRESH_EVENT = 'imt-nba-refresh';
+
 export type NbaRecord =
   { type: 'company' | 'sales_lead'; id: number } | { type: 'page'; view: 'today' };
 

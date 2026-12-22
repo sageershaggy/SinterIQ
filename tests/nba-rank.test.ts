@@ -43,7 +43,10 @@ function company(t: TestContext) {
 test('engine input has ids facts and aliases only', async (t) => {
   const { rankRecord, NBA_SYSTEM } = await nba();
   const f = company(t);
-  const { sent, engine } = stubEngine(() => ({ order: ['check'], facts: { check: ['check_age_days'] } }));
+  const { sent, engine } = stubEngine(() => ({
+    order: ['check'],
+    facts: { check: ['check_age_days'] },
+  }));
   const saved = await rankRecord({ db: f.db, clock: () => at, engine }, 1, 5);
   assert.equal(saved, 1);
   assert.equal(sent.length, 1);
@@ -84,7 +87,9 @@ test('invented candidate id is dropped', async (t) => {
   }));
   await rankRecord({ db: f.db, clock: () => at, engine }, 1, 5);
   const row = f.db
-    .prepare("SELECT order_json,facts_json,engine FROM nba_rankings WHERE account_id=2 AND record_id=5")
+    .prepare(
+      'SELECT order_json,facts_json,engine FROM nba_rankings WHERE account_id=2 AND record_id=5',
+    )
     .get() as { order_json: string; facts_json: string; engine: string };
   assert.deepEqual(JSON.parse(row.order_json), ['check']);
   assert.deepEqual(JSON.parse(row.facts_json), { check: ['check_age_days'] });
@@ -152,17 +157,16 @@ test('late result is discarded', async (t) => {
     return { order: ['check'], facts: {} };
   });
   assert.equal(await rankRecord({ db: f.db, clock: () => at, engine }, 1, 5), 0);
-  assert.equal(
-    f.db.prepare("SELECT version FROM nba_versions WHERE record_id=5").pluck().get(),
-    4,
-  );
+  assert.equal(f.db.prepare('SELECT version FROM nba_versions WHERE record_id=5').pluck().get(), 4);
   assert.equal(f.db.prepare('SELECT count(*) FROM nba_rankings').pluck().get(), 0);
 });
 
 test('rankings use the daily budget, rank owners and recent Manager views, and skip single candidates', async (t) => {
   const { rankRecord, nbaTick } = await nba();
   const f = company(t);
-  f.db.exec(`INSERT INTO nba_views(project_id,account_id,record_id,viewed_at) VALUES(1,1,5,'${daysAgo(2)}')`);
+  f.db.exec(
+    `INSERT INTO nba_views(project_id,account_id,record_id,viewed_at) VALUES(1,1,5,'${daysAgo(2)}')`,
+  );
   const { sent, engine } = stubEngine(() => ({ order: ['check'], facts: {} }));
   assert.equal(await rankRecord({ db: f.db, clock: () => at, engine }, 1, 5), 2);
   assert.deepEqual(
@@ -229,7 +233,13 @@ test('client project without Assistant gets rules and never calls the engine', a
   process.env.IMT_AGY_PROJECTS = uid;
   assert.equal(engineFor(1), null);
   // Assistant on: the client's own key.
-  saveProjectAi(f.db, f.secrets, 1, { source: 'project_key', assistant_enabled: true, revision: 1 }, manager);
+  saveProjectAi(
+    f.db,
+    f.secrets,
+    1,
+    { source: 'project_key', assistant_enabled: true, revision: 1 },
+    manager,
+  );
   const engine = engineFor(1);
   assert.equal(engine?.kind, 'client');
   await engine!.send('system', { candidates: [] });

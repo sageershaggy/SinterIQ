@@ -117,7 +117,11 @@ export function engineInput(viewer: Viewer, record: NbaRecord, candidates: NbaCa
   return {
     record: record.type === 'page' ? 'page' : 'company',
     role: viewer.role,
-    candidates: candidates.map((c) => ({ id: c.id, urgency: c.urgency, facts: safeFacts(c.facts) })),
+    candidates: candidates.map((c) => ({
+      id: c.id,
+      urgency: c.urgency,
+      facts: safeFacts(c.facts),
+    })),
   };
 }
 
@@ -171,8 +175,7 @@ export function accessKey(db: DB, projectId: number, viewer: Viewer, leadId: num
        WHERE l.project_id=? AND l.id=?`,
     )
     .get(projectId, leadId) as
-    | { owner: number | null; sales_owner: number | null; handoff: number | null }
-    | undefined;
+    { owner: number | null; sales_owner: number | null; handoff: number | null } | undefined;
   const relation = (id: number | null | undefined) =>
     id === undefined || id === null ? 'none' : id === viewer.id ? 'me' : 'other';
   return JSON.stringify([
@@ -236,7 +239,14 @@ export function dismiss(
   db.prepare(
     `INSERT INTO nba_dismissed(project_id,account_id,record_type,record_id,candidate_id,until) VALUES(?,?,?,?,?,?)
      ON CONFLICT(project_id,account_id,record_type,record_id,candidate_id) DO UPDATE SET until=excluded.until`,
-  ).run(projectId, viewer.id, type, id, candidateId, new Date(now + DISMISS_DAYS * dayMs).toISOString());
+  ).run(
+    projectId,
+    viewer.id,
+    type,
+    id,
+    candidateId,
+    new Date(now + DISMISS_DAYS * dayMs).toISOString(),
+  );
 }
 
 /** A Sales lead is the same company record: one ranking and one Not now list for both views. */

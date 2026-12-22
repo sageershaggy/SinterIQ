@@ -1,0 +1,76 @@
+import type { Express, Request } from 'express';
+import { z } from 'zod';
+import type { NbaRecord } from '../../shared/nba';
+import type { DB } from '../database';
+import { canReach, getProject } from '../lead-query';
+import { HttpError, positiveId } from '../validation';
+import { candidatesFor } from './candidates';
+import { dismiss, readRanking } from './rank';
+
+const recordQuery = z.discriminatedUnion('type', [
+  z.object({ type: z.enum(['company', 'sales_lead']), id: z.coerce.number().int().positive() }),
+  z.object({ type: z.literal('page'), view: z.literal('today') }),
+]);
+const dismissBody = z
+  .object({
+    type: z.enum(['company', 'sales_lead', 'page']),
+    id: z.number().int().positive().optional(),
+    view: z.literal('today').optional(),
+    candidate_id: z.string().regex(/^[a-z_]{1,40}$/),
+  })
+  .strict();
+
+// The person whose day is shown: in View as, the viewed person; their project access too.
+function access(db: DB, req: Request) {
+  const project = getProject(db, positiveId(req.params.projectId), req.user);
+  if (req.viewAs && !canReach(db, req.viewAs, project.id))
+    throw new HttpError(404, 'Project not found.');
+  if (project.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
+  return { project, viewer: req.viewAs ?? req.user };
+}
+
+function parseRecord(input: unknown): NbaRecord {
+  const parsed = recordQuery.safeParse(input);
+  if (!parsed.success) throw new HttpError(400, 'Choose a company, Sales lead or the Today page.');
+  return parsed.data.type === 'page'
+    ? { type: 'page', view: 'today' }
+    : { type: parsed.data.type, id: parsed.data.id };
+}
+
+/**
+ * Next best action box. Rules decide what is offered, for the viewer, on every read; a saved
+ * AI order only reorders those. Never an engine tool (catalogue: forbidden).
+ */
+export function installNba(app: Express, deps: { db: DB; clock: () => number }) {
+  const { db, clock } = deps;
+  app.get('/api/projects/:projectId/nba', (req, res) => {
+    const { project, viewer } = access(db, req);
+    const record = parseRecord(req.query);
+    const tz = typeof req.query.tz === 'string' ? req.query.tz : undefined;
+    const now = clock();
+    const reading = readRanking(db, project, viewer, record, now, {
+      zone: tz,
+      viewing: !!req.viewAs,
+    });
+    // A Manager who opens a company is ranked for it on its next change (seven days).
+    if (record.type !== 'page' && req.user.role === 'admin' && !req.viewAs)
+      db.prepare(
+        `INSERT INTO nba_views(project_id,account_id,record_id,viewed_at) VALUES(?,?,?,?)
+         ON CONFLICT(project_id,account_id,record_id) DO UPDATE SET viewed_at=excluded.viewed_at`,
+      ).run(project.id, req.user.id, record.id, new Date(now).toISOString());
+    res.set('Cache-Control', 'no-store').json(reading);
+  });
+
+  app.post('/api/projects/:projectId/nba/dismiss', (req, res) => {
+    const { project, viewer } = access(db, req);
+    const parsed = dismissBody.safeParse(req.body);
+    if (!parsed.success) throw new HttpError(400, 'Choose a suggestion to hide.');
+    const { candidate_id, ...rest } = parsed.data;
+    const record = parseRecord(rest);
+    const now = clock();
+    // Same access as a read: the record must be one this person can open now.
+    candidatesFor(db, project, viewer, record, now);
+    dismiss(db, project.id, viewer, record, candidate_id, now);
+    res.json({ ok: true });
+  });
+}
