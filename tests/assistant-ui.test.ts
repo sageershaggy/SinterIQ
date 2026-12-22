@@ -1004,7 +1004,8 @@ test('live turn state tracks steps, provisional deltas, reset and accessible Sto
     const view = renderToStaticMarkup(createElement(LiveTurnView, { live: next }));
     assert.doesNotMatch(view, /✓/);
     assert.match(view, state === 'failed' ? /couldn’t complete/ : /couldn’t use/);
-    assert.match(view, /Retry/);
+    // Retry appears once the answer has finished, never as a dead button during it.
+    assert.doesNotMatch(view, /Retry/);
     assert.doesNotMatch(view, /Failed|Refused/);
   }
 });

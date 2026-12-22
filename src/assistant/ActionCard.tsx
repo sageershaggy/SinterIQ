@@ -101,23 +101,50 @@ export type ActionProps = {
   onEditRetry?: (card: Action) => void;
   busy?: boolean;
 };
+/** What a proposal became at its deadline. Without an answer, the card says it could not check. */
+export async function checkExpired(
+  base: string,
+  action: Action,
+  signal: AbortSignal,
+): Promise<Action> {
+  try {
+    const { action: latest } = await api<{ action: Action }>(
+      `${base}/actions/${encodeURIComponent(action.id)}`,
+      { signal },
+    );
+    if (latest?.id === action.id) return latest;
+  } catch {
+    // Handled below, the same as an answer for another card.
+  }
+  return { ...action, status: 'expired', failure_code: 'unverified' };
+}
+
 export function ActionCard(props: ActionProps) {
-  const { action, onRetry, onEditRetry, onUpdate, busy } = props;
-  const [expiredId, setExpiredId] = useState<string>();
+  const { action, base, onRetry, onEditRetry, onUpdate, busy } = props;
+  const [expired, setExpired] = useState<Action>();
   useLayoutEffect(() => {
     if (!action.expires_at || action.status !== 'waiting') return;
-    const expire = () => {
-      if (onUpdate) onUpdate({ ...action, status: 'expired' });
-      else setExpiredId(action.id);
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    // Another tab may have confirmed it, so the server decides what this card became.
+    async function expire() {
+      const latest = await checkExpired(base, action, signal);
+      if (signal.aborted) return;
+      if (latest.status === 'waiting') timer = window.setTimeout(expire, 30_000);
+      else if (onUpdate) onUpdate(latest);
+      else setExpired(latest);
+    }
+    timer = window.setTimeout(expire, Math.max(0, action.expires_at - Date.now()));
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
     };
-    const delay = action.expires_at - Date.now();
-    if (delay <= 0) return expire();
-    const timer = window.setTimeout(expire, delay);
-    return () => window.clearTimeout(timer);
-  }, [action, onUpdate]);
-  const status = expiredId === action.id && action.status === 'waiting' ? 'expired' : action.status;
+  }, [action, base, onUpdate]);
+  const shown = expired?.id === action.id && action.status === 'waiting' ? expired : action;
+  const { status } = shown;
   if (status === 'expired' || status === 'failed') {
-    const copy = recoveryCopy(action, status);
+    const copy = recoveryCopy(shown, status);
     return (
       <section className="assistant-action assistant-recovery" data-state={status}>
         <strong className="assistant-card-title">{copy.title}</strong>

@@ -92,6 +92,13 @@ export function recoveryCopy(action: Action, status: 'expired' | 'failed'): Reco
       ? 'This change'
       : 'This assignment';
   const spent = company && 'actual_micros' in company ? company.actual_micros : undefined;
+  if (expired && action.failure_code === 'unverified')
+    return {
+      title: 'This proposal expired',
+      reason: failureSentence('expired'),
+      outcome: 'IMT couldn’t check whether it was confirmed elsewhere. Reload the page to see.',
+      expired,
+    };
   let outcome = company ? 'No company changes were saved.' : 'Nothing was changed.';
   if (typeof spent === 'number') {
     outcome +=

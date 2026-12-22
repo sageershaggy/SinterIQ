@@ -723,6 +723,7 @@
 /* The box around the text carries the ring instead. */
 .assistant-panel :is(.assistant-compose-box textarea, .assistant-threads-search input):focus-visible {
   outline: none;
+  box-shadow: none;
 }
 
 @media (hover: none) {

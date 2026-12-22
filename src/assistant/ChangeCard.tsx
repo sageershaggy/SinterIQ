@@ -39,6 +39,7 @@ export function ChangeCard({ action, base, onChanged, onUpdate }: Props) {
       : action;
   const { title, rows, request: r } = current.change!;
   const waiting = current.status === 'waiting';
+  const skipped = rows.filter((row) => row.skip);
   const editable = ['handoff', 'call', 'later', 'stage'].includes(r.kind);
   const writingRequests =
     r.kind === 'sequence_draft' && !r.based_on_sequence_id
@@ -108,6 +109,18 @@ export function ChangeCard({ action, base, onChanged, onUpdate }: Props) {
         />
       ) : (
         <strong className="assistant-card-title">{waiting ? wantsTo(title) : title}</strong>
+      )}
+      {current.status === 'done' && !!skipped.length && (
+        <details className="assistant-note">
+          <summary>
+            Changed {rows.length - skipped.length} of {rows.length}. Skipped {skipped.length}.
+          </summary>
+          {skipped.map((row) => (
+            <p key={row.id}>
+              {row.name} (Skipped. {row.skip})
+            </p>
+          ))}
+        </details>
       )}
       {error && <Alert>{error}</Alert>}
       {current.change?.href && (

@@ -365,9 +365,9 @@ function Steps({ steps, retry }: { steps: LiveStep[]; retry?: () => void }) {
                 ' · IMT couldn’t complete this step.'
               )}
             </span>
-            {!running && (
+            {!running && retry && (
               <ActionWithTip id="assistant.retry_message">
-                <button type="button" className="text-button" disabled={!retry} onClick={retry}>
+                <button type="button" className="text-button" onClick={retry}>
                   Retry
                 </button>
               </ActionWithTip>
@@ -539,6 +539,10 @@ function Conversation({
   const currentDraft = useRef(draft);
   currentDraft.current = draft;
   const pending = useRef<AbortController | null>(null);
+  const openThread = useRef(threadId);
+  openThread.current = threadId;
+  /** The conversation a message is going to, or undefined while nothing is being sent. */
+  const sendingTo = useRef<string | null | undefined>(undefined);
   const key = requestKey(context, accountId, null, threadId);
   useLayoutEffect(() => {
     setBusy(null);
@@ -602,8 +606,13 @@ function Conversation({
     const thread = action.retry_thread_id ?? action.original?.thread;
     const before = source ? source + 1 : action.original?.before;
     if (!before || !thread) return;
+    const keepDraft = () => {
+      if (currentDraft.current.trim())
+        throw new Error('Send or clear the message you’re writing, then select Edit and retry.');
+    };
     void run(
       async (signal) => {
+        keepDraft();
         const url = base + '/threads/' + encodeURIComponent(thread);
         const page = thread === threadId ? history : await api<History>(url, { signal });
         const loaded = source && page.messages.find((m) => m.id === source);
@@ -615,6 +624,7 @@ function Conversation({
       },
       {},
       ({ page, text }) => {
+        keepDraft();
         show(thread, page);
         editQuestion(text, setDraft);
       },
@@ -649,7 +659,9 @@ function Conversation({
         : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
     const controller = new AbortController();
     pending.current = controller;
+    sendingTo.current = target;
     const { signal } = controller;
+    signal.addEventListener('abort', () => (sendingTo.current = undefined));
     setFailed(null);
     const fresh = target !== threadId || !!request;
     setChanges(null);
@@ -672,14 +684,16 @@ function Conversation({
       message = {
         ...message,
         steps,
-        stepRequest: steps.some((s) => s.state === 'failed' || s.state === 'refused')
-          ? {
-              text,
-              context: payload.context,
-              answer: payload.answer,
-              retry_action_id: payload.retry_action_id,
-            }
-          : undefined,
+        // An answered choice is used up on the server, so sending it again can only be refused.
+        stepRequest:
+          !payload.answer && steps.some((s) => s.state === 'failed' || s.state === 'refused')
+            ? {
+                text,
+                context: payload.context,
+                answer: payload.answer,
+                retry_action_id: payload.retry_action_id,
+              }
+            : undefined,
       };
       const person: Message = { author: 'person', content: text, links: [] };
       if (follow?.retry_action_id && fresh) {
@@ -754,6 +768,7 @@ function Conversation({
       } finally {
         if (!signal.aborted) {
           if (pending.current === controller) pending.current = null;
+          sendingTo.current = undefined;
           setBusy(null);
         }
       }
@@ -802,10 +817,20 @@ function Conversation({
   }
 
   function remove(id: string) {
-    void run(`/threads/${id}`, { method: 'DELETE' }, () => {
-      if (threadId === id) show(null, { messages: [], next_before: null });
-      else setList(null);
-    });
+    // This can run while a message is being sent or queued, so it never shares that request's
+    // controller. A conversation that was just written to is kept.
+    if (sendingTo.current === id) {
+      setError('This conversation was kept because you sent a message in it.');
+      return;
+    }
+    api(`${base}/threads/${id}`, { method: 'DELETE' }).then(
+      () => {
+        if (openThread.current === id && sendingTo.current !== id)
+          show(null, { messages: [], next_before: null });
+        else setList(null);
+      },
+      (error) => setError(error instanceof Error ? error.message : 'Please try again.'),
+    );
   }
 
   const { messages, next_before } = history;
@@ -1072,7 +1097,7 @@ function Conversation({
         )}
         {failed && (
           <Alert>
-            <strong>That didn’t go through. Your message is saved.</strong>
+            <strong>That didn’t go through. You can ask again.</strong>
             <p>{failed.text}</p>
             <Steps steps={failed.steps} retry={busy ? undefined : failed.retry} />
             <ActionWithTip id="assistant.retry_message">
