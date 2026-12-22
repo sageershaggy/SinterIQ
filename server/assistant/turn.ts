@@ -1,3 +1,6 @@
+import { conversation, latestUndo } from './conversation';
+import { choiceAnswer } from './followups';
+import type { ToolContext } from './tools';
 import { engineText, engineArguments } from './card-input';
 import { contextOf, guardConfig } from '../ai-dispatch';
 import { randomUUID } from 'node:crypto';
@@ -49,11 +52,14 @@ import type { ChatMessage, LinkTarget } from './types';
 
 const question = z.strictObject({
   thread_id: z.uuid().nullable(),
+  answer: choiceAnswer.optional(),
+  retry_action_id: z.uuid().optional(),
   text: z
     .string()
     .min(1)
     .max(4000)
-    .refine((value) => !!value.trim()),
+    .refine((value) => !!value.trim())
+    .optional(),
   context: z.strictObject({
     view: z.enum(Object.keys(pageTitles) as View[]),
     company_id: z.int().positive().nullable(),
@@ -67,10 +73,10 @@ const question = z.strictObject({
 
 /** Progress for a live (streamed) answer. Tool names only, never arguments or results. */
 export type TurnEvent =
-  | { type: 'ack'; engine?: 'agy' | 'codex' }
+  | { type: 'ack'; thread_id?: string; engine?: 'agy' | 'codex' }
   | { type: 'delta'; text: string }
   | { type: 'delta_reset' }
-  | { type: 'step'; tool: string; state: 'running' | 'done' | 'cached' | 'refused' }
+  | { type: 'step'; tool: string; state: 'running' | 'done' | 'cached' | 'refused' | 'failed' }
   | { type: 'thinking'; pass: number };
 export interface TurnLive {
   signal?: AbortSignal;
@@ -118,7 +124,7 @@ export function createTurns(deps: AssistantDeps) {
       row.message_id + 1,
       clock,
     ).messages.find((m) => m.id === row.message_id);
-    return message ? { thread_id: row.thread_id, message } : null;
+    return message?.author === 'assistant' ? { thread_id: row.thread_id, message } : null;
   }
 
   async function run(
@@ -140,10 +146,51 @@ export function createTurns(deps: AssistantDeps) {
       throw new HttpError(409, locked);
     const config = selected;
     const key = configKey(config);
-    const { thread_id, text, context, tz, client_turn_id } = question.parse(body);
+    const parsed = question.parse(body);
+    const {
+      thread_id: requested,
+      context,
+      tz,
+      client_turn_id,
+      answer: choiceAnswerInput,
+      retry_action_id,
+    } = parsed;
+    if (!parsed.text && !choiceAnswerInput && !retry_action_id)
+      throw new HttpError(400, 'Invalid request.');
+    const input = parsed.text ?? (retry_action_id ? 'Try again' : 'Selected');
+    const pendingJson = JSON.stringify({ context, tz, answer: choiceAnswerInput, retry_action_id });
+    if (choiceAnswerInput && retry_action_id) throw new HttpError(400, 'Choose one request.');
+    let thread_id = requested;
+    let pendingId: number | undefined;
     if (client_turn_id) {
       const saved = savedTurn(projectId, access().user, client_turn_id);
       if (saved) return saved;
+      const pending = db
+        .prepare(
+          `SELECT t.thread_id,m.id,m.content,m.config_key,t.pending_json FROM assistant_turns t JOIN assistant_messages m
+        ON m.project_id=t.project_id AND m.thread_id=t.thread_id AND m.id=t.message_id
+        WHERE t.project_id=? AND t.account_id=? AND t.role=? AND t.client_turn_id=? AND m.author='person'`,
+        )
+        .get(projectId, accountId, role, client_turn_id) as
+        | {
+            thread_id: string;
+            id: number;
+            content: string;
+            config_key: string;
+            pending_json: string;
+          }
+        | undefined;
+      if (pending) {
+        if (
+          (requested && requested !== pending.thread_id) ||
+          pending.config_key !== key ||
+          pending.pending_json !== pendingJson ||
+          (!choiceAnswerInput && pending.content !== input)
+        )
+          throw new HttpError(409, 'The request changed.');
+        thread_id = pending.thread_id;
+        pendingId = pending.id;
+      }
     }
     const times = (recent.get(accountId) ?? []).filter((time) => time > start - 15 * 60_000);
     if (times.length >= 20) throw new HttpError(429, 'You can send 20 messages in 15 minutes.');
@@ -158,17 +205,35 @@ export function createTurns(deps: AssistantDeps) {
         // A closed stream must not break the answer; the signal stops the turn instead.
       }
     };
+    const id = thread_id ?? randomUUID();
+    let inserted: number | undefined;
     try {
-      emit({ type: 'ack' });
-      const hint = context.company_id;
+      emit({ type: 'ack', thread_id: id });
       const thread = thread_id ? ownedThread(db, projectId, user, thread_id) : null;
+      const flow = conversation(
+        db,
+        projectId,
+        user,
+        id,
+        key,
+        start,
+        input,
+        choiceAnswerInput,
+        retry_action_id,
+      );
+      const { text, resolved, exact } = flow;
+      const hint = resolved.companyId ?? context.company_id;
       const coachCtx = { db, ...access(), clock };
       const activePractice = activePracticeTurn(coachCtx, text, hint, thread_id, key);
-      const email = activePractice ? null : emailRequest(db, projectId, text, hint);
-      const brief = activePractice || email ? null : briefRequest(db, projectId, text, hint);
-      const company = activePractice || email || brief ? null : companyQuestion(coachCtx, text);
+      const ordinary = !!(choiceAnswerInput || resolved.restricted || resolved.rows);
+      const email = activePractice || ordinary ? null : emailRequest(db, projectId, text, hint);
+      const brief =
+        activePractice || ordinary || email ? null : briefRequest(db, projectId, text, hint);
+      const company =
+        activePractice || ordinary || email || brief ? null : companyQuestion(coachCtx, text);
       const coach =
-        activePractice ?? (email || brief || company ? null : coachTurn(coachCtx, text, hint, key));
+        activePractice ??
+        (ordinary || email || brief || company ? null : coachTurn(coachCtx, text, hint, key));
       const companyId = company
         ? company.id
         : (email?.id ??
@@ -186,7 +251,9 @@ export function createTurns(deps: AssistantDeps) {
       if (!skill.roles.includes(role))
         throw new HttpError(403, 'Only a BDA or Manager can ask why to contact a company.');
       const today = calendarDayInTimeZone(start, parseTimeZone(tz) ?? UTC_TIME_ZONE);
-      const system = systemPrompt(skill, { role, today, companyId });
+      const system =
+        systemPrompt(skill, { role, today, companyId }) +
+        (resolved.note && !coach ? '\n' + resolved.note : '');
       // With tools switched off the Assistant still answers, but cannot read or prepare anything.
       const tools = toolsEnabled(db, projectId, accountId).ok
         ? toolSpecs(skill, role, sendEnabled(db, projectId))
@@ -336,6 +403,32 @@ export function createTurns(deps: AssistantDeps) {
         return reply.content;
       }
 
+      const ordinaryTurn = !coach && !email && !brief;
+      const insert = db.prepare(`INSERT INTO assistant_messages
+          (project_id,thread_id,author,content,skill,config_key,tools_json,links_json,created_at)
+          VALUES(?,?,?,?,?,?,?,?,?)`);
+      function saveQuestion() {
+        const at = new Date(start).toISOString();
+        if (!thread_id)
+          db.prepare(
+            `INSERT INTO assistant_threads(id,project_id,account_id,role,title,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?)`,
+          ).run(id, projectId, accountId, role, [...text].slice(0, 60).join(''), at, at);
+        const personId = Number(
+          insert.run(projectId, id, 'person', text, skill.id, key, '[]', '[]', at).lastInsertRowid,
+        );
+        if (client_turn_id)
+          db.prepare(
+            `INSERT INTO assistant_turns
+            (project_id,account_id,role,client_turn_id,thread_id,message_id,created_at,pending_json)
+            VALUES(?,?,?,?,?,?,?,?)`,
+          ).run(projectId, accountId, role, client_turn_id, id, personId, at, pendingJson);
+        return personId;
+      }
+      // Keep failed, idempotent browser questions on the same thread. Isolated turns
+      // must not see a partial practice exchange while rebuilding their projections.
+      if ((ordinaryTurn || client_turn_id) && !pendingId)
+        inserted = db.transaction(saveQuestion).immediate();
       const cache = new Map<string, ReturnType<typeof runTool>>();
       const names: string[] = [];
       const ownerLabels = new Map<number, string>();
@@ -346,6 +439,46 @@ export function createTurns(deps: AssistantDeps) {
       let saveEmailOrigin: (() => void) | undefined;
       let remaining = 60_000;
       let answer = '';
+      let undoActionId: string | undefined;
+      const toolContext = (): ToolContext => ({
+        db,
+        ...access(),
+        companyId,
+        text,
+        tz,
+        clock,
+        ownerLabels,
+        seenIds: shownBefore,
+        foundIds: new Set(links.keys()),
+        companyOps: deps.discovery
+          ? {
+              model: config.model,
+              key: contextOf(config)?.fingerprint ?? key,
+              discovery: deps.discovery(),
+            }
+          : undefined,
+        funnels: deps.funnels,
+        previewEmail: deps.previewEmail,
+      });
+      if (ordinaryTurn && resolved.undo) {
+        undoActionId = latestUndo(db, projectId, user, id, start);
+        answer = undoActionId
+          ? 'Use the Undo button on the confirmed proposal above.'
+          : 'There is no change here that can still be undone.';
+      } else if (ordinaryTurn && exact) {
+        const call = { name: exact.tool, arguments: JSON.stringify(exact.args) };
+        checkTime();
+        access();
+        const blocked = gate(call);
+        if (!blocked) {
+          emit({ type: 'step', tool: call.name, state: 'running' });
+          const result = flow.replan(toolContext(), skill);
+          plan = result.plan;
+          auditResult(call, result.content);
+          names.push(call.name);
+          emit({ type: 'step', tool: call.name, state: plan ? 'done' : 'refused' });
+        } else emit({ type: 'step', tool: call.name, state: 'refused' });
+      }
       if (coach) {
         let prepared = coach;
         let data: unknown;
@@ -415,7 +548,16 @@ export function createTurns(deps: AssistantDeps) {
         answer = renderBrief(brief.kind, input, raw);
         links.set(brief.id, input.link);
       }
-      for (let pass = 1; !coach && !email && !brief && pass <= 8; pass++) {
+      for (
+        let pass = 1;
+        ordinaryTurn &&
+        !resolved.undo &&
+        !resolved.manager &&
+        !retry_action_id &&
+        !exact?.isolated &&
+        pass <= 8;
+        pass++
+      ) {
         checkTime();
         access();
         emit({ type: 'thinking', pass });
@@ -474,9 +616,11 @@ export function createTurns(deps: AssistantDeps) {
         });
         for (const [i, call] of tool_calls.entries()) {
           let result = refused;
+          const label = isKnownTool(call.name) ? call.name : 'unknown';
+          let step: 'done' | 'cached' | 'refused' | 'failed' = 'refused';
           try {
             checkTime();
-            const current = access();
+            access();
             let blocked: string | null = null;
             if (plan && call.name.startsWith('propose_')) {
               result =
@@ -489,43 +633,20 @@ export function createTurns(deps: AssistantDeps) {
             } else if (i < 4) {
               const cacheKey = JSON.stringify([call.name, call.arguments]);
               let output = cache.get(cacheKey);
-              const label = isKnownTool(call.name) ? call.name : 'unknown';
-              if (output) emit({ type: 'step', tool: label, state: 'cached' });
-              else if (cache.size < 12) emit({ type: 'step', tool: label, state: 'running' });
-              if (!output && cache.size < 12) {
-                output = runTool(
-                  {
-                    db,
-                    ...current,
-                    companyId,
-                    text,
-                    tz,
-                    clock,
-                    ownerLabels,
-                    seenIds: shownBefore,
-                    foundIds: new Set(links.keys()),
-                    companyOps: deps.discovery
-                      ? {
-                          model: config.model,
-                          key: contextOf(config)?.fingerprint ?? key,
-                          discovery: deps.discovery(),
-                        }
-                      : undefined,
-                    funnels: deps.funnels,
-                    previewEmail: deps.previewEmail,
-                  },
-                  skill,
-                  call.name,
-                  call.arguments,
-                );
+              const cached = !!output;
+              if (!output && cache.size < (exact ? 11 : 12))
+                emit({ type: 'step', tool: label, state: 'running' });
+              if (!output && cache.size < (exact ? 11 : 12)) {
+                output = flow.execute(toolContext(), skill, call, (pendingId ?? inserted)!);
                 cache.set(cacheKey, output);
                 if (tools.some((tool) => tool.name === call.name)) names.push(call.name);
-                emit({ type: 'step', tool: label, state: 'done' });
               }
               const safe = output && redactResult(output.content);
               if (output && safe && safe.length <= remaining) {
                 result = safe;
                 plan ??= output.plan;
+                if (!JSON.parse(safe).error) step = cached ? 'cached' : 'done';
+                flow.record(call.name, output, safe);
                 for (const link of output.links) {
                   if (link.company_id !== null) links.set(link.company_id, link);
                 }
@@ -533,19 +654,24 @@ export function createTurns(deps: AssistantDeps) {
               } else audit(call, 'refused', 'tool_limit');
             } else audit(call, 'refused', 'tool_limit');
           } catch (error) {
+            step = 'failed';
             audit(call, 'error', 'failed');
             throw error;
+          } finally {
+            emit({ type: 'step', tool: label, state: step });
           }
           remaining -= result.length;
           if (remaining < 0) throw new AiFailure('reply');
           messages.push({ role: 'tool', tool_call_id: call.id, content: result });
         }
+        if (flow.choice) break;
       }
+      if (ordinaryTurn) answer = flow.finish(answer, plan);
 
-      if (
+      const invalidCitation =
         coach?.skill !== 'approved-answer' &&
-        (hasCitation(answer) || (plan && hasCitationInValue(plan)))
-      ) {
+        (hasCitation(answer) || (plan && hasCitationInValue(plan)));
+      if (invalidCitation) {
         answer = 'Ask for an approved answer to look up a verified quotation.';
         plan = undefined;
         links.clear();
@@ -555,24 +681,12 @@ export function createTurns(deps: AssistantDeps) {
           checkTime();
           const { user: owner } = access();
           checkLiveConfig();
-          const id = thread_id ?? randomUUID();
           const at = new Date(clock()).toISOString();
-          if (thread_id) {
-            ownedThread(db, projectId, owner, id);
-            db.prepare(
-              `UPDATE assistant_threads SET updated_at=?
-            WHERE project_id=? AND account_id=? AND role=? AND id=?`,
-            ).run(at, projectId, accountId, role, id);
-          } else {
-            db.prepare(
-              `INSERT INTO assistant_threads(id,project_id,account_id,role,title,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?)`,
-            ).run(id, projectId, accountId, role, [...text].slice(0, 60).join(''), at, at);
-          }
-          const insert = db.prepare(`INSERT INTO assistant_messages
-          (project_id,thread_id,author,content,skill,config_key,tools_json,links_json,created_at)
-          VALUES(?,?,?,?,?,?,?,?,?)`);
-          insert.run(projectId, id, 'person', text, skill.id, key, '[]', '[]', at);
+          if (thread_id || inserted) ownedThread(db, projectId, owner, id);
+          const source = pendingId ?? inserted ?? saveQuestion();
+          db.prepare(
+            'UPDATE assistant_threads SET updated_at=? WHERE project_id=? AND account_id=? AND role=? AND id=?',
+          ).run(at, projectId, accountId, role, id);
           const read = [...links.values()].flatMap((target) => {
             const lead = db
               .prepare('SELECT * FROM leads WHERE project_id=? AND id=? AND created_at=?')
@@ -588,36 +702,69 @@ export function createTurns(deps: AssistantDeps) {
             skill.id,
             key,
             JSON.stringify(names),
-            linksJson(linksFor(answer, read)),
+            linksJson(
+              flow.rows?.[0]?.kind === 'company'
+                ? flow.rows.flatMap((row) => links.get(row.id) ?? [])
+                : linksFor(answer, read),
+            ),
             at,
           );
           if (client_turn_id)
             db.prepare(
-              `INSERT INTO assistant_turns
-               (project_id,account_id,role,client_turn_id,thread_id,message_id,created_at)
-               VALUES(?,?,?,?,?,?,?)`,
-            ).run(projectId, accountId, role, client_turn_id, id, Number(lastInsertRowid), at);
+              'UPDATE assistant_turns SET message_id=?,pending_json=NULL WHERE project_id=? AND account_id=? AND role=? AND client_turn_id=? AND thread_id=? AND message_id=?',
+            ).run(Number(lastInsertRowid), projectId, accountId, role, client_turn_id, id, source);
+          let planId: string | undefined;
           if (plan) {
+            if (email || coach?.skill === 'training-coach')
+              flow.rememberIsolated(plan, source, tz, skill.id);
             const messageId = Number(lastInsertRowid);
-            const planId = saveAction(
-              db,
-              { projectId, threadId: id, messageId, accountId },
-              plan,
-              clock,
-            );
+            planId = saveAction(db, { projectId, threadId: id, messageId, accountId }, plan, clock);
             attachPlan(db, turnId, planId);
             saveEmailOrigin?.();
           }
+          if ((ordinaryTurn || plan?.replay?.isolated) && !invalidCitation)
+            flow.persist(Number(lastInsertRowid), source, planId);
+          else
+            db.prepare(
+              'DELETE FROM assistant_thread_state WHERE project_id=? AND account_id=? AND role=? AND thread_id=?',
+            ).run(projectId, accountId, role, id);
           const message = readThread(db, projectId, owner, id, undefined, clock).messages.at(-1)!;
           checkTime();
           const engine = liveSession?.engine();
           return {
             thread_id: id,
-            message: { ...message, content: answer },
+            message: {
+              ...message,
+              content: answer,
+              ...(undoActionId && { undo_action_id: undoActionId }),
+            },
             ...(engine && { engine }),
           };
         })
         .immediate();
+    } catch (error) {
+      let keep = client_turn_id && error instanceof AiFailure && error.kind !== 'cancelled';
+      if (keep)
+        try {
+          access();
+        } catch {
+          keep = false;
+        }
+      if (inserted && !keep)
+        db.transaction(() => {
+          if (thread_id) {
+            db.prepare(
+              'DELETE FROM assistant_turns WHERE project_id=? AND account_id=? AND role=? AND thread_id=? AND message_id=?',
+            ).run(projectId, accountId, role, id, inserted);
+            db.prepare(
+              "DELETE FROM assistant_messages WHERE project_id=? AND thread_id=? AND id=? AND author='person'",
+            ).run(projectId, id, inserted);
+          } else
+            db.prepare(
+              'DELETE FROM assistant_threads WHERE project_id=? AND account_id=? AND role=? AND id=?',
+            ).run(projectId, accountId, role, id);
+        }).immediate();
+      throw error;
     } finally {
       await liveSession?.close();
       active.delete(accountId);

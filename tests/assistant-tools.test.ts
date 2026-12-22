@@ -109,6 +109,7 @@ test('every view and role gets exactly its tools, with an open company taking pr
             'propose_task_update',
             'propose_task_reopen',
             'propose_task_delete',
+            'ask_user',
             'tasks',
             'calls',
             'campaigns',

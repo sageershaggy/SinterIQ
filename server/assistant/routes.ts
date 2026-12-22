@@ -8,7 +8,7 @@ import { getProject } from '../lead-query';
 import { HttpError, positiveId } from '../validation';
 import { confirmCompany, recoverCompanyActions } from './company-actions';
 import { assistantAllowed, assistantProject, liveAccess } from './access';
-import { newTurnId, recordToolEvent } from './audit';
+import { failureCode, newTurnId, recordToolEvent } from './audit';
 import { executionGuard } from './guard';
 import { assistantMembers, replaceAssistantMembers } from './members';
 import { matchesChangePlan, planChange, type ChangePlan, type ChangeContext } from './changes';
@@ -24,7 +24,7 @@ import {
   saveAssistantSettings,
   testedEngines,
 } from './settings';
-import { deleteThread, listThreads, readThread } from './threads';
+import { deleteThread, listThreads, readThread, ownedThread } from './threads';
 import { createTurns } from './turn';
 import { installAnswers } from './answers';
 import { trainingRules } from './coach';
@@ -199,7 +199,10 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
           row.status !== 'waiting' ||
           clock() >= row.expires_at ||
           r.kind !== 'sequence_draft' ||
-          !matchesChangePlan(planChange({ db, ...current, clock, funnels: deps.funnels }, r, []), plan)
+          !matchesChangePlan(
+            planChange({ db, ...current, clock, funnels: deps.funnels }, r, []),
+            plan,
+          )
         )
           throw new HttpError(409, 'This draft changed or expired. Ask again.');
         if (r.based_on_sequence_id) return;
@@ -266,11 +269,13 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
         const attempts = plan.generationAttempts ?? 0;
         finalAttempt = attempts >= 1;
         if (attempts >= 2) throw new HttpError(409, 'No generation attempts remain.');
-        const result = db.prepare(
-          `UPDATE assistant_actions SET plan_json=json_set(plan_json,'$.generationAttempts',?)
+        const result = db
+          .prepare(
+            `UPDATE assistant_actions SET plan_json=json_set(plan_json,'$.generationAttempts',?)
            WHERE project_id=? AND account_id=? AND id=? AND kind='sequence_draft'
              AND status='waiting' AND plan_json=?`,
-        ).run(attempts + 1, projectId, req.user.id, req.params.id, row.plan_json);
+          )
+          .run(attempts + 1, projectId, req.user.id, req.params.id, row.plan_json);
         if (!result.changes) throw new HttpError(409, 'This draft changed or expired. Ask again.');
       }
       try {
@@ -302,28 +307,59 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
       } catch (error) {
         if (finalAttempt) {
           const message = 'Generation failed twice. Ask again to make a new draft.';
-          const result = db.prepare(
-            `UPDATE assistant_actions SET status='failed',settled_at=?,
+          const result = db
+            .prepare(
+              `UPDATE assistant_actions SET status='failed',settled_at=?,
                plan_json=json_set(plan_json,'$.title',?)
              WHERE project_id=? AND account_id=? AND id=? AND kind='sequence_draft'
                AND status='waiting' AND json_extract(plan_json,'$.generationAttempts')=2`,
-          ).run(new Date(clock()).toISOString(), message, projectId, req.user.id, req.params.id);
+            )
+            .run(new Date(clock()).toISOString(), message, projectId, req.user.id, req.params.id);
           if (result.changes && !(error instanceof HttpError && error.status === 429))
             error = new HttpError(error instanceof HttpError ? error.status : 502, message);
         }
         const code = (error as { code?: unknown }).code;
-        log(
-          error instanceof HttpError ? 'refused' : 'error',
+        const reason =
           typeof code === 'string'
             ? code
-            : error instanceof HttpError && error.status === 404
-              ? 'not_found'
-              : 'forbidden',
-        );
+            : error instanceof HttpError
+              ? failureCode(error.status, error.message)
+              : error instanceof z.ZodError
+                ? 'invalid_input'
+                : 'failed';
+        if (
+          verb === 'confirm' &&
+          mine &&
+          reason === 'stale' &&
+          error instanceof HttpError &&
+          !Object.hasOwn(req.body ?? {}, 'selected') &&
+          /unavailable|changed|no longer|already assigned|no assignments/i.test(error.message)
+        ) {
+          db.prepare(
+            `UPDATE assistant_actions SET status='failed', settled_at=?,plan_json=json_set(plan_json,'$.failureCode','stale')
+            WHERE project_id=? AND account_id=? AND id=? AND status='waiting' AND json_extract(plan_json,'$.replay.tool') IS NOT NULL
+              AND EXISTS (SELECT 1 FROM assistant_threads t WHERE t.project_id=assistant_actions.project_id AND t.id=assistant_actions.thread_id AND t.role=?)`,
+          ).run(
+            new Date(clock()).toISOString(),
+            projectId,
+            req.user.id,
+            req.params.id,
+            req.user.role,
+          );
+        }
+        log(error instanceof HttpError && error.status < 500 ? 'refused' : 'error', reason);
         throw error;
       }
     });
   }
+  app.delete('/api/projects/:projectId/assistant/threads/:id/state', (req, res) => {
+    const project = assistantProject(db, req);
+    const { id } = ownedThread(db, project.id, req.user, req.params.id);
+    db.prepare(
+      'DELETE FROM assistant_thread_state WHERE project_id=? AND thread_id=? AND account_id=? AND role=?',
+    ).run(project.id, id, req.user.id, req.user.role);
+    res.json({ ok: true });
+  });
   app.delete('/api/projects/:projectId/assistant/threads/:id', (req, res) => {
     const project = assistantProject(db, req);
     deleteThread(db, project.id, req.user, req.params.id);

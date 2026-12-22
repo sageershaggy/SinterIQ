@@ -21,6 +21,15 @@ export const calls: ReadArea = {
           (row) => {
             const lead = getLead(db, project, row.lead_id);
             return {
+              entity:
+                row.open_call || row.last_call_id
+                  ? {
+                      kind: 'call',
+                      id: row.open_call?.id ?? row.last_call_id!,
+                      label: modelName(db, lead).slice(0, 160),
+                      company_id: lead.id,
+                    }
+                  : undefined,
               item: {
                 company_id: lead.id,
                 name: modelName(db, lead).slice(0, 160),

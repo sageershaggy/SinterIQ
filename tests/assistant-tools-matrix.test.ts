@@ -108,6 +108,7 @@ const proposals = [
 ];
 const all = [...reads, ...proposals];
 const cardTools = [
+  read('ask_user'),
   read('propose_campaign_draft', manager),
   read('propose_sequence_draft', manager),
   read('propose_task_update'),

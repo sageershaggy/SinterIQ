@@ -27,6 +27,15 @@ export function configureToolAudit(db: DB, clock: () => number): void {
   auditContext(db, clock);
 }
 
+export function failureCode(status: number, message: string) {
+  if (status === 404) return 'not_found';
+  if (status === 403 || status === 401) return 'permission';
+  if (status === 429 || /limit|budget|exceed|no generation attempts/i.test(message)) return 'limit';
+  if (status === 409) return /expired/i.test(message) ? 'expired' : 'stale';
+  if (status === 502 || status === 503 || status === 504) return 'provider_error';
+  return status === 400 ? 'invalid_input' : 'failed';
+}
+
 export function newTurnId(): string {
   return randomUUID();
 }
@@ -71,7 +80,7 @@ const codes = new Set(
   workspace_off project_off person_blocked plan_owner_mismatch daily_limit access_changed forbidden
   not_allowed not_found unknown_tool unknown_action invalid_args invalid_arguments invalid_action
   invalid_input role skill intent scope bulk_limit proposal_limit turn_limit tool_limit budget
-  stale expired cancelled timeout failed error refused
+  stale expired cancelled timeout failed error refused provider_error limit permission
 `
     .trim()
     .split(/\s+/),

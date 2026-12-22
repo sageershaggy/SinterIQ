@@ -572,6 +572,7 @@ export const catalogue: readonly Entry[] = [
     ['GET', project + '/assistant/threads', all, 'private', 'never', 'read'],
     ['GET', project + '/assistant/threads/:id', all, 'private', 'never', 'read'],
     ['DELETE', project + '/assistant/threads/:id', all, 'private', 'never', 'delete'],
+    ['DELETE', project + '/assistant/threads/:id/state', all, 'private', 'never', 'delete'],
     ['PUT', project + '/assistant/tools', manager, 'project', 'never', 'admin', 'forbidden'],
     ['GET', project + '/assistant/turns/:clientTurnId', all, 'private', 'never', 'read'],
     ['GET', '/api/settings/assistant/quality', manager, 'none', 'summary', 'read'],

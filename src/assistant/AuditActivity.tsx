@@ -1,3 +1,4 @@
+import { cardFailureReason } from '../../shared/assistant';
 import { useEffect, useRef, useState } from 'react';
 import { History, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { AssistantMember } from '../../shared/project-ai';
@@ -193,7 +194,12 @@ export function AuditActivity({
                   {outcomes[row.outcome]}
                 </Badge>
               </td>
-              <td data-label="Refusal code">{row.code ?? '—'}</td>
+              <td data-label="Refusal code">
+                {row.code &&
+                ['permission', 'provider_error', 'expired', 'limit', 'stale'].includes(row.code)
+                  ? cardFailureReason(row.code)
+                  : (row.code ?? '—')}
+              </td>
               <td data-label="Rows">{row.rows ?? '—'}</td>
             </tr>
           ))}

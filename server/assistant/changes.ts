@@ -121,7 +121,7 @@ export type ChangePlan = {
 };
 // Retry bookkeeping is server-owned and separate from the proposed change.
 export function matchesChangePlan(current: ChangePlan, saved: ChangePlan) {
-  const { generationAttempts, ...proposal } = saved;
+  const { generationAttempts, replay, ...proposal } = saved as ChangePlan & { replay?: unknown };
   return JSON.stringify(current) === JSON.stringify(proposal);
 }
 const titles: Record<Command['kind'], string> = {

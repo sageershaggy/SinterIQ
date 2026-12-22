@@ -35,6 +35,7 @@ import {
   type LiveTurn,
 } from '../src/assistant/Chat';
 import { ThreadList } from '../src/assistant/ThreadList';
+import { ChoiceCard } from '../src/assistant/ChoiceCard';
 
 test('pageContext identifies the open company, list and active project on Today', () => {
   for (const view of ['leads', 'review']) {
@@ -905,7 +906,49 @@ test('live turn state tracks steps, provisional deltas, reset and accessible Sto
       questions: [],
     }),
   );
-  assert.match(composerHtml, /<button[^>]*type="button"[^>]*aria-label="[^"]+"[^>]*>Stop<\/button>/);
+  assert.match(
+    composerHtml,
+    /<button[^>]*type="button"[^>]*aria-label="[^"]+"[^>]*>Stop<\/button>/,
+  );
+  assert.doesNotMatch(composerHtml, />Send</);
+  for (const state of ['failed', 'refused']) {
+    const next = applyLiveEvent(
+      { ...live, steps: [] },
+      { event: 'step', data: { tool: 'get_company', state } },
+    );
+    const view = renderToStaticMarkup(createElement(LiveTurnView, { live: next }));
+    assert.doesNotMatch(view, /✓/);
+    assert.match(view, new RegExp(state, 'i'));
+  }
+});
+
+test('choice controls and expired cards have keyboard actions and no stale Confirm', () => {
+  const question = {
+    question_id: 'id',
+    question: 'Which companies?',
+    multi: true,
+    options: [
+      { id: '1', label: 'Acme' },
+      { id: '2', label: 'Beta' },
+    ],
+  };
+  const html = renderToStaticMarkup(
+    createElement(ChoiceCard, { question, disabled: false, onAnswer: idle }),
+  );
+  assert.match(html, /type="checkbox"/);
+  assert.match(html, /Prepare for 0 selected/);
+  for (const status of ['expired', 'failed'] as const) {
+    const card = renderToStaticMarkup(
+      createElement(ActionCard, {
+        action: { ...proposal, status, retry_thread_id: 'thread', failure_code: 'provider_error' },
+        base,
+        onChanged: idle,
+        onRetry: idle,
+      }),
+    );
+    assert.doesNotMatch(card, />Confirm</);
+    assert.match(card, status === 'expired' ? /Prepare updated proposal/ : /Try again/);
+  }
 });
 
 test('pollSavedTurn retries on 202, resolves on 200, and reports Ask again on 404 without POSTing', async (t) => {

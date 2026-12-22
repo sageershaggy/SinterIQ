@@ -531,14 +531,27 @@ test('H3 replay returns the billed malformed reply failure without spending agai
   state.malformed = false;
   const replay = await confirm(a.id).expect(502);
   assert.deepEqual(replay.body, first.body);
-  assert.equal(state.reads, 1);
-  assert.equal(usedThisMonth(db, state.now) - before, 8750);
+  assert.equal(state.reads, 2);
+  assert.equal(usedThisMonth(db, state.now) - before, 17500);
   const next = await ask('fill');
   assert.notEqual(a.id, next.id);
   assert.ok(next.company.tokens > 0);
   const review = await confirm(next.id).expect(200);
   assert.deepEqual((await confirm(next.id).expect(200)).body, review.body);
+  assert.equal(state.reads, 3);
+});
+
+test('incomplete website JSON gets one bounded repair on the same screened evidence', async (t) => {
+  const { ask, confirm, state } = await fixture(t);
+  const action = await ask('fill');
+  state.mid = () => {
+    state.malformed = state.reads === 1;
+  };
+  const review = (await confirm(action.id).expect(200)).body.action.company;
   assert.equal(state.reads, 2);
+  assert.match(state.prompts.at(-1)!, /invalid or incomplete/i);
+  assert.equal(review.review, true);
+  assert.equal(action.company.tokens, 17500);
 });
 
 test('H3 a failed second company preserves the first review and prices remaining work', async (t) => {
@@ -548,14 +561,14 @@ test('H3 a failed second company preserves the first review and prices remaining
   );
   const a = await ask('fill', 2, { company_ids: [1, 4] });
   state.mid = () => {
-    state.malformed = state.reads === 2;
+    state.malformed = state.reads >= 2;
   };
   const review = (await confirm(a.id).expect(200)).body.action.company;
   assert.deepEqual(review.remaining_ids, [4]);
   assert.equal(review.remaining_estimate.tokens, 17500);
   assert.equal(review.remaining_estimate.ai_micros, 19000);
   await confirm(a.id).expect(200);
-  assert.equal(state.reads, 2);
+  assert.equal(state.reads, 3);
   await confirm(a.id, { selected: ['1/country'] }).expect(200);
   assert.equal(
     db.prepare('SELECT country FROM leads WHERE project_id=1 AND id=1').pluck().get(),

@@ -17,6 +17,7 @@ export const campaigns: ReadArea = {
           listProjectCampaigns(db, project.id),
           offset,
           ({ id, name, status, leads, qualified, interested }) => ({
+            entity: { kind: 'campaign', id, label: clean(name).slice(0, 120) },
             item: { id, name: clean(name).slice(0, 120), status, leads, qualified, interested },
           }),
         );

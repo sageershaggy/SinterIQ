@@ -495,7 +495,7 @@ function watchProject(db: DB, projectId: number) {
     .prepare(
       `SELECT m.name FROM sqlite_schema m JOIN pragma_table_info(m.name) c
       WHERE m.type='table' AND c.name='project_id' AND m.name NOT IN (
-        'assistant_threads','assistant_messages','assistant_actions','assistant_turn_metrics',
+        'assistant_threads','assistant_thread_state','assistant_messages','assistant_actions','assistant_turn_metrics',
         'ai_usage_events','request_history','request_operations','workspace_operations','inspection_payloads',
         'assistant_tool_events','assistant_tool_usage'
       )`,

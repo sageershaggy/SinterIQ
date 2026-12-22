@@ -505,6 +505,7 @@ test('a foreign hint is ignored, and the chosen skill refuses a tool without end
       'propose_task_update',
       'propose_task_reopen',
       'propose_task_delete',
+      'ask_user',
       'tasks',
       'calls',
       'campaigns',
@@ -728,7 +729,7 @@ test('all provider failures are private, save nothing and clear both busy marks'
 });
 
 test('two tabs share one busy mark, and deletion waits for both people in the project', async (t) => {
-  const { send, drop, inputs, script, empty } = fixture(t);
+  const { send, drop, inputs, script, db } = fixture(t);
   const entered = [signal(), signal()];
   const finish = [signal(), signal()];
   script.reply = async () => {
@@ -747,7 +748,10 @@ test('two tabs share one busy mark, and deletion waits for both people in the pr
       .expect(200)
       .then((res) => res);
     await Promise.race([second, entered[1].promise]);
-    empty();
+    assert.deepEqual(
+      db.prepare('SELECT author FROM assistant_messages WHERE project_id=1').pluck().all(),
+      ['person', 'person'],
+    );
     await drop().expect(409, busy);
     finish[0].resolve();
     await first;
@@ -872,6 +876,7 @@ test('a BDA is never offered the tool, and a forced call makes no card', async (
       'propose_task_update',
       'propose_task_reopen',
       'propose_task_delete',
+      'ask_user',
       'tasks',
       'calls',
       'campaigns',

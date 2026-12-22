@@ -23,8 +23,8 @@ export function composerDraft(request: { subject: string; body: string; reply_id
   };
 }
 
-type Props = { action: Action; base: string; onChanged: () => void };
-export function ChangeCard({ action, base, onChanged }: Props) {
+type Props = import('./ActionCard').ActionProps;
+export function ChangeCard({ action, base, onChanged, onUpdate }: Props) {
   const [saved, setSaved] = useState<Action>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -56,6 +56,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         { method: 'POST', body: json(fields) },
       );
       setSaved(result);
+      onUpdate?.(result);
       if (result.status === 'done' || result.status === 'undone')
         window.dispatchEvent(new Event(NBA_REFRESH_EVENT));
       if (result.status === 'undone') onChanged();
@@ -67,6 +68,19 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         }
       }
     } catch (e) {
+      if (
+        verb === 'confirm' &&
+        e instanceof ApiError &&
+        [409, 502, 403, 429].includes(e.status) &&
+        onUpdate
+      ) {
+        try {
+          const latest = await api<{ action: Action }>(base + '/actions/' + current.id);
+          onUpdate(latest.action);
+        } catch {
+          /* Keep the original error if access has changed. */
+        }
+      }
       if (verb === 'undo' && e instanceof ApiError && [403, 404, 409].includes(e.status))
         setUndoBlocked(true);
       setError((e as Error).message);

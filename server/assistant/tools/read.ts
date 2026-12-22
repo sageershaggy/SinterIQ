@@ -1,3 +1,4 @@
+import type { Entity } from '../followups';
 import { z } from 'zod';
 import { roles, type Role } from '../../../shared/roles';
 import { getProject } from '../../lead-query';
@@ -51,21 +52,23 @@ export function page<T>(
   key: string,
   rows: T[],
   start: number,
-  project: (row: T) => { item: object; link?: LinkTarget },
+  project: (row: T) => { item: object; link?: LinkTarget; entity?: Entity },
   summary: object = {},
 ): Result {
   const items: object[] = [];
+  const entities: Entity[] = [];
   const links = new Map<number | null, LinkTarget>();
   let size = 0;
   for (const row of rows.slice(start, start + 30)) {
-    const { item, link } = project(row);
+    const { item, link, entity } = project(row);
     size += JSON.stringify(item).length + 1;
     if (size > 11000) break;
     items.push(item);
+    if (entity) entities.push(entity);
     if (link) links.set(link.company_id, link);
   }
   const next = start + items.length;
-  return result(
+  const output = result(
     {
       ...summary,
       total: rows.length,
@@ -74,4 +77,6 @@ export function page<T>(
     },
     [...links.values()],
   );
+  if (entities.length) output.entities = entities;
+  return output;
 }

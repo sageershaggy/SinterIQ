@@ -17,6 +17,7 @@ export const sequences: ReadArea = {
           listProjectFunnels(db, project.id, user, clock()),
           offset,
           ({ id, name, status, enrolled_count, queued_count, converted_count }) => ({
+            entity: { kind: 'sequence', id, label: clean(name).slice(0, 120) },
             item: {
               id,
               name: clean(name).slice(0, 120),

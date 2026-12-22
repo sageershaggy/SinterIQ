@@ -53,7 +53,8 @@ export function toolFixture(
     assistantConfig: () => config,
     converse: async (_, input) => {
       const pass = inputs.length;
-      inputs.push(structuredClone(input));
+      const { onDelta, signal, ...serializable } = input;
+      inputs.push(structuredClone(serializable));
       script.beforeReply?.(pass);
       const calls = script.passes[pass] ?? [];
       return {

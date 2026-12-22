@@ -178,6 +178,8 @@ export function activePracticeTurn(
     .prepare(
       `SELECT skill,author,content,links_json,config_key FROM assistant_messages
        WHERE project_id=? AND thread_id=? AND skill IN ('practice-call','practice-complete')
+       AND NOT EXISTS (SELECT 1 FROM assistant_turns t WHERE t.project_id=assistant_messages.project_id
+           AND t.thread_id=assistant_messages.thread_id AND t.message_id=assistant_messages.id AND t.pending_json IS NOT NULL)
        ORDER BY id DESC LIMIT 12`,
     )
     .all(ctx.project.id, thread) as Line[];

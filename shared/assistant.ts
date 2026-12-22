@@ -70,5 +70,21 @@ export interface DayBrief {
   empty: string | null;
 }
 
+export function cardFailureReason(code?: string) {
+  switch (code) {
+    case 'expired':
+      return 'This proposal expired. Review an updated version before confirming.';
+    case 'stale':
+      return 'The record changed. Review the latest details before confirming.';
+    case 'provider_error':
+      return 'The provider could not return a complete, valid answer.';
+    case 'limit':
+      return 'The usage limit was reached. Try again when the allowance resets.';
+    case 'permission':
+      return 'You no longer have permission for this change. Ask a Manager for help.';
+    default:
+      return 'This proposal could not be completed.';
+  }
+}
 export const closedCompanyRun =
   'This run is closed. Ask for a new estimate and confirm before trying again.';

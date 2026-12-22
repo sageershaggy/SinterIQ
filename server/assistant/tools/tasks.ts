@@ -11,7 +11,8 @@ function taskPage(ctx: ToolContext, data: TaskListResponse, start = 0) {
     'tasks',
     data.tasks,
     start,
-    ({ lead_id, done_at, due_at }) => ({
+    ({ id, lead_id, done_at, due_at }) => ({
+      entity: { kind: 'task', id, label: 'Task #' + id, company_id: lead_id ?? undefined },
       item: { status: done_at ? 'done' : 'open', due_at, company_id: lead_id },
       link:
         lead_id === null

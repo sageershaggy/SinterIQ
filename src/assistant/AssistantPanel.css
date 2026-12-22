@@ -350,6 +350,37 @@
   color: var(--ok-ink);
 }
 
+.assistant-choices {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 10px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.assistant-options {
+  display: grid;
+  gap: 6px;
+  max-height: min(40vh, 340px);
+  overflow: auto;
+}
+.assistant-options label {
+  display: flex;
+  gap: 8px;
+  padding: 6px;
+  overflow-wrap: anywhere;
+  align-items: center;
+  cursor: pointer;
+}
+.assistant-options input[type='checkbox'] {
+  width: auto;
+  flex: none;
+}
+.assistant-options button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.assistant-step-failed .assistant-step-mark,
 .assistant-step-refused .assistant-step-mark {
   color: var(--warn-ink);
 }

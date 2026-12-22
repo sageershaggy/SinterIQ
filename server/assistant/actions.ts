@@ -1,3 +1,4 @@
+import { failureCode } from './audit';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { calendarDayInWorkingHours } from '../../shared/sales';
@@ -23,7 +24,10 @@ import { companyCard, type CompanyPlan } from './company-actions';
 import { canUndo, rememberUndo, undoChange, type Compensation, type Undo } from './undo';
 import { requireSendEnabled, toolsEnabled } from './guard';
 
-export type Plan = (AssignPlan | ChangePlan | CompanyPlan) & { undo?: Undo };
+export type Plan = (AssignPlan | ChangePlan | CompanyPlan) & {
+  undo?: Undo;
+  replay?: import('./followups').Template;
+};
 type Kind = 'sales' | 'bda';
 type StoredKind = Exclude<Plan['kind'], 'task_create'> | 'task';
 type Person = { account_id: number; name: string; open_count: number };
@@ -37,6 +41,9 @@ export type AssignPlan = {
 };
 
 export type Action = {
+  failure_code?: string;
+  expires_at?: number;
+  retry_thread_id?: string;
   selection?: string;
   id: string;
   kind: Plan['kind'];
@@ -238,8 +245,23 @@ function card(
   people: Person[],
 ): Action {
   const plan = JSON.parse(row.plan_json) as Plan;
+  const recovery = plan.replay
+    ? {
+        expires_at: row.expires_at,
+        retry_thread_id: plan.replay.thread,
+        ...(row.status === 'failed' && {
+          failure_code:
+            'failureCode' in plan && typeof plan.failureCode === 'string'
+              ? plan.failureCode
+              : 'company' in plan && plan.failure
+                ? failureCode(plan.failure.status, plan.failure.message)
+                : 'provider_error',
+        }),
+      }
+    : {};
   if ('company' in plan)
     return {
+      ...recovery,
       id: row.id,
       kind: plan.kind,
       status: statusOf(row, now),
@@ -267,20 +289,23 @@ function card(
             )
             .pluck()
         : null;
-    const visibleRows: NonNullable<Action['change']>['rows'] = rows.map(({ stamp, mail, ...item }) => {
-      if (!mail || !lookup) return item;
-      const { recipientHash, senderHash, ...visible } = mail;
-      const to = lookup.get(projectId, item.id) as string | undefined;
-      const open =
-        to && hash(to) === recipientHash && stageOpen(currentStage(db, projectId, item.id));
-      return { ...item, mail: { ...visible, to: open ? to : undefined } };
-    });
+    const visibleRows: NonNullable<Action['change']>['rows'] = rows.map(
+      ({ stamp, mail, ...item }) => {
+        if (!mail || !lookup) return item;
+        const { recipientHash, senderHash, ...visible } = mail;
+        const to = lookup.get(projectId, item.id) as string | undefined;
+        const open =
+          to && hash(to) === recipientHash && stageOpen(currentStage(db, projectId, item.id));
+        return { ...item, mail: { ...visible, to: open ? to : undefined } };
+      },
+    );
     // A bulk card has one shared message, so every recipient must still be open.
     if (request.kind === 'email_send' && visibleRows.some((row) => !row.mail?.to)) {
       request.subject = '';
       request.body = '';
     }
     return {
+      ...recovery,
       id: row.id,
       kind,
       status: statusOf(row, now),
@@ -322,6 +347,7 @@ function card(
   }
   const choices = status === 'waiting' && steps.length === 1 ? shown : [];
   return {
+    ...recovery,
     id: row.id,
     kind,
     status,
@@ -511,7 +537,12 @@ export function settleAction(
       `UPDATE assistant_actions SET status='undone',plan_json=?
       WHERE project_id=? AND account_id=? AND id=?`,
     ).run(row.plan_json, project.id, user.id, id);
-  } else if (status === 'waiting' || (status === 'processing' && verb === 'cancel')) {
+  } else if (
+    status === 'waiting' ||
+    ((status === 'processing' ||
+      (status === 'failed' && JSON.parse(row.plan_json).failureCode === 'stale')) &&
+      verb === 'cancel')
+  ) {
     if (verb === 'confirm') {
       const plan = JSON.parse(row.plan_json) as Plan;
       if ('company' in plan) return card(db, project.id, user, row, now, []);

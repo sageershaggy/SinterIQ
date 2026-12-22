@@ -178,6 +178,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   assistant_tool_usage: 'Internal assistant tool usage counters',
   assistant_tool_events: 'Private assistant tool audit',
   assistant_threads: 'Private assistant conversations',
+  assistant_thread_state: 'Private assistant follow-ups',
   assistant_messages: 'Private assistant conversations',
   assistant_turns: 'Private assistant conversations',
   assistant_actions: 'Private assistant conversations',

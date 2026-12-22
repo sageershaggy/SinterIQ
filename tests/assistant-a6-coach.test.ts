@@ -114,6 +114,34 @@ const proposal = {
   issues: [{ kind: 'vague', rules: [1], detail: 'Specify the pump type.' }],
 };
 
+test('expired training and email previews renew in isolation without sharing the plan or executing it', async (t) => {
+  const f = fixture(t);
+  f.db.exec(`
+    UPDATE leads SET assigned_to=2, contact_email='buyer@acme.example', status='QUALIFIED',
+      training_version=1, qualified_revision=revision WHERE project_id=1 AND id=1;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+      VALUES(1,1,'NEW','QUALIFIED','Manager','${at}');
+  `);
+  for (const user of [1, 2]) {
+    f.reply(user === 1 ? proposal : { subject: 'Weekly shipping', body: 'We deliver weekly.' });
+    const request =
+      user === 1
+        ? build
+        : { text: 'Draft a first email', context: { view: 'leads', company_id: 1 } };
+    const { thread_id, message } = (await f.send(request, user).expect(200)).body;
+    assert.equal(message.action.retry_thread_id, thread_id);
+    const count = f.inputs.length;
+    f.script.now += 16 * 60_000;
+    const { action } = (await f.send({ thread_id, text: 'Try again' }, user).expect(200)).body
+      .message;
+    assert.equal(action.status, 'waiting');
+    assert.notEqual(action.id, message.action.id);
+    assert.deepEqual(action.change, message.action.change);
+    assert.equal(f.inputs.length, count);
+  }
+  assert.deepEqual(f.draft().criteria, []);
+});
+
 test('coach identifies numbered duplicate, split, vague and unverifiable rules without changing training', async (t) => {
   const f = fixture(t);
   const rubric = {

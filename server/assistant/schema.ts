@@ -54,6 +54,15 @@ export function installAssistantSchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS assistant_threads_owner
       ON assistant_threads(project_id, account_id, role, updated_at);
+    CREATE UNIQUE INDEX IF NOT EXISTS assistant_thread_identity
+      ON assistant_threads(project_id, account_id, role, id);
+    CREATE TABLE IF NOT EXISTS assistant_thread_state (
+      project_id INTEGER NOT NULL, account_id INTEGER NOT NULL, role TEXT NOT NULL,
+      thread_id TEXT NOT NULL, config_key TEXT NOT NULL, state_json TEXT NOT NULL,
+      PRIMARY KEY(project_id, account_id, role, thread_id),
+      FOREIGN KEY(project_id, account_id, role, thread_id)
+        REFERENCES assistant_threads(project_id, account_id, role, id) ON DELETE CASCADE
+    );
 
     CREATE TABLE IF NOT EXISTS assistant_messages (
       id INTEGER PRIMARY KEY,
@@ -95,6 +104,12 @@ export function installAssistantSchema(db: DB) {
     db.exec(
       'ALTER TABLE assistant_tool_settings ADD COLUMN assistant_send_enabled INTEGER NOT NULL DEFAULT 0 CHECK(assistant_send_enabled IN (0,1))',
     );
+  if (
+    !db
+      .prepare("SELECT 1 FROM pragma_table_info('assistant_turns') WHERE name='pending_json'")
+      .get()
+  )
+    db.exec('ALTER TABLE assistant_turns ADD COLUMN pending_json TEXT');
   const columns = db.prepare('PRAGMA table_info(assistant_budget)').all() as { name: string }[];
   if (!columns.some((c) => c.name === 'project_id'))
     db.exec(

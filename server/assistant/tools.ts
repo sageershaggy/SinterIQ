@@ -52,6 +52,7 @@ import {
   scopeRefusal,
   sequenceRefusal,
 } from './intent';
+import { askInput, makeChoice, type Choice, type Entity, type Row } from './followups';
 import { areas } from './tools/areas';
 import { areaSpec, runArea } from './tools/registry';
 
@@ -71,12 +72,17 @@ export interface ToolContext {
   /** Companies IMT linked in this turn or recent answers; proposals may reach only these. */
   seenIds?: ReadonlySet<number>;
   foundIds?: ReadonlySet<number>;
+  results?: Row[];
+  boundCompanies?: number[];
 }
 
 export interface Result {
   content: string;
   links: LinkTarget[];
   plan?: Plan;
+  question?: Choice;
+  entities?: Entity[];
+  intentOnly?: boolean;
 }
 
 export function refuse(error: string): Result {
@@ -509,7 +515,9 @@ function moveProposal(
 
 function intentOf(ctx: ToolContext) {
   return {
-    text: intentText(ctx.text),
+    text: ctx.boundCompanies?.length
+      ? 'companies ' + ctx.boundCompanies.join(', ')
+      : intentText(ctx.text),
     companyId: ctx.companyId,
     seenIds: ctx.seenIds ?? new Set<number>(),
     foundIds: ctx.foundIds,
@@ -534,6 +542,16 @@ const enrollment = {
 };
 const taskId = z.int().positive();
 const tools = {
+  ask_user: tool(
+    'Ask one short question, then stop. Give 2-6 options with unique id and label. Use entity_id only for an item in the latest returned list. Set multi for multiple selections.',
+    askInput,
+    (ctx, args) => {
+      const question = makeChoice(args, ctx.results ?? []);
+      return question
+        ? { question, links: [], content: '{"asked":true}' }
+        : refuse('Choose distinct available options.');
+    },
+  ),
   propose_task_update: tool(
     'Edit tasks by typed task_id or task_ids. For "my overdue tasks" omit both IDs. Use ISO with zone or YYYY-MM-DD for due_at.',
     z.strictObject({
@@ -811,7 +829,7 @@ const tools = {
         args.sequence_id,
         sequenceName(ctx, args.sequence_id),
       );
-      if (refusal) return refuse(refusal);
+      if (refusal) return { ...refuse(refusal), intentOnly: true };
       return proposal(ctx, { kind: 'sequence', sequence_id: args.sequence_id }, args.company_ids);
     },
     ['admin', 'researcher'],
@@ -898,7 +916,9 @@ const tools = {
         .pluck()
         .get(ctx.project.id, args.campaign_id) as string | undefined;
       const refusal = campaignRefusal(ctx.text, args.campaign_id, args.status, name);
-      return refusal ? refuse(refusal) : proposal(ctx, { kind: 'campaign', ...args });
+      return refusal
+        ? { ...refuse(refusal), intentOnly: true }
+        : proposal(ctx, { kind: 'campaign', ...args });
     },
     ['admin'],
   ),
@@ -1050,8 +1070,8 @@ export function runTool(
   if (name.startsWith('propose_') && Array.isArray(ids) && ids.length > 50)
     return refuse(bulkError(ids.length));
   const paid = paidRefusal(ctx, name, args);
-  if (paid) return refuse(paid);
+  if (paid) return { ...refuse(paid), intentOnly: paid.includes('only when the person asks') };
   const operation = operationRefusal(name, intentText(ctx.text));
-  if (operation) return refuse(operation);
+  if (operation) return { ...refuse(operation), intentOnly: true };
   return tools[name as keyof typeof tools].execute(ctx, args);
 }
