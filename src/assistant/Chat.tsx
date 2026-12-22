@@ -857,8 +857,8 @@ function Conversation({
   const home = !messages.length && !live && !list && !changes;
   shown.current = messages;
   function startNew() {
+    // Words in the message box stay: they may be typed while the old chat is still closing.
     const reset = () => {
-      setDraft('');
       setList(null);
       setChanges(null);
       show(null, { messages: [], next_before: null });

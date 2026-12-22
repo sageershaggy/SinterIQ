@@ -490,6 +490,8 @@ test('the top bar count is overdue plus due today, without archived companies or
     const due = async (call: typeof f.sales.call) => (await call('get', path + '?count=due').expect(200)).body;
     assert.deepEqual(await due(f.sales.call), { due: 2 });
     assert.deepEqual(await due(f.bda.call), { due: 0 });
+    // Another time zone has another "today": the third task is still today in UTC.
+    assert.deepEqual((await f.sales.call('get', path + '?count=due&tz=UTC').expect(200)).body, { due: 3 });
     f.setClock('2026-12-16T10:00:00.000Z');
     assert.deepEqual(await due(f.sales.call), { due: 3 });
     assert.equal((await f.outsider.call('get', path + '?count=due')).status, 404);

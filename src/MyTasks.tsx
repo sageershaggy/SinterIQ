@@ -540,15 +540,19 @@ export function TaskDock(props: Props) {
   const version = useTaskVersion();
   useEffect(() => {
     let live = true;
+    let latest = 0;
+    // The same day as Start my day: the one on this computer.
+    const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
     const load = () => {
       if (document.hidden) return;
-      api<{ due: number }>(`/projects/${project.id}/my-tasks?count=due`)
+      const request = ++latest;
+      api<{ due: number }>(`/projects/${project.id}/my-tasks?count=due&tz=${tz}`)
         .then((data) => {
-          if (live) setDue(data.due);
+          if (live && request === latest) setDue(data.due);
         })
         .catch(() => {
           // The list itself reports a load problem; the button only loses its count.
-          if (live) setDue(0);
+          if (live && request === latest) setDue(0);
         });
     };
     load();
@@ -568,6 +572,8 @@ export function TaskDock(props: Props) {
     // Before other Escape handlers, so only this list closes and Ask IMT stays open.
     const escape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector(':modal')) return;
+      // Escape used in another menu or panel must not discard a task being written here.
+      if (!root.current?.contains(document.activeElement)) return;
       e.preventDefault();
       close();
       root.current?.querySelector('button')?.focus();

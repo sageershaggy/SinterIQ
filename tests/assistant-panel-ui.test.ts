@@ -402,5 +402,8 @@ test('Sales is not offered the Inbox question', () => {
   const inbox = (sales: boolean) => starters(today, sales).some((s) => /inbox/i.test(s.text));
   assert.equal(inbox(false), true);
   assert.equal(inbox(true), false);
-  assert.ok(!followUps(today, undefined, true).some((s) => /inbox/i.test(s.text)));
+  const next = (sales: boolean) =>
+    followUps(today, 'What should I do first today?', sales).some((s) => /inbox/i.test(s.text));
+  assert.equal(next(false), true);
+  assert.equal(next(true), false);
 });

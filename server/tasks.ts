@@ -292,10 +292,16 @@ export function countFocusedTasks(
 }
 
 /** Open tasks that are overdue or due today: the same tasks Start my day counts. */
-export function countDueTasks(db: DB, projectId: number, owner: number, now: number) {
+export function countDueTasks(
+  db: DB,
+  projectId: number,
+  owner: number,
+  now: number,
+  zone?: string,
+) {
   return (
-    countFocusedTasks(db, projectId, owner, now, 'overdue') +
-    countFocusedTasks(db, projectId, owner, now, 'due_today')
+    countFocusedTasks(db, projectId, owner, now, 'overdue', zone) +
+    countFocusedTasks(db, projectId, owner, now, 'due_today', zone)
   );
 }
 
@@ -503,7 +509,12 @@ export function installTasks(
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     // The top bar needs only the number, not the tasks.
     if (req.query.count === 'due') {
-      const due = countDueTasks(db, project.id, (req.viewAs ?? req.user).id, clock());
+      const viewer = req.viewAs ?? req.user;
+      const zone = typeof req.query.tz === 'string' ? req.query.tz : undefined;
+      // View as shows what that person would see, so a project they cannot open counts nothing.
+      const due = accountCanReachProject(db, viewer, project.id)
+        ? countDueTasks(db, project.id, viewer.id, clock(), zone)
+        : 0;
       res.json({ due });
       return;
     }
