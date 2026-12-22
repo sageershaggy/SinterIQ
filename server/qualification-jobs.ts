@@ -193,6 +193,10 @@ function lostComputer(error: unknown): error is AiUnavailable {
     !['cancelled', 'settings_changed', 'not_allowed', 'input_too_large'].includes(error.code)
   );
 }
+/** A finished answer that breaks the required format or leaves rules out, even after one retry. */
+function badAnswer(error: unknown) {
+  return error instanceof HttpError && !(error instanceof AiUnavailable) && error.status === 502;
+}
 function isSystemic(error: unknown) {
   return (
     !(error instanceof AiUnavailable) &&
@@ -746,13 +750,14 @@ export function createQualificationJobs(deps: {
       token.cancel();
       const current = jobById(job.id)!;
       const halt = haltReason(current);
-      if (token.engine === 'claude' && lostComputer(error)) {
+      if (token.engine === 'claude' && (lostComputer(error) || badAnswer(error))) {
         // The computer went offline or refused. Only this server saves verdicts, so the company can
         // safely go to any worker. It goes behind the others, and is not passed around for ever.
         // Being offline or out of quota says nothing about the company, so it is not counted. Nor
         // do several failures in a row: then the computer is the problem.
         const pause = deps.workerPauseMs ?? 60_000;
-        if (!['agy_failed', 'timeout'].includes(error.code)) {
+        if (error instanceof AiUnavailable && !['agy_failed', 'timeout'].includes(error.code)) {
+          computer.failures++;
           const long = ['quota_exhausted', 'signed_out'].includes(error.code);
           computer.until = Date.now() + pause * (long ? 10 : 1);
           return 'pause' as const;
@@ -936,7 +941,8 @@ export function createQualificationJobs(deps: {
           if (step) return step;
         } finally {
           if (active.delete(item) && db.open) release.immediate(job, item);
-          if (!active.size || !unclaimed()) wake();
+          // Never wake on a returned company: workers waiting for a slot would wake each other.
+          if (!unclaimed()) wake();
         }
         if (worker === 'claude') return;
       } while (parallel && !stopping && db.open);

@@ -84,9 +84,12 @@ function ask(job) {
 }
 
 function connect() {
-  const link = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', host,
-    'docker exec -i -w /app ' + container + ' node --import tsx scripts/claude-relay.ts ' + Number(workers)],
-  { windowsHide: true });
+  const relay = ['--import', 'tsx', 'scripts/claude-relay.ts', String(Number(workers))];
+  // 'local' runs the relay beside this script, to try it against a development server.
+  const link = host === 'local'
+    ? spawn(process.execPath, relay, { windowsHide: true })
+    : spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', host,
+        'docker exec -i -w /app ' + container + ' node ' + relay.join(' ')], { windowsHide: true });
   const send = (body) => link.stdin.writable && link.stdin.write(toLine(body));
   const beat = setInterval(() => send({ beat: 1 }), 10_000);
   link.stdin.on('error', () => {});

@@ -826,7 +826,7 @@ export function createApp(options: {
     getAiModel: (id) => qualificationModelHint(db, secrets, id),
   });
   installScorecard(app, { db, getProject, clock: options.clock });
-  installDailyShare(app, db, clock);
+  installDailyShare(app, db, clock, checkingLeads);
   installAssignmentRules(app, { db, getProject });
   installDuplicates(app, { db, getProject });
   installCheckOutcomes(app, { db, getProject, clock: options.clock });
@@ -1328,6 +1328,12 @@ export function createApp(options: {
    * timeline tells which ones.
    */
   const workStages = new Map<string, { stage: string; since: number; done: string[] }>();
+  function checkingLeads() {
+    return [...workStages.keys()].flatMap((key) => {
+      const lead = /^lead(?:-research)?:(\d+)$/.exec(key);
+      return lead ? [Number(lead[1])] : [];
+    });
+  }
   function markStage(key: string, stage: string) {
     const entry = workStages.get(key);
     if (!entry) return;
@@ -4506,7 +4512,7 @@ export function createApp(options: {
     const shareTimer = setInterval(() => {
       if (!db.open) return clearInterval(shareTimer);
       try {
-        runDailyShares(db, clock);
+        runDailyShares(db, clock, checkingLeads);
       } catch {
         // Retry on the next minute, using the committed totals.
       }

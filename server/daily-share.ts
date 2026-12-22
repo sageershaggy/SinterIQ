@@ -22,6 +22,8 @@ const settingsSchema = z.object({
   country: text(120).default(''),
 }).strict();
 
+/** Companies someone is checking or researching right now, outside a bulk job. */
+type Checking = () => number[];
 const automatic: User = { id: 0, username: 'daily-share', name: 'Daily share', role: 'admin' };
 
 function workspaceDay(db: DB, ms: number) {
@@ -65,6 +67,7 @@ const readySql = `
     AND (@country='' OR trim(l.country)=@country COLLATE NOCASE)
     AND ${stageSql}='NEW'
     -- Assigning changes the company, which would throw away a check already in progress.
+    AND l.id NOT IN (SELECT value FROM json_each(@checking))
     AND NOT EXISTS (SELECT 1 FROM qualification_job_items i
                     JOIN qualification_jobs j ON j.id=i.job_id AND j.status='RUNNING'
                     WHERE i.lead_id=l.id AND i.status='PENDING')
@@ -78,7 +81,7 @@ function status(db: DB, id: number, clock: () => number, archived: boolean): Dai
   const { settings, people, today, total } = readShare(db, id, day);
   const ready = db.prepare(`SELECT COUNT(*) FILTER (WHERE verdict='QUALIFIED') qualified,
     COUNT(*) FILTER (WHERE verdict='NEEDS_REVIEW') review ${readyFrom}`)
-    .get({ id, country: settings.country }) as DailyShareStatus['ready'];
+    .get({ id, country: settings.country, checking: '[]' }) as DailyShareStatus['ready'];
   let next: DailyShareStatus['next'] = started ? 'top_up' : 'today';
   if (total >= settings.daily_limit) next = 'tomorrow';
   if (!settings.enabled) next = 'off';
@@ -87,7 +90,9 @@ function status(db: DB, id: number, clock: () => number, archived: boolean): Dai
 }
 
 // Called only under BEGIN IMMEDIATE. Re-read the schedule, membership and ledger after locking.
-function handOut(db: DB, id: number, clock: () => number, manager?: User, confirmed = Infinity) {
+function handOut(
+  db: DB, id: number, clock: () => number, checking: Checking, manager?: User, confirmed = Infinity,
+) {
   const { day, started } = workspaceDay(db, clock());
   if (!manager && !started) return 0;
   const project = db.prepare('SELECT archived_at FROM projects WHERE id=?').get(id) as
@@ -120,7 +125,7 @@ function handOut(db: DB, id: number, clock: () => number, manager?: User, confir
   if (remaining > confirmed) throw new HttpError(409, 'The daily share changed. Check the number and try again.');
   const ids = db.prepare(`SELECT id ${readyFrom}
     ORDER BY verdict='QUALIFIED' DESC, score DESC, id LIMIT @remaining`)
-    .pluck().all({ id, country: settings.country, remaining }) as number[];
+    .pluck().all({ id, country: settings.country, remaining, checking: JSON.stringify(checking()) }) as number[];
   if (!ids.length) return 0;
 
   // Balance the whole day across top-ups. Open workload breaks ties within each round.
@@ -154,7 +159,7 @@ function handOut(db: DB, id: number, clock: () => number, manager?: User, confir
   return ids.length;
 }
 
-export function runDailyShares(db: DB, clock: () => number) {
+export function runDailyShares(db: DB, clock: () => number, checking: Checking = () => []) {
   const projects = db.prepare(`SELECT s.project_id FROM daily_shares s
     JOIN projects p ON p.id=s.project_id WHERE s.enabled=1 AND p.archived_at IS NULL`)
     .pluck().all() as number[];
@@ -162,7 +167,7 @@ export function runDailyShares(db: DB, clock: () => number) {
   let failure: unknown;
   for (const id of projects) {
     try {
-      db.transaction(() => handOut(db, id, clock)).immediate();
+      db.transaction(() => handOut(db, id, clock, checking)).immediate();
     } catch (error) {
       failure ??= error;
     }
@@ -170,7 +175,7 @@ export function runDailyShares(db: DB, clock: () => number) {
   if (failure) throw failure;
 }
 
-export function installDailyShare(app: Express, db: DB, clock: () => number) {
+export function installDailyShare(app: Express, db: DB, clock: () => number, checking: Checking) {
   const path = '/api/projects/:projectId/assignment-rules/daily-share';
   app.get(path, adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -199,7 +204,7 @@ export function installDailyShare(app: Express, db: DB, clock: () => number) {
   app.post(path + '/run', adminOnly, (req, res) => {
     const id = positiveId(req.params.projectId);
     const { up_to } = z.object({ confirm: z.literal(true), up_to: z.number().int().min(0).max(1000) }).strict().parse(req.body);
-    const assigned = db.transaction(() => handOut(db, id, clock, req.user, up_to)).immediate();
+    const assigned = db.transaction(() => handOut(db, id, clock, checking, req.user, up_to)).immediate();
     res.json({ assigned, ...status(db, id, clock, false) });
   });
 }

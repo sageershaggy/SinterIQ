@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { claudeBridge, claudeWorkerFile } from '../server/funding';
+import { HttpError } from '../server/validation';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
 
@@ -36,18 +37,21 @@ function workerDir(t: TestContext) {
 async function lane(
   t: TestContext,
   count: number,
-  judge: (engine: string | undefined, name: string) => Promise<void> | void,
+  judge: (engine: string | undefined, name: string) => Promise<unknown> | unknown,
+  workerPauseMs = 40,
 ) {
+  // The real server stays open by itself. Waiting workers do not hold a process open.
+  const open = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(open));
   const calls: [string | undefined, string][] = [];
   const f = fixture(t, {
-    haltPollMs: 20, stopGraceMs: 500, workerPollMs: 10, workerPauseMs: 40,
+    haltPollMs: 20, stopGraceMs: 500, workerPollMs: 10, workerPauseMs,
     generate: async (config, _system, input, options) => {
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       const engine = contextOf(config)?.jobToken?.engine;
       const name = (input as { lead: { name: string } }).lead.name;
       calls.push([engine, name]);
-      await judge(engine, name);
-      return judgement;
+      return (await judge(engine, name)) ?? judgement;
     },
   });
   const uid = f.db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get();
@@ -71,6 +75,9 @@ async function lane(
   await f.post('qualification-jobs', { ...selection, confirmation_token: estimate.body.confirmation_token }).expect(201);
   const status = () => f.db.prepare('SELECT status,done,failed,skipped FROM qualification_jobs WHERE project_id=1').get();
   return { ...f, calls, status };
+}
+async function finish(f: { qualificationJobs: { drain(id: number): Promise<string> } }) {
+  for (let pass = 0; pass < 40 && (await f.qualificationJobs.drain(1)) === 'wait'; pass++) await pause(45);
 }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -136,7 +143,7 @@ test('a broken computer stops the job without marking companies as failed', asyn
     throw new AiUnavailable(engine === 'claude' ? 'agy_failed' : 'quota_exhausted');
   });
   // A pause ends the pass, and the server starts the next one a few seconds later.
-  for (let pass = 0; pass < 20 && (await f.qualificationJobs.drain(1)) === 'wait'; pass++) await pause(45);
+  await finish(f);
   assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
   assert.equal(f.calls.filter(([engine]) => engine === 'claude').length, 6);
 });
@@ -149,6 +156,42 @@ test('one answer the computer cannot give goes to another worker', async (t) => 
   });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'DONE', done: 6, failed: 0, skipped: 0 });
+});
+
+test('a company whose answer from the computer has the wrong shape goes to another worker', async (t) => {
+  workerDir(t).connect(3);
+  const f = await lane(t, 8, async (engine) => {
+    await pause(10);
+    if (engine === 'claude') return { summary: 'No decision.' };
+  });
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 8, failed: 0, skipped: 0 });
+});
+
+test('a signed-out computer cannot keep a job running for ever', async (t) => {
+  workerDir(t).connect(1);
+  const f = await lane(t, 4, (engine) => {
+    throw new AiUnavailable(engine === 'claude' ? 'signed_out' : 'quota_exhausted');
+  }, 4);
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
+});
+
+test('workers waiting for a busy slot leave the server free', async (t) => {
+  workerDir(t);
+  let busy = true, tries = 0;
+  const f = await lane(t, 4, () => {
+    tries++;
+    if (busy) throw new HttpError(429, 'One check at a time');
+  });
+  const drained = finish(f);
+  const from = Date.now();
+  await pause(60);
+  assert.ok(Date.now() - from < 500, 'timers still run');
+  assert.ok(tries < 40, 'no hot loop: ' + tries);
+  busy = false;
+  await drained;
+  assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0, skipped: 0 });
 });
 
 test('a recorded limit ends new claims but lets checks in progress finish', async (t) => {

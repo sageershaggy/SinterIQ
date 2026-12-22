@@ -113,8 +113,10 @@
   color: var(--muted);
 }
 
-.c3-switch {
+label.c3-switch,
+label.c3-check-item {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 6px;
   cursor: pointer;

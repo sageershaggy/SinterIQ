@@ -788,6 +788,18 @@ test('daily share uses current Companies verdict, score and id order, New stage,
   assert.deepEqual((await save(100, 'Germany')).ready, { qualified: 0, review: 0 });
 });
 
+test('daily share leaves a company alone while one person checks it', async t => {
+  const { db, id, add, save, ledger, clock } = await dailyFixture(t);
+  const lead = add();
+  await save(5);
+  const later = () => clock() + 60 * 60_000;
+  runDailyShares(db, later, () => [lead]);
+  assert.deepEqual(ledger(), []);
+  runDailyShares(db, later);
+  assert.equal(ledger()[0].lead_id, lead);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM daily_share_assignments WHERE project_id=?').pluck().get(id), 1);
+});
+
 test('daily share leaves companies being checked alone and keeps to the confirmed number', async t => {
   const { db, id, url, admin, add, save, ledger } = await dailyFixture(t);
   const waiting = add(95);
