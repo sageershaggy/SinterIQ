@@ -8,7 +8,7 @@ import { Answer } from './Answer';
 import type { BriefRequest } from './CompanyBrief';
 import { ActionCard, type Action } from './ActionCard';
 import { ThreadList, type Threads } from './ThreadList';
-import { requestKey, type PageContext } from './pageContext';
+import { keepsConversation, requestKey, type PageContext } from './pageContext';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
 export type AssistantStatusReason =
@@ -465,6 +465,7 @@ interface Page {
   sales?: boolean;
   onChanged: () => void;
   children: ReactNode;
+  fromChat?: { current: boolean };
 }
 
 function Conversation({
@@ -480,7 +481,8 @@ function Conversation({
   draft,
   setDraft,
   notice,
-}: Page & Draft & { notice: ReactNode }) {
+  shown,
+}: Page & Draft & { notice: ReactNode; shown: { current: readonly Message[] } }) {
   const base = `/projects/${context.project_id}/assistant`;
   const [threadId, setThreadId] = useState<string | null>(null);
   const [history, setHistory] = useState<History>({ messages: [], next_before: null });
@@ -654,6 +656,7 @@ function Conversation({
   }
 
   const { messages, next_before } = history;
+  shown.current = messages;
   if (notice)
     return (
       <>
@@ -864,6 +867,21 @@ export function Chat({
         retry={() => setAttempt((n) => n + 1)}
       />
     );
+  // A new record starts a new conversation, unless the person is still
+  // working through this one (see keepsConversation).
+  const shown = useRef<readonly Message[]>([]);
+  const [conversation, setConversation] = useState(0);
+  const seen = useRef(page.context);
+  const { company_id, view } = page.context;
+  useLayoutEffect(() => {
+    const before = seen.current;
+    seen.current = page.context;
+    if (before.company_id === company_id && before.view === view) return;
+    const fromChat = !!page.fromChat?.current;
+    if (page.fromChat) page.fromChat.current = false;
+    if (before.company_id !== company_id && !keepsConversation(shown.current, fromChat))
+      setConversation((n) => n + 1);
+  }, [company_id, view]);
   if (status.reason === 'not_allowed') return notice;
-  return <Conversation key={page.context.company_id} notice={notice} {...page} />;
+  return <Conversation key={conversation} notice={notice} shown={shown} {...page} />;
 }
