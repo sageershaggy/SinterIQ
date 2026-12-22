@@ -850,6 +850,8 @@ export function installCompose(
         warnings: checkHtml(rendered, subject.merged),
         block_problems: [],
         recipient_details: recipientDetails(recipient),
+        subject: subject.merged,
+        preview_line: mergedPreviewText,
         first_email: firstEmail,
         recipient_has_sent,
         word_count: countWords(bodyText),
