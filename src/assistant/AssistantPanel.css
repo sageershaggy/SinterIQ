@@ -4,13 +4,18 @@
   .main-shell:has(> .assistant-panel) {
     --assistant-top: 62px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 380px;
+    grid-template-columns: minmax(0, 1fr) 440px;
     /* Top bar, optional project stripe, then content beside the panel. */
     grid-template-rows: auto auto 1fr;
   }
 
   .main-shell:has(> .assistant-panel):has(> .project-stripe) {
     --assistant-top: 66px;
+  }
+
+  /* Wide view: more room for long answers and cards, never more than half the window. */
+  .main-shell:has(> .assistant-panel.is-wide) {
+    grid-template-columns: minmax(0, 1fr) clamp(440px, 50vw, 760px);
   }
 
   .main-shell:has(> .assistant-panel) > :is(.topbar, .project-stripe) {
@@ -87,30 +92,57 @@
   max-width: none;
   max-height: none;
   margin: 0;
-  padding: 20px;
+  padding: 0;
   border: 0;
-  border-left: 1px solid var(--line);
-  color: var(--ink);
-  background: var(--panel);
-  overflow: auto;
+  /* Docked: a single hairline against the page, no shadow. */
+  border-left: 1px solid var(--ai-line);
+  box-shadow: none;
+  color: var(--ai-ink);
+  background: var(--ai-panel);
+  font-family: var(--font-body);
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
+.assistant-panel[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A narrow window shows the panel as a sheet over the page. */
 @media (width < 900px) {
   .assistant-panel {
     position: fixed;
-    inset: 0;
+    inset: 0 0 0 auto;
+    width: min(440px, 100%);
     height: 100dvh;
-    border: 0;
     overscroll-behavior: contain;
+  }
+
+  .assistant-panel::backdrop {
+    background: var(--scrim);
   }
 
   body:has(.assistant-panel:modal) {
     overflow: hidden;
   }
+
+  .assistant-expand {
+    display: none;
+  }
 }
 
-.assistant-panel > header,
+/* A phone gets the whole screen, clear of notches and the home bar. */
+@media (width < 600px) {
+  .assistant-panel {
+    inset: 0;
+    width: 100%;
+    border: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+  }
+}
+
 .assistant-row {
   display: flex;
   align-items: center;
@@ -118,16 +150,13 @@
   gap: 12px;
 }
 
-.assistant-panel > header {
-  margin-bottom: 16px;
-}
-
 .assistant-panel h2 {
   margin: 0;
-  font: 700 var(--fs-18) / 1.25 var(--font-display);
+  font: 600 var(--fs-16) / 1.3 var(--font-display);
 }
 
-.assistant-panel > h2 + * {
+.assistant-body > h2 + *,
+.assistant-body > .assistant-greeting + h2 {
   margin-top: 12px;
 }
 
@@ -159,7 +188,7 @@
 }
 
 .assistant-chat,
-.assistant-panel > .assistant-note {
+.assistant-body > .assistant-note {
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
@@ -180,26 +209,6 @@
   white-space: normal;
 }
 
-.assistant-threads {
-  max-height: 40dvh;
-  overflow-y: auto;
-  margin-block: 12px;
-  padding: 4px 12px;
-  background: var(--panel-2);
-  border-radius: var(--r-control);
-}
-
-.assistant-threads .text-button {
-  flex: 1;
-}
-
-.assistant-question {
-  margin: 16px 0 8px 24px;
-  padding: 10px 12px;
-  border-radius: var(--r-control);
-  background: var(--action-soft);
-  white-space: pre-wrap;
-}
 
 .assistant-answer p,
 .assistant-answer :is(ol, ul) {
@@ -280,28 +289,6 @@
 
 .assistant-action [role='status'] {
   font-weight: 600;
-}
-
-.assistant-compose {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 12px;
-}
-
-.assistant-compose .button {
-  margin-left: auto;
-}
-
-.assistant-compose-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-
-.assistant-compose-actions .button {
-  margin-left: 0;
 }
 
 .assistant-live {
@@ -453,4 +440,11 @@
   display: block;
   color: var(--action);
   font-weight: 600;
+}
+
+.assistant-question-status {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--warning-text, #8a3b12);
+  text-align: right;
 }

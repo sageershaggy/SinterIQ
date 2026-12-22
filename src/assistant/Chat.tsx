@@ -10,6 +10,9 @@ import { Answer } from './Answer';
 import type { BriefRequest } from './CompanyBrief';
 import { ActionCard, type Action } from './ActionCard';
 import { ThreadList, type Threads } from './ThreadList';
+import { Composer } from './Composer';
+import { useReportTurn } from './PanelStatus';
+import { UserMessage } from './UserMessage';
 import { keepsConversation, requestKey, type PageContext } from './pageContext';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
@@ -409,101 +412,7 @@ export function ChatNotice({
   return <p className="assistant-note">{message}</p>;
 }
 
-export function Composer({
-  draft,
-  setDraft,
-  questions,
-  waiting,
-  loading,
-  error,
-  send,
-  stop,
-}: Draft & {
-  questions: string[];
-  waiting: boolean;
-  loading?: boolean;
-  error: string;
-  send: () => void;
-  stop?: () => void;
-}) {
-  const box = useRef<HTMLTextAreaElement>(null);
-  return (
-    <form
-      className="assistant-compose"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (draft.trim() && !waiting && !loading) send();
-      }}
-    >
-      {!draft &&
-        questions.map((question) => (
-          <TipButton
-            tip="Place this question in the editor for review."
-            key={question}
-            type="button"
-            className="text-button"
-            onClick={() => {
-              setDraft(question);
-              box.current?.focus();
-            }}
-          >
-            {question}
-          </TipButton>
-        ))}
-      {error && <Alert>{error}</Alert>}
-      <textarea
-        aria-label="Ask IMT"
-        aria-describedby="assistant-privacy"
-        ref={box}
-        rows={3}
-        maxLength={4000}
-        readOnly={waiting}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={(event) => {
-          // Shift+Enter makes a new line. Enter that picks a suggestion in an input method does not send.
-          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          event.currentTarget.form?.requestSubmit();
-        }}
-      />
-      <div className="assistant-row">
-        {waiting && <Spinner text="Looking…" />}
-        <div className="assistant-compose-actions">
-          {waiting && stop && (
-            <button
-              className="button small"
-              type="button"
-              aria-label="Stop generating answer"
-              onClick={stop}
-            >
-              Stop
-            </button>
-          )}
-          {(!waiting || !stop) && (
-            <ActionWithTip id="assistant.send">
-              <button
-                className="button primary small"
-                type="submit"
-                disabled={loading || waiting || !draft.trim()}
-              >
-                Send
-              </button>
-            </ActionWithTip>
-          )}
-        </div>
-      </div>
-      <p id="assistant-privacy" className="assistant-note">
-        AI can be wrong. Check before you act. What you type, and website quotes that may include
-        names, are sent to the AI provider. Call prep also uses this company’s hand-off and last
-        call note. Reply help uses the latest reply with quotes, signatures and known contact
-        details removed. The AI receives only the number of tasks due. Task titles appear only in
-        the panel. Practice uses only this company’s website quotes and the current practice
-        conversation. Answer lookup uses approved questions, brands and tags.
-      </p>
-    </form>
-  );
-}
+export { Composer } from './Composer';
 
 interface Page {
   suggested?: (ask?: (request: BriefRequest) => void) => ReactNode;
@@ -764,6 +673,9 @@ function Conversation({
 
   const { messages, next_before } = history;
   shown.current = messages;
+  useReportTurn(notice ? null : { busy, live, historyOpen: !!list }, () =>
+    list ? setList(null) : listThreads(),
+  );
   if (notice)
     return (
       <>
@@ -779,17 +691,6 @@ function Conversation({
       <section className="assistant-chat" aria-label="Ask IMT">
         <div className="assistant-row">
           <h2>Ask IMT</h2>
-          <ActionWithTip id="assistant.threads">
-            <button
-              type="button"
-              className="text-button"
-              disabled={!!busy}
-              aria-expanded={!!list}
-              onClick={() => (list ? setList(null) : listThreads())}
-            >
-              Conversations
-            </button>
-          </ActionWithTip>
           <ActionWithTip id="assistant.new_chat">
             <button
               type="button"
@@ -859,11 +760,9 @@ function Conversation({
           <div role="log" aria-label="Messages">
             {(!live?.freshThread ? messages : []).map((message, i) =>
               message.author === 'person' ? (
-                <p key={i} className="assistant-question">
-                  {message.content}
+                <UserMessage key={i} content={message.content} setDraft={setDraft} disabled={!!busy}>
                   {message === last && message.retry && !failed && !live && (
                     <>
-                      <br />
                       That didn't go through.{' '}
                       <button
                         type="button"
@@ -881,7 +780,7 @@ function Conversation({
                       </button>
                     </>
                   )}
-                </p>
+                </UserMessage>
               ) : (
                 <div
                   key={message.action?.id ?? i}

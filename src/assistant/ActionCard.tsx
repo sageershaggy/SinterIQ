@@ -197,7 +197,7 @@ export function ActionView({
   }
 
   return (
-    <section className="assistant-action" aria-label="Assignment">
+    <section className="assistant-action" data-state={status} aria-label="Assignment">
       <strong>{action.kind === 'sales' ? 'Sales' : 'BDA'} assignment</strong>
       {action.selection && <p>{action.selection}</p>}
       {waiting && <p className="assistant-note">Currently unassigned</p>}
@@ -254,7 +254,7 @@ export function ActionView({
           <ActionWithTip id="assistant.confirm">
             <button
               type="button"
-              className="button primary small"
+              className="button primary small assistant-confirm"
               disabled={saving || blocked}
               onClick={() => save('confirm')}
             >
@@ -264,7 +264,7 @@ export function ActionView({
           <ActionWithTip id="assistant.cancel_card">
             <button
               type="button"
-              className="button secondary small"
+              className="button secondary small assistant-decline"
               disabled={saving}
               onClick={() => save('cancel')}
             >
