@@ -4,11 +4,21 @@ import type { DB } from '../database';
 // advances its version so a ranking that started before the change is never saved.
 // Only active projects queue work (archived projects get no background work). Update
 // triggers name their columns, so an ON DELETE SET NULL during project deletion never queues.
-const sources: Array<{ name: string; event: string; table: string; lead: string; when?: string }> =
+// row: OLD for deletes and for the company a task moved away from; the rest use NEW.
+const sources: Array<{
+  name: string;
+  event: string;
+  table: string;
+  lead: string;
+  row?: 'NEW' | 'OLD';
+  when?: string;
+}> =
   [
     {
       name: 'leads',
-      event: 'UPDATE OF assigned_to,revision,archived_at',
+      // Qualification results and the contact search change the record without a revision.
+      event:
+        'UPDATE OF assigned_to,revision,archived_at,latest_run_id,qualified_revision,contact_status',
       table: 'leads',
       lead: 'NEW.id',
     },
@@ -16,10 +26,21 @@ const sources: Array<{ name: string; event: string; table: string; lead: string;
     { name: 'task_new', event: 'INSERT', table: 'tasks', lead: 'NEW.lead_id' },
     {
       name: 'task_edit',
-      event: 'UPDATE OF due_at,done_at,owner_id',
+      event: 'UPDATE OF due_at,done_at,owner_id,lead_id',
       table: 'tasks',
       lead: 'NEW.lead_id',
     },
+    // A task moved to another company changes both companies.
+    {
+      name: 'task_moved',
+      event: 'UPDATE OF lead_id',
+      table: 'tasks',
+      lead: 'OLD.lead_id',
+      row: 'OLD',
+      when: 'OLD.lead_id IS NOT NEW.lead_id',
+    },
+    { name: 'task_gone', event: 'DELETE', table: 'tasks', lead: 'OLD.lead_id', row: 'OLD' },
+    { name: 'comment', event: 'INSERT', table: 'lead_comments', lead: 'NEW.lead_id' },
     { name: 'call_log', event: 'INSERT', table: 'call_logs', lead: 'NEW.lead_id' },
     { name: 'email', event: 'INSERT', table: 'email_messages', lead: 'NEW.lead_id' },
     { name: 'reply', event: 'INSERT', table: 'incoming_messages', lead: 'NEW.lead_id' },
@@ -135,16 +156,19 @@ export function installNbaSchema(db: DB) {
     if (!exists) continue;
     // Recreated on every start so a changed definition always applies.
     db.exec(`DROP TRIGGER IF EXISTS nba_queue_${s.name}`);
+    const row = s.row ?? 'NEW';
+    // The company must still exist: deleting a whole project removes leads before tasks.
     db.exec(`CREATE TRIGGER nba_queue_${s.name} AFTER ${s.event} ON ${s.table}
-      WHEN ${s.lead} IS NOT NULL AND NEW.project_id IS NOT NULL
-        AND EXISTS (SELECT 1 FROM projects p WHERE p.id=NEW.project_id AND p.archived_at IS NULL)
+      WHEN ${s.lead} IS NOT NULL AND ${row}.project_id IS NOT NULL ${s.when ? 'AND ' + s.when : ''}
+        AND EXISTS (SELECT 1 FROM projects p WHERE p.id=${row}.project_id AND p.archived_at IS NULL)
+        AND EXISTS (SELECT 1 FROM leads l WHERE l.id=${s.lead} AND l.project_id=${row}.project_id)
       BEGIN
         INSERT OR IGNORE INTO nba_queue(project_id,record_type,record_id,queued_at)
-          VALUES(NEW.project_id,'company',${s.lead},strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+          VALUES(${row}.project_id,'company',${s.lead},strftime('%Y-%m-%dT%H:%M:%fZ','now'));
         INSERT OR IGNORE INTO nba_versions(project_id,record_type,record_id,version)
-          VALUES(NEW.project_id,'company',${s.lead},0);
+          VALUES(${row}.project_id,'company',${s.lead},0);
         UPDATE nba_versions SET version=version+1
-          WHERE project_id=NEW.project_id AND record_type='company' AND record_id=${s.lead};
+          WHERE project_id=${row}.project_id AND record_type='company' AND record_id=${s.lead};
       END;`);
   }
 }

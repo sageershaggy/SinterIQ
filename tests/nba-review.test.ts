@@ -198,7 +198,7 @@ test('5. qualification, task deletion and relinking, contact status and comments
   f.db.prepare('UPDATE leads SET latest_run_id=NULL, qualified_revision=NULL WHERE id=5').run();
   assert.ok(version(5) > v, 'qualification fields');
   v = version(5);
-  f.db.prepare("UPDATE leads SET contact_status='WRONG_CONTACT' WHERE id=5").run();
+  f.db.prepare("UPDATE leads SET contact_status='NOT_FOUND' WHERE id=5").run();
   assert.ok(version(5) > v, 'contact status');
   f.task(5, 2, old);
   const task = f.db.prepare('SELECT max(id) FROM tasks').pluck().get() as number;
