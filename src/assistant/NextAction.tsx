@@ -1,6 +1,6 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useReducer, useState } from 'react';
 import { NBA_REFRESH_EVENT, type NbaItem, type NbaReading, type NbaRecord } from '../../shared/nba';
-import { api, json } from '../api';
+import { ApiError, api, json } from '../api';
 import { ActionWithTip, InfoTip } from '../ui';
 import { useViewAs } from '../viewAsContext';
 import { BriefLauncher, type BriefRequest } from './CompanyBrief';
@@ -123,6 +123,34 @@ function recordQuery(record: NbaRecord) {
   return query;
 }
 
+export interface NbaState {
+  key: string;
+  data: NbaReading | null;
+  error: string;
+}
+export type NbaLoadAction =
+  | { type: 'loaded'; key: string; data: NbaReading }
+  | { type: 'failed'; key: string; status?: number; message: string };
+
+/**
+ * Items belong to the record they were read for. A 404 (no longer visible) or 409 (archived)
+ * clears them; another failure keeps them next to the error.
+ */
+export function nbaReduce(state: NbaState, action: NbaLoadAction): NbaState {
+  if (action.type === 'loaded') return { key: action.key, data: action.data, error: '' };
+  const gone = action.status === 404 || action.status === 409;
+  return {
+    key: action.key,
+    data: gone || state.key !== action.key ? null : state.data,
+    error: action.message,
+  };
+}
+
+/** Only the items read for this record; never another record's while the new one loads. */
+export function visibleReading(state: NbaState, key: string) {
+  return state.key === key ? state.data : null;
+}
+
 /**
  * The Next box on Today, a company and a Sales lead. Reads on open, after any change in the
  * project and after an Ask IMT card is confirmed. Do it only navigates or opens chat; nothing
@@ -139,25 +167,36 @@ export function NextAction({
 }) {
   const { readOnly } = useViewAs();
   const launcher = useContext(BriefLauncher);
-  const [data, setData] = useState<NbaReading | null>(null);
-  const [error, setError] = useState('');
+  const [state, dispatch] = useReducer(nbaReduce, { key: '', data: null, error: '' });
   const [reload, setReload] = useState(0);
-  const key = JSON.stringify(record);
+  const recordKey = JSON.stringify(record);
+  const key = projectId + ':' + recordKey;
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    api<NbaReading>(`/projects/${projectId}/nba?${recordQuery(JSON.parse(key))}`, { signal })
+    api<NbaReading>(`/projects/${projectId}/nba?${recordQuery(JSON.parse(recordKey))}`, {
+      signal,
+    })
       .then((result) => {
-        if (!signal.aborted) {
-          setData(result);
-          setError('');
-        }
+        if (!signal.aborted) dispatch({ type: 'loaded', key, data: result });
       })
-      .catch(() => {
-        if (!signal.aborted) setError('Could not load the next action.');
+      .catch((e) => {
+        if (signal.aborted) return;
+        const status = e instanceof ApiError ? e.status : undefined;
+        dispatch({
+          type: 'failed',
+          key,
+          status,
+          message:
+            status === 404 || status === 409
+              ? (e as Error).message
+              : 'Could not load the next action.',
+        });
       });
     return () => controller.abort();
-  }, [projectId, key, refreshKey, reload]);
+  }, [projectId, recordKey, key, refreshKey, reload]);
+  const data = visibleReading(state, key);
+  const error = state.key === key ? state.error : '';
   useEffect(() => {
     function changed(event: Event) {
       const detail = (event as CustomEvent<number | undefined>).detail;
@@ -179,7 +218,12 @@ export function NextAction({
       await api(`/projects/${projectId}/nba/dismiss`, { method: 'POST', body: json(body) });
       setReload((n) => n + 1);
     } catch (e) {
-      setError((e as Error).message);
+      dispatch({
+        type: 'failed',
+        key,
+        status: e instanceof ApiError ? e.status : undefined,
+        message: (e as Error).message,
+      });
     }
   }
   const ask =
