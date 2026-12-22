@@ -111,6 +111,25 @@ test('agy quota refusal hands the same job to the Codex bridge and meters it as 
   );
 });
 
+test('bulk workers only lease their own bridge, including during research', async (t) => {
+  const { db, secrets, calls, agy } = await fixture(t);
+  const run = (engine: 'agy' | 'codex') => {
+    const token = jobToken();
+    token.engine = engine;
+    const child = jobToken(Infinity, undefined, token);
+    const config = projectConfig(db, secrets, op, 1, op, child);
+    return generateData(config, 'rules', {}, { op: 'research' });
+  };
+  agy.lease = (res) => reply(res, { error: 'busy' }, 503);
+  await assert.rejects(run('agy'), { code: 'busy' });
+  assert.deepEqual(await run('codex'), { from: 'codex' });
+  assert.deepEqual(calls.map((call) => call.split(' Bearer')[0]), [
+    'agy /imt/lease',
+    'codex /imt/lease',
+    'codex /imt/run',
+  ]);
+});
+
 test('agy success never touches the Codex bridge', async (t) => {
   const { config, calls } = await fixture(t);
   assert.deepEqual(await generateData(config, 'rules', { id: 1 }, options), { from: 'agy' });

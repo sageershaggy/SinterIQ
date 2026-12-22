@@ -1,4 +1,7 @@
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import request from 'supertest';
+import { saveProjectAi } from '../server/project-ai';
+import { HttpError } from '../server/validation';
 import assert from 'node:assert/strict';
 import { setImmediate as turn } from 'node:timers/promises';
 import {
@@ -377,4 +380,199 @@ test('a job remembers its switch to Codex for later companies and across a resta
   await f.post('qualification-jobs', { scope: 'ids', lead_ids: [another] }).expect(201);
   await qualificationJobs.drain(1);
   assert.equal(seen.at(-1), false, 'a new job tries agy first');
+});
+
+type Engine = JobToken['engine'];
+
+async function bulkFixture(
+  t: TestContext,
+  count: number,
+  judge: (engine: Engine, name: string) => Promise<void>,
+  both = true,
+) {
+  const calls: [Engine, string][] = [];
+  const f = fixture(t, {
+    haltPollMs: 20,
+    stopGraceMs: 500,
+    generate: async (config, _system, input, options) => {
+      const engine = contextOf(config)?.jobToken?.engine;
+      if (!options?.qualificationFormat) return { fields: [], notes: [] };
+      const name = (input as { lead: { name: string } }).lead.name;
+      calls.push([engine, name]);
+      await judge(engine, name);
+      return judgement;
+    },
+  });
+  const uid = f.db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get();
+  const env = {
+    IMT_FUNDING_MODE: 'strict',
+    IMT_INHOUSE_PROJECTS: uid,
+    IMT_AGY_PROJECTS: uid,
+    AGY_BRIDGE_URL: 'http://imt-agy',
+    AGY_BRIDGE_TOKEN: 'a'.repeat(64),
+    ...(both && { CODEX_BRIDGE_URL: 'http://imt-codex', CODEX_BRIDGE_TOKEN: 'b'.repeat(64) }),
+  };
+  Object.assign(process.env, env);
+  t.after(() => {
+    for (const key of Object.keys(env)) delete process.env[key];
+  });
+  saveProjectAi(
+    f.db, f.secrets, 1,
+    { source: 'agy', revision: 0, agy_reserve_weekly: 0.3, agy_reserve_5h: 0.18 },
+    { id: 1, name: 'Manager', role: 'admin' },
+  );
+  f.db.prepare("INSERT INTO settings(key,value) VALUES('qualification_limits',?)")
+    .run(JSON.stringify({ email_code_required: false, bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: 0.01 }));
+  const ids = [];
+  for (let i = 1; i <= count; i++)
+    ids.push(await f.lead({ name: 'Works ' + i, website: 'https://works' + i + '.example.org' }));
+  const selection = { scope: 'ids', lead_ids: ids };
+  const start = async () => {
+    const estimate = await f.post('qualification-jobs/estimate', { selection }).expect(200);
+    const { body } = await f.post('qualification-jobs', {
+      ...selection, confirmation_token: estimate.body.confirmation_token,
+    }).expect(201);
+    return body.job.id as number;
+  };
+  const id = await start();
+  const status = () => f.db.prepare(
+    'SELECT status,done,failed,skipped FROM qualification_jobs WHERE project_id=1 AND id=?',
+  ).get(id);
+  return { ...f, id, ids, start, calls, status };
+}
+
+test('bulk workers refill independently, join concurrent steps and leave an interactive slot', async (t) => {
+  const ready = latch(), release = latch();
+  const f = await bulkFixture(t, 4, async (engine, name) => {
+    if (name === 'Works 4') ready.open();
+    if (engine === 'agy' || name === 'Works 4') await release.wait;
+  });
+  const step = f.qualificationJobs.runNext(1);
+  assert.equal(f.qualificationJobs.runNext(1), step);
+  try {
+    await ready.wait;
+    assert.deepEqual(f.calls, [
+      ['agy', 'Works 1'], ['codex', 'Works 2'], ['codex', 'Works 3'], ['codex', 'Works 4'],
+    ]);
+    const current = await request(f.app).get('/api/projects/1/qualification-jobs/current')
+      .set('Cookie', 'innovista_session=' + '1'.repeat(64)).expect(200);
+    const job = current.body.job;
+    assert.deepEqual(job.current_leads.map((lead: { name: string }) => lead.name), ['Works 1', 'Works 4']);
+    assert.deepEqual(job.current_lead, job.current_leads[0]);
+    assert.equal(job.total, 4);
+    assert.equal(job.done, 2);
+    const other = await f.lead({ name: 'Interactive', website });
+    await f.post('leads/' + other + '/qualify').expect(200);
+    assert.deepEqual(f.calls.at(-1), [undefined, 'Interactive']);
+  } finally {
+    release.open();
+    await step;
+  }
+  assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0, skipped: 0 });
+  assert.equal(f.db.prepare('SELECT COUNT(DISTINCT lead_id) FROM qualification_runs').pluck().get(), 5);
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM qualification_runs').pluck().get(), 5);
+});
+
+for (const down of ['agy', 'codex'] as const) {
+  test('bulk ' + down + ' refusal returns the company to the other worker once', async (t) => {
+    const f = await bulkFixture(t, 4, async (engine) => {
+      if (engine === down) throw new AiUnavailable(down === 'agy' ? 'timeout' : 'quota_exhausted');
+    });
+    assert.equal(await f.qualificationJobs.drain(1), 'finished');
+    assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0, skipped: 0 });
+    assert.equal(f.calls.filter(([engine]) => engine === down).length, 1);
+    assert.deepEqual(f.calls.filter(([engine]) => engine !== down).map(([, name]) => name).sort(),
+      ['Works 1', 'Works 2', 'Works 3', 'Works 4']);
+    assert.equal(f.db.prepare('SELECT SUM(attempts) FROM qualification_job_items').pluck().get(), 0);
+    await f.start();
+    await f.qualificationJobs.drain(1);
+    assert.equal(f.calls.filter(([engine]) => engine === down).length, 2);
+  });
+}
+
+test('bulk stops with all work pending when both bridges refuse', async (t) => {
+  const f = await bulkFixture(t, 3, async () => { throw new AiUnavailable('busy'); });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.db.prepare(`SELECT COUNT(*) FROM qualification_job_items
+    WHERE status='PENDING' AND claim_id IS NULL AND attempts=0`).pluck().get(), 3);
+});
+
+for (const change of ['stop', 'training'] as const) {
+  test('bulk ' + change + ' halts both workers before a third claim', async (t) => {
+    const ready = latch(), release = latch();
+    let started = 0;
+    const f = await bulkFixture(t, 4, async () => {
+      if (++started === 2) ready.open();
+      await release.wait;
+    });
+    const step = f.qualificationJobs.drain(1);
+    try {
+      await ready.wait;
+      if (change === 'stop') await f.post('qualification-jobs/' + f.id + '/stop').expect(200);
+      else f.db.exec('UPDATE projects SET revision=revision+1 WHERE id=1');
+    } finally {
+      release.open();
+      await step;
+    }
+    const done = change === 'stop' ? 2 : 0;
+    assert.equal(started, 2);
+    assert.deepEqual(f.status(), { status: 'STOPPED', done, failed: 0, skipped: 0 });
+    assert.equal(f.db.prepare('SELECT COUNT(*) FROM qualification_runs').pluck().get(), done);
+    assert.equal(f.db.prepare('SELECT COUNT(claim_id) FROM qualification_job_items').pluck().get(), 0);
+  });
+}
+
+test('bulk restart recovers two interrupted claims and keeps a committed explicit verdict', async (t) => {
+  const ready = latch(), release = latch();
+  const f = await bulkFixture(t, 4, async (_, name) => {
+    if (name === 'Works 3') ready.open();
+    if (name !== 'Works 2') await release.wait;
+  });
+  const interrupted = f.qualificationJobs.drain(1);
+  await ready.wait;
+  assert.equal(f.db.prepare('SELECT COUNT(claim_id) FROM qualification_job_items').pluck().get(), 2);
+  const { db, qualificationJobs } = f.restart();
+  release.open();
+  await interrupted;
+  await qualificationJobs.drain(1);
+  assert.deepEqual(db.prepare('SELECT status,done FROM qualification_jobs').get(), { status: 'DONE', done: 4 });
+  assert.equal(f.calls.filter(([, name]) => name === 'Works 2').length, 1);
+  assert.deepEqual(db.prepare('SELECT COUNT(*) FROM qualification_runs GROUP BY lead_id').pluck().all(), [1, 1, 1, 1]);
+});
+
+test('bulk keeps a late success without undoing the three-failure stop', async (t) => {
+  const third = latch();
+  let failures = 0;
+  const f = await bulkFixture(t, 6, async (engine) => {
+    if (engine === 'agy') {
+      await third.wait;
+      await turn();
+      return;
+    }
+    if (++failures === 3) third.open();
+    throw new HttpError(502, 'AI provider authentication failed.');
+  });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 1, failed: 3, skipped: 0 });
+  assert.equal(f.calls.length, 4);
+});
+
+test('bulk retries a stalled company once without stopping other checks', async (t) => {
+  const f = await bulkFixture(t, 4, async (_, name) => {
+    if (name === 'Works 1') throw new HttpError(504, 'Website timed out.');
+  });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 3, failed: 1, skipped: 0 });
+  assert.equal(f.calls.filter(([, name]) => name === 'Works 1').length, 2);
+  assert.equal(f.db.prepare('SELECT SUM(attempts) FROM qualification_job_items').pluck().get(), 1);
+});
+
+test('agy alone still runs one company per step', async (t) => {
+  const f = await bulkFixture(t, 2, async () => {}, false);
+  assert.equal(await f.qualificationJobs.runNext(1), 'next');
+  assert.deepEqual(f.calls, [[undefined, 'Works 1']]);
+  assert.equal(await f.qualificationJobs.runNext(1), 'finished');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0, skipped: 0 });
 });

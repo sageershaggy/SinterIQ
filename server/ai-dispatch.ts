@@ -65,6 +65,8 @@ export interface JobToken {
   running: () => boolean;
   parent?: JobToken;
   signal: AbortSignal;
+  /** Bulk workers own one bridge through research, judgement and repairs. */
+  engine?: 'agy' | 'codex';
   /** Set by a job that stays with Codex once Codex has finished work agy could not. */
   handover?: { done: boolean; record(): void };
   readonly cancelled: boolean;
@@ -79,6 +81,7 @@ export function jobToken(deadline = Infinity, running = () => true, parent?: Job
     running,
     parent,
     signal,
+    engine: parent?.engine,
     handover: parent?.handover,
     get cancelled() {
       return signal.aborted;
@@ -243,7 +246,7 @@ export function withDispatch<T>(ctx: DispatchContext, run: () => T) {
 export function checkQualificationResult(db: DB, projectId: number) {
   const { jobToken: token } = dispatchContext(db, projectId, 'qualification');
   if (token && Date.now() >= token.deadline) throw token.expire();
-  if (token?.cancelled) throw new AiUnavailable('cancelled');
+  if (token && (token.cancelled || !token.running())) throw new AiUnavailable('cancelled');
 }
 export function guardDispatch(db: DB, ctx: DispatchContext) {
   if (!ctx || ctx.db !== db) throw new AiUnavailable('not_allowed');

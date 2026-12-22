@@ -91,6 +91,15 @@ export function installQualificationJobSchema(db: DB) {
   // When Codex took over from agy in this job; later companies then go straight to Codex.
   if (!has('qualification_jobs', 'codex_since'))
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN codex_since TEXT');
+  if (!has('qualification_jobs', 'codex_unavailable'))
+    db.exec('ALTER TABLE qualification_jobs ADD COLUMN codex_unavailable INTEGER NOT NULL DEFAULT 0');
   if (!has('qualification_job_items', 'attempts'))
     db.exec('ALTER TABLE qualification_job_items ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+  // Keep claimed items PENDING so an older runner can still resume the queue.
+  if (!has('qualification_job_items', 'claim_id'))
+    db.exec('ALTER TABLE qualification_job_items ADD COLUMN claim_id TEXT');
+  if (!has('qualification_job_items', 'worker'))
+    db.exec('ALTER TABLE qualification_job_items ADD COLUMN worker TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS qualification_bridge_worker
+    ON qualification_job_items(worker) WHERE worker IN ('agy','codex')`);
 }

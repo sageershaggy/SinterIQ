@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { agyBridge, codexBridge, type BridgeRoute } from './funding';
+import { canSwitchBridge } from './agy';
 import { ProviderBusy } from './provider-retry';
 import {
   AiUnavailable,
@@ -55,15 +58,15 @@ import type { Decision, Project, User } from '../shared/types';
 
 /**
  * Project qualification jobs: "requalify these leads on the current training", run on the server
- * one lead at a time, through exactly the function the single-lead endpoint uses (qualifyLead in
+ * through exactly the function the single-lead endpoint uses (qualifyLead in
  * server/app.ts). A job never judges differently from a person pressing the button; it only saves
  * them pressing it four hundred times, and keeps going when they close the tab.
  *
  * - One running job per project (a partial unique index), so two people cannot spend the budget
- *   twice, and one lead at a time per project, so a job never crowds out a person's own analyses.
+ *   twice. Only a bulk job with both subscription bridges may occupy two of the three slots.
  * - The leads are fixed when the job starts. A lead whose turn comes when it is already current on
  *   the job's training is skipped: someone qualified it meanwhile, or (for 'all') this job did.
- * - Stop takes effect once the lead in progress is finished; nothing half-saved is left behind.
+ * - Stop lets checks in progress finish within the grace period.
  * - A changed training stops the job: everything after the change would be judged on rules that
  *   are no longer the published ones, and qualifyLead would refuse it anyway.
  * - A failure is recorded against its lead and the job moves on. Three failures in a row that
@@ -77,7 +80,8 @@ type QualifyLead = (
   leadId: number,
   actor: string,
   starter: User,
-  pricing?: string,
+  pricing: string | undefined,
+  onQualified: (decision: Decision) => void,
 ) => Promise<{ result: { decision: Decision } }>;
 /** What one runner step did. 'wait' means an analysis slot was busy; try again shortly. */
 export type JobStep = 'idle' | 'next' | 'wait' | 'finished';
@@ -102,11 +106,19 @@ interface JobRow {
   last_error: string;
   provider_reset_at: number | null;
   codex_since: string | null;
+  codex_unavailable: number;
   created_by_id: number;
   created_by: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
+}
+type Worker = BridgeRoute['engine'] | 'serial';
+interface Claim {
+  id: number;
+  lead_id: number;
+  attempts: number;
+  claim_id: string;
 }
 interface LeadState {
   id: number;
@@ -239,7 +251,7 @@ export function createQualificationJobs(deps: {
 }) {
   const { db } = deps;
   const autoRun = deps.autoRun !== false;
-  /** The step in progress per project: at most one lead is ever being qualified per project. */
+  /** Concurrent callers join the same project runner. */
   const inFlight = new Map<number, Promise<JobStep>>();
   /** Background loops per project, while autoRun is on. */
   const loops = new Map<number, Promise<void>>();
@@ -250,14 +262,13 @@ export function createQualificationJobs(deps: {
     db
       .prepare("SELECT * FROM qualification_jobs WHERE project_id=? AND status='RUNNING'")
       .get(projectId) as JobRow | undefined;
-  const nextItem = (jobId: number) =>
-    db
-      .prepare(
-        // Untried leads first: a lead put back after running past its deadline goes behind
-        // them, so one slow lead cannot hold up the rest by being retried straight away.
-        "SELECT id,lead_id,attempts FROM qualification_job_items WHERE job_id=? AND status='PENDING' ORDER BY attempts, id LIMIT 1",
-      )
-      .get(jobId) as { id: number; lead_id: number; attempts: number } | undefined;
+  // One server process owns the analysis pool. Reclaim interrupted work once at
+  // startup, never when a running job is kicked again. DONE commits with the verdict.
+  db.transaction(() => {
+    db.exec("UPDATE qualification_job_items SET worker=NULL,claim_id=NULL WHERE claim_id IS NOT NULL");
+    db.exec("UPDATE qualification_jobs SET current_lead_id=NULL WHERE status='RUNNING'");
+  }).immediate();
+
   const count = (sql: string, ...params: unknown[]) =>
     (db.prepare(sql).get(...params) as { n: number }).n;
 
@@ -464,7 +475,7 @@ export function createQualificationJobs(deps: {
           scopeLabels[input.scope] +
           ') on training v' +
           project.active_version +
-          ', one at a time.',
+          '.',
       );
       return jobId;
     });
@@ -553,6 +564,8 @@ export function createQualificationJobs(deps: {
   /** Why a running job must not take its next lead, or '' when it may. */
   function haltReason(job: JobRow) {
     if (job.stop_requested_by) return 'Stopped by ' + job.stop_requested_by + '.';
+    if (job.last_error) return job.last_error;
+    if (job.codex_since && job.codex_unavailable) return 'Both agy and Codex are unavailable.';
     if (job.failure_streak >= SYSTEMIC_LIMIT) {
       const last = db
         .prepare(
@@ -616,27 +629,36 @@ export function createQualificationJobs(deps: {
     return '';
   }
 
-  /** Records one lead's outcome; nothing happens if the item went with a deleted lead. */
+  /** Losing the claim must roll back the verdict in the caller's transaction. */
   function settle(
     job: JobRow,
-    itemId: number,
+    item: Claim,
     status: 'DONE' | 'FAILED' | 'SKIPPED',
     detail: { decision?: Decision; error?: string; systemic?: boolean } = {},
   ) {
     db.transaction(() => {
       const changed = db
         .prepare(
-          "UPDATE qualification_job_items SET status=?,decision=?,error=?,updated_at=? WHERE id=? AND job_id=? AND status='PENDING'",
+          `UPDATE qualification_job_items SET status=?,decision=?,error=?,updated_at=?,claim_id=NULL,worker=NULL
+           WHERE project_id=? AND job_id=? AND id=? AND claim_id=? AND status='PENDING'`,
         )
-        .run(status, detail.decision ?? null, detail.error ?? '', now(), itemId, job.id);
-      if (!changed.changes) return;
+        .run(
+          status, detail.decision ?? null, detail.error ?? '', now(),
+          job.project_id, job.id, item.id, item.claim_id,
+        );
+      if (!changed.changes) throw new AiUnavailable('cancelled');
       const counter = status === 'DONE' ? 'done' : status === 'FAILED' ? 'failed' : 'skipped';
       // A success or an ordinary failure breaks a run of provider failures; a skip says nothing.
       const streak =
         status === 'SKIPPED' ? 'failure_streak' : detail.systemic ? 'failure_streak+1' : '0';
       db.prepare(
-        `UPDATE qualification_jobs SET ${counter}=${counter}+1,failure_streak=${streak},current_lead_id=NULL,updated_at=? WHERE id=?`,
+        `UPDATE qualification_jobs SET ${counter}=${counter}+1,failure_streak=${streak},updated_at=? WHERE id=?`,
       ).run(now(), job.id);
+      // Latch the third failure before a sibling's success can reset the streak.
+      if (detail.systemic) {
+        const current = jobById(job.id)!;
+        if (current.failure_streak >= SYSTEMIC_LIMIT) stopAfterClaims(current, haltReason(current));
+      }
     })();
   }
 
@@ -664,7 +686,7 @@ export function createQualificationJobs(deps: {
 
   async function processItem(
     job: JobRow,
-    item: { id: number; lead_id: number; attempts: number },
+    item: Claim,
     token: JobToken,
   ) {
     const lead = db
@@ -672,18 +694,13 @@ export function createQualificationJobs(deps: {
         'SELECT id,name,archived_at,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE id=? AND project_id=?',
       )
       .get(item.lead_id, job.project_id) as LeadState | undefined;
-    if (!lead) return settle(job, item.id, 'SKIPPED', { error: 'The lead was removed.' });
+    if (!lead) return settle(job, item, 'SKIPPED', { error: 'The lead was removed.' });
     if (lead.archived_at)
-      return settle(job, item.id, 'SKIPPED', { error: 'Archived after the job started.' });
+      return settle(job, item, 'SKIPPED', { error: 'Archived after the job started.' });
     if (alreadyCurrent(job, lead))
-      return settle(job, item.id, 'SKIPPED', {
+      return settle(job, item, 'SKIPPED', {
         error: 'Already qualified on training v' + job.training_version + '.',
       });
-    db.prepare('UPDATE qualification_jobs SET provider_reset_at=NULL,current_lead_id=?,updated_at=? WHERE id=?').run(
-      lead.id,
-      now(),
-      job.id,
-    );
     try {
       // Read again for every lead: the project row carries the revision qualifyLead checks.
       const starter = db
@@ -694,9 +711,12 @@ export function createQualificationJobs(deps: {
       if (ctx.fingerprint !== job.route_fingerprint) throw new AiUnavailable('settings_changed');
       const qualify = () =>
         withDispatch(ctx, () =>
-          deps.qualifyLead(project, lead.id, job.created_by, starter, job.pricing ?? undefined),
+          deps.qualifyLead(
+            project, lead.id, job.created_by, starter, job.pricing ?? undefined,
+            (decision) => settle(job, item, 'DONE', { decision }),
+          ),
         );
-      const { result } = await tracedJob(
+      await tracedJob(
         db,
         {
           project: job.project_id,
@@ -706,28 +726,30 @@ export function createQualificationJobs(deps: {
         },
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
       );
-      if (!token.cancelled) settle(job, item.id, 'DONE', { decision: result.decision });
     } catch (error) {
-      if (!db.open) return;
+      if (!db.open || token.cancelled || !token.running()) return;
       token.cancel();
-      const current = jobById(job.id);
-      // Deleted with its project while this lead was being qualified: nothing left to record.
-      if (!current || current.status !== 'RUNNING') return;
-      if (error instanceof ProviderBusy && !haltReason(current)) {
-        db.prepare('UPDATE qualification_jobs SET provider_reset_at=?,current_lead_id=NULL,updated_at=? WHERE project_id=? AND id=?')
+      const current = jobById(job.id)!;
+      const halt = haltReason(current);
+      if (token.engine && canSwitchBridge(error)) {
+        // Only the other worker can retry this item. Persist the switch before releasing it.
+        if (token.engine === 'agy') token.handover!.record();
+        else
+          db.prepare('UPDATE qualification_jobs SET codex_unavailable=1 WHERE project_id=? AND id=?')
+            .run(job.project_id, job.id);
+        return;
+      }
+      if (error instanceof ProviderBusy && !halt) {
+        db.prepare('UPDATE qualification_jobs SET provider_reset_at=?,updated_at=? WHERE project_id=? AND id=?')
           .run(error.reset, now(), job.project_id, job.id);
         return 'wait' as const;
       }
       if (error instanceof AiUnavailable || error instanceof QualificationStop) {
-        finish(job.id, 'STOPPED', current.stop_requested_by ? haltReason(current) : error.message);
+        stopAfterClaims(current, halt || error.message);
         return;
       }
-      if (isBusy(error) || haltReason(current).startsWith('Training changed')) {
-        // Not this lead's failure. It stays queued; a busy slot is retried and a changed
-        // training stops the job at the next check.
-        db.prepare('UPDATE qualification_jobs SET current_lead_id=NULL WHERE id=?').run(job.id);
+      if (isBusy(error) || halt.startsWith('Training changed'))
         return isBusy(error) ? ('wait' as const) : undefined;
-      }
       if (!(error instanceof HttpError))
         console.error(
           '[qualification] Lead failed in a job:',
@@ -745,18 +767,15 @@ export function createQualificationJobs(deps: {
        */
       if (retryable(error) && item.attempts < 1) {
         db.prepare(
-          'UPDATE qualification_job_items SET attempts=attempts+1,error=?,updated_at=? WHERE id=? AND job_id=?',
-        ).run(shortReason(error) + ' Trying once more.', now(), item.id, job.id);
-        db.prepare('UPDATE qualification_jobs SET current_lead_id=NULL,updated_at=? WHERE id=?').run(
-          now(),
-          job.id,
-        );
+          `UPDATE qualification_job_items SET attempts=attempts+1,error=?,updated_at=?
+           WHERE project_id=? AND job_id=? AND id=? AND claim_id=?`,
+        ).run(shortReason(error) + ' Trying once more.', now(), job.project_id, job.id, item.id, item.claim_id);
         console.error(
           '[qualification] Lead ' + lead.id + ' will be tried again: ' + shortReason(error),
         );
         return;
       }
-      settle(job, item.id, 'FAILED', { error: shortReason(error), systemic: isSystemic(error) });
+      settle(job, item, 'FAILED', { error: shortReason(error), systemic: isSystemic(error) });
     }
   }
 
@@ -771,7 +790,7 @@ export function createQualificationJobs(deps: {
     let cancel = () => {};
     const halted = new Promise<string>((resolve) => {
       const tick = setInterval(() => {
-        const job = jobById(jobId);
+        const job = db.open && jobById(jobId);
         const reason = !job || job.status !== 'RUNNING' ? 'Stopped.' : haltReason(job);
         if (reason) {
           clearInterval(tick);
@@ -784,7 +803,51 @@ export function createQualificationJobs(deps: {
     return { halted, cancel };
   }
 
-  /** One step: check the job may continue, then qualify (or skip) its next lead. */
+  function stopAfterClaims(job: JobRow, reason: string) {
+    db.prepare("UPDATE qualification_jobs SET last_error=? WHERE project_id=? AND id=? AND last_error=''")
+      .run(reason, job.project_id, job.id);
+  }
+
+  // Serialize selection with assignment. A claimed item stays PENDING for counts
+  // and restart, but neither worker can select it until its owner releases it.
+  const claim = db.transaction((job: JobRow, worker: Worker) => {
+    const current = runningJob(job.project_id);
+    if (!current || current.id !== job.id) return;
+    if (haltReason(current) || qualificationStopReason(db, job.project_id)) return;
+    if (current.provider_reset_at && current.provider_reset_at > Date.now()) return 'wait';
+    if (worker === 'agy' && current.codex_since) return;
+    if (worker === 'codex' && current.codex_unavailable) return;
+    if (
+      worker !== 'serial' &&
+      db.prepare("SELECT 1 FROM qualification_job_items WHERE worker IN ('agy','codex') AND worker=?")
+        .get(worker)
+    ) return 'wait';
+    const item = db.prepare(`
+      UPDATE qualification_job_items SET claim_id=?,worker=?
+      WHERE id=(SELECT id FROM qualification_job_items
+        WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NULL
+        ORDER BY attempts,id LIMIT 1)
+      RETURNING id,lead_id,attempts,claim_id
+    `).get(randomUUID(), worker, job.project_id, job.id) as Claim | undefined;
+    if (item)
+      db.prepare(`UPDATE qualification_jobs SET provider_reset_at=NULL,
+        current_lead_id=COALESCE(current_lead_id,?),updated_at=? WHERE project_id=? AND id=?`)
+        .run(item.lead_id, now(), job.project_id, job.id);
+    return item;
+  });
+
+  const release = db.transaction((job: JobRow, item: Claim) => {
+    db.prepare(`UPDATE qualification_job_items SET worker=NULL,claim_id=NULL
+      WHERE project_id=? AND job_id=? AND id=? AND claim_id=?`)
+      .run(job.project_id, job.id, item.id, item.claim_id);
+    db.prepare(`UPDATE qualification_jobs SET current_lead_id=(
+      SELECT lead_id FROM qualification_job_items WHERE project_id=? AND job_id=?
+        AND claim_id IS NOT NULL ORDER BY id LIMIT 1
+    ),updated_at=? WHERE project_id=? AND id=?`)
+      .run(job.project_id, job.id, now(), job.project_id, job.id);
+  });
+
+  /** Serial routes take one step. Independent bridge workers refill as each finishes. */
   async function advance(projectId: number): Promise<JobStep> {
     const job = runningJob(projectId);
     if (!job) return 'idle';
@@ -794,80 +857,99 @@ export function createQualificationJobs(deps: {
       return 'finished';
     }
     if (job.provider_reset_at && job.provider_reset_at > Date.now()) return 'wait';
-    const item = nextItem(job.id);
-    if (!item) {
-      finish(job.id, 'DONE', '');
-      return 'finished';
-    }
-    const watch = watchForHalt(job.id);
-    // Stop allows this lead to finish until the job stops or its grace period expires.
-    const token = jobToken(
-      Infinity,
-      () =>
-        !!db
-          .prepare(
-            "SELECT 1 FROM qualification_jobs WHERE project_id=? AND id=? AND status='RUNNING' AND current_lead_id=?",
-          )
-          .get(projectId, job.id, item.lead_id),
-    );
-    const handover = {
-      done: !!job.codex_since,
-      record() {
-        handover.done = true;
-        if (db.open)
-          db.prepare(
-            'UPDATE qualification_jobs SET codex_since=COALESCE(codex_since,?) WHERE project_id=? AND id=?',
-          ).run(now(), projectId, job.id);
-      },
+    const agy = agyBridge();
+    const codex = codexBridge();
+    // Dispatch validates the project's grant and source. Never infer access from
+    // bridge configuration alone or run two workers against the same origin.
+    const parallel =
+      job.total > 1 && agy && codex && agy.origin !== codex.origin &&
+      dispatchContext(db, projectId, 'qualification').funding === 'agy';
+    const workers: Worker[] = parallel ? ['agy', 'codex'] : ['serial'];
+    const active = new Map<Claim, JobToken>();
+    let stopping = false;
+    let wait = false;
+
+    const work = async (worker: Worker) => {
+      do {
+        const item = claim.immediate(job, worker);
+        if (!item) return;
+        if (item === 'wait') {
+          wait = true;
+          return;
+        }
+        const token = jobToken(Infinity, () => db.open && !!db.prepare(`
+          SELECT 1 FROM qualification_job_items i JOIN qualification_jobs j ON j.id=i.job_id
+          WHERE i.project_id=? AND i.job_id=? AND i.id=? AND i.lead_id=? AND i.claim_id=?
+            AND i.status='PENDING' AND j.status='RUNNING'
+        `).get(projectId, job.id, item.id, item.lead_id, item.claim_id));
+        if (worker !== 'serial') token.engine = worker;
+        token.handover = {
+          done: !!job.codex_since,
+          record() {
+            this.done = true;
+            if (db.open)
+              db.prepare(
+                'UPDATE qualification_jobs SET codex_since=COALESCE(codex_since,?) WHERE project_id=? AND id=?',
+              ).run(now(), projectId, job.id);
+          },
+        };
+        active.set(item, token);
+        try {
+          if (await processItem(job, item, token) === 'wait') {
+            wait = true;
+            return;
+          }
+        } finally {
+          if (active.delete(item) && db.open) release.immediate(job, item);
+        }
+      } while (parallel && !stopping && db.open);
     };
-    token.handover = handover;
-    const lead = processItem(job, item, token);
-    // Once the watch wins nothing awaits this any more, and an unhandled rejection would take
-    // the process down. processItem records its own failures, so the outcome is already kept.
-    lead.catch(() => {});
-    const outcome = await Promise.race([
-      lead.then((step) => ({ reason: '', step })),
-      watch.halted.then((reason) => ({ reason, step: undefined })),
-    ]);
-    watch.cancel();
-    if (outcome.reason) {
-      // Stop still finishes the lead in progress and keeps its work — that is what the button
-      // promises and what a reviewer expects. It just no longer waits for ever: a lead that has
-      // stopped responding is left for a later job instead of holding the stop open. One hung
-      // lead kept a job "stopping" for 69 minutes before this.
-      const finished = await Promise.race([
-        lead.then(() => true),
-        new Promise<false>((resolve) => {
-          const grace = setTimeout(() => resolve(false), deps.stopGraceMs ?? 30_000);
-          grace.unref?.();
-        }),
-      ]);
-      token.cancel();
-      const after = jobById(job.id);
-      if (after && after.status === 'RUNNING')
-        finish(
-          job.id,
-          'STOPPED',
-          finished
-            ? outcome.reason
-            : outcome.reason + ' The lead in progress stopped responding and was left for a later job.',
-        );
-      return 'finished';
+
+    const watch = watchForHalt(job.id);
+    const workDone = Promise.all(workers.map(work)).then(() => '');
+    let reason = '';
+    try {
+      reason = await Promise.race([workDone, watch.halted]);
+      if (reason) {
+        stopping = true;
+        // Both claims get the same grace period, even if one finishes immediately.
+        const finished = await Promise.race([
+          workDone.then(() => true),
+          new Promise<false>((resolve) => {
+            setTimeout(() => resolve(false), deps.stopGraceMs ?? 30_000).unref();
+          }),
+        ]);
+        if (!finished)
+          reason += active.size === 1
+            ? ' The lead in progress stopped responding and was left for a later job.'
+            : ' Unfinished checks were left for a later job.';
+      }
+    } finally {
+      watch.cancel();
+      stopping = true;
+      for (const [item, token] of active) {
+        token.cancel();
+        if (db.open) release.immediate(job, item);
+      }
+      active.clear();
     }
-    if (outcome.step === 'wait') return 'wait';
-    // Stop, a training change or a run of provider failures takes effect right after this lead.
+    if (!db.open) return 'finished';
     const after = jobById(job.id);
     if (!after || after.status !== 'RUNNING') return 'finished';
-    const reason = haltReason(after) || qualificationStopReason(db, projectId);
+    reason ||= haltReason(after) || qualificationStopReason(db, projectId);
     if (reason) {
       finish(after.id, 'STOPPED', reason);
       return 'finished';
     }
-    if (!nextItem(after.id)) {
+    const pending = db.prepare(
+      "SELECT 1 FROM qualification_job_items WHERE project_id=? AND job_id=? AND status='PENDING'",
+    ).get(projectId, job.id);
+    if (!pending) {
       finish(after.id, 'DONE', '');
       return 'finished';
     }
-    return 'next';
+    // A worker may have run out of work just before its sibling returned an item.
+    return wait ? 'wait' : 'next';
   }
 
   /** Runs one step for a project, or joins the one already running there. */
@@ -928,11 +1010,11 @@ export function createQualificationJobs(deps: {
       "SELECT COUNT(*) n FROM qualification_job_items WHERE job_id=? AND status='PENDING'",
       job.id,
     );
-    const current = job.current_lead_id
-      ? (db
-          .prepare('SELECT id,name FROM leads WHERE id=? AND project_id=?')
-          .get(job.current_lead_id, job.project_id) as { id: number; name: string } | undefined)
-      : undefined;
+    const current = db.prepare(`
+      SELECT l.id,l.name FROM qualification_job_items i
+      JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+      WHERE i.project_id=? AND i.job_id=? AND i.claim_id IS NOT NULL ORDER BY i.id
+    `).all(job.project_id, job.id) as Array<{ id: number; name: string }>;
     const failures = db
       .prepare(
         `SELECT i.lead_id,l.name lead_name,i.error FROM qualification_job_items i
@@ -950,12 +1032,13 @@ export function createQualificationJobs(deps: {
       done: job.done,
       failed: job.failed,
       skipped: job.skipped,
-      current_lead: current ?? null,
+      current_lead: current[0] ?? null,
+      current_leads: current,
       created_by: job.created_by,
       created_at: job.created_at,
       updated_at: job.updated_at,
       finished_at: job.finished_at,
-      stopping: job.status === 'RUNNING' && Boolean(job.stop_requested_by),
+      stopping: job.status === 'RUNNING' && Boolean(job.stop_requested_by || job.last_error),
       stop_reason: job.last_error,
       ...(job.status === 'RUNNING' && job.provider_reset_at ? { provider_reset_at: job.provider_reset_at } : {}),
       outcomes: outcomes(job.id),

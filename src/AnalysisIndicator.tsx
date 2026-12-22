@@ -3,7 +3,7 @@ import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowRight, CheckCircle2, CircleStop, LoaderCircle, X } from 'lucide-react';
-import type { RunningAnalyses, RunningAnalysisJob } from '../shared/qualification-jobs';
+import { currentChecks, type RunningAnalyses, type RunningAnalysisJob } from '../shared/qualification-jobs';
 import { api, json } from './api';
 import { analysisChanged, analysisChangedEvent } from './analysisActivity';
 import { Alert } from './ui';
@@ -59,23 +59,23 @@ function jobRow(
     total: job.total,
     processed,
     heading: running
-      ? 'Qualifying ' + Math.min(processed + 1, job.total) + ' of ' + job.total
+      ? 'Processed ' + processed + ' of ' + job.total
       : job.status === 'DONE'
         ? 'Analysis finished: ' + leads(processed)
         : 'Analysis stopped after ' + processed + ' of ' + job.total,
     short: running
-      ? Math.min(processed + 1, job.total) + ' of ' + job.total
+      ? processed + ' of ' + job.total
       : job.status === 'DONE'
         ? leads(processed)
         : 'after ' + processed + ' of ' + job.total,
     detail: running
       ? [
           job.provider_reset_at ? providerBusyMessage(job.provider_reset_at) : '',
-          job.current_lead ? 'Now: ' + job.current_lead.name : '',
+          currentChecks(job),
           job.done + ' done',
           job.failed ? job.failed + ' failed' : '',
           job.skipped ? job.skipped + ' already current' : '',
-          job.stopping ? 'stopping after the lead in progress' : '',
+          job.stopping ? 'finishing current checks' : '',
         ]
           .filter(Boolean)
           .join(' · ')
@@ -357,7 +357,7 @@ export function AnalysisIndicator() {
                   {row.status === 'RUNNING' &&
                     (row.canStop ? (
                       <TipButton
-                        tip="Stop processing after the current company."
+                        tip="Stop after current checks finish."
                         type="button"
                         className="button danger"
                         disabled={readOnly || row.stopping}
@@ -365,7 +365,7 @@ export function AnalysisIndicator() {
                         onClick={row.stop}
                       >
                         <CircleStop size={15} />
-                        {row.stopping ? 'Stopping after this lead…' : 'Stop analysis'}
+                        {row.stopping ? 'Stopping…' : 'Stop analysis'}
                       </TipButton>
                     ) : (
                       <small>Only the person who started it or an administrator can stop it.</small>

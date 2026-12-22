@@ -2,7 +2,7 @@ import type { Decision } from './types';
 
 /**
  * A project's qualification job (server/qualification-jobs.ts): one server-side pass that runs
- * the ordinary single-lead qualification over a set of leads, one lead at a time, on the training
+ * the ordinary single-lead qualification over a set of leads on the training
  * version that was live when it started.
  *
  * - stale: leads whose result is from older training or an older version of the record
@@ -73,11 +73,12 @@ export interface QualificationJob {
   skipped: number;
   /** The lead being qualified right now, if any. */
   current_lead: { id: number; name: string } | null;
+  current_leads?: Array<{ id: number; name: string }>;
   created_by: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
-  /** Someone asked it to stop; it does once the lead in progress is finished. */
+  /** Stop lets checks in progress finish. */
   stopping: boolean;
   /** Why it stopped (who stopped it, a training change, repeated provider failures). */
   stop_reason: string;
@@ -88,6 +89,11 @@ export interface QualificationJob {
   failures: Array<{ lead_id: number; lead_name: string; error: string }>;
   /** The viewer started it or is an administrator. */
   can_stop: boolean;
+}
+
+export function currentChecks(job: QualificationJob) {
+  const leads = job.current_leads ?? (job.current_lead ? [job.current_lead] : []);
+  return leads.length ? 'Checking ' + leads.map((lead) => lead.name).join(' and ') : '';
 }
 
 /** A job as the header's "Analysis running" indicator lists it, with the project it runs in. */

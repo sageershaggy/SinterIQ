@@ -77,7 +77,7 @@ export const actionHelp = {
   'signals.bulk_qualify': 'Review the estimate before accepting signals and checking their companies.',
   'companies.qualification_prices': 'Managers set input and output prices per million tokens under AI cost in Settings.',
   'companies.qualification_code': 'Use the latest code sent to your account email for this selection. It expires in 10 minutes or after five wrong attempts. You can request one per minute and five per hour.',
-  'companies.confirm_qualification': 'Start the checks shown here. Track progress or stop after the current company from Analysis running.',
+  'companies.confirm_qualification': 'Start these checks. Use Analysis running to track progress or stop after current checks finish.',
   'companies.bulk_qualify_decision': 'Mark selected checked companies as Qualified or Not a fit in one step.',
   'companies.bulk_draft_email': 'Draft personalised emails for the selected qualified companies.',
   'companies.match_contacts': 'Look for business contacts in the workspace directory for the selected companies.',

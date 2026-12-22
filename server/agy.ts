@@ -178,8 +178,9 @@ export async function generateAgy(
   const handover = ctx.jobToken?.handover;
   const codex = codexBridge();
   // agy already failed in this job and Codex took over: do not wait for agy on every company.
+  const engine = ctx.jobToken?.engine;
   const routes = [handover?.done && codex ? null : agyBridge(), codex].filter(
-    (r): r is BridgeRoute => !!r,
+    (r): r is BridgeRoute => !!r && (!engine || r.engine === engine),
   );
   if (!routes.length) throw failure('unreachable');
   const call = serviceCall(ctx.projectId);
@@ -207,9 +208,7 @@ export async function generateAgy(
       // agy refused or broke: hand the same job to the Codex bridge. Never fall back to a paid key.
       // A run whose reply was lost may still have finished, so it is not retried elsewhere.
       if (
-        !(error instanceof AiUnavailable) ||
-        !fallbackCodes.has(error.code) ||
-        ambiguous.has(error) ||
+        !canSwitchBridge(error) ||
         // The job itself ran out of time or was cancelled: report that, start nothing new.
         ctx.jobToken?.signal.aborted
       )
@@ -221,6 +220,9 @@ export async function generateAgy(
 }
 
 const ambiguous = new WeakSet<object>();
+export function canSwitchBridge(error: unknown): error is AiUnavailable {
+  return error instanceof AiUnavailable && fallbackCodes.has(error.code) && !ambiguous.has(error);
+}
 const fallbackCodes = new Set<string>([
   'quota_exhausted',
   'quota_reserved',

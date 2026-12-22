@@ -395,23 +395,18 @@ export async function runSingleCheck<T>(
 }
 
 /** A company paused by a provider limit keeps its place, so its next go must not count again. */
-export function releaseCompanyCheck(db: DB, user: Pick<User, 'role' | 'id'>) {
-  if (user.role !== 'researcher') return;
-  db.prepare(
-    `DELETE FROM qualification_starts WHERE rowid=(
-      SELECT rowid FROM qualification_starts WHERE account_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1)`,
-  ).run(user.id);
+export function releaseCompanyCheck(db: DB, start: { id: number | bigint; at: number }) {
+  db.prepare('DELETE FROM qualification_starts WHERE rowid=? AND started_at=?').run(start.id, start.at);
 }
 
 export function reserveCompanyCheck(db: DB, user: Pick<User, 'role' | 'id'>) {
   if (user.role !== 'researcher') return;
-  db.transaction(() => {
+  return db.transaction(() => {
     const at = Date.now();
     checkHourlyAllowance(db, user, at);
     db.prepare('DELETE FROM qualification_starts WHERE started_at<=?').run(at - 3_600_000);
-    db.prepare('INSERT INTO qualification_starts(account_id,started_at) VALUES(?,?)').run(
-      user.id,
-      at,
-    );
+    const row = db.prepare('INSERT INTO qualification_starts(account_id,started_at) VALUES(?,?)')
+      .run(user.id, at);
+    return { id: row.lastInsertRowid, at };
   }).immediate();
 }

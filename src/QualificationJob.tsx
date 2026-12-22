@@ -3,10 +3,11 @@ import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CircleStop, History, LoaderCircle, RotateCw, X } from 'lucide-react';
 import type { Project } from '../shared/types';
-import type {
-  QualificationJob as Job,
-  QualificationJobScope,
-  QualificationJobState,
+import {
+  currentChecks,
+  type QualificationJob as Job,
+  type QualificationJobScope,
+  type QualificationJobState,
 } from '../shared/qualification-jobs';
 import { api, json } from './api';
 import { analysisChanged, analysisChangedEvent } from './analysisActivity';
@@ -150,7 +151,7 @@ export function QualificationJob({
       analysisChanged();
       notify(
         next.job?.status === 'RUNNING'
-          ? 'Stopping after the lead in progress.'
+          ? 'Stopping after current checks finish.'
           : 'Qualification stopped.',
       );
     } catch (e) {
@@ -197,18 +198,17 @@ export function QualificationJob({
             <LoaderCircle size={19} className="spin" aria-hidden="true" />
             <div>
               <strong>
-                Qualifying {Math.min(processed(job) + 1, job.total)} of {job.total} on training v
+                Processed {processed(job)} of {job.total} on training v
                 {job.training_version}
               </strong>
               <small>
-                Started by {job.created_by}. It runs on the server one lead at a time, so this page
-                can be closed.
+                Started by {job.created_by}. Checks continue if you close this page.
                 {variant === 'training' && ' Saving a rule change stops it.'}
               </small>
             </div>
             {job.can_stop && (
               <TipButton
-                tip="Stop checking after the current company."
+                tip="Stop after current checks finish."
                 type="button"
                 className="button danger"
                 disabled={readOnly || stopping || job.stopping}
@@ -233,11 +233,11 @@ export function QualificationJob({
           <small className="job-panel-detail">
             {[
               job.provider_reset_at ? providerBusyMessage(job.provider_reset_at) : '',
-              job.current_lead ? 'Now: ' + job.current_lead.name : '',
+              currentChecks(job),
               job.done + ' done',
               job.failed ? job.failed + ' failed' : '',
               job.skipped ? job.skipped + ' already current' : '',
-              job.stopping ? 'stopping after the lead in progress' : '',
+              job.stopping ? 'finishing current checks' : '',
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -359,7 +359,7 @@ export function QualificationJob({
               notify(
                 'Qualifying ' +
                   leads(next.job.total) +
-                  ' on the server, one at a time. You can leave this page.',
+                  ' on the server. You can leave this page.',
               );
             }
           }}
@@ -452,7 +452,7 @@ export function ProjectQualification({
     >
       <p className="muted">
         The leads you choose are analysed against training v{state.training_version} on the server,
-        one lead at a time, so you can leave this page. Each lead is a full AI analysis and uses AI
+        so you can leave this page. Each lead is a full AI analysis and uses AI
         credits. It can be stopped at any time; leads already done keep their new result. Archived
         leads are left out.
       </p>

@@ -305,8 +305,8 @@ export function SelectedQualification({
       }}
     >
       <p>
-        Checks run on the server, one company at a time. Use Analysis running to follow progress or
-        stop after the current company. Archived companies are skipped.
+        Checks run on the server. Use Analysis running to follow progress or stop after current
+        checks finish. Archived companies are skipped.
       </p>
     </QualificationConfirm>
   );

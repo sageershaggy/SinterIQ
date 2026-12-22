@@ -1,4 +1,5 @@
 import { retryChecks, ProviderBusy } from './provider-retry';
+import { canSwitchBridge } from './agy';
 import { mailboxTestBody } from './signature';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
 import { projectSearch, missingTavily } from './project-search';
@@ -6,6 +7,7 @@ import {
   actualModel,
   fundingOf,
   checkQualificationResult,
+  contextOf,
   withDeadline,
   bindConfig,
   dispatchContext,
@@ -316,6 +318,7 @@ import {
   type Send,
 } from './email';
 import type {
+  Decision,
   Lead,
   LeadServiceFit,
   Project,
@@ -2884,7 +2887,7 @@ export function createApp(options: {
     dnaCrawl?: LeadDnaExecutionResult['crawl'],
     starter?: User,
     pricing?: string,
-    inJob = false,
+    onQualified?: (decision: Decision) => void,
   ) {
     const dnaCollected = dnaCrawl !== undefined;
     const before = getInternalLead(db, project, leadId);
@@ -2901,14 +2904,15 @@ export function createApp(options: {
       requireQualificationPrice(db, config, !!pricing);
       const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
       usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
-      if (starter) reserveCompanyCheck(db, starter);
+      const start = starter && reserveCompanyCheck(db, starter);
       try {
         return await runCheck(config, usage);
       } catch (error) {
-        if (starter && error instanceof ProviderBusy) releaseCompanyCheck(db, starter);
+        const switching = contextOf(config)?.jobToken?.engine && canSwitchBridge(error);
+        if (start && (error instanceof ProviderBusy || switching)) releaseCompanyCheck(db, start);
         throw error;
       }
-    }, inJob ? jobLeadDeadlineMs : undefined).catch((error) => {
+    }, onQualified ? jobLeadDeadlineMs : undefined).catch((error) => {
       // The pool can abandon a call that never returns. Keep usage from earlier
       // calls immediately. Late reports are counted separately after settlement.
       usage?.settle(false);
@@ -3325,6 +3329,8 @@ export function createApp(options: {
           'qualification',
           lead.name + ': ' + qualified.decision.replaceAll('_', ' ').toLowerCase(),
         );
+        // A restart must never find a saved verdict with its job item still pending.
+        onQualified?.(qualified.decision);
         return { run_id: id, result: qualified };
       })();
       usage.settle(true);
@@ -3433,14 +3439,14 @@ export function createApp(options: {
     );
     res.json(result);
   });
-  // Requalifying many leads runs on the server, one lead at a time, through qualifyLead itself.
+  // Bulk checks use the same research and judgement as an interactive check.
   const qualificationJobs = createQualificationJobs({
     db,
     secrets,
     deliver,
     getProject,
-    qualifyLead: (project, id, actor, starter, pricing) =>
-      qualifyLead(project, id, actor, undefined, starter, pricing, true),
+    qualifyLead: (project, id, actor, starter, pricing, onQualified) =>
+      qualifyLead(project, id, actor, undefined, starter, pricing, onQualified),
     resolveProjectAi: (id) => resolveProjectAi(db, secrets, 'qualification', id, 'qualification'),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,
@@ -4436,6 +4442,12 @@ export function createApp(options: {
   });
   qualificationJobs.resume();
   if (options.runJobs !== false) {
+    // Also pick up a job that was queued by a maintenance script. resume() joins a running loop.
+    const jobTimer = setInterval(() => {
+      if (db.open) qualificationJobs.resume();
+      else clearInterval(jobTimer);
+    }, 60_000);
+    jobTimer.unref();
     contactFinder.resume();
     startMondayJob(db, secrets, deliver, clock, origin);
     signalPulls.resume();
