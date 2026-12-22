@@ -771,7 +771,7 @@ const tools = {
     'Take an unowned Sales hand-off for yourself. Only Sales can take it.',
     z.strictObject(one),
     (ctx, { company_id }) => proposal(ctx, { kind: 'sales_take' }, target(ctx, company_id)),
-    ['admin', 'sales'],
+    ['sales'],
   ),
   propose_sales_call: tool(
     'Book a Sales call at starts_at with time zone. Use get_company to find the booking call_id and include it to reschedule.',

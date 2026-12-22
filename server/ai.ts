@@ -171,6 +171,7 @@ export interface GenerateOptions {
    * asked again without it.
    */
   temperature?: number;
+  maxOutputTokens?: number;
   /** Re-admit a qualification call before a compatibility or rate-limit retry. */
   beforeRetry?: () => void;
   qualificationFormat?: ReturnType<typeof qualificationFormat>;
@@ -264,7 +265,7 @@ export async function generate(
             systemInstruction: system,
             responseMimeType: 'application/json',
             temperature: options.temperature ?? 0.1,
-            maxOutputTokens: 12000,
+            maxOutputTokens: options.maxOutputTokens ?? 12000,
           },
         });
       });
@@ -309,6 +310,10 @@ export async function generate(
             model: config.model,
             ...(jsonMode ? { response_format: format ?? { type: 'json_object' } } : {}),
             ...(withTemperature ? { temperature: options.temperature } : {}),
+            ...(options.maxOutputTokens !== undefined && {
+              [new URL(endpoint).hostname === 'api.openai.com' ? 'max_completion_tokens' : 'max_tokens']:
+                options.maxOutputTokens,
+            }),
             ...(thinking || {}),
             messages,
           }),

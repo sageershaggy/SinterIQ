@@ -187,7 +187,7 @@ Use these numbered checks to test **Start my day** (Release 1, checks 1–34), *
 
 ## Ask IMT tools and Confirm cards (checks 91–122)
 
-Run each check separately for every role listed. Use an active test project with chat unlocked for Assistant test version 11. Give the BDA and Sales access. Substitute real test numbers for the examples. Use company 12 with an empty city, company 13, open task 27, and queued sequence 4. Reset test records between runs. Keep delivery disabled.
+Run each check separately for every role listed. Use an active test project with chat unlocked for Assistant test version 12. Give the BDA and Sales access. Substitute real test numbers for the examples. Use company 12 with an empty city, company 13, open task 27, and queued sequence 4. Reset test records between runs. Keep delivery disabled.
 
 Chat replies vary. Check the exact labels below. For lookups, have a Manager open **Settings → Assistant → Assistant tools**, choose the same **Project**, and click **Refresh** under **Assistant activity**. Compare **Tool / action** and **Outcome** with the answer and the project records. For forced mistakes, use a scripted test engine so you can see which tool it requested and what IMT returned. Never capture live data.
 

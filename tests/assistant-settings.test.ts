@@ -1,5 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import request from 'supertest';
 import type { AiConfig } from '../server/ai';
 import { createApp } from '../server/app';
 import { reserve } from '../server/assistant/budget';
-import { assistantReady, configKey, readAssistantSettings } from '../server/assistant/settings';
+import { assistantReady, configKey, engineKey, readAssistantSettings } from '../server/assistant/settings';
 
 const config: AiConfig = {
   provider: 'openai_compatible',
@@ -57,6 +58,16 @@ async function fixture(t: TestContext) {
   });
   return { db, current, manager, caller };
 }
+
+test('version 12 invalidates version 11 chat approvals', () => {
+  const key = (version: number) =>
+    createHash('sha256')
+      .update(JSON.stringify([config.provider, config.base_url, config.model, version]))
+      .digest('hex');
+  assert.notEqual(configKey(config), key(11));
+  assert.equal(configKey(config), key(12));
+  assert.equal(engineKey('codex', 'test'), 'codex-chat:test:12');
+});
 
 test('locks are checked in order and only a tested configuration with both switches is ready', async (t) => {
   const { db, current, manager } = await fixture(t);
