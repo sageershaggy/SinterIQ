@@ -563,6 +563,8 @@ function proposal(
         const task = editableTask(ctx.db, ctx.project.id, id, ctx.user);
         if (named.size && (task.lead_id === null || !named.has(task.lead_id)))
           return refuse('Task unavailable.');
+        // A task picked from a list is scoped by its real company, as task_done is.
+        if (byRef && task.lead_id !== null) companies.push(task.lead_id);
       }
     }
     // A server-resolved group has already passed selectionIntent and filterRefusal.
@@ -641,6 +643,9 @@ const enrollment = {
 };
 const taskId = z.int().positive();
 const taskRefArg = z.string().max(120);
+const typedTaskNumber = /\btasks?\s*(?:ids?|numbers?)?\s*#?\s*\d+|#\s*\d+/i;
+const listPick =
+  /\b(?:first|second|third|fourth|fifth|last|top|next|1st|2nd|3rd|4th|5th)\s+(?:one|task)\b|\b(?:that|this)\s+(?:one|task)\b/i;
 
 /**
  * The task a card may reach: a number the person typed, or a ref from a task list this person
@@ -651,7 +656,19 @@ function chosenTask(ctx: ToolContext, task_id?: number, task_ref?: string): numb
     return refuse('Give either the task number the person typed or the task ref from the list.');
   if (task_ref !== undefined) {
     const id = readTaskRef(task_ref, ctx.project.id, ctx.user.id);
-    return id ?? refuse('That task reference is not valid here. Read the task list again.');
+    if (id === null)
+      return refuse('That task reference is not valid here. Read the task list again.');
+    // A typed task number always wins: the ref must be that same task.
+    if (typedTaskNumber.test(ctx.text)) {
+      const reason = taskRefusal(ctx.text, id);
+      return reason ? refuse(reason) : id;
+    }
+    // Otherwise the person must have picked a task from a list ("the first task", "that one").
+    if (!listPick.test(ctx.text))
+      return refuse(
+        'Use a task ref only when the person picked a task from the list, such as "the first task".',
+      );
+    return id;
   }
   const reason = taskRefusal(ctx.text, task_id!);
   return reason ? refuse(reason) : task_id!;
