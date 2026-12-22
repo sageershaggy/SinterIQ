@@ -398,6 +398,9 @@ export const catalogue: readonly Entry[] = [
     ['GET', project + '/assignment-rules/preview', manager, 'project', 'summary', 'read'],
     ['POST', project + '/assignment-rules/reorder', manager, 'project', 'never', 'admin'],
     ['GET', project + '/assignment-rules/test', manager, 'project', 'summary', 'read'],
+    ['GET', project + '/assignment-rules/daily-share', manager, 'project', 'never', 'read'],
+    ['PUT', project + '/assignment-rules/daily-share', manager, 'project', 'never', 'admin'],
+    ['POST', project + '/assignment-rules/daily-share/run', manager, 'project', 'never', 'write'],
     // BDAs can take or release their own work. The proposal tool is Manager-only.
     ['PUT', lead + '/assignment', research, 'assigned', 'summary', 'write', 'propose_assignment'],
     ['POST', project + '/leads/assign', research, 'assigned', 'summary', 'write', 'propose_assignment'],
