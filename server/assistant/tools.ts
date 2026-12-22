@@ -2,7 +2,13 @@ import { salesState } from './sales-cards';
 import { cardValue, intentText } from './card-input';
 import { salesCallResults } from '../../shared/sales';
 import { callRefusal } from './intent';
-import { selectionFilter, describeSelection, resolveSelection, filterRefusal } from './selection';
+import {
+  selectionFilter,
+  describeSelection,
+  resolveSelection,
+  filterRefusal,
+  laterDatePattern,
+} from './selection';
 import { stageLabels } from '../../shared/stages';
 import { callOutcomes } from '../../shared/calls';
 import { planChange, type ChangeContext } from './changes';
@@ -33,6 +39,7 @@ import type { Skill } from './skills';
 import type { LinkTarget, ToolSpec } from './types';
 import {
   selectionIntent,
+  asksForWholeQueue,
   asksForResearch,
   asksForSearch,
   campaignRefusal,
@@ -350,12 +357,9 @@ function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): 
         'Use the whole queue only for an explicit request for all unassigned companies.',
       );
     const filter = { assigned: 'none' as const, ...args.filter };
-    const words = ctx.text.trim().replace(/[.!?]+$/, '');
-    const suffix = ' to ' + person;
-    const source =
-      person && words.toLowerCase().endsWith(suffix.toLowerCase())
-        ? words.slice(0, -suffix.length)
-        : words;
+    if (!asksForWholeQueue(ctx.text) && !filter.country && !filter.industry)
+      return refuse('Use a country or industry filter for this group.');
+    const source = ctx.text.trim().replace(/[.!?]+$/, '');
     // The existing BDA queue is exactly New and unassigned.
     const queueWords =
       !args.filter && args.to === 'bda'
@@ -364,7 +368,7 @@ function proposeAssignment(ctx: ToolContext, args: z.infer<typeof assignment>): 
             .replace(/\bnew companies\b/i, 'unassigned companies')
             .replace(/\bthem\b/i, 'companies')
         : source;
-    const refusal = filterRefusal(queueWords, filter);
+    const refusal = filterRefusal(queueWords, filter, person);
     if (refusal) return refuse(refusal);
     if (args.filter) {
       const { ids, total } = resolveSelection(ctx, filter, args.to);
@@ -486,9 +490,13 @@ function moveProposal(
   if (companyId || !Object.keys(filter).length || !selectionIntent(ctx.text, false))
     return refuse('Ask explicitly for a filtered group.');
   const destination = request.kind === 'stage' ? stageLabels[request.to] : 'Later';
-  const words = ctx.text.replace(new RegExp('\\b(?:to|as|for) ' + destination + '\\b', 'i'), ' ');
-  if (words === ctx.text) return refuse('Name the destination stage.');
-  const refusal = filterRefusal(words.replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' '), filter);
+  const match = new RegExp('\\b(?:to|as|for) ' + destination + '\\b', 'i').exec(ctx.text);
+  if (!match) return refuse('Name the destination stage.');
+  let tail = ctx.text.slice(match.index + match[0].length);
+  if (request.kind === 'later' && request.later_on)
+    tail = tail.replace(laterDatePattern(ctx, request.later_on), ' ');
+  if (/^\s*until\b/i.test(tail)) return refuse('Use the Later date given with the filter.');
+  const refusal = filterRefusal(ctx.text.slice(0, match.index) + ' ' + tail, filter);
   if (refusal) return refuse(refusal);
   const { ids, total } = resolveSelection(ctx, filter);
   if (!ids.length) return refuse('No matching companies.');

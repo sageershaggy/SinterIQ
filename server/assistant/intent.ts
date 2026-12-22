@@ -65,7 +65,17 @@ export function asksForWholeQueue(text: string) {
 }
 
 export function selectionIntent(text: string, assignment: boolean) {
-  if (question.test(text) || typedCompanyIds(text).size || !asksForMany(text)) return false;
+  if (question.test(text) || typedCompanyIds(text).size) return false;
+  // A plural group with an explicit constraint can omit "all". Keep the
+  // stronger whole-queue and numbered-company checks for other requests.
+  if (assignment && /\bassign the unassigned (?:companies|leads) (?:in|from) \S/i.test(text))
+    return true;
+  if (
+    !assignment &&
+    /\b(?:move|set|mark|put|defer)\b.*\b(?:companies|leads) (?:in|from|with) \S/i.test(text)
+  )
+    return true;
+  if (!asksForMany(text)) return false;
   return assignment
     ? asksForWholeQueue(text)
     : /\b(move|set|mark|put|defer)\b/i.test(text) && /\b(all|every|whole|entire)\b/i.test(text);

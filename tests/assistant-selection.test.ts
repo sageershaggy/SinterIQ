@@ -19,6 +19,134 @@ test('filter words the person typed must all be applied', async (t) => {
     assert.match(f.results()[0].error, /filter/i);
   }
 });
+test('filtered assignment accepts the named recipient before the group or before please', async (t) => {
+  const f = toolFixture(t);
+  seed(f);
+  for (const text of [
+    'Give Priya all unassigned Germany companies',
+    'Assign the unassigned companies in Germany to Priya please',
+  ]) {
+    const { body } = await f
+      .send(text, [[call('propose_assignment', { ...args, filter })]])
+      .expect(200);
+    const { groups } = body.message.action;
+    assert.deepEqual(
+      groups.map((g: { account_id: number }) => g.account_id),
+      [2],
+    );
+    assert.deepEqual(
+      groups[0].companies.map((c: { id: number }) => c.id),
+      [3],
+    );
+  }
+});
+
+test('assignment refuses invented, dropped or misread constraints and recipients', async (t) => {
+  const f = toolFixture(t);
+  seed(f);
+  for (const [text, options] of [
+    ['Give all unassigned companies to Priya', { ...args, filter }],
+    [ask, { ...args, filter: { assigned: 'none' } }],
+    ['Give Priya all unassigned Germany Food companies', { ...args, filter }],
+    ['Give Priya all unassigned Germany companies', { ...args, filter, person: 'Germany' }],
+    ['Give Priya all unassigned Germany companies', { ...args, filter, person: undefined }],
+    ['Give all unassigned companies to Priya', { ...args, filter: { country: 'Priya' } }],
+    [
+      'Assign the unassigned companies in the queue to Priya',
+      { ...args, filter: { assigned: 'none' } },
+    ],
+  ] as const) {
+    const { body } = await f.send(text, [[call('propose_assignment', options)]]).expect(200);
+    assert.match(f.results()[0].error, /filter/i);
+    assert.ok(!body.message.action);
+  }
+});
+
+test('filtered Later consumes only the date proposed for the group', async (t) => {
+  const f = toolFixture(t);
+  for (const [date, expected] of [
+    ['1 March', '2027-03-01'],
+    ['March 1st', '2027-03-01'],
+    ['next Monday', '2026-12-28'],
+    ['2027-03-01', '2027-03-01'],
+  ]) {
+    const text = 'Move all Replied companies to Later until ' + date;
+    for (const later_on of [expected, '2027-01-04', undefined]) {
+      const { body } = await f
+        .send(
+          text,
+          [
+            [
+              call('propose_later', {
+                filter: { stage: 'REPLIED' },
+                later_on,
+              }),
+            ],
+          ],
+          3,
+        )
+        .expect(200);
+      if (later_on === expected) {
+        const change = body.message.action.change;
+        assert.equal(change.request.later_on, expected);
+        assert.deepEqual(
+          change.rows.map((r: { id: number }) => r.id),
+          [1],
+        );
+      } else {
+        assert.match(f.results()[0].error, /filter/i);
+        assert.ok(!body.message.action);
+      }
+    }
+  }
+});
+
+test('a date cannot become a filter or be discarded on a stage move', async (t) => {
+  const f = toolFixture(t);
+  f.db.exec("UPDATE leads SET industry='March 1st' WHERE project_id=1 AND id=1");
+  const filter = { stage: 'REPLIED', industry: 'March 1st' };
+  await f
+    .send('Move all Replied companies to Later until March 1st', [
+      [call('propose_later', { filter, later_on: '2027-03-02' })],
+    ])
+    .expect(200);
+  assert.match(f.results()[0].error, /filter/i);
+  await f
+    .send('Move all Replied companies to Proposal until 2027-03-01', [
+      [call('propose_stage', { filter: { stage: 'REPLIED' }, to: 'PROPOSAL' })],
+    ])
+    .expect(200);
+  assert.match(f.results()[0].error, /filter/i);
+});
+
+test('a plural stage request needs the stage, industry and exact score threshold', async (t) => {
+  const f = toolFixture(t);
+  f.db.exec("UPDATE leads SET industry='Food', score=39 WHERE project_id=1 AND id=2");
+  const text = 'Mark qualified companies in Food with a score below 40 as Not a fit';
+  const full = { stage: 'QUALIFIED', industry: 'Food', score_below: 40 };
+  for (const filter of [
+    undefined,
+    { ...full, industry: undefined },
+    { ...full, score_below: 41 },
+    full,
+  ]) {
+    const { body } = await f
+      .send(text, [[call('propose_stage', { to: 'NOT_A_FIT', filter })]])
+      .expect(200);
+    if (filter === full) {
+      const change = body.message.action.change;
+      assert.equal(change.request.to, 'NOT_A_FIT');
+      assert.deepEqual(
+        change.rows.map((r: { id: number }) => r.id),
+        [2],
+      );
+    } else {
+      assert.match(f.results()[0].error, /filter/i);
+      assert.ok(!body.message.action);
+    }
+  }
+});
+
 test('selection is frozen at plan time', async (t) => {
   const f = toolFixture(t);
   seed(f);
