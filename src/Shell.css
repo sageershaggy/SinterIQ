@@ -508,7 +508,13 @@
   .app-shell .topbar-right {
     gap: 4px;
   }
+  /* A phone shows search as an icon, so the buttons beside it stay on screen. */
   .app-shell .global-search {
+    flex: 0 0 36px;
+    justify-content: center;
     padding-inline: 6px;
+  }
+  .app-shell .global-search > span {
+    display: none;
   }
 }
