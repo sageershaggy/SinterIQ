@@ -408,9 +408,9 @@ async function bulkFixture(
     IMT_FUNDING_MODE: 'strict',
     IMT_INHOUSE_PROJECTS: uid,
     IMT_AGY_PROJECTS: uid,
-    AGY_BRIDGE_URL: 'http://imt-agy',
+    AGY_BRIDGE_URL: 'http://127.0.0.1:9',
     AGY_BRIDGE_TOKEN: 'a'.repeat(64),
-    ...(both && { CODEX_BRIDGE_URL: 'http://imt-codex', CODEX_BRIDGE_TOKEN: 'b'.repeat(64) }),
+    ...(both && { CODEX_BRIDGE_URL: 'http://127.0.0.1:10', CODEX_BRIDGE_TOKEN: 'b'.repeat(64) }),
   };
   Object.assign(process.env, env);
   t.after(() => {

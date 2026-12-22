@@ -10,9 +10,12 @@ export class Queue {
   /** No slot is granted while the bridge waits for running jobs to end. */
   paused = false;
   readonly slots: number;
+  /** Slots that may be granted now, at most `slots`. */
+  private limit: number;
 
   constructor(slots = 1) {
     this.slots = slots;
+    this.limit = slots;
   }
 
   get busy() {
@@ -22,8 +25,8 @@ export class Queue {
     return this.waiting.reduce((n, tier) => n + tier.size, 0);
   }
 
-  acquire(caller: Caller, signal: AbortSignal, bulk = false): Promise<boolean> {
-    if (!this.paused && this.active < this.slots) {
+  acquire(caller: Caller, signal: AbortSignal, bulk = false, waited = 0): Promise<boolean> {
+    if (!this.paused && this.active < this.limit) {
       this.active++;
       return Promise.resolve(true);
     }
@@ -38,7 +41,7 @@ export class Queue {
       };
       const grant = () => finish(true);
       const cancel = () => finish(false);
-      const timer = setTimeout(cancel, caller === 'production' ? 120_000 : 30_000);
+      const timer = setTimeout(cancel, (caller === 'production' ? 120_000 : 30_000) - waited);
       queue.add(grant);
       signal.addEventListener('abort', cancel, { once: true });
     });
@@ -49,6 +52,10 @@ export class Queue {
     this.grant();
   }
 
+  limitTo(limit: number) {
+    this.limit = limit;
+    this.grant();
+  }
   pause() {
     this.paused = true;
   }
@@ -58,7 +65,7 @@ export class Queue {
   }
 
   private grant() {
-    while (!this.paused && this.active < this.slots) {
+    while (!this.paused && this.active < this.limit) {
       const next = this.waiting
         .find((tier) => tier.size)
         ?.values()

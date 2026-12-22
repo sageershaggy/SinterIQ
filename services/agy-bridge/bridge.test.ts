@@ -1038,3 +1038,28 @@ test('jobs that arrive together close to the reserve share one status probe but 
   await b.run(lease).expect(200);
   assert.deepEqual((await Promise.all(all)).map((r) => r.status).sort(), [200, 429, 429]);
 });
+
+test('waiting close to the reserve keeps the order and ends as busy, then all slots return', async (t) => {
+  const b = await setup(t, { slots: 2, weekly: 0.23 });
+  b.fake.usage = JSON.stringify(usage(0.23));
+  const { open, started, begin } = held(b);
+  const first = await begin();
+  await started(1);
+  const person = b.lease().then((r) => r);
+  await b.queued(1);
+  const bulk = b.lease({ bulk: true }).then((r) => r);
+  await b.queued(2);
+  assert.equal((await b.health()).body.active, 1, 'a waiting job holds no slot');
+  open[0].end();
+  await first.reply;
+  const { lease } = (await person).body;
+  assert.equal((await b.health()).body.queued, 1, 'the bulk job still waits');
+  b.fake.usage = JSON.stringify(usage(0.8));
+  const second = b.run(lease).then((r) => r);
+  await started(2);
+  open[1].end();
+  await second;
+  assert.equal((await bulk).status, 200);
+  await b.lease().expect(200);
+  assert.equal((await b.health()).body.active, 2);
+});
