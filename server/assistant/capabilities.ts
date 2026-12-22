@@ -38,9 +38,11 @@ function features(
   if (role !== 'admin') names.push('practice');
   if (role !== 'sales' && whyNowStages.includes(currentStage(db, project.id, companyId)))
     names.push('why');
-  if (on && role !== 'sales' && stageOpen(currentStage(db, project.id, companyId)))
-    names.push('email');
-  if (on && latestReply(db, project.id, companyId)) names.push('reply');
+  // Contact waits until the company is checked and qualified.
+  if (on && stageOpen(currentStage(db, project.id, companyId))) {
+    if (role !== 'sales') names.push('email');
+    if (latestReply(db, project.id, companyId)) names.push('reply');
+  }
   return names;
 }
 
@@ -63,8 +65,8 @@ export function capabilityAnswer(
   if (companyId !== null) {
     const stage = currentStage(db, project.id, companyId);
     if (stage !== 'NOT_A_FIT') available.delete('propose_reopen');
-    // Contact waits until the company is checked and qualified.
-    if (!stageOpen(stage)) available.delete('propose_call');
+    if (!stageOpen(stage))
+      for (const name of ['propose_call', 'propose_email_send']) available.delete(name);
   }
   const groups: OptionGroup[] = ['Find out', 'Get things done', 'Build'];
   const lines = [

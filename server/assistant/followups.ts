@@ -5,7 +5,7 @@ import type { DB } from '../database';
 import { HttpError } from '../validation';
 import type { Plan } from './actions';
 import { matchingCompanies } from './email-help';
-import { asksForResearch, typedCompanyIds } from './intent';
+import { answerLookupPattern, asksForResearch, politePrefix, typedCompanyIds } from './intent';
 import { safeText } from './projections';
 import { redactText } from './redact';
 
@@ -391,10 +391,10 @@ export function resolveFollowup(
     );
   // "Find an approved answer about the first order" and "Add a company named First Bank" name their
   // own subject.
+  const request = text.trim().replace(politePrefix, '');
   const ownSubject =
-    /^\s*(?:please\s+)?(?:(?:find|search(?:\s+for)?|look\s+up|get|show|quote)\s+(?:me\s+)?(?:(?:an?|the|our|my)\s+)?approved\s+answers?|(?:add|create)\s+(?:an?\s+)?(?:new\s+)?company\s+(?:named|called))\b/i.test(
-      text,
-    );
+    answerLookupPattern.test(request) ||
+    /^(?:add|create)\s+(?:an?\s+)?(?:new\s+)?company\s+(?:named|called)\b/i.test(request);
   if (ref && !ownSubject && !typedCompanyIds(text).size) {
     const chosen = selection(ref[1], rows);
     if (chosen) {

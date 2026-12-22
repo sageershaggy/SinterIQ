@@ -4,10 +4,11 @@ import { redactText } from './redact';
 // the round trip through chat, including on subsequent turns of a thread.
 const fields = [
   // The hand-off note is everything after its own "note:", even when it mentions calls or notes.
+  // It can start on a later line, after words the person had already typed.
   {
     alias: '[comment]',
     pattern:
-      /^\s*(?:please\s+)?(?:give|hand|pass)\b(?:(?!\bnotes?\b)[^\n])*?\bto sales\b(?:(?!\bnotes?\b)[^\n])*?\bnotes?\s*[:=-]\s*([\s\S]+)$/i,
+      /^\s*(?:please\s+)?(?:give|hand|pass)\b(?:(?!\bnotes?\b)[^\n])*?\bto sales\b(?:(?!\bnotes?\b)[^\n])*?\bnotes?\s*[:=-]\s*([\s\S]+)(?![\s\S])/im,
   },
   { alias: '[call note]', pattern: /\bcall\b.*?\bnotes?\s*[:=-]\s*([\s\S]+)$/i },
   {

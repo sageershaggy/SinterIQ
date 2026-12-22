@@ -30,6 +30,11 @@ function withoutOtherNumbers(text: string) {
     .replace(/\d[\d,.]*\s*(?:%|percent\b)/gi, ' ');
 }
 
+// Shared by the answer lookup and the follow-up resolver, so both know the same wordings.
+export const politePrefix = /^(?:(?:please|can you|could you)\s+)+/i;
+export const answerLookupPattern =
+  /^(?:(?:find|search(?:\s+for)?|look\s+up|get|show|quote|give|use)(?:\s+me)?\s+(?:(?:an?|the|our|my)\s+)?|what(?:'s|’s|\s+is|\s+are)\s+(?:(?:an?|the|our|my)\s+)?|(?:do we have|is there|are there)\s+(?:(?:an?|the|our|any)\s+)?)?approved answers?\b/i;
+
 /** Company ids the person typed: "company 503", "companies 1, 2, and 3", "company #501", "id 7". */
 export function typedCompanyIds(text: string): Set<number> {
   const ids = new Set<number>();

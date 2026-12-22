@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { View } from '../../shared/project-nav';
+import { answerLookupPattern, politePrefix } from './intent';
 import { capabilityAnswer, capabilityQuestion } from './capabilities';
 import { getInternalLead } from '../lead-query';
 import { HttpError, requiredText } from '../validation';
@@ -144,9 +145,6 @@ function practice(
 
 const practiceStart =
   /^(?:start )?practi[cs]e (?:a |the |this )?(?:sales )?call\b(?:\s+(?:with|for|to)\s+([^:\n]+?)[.!?]?(?=[:\n]|$))?/i;
-const politePrefix = /^(?:(?:please|can you|could you)\s+)+/i;
-const answerLookupPattern =
-  /^(?:(?:find|search(?:\s+for)?|look\s+up|get|show|quote|give|use)(?:\s+me)?\s+(?:(?:an?|the|our|my)\s+)?|what(?:'s|’s|\s+is|\s+are)\s+(?:(?:an?|the|our|my)\s+)?|(?:do we have|is there|are there)\s+(?:(?:an?|the|our|any)\s+)?)?approved answers?\b/i;
 
 // Prefer an exact project company over broad command prefixes. A search is
 // still a search even if another company's page happens to be open.

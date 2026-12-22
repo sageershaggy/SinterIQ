@@ -9,6 +9,7 @@ import {
   unlistedTools,
 } from '../shared/assistant-options';
 import { capabilityAnswer, capabilityQuestion } from '../server/assistant/capabilities';
+import { intentText, noteValue } from '../server/assistant/card-input';
 import { briefRequest } from '../server/assistant/company-brief';
 import { emailRequest } from '../server/assistant/email-help';
 import {
@@ -318,6 +319,12 @@ test('finished sentences become cards with the right company and the typed words
   assert.equal(events(), before);
 });
 
+test('a hand-off note stays whole and private after words typed earlier', () => {
+  const text = 'My words\nGive company 2 to Sales with this note: Call Ted.\nNote: no email';
+  assert.equal(noteValue(text, '[comment]'), 'Call Ted.\nNote: no email');
+  assert.equal(intentText(text), 'My words\nGive company 2 to Sales with this note: [comment]');
+});
+
 test('lines that cannot work for the open company are left out', (t) => {
   const f = toolFixture(t);
   const project = f.db.prepare('SELECT * FROM projects WHERE id=1').get() as never;
@@ -335,6 +342,10 @@ test('lines that cannot work for the open company are left out', (t) => {
   assert.match(at(2), /- Log a call/);
   assert.match(at(2), /Draft a first email/);
   assert.doesNotMatch(at(3), /- Log a call|Draft a first email|Draft a follow-up/);
+  f.db.exec(`UPDATE assistant_tool_settings SET assistant_send_enabled=1;
+    INSERT OR IGNORE INTO assistant_tool_settings(project_id,assistant_send_enabled) VALUES(1,1)`);
+  assert.match(at(2), /Schedule an approved email/);
+  assert.doesNotMatch(at(3), /Schedule an approved email/);
   assert.doesNotMatch(at(null, 'today'), /Record a Sales call result/);
 });
 
@@ -347,6 +358,7 @@ test('an ordinal inside a lookup or a new name is not a pick, but one in a chang
   const state = { last_results: { rows, created_at: 0, message_id: 1 } };
   const resolve = (text: string) => resolveFollowup(f.db, 1, 'thread', state, text);
   assert.deepEqual(resolve('Find an approved answer about the first order'), {});
+  assert.deepEqual(resolve('Please give me an approved answer about the first order'), {});
   assert.deepEqual(resolve('Add a new company named First Bank'), {});
   const change = resolve('Set the next step for the first company to Send the approved answer');
   assert.deepEqual(
