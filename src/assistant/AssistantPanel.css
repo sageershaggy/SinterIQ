@@ -423,3 +423,12 @@
   color: var(--action);
   font-weight: 600;
 }
+
+.assistant-answer ul.assistant-starters {
+  padding-left: 0;
+  list-style: none;
+}
+
+.assistant-answer ul.assistant-starters button {
+  text-align: left;
+}

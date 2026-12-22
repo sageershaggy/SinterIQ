@@ -3,7 +3,13 @@ import type { View } from '../../shared/project-nav';
 import { roleLabels, roles, type Role } from '../../shared/roles';
 import { briefPrompt } from './company-brief';
 import type { BriefKind } from './company-sources';
-import { isTool } from './tools';
+import { isKnownTool, isTool } from './tools';
+
+export interface Starter {
+  /** A tool or feature key: the starter is shown only when it is available. */
+  tool: string;
+  text: string;
+}
 
 export interface Skill {
   id: string;
@@ -11,11 +17,17 @@ export interface Skill {
   roles: readonly Role[];
   tools: readonly string[];
   body: string;
+  /** Example questions for this page, listed by the capability answer. Never sent to an engine. */
+  starters?: readonly Starter[];
 }
+
+const features = new Set(['brief', 'why', 'email', 'practice', 'answers', 'coach']);
 
 function loadSkill(id: string): Skill {
   const file = new URL(`./skills/${id}.md`, import.meta.url);
-  const [heading, list, ...lines] = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  const [heading, list, ...rest] = fs.readFileSync(file, 'utf8').split(/\r?\n/);
+  const starterLine = rest[0]?.startsWith('Starters: ') ? rest.shift()!.slice(10) : '';
+  const lines = rest;
   const body = lines.join('\n').trim();
   if (!heading.startsWith('# ') || !list?.startsWith('Tools: ') || !body)
     throw new Error(`Invalid assistant skill: ${id}`);
@@ -26,7 +38,17 @@ function loadSkill(id: string): Skill {
   for (const name of tools) {
     if (!isTool(name)) throw new Error(`Unknown tool in ${id}: ${name}`);
   }
-  return { id, title: heading.slice(2), roles, tools, body };
+  const starters = starterLine
+    ? starterLine.split(' | ').map((item) => {
+        const at = item.indexOf(': ');
+        const tool = item.slice(0, at).trim();
+        const text = item.slice(at + 2).trim();
+        if (at < 1 || !text || !(isTool(tool) || isKnownTool(tool) || features.has(tool)))
+          throw new Error(`Invalid starter in ${id}: ${item}`);
+        return { tool, text };
+      })
+    : [];
+  return { id, title: heading.slice(2), roles, tools, body, starters };
 }
 
 const start = loadSkill('start-my-day');

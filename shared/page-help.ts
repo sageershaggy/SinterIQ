@@ -918,7 +918,7 @@ export const pageHelp = {
       'Suggested here shows up to five priorities from project records, without using AI. On a company, the heading names the company.',
       'Open shows the matching work. Ask sends the displayed question only when you select it. These questions are marked Uses AI.',
       'Read Start my day for top priorities and due tasks without spending AI tokens.',
-      'Type a question or select a suggested prompt.',
+      'Type a question or select a suggested prompt. Ask “What can I do?” for what you can ask on this page; it uses no AI.',
       'Review the proposed changes before you click Confirm.',
       'Rate answers with thumbs up or down to help Managers track assistant quality.',
     ],
