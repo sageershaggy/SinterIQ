@@ -49,9 +49,15 @@ const emailWords = new RegExp(
 export function emailRequest(db: DB, projectId: number, text: string, hint: number | null) {
   const match = emailWords.exec(text.trim());
   if (!match) return null;
-  // Chat never sends. With sending from chat switched on, "send" is a scheduling request for its own
-  // tool; otherwise a draft is the closest thing chat can do.
-  if (/^send$/i.test(match[2] ?? '') && sendEnabled(db, projectId)) return null;
+  // Chat never sends. "Send it now" asks for a delivery chat cannot make, and with sending from chat
+  // switched on "send" is a scheduling request for its own tool. Otherwise a draft is the closest
+  // thing chat can do.
+  if (
+    /^send$/i.test(match[2] ?? '') &&
+    (sendEnabled(db, projectId) ||
+      /\b(?:now|immediately|right away|straight away|asap)\b/i.test(text))
+  )
+    return null;
   let id = hint;
   const target = match[4]?.trim();
   if (target && !/^(?:this (?:company|lead|client|customer|prospect)|them|this one)$/i.test(target)) {

@@ -77,7 +77,13 @@ test('email help: "send the first one-off email" and "write an email to" draft i
   ).run();
   assert.equal(emailRequest(db, 1, 'write an email to this client', 1)?.mode, 'followup');
   assert.equal(emailRequest(db, 1, 'send the first email', 1)?.mode, 'first');
-  for (const text of ['Schedule the email for Monday', 'What did the last email say?', 'Send it'])
+  for (const text of [
+    'Schedule the email for Monday',
+    'What did the last email say?',
+    'Send it',
+    // A demand for delivery is left to the engine, which explains that chat never sends.
+    'Send the first email to this company now.',
+  ])
     assert.equal(emailRequest(db, 1, text, 1), null, text);
 });
 
