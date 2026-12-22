@@ -63,6 +63,7 @@ import { findCrossProjectDomains, installDuplicates } from './duplicates';
 import { installCheckOutcomes } from './check-outcomes';
 import { escalateOverdueInquiries, installInboundEscalation } from './inbound-escalation';
 import { openCheckCounts, shareEvenly } from './assign-even';
+import { competitorOnly, potentialPartnerSql } from './potential-partners';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { isFirstEmail } from './first-email-guards';
 import { installOpenTracking } from './funnel-opens';
@@ -2016,7 +2017,7 @@ export function createApp(options: {
     const page = Math.min(input.page, pages);
     const rows = db
       .prepare(
-        'SELECT l.*,' +
+        `SELECT l.*,${potentialPartnerSql} potential_partner,` +
           contactReasonSql +
           ' contact_reason,' +
           enteredSql +
@@ -2381,7 +2382,7 @@ export function createApp(options: {
     const { where, params } = filter;
     const rows = db
       .prepare(
-        'SELECT l.*,a.name assigned_to_name,(' +
+        `SELECT l.*,${potentialPartnerSql} potential_partner,a.name assigned_to_name,(` +
           stageSql +
           ') stage FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
           where +
@@ -2603,6 +2604,7 @@ export function createApp(options: {
         'researched_contact_profiles',
         'research_summary',
         ...companyContactFields,
+        'potential_partner',
       ] as unknown[],
       ...rows.map((row) => {
         const run = row.latest_run_id
@@ -2676,6 +2678,7 @@ export function createApp(options: {
           // What the research pass itself concluded, as the lead page shows it.
           result?.summary || '',
           ...companyContactFields.map((field) => serialized[field]),
+          serialized.potential_partner,
         ];
       }),
     ]
@@ -3286,7 +3289,7 @@ export function createApp(options: {
         // the status and score so the two never describe different runs.
         db.prepare(
           `UPDATE leads SET status=?,score=?,confidence=?,outreach_hold=?,latest_run_id=?,training_version=?,qualified_revision=?,
-            service_fit=?,
+            service_fit=?,partner_run_id=?,
             contact_name=CASE WHEN ?<>'' THEN ? ELSE contact_name END,
             contact_role=CASE WHEN ?<>'' THEN ? ELSE contact_role END,
             reviewed=0,updated_at=? WHERE id=? AND project_id=?`,
@@ -3300,6 +3303,8 @@ export function createApp(options: {
           project.active_version,
           found.revision,
           JSON.stringify(leadServiceFit(qualified.service_fit)),
+          qualified.decision === 'NOT_A_TARGET' && qualified.score === 0 &&
+            competitorOnly(qualified, evidence) ? id : null,
           qualified.outreach.contact_name,
           qualified.outreach.contact_name,
           qualified.outreach.contact_role,
@@ -3677,7 +3682,7 @@ export function createApp(options: {
     return db.transaction(() => {
       const foundRows = db
         .prepare(
-          'SELECT id FROM leads WHERE project_id=? AND id IN (' +
+          `SELECT l.id FROM leads l WHERE l.project_id=? AND NOT ${potentialPartnerSql} AND l.id IN (` +
             ids.map(() => '?').join(',') +
             ')',
         )
@@ -3696,7 +3701,7 @@ export function createApp(options: {
     const where =
       'l.project_id=? AND l.assigned_to IS NULL AND l.archived_at IS NULL AND (' +
       stageSql +
-      ") IN ('NEW','ASSIGNED')";
+      `) IN ('NEW','ASSIGNED') AND NOT ${potentialPartnerSql}`;
     const { count } = db
       .prepare('SELECT COUNT(*) count FROM leads l WHERE ' + where)
       .get(project.id) as { count: number };

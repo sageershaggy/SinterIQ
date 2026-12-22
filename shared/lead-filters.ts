@@ -28,6 +28,7 @@ export const qualificationStates = [
   'QUALIFIED',
   'NEEDS_REVIEW',
   'NOT_QUALIFIED',
+  'POTENTIAL_PARTNER',
   'REQUALIFY',
 ] as const;
 export type QualificationState = (typeof qualificationStates)[number];
@@ -53,6 +54,7 @@ export const qualificationFilters = [
   'QUALIFIED',
   'NEEDS_REVIEW',
   'NOT_QUALIFIED',
+  'POTENTIAL_PARTNER',
   'REQUALIFY',
 ] as const satisfies readonly QualificationFilter[];
 export const qualificationLabels: Record<QualificationFilter, string> = {
@@ -62,6 +64,7 @@ export const qualificationLabels: Record<QualificationFilter, string> = {
   QUALIFIED: 'Qualified',
   NEEDS_REVIEW: 'Review with client',
   NOT_QUALIFIED: 'Not qualified',
+  POTENTIAL_PARTNER: 'Potential partners',
   REQUALIFY: 'Requalification needed',
 };
 export const qualificationHints: Record<QualificationFilter, string> = {
@@ -72,6 +75,7 @@ export const qualificationHints: Record<QualificationFilter, string> = {
   QUALIFIED: 'Qualified on the current training',
   NEEDS_REVIEW: 'Partial fit, missing evidence or an unmet required criterion',
   NOT_QUALIFIED: 'Not a target on the current training',
+  POTENTIAL_PARTNER: 'Ruled out only because they sell similar services',
   REQUALIFY: 'Training or the lead changed since the last run',
 };
 
@@ -599,6 +603,7 @@ export interface LeadSummary {
   qualified: number;
   needs_review: number;
   not_qualified: number;
+  potential_partners: number;
   requalify: number;
 }
 

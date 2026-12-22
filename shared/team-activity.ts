@@ -37,6 +37,7 @@ export const qualificationStateBucket: Record<QualificationState, TeamQualificat
   QUALIFIED: 'QUALIFIED',
   NEEDS_REVIEW: 'NEEDS_REVIEW',
   NOT_QUALIFIED: 'NOT_TARGET',
+  POTENTIAL_PARTNER: 'NOT_TARGET',
   RAW: 'UNREVIEWED',
   REQUALIFY: 'UNREVIEWED',
 };

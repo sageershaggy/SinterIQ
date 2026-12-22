@@ -16,6 +16,7 @@ import {
 } from '../sales';
 import { stageOpen } from '../gate';
 import { currentStage, stageSql } from '../stages';
+import { potentialPartnerSql } from '../potential-partners';
 import { noPersonSql } from '../today';
 import { HttpError } from '../validation';
 
@@ -110,7 +111,7 @@ function companyLookup(db: DB, projectId: number, kind: Kind, clock: () => numbe
        WHERE e.project_id=l.project_id AND e.lead_id=l.id) stage_event,
       h.id handoff_id,h.owner_id,h.updated_at handoff_at,h.taken_at
     FROM leads l LEFT JOIN sales_handoffs h ON h.project_id=l.project_id AND h.lead_id=l.id
-    WHERE l.project_id=? AND l.id=? AND ${eligible}`);
+    WHERE l.project_id=? AND l.id=? AND NOT ${potentialPartnerSql} AND ${eligible}`);
   const params = kind === 'sales' ? [calendarDayInWorkingHours(clock(), readWorkingHours(db))] : [];
   return (id: number) => {
     const row = lookup.get(projectId, id, ...params) as

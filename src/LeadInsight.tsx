@@ -411,6 +411,7 @@ export function LeadHeader({
                   value: (
                     <>
                       <Badge>{stageLabel(stage)}</Badge> <CameToUsChip lead={lead} />{' '}
+                      {lead.potential_partner && <Badge>Potential partner</Badge>}
                       <ContactedAgainBadge lead={lead} />
                     </>
                   ),

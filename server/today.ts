@@ -5,6 +5,7 @@ import { savedWorkspaceZone } from './workspace-profile-schema';
 import { leadOrder, tzSchema } from './lead-filters';
 import { listSalesLeads } from './sales';
 import { stageSql } from './stages';
+import { potentialPartnerSql } from './potential-partners';
 import { teamActivity } from './team-activity';
 import { HttpError, positiveId } from './validation';
 import {
@@ -35,16 +36,16 @@ const INTERESTED_TARGET_KEY = 'today_interested_target';
 const DEFAULT_INTERESTED_TARGET = 3;
 
 // Today shows up to 50 rows. The assistant uses the same conditions over the full queues.
-export const noPersonSql = `l.assigned_to IS NULL AND (${stageSql}) = 'NEW'`;
-export const handOverSql = `(${stageSql}) IN ('REPLIED', 'AUDIT_SENT')
+export const noPersonSql = `l.assigned_to IS NULL AND (${stageSql}) = 'NEW' AND NOT ${potentialPartnerSql}`;
+export const handOverSql = `(${stageSql}) IN ('REPLIED', 'AUDIT_SENT') AND NOT ${potentialPartnerSql}
   AND NOT EXISTS (
     SELECT 1 FROM sales_handoffs h WHERE h.project_id = l.project_id AND h.lead_id = l.id
   )`;
 export const handOverOrder = 'julianday(l.updated_at) DESC, l.id DESC';
-export const assignedSql = `(${stageSql}) = 'ASSIGNED' AND l.contact_status NOT IN ('FINDING','NEEDS_AI')`;
+export const assignedSql = `(${stageSql}) = 'ASSIGNED' AND l.contact_status NOT IN ('FINDING','NEEDS_AI') AND NOT ${potentialPartnerSql}`;
 export const checkOrder = `l.came_to_us_at IS NULL, l.came_to_us_at ASC,
   (l.assigned_at IS NULL), julianday(l.assigned_at) ASC, l.id ASC`;
-export const qualifiedSql = `(${stageSql}) = 'QUALIFIED'`;
+export const qualifiedSql = `(${stageSql}) = 'QUALIFIED' AND NOT ${potentialPartnerSql}`;
 export const readyOrder = '(l.score IS NULL), l.score DESC, l.id ASC';
 
 export function countBdaCallsDue(db: DB, projectId: number, accountId: number, today: string) {

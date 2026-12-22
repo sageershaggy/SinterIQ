@@ -169,6 +169,7 @@ interface RawLeadRow extends CompanyContact {
   score: number | null;
   confidence: number | null;
   latest_run_id: number | null;
+  partner_run_id: number | null;
   training_version: number | null;
   qualified_revision: number | null;
   reviewed: number;
@@ -1569,7 +1570,7 @@ export function executeMerge(
            company_email=?, company_phone=?, company_linkedin=?, address=?,
            notes=?, list_data=?, lane=?, channel=?, brand_id=?, brand_fixed_at=?,
            assigned_to=?, assigned_at=?, campaign_id=?, came_to_us_at=?,
-           latest_run_id=?, status=?, score=?, confidence=?, training_version=?,
+           latest_run_id=?, partner_run_id=?, status=?, score=?, confidence=?, training_version=?,
            qualified_revision=?, service_fit=?,
            revision=revision+?, updated_at=?
        WHERE id=? AND project_id=?`,
@@ -1601,6 +1602,7 @@ export function executeMerge(
       nextCampaignId,
       nextCameToUsAt,
       nextLatestRunId,
+      adoptQual ? drop.partner_run_id : keep.partner_run_id,
       nextStatus,
       nextScore,
       nextConfidence,

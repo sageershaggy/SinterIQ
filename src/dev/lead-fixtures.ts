@@ -205,7 +205,7 @@ export function leadsPage(route: string, base: Record<string, unknown>) {
     page,
     pages,
     page_size: pageSize,
-    summary: { total, raw: 150, qualified: 21, needs_review: 12, not_qualified: 9, requalify: 6 },
+    summary: { total, raw: 150, qualified: 21, needs_review: 12, not_qualified: 9, potential_partners: 0, requalify: 6 },
   };
 }
 
