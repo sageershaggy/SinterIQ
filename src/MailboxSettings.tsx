@@ -1,3 +1,5 @@
+import { SignatureDesigner } from './SignatureDesigner';
+import type { Signature } from '../shared/signature';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { Check, Mail, Power, Send, ShieldCheck, Trash2, Users, X } from 'lucide-react';
@@ -39,6 +41,7 @@ interface MailboxFormState {
   reply_to: string;
   copy_to: string;
   signature: string;
+  signature_design: Signature | null;
   daily_cap: number;
   dkim_selector: string;
   has_password: boolean;
@@ -61,6 +64,7 @@ function emptyForm(defaultBrandId: number, defaultDailyCap: number): MailboxForm
     reply_to: '',
     copy_to: '',
     signature: '',
+    signature_design: null,
     daily_cap: defaultDailyCap,
     dkim_selector: '',
     has_password: false,
@@ -83,6 +87,7 @@ function fromMailbox(mb: MailboxPublic): MailboxFormState {
     reply_to: mb.reply_to,
     copy_to: mb.copy_to,
     signature: mb.signature,
+    signature_design: mb.signature_design ?? null,
     daily_cap: mb.daily_cap,
     dkim_selector: mb.dns.dkim_selector,
     has_password: mb.has_password,
@@ -345,7 +350,8 @@ export function MailboxSettings({
                         from_email: form.from_email,
                         reply_to: form.reply_to,
                         copy_to: form.copy_to,
-                        signature: form.signature,
+                        signature: form.signature_design ? undefined : form.signature,
+                        signature_design: form.signature_design,
                         daily_cap: form.daily_cap,
                         dkim_selector: form.dkim_selector,
                         ...warmupPayload,
@@ -368,7 +374,8 @@ export function MailboxSettings({
                       from_email: form.from_email,
                       reply_to: form.reply_to,
                       copy_to: form.copy_to,
-                      signature: form.signature,
+                      signature: form.signature_design ? undefined : form.signature,
+                      signature_design: form.signature_design,
                       daily_cap: form.daily_cap,
                       dkim_selector: form.dkim_selector,
                       ...warmupPayload,
@@ -489,13 +496,14 @@ export function MailboxSettings({
             </div>
             <div className="form-grid">
               <label>
-                Sender name
+                From name
                 <input
                   value={form.from_name}
                   onChange={(e) => setForm({ ...form, from_name: e.target.value })}
                   maxLength={120}
                   placeholder={project.name}
                 />
+                <small>Recipients see this name in their inbox. Leave blank to use the signature name.</small>
               </label>
               <label>
                 Sender address
@@ -643,16 +651,14 @@ export function MailboxSettings({
                 </div>
               )}
             </div>
-            <label>
-              Signature
-              <textarea
-                rows={3}
-                value={form.signature}
-                onChange={(e) => setForm({ ...form, signature: e.target.value })}
-                maxLength={1000}
-                placeholder="Name, company, postal address, phone"
-              />
-            </label>
+            <SignatureDesigner
+              key={activeMailboxId}
+              fromName={form.from_name}
+              plain={form.signature}
+              design={form.signature_design}
+              onChange={(signature_design) => setForm({ ...form, signature_design })}
+              onPlain={(signature) => setForm({ ...form, signature })}
+            />
             {stored?.warning && <Alert>{stored.warning}</Alert>}
             {isEditing && form.has_password && (
               <label className="checkbox-label">

@@ -1,3 +1,4 @@
+import { chatMetrics } from './request-log.ts';
 import { randomBytes } from 'node:crypto';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
@@ -155,6 +156,7 @@ export function chatLane(options: Options) {
         | { type: 'error'; code: Failure }
         | { type: 'done'; text: string },
     ) {
+      if (stream) chatMetrics(stream, s.model, event.type === 'error' ? event.code : undefined);
       const tail = redactor.push('', true);
       if (tail && event.type !== 'error') write({ type: 'delta', text: tail });
       write({ type: 'usage', model, ...(usage ?? { reported: false }) });
@@ -260,10 +262,12 @@ export function chatLane(options: Options) {
       } else if (event.type === 'delta') {
         if ((size += event.text.length) > 1024 * 1024) return fail('bad_output');
         const text = redactor.push(event.text, event.complete);
+        if (stream) chatMetrics(stream, s.model, undefined, event.text.length);
         if (text) write({ type: 'delta', text });
       } else {
         if (calls.length || !event.text.trim() || event.text.length > 1024 * 1024)
           return fail('bad_output');
+        chatMetrics(stream, s.model, undefined, event.text.length, true);
         finish({ type: 'done', text: redactor.scrub(event.text) });
       }
     }
@@ -339,6 +343,7 @@ export function chatLane(options: Options) {
     if (action === 'open') {
       if ((env.CHAT_ENABLED ?? '1') !== '1') return reject('agy_failed');
       if (!validOpen(body)) return reject('bad_request');
+      chatMetrics(res, body.model ?? options.model ?? 'default');
       const reserve = reserveFor(body.reserve, options.floor);
       if (Buffer.byteLength(body.system) > 60 * 1024) return reject('input_too_large');
       if ([...sessions.values()].filter((s) => s.caller === caller).length >= limit[caller])

@@ -32,6 +32,7 @@ services:
     networks: [imt-agy-prod, imt-agy-sb]
     volumes:
       - imt-agy-home:/home/agy
+      - imt-agy-logs:/var/lib/imt-logs
     healthcheck:
       test:
         - CMD
@@ -46,6 +47,8 @@ services:
       retries: 3
       start_period: 60s
 volumes:
+  imt-agy-logs:
+    name: imt-agy-logs
   imt-agy-home:
     name: imt-agy-home
 networks:

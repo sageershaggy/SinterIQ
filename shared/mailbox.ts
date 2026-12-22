@@ -62,6 +62,7 @@ export interface MailboxPublic {
   reply_to: string;
   copy_to: string;
   signature: string;
+  signature_design?: import('./signature').Signature | null;
   host: string;
   port: number;
   secure: boolean;

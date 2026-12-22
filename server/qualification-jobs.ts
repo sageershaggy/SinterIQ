@@ -101,6 +101,7 @@ interface JobRow {
   stop_requested_by: string | null;
   last_error: string;
   provider_reset_at: number | null;
+  codex_since: string | null;
   created_by_id: number;
   created_by: string;
   created_at: string;
@@ -809,6 +810,17 @@ export function createQualificationJobs(deps: {
           )
           .get(projectId, job.id, item.lead_id),
     );
+    const handover = {
+      done: !!job.codex_since,
+      record() {
+        handover.done = true;
+        if (db.open)
+          db.prepare(
+            'UPDATE qualification_jobs SET codex_since=COALESCE(codex_since,?) WHERE project_id=? AND id=?',
+          ).run(now(), projectId, job.id);
+      },
+    };
+    token.handover = handover;
     const lead = processItem(job, item, token);
     // Once the watch wins nothing awaits this any more, and an unhandled rejection would take
     // the process down. processItem records its own failures, so the outcome is already kept.

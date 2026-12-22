@@ -29,6 +29,30 @@ test('qualified company with contact and no outreach offers add-to-sequence and 
   assert.doesNotMatch(JSON.stringify(list), /private@example\.org/);
 });
 
+test('both suggestion surfaces respect holds and opt-outs for drafts and follow-ups', async (t) => {
+  const candidatesFor = await candidates();
+  const f = nbaFixture(t);
+  f.lead(6, 'QUALIFIED');
+  f.lead(7, 'CONTACTED');
+  f.db.exec(`UPDATE leads SET contact_email='Buyer@example.org' WHERE project_id=1;
+    INSERT OR REPLACE INTO settings(key,value) VALUES('contact_rhythm',
+      '{"steps":[{"channel":"email","delay_days":0},{"channel":"email","delay_days":1}]}')`);
+  const offered = () => [6, 7].map((id) => {
+    const viewer = f.viewer(2);
+    const panel = readSuggestions(f.db, f.project(), viewer, false, 'leads', id, at, 'UTC');
+    const ranked = candidatesFor(f.db, f.project(), viewer, { type: 'company', id }, at, 'UTC');
+    return [panel.items, ranked].map((items) =>
+      items.map((item) => item.id).filter((key) => ['draft', 'sequence', 'follow_up'].includes(key)),
+    );
+  });
+  assert.deepEqual(offered(), [[['draft'], ['draft', 'sequence']], [['follow_up'], ['follow_up']]]);
+  f.db.exec("UPDATE leads SET outreach_hold='NEEDS_REVIEW' WHERE project_id=1");
+  assert.deepEqual(offered(), [[[], []], [[], []]]);
+  f.db.exec(`UPDATE leads SET outreach_hold=NULL WHERE project_id=1;
+    INSERT INTO email_suppressions(recipient,reason,created_at) VALUES('buyer@example.org','Opted out','${old}')`);
+  assert.deepEqual(offered(), [[[], []], [[], []]]);
+});
+
 test('assigned company with a 40-day-old check offers re-check first', async (t) => {
   const candidatesFor = await candidates();
   const f = nbaFixture(t);

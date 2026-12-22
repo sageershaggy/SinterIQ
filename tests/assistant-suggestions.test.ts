@@ -428,6 +428,11 @@ test('company plan and suggestions follow scheduled steps, pauses, call tasks an
   update('next_send_at=' + Date.parse(now));
   assert.equal(await due(), 'Follow up by email');
   assert.equal(await companyAction(), 'Follow up by email');
+  db.exec(
+    "INSERT INTO email_suppressions(recipient,reason,created_at) VALUES('a@example.org','Opted out','now')",
+  );
+  assert.equal(await due(), undefined);
+  db.exec("DELETE FROM email_suppressions WHERE recipient='a@example.org'");
   update("paused_at='" + old + "'");
   assert.equal(await due(), undefined);
   const paused = await get('leads/1/contact-plan', 2).expect(200);
@@ -568,18 +573,20 @@ test('first contact excludes ambiguous or prior deliveries on both company surfa
   let id = 0;
   for (const status of ['UNKNOWN', 'SENDING', 'SENT', 'BLOCKED', 'FAILED']) {
     lead(++id, 'QUALIFIED');
-    db.prepare("UPDATE leads SET contact_email='a@example.org' WHERE project_id=1 AND id=?").run(
-      id,
-    );
+    const recipient = 'buyer' + id + '@example.org';
+    db.prepare('UPDATE leads SET contact_email=? WHERE project_id=1 AND id=?').run(recipient, id);
     db.prepare(
-      "INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at) VALUES(?,1,?,'a@example.org',?,1)",
-    ).run(status, id, status);
+      'INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at) VALUES(?,1,?,?,?,1)',
+    ).run(status, id, recipient, status);
     assert.equal(
       (await suggestions('leads', 2, id)).items.some((i) => i.id === 'draft'),
       id > 3,
     );
   }
   await check('leads', { first_contact: 2 }, 2);
+  // Three counted deliveries to the same address also block a different company's draft.
+  db.exec("UPDATE email_deliveries SET recipient='buyer4@example.org' WHERE project_id=1");
+  assert.ok(!(await suggestions('leads', 2, 4)).items.some((i) => i.id === 'draft'));
 });
 
 test('released Assigned companies must be taken or assigned before checking', async (t) => {

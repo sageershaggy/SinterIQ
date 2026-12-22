@@ -28,6 +28,11 @@ export function tokens(n: unknown) {
   return n;
 }
 
+export type CliMetrics = {
+  exit_code: number | null;
+  first_output_ms: number | null;
+  started_at: string;
+};
 export function runCli(
   command: string,
   childOptions: { env: NodeJS.ProcessEnv; uid?: number; gid?: number },
@@ -37,6 +42,7 @@ export function runCli(
   signal?: AbortSignal,
   stdin?: string,
   captureStderr = false,
+  metrics?: CliMetrics,
 ): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
@@ -58,6 +64,7 @@ export function runCli(
     let output = '';
     function collect(chunk: string) {
       if (failure) return;
+      if (metrics) metrics.first_output_ms ??= Date.now() - Date.parse(metrics.started_at);
       output += chunk;
       if (output.length > 16 * 1024 * 1024) kill(Error('Response too large'));
     }
@@ -74,6 +81,7 @@ export function runCli(
       failure = error;
     });
     child.once('close', (code) => {
+      if (metrics) metrics.exit_code = code;
       clearTimeout(timeout);
       signal?.removeEventListener('abort', abort);
       if (failure) reject(failure);

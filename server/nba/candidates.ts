@@ -13,12 +13,20 @@ import { countCallbacks } from '../calls';
 import { readContactPlan } from '../contact-rhythm';
 import type { DB } from '../database';
 import { isFirstEmail } from '../first-email-guards';
-import { assertCanContact, recipientKey } from '../outreach';
+import { assertCanContact, assertOutreachAllowed, recipientKey } from '../outreach';
 
 // The same suppression and three-email checks a send runs: no outreach for a recipient who
 // opted out, bounced or has reached the limit (or whose address is not valid).
-function canEmail(db: DB, address: string) {
+function canEmail(db: DB, projectId: number, lead: Lead, enrollmentId?: number | null) {
   try {
+    assertOutreachAllowed(db, projectId, lead.id);
+    const address = enrollmentId
+      ? db
+          .prepare('SELECT recipient FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND id=?')
+          .pluck()
+          .get(projectId, lead.id, enrollmentId)
+      : lead.contact_email;
+    if (typeof address !== 'string') return false;
     assertCanContact(db, recipientKey(address));
     return true;
   } catch {
@@ -345,7 +353,8 @@ export function recordRules(
         mine &&
         lead.contact_email &&
         lead.outreach_status === 'NOT_CONTACTED' &&
-        isFirstEmail(db, pid, companyId)
+        isFirstEmail(db, pid, companyId) &&
+        canEmail(db, pid, lead)
       ) {
         const inSequence = !!db
           .prepare(
@@ -400,8 +409,8 @@ export function recordRules(
     );
   }
   if (stage === 'CONTACTED' && mine) {
-    const { due } = readContactPlan(db, pid, lead, now);
-    if (due)
+    const { due, plan } = readContactPlan(db, pid, lead, now);
+    if (due === 'call' || (due === 'email' && canEmail(db, pid, lead, plan.enrollment_id)))
       push(
         'follow_up',
         due === 'call' ? 'Make and log a follow-up call' : 'Follow up by email',
@@ -598,12 +607,7 @@ export function ruleCandidates(
   if (record.type === 'page') return todayRules(db, project, viewer, now, zone).map(candidate);
   if (record.type === 'sales_lead' && !hasHandoff(db, project.id, record.id))
     throw new HttpError(404, 'Sales lead not found.');
-  const { lead, rules } = recordRules(db, project, viewer, record.id, now, zone);
-  // Outreach steps pass the same suppression and recipient-limit checks as a send.
-  const outreach = new Set(['draft', 'sequence']);
-  const emailable =
-    !rules.some((r) => outreach.has(r.id)) || canEmail(db, lead.contact_email ?? '');
-  return rules.filter((r) => emailable || !outreach.has(r.id)).map(candidate);
+  return recordRules(db, project, viewer, record.id, now, zone).rules.map(candidate);
 }
 
 export function hasHandoff(db: DB, projectId: number, leadId: number) {

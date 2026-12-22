@@ -114,7 +114,7 @@ const cardTools = [
   read('propose_task_update'),
   read('propose_task_reopen'),
   read('propose_task_delete'),
-  read('propose_sales_take', sales),
+  read('propose_sales_take', ['sales']),
   read('propose_sales_call', sales),
   read('propose_sales_call_result', sales),
   read('propose_company_create'),

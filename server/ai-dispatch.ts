@@ -65,6 +65,8 @@ export interface JobToken {
   running: () => boolean;
   parent?: JobToken;
   signal: AbortSignal;
+  /** Set by a job that stays with Codex once Codex has finished work agy could not. */
+  handover?: { done: boolean; record(): void };
   readonly cancelled: boolean;
   cancel(): void;
   expire(): AiUnavailable;
@@ -77,6 +79,7 @@ export function jobToken(deadline = Infinity, running = () => true, parent?: Job
     running,
     parent,
     signal,
+    handover: parent?.handover,
     get cancelled() {
       return signal.aborted;
     },

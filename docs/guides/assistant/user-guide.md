@@ -211,7 +211,7 @@ In **Settings → Assistant**, **Enable assistant chat** controls workspace chat
 
 ## Chat model rule and how a Manager unlocks Ask IMT
 
-This update raises the Assistant test to version 11. A model that passed an earlier version must pass again before the team can use chat.
+This update raises the Assistant test to version 12. A model that passed an earlier version must pass again before the team can use chat.
 
 **Ask IMT** uses the model selected on the **Assistant chat** row in **Settings → Models by task** (or **Workspace default** if no custom model is set for **Assistant chat**). It shares the same workspace AI provider, endpoint, and encrypted key saved under **Settings → AI provider**. See [Models by task](../imt-guide-book.md#models-by-task) for full task model guidance.
 

@@ -203,6 +203,7 @@ export const actionHelp = {
   'inbox.remove_auto_block': 'Undo a mistaken automatic reply opt-out block without restarting stopped sequences.',
 
   // Mailbox
+  'mailbox.signature': 'Design the signature for this mailbox. First emails use a shortened plain text version without links or a logo.',
   'mailbox.add': 'Connect a new sending and incoming mailbox for one brand in this project.',
   'mailbox.defaults': 'Set this project’s shared booking link and outreach proof for AI emails.',
   'mailbox.save_defaults': 'Save the shared booking link and proof for every mailbox in this project.',
@@ -273,6 +274,7 @@ export const actionHelp = {
   'company.contact_new': 'Add a business contact and buying role to this qualified company.',
   'company.contact_save': 'Save changes to this contact’s details and buying role.',
   'company.contact_erase': 'Erase this contact’s personal details and stop any queued sequences for them.',
+  'company.email_contacts': 'Select up to three saved contacts. Each gets a separate message with their own details, at least two working hours apart.',
   'company.email_send': 'Send this email now through a matching brand mailbox after safety checks.',
   'company.email_send_later': 'Schedule for a weekday from 8 am to 6 pm in the recipient’s estimated local time.',
   'company.email_save_draft': 'Save this message as a draft without sending yet.',
@@ -310,7 +312,6 @@ export const actionHelp = {
   // Assistant
   'assistant.send': 'Send your question to Ask IMT for this project or open company.',
   'assistant.new_chat': 'Start a fresh private conversation in Ask IMT.',
-  'assistant.threads': 'Switch between your earlier private conversations in this project.',
   'assistant.confirm': 'Apply the previewed changes shown in this Confirm card.',
   'assistant.cancel_card': 'Dismiss or stop this proposed card without applying remaining changes.',
   'assistant.undo': 'Reverse this confirmed change while Undo is available.',
@@ -399,6 +400,12 @@ export const actionHelp = {
   'settings.ai_cost_save': 'Save model pricing used to estimate monthly AI spend.',
   'settings.team_activity_csv': 'Download the filtered team activity breakdown as a CSV spreadsheet.',
   'settings.request_history_capture': 'Save screened AI requests for inspection for 24 hours. Turning this off clears saved copies.',
+  'settings.service_refresh': 'Fetch the latest attempts from IMT and both AI services.',
+  'settings.service_auto': 'Check for new attempts every 30 seconds while this page is open.',
+  'settings.service_filter': 'Limit both the totals and the list to the selected requests.',
+  'settings.service_more': 'Show the next 100 attempts that match your filters.',
+  'settings.service_job': 'Open Request history for the job or route that made this request.',
+  'settings.service_duration': 'Compare the time IMT waited with time spent at the service. Queue time is shown separately.',
   'settings.request_history_load': 'Find matching requests, background tasks and related AI usage.',
   'settings.cost_planner_csv': 'Download this monthly cost comparison estimate as a CSV spreadsheet.',
   'settings.audit_cap_save': 'Save weekly audit delivery limits and stage automation settings.',

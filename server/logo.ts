@@ -103,7 +103,7 @@ function validJpeg(data: Buffer) {
   return false;
 }
 
-export function readLogo(file: Express.Multer.File | undefined) {
+export function readLogo(file: Pick<Express.Multer.File, 'buffer' | 'originalname'> | undefined) {
   if (!file) throw new HttpError(400, 'Choose a logo.');
   const { buffer, originalname } = file;
   const type = detectFileType(originalname, buffer, true).contentType;

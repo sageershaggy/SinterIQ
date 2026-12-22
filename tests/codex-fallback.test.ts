@@ -31,6 +31,9 @@ async function bridge(t: TestContext, name: string, calls: string[], model: stri
   };
   const server = createServer(async (req, res) => {
     for await (const _ of req);
+    assert.match(String(req.headers['x-imt-trace-id']), /^[a-f0-9]{32}$/);
+    assert.match(String(req.headers['x-imt-call-id']), /^[a-f0-9]{32}$/);
+    assert.equal(req.headers['x-imt-project-id'], '1');
     calls.push(name + ' ' + req.url + ' ' + req.headers.authorization);
     if (req.url === '/imt/lease') fake.lease(res);
     else if (req.url === '/imt/run') fake.run(res);
@@ -176,10 +179,25 @@ test('usage from a failed agy answer and the Codex answer are recorded under the
 });
 
 test('a run the agy bridge stopped at its time limit is handed to Codex once', async (t) => {
-  const { config, calls, agy, codex } = await fixture(t);
+  const { db, config, calls, agy, codex } = await fixture(t);
   agy.run = (res) => reply(res, { error: 'timeout', quota: null }, 504);
   assert.deepEqual(await generateData(config, 'rules', { id: 1 }, options), { from: 'codex' });
   assert.equal(calls.filter((c) => c.startsWith('codex /imt/run')).length, 1);
+  const attempts = db.prepare('SELECT * FROM ai_service_attempts ORDER BY id').all() as {
+    engine: string;
+    outcome: string;
+    duration_ms: number;
+    call_id: string;
+  }[];
+  assert.deepEqual(
+    attempts.map((r) => [r.engine, r.outcome]),
+    [
+      ['agy', 'timeout'],
+      ['codex', 'ok'],
+    ],
+  );
+  assert.equal(attempts[0].call_id, attempts[1].call_id);
+  assert.ok(attempts.every((r) => r.duration_ms >= 0));
   codex.run = (res) => reply(res, { error: 'timeout', quota: null }, 504);
   await assert.rejects(
     generateData(config, 'rules', { id: 1 }, options),
@@ -200,4 +218,39 @@ test('a job whose own deadline passes while agy is busy stops with that timeout 
     (e: unknown) => e === reason,
   );
   assert.ok(!calls.some((c) => c.startsWith('codex ')));
+});
+
+test('a job that switched to Codex stays there, and the next job tries agy first again', async (t) => {
+  const { db, secrets, calls, agy, codex } = await fixture(t);
+  const run = (handover: { done: boolean; record(): void }) => {
+    const token = jobToken();
+    token.handover = handover;
+    // Research runs under a child token, which must follow the same choice.
+    return generateData(
+      projectConfig(db, secrets, op, 1, op, jobToken(Infinity, undefined, token)),
+      'rules',
+      { id: 1 },
+      options,
+    );
+  };
+  const job = () => {
+    const handover = { done: false, record: () => void (handover.done = true) };
+    return handover;
+  };
+  const engines = () => calls.splice(0).filter((c) => c.includes('/imt/run')).map((c) => c.split(' ')[0]);
+  agy.run = (res) => reply(res, { error: 'timeout', quota: null }, 504);
+  const answer = codex.run;
+  const first = job();
+  codex.run = (res) => reply(res, { error: 'agy_failed', quota: null }, 502);
+  await assert.rejects(run(first));
+  assert.equal(first.done, false, 'a Codex failure is no reason to stay with Codex');
+  codex.run = answer;
+  calls.length = 0;
+  await run(first);
+  assert.deepEqual(engines(), ['agy', 'codex']);
+  await run(first);
+  await run(first);
+  assert.deepEqual(engines(), ['codex', 'codex']);
+  await run(job());
+  assert.deepEqual(engines(), ['agy', 'codex']);
 });

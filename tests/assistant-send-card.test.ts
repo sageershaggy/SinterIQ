@@ -1,3 +1,5 @@
+import { blankSignature } from '../shared/signature';
+import { saveDesign } from '../server/signature';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import request from 'supertest';
@@ -222,5 +224,34 @@ test('a changed sender or late bounce cannot deliver approved mail', async (t) =
     .run(at);
   await f.sendLater.tick(Date.parse(at) + 600000);
   assert.deepEqual(f.status(), ['BLOCKED', 'BLOCKED']);
+  assert.deepEqual(f.sent, []);
+});
+
+test('erasing a colleague leaves a send card for someone else alone', async (t) => {
+  const f = await setup(t);
+  const add = (name: string, email: string) =>
+    Number(f.db.prepare("INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role_category,email,source_url,evidence,created_at,created_by) VALUES(1,1,?,lower(?),'other',?,'','',?,'Manager')").run(name, name, email, at).lastInsertRowid);
+  const colleague = add('Nadia', 'nadia@example.org');
+  const card = await f.propose(1);
+  await f.settle(card.id, 1).expect(200);
+  const status = () => f.db.prepare('SELECT status FROM assistant_actions WHERE id=?').pluck().get(card.id);
+  const erase = (id: number) =>
+    request(f.app).delete('/api/projects/1/leads/1/contacts/' + id).set(f.headers(1)).expect(200);
+  await erase(colleague);
+  assert.equal(status(), 'done');
+  assert.deepEqual(f.status(), ['SCHEDULED']);
+  await erase(add('Buyer', 'buyer@example.org'));
+  assert.equal(status(), 'cancelled');
+});
+
+test('a new signature logo after confirm stops the email', async (t) => {
+  const f = await setup(t);
+  const card = await f.propose(1);
+  await f.settle(card.id, 1).expect(200);
+  const { id, signature } = f.db.prepare('SELECT id,signature FROM mailboxes WHERE project_id=1').get() as { id: number; signature: string };
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  saveDesign(f.db, 1, id, { ...blankSignature, name: 'Best', logo: png });
+  f.db.prepare('UPDATE mailboxes SET signature=? WHERE id=?').run(signature, id);
+  await f.sendLater.tick(Date.parse(at) + 720000);
   assert.deepEqual(f.sent, []);
 });

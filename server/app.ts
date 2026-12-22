@@ -1,4 +1,5 @@
 import { retryChecks, ProviderBusy } from './provider-retry';
+import { mailboxTestBody } from './signature';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
 import { projectSearch, missingTavily } from './project-search';
 import {
@@ -102,6 +103,7 @@ import {
   requireQualificationPrice,
   budgetedQualification,
   requireActiveProject,
+  releaseCompanyCheck,
   reserveCompanyCheck,
   runSingleCheck,
 } from './qualification-limits';
@@ -245,6 +247,7 @@ import {
   traceSearch,
 } from './operations';
 import { installInspection, eraseInspection } from './inspection';
+import { installServiceLog } from './ai-service-log';
 import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
 import { installDiscovery } from './discovery';
 import { installLeadFilters, enteredSql, leadOrder, leadSummary } from './lead-filters';
@@ -664,6 +667,7 @@ export function createApp(options: {
   installExtensionStatus(app, db, origin, clock);
   installWorkspaceProfile(app, db);
   installAgyQuota(app, db);
+  installServiceLog(app, db);
   requestTelemetry.install(app, () => {
     const prices = getAiPriceTable(db);
     return (model, input, output) => computeCostMicros(input, output, model, prices);
@@ -2896,7 +2900,12 @@ export function createApp(options: {
       const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
       usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
       if (starter) reserveCompanyCheck(db, starter);
-      return runCheck(config, usage);
+      try {
+        return await runCheck(config, usage);
+      } catch (error) {
+        if (starter && error instanceof ProviderBusy) releaseCompanyCheck(db, starter);
+        throw error;
+      }
     }).catch((error) => {
       // The pool can abandon a call that never returns. Keep usage from earlier
       // calls immediately. Late reports are counted separately after settlement.
@@ -4386,8 +4395,7 @@ export function createApp(options: {
         deliver(config, {
           to: config.from_email,
           subject: workspaceProductName(db) + ' — mailbox test',
-          text: 'The mailbox for ' + project.name + ' is configured correctly.',
-          html: '<p>This project mailbox is configured correctly.</p>',
+          ...mailboxTestBody(config, project.name),
           replyTo: config.reply_to || config.from_email,
         }),
       );

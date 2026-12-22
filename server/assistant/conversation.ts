@@ -23,6 +23,7 @@ import {
 import { redactText } from './redact';
 import { toolsEnabled } from './guard';
 import { planChange } from './changes';
+import { readTaskRef } from './task-refs';
 
 type Call = { name: string; arguments: string };
 
@@ -142,7 +143,10 @@ export function conversation(
           return refuse('Choose only the selected companies.');
         ctx = { ...ctx, boundCompanies: ids };
       } else {
-        const target = args?.[kind + '_id'];
+        const target =
+          kind === 'task' && typeof args?.task_ref === 'string'
+            ? readTaskRef(args.task_ref, project, user.id)
+            : args?.[kind + '_id'];
         if (ids.length !== 1 || target !== ids[0]) return refuse('Use the selected record.');
         command = kind + ' ' + ids[0];
         ctx = {

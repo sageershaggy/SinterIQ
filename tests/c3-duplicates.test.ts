@@ -945,6 +945,20 @@ test('merge: moves every related table row exactly once (including runtime tasks
       `INSERT INTO email_drafts(project_id,lead_id,account_id,revision,document_json,updated_at) VALUES(?,?,?,1,?,?)`,
     )
     .run(fx.proj1, dropId, fx.admin.id, JSON.stringify({ to: 'max@shared.example', contact_id: shared(dropId) }), stamp);
+  const lisa = fx.db.prepare("SELECT id FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key='lisaunique'")
+    .pluck().get(fx.proj1, dropId);
+  const group = (id: number) => JSON.stringify({
+    to: 'lisa@ceramtech.example',
+    contacts: [{ id: lisa, email: 'lisa@ceramtech.example' }, { id, email: 'max@ceramtech.example' }],
+  });
+  fx.db.prepare(
+    'INSERT INTO email_drafts(project_id,lead_id,account_id,revision,document_json,updated_at) VALUES(?,?,?,1,?,?)',
+  ).run(fx.proj1, dropId, bda.id, group(shared(dropId)), stamp);
+  fx.db.prepare(
+    `INSERT INTO scheduled_emails(project_id,lead_id,account_id,contact_id,created_by,to_email,subject,
+      lead_revision,scheduled_for,created_at,updated_at)
+     VALUES(?,?,?,?,'QA','max@ceramtech.example','Hello',1,1,?,?)`,
+  ).run(fx.proj1, dropId, bda.id, shared(dropId), stamp, stamp);
   // Execute merge choosing drop's city, industry, notes and trying to overwrite fixed brand_id.
   const mergeRes = await fx.admin.call('post', `/projects/${fx.proj1}/duplicates/merge`, {
     keep_id: keepId,
@@ -963,6 +977,16 @@ test('merge: moves every related table row exactly once (including runtime tasks
   assert.equal(
     fx.db.prepare('SELECT contact_id FROM email_deliveries WHERE id=?').pluck().get(named),
     shared(keepId),
+  );
+  assert.deepEqual(
+    fx.db.prepare('SELECT contact_id,status FROM scheduled_emails WHERE project_id=? AND lead_id=?')
+      .get(fx.proj1, keepId),
+    { contact_id: shared(keepId), status: 'BLOCKED' },
+  );
+  assert.equal(
+    fx.db.prepare('SELECT document_json FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?')
+      .pluck().get(fx.proj1, keepId, bda.id),
+    group(shared(keepId)),
   );
   // Approval compares the stored text, so the id must stay a whole number.
   assert.equal(

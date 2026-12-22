@@ -13,7 +13,7 @@ import {
   type LegacyStatus,
   type Stage,
 } from '../shared/stages';
-import { nextStepBands, type User } from '../shared/types';
+import { fitVerdict, nextStepBands, type LeadStatus, type User } from '../shared/types';
 
 /**
  * The current stage of a company aliased `l`, New when no stage event has been recorded yet.
@@ -227,13 +227,15 @@ export function moveStage(
     | undefined;
   const lead = db
     .prepare(
-      'SELECT id,name,status,assigned_to,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE id=? AND project_id=?',
+      'SELECT id,name,status,score,reviewed,assigned_to,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE id=? AND project_id=?',
     )
     .get(leadId, projectId) as
     | {
         id: number;
         name: string;
-        status: string;
+        status: LeadStatus;
+        score: number | null;
+        reviewed: number;
         assigned_to: number | null;
         latest_run_id: number | null;
         training_version: number | null;
@@ -242,6 +244,9 @@ export function moveStage(
       }
     | undefined;
   if (!project || !lead) throw new HttpError(404, 'Lead not found in this project.');
+  // An older check can still say Qualified below today's floor. Only a person's review keeps it.
+  const qualified =
+    (lead.reviewed ? lead.status : fitVerdict(lead.status, lead.score)) === 'QUALIFIED';
 
   const current = currentStage(db, projectId, leadId);
   // Rule 1: stale `from`.
@@ -302,12 +307,12 @@ export function moveStage(
               project.revision !== project.trained_revision),
         );
         if (
-          lead.status !== 'QUALIFIED' ||
+          !qualified ||
           !qualifiesForStage({ latest_run_id: lead.latest_run_id, stale, stage: current })
         ) {
           throw new HttpError(409, 'Run the check first.');
         }
-      } else if (lead.status !== 'QUALIFIED') {
+      } else if (!qualified) {
         throw new HttpError(409, 'Run the check first.');
       }
     }

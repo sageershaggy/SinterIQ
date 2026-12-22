@@ -1,6 +1,7 @@
 import type { Lead } from '../shared/types';
 import type { DB } from './database';
 import { HttpError } from './validation';
+import { mergeContext } from './email-blocks';
 
 type Contact = { id: number; name: string; role: string };
 
@@ -13,6 +14,25 @@ export function pickedContact(db: DB, projectId: number, leadId: number, id: num
     .get(projectId, leadId, id, to.trim().toLowerCase()) as Contact | undefined;
   if (!contact) throw new HttpError(400, 'The selected contact no longer matches this recipient.');
   return contact;
+}
+
+/** Merge values that can change while the company's own revision stays the same. */
+function liveValues(db: DB, { id, project_id }: Pick<Lead, 'id' | 'project_id'>) {
+  const lead = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(project_id, id) as
+    | Lead
+    | undefined;
+  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
+  const values = mergeContext(db, lead, '');
+  return {
+    signal_title: values.signal_title,
+    signal_source: values.signal_source,
+    signal_date: values.signal_date,
+    signal_quote: values.signal_quote,
+    why_qualified: values.why_qualified,
+    best_service: values.best_service,
+    site_health_issue: values.site_health_issue,
+    booking_link: values.booking_link,
+  };
 }
 
 /** A picked person takes precedence even when two people share a mailbox. */
@@ -30,6 +50,7 @@ export function emailRecipient(
       contact_name: lead.contact_name,
       contact_role: lead.contact_role,
       contact_email: lead.contact_email,
+      live: liveValues(db, lead),
     };
   }
   const matches =
@@ -51,5 +72,6 @@ export function emailRecipient(
     contact_name: contact?.name ?? '',
     contact_role: contact?.role ?? '',
     contact_email: to.trim(),
+    live: liveValues(db, lead),
   };
 }

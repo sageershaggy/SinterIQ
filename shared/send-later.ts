@@ -380,6 +380,24 @@ export function nextWorkingSlot(now: number, zone: string) {
   throw new Error('No recipient working day available.');
 }
 
+// Carry the unused portion of the gap across closing time, weekends and DST changes.
+export function nextContactSlot(previous: number, zone: string) {
+  let start = nextWorkingSlot(previous, zone);
+  let remaining = 2 * HOUR_MS;
+  while (remaining > 0) {
+    const close = recipientLocalToUtcMs(
+      recipientLocalParts(start, zone).date,
+      DEFAULT_RECIPIENT_WORKING_HOURS.end,
+      zone,
+    );
+    if (!close || close <= start) throw new Error('Invalid recipient working hours.');
+    if (start + remaining < close) return start + remaining;
+    remaining -= close - start;
+    start = nextWorkingSlot(close, zone);
+  }
+  return start;
+}
+
 export function formatScheduledTime(
   item: Pick<ScheduledEmailItem, 'scheduled_for' | 'recipient_zone' | 'lead_country'>,
 ) {

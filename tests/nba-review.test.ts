@@ -38,7 +38,7 @@ const client = {
 };
 const clientKey = 'client-project-key-123456';
 
-test('1. client ranking needs live Assistant readiness and uses the monthly Assistant budget', async (t) => {
+async function clientRanking(t: TestContext, spy: Generate) {
   const { resolveNbaEngine } = await import('../server/nba/rank');
   Object.assign(process.env, clientEnv);
   t.after(() => {
@@ -46,12 +46,6 @@ test('1. client ranking needs live Assistant readiness and uses the monthly Assi
       delete process.env[k];
   });
   const f = company(t);
-  const calls: string[] = [];
-  const spy: Generate = async (_config, _system, _input, options) => {
-    calls.push(options.op);
-    options.onUsage?.({ input_tokens: 100, output_tokens: 20, model: 'client-model' });
-    return { order: ['check'], facts: {} };
-  };
   const manager = { id: 1, name: 'Manager', role: 'admin' as const };
   saveProjectAi(
     f.db,
@@ -73,7 +67,62 @@ test('1. client ranking needs live Assistant readiness and uses the monthly Assi
   // The model was never tested: still no paid ranking.
   assert.equal(resolveNbaEngine(f.db, f.secrets, spy, 1), null);
   process.env.IMT_ASSISTANT_TESTED = configKey({ ...client, api_key: clientKey });
-  const engine = resolveNbaEngine(f.db, f.secrets, spy, 1);
+  const engine = () => resolveNbaEngine(f.db, f.secrets, spy, 1, () => at);
+  return { db: f.db, clock: () => at, engine };
+}
+
+test('client ranking caps provider output even on compatibility retry', async (t) => {
+  const { generate } = await import('../server/ai');
+  const limits: number[] = [];
+  const f = await clientRanking(t, async (config, system, input, options) => {
+    const response = await generate(config, system, input, options, async (url, request) => {
+      limits.push(JSON.parse(request!.body!).max_tokens);
+      const retry = limits.length === 1;
+      return {
+        url,
+        contentType: 'application/json',
+        status: retry ? 400 : 200,
+        text: retry ? 'temperature' : JSON.stringify({ choices: [{ message: { content: '{}' } }] }),
+      };
+    });
+    return response.data;
+  });
+  await f.engine()!.send('system', { candidates: [] });
+  assert.deepEqual(limits, [600, 600]);
+});
+
+test('daily ranking usage counts dispatches and survives provider failure', async (t) => {
+  const { rankRecord } = await import('../server/nba/worker');
+  const calls: number[][] = [];
+  const f = await clientRanking(t, async () => {
+    calls.push(usage());
+    throw new Error('Lost response');
+  });
+  const usage = () =>
+    f.db.prepare('SELECT used FROM nba_usage ORDER BY project_id').pluck().all() as number[];
+  f.db.prepare(
+    "INSERT INTO assistant_budget(id,month,reserved,used,created_at,project_id,funding,settled_at) VALUES('spent',?,5000000,5000000,?,1,'project',?)",
+  ).run(now.slice(0, 7), now, now);
+  await rankRecord(f, 1, 5);
+  assert.deepEqual(calls, []);
+  assert.ok(usage().every((n) => n === 0), 'no daily charge before dispatch');
+  f.db.exec(
+    "DELETE FROM assistant_budget WHERE id='spent'; INSERT INTO nba_settings(project_id,daily_limit) VALUES(1,1)",
+  );
+  await rankRecord(f, 1, 5);
+  await rankRecord(f, 1, 5);
+  assert.deepEqual(calls, [[1, 1]]);
+  assert.deepEqual(usage(), [1, 1]);
+});
+
+test('1. client ranking needs live Assistant readiness and uses the monthly Assistant budget', async (t) => {
+  const calls: string[] = [];
+  const f = await clientRanking(t, async (_config, _system, _input, options) => {
+    calls.push(options.op);
+    options.onUsage?.({ input_tokens: 100, output_tokens: 20, model: 'client-model' });
+    return { order: ['check'], facts: {} };
+  });
+  const engine = f.engine();
   assert.equal(engine?.kind, 'client');
   await engine!.send('system', { candidates: [] });
   const row = f.db

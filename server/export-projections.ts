@@ -103,7 +103,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,name,description,website,revision,trained_revision,active_version,rubric_json,created_at,updated_at,weak_site_opportunity,first_email_max_words,first_email_allow_links,first_email_plain_text,archived_at,archived_by',
   qualification_job_items: 'id,job_id,project_id,lead_id,status,decision,error,updated_at,attempts',
   qualification_jobs:
-    'id,project_id,status,scope,training_version,training_revision,total,done,failed,skipped,failure_streak,current_lead_id,stop_requested_by,last_error,provider_reset_at,created_by_id,created_by,created_at,updated_at,finished_at',
+    'id,project_id,status,scope,training_version,training_revision,total,done,failed,skipped,failure_streak,current_lead_id,stop_requested_by,last_error,provider_reset_at,codex_since,created_by_id,created_by,created_at,updated_at,finished_at',
   qualification_runs:
     "id,project_id,lead_id,training_version,lead_revision,CASE WHEN json_valid(result_json) THEN json_extract(result_json,'$.decision') END AS decision,CASE WHEN json_valid(result_json) THEN json_extract(result_json,'$.score') END AS score,CASE WHEN json_valid(result_json) THEN json_extract(result_json,'$.summary') END AS summary,result_json,evidence_json,provider,model,created_at,created_by,input_tokens,output_tokens",
   research_log_passes:
@@ -201,6 +201,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   nba_service: 'Worker bookkeeping: when each project was last served',
   funnel_message_opens: 'Tracking tokens and open counters',
   email_ai_origins: 'Internal AI output fingerprints',
+  ai_service_attempts: 'Diagnostic AI service metadata',
   request_history: 'Diagnostic request metadata',
   request_operations: 'Diagnostic operation metadata',
   workspace_operations: 'Background task diagnostics',

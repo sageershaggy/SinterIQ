@@ -835,6 +835,7 @@ const salesAccess = methods([
   'POST /nba/dismiss',
   'GET /',
   'GET /ai',
+  'GET /signatures',
   'GET /logo',
   'GET /approved-answers',
   'GET /assignees',
@@ -1029,6 +1030,7 @@ const salesDenied = methods([
   'POST,PUT /leads/:leadId/video/script',
 ]);
 const viewDenied = methods([
+  'GET /api/admin/ai-service-logs',
   'GET /api/admin/audit',
   'GET /api/admin/request-history',
   'GET /api/admin/request-history/:projectId/:traceId/operations',

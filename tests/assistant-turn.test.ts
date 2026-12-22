@@ -499,7 +499,6 @@ test('a foreign hint is ignored, and the chosen skill refuses a tool without end
       'propose_comment',
       'propose_archive',
       'propose_restore',
-      'propose_sales_take',
       'propose_sales_call',
       'propose_sales_call_result',
       'propose_task_update',
@@ -1383,6 +1382,27 @@ test('confirmed assistant replies keep their incoming ID through preview, autosa
   assert.equal(payload.reply_to_message_id, expected);
   const refused = await request(app).post(email).set(headers(2)).send(payload).expect(400);
   assert.match(refused.text, /original sender/);
+});
+
+test('first email after a company lookup stays isolated and masked', async (t) => {
+  const { send, inputs, script, config } = changes(t);
+  const context = prep.context;
+  script.reply = async (_, input) => results(input).length ? answer : ask(call('get_company'));
+  const { thread_id } = (await send({ text: 'Show this company', context }, 2).expect(200)).body;
+  script.reply = async () => ({
+    ...answer,
+    content: JSON.stringify({ subject: 'Pumps', body: 'Can we discuss pumps?' }),
+  });
+  for (const text of [
+    'Draft a first email: Invite Nora Sykes to https://example.org/demo',
+    'Write an email: Invite both Nora Sykes and the team',
+  ]) {
+    const { body } = await send({ thread_id, context, text }, 2).expect(200);
+    const input = inputs.at(-1)!;
+    assert.doesNotMatch(requestBody(config, input), /Nora Sykes|example\.org|Show this company/);
+    assert.equal(input.tools.length, 0);
+    assert.equal(body.message.action.kind, 'draft');
+  }
 });
 
 test('reply draft uses only the latest cleaned body and never sends or replays it', async (t) => {

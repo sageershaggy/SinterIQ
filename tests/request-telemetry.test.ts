@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createServer } from 'node:http';
+import { installAttempts, serviceCall } from '../server/service-attempt';
+import type { ServicePage } from '../shared/ai-service-log';
 import { randomBytes } from 'node:crypto';
 import { setImmediate as turn } from 'node:timers/promises';
 import request from 'supertest';
@@ -22,6 +25,7 @@ import { currentTraceId, tracedJob } from '../server/request-telemetry';
 import { meteredGenerate, recordAiUsage } from '../server/ai-cost';
 import { bindConfig, dispatchContext } from '../server/ai-dispatch';
 
+const logPath = '/api/admin/ai-service-logs';
 const historyPath = '/api/admin/request-history';
 const password = () => randomBytes(20).toString('hex') + 'Qa!';
 async function fixture(t: TestContext) {
@@ -78,6 +82,7 @@ async function fixture(t: TestContext) {
 
 test('Manager-only request history refuses unauthenticated, BDA, Sales and View as', async (t) => {
   const { app, agent, write } = await fixture(t);
+  await request(app).get(logPath).expect(401);
   await request(app).get(historyPath).expect(401);
   for (const role of ['researcher', 'sales']) {
     const credentials = { username: 'member-' + role, password: password() };
@@ -90,16 +95,111 @@ test('Manager-only request history refuses unauthenticated, BDA, Sales and View 
       .set('X-Requested-With', 'Innovista')
       .send(credentials)
       .expect(200);
+    await member.get(logPath).expect(403);
     await member.get(historyPath).expect(403);
     await member.get(historyPath + '/capture').expect(403);
     await member.get(historyPath + '/2/' + 'a'.repeat(32) + '/operations').expect(403);
     if (role === 'sales') {
       await write('/admin/view-as', { account_id: account.body.id }).expect(200);
+      await agent.get(logPath).expect(403);
       await agent.get(historyPath).expect(403);
       await agent.get(historyPath + '/capture').expect(403);
       await agent.get(historyPath + '/2/' + 'a'.repeat(32) + '/operations').expect(403);
     }
   }
+});
+
+test('AI service logs merge a handover with project-scoped history and tolerate old and offline bridges', async (t) => {
+  const { db, agent, write } = await fixture(t);
+  const project = (await write('/projects', { name: 'Log project' }).expect(201)).body.id;
+  const other = (await write('/projects', { name: 'Other project' }).expect(201)).body.id;
+  const call = await tracedJob(db, { name: 'qualification', project }, async () => {
+    const call = serviceCall(project);
+    call.attempt(db, 'agy', 'qualification', 'run').finish('timeout');
+    call.attempt(db, 'codex', 'qualification', 'run').finish('ok', 'gpt-5');
+    return call;
+  });
+  await turn();
+  installAttempts(db);
+  const row = {
+    started_at: new Date().toISOString(),
+    duration_ms: 180000,
+    op: 'qualification',
+    phase: 'run',
+    model: 'gemini-4-neon-high',
+    project_id: project,
+    trace_id: call.headers['X-IMT-Trace-Id'],
+    call_id: call.headers['X-IMT-Call-Id'],
+    outcome: 'timeout',
+    queue_ms: 0,
+    input_chars: 100,
+    output_chars: null,
+    exit_code: null,
+    first_output_ms: null,
+    error_message: 'private-sentinel',
+    prompt: 'private-sentinel',
+  };
+  const agy = 'ab'.repeat(32);
+  const codex = 'cd'.repeat(32);
+  let offline = false;
+  const fake = createServer((req, res) => {
+    assert.match(req.url!, /^\/logs\?since=/);
+    if (req.headers.authorization === 'Bearer ' + codex) return res.writeHead(404).end('old');
+    assert.equal(req.headers.authorization, 'Bearer ' + agy);
+    if (offline) return req.socket.destroy();
+    res.end(
+      JSON.stringify({
+        entries: [
+          row,
+          { ...row, phase: 'lease', outcome: 'ok', queue_ms: 23 },
+          { ...row, project_id: other },
+          { ...row, project_id: 99999 },
+          { ...row, op: 'private-sentinel' },
+        ],
+      }),
+    );
+  });
+  await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve));
+  const address = fake.address();
+  assert.ok(address && typeof address !== 'string');
+  const url = 'http://127.0.0.1:' + address.port;
+  Object.assign(process.env, {
+    AGY_BRIDGE_URL: url,
+    AGY_BRIDGE_TOKEN: agy,
+    CODEX_BRIDGE_URL: url,
+    CODEX_BRIDGE_TOKEN: codex,
+  });
+  t.after(() => {
+    fake.close();
+    fake.closeAllConnections();
+    for (const key of [
+      'AGY_BRIDGE_URL',
+      'AGY_BRIDGE_TOKEN',
+      'CODEX_BRIDGE_URL',
+      'CODEX_BRIDGE_TOKEN',
+    ])
+      delete process.env[key];
+  });
+  const response = await agent.get(logPath).expect(200).expect('cache-control', 'no-store');
+  assert.doesNotMatch(response.text, /private-sentinel/);
+  const { entries, bridges } = response.body as ServicePage;
+  assert.equal(entries.length, 3);
+  assert.deepEqual(bridges, { agy: 'online', codex: 'log not available yet' });
+  const joined = entries.find((r) => r.imt && r.engine === 'agy')!;
+  assert.equal(joined.project, 'Log project');
+  assert.equal(joined.job, 'JOB qualification');
+  assert.equal(joined.bridge?.queue_ms, 23);
+  assert.equal(joined.bridge?.duration_ms, 180000);
+  assert.equal(entries.find((r) => r.project_id === other)?.job, null);
+  assert.ok(entries.every((r, i) => !i || entries[i - 1].started_at >= r.started_at));
+  offline = true;
+  const local = (await agent.get(logPath + '?range=7d').expect(200)).body as ServicePage;
+  assert.equal(local.bridges.agy, 'unreachable');
+  assert.equal(local.entries.length, 2);
+  assert.ok(
+    local.entries.every((r) => r.handover === 'agy (timeout) \u2192 Codex (ok)' && !r.bridge),
+  );
+  await agent.get(logPath + '?range=bad').expect(400);
 });
 
 test('Request context survives awaits, ignores incoming trace headers and excludes raw values', async (t) => {

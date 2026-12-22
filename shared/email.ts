@@ -49,6 +49,7 @@ export interface ContactEnrolled {
   funnel_status: 'DRAFT' | 'ACTIVE' | 'PAUSED';
   /** One ISO time per message, message 1 first. */
   schedule: string[];
+  schedules?: string[][];
 }
 export interface CampaignSuggestion {
   funnel_id: number | null;
@@ -57,6 +58,7 @@ export interface CampaignSuggestion {
 /** What the composer saves as a private draft while someone writes. */
 export interface EmailDraftDocument {
   reply_to_message_id?: number;
+  contacts?: { id: number; email: string }[];
   contact_id?: number;
   to: string;
   subject: string;
@@ -115,6 +117,23 @@ export function campaignsFor(
       ? 'This contact could not be checked. Choose them again.'
       : 'Checking whether this contact can join…';
   return primary.map((campaign) => ({ ...campaign, blocked }));
+}
+
+/** All picked people must be eligible, even if the primary contact is blocked. */
+export function campaignsForPeople(
+  primary: CampaignOption[],
+  people: { id: number }[],
+  checks: { id: number; campaigns: CampaignOption[] | null }[],
+): CampaignOption[] {
+  if (!people.length) return primary;
+  const options = people.map(({ id }) =>
+    campaignsFor(primary, checks.find((check) => check.id === id) ?? null, id),
+  );
+  return primary.map((campaign) => {
+    const matches = options.map((list) => list.find((item) => item.id === campaign.id));
+    const blocked = matches.map((item) => item?.blocked ?? 'This sequence is unavailable.').find(Boolean);
+    return { ...(matches[0] ?? campaign), blocked: blocked ?? '' };
+  });
 }
 
 /** A sequence's first message, or the one-off starter, addressed to the current recipient. */

@@ -1,3 +1,4 @@
+import { qualifiedFloor } from '../shared/types';
 import { AiUnavailable, dispatchContext, jobToken, guardDispatch } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -167,6 +168,7 @@ function stored(db: DB, project: Project, lead: { id: number; revision: number }
   if (!row) return null;
   try {
     const decision = JSON.parse(row.result_json) as QuickDecision;
+    decision.verdict = currentVerdict(decision.verdict, decision.score);
     decision.stale =
       decision.lead_revision !== lead.revision ||
       decision.training_version !== project.active_version ||
@@ -178,6 +180,11 @@ function stored(db: DB, project: Project, lead: { id: number; revision: number }
 }
 export const quickDecisionFor = stored;
 
+/** Decisions made before the floor moved to 70 must not read as likely qualified. */
+function currentVerdict(verdict: QuickVerdict, score: number): QuickVerdict {
+  return verdict === 'LIKELY_QUALIFIED' && score < qualifiedFloor ? 'UNSURE' : verdict;
+}
+
 /** For the lead list: the latest decision as "VERDICT|score|lead_revision|training_version". */
 export const quickSummarySql =
   "(SELECT q.verdict||'|'||q.score||'|'||q.lead_revision||'|'||q.training_version FROM lead_quick_decisions q WHERE q.project_id=l.project_id AND q.lead_id=l.id)";
@@ -186,7 +193,7 @@ export function readQuickSummary(raw: unknown, lead: { revision: number }, proje
   const [verdict, score, revision, version] = raw.split('|');
   if (!verdict) return null;
   return {
-    verdict: verdict as QuickVerdict,
+    verdict: currentVerdict(verdict as QuickVerdict, Number(score) || 0),
     score: Number(score) || 0,
     stale:
       Number(revision) !== lead.revision ||
@@ -204,7 +211,9 @@ export function quickVerdictSql(project: Project) {
       ? 'q.training_version=' + Number(project.active_version)
       : '0';
   return (
-    "COALESCE((SELECT q.verdict FROM lead_quick_decisions q WHERE q.project_id=l.project_id AND q.lead_id=l.id AND q.lead_revision=l.revision AND " +
+    "COALESCE((SELECT CASE WHEN q.verdict='LIKELY_QUALIFIED' AND q.score<" +
+    qualifiedFloor +
+    " THEN 'UNSURE' ELSE q.verdict END FROM lead_quick_decisions q WHERE q.project_id=l.project_id AND q.lead_id=l.id AND q.lead_revision=l.revision AND " +
     current +
     "),'NONE')"
   );
