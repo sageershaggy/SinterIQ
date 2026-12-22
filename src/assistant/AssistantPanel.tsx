@@ -1,6 +1,6 @@
 import { TipButton } from '../ui/InfoTip';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { History, Maximize2, Minimize2, Sparkles, X } from 'lucide-react';
 import type { DayBrief } from '../../shared/assistant';
 import { api } from '../api';
 import { Alert, PageHelp, Spinner } from '../ui';
@@ -9,8 +9,19 @@ import { SuggestedHere } from './SuggestedHere';
 import { Chat } from './Chat';
 import type { BriefRequest } from './CompanyBrief';
 import { DayBriefView } from './DayBriefView';
+import { ContextChip } from './ContextChip';
+import { Greeting } from './Greeting';
+import {
+  PanelBridgeContext,
+  PanelStatus,
+  panelState,
+  type PanelBridge,
+  type TurnReport,
+} from './PanelStatus';
 import { requestKey, type PageContext } from './pageContext';
+import './panel-tokens.css';
 import './AssistantPanel.css';
+import './PanelShell.css';
 
 export function useAssistantOpen(
   accountId: number,
@@ -124,10 +135,29 @@ export function AssistantPanel({
   return <PanelDialog {...props} context={context} draft={draft} setDraft={setDraft} />;
 }
 
+/** True while a card in the panel waits for the person's decision. */
+function useWaitingCard(root: HTMLElement | null) {
+  const [waiting, setWaiting] = useState(false);
+  useEffect(() => {
+    if (!root) return;
+    const check = () => setWaiting(!!root.querySelector('[data-state="waiting"]'));
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['data-state'],
+    });
+    return () => observer.disconnect();
+  }, [root]);
+  return waiting;
+}
+
 function PanelDialog({
   brief,
   onBriefStart,
-  context,
+  context: page,
   refresh,
   onChanged,
   onClose,
@@ -140,6 +170,23 @@ function PanelDialog({
   setDraft: (value: string) => void;
 }) {
   const { realUser, viewAs } = useViewAs();
+  // Removing the company from the context chip asks without it until another company opens.
+  const [detached, setDetached] = useState<number | null>(null);
+  const isDetached = page.company_id !== null && detached === page.company_id;
+  const context = useMemo(
+    () => (isDetached ? { ...page, company_id: null } : page),
+    [page, isDetached],
+  );
+  const [wide, setWide] = useState(false);
+  const [turn, setTurn] = useState<TurnReport | null>(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [body, setBody] = useState<HTMLElement | null>(null);
+  const history = useRef<(() => void) | null>(null);
+  const bridge = useMemo<PanelBridge>(
+    () => ({ composerSlot: slot, report: setTurn, history }),
+    [slot],
+  );
+  const waitingCard = useWaitingCard(body);
   const viewedId = viewAs?.id ?? null;
   const key = requestKey(context, realUser.id, viewedId, null);
   const panel = useRef<HTMLDialogElement>(null);
@@ -177,8 +224,8 @@ function PanelDialog({
     <dialog
       id="assistant-panel"
       ref={panel}
-      className="assistant-panel"
-      aria-label="Assistant"
+      className={wide ? 'assistant-panel is-wide' : 'assistant-panel'}
+      aria-label="Ask IMT"
       onKeyDown={(event) => {
         if (
           !event.currentTarget.matches(':modal') ||
@@ -222,39 +269,95 @@ function PanelDialog({
         if (event.currentTarget.matches(':modal') && !draft) onClose();
       }}
     >
-      <header>
-        <h2>{viewAs ? `${viewAs.name}'s day` : 'Assistant'}</h2>
-        <button
-          type="button"
-          className="icon-button"
-          data-readonly-allow="1"
-          aria-label="Close Assistant"
-          onClick={onClose}
-        >
-          <X size={18} />
-        </button>
-      </header>
-      <PageHelp id="assistant" role={viewAs?.role ?? realUser.role} compact />
-      <Chat
-        suggested={(ask) => (
-          <SuggestedHere key={`${key}:${refresh}`} context={context} ask={ask} />
-        )}
-        brief={brief}
-        onBriefStart={onBriefStart}
-        context={context}
-        accountId={realUser.id}
-        viewing={!!viewAs}
-        refresh={refresh}
-        sales={realUser.role === 'sales'}
-        canAssign={realUser.role === 'admin' && !viewAs}
-        onChanged={onChanged}
-        fromChat={fromChat}
-        draft={draft}
-        setDraft={setDraft}
-      >
-        {!viewAs && <h2>Start my day</h2>}
-        <Brief key={`${key}:${refresh}`} projectId={context.project_id} viewedId={viewedId} />
-      </Chat>
+      <PanelBridgeContext.Provider value={bridge}>
+        <header className="assistant-head">
+          <div className="assistant-head-row">
+            <Sparkles className="assistant-mark" size={18} aria-hidden="true" />
+            <h2>{viewAs ? `${viewAs.name}'s day` : 'Ask IMT'}</h2>
+            {!viewAs && (
+              <PanelStatus state={panelState(turn?.busy ?? null, turn?.live ?? null, waitingCard)} />
+            )}
+            <span className="assistant-head-tools">
+              {turn && (
+                <TipButton
+                  tip="Show or hide your earlier conversations in this project."
+                  type="button"
+                  className="assistant-icon"
+                  aria-label="Conversations"
+                  aria-expanded={turn.historyOpen}
+                  disabled={!!turn.busy}
+                  onClick={() => history.current?.()}
+                >
+                  <History size={16} aria-hidden="true" />
+                </TipButton>
+              )}
+              <TipButton
+                tip={wide ? 'Make Ask IMT narrow again.' : 'Give Ask IMT more room beside the page.'}
+                type="button"
+                className="assistant-icon assistant-expand"
+                data-readonly-allow="1"
+                aria-label={wide ? 'Narrow panel' : 'Widen panel'}
+                aria-pressed={wide}
+                onClick={() => setWide(!wide)}
+              >
+                {wide ? (
+                  <Minimize2 size={16} aria-hidden="true" />
+                ) : (
+                  <Maximize2 size={16} aria-hidden="true" />
+                )}
+              </TipButton>
+              <TipButton
+                tip="Close Ask IMT. Your draft stays."
+                type="button"
+                className="assistant-icon"
+                data-readonly-allow="1"
+                aria-label="Close Ask IMT"
+                onClick={onClose}
+              >
+                <X size={16} aria-hidden="true" />
+              </TipButton>
+            </span>
+          </div>
+          <ContextChip
+            page={page}
+            detached={isDetached}
+            onDetach={
+              viewAs
+                ? undefined
+                : () => {
+                    // Keep the open conversation: this is the same as following a chat link.
+                    fromChat.current = true;
+                    setDetached(page.company_id);
+                  }
+            }
+          />
+        </header>
+        <div className="assistant-body" ref={setBody}>
+          <PageHelp id="assistant" role={viewAs?.role ?? realUser.role} compact />
+          <Chat
+            suggested={(ask) => (
+              <SuggestedHere key={`${key}:${refresh}`} context={context} ask={ask} />
+            )}
+            brief={brief}
+            onBriefStart={onBriefStart}
+            context={context}
+            accountId={realUser.id}
+            viewing={!!viewAs}
+            refresh={refresh}
+            sales={realUser.role === 'sales'}
+            canAssign={realUser.role === 'admin' && !viewAs}
+            onChanged={onChanged}
+            fromChat={fromChat}
+            draft={draft}
+            setDraft={setDraft}
+          >
+            {!viewAs && <Greeting name={realUser.name} context={context} />}
+            {!viewAs && <h2>Start my day</h2>}
+            <Brief key={`${key}:${refresh}`} projectId={context.project_id} viewedId={viewedId} />
+          </Chat>
+        </div>
+        <footer className="assistant-foot" ref={setSlot} />
+      </PanelBridgeContext.Provider>
     </dialog>
   );
 }

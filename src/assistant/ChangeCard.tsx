@@ -75,7 +75,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
     }
   }
   return (
-    <section className="assistant-action" aria-label={title}>
+    <section className="assistant-action" data-state={current.status} aria-label={title}>
       <strong>{title}</strong>
       {current.change?.href && (
         <p>
@@ -264,7 +264,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
               <ActionWithTip id="assistant.confirm">
                 <button
                   type="submit"
-                  className="button primary small"
+                  className="button primary small assistant-confirm"
                   disabled={
                     rows.every((row) => row.skip) || rows.some((row) => row.mail && !row.mail.to)
                   }
@@ -279,7 +279,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
               <ActionWithTip id="assistant.cancel_card">
                 <button
                   type="button"
-                  className="button secondary small"
+                  className="button secondary small assistant-decline"
                   onClick={() => void settle('cancel')}
                 >
                   Cancel
