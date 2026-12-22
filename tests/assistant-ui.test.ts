@@ -16,7 +16,7 @@ import {
   type StreamEvent,
 } from '../src/api';
 import { readRoute } from '../src/navigation';
-import { pageContext, requestKey } from '../src/assistant/pageContext';
+import { keepsConversation, pageContext, requestKey } from '../src/assistant/pageContext';
 import { DayBriefView } from '../src/assistant/DayBriefView';
 import { Answer } from '../src/assistant/Answer';
 import { BriefButton, BriefLauncher } from '../src/assistant/CompanyBrief';
@@ -107,6 +107,20 @@ test('the scoped draft stays mounted when the dialog closes and resets on identi
   assert.ok(/const \[draft, setDraft\] = useState\(''\);\s+if \(!open/.test(panel));
   assert.ok(!source('assistant/Chat').includes('const [draft, setDraft] = useState'));
   assert.doesNotMatch(panel, /localStorage[^\n]*draft/i);
+});
+
+test('moving to another record keeps the conversation when a card is open or a chat link was used', () => {
+  const card = (status: string) => ({ author: 'assistant', action: { status } });
+  assert.equal(keepsConversation([card('waiting')], false), true);
+  assert.equal(keepsConversation([card('processing')], false), true);
+  assert.equal(keepsConversation([card('done')], false), false);
+  assert.equal(keepsConversation([card('expired')], false), false);
+  assert.equal(keepsConversation([{ author: 'person' }], false), false);
+  assert.equal(keepsConversation([], true), true);
+  const chat = source('assistant/Chat');
+  assert.doesNotMatch(chat, /<Conversation key=\{page\.context\.company_id\}/);
+  assert.match(chat, /keepsConversation\(/);
+  assert.match(source('assistant/AssistantPanel'), /fromChat\.current = true/);
 });
 
 test('Settings, Projects and Welcome have no assistant context', () => {

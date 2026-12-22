@@ -143,6 +143,7 @@ function PanelDialog({
   const viewedId = viewAs?.id ?? null;
   const key = requestKey(context, realUser.id, viewedId, null);
   const panel = useRef<HTMLDialogElement>(null);
+  const fromChat = useRef(false);
 
   useLayoutEffect(() => {
     const dialog = panel.current!;
@@ -212,6 +213,7 @@ function PanelDialog({
           event.altKey
         )
           return;
+        fromChat.current = true;
         if (
           link.hash === window.location.hash &&
           context.company_id === null
@@ -246,6 +248,7 @@ function PanelDialog({
         sales={realUser.role === 'sales'}
         canAssign={realUser.role === 'admin' && !viewAs}
         onChanged={onChanged}
+        fromChat={fromChat}
         draft={draft}
         setDraft={setDraft}
       >
