@@ -13,6 +13,18 @@ import { countCallbacks } from '../calls';
 import { readContactPlan } from '../contact-rhythm';
 import type { DB } from '../database';
 import { isFirstEmail } from '../first-email-guards';
+import { assertCanContact, recipientKey } from '../outreach';
+
+// The same suppression and three-email checks a send runs: no outreach for a recipient who
+// opted out, bounced or has reached the limit (or whose address is not valid).
+function canEmail(db: DB, address: string) {
+  try {
+    assertCanContact(db, recipientKey(address));
+    return true;
+  } catch {
+    return false;
+  }
+}
 import { countFocusedReplies, WAITING_SQL } from '../inbox';
 import { hasChannelSql, lastActivitySql } from '../lead-filters';
 import { getInternalLead } from '../lead-query';
@@ -586,7 +598,12 @@ export function ruleCandidates(
   if (record.type === 'page') return todayRules(db, project, viewer, now, zone).map(candidate);
   if (record.type === 'sales_lead' && !hasHandoff(db, project.id, record.id))
     throw new HttpError(404, 'Sales lead not found.');
-  return recordRules(db, project, viewer, record.id, now, zone).rules.map(candidate);
+  const { lead, rules } = recordRules(db, project, viewer, record.id, now, zone);
+  // Outreach steps pass the same suppression and recipient-limit checks as a send.
+  const outreach = new Set(['draft', 'sequence']);
+  const emailable =
+    !rules.some((r) => outreach.has(r.id)) || canEmail(db, lead.contact_email ?? '');
+  return rules.filter((r) => emailable || !outreach.has(r.id)).map(candidate);
 }
 
 export function hasHandoff(db: DB, projectId: number, leadId: number) {
