@@ -23,6 +23,7 @@ import { isKnownTool } from '../server/assistant/tools';
 import { areas } from '../server/assistant/tools/areas';
 import { Answer } from '../src/assistant/Answer';
 import { CapabilityList, capabilityGroups, nextDraft } from '../src/assistant/CapabilityList';
+import { resolveFollowup } from '../server/assistant/followups';
 import { toolFixture } from './assistant-tool-fixture';
 
 test('capability questions are recognised, including production typos, and others are not', () => {
@@ -181,7 +182,9 @@ test('the capability answer follows role, page and switches', async (t) => {
   const off = (await f.send('What can I do?', [], 1, 1)).body.message.content as string;
   assert.match(off, /tools are off/i);
   assert.doesNotMatch(off, /Assign a company to a BDA/);
-  assert.match(off, /Prepare me for this call/);
+  assert.match(off, /Prepare for a call/);
+  assert.match(off, /Review the training rules/);
+  assert.doesNotMatch(off, /Draft a/);
   assert.equal(f.inputs.length, 0);
 });
 
@@ -290,6 +293,17 @@ test('finished sentences become cards with the right company and the typed words
     note: '[comment]',
   });
   assert.equal(note.note, 'Ask about samples');
+  const nested = await prepare(
+    'Give a company to Sales',
+    'Call Ted. Note: no email',
+    'propose_handoff',
+    {
+      company_id: 2,
+      note: '[comment]',
+    },
+  );
+  assert.equal(nested.note, 'Call Ted. Note: no email');
+  assert.doesNotMatch(JSON.stringify(f.inputs), /Call Ted|no email/);
   const call = await prepare('Log a call', 'interested. Notes: Wants a quote', 'propose_call', {
     company_id: 2,
     outcome: 'INTERESTED',
@@ -318,5 +332,25 @@ test('lines that cannot work for the open company are left out', (t) => {
   assert.match(at(4), reopen);
   assert.match(at(null), reopen);
   assert.doesNotMatch(at(1), /Draft a reply|Triage/);
+  assert.match(at(2), /- Log a call/);
+  assert.match(at(2), /Draft a first email/);
+  assert.doesNotMatch(at(3), /- Log a call|Draft a first email|Draft a follow-up/);
   assert.doesNotMatch(at(null, 'today'), /Record a Sales call result/);
+});
+
+test('an ordinal inside a lookup or a new name is not a pick, but one in a change still is', (t) => {
+  const f = toolFixture(t);
+  const rows = [
+    { kind: 'company' as const, id: 2, label: 'Valves Ltd', ordinal: 1 },
+    { kind: 'company' as const, id: 3, label: 'Filters Ltd', ordinal: 2 },
+  ];
+  const state = { last_results: { rows, created_at: 0, message_id: 1 } };
+  const resolve = (text: string) => resolveFollowup(f.db, 1, 'thread', state, text);
+  assert.deepEqual(resolve('Find an approved answer about the first order'), {});
+  assert.deepEqual(resolve('Add a new company named First Bank'), {});
+  const change = resolve('Set the next step for the first company to Send the approved answer');
+  assert.deepEqual(
+    change.rows?.map((r) => r.id),
+    [2],
+  );
 });

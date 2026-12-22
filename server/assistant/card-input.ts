@@ -3,6 +3,12 @@ import { redactText } from './redact';
 // Keep free text for the private card. Only the placeholder needs to make
 // the round trip through chat, including on subsequent turns of a thread.
 const fields = [
+  // The hand-off note is everything after its own "note:", even when it mentions calls or notes.
+  {
+    alias: '[comment]',
+    pattern:
+      /^\s*(?:please\s+)?(?:give|hand|pass)\b(?:(?!\bnotes?\b)[^\n])*?\bto sales\b(?:(?!\bnotes?\b)[^\n])*?\bnotes?\s*[:=-]\s*([\s\S]+)$/i,
+  },
   { alias: '[call note]', pattern: /\bcall\b.*?\bnotes?\s*[:=-]\s*([\s\S]+)$/i },
   {
     alias: '[comment]',

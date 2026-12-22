@@ -391,7 +391,10 @@ export function resolveFollowup(
     );
   // "Find an approved answer about the first order" and "Add a company named First Bank" name their
   // own subject.
-  const ownSubject = /\bapproved answers?\b|\bcompany (?:named|called)\b/i.test(text);
+  const ownSubject =
+    /^\s*(?:please\s+)?(?:(?:find|search(?:\s+for)?|look\s+up|get|show|quote)\s+(?:me\s+)?(?:(?:an?|the|our|my)\s+)?approved\s+answers?|(?:add|create)\s+(?:an?\s+)?(?:new\s+)?company\s+(?:named|called))\b/i.test(
+      text,
+    );
   if (ref && !ownSubject && !typedCompanyIds(text).size) {
     const chosen = selection(ref[1], rows);
     if (chosen) {

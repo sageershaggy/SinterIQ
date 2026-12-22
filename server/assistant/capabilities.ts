@@ -8,6 +8,7 @@ import { sendEnabled, toolsEnabled } from './guard';
 import { pickSkill } from './skills';
 import { toolSpecs } from './tools';
 // After the tools: stages and the intake schema import each other, and this order loads both.
+import { stageOpen } from '../contact-privacy';
 import { currentStage } from '../stages';
 
 // Fixed whole-message forms only, so a real question ("what can I do to win this deal") still
@@ -23,21 +24,22 @@ export function capabilityQuestion(text: string) {
   return ask.test(request);
 }
 
-// Features that run without chat tools: briefs, email help, practice, coaching and answers. The ones
-// that end in a card need the switches on, or its Confirm would be refused.
+// Features that run without chat tools: briefs, email help, practice, coaching and answers. Email
+// help ends in a card, so it needs the switches on or its Confirm would be refused.
 function features(
   { db, project, user: { role } }: { db: DB; project: Project; user: User },
   companyId: number | null,
   on: boolean,
 ): string[] {
   const names = ['answers'];
-  if (on && role === 'admin') names.push('coach');
+  if (role === 'admin') names.push('coach');
   if (companyId === null) return names;
   names.push('brief');
   if (role !== 'admin') names.push('practice');
   if (role !== 'sales' && whyNowStages.includes(currentStage(db, project.id, companyId)))
     names.push('why');
-  if (on && role !== 'sales') names.push('email');
+  if (on && role !== 'sales' && stageOpen(currentStage(db, project.id, companyId)))
+    names.push('email');
   if (on && latestReply(db, project.id, companyId)) names.push('reply');
   return names;
 }
@@ -58,8 +60,12 @@ export function capabilityAnswer(
     ? toolSpecs(skill, user.role, sendEnabled(db, project.id)).map((t) => t.name)
     : [];
   const available = new Set([...names, ...features(ctx, companyId, on)]);
-  if (companyId !== null && currentStage(db, project.id, companyId) !== 'NOT_A_FIT')
-    available.delete('propose_reopen');
+  if (companyId !== null) {
+    const stage = currentStage(db, project.id, companyId);
+    if (stage !== 'NOT_A_FIT') available.delete('propose_reopen');
+    // Contact waits until the company is checked and qualified.
+    if (!stageOpen(stage)) available.delete('propose_call');
+  }
   const groups: OptionGroup[] = ['Find out', 'Get things done', 'Build'];
   const lines = [
     on
