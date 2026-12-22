@@ -458,6 +458,8 @@ export function createOutreach(
     leadId: number;
     actor: string;
     sentByAccountId?: number | null;
+    /** The researched contact this message is for, when it is not the primary contact. */
+    contactId?: number | null;
     kind?: 'outreach' | 'reply';
     actorId?: number | null;
     config: SmtpConfig;
@@ -661,9 +663,9 @@ export function createOutreach(
           db
             .prepare(
               `INSERT INTO email_deliveries
-          (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id) VALUES (?,?,?,?,'SENDING',?,?)`,
+          (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id,contact_id) VALUES (?,?,?,?,'SENDING',?,?,?)`,
             )
-            .run(key, options.projectId, options.leadId, recipient, sendNowMs, mailboxRow.id)
+            .run(key, options.projectId, options.leadId, recipient, sendNowMs, mailboxRow.id, options.contactId ?? null)
             .lastInsertRowid,
         );
         const messageId = log(

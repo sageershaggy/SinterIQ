@@ -28,6 +28,10 @@ function fingerprint(projectId: number, doc: Pick<Message, 'html' | 'body'>) {
 }
 type Recipient = ReturnType<typeof emailRecipient>;
 
+/** Fingerprint of the personal details a preview showed, so an approval can prove it saw them. */
+export const recipientDetails = (recipient: Recipient) =>
+  hash(JSON.stringify([recipient.contact_name, recipient.contact_role]));
+
 export function snapshot(doc: Message, recipient?: Recipient) {
   // Document comparisons omit the recipient. Approvals also cover live personalization.
   const fields = recipient

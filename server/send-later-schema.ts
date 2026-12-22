@@ -90,6 +90,8 @@ export function installSendLaterSchema(db: DB) {
 }
 
 // Retain delivery history and suppression, but remove scheduled copies of erased data.
+// The address decides only for mail that names no contact, or one that no longer exists (an
+// earlier company merge): colleagues can share a mailbox.
 export function eraseScheduledContact(
   db: DB,
   projectId: number,
@@ -103,10 +105,13 @@ export function eraseScheduledContact(
     `UPDATE scheduled_emails SET to_email='',contact_id=NULL,subject='',preview_text='',body='',html='',
   attachment_ids_json='[]',blocked_reason='',revision=revision+1,
   status=CASE WHEN status='SCHEDULED' THEN 'CANCELLED' ELSE status END
-  WHERE project_id=? AND lead_id=? AND (contact_id=? OR lower(trim(to_email))=?)`,
+  WHERE project_id=? AND lead_id=? AND (contact_id=? OR (NOT EXISTS (SELECT 1 FROM lead_contacts c WHERE c.id=scheduled_emails.contact_id)
+    AND lower(trim(to_email))=?))`,
   ).run(projectId, leadId, contactId, address);
   db.prepare(
     `DELETE FROM email_drafts WHERE project_id=? AND lead_id=?
-     AND (json_extract(document_json,'$.contact_id')=? OR lower(trim(json_extract(document_json,'$.to')))=?)`,
+     AND (json_extract(document_json,'$.contact_id')=?
+       OR (NOT EXISTS (SELECT 1 FROM lead_contacts c WHERE c.id=json_extract(email_drafts.document_json,'$.contact_id'))
+         AND lower(trim(json_extract(document_json,'$.to')))=?))`,
   ).run(projectId, leadId, contactId, address);
 }

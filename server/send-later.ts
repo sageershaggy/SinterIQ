@@ -1,4 +1,4 @@
-import { endGeneration, checkApproval, generatedFlags, snapshot } from './draft-review';
+import { endGeneration, checkApproval, generatedFlags, recipientDetails, snapshot } from './draft-review';
 import { approvedTemplate } from './template-access';
 import { submission } from './submissions';
 import type { Express } from 'express';
@@ -664,6 +664,7 @@ export function createSendLater(options: {
 
       const msgId = await outreach.send({
         deliveryKey: `scheduled:${row.id}`,
+        contactId: recipient.contact_id,
         templateId: row.template_id,
         templateRevision: row.template_revision,
         recipientZone: row.recipient_zone,
@@ -805,14 +806,23 @@ export function createSendLater(options: {
       }
       const { project, lead } = scopeLead(req.params.projectId, req.params.leadId, req.user);
       assertOutreachAllowed(db, project.id, lead.id);
-      const { revision } = z
-        .object({ revision: z.number().int().positive() })
+      const { revision, recipient_details } = z
+        .object({
+          revision: z.number().int().positive(),
+          recipient_details: z.string().max(64).default(''),
+        })
         .strict()
         .parse(req.body);
       const draft = savedDraft(db, project.id, lead.id, req.user.id);
       const stamp = new Date(clock()).toISOString();
       if (!draft.document || draft.revision !== revision || !draft.ai_unapproved)
         throw new HttpError(409, 'Reload the current AI draft before approving.');
+      const recipient = emailRecipient(db, lead, draft.document.to, draft.document.contact_id);
+      if (recipient_details !== recipientDetails(recipient))
+        throw new HttpError(
+          409,
+          'The contact’s details changed after this preview, or this page is out of date. Read the updated preview, then approve. If this repeats, reload the page.',
+        );
       const changed = db
         .prepare(
           `UPDATE email_drafts SET ai_unapproved=0,ai_approved_at=?,approval_hash=?,updated_at=?
@@ -821,7 +831,7 @@ export function createSendLater(options: {
         )
         .run(
           stamp,
-          snapshot(draft.document, emailRecipient(db, lead, draft.document.to, draft.document.contact_id)),
+          snapshot(draft.document, recipient),
           stamp,
           project.id,
           lead.id,

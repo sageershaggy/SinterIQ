@@ -1047,6 +1047,21 @@ export function executeMerge(
           project.id,
           cId,
         );
+        // Mail that names the merged person follows the record that stays.
+        db.prepare('UPDATE scheduled_emails SET contact_id=? WHERE project_id=? AND contact_id=?').run(
+          existingId,
+          project.id,
+          cId,
+        );
+        db.prepare('UPDATE email_deliveries SET contact_id=? WHERE project_id=? AND contact_id=?').run(
+          existingId,
+          project.id,
+          cId,
+        );
+        db.prepare(
+          `UPDATE email_drafts SET document_json=json_set(document_json,'$.contact_id',?)
+           WHERE project_id=? AND json_extract(document_json,'$.contact_id')=?`,
+        ).run(existingId, project.id, cId);
         for (const ref of contactFkRefs) {
           if (ref.table === 'whatsapp_consents' || ref.table === 'funnel_enrollments') continue;
           db.prepare(`UPDATE OR IGNORE "${ref.table}" SET "${ref.col}"=? WHERE "${ref.col}"=?`).run(

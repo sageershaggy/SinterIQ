@@ -98,3 +98,37 @@ export interface BounceNotice {
   source: 'SMTP' | 'DSN';
   created_at: string;
 }
+
+/**
+ * The sequences as they apply to the person the email is for. The offer judges the primary
+ * contact; a picked contact is judged separately, and stays blocked until that answer arrives.
+ */
+export function campaignsFor(
+  primary: CampaignOption[],
+  picked: { id: number; campaigns: CampaignOption[] | null } | null,
+  contactId: number | undefined,
+): CampaignOption[] {
+  if (contactId === undefined) return primary;
+  if (picked?.id === contactId && picked.campaigns) return picked.campaigns;
+  const blocked =
+    picked?.id === contactId
+      ? 'This contact could not be checked. Choose them again.'
+      : 'Checking whether this contact can join…';
+  return primary.map((campaign) => ({ ...campaign, blocked }));
+}
+
+/** A sequence's first message, or the one-off starter, addressed to the current recipient. */
+export function startingMessage(
+  chosen: CampaignOption | undefined,
+  support: { subject: string; preview_text: string; html?: string } | undefined,
+  recipient: { to: string; contact_id?: number },
+) {
+  const first = chosen?.steps[0];
+  return {
+    to: recipient.to,
+    contact_id: recipient.contact_id,
+    subject: (chosen ? first?.subject : support?.subject) || '',
+    preview_text: (chosen ? '' : support?.preview_text) || '',
+    html: (chosen ? first?.html : support?.html) || '',
+  };
+}
