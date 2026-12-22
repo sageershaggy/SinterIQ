@@ -14,7 +14,9 @@ import {
   redactSecrets,
   runAgy,
 } from './agy.ts';
-import { CliTimeout, runTimeout } from './cli.ts';
+import { requestLog } from './request-log.ts';
+import { serviceModel, serviceOutcome } from '../../shared/ai-service-log.ts';
+import { CliTimeout, type CliMetrics, runTimeout } from './cli.ts';
 import { chatLane } from './chat.ts';
 import type { ChatEngine, Failure } from './chat-engine.ts';
 import {
@@ -43,6 +45,7 @@ type Status = { auth: 'signed_in' | 'signed_out' | 'unknown'; quota: Snapshot | 
 interface Dependencies {
   tokens: string;
   jobs: string;
+  logDir?: string;
   spawn?: typeof runCodex;
   cleanHome?: () => Promise<void>;
   chatEngine?: () => ChatEngine;
@@ -130,7 +133,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   if (model !== undefined && !validModel(model)) throw Error('Invalid CODEX_MODEL');
   // Per-task overrides, e.g. CODEX_TASK_MODELS=screening=gpt-6-luna,qualification=gpt-6-luna
   const taskModels = new Map<string, string>();
-  for (const entry of (codex ? env.CODEX_TASK_MODELS ?? '' : '').split(',')) {
+  for (const entry of (codex ? (env.CODEX_TASK_MODELS ?? '') : '').split(',')) {
     if (!entry.trim()) continue;
     const [op, m, extra] = entry.split('=').map((x) => x.trim());
     if (!modelFor(op) || taskModels.has(op) || extra !== undefined || !m || !validModel(m))
@@ -140,17 +143,18 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   const codexModel = (op: string) => taskModels.get(op) ?? model;
   const spawn: typeof runCodex = deps.spawn ?? (codex ? runCodex : runAgy);
   const tokens = credentials(deps.tokens);
-  const floor = codex ? 0.05 : deps.floor ?? 0.05;
+  const floor = codex ? 0.05 : (deps.floor ?? 0.05);
   const maxBytes = deps.maxInputBytes ?? defaultMaxInputBytes;
   const bodyLimit = 2 * maxBytes + 256 * 1024;
   if (!Number.isFinite(floor) || floor < 0.05 || floor > 0.9)
     throw Error('Invalid AGY_RESERVE_FLOOR');
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || !Number.isSafeInteger(bodyLimit))
     throw Error('Invalid AGY_MAX_INPUT_BYTES');
+  const logs = requestLog(engine, deps.logDir);
   const queue = new Queue();
   const status: Status = {
     auth: deps.initial?.auth ?? 'unknown',
-    quota: codex ? null : deps.initial?.quota ?? null,
+    quota: codex ? null : (deps.initial?.quota ?? null),
   };
   let quotaBlockedUntil = 0;
   let healthy = true;
@@ -192,7 +196,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     },
   });
 
-  async function execute(job: Job, signal: AbortSignal) {
+  async function execute(job: Job, signal: AbortSignal, metrics: CliMetrics) {
     const dir = await mkdtemp(join(deps.jobs, 'job-'));
     // The root-owned job is readable but not writable by uid 10001.
     await chmod(dir, 0o755);
@@ -201,7 +205,14 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     signal.throwIfAborted();
     if (codex) {
       const prompt = codexPrompt(job.system, job.input);
-      const output = await spawn(codexArgs(dir, codexModel(job.op), path), dir, runTimeout, signal, prompt);
+      const output = await spawn(
+        codexArgs(dir, codexModel(job.op), path),
+        dir,
+        runTimeout,
+        signal,
+        prompt,
+        metrics,
+      );
       return parseCodexOutput(output, !!path);
     }
     await writeFile(join(dir, 'instructions.md'), job.system);
@@ -211,7 +222,10 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       await writeFile(join(dir, part.name), part.text);
     }
     signal.throwIfAborted();
-    return parseAgyOutput(await spawn(agyArgs(job.op, path), dir, runTimeout, signal), !!path);
+    return parseAgyOutput(
+      await spawn(agyArgs(job.op, path), dir, runTimeout, signal, undefined, metrics),
+      !!path,
+    );
   }
 
   async function clean() {
@@ -245,7 +259,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (codex) {
       try {
         const login = await spawn(['login', 'status'], deps.jobs, 20_000);
-        status.auth = /^Logged in using ChatGPT(?:\r?\n)?$/.test(login) ? 'signed_in' : 'signed_out';
+        status.auth = /^Logged in using ChatGPT(?:\r?\n)?$/.test(login)
+          ? 'signed_in'
+          : 'signed_out';
       } catch {
         status.auth = 'signed_out';
       }
@@ -310,23 +326,46 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     function send(code: number, value: unknown) {
       if (res.destroyed || res.writableEnded) return;
       const body = JSON.stringify(value);
-      if (Buffer.byteLength(body) > 1024 * 1024) return sendError('agy_failed');
+      if (Buffer.byteLength(body) > (phase === 'logs' ? 4 : 1) * 1024 * 1024)
+        return sendError('agy_failed');
       res
         .writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' })
         .end(body);
     }
     function sendError(error: keyof typeof errors, code: number = errors[error]): void {
+      log.outcome = serviceOutcome(error);
       send(code, { error, quota: status.quota });
     }
     const given = Buffer.from(req.headers.authorization?.match(/^Bearer ([a-f0-9]+)$/i)?.[1] ?? '');
     const caller = [...tokens].find(
       ([, token]) => token.length === given.length && timingSafeEqual(token, given),
     )?.[0];
-    if (!caller) return send(401, { error: 'unauthorized' });
+
     // Per-caller request counts (no payloads), so operators can prove a window made no lease or run.
-    const counted = req.method === 'GET' && req.url === '/health' ? 'health'
-      : req.method === 'POST' && req.url === '/imt/lease' ? 'lease'
-      : req.method === 'POST' && req.url === '/imt/run' ? 'run' : undefined;
+    const counted =
+      req.method === 'GET' && req.url === '/health'
+        ? 'health'
+        : req.method === 'POST' && req.url === '/imt/lease'
+          ? 'lease'
+          : req.method === 'POST' && req.url === '/imt/run'
+            ? 'run'
+            : undefined;
+    const action = /^\/imt\/chat\/(open|step|cancel|close)$/.exec(req.url ?? '')?.[1];
+    const reading = req.method === 'GET' && req.url?.split('?')[0] === '/logs';
+    const phase = counted ?? (reading ? 'logs' : action ? 'chat_' + action : 'unknown');
+    const log = logs.start(req, res, caller ?? null, phase);
+    if (!caller) {
+      log.outcome = 'unauthorized';
+      return send(401, { error: 'unauthorized' });
+    }
+    for (const token of tokens.values()) {
+      if (log.trace_id === token.toString()) log.trace_id = null;
+      if (log.call_id === token.toString()) log.call_id = null;
+    }
+    if (reading) {
+      const entries = logs.list(caller, new URLSearchParams(req.url!.slice(6)));
+      return entries ? send(200, { entries }) : sendError('bad_request');
+    }
     if (counted) {
       const counts = (requests[caller] ??= { health: 0, lease: 0, run: 0 });
       counts[counted]++;
@@ -336,16 +375,19 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         ...status,
         busy: queue.busy,
         queued: queue.queued,
-        version: codex ? '0.178.0' : env.AGY_VERSION ?? '1.6.1',
+        version: codex ? '0.178.0' : (env.AGY_VERSION ?? '1.6.1'),
         healthy,
         requests,
       });
     }
-    const action = /^\/imt\/chat\/(open|step|cancel|close)$/.exec(req.url ?? '')?.[1];
     if (req.method === 'POST' && action) {
-      const reject = (error: keyof typeof errors) => send(errors[error], { error });
+      const reject = (error: keyof typeof errors) => {
+        log.outcome = serviceOutcome(error);
+        send(errors[error], { error });
+      };
       try {
         const body = await readBody(req, maxBytes);
+        log.input_chars = JSON.stringify(body.messages ?? body.system ?? '').length;
         if (!res.destroyed) chat.handle(action, caller, body, res, reject);
       } catch (error) {
         req.resume();
@@ -365,6 +407,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       const body = await readBody(req, req.url === '/imt/lease' ? 4096 : bodyLimit);
       if (typeof body.op !== 'string' || !modelFor(body.op)) throw Error('Invalid op');
       op = body.op;
+      log.op = op;
+      log.model = serviceModel(codex ? (codexModel(op) ?? 'default') : modelFor(op));
       if (req.url === '/imt/lease') reserve = reserveFor(codex ? undefined : body.reserve, floor);
       else if (
         !lease ||
@@ -377,6 +421,10 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       else {
         try {
           job = validateJob({ ...body, op }, maxBytes);
+          log.input_chars =
+            job.system.length +
+            job.input.manifest.length +
+            job.input.parts.reduce((n, p) => n + p.text.length, 0);
         } catch (error) {
           releaseLease();
           throw error;
@@ -390,7 +438,10 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (reserve) {
       const error = immediateRefusal(reserve);
       if (error) return sendError(error);
-      if (!(await queue.acquire(caller, signal))) return sendError('busy');
+      const waiting = Date.now();
+      const acquired = await queue.acquire(caller, signal);
+      log.queue_ms = Date.now() - waiting;
+      if (!acquired) return sendError('busy');
       try {
         if (signal.aborted) return;
         const denied = await admit(reserve);
@@ -432,7 +483,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       let result;
       let failure: keyof typeof errors = 'agy_failed';
       try {
-        result = await execute(job, signal);
+        result = await execute(job, signal, log);
+        log.output_chars = result.text?.length || JSON.stringify(result.data)?.length || 0;
       } catch (error) {
         if (signal.aborted) failure = 'cancelled';
         else if (error instanceof CliTimeout) failure = 'timeout';
@@ -454,7 +506,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         return sendError(failure);
       }
       const safe = redactSecrets(
-        { ...result, model: codex ? codexModel(job.op) ?? 'default' : modelFor(job.op) },
+        { ...result, model: codex ? (codexModel(job.op) ?? 'default') : modelFor(job.op) },
         [...tokens.values()].map((token) => token.toString()),
         codex ? codexSecrets : undefined,
       );
@@ -495,6 +547,7 @@ if (import.meta.main) {
   if (process.getuid?.() === 0) process.setgid!(10001);
   const server = createBridge({
     jobs,
+    logDir: '/var/lib/imt-logs',
     tokens: process.env.AGY_BRIDGE_TOKENS ?? '',
     floor: Number(process.env.AGY_RESERVE_FLOOR ?? 0.05),
     maxInputBytes: Number(process.env.AGY_MAX_INPUT_BYTES ?? defaultMaxInputBytes),

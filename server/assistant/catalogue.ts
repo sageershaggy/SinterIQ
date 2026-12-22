@@ -603,6 +603,7 @@ export const catalogue: readonly Entry[] = [
     ['GET', '/api/account/admins', all, 'none', 'never', 'read', 'forbidden'],
     ['GET', '/api/admin/audit', manager, 'none', 'never', 'read', 'forbidden'],
     ['GET', '/api/admin/extension/usage', manager, 'none', 'summary', 'read'],
+    ['GET', '/api/admin/ai-service-logs', manager, 'none', 'never', 'read', 'forbidden'],
     ['GET', '/api/admin/request-history', manager, 'none', 'never', 'read', 'forbidden'],
     ['GET', '/api/admin/request-history/:projectId/:traceId/operations', manager, 'none', 'never', 'read', 'forbidden'],
     ['GET', '/api/admin/request-history/capture', manager, 'none', 'never', 'read', 'forbidden'],

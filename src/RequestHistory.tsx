@@ -162,7 +162,13 @@ function orderOperations(items: OperationRow[]) {
   return ordered;
 }
 
-export function RequestHistory({ projects }: { projects: Project[] }) {
+export function RequestHistory({
+  projects,
+  initialTrace,
+}: {
+  projects: Project[];
+  initialTrace?: string | null;
+}) {
   const [capture, setCapture] = useState<{ enabled: boolean; dropped: number }>();
   const captureUrl = '/admin/request-history/capture';
   useEffect(() => {
@@ -202,13 +208,16 @@ export function RequestHistory({ projects }: { projects: Project[] }) {
     feature: '',
     provider: '',
     model: '',
-    trace_id: '',
+    trace_id: initialTrace && /^[a-f0-9]{32}$/.test(initialTrace) ? initialTrace : '',
     parent_trace_id: '',
     actor_id: '',
     lead_id: '',
     since: '',
     until: '',
   });
+  useEffect(() => {
+    if (filters.trace_id) void load();
+  }, []);
   function update(key: keyof typeof filters, value: string) {
     setPage(undefined);
     setError('');

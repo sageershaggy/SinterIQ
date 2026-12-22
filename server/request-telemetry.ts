@@ -251,7 +251,12 @@ export function createRequestTelemetry(db: DB) {
       span.end();
       // No persistence of static files, public tracking links or unauthenticated
       // traffic. Avoid generating another row every time the history is read.
-      if (!req.user || !apiRequest || route.startsWith('/api/admin/request-history')) return;
+      if (
+        !req.user ||
+        !apiRequest ||
+        route === '/api/admin/ai-service-logs' ||
+        route.startsWith('/api/admin/request-history')
+      ) return;
       // Reading stored DNA must make no database writes, even for request history.
       if (
         (method === 'GET' || method === 'HEAD') &&

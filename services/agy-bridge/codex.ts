@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { runCli, tokens } from './cli.ts';
+import { type CliMetrics, runCli, tokens } from './cli.ts';
 import type { Input } from './input.ts';
 
 export const codexOptions = {
@@ -100,6 +100,7 @@ export async function runCodex(
   timeoutMs: number,
   signal?: AbortSignal,
   stdin?: string,
+  metrics?: CliMetrics,
 ): Promise<string> {
   const login = args[0] === 'login';
   // Login status can be written to stderr. Only stdout is JSONL for exec.
@@ -112,6 +113,7 @@ export async function runCodex(
     signal,
     stdin,
     login,
+    metrics,
   );
   return codexOutput(login, code, output);
 }

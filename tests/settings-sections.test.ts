@@ -104,7 +104,7 @@ test('BDA and Sales get only shared cards, with personal connections removed in 
     ]);
   }
   const readOnly = ids(visibleSettingsGroups('admin', true));
-  for (const id of ['audit', 'request-history', 'company-theme', 'calendar', 'slack'] as const) {
+  for (const id of ['audit', 'request-history', 'ai-service-log', 'company-theme', 'calendar', 'slack'] as const) {
     assert.ok(!readOnly.includes(id));
   }
   assert.ok(readOnly.includes('assistant-quality'));
@@ -183,7 +183,7 @@ test('Settings renders the selected cards, current link and help for each destin
   );
   assert.match(removed, /Restore<\/button>/);
   assert.match(removed, /data-action-help="settings.member_restore"/);
-  for (const id of ['mailboxes', 'assistant-quality', 'audit', 'lead-library']) {
+  for (const id of ['mailboxes', 'assistant-quality', 'ai-service-log', 'audit', 'lead-library']) {
     const html = render('admin', 'section=' + id);
     assert.ok(html.includes('href="#settings?section=' + id + '" aria-current="page"'));
     assert.ok(html.includes('id="settings-' + id + '"'));

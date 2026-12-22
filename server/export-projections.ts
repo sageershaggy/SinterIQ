@@ -201,6 +201,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   nba_service: 'Worker bookkeeping: when each project was last served',
   funnel_message_opens: 'Tracking tokens and open counters',
   email_ai_origins: 'Internal AI output fingerprints',
+  ai_service_attempts: 'Diagnostic AI service metadata',
   request_history: 'Diagnostic request metadata',
   request_operations: 'Diagnostic operation metadata',
   workspace_operations: 'Background task diagnostics',

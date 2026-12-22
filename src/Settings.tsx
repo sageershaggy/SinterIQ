@@ -38,6 +38,7 @@ import { AssistantSettings } from './AssistantSettings';
 import './AssistantSettings.css';
 import { AssistantQuality } from './AssistantQuality';
 import { CostPlanner } from './CostPlanner';
+import { AiServiceLog } from './AiServiceLog';
 import { RequestHistory } from './RequestHistory';
 import { AuditLog } from './AuditLog';
 import { AiCostSettings } from './AiCostSettings';
@@ -774,8 +775,13 @@ export default function Settings({
             />
           )}
           {section === 'ai-cost' && manager && !readOnly && <CostPlanner />}
+          {section === 'ai-service-log' && manager && !readOnly && <AiServiceLog />}
           {section === 'request-history' && user.role === 'admin' && !readOnly && (
-            <RequestHistory projects={allProjects} />
+            <RequestHistory
+              key={query}
+              projects={allProjects}
+              initialTrace={new URLSearchParams(query).get('trace_id')}
+            />
           )}
           {section === 'audit' && user.role === 'admin' && !readOnly && (
             <AuditLog projects={allProjects} />

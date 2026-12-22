@@ -1,4 +1,4 @@
-import { runCli, runTimeout, tokens } from './cli.ts';
+import { type CliMetrics, runCli, runTimeout, tokens } from './cli.ts';
 export { CliTimeout as AgyTimeout, runTimeout } from './cli.ts';
 
 const prompt =
@@ -111,6 +111,8 @@ export async function runAgy(
   cwd: string,
   timeoutMs: number,
   signal?: AbortSignal,
+  _stdin?: string,
+  metrics?: CliMetrics,
 ): Promise<string> {
   const { code, output } = await runCli(
     '/opt/agy/bin/agy',
@@ -119,6 +121,9 @@ export async function runAgy(
     cwd,
     timeoutMs,
     signal,
+    undefined,
+    false,
+    metrics,
   );
   if (code !== 0 && args[0] !== 'login') throw Error('agy failed');
   return output;

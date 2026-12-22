@@ -52,6 +52,7 @@ docker() {
         *ReadonlyRootfs*) if [ "$broken:$4" = yes:imt-codex ]; then echo false; else echo true; fi ;;
         *Mounts*)
           case "$4" in imt-codex) echo volume:imt-codex-home:/home/codex ;; imt-agy) echo volume:imt-agy-home:/home/agy ;; esac
+          echo "volume:$4-logs:/var/lib/imt-logs"
           echo tmpfs::/tmp
           if [ "$broken:$4" = yes:imt-codex ]; then echo bind::/data; fi ;;
         *IPAddress*)
