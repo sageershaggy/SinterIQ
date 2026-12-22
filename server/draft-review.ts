@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { emailText, parseEmailHtml } from '../shared/email-html';
+import { decodeEntities, emailText, mergeFieldsIn, parseEmailHtml } from '../shared/email-html';
+import type { emailRecipient } from './email-recipient';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import type { DB } from './database';
 import { HttpError } from './validation';
@@ -25,7 +26,13 @@ function fingerprint(projectId: number, doc: Pick<Message, 'html' | 'body'>) {
   const text = doc.html ? emailText(parseEmailHtml(doc.html, { projectId })) : doc.body || '';
   return hash(text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
 }
-export function snapshot(doc: Message) {
+type Recipient = ReturnType<typeof emailRecipient>;
+
+export function snapshot(doc: Message, recipient?: Recipient) {
+  // Document comparisons omit the recipient. Approvals also cover live personalization.
+  const fields = recipient
+    ? mergeFieldsIn(doc.subject, doc.preview_text ?? '', doc.html ? decodeEntities(doc.html) : doc.body ?? '')
+    : [];
   return hash(
     JSON.stringify([
       doc.to.trim().toLowerCase(),
@@ -41,6 +48,10 @@ export function snapshot(doc: Message) {
       doc.reply_to_message_id ?? null,
       // Preserve existing approval hashes for messages without a picked contact.
       ...(doc.contact_id == null ? [] : [doc.contact_id]),
+      ...(recipient && (fields.includes('contact_name') || fields.includes('contact_first_name'))
+        ? [['name', recipient.contact_name]]
+        : []),
+      ...(recipient && fields.includes('contact_role') ? [['role', recipient.contact_role]] : []),
     ]),
   );
 }
@@ -82,6 +93,7 @@ export function checkApproval(
   leadId: number,
   userId: number,
   doc: Message,
+  recipient: Recipient,
 ) {
   const row = db
     .prepare(
@@ -96,7 +108,7 @@ export function checkApproval(
     !generatedFlags(db, projectId, leadId, userId, doc)
   )
     return null;
-  if (!row?.ai_approved_at || row.ai_unapproved || row.approval_hash !== snapshot(doc))
+  if (!row?.ai_approved_at || row.ai_unapproved || row.approval_hash !== snapshot(doc, recipient))
     throw new HttpError(409, 'Save and approve this exact AI draft before scheduling it.');
   return row.ai_approved_at;
 }

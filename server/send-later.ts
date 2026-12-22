@@ -352,6 +352,7 @@ export function createSendLater(options: {
           params.followups,
           config,
           sender,
+          params.recipient.contact_id,
           params.firstSendMs,
         )
       : null;
@@ -618,18 +619,18 @@ export function createSendLater(options: {
 
     if (lead.revision !== row.lead_revision)
       throw new HttpError(409, 'Lead details changed. Review the message again.');
+    if (
+      row.ai_origin &&
+      (!row.ai_approved_at ||
+        row.ai_approved_by_id !== row.account_id ||
+        row.approval_hash !== snapshot(scheduledDocument(row), recipient))
+    )
+      throw new HttpError(409, 'Review and approve this AI draft.');
     return { project, lead, account, recipient };
   }
 
   async function processOne(row: ScheduledRow, timeMs: number) {
     try {
-      if (
-        row.ai_origin &&
-        (!row.ai_approved_at ||
-          row.ai_approved_by_id !== row.account_id ||
-          row.approval_hash !== snapshot(scheduledDocument(row)))
-      )
-        throw new HttpError(409, 'Review and approve this AI draft.');
       const { project, lead, account, recipient } = verifySender(row);
       const checkHours = () => {
         const now = Math.max(timeMs, clock());
@@ -814,11 +815,12 @@ export function createSendLater(options: {
       const changed = db
         .prepare(
           `UPDATE email_drafts SET ai_unapproved=0,ai_approved_at=?,approval_hash=?,updated_at=?
-         WHERE project_id=? AND lead_id=? AND account_id=? AND revision=? AND ai_unapproved=1 AND document_json=?`,
+         WHERE project_id=? AND lead_id=? AND account_id=? AND revision=?
+           AND (ai_unapproved=1 OR ai_approved_at IS NOT NULL) AND document_json=?`,
         )
         .run(
           stamp,
-          snapshot(draft.document),
+          snapshot(draft.document, emailRecipient(db, lead, draft.document.to, draft.document.contact_id)),
           stamp,
           project.id,
           lead.id,
@@ -899,7 +901,7 @@ export function createSendLater(options: {
           html: sanitizedHtml,
           template_revision: resolvedTemplateRevision,
         };
-        const aiApprovedAt = checkApproval(db, project.id, lead.id, req.user.id, message);
+        const aiApprovedAt = checkApproval(db, project.id, lead.id, req.user.id, message, recipient);
         requireSavedRecipient(recipient);
         const aiOrigin = Boolean(aiApprovedAt);
         const aiApprovedBy = aiOrigin ? req.user.id : null;
@@ -939,7 +941,7 @@ export function createSendLater(options: {
               aiOrigin ? 1 : 0,
               aiApprovedAt,
               aiApprovedBy,
-              aiOrigin ? snapshot({ ...message, contact_id: recipient.contact_id }) : null,
+              aiOrigin ? snapshot({ ...message, contact_id: recipient.contact_id }, recipient) : null,
               stamp,
               stamp,
             ).lastInsertRowid,
@@ -1103,7 +1105,8 @@ export function createSendLater(options: {
       const nextDoc = {
         ...original,
         to: nextTo,
-        contact_id: recipient.contact_id,
+        // Resolving a legacy address for validation must not silently change its approval.
+        contact_id: sameAddress && input.contact_id === undefined ? existing.contact_id : recipient.contact_id,
         subject: nextSubject,
         html: nextHtml,
         body: nextBody,
@@ -1154,7 +1157,7 @@ export function createSendLater(options: {
         .run(
           timeCheck.zone,
           nextTo,
-          recipient.contact_id,
+          nextDoc.contact_id,
           nextSubject,
           nextPreview,
           nextHtml,

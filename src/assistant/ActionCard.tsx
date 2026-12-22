@@ -5,6 +5,7 @@ import { UndoButton } from './UndoButton';
 import { ChangeCard } from './ChangeCard';
 import type { DayBrief, DayItem } from '../../shared/assistant';
 import { api, ApiError, json } from '../api';
+import { isActionExpiry } from './actionExpiry';
 import { ActionWithTip } from '../ui';
 
 interface Person {
@@ -57,6 +58,12 @@ export async function saveAction(
     if (response?.action?.id !== action.id) throw new Error('Missing assignment result');
     saved = response.action;
   } catch (error) {
+    if (isActionExpiry(error)) {
+      const expired: Action = { ...action, status: 'expired' };
+      if (!signal.aborted) update({ action: expired });
+      onAction?.(expired);
+      return;
+    }
     if (!signal.aborted)
       update({
         action,

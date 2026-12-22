@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { publicUrl } from '../../shared/public-url';
 import { formatUsd } from '../../shared/ai-cost';
 import { api, json } from '../api';
+import { isActionExpiry } from './actionExpiry';
 import { ActionWithTip, Alert } from '../ui';
 import type { Action, CardProps } from './ActionCard';
 
@@ -173,7 +174,9 @@ export function FindCompaniesCard({ action, base, onChanged, onAction }: CardPro
       if (result.action.status === 'done') onChangedRef.current();
     } catch (e) {
       const message = (e as Error).message;
-      if (message.endsWith(closedCompanyRun)) {
+      if (isActionExpiry(e)) {
+        setSaved({ ...current, status: 'expired' });
+      } else if (message.endsWith(closedCompanyRun)) {
         setSaved({
           ...current,
           status: 'failed',

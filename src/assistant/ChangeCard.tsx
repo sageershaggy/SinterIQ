@@ -5,6 +5,7 @@ import { datedCallOutcomes } from '../../shared/calls';
 import { textToHtml } from '../../shared/email-html';
 import { ActionWithTip, Alert, Modal } from '../ui';
 import { api, ApiError, json } from '../api';
+import { isActionExpiry } from './actionExpiry';
 const EmailComposer = lazy(async () => ({
   default: (await import('../EmailComposer')).EmailComposer,
 }));
@@ -60,6 +61,12 @@ export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
         }
       }
     } catch (e) {
+      if (isActionExpiry(e)) {
+        const expired: Action = { ...current, status: 'expired' };
+        setSaved(expired);
+        onAction?.(expired);
+        return;
+      }
       if (verb === 'undo' && e instanceof ApiError && [403, 404, 409].includes(e.status))
         setUndoBlocked(true);
       setError((e as Error).message);

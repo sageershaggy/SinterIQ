@@ -16,7 +16,12 @@ export function pickedContact(db: DB, projectId: number, leadId: number, id: num
 }
 
 /** A picked person takes precedence even when two people share a mailbox. */
-export function emailRecipient(db: DB, lead: Lead, to: string, contactId?: number | null) {
+export function emailRecipient(
+  db: DB,
+  lead: Pick<Lead, 'id' | 'project_id' | 'contact_email' | 'contact_name' | 'contact_role'>,
+  to: string,
+  contactId?: number | null,
+) {
   const address = to.trim().toLowerCase();
   if (contactId == null && address && address === lead.contact_email.trim().toLowerCase()) {
     return {

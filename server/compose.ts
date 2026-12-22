@@ -500,7 +500,7 @@ export function installCompose(
     // Starting a campaign is checked before anything is sent, so a lead that cannot follow on
     // is never mailed its first message by accident.
     const plan = input.funnel_id
-      ? funnels.planCampaign(project, lead.id, input.funnel_id, to, input.followups, config, sender)
+      ? funnels.planCampaign(project, lead.id, input.funnel_id, to, input.followups, config, sender, recipient.contact_id)
       : null;
     let inline: OutgoingFile[] = [];
     const built =
@@ -1077,6 +1077,7 @@ export function installCompose(
       lead_id: number;
       lead_name: string;
       to: string;
+      contact_id?: number;
       contacts: Array<{ id: number; name: string; role: string; email: string }>;
       subject: string;
       html: string;
@@ -1157,6 +1158,7 @@ export function installCompose(
           lead_id: leadRow.id,
           lead_name: leadRow.name,
           to: (existingDoc.to || defaultTo).trim(),
+          contact_id: existingDoc.contact_id,
           contacts,
           subject: existingDoc.subject || '',
           html: existingHtml,

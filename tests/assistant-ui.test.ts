@@ -143,6 +143,23 @@ test('only a chat link to the next company and view keeps a thread, once', () =>
   assert.equal(keepsConversation([], consumeChatLink(link, company)), false);
 });
 
+test('review: server expiry on confirm or cancel releases the pending conversation', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: 'This change expired. Ask again.' }, { status: 409 }),
+  );
+  for (const command of ['confirm', 'cancel'] as const) {
+    let history: Parameters<typeof updateCard>[0] = {
+      messages: [{ author: 'assistant', action: proposal, content: '', links: [] }],
+      next_before: null,
+    };
+    let state: CardState = { action: proposal };
+    await saveAction(base, state, command, undefined, new AbortController().signal,
+      (next) => (state = next), idle, (next) => (history = updateCard(history, next)));
+    assert.equal(keepsConversation(history.messages, false), false);
+    assert.equal(state.action.status, 'expired');
+  }
+});
+
 test('navigating to another company retains a pending card only until confirm or cancel', async (t) => {
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     if (url.includes('/brief')) return Response.json({ top: [] });

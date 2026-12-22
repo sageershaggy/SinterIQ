@@ -1,5 +1,5 @@
 import { generatedFlags, snapshot } from './draft-review';
-import { pickedContact } from './email-recipient';
+import { emailRecipient, pickedContact } from './email-recipient';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
@@ -7,7 +7,7 @@ import { assertStageOpen } from './gate';
 import { approvedTemplate } from './template-access';
 import { maxEmailHtml, sanitizeEmailHtml } from '../shared/email-html';
 import { HttpError, positiveId } from './validation';
-import type { Project, User } from '../shared/types';
+import type { Lead, Project, User } from '../shared/types';
 
 // Drafts may contain incomplete URLs and empty fields. Sending still applies the strict renderer.
 const draftString = z.string().max(4000);
@@ -69,27 +69,43 @@ const draftSchema = z
 export function savedDraft(db: DB, projectId: number, leadId: number, accountId: number) {
   const row = db
     .prepare(
-      'SELECT revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
+      'SELECT revision,document_json,updated_at,ai_unapproved,ai_approved_at,approval_hash,voice_flags_json FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
     )
     .get(projectId, leadId, accountId) as
     | {
         ai_unapproved: number;
         ai_approved_at: string | null;
+        approval_hash: string | null;
         voice_flags_json: string;
         revision: number;
         document_json: string;
         updated_at: string;
       }
     | undefined;
+  const document = row ? JSON.parse(row.document_json) : null;
+  let needsReview = !!row?.ai_unapproved;
+  if (row?.ai_approved_at) {
+    // Keep a stale draft editable and let the sender approve it again without changing the text.
+    const lead = db.prepare(
+      'SELECT id,project_id,contact_email,contact_name,contact_role FROM leads WHERE project_id=? AND id=?',
+    ).get(projectId, leadId) as Pick<Lead, 'id' | 'project_id' | 'contact_email' | 'contact_name' | 'contact_role'>;
+    try {
+      const recipient = emailRecipient(db, lead, document.to, document.contact_id);
+      needsReview ||= row.approval_hash !== snapshot(document, recipient);
+    } catch (error) {
+      if (!(error instanceof HttpError && error.status === 400)) throw error;
+      needsReview = true;
+    }
+  }
   return {
-    ai_unapproved: !!row?.ai_unapproved,
-    ai_approved_at: row?.ai_approved_at ?? null,
+    ai_unapproved: needsReview,
+    ai_approved_at: needsReview ? null : row?.ai_approved_at ?? null,
     voice_flags:
       row?.voice_flags_json && row.voice_flags_json !== '{}'
         ? JSON.parse(row.voice_flags_json)
         : null,
     revision: row?.revision || 0,
-    document: row ? JSON.parse(row.document_json) : null,
+    document,
     updated_at: row?.updated_at || null,
   };
 }

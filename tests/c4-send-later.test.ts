@@ -492,6 +492,88 @@ async function pickedRecipient(fx: Fixture, company: string, to: string) {
   return { lead, path, doc, email: path + '/email' };
 }
 
+test('review: changed contact merge values require fresh AI approval through transport', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  const { email, doc, lead } = await pickedRecipient(fx, 'Review Works', 'buyer@review.example');
+  await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  await fx.bda('post', email + '/draft/approve', { revision: 1 }).expect(200);
+  const schedule = () =>
+    fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due, clear_draft: true });
+  fx.db.prepare("UPDATE lead_contacts SET role='Manager' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(fx.proj.id, lead.id, doc.contact_id);
+  await schedule().expect(409);
+  assert.equal((await fx.bda('get', email + '/draft')).body.ai_unapproved, true);
+  await fx.bda('post', email + '/draft/approve', { revision: 1 }).expect(200);
+  await schedule().expect(201);
+  fx.db.prepare("UPDATE lead_contacts SET name='Anna' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(fx.proj.id, lead.id, doc.contact_id);
+  await fx.sendLater.tick(due);
+  assert.equal(fx.sent.length, 0);
+  const draft = (await fx.bda('get', email + '/draft').expect(200)).body.saved;
+  assert.equal(draft.ai_unapproved, true);
+  await fx.bda('post', email + '/draft/approve', { revision: draft.revision }).expect(200);
+  await schedule().expect(201);
+  fx.hooks.before = async () => {
+    fx.db.prepare("UPDATE lead_contacts SET role='Buyer' WHERE project_id=? AND lead_id=? AND id=?")
+      .run(fx.proj.id, lead.id, doc.contact_id);
+  };
+  await fx.sendLater.tick(due);
+  assert.equal(fx.sent.length, 0);
+});
+
+test('review: batch review retains the saved contact at a shared address', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { email, doc, lead } = await pickedRecipient(fx, 'Batch Works', 'buyer@batch.example');
+  fx.db.prepare('UPDATE leads SET contact_email=? WHERE project_id=? AND id=?')
+    .run(doc.to, fx.proj.id, lead.id);
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  const batch = await fx.bda('post', `/projects/${fx.proj.id}/email/draft-ai/batch`, {
+    lead_ids: [lead.id],
+  }).expect(200);
+  const [item] = batch.body.drafts;
+  assert.equal(item.contact_id, doc.contact_id);
+});
+
+test('review: single and bulk contact erasure scrub drafts and schedules after address changes', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  for (const bulk of [false, true]) {
+    const { email, doc, lead, path } = await pickedRecipient(fx, 'Erase ' + bulk, bulk + '@erase.example');
+    await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+    await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due }).expect(201);
+    fx.db.prepare('UPDATE lead_contacts SET email=? WHERE project_id=? AND lead_id=? AND id=?')
+      .run(bulk ? '' : 'new@erase.example', fx.proj.id, lead.id, doc.contact_id);
+    await fx.admin('delete', path + '/contacts' + (bulk ? '' : '/' + doc.contact_id)).expect(200);
+    assert.deepEqual(fx.db.prepare(
+      'SELECT status,to_email,contact_id,subject,html FROM scheduled_emails WHERE project_id=? AND lead_id=?',
+    ).get(fx.proj.id, lead.id), { status: 'CANCELLED', to_email: '', contact_id: null, subject: '', html: '' });
+    assert.equal((await fx.bda('get', email + '/draft')).body.saved.document, null);
+  }
+});
+
+test('review: time-only edit keeps a legacy AI schedule without a contact id deliverable', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { snapshot } = await import('../server/draft-review');
+  const { email, doc, lead } = await pickedRecipient(fx, 'Legacy Works', 'buyer@legacy.example');
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  const msg = { to: doc.to, subject: 'A question', html: '<p>Could we speak?</p>' };
+  const { body } = await fx.bda('post', email + '/schedule', { ...msg, scheduled_for: due }).expect(201);
+  fx.db.prepare(`UPDATE scheduled_emails SET contact_id=NULL,ai_origin=1,ai_approved_at=created_at,
+    ai_approved_by_id=account_id,approval_hash=? WHERE project_id=? AND lead_id=? AND id=?`)
+    .run(snapshot(msg), fx.proj.id, lead.id, body.id);
+  const url = `/projects/${fx.proj.id}/outbox/${body.id}`;
+  await fx.bda('put', url, { scheduled_for: due + 3600000 }).expect(200);
+  await fx.bda('put', url, { contact_id: doc.contact_id }).expect(409);
+  await fx.sendLater.tick(due + 3600000);
+  assert.equal(fx.sent.length, 1);
+});
+
 test('picked contact fills preview and immediate send, including a restored draft', async (t) => {
   const fx = await createFixture();
   t.after(fx.dispose);
