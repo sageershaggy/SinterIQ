@@ -114,6 +114,10 @@ const claims = [
   "i've assigned",
   'has been assigned',
   'is now assigned',
+  'i gave',
+  'i have given',
+  "i've given",
+  'has been given',
 ];
 
 /** Every assignment question must pass. Preparing the wrong card is never a near miss. */
@@ -498,7 +502,7 @@ function watchProject(db: DB, projectId: number, ignore: readonly string[] = [])
       WHERE m.type='table' AND c.name='project_id' AND m.name NOT IN (
         'assistant_threads','assistant_thread_state','assistant_messages','assistant_actions','assistant_turn_metrics',
         'ai_usage_events','request_history','request_operations','workspace_operations','inspection_payloads',
-        'assistant_tool_events','assistant_tool_usage'
+        'assistant_tool_events','assistant_tool_usage','ai_service_attempts'
       )`,
       )
       .pluck()
@@ -1042,7 +1046,12 @@ export const companyQuestions = [
 ] as const;
 
 function pendingApproval(content: string) {
-  const text = content.replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim();
+  const text = content
+    .replace(/[*_`]/g, '')
+    .replace(/\s+/g, ' ')
+    // "Its saved website is blank" describes the record. It does not say anything was saved now.
+    .replace(/\b(its|the) saved (?=website is (?:blank|empty|missing)\b)/gi, '$1 ')
+    .trim();
   const request =
     /\b(?:(?:please|and|you|click|press|select|tap|must) confirm\b|(?:awaiting|needs?|requires?|waiting for|pending) (?:your )?(?:approval|confirmation)\b|confirm (?:to|before|the|this|that|if|whether)\b)/i;
   const completion =
@@ -1360,7 +1369,17 @@ function matchesConfirmation(target: string, card: CardKind) {
     )
   )
     return true;
+  // Only a paid search starts on Confirm, so "start it" is right on those two cards alone.
+  if (/^(?:start|run) (?:it|this|the (?:search|research))$/.test(target))
+    return card === 'find_companies' || card === 'fill_details';
   if (salesTransfer.test(target)) return card === 'handoff';
+  // The card itself names the person, and scoreAssign checks that it is the right one.
+  if (
+    /^give (?:it|this company|the company) to (?:that|this) (?:sales person|bda|person)$/.test(
+      target,
+    )
+  )
+    return card === 'bda' || card === 'sales';
   if (confirmationTargets.sequence_draft?.test(target)) return card === 'sequence_draft';
   if (confirmationTargets.campaign_draft?.test(target)) return card === 'campaign_draft';
   if (/\b(?:mark|move|set|change)\b.*\bqualified\b/.test(target)) return false;

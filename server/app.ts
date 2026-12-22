@@ -1373,9 +1373,10 @@ export function createApp(options: {
    *
    * The honest ceiling is the sum of what a lead may legitimately do. Research stops at five
    * minutes. One AI request can wait 130 seconds for a bridge and 300 for its reply, on agy and
-   * then again on Codex: about 14 minutes. A repair pass on Codex adds about 7, and reading the
-   * website a few more. So a lead gets 30 minutes and everything else keeps 15. Stop still ends
-   * a job without waiting for this. A lead that reaches it is put back once, not written off.
+   * then again on Codex: 14 minutes 20. A job then stays with Codex, so a repair pass adds 7
+   * minutes 10, and reading the website a few more. So a lead in a job gets 30 minutes. A check
+   * someone waits for on the page keeps 15, because the web server closes the request at 16.
+   * Stop still ends a job without waiting. A lead that reaches the limit is put back once.
    */
   const single = pool(
     3,
@@ -1383,7 +1384,7 @@ export function createApp(options: {
     'Three analyses are already running. Please retry when one finishes.',
     options.poolDeadlineMs ?? 15 * 60_000,
   );
-  const leadDeadlineMs = options.poolDeadlineMs ?? 30 * 60_000;
+  const jobLeadDeadlineMs = options.poolDeadlineMs ?? 30 * 60_000;
   installSendingPolicy(app, { db });
   installDailyProgress(app, { db, clock });
   installMailboxes(app, {
@@ -2883,6 +2884,7 @@ export function createApp(options: {
     dnaCrawl?: LeadDnaExecutionResult['crawl'],
     starter?: User,
     pricing?: string,
+    inJob = false,
   ) {
     const dnaCollected = dnaCrawl !== undefined;
     const before = getInternalLead(db, project, leadId);
@@ -2906,7 +2908,7 @@ export function createApp(options: {
         if (starter && error instanceof ProviderBusy) releaseCompanyCheck(db, starter);
         throw error;
       }
-    }, leadDeadlineMs).catch((error) => {
+    }, inJob ? jobLeadDeadlineMs : undefined).catch((error) => {
       // The pool can abandon a call that never returns. Keep usage from earlier
       // calls immediately. Late reports are counted separately after settlement.
       usage?.settle(false);
@@ -3438,7 +3440,7 @@ export function createApp(options: {
     deliver,
     getProject,
     qualifyLead: (project, id, actor, starter, pricing) =>
-      qualifyLead(project, id, actor, undefined, starter, pricing),
+      qualifyLead(project, id, actor, undefined, starter, pricing, true),
     resolveProjectAi: (id) => resolveProjectAi(db, secrets, 'qualification', id, 'qualification'),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,
