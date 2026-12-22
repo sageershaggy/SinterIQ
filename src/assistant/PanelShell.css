@@ -95,6 +95,16 @@
   color: var(--ai-warn);
 }
 
+.assistant-status.is-offline {
+  background: var(--bad-bg);
+  color: var(--ai-danger);
+}
+
+.assistant-status.is-back {
+  background: var(--ai-ok-bg);
+  color: var(--ai-ok);
+}
+
 .assistant-status-dot {
   flex: none;
   width: 6px;
@@ -493,6 +503,8 @@
 }
 
 .assistant-threads-search {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -667,43 +679,29 @@
   color: var(--ai-ink);
 }
 
-/* A confirmed change folds to one green line with Undo. */
-.assistant-action[data-state='done']:has(> form) {
+.assistant-action[data-state='done'] {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  gap: 6px;
+}
+
+.assistant-confirmed {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-color: color-mix(in srgb, var(--ai-ok) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ai-ok) 35%, transparent);
   border-radius: var(--ai-r-lg);
   background: var(--ai-ok-bg);
   color: var(--ai-ok);
-  font-size: var(--fs-13);
 }
 
-.assistant-action[data-state='done']:has(> form)
-  > :is(p:not([role='status']), ul, ol, form, label) {
-  display: none;
-}
-
-.assistant-action[data-state='done']:has(> form) > strong:first-child {
+.assistant-confirmed [role='status'] {
   flex: 1;
   min-width: 0;
-  font-weight: 500;
-}
-
-.assistant-action[data-state='done']:has(> form) > strong:first-child::before {
-  content: '✓ Confirmed · ';
-  content: '✓ Confirmed · ' / 'Confirmed: ';
-}
-
-.assistant-action[data-state='done']:has(> form) > [role='status'] {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
+  font-size: var(--fs-13);
+  color: inherit;
 }
 
 .assistant-action[data-state='done'] .assistant-undo {
@@ -714,10 +712,6 @@
   background: var(--ai-surface);
   color: var(--ai-ok);
   font-size: var(--fs-12);
-}
-
-.assistant-action[data-state='done'] > [role='status'] {
-  color: var(--ai-ok);
 }
 
 /* ---------- Focus and touch ---------- */

@@ -13,10 +13,11 @@ export type Entity = {
   kind: 'company' | 'task' | 'sequence' | 'campaign' | 'contact' | 'call';
   id: number;
   label: string;
+  fit_score?: number;
   company_id?: number;
 };
 export type Row = Entity & { ordinal: number };
-type Option = { id: string; label: string; entity_id?: number };
+type Option = { id: string; label: string; entity_id?: number; fit_score?: number };
 export type Choice = { question_id: string; question: string; options: Option[]; multi: boolean };
 export const choiceAnswer = z.strictObject({
   question_id: z.uuid(),
@@ -49,10 +50,10 @@ export function makeChoice(raw: unknown, rows: Row[]): Choice | undefined {
     question_id: randomUUID(),
     question: clean(question),
     multi: !!multi,
-    options: options.map((o) => ({
-      ...o,
-      label: rows.find((r) => r.id === o.entity_id)?.label ?? clean(o.label),
-    })),
+    options: options.map((o) => {
+      const row = rows.find((r) => r.id === o.entity_id);
+      return { ...o, label: row?.label ?? clean(o.label), fit_score: row?.fit_score };
+    }),
   };
 }
 
@@ -61,7 +62,12 @@ export function companyChoice(rows: Row[], question: string): Choice {
     question_id: randomUUID(),
     question,
     multi: true,
-    options: rows.map((r) => ({ id: String(r.ordinal), entity_id: r.id, label: r.label })),
+    options: rows.map((r) => ({
+      id: String(r.ordinal),
+      entity_id: r.id,
+      label: r.label,
+      fit_score: r.fit_score,
+    })),
   };
 }
 
@@ -466,8 +472,7 @@ export function offerRequest(tool: string, args: Record<string, unknown>, text: 
     return 'Add to the sequence';
   if (tool === 'propose_archive' && /\b(archive|remove from the list)\b/i.test(text))
     return 'Archive';
-  if (tool === 'propose_restore' && /\b(restore|unarchive)\b/i.test(text))
-    return 'Restore';
+  if (tool === 'propose_restore' && /\b(restore|unarchive)\b/i.test(text)) return 'Restore';
   if (tool === 'propose_sequence_pause' && /\b(pause|stop)\b/i.test(text))
     return 'Pause the sequence';
   if (tool === 'propose_sequence_resume' && /\b(resume|restart)\b/i.test(text))

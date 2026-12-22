@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useRef } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { LiveTurn } from './Chat';
 
-export type PanelTone = 'rest' | 'busy' | 'waiting';
+export type PanelTone = 'rest' | 'busy' | 'waiting' | 'offline' | 'back';
 export interface PanelState {
   text: string;
   tone: PanelTone;
@@ -21,12 +21,45 @@ const LOOKUP_SUBJECTS: Readonly<Record<string, string>> = {
 
 export const READY: PanelState = { text: 'Ready', tone: 'rest' };
 
+type Connection = 'online' | 'offline' | 'back';
+export function useConnection() {
+  const [connection, setConnection] = useState<Connection>(() =>
+    globalThis.navigator?.onLine === false ? 'offline' : 'online',
+  );
+  const timer = useRef<number | undefined>(undefined);
+  function recovered() {
+    if (navigator.onLine === false) return;
+    window.clearTimeout(timer.current);
+    setConnection('back');
+    timer.current = window.setTimeout(() => setConnection('online'), 3000);
+  }
+  useEffect(() => {
+    function offline() {
+      window.clearTimeout(timer.current);
+      setConnection('offline');
+    }
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', recovered);
+    return () => {
+      window.removeEventListener('offline', offline);
+      window.removeEventListener('online', recovered);
+      window.clearTimeout(timer.current);
+    };
+  }, []);
+  return { connection, recovered };
+}
+
 /** What the header slot says, from the real turn events Chat already has. */
 export function panelState(
   busy: 'sending' | 'loading' | null,
   live: Pick<LiveTurn, 'phase' | 'steps'> | null,
   waitingCard: boolean,
+  connection: Connection = 'online',
 ): PanelState {
+  if (connection === 'offline' || live?.phase === 'queued')
+    return { text: `Offline · ${live?.phase === 'queued' ? 1 : 0} waiting`, tone: 'offline' };
+  if (connection === 'back' && live?.phase !== 'reconnecting')
+    return { text: 'Back online', tone: 'back' };
   if (busy === 'sending' && live) {
     if (live.phase === 'reconnecting') return { text: 'Reconnecting', tone: 'waiting' };
     if (live.phase === 'answering') return { text: 'Writing', tone: 'busy' };
@@ -59,6 +92,7 @@ export interface TurnReport {
   busy: 'sending' | 'loading' | null;
   live: Pick<LiveTurn, 'phase' | 'steps'> | null;
   historyOpen: boolean;
+  connection: Connection;
 }
 
 export interface PanelBridge {
@@ -91,6 +125,7 @@ export function useReportTurn(turn: TurnReport | null, toggleHistory: () => void
       turn.live?.phase ?? null,
       turn.live?.steps.map((step) => [step.tool, step.state]) ?? null,
       turn.historyOpen,
+      turn.connection,
     ],
   );
   useEffect(() => {

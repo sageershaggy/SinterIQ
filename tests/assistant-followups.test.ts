@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { call, toolFixture } from './assistant-tool-fixture';
 import { AiFailure } from '../server/assistant/converse';
-import { selection, replyKind } from '../server/assistant/followups';
+import { selection, replyKind, makeChoice, companyChoice } from '../server/assistant/followups';
 
 const base = '/api/projects/1/assistant';
 const find = call('find_companies');
@@ -21,6 +21,23 @@ function chat(t: TestContext, user = 1, company: number | null = null) {
   }
   return { ...f, say, post, thread: () => thread_id };
 }
+
+test('only server results supply fit scores to choices, including zero', () => {
+  const rows = [{ kind: 'company' as const, id: 1, ordinal: 1, label: 'A', fit_score: 0 }];
+  const options = [
+    { id: 'a', label: 'A', entity_id: 1 },
+    { id: 'b', label: 'B' },
+  ];
+  assert.equal(companyChoice(rows, 'Which?').options[0].fit_score, 0);
+  assert.equal(makeChoice({ question: 'Which?', options }, rows)?.options[0].fit_score, 0);
+  assert.equal(
+    makeChoice(
+      { question: 'Which?', options: [...options, { id: 'c', label: 'C', fit_score: 99 }] },
+      rows,
+    ),
+    undefined,
+  );
+});
 
 test('short answers are anchored and ambiguous choices fail closed', () => {
   for (const text of [
@@ -195,6 +212,10 @@ test('a company list offers private multi-select, caps the engine scope and casc
   const f = chat(t, 2);
   const m = await f.say('Research missing details', [[find]]);
   assert.equal(m.question.multi, true);
+  for (const option of m.question.options) {
+    const company = f.results()[0].companies.find((c: { id: number }) => c.id === option.entity_id);
+    assert.equal(option.fit_score, company.fit_score ?? undefined);
+  }
   const answer = { question_id: m.question.question_id, option_ids: [m.question.options[0].id] };
   const next = await f.say('Selected', [[fill(5)]], { answer });
   assert.equal(next.action.company.details.length, 1);
@@ -264,6 +285,16 @@ test('a stale card can only re-plan with current records, not a different tool',
   ).body.action;
   assert.equal(card.status, 'failed');
   assert.equal(card.failure_code, 'stale');
+  assert.equal(typeof card.retry_source_id, 'number');
+  const history = await request(f.app)
+    .get(base + '/threads/' + card.retry_thread_id + '?before=' + (card.retry_source_id + 1))
+    .set(f.headers(1))
+    .expect(200);
+  assert.equal(history.body.messages.at(-1).content, 'Set the next step to demo');
+  await request(f.app)
+    .get(base + '/threads/' + card.retry_thread_id)
+    .set(f.headers(2))
+    .expect(404);
   const next = await f.say('try again', [
     [call('propose_assignment', { company_ids: [3], to: 'bda' })],
   ]);

@@ -778,7 +778,7 @@ test('New problem 1: processing card settles in UI on reload or poll, shows clea
       createElement(ActionCard, { action: processingAction, base, onChanged: () => {} }),
     );
     assert.match(html, /already in progress/i);
-    assert.match(html, /Cancel/);
+    assert.match(html, /Decline/);
     assert.match(html, /Check status/);
     assert.doesNotMatch(html, /Confirm search/);
 
@@ -903,7 +903,8 @@ test('New problem 1: server restart settles stale processing cards as failed wit
     const html = renderToStaticMarkup(
       createElement(ActionCard, { action: card, base, onChanged: () => {} }),
     );
-    assert.match(html, /Failed/);
+    assert.match(html, /(?:Research|Company search) didn’t finish/);
+    assert.doesNotMatch(html, /Failed|provider_error/);
     assert.doesNotMatch(html, /Processing/);
 
     const tokensBefore = usedThisMonth(restarted.db, state.now);

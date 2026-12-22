@@ -4,6 +4,8 @@ import { publicUrl } from '../../shared/public-url';
 import { formatUsd } from '../../shared/ai-cost';
 import { api, json } from '../api';
 import { isActionExpiry } from './actionExpiry';
+import { CardValue, Confirmed, Expiry } from './CardParts';
+import { wantsTo } from './cardCopy';
 import { ActionWithTip, Alert } from '../ui';
 import type { Action } from './ActionCard';
 
@@ -213,21 +215,47 @@ export function FindCompaniesCard({
       setBusy(false);
     }
   }
+  if (current.status === 'done') {
+    const what =
+      search && c.imported
+        ? `Imported ${c.imported.created_ids.length} · Skipped ${c.imported.skipped_count}`
+        : search
+          ? 'No companies found'
+          : chosen.length
+            ? `Updated ${chosen.length} company details`
+            : 'No new verified details';
+    return (
+      <section className="assistant-action" data-state="done" aria-label={title}>
+        <Confirmed what={what} />
+        {!search && c.actual_micros !== undefined && (
+          <p className="assistant-note">Recorded AI cost · {usd(c.actual_micros)}</p>
+        )}
+      </section>
+    );
+  }
   return (
-    <section className="assistant-action assistant-companies" aria-label={title}>
-      <strong>{title}</strong>
+    <section
+      className="assistant-action assistant-companies"
+      data-state={current.status}
+      aria-label={title}
+    >
+      <strong className="assistant-card-title">
+        {waiting ? wantsTo(search && review ? 'Import selected companies' : title) : title}
+      </strong>
       {search ? (
         <>
-          <p>{c.query}</p>
-          <p>
-            {c.results ? c.results.length + ' results' : 'Up to ' + c.max_results + ' results'} ·{' '}
-            {c.provider === 'tavily' ? 'Tavily' : 'Google Places'}
-          </p>
-          <p>
-            {c.units} {c.provider === 'tavily' ? 'credit' : 'request'} ·{' '}
-            {c.api_usd === null ? 'API price unavailable' : formatUsd(c.api_usd) + ' estimated'} ·{' '}
-            {c.remaining === null ? 'No monthly cap' : c.remaining + ' left this month'}
-          </p>
+          <dl className="assistant-values">
+            <CardValue label="Search">{c.query}</CardValue>
+            <CardValue label="Results">
+              {c.results ? c.results.length + ' results' : 'Up to ' + c.max_results + ' results'} ·{' '}
+              {c.provider === 'tavily' ? 'Tavily' : 'Google Places'}
+            </CardValue>
+            <CardValue label="Search cost">
+              {c.units} {c.provider === 'tavily' ? 'credit' : 'request'} ·{' '}
+              {c.api_usd === null ? 'API price unavailable' : formatUsd(c.api_usd) + ' estimated'} ·{' '}
+              {c.remaining === null ? 'No monthly cap' : c.remaining + ' left this month'}
+            </CardValue>
+          </dl>
           {c.results && (
             <fieldset disabled={busy || !waiting}>
               {c.results.map((row, i) => (
@@ -252,13 +280,6 @@ export function FindCompaniesCard({
                 </div>
               ))}
             </fieldset>
-          )}
-          {c.imported && (
-            <>
-              <p>
-                Imported {c.imported.created_ids.length} · Skipped {c.imported.skipped_count}
-              </p>
-            </>
           )}
         </>
       ) : (
@@ -294,7 +315,7 @@ export function FindCompaniesCard({
                   <p>{item.wanted.map((f) => labels[f]).join(', ') || 'Nothing missing'}</p>
                 ) : item.changes.length ? (
                   item.changes.map((change) => (
-                    <p key={change.field}>
+                    <div key={change.field}>
                       <label>
                         <input
                           type="checkbox"
@@ -304,8 +325,10 @@ export function FindCompaniesCard({
                         />
                         {labels[change.field]} · {change.before || 'Empty'} → {change.value}
                       </label>{' '}
-                      → <Source url={change.source_url} />
-                    </p>
+                      <p className="assistant-note">
+                        IMT’s evidence · {change.evidence} · <Source url={change.source_url} />
+                      </p>
+                    </div>
                   ))
                 ) : (
                   <p>
@@ -334,9 +357,11 @@ export function FindCompaniesCard({
           <p>Services are saved as research evidence. Personal details stay unchanged.</p>
         </>
       )}
-      <p>
-        Maximum estimated AI cost · {usd(c.ai_micros)} · {c.tokens.toLocaleString()} tokens
-      </p>
+      <dl className="assistant-values">
+        <CardValue label="Maximum estimated AI cost">
+          {usd(c.ai_micros)} · {c.tokens.toLocaleString()} tokens
+        </CardValue>
+      </dl>
       {!search && c.actual_micros !== undefined && <p>Recorded AI cost · {usd(c.actual_micros)}</p>}
       <p>{c.tokens_left.toLocaleString()} assistant tokens left this month</p>
       {(visibleError || c.failure) && <Alert>{visibleError || c.failure}</Alert>}
@@ -346,6 +371,7 @@ export function FindCompaniesCard({
           steps.
         </Alert>
       )}
+      {waiting && <Expiry action={current} />}
       {(waiting || processing) && (
         <div className="assistant-row">
           {waiting && (
@@ -381,30 +407,20 @@ export function FindCompaniesCard({
           <ActionWithTip id="assistant.cancel_card">
             <button
               type="button"
-              className="button secondary small"
+              className="button small assistant-decline"
               disabled={busy}
               onClick={() => void settle('cancel')}
             >
-              Cancel
+              Decline
             </button>
           </ActionWithTip>
         </div>
       )}
-      <p role="status">
-        {busy
-          ? 'Working…'
-          : processing
-            ? 'Processing… Checking for results.'
-            : current.status === 'failed'
-              ? 'Failed'
-              : waiting
-                ? 'Open · Expires 15 minutes after creation'
-                : current.status === 'done'
-                  ? 'Done'
-                  : current.status === 'expired'
-                    ? 'Expired'
-                    : 'Cancelled'}
-      </p>
+      {(busy || !waiting) && (
+        <p role="status">
+          {busy ? 'Working…' : processing ? 'Processing… Checking for results.' : 'Cancelled'}
+        </p>
+      )}
     </section>
   );
 }

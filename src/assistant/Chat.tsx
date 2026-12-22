@@ -11,9 +11,9 @@ import type { BriefRequest } from './CompanyBrief';
 import { ActionCard, type Action } from './ActionCard';
 import { ThreadList, type Threads } from './ThreadList';
 import { consumeChatLink, keepsConversation, requestKey, type PageContext } from './pageContext';
-import { Composer } from './Composer';
-import { useReportTurn } from './PanelStatus';
-import { UserMessage } from './UserMessage';
+import { Composer, focusComposer } from './Composer';
+import { useConnection, useReportTurn } from './PanelStatus';
+import { editQuestion, UserMessage } from './UserMessage';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
 export type AssistantStatusReason =
@@ -44,6 +44,11 @@ interface Message {
   links: { label: string; href: string }[];
   action?: Action | null;
   question?: Choice;
+  // Live events stay in this open conversation only.
+  steps?: LiveStep[];
+  stepRequest?: Pick<NonNullable<Message['retry']>, 'context' | 'answer' | 'retry_action_id'> & {
+    text: string;
+  };
   results?: { label: string }[];
   retry?: {
     client_turn_id: string;
@@ -135,7 +140,7 @@ export interface LiveTurn {
   clientTurnId: string;
   question: string;
   freshThread: boolean;
-  phase: 'connecting' | 'thinking' | 'answering' | 'reconnecting';
+  phase: 'queued' | 'connecting' | 'thinking' | 'answering' | 'reconnecting';
   steps: LiveStep[];
   provisional: string;
 }
@@ -256,6 +261,25 @@ export type LiveTurnOutcome<T> =
   | { status: 'error'; error: string }
   | { status: 'aborted' };
 
+// Only a message that has never been posted can wait here. Once dispatched,
+// transport interruptions use the saved-turn GET below, never a second POST.
+export function waitUntilOnline(
+  signal: AbortSignal,
+  events: EventTarget = window,
+  online = () => navigator.onLine,
+): Promise<boolean> {
+  if (signal.aborted || online()) return Promise.resolve(!signal.aborted);
+  return new Promise((resolve) => {
+    function finish() {
+      events.removeEventListener('online', finish);
+      signal.removeEventListener('abort', finish);
+      resolve(!signal.aborted);
+    }
+    events.addEventListener('online', finish);
+    signal.addEventListener('abort', finish);
+  });
+}
+
 export async function sendLiveTurn<T extends { thread_id: string; message: unknown }>(
   base: string,
   payload: Record<string, unknown> & { client_turn_id: string },
@@ -304,7 +328,67 @@ export async function sendLiveTurn<T extends { thread_id: string; message: unkno
   }
 }
 
+function Steps({ steps, retry }: { steps: LiveStep[]; retry?: () => void }) {
+  const completed = steps.filter((s) => s.state === 'done' || s.state === 'cached');
+  return (
+    <ul className="assistant-steps" aria-live="polite" aria-label="Steps">
+      {!!completed.length && (
+        <li>
+          <details>
+            <summary>
+              ✓ {completed.length} {completed.length === 1 ? 'lookup' : 'lookups'} done · Show
+            </summary>
+            {completed.map((step, i) => (
+              <div key={i}>
+                {step.label}
+                {step.state === 'cached' && ' (reused)'}
+              </div>
+            ))}
+          </details>
+        </li>
+      )}
+      {steps.map((step, i) => {
+        if (step.state === 'done' || step.state === 'cached') return null;
+        const running = step.state === 'running';
+        return (
+          <li key={i} className={`assistant-step assistant-step-${step.state}`}>
+            <span className="assistant-step-mark" aria-hidden="true">
+              {running ? '●' : '!'}
+            </span>
+            <span>
+              {step.label}
+              {running ? (
+                <span className="visually-hidden"> (in progress)</span>
+              ) : step.state === 'refused' ? (
+                ' · IMT couldn’t use this request as given.'
+              ) : (
+                ' · IMT couldn’t complete this step.'
+              )}
+            </span>
+            {!running && (
+              <ActionWithTip id="assistant.retry_message">
+                <button type="button" className="text-button" disabled={!retry} onClick={retry}>
+                  Retry
+                </button>
+              </ActionWithTip>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function LiveTurnView({ live }: { live: LiveTurn }) {
+  if (live.phase === 'queued')
+    return (
+      <div className="assistant-live">
+        <p className="assistant-question">{live.question}</p>
+        <p className="assistant-question-status" role="status">
+          Queued · sends when you’re back
+        </p>
+      </div>
+    );
   const running = live.steps
     .slice()
     .reverse()
@@ -319,32 +403,7 @@ export function LiveTurnView({ live }: { live: LiveTurn }) {
   return (
     <div className="assistant-live">
       <p className="assistant-question">{live.question}</p>
-      <ul className="assistant-steps" aria-live="polite" aria-label="Steps">
-        {live.steps.map((step, i) => (
-          <li key={i} className={`assistant-step assistant-step-${step.state}`}>
-            <span className="assistant-step-mark" aria-hidden="true">
-              {step.state === 'running'
-                ? '…'
-                : step.state === 'refused' || step.state === 'failed'
-                  ? '×'
-                  : '✓'}
-            </span>
-            <span>
-              {step.label}
-              {step.state === 'failed' ? ' · Failed' : step.state === 'refused' ? ' · Refused' : ''}
-            </span>
-            <span className="visually-hidden">
-              {step.state === 'running'
-                ? ' (in progress)'
-                : step.state === 'cached'
-                  ? ' (reused)'
-                  : step.state === 'refused' || step.state === 'failed'
-                    ? ''
-                    : ' (done)'}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <Steps steps={live.steps} />
       {statusText && (
         <p className="assistant-thinking">
           <Spinner text={statusText} />
@@ -460,15 +519,25 @@ function Conversation({
   const [list, setList] = useState<Threads | null>(null);
   const [busy, setBusy] = useState<'sending' | 'loading' | null>(null);
   const [live, setLive] = useState<LiveTurn | null>(null);
+  const { connection, recovered } = useConnection();
   const [error, setError] = useState('');
   type Followup = {
     resume?: Message['retry'];
+    context?: Pick<PageContext, 'view' | 'company_id'>;
     text: string;
     answer?: { question_id: string; option_ids: string[] };
     retry_action_id?: string;
     thread?: string;
   };
-  const [failed, setFailed] = useState<{ text: string; retry: () => void } | null>(null);
+  const [failed, setFailed] = useState<{
+    text: string;
+    steps: LiveStep[];
+    retry: () => void;
+  } | null>(null);
+  const [dismissed, setDismissed] = useState<string>();
+  const [skipped, setSkipped] = useState<string>();
+  const currentDraft = useRef(draft);
+  currentDraft.current = draft;
   const pending = useRef<AbortController | null>(null);
   const key = requestKey(context, accountId, null, threadId);
   useLayoutEffect(() => {
@@ -485,14 +554,20 @@ function Conversation({
     if (last || live) latest.current?.scrollIntoView({ block: 'nearest' });
   }, [last, live?.steps.length, live?.provisional, live?.phase]);
 
-  async function run<T>(path: string, options: RequestInit, accept: (result: T) => void) {
+  async function run<T>(
+    path: string | ((signal: AbortSignal) => Promise<T>),
+    options: RequestInit,
+    accept: (result: T) => void,
+  ) {
     if (busy) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(options.method === 'POST' ? 'sending' : 'loading');
     setError('');
     const { signal } = controller;
-    await settleChat(signal, api<T>(base + path, { ...options, signal }), accept, setError);
+    const request =
+      typeof path === 'string' ? api<T>(base + path, { ...options, signal }) : path(signal);
+    await settleChat(signal, request, accept, setError);
     if (!signal.aborted) setBusy(null);
   }
 
@@ -512,6 +587,9 @@ function Conversation({
     setLive(null);
     setBusy(null);
   }
+  useLayoutEffect(() => {
+    if (notice && live?.phase === 'queued') stop();
+  }, [!!notice, live?.phase]);
 
   function updateAction(action: Action) {
     setHistory((h) => updateCard(h, action));
@@ -519,17 +597,43 @@ function Conversation({
       (c) => c && { ...c, actions: c.actions.map((a) => (a.id === action.id ? action : a)) },
     );
   }
+  function editRetry(action: Action) {
+    const source = action.retry_source_id;
+    const thread = action.retry_thread_id ?? action.original?.thread;
+    const before = source ? source + 1 : action.original?.before;
+    if (!before || !thread) return;
+    void run(
+      async (signal) => {
+        const url = base + '/threads/' + encodeURIComponent(thread);
+        const page = thread === threadId ? history : await api<History>(url, { signal });
+        const loaded = source && page.messages.find((m) => m.id === source);
+        const message =
+          loaded || (await api<History>(url + '?before=' + before, { signal })).messages.at(-1);
+        if (message?.author !== 'person' || (source && message.id !== source))
+          throw new Error('The original request is no longer available.');
+        return { page, text: message.content };
+      },
+      {},
+      ({ page, text }) => {
+        show(thread, page);
+        editQuestion(text, setDraft);
+      },
+    );
+  }
   const cardProps = {
+    onEditRetry: editRetry,
     base,
     onChanged,
     onUpdate: updateAction,
     busy: !!busy,
     onRetry: (action: Action) =>
-      send(undefined, {
-        text: 'Try again',
-        retry_action_id: action.id,
-        thread: action.retry_thread_id,
-      }),
+      action.retry_thread_id
+        ? send(undefined, {
+            text: 'Try again',
+            retry_action_id: action.id,
+            thread: action.retry_thread_id,
+          })
+        : editRetry(action),
   };
   function send(request?: BriefRequest, follow?: Followup, retryId?: string) {
     if (busy) return;
@@ -552,16 +656,31 @@ function Conversation({
     setList(null);
     setBusy('sending');
     setError('');
-    setLive({
+    const queued = navigator.onLine === false;
+    let turn: LiveTurn = {
       clientTurnId,
       question: text,
       freshThread: fresh,
-      phase: 'connecting',
+      phase: queued ? 'queued' : 'connecting',
       steps: [],
       provisional: '',
-    });
+    };
+    setLive(turn);
 
     const commit = async ({ thread_id, message }: { thread_id: string; message: Message }) => {
+      const steps = turn.steps.filter((s) => s.state !== 'running');
+      message = {
+        ...message,
+        steps,
+        stepRequest: steps.some((s) => s.state === 'failed' || s.state === 'refused')
+          ? {
+              text,
+              context: payload.context,
+              answer: payload.answer,
+              retry_action_id: payload.retry_action_id,
+            }
+          : undefined,
+      };
       const person: Message = { author: 'person', content: text, links: [] };
       if (follow?.retry_action_id && fresh) {
         await settleChat(
@@ -582,7 +701,7 @@ function Conversation({
         );
       }
       setLive(null);
-      if (!request && !follow) setDraft('');
+      if (!request && !follow && currentDraft.current === text) setDraft('');
     };
 
     const payload = {
@@ -590,33 +709,45 @@ function Conversation({
       answer: follow?.resume?.answer ?? follow?.answer,
       retry_action_id: follow?.resume?.retry_action_id ?? follow?.retry_action_id,
       text,
-      context: follow?.resume?.context ?? { view, company_id },
+      context: follow?.resume?.context ?? follow?.context ?? { view, company_id },
       tz: follow?.resume?.tz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       client_turn_id: clientTurnId,
     };
 
     void (async () => {
       try {
+        if (queued) {
+          if (!(await waitUntilOnline(signal)) || signal.aborted) return;
+          turn = { ...turn, phase: 'connecting' };
+          setLive(turn);
+        }
         const outcome = await sendLiveTurn<{ thread_id: string; message: Message }>(
           base,
           payload,
           signal,
           {
             onEvent(event) {
-              setLive((current) => (current ? applyLiveEvent(current, event) : current));
+              turn = applyLiveEvent(turn, event);
+              setLive(turn);
             },
             onReconnecting() {
-              setLive((current) => (current ? { ...current, phase: 'reconnecting' } : current));
+              turn = { ...turn, phase: 'reconnecting' };
+              setLive(turn);
             },
           },
         );
         if (signal.aborted || outcome.status === 'aborted') return;
         if (outcome.status === 'done') {
+          if (turn.phase === 'reconnecting') recovered();
           await commit(outcome.data);
         } else {
           setLive(null);
           if (outcome.status === 'error') {
-            setFailed({ text, retry: () => send(request, follow, clientTurnId) });
+            setFailed({
+              text,
+              steps: turn.steps.filter((s) => s.state !== 'running'),
+              retry: () => send(request, follow, clientTurnId),
+            });
             if (!/could not answer|ask again/i.test(outcome.error)) setError(outcome.error);
           } else setError(outcome.error);
         }
@@ -679,7 +810,7 @@ function Conversation({
 
   const { messages, next_before } = history;
   shown.current = messages;
-  useReportTurn(notice ? null : { busy, live, historyOpen: !!list }, () =>
+  useReportTurn(notice ? null : { busy, live, historyOpen: !!list, connection }, () =>
     list ? setList(null) : listThreads(),
   );
   if (notice)
@@ -766,35 +897,73 @@ function Conversation({
           <div role="log" aria-label="Messages">
             {(!live?.freshThread ? messages : []).map((message, i) =>
               message.author === 'person' ? (
-                <UserMessage key={i} content={message.content} setDraft={setDraft} disabled={!!busy}>
-                  {message === last && message.retry && !failed && !live && (
-                    <>
-                      That didn't go through.{' '}
-                      <button
-                        type="button"
-                        className="text-button"
-                        disabled={!!busy}
-                        onClick={() =>
-                          send(
-                            undefined,
-                            { text: message.content, resume: message.retry },
-                            message.retry!.client_turn_id,
-                          )
-                        }
-                      >
-                        Retry
-                      </button>
-                    </>
-                  )}
+                <UserMessage
+                  key={i}
+                  content={message.content}
+                  setDraft={setDraft}
+                  disabled={!!busy}
+                >
+                  {message === last &&
+                    message.retry &&
+                    dismissed !== message.retry.client_turn_id &&
+                    !failed &&
+                    !live && (
+                      <>
+                        That didn’t go through. Your message is saved.{' '}
+                        <ActionWithTip id="assistant.retry_message">
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={!!busy}
+                            onClick={() =>
+                              send(
+                                undefined,
+                                { text: message.content, resume: message.retry },
+                                message.retry!.client_turn_id,
+                              )
+                            }
+                          >
+                            Ask again
+                          </button>
+                        </ActionWithTip>
+                        <ActionWithTip id="assistant.leave_message">
+                          <button
+                            type="button"
+                            className="text-button"
+                            disabled={!!busy}
+                            onClick={() => setDismissed(message.retry!.client_turn_id)}
+                          >
+                            Leave it
+                          </button>
+                        </ActionWithTip>
+                      </>
+                    )}
                 </UserMessage>
               ) : (
                 <div
                   key={message.action?.id ?? i}
                   ref={!live && i === messages.length - 1 ? latest : null}
                 >
-                  {message.question && message === last ? (
+                  {!!message.steps?.length && (
+                    <Steps
+                      steps={message.steps}
+                      retry={
+                        !busy && message.stepRequest
+                          ? () => send(undefined, message.stepRequest)
+                          : undefined
+                      }
+                    />
+                  )}
+                  {message.question &&
+                  message === last &&
+                  skipped !== message.question.question_id ? (
                     <ChoiceCard
+                      key={message.question.question_id}
                       question={message.question}
+                      onSkip={() => {
+                        setSkipped(message.question!.question_id);
+                        focusComposer();
+                      }}
                       disabled={!!busy}
                       onAnswer={(ids) => {
                         const q = message.question!;
@@ -903,11 +1072,33 @@ function Conversation({
         )}
         {failed && (
           <Alert>
-            <strong>That didn't go through</strong>
+            <strong>That didn’t go through. Your message is saved.</strong>
             <p>{failed.text}</p>
-            <button type="button" className="button small" disabled={!!busy} onClick={failed.retry}>
-              Retry
-            </button>
+            <Steps steps={failed.steps} retry={busy ? undefined : failed.retry} />
+            <ActionWithTip id="assistant.retry_message">
+              <button
+                type="button"
+                className="button primary small"
+                disabled={!!busy}
+                onClick={failed.retry}
+              >
+                Ask again
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="assistant.leave_message">
+              <button
+                type="button"
+                className="text-button"
+                disabled={!!busy}
+                onClick={() => {
+                  setFailed(null);
+                  setError('');
+                  if (last?.retry) setDismissed(last.retry.client_turn_id);
+                }}
+              >
+                Leave it
+              </button>
+            </ActionWithTip>
           </Alert>
         )}
         <Composer

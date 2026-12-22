@@ -15,7 +15,9 @@ import {
 } from '../src/assistant/PanelStatus';
 import { groupThreads, ThreadList } from '../src/assistant/ThreadList';
 import { editQuestion, UserMessage } from '../src/assistant/UserMessage';
-import type { LiveStep } from '../src/assistant/Chat';
+import { ChoiceCard, choiceKey } from '../src/assistant/ChoiceCard';
+import { expiryLine, minutesLeft, undoLabel, failureSentence } from '../src/assistant/cardCopy';
+import { waitUntilOnline, LiveTurnView, type LiveStep } from '../src/assistant/Chat';
 
 const idle = () => {};
 const css = (file: string) =>
@@ -149,6 +151,7 @@ test('history offers search and labelled day groups, with no Pinned or rename', 
   );
   assert.match(html, /<section[^>]*aria-label="Conversations"/);
   assert.match(html, /type="search"/);
+  assert.match(html, /data-action-help="assistant.threads"/);
   assert.match(html, /role="group" aria-label="Today"/);
   assert.match(html, /aria-label="Delete Why &lt;East&gt;\?"/);
   // Delete no longer asks first: it shows Undo for a few seconds instead.
@@ -242,4 +245,110 @@ test('dark mode has its own panel token values', () => {
   const dark = tokens.slice(tokens.indexOf("[data-theme='dark'] .assistant-panel"));
   for (const token of ['--ai-ink-2', '--ai-busy-bg', '--ai-bubble', '--ai-wash', '--ai-field-line'])
     assert.match(dark, new RegExp(token + ':'));
+});
+
+test('relative card and undo times round up and expire at the deadline', () => {
+  assert.equal(expiryLine(840001, 1), 'Expires in 14 min');
+  assert.equal(expiryLine(500, 501), 'Expired');
+  assert.equal(minutesLeft(500, 501), 0);
+  assert.equal(undoLabel(600001, 1), 'Undo · 10 min');
+  assert.equal(undoLabel(600001, 600000), 'Undo · 1 min');
+  for (const code of [
+    'limit',
+    'provider_error',
+    'stale',
+    'not_found',
+    'invalid_input',
+    'permission',
+    'expired',
+    'secret_code',
+  ]) {
+    assert.doesNotMatch(
+      failureSentence(code),
+      /Failed|secret_code|provider_error|invalid_input|not_found/i,
+    );
+  }
+});
+
+test('choices report waiting, distinguish fit zero, wrap focus and submit only the selection', () => {
+  const question = {
+    question_id: 'q',
+    question: 'Which?',
+    multi: false,
+    options: [
+      { id: 'a', label: 'A', fit_score: 0 },
+      { id: 'b', label: 'B' },
+    ],
+  };
+  const html = renderToStaticMarkup(
+    createElement(ChoiceCard, {
+      question,
+      disabled: false,
+      onAnswer: idle,
+      onSkip: idle,
+      position: 1,
+      total: 2,
+    }),
+  );
+  assert.match(html, /data-state="waiting"/);
+  assert.match(html, /legend.*Which\?.*1 of 2/s);
+  assert.match(html, /type="radio".*fit 0.*Skip.*Pick, or type your own answer/s);
+  assert.deepEqual(choiceKey('ArrowUp', 0, question, []), { focus: 1 });
+  assert.deepEqual(choiceKey('ArrowRight', 1, question, []), { focus: 0 });
+  assert.deepEqual(choiceKey('Enter', 1, question, []), { answer: ['b'] });
+  question.multi = true;
+  assert.deepEqual(choiceKey(' ', 0, question, ['a', 'b']), { picked: ['b'] });
+  assert.deepEqual(choiceKey(' ', 1, question, []), { picked: ['b'] });
+  assert.deepEqual(choiceKey('Enter', 0, question, ['b']), { answer: ['b'] });
+  assert.deepEqual(choiceKey('Enter', 0, question, []), {});
+});
+
+test('one queued message waits for connectivity once and Stop drops it', async () => {
+  const events = new EventTarget();
+  for (const stop of [true, false]) {
+    const controller = new AbortController();
+    const sends: boolean[] = [];
+    const pending = waitUntilOnline(controller.signal, events, () => false).then((ok) => {
+      if (ok) sends.push(ok);
+    });
+    await Promise.resolve();
+    assert.deepEqual(sends, []);
+    if (stop) controller.abort();
+    events.dispatchEvent(new Event('online'));
+    events.dispatchEvent(new Event('online'));
+    await pending;
+    assert.equal(sends.length, stop ? 0 : 1);
+  }
+  assert.equal(await waitUntilOnline(new AbortController().signal, events, () => true), true);
+  const html = renderToStaticMarkup(
+    createElement(LiveTurnView, {
+      live: {
+        clientTurnId: 'id',
+        question: 'Hi',
+        steps: [],
+        phase: 'queued',
+        provisional: '',
+        freshThread: false,
+      },
+    }),
+  );
+  assert.match(html, /Hi.*Queued · sends when you’re back/s);
+  assert.doesNotMatch(html, /Thinking|Writing/);
+});
+
+test('connection status takes precedence over waiting cards and preserves light and dark edges', () => {
+  assert.deepEqual(panelState('sending', { phase: 'queued', steps: [] }, true, 'offline'), {
+    text: 'Offline · 1 waiting',
+    tone: 'offline',
+  });
+  assert.deepEqual(panelState(null, null, true, 'back'), { text: 'Back online', tone: 'back' });
+  assert.match(
+    css('panel-tokens.css'),
+    /--ai-field-line: #7d8a85;[\s\S]*--ai-field-line: #6b7a74;/i,
+  );
+  for (const selector of ['assistant-compose-box', 'assistant-threads-search'])
+    assert.match(
+      css('PanelShell.css'),
+      new RegExp(selector + ' \\{[^}]*border: 1px solid var\\(--ai-field-line\\)'),
+    );
 });

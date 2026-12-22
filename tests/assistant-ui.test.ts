@@ -144,20 +144,27 @@ test('only a chat link to the next company and view keeps a thread, once', () =>
   assert.equal(keepsConversation([], consumeChatLink(link, company)), false);
 });
 
-test('review: server expiry on confirm or cancel releases the pending conversation', async (t) => {
+test('server expiry on confirm or decline retains a renewable proposal in the conversation', async (t) => {
   t.mock.method(globalThis, 'fetch', async () =>
     Response.json({ error: 'This change expired. Ask again.' }, { status: 409 }),
   );
   for (const command of ['confirm', 'cancel'] as const) {
+    const action = { ...proposal, retry_thread_id: 'thread' };
     let history: Parameters<typeof updateCard>[0] = {
-      messages: [{ author: 'assistant', action: proposal, content: '', links: [] }],
+      messages: [{ author: 'assistant', action, content: 'Proposal', links: [] }],
       next_before: null,
     };
-    let state: CardState = { action: proposal };
+    let state: CardState = { action };
     await saveAction(base, state, command, undefined, new AbortController().signal,
       (next) => (state = next), idle, (next) => (history = updateCard(history, next)));
     assert.equal(keepsConversation(history.messages, false), false);
     assert.equal(state.action.status, 'expired');
+    assert.equal(history.messages.length, 1);
+    const card = renderToStaticMarkup(createElement(ActionCard, {
+      action: history.messages[0].action!, base, onChanged: idle, onRetry: idle,
+    }));
+    assert.match(card, /This proposal expired.*Prepare updated proposal/s);
+    assert.doesNotMatch(card, />Confirm</);
   }
 });
 
@@ -470,13 +477,20 @@ test('API errors preserve HTTP status and the server message', async (t) => {
 test('one company follows Someone else, which is hidden when nobody else can take it', async () => {
   const html = await card({ action: proposal });
   assert.match(html, /Give Pinecrest Machinery to Sami Sales \(2 open companies\)/);
-  assert.match(html, /Someone else.*<select.*Confirm.*Cancel/s);
+  assert.match(html, /IMT wants to: assign.*<dl.*<dt.*<dd/s);
+  assert.match(html, /Someone else.*<select.*Confirm.*Decline/s);
   assert.doesNotMatch(html, /left out|#5/);
   const changed = await card({ action: proposal }, 6);
   assert.match(changed, /Give Pinecrest Machinery to Dana \(1 open company\)/);
   const alone = await card({ action: { ...proposal, choices: [sami] } });
   assert.match(alone, /to Sami Sales \(2 open companies\).*Confirm/s);
   assert.doesNotMatch(alone, /<select|Someone else/);
+});
+
+test('card claims are labelled as IMT’s and never invented', async () => {
+  assert.doesNotMatch(await card({ action: proposal }), /Confidence/);
+  const html = await card({ action: { ...proposal, reason: 'Found <proof>', confidence: 0 } });
+  assert.match(html, /IMT’s assessment · Found &lt;proof&gt; · Confidence 0/);
 });
 
 test('batches group escaped company names by person and show the number left out', async () => {
@@ -561,7 +575,7 @@ test('Confirm posts only the changed person, shows the saved result, refreshes a
     'done',
   ]);
   const html = await card(state);
-  assert.match(html, /Done/);
+  assert.match(html, /✓ Confirmed ·/);
   assert.match(html, /Dana/);
   assert.match(html, /Next.*href="#projects\/2\/leads\/7\/profile".*Call East/s);
   assert.doesNotMatch(html, /Call West|Sami Sales|<button/);
@@ -588,14 +602,14 @@ test('Confirm keeps Done on a failed day request and explains an empty day', asy
     assert.equal(mock.mock.calls[0].arguments[1]?.body, '{}');
     assert.equal(mock.mock.callCount(), 2);
     const html = await card(state);
-    assert.match(html, /Done/);
+    assert.match(html, /✓ Confirmed ·/);
     assert.equal(html.includes('Nothing else is waiting.'), !fails);
     assert.doesNotMatch(html, /<button|offline/);
     mock.mock.restore();
   }
 });
 
-test('Cancel ignores the selection and respects a Confirm from another tab', async (t) => {
+test('Decline ignores the selection and respects a Confirm from another tab', async (t) => {
   for (const status of ['cancelled', 'done']) {
     const mock = t.mock.method(globalThis, 'fetch', async () =>
       Response.json({ action: { ...proposal, status }, top: [] }),
@@ -622,7 +636,7 @@ test('Cancel ignores the selection and respects a Confirm from another tab', asy
   }
 });
 
-test('400 and network errors allow another Confirm, 409 leaves only Cancel enabled', async (t) => {
+test('400 and network errors allow another Confirm, 409 leaves only Decline enabled', async (t) => {
   for (const status of [400, 409, 0]) {
     const mock = t.mock.method(globalThis, 'fetch', async () => {
       if (!status) throw new TypeError('offline');
@@ -641,8 +655,8 @@ test('400 and network errors allow another Confirm, 409 leaves only Cancel enabl
     const html = await card(state);
     assert.match(html, status ? /The person changed\./ : /try again/i);
     assert.equal(/<button[^>]*disabled[^>]*>Confirm/.test(html), status === 409);
-    assert.match(html, />Confirm<.*>Cancel</s);
-    assert.doesNotMatch(html, /<button[^>]*disabled[^>]*>Cancel/);
+    assert.match(html, />Confirm<.*>Decline</s);
+    assert.doesNotMatch(html, /<button[^>]*disabled[^>]*>Decline/);
     mock.mock.restore();
   }
 });
@@ -701,7 +715,7 @@ test('an unreadable Confirm reply keeps the proposal available for retry', async
   assert.doesNotMatch(html, /disabled|Done/);
 });
 
-test('the selector, Confirm and Cancel invoke their respective handlers', async () => {
+test('the selector, Confirm and Decline invoke their respective handlers', async () => {
   const events: (string | number)[] = [];
   const record = (value: string | number) => events.push(value);
   const view = ActionView({ action: proposal, choose: record, save: record });
@@ -724,7 +738,7 @@ test('the selector, Confirm and Cancel invoke their respective handlers', async 
     });
   }
   visit(view);
-  assert.deepEqual(events, [6, 'Confirm', 'confirm', 'Cancel', 'cancel']);
+  assert.deepEqual(events, [6, 'Confirm', 'confirm', 'Decline', 'cancel']);
 });
 
 test('closing the panel during Confirm still refreshes the page and leaves the card alone', async (t) => {
@@ -748,6 +762,7 @@ test('change cards show both values, skipped rows, forms and the draft boundary'
  return renderToStaticMarkup(createElement(ActionCard,{action,base,onChanged:idle}));
  }
  const handoff=render({kind:'handoff',note:'Ask about samples'});
+ assert.match(handoff,/IMT wants to: proposal.*<dl.*<dt.*Alpha.*<dd/s);
  assert.match(handoff,/Assigned → Qualified/);
  assert.match(handoff,/Skip — Check first/);
  assert.match(handoff,/<textarea[^>]*required.*Ask about samples/);
@@ -771,9 +786,9 @@ test('Undo appears on recent eligible change and assignment cards and disappears
       renderToStaticMarkup(createElement(ActionCard, {
         action: { ...card, status, undo_until }, base, onChanged: idle,
       }));
-    assert.match(render(Date.now() + 600000), />Undo</);
-    assert.doesNotMatch(render(), />Undo</);
-    assert.doesNotMatch(render(Date.now() - 1), />Undo</);
+    assert.match(render(Date.now() + 600000), />Undo · 10 min</);
+    assert.doesNotMatch(render(), />Undo/);
+    assert.doesNotMatch(render(Date.now() - 1), />Undo/);
     assert.match(render(undefined, 'undone'), /Undone/);
   }
 });
@@ -956,7 +971,7 @@ test('live turn state tracks steps, provisional deltas, reset and accessible Sto
   const html = renderToStaticMarkup(createElement(LiveTurnView, { live }));
   assert.match(html, /Check &lt;Acme&gt;\?/);
   assert.match(html, /<ul[^>]*class="assistant-steps"[^>]*aria-live="polite"/);
-  assert.match(html, /Reading the company/);
+  assert.match(html, /<details[^>]*><summary>✓ 1 lookup done · Show.*Reading the company/s);
   assert.match(html, /Clean answer/);
 
   const thinkingHtml = renderToStaticMarkup(
@@ -988,7 +1003,9 @@ test('live turn state tracks steps, provisional deltas, reset and accessible Sto
     );
     const view = renderToStaticMarkup(createElement(LiveTurnView, { live: next }));
     assert.doesNotMatch(view, /✓/);
-    assert.match(view, new RegExp(state, 'i'));
+    assert.match(view, state === 'failed' ? /couldn’t complete/ : /couldn’t use/);
+    assert.match(view, /Retry/);
+    assert.doesNotMatch(view, /Failed|Refused/);
   }
 });
 
@@ -1010,14 +1027,17 @@ test('choice controls and expired cards have keyboard actions and no stale Confi
   for (const status of ['expired', 'failed'] as const) {
     const card = renderToStaticMarkup(
       createElement(ActionCard, {
-        action: { ...proposal, status, retry_thread_id: 'thread', failure_code: 'provider_error' },
+        action: { ...proposal, status, retry_thread_id: 'thread', retry_source_id: 1, failure_code: 'provider_error' },
         base,
         onChanged: idle,
         onRetry: idle,
+        onEditRetry: idle,
       }),
     );
     assert.doesNotMatch(card, />Confirm</);
-    assert.match(card, status === 'expired' ? /Prepare updated proposal/ : /Try again/);
+    assert.doesNotMatch(card, /Failed|provider_error/);
+    assert.match(card, status === 'expired' ? /This proposal expired/ : /This assignment didn’t finish/);
+    assert.match(card, status === 'expired' ? /Prepare updated proposal/ : /Try again.*Edit and retry/s);
   }
 });
 

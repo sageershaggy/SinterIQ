@@ -286,11 +286,7 @@ function PanelDialog({
         )
           return;
         fromChat.current = chatDestination(link.hash, context);
-        if (
-          link.hash === window.location.hash &&
-          context.company_id === null
-        )
-          onRepeatList();
+        if (link.hash === window.location.hash && context.company_id === null) onRepeatList();
         if (event.currentTarget.matches(':modal') && !draft) onClose();
       }}
     >
@@ -300,7 +296,9 @@ function PanelDialog({
             <Sparkles className="assistant-mark" size={18} aria-hidden="true" />
             <h2>{viewAs ? `${viewAs.name}'s day` : 'Ask IMT'}</h2>
             {/* Only a ready chat has a status; locked, off and View as show none. */}
-            {turn && <PanelStatus state={panelState(turn.busy, turn.live, waitingCard)} />}
+            {turn && (
+              <PanelStatus state={panelState(turn.busy, turn.live, waitingCard, turn.connection)} />
+            )}
             <span className="assistant-head-tools">
               {turn && (
                 <TipButton
@@ -316,7 +314,9 @@ function PanelDialog({
                 </TipButton>
               )}
               <TipButton
-                tip={wide ? 'Make Ask IMT narrow again.' : 'Give Ask IMT more room beside the page.'}
+                tip={
+                  wide ? 'Make Ask IMT narrow again.' : 'Give Ask IMT more room beside the page.'
+                }
                 type="button"
                 className="assistant-icon assistant-expand"
                 data-readonly-allow="1"

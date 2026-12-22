@@ -283,7 +283,12 @@ export function conversation(
       if (Array.isArray(items))
         entities = items
           .filter((r) => result.links.some((l) => l.company_id === r.id))
-          .map((r) => ({ kind: 'company', id: r.id, label: r.name }));
+          .map((r) => ({
+            kind: 'company',
+            id: r.id,
+            label: r.name,
+            ...(typeof r.fit_score === 'number' && { fit_score: r.fit_score }),
+          }));
     }
     if (
       (name === 'get_campaign_results' || name === 'get_sequence_results') &&

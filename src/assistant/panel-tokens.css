@@ -34,7 +34,7 @@
   --ai-stop: var(--ai-ink);
   --ai-stop-ink: var(--ai-panel);
   /* The composer box edge and other control outlines */
-  --ai-field-line: var(--ai-line);
+  --ai-field-line: #7d8a85;
 
   /* Shape: radii 6 · 8 · 12 · 16 on a 4 px grid */
   --ai-r-sm: 6px;

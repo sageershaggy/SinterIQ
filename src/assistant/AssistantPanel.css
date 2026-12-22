@@ -258,17 +258,57 @@
   margin-top: 6px;
 }
 
-.assistant-action {
+.assistant-action,
+.assistant-choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   margin-block: 12px;
   padding: 12px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: var(--r-control);
+  background: var(--ai-surface);
+  border: 1px solid var(--ai-line);
+  border-radius: var(--ai-r-lg);
+  font-size: var(--fs-14);
+  color: var(--ai-ink);
+  overflow-wrap: anywhere;
 }
 
+.assistant-card-title {
+  font: 600 var(--fs-14) / 1.4 var(--font-display);
+}
+
+.assistant-values {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.assistant-values > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: baseline;
+  gap: 10px;
+}
+.assistant-values dt,
+.assistant-action > [role='status'],
+.assistant-action:not(.assistant-companies) label {
+  color: var(--ai-muted);
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
+.assistant-action .assistant-note {
+  font-weight: 400;
+}
+.assistant-values dd {
+  margin: 0;
+  color: var(--ai-ink);
+  font-size: var(--fs-14);
+}
+.assistant-recovery {
+  border-color: color-mix(in srgb, var(--ai-signal) 60%, var(--ai-line));
+}
+.assistant-recovery > [role='status'] {
+  color: var(--ai-ink-2);
+}
 .assistant-action :is(p, ul) {
   margin: 0;
 }
@@ -283,12 +323,20 @@
   margin-top: 4px;
 }
 
-.assistant-action .assistant-row {
+.assistant-action .assistant-row,
+.assistant-choices .assistant-row {
   justify-content: flex-start;
+  flex-wrap: wrap;
 }
 
-.assistant-action [role='status'] {
-  font-weight: 600;
+.assistant-action .button,
+.assistant-choices .button {
+  white-space: normal;
+}
+
+.assistant-action label :is(input, textarea, select) {
+  color: var(--ai-ink);
+  font-size: var(--fs-14);
 }
 
 .assistant-live {
@@ -329,21 +377,36 @@
 }
 
 .assistant-step-running .assistant-step-mark {
-  color: var(--action);
+  color: var(--ai-teal);
 }
 
-.assistant-step-done .assistant-step-mark,
-.assistant-step-cached .assistant-step-mark {
-  color: var(--ok-ink);
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-step-running .assistant-step-mark {
+    animation: ai-pulse 0.9s ease-in-out infinite alternate;
+  }
+}
+
+.assistant-steps summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--fs-12);
 }
 
 .assistant-choices {
-  display: grid;
-  gap: 10px;
   min-width: 0;
-  margin: 10px 0;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+}
+.assistant-choices legend {
+  float: left;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  color: var(--ai-muted);
+  font-size: var(--fs-12);
+}
+.assistant-choices legend span + span,
+.assistant-options .assistant-note {
+  flex-shrink: 0;
 }
 .assistant-options {
   display: grid;
@@ -354,18 +417,25 @@
 .assistant-options label {
   display: flex;
   gap: 8px;
-  padding: 6px;
-  overflow-wrap: anywhere;
+  padding: 6px 8px;
+  border-radius: var(--ai-r-md);
   align-items: center;
+  font-size: var(--fs-13);
   cursor: pointer;
 }
-.assistant-options input[type='checkbox'] {
-  width: auto;
-  flex: none;
+.assistant-options label:has(input:checked) {
+  background: color-mix(in srgb, var(--ai-teal) 6%, transparent);
 }
-.assistant-options button {
-  white-space: normal;
-  overflow-wrap: anywhere;
+.assistant-options label > span:first-of-type {
+  flex: 1;
+}
+.assistant-options input:is([type='checkbox'], [type='radio']) {
+  width: 16px;
+  height: 16px;
+  min-height: 16px;
+  accent-color: var(--ai-teal);
+  margin: 0;
+  flex: none;
 }
 .assistant-step-failed .assistant-step-mark,
 .assistant-step-refused .assistant-step-mark {

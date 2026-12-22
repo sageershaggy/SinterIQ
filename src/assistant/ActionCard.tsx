@@ -1,8 +1,8 @@
-import { cardFailureReason } from '../../shared/assistant';
+import { recoveryCopy, wantsTo } from './cardCopy';
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { Action as ServerAction } from '../../server/assistant/actions';
 import { FindCompaniesCard } from './FindCompaniesCard';
-import { UndoButton } from './UndoButton';
+import { CardValue, Confirmed, Expiry } from './CardParts';
 import { ChangeCard } from './ChangeCard';
 import type { DayBrief, DayItem } from '../../shared/assistant';
 import { api, ApiError, json } from '../api';
@@ -15,7 +15,7 @@ interface Person {
   open_count: number;
 }
 
-export type Action = ServerAction;
+export type Action = ServerAction & { reason?: string; confidence?: string | number };
 
 export interface CardState {
   action: Action;
@@ -98,39 +98,61 @@ export type ActionProps = {
   onChanged: () => void;
   onUpdate?: (next: Action) => void;
   onRetry?: (card: Action) => void;
+  onEditRetry?: (card: Action) => void;
   busy?: boolean;
 };
 export function ActionCard(props: ActionProps) {
-  const { action, onRetry } = props;
-  const [expired, setExpired] = useState(false);
+  const { action, onRetry, onEditRetry, onUpdate, busy } = props;
+  const [expiredId, setExpiredId] = useState<string>();
   useLayoutEffect(() => {
     if (!action.expires_at || action.status !== 'waiting') return;
-    const timer = setTimeout(() => setExpired(true), Math.max(0, action.expires_at - Date.now()));
-    return () => clearTimeout(timer);
-  }, [action.status, action.expires_at]);
-  const status = expired && action.status === 'waiting' ? 'expired' : action.status;
-  if ((status === 'expired' || status === 'failed') && onRetry && action.retry_thread_id)
+    const expire = () => {
+      if (onUpdate) onUpdate({ ...action, status: 'expired' });
+      else setExpiredId(action.id);
+    };
+    const delay = action.expires_at - Date.now();
+    if (delay <= 0) return expire();
+    const timer = window.setTimeout(expire, delay);
+    return () => window.clearTimeout(timer);
+  }, [action, onUpdate]);
+  const status = expiredId === action.id && action.status === 'waiting' ? 'expired' : action.status;
+  if (status === 'expired' || status === 'failed') {
+    const copy = recoveryCopy(action, status);
     return (
-      <section className="assistant-action" role="status">
-        <strong>
-          {action.change?.title ??
-            (action.company
-              ? action.company.kind === 'fill_details'
-                ? 'Company research'
-                : 'Company search'
-              : 'Assignment')}
-        </strong>
-        <p>{cardFailureReason(status === 'expired' ? 'expired' : action.failure_code)}</p>
-        <button
-          type="button"
-          className="button small"
-          disabled={props.busy}
-          onClick={() => onRetry(action)}
-        >
-          {status === 'expired' ? 'Prepare updated proposal' : 'Try again'}
-        </button>
+      <section className="assistant-action assistant-recovery" data-state={status}>
+        <strong className="assistant-card-title">{copy.title}</strong>
+        <p role="status">
+          {copy.reason} {copy.outcome}
+        </p>
+        {onRetry && (action.retry_thread_id || action.original) && (
+          <div className="assistant-row">
+            <ActionWithTip id="assistant.retry_card">
+              <button
+                type="button"
+                className="button primary small"
+                disabled={busy}
+                onClick={() => onRetry(action)}
+              >
+                {copy.expired ? 'Prepare updated proposal' : 'Try again'}
+              </button>
+            </ActionWithTip>
+            {!copy.expired && onEditRetry && (
+              <ActionWithTip id="assistant.edit_retry">
+                <button
+                  type="button"
+                  className="button secondary small"
+                  disabled={busy}
+                  onClick={() => onEditRetry(action)}
+                >
+                  Edit and retry
+                </button>
+              </ActionWithTip>
+            )}
+          </div>
+        )}
       </section>
     );
+  }
   if (action.company) return <FindCompaniesCard {...props} />;
   return action.change ? <ChangeCard {...props} /> : <AssignmentCard {...props} />;
 }
@@ -165,11 +187,19 @@ function AssignmentCard({ action, base, onChanged, onUpdate }: ActionProps) {
       controller.signal,
       (next) => {
         update(next);
-        if (!next.error) onUpdate?.(next.action);
-        else if (next.blocked && command === 'confirm')
-          onUpdate?.({ ...action, status: 'failed', failure_code: 'stale' });
+        if (next.blocked && command === 'confirm' && onUpdate)
+          void api<{ action: Action }>(base + '/actions/' + action.id, {
+            signal: controller.signal,
+          })
+            .then(({ action: latest }) => {
+              if (!controller.signal.aborted && latest.status !== 'waiting') onUpdate(latest);
+            })
+            .catch(() => {
+              /* Keep the conflict visible if the card cannot be refreshed. */
+            });
       },
       onChanged,
+      onUpdate,
     );
   }
 
@@ -205,36 +235,81 @@ export function ActionView({
     return `${name} (${n} open ${n === 1 ? 'company' : 'companies'})`;
   }
 
+  const role = action.kind === 'sales' ? 'Sales' : 'BDA';
+  if (status === 'done') {
+    const what =
+      single && !skipped
+        ? `${single.companies[0].name} to ${single.name}`
+        : `${role} assignment for ${companies.length - skipped} of ${companies.length}`;
+    return (
+      <section className="assistant-action" data-state="done" aria-label="Assignment">
+        <Confirmed
+          what={what}
+          resultRef={resultRef}
+          until={action.undo_until}
+          busy={saving || blocked}
+          onUndo={() => save('undo')}
+        />
+        {!!skipped && (
+          <details className="assistant-note">
+            <summary>
+              Assigned {companies.length - skipped} of {companies.length}. Skipped {skipped}.
+            </summary>
+            {companies
+              .filter((c) => c.skip)
+              .map((c) => (
+                <p key={c.id}>
+                  {c.name} (Skipped. {c.skip})
+                </p>
+              ))}
+          </details>
+        )}
+        {error && <p role="alert">{error}</p>}
+        {next === null && <p className="assistant-note">Nothing else is waiting.</p>}
+        {next && (
+          <p className="assistant-note">
+            Next · {next.href ? <a href={next.href}>{next.title}</a> : next.title}
+          </p>
+        )}
+      </section>
+    );
+  }
   return (
     <section className="assistant-action" data-state={status} aria-label="Assignment">
-      <strong>{action.kind === 'sales' ? 'Sales' : 'BDA'} assignment</strong>
-      {action.selection && <p>{action.selection}</p>}
-      {waiting && <p className="assistant-note">Currently unassigned</p>}
-      {!single &&
-        groups.map((group) => (
-          <div key={group.account_id}>
-            <strong>{label(group)}</strong>
-            <ul>
-              {group.companies.map((company) => (
-                <li key={company.id}>
-                  {company.name}
-                  {action.selection && ' #' + company.id}
-                  {company.skip && <strong> (Skipped. {company.skip})</strong>}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+      <strong className="assistant-card-title">
+        {waiting
+          ? wantsTo(
+              `Assign ${companies.length === 1 ? 'a company' : companies.length + ' companies'} to ${role === 'BDA' ? 'business development' : role}`,
+            )
+          : role + ' assignment'}
+      </strong>
+      {action.selection && <p className="assistant-note">{action.selection}</p>}
+      <dl className="assistant-values">
+        {single && person ? (
+          <CardValue label={waiting ? 'Currently unassigned' : 'Assignment'}>
+            {waiting && 'Give '}
+            {single.companies[0].name}
+            {action.selection && ' #' + single.companies[0].id} to {label(person)}
+          </CardValue>
+        ) : (
+          groups.map((group) => (
+            <CardValue key={group.account_id} label={label(group)}>
+              <ul>
+                {group.companies.map((company) => (
+                  <li key={company.id}>
+                    {company.name}
+                    {action.selection && ' #' + company.id}
+                    {company.skip && <strong> (Skipped. {company.skip})</strong>}
+                  </li>
+                ))}
+              </ul>
+            </CardValue>
+          ))
+        )}
+      </dl>
       {left_out > 0 && (
         <p>
           {left_out} more {left_out === 1 ? 'is' : 'are'} left out.
-        </p>
-      )}
-      {single && person && (
-        <p>
-          {waiting && 'Give '}
-          {single.companies[0].name}
-          {action.selection && ' #' + single.companies[0].id} to {label(person)}
         </p>
       )}
       {waiting && single && person && choices.some((p) => p.account_id !== single.account_id) && (
@@ -258,6 +333,7 @@ export function ActionView({
           </select>
         </label>
       )}
+      {waiting && <Expiry action={action} />}
       {waiting && (
         <div className="assistant-row">
           <ActionWithTip id="assistant.confirm">
@@ -277,37 +353,15 @@ export function ActionView({
               disabled={saving}
               onClick={() => save('cancel')}
             >
-              Cancel
+              Decline
             </button>
           </ActionWithTip>
         </div>
       )}
-      {status === 'done' && (
-        <UndoButton
-          until={action.undo_until}
-          disabled={saving || blocked}
-          onUndo={() => save('undo')}
-        />
-      )}
       {(error || !waiting) && (
         <p ref={resultRef} tabIndex={-1} role="status">
           {error ||
-            (status === 'undone'
-              ? 'Undone'
-              : status === 'done'
-                ? skipped
-                  ? `Assigned ${companies.length - skipped} of ${companies.length}. Skipped ${skipped}.`
-                  : 'Done'
-                : status === 'expired'
-                  ? 'Expired'
-                  : 'Cancelled')}
-        </p>
-      )}
-      {next === null && <p>Nothing else is waiting.</p>}
-      {next && !next.href && <p>Next &middot; {next.title}</p>}
-      {next && next.href && (
-        <p>
-          <strong>Next</strong> <a href={next.href}>{next.title}</a>
+            (status === 'undone' ? 'Undone' : status === 'expired' ? 'Expired' : 'Cancelled')}
         </p>
       )}
     </section>

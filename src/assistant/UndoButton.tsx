@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { ActionWithTip } from '../ui';
+import { undoLabel, useCountdown } from './cardCopy';
 
 export function UndoButton({
   until,
@@ -9,16 +10,18 @@ export function UndoButton({
   disabled?: boolean;
   onUndo: () => void;
 }) {
-  const [expired, setExpired] = useState<number>();
-  useEffect(() => {
-    if (!until) return;
-    const timer = window.setTimeout(() => setExpired(until), until - Date.now());
-    return () => window.clearTimeout(timer);
-  }, [until]);
-  if (!until || expired === until || until <= Date.now()) return null;
+  const now = useCountdown(until);
+  if (!until || until <= now) return null;
   return (
-    <button type="button" className="button secondary small assistant-undo" disabled={disabled} onClick={onUndo}>
-      Undo
-    </button>
+    <ActionWithTip id="assistant.undo">
+      <button
+        type="button"
+        className="button secondary small assistant-undo"
+        disabled={disabled}
+        onClick={onUndo}
+      >
+        {undoLabel(until, now)}
+      </button>
+    </ActionWithTip>
   );
 }

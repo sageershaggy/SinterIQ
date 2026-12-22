@@ -44,6 +44,9 @@ export type Action = {
   failure_code?: string;
   expires_at?: number;
   retry_thread_id?: string;
+  retry_source_id?: number;
+  /** Older plans have no replay template. Locate the request in its private thread for editing. */
+  original?: { thread: string; before: number };
   selection?: string;
   id: string;
   kind: Plan['kind'];
@@ -240,7 +243,7 @@ function card(
   db: DB,
   projectId: number,
   user: User,
-  row: Saved,
+  row: Saved & { thread_id: string; message_id: number },
   now: number,
   people: Person[],
 ): Action {
@@ -249,6 +252,7 @@ function card(
     ? {
         expires_at: row.expires_at,
         retry_thread_id: plan.replay.thread,
+        retry_source_id: plan.replay.source,
         ...(row.status === 'failed' && {
           failure_code:
             'failureCode' in plan && typeof plan.failureCode === 'string'
@@ -258,7 +262,10 @@ function card(
                 : 'provider_error',
         }),
       }
-    : {};
+    : {
+        expires_at: row.expires_at,
+        original: { thread: row.thread_id, before: row.message_id },
+      };
   if ('company' in plan)
     return {
       ...recovery,
@@ -371,10 +378,11 @@ export function threadActions(
   if (!messageIds.length) return actions;
   const rows = db
     .prepare(
-      `SELECT id,message_id,kind,status,expires_at,plan_json FROM assistant_actions
+      `SELECT id,thread_id,message_id,kind,status,expires_at,plan_json FROM assistant_actions
     WHERE project_id=? AND account_id=? AND thread_id=? AND message_id IN (${messageIds.map(() => '?').join(',')})`,
     )
     .all(projectId, user.id, threadId, ...messageIds) as (Saved & {
+    thread_id: string;
     kind: StoredKind;
     message_id: number;
   })[];
@@ -394,13 +402,14 @@ export function threadActions(
 export function listActions(db: DB, projectId: number, user: User, now: number, before?: number) {
   const rows = db
     .prepare(
-      `SELECT a.id,a.message_id,a.kind,a.status,a.expires_at,a.plan_json
+      `SELECT a.id,a.thread_id,a.message_id,a.kind,a.status,a.expires_at,a.plan_json
  FROM assistant_actions a JOIN assistant_threads t
  ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
  WHERE a.project_id=? AND a.account_id=? AND t.role=? AND (? IS NULL OR a.message_id<?)
  ORDER BY a.message_id DESC LIMIT 26`,
     )
     .all(projectId, user.id, user.role, before ?? null, before ?? null) as (Saved & {
+    thread_id: string;
     message_id: number;
     kind: StoredKind;
   })[];
@@ -417,12 +426,14 @@ export function listActions(db: DB, projectId: number, user: User, now: number, 
 export function savedAction(db: DB, projectId: number, user: User, id: string) {
   const row = db
     .prepare(
-      `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json
+      `SELECT a.id,a.thread_id,a.message_id,a.kind,a.status,a.expires_at,a.plan_json
     FROM assistant_actions a JOIN assistant_threads t
       ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
     WHERE a.project_id=? AND a.account_id=? AND t.role=? AND a.id=?`,
     )
-    .get(projectId, user.id, user.role, id) as (Saved & { kind: StoredKind }) | undefined;
+    .get(projectId, user.id, user.role, id) as
+      | (Saved & { thread_id: string; message_id: number; kind: StoredKind })
+      | undefined;
   if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
   return row;
 }

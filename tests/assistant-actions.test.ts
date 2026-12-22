@@ -272,6 +272,8 @@ test('one waiting card per answer, private to its conversation and deleted with 
   assert.equal(body.messages[0].action, null);
   assert.deepEqual(body.messages[1].action, {
     id,
+    expires_at: Date.parse(at) + 15 * 60_000,
+    original: { thread: ids.threadId, before: ids.messageId },
     kind: 'bda',
     status: 'waiting',
     left_out: 0,
@@ -355,7 +357,10 @@ test('Cancel blocks Confirm and expiry starts at exactly fifteen minutes', async
     (await request(f.app).get(expiring.thread).set(f.headers(1)).expect(200)).body.messages[1]
       .action;
   f.advance(899999);
-  assert.equal((await read()).status, 'waiting');
+  const waiting = await read();
+  assert.equal(waiting.status, 'waiting');
+  assert.equal(typeof waiting.expires_at, 'number');
+  assert.deepEqual(waiting.original, { thread: expiring.ids.threadId, before: expiring.ids.messageId });
   f.advance(1);
   assert.equal((await read()).status, 'expired');
   assert.deepEqual((await read()).choices, []);

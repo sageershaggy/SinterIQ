@@ -1,4 +1,4 @@
-import { TipButton } from '../ui/InfoTip';
+import { InfoTip, TipButton } from '../ui/InfoTip';
 import { Search, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -99,16 +99,19 @@ export function ThreadList({
   return (
     <section className="assistant-threads" aria-label="Conversations">
       {threads.length > 0 && (
-        <label className="assistant-threads-search">
-          <Search size={14} aria-hidden="true" />
-          <span className="visually-hidden">Search conversations</span>
-          <input
-            type="search"
-            placeholder="Search conversations"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
+        <div className="assistant-row">
+          <label className="assistant-threads-search">
+            <Search size={14} aria-hidden="true" />
+            <span className="visually-hidden">Search conversations</span>
+            <input
+              type="search"
+              placeholder="Search conversations"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <InfoTip id="assistant.threads" label="About conversations" />
+        </div>
       )}
       {!threads.length && <p className="assistant-threads-empty">No conversations yet.</p>}
       {threads.length > 0 && !shown.length && needle && (
