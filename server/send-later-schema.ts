@@ -1,4 +1,4 @@
-import type { DB } from './database';
+import { hash, type DB } from './database';
 
 const hasColumn = (db: DB, table: string, column: string) =>
   (db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>).some(
@@ -102,6 +102,20 @@ export function eraseScheduledContact(
 ) {
   // Send cards store company IDs, not addresses. Erase the shared copy even
   // if the address has changed or was already cleared.
+  const address = email.trim().toLowerCase() || null;
+  // Erasing one saved person leaves a card alone when it went to someone else still on file.
+  const others =
+    contactId === null
+      ? []
+      : (
+          db
+            .prepare(
+              `SELECT contact_email FROM leads WHERE project_id=? AND id=?
+               UNION SELECT email FROM lead_contacts WHERE project_id=? AND lead_id=? AND id<>?`,
+            )
+            .pluck()
+            .all(projectId, leadId, projectId, leadId, contactId) as string[]
+        ).filter((other) => other.trim() && other.trim().toLowerCase() !== address);
   db.prepare(
     `UPDATE assistant_actions SET status='cancelled',
        settled_at=COALESCE(settled_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -109,9 +123,10 @@ export function eraseScheduledContact(
      WHERE project_id=? AND kind='email_send' AND EXISTS (
        SELECT 1 FROM json_each(assistant_actions.plan_json,'$.rows') AS recipient
        WHERE json_extract(recipient.value,'$.id')=?
+         AND COALESCE(json_extract(recipient.value,'$.mail.recipientHash'),'')
+           NOT IN (SELECT value FROM json_each(?))
      )`,
-  ).run(projectId, leadId);
-  const address = email.trim().toLowerCase() || null;
+  ).run(projectId, leadId, JSON.stringify(others.map((other) => hash(other))));
   if (!address && contactId === null) return;
   db.prepare(
     `UPDATE scheduled_emails SET to_email='',contact_id=NULL,subject='',preview_text='',body='',html='',

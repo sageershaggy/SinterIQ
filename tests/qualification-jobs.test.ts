@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { qualificationStateSql } from '../server/lead-filters';
+import { quickVerdictSql, readQuickSummary } from '../server/quick-decision';
 import { createSignal, updateSignalCompany } from '../server/signals';
 import { costByFeature, qualificationSpendMicros, recordAiUsage, saveAiPriceTable } from '../server/ai-cost';
 import { HttpError, providerFailure } from '../server/validation';
@@ -2173,4 +2175,60 @@ test('verification rechecks the account email, price and project-wide lead IDs a
   saveAiPriceTable(f.db, { [estimate.model]: { in_per_m: 2, out_per_m: 4 } });
   await start().expect(409);
   assert.equal((await f.state(p)).job, null);
+});
+
+test('a score below 70 from the old rules needs a review before Qualified, and a kept company stays out of new jobs', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const lead = await f.lead(p, 'Legacy Valves');
+  await f.qualify(p, lead);
+  const base = '/projects/' + p.id + '/leads/' + lead.id;
+  const set = (reviewed: number) =>
+    f.db.prepare("UPDATE leads SET status='QUALIFIED',score=60,reviewed=? WHERE project_id=? AND id=?").run(reviewed, p.id, lead.id);
+  const move = () => send(f.admin, 'put', base + '/pipeline-status', { status: 'QUALIFIED', from: 'NEW' });
+  const state = () =>
+    f.db.prepare('SELECT ' + qualificationStateSql(f.db.prepare('SELECT * FROM projects WHERE id=?').get(p.id) as Project) + ' FROM leads l WHERE l.id=?').pluck().get(lead.id);
+  set(0);
+  await move().expect(409);
+  assert.equal(state(), 'NEEDS_REVIEW');
+  set(1);
+  assert.equal(state(), 'QUALIFIED');
+  await move().expect(200);
+});
+
+test('a company paused by a provider limit uses one hourly start, not one per attempt', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const member = await f.researcher('patient', [p.id]);
+  const a = await f.lead(p, 'Paused Pumps');
+  await send(f.admin, 'put', limitsPath, { ...defaults, bda_hourly_cap: 1 }).expect(200);
+  f.ai.fail = () => providerFailure('AI analysis', 429, 'rate_limit_exceeded');
+  assert.equal((await f.start(p, { scope: 'ids', lead_ids: [a.id] }, member)).status, 201);
+  assert.equal(await f.jobs.drain(p.id), 'wait');
+  f.ai.fail = undefined;
+  f.db.prepare('UPDATE qualification_jobs SET provider_reset_at=?').run(Date.now() - 1);
+  assert.equal(await f.jobs.drain(p.id), 'finished');
+  const job = (await f.state(p)).job!;
+  assert.equal(job.done, 1, job.stop_reason);
+  assert.equal(f.db.prepare('SELECT COUNT(*) FROM qualification_starts WHERE account_id=?').pluck().get(member.id), 1);
+});
+
+test('a quick decision made under the old floor no longer reads as likely qualified', async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const project = { active_version: 1, revision: 1, trained_revision: 1 } as Project;
+  const read = (score: number) => readQuickSummary('LIKELY_QUALIFIED|' + score + '|1|1', { revision: 1 }, project)?.verdict;
+  assert.equal(read(60), 'UNSURE');
+  assert.equal(read(70), 'LIKELY_QUALIFIED');
+  const p = await f.project();
+  const lead = await f.lead(p, 'Quick Pumps');
+  const verdict = (score: number) =>
+    f.db.prepare(`WITH leads AS (SELECT 1 AS id,1 AS project_id,1 AS revision), lead_quick_decisions AS
+      (SELECT 1 AS lead_id,1 AS project_id,1 AS lead_revision,1 AS training_version,'LIKELY_QUALIFIED' AS verdict,? AS score)
+      SELECT ${quickVerdictSql(project)} FROM leads l`).pluck().get(score);
+  assert.ok(lead.id);
+  assert.equal(verdict(60), 'UNSURE');
+  assert.equal(verdict(70), 'LIKELY_QUALIFIED');
 });

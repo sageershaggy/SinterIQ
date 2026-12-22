@@ -764,7 +764,7 @@ test('current Qualified check offers the existing decision only to a Manager or 
   const calls = mockFetch(t, () => ({ status: 200, body: { stage: 'QUALIFIED' } }));
   const lead = {
     name: 'Acme', stage: 'ASSIGNED', assigned_to: bdaUser.id, contact_locked: true,
-    latest_run_id: 4, runs: [{ id: 4, result: { decision: 'QUALIFIED' } }],
+    latest_run_id: 4, runs: [{ id: 4, result: { decision: 'QUALIFIED', score: 85 } }],
   } as Lead;
   let updated: Lead | undefined;
   const props = {

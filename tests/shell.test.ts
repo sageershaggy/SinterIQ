@@ -234,16 +234,15 @@ test('identical notifications collapse into one row, and reading the row reads t
     });
     assert.equal(lead.status, 201, lead.text);
     const base = `/projects/${project.id}/leads/${lead.body.id}`;
-    // The model's own decision is advisory: this lead is judged on a page it was read from and
-    // meets none of the rules, so the server settles it as Not a target however the model voted.
+    // One of two rules is met, a score of 50, so the server settles it as Needs review.
     // What matters here is four identical notifications becoming one row.
     f.state.decision = 'NEEDS_REVIEW';
     for (let run = 0; run < 4; run++) assert.equal((await f.post(base + '/qualify')).status, 200);
 
     let updates = await feed(f.get);
-    const review = updates.items.filter((item) => item.title.endsWith(': not a target'));
+    const review = updates.items.filter((item) => item.title.endsWith(': needs review'));
     assert.equal(review.length, 1, JSON.stringify(updates.items));
-    assert.equal(review[0].title, 'Alternative Decor Works: not a target');
+    assert.equal(review[0].title, 'Alternative Decor Works: needs review');
     assert.equal(review[0].count, 4);
     assert.equal(review[0].unread, 4);
     assert.equal(review[0].scope, 'lead');
@@ -482,10 +481,8 @@ test('the research log shows each pass, run and review per lead with what was fo
     const analysis = page.entries[2] as QualificationEntry;
     assert.equal(analysis.run_id, run.body.run_id);
     assert.equal(analysis.training_version, 1);
-    // One rule of two met is 50, and a blocker only sends a lead to a person above that: at the
-    // floor the rules that could be checked already failed it, so it settles as Not a target with
-    // the blocker kept on the record below.
-    assert.equal(analysis.decision, 'NOT_A_TARGET');
+    // One rule of two met is 50, which is in the review band.
+    assert.equal(analysis.decision, 'NEEDS_REVIEW');
     assert.equal(analysis.score, run.body.result.score);
     assert.equal(analysis.criteria_total, 2);
     assert.equal(analysis.criteria_met, 1);

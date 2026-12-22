@@ -394,6 +394,15 @@ export async function runSingleCheck<T>(
   }
 }
 
+/** A company paused by a provider limit keeps its place, so its next go must not count again. */
+export function releaseCompanyCheck(db: DB, user: Pick<User, 'role' | 'id'>) {
+  if (user.role !== 'researcher') return;
+  db.prepare(
+    `DELETE FROM qualification_starts WHERE rowid=(
+      SELECT rowid FROM qualification_starts WHERE account_id=? ORDER BY started_at DESC,rowid DESC LIMIT 1)`,
+  ).run(user.id);
+}
+
 export function reserveCompanyCheck(db: DB, user: Pick<User, 'role' | 'id'>) {
   if (user.role !== 'researcher') return;
   db.transaction(() => {

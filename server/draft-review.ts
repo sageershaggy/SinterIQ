@@ -38,6 +38,7 @@ export function recipientDetails(recipients: Recipient[]) {
         person.contact_email.trim().toLowerCase(),
         person.contact_name,
         person.contact_role,
+        person.live,
       ]),
     ),
   );
@@ -85,6 +86,9 @@ export function snapshot(doc: Message, resolved?: Recipient | Recipient[]): stri
         ? [['name', recipient.contact_name]]
         : []),
       ...(recipient && fields.includes('contact_role') ? [['role', recipient.contact_role]] : []),
+      ...Object.entries(recipient?.live ?? {}).filter(([field]) =>
+        (fields as string[]).includes(field),
+      ),
     ]),
   );
 }

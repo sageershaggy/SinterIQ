@@ -143,8 +143,10 @@ export function staleSql(project: Project) {
   );
 }
 
-// Mirror fitVerdict for older checks without rewriting a run, review or stage.
+// Mirror fitVerdict for older checks without rewriting a run, review or stage. A person's
+// review stands whatever the score.
 export const fitVerdictSql = `(CASE
+  WHEN l.reviewed=1 THEN l.status
   WHEN l.status='QUALIFIED' AND l.score<${nextStepBands.review} THEN 'NOT_A_TARGET'
   WHEN l.status='QUALIFIED' AND l.score<${nextStepBands.email} THEN 'NEEDS_REVIEW'
   ELSE l.status END)`;

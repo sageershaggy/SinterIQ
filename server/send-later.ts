@@ -842,6 +842,7 @@ export function createSendLater(options: {
           brand,
           config.copy_to,
           config.reply_to,
+          ...(config.signatureDesign ? [config.signatureDesign] : []),
         ]),
       ),
     };

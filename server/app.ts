@@ -103,6 +103,7 @@ import {
   requireQualificationPrice,
   budgetedQualification,
   requireActiveProject,
+  releaseCompanyCheck,
   reserveCompanyCheck,
   runSingleCheck,
 } from './qualification-limits';
@@ -2899,7 +2900,12 @@ export function createApp(options: {
       const guarded = guardGeneration(db, budgetedQualification(db, project.id, tracedAi, pricing));
       usage = qualificationUsage(db, guarded, config, project.id, before.id, actor);
       if (starter) reserveCompanyCheck(db, starter);
-      return runCheck(config, usage);
+      try {
+        return await runCheck(config, usage);
+      } catch (error) {
+        if (starter && error instanceof ProviderBusy) releaseCompanyCheck(db, starter);
+        throw error;
+      }
     }).catch((error) => {
       // The pool can abandon a call that never returns. Keep usage from earlier
       // calls immediately. Late reports are counted separately after settlement.

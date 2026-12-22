@@ -1214,13 +1214,14 @@ test('12. Stage safety: Contacted/Qualified company requalified as NOT_A_TARGET 
     assert.equal(byId.get(qualifiedLead.id)?.result_changed_after_retraining, true);
     assert.equal(byId.get(newLead.id)?.result_changed_after_retraining, false);
 
-    // Resolving via human review clears the flag while keeping stage Contacted.
-    const reviewRes = await f.admin('post', `/projects/${p.id}/leads/${contactedLead.id}/review`, {
-      run_id: contactedAfter.body.latest_run_id,
-      decision: 'QUALIFIED',
-      notes: 'Already in active conversation with purchasing team; keeping as qualified.',
-    });
-    assert.equal(reviewRes.status, 200, reviewRes.text);
+    // Resolving the outreach hold clears the flag while keeping stage Contacted.
+    const kept = await f.admin(
+      'post',
+      `/projects/${p.id}/leads/${contactedLead.id}/outreach-hold`,
+      { run_id: contactedAfter.body.latest_run_id, action: 'keep' },
+    );
+    assert.equal(kept.status, 200, kept.text);
+    const reviewRes = await f.admin('get', `/projects/${p.id}/leads/${contactedLead.id}`);
     assert.equal(reviewRes.body.stage, 'CONTACTED');
     assert.equal(reviewRes.body.result_changed_after_retraining, false);
   } finally {

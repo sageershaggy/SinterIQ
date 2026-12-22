@@ -1548,3 +1548,31 @@ test('release: an outreach hold stops an email to several people and one confirm
   await fx.bda('post', email + '/schedule', several).expect(201);
   assert.equal(rows(), 1);
 });
+
+test('review: approved AI mail stops when the qualification reasons it quotes change', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  const { email, doc: base, lead } = await pickedRecipient(fx, 'Reason Works', 'buyer@reason.example');
+  const doc = { ...base, html: '<p>Hello, we noticed this: {{why_qualified}}</p>' };
+  fx.db.prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?').run(fx.proj.id);
+  fx.db.prepare("INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) SELECT id,1,revision,'{}',created_at,'Test' FROM projects WHERE id=?").run(fx.proj.id);
+  const run = fx.db.prepare("INSERT INTO qualification_runs(project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) SELECT project_id,id,1,revision,'{}','[]','test','test',?,'Test' FROM leads WHERE id=?")
+    .run(new Date(fx.getNow()).toISOString(), lead.id).lastInsertRowid;
+  fx.db.prepare("UPDATE leads SET status='QUALIFIED',score=90,latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?").run(run, lead.id);
+  const reasons = (text: string) =>
+    fx.db.prepare('UPDATE qualification_runs SET result_json=? WHERE id=?').run(JSON.stringify({
+      decision: 'QUALIFIED', score: 90, confidence: 90, summary: text, gaps: [], next_steps: [], exclusions: [],
+      criteria: [{ criterion: 'Makes parts', outcome: 'MET', evidence: text, source_ids: ['S1'] }],
+      outreach: { why_qualified: text },
+    }), run);
+  reasons('You press carbide parts.');
+  await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  await approve(fx, email, 1, 200);
+  await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due, clear_draft: true }).expect(201);
+  reasons('You closed your main plant.');
+  await fx.sendLater.tick(due);
+  assert.equal(fx.sent.length, 0);
+  assert.equal((await fx.bda('get', email + '/draft').expect(200)).body.saved.ai_unapproved, true);
+});
