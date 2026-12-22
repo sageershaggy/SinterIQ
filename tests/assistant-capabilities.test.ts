@@ -323,6 +323,15 @@ test('a hand-off note stays whole and private after words typed earlier', () => 
   const text = 'My words\nGive company 2 to Sales with this note: Call Ted.\nNote: no email';
   assert.equal(noteValue(text, '[comment]'), 'Call Ted.\nNote: no email');
   assert.equal(intentText(text), 'My words\nGive company 2 to Sales with this note: [comment]');
+  const later = '\nGive company 2 to Sales with this note: Ask about samples';
+  assert.equal(
+    intentText('Add a comment on company 2: Secret one.' + later),
+    'Add a comment on company 2: [comment]',
+  );
+  assert.equal(
+    intentText('Log a call for company 2. Notes: Secret two.' + later),
+    'Log a call for company 2. Notes: [call note]',
+  );
 });
 
 test('lines that cannot work for the open company are left out', (t) => {

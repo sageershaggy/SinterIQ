@@ -29,16 +29,19 @@ const fields = [
 ];
 
 function field(text: string) {
-  for (const { alias, pattern } of fields) {
+  const found = fields.flatMap(({ alias, pattern }) => {
     const tail = pattern.exec(text)?.[1];
-    if (!tail) continue;
+    if (!tail) return [];
     // A second explicit command following a task is outside the title.
     const value =
       alias === '[task title]'
         ? tail.split(/,\s+(?=(?:mark|complete|reopen|delete) task \d+\b)/i, 1)[0]
         : tail;
-    return { alias, value, start: text.length - tail.length };
-  }
+    return [{ alias, value, start: text.length - tail.length }];
+  });
+  // Notes run to the end of the message, so the earliest one hides every later one too.
+  const notes = found.filter((f) => f.alias !== '[task title]');
+  return notes.length ? notes.reduce((a, b) => (b.start < a.start ? b : a)) : found[0];
 }
 
 export function cardValue(text: string, value: string, alias: string) {
