@@ -63,6 +63,21 @@ test('"What can I do?" answers from the catalogue without any AI call, the same 
   assert.equal(f.inputs.length, 0);
 });
 
+test('Companies list chat shows list starters', async (t) => {
+  const f = toolFixture(t);
+  const list = await f.send('What can I do?', [], 1, null).expect(200);
+  assert.match(list.body.message.content, /Which companies are qualified\?/);
+  assert.doesNotMatch(list.body.message.content, /What should I do first today\?/);
+});
+
+test('only Sales sees the take hand-off action', async (t) => {
+  const f = toolFixture(t);
+  for (const user of [1, 2, 3]) {
+    const { body } = await f.send('What can I do?', [], user, 1).expect(200);
+    assert.equal(body.message.content.includes('Take a company waiting for Sales'), user === 3);
+  }
+});
+
 test('the capability answer follows role, page and switches', async (t) => {
   const f = toolFixture(t);
   const sales = (await f.send('What can I do?', [], 3, 1)).body.message.content as string;
@@ -77,7 +92,8 @@ test('the capability answer follows role, page and switches', async (t) => {
   assert.doesNotMatch(bda, /Book a Sales call/);
 
   // No open company: no company starters or company-only features.
-  const home = (await f.send('What can I do?', [], 1, null)).body.message.content as string;
+  const home = (await f.send('What can I do?', [], 1, null)
+    .send({ context: { view: 'today', company_id: null } })).body.message.content as string;
   assert.doesNotMatch(home, /What is next for this company\?/);
   assert.doesNotMatch(home, /Prepare me for this call/);
   assert.match(home, /What should I do first today\?/);

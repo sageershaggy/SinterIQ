@@ -25,7 +25,14 @@ import type { DB, Secrets } from '../database';
 import { isInHouse } from '../funding';
 import { canReach } from '../lead-query';
 import { candidatesFor, type Viewer } from './candidates';
-import { recordVersion } from './queue';
+import { readDailyLimit, recordVersion, reserveRanking } from './queue';
+
+// Commit both counters before dispatch. An interrupted or ambiguous call still counts.
+function reserveDaily(db: DB, projectId: number, now: number) {
+  const day = new Date(now).toISOString().slice(0, 10);
+  if (!reserveRanking(db, projectId, day, readDailyLimit(db, projectId)))
+    throw new AiUnavailable('not_allowed');
+}
 
 /** One engine call: system text and a JSON input in, parsed JSON out. */
 export interface NbaEngine {
@@ -72,7 +79,12 @@ export function resolveNbaEngine(
     if (!assistantReady(db, config, projectId).ready) return null;
     const budgetProject = assistantBudgetProject(db, projectId);
     if (budgetProject === null) return null;
-    const send = meteredGenerate(db, generate, {
+    // The monthly reservation and dispatch guards must pass before consuming a daily slot.
+    const dispatch: Generate = (...args) => {
+      reserveDaily(db, projectId, clock());
+      return generate(...args);
+    };
+    const send = meteredGenerate(db, dispatch, {
       op: 'assistant',
       task: 'assistant',
       feature: 'other',
@@ -98,6 +110,7 @@ export function resolveNbaEngine(
           return await send(config, system, input, {
             op: 'assistant',
             temperature: 0,
+            maxOutputTokens: NBA_MAX_OUTPUT_TOKENS,
             onUsage: (u) => {
               used = (used ?? 0) + u.input_tokens + u.output_tokens;
             },
@@ -195,6 +208,8 @@ export async function rankFor(
   const engine = deps.engine(project.id);
   if (!engine || !candidates.length) return null;
   try {
+    // Only client engines have a separate monthly admission step inside send.
+    if (engine.kind === 'agy') reserveDaily(deps.db, project.id, deps.clock());
     return parseRanking(
       await engine.send(NBA_SYSTEM, engineInput(viewer, record, candidates)),
       candidates,

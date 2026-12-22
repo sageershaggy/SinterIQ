@@ -365,6 +365,19 @@ test('a read-only question cannot plant a valid unrequested card for a later yes
   assert.equal((await f.say('yes', [[next]])).action, null);
 });
 
+test('task ordinals accept only the selected task ref', async (t) => {
+  const f = chat(t);
+  f.db.exec(
+    "INSERT INTO tasks(id,project_id,owner_id,title,created_by_id,created_by,created_at,updated_at) VALUES(91,1,1,'Private task',1,'Manager','now','now'),(92,1,1,'Another task',1,'Manager','now','now')",
+  );
+  for (const index of [1, 0]) {
+    await f.say('List my tasks', [[call('tasks', { action: 'my_tasks' })]]);
+    const task_ref = f.results()[0].tasks[index].ref;
+    const m = await f.say('Complete the first one', [[call('propose_task_done', { task_ref })]]);
+    assert.equal(m.action?.kind, index === 0 ? 'task_done' : undefined);
+  }
+});
+
 test('task and campaign ordinals bind to private server result rows, without task titles in the prompt', async (t) => {
   const f = chat(t);
   f.db.exec(
@@ -457,6 +470,16 @@ test('expired renewal uses the original thread and fresh estimate, with explicit
   assert.equal(next.action.status, 'waiting');
   assert.notEqual(next.action.id, m.action.id);
   assert.ok(next.action.company.tokens > 0);
+});
+
+test('completed turn retries cannot cross threads', async (t) => {
+  const f = chat(t);
+  const extra = { client_turn_id: 'turn-test-002' };
+  const first = await f.say('Question one', [], extra);
+  assert.equal((await f.say('Question one', [], extra)).id, first.id);
+  await f.say('Question two', [], { thread_id: null });
+  await f.post('Question one', [], extra).expect(409);
+  assert.equal(f.inputs.length, 0);
 });
 
 test('a failed engine turn retains its question before dispatch and retries once on the same thread', async (t) => {

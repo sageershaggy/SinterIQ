@@ -1,7 +1,7 @@
 import type { Viewer } from './candidates';
 import { candidatesFor } from './candidates';
 import { getProject } from '../lead-query';
-import { nextBatch, readDailyLimit, recordVersion, reserveRanking } from './queue';
+import { nextBatch, recordVersion } from './queue';
 import { accessKey, rankFor, saveRanking, type NbaDeps } from './rank';
 
 export const NBA_INTERVAL_MS = 120_000;
@@ -71,8 +71,6 @@ export async function rankRecord(deps: NbaDeps, projectId: number, leadId: numbe
     }
     // One candidate needs no ordering.
     if (candidates.length < 2) continue;
-    const day = new Date(clock()).toISOString().slice(0, 10);
-    if (!reserveRanking(db, projectId, day, readDailyLimit(db, projectId))) break;
     const ranking = await rankFor(deps, project, viewer, record, candidates);
     if (!ranking || !db.open) continue;
     // And again before saving: the account, role, membership or ownership may have changed.

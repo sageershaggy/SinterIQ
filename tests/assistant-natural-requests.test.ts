@@ -28,6 +28,21 @@ function fixture(t: TestContext) {
   return db;
 }
 
+test('call prep matches the full name and refuses ambiguous companies', (t) => {
+  const db = fixture(t);
+  db.exec(
+    "UPDATE leads SET name=CASE id WHEN 1 THEN 'Acme' ELSE 'Acme, Inc.' END WHERE project_id=1",
+  );
+  const prep = (name: string) => briefRequest(db, 1, 'Call prep for ' + name, 1);
+  assert.equal(prep('Acme, Inc.')?.id, 2);
+  assert.equal(prep('Acme')?.id, 1);
+  assert.throws(() => prep('Acme, Unknown'), /one company/i);
+  db.exec("UPDATE leads SET name='Acme, Inc' WHERE project_id=1 AND id=1");
+  assert.equal(prep('Acme, Inc.')?.id, 2);
+  db.exec("UPDATE leads SET name='Acme, Inc.' WHERE project_id=1 AND id=1");
+  assert.throws(() => prep('Acme, Inc.'), /Which company/i);
+});
+
 test('call brief: natural production phrasings reach the prepare-call brief', (t) => {
   const db = fixture(t);
   for (const text of [

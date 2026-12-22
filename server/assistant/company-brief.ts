@@ -4,7 +4,7 @@ import { HttpError } from '../validation';
 import type { BriefKind, companySources, Fact } from './company-sources';
 
 // Natural wordings seen in use: "prepare me for a sales call too", "help me for a pre sales call",
-// "call prep for Acme". Words after a comma are a typo or an aside, not a company name.
+// "call prep for Acme". A comma can be part of a company name.
 const callKind = '(?:(?:upcoming|next|booked|sales|pre[- ]?sales|discovery|intro|first|follow[- ]?up)\\s+)*';
 const callBrief = new RegExp(
   '^(?:(?:help me\\s+)?(?:prepare|prep|get ready)(?:\\s+me)?(?:\\s+for)?|help me(?:\\s+for)?)\\s+' +
@@ -22,27 +22,37 @@ const callPrep = new RegExp(
 export function briefRequest(db: DB, projectId: number, text: string, hint: number | null) {
   const request = text
     .trim()
-    .replace(/[.?!]+$/, '')
+    .replace(/[?!]+$/, '')
     .replace(/^(?:please |(?:can|could) (?:you|yo|u) )/i, '');
-  const spoken = request
-    .replace(/\s*,.*$/s, '')
-    .replace(/[.?!]+$/, '')
-    .replace(/(?:\s+(?:too|also|please|now|for me))+$/i, '')
-    .trim();
-  const call = callBrief.exec(spoken) ?? callPrep.exec(spoken);
-  const why = /^why (?:should (?:we|I) )?(?:contact|reach out to) (.+) now$/i.exec(request);
+  const spoken = request.replace(/\.+$/, '');
+  const parseCall = (s: string) => callBrief.exec(s) ?? callPrep.exec(s);
+  const suffix = /(?:\s+(?:too|also|please|now|for me))+$/i;
+  // Ignore a trailing aside only on an unnamed request such as "sales call, prep".
+  let call = parseCall(request);
+  if (!call) {
+    const unnamed = parseCall(spoken.split(',', 1)[0].trim().replace(suffix, ''));
+    if (!unnamed?.[1]) call = unnamed;
+  }
+  const why = /^why (?:should (?:we|I) )?(?:contact|reach out to) (.+) now$/i.exec(spoken);
   if (!call && !why) return null;
   const kind: BriefKind = call ? 'prepare-call' : 'why-now';
-  const target = call?.[1] ?? why?.[1];
+  const target = (call?.[1] ?? why?.[1])?.trim();
   let id = hint;
-  if (target && !/^(?:this (?:company|lead)|them)$/i.test(target)) {
-    const matches = db
+  if (target && !/^(?:this (?:company|lead)|them)\.?$/i.test(target)) {
+    const lookup = db
       .prepare(
         'SELECT id FROM leads WHERE project_id=? AND name=? COLLATE NOCASE AND archived_at IS NULL LIMIT 2',
       )
-      .pluck()
-      .all(projectId, target.trim());
-    if (matches.length !== 1) throw new HttpError(400, 'Open one company and ask again.');
+      .pluck();
+    let matches = lookup.all(projectId, target);
+    if (!matches.length && call) {
+      const plain = target.replace(/\.+$/, '');
+      if (plain !== target) matches = lookup.all(projectId, plain);
+      if (!matches.length && suffix.test(plain))
+        matches = lookup.all(projectId, plain.replace(suffix, ''));
+    }
+    if (matches.length !== 1)
+      throw new HttpError(400, 'Which company do you mean? Open one company and ask again.');
     id = Number(matches[0]);
   }
   if (!id) throw new HttpError(400, 'Open a company and ask again.');

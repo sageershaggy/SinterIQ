@@ -164,7 +164,11 @@ export function createTurns(deps: AssistantDeps) {
     let pendingId: number | undefined;
     if (client_turn_id) {
       const saved = savedTurn(projectId, access().user, client_turn_id);
-      if (saved) return saved;
+      if (saved) {
+        if (requested && requested !== saved.thread_id)
+          throw new HttpError(409, 'The request changed.');
+        return saved;
+      }
       const pending = db
         .prepare(
           `SELECT t.thread_id,m.id,m.content,m.config_key,t.pending_json FROM assistant_turns t JOIN assistant_messages m
@@ -226,14 +230,20 @@ export function createTurns(deps: AssistantDeps) {
       const coachCtx = { db, ...access(), clock };
       const activePractice = activePracticeTurn(coachCtx, text, hint, thread_id, key);
       const ordinary = !!(choiceAnswerInput || resolved.restricted || resolved.rows);
-      const email = activePractice || ordinary ? null : emailRequest(db, projectId, text, hint);
+      // Draft instructions can contain ordinals. Only typed requests can start email help.
+      const email =
+        activePractice || choiceAnswerInput || retry_action_id
+          ? null
+          : emailRequest(db, projectId, input, context.company_id);
       const brief =
         activePractice || ordinary || email ? null : briefRequest(db, projectId, text, hint);
       const company =
         activePractice || ordinary || email || brief ? null : companyQuestion(coachCtx, text);
       const coach =
         activePractice ??
-        (ordinary || email || brief || company ? null : coachTurn(coachCtx, text, hint, key));
+        (ordinary || email || brief || company
+          ? null
+          : coachTurn(coachCtx, text, hint, key, context.view));
       const companyId = company
         ? company.id
         : (email?.id ??
@@ -487,7 +497,7 @@ export function createTurns(deps: AssistantDeps) {
             const ctx = { db, ...access(), clock };
             const fresh = activePractice
               ? activePracticeTurn(ctx, text, hint, thread_id, key)
-              : coachTurn(ctx, text, hint, key);
+              : coachTurn(ctx, text, hint, key, context.view);
             if (
               !fresh?.input ||
               fresh.skill !== coach.skill ||
