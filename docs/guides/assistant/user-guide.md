@@ -59,6 +59,8 @@ Inside the **Assistant** panel are three parts:
 | Team workload | Yes | No | No |
 | **Create task** / **Complete task** | Create for yourself, complete any open project task | Own tasks | Own tasks |
 | **Update company details**, **Pause sequence** / **Resume sequence** | Yes | Yes | No |
+| **Create sequence draft** / **Create campaign draft** | Yes | No | No |
+| **Schedule email** with project sending enabled | Yes | Companies you own | No |
 | **Confirm** action cards & **Proposed changes** | All allowed actions (assign up to 50, reopen `Not a fit`, campaign status, and more) | Own allowed actions (log call, next step, stage, give to Sales, enroll sequence) | Own allowed actions (log call, next step, move to `Proposal`, set `Later`) |
 | **Email help** (drafts & reply triage) | All drafts + triage | All drafts + triage | Prepared video reply + triage |
 | **Prepare for this call** brief | Yes | Yes | Yes |
@@ -100,6 +102,24 @@ Ask directly in your message. A question about a task or an instruction in a rec
 | “Resume sequence 4 for company 12.” | **Resume sequence** shows `Paused → Queued` for that company alone. |
 
 Each reply can hold **one card**. Choose **Confirm** to apply it or **Cancel** to leave things alone. Ask separately for the next change. For a group action such as assignment, explicitly ask for several companies and select up to **50**. IMT checks each assignment again at Confirm. If another person took a company, look for **Skipped** and the reason beside it. The remaining eligible rows still go through.
+
+### Create a sequence draft (Manager)
+
+Try “Make a 3-step sequence for distributors: intro, case study after 4 days, call after 7.” Check the name, audience, and each step's channel, wait and instructions. **Uses AI** means **Confirm** asks AI to write the emails and saves a draft. Choose **Open draft** to review the wording and timing in the editor. Starting the sequence is a separate step.
+
+Changing the timing of a live sequence creates a draft copy. The original keeps running unchanged. Neither kind of draft offers **Undo**.
+
+### Create a campaign draft (Manager)
+
+Try “Create a campaign called Spring seals Germany.” You can include a lane from your workspace. Check the name, type, lane, channel, brand and service on the card. **Confirm** saves the campaign as a draft. Choose **Open draft** to continue in the editor. You still need to add companies and start the campaign separately. There’s no **Undo** for creating a draft.
+
+### Schedule an email (Manager or BDA)
+
+**Allow sending from Ask IMT** starts **off** for each project. A Manager can turn it on under **Settings → Assistant → Assistant tools** after choosing the project. Turning it off also blocks confirmation of open send cards.
+
+Open a qualified company with a saved email address. As a BDA, choose one you own. Try “Send this company this email: subject ‘Seal kits’ body ‘May I send you a short overview of our new seal kits?’” Check **To**, **From**, **Brand**, the subject, full message, **Sender footer** and **Earliest send** in the recipient’s time zone. For writing help alone, ask “Draft a first email” and choose **Confirm and open composer**.
+
+**Confirm and schedule** puts the email in **Outbox** for a working time at least 10 minutes after you confirm. Check **Send time** on the completed card. **Undo** cancels the unchanged, queued email for 10 minutes from confirmation, even if delivery is scheduled much later. Once the email has gone out, IMT can’t recall it.
 
 ### Undo a change
 

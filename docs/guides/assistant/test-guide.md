@@ -237,3 +237,31 @@ Chat replies vary. Check the exact labels below. For lookups, have a Manager ope
 | 120 | Manager | Seed events 179 and 181 days old. Run retention cleanup and load older entries. Add five refusals for one person and three daily limit hits for another within an hour. | **Assistant activity** retains the 179-day entry and drops the 181-day entry. The project alert lists both people with their counts, including `5 refusals` for the first. | | |
 | 121 | Manager, BDA & Sales | Open a task card, then have a Manager archive the project. Reopen the project and retry the pending Confirm request. | **Assistant** is hidden. The request returns HTTP 409 with `This project is archived. Restore it first.` No task is created. | | |
 | 122 | Manager, BDA & Sales | As BDA and Sales, check for Manager controls. As Manager, open a task card, start **View as** for each member in turn, open **Assistant**, and retry the pending Confirm request. | Members cannot manage **Assistant tools** or **Assistant activity**. In **View as**, chat shows `Chat is unavailable while viewing as someone else.` Confirm returns HTTP 403 with `Read-only while viewing as someone else.` No task is created. | | |
+
+## Sequence drafts, campaign drafts and scheduled email (checks 123–134)
+
+Use a fresh test project with chat and tools enabled. Give the BDA a qualified company with a fictional email address and a matching brand mailbox. Use a test clock and a fake mail transport that captures messages locally. Keep real delivery disabled. Start a new chat for each request.
+
+### Drafts
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 123 | Manager | Ask “Make a 3-step sequence for distributors: intro, case study after 4 days, call after 7.” Check **Sequences** before clicking **Confirm**, then choose **Open draft**. | **Create sequence draft** shows **Uses AI**, the audience and three steps. The introduction starts immediately, the case study follows after 4 days and the call follows after another 7. **Confirm** generates the emails and saves one draft. The editor opens with those steps. No activation, enrollment or **Undo**. | | |
+| 124 | Manager & BDA | Ask “What sequences do we have?” As BDA, also repeat the creation request from check 123. | The lookup produces no change card. The BDA gets no **Create sequence draft** card. No sequence changes. | | |
+| 125 | Manager | For a live test sequence with at least two steps, ask “Change step 2 of sequence 4 to 5 days.” Substitute its number. Confirm and open the draft. | The card names the source. The draft copy retains the original content and changes only the requested wait. The live sequence is unchanged. | | |
+| 126 | BDA | Before creating the campaign, ask “Create a campaign called Spring seals Germany.” | No **Create campaign draft** card. The campaign list stays unchanged. | | |
+| 127 | Manager | Repeat check 126. Check the name, type, lane, channel, brand and service. Click **Cancel**, ask again, click **Confirm** and choose **Open draft**. | Cancel leaves the list unchanged. Confirm creates one **Draft** in the editor with the displayed settings and no companies. Nothing starts. No **Undo**. | | |
+
+### Sending and Undo
+
+Use the same request for each send check unless the steps say otherwise. Open the test company and ask “Send this company this email: subject ‘Seal kits’ body ‘May I send you a short overview of our new seal kits?’”
+
+| # | Role | Steps | Expected result | Result | Notes |
+|---|---|---|---|---|---|
+| 128 | Manager & BDA | As Manager, choose the project in **Settings → Assistant → Assistant tools**. Check **Allow sending from Ask IMT** before changing anything. Try the send request in both accounts. | The switch starts off. Only the Manager can change it. Neither account gets a card or a new **Outbox** entry. | | |
+| 129 | Manager & BDA | As Manager, turn the switch on. As BDA, request the email. Turn the switch off before the BDA clicks **Confirm and schedule**. Turn it back on after the check. | The BDA gets **Schedule email** while enabled. Confirm after switch-off returns HTTP 403 with `Sending from Ask IMT is switched off for this project.` Nothing is queued. | | |
+| 130 | Manager & BDA | With sending on, ask “Draft an email to this company.” Then ask “Draft a first email” and select **Confirm and open composer**. | Neither request offers **Confirm and schedule**. The first-email draft opens for editing. **Outbox** stays unchanged. | | |
+| 131 | Manager & BDA | Request the email. Check **To**, **From**, **Brand**, **Sender footer**, subject, full body and **Earliest send**. Wait two minutes before clicking **Confirm and schedule**. Check **Send time** and **Outbox**, then click **Undo** within 10 minutes of confirmation. | Nothing queues before confirmation. One email is scheduled in recipient working hours at least 10 minutes after confirmation. **Undo** shows **Undone** and cancels the queued email. Advancing past delivery leaves the fake transport empty. | | |
+| 132 | BDA | Request the email again. Record an opt-out for the recipient before confirming, then try **Confirm and schedule**. Restore the test fixture afterwards. | Confirmation is refused. No email is queued or delivered. | | |
+| 133 | Manager | Confirm just before the recipient’s working day ends so delivery moves to the next working day. Advance 10 minutes and retry the original Undo request while the email is still queued. Cancel it in **Outbox** afterwards. | **Undo** expires 10 minutes after confirmation. The request returns HTTP 409 with `The record changed or the ten-minute Undo period ended.` The queued email remains until cancelled. | | |
+| 134 | Manager | Confirm a fresh send. Advance to **Send time** and run the scheduler against the fake transport. Once **Outbox** shows **Sent**, issue `POST /api/projects/<projectId>/assistant/actions/<id>/undo` as the sender. Turn the switch off afterwards. | The fake transport captured exactly one email. Undo returns HTTP 409 with `This email has already been sent.` The entry stays **Sent**. | | |
