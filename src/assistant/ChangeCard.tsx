@@ -245,7 +245,9 @@ export function ChangeCard({ action, base, onChanged }: Props) {
               ? 'Done'
               : current.status === 'expired'
                 ? 'Expired'
-                : 'Cancelled'}
+                : current.status === 'failed'
+                  ? 'Failed'
+                  : 'Cancelled'}
       </p>
       <Suspense fallback={<p>Opening composer...</p>}>
         {lead && r.kind === 'draft' && (

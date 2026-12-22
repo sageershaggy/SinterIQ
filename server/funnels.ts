@@ -2,15 +2,14 @@ import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import { projectConfig } from './ai-task-config';
 import { providerKit, screenDraftInput } from './email-projection';
 import { approvedTemplate } from './template-access';
-import type { Express } from 'express';
-import { rateLimit } from 'express-rate-limit';
+import type { Express, Response } from 'express';
 import { redactResult } from './assistant/redact';
 import { createCompanyImage } from './company-image';
 import { notifyLead } from './workspace';
 import { z } from 'zod';
 import { type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
-import { audit, now, type DB, type Secrets } from './database';
+import { audit, hash, now, type DB, type Secrets } from './database';
 import { assertStageOpen, stageOpen } from './gate';
 import { lockedStages, type Stage } from '../shared/stages';
 import { advanceStage, currentStage, stageSql } from './stages';
@@ -1435,32 +1434,53 @@ export function createFunnels(options: {
 
   function install(app: Express) {
     const base = '/api/projects/:projectId/funnels';
-    const aiLimit = rateLimit({
-      windowMs: 15 * 60_000,
-      limit: 20,
-      keyGenerator: (req) => String(req.user.id),
-      standardHeaders: 'draft-8',
-      legacyHeaders: false,
-      message: { error: 'AI sequence generation limit reached. Please retry in 15 minutes.' },
-    });
+    // The editor and every Assistant batch draw from the same per-account window.
+    type GenerationSource = { response: Response } | { emailBriefs: string[]; onAdmitted?: () => void };
+    const generations = new Map<number, { count: number; resetAt: number }>();
+    function reserveGeneration(userId: number, source: GenerationSource) {
+      const limit = 20;
+      const minutes = 15;
+      const nowMs = clock();
+      let window = generations.get(userId);
+      if (!window || nowMs >= window.resetAt) {
+        window = { count: 0, resetAt: nowMs + minutes * 60_000 };
+        generations.set(userId, window);
+      }
+      // Preserve the editor route's draft-8 headers, including Retry-After on refusal.
+      if ('response' in source) {
+        const res = source.response;
+        const reset = Math.ceil((window.resetAt - nowMs) / 1000);
+        const name = `"${limit}-in-${minutes}min"`;
+        const key = Buffer.from(hash(String(userId)).slice(0, 12)).toString('base64');
+        res.append('RateLimit', `${name}; r=${Math.max(0, limit - window.count - 1)}; t=${reset}`);
+        res.append('RateLimit-Policy', `${name}; q=${limit}; w=${minutes * 60}; pk=:${key}:`);
+        if (window.count >= limit) res.set('Retry-After', String(reset));
+      }
+      if (window.count >= limit)
+        throw new HttpError(429, 'AI sequence generation limit reached. Please retry in 15 minutes.');
+      if ('emailBriefs' in source) source.onAdmitted?.();
+      window.count++;
+    }
     // Resolve membership before role checks so inaccessible projects always return 404.
     app.use(base, (req, _res, next) => {
       getProject(db, positiveId(req.params.projectId), req.user);
       next();
     });
-    app.post(base + '/generate', adminOnly, aiLimit, async (req, res) => {
+    app.post(base + '/generate', adminOnly, async (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
-      res.json(await generateFunnelDraft(p, req.user, req.body));
+      res.json(await generateFunnelDraft(p, req.user, req.body, { response: res }));
     });
     async function generateFunnelDraft(
       p: Project,
       user: User,
       body: unknown,
-      emailBriefs?: string[],
+      source: GenerationSource,
     ) {
       if (!generate)
         throw new HttpError(501, 'AI sequence generation is not enabled on this server.');
       const input = generateFunnelInputSchema.parse(body ?? {});
+      reserveGeneration(user.id, source);
+      const emailBriefs = 'emailBriefs' in source ? source.emailBriefs : undefined;
 
       // Read published rubric snapshot if available, falling back to project.rubric.
       let rubric = p.rubric;

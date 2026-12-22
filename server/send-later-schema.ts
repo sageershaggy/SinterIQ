@@ -91,6 +91,17 @@ export function installSendLaterSchema(db: DB) {
 
 // Retain delivery history and suppression, but remove scheduled copies of erased data.
 export function eraseScheduledContact(db: DB, projectId: number, leadId: number, email: string) {
+  // Send cards store company IDs, not addresses. Erase the shared copy even
+  // if the address has changed or was already cleared.
+  db.prepare(
+    `UPDATE assistant_actions SET status='cancelled',
+       settled_at=COALESCE(settled_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+       plan_json=json_set(plan_json,'$.request.subject','','$.request.body','')
+     WHERE project_id=? AND kind='email_send' AND EXISTS (
+       SELECT 1 FROM json_each(assistant_actions.plan_json,'$.rows') AS recipient
+       WHERE json_extract(recipient.value,'$.id')=?
+     )`,
+  ).run(projectId, leadId);
   if (!email.trim()) return;
   db.prepare(
     `UPDATE scheduled_emails SET to_email='',subject='',preview_text='',body='',html='',

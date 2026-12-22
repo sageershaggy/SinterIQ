@@ -1,11 +1,93 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import request from 'supertest';
 import { at, call, toolFixture } from './assistant-tool-fixture';
 
 const step = { channel: 'email', wait_days: 0, brief: 'Introduce pumps' };
 const draft = (steps = [step], based_on_sequence_id?: number) =>
   call('propose_sequence_draft', { name: 'New pumps', steps, based_on_sequence_id });
 const text = 'Create a new sequence for pumps';
+test('assistant drafts and the generate route share one limit', async (t) => {
+  let calls = 0;
+  const f = toolFixture(t, async (_, __, input) => {
+    calls++;
+    const count = (input as { request: { step_count: number } }).request.step_count;
+    return {
+      name: 'Pumps',
+      steps: Array(count).fill({ subject: 'Pumps', html: '<p>Could we discuss pumps?</p>' }),
+    };
+  });
+  const generate = () =>
+    request(f.app)
+      .post('/api/projects/2/funnels/generate')
+      .set(f.headers(1))
+      .send({ step_count: 1, include_ab_test: false });
+  const steps = [step, ...Array(4).fill({ ...step, wait_days: 1 })];
+  const card = (await f.send(text, [[draft(steps)]])).body.message.action;
+  for (let i = 0; i < 18; i++) await generate().expect(200);
+  await f.settle(card.id, 1).expect(200);
+  assert.equal(calls, 20);
+  const error = 'AI sequence generation limit reached. Please retry in 15 minutes.';
+  await generate().expect('Retry-After', '900').expect(429, { error });
+  f.advance(60_000);
+  const next = (await f.send(text, [[draft()]])).body.message.action;
+  await f.settle(next.id, 1).expect(429, { error });
+  await f.settle(next.id, 1).expect(429, { error });
+  assert.equal(calls, 20);
+  f.advance(14 * 60_000);
+  await f.settle(next.id, 1).expect(200);
+  assert.equal(calls, 21);
+});
+
+test('a card stops after two failed generations', async (t) => {
+  let calls = 0;
+  const attempts: unknown[] = [];
+  const f = toolFixture(t, async () => {
+    calls++;
+    attempts.push(
+      f.db
+        .prepare(
+          `SELECT json_extract(plan_json,'$.generationAttempts') FROM assistant_actions
+           WHERE project_id=1 AND id=?`,
+        )
+        .pluck()
+        .get(id),
+    );
+    return { name: 'Invalid', steps: [] };
+  });
+  const id = (await f.send(text, [[draft()]])).body.message.action.id;
+  await f.settle(id, 1).expect(502);
+  const message = 'Generation failed twice. Ask again to make a new draft.';
+  await f.settle(id, 1).expect(502, { error: message });
+  assert.deepEqual(attempts, [1, 2]);
+  const replay = await f.settle(id, 1).expect(200);
+  assert.equal(replay.body.action.status, 'failed');
+  assert.equal(replay.body.action.change.title, message);
+  assert.equal(calls, 2);
+  assert.equal(f.db.prepare('SELECT count(*) FROM funnels').pluck().get(), 0);
+});
+
+test('a failed second batch leaves one retry for the whole card', async (t) => {
+  let calls = 0;
+  const f = toolFixture(t, async () => {
+    calls++;
+    return {
+      name: 'Pumps',
+      steps: Array(calls === 2 ? 0 : calls === 4 ? 1 : 4).fill({
+        subject: 'Pumps',
+        html: '<p>Could we discuss pumps?</p>',
+      }),
+    };
+  });
+  const steps = [step, ...Array(4).fill({ ...step, wait_days: 1 })];
+  const id = (await f.send(text, [[draft(steps)]])).body.message.action.id;
+  await f.settle(id, 1).expect(502);
+  const result = await f.settle(id, 1).expect(200);
+  assert.equal(result.body.action.status, 'done');
+  assert.equal(calls, 4);
+  assert.equal(f.db.prepare('SELECT count(*) FROM funnels WHERE project_id=1').pluck().get(), 1);
+});
+
 test('confirm creates a DRAFT and never ACTIVE', async (t) => {
   let calls = 0;
   const f = toolFixture(t, async (_, __, input) => {

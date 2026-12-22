@@ -41,6 +41,57 @@ async function setup(t: TestContext, enabled = true) {
     f.db.prepare('select status from scheduled_emails where project_id=1').pluck().all();
   return { ...f, toggle, propose, status };
 }
+test('a closed or erased recipient hides the email text on the card', async (t) => {
+  const f = await setup(t);
+  f.db.exec("UPDATE leads SET contact_email='two@example.org' WHERE project_id=1 AND id=2");
+  const card = await f.propose(1, { company_ids: [1, 2] }, 'Send emails to companies 1 and 2');
+  async function checkHidden() {
+    const res = await request(f.app)
+      .get('/api/projects/1/assistant/actions/' + card.id)
+      .set(f.headers(1))
+      .expect(200);
+    const change = res.body.action.change;
+    assert.equal(change.rows[0].mail.to, 'buyer@example.org');
+    assert.equal(change.rows[1].mail.to, undefined);
+    assert.equal(change.request.subject, '');
+    assert.equal(change.request.body, '');
+  }
+  for (const email of ['replacement@example.org', '']) {
+    f.db.prepare('UPDATE leads SET contact_email=? WHERE project_id=1 AND id=2').run(email);
+    await checkHidden();
+  }
+  f.db.exec(`
+    UPDATE leads SET contact_email='two@example.org' WHERE project_id=1 AND id=2;
+    INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
+    VALUES(1,2,'QUALIFIED','NOT_A_FIT','Manager','2026-12-21T10:01:00.000Z');
+  `);
+  await checkHidden();
+});
+
+test('erasing the contact scrubs a saved send card', async (t) => {
+  const f = await setup(t);
+  f.db.exec("UPDATE leads SET contact_email='two@example.org' WHERE project_id=1 AND id=2");
+  const single = await f.propose(2);
+  await f.settle(single.id, 2).expect(200);
+  const bulk = await f.propose(1, { company_ids: [1, 2] }, 'Send emails to companies 1 and 2');
+  const other = await f.propose(1, { company_ids: [2] }, 'Send an email to company 2');
+  await request(f.app).delete('/api/projects/1/leads/1/contact').set(f.headers(1)).expect(200);
+  const read = f.db.prepare(
+    'SELECT status, plan_json FROM assistant_actions WHERE project_id=1 AND id=?',
+  );
+  for (const card of [single, bulk]) {
+    const saved = read.get(card.id) as { status: string; plan_json: string };
+    assert.equal(saved.status, 'cancelled');
+    assert.ok(!saved.plan_json.includes(subject));
+    assert.ok(!saved.plan_json.includes(body));
+  }
+  assert.deepEqual(f.status(), ['CANCELLED']);
+  await f.settle(bulk.id, 1).expect(409);
+  const untouched = read.get(other.id) as { status: string; plan_json: string };
+  assert.equal(untouched.status, 'waiting');
+  assert.equal(JSON.parse(untouched.plan_json).request.body, body);
+});
+
 test('switch off hides the tool and blocks confirm', async (t) => {
   const f = await setup(t, false);
   assert.equal(await f.propose(), null);

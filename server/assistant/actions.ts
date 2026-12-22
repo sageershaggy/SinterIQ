@@ -265,7 +265,7 @@ function card(
             )
             .pluck()
         : null;
-    const visibleRows = rows.map(({ stamp, mail, ...item }) => {
+    const visibleRows: NonNullable<Action['change']>['rows'] = rows.map(({ stamp, mail, ...item }) => {
       if (!mail || !lookup) return item;
       const { recipientHash, senderHash, ...visible } = mail;
       const to = lookup.get(projectId, item.id) as string | undefined;
@@ -273,6 +273,11 @@ function card(
         to && hash(to) === recipientHash && stageOpen(currentStage(db, projectId, item.id));
       return { ...item, mail: { ...visible, to: open ? to : undefined } };
     });
+    // A bulk card has one shared message, so every recipient must still be open.
+    if (request.kind === 'email_send' && visibleRows.some((row) => !row.mail?.to)) {
+      request.subject = '';
+      request.body = '';
+    }
     return {
       id: row.id,
       kind,

@@ -94,6 +94,7 @@ type Row = {
 };
 export type ChangePlan = {
   kind: Command['kind'];
+  generationAttempts?: number;
   role: User['role'];
   request: Command;
   rows: Row[];
@@ -101,6 +102,11 @@ export type ChangePlan = {
   href?: string;
   title: string;
 };
+// Retry bookkeeping is server-owned and separate from the proposed change.
+export function matchesChangePlan(current: ChangePlan, saved: ChangePlan) {
+  const { generationAttempts, ...proposal } = saved;
+  return JSON.stringify(current) === JSON.stringify(proposal);
+}
 const titles: Record<Command['kind'], string> = {
   task_create: 'Create task',
   task_done: 'Complete task',
@@ -531,7 +537,7 @@ export function applyChange(
     requireState(plan.rows.some((row) => !row.skip));
   } else {
     const current = planChange({ ...ctx, previewEmail: ops.previewEmail }, r, ids);
-    requireState(JSON.stringify(current) === JSON.stringify(plan));
+    requireState(matchesChangePlan(current, plan));
   }
   const id = ids[0];
   const data = body ?? {};
