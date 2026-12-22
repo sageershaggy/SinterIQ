@@ -494,7 +494,10 @@
 
 .assistant-threads-search {
   display: flex;
+  flex-direction: row;
   align-items: center;
+  font-size: var(--fs-13);
+  font-weight: 400;
   gap: 6px;
   height: 34px;
   padding: 0 10px;
@@ -509,7 +512,8 @@
   outline-offset: 2px;
 }
 
-.assistant-threads-search input {
+.assistant-panel .assistant-threads-search input[type='search'],
+.assistant-panel .assistant-threads-search input[type='search']:is(:hover, :focus) {
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -521,6 +525,7 @@
   color: var(--ai-ink);
   font: inherit;
   font-size: var(--fs-13);
+  outline: none;
 }
 
 .assistant-threads-group h3 {
@@ -553,6 +558,7 @@
 .assistant-thread-open {
   flex: 1;
   min-width: 0;
+  min-height: 34px;
   padding: 8px;
   overflow: hidden;
   border: 0;

@@ -75,20 +75,24 @@ export function usePanelBridge() {
   return useContext(PanelBridgeContext);
 }
 
-/** Tells the panel header what the conversation is doing. A no-op outside the panel. */
-export function useReportTurn(turn: TurnReport, toggleHistory: () => void) {
+/**
+ * Tells the panel header what the conversation is doing, or null while chat is not available.
+ * A no-op outside the panel.
+ */
+export function useReportTurn(turn: TurnReport | null, toggleHistory: () => void) {
   const bridge = usePanelBridge();
   const toggle = useRef(toggleHistory);
   toggle.current = toggleHistory;
   const report = bridge?.report;
   const history = bridge?.history;
-  const steps = turn.live?.steps;
-  const key = JSON.stringify([
-    turn.busy,
-    turn.live?.phase ?? null,
-    steps?.map((step) => [step.tool, step.state]) ?? null,
-    turn.historyOpen,
-  ]);
+  const key = JSON.stringify(
+    turn && [
+      turn.busy,
+      turn.live?.phase ?? null,
+      turn.live?.steps.map((step) => [step.tool, step.state]) ?? null,
+      turn.historyOpen,
+    ],
+  );
   useEffect(() => {
     report?.(turn);
     // The key carries everything the header reads from the turn.

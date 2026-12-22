@@ -18,7 +18,8 @@ import { editQuestion, UserMessage } from '../src/assistant/UserMessage';
 import type { LiveStep } from '../src/assistant/Chat';
 
 const idle = () => {};
-const css = (file: string) => readFileSync(new URL('../src/assistant/' + file, import.meta.url), 'utf8');
+const css = (file: string) =>
+  readFileSync(new URL('../src/assistant/' + file, import.meta.url), 'utf8');
 const step = (tool: string, state: LiveStep['state'] = 'running'): LiveStep => ({
   tool,
   label: tool,
@@ -159,7 +160,10 @@ test('a question bubble offers Copy and Edit, and Edit only fills the composer',
   const html = renderToStaticMarkup(
     createElement(UserMessage, { content: 'Who is <next>?', setDraft: idle }),
   );
-  assert.match(html, /class="assistant-question"><span class="visually-hidden">You: <\/span>Who is &lt;next&gt;\?/);
+  assert.match(
+    html,
+    /class="assistant-question"><span class="visually-hidden">You: <\/span>Who is &lt;next&gt;\?/,
+  );
   assert.match(html, /aria-label="Copy question"/);
   assert.match(html, /aria-label="Edit question"/);
 

@@ -115,7 +115,12 @@ export function ThreadList({
         <p className="assistant-threads-empty">No conversations match “{query.trim()}”.</p>
       )}
       {groups.map((group) => (
-        <div key={group.name} role="group" aria-label={group.name} className="assistant-threads-group">
+        <div
+          key={group.name}
+          role="group"
+          aria-label={group.name}
+          className="assistant-threads-group"
+        >
           <h3>{group.name}</h3>
           <ul>
             {group.threads.map(({ id, title }) => (

@@ -274,9 +274,8 @@ function PanelDialog({
           <div className="assistant-head-row">
             <Sparkles className="assistant-mark" size={18} aria-hidden="true" />
             <h2>{viewAs ? `${viewAs.name}'s day` : 'Ask IMT'}</h2>
-            {!viewAs && (
-              <PanelStatus state={panelState(turn?.busy ?? null, turn?.live ?? null, waitingCard)} />
-            )}
+            {/* Only a ready chat has a status; locked, off and View as show none. */}
+            {turn && <PanelStatus state={panelState(turn.busy, turn.live, waitingCard)} />}
             <span className="assistant-head-tools">
               {turn && (
                 <TipButton

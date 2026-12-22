@@ -22,9 +22,7 @@ export function contextLabel(
 }
 
 function useCompany(projectId: number, companyId: number | null) {
-  const [company, setCompany] = useState<{ id: number; name: string; status: string } | null>(
-    null,
-  );
+  const [company, setCompany] = useState<{ id: number; name: string; status: string } | null>(null);
   useEffect(() => {
     if (companyId === null) return;
     const controller = new AbortController();

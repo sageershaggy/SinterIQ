@@ -577,7 +577,7 @@ function Conversation({
 
   const { messages, next_before } = history;
   shown.current = messages;
-  useReportTurn({ busy, live, historyOpen: !!list }, () =>
+  useReportTurn(notice ? null : { busy, live, historyOpen: !!list }, () =>
     list ? setList(null) : listThreads(),
   );
   if (notice)
