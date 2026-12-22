@@ -70,12 +70,17 @@ export function ChangeCard({ action, base, onChanged }: Props) {
   return (
     <section className="assistant-action" aria-label={title}>
       <strong>{title}</strong>
+      {action.selection && <p>{action.selection}</p>}
       {r.kind === 'training' && (
         <p>
           Must-have flags do not change scores. Publish separately in{' '}
           <a href={'#' + base.replace(/^\//, '').replace(/assistant$/, 'training')}>Training</a>.
         </p>
       )}
+      {r.kind === 'archive' && (
+        <p>This cannot be undone. Active sequences for this company stop.</p>
+      )}
+      {r.kind === 'task_delete' && <p>This cannot be undone.</p>}
       {r.category && <p>Suggested category · {r.category.toLowerCase().replaceAll('_', ' ')}</p>}
       <ul>
         {rows.map((row) => (
@@ -103,6 +108,54 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         }}
       >
         <fieldset key={current.status} disabled={busy || !waiting}>
+          {r.kind === 'booked_result' && (
+            <>
+              <p>This cannot be undone.</p>
+              {r.note && <p>{r.note}</p>}
+              {r.result === 'LATER' && (
+                <label>
+                  Return on
+                  <input required type="date" name="later_on" />
+                </label>
+              )}
+              {r.result === 'NO_ANSWER' && (
+                <label>
+                  Next call with time zone
+                  <input required name="next_slot" placeholder="2026-12-23T10:00:00Z" />
+                </label>
+              )}
+              {r.result === 'LOST' && (
+                <label>
+                  Reason lost
+                  <textarea required maxLength={300} name="lost_reason" />
+                </label>
+              )}
+              {r.result === 'WON' && (
+                <>
+                  <label>
+                    Plan
+                    <input required name="plan" maxLength={120} />
+                  </label>
+                  <label>
+                    Currency
+                    <input required name="currency" maxLength={10} />
+                  </label>
+                  <label>
+                    Monthly value
+                    <input required name="monthly_value" type="number" min={0} />
+                  </label>
+                  <label>
+                    Setup fee
+                    <input name="setup_fee" type="number" min={0} />
+                  </label>
+                  <label>
+                    Minimum term in months
+                    <input name="minimum_term_months" type="number" min={1} max={60} />
+                  </label>
+                </>
+              )}
+            </>
+          )}
           {r.kind === 'handoff' && (
             <label>
               Note for Sales

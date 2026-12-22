@@ -1,3 +1,4 @@
+import { engineText, engineArguments } from './card-input';
 import { contextOf, guardConfig } from '../ai-dispatch';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -237,7 +238,7 @@ export function createTurns(deps: AssistantDeps) {
       };
       const messages: ChatMessage[] =
         thread && !coach && !email && !brief ? historyFor(db, thread, key, start) : [];
-      if (!coach && !email && !brief) messages.push({ role: 'user', content: text });
+      if (!coach && !email && !brief) messages.push({ role: 'user', content: engineText(text) });
 
       function checkTime() {
         if (live.signal?.aborted) throw new AiFailure('cancelled');
@@ -442,7 +443,15 @@ export function createTurns(deps: AssistantDeps) {
         // route streams through its own holdback, so clear whenever this turn is streamed.
         if (released || live.onEvent) emit({ type: 'delta_reset' });
         if (pass === 8) throw new AiFailure('reply');
-        messages.push({ role: 'assistant', content: safeText(content), tool_calls, provider_data });
+        messages.push({
+          role: 'assistant',
+          content: safeText(content),
+          tool_calls: tool_calls.map((call) => ({
+            ...call,
+            arguments: engineArguments(call.name, call.arguments),
+          })),
+          provider_data,
+        });
         for (const [i, call] of tool_calls.entries()) {
           let result = refused;
           try {

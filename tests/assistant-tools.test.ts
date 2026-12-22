@@ -98,6 +98,15 @@ test('every view and role gets exactly its tools, with an open company taking pr
             ...(role === 'sales'
               ? []
               : ['propose_company_update', 'propose_sequence_pause', 'propose_sequence_resume']),
+            'propose_company_create',
+            'propose_comment',
+            ...(role === 'sales' ? [] : ['propose_archive', 'propose_restore']),
+            ...(role === 'researcher'
+              ? []
+              : ['propose_sales_take', 'propose_sales_call', 'propose_sales_call_result']),
+            'propose_task_update',
+            'propose_task_reopen',
+            'propose_task_delete',
             'tasks',
             'calls',
             'campaigns',

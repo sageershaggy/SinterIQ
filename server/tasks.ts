@@ -554,16 +554,19 @@ export function installTasks(
   app.patch('/api/projects/:projectId/my-tasks/:taskId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const taskId = positiveId(req.params.taskId);
-    const input = editTaskSchema.parse(req.body ?? {});
+    res.json(updateTask(project, req.user, taskId, req.body));
+  });
+  function updateTask(project: Project, user: User, taskId: number, body: unknown) {
+    const input = editTaskSchema.parse(body ?? {});
     const parsedDue = parseDueAt(input.due_at);
     const tz = resolveTaskTimeZone(db, undefined);
 
     const updated = db.transaction(() => {
-      const existing = editableTask(db, project.id, taskId, req.user, tz);
+      const existing = editableTask(db, project.id, taskId, user, tz);
 
       let nextOwnerId = existing.owner_id;
       if (input.owner_id !== undefined && input.owner_id !== existing.owner_id) {
-        if (req.user.role !== 'admin') {
+        if (user.role !== 'admin') {
           throw new HttpError(403, 'Only a Manager can reassign tasks.');
         }
         assertValidOwner(db, project.id, input.owner_id);
@@ -584,17 +587,16 @@ export function installTasks(
 
       db.prepare(
         `UPDATE tasks
-         SET title = ?, lead_id = ?, owner_id = ?, due_at = ?, updated_at = ?
-         WHERE id = ? AND project_id = ?`,
+           SET title = ?, lead_id = ?, owner_id = ?, due_at = ?, updated_at = ?
+           WHERE id = ? AND project_id = ?`,
       ).run(nextTitle, nextLeadId, nextOwnerId, nextDueAt, stamp, existing.id, project.id);
 
-      audit(db, project.id, req.user.name, 'task.updated', `Task #${existing.id}`);
+      audit(db, project.id, user.name, 'task.updated', `Task #${existing.id}`);
       return readTask(db, project.id, existing.id, tz)!;
     })();
 
-    res.json(updated);
-  });
-
+    return updated;
+  }
   // 5. POST /api/projects/:projectId/my-tasks/:taskId/complete
   app.post('/api/projects/:projectId/my-tasks/:taskId/complete', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -606,19 +608,34 @@ export function installTasks(
   app.post('/api/projects/:projectId/my-tasks/:taskId/reopen', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const taskId = positiveId(req.params.taskId);
-    res.json(setTaskDone(project, req.user, taskId, false));
+    res.json(reopenTask(project, req.user, taskId));
   });
 
-  function setTaskDone(project: Project, user: User, taskId: number, done: boolean) {
+  function reopenTask(project: Project, user: User, taskId: number) {
+    return setTaskDone(project, user, taskId, false);
+  }
+  function setTaskDone(
+    project: Project,
+    user: User,
+    taskId: number,
+    done: boolean,
+    completedAt?: string,
+  ) {
     const tz = resolveTaskTimeZone(db, undefined);
     return db.transaction(() => {
       const existing = editableTask(db, project.id, taskId, user, tz);
       if ((existing.done_at !== null) !== done) {
         const stamp = nowIso();
-        db.prepare('UPDATE tasks SET done_at = ?, updated_at = ? WHERE id = ? AND project_id = ?').run(
-          done ? stamp : null, stamp, existing.id, project.id,
+        db.prepare(
+          'UPDATE tasks SET done_at = ?, updated_at = ? WHERE id = ? AND project_id = ?',
+        ).run(done ? (completedAt ?? stamp) : null, stamp, existing.id, project.id);
+        audit(
+          db,
+          project.id,
+          user.name,
+          done ? 'task.completed' : 'task.reopened',
+          `Task #${existing.id}`,
         );
-        audit(db, project.id, user.name, done ? 'task.completed' : 'task.reopened', `Task #${existing.id}`);
       }
       return readTask(db, project.id, existing.id, tz)!;
     })();
@@ -643,5 +660,6 @@ export function installTasks(
     })();
   }
 
-  return { createTask, setTaskDone, deleteTask };
+  return { createTask, updateTask, reopenTask, setTaskDone, deleteTask };
+
 }

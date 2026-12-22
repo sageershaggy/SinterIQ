@@ -79,8 +79,7 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
         'SELECT id,author_id,author FROM lead_comments WHERE id=? AND project_id=? AND lead_id=?',
       )
       .get(positiveId(id), projectId, leadId) as
-      | { id: number; author_id: number; author: string }
-      | undefined;
+      { id: number; author_id: number; author: string } | undefined;
     if (!row) throw new HttpError(404, 'Comment not found.');
     return row;
   }
@@ -103,14 +102,23 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
     })();
     res.json(leadCrm(db, project.id, lead.id, req.user));
   });
-  app.post('/api/projects/:projectId/leads/:leadId/comments', (req, res) => {
-    const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
-    const input = commentSchema.parse(req.body);
+  function addComment(projectId: number, leadId: number, user: User, body: unknown) {
+    const { project, lead } = scope(projectId, leadId, user);
+    const input = commentSchema.parse(body);
     db.prepare(
       'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
-    ).run(project.id, lead.id, req.user.id, req.user.name, input.body, now());
+    ).run(project.id, lead.id, user.id, user.name, input.body, now());
     // The comment itself stays out of the audit log: deleting a comment must really remove it.
-    audit(db, project.id, req.user.name, 'lead.comment_added', lead.name);
+    audit(db, project.id, user.name, 'lead.comment_added', lead.name);
+    return { project, lead };
+  }
+  app.post('/api/projects/:projectId/leads/:leadId/comments', (req, res) => {
+    const { project, lead } = addComment(
+      positiveId(req.params.projectId),
+      positiveId(req.params.leadId),
+      req.user,
+      req.body,
+    );
     res.status(201).json(leadCrm(db, project.id, lead.id, req.user));
   });
   app.put('/api/projects/:projectId/leads/:leadId/comments/:commentId', (req, res) => {
@@ -145,4 +153,5 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
     );
     res.json(leadCrm(db, project.id, lead.id, req.user));
   });
+  return { addComment };
 }

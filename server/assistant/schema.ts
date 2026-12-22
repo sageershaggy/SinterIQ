@@ -113,7 +113,7 @@ export function installAssistantSchema(db: DB) {
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       kind TEXT NOT NULL CHECK(kind IN ('sales','bda','call','next_step','stage','later','handoff','reopen','sequence','campaign','draft','decline',
         'find_companies','fill_details','training','task','task_done','sales_take','schedule_call',
-        'reschedule_call','booked_result','company_update','sequence_pause','sequence_resume'
+        'reschedule_call','booked_result','task_update','task_reopen','task_delete','company_create','comment','archive','restore','company_update','sequence_pause','sequence_resume'
       )),
       plan_json TEXT NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('waiting','processing','failed','done','cancelled','undone')),
@@ -126,9 +126,15 @@ export function installAssistantSchema(db: DB) {
       .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='assistant_actions'")
       .pluck()
       .get() as string;
-    return ['fill_details', 'training', 'processing', 'sequence_resume', 'undone'].some(
-      (value) => !sql.includes(`'${value}'`),
-    );
+    return [
+      'task_delete',
+      'company_create',
+      'fill_details',
+      'training',
+      'processing',
+      'sequence_resume',
+      'undone',
+    ].some((value) => !sql.includes(`'${value}'`));
   };
   if (!needsRebuild()) return;
 
