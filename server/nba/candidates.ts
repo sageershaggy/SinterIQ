@@ -170,11 +170,7 @@ export function recordRules(
       action: {
         kind: 'link',
         href:
-          base +
-          '/tasks?focus=overdue&tz=' +
-          encodeURIComponent(tz.raw) +
-          '&lead_id=' +
-          companyId,
+          base + '/tasks?focus=overdue&tz=' + encodeURIComponent(tz.raw) + '&lead_id=' + companyId,
       },
       uses_ai: false,
       count: truncated ? 500 : overdue,
@@ -380,10 +376,16 @@ export function recordRules(
         { missing_fields: missing.join(',') },
         'profile/details',
       );
-    ask('why', 'Why contact this company now?', 'Review the check and recent activity.', 'opportunity', {
-      stage,
-      last_touch_days: lastTouchDays(db, pid, companyId, now),
-    });
+    ask(
+      'why',
+      'Why contact this company now?',
+      'Review the check and recent activity.',
+      'opportunity',
+      {
+        stage,
+        last_touch_days: lastTouchDays(db, pid, companyId, now),
+      },
+    );
   }
   if (stage === 'CONTACTED' && mine) {
     const { due } = readContactPlan(db, pid, lead, now);
