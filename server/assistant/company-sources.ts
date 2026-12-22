@@ -59,6 +59,7 @@ export function ruleFacts(rules: Rule[], runId: number | null, field: (value: st
   return { fit, gaps, quotes };
 }
 
+export const whyNowStages: readonly string[] = ['NEW', 'ASSIGNED', 'QUALIFIED'];
 export type BriefKind = 'prepare-call' | 'why-now';
 export interface Fact {
   source: string;
@@ -331,7 +332,7 @@ export function companySources(
   const lead = getInternalLead(db, project, id);
   if (lead.archived_at) throw new HttpError(409, 'This company is archived.');
   const company = safeCompany(db, project, user, lead, true);
-  if (kind === 'why-now' && !['NEW', 'ASSIGNED', 'QUALIFIED'].includes(company.stage))
+  if (kind === 'why-now' && !whyNowStages.includes(company.stage))
     throw new HttpError(409, 'Choose a New, Assigned or Qualified company.');
   const { clean } = privacy(db, lead);
   const field = (value: string, max = 300) => clip(clean(value).replace(/\s+/g, ' ').trim(), max);

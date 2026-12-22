@@ -389,7 +389,10 @@ export function resolveFollowup(
     /\b((?:the )?(?:first(?: two)?|second|third|last)(?: one)?|both|these|all of them)\b/i.exec(
       text,
     );
-  if (ref && !typedCompanyIds(text).size) {
+  // "Find an approved answer about the first order" and "Add a company named First Bank" name their
+  // own subject.
+  const ownSubject = /\bapproved answers?\b|\bcompany (?:named|called)\b/i.test(text);
+  if (ref && !ownSubject && !typedCompanyIds(text).size) {
     const chosen = selection(ref[1], rows);
     if (chosen) {
       const kind = chosen[0].kind;

@@ -2,7 +2,7 @@ export type OptionGroup = 'Find out' | 'Get things done' | 'Build';
 
 /**
  * One line of "What can I do?". `needs` lists the chat tools or features behind it: the line shows
- * when one is available. A click either asks a complete question or puts a sentence in the message
+ * when all are available. A click either asks a complete question or puts a sentence in the message
  * box to finish. `{company}` becomes the open company, or the one the person picks.
  */
 export interface AssistantOption {
@@ -60,10 +60,10 @@ export const assistantOptions: readonly AssistantOption[] = [
     ask: 'Which replies are waiting in the inbox?',
   }),
   option('Find out', 'Campaign results', 'get_campaign_results', {
-    ask: 'Show campaign results for the last 30 days.',
+    ask: 'Show campaign results.',
   }),
   option('Find out', 'Sequence results', 'get_sequence_results', {
-    ask: 'Show sequence results for the last 30 days.',
+    ask: 'Show sequence results.',
   }),
   option('Find out', 'Revenue won and lost by month', 'get_revenue', {
     ask: 'Show the revenue won and lost by month.',
@@ -101,22 +101,29 @@ export const assistantOptions: readonly AssistantOption[] = [
   option('Get things done', 'Give a company to Sales', 'propose_handoff', {
     fill: 'Give {company} to Sales with this note: ',
   }),
-  option('Get things done', 'Create a task', 'propose_task_create', { fill: 'Create a task: ' }),
+  option('Get things done', 'Create a task', 'propose_task_create', {
+    fill: 'Create a task for {company} to ',
+  }),
   option('Get things done', 'Draft a first email', 'email', { ask: 'Draft a first email' }),
   option('Get things done', 'Draft a follow-up after a call', 'email', {
     ask: 'Draft a follow-up after a call',
   }),
-  option('Get things done', 'Draft a reply', ['email', 'email_sales'], { ask: 'Draft a reply' }),
-  option('Get things done', 'Triage the latest reply', ['email', 'email_sales'], {
+  option('Get things done', 'Draft a reply', 'reply', { ask: 'Draft a reply' }),
+  option('Get things done', 'Triage the latest reply', 'reply', {
     ask: 'Triage the latest reply',
   }),
   option('Get things done', 'Practice a call', 'practice', { ask: 'Practice a call' }),
   option('Get things done', 'Book a Sales call', 'propose_sales_call', {
     fill: 'Book a Sales call for {company} on ',
   }),
-  option('Get things done', 'Record a Sales call result', 'propose_sales_call_result', {
-    fill: 'Record the result of the booked Sales call for {company} as ',
-  }),
+  option(
+    'Get things done',
+    'Record a Sales call result',
+    ['propose_sales_call_result', 'get_company'],
+    {
+      fill: 'Record the result of the booked Sales call for {company} as ',
+    },
+  ),
   option('Get things done', 'Set a company to Later', 'propose_later', {
     fill: 'Set {company} to Later on ',
   }),
@@ -162,11 +169,11 @@ export const assistantOptions: readonly AssistantOption[] = [
   option('Get things done', 'Add a company to a sequence', 'propose_sequence', {
     fill: 'Add {company} to sequence ',
   }),
-  option('Get things done', 'Pause a sequence', 'propose_sequence_pause', {
-    fill: 'Pause sequence ',
+  option('Get things done', 'Pause a company’s sequence', 'propose_sequence_pause', {
+    fill: 'For {company}, pause sequence ',
   }),
-  option('Get things done', 'Resume a sequence', 'propose_sequence_resume', {
-    fill: 'Resume sequence ',
+  option('Get things done', 'Resume a company’s sequence', 'propose_sequence_resume', {
+    fill: 'For {company}, resume sequence ',
   }),
   option('Get things done', 'Start a campaign', 'propose_campaign', { fill: 'Start campaign ' }),
   option('Get things done', 'Pause a campaign', 'propose_campaign', { fill: 'Pause campaign ' }),
@@ -201,7 +208,7 @@ export const unlistedTools: ReadonlySet<string> = new Set(['ask_user']);
 const byText = new Map(assistantOptions.map((item) => [item.text, item]));
 export const assistantOption = (text: string) => byText.get(text);
 
-/** The sentence with its company: the picked one by number, otherwise the open one. */
-export function optionText(template: string, picked?: number) {
-  return template.replace('{company}', picked ? `company ${picked}` : 'this company');
+/** The sentence with its company: by number, or the open one when it is asked at once. */
+export function optionText(template: string, companyId?: number | null) {
+  return template.replace('{company}', companyId ? `company ${companyId}` : 'this company');
 }

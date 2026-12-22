@@ -57,7 +57,7 @@ test('every tool and area has a line, so a new tool cannot go missing from the a
         for (const name of pickSkill(view, company, role).tools)
           assert.ok(covered.has(name), 'missing line for ' + name);
   for (const area of areas) assert.ok(covered.has(area.name), 'missing line for ' + area.name);
-  const features = ['answers', 'coach', 'brief', 'email', 'email_sales', 'why', 'practice'];
+  const features = ['answers', 'coach', 'brief', 'email', 'reply', 'why', 'practice'];
   for (const name of covered)
     assert.ok(isKnownTool(name) || features.includes(name), 'line for unknown tool ' + name);
 });
@@ -102,7 +102,8 @@ test('brief and email lines reach their own feature', (t) => {
   for (const o of assistantOptions) {
     if (o.needs.some((n) => n === 'brief' || n === 'why'))
       assert.equal(briefRequest(f.db, 1, o.ask!, 1)?.id, 1, o.text);
-    if (o.needs.includes('email')) assert.ok(emailRequest(f.db, 1, o.ask!, 1), o.text);
+    if (o.needs.some((n) => n === 'email' || n === 'reply'))
+      assert.ok(emailRequest(f.db, 1, o.ask!, 1), o.text);
   }
 });
 
@@ -149,7 +150,8 @@ test('the capability answer follows role, page and switches', async (t) => {
   assert.match(sales, /Book a Sales call/);
   const bda = (await f.send('What can I do?', [], 2, 1)).body.message.content as string;
   assert.doesNotMatch(bda, /Assign a company to a BDA/);
-  assert.match(bda, /Why contact this company now/);
+  const qualified = (await f.send('What can I do?', [], 2, 2)).body.message.content as string;
+  assert.match(qualified, /Why contact this company now/);
   assert.match(bda, /Find new companies outside IMT/);
   assert.doesNotMatch(bda, /Book a Sales call/);
 
@@ -247,12 +249,12 @@ test('a line that needs a company opens a picker only when none is open', () => 
 });
 
 test('filling the box never loses what the person already wrote', () => {
-  assert.equal(nextDraft('', '', 'Create a task: '), 'Create a task: ');
-  assert.equal(
-    nextDraft('Pause sequence ', 'Pause sequence ', 'Create a task: '),
-    'Create a task: ',
-  );
-  assert.equal(nextDraft('My words', '', 'Create a task: '), 'My words\nCreate a task: ');
+  assert.equal(nextDraft('', '', 'Fill A '), 'Fill A ');
+  assert.equal(nextDraft('Fill A ', 'Fill A ', 'Fill B '), 'Fill B ');
+  const both = nextDraft('My words', '', 'Fill A ');
+  assert.equal(both, 'My words\nFill A ');
+  assert.equal(nextDraft(both, 'Fill A ', 'Fill B '), 'My words\nFill B ');
+  assert.equal(nextDraft('Fill A now', 'Fill A ', 'Fill B '), 'Fill A now\nFill B ');
 });
 
 test('an ordinary answer never becomes buttons', () => {
@@ -260,4 +262,61 @@ test('an ordinary answer never becomes buttons', () => {
     createElement(Answer, { content: '**Try asking**\n- Not a button', links: [] }),
   );
   assert.doesNotMatch(plain, /<button/);
+});
+
+test('finished sentences become cards with the right company and the typed words', async (t) => {
+  const f = toolFixture(t);
+  const prepare = async (line: string, typed: string, name: string, args: object) => {
+    const text = optionText(assistantOption(line)!.fill!, 2) + typed;
+    // Another company is open by now: the number in the sentence still decides.
+    const { body } = await f.send(text, [[{ name, arguments: JSON.stringify(args) }]], 1, 3);
+    assert.ok(body.message?.action, line + ': ' + JSON.stringify(f.results()));
+    const plan = JSON.parse(
+      f.db
+        .prepare('SELECT plan_json FROM assistant_actions WHERE id=?')
+        .pluck()
+        .get(body.message.action.id) as string,
+    );
+    assert.deepEqual(
+      plan.rows.map((r: { id: number }) => r.id),
+      [2],
+    );
+    return plan.request;
+  };
+  const events = () => f.db.prepare('SELECT COUNT(*) FROM lead_status_events').pluck().get();
+  const before = events();
+  const note = await prepare('Give a company to Sales', 'Ask about samples', 'propose_handoff', {
+    company_id: 2,
+    note: '[comment]',
+  });
+  assert.equal(note.note, 'Ask about samples');
+  const call = await prepare('Log a call', 'interested. Notes: Wants a quote', 'propose_call', {
+    company_id: 2,
+    outcome: 'INTERESTED',
+    notes: '[call note]',
+  });
+  assert.equal(call.notes, 'Wants a quote');
+  const task = await prepare('Create a task', 'Review quote', 'propose_task_create', {
+    company_id: 2,
+    title: '[task title]',
+  });
+  assert.equal(task.title, 'Review quote');
+  assert.equal(events(), before);
+});
+
+test('lines that cannot work for the open company are left out', (t) => {
+  const f = toolFixture(t);
+  const project = f.db.prepare('SELECT * FROM projects WHERE id=1').get() as never;
+  const user = { id: 1, username: 'u', name: 'U', role: 'admin' } as const;
+  const at = (company: number | null, view: 'leads' | 'today' = 'leads') =>
+    capabilityAnswer({ db: f.db, project, user }, view, company);
+  const why = /- Why contact this company now/;
+  const reopen = /Reopen a company marked Not a fit/;
+  assert.doesNotMatch(at(1), why);
+  assert.match(at(2), why);
+  assert.doesNotMatch(at(2), reopen);
+  assert.match(at(4), reopen);
+  assert.match(at(null), reopen);
+  assert.doesNotMatch(at(1), /Draft a reply|Triage/);
+  assert.doesNotMatch(at(null, 'today'), /Record a Sales call result/);
 });

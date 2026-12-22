@@ -24,9 +24,10 @@ export function capabilityGroups(content: string) {
   return { intro: intro.join(' '), groups };
 }
 
-/** Adds to a message the person is writing. A sentence from an earlier click is replaced. */
+/** Adds to a message the person is writing. Only an untouched sentence from the last click goes. */
 export function nextDraft(draft: string, last: string, sentence: string) {
-  return !draft.trim() || draft === last ? sentence : draft.trimEnd() + '\n' + sentence;
+  const own = (last && draft.endsWith(last) ? draft.slice(0, -last.length) : draft).trimEnd();
+  return own ? own + '\n' + sentence : sentence;
 }
 
 function CompanyPick({
@@ -84,7 +85,11 @@ function CompanyPick({
           type="search"
           placeholder="Search by name"
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            // Old names must not stay clickable under a new search.
+            setFound(null);
+          }}
         />
       </label>
       {error ? (
@@ -133,7 +138,8 @@ export function CapabilityList({
   content: string;
   context: Pick<PageContext, 'project_id' | 'company_id'>;
   disabled: boolean;
-  ask: (text: string) => void;
+  /** Practice needs its own conversation: every message in it is part of the call. */
+  ask: (text: string, separate?: boolean) => void;
   draft: string;
   setDraft: (value: string) => void;
 }) {
@@ -143,17 +149,21 @@ export function CapabilityList({
   const opener = useRef<HTMLButtonElement | null>(null);
   const { intro, groups } = capabilityGroups(content);
 
+  const companyId = context.company_id;
+  useEffect(() => setPicking(null), [disabled, companyId]);
+
   function run(option: AssistantOption, picked?: number) {
     setPicking(null);
     if (option.ask) {
-      ask(optionText(option.ask, picked));
+      ask(optionText(option.ask, picked), option.needs.includes('practice'));
       // The picker held the focus and is gone now.
       if (picked) requestAnimationFrame(() => focusComposer());
       return;
     }
-    const sentence = nextDraft(draft, filled.current, optionText(option.fill!, picked));
+    // The number keeps the sentence on this company if the person opens another one before sending.
+    const sentence = optionText(option.fill!, picked ?? companyId);
+    editQuestion(nextDraft(draft, filled.current, sentence), setDraft);
     filled.current = sentence;
-    editQuestion(sentence, setDraft);
   }
 
   return (
@@ -171,8 +181,7 @@ export function CapabilityList({
                 // An older answer may hold a line that has since been reworded.
                 if (!option && !starters) return <li key={text}>{text}</li>;
                 const needsCompany =
-                  !!(option?.ask ?? option?.fill)?.includes('{company}') &&
-                  context.company_id === null;
+                  !!(option?.ask ?? option?.fill)?.includes('{company}') && companyId === null;
                 const asks = starters || !!option?.ask;
                 return (
                   <li key={text}>
@@ -226,6 +235,7 @@ export function CapabilityList({
                   const next = new Set(all);
                   if (!next.delete(title)) next.add(title);
                   setAll(next);
+                  setPicking(null);
                 }}
               >
                 {open ? (

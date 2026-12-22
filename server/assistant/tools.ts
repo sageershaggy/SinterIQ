@@ -1,6 +1,6 @@
 import { confirmSentence } from './confirm';
 import { salesState } from './sales-cards';
-import { cardValue, intentText } from './card-input';
+import { cardValue, intentText, noteValue } from './card-input';
 import { salesCallResults } from '../../shared/sales';
 import { callRefusal } from './intent';
 import {
@@ -933,8 +933,10 @@ const tools = {
       notes: z.string().max(4000).optional(),
       next_action_at: z.iso.date().optional(),
     }),
-    (ctx, { company_id, ...args }) =>
-      proposal(ctx, { kind: 'call', ...args }, target(ctx, company_id)),
+    (ctx, { company_id, ...args }) => {
+      if (args.notes) args.notes = noteValue(ctx.text, args.notes);
+      return proposal(ctx, { kind: 'call', ...args }, target(ctx, company_id));
+    },
   ),
   propose_next_step: tool(
     'Set the commercial next step.',
@@ -968,7 +970,11 @@ const tools = {
     'Give a company to Sales with an editable note based only on known facts.',
     z.strictObject({ ...one, note: z.string().trim().min(1).max(4000) }),
     (ctx, { company_id, note }) =>
-      proposal(ctx, { kind: 'handoff', note }, target(ctx, company_id)),
+      proposal(
+        ctx,
+        { kind: 'handoff', note: noteValue(ctx.text, note).trim() },
+        target(ctx, company_id),
+      ),
     ['admin', 'researcher'],
   ),
   propose_reopen: tool(

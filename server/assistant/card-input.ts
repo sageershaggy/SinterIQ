@@ -39,6 +39,11 @@ export function cardValue(text: string, value: string, alias: string) {
   return saved?.alias === alias && value === alias ? saved.value : value;
 }
 
+/** A note typed with either wording: "note: …" or "call … notes: …". */
+export function noteValue(text: string, value: string) {
+  return cardValue(text, cardValue(text, value, '[comment]'), '[call note]');
+}
+
 export function intentText(text: string) {
   const saved = field(text);
   return saved

@@ -2,9 +2,13 @@ import { assistantOptions, type OptionGroup } from '../../shared/assistant-optio
 import type { View } from '../../shared/project-nav';
 import type { Project, User } from '../../shared/types';
 import type { DB } from '../database';
+import { latestReply } from './changes';
+import { whyNowStages } from './company-sources';
 import { sendEnabled, toolsEnabled } from './guard';
 import { pickSkill } from './skills';
 import { toolSpecs } from './tools';
+// After the tools: stages and the intake schema import each other, and this order loads both.
+import { currentStage } from '../stages';
 
 // Fixed whole-message forms only, so a real question ("what can I do to win this deal") still
 // goes to the engine.
@@ -19,15 +23,23 @@ export function capabilityQuestion(text: string) {
   return ask.test(request);
 }
 
-// Features that run without chat tools: briefs, email help, practice, coaching and answers.
-function features(role: User['role'], company: boolean): string[] {
-  return [
-    'answers',
-    ...(role === 'admin' ? ['coach'] : []),
-    ...(company ? ['brief', role === 'sales' ? 'email_sales' : 'email'] : []),
-    ...(company && role !== 'sales' ? ['why'] : []),
-    ...(company && role !== 'admin' ? ['practice'] : []),
-  ];
+// Features that run without chat tools: briefs, email help, practice, coaching and answers. The ones
+// that end in a card need the switches on, or its Confirm would be refused.
+function features(
+  { db, project, user: { role } }: { db: DB; project: Project; user: User },
+  companyId: number | null,
+  on: boolean,
+): string[] {
+  const names = ['answers'];
+  if (on && role === 'admin') names.push('coach');
+  if (companyId === null) return names;
+  names.push('brief');
+  if (role !== 'admin') names.push('practice');
+  if (role !== 'sales' && whyNowStages.includes(currentStage(db, project.id, companyId)))
+    names.push('why');
+  if (on && role !== 'sales') names.push('email');
+  if (on && latestReply(db, project.id, companyId)) names.push('reply');
+  return names;
 }
 
 /**
@@ -45,7 +57,9 @@ export function capabilityAnswer(
   const names = on
     ? toolSpecs(skill, user.role, sendEnabled(db, project.id)).map((t) => t.name)
     : [];
-  const available = new Set([...names, ...features(user.role, companyId !== null)]);
+  const available = new Set([...names, ...features(ctx, companyId, on)]);
+  if (companyId !== null && currentStage(db, project.id, companyId) !== 'NOT_A_FIT')
+    available.delete('propose_reopen');
   const groups: OptionGroup[] = ['Find out', 'Get things done', 'Build'];
   const lines = [
     on
@@ -54,7 +68,7 @@ export function capabilityAnswer(
   ];
   for (const group of groups) {
     const items = assistantOptions
-      .filter((o) => o.group === group && o.needs.some((need) => available.has(need)))
+      .filter((o) => o.group === group && o.needs.every((need) => available.has(need)))
       .map((o) => o.text);
     if (items.length) lines.push('', `**${group}**`, ...items.map((item) => '- ' + item));
   }

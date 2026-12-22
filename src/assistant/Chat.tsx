@@ -1030,7 +1030,11 @@ function Conversation({
                       context={context}
                       disabled={!!busy}
                       // Asking stays in this conversation, so the list is still there afterwards.
-                      ask={(text) => send(undefined, { text })}
+                      ask={(text, separate) =>
+                        separate && context.company_id !== null
+                          ? send({ company_id: context.company_id, text })
+                          : send(undefined, { text })
+                      }
                       draft={draft}
                       setDraft={setDraft}
                     />
