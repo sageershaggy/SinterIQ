@@ -63,6 +63,11 @@ export interface ToolContext {
   companyId: number | null;
   /** What the person typed this time. */
   text: string;
+  /**
+   * Only for the verb checks (operation, and which paid action was asked for) of a server-built
+   * offer: the person's text plus the offer wording. Scope and target checks always read `text`.
+   */
+  operationText?: string;
   tz: string;
   clock: () => number;
   funnels?: ChangeContext['funnels'];
@@ -1032,13 +1037,13 @@ function paidRefusal(ctx: ToolContext, name: string, args: unknown): string | nu
   const numbers = (value: unknown) =>
     Array.isArray(value) ? value.filter((v): v is number => Number.isInteger(v)) : [];
   if (name === 'propose_find_companies') {
-    if (!asksForSearch(ctx.text))
+    if (!asksForSearch(ctx.operationText ?? ctx.text))
       return 'Start an outside search only when the person asks for new companies in this message.';
     const seed = Number.isInteger(given.company_id) ? [given.company_id as number] : [];
     return scopeRefusal(intentOf(ctx), seed);
   }
   if (name === 'propose_fill_details') {
-    if (!asksForResearch(ctx.text))
+    if (!asksForResearch(ctx.operationText ?? ctx.text))
       return 'Start website research only when the person asks for it in this message.';
     const ids = numbers(given.company_ids);
     return scopeRefusal(intentOf(ctx), ids.length ? ids : ctx.companyId ? [ctx.companyId] : []);
@@ -1071,7 +1076,7 @@ export function runTool(
     return refuse(bulkError(ids.length));
   const paid = paidRefusal(ctx, name, args);
   if (paid) return { ...refuse(paid), intentOnly: paid.includes('only when the person asks') };
-  const operation = operationRefusal(name, intentText(ctx.text));
+  const operation = operationRefusal(name, intentText(ctx.operationText ?? ctx.text));
   if (operation) return { ...refuse(operation), intentOnly: true };
   return tools[name as keyof typeof tools].execute(ctx, args);
 }

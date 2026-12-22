@@ -464,10 +464,10 @@ export function offerRequest(tool: string, args: Record<string, unknown>, text: 
     return args.status === 'PAUSED' ? 'Pause the campaign' : 'Resume the campaign';
   if (tool === 'propose_sequence' && /\b(enrol+|add|sequence)\b/i.test(text))
     return 'Add to the sequence';
-  if (tool === 'propose_archive' && /\b(archive|remove)\b/i.test(text))
-    return 'Archive selected companies';
+  if (tool === 'propose_archive' && /\b(archive|remove from the list)\b/i.test(text))
+    return 'Archive';
   if (tool === 'propose_restore' && /\b(restore|unarchive)\b/i.test(text))
-    return 'Restore selected companies';
+    return 'Restore';
   if (tool === 'propose_sequence_pause' && /\b(pause|stop)\b/i.test(text))
     return 'Pause the sequence';
   if (tool === 'propose_sequence_resume' && /\b(resume|restart)\b/i.test(text))

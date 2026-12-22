@@ -186,7 +186,7 @@ export function conversation(
         // A second dry plan must pass role, schema, named targets, scope and all live record checks.
         // Never turn arbitrary provider text or a scope failure into a pending action.
         if (reason) {
-          const preview = runTool({ ...ctx, text: ctx.text + ' ' + reason }, skill, name, raw);
+          const preview = runTool({ ...ctx, operationText: ctx.text + ' ' + reason }, skill, name, raw);
           if (preview.plan)
             offer = { ...template(thread, name, args, preview.plan, personId, ctx.tz), reason };
         }
