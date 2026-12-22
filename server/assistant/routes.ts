@@ -11,8 +11,8 @@ import { assistantAllowed, assistantProject, liveAccess } from './access';
 import { newTurnId, recordToolEvent } from './audit';
 import { executionGuard } from './guard';
 import { assistantMembers, replaceAssistantMembers } from './members';
-import type { ChangeContext } from './changes';
-import { listActions, readAction, settleAction } from './actions';
+import { planChange, type ChangePlan, type ChangeContext } from './changes';
+import { savedAction, listActions, readAction, settleAction } from './actions';
 import { readSuggestions } from './suggestions';
 import { readBrief, type ListDueTasks } from './brief';
 import { usedThisMonth } from './budget';
@@ -53,6 +53,7 @@ export interface AssistantDeps {
   clock: () => number;
   operations: () => import('./changes').Operations;
   funnels?: ChangeContext['funnels'];
+  previewEmail?: ChangeContext['previewEmail'];
   listDueTasks?: ListDueTasks;
 }
 
@@ -174,6 +175,56 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
     })();
     res.json({ action: readAction(db, project.id, current.user, req.params.id, clock()) });
   });
+  // Generate outside SQLite. Rebuild the same plan before each paid call and
+  // again in applyChange, so cancellation, expiry and access changes win.
+  async function generateSequence(
+    access: ReturnType<typeof liveAccess>,
+    id: string,
+    body: unknown,
+  ) {
+    const { user, project } = access();
+    if (savedAction(db, project.id, user, id).status !== 'waiting') return;
+    z.strictObject({}).parse(body ?? {});
+    if (turns.active.has(user.id)) throw new HttpError(409, 'Wait for the current answer.');
+    turns.active.set(user.id, project.id);
+    try {
+      const emails: import('../../shared/funnels').FunnelStep[] = [];
+      for (;;) {
+        const current = access();
+        const row = savedAction(db, project.id, user, id);
+        const plan = JSON.parse(row.plan_json) as ChangePlan;
+        const r = plan.request;
+        if (
+          row.status !== 'waiting' ||
+          clock() >= row.expires_at ||
+          r.kind !== 'sequence_draft' ||
+          JSON.stringify(planChange({ db, ...current, clock, funnels: deps.funnels }, r, [])) !==
+            row.plan_json
+        )
+          throw new HttpError(409, 'This draft changed or expired. Ask again.');
+        if (r.based_on_sequence_id) return;
+        const briefs = r.steps.filter((s) => s.channel === 'email').map((s) => s.brief);
+        const batch = briefs.slice(emails.length, emails.length + 4);
+        const draft = await deps.operations().generateFunnelDraft(
+          current.project,
+          user,
+          {
+            audience: r.audience,
+            step_count: batch.length,
+            include_ab_test: false,
+            greeting_style: 'team',
+          },
+          batch,
+        );
+        if (draft.steps.length !== batch.length)
+          throw new HttpError(502, 'The AI returned an incomplete draft.');
+        emails.push(...draft.steps);
+        if (emails.length === briefs.length) return emails;
+      }
+    } finally {
+      turns.active.delete(user.id);
+    }
+  }
   for (const verb of ['confirm', 'cancel', 'undo'] as const) {
     app.post(`/api/projects/:projectId/assistant/actions/:id/${verb}`, async (req, res) => {
       const { id: projectId } = assistantProject(db, req);
@@ -208,6 +259,10 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
       try {
         if (verb === 'confirm')
           await confirmCompany(deps, access, req.params.id, req.body, turns.active);
+        const emails =
+          verb === 'confirm' && mine && owner.kind === 'sequence_draft'
+            ? await generateSequence(access, req.params.id, req.body)
+            : undefined;
         const action = db
           .transaction(() => {
             const { project, user } = access();
@@ -221,6 +276,7 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
               clock,
               deps.operations(),
               deps.funnels,
+              emails,
             );
           })
           .immediate();

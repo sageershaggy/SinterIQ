@@ -1,5 +1,5 @@
 import { callOutcomes } from '../../shared/calls';
-import { planChange, type ChangeContext } from './changes';
+import { sequenceDraftSchema, planChange, type ChangeContext } from './changes';
 import { z } from 'zod';
 import {
   calendarDayInTimeZone,
@@ -14,6 +14,8 @@ import { latestCallSql } from '../calls';
 import type { DB } from '../database';
 import { leadOrder } from '../lead-filters';
 import { getLead, leadFilter, leadQuerySchema } from '../lead-query';
+import { sendEnabled } from './guard';
+import { CampaignDraftError } from '../campaigns';
 import { HttpError } from '../validation';
 import { editableTask } from '../tasks';
 import { companyTool } from './company-actions';
@@ -31,6 +33,7 @@ import {
   campaignRefusal,
   namedSequenceRefusal,
   operationRefusal,
+  typedCompanyIds,
   taskRefusal,
   scopeRefusal,
   sequenceRefusal,
@@ -48,6 +51,7 @@ export interface ToolContext {
   tz: string;
   clock: () => number;
   funnels?: ChangeContext['funnels'];
+  previewEmail?: ChangeContext['previewEmail'];
   companyOps?: { model: string; key: string; discovery: import('./find-companies').Discovery };
   ownerLabels?: Map<number, string>;
   /** Companies IMT linked in this turn or recent answers; proposals may reach only these. */
@@ -398,6 +402,7 @@ function proposal(
       }),
     };
   } catch (error) {
+    if (error instanceof CampaignDraftError) return refuse(error.message);
     if (error instanceof HttpError)
       return refuse(
         'This change is not allowed or the record is unavailable. Check the company, ownership and stage.',
@@ -556,6 +561,79 @@ const tools = {
     },
     ['admin', 'researcher'],
   ),
+  propose_sequence_draft: tool(
+    'Create a draft only. Start with email, then wait at least one day per step. Give email writing briefs, never recipient details. To change timing supply based_on_sequence_id and the requested timing. For a numbered step change the server preserves all other steps. Copies retain existing content.',
+    sequenceDraftSchema,
+    (ctx, args) => {
+      if (args.based_on_sequence_id) {
+        const id = args.based_on_sequence_id;
+        const sourceName = sequenceName(ctx, id);
+        if (!sourceName) return refuse('Choose an existing sequence.');
+        const refusal = namedSequenceRefusal(ctx.text, id, sourceName);
+        if (refusal) return refuse(refusal);
+        // A timing edit needs no source copy or recipient data from the model.
+        // Derive all other steps directly from the named sequence.
+        const timing = /\bstep\s*#?(\d+)\b.*?\b(?:to|wait|after)\s+(\d+)\s+days?\b/i.exec(ctx.text);
+        if (timing) {
+          const source = ctx.funnels?.getFunnel(ctx.project.id, id);
+          const index = Number(timing[1]) - 1;
+          if (!source?.steps[index]) return refuse('Choose an existing sequence step.');
+          const copy = sequenceDraftSchema.safeParse({
+            ...args,
+            steps: source.steps.map((s, i) => ({
+              channel: s.channel ?? 'email',
+              brief: 'Keep existing content',
+              wait_days: i === index ? Number(timing[2]) : s.delay_days,
+            })),
+          });
+          return copy.success
+            ? proposal(ctx, { kind: 'sequence_draft', ...copy.data })
+            : refuse('Check the sequence timing.');
+        }
+      } else if (
+        !/\b(create|make|draft|build|design|prepare|write)\b/i.test(ctx.text) ||
+        !/\b(sequence|funnel)\b/i.test(ctx.text)
+      )
+        return refuse('Name the sequence to copy.');
+      return proposal(ctx, { kind: 'sequence_draft', ...args });
+    },
+    ['admin'],
+  ),
+  propose_campaign_draft: tool(
+    'Prepare a draft campaign in a workspace lane. No audience, launch or spend. Omit brand and channel for workspace defaults.',
+    z.strictObject({
+      name: z.string().trim().min(1).max(120),
+      lane: z.string().trim().min(1).max(40),
+      channel: z.string().trim().min(1).max(40).optional(),
+      brand_id: z.int().positive().optional(),
+    }),
+    (ctx, args) => proposal(ctx, { kind: 'campaign_draft', ...args }),
+    ['admin'],
+  ),
+  propose_email_send: tool(
+    'Only for an explicit request to send or schedule email. Plain text, no placeholders. One open company or up to 50 explicitly selected company_ids. Never include addresses. Confirm schedules with ten minutes for Undo.',
+    z.strictObject({
+      ...one,
+      company_ids: many.company_ids.optional(),
+      subject: z
+        .string()
+        .trim()
+        .min(3)
+        .max(200)
+        .regex(/^[^\r\n]+$/),
+      body: z.string().trim().min(20).max(10000),
+      send_at: z.iso.datetime({ offset: true }).optional(),
+    }),
+    (ctx, { company_id, company_ids, ...message }) => {
+      if (company_id && company_ids) return refuse('Choose one company or one list.');
+      const ids = company_ids ?? target(ctx, company_id);
+      const typed = typedCompanyIds(ctx.text);
+      if ((typed.size && typed.size !== ids.length) || typed.size > 50)
+        return refuse('Use every named company, up to 50 per card.');
+      return proposal(ctx, { kind: 'email_send', ...message, preview_at: ctx.clock() }, ids);
+    },
+    ['admin', 'researcher'],
+  ),
   propose_campaign: tool(
     'Pause or resume a campaign.',
     z.strictObject({ campaign_id: z.int().positive(), status: z.enum(['LIVE', 'PAUSED']) }),
@@ -659,9 +737,10 @@ function areaAllowed(skill: Skill, role: Role) {
   return skill.tools.length > 0 && skill.roles.includes(role);
 }
 
-export function toolSpecs(skill: Skill, role: Role): ToolSpec[] {
+export function toolSpecs(skill: Skill, role: Role, allowSending = false): ToolSpec[] {
   const direct = skill.tools
     .filter((name) => allowed(skill, role, name))
+    .filter((name) => name !== 'propose_email_send' || allowSending)
     .map((name) => {
       const { description, parameters } = tools[name];
       return { name, description, parameters };
@@ -701,7 +780,10 @@ export function runTool(
   const area = areaNamed(name);
   if (!area && !allowed(skill, ctx.user.role, name)) return refuse('Tool not allowed.');
   if (area && !areaAllowed(skill, ctx.user.role)) return refuse('Tool not allowed.');
-  if (rawArguments.length > 4000) return refuse('Invalid arguments.');
+  if (name === 'propose_email_send' && !sendEnabled(ctx.db, ctx.project.id))
+    return refuse('Tool not allowed.');
+  if (rawArguments.length > (name === 'propose_email_send' ? 64000 : 4000))
+    return refuse('Invalid arguments.');
   let args: unknown;
   try {
     args = JSON.parse(rawArguments);

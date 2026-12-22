@@ -1,5 +1,5 @@
 # Explain a company
-Tools: get_company, get_my_day, propose_assignment, get_pipeline, get_scorecard, get_campaign_results, get_sequence_results, get_revenue, propose_call, propose_next_step, propose_stage, propose_later, propose_handoff, propose_reopen, propose_sequence, propose_campaign, propose_find_companies, propose_fill_details, propose_task_create, propose_task_done, propose_company_update, propose_sequence_pause, propose_sequence_resume
+Tools: get_company, get_my_day, propose_assignment, get_pipeline, get_scorecard, get_campaign_results, get_sequence_results, get_revenue, propose_call, propose_next_step, propose_stage, propose_later, propose_handoff, propose_reopen, propose_sequence, propose_campaign, propose_email_send, propose_campaign_draft, propose_sequence_draft, propose_find_companies, propose_fill_details, propose_task_create, propose_task_done, propose_company_update, propose_sequence_pause, propose_sequence_resume
 
 Read the open company unless the person asks about another company by number.
 Give the stage or next step when the question is about progress or what to do.

@@ -225,12 +225,14 @@ interface StepDraft {
 }
 
 export default function Funnels({
+  draftId,
   focusQuery = '',
   project,
   user,
   notify,
   onSettings,
 }: {
+  draftId?: number;
   focusQuery?: string;
   project: Project;
   user: User;
@@ -288,6 +290,15 @@ export default function Funnels({
       cancelled = true;
     };
   }, [base, refresh, focusQuery]);
+  const [openedDraft, setOpenedDraft] = useState(false);
+  useEffect(() => {
+    const draft = items.find((item) => item.id === draftId && item.status === 'DRAFT');
+    if (!openedDraft && draft && user.role === 'admin' && !readOnly) {
+      setSelected(draft.id);
+      setEditing(draft);
+      setOpenedDraft(true);
+    }
+  }, [items, draftId, openedDraft, user.role, readOnly]);
   async function changeStatus(status: 'ACTIVE' | 'PAUSED') {
     if (!active) return;
     setBusy(true);
@@ -1770,6 +1781,7 @@ function FunnelEditor({
         </div>
         <div className="funnel-steps-bar">
           <p className="muted">
+            {steps.length>4 && <strong>Shorten this draft to four steps before starting. </strong>}
             Up to 4 steps: Step 1 is an email, and later steps can send email, create a call or task, or stop the sequence. Missing
             merge fields in email steps block enrollment.
           </p>

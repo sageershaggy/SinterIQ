@@ -482,6 +482,8 @@ test('a foreign hint is ignored, and the chosen skill refuses a tool without end
       'propose_reopen',
       'propose_sequence',
       'propose_campaign',
+      'propose_campaign_draft',
+      'propose_sequence_draft',
       'propose_find_companies',
       'propose_fill_details',
       'propose_task_create',

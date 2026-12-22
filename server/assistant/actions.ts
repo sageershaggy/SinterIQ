@@ -13,14 +13,15 @@ import {
   salesNewSql,
   setSalesOwner,
 } from '../sales';
-import { stageSql } from '../stages';
+import { stageOpen } from '../gate';
+import { currentStage, stageSql } from '../stages';
 import { noPersonSql } from '../today';
 import { HttpError } from '../validation';
 
 import { applyChange, type ChangeContext, type ChangePlan } from './changes';
 import { companyCard, type CompanyPlan } from './company-actions';
 import { canUndo, rememberUndo, undoChange, type Compensation, type Undo } from './undo';
-import { toolsEnabled } from './guard';
+import { requireSendEnabled, toolsEnabled } from './guard';
 
 export type Plan = (AssignPlan | ChangePlan | CompanyPlan) & { undo?: Undo };
 type Kind = 'sales' | 'bda';
@@ -39,7 +40,14 @@ export type Action = {
   kind: Plan['kind'];
   undo_until?: number;
   company?: ReturnType<typeof companyCard>;
-  change?: Pick<ChangePlan, 'title' | 'rows' | 'request'>;
+  change?: Pick<ChangePlan, 'title' | 'request' | 'href'> & {
+    rows: (Omit<ChangePlan['rows'][number], 'mail' | 'stamp'> & {
+      mail?: Omit<
+        NonNullable<ChangePlan['rows'][number]['mail']>,
+        'recipientHash' | 'senderHash'
+      > & { to?: string };
+    })[];
+  };
   status: Saved['status'] | 'expired';
   groups: (Person & { companies: { id: number; name: string; skip?: string }[] })[];
   choices: Person[];
@@ -247,6 +255,24 @@ function card(
       : undefined;
   if ('request' in plan) {
     const { kind, title, rows, request } = plan;
+    // Resolve recipients for this private card only. Never persist a contact
+    // address in the plan or reveal one after erasure or a stage lock.
+    const lookup =
+      kind === 'email_send'
+        ? db
+            .prepare(
+              'SELECT contact_email FROM leads WHERE project_id=? AND id=? AND archived_at IS NULL',
+            )
+            .pluck()
+        : null;
+    const visibleRows = rows.map(({ stamp, mail, ...item }) => {
+      if (!mail || !lookup) return item;
+      const { recipientHash, senderHash, ...visible } = mail;
+      const to = lookup.get(projectId, item.id) as string | undefined;
+      const open =
+        to && hash(to) === recipientHash && stageOpen(currentStage(db, projectId, item.id));
+      return { ...item, mail: { ...visible, to: open ? to : undefined } };
+    });
     return {
       id: row.id,
       kind,
@@ -255,7 +281,7 @@ function card(
       choices: [],
       left_out: 0,
       undo_until,
-      change: { title, rows: rows.map(({ stamp, ...row }) => row), request },
+      change: { href: plan.href, title, rows: visibleRows, request },
     };
   }
   const { kind, steps, left_out } = plan;
@@ -345,7 +371,7 @@ export function listActions(db: DB, projectId: number, user: User, now: number, 
   return { actions, next_before: rows.length > 25 ? rows[24].message_id : null };
 }
 
-export function readAction(db: DB, projectId: number, user: User, id: string, now: number): Action {
+export function savedAction(db: DB, projectId: number, user: User, id: string) {
   const row = db
     .prepare(
       `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json
@@ -355,6 +381,10 @@ export function readAction(db: DB, projectId: number, user: User, id: string, no
     )
     .get(projectId, user.id, user.role, id) as (Saved & { kind: StoredKind }) | undefined;
   if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
+  return row;
+}
+export function readAction(db: DB, projectId: number, user: User, id: string, now: number): Action {
+  const row = savedAction(db, projectId, user, id);
   return card(
     db,
     projectId,
@@ -434,21 +464,14 @@ export function settleAction(
   clock: () => number,
   ops: import('./changes').Operations,
   funnels?: ChangeContext['funnels'],
+  emails?: import('../../shared/funnels').FunnelStep[],
 ): Action {
-  const row = db
-    .prepare(
-      `SELECT a.id,a.kind,a.status,a.expires_at,a.plan_json
-    FROM assistant_actions a JOIN assistant_threads t
-      ON t.project_id=a.project_id AND t.id=a.thread_id AND t.account_id=a.account_id
-    WHERE a.project_id=? AND a.account_id=? AND t.role=? AND a.id=?`,
-    )
-    .get(project.id, user.id, user.role, id) as (Saved & { kind: StoredKind }) | undefined;
-  if (!row) throw new HttpError(user.role === 'admin' ? 404 : 403, 'Change unavailable.');
-
+  const row = savedAction(db, project.id, user, id);
   const now = clock();
   const status = statusOf(row, now);
   if (status === 'expired') throw new HttpError(409, 'This change expired. Ask again.');
   if (status === 'cancelled') throw new HttpError(409, 'This change was cancelled.');
+  if (row.kind === 'email_send' && verb === 'confirm') requireSendEnabled(db, project.id);
   if (row.kind === 'draft' && status === 'done' && verb === 'confirm') {
     if (now >= row.expires_at) throw new HttpError(409, 'This draft expired. Ask again.');
     applyChange(
@@ -477,7 +500,13 @@ export function settleAction(
       if ('company' in plan) return card(db, project.id, user, row, now, []);
       let change: Compensation | void;
       if ('request' in plan)
-        change = applyChange({ db, project, user, clock: () => now, funnels }, plan, body, ops);
+        change = applyChange(
+          { db, project, user, clock: () => now, funnels, actionId: id },
+          plan,
+          body,
+          ops,
+          emails,
+        );
       else {
         if (user.role !== 'admin') throw new HttpError(403, 'Only a Manager can assign companies.');
         change = confirm(db, project, user, plan, body, () => now);

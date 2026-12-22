@@ -236,7 +236,7 @@ export const catalogue: readonly Entry[] = [
   ...area('campaigns', [
     // Listing is available to Sales too. The separate results tool remains Manager and BDA only.
     ['GET', project + '/campaigns', all, 'project', 'summary', 'read', 'campaigns'],
-    ['POST', project + '/campaigns', manager, 'project', 'never', 'write'],
+    ['POST', project + '/campaigns', manager, 'project', 'never', 'write', 'propose_campaign_draft'],
     ['PUT', project + '/campaigns/:id', manager, 'project', 'never', 'write'],
     ['GET', project + '/campaigns/:id', all, 'project', 'summary', 'read'],
     ['GET', project + '/campaigns/:id/form-stats', all, 'project', 'summary', 'read'],
@@ -264,7 +264,7 @@ export const catalogue: readonly Entry[] = [
   ...area('sequences', [
     // Only aggregate outcomes by sequence and variant, never step copy or recipients.
     ['GET', project + '/funnels', research, 'project', 'summary', 'read', 'sequences'],
-    ['POST', project + '/funnels', manager, 'project', 'never', 'write'],
+    ['POST', project + '/funnels', manager, 'project', 'never', 'write', 'propose_sequence_draft'],
     ['PUT', project + '/funnels/:funnelId', manager, 'project', 'never', 'write'],
     ['PATCH', project + '/funnels/:funnelId', manager, 'project', 'never', 'write'],
     ['GET', project + '/funnels/:funnelId/enrollments', research, 'qualified-contact', 'summary', 'read'],
@@ -304,7 +304,7 @@ export const catalogue: readonly Entry[] = [
     ['GET', lead + '/email/files', research, 'qualified-contact', 'never', 'read'],
     ['POST', lead + '/email/improve', research, 'qualified-contact', 'never', 'paid', 'forbidden'],
     ['POST', lead + '/email/preview', research, 'qualified-contact', 'never', 'read', 'forbidden'],
-    ['POST', lead + '/email/schedule', research, 'qualified-contact', 'never', 'send', 'forbidden'],
+    ['POST', lead + '/email/schedule', research, 'qualified-contact', 'never', 'send', 'propose_email_send'],
     ['GET', project + '/mailbox', manager, 'project', 'never', 'read', 'forbidden'],
     ['GET', project + '/mailbox/email', manager, 'project', 'never', 'read', 'forbidden'],
     ['PUT', project + '/mailbox/email', manager, 'project', 'never', 'admin', 'forbidden'],

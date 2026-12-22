@@ -52,17 +52,21 @@ test('project switch, daily limit and blocks include Managers and distinguish mi
       members,
       saving: false,
       setSaving: () => {},
-      initial: { settings: { off: false, daily_limit: 300 }, blocked: [1] },
+      initial: {
+        settings: { assistant_send_enabled: false, off: false, daily_limit: 300 },
+        blocked: [1],
+      },
     }),
   );
   assert.match(html, /role="switch" checked=""[^>]*\/>Enable tools/);
   assert.match(html, /type="number" min="50" max="5000" step="1"[^>]*value="300"/);
+  assert.match(html, /Allow sending from Ask IMT/);
   assert.match(html, /Save limit/);
   assert.match(html, /Asha · Manager .*?>Off</);
   assert.match(html, /aria-label="Turn off Assistant for Asha" checked=""/);
   assert.doesNotMatch(html, /aria-label="Turn off Assistant for Lee" checked=""/);
   assert.match(html, /Casey · Sales .*?>No access</);
-  assert.equal(html.match(/data-hover-tip="1"/g)?.length, 6);
+  assert.equal(html.match(/data-hover-tip="1"/g)?.length, 7);
 });
 
 test('activity queries preserve filters on older pages and omit empty fields', () => {

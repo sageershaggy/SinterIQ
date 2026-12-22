@@ -16,16 +16,17 @@ import { hasCitation, hasCitationInValue } from './answers';
 import { holdback } from './holdback';
 import { boundedConverse, meteredConverse } from './metering';
 import { liveTransport, type LiveTransport } from './live';
-import { modelName, safeText } from './projections';
+import { modelName, privacy, safeText } from './projections';
+import { getInternalLead } from '../lead-query';
 import type { AssistantDeps } from './routes';
 import { assistantReady, configKey, projectAssistantSettings } from './settings';
 import { observeSelectedSkill } from '../assistant-quality';
 import { pickSkill, systemPrompt } from './skills';
 import { historyFor, linksJson, ownedThread, readThread } from './threads';
 import { runTool, toolSpecs, isKnownTool } from './tools';
-import { threadCompanyIds } from './intent';
+import { cardTools, builderOrSendRequest, threadCompanyIds } from './intent';
 import { redactResult, screenRequest } from './redact';
-import { toolsEnabled, type GuardCode } from './guard';
+import { sendEnabled, toolsEnabled, type GuardCode } from './guard';
 import { reserveToolRun } from './limits';
 import { attachPlan, newTurnId, recordToolEvent } from './audit';
 
@@ -186,7 +187,9 @@ export function createTurns(deps: AssistantDeps) {
       const today = calendarDayInTimeZone(start, parseTimeZone(tz) ?? UTC_TIME_ZONE);
       const system = systemPrompt(skill, { role, today, companyId });
       // With tools switched off the Assistant still answers, but cannot read or prepare anything.
-      const tools = toolsEnabled(db, projectId, accountId).ok ? toolSpecs(skill, role) : [];
+      const tools = toolsEnabled(db, projectId, accountId).ok
+        ? toolSpecs(skill, role, sendEnabled(db, projectId))
+        : [];
       const audit = (
         call: { name: string; arguments: string },
         outcome: 'ok' | 'refused' | 'error',
@@ -237,7 +240,17 @@ export function createTurns(deps: AssistantDeps) {
       };
       const messages: ChatMessage[] =
         thread && !coach && !email && !brief ? historyFor(db, thread, key, start) : [];
-      if (!coach && !email && !brief) messages.push({ role: 'user', content: text });
+      if (!coach && !email && !brief) {
+        // Builder and scheduling instructions never need raw contact values.
+        if (builderOrSendRequest(text)) {
+          const clean = companyId
+            ? privacy(db, getInternalLead(db, coachCtx.project, companyId)).clean
+            : safeText;
+          for (const message of messages)
+            if (message.role === 'user') message.content = clean(message.content);
+          messages.push({ role: 'user', content: clean(text) });
+        } else messages.push({ role: 'user', content: text });
+      }
 
       function checkTime() {
         if (live.signal?.aborted) throw new AiFailure('cancelled');
@@ -423,7 +436,10 @@ export function createTurns(deps: AssistantDeps) {
         const reply = await send(config, {
           system,
           messages,
-          tools: pass === 8 ? [] : tools,
+          tools:
+            pass === 8
+              ? []
+              : tools.filter((t) => t.name !== 'propose_email_send' || sendEnabled(db, projectId)),
           max_tokens: 4000,
           deadline,
           signal: live.signal,
@@ -442,7 +458,15 @@ export function createTurns(deps: AssistantDeps) {
         // route streams through its own holdback, so clear whenever this turn is streamed.
         if (released || live.onEvent) emit({ type: 'delta_reset' });
         if (pass === 8) throw new AiFailure('reply');
-        messages.push({ role: 'assistant', content: safeText(content), tool_calls, provider_data });
+        messages.push({
+          role: 'assistant',
+          content: safeText(content),
+          // The provider only needs call IDs to match readiness results.
+          tool_calls: tool_calls.map((call) =>
+            cardTools.includes(call.name) ? { ...call, arguments: '{}' } : call,
+          ),
+          provider_data,
+        });
         for (const [i, call] of tool_calls.entries()) {
           let result = refused;
           try {
@@ -483,6 +507,7 @@ export function createTurns(deps: AssistantDeps) {
                         }
                       : undefined,
                     funnels: deps.funnels,
+                    previewEmail: deps.previewEmail,
                   },
                   skill,
                   call.name,

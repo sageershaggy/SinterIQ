@@ -44,6 +44,7 @@ export function readRoute(hash = window.location.hash): {
   view: View;
   projectId: number | null;
   leadId: number | null;
+  draftId?: number;
   tab: LeadTab;
   section?: LeadSection;
   query: string;
@@ -83,6 +84,9 @@ export function readRoute(hash = window.location.hash): {
   return {
     view,
     projectId: Number(parts[1]),
+    ...((view === 'funnels' || view === 'campaigns') && /^[1-9]\d*$/.test(parts[3] ?? '')
+      ? { draftId: Number(parts[3]) }
+      : {}),
     leadId,
     tab: resolved.tab,
     ...(section ? { section } : {}),

@@ -3,7 +3,8 @@ import { approvedTemplate } from './template-access';
 import { submission } from './submissions';
 import type { Express } from 'express';
 import { z } from 'zod';
-import { audit, type DB, type Secrets } from './database';
+import { workspaceFooter } from './workspace-profile-schema';
+import { hash, audit, type DB, type Secrets } from './database';
 import { currentStage } from './stages';
 import { assertStageOpen, stageOpen } from './gate';
 import { assertAddress, renderEmail } from './email';
@@ -87,6 +88,7 @@ const cancelSchema = z
   .strict();
 
 interface ScheduledRow {
+  assistant_sender_hash: string | null;
   revision: number;
   recipient_zone: string;
   id: number;
@@ -623,6 +625,7 @@ export function createSendLater(options: {
 
     if (lead.revision !== row.lead_revision)
       throw new HttpError(409, 'Lead details changed. Review the message again.');
+    if (row.assistant_sender_hash) checkAssistantRecipient(lead, account);
     return { project, lead, account };
   }
 
@@ -665,6 +668,11 @@ export function createSendLater(options: {
         nowMs: timeMs,
       });
 
+      if (
+        row.assistant_sender_hash &&
+        senderDetails(prepared).senderHash !== row.assistant_sender_hash
+      )
+        throw new HttpError(409, 'The confirmed sender changed. Review the message again.');
       const msgId = await outreach.send({
         deliveryKey: `scheduled:${row.id}`,
         templateId: row.template_id,
@@ -794,6 +802,260 @@ export function createSendLater(options: {
     }
   }
 
+  function senderDetails(prepared: ReturnType<typeof buildAndValidateMessage>) {
+    const { config, mailbox_id } = prepared.picked;
+    const from = config.from_name + ' <' + config.from_email + '>';
+    const footer = [config.signature, ...workspaceFooter(db, config.signature || ''), from]
+      .filter(Boolean)
+      .join('\n');
+    const brand = readBrandName(db, prepared.brandId);
+    return {
+      from,
+      brand,
+      footer,
+      senderHash: hash(
+        JSON.stringify([
+          mailbox_id,
+          prepared.brandId,
+          from,
+          footer,
+          brand,
+          config.copy_to,
+          config.reply_to,
+        ]),
+      ),
+    };
+  }
+  function checkAssistantRecipient(lead: Lead, user: User) {
+    if (user.role === 'sales' || (user.role === 'researcher' && lead.assigned_to !== user.id))
+      throw new HttpError(403, 'This company is no longer assigned to you.');
+    if (['UNSUBSCRIBED', 'BOUNCED', 'STOPPED'].includes(lead.outreach_status ?? ''))
+      throw new HttpError(409, 'Outreach is stopped for this company.');
+  }
+  function previewEmail(
+    project: Project,
+    lead: Lead,
+    actor: User,
+    message: { subject: string; body: string },
+  ) {
+    checkAssistantRecipient(lead, actor);
+    assertStageOpen(db, project.id, lead.id);
+    assertCanContact(db, recipientKey(lead.contact_email));
+    const prepared = buildAndValidateMessage({
+      project,
+      lead,
+      actor,
+      to: lead.contact_email,
+      subject: message.subject,
+      body: message.body,
+      html: '',
+      previewText: '',
+      attachmentIds: [],
+      nowMs: clock(),
+    });
+    if (
+      prepared.subject !== message.subject ||
+      prepared.built.text !== message.body ||
+      /\{\{/.test(message.subject + message.body)
+    )
+      throw new HttpError(400, 'Use final text without merge fields.');
+    return senderDetails(prepared);
+  }
+
+  // Only the server-side Confirm flow can supply the reviewed sender fingerprint.
+  function scheduleEmail(
+    project: Project,
+    lead: Lead,
+    user: User,
+    body: unknown,
+    confirmedSender?: string,
+  ) {
+    assertStageOpen(db, project.id, lead.id);
+    if ((lead as Lead & { archived_at?: string | null }).archived_at) {
+      throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
+    }
+    const input = scheduleSchema.parse(body ?? {});
+
+    const nowMs = clock();
+    const scheduledForMs = parseScheduledForMs(input.scheduled_for);
+    const timeCheck = validateSendLaterTime(scheduledForMs, nowMs, lead.country);
+    if (!timeCheck.ok) {
+      throw new HttpError(400, timeCheck.error);
+    }
+
+    const sanitizedHtml =
+      input.html !== undefined ? sanitizeEmailHtml(input.html, { projectId: project.id }) : '';
+    if (!sanitizedHtml && !input.body.trim()) {
+      throw new HttpError(400, 'Write the message before scheduling.');
+    }
+
+    const tpl = approvedTemplate(db, project.id, user, input);
+    const resolvedTemplateId = tpl?.id ?? null;
+    const resolvedTemplateRevision = tpl?.revision ?? null;
+    // Pre-check recipient suppression / 3-email cap and all email guards now.
+    const to = assertAddress(input.to, 'The recipient address');
+    assertCanContact(db, recipientKey(to));
+    const prepared = buildAndValidateMessage({
+      project,
+      lead,
+      actor: user,
+      to,
+      subject: input.subject,
+      previewText: input.preview_text,
+      html: sanitizedHtml,
+      body: input.body,
+      attachmentIds: input.attachment_ids,
+      replyToMessageId: input.reply_to_message_id,
+      funnelId: input.funnel_id,
+      followups: input.followups?.length ? input.followups : undefined,
+      firstSendMs: scheduledForMs,
+      nowMs,
+    });
+
+    if (confirmedSender && senderDetails(prepared).senderHash !== confirmedSender)
+      throw new HttpError(409, 'The sender changed. Review the email again.');
+    const stamp = new Date(nowMs).toISOString();
+    const id = db
+      .transaction(() => {
+        const request = submission(db, project.id, lead.id, user.id, 'schedule', input);
+        if (request.previous) return request.previous;
+        const message = {
+          ...input,
+          subject: input.subject.replace(/[\r\n]+/g, ' ').trim(),
+          html: sanitizedHtml,
+          template_revision: resolvedTemplateRevision,
+        };
+        const aiApprovedAt = confirmedSender
+          ? stamp
+          : checkApproval(db, project.id, lead.id, user.id, message);
+        requireSavedRecipient(db, project.id, lead, to);
+        const aiOrigin = Boolean(aiApprovedAt);
+        const aiApprovedBy = aiOrigin ? user.id : null;
+        const insertedId = Number(
+          db
+            .prepare(
+              `INSERT INTO scheduled_emails (
+                project_id, lead_id, account_id, created_by, to_email, subject, preview_text,
+                html, body, attachment_ids_json, funnel_id, followups_json,
+                template_id, template_revision, reply_to_message_id, lead_revision, brand_id,
+                scheduled_for, recipient_tz_label, recipient_zone, status, blocked_reason,
+                ai_origin, ai_approved_at, ai_approved_by_id, approval_hash,assistant_sender_hash,created_at, updated_at
+              ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?,?)`,
+            )
+            .run(
+              project.id,
+              lead.id,
+              user.id,
+              user.name,
+              to,
+              input.subject.replace(/[\r\n]+/g, ' ').trim(),
+              input.preview_text,
+              sanitizedHtml,
+              input.body,
+              JSON.stringify(input.attachment_ids),
+              input.funnel_id ?? null,
+              JSON.stringify(input.followups ?? []),
+              resolvedTemplateId,
+              resolvedTemplateRevision,
+              input.reply_to_message_id ?? null,
+              lead.revision,
+              prepared.brandId,
+              scheduledForMs,
+              timeCheck.timezoneLabel,
+              timeCheck.zone,
+              aiOrigin ? 1 : 0,
+              aiApprovedAt,
+              aiApprovedBy,
+              aiOrigin ? snapshot(message) : null,
+              confirmedSender ?? null,
+              stamp,
+              stamp,
+            ).lastInsertRowid,
+        );
+        if (input.clear_draft) {
+          const current = savedDraft(db, project.id, lead.id, user.id);
+          if (
+            (input.draft_revision !== undefined && input.draft_revision !== current.revision) ||
+            (current.document && snapshot(current.document) !== snapshot(message))
+          )
+            throw new HttpError(409, 'The draft changed. Reload it before scheduling.');
+          db.prepare(
+            'DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=? AND revision=?',
+          ).run(project.id, lead.id, user.id, current.revision);
+        }
+        request.record(insertedId);
+        audit(
+          db,
+          project.id,
+          user.name,
+          'email.scheduled',
+          `Scheduled email #${insertedId} for lead #${lead.id} at ${new Date(scheduledForMs).toISOString()}.`,
+          user.id,
+        );
+        return insertedId;
+      })
+      .immediate();
+
+    const created = db
+      .prepare(
+        `SELECT s.*, l.name AS lead_name, l.country AS lead_country
+           FROM scheduled_emails s
+           LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
+           WHERE s.id=? AND s.project_id=? AND s.lead_id=? AND s.account_id=?`,
+      )
+      .get(id, project.id, lead.id, user.id) as ScheduledRow | undefined;
+    if (!created) throw new HttpError(409, 'The scheduled message is no longer available.');
+    return serializeScheduled(db, created);
+  }
+
+  function cancelScheduled(project: Project, user: User, id: number, body: unknown) {
+    const existing = db
+      .prepare('SELECT * FROM scheduled_emails WHERE id=? AND project_id=?')
+      .get(id, project.id) as ScheduledRow | undefined;
+    if (!existing) throw new HttpError(404, 'Scheduled email not found.');
+    if (user.role !== 'admin' && existing.account_id !== user.id) {
+      throw new HttpError(403, 'You can only cancel your own scheduled emails.');
+    }
+    if (existing.status !== 'SCHEDULED') {
+      throw new HttpError(409, 'Only scheduled emails waiting to send can be cancelled.');
+    }
+    const input = cancelSchema.parse(body ?? {});
+    const stamp = new Date(clock()).toISOString();
+
+    let restored = false;
+    db.transaction(() => {
+      const changed = db
+        .prepare(
+          "UPDATE scheduled_emails SET status='CANCELLED', updated_at=? WHERE id=? AND project_id=? AND status='SCHEDULED' AND revision=?",
+        )
+        .run(stamp, id, project.id, input.revision ?? existing.revision).changes;
+      if (!changed) {
+        throw new HttpError(409, 'This email has already started sending.');
+      }
+      if (input.restore_draft) {
+        restored = writeDraftForBlocked(db, existing, '', stamp);
+      }
+      audit(
+        db,
+        project.id,
+        user.name,
+        'email.schedule_cancelled',
+        `Cancelled scheduled email #${id} for lead #${existing.lead_id}.`,
+        user.id,
+      );
+    })();
+
+    const updated = db
+      .prepare(
+        `SELECT s.*, l.name AS lead_name, l.country AS lead_country
+           FROM scheduled_emails s
+           LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
+           WHERE s.id=? AND s.project_id=?`,
+      )
+      .get(id, project.id) as ScheduledRow;
+    return { ...serializeScheduled(db, updated), restored };
+  }
+
   function install(app: Express) {
     const scopeLead = (projectId: unknown, leadId: unknown, user: User) => {
       const project = getProject(db, positiveId(projectId), user);
@@ -849,135 +1111,7 @@ export function createSendLater(options: {
         throw new HttpError(403, 'Sales cannot schedule outreach emails.');
       }
       const { project, lead } = scopeLead(req.params.projectId, req.params.leadId, req.user);
-      assertStageOpen(db, project.id, lead.id);
-      if ((lead as Lead & { archived_at?: string | null }).archived_at) {
-        throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
-      }
-      const input = scheduleSchema.parse(req.body ?? {});
-
-      const nowMs = clock();
-      const scheduledForMs = parseScheduledForMs(input.scheduled_for);
-      const timeCheck = validateSendLaterTime(scheduledForMs, nowMs, lead.country);
-      if (!timeCheck.ok) {
-        throw new HttpError(400, timeCheck.error);
-      }
-
-      const sanitizedHtml =
-        input.html !== undefined ? sanitizeEmailHtml(input.html, { projectId: project.id }) : '';
-      if (!sanitizedHtml && !input.body.trim()) {
-        throw new HttpError(400, 'Write the message before scheduling.');
-      }
-
-      const tpl = approvedTemplate(db, project.id, req.user, input);
-      const resolvedTemplateId = tpl?.id ?? null;
-      const resolvedTemplateRevision = tpl?.revision ?? null;
-      // Pre-check recipient suppression / 3-email cap and all email guards now.
-      const to = assertAddress(input.to, 'The recipient address');
-      assertCanContact(db, recipientKey(to));
-      const prepared = buildAndValidateMessage({
-        project,
-        lead,
-        actor: req.user,
-        to,
-        subject: input.subject,
-        previewText: input.preview_text,
-        html: sanitizedHtml,
-        body: input.body,
-        attachmentIds: input.attachment_ids,
-        replyToMessageId: input.reply_to_message_id,
-        funnelId: input.funnel_id,
-        followups: input.followups?.length ? input.followups : undefined,
-        firstSendMs: scheduledForMs,
-        nowMs,
-      });
-
-      const stamp = new Date(nowMs).toISOString();
-      const id = db.transaction(() => {
-        const request = submission(db, project.id, lead.id, req.user.id, 'schedule', input);
-        if (request.previous) return request.previous;
-        const message = {
-          ...input,
-          subject: input.subject.replace(/[\r\n]+/g, ' ').trim(),
-          html: sanitizedHtml,
-          template_revision: resolvedTemplateRevision,
-        };
-        const aiApprovedAt = checkApproval(db, project.id, lead.id, req.user.id, message);
-        requireSavedRecipient(db, project.id, lead, to);
-        const aiOrigin = Boolean(aiApprovedAt);
-        const aiApprovedBy = aiOrigin ? req.user.id : null;
-        const insertedId = Number(
-          db
-            .prepare(
-              `INSERT INTO scheduled_emails (
-                project_id, lead_id, account_id, created_by, to_email, subject, preview_text,
-                html, body, attachment_ids_json, funnel_id, followups_json,
-                template_id, template_revision, reply_to_message_id, lead_revision, brand_id,
-                scheduled_for, recipient_tz_label, recipient_zone, status, blocked_reason,
-                ai_origin, ai_approved_at, ai_approved_by_id, approval_hash,created_at, updated_at
-              ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?)`,
-            )
-            .run(
-              project.id,
-              lead.id,
-              req.user.id,
-              req.user.name,
-              to,
-              input.subject.replace(/[\r\n]+/g, ' ').trim(),
-              input.preview_text,
-              sanitizedHtml,
-              input.body,
-              JSON.stringify(input.attachment_ids),
-              input.funnel_id ?? null,
-              JSON.stringify(input.followups ?? []),
-              resolvedTemplateId,
-              resolvedTemplateRevision,
-              input.reply_to_message_id ?? null,
-              lead.revision,
-              prepared.brandId,
-              scheduledForMs,
-              timeCheck.timezoneLabel,
-              timeCheck.zone,
-              aiOrigin ? 1 : 0,
-              aiApprovedAt,
-              aiApprovedBy,
-              aiOrigin ? snapshot(message) : null,
-              stamp,
-              stamp,
-            ).lastInsertRowid,
-        );
-        if (input.clear_draft) {
-          const current = savedDraft(db, project.id, lead.id, req.user.id);
-          if (
-            (input.draft_revision !== undefined && input.draft_revision !== current.revision) ||
-            (current.document && snapshot(current.document) !== snapshot(message))
-          )
-            throw new HttpError(409, 'The draft changed. Reload it before scheduling.');
-          db.prepare(
-            'DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=? AND revision=?',
-          ).run(project.id, lead.id, req.user.id, current.revision);
-        }
-        request.record(insertedId);
-        audit(
-          db,
-          project.id,
-          req.user.name,
-          'email.scheduled',
-          `Scheduled email #${insertedId} for lead #${lead.id} at ${new Date(scheduledForMs).toISOString()}.`,
-          req.user.id,
-        );
-        return insertedId;
-      }).immediate();
-
-      const created = db
-        .prepare(
-          `SELECT s.*, l.name AS lead_name, l.country AS lead_country
-           FROM scheduled_emails s
-           LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
-           WHERE s.id=? AND s.project_id=? AND s.lead_id=? AND s.account_id=?`,
-        )
-        .get(id, project.id, lead.id, req.user.id) as ScheduledRow | undefined;
-      if (!created) throw new HttpError(409, 'The scheduled message is no longer available.');
-      res.status(201).json(serializeScheduled(db, created));
+      res.status(201).json(scheduleEmail(project, lead, req.user, req.body));
     });
 
     /** Project Outbox: list scheduled, blocked, sent, or cancelled emails. */
@@ -1245,53 +1379,9 @@ export function createSendLater(options: {
       }
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       const id = positiveId(req.params.id);
-      const existing = db
-        .prepare('SELECT * FROM scheduled_emails WHERE id=? AND project_id=?')
-        .get(id, project.id) as ScheduledRow | undefined;
-      if (!existing) throw new HttpError(404, 'Scheduled email not found.');
-      if (req.user.role !== 'admin' && existing.account_id !== req.user.id) {
-        throw new HttpError(403, 'You can only cancel your own scheduled emails.');
-      }
-      if (existing.status !== 'SCHEDULED') {
-        throw new HttpError(409, 'Only scheduled emails waiting to send can be cancelled.');
-      }
-      const input = cancelSchema.parse(req.body ?? {});
-      const stamp = new Date(clock()).toISOString();
-
-      let restored = false;
-      db.transaction(() => {
-        const changed = db
-          .prepare(
-            "UPDATE scheduled_emails SET status='CANCELLED', updated_at=? WHERE id=? AND project_id=? AND status='SCHEDULED' AND revision=?",
-          )
-          .run(stamp, id, project.id, input.revision ?? existing.revision).changes;
-        if (!changed) {
-          throw new HttpError(409, 'This email has already started sending.');
-        }
-        if (input.restore_draft) {
-          restored = writeDraftForBlocked(db, existing, '', stamp);
-        }
-        audit(
-          db,
-          project.id,
-          req.user.name,
-          'email.schedule_cancelled',
-          `Cancelled scheduled email #${id} for lead #${existing.lead_id}.`,
-          req.user.id,
-        );
-      })();
-
-      const updated = db
-        .prepare(
-          `SELECT s.*, l.name AS lead_name, l.country AS lead_country
-           FROM scheduled_emails s
-           LEFT JOIN leads l ON l.id = s.lead_id AND l.project_id = s.project_id
-           WHERE s.id=? AND s.project_id=?`,
-        )
-        .get(id, project.id) as ScheduledRow;
-      res.json({ ...serializeScheduled(db, updated), restored });
+      res.json(cancelScheduled(project, req.user, id, req.body));
     });
   }
 
-  return { install, tick };
+  return { install, tick, previewEmail, scheduleEmail, cancelScheduled };
 }

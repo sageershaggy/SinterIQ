@@ -20,10 +20,14 @@ const filters = z.strictObject({
 });
 const settings = z
   .strictObject({
+    assistant_send_enabled: z.boolean().optional(),
     off: z.boolean().optional(),
     daily_limit: z.int().min(50).max(5000).optional(),
   })
-  .refine((v) => v.off !== undefined || v.daily_limit !== undefined);
+  .refine(
+    (v) =>
+      v.assistant_send_enabled !== undefined || v.off !== undefined || v.daily_limit !== undefined,
+  );
 const block = z.strictObject({ blocked: z.boolean() });
 
 // Keep the single Assistant mount and the existing chat installer's return value.
@@ -82,16 +86,16 @@ export function installAssistant(app: Express, deps: AssistantDeps) {
         const next = { ...readToolSettings(db, projectId), ...input };
         db.prepare(
           `
-        INSERT INTO assistant_tool_settings(project_id, off, daily_limit) VALUES(?,?,?)
-        ON CONFLICT(project_id) DO UPDATE SET off=excluded.off, daily_limit=excluded.daily_limit
+        INSERT INTO assistant_tool_settings(project_id, off, daily_limit, assistant_send_enabled) VALUES(?,?,?,?)
+        ON CONFLICT(project_id) DO UPDATE SET off=excluded.off, daily_limit=excluded.daily_limit, assistant_send_enabled=excluded.assistant_send_enabled
       `,
-        ).run(projectId, Number(next.off), next.daily_limit);
+        ).run(projectId, Number(next.off), next.daily_limit, Number(next.assistant_send_enabled));
         audit(
           db,
           projectId,
           req.user.name,
           'assistant.tools',
-          `Tools ${next.off ? 'off' : 'on'}. Daily limit ${next.daily_limit}.`,
+          `Tools ${next.off ? 'off' : 'on'}. Daily limit ${next.daily_limit}. Email scheduling ${next.assistant_send_enabled ? 'on' : 'off'}.`,
         );
         return next;
       })

@@ -187,11 +187,38 @@ const operations: Record<string, RegExp[]> = {
     /\b(task|tasks|to-?do)\b/i,
     /\b(done|complete[ds]?|finish(ed)?|tick(ed)?|close[ds]?|check(ed)?\s+off)\b/i,
   ],
+  propose_sequence_draft: [
+    /\b(sequence|funnel|step)\b/i,
+    /\b(create|make|draft|build|design|prepare|write|change|edit|update|copy|duplicate|rename)\b/i,
+  ],
+  propose_campaign_draft: [/\bcampaign\b/i, /\b(create|make|draft|build|design|prepare|set up)\b/i],
+  propose_email_send: [
+    /^(?:(?:please|can you|could you|would you|go ahead and)\s+)*(?:send|schedule|queue)\b/i,
+    /\b(?:e-?mails?|mail|message|it)\b/i,
+  ],
   propose_sequence_pause: [/\bsequences?\b/i, /\b(pause|hold|stop|suspend)\b/i],
   propose_sequence_resume: [/\bsequences?\b/i, /\b(resume|restart|continue|unpause|reactivate)\b/i],
 };
 
+export const cardTools = ['propose_sequence_draft', 'propose_campaign_draft', 'propose_email_send'];
+export function builderOrSendRequest(text: string) {
+  return cardTools.some((tool) => operations[tool].every((pattern) => pattern.test(text.trim())));
+}
+
 export function operationRefusal(tool: string, text: string): string | null {
+  if (
+    tool === 'propose_email_send' &&
+    /\b(?:to sales|to the sales team|campaign|sequence|whatsapp|sms)\b/i.test(text)
+  )
+    return 'Ask explicitly to schedule email only.';
+  if (
+    cardTools.includes(tool) &&
+    /\b(?:do\s+not|don['\u2019]?t|never|cancel|should I|would it|could I|can I)\b/i.test(
+      text,
+    )
+  )
+    return 'Only prepare an explicitly requested change.';
+  if (cardTools.includes(tool)) text = text.trim();
   const needed = operations[tool];
   if (!needed || (!question.test(text) && needed.every((pattern) => pattern.test(text))))
     return null;

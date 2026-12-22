@@ -118,7 +118,10 @@ for (const [index, role] of roles.entries()) {
     const specs = skills.flatMap((s) => toolSpecs(s, role));
     assert.deepEqual(
       new Set(specs.map((s) => s.name)),
-      new Set(all.filter((x) => x.allowed.includes(role)).map((x) => x.name)),
+      new Set([
+        ...all.filter((x) => x.allowed.includes(role)).map((x) => x.name),
+        ...(role === 'admin' ? ['propose_campaign_draft', 'propose_sequence_draft'] : []),
+      ]),
     );
     assert.deepEqual(
       new Set(areas.flatMap((a) => Object.keys(a.actions).map((k) => a.name + '.' + k))),

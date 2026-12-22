@@ -2,6 +2,7 @@ import type { User } from '../../shared/types';
 import type { DB } from '../database';
 import { HttpError, positiveId } from '../validation';
 import { statusOf, threadActions, type Saved } from './actions';
+import { builderOrSendRequest } from './intent';
 import { safeText } from './projections';
 import type { ChatMessage, LinkTarget } from './types';
 
@@ -184,7 +185,10 @@ export function historyFor(
       row.skill === 'email-help'
     )
       break;
-    let content = row.author === 'assistant' ? safeText(row.content) : row.content;
+    let content =
+      row.author === 'assistant' || builderOrSendRequest(row.content)
+        ? safeText(row.content)
+        : row.content;
     // Written by code, so the AI knows what the person did with the card.
     if (row.status)
       content += `\n[${row.kind === 'bda' || row.kind === 'sales' ? 'Assignment' : 'Change'}: ${outcomes[statusOf({ status: row.status, expires_at: row.expires_at }, now)]}]`;

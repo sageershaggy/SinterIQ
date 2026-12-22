@@ -1355,7 +1355,8 @@ export default function App({
                 view === 'campaigns' &&
                 isProjectViewVisible('campaigns', effectiveUser.role) && (
                   <Campaigns
-                    key={listKey}
+                    key={listKey + '-' + route.draftId}
+                    draftId={route.draftId}
                     focusQuery={focus?.query}
                     refresh={refresh}
                     project={activeProject}
@@ -1390,7 +1391,8 @@ export default function App({
                 view === 'funnels' &&
                 isProjectViewVisible('funnels', effectiveUser.role) && (
                   <Funnels
-                    key={listKey}
+                    key={listKey + '-' + route.draftId}
+                    draftId={route.draftId}
                     focusQuery={focus?.query}
                     project={activeProject}
                     user={effectiveUser}

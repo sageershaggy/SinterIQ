@@ -9,6 +9,7 @@ import type { ChangeContext, Operations } from './changes';
 import { updateCompany, type CompanyFields } from './company-update';
 
 export type Compensation =
+  | { kind: 'email_send'; scheduled: { id: number; revision: number }[] }
   | { kind: 'next_step'; id: number; step: string }
   | { kind: 'stage'; id: number; from: Stage; to: Stage }
   | { kind: 'task_create' | 'task_done'; taskId: number }
@@ -21,6 +22,12 @@ export type Undo = { change: Compensation; version: string; until: number };
 // Hash the post-write state inside the same transaction. Stage changes, next
 // steps and Sales assignments need their own versions beyond lead.revision.
 function version(db: DB, pid: number, change: Compensation) {
+  if (change.kind === 'email_send') {
+    const state = db.prepare(
+      'SELECT id,account_id,revision,status,scheduled_for,approval_hash FROM scheduled_emails WHERE project_id=? AND id=?',
+    );
+    return hash(JSON.stringify(change.scheduled.map((item) => state.get(pid, item.id))));
+  }
   if ('taskId' in change) {
     const task = db
       .prepare(
@@ -51,10 +58,21 @@ export function canUndo(db: DB, pid: number, undo: Undo, now: number) {
 
 export function undoChange(ctx: ChangeContext, ops: Operations, undo: Undo) {
   const { db, project, user, clock } = ctx;
+  if (undo.change.kind === 'email_send') {
+    const sent = db.prepare(
+      "SELECT 1 FROM scheduled_emails WHERE project_id=? AND account_id=? AND id=? AND status='SENT'",
+    );
+    if (undo.change.scheduled.some((item) => sent.get(project.id, user.id, item.id)))
+      throw new HttpError(409, 'This email has already been sent.');
+  }
   if (!canUndo(db, project.id, undo, clock()))
     throw new HttpError(409, 'The record changed or the ten-minute Undo period ended.');
   const change = undo.change;
   switch (change.kind) {
+    case 'email_send':
+      for (const item of change.scheduled)
+        ops.cancelScheduled(project, user, item.id, { revision: item.revision });
+      break;
     case 'task_create':
       ops.deleteTask(project, user, change.taskId);
       break;

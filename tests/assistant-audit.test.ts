@@ -268,7 +268,7 @@ test('Manager audit pages use a stable ID cursor, scope filters and keep project
 test('settings validate partial edits and block active project members including Managers', async (t) => {
   const { db, api } = fixture(t);
   const manager = api(1);
-  assert.deepEqual((await manager.get()).body.settings, { off: false, daily_limit: 300 });
+  assert.deepEqual((await manager.get()).body.settings, { assistant_send_enabled: false, off: false, daily_limit: 300 });
   for (const body of [
     {},
     { off: 1 },
@@ -282,6 +282,7 @@ test('settings validate partial edits and block active project members including
   await manager.put('tools', { off: true, daily_limit: 50 }).expect(200);
   assert.deepEqual(toolsEnabled(db, 1, 1), { ok: false, code: 'project_off' });
   assert.deepEqual((await manager.put('tools', { daily_limit: 5000 }).expect(200)).body, {
+    assistant_send_enabled: false,
     off: true,
     daily_limit: 5000,
   });
@@ -297,7 +298,7 @@ test('settings validate partial edits and block active project members including
     assert.deepEqual(toolsEnabled(db, 2, id), { ok: true });
   }
   const state = (await manager.get().expect(200)).body;
-  assert.deepEqual(state.settings, { off: false, daily_limit: 5000 });
+  assert.deepEqual(state.settings, { assistant_send_enabled: false, off: false, daily_limit: 5000 });
   assert.deepEqual(state.blocked, [1, 2, 5]);
   await manager.put(block, { blocked: false }).expect(200);
   assert.deepEqual(toolsEnabled(db, 1, 1), { ok: true });

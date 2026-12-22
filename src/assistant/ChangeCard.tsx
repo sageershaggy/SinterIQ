@@ -36,6 +36,10 @@ export function ChangeCard({ action, base, onChanged }: Props) {
       : action;
   const { title, rows, request: r } = current.change!;
   const waiting = current.status === 'waiting';
+  const writingRequests =
+    r.kind === 'sequence_draft' && !r.based_on_sequence_id
+      ? Math.ceil(r.steps.filter((s) => s.channel === 'email').length / 4)
+      : 0;
   const company = base.replace(/\/assistant$/, '') + '/leads/' + rows[0].id;
   function close() {
     setLead(undefined);
@@ -70,6 +74,33 @@ export function ChangeCard({ action, base, onChanged }: Props) {
   return (
     <section className="assistant-action" aria-label={title}>
       <strong>{title}</strong>
+      {current.change?.href && (
+        <p>
+          <a href={current.change.href}>Open draft</a>
+        </p>
+      )}
+      {r.kind === 'sequence_draft' && (
+        <>
+          {r.audience && <p>Audience · {r.audience}</p>}
+          <ol>
+            {r.steps.map((s, i) => (
+              <li key={i}>
+                {s.channel} after {s.wait_days} days ·{' '}
+                {r.based_on_sequence_id ? 'Keep existing content' : s.brief}
+              </li>
+            ))}
+          </ol>
+          {waiting && writingRequests > 0 && (
+            <p>
+              Confirm uses {writingRequests} AI writing{' '}
+              {writingRequests === 1 ? 'request' : 'requests'}.
+            </p>
+          )}
+          {r.steps.length > 4 && (
+            <p>Shorten this draft to four steps in the editor before starting.</p>
+          )}
+        </>
+      )}
       {r.kind === 'training' && (
         <p>
           Must-have flags do not change scores. Publish separately in{' '}
@@ -83,10 +114,42 @@ export function ChangeCard({ action, base, onChanged }: Props) {
             <strong>{row.name}</strong>
             {row.id > 0 && ' #' + row.id}
             <br />
-            {row.skip ? 'Skip — ' + row.skip : row.before + ' → ' + row.after}
+            {row.mail && (
+              <>
+                To · {row.mail.to || 'Recipient unavailable'}
+                <br />
+                From · {row.mail.from}
+                <br />
+                Brand · {row.mail.brand}
+                <br />
+                {waiting ? 'Earliest send' : 'Send time'} ·{' '}
+                {new Date(row.mail.scheduled_for).toLocaleString(undefined, {
+                  timeZone: row.mail.zone,
+                })}{' '}
+                ({row.mail.zone})<br />
+                <details>
+                  <summary>Sender footer</summary>
+                  <p className="assistant-draft">{row.mail.footer}</p>
+                </details>
+              </>
+            )}
+            {!row.mail && (row.skip ? 'Skip — ' + row.skip : row.before + ' → ' + row.after)}
           </li>
         ))}
       </ul>
+      {r.kind === 'email_send' && (
+        <>
+          <strong>Subject · {r.subject}</strong>
+          <p className="assistant-draft">{r.body}</p>
+          <p>IMT adds the sender footer and unsubscribe instructions. No attachments.</p>
+          {waiting && (
+            <p>
+              Confirm queues each email at least ten minutes from now during recipient working
+              hours. Undo cancels queued mail for ten minutes.
+            </p>
+          )}
+        </>
+      )}
       {r.kind === 'draft' && !r.video && <p className="assistant-draft">{r.body}</p>}
       {r.kind === 'task_create' && (
         <p>{r.due_at ? 'Due ' + new Date(r.due_at).toLocaleString() : 'No due date'}</p>
@@ -146,9 +209,15 @@ export function ChangeCard({ action, base, onChanged }: Props) {
                 <button
                   type="submit"
                   className="button primary small"
-                  disabled={rows.every((row) => row.skip)}
+                  disabled={
+                    rows.every((row) => row.skip) || rows.some((row) => row.mail && !row.mail.to)
+                  }
                 >
-                  {r.kind === 'draft' ? 'Confirm and open composer' : 'Confirm'}
+                  {r.kind === 'draft'
+                    ? 'Confirm and open composer'
+                    : r.kind === 'email_send'
+                      ? 'Confirm and schedule'
+                      : 'Confirm'}
                 </button>
               </ActionWithTip>
               <ActionWithTip id="assistant.cancel_card">

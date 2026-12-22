@@ -91,7 +91,9 @@ test('every view and role gets exactly its tools, with an open company taking pr
             ...(role === 'sales' ? [] : ['propose_handoff']),
             ...(role === 'admin' ? ['propose_reopen'] : []),
             ...(role === 'sales' ? [] : ['propose_sequence']),
-            ...(role === 'admin' ? ['propose_campaign'] : []),
+            ...(role === 'admin'
+              ? ['propose_campaign', 'propose_campaign_draft', 'propose_sequence_draft']
+              : []),
             ...(role === 'sales' ? [] : ['propose_find_companies', 'propose_fill_details']),
             'propose_task_create',
             'propose_task_done',

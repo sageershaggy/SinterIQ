@@ -50,12 +50,14 @@ function fillConsentTemplate(template: string, brandName: string, service: strin
 }
 
 export default function Campaigns({
+  draftId,
   focusQuery = '',
   refresh,
   project,
   user,
   notify,
 }: {
+  draftId?: number;
   focusQuery?: string;
   refresh: number;
   project: Project;
@@ -122,6 +124,14 @@ export default function Campaigns({
     void load();
   }, [load, refresh]);
 
+  const [openedDraft, setOpenedDraft] = useState(false);
+  useEffect(() => {
+    const draft = campaigns.find((item) => item.id === draftId && item.status === 'DRAFT');
+    if (!openedDraft && draft && isAdmin && !readOnly) {
+      setDialogMode(draft);
+      setOpenedDraft(true);
+    }
+  }, [campaigns, draftId, openedDraft, isAdmin, readOnly]);
   async function openForm(campaign: Campaign) {
     setBusyId(campaign.id);
     setError('');

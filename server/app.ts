@@ -751,8 +751,16 @@ export function createApp(options: {
   });
   installNotifications(app, db);
   installResearchLog(app, db, getProject);
-  const { getFunnel, previewEnrollment, enrollPrimary, pauseEnrollment, resumeEnrollment } =
-    funnels.install(app);
+  const {
+    generateFunnelDraft,
+    createFunnel,
+    duplicateFunnel,
+    getFunnel,
+    previewEnrollment,
+    enrollPrimary,
+    pauseEnrollment,
+    resumeEnrollment,
+  } = funnels.install(app);
   mailbox.install(app);
   const { classifyIncoming } = installInbox(app, { db, getProject, clock });
   installCalls(app, db, getProject);
@@ -766,7 +774,7 @@ export function createApp(options: {
     clock,
   });
   installCrm(app, db, getProject);
-  const { setCampaignStatus } = installCampaigns(app, {
+  const { setCampaignStatus, createCampaign } = installCampaigns(app, {
     db,
     secrets,
     getProject,
@@ -1050,9 +1058,16 @@ export function createApp(options: {
       reopenCompany,
       decideCompany,
       setCampaignStatus,
+      createCampaign,
+      scheduleEmail: sendLater.scheduleEmail,
+      cancelScheduled: sendLater.cancelScheduled,
+      previewEmail: sendLater.previewEmail,
       setNextStep,
       classifyIncoming,
       giveToSales,
+      generateFunnelDraft,
+      createFunnel,
+      duplicateFunnel,
       enrollPrimary,
       saveTraining,
       ...taskOps,
@@ -1061,6 +1076,7 @@ export function createApp(options: {
       resumeEnrollment,
     }),
     funnels: { getFunnel, previewEnrollment },
+    previewEmail: sendLater.previewEmail,
     db,
     getConfig: (id) => {
       const config =

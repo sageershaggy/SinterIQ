@@ -32,9 +32,16 @@ export const testVersion = 11;
 
 export function readToolSettings(db: DB, projectId: number) {
   const row = db
-    .prepare('SELECT off, daily_limit FROM assistant_tool_settings WHERE project_id=?')
-    .get(projectId) as { off: number; daily_limit: number } | undefined;
-  return { off: !!row?.off, daily_limit: row?.daily_limit ?? 300 };
+    .prepare(
+      'SELECT off, daily_limit, assistant_send_enabled FROM assistant_tool_settings WHERE project_id=?',
+    )
+    .get(projectId) as
+    { off: number; daily_limit: number; assistant_send_enabled: number } | undefined;
+  return {
+    assistant_send_enabled: !!row?.assistant_send_enabled,
+    off: !!row?.off,
+    daily_limit: row?.daily_limit ?? 300,
+  };
 }
 
 type Keyed = {

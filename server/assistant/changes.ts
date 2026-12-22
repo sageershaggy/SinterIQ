@@ -2,7 +2,10 @@ import { z } from 'zod';
 import { callOutcomeLabels, datedCallOutcomes } from '../../shared/calls';
 import { allowedStageMoves, stageLabels, type Stage } from '../../shared/stages';
 import type { CallOutcome, Project, User } from '../../shared/types';
+import { nextWorkingSlot, recipientZone, validateSendLaterTime } from '../../shared/send-later';
+import { requireSendEnabled } from './guard';
 import type { Compensation } from './undo';
+import { campaignDraft } from '../campaigns';
 import { editableTask } from '../tasks';
 import { previousFields, updateCompany, type CompanyFields } from './company-update';
 import { recordCall } from '../calls';
@@ -18,15 +21,35 @@ import { HttpError, calendarDay, requiredText, text } from '../validation';
 import { prefill } from '../video';
 import { planTraining, saveTrainingDraft, type TrainingCommand } from './coach';
 
+type Scheduler = ReturnType<typeof import('../send-later').createSendLater>;
 type Enrollment = ReturnType<ReturnType<typeof createFunnels>['install']>;
 export type ChangeContext = {
   db: DB;
   project: Project;
   user: User;
   clock: () => number;
+  actionId?: string;
+  previewEmail?: Scheduler['previewEmail'];
   funnels?: Pick<Enrollment, 'getFunnel' | 'previewEnrollment'>;
 };
+export const sequenceDraftSchema = z.strictObject({
+  name: requiredText(120),
+  audience: text(300).optional(),
+  based_on_sequence_id: z.int().positive().optional(),
+  steps: z
+    .array(
+      z.strictObject({
+        channel: z.enum(['email', 'call', 'task']),
+        wait_days: z.int().min(0).max(60),
+        brief: requiredText(300),
+      }),
+    )
+    .min(1)
+    .max(8),
+});
 type Command = (
+  | ({ kind: 'sequence_draft' } & z.infer<typeof sequenceDraftSchema>)
+  | { kind: 'email_send'; subject: string; body: string; send_at?: string; preview_at: number }
   | TrainingCommand
   | { kind: 'task_create'; title: string; due_at?: string }
   | { kind: 'task_done'; task_id: number }
@@ -44,6 +67,7 @@ type Command = (
   | { kind: 'handoff'; note: string }
   | { kind: 'reopen' }
   | { kind: 'sequence'; sequence_id: number }
+  | { kind: 'campaign_draft'; name: string; lane: string; channel?: string; brand_id?: number }
   | { kind: 'campaign'; campaign_id: number; status: 'LIVE' | 'PAUSED' }
   | {
       kind: 'draft';
@@ -62,6 +86,11 @@ type Row = {
   after: string;
   skip?: string;
   stamp?: string;
+  mail?: ReturnType<Scheduler['previewEmail']> & {
+    scheduled_for: number;
+    zone: string;
+    recipientHash: string;
+  };
 };
 export type ChangePlan = {
   kind: Command['kind'];
@@ -69,6 +98,7 @@ export type ChangePlan = {
   request: Command;
   rows: Row[];
   stamp: string;
+  href?: string;
   title: string;
 };
 const titles: Record<Command['kind'], string> = {
@@ -85,7 +115,10 @@ const titles: Record<Command['kind'], string> = {
   handoff: 'Give to Sales',
   reopen: 'Reopen companies',
   sequence: 'Add to sequence',
+  sequence_draft: 'Create sequence draft',
+  campaign_draft: 'Create campaign draft',
   campaign: 'Change campaign status',
+  email_send: 'Schedule email',
   draft: 'Open draft in composer',
   decline: 'Log not interested',
 };
@@ -141,6 +174,46 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
     rows.push({ id: task.id, name: task.title, before: 'Open', after: 'Done' });
     return finish();
   }
+  if (r.kind === 'sequence_draft') {
+    requireAccess(manager);
+    const source = r.based_on_sequence_id
+      ? funnels?.getFunnel(pid, r.based_on_sequence_id)
+      : undefined;
+    requireState(r.steps[0].channel === 'email' && r.steps.slice(1).every((s) => s.wait_days > 0));
+    if (r.based_on_sequence_id) {
+      requireState(
+        source &&
+          r.steps.length === source.steps.length &&
+          r.steps.every((s, i) => s.channel === (source.steps[i].channel ?? 'email')),
+      );
+      title += ' · Copy of ' + source.name;
+    } else {
+      requireState(r.steps.every((s) => s.channel === 'email' || s.brief.length >= 3));
+      title += ' · Uses AI';
+    }
+    versions.push(project.revision, project.active_version, source);
+    rows.push({ id: 0, name: r.name, before: source?.status ?? 'New', after: 'Draft' });
+    return finish();
+  }
+  if (r.kind === 'campaign_draft') {
+    requireAccess(manager);
+    const { input, brandName } = campaignDraft(db, pid, r);
+    versions.push(input, brandName);
+    rows.push({
+      id: 0,
+      name: r.name,
+      before: 'New',
+      after: [
+        'Draft',
+        input.campaign_type,
+        input.lane,
+        input.channel,
+        brandName,
+        input.service,
+      ].join(' · '),
+    });
+    return finish();
+  }
   if (r.kind === 'campaign') {
     requireAccess(manager);
     const c = db
@@ -162,8 +235,12 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
     ids.length >= 1 &&
       ids.length <= 50 &&
       new Set(ids).size === ids.length &&
-      (ids.length === 1 || kind === 'sequence' || kind === 'reopen'),
+      (ids.length === 1 || kind === 'email_send' || kind === 'sequence' || kind === 'reopen'),
   );
+  if (kind === 'email_send') {
+    requireSendEnabled(db, pid);
+    requireAccess(role !== 'sales');
+  }
   if (kind === 'reopen') requireAccess(manager);
   if (kind === 'sequence') requireAccess(role !== 'sales');
   const funnel = r.kind === 'sequence' ? funnels?.getFunnel(pid, r.sequence_id) : undefined;
@@ -342,6 +419,28 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
             row.skip = error.message;
           }
         break;
+      case 'email_send': {
+        requireAccess(manager || bda);
+        requireState(ctx.previewEmail);
+        const recipient = recipientKey(lead.contact_email);
+        requireState(!pending.has(recipient));
+        pending.add(recipient);
+        const zone = recipientZone(lead.country);
+        const scheduled_for = nextWorkingSlot(
+          Math.max(r.preview_at + 600000, r.send_at ? Date.parse(r.send_at) : 0),
+          zone,
+        );
+        requireState(validateSendLaterTime(scheduled_for, r.preview_at, lead.country).ok);
+        row.mail = {
+          ...ctx.previewEmail(project, lead, user, r),
+          scheduled_for,
+          zone,
+          recipientHash: hash(lead.contact_email),
+        };
+        row.after = 'Scheduled email';
+        versions.push(row.mail, r.subject, r.body);
+        break;
+      }
       case 'draft':
         assertStageOpen(db, pid, id);
         requireAccess(manager || bda || (role === 'sales' && r.video));
@@ -390,7 +489,16 @@ export type Operations = {
     actor: string,
     body: { revision: number; rubric: unknown },
   ) => void;
-} & Pick<Enrollment, 'enrollPrimary' | 'pauseEnrollment' | 'resumeEnrollment'> &
+} & Pick<Scheduler, 'scheduleEmail' | 'previewEmail' | 'cancelScheduled'> &
+  Pick<
+    Enrollment,
+    | 'generateFunnelDraft'
+    | 'createFunnel'
+    | 'duplicateFunnel'
+    | 'enrollPrimary'
+    | 'pauseEnrollment'
+    | 'resumeEnrollment'
+  > &
   ReturnType<typeof import('../tasks').installTasks> &
   ReturnType<typeof import('../sales').installSales> &
   ReturnType<typeof import('../check-decision').installCheckDecision> &
@@ -403,6 +511,7 @@ export function applyChange(
   plan: ChangePlan,
   body: unknown,
   ops: Operations,
+  emails?: import('../../shared/funnels').FunnelStep[],
 ): Compensation | void {
   const { db, project, user, funnels } = ctx;
   const ids = plan.rows.map((row) => row.id);
@@ -421,13 +530,81 @@ export function applyChange(
     }
     requireState(plan.rows.some((row) => !row.skip));
   } else {
-    const current = planChange(ctx, r, ids);
+    const current = planChange({ ...ctx, previewEmail: ops.previewEmail }, r, ids);
     requireState(JSON.stringify(current) === JSON.stringify(plan));
   }
   const id = ids[0];
   const data = body ?? {};
   if (!['call', 'stage', 'later', 'handoff'].includes(r.kind)) z.strictObject({}).parse(data);
   switch (r.kind) {
+    case 'email_send': {
+      // The scheduler scopes request IDs by lead. Two distinct cards with
+      // identical copy must never share an Outbox row or its Undo.
+      const request_id = ctx.actionId;
+      requireState(request_id);
+      const scheduled = plan.rows.map((row) => {
+        const mail = row.mail;
+        requireState(mail);
+        const lead = getInternalLead(db, project, row.id);
+        mail.scheduled_for = nextWorkingSlot(
+          Math.max(mail.scheduled_for, ctx.clock() + 600000),
+          mail.zone,
+        );
+        const item = ops.scheduleEmail(
+          project,
+          lead,
+          user,
+          {
+            to: lead.contact_email,
+            subject: r.subject,
+            body: r.body,
+            scheduled_for: mail.scheduled_for,
+            request_id,
+          },
+          mail.senderHash,
+        );
+        return { id: item.id, revision: item.revision };
+      });
+      return { kind: r.kind, scheduled };
+    }
+    case 'sequence_draft': {
+      let draft;
+      if (r.based_on_sequence_id) {
+        requireState(funnels);
+        draft = ops.duplicateFunnel(
+          project,
+          user,
+          funnels.getFunnel(project.id, r.based_on_sequence_id),
+          r.name,
+          r.audience,
+          r.steps.map((s) => s.wait_days),
+        );
+      } else {
+        requireState(
+          emails && emails.length === r.steps.filter((s) => s.channel === 'email').length,
+        );
+        let next = 0;
+        const steps = r.steps.map((s) =>
+          s.channel === 'email'
+            ? { ...emails[next++], delay_days: s.wait_days }
+            : {
+                channel: s.channel,
+                delay_days: s.wait_days,
+                send_time: '09:30',
+                title: s.brief.slice(0, 120),
+                note: s.brief.length > 120 ? s.brief : '',
+              },
+        );
+        draft = ops.createFunnel(
+          project,
+          user,
+          { name: r.name, audience: r.audience, steps },
+          true,
+        );
+      }
+      plan.href = '#projects/' + project.id + '/funnels/' + draft.id;
+      break;
+    }
     case 'task_create':
       return {
         kind: r.kind,
@@ -453,6 +630,11 @@ export function applyChange(
     }
     case 'training':
       return saveTrainingDraft(ctx, r, ops);
+    case 'campaign_draft': {
+      const draft = ops.createCampaign(project, user, campaignDraft(db, project.id, r).input);
+      plan.href = '#projects/' + project.id + '/campaigns/' + draft.id;
+      break;
+    }
     case 'campaign':
       ops.setCampaignStatus(project, user, r.campaign_id, { status: r.status });
       break;

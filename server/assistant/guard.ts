@@ -11,6 +11,14 @@ const messages: Record<GuardCode, string> = {
   person_blocked: 'You cannot use Assistant tools in this project.',
 };
 
+export function sendEnabled(db: DB, projectId: number) {
+  return readToolSettings(db, projectId).assistant_send_enabled;
+}
+export function requireSendEnabled(db: DB, projectId: number) {
+  if (!sendEnabled(db, projectId))
+    throw new HttpError(403, 'Sending from Ask IMT is switched off for this project.');
+}
+
 export function toolsEnabled(
   db: DB,
   projectId: number,
