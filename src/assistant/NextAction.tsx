@@ -6,7 +6,6 @@ import { useViewAs } from '../viewAsContext';
 import { BriefLauncher, type BriefRequest } from './CompanyBrief';
 import './NextAction.css';
 
-
 function Row({
   item,
   primary,
