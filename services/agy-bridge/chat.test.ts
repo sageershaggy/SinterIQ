@@ -21,6 +21,8 @@ import { forward, rpc } from './mcp-relay.ts';
 
 const prod = 'ab'.repeat(32),
   sb = 'cd'.repeat(32);
+// Linux allows 107 characters for a socket path, so a long checkout folder would not fit.
+const scratch = process.platform === 'win32' ? resolve('.tmp-bridge-') : '/tmp/imt-';
 const turn = 'test-1234';
 const tools = [{ name: 'lookup', description: 'Lookup', parameters: { type: 'object' } }];
 const messages = [{ role: 'user', content: 'Question' }];
@@ -65,7 +67,7 @@ class Fake implements ChatEngine {
 }
 
 async function fixture(t: TestContext, env: NodeJS.ProcessEnv = {}, remaining = 0.9) {
-  const dir = await mkdtemp(resolve('.tmp-bridge-'));
+  const dir = await mkdtemp(scratch);
   const jobs = join(dir, 'jobs');
   await mkdir(jobs);
   const workers: Fake[] = [];
@@ -541,7 +543,7 @@ test('the stdio relay reads the session tool list and returns the app result via
 });
 
 test('chat uses the locked agy agent and a single fixed MCP configuration', async (t) => {
-  const dir = await mkdtemp(resolve('.tmp-bridge-'));
+  const dir = await mkdtemp(scratch);
   t.after(() => rm(dir, { recursive: true, force: true }));
   await agyChatConfig(dir);
   await agyChatConfig(dir, true);
