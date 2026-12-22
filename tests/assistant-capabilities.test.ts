@@ -2,11 +2,27 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { capabilityAnswer, capabilityQuestion, toolLabels } from '../server/assistant/capabilities';
+import {
+  assistantOption,
+  assistantOptions,
+  optionText,
+  unlistedTools,
+} from '../shared/assistant-options';
+import { capabilityAnswer, capabilityQuestion } from '../server/assistant/capabilities';
+import { briefRequest } from '../server/assistant/company-brief';
+import { emailRequest } from '../server/assistant/email-help';
+import {
+  asksForResearch,
+  asksForSearch,
+  asksForWholeQueue,
+  operationRefusal,
+  typedCompanyIds,
+} from '../server/assistant/intent';
 import { pickSkill } from '../server/assistant/skills';
 import { isKnownTool } from '../server/assistant/tools';
 import { areas } from '../server/assistant/tools/areas';
 import { Answer } from '../src/assistant/Answer';
+import { CapabilityList, capabilityGroups, nextDraft } from '../src/assistant/CapabilityList';
 import { toolFixture } from './assistant-tool-fixture';
 
 test('capability questions are recognised, including production typos, and others are not', () => {
@@ -33,15 +49,61 @@ test('capability questions are recognised, including production typos, and other
     assert.equal(capabilityQuestion(text), false, text);
 });
 
-test('every tool and area has a plain label, so a new tool cannot go missing from the answer', () => {
+test('every tool and area has a line, so a new tool cannot go missing from the answer', () => {
+  const covered = new Set([...assistantOptions.flatMap((o) => o.needs), ...unlistedTools]);
   for (const view of ['leads', 'today'] as const)
     for (const company of [1, null])
       for (const role of ['admin', 'researcher', 'sales'] as const)
         for (const name of pickSkill(view, company, role).tools)
-          assert.ok(toolLabels[name], 'missing label for ' + name);
-  for (const area of areas) assert.ok(toolLabels[area.name], 'missing label for ' + area.name);
-  for (const name of Object.keys(toolLabels))
-    assert.ok(isKnownTool(name), 'label for unknown tool ' + name);
+          assert.ok(covered.has(name), 'missing line for ' + name);
+  for (const area of areas) assert.ok(covered.has(area.name), 'missing line for ' + area.name);
+  const features = ['answers', 'coach', 'brief', 'email', 'email_sales', 'why', 'practice'];
+  for (const name of covered)
+    assert.ok(isKnownTool(name) || features.includes(name), 'line for unknown tool ' + name);
+});
+
+test('every line does exactly one thing and has its own words', () => {
+  assert.equal(new Set(assistantOptions.map((o) => o.text)).size, assistantOptions.length);
+  for (const o of assistantOptions) {
+    assert.notEqual(!!o.ask, !!o.fill, o.text);
+    assert.equal(assistantOption(o.text), o);
+    if (o.fill) assert.match(o.fill, / $/, 'the person writes on after ' + o.text);
+  }
+});
+
+// What a person adds to the sentence in the box before sending it.
+const finish: Record<string, string> = {
+  'Edit company details': 'website is example.com',
+  'Schedule an approved email': 'Hello',
+  'Start a campaign': '4',
+  'Pause a campaign': '4',
+};
+
+test('each change sentence passes the check for its own tool, open or picked company', () => {
+  // Lines that first list tasks only read.
+  for (const o of assistantOptions.filter((o) => !o.ask?.startsWith('Show ')))
+    for (const picked of [undefined, 12]) {
+      const text = optionText((o.ask ?? o.fill)!, picked) + (finish[o.text] ?? '7');
+      assert.ok(!text.includes('{'), text);
+      if ((o.ask ?? o.fill)!.includes('{company}') && picked)
+        assert.deepEqual([...typedCompanyIds(text)], [12], text);
+      for (const tool of o.needs.filter((n) => n.startsWith('propose_'))) {
+        assert.equal(operationRefusal(tool, text), null, `${o.text}: ${text}`);
+        if (tool === 'propose_find_companies') assert.ok(asksForSearch(text), text);
+        if (tool === 'propose_fill_details') assert.ok(asksForResearch(text), text);
+      }
+    }
+  const share = assistantOption('Share all unassigned companies between the BDAs')!;
+  assert.ok(asksForWholeQueue(share.ask!));
+});
+
+test('brief and email lines reach their own feature', (t) => {
+  const f = toolFixture(t);
+  for (const o of assistantOptions) {
+    if (o.needs.some((n) => n === 'brief' || n === 'why'))
+      assert.equal(briefRequest(f.db, 1, o.ask!, 1)?.id, 1, o.text);
+    if (o.needs.includes('email')) assert.ok(emailRequest(f.db, 1, o.ask!, 1), o.text);
+  }
 });
 
 test('"What can I do?" answers from the catalogue without any AI call, the same every time', async (t) => {
@@ -54,7 +116,7 @@ test('"What can I do?" answers from the catalogue without any AI call, the same 
   for (const heading of ['**Find out**', '**Get things done**', '**Build**', '**Try asking**'])
     assert.ok(content.includes(heading), heading);
   // Manager on a company page: company reads, assignment, briefs and drafting are offered.
-  assert.match(content, /Assign companies/);
+  assert.match(content, /Assign a company to a BDA/);
   assert.match(content, /Prepare me for this call/);
   assert.match(content, /What is next for this company\?/);
   assert.doesNotMatch(content, /propose_|get_|find_companies/);
@@ -81,19 +143,22 @@ test('only Sales sees the take hand-off action', async (t) => {
 test('the capability answer follows role, page and switches', async (t) => {
   const f = toolFixture(t);
   const sales = (await f.send('What can I do?', [], 3, 1)).body.message.content as string;
-  assert.doesNotMatch(sales, /Assign companies/);
+  assert.doesNotMatch(sales, /Assign a company to a BDA/);
   assert.doesNotMatch(sales, /Find new companies outside IMT/);
   assert.doesNotMatch(sales, /Why contact this company now/);
   assert.match(sales, /Book a Sales call/);
   const bda = (await f.send('What can I do?', [], 2, 1)).body.message.content as string;
-  assert.doesNotMatch(bda, /Assign companies/);
+  assert.doesNotMatch(bda, /Assign a company to a BDA/);
   assert.match(bda, /Why contact this company now/);
   assert.match(bda, /Find new companies outside IMT/);
   assert.doesNotMatch(bda, /Book a Sales call/);
 
   // No open company: no company starters or company-only features.
-  const home = (await f.send('What can I do?', [], 1, null)
-    .send({ context: { view: 'today', company_id: null } })).body.message.content as string;
+  const home = (
+    await f
+      .send('What can I do?', [], 1, null)
+      .send({ context: { view: 'today', company_id: null } })
+  ).body.message.content as string;
   assert.doesNotMatch(home, /What is next for this company\?/);
   assert.doesNotMatch(home, /Prepare me for this call/);
   assert.match(home, /What should I do first today\?/);
@@ -113,7 +178,7 @@ test('the capability answer follows role, page and switches', async (t) => {
   f.db.prepare('INSERT INTO assistant_blocked(project_id,account_id) VALUES(1,1)').run();
   const off = (await f.send('What can I do?', [], 1, 1)).body.message.content as string;
   assert.match(off, /tools are off/i);
-  assert.doesNotMatch(off, /Assign companies/);
+  assert.doesNotMatch(off, /Assign a company to a BDA/);
   assert.match(off, /Prepare me for this call/);
   assert.equal(f.inputs.length, 0);
 });
@@ -130,16 +195,67 @@ test('starters come from the page skill and the list page has its own', (t) => {
   assert.equal(capabilityAnswer({ db: f.db, project, user }, 'leads', null), list);
 });
 
-test('starter prompts in a capability answer are buttons that ask the question', () => {
-  const html = renderToStaticMarkup(
-    createElement(Answer, {
-      skill: 'capabilities',
-      content: '**Find out**\n- Read a company\n\n**Try asking**\n- What is next for this company?',
-      links: [],
+const list = (content: string, company_id: number | null, disabled = false) =>
+  renderToStaticMarkup(
+    createElement(CapabilityList, {
+      content,
+      context: { project_id: 1, company_id },
+      disabled,
+      ask: () => {},
+      draft: '',
+      setDraft: () => {},
     }),
   );
-  assert.match(html, /<button[^>]*>What is next for this company\?<\/button>/);
-  assert.doesNotMatch(html, /<button[^>]*>Read a company/);
+const buttons = (html: string) =>
+  [...html.matchAll(/<button[^>]*>.*?<\/button>/gs)].map((m) => m[0].replace(/<[^>]+>/g, ''));
+
+test('every line of the real answer is a button for every role', (t) => {
+  const f = toolFixture(t);
+  const project = f.db.prepare('SELECT * FROM projects WHERE id=1').get() as never;
+  for (const role of ['admin', 'researcher', 'sales'] as const)
+    for (const company of [1, null]) {
+      const id = { admin: 1, researcher: 2, sales: 3 }[role];
+      const user = { id, username: 'u', name: 'U', role } as const;
+      const content = capabilityAnswer({ db: f.db, project, user }, 'leads', company);
+      for (const { title, items } of capabilityGroups(content).groups)
+        for (const item of items)
+          if (title !== 'Try asking') assert.ok(assistantOption(item), item);
+      const shown = buttons(list(content, company));
+      assert.ok(shown.includes('Log a call') || company === null || role === 'sales', role);
+      assert.ok(
+        shown.some((b) => /^Show all \d+$/.test(b)),
+        role,
+      );
+      assert.doesNotMatch(content, /retype/);
+    }
+});
+
+test('long groups are short at first, and unknown lines in old answers stay plain', () => {
+  const lines = assistantOptions.filter((o) => o.group === 'Get things done').map((o) => o.text);
+  const html = list('Intro\n\n**Get things done**\n' + lines.map((l) => '- ' + l).join('\n'), 1);
+  assert.equal(buttons(html).length, 7);
+  assert.ok(buttons(html).includes('Show all ' + lines.length));
+  const old = list('Intro\n\n**Find out**\n- Old words\n\n**Try asking**\n- What is next?', 1);
+  assert.match(old, /<li>Old words<\/li>/);
+  assert.deepEqual(buttons(old), ['What is next?']);
+  assert.match(list('**Find out**\n- Your Calls queue', 1, true), /<button[^>]*disabled/);
+});
+
+test('a line that needs a company opens a picker only when none is open', () => {
+  assert.match(list('**Get things done**\n- Log a call', null), /aria-expanded="false"/);
+  assert.doesNotMatch(list('**Get things done**\n- Log a call', 1), /aria-expanded/);
+});
+
+test('filling the box never loses what the person already wrote', () => {
+  assert.equal(nextDraft('', '', 'Create a task: '), 'Create a task: ');
+  assert.equal(
+    nextDraft('Pause sequence ', 'Pause sequence ', 'Create a task: '),
+    'Create a task: ',
+  );
+  assert.equal(nextDraft('My words', '', 'Create a task: '), 'My words\nCreate a task: ');
+});
+
+test('an ordinary answer never becomes buttons', () => {
   const plain = renderToStaticMarkup(
     createElement(Answer, { content: '**Try asking**\n- Not a button', links: [] }),
   );

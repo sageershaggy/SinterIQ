@@ -519,12 +519,3 @@
   color: var(--warning-text, #8a3b12);
   text-align: right;
 }
-
-.assistant-answer ul.assistant-starters {
-  padding-left: 0;
-  list-style: none;
-}
-
-.assistant-answer ul.assistant-starters button {
-  text-align: left;
-}

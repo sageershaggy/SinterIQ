@@ -49,6 +49,14 @@ Inside the **Assistant** panel are three parts:
 
 ## Summary of what Ask IMT can do
 
+Type **What can I do?** to get this as a list of buttons for the page you are on. Opening the list uses no AI.
+
+- **Speech bubble:** asks at once.
+- **Pencil:** puts a sentence in the message box. Finish it and send it. Words you already typed stay.
+- If a line needs a company and none is open, IMT asks you to choose one.
+- **Show all** opens the rest of a group. You see only what your role allows.
+- A click never changes data. A change is prepared as a card and happens only when you press **Confirm**.
+
 | Capability | Manager | BDA | Sales |
 |---|---|---|---|
 | Pipeline, scorecard, and revenue numbers | All project data | All project data | Hand-offs, scorecard, revenue |

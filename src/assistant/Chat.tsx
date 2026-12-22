@@ -7,6 +7,7 @@ import { ActionWithTip, Alert, Spinner } from '../ui';
 import { ChoiceCard } from './ChoiceCard';
 import type { Choice } from '../../server/assistant/followups';
 import { Answer } from './Answer';
+import { CapabilityList } from './CapabilityList';
 import type { BriefRequest } from './CompanyBrief';
 import { ActionCard, type Action } from './ActionCard';
 import { ThreadList, type Threads } from './ThreadList';
@@ -1022,6 +1023,16 @@ function Conversation({
                           answer: { question_id: q.question_id, option_ids: ids },
                         });
                       }}
+                    />
+                  ) : message.skill === 'capabilities' ? (
+                    <CapabilityList
+                      content={message.content}
+                      context={context}
+                      disabled={!!busy}
+                      // Asking stays in this conversation, so the list is still there afterwards.
+                      ask={(text) => send(undefined, { text })}
+                      draft={draft}
+                      setDraft={setDraft}
                     />
                   ) : (
                     <Answer {...message} />

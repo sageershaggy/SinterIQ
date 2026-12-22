@@ -1,12 +1,5 @@
 import type { ReactNode } from 'react';
-import { TipButton } from '../ui/InfoTip';
 import { CompanyBrief } from './CompanyBrief';
-
-/** A starter button asks its question through the panel (AssistantPanel listens). */
-export const askEvent = 'imt-assistant-ask';
-export function askAssistant(text: string) {
-  window.dispatchEvent(new CustomEvent(askEvent, { detail: text }));
-}
 
 function bold(text: string) {
   return text
@@ -27,34 +20,15 @@ export function Answer({
   const blocks: ReactNode[] = [];
   let lines: string[] = [];
   let Tag: 'p' | 'ul' | 'ol' = 'p';
-  // Only the server-built capability answer turns its "Try asking" list into buttons.
-  let starters = false;
   function flush() {
     if (!lines.length) return;
-    const asks = starters && Tag === 'ul';
     blocks.push(
-      <Tag key={blocks.length} className={asks ? 'assistant-starters' : undefined}>
+      <Tag key={blocks.length}>
         {Tag === 'p'
           ? bold(lines.join('\n'))
-          : lines.map((line, i) => (
-              <li key={i}>
-                {asks ? (
-                  <TipButton
-                    tip="Ask the assistant this question."
-                    type="button"
-                    className="text-button"
-                    onClick={() => askAssistant(line)}
-                  >
-                    {line}
-                  </TipButton>
-                ) : (
-                  bold(line)
-                )}
-              </li>
-            ))}
+          : lines.map((line, i) => <li key={i}>{bold(line)}</li>)}
       </Tag>,
     );
-    if (Tag === 'p') starters = skill === 'capabilities' && lines.join('\n') === '**Try asking**';
     lines = [];
   }
 

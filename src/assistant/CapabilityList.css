@@ -1,0 +1,89 @@
+.assistant-options > section {
+  margin-top: 14px;
+}
+
+.assistant-options h3 {
+  margin: 0 0 4px;
+  color: var(--ai-muted);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.assistant-options ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.assistant-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--ai-r-sm);
+  background: none;
+  color: var(--ai-ink);
+  font: inherit;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.assistant-option svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ai-teal);
+}
+
+.assistant-option:hover:not(:disabled) {
+  background: var(--ai-wash);
+}
+
+.assistant-option:disabled {
+  color: var(--ai-muted);
+  cursor: default;
+}
+
+.assistant-options-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+
+.assistant-pick {
+  margin: 4px 0 8px 30px;
+  padding: 10px;
+  border: 1px solid var(--ai-line);
+  border-radius: var(--ai-r-md);
+  background: var(--ai-surface);
+}
+
+.assistant-pick label {
+  display: block;
+}
+
+.assistant-pick input {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.assistant-pick ul {
+  margin: 6px 0;
+}
+
+.assistant-pick li button {
+  width: 100%;
+  padding: 5px 4px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .assistant-option {
+    min-height: 44px;
+  }
+}
