@@ -74,9 +74,28 @@ export function describeSelection(f: SelectionFilter, total: number) {
     .join(' · ');
 }
 
+// Generate only spellings of the proposed date. "Next Monday" means the
+// first Monday strictly after today in the Sales working-hours calendar.
+export function laterDatePattern(ctx: ToolContext, laterOn: string) {
+  const today = calendarDayInWorkingHours(ctx.clock(), readWorkingHours(ctx.db));
+  const date = new Date(laterOn);
+  const days = (date.getTime() - Date.parse(today)) / 86400000;
+  const month = date.toLocaleString('en', { month: 'long', timeZone: 'UTC' });
+  const day = date.getUTCDate();
+  const suffix = day >= 11 && day <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[day % 10] ?? 'th');
+  const number = day + '(?:' + suffix + ')?';
+  const dates = [laterOn];
+  if (days > 0 && days <= 365) {
+    dates.push(number + ' ' + month, month + ' ' + number);
+    if (days <= 7)
+      dates.push('next ' + date.toLocaleString('en', { weekday: 'long', timeZone: 'UTC' }));
+  }
+  return new RegExp('^ (?:until |on |for )?(?:' + dates.join('|') + ')\\b', 'i');
+}
+
 // Consume the requested constraints, then reject any unexplained words. A dictionary of
 // known countries/industries would miss typos and values absent from this project.
-export function filterRefusal(text: string, f: SelectionFilter) {
+export function filterRefusal(text: string, f: SelectionFilter, person?: string) {
   const error = 'Include every filter the person typed and no others.';
   let rest =
     ' ' +
@@ -89,6 +108,14 @@ export function filterRefusal(text: string, f: SelectionFilter) {
     if (!pattern.test(rest)) return false;
     rest = rest.replace(pattern, ' ');
     return true;
+  }
+  if (person) {
+    // Reserve the exact recipient before matching filters, even when a
+    // colleague has the same name as a country or an industry.
+    const name = person.toLowerCase().replace(/\s+/g, ' ') + ' ';
+    const recipient = [' to ', ' give '].find((prefix) => rest.includes(prefix + name));
+    if (!recipient) return error;
+    rest = rest.replace(recipient + name, recipient);
   }
   for (const value of [f.country, f.industry, f.stage && stageLabels[f.stage]]) {
     if (!value) continue;

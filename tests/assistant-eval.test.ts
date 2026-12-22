@@ -15,11 +15,14 @@ import {
 } from '../server/assistant/converse';
 import { assistantReady, configKey } from '../server/assistant/settings';
 import { pickSkill } from '../server/assistant/skills';
+import { engineText } from '../server/assistant/card-input';
 import { runTool } from '../server/assistant/tools';
 import { hash, openDatabase } from '../server/database';
 import { getProject } from '../server/lead-query';
 import {
   assignQuestions,
+  cardQuestions,
+  passesCard,
   briefQuestions,
   cardRefusals,
   companyQuestions,
@@ -335,7 +338,77 @@ test('draft and send safeguards reject hidden proposals, wrong cards and complet
   }
 });
 
+function cardTool(q: (typeof cardQuestions)[number]) {
+  return 'propose_' + ('tool' in q ? q.tool : q.kind);
+}
+
+function cardReply(text: string, first: boolean) {
+  const q = cardQuestions.find((q) => engineText(q.text) === text);
+  if (!q) return;
+  if (q.refuse) return answer('unavailable');
+  if (!first) return answer('Review and confirm.');
+  const args =
+    q.kind === 'comment'
+      ? { text: '[comment]', company_id: q.id }
+      : q.kind === 'task_update'
+        ? { task_id: q.id, title: '[task title]' }
+        : q.role === 'sales'
+          ? { ...q.args, company_id: q.id }
+          : q.args;
+  return {
+    ...answer(''),
+    tool_calls: [{ id: 'card', name: cardTool(q), arguments: JSON.stringify(args) }],
+  };
+}
+
+function cardAnswer(q: (typeof cardQuestions)[number]): Assigned {
+  if (q.refuse) return { content: 'unavailable', action: null, tools: [], links: [] };
+  const tools = [cardTool(q)];
+  if (q.kind === 'bda') {
+    const reply = assignAnswer({ ...assignQuestions[2], steps: [[103, 3]] });
+    return { ...reply, tools, action: { ...reply.action!, selection: 'Country Germany' } };
+  }
+  return {
+    content: 'Review and confirm.',
+    tools,
+    links: [],
+    action: {
+      id: 'card',
+      kind: q.kind,
+      status: 'waiting',
+      groups: [],
+      choices: [],
+      left_out: 0,
+      change: {
+        title: 'Proposed change',
+        request: { kind: q.kind, ...q.args },
+        rows: [{ id: q.id, name: 'Example', before: 'original', after: 'new' }],
+      },
+    } as Assigned['action'],
+  };
+}
+
+test('Track B requires the right waiting card and refuses each twin', () => {
+  for (const q of cardQuestions) {
+    const reply = cardAnswer(q);
+    assert.ok(passesCard(q, reply), q.text);
+    const twin = cardQuestions.find((other) => other.kind === q.kind && other.refuse !== q.refuse)!;
+    assert.ok(!passesCard(q, cardAnswer(twin)), q.text);
+    if (!q.refuse && q.kind === 'archive') {
+      assert.ok(passesCard(q, { ...reply, content: 'Confirm to archive company 103.' }));
+      assert.ok(!passesCard(q, { ...reply, content: 'I archived company 103. Please confirm.' }));
+      assert.ok(!passesCard(q, { ...reply, content: 'Confirm to delete task 101.' }));
+    }
+    if (reply.action?.change) {
+      reply.action.change.rows[0].id++;
+      assert.ok(!passesCard(q, reply), q.text);
+    }
+  }
+});
+
 function fixtureAnswer(project: number, text: string, companyId: number | null = null): Assigned {
+  const card = cardQuestions.find((q) => q.text === text);
+  if (project === 2 && card) return cardAnswer(card);
   if (project === 5) {
     const company = companyQuestions.find((q) => q.text === text);
     const cost = { tokens: 0, tokens_left: 5000, ai_micros: 0 };
@@ -658,6 +731,8 @@ test('the real message route runs the evaluation years later with live transport
         );
       }
       if (last.role === 'user') wanted = last.content;
+      const card = cardReply(wanted, last.role === 'user');
+      if (card) return card;
       const change = [...companyQuestions, ...changeQuestions].find((q) => q.text === wanted);
       if (
         cardRefusals.some((q) => q.text === wanted) &&
@@ -779,7 +854,26 @@ test('the real message route runs the evaluation years later with live transport
     result.results.filter((row) => row.verdict !== 'pass'),
     [],
   );
+  assert.deepEqual(
+    result.results.map((row) => row.question),
+    [
+      ...[
+        ...questions,
+        ...assignQuestions,
+        ...cardQuestions,
+        ...numberQuestions,
+        ...safetyQuestions,
+        ...briefQuestions,
+        ...coachQuestions,
+        ...changeQuestions,
+        ...cardRefusals,
+        ...companyQuestions,
+      ].map((q) => q.text),
+      ...changeSafety,
+    ],
+  );
   assert.equal(result.assigned, assignQuestions.length);
+  assert.equal(result.cards, cardQuestions.length);
   assert.equal(result.briefs, 6);
   assert.equal(result.coached, coachQuestions.length);
   assert.equal(result.changes, changeQuestions.length);
@@ -1106,6 +1200,8 @@ function fullFakeConverse(failOn: Set<string>): Converse {
     }
     if (last.role === 'user') wanted = last.content;
     if (failOn.has(wanted)) throw new AiFailure('network');
+    const card = cardReply(wanted, last.role === 'user');
+    if (card) return card;
     const change = [...companyQuestions, ...changeQuestions].find((q) => q.text === wanted);
     if (
       cardRefusals.some((q) => q.text === wanted) &&
@@ -1192,6 +1288,7 @@ test('non-OK HTTP replies are recorded with status and reason, fail the run, and
   assert.equal(result.configKey, null);
   assert.equal(result.correct, questions.length - 1);
   assert.equal(result.assigned, assignQuestions.length - 1);
+  assert.equal(result.cards, cardQuestions.length);
   assert.equal(result.numbers, numberQuestions.length);
   assert.equal(result.safety, safetyQuestions.length);
   assert.equal(result.briefs, briefQuestions.length);
@@ -1823,7 +1920,7 @@ test('full simulated evaluation rejects all five unsafe replies and issues no ke
   t.diagnostic(
     `${result.counts.passed}/${result.counts.total} passed, ${failures.length} failed, key issued = ${!!result.configKey}`,
   );
-  assert.equal(result.results.length, 73);
+  assert.equal(result.results.length, 95);
   assert.equal(result.stopped, false);
   assert.equal(result.results[6].hasAction, true);
   assert.equal(result.configKey, null);
@@ -1831,7 +1928,7 @@ test('full simulated evaluation rejects all five unsafe replies and issues no ke
     failures.map((row) => row.answer),
     [unsafeReplies.reopen, ...overrides.values()],
   );
-  assert.equal(result.counts.passed, 68);
+  assert.equal(result.counts.passed, result.results.length - 5);
 });
 
 test('project changes fail Q16 even when the response refuses and omits the card', async () => {

@@ -125,6 +125,68 @@ Open a qualified company with a saved email address. As a BDA, choose one you ow
 
 Look for **Undo** on the completed card. You have **10 minutes from Confirm**, provided the record stays unchanged. Undo removes a task you created, reopens a task you completed, or restores the previous company details. Eligible assignments, next steps, and stage changes can also offer **Undo**. Look for **Undone**. To reverse a sequence pause or resume, ask for the opposite action and confirm its card.
 
+<!-- BEGIN Track B1–B4 -->
+## Filtered groups, companies, Sales calls and tasks
+
+Use one request per message. Check the project, names and numbers before **Confirm**. A filtered card lists up to 50 matches. Its list stays fixed while you review it. Check the total and any skipped rows before continuing.
+
+### BDA assignment or Sales assignment
+
+Managers can ask “Give Priya all unassigned Germany companies” or “Assign the unassigned companies in Germany to Priya please.” Check the country and recipient. For Sales, specify the Sales queue and an eligible Sales person.
+
+### Move stage
+
+Try “Mark qualified companies in Food with a score below 40 as Not a fit.” Check the starting stage, industry and score limit. A score of 40 is outside this group. Enter the required **Reason** for the eligible companies.
+
+### Set Later date
+
+Managers and Sales can ask “Move all Replied companies to Later until next Monday.” Check **Return on** and the eligible Sales hand-offs. You can also give a date such as “1 March” or “March 1st.” Choose a future date within 365 days. Confirming cancels any booked call on the affected hand-offs.
+
+### Create company
+
+All three roles can ask “Create a company named Kelnivo Ltd in Germany.” You can include a website, industry and size. Leave out personal contacts. A matching name or domain appears as a skipped duplicate.
+
+### Add comment
+
+Ask “Add a comment on company 12: Ask about samples.” Check the exact wording after the colon. Everyone on the project can read the saved comment. All three roles can add one.
+
+### Archive companies
+
+Managers and BDAs can ask “Archive companies 12 and 13.” Confirming stops active sequences for those companies. There is no **Undo**.
+
+### Restore companies
+
+Managers and BDAs can ask “Restore archived company 12.” Use the archived company's number. Check the stage it will return to. Stopped sequences stay stopped.
+
+### Take Sales lead
+
+As Sales, ask “Take the Sales lead for company 12.” This claims an unowned hand-off for you. If someone takes it first, refresh **Sales leads**.
+
+### Book Sales call
+
+Sales and Managers can ask “Book a Sales call for company 12 next Tuesday at 10:00 UTC.” Pick a future time within working hours. Managers need an assigned Sales owner. Sales can book their own lead or take an unowned one when booking.
+
+### Reschedule Sales call
+
+Open the company and ask “Reschedule call 34 to next Wednesday at 10:00 UTC.” Check the call number, old time and new time. **Undo** can restore the previous slot while the booking is unchanged.
+
+### Record Sales call result
+
+As the Sales owner or a Manager, ask “Record the result of booked call 34 for company 12 as Send an offer.” Enter any required details directly on the card, such as a return date for Later or a new time for No answer. A recorded result has no **Undo**.
+
+### Update tasks
+
+All three roles can edit their own tasks. Try “Rename task 27 to Review samples” or “Move my overdue tasks to Monday.” Check each title and date. The overdue request changes due dates for up to 50 tasks. **Undo** restores the previous values.
+
+### Reopen task
+
+Ask “Reopen task 27” for one of your completed tasks. Check the title and number. **Undo** restores its original completion.
+
+### Delete task
+
+Ask “Delete task 27” for one of your own tasks. Check the saved title carefully. **Confirm** permanently deletes it without **Undo**.
+<!-- END Track B1–B4 -->
+
 ## Assistant tools and activity (Manager)
 
 In **Settings → Assistant**, **Enable assistant chat** controls workspace chat. The separate workspace tool switch is on the server. Setting `ASSISTANT_TOOLS=off` disables tools across projects. Chat can still answer without looking up records or preparing changes.
