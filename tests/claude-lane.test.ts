@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
-import { bridgeSlots, learnBridgeSlots } from '../server/bridge-slots';
+import { allBridgeSlots, bridgeSlots, learnBridgeSlots } from '../server/bridge-slots';
 import { claudeBridge, claudeWorkerFile, type BridgeRoute } from '../server/funding';
 import { HttpError } from '../server/validation';
 import { saveProjectAi } from '../server/project-ai';
@@ -365,6 +365,9 @@ test('the slot count is bounded, and an unanswered question keeps the last one',
   }
   await learnBridgeSlots(route, AbortSignal.abort());
   assert.equal(bridgeSlots(route), 2);
+  Object.assign(process.env, { AGY_BRIDGE_URL: origin, AGY_BRIDGE_TOKEN: route.token });
+  t.after(() => { delete process.env.AGY_BRIDGE_URL; delete process.env.AGY_BRIDGE_TOKEN; });
+  assert.equal(allBridgeSlots(), 5, 'four checks may still be running on it, and one on Codex');
 });
 
 test('one agy failure ends agy for the job while its other checks finish', async (t) => {

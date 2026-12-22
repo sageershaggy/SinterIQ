@@ -54,8 +54,12 @@ function margin(q: Snapshot, r: Reserve) {
   return Math.min(q.weekly.remaining - r.weekly, q.fiveHour.remaining - r.fiveHour);
 }
 
+export function nearReserve(q: Snapshot, r: Reserve) {
+  return margin(q, r) <= 0.05 + Number.EPSILON;
+}
+
 export function needsRefresh(q: Snapshot, r: Reserve) {
-  return stale(q) || margin(q, r) <= 0.05 + Number.EPSILON;
+  return stale(q) || nearReserve(q, r);
 }
 
 export function fallbackAllowed(q: Snapshot, r: Reserve) {

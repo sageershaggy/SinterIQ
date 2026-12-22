@@ -84,7 +84,7 @@ async function setup(
     {
       tokens,
       jobs,
-        logDir: opts.logDir,
+      logDir: opts.logDir,
       floor: opts.floor,
       maxInputBytes: opts.maxInputBytes,
       initial: {
@@ -990,4 +990,51 @@ test('status probes never overlap, and a failed run is judged by a probe that be
   const statuses = (await Promise.all(runs.map((run) => run.reply))).map((r) => r.status);
   assert.deepEqual(statuses.sort(), [200, 409, 409]);
   assert.equal(probes, 2);
+});
+
+test('close to the reserve jobs go one at a time, each on the quota the last one left', async (t) => {
+  const b = await setup(t, { slots: 3, weekly: 0.23 });
+  b.fake.usage = JSON.stringify(usage(0.23));
+  const { open, started, begin } = held(b);
+  const first = await begin();
+  await started(1);
+  let answered = 0;
+  const others = [b.lease(), b.lease()].map((lease) =>
+    lease.then((r) => {
+      answered++;
+      return r;
+    }),
+  );
+  await new Promise((done) => setTimeout(done, 250));
+  assert.equal(answered, 0);
+  b.fake.usage = JSON.stringify(usage(0.19));
+  open[0].end();
+  assert.equal((await first.reply).status, 200);
+  for (const other of others) assert.equal((await other).body.error, 'quota_reserved');
+  assert.equal((await b.health()).body.active, 0);
+});
+
+test('jobs that arrive together close to the reserve share one status probe but not the go-ahead', async (t) => {
+  const b = await setup(t, { slots: 3, weekly: 0.23 });
+  b.fake.usage = JSON.stringify(usage(0.23));
+  let probed!: () => void;
+  const gate = new Promise<void>((done) => {
+    probed = done;
+  });
+  b.fake.beforeLogin = () => gate;
+  let answered = 0;
+  const all = [b.lease(), b.lease(), b.lease()].map((lease) =>
+    lease.then((r) => {
+      answered++;
+      return r;
+    }),
+  );
+  while ((await b.health()).body.active < 3);
+  probed();
+  const { lease } = (await Promise.race(all)).body;
+  await new Promise((done) => setTimeout(done, 250));
+  assert.equal(answered, 1);
+  b.fake.usage = JSON.stringify(usage(0.19));
+  await b.run(lease).expect(200);
+  assert.deepEqual((await Promise.all(all)).map((r) => r.status).sort(), [200, 429, 429]);
 });

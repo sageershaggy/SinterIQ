@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import {
   agyArgs,
@@ -33,6 +34,7 @@ import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input 
 import { Queue, type Caller } from './queue.ts';
 import {
   fallbackAllowed,
+  nearReserve,
   needsRefresh,
   parseUsage,
   refusal,
@@ -169,6 +171,10 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   const requests: Record<string, { health: number; lease: number; run: number }> = {};
   let refreshFailed = false;
   const leases = new Map<string, Lease>();
+  /** Consumed leases whose run, cleanup and status probe have not ended. */
+  let running = 0;
+  /** Requests admitted a moment ago whose lease is not recorded yet. */
+  let admitted = 0;
   let rewriting: Promise<void> | undefined;
   /** CLI processes of the job lane, probes included, that are using the home folder. */
   let using = 0;
@@ -349,13 +355,22 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (q && !refreshFailed && !stale(q)) return refusal(q, reserve);
   }
 
-  async function admit(reserve: Reserve) {
+  async function admit(reserve: Reserve, signal: AbortSignal) {
     const denied = immediateRefusal(reserve);
     if (denied) return denied;
     const q = status.quota;
     if (codex ? status.auth === 'unknown' : !q || refreshFailed || needsRefresh(q, reserve))
       await refresh(true);
-    return blocked(reserve);
+    // Close to the reserve, jobs go one at a time, so each is admitted on what the last one left.
+    const until = Date.now() + 100_000;
+    while (status.quota && nearReserve(status.quota, reserve) && leases.size + running + admitted) {
+      if (blocked(reserve)) break;
+      if (signal.aborted || Date.now() >= until) return 'busy';
+      await sleep(100);
+    }
+    const refused = blocked(reserve);
+    if (!refused) admitted++;
+    return refused;
   }
 
   /**
@@ -510,8 +525,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       let lease: Lease | undefined;
       try {
         if (signal.aborted) return;
-        const denied = await admit(reserve);
+        const denied = await admit(reserve, signal);
         if (denied) return sendError(denied);
+        admitted--;
         if (signal.aborted) return;
         const expires = Date.now() + 20_000;
         const issued: Lease = {
@@ -538,6 +554,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     // Consume before the first await. Only this request can own the slot now.
     if (!granted || !job || !leases.delete(granted.id)) return sendError('busy', 409);
     clearTimeout(granted.timer);
+    running++;
     try {
       const refreshNeeded = status.quota && stale(status.quota);
       if (refreshNeeded) await refresh(true);
@@ -586,6 +603,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     } catch {
       sendError('agy_failed');
     } finally {
+      running--;
       releaseSlot();
     }
   });
