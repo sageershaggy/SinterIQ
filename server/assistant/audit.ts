@@ -58,6 +58,7 @@ const labels = new Set(
   counts create done mark_done take schedule reschedule result update pause resume explain workload timeline
   call next_step stage later handoff reopen sequence campaign draft decline find_companies
   fill_details training task task_done sales_take schedule_call reschedule_call booked_result
+  task_update task_reopen task_delete company_create comment archive restore
   company_update sequence_pause sequence_resume sequence_draft campaign_draft email_send confirm cancel undo turn plan
 `
     .trim()

@@ -30,12 +30,14 @@ type Person = { account_id: number; name: string; open_count: number };
 type Company = { lead_id: number; lead_created_at: string; expected: string };
 
 export type AssignPlan = {
+  selection?: string;
   kind: Kind;
   steps: (Company & { account_id: number; skip?: string })[];
   left_out: number;
 };
 
 export type Action = {
+  selection?: string;
   id: string;
   kind: Plan['kind'];
   undo_until?: number;
@@ -286,6 +288,7 @@ function card(
       choices: [],
       left_out: 0,
       undo_until,
+      selection: request.selection,
       change: { href: plan.href, title, rows: visibleRows, request },
     };
   }
@@ -318,7 +321,16 @@ function card(
     });
   }
   const choices = status === 'waiting' && steps.length === 1 ? shown : [];
-  return { id: row.id, kind, status, undo_until, groups: [...groups.values()], choices, left_out };
+  return {
+    id: row.id,
+    kind,
+    status,
+    undo_until,
+    selection: plan.selection,
+    groups: [...groups.values()],
+    choices,
+    left_out,
+  };
 }
 
 export function threadActions(

@@ -1,3 +1,4 @@
+import { engineText, engineArguments } from './card-input';
 import { contextOf, guardConfig } from '../ai-dispatch';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -242,14 +243,15 @@ export function createTurns(deps: AssistantDeps) {
         thread && !coach && !email && !brief ? historyFor(db, thread, key, start) : [];
       if (!coach && !email && !brief) {
         // Builder and scheduling instructions never need raw contact values.
+        const input = engineText(text);
         if (builderOrSendRequest(text)) {
           const clean = companyId
             ? privacy(db, getInternalLead(db, coachCtx.project, companyId)).clean
             : safeText;
           for (const message of messages)
             if (message.role === 'user') message.content = clean(message.content);
-          messages.push({ role: 'user', content: clean(text) });
-        } else messages.push({ role: 'user', content: text });
+          messages.push({ role: 'user', content: clean(input) });
+        } else messages.push({ role: 'user', content: input });
       }
 
       function checkTime() {
@@ -462,9 +464,12 @@ export function createTurns(deps: AssistantDeps) {
           role: 'assistant',
           content: safeText(content),
           // The provider only needs call IDs to match readiness results.
-          tool_calls: tool_calls.map((call) =>
-            cardTools.includes(call.name) ? { ...call, arguments: '{}' } : call,
-          ),
+          tool_calls: tool_calls.map((call) => ({
+            ...call,
+            arguments: cardTools.includes(call.name)
+              ? '{}'
+              : engineArguments(call.name, call.arguments),
+          })),
           provider_data,
         });
         for (const [i, call] of tool_calls.entries()) {

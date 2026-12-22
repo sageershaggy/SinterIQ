@@ -40,13 +40,12 @@ export function installArchive(
     );
     for (const id of leadIds) stop.run('Lead archived: ' + reason + '.', now(), projectId, id);
   };
-  app.post('/api/projects/:projectId/leads/:leadId/archive', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const input = archiveSchema.parse(req.body);
+  function archiveLead(project: Project, user: User, leadId: number, body: unknown) {
+    const input = archiveSchema.parse(body);
     const reason = input.reason === 'OTHER' ? input.note : archiveReasons[input.reason];
     const lead = db
       .prepare('SELECT id,name,archived_at FROM leads WHERE project_id=? AND id=?')
-      .get(project.id, positiveId(req.params.leadId)) as
+      .get(project.id, leadId) as
       { id: number; name: string; archived_at: string | null } | undefined;
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
     if (lead.archived_at) throw new HttpError(409, lead.name + ' is already archived.');
@@ -61,21 +60,24 @@ export function installArchive(
     db.transaction(() => {
       db.prepare(
         'UPDATE leads SET archived_at=?,archived_reason=?,archived_by=? WHERE project_id=? AND id=?',
-      ).run(now(), reason, req.user.name, project.id, lead.id);
+      ).run(now(), reason, user.name, project.id, lead.id);
       stopSequences(project.id, [lead.id], reason);
-      audit(db, project.id, req.user.name, 'lead.archived', lead.name + ' — ' + reason);
+      audit(db, project.id, user.name, 'lead.archived', lead.name + ' — ' + reason);
     })();
-    res.json(
-      db
-        .prepare('SELECT id,archived_at,archived_reason,archived_by FROM leads WHERE id=?')
-        .get(lead.id),
-    );
-  });
-  app.post('/api/projects/:projectId/leads/:leadId/restore', (req, res) => {
+    return db
+      .prepare(
+        'SELECT id,archived_at,archived_reason,archived_by FROM leads WHERE project_id=? AND id=?',
+      )
+      .get(project.id, lead.id);
+  }
+  app.post('/api/projects/:projectId/leads/:leadId/archive', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json(archiveLead(project, req.user, positiveId(req.params.leadId), req.body));
+  });
+  function restoreLead(project: Project, user: User, leadId: number) {
     const lead = db
       .prepare('SELECT id,name,archived_at FROM leads WHERE project_id=? AND id=?')
-      .get(project.id, positiveId(req.params.leadId)) as
+      .get(project.id, leadId) as
       { id: number; name: string; archived_at: string | null } | undefined;
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
     if (!lead.archived_at) throw new HttpError(409, lead.name + ' is not archived.');
@@ -83,9 +85,13 @@ export function installArchive(
       db.prepare(
         "UPDATE leads SET archived_at=NULL,archived_reason='',archived_by='' WHERE project_id=? AND id=?",
       ).run(project.id, lead.id);
-      audit(db, project.id, req.user.name, 'lead.restored', lead.name);
+      audit(db, project.id, user.name, 'lead.restored', lead.name);
     })();
-    res.json({ id: lead.id, archived_at: null, archived_reason: '', archived_by: '' });
+    return { id: lead.id, archived_at: null, archived_reason: '', archived_by: '' };
+  }
+  app.post('/api/projects/:projectId/leads/:leadId/restore', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.json(restoreLead(project, req.user, positiveId(req.params.leadId)));
   });
   /** The archived leads, newest first, so they can be found and restored. */
   app.get('/api/projects/:projectId/archive', (req, res) => {
@@ -159,4 +165,5 @@ export function installArchive(
     })();
     res.json({ archived });
   });
+  return { archiveLead, restoreLead };
 }

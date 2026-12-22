@@ -107,6 +107,20 @@ const proposals = [
   proposal('propose_fill_details', 'Fill missing details', {}, research),
 ];
 const all = [...reads, ...proposals];
+const cardTools = [
+  read('propose_campaign_draft', manager),
+  read('propose_sequence_draft', manager),
+  read('propose_task_update'),
+  read('propose_task_reopen'),
+  read('propose_task_delete'),
+  read('propose_sales_take', sales),
+  read('propose_sales_call', sales),
+  read('propose_sales_call_result', sales),
+  read('propose_company_create'),
+  read('propose_comment'),
+  read('propose_archive', research),
+  read('propose_restore', research),
+];
 
 for (const [index, role] of roles.entries()) {
   test(role + ' sees exactly the permitted direct tools and area actions', () => {
@@ -118,10 +132,7 @@ for (const [index, role] of roles.entries()) {
     const specs = skills.flatMap((s) => toolSpecs(s, role));
     assert.deepEqual(
       new Set(specs.map((s) => s.name)),
-      new Set([
-        ...all.filter((x) => x.allowed.includes(role)).map((x) => x.name),
-        ...(role === 'admin' ? ['propose_campaign_draft', 'propose_sequence_draft'] : []),
-      ]),
+      new Set([...all, ...cardTools].filter((x) => x.allowed.includes(role)).map((x) => x.name)),
     );
     assert.deepEqual(
       new Set(areas.flatMap((a) => Object.keys(a.actions).map((k) => a.name + '.' + k))),

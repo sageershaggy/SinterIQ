@@ -773,7 +773,7 @@ export function createApp(options: {
     sendWebhook: options.sendWebhook,
     clock,
   });
-  installCrm(app, db, getProject);
+  const { addComment } = installCrm(app, db, getProject);
   const { setCampaignStatus, createCampaign } = installCampaigns(app, {
     db,
     secrets,
@@ -788,7 +788,7 @@ export function createApp(options: {
   const { giveToSales } = installHandoff(app, db, getProject);
   installIntakeRoutes(app, { db, getProject, getLead });
   installWhatsAppRoutes(app, { db, getProject, getLead });
-  const { setLater } = installSales(app, db, getProject, options.clock, {
+  const salesOps = installSales(app, db, getProject, options.clock, {
     onCallBooked: (callId) => {
       reminders.alertCallIfSoon(callId);
     },
@@ -1048,13 +1048,13 @@ export function createApp(options: {
   const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });
   sendLater.install(app);
   installEmailReports(app, { db, getProject });
-  installArchive(app, { db, getProject });
+  const archiveOps = installArchive(app, { db, getProject });
   installAssistantQuality(app, { db, clock });
   const assistant = installAssistant(app, {
     discovery: () => discovery,
     fetchWebsite: readWebsite,
     operations: () => ({
-      setLater,
+      ...salesOps,
       reopenCompany,
       decideCompany,
       setCampaignStatus,
@@ -1071,6 +1071,9 @@ export function createApp(options: {
       enrollPrimary,
       saveTraining,
       ...taskOps,
+      createLead,
+      addComment,
+      ...archiveOps,
       updateLead,
       pauseEnrollment,
       resumeEnrollment,
@@ -2051,66 +2054,70 @@ export function createApp(options: {
       assign_to: z.number().int().positive().nullable().optional(),
     })
     .strict();
+  function createLead(project: Project, user: User, body: unknown, chromeCapture = false) {
+    const { intake, assign_to: assignTo, ...input } = createLeadSchema.parse(body);
+    if (input.website) checkedUrl(input.website);
+    if (intake && !input.contact_phone && !input.contact_email) {
+      throw new HttpError(400, 'Write a phone number or an email address.');
+    }
+    if (assignTo !== undefined && assignTo !== null) {
+      if (user.role === 'sales') {
+        throw new HttpError(403, 'Sales cannot assign companies.');
+      }
+      if (user.role !== 'admin' && assignTo !== user.id) {
+        throw new HttpError(403, 'Only a Manager can assign a company to someone else.');
+      }
+      assertAssignee(db, project, assignTo);
+    }
+    // Typed by a person, so research never replaces these values on its own.
+    const outcome = db.transaction(() => {
+      const result = insertLead(db, project.id, input, {
+        origin: 'person',
+        actor: user.name,
+        actorId: user.id,
+        via: intake ? 'inquiry' : chromeCapture ? 'extension' : 'manual',
+        intake: intake ? { channel: 'inquiry', detail: inquiryWayLabels[intake.way] } : undefined,
+      });
+      if (result.duplicate) return { duplicate: result.duplicate };
+      const id = result.id!;
+      if (intake) {
+        recordIntake(db, {
+          projectId: project.id,
+          leadId: id,
+          how: inquiryHowMap[intake.way],
+          detail: intake.ask,
+          actorId: user.id,
+        });
+        if (intake.ask) {
+          // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
+          db.prepare(
+            'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
+          ).run(project.id, id, user.id, user.name, intake.ask, now());
+        }
+      }
+      if (assignTo !== undefined && assignTo !== null) {
+        const stamp = now();
+        db.prepare(
+          'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
+        ).run(assignTo, stamp, stamp, id, project.id);
+        advanceStage(db, { projectId: project.id, leadId: id, to: 'ASSIGNED' });
+        notifyLeadAssignment(db, project, id, 1, assignTo, user.name);
+      } else if (assignTo === undefined) {
+        applyAssignmentRulesOnCreate(db, project, [id]);
+      }
+      audit(db, project.id, user.name, 'lead.created', input.name);
+      notifyLead(db, project.id, id, 'created', input.name + ' was added.');
+      return { id };
+    })();
+    return outcome;
+  }
   app.post('/api/projects/:projectId/leads', (req, res) => {
     const chromeCapture = req.get('X-Innovista-Capture') === 'chrome';
     let scopedProject: number | null = null;
     try {
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       scopedProject = project.id;
-      const { intake, assign_to: assignTo, ...input } = createLeadSchema.parse(req.body);
-      if (input.website) checkedUrl(input.website);
-      if (intake && !input.contact_phone && !input.contact_email) {
-        throw new HttpError(400, 'Write a phone number or an email address.');
-      }
-      if (assignTo !== undefined && assignTo !== null) {
-        if (req.user.role === 'sales') {
-          throw new HttpError(403, 'Sales cannot assign companies.');
-        }
-        if (req.user.role !== 'admin' && assignTo !== req.user.id) {
-          throw new HttpError(403, 'Only a Manager can assign a company to someone else.');
-        }
-        assertAssignee(db, project, assignTo);
-      }
-      // Typed by a person, so research never replaces these values on its own.
-      const outcome = db.transaction(() => {
-        const result = insertLead(db, project.id, input, {
-          origin: 'person',
-          actor: req.user.name,
-          actorId: req.user.id,
-          via: intake ? 'inquiry' : chromeCapture ? 'extension' : 'manual',
-          intake: intake ? { channel: 'inquiry', detail: inquiryWayLabels[intake.way] } : undefined,
-        });
-        if (result.duplicate) return { duplicate: result.duplicate };
-        const id = result.id!;
-        if (intake) {
-          recordIntake(db, {
-            projectId: project.id,
-            leadId: id,
-            how: inquiryHowMap[intake.way],
-            detail: intake.ask,
-            actorId: req.user.id,
-          });
-          if (intake.ask) {
-            // "What do they want?" lives in lead_comments so it stays erasable and out of audit_events.
-            db.prepare(
-              'INSERT INTO lead_comments (project_id,lead_id,author_id,author,body,created_at) VALUES (?,?,?,?,?,?)',
-            ).run(project.id, id, req.user.id, req.user.name, intake.ask, now());
-          }
-        }
-        if (assignTo !== undefined && assignTo !== null) {
-          const stamp = now();
-          db.prepare(
-            'UPDATE leads SET assigned_to=?,assigned_at=?,updated_at=? WHERE id=? AND project_id=?',
-          ).run(assignTo, stamp, stamp, id, project.id);
-          advanceStage(db, { projectId: project.id, leadId: id, to: 'ASSIGNED' });
-          notifyLeadAssignment(db, project, id, 1, assignTo, req.user.name);
-        } else if (assignTo === undefined) {
-          applyAssignmentRulesOnCreate(db, project, [id]);
-        }
-        audit(db, project.id, req.user.name, 'lead.created', input.name);
-        notifyLead(db, project.id, id, 'created', input.name + ' was added.');
-        return { id };
-      })();
+      const outcome = createLead(project, req.user, req.body, chromeCapture);
       if (outcome.duplicate) {
         if (chromeCapture)
           recordExtensionCapture(

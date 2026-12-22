@@ -123,7 +123,9 @@ export function installAssistantSchema(db: DB) {
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       kind TEXT NOT NULL CHECK(kind IN ('sales','bda','call','next_step','stage','later','handoff','reopen','sequence','campaign','draft','decline',
         'find_companies','fill_details','training','task','task_done','sales_take','schedule_call',
-        'reschedule_call','booked_result','company_update','sequence_pause','sequence_resume', 'email_send', 'campaign_draft', 'sequence_draft'
+        'reschedule_call','booked_result','task_update','task_reopen','task_delete','company_create',
+        'comment','archive','restore','company_update','sequence_pause','sequence_resume',
+        'email_send','campaign_draft','sequence_draft'
       )),
       plan_json TEXT NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('waiting','processing','failed','done','cancelled','undone')),
@@ -137,6 +139,8 @@ export function installAssistantSchema(db: DB) {
       .pluck()
       .get() as string;
     return [
+      'task_delete',
+      'company_create',
       'fill_details',
       'training',
       'processing',

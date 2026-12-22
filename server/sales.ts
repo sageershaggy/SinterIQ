@@ -305,7 +305,7 @@ function storedServiceFit(value: unknown): LeadServiceFit {
   }
 }
 
-function validateScheduledSlot(
+export function validateScheduledSlot(
   scheduledAt: string,
   nowMs: number,
   hours: WorkingHours,
@@ -1339,13 +1339,8 @@ export function installSales(
   // -------------------------------------------------------------------------
   // 3. POST /api/projects/:projectId/leads/:leadId/sales/take (Sales only)
   // -------------------------------------------------------------------------
-  app.post('/api/projects/:projectId/leads/:leadId/sales/take', (req, res) => {
-    if (req.user.role !== 'sales') {
-      throw new HttpError(403, 'Only Sales takes a lead.');
-    }
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const leadId = positiveId(req.params.leadId);
-
+  function takeLead(project: Project, user: User, leadId: number) {
+    if (user.role !== 'sales') throw new HttpError(403, 'Only Sales takes a lead.');
     const updated = db.transaction(() => {
       const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
       const stage = currentStage(db, project.id, lead.id);
@@ -1353,21 +1348,30 @@ export function installSales(
         throw new HttpError(409, 'This company is closed. Open the deal to change it.');
       }
       const stamp = nowIso();
-      atomicTakeUnowned(project.id, lead.id, req.user.id, stamp);
-      audit(db, project.id, req.user.name, 'sales.taken', lead.name);
+      atomicTakeUnowned(project.id, lead.id, user.id, stamp);
+      audit(db, project.id, user.name, 'sales.taken', lead.name);
       if (handoff.given_by_id !== null) {
         notifyLead(
           db,
           project.id,
           lead.id,
           'sales',
-          req.user.name + ' took ' + lead.name + '.',
+          user.name + ' took ' + lead.name + '.',
           handoff.given_by_id,
         );
       }
       return readLeadSales(db, project.id, lead.id, clock)!;
     })();
-    res.json(updated);
+    return updated;
+  }
+  app.post('/api/projects/:projectId/leads/:leadId/sales/take', (req, res) => {
+    if (req.user.role !== 'sales') {
+      throw new HttpError(403, 'Only Sales takes a lead.');
+    }
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const leadId = positiveId(req.params.leadId);
+
+    res.json(takeLead(project, req.user, leadId));
   });
 
   // -------------------------------------------------------------------------
@@ -1379,7 +1383,15 @@ export function installSales(
     const input = ownerBodySchema.parse(req.body);
 
     const updated = db.transaction(() => {
-      setSalesOwner(db, project, leadId, input.account_id, input.updated_at ?? null, req.user, clock);
+      setSalesOwner(
+        db,
+        project,
+        leadId,
+        input.account_id,
+        input.updated_at ?? null,
+        req.user,
+        clock,
+      );
       return readLeadSales(db, project.id, leadId, clock)!;
     })();
     res.json(updated);
@@ -1388,149 +1400,360 @@ export function installSales(
   // -------------------------------------------------------------------------
   // 5. POST /api/projects/:projectId/leads/:leadId/sales/calls (Schedule/move)
   // -------------------------------------------------------------------------
+  function bookCall(project: Project, user: User, leadId: number, body: unknown) {
+    const input = scheduleBodySchema.parse(body);
+
+    const updated = db
+      .transaction(() => {
+        const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
+        assertSalesCanActOn(handoff, user);
+
+        let callerId: number;
+        if (user.role === 'sales') {
+          if (input.caller_id !== undefined && input.caller_id !== user.id) {
+            throw new HttpError(403, 'Sales can only book calls for themselves.');
+          }
+          callerId = user.id;
+        } else {
+          if (input.caller_id === undefined) {
+            throw new HttpError(400, 'Choose who calls.');
+          }
+          const caller = activeSalesAccountInProject(db, project.id, input.caller_id);
+          if (!caller) {
+            throw new HttpError(400, 'Choose an active Sales person on this project.');
+          }
+          callerId = caller.id;
+        }
+
+        const booking = submission(db, project.id, lead.id, user.id, 'booking', input);
+        // Return the current projection, including the original call's final status.
+        // Never move a call back or enqueue a second calendar notification on retry.
+        if (booking.previous)
+          return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId: null };
+        if (input.updated_at !== undefined && input.updated_at !== handoff.updated_at)
+          throw new HttpError(409, 'Sales details changed. Refresh before booking.');
+        const stage = currentStage(db, project.id, lead.id);
+        if (stage === 'WON' || stage === 'LOST') {
+          throw new HttpError(409, 'This company is closed. Open the deal to change it.');
+        }
+        if (!scheduleAllowedStages.has(stage)) {
+          throw new HttpError(409, 'A call cannot be booked at this stage.');
+        }
+
+        const hours = readWorkingHours(db);
+        if (handoff.later_on && handoff.later_on > calendarDayInWorkingHours(clock(), hours))
+          throw new HttpError(409, 'This company is set to Later. Refresh before booking.');
+        const scheduledIso = validateScheduledSlot(input.scheduled_at, clock(), hours);
+        const previousOpen = db
+          .prepare(
+            `SELECT id, scheduled_at, channel, caller_id FROM sales_calls
+             WHERE project_id = ? AND lead_id = ? AND status = 'SCHEDULED'`,
+          )
+          .get(project.id, lead.id) as
+          Pick<RawCallRow, 'id' | 'scheduled_at' | 'channel' | 'caller_id'> | undefined;
+        if (
+          previousOpen &&
+          previousOpen.scheduled_at === scheduledIso &&
+          previousOpen.channel === input.channel &&
+          previousOpen.caller_id === callerId
+        ) {
+          booking.record(previousOpen.id);
+          return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId: null };
+        }
+        if (previousOpen?.id !== input.replaces_call_id)
+          throw new HttpError(409, 'The booking changed. Refresh before moving the call.');
+        const stamp = nowIso();
+
+        if (handoff.owner_id === null) {
+          atomicTakeUnowned(project.id, lead.id, callerId, stamp);
+        } else {
+          db.prepare(
+            `UPDATE sales_handoffs
+             SET owner_id = ?, taken_at = COALESCE(taken_at, ?), later_on = NULL, updated_at = ?
+             WHERE project_id = ? AND lead_id = ?`,
+          ).run(
+            user.role === 'admin' ? callerId : handoff.owner_id,
+            stamp,
+            stamp,
+            project.id,
+            lead.id,
+          );
+        }
+
+        const movedCount = db
+          .prepare(
+            `UPDATE sales_calls
+             SET status = 'MOVED', closed_at = ?
+             WHERE project_id = ? AND lead_id = ? AND status = 'SCHEDULED'`,
+          )
+          .run(stamp, project.id, lead.id).changes;
+
+        let newCallId = 0;
+        try {
+          newCallId = Number(
+            db
+              .prepare(
+                `INSERT INTO sales_calls
+                  (project_id, lead_id, scheduled_at, channel, caller_id, status, created_by_id, created_by, created_at, replaces_call_id)
+                 VALUES (?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, ?, ?)`,
+              )
+              .run(
+                project.id,
+                lead.id,
+                scheduledIso,
+                input.channel,
+                callerId,
+                user.id,
+                user.name,
+                stamp,
+                previousOpen?.id ?? null,
+              ).lastInsertRowid,
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (/UNIQUE/i.test(msg)) {
+            throw new HttpError(409, 'A call is already booked for this company.');
+          }
+          throw err;
+        }
+
+        if (stage !== 'CALL_BOOKED') {
+          moveSalesStage(db, {
+            projectId: project.id,
+            leadId: lead.id,
+            to: 'CALL_BOOKED',
+            from: stage,
+            user,
+            at: stamp,
+          });
+        }
+
+        audit(
+          db,
+          project.id,
+          user.name,
+          movedCount > 0 ? 'sales.call_moved' : 'sales.call_scheduled',
+          `${lead.name}: ${input.channel} at ${scheduledIso}`,
+        );
+        booking.record(newCallId);
+        return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId };
+      })
+      .immediate();
+    if (updated.newCallId) options?.onCallBooked?.(updated.newCallId);
+    return updated;
+  }
   app.post('/api/projects/:projectId/leads/:leadId/sales/calls', salesOrAdmin, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
-    const input = scheduleBodySchema.parse(req.body);
-
-    const updated = db.transaction(() => {
-      const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
-      assertSalesCanActOn(handoff, req.user);
-
-      let callerId: number;
-      if (req.user.role === 'sales') {
-        if (input.caller_id !== undefined && input.caller_id !== req.user.id) {
-          throw new HttpError(403, 'Sales can only book calls for themselves.');
-        }
-        callerId = req.user.id;
-      } else {
-        if (input.caller_id === undefined) {
-          throw new HttpError(400, 'Choose who calls.');
-        }
-        const caller = activeSalesAccountInProject(db, project.id, input.caller_id);
-        if (!caller) {
-          throw new HttpError(400, 'Choose an active Sales person on this project.');
-        }
-        callerId = caller.id;
-      }
-
-      const booking = submission(db, project.id, lead.id, req.user.id, 'booking', input);
-      // Return the current projection, including the original call's final status.
-      // Never move a call back or enqueue a second calendar notification on retry.
-      if (booking.previous)
-        return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId: null };
-      if (input.updated_at !== undefined && input.updated_at !== handoff.updated_at)
-        throw new HttpError(409, 'Sales details changed. Refresh before booking.');
-      const stage = currentStage(db, project.id, lead.id);
-      if (stage === 'WON' || stage === 'LOST') {
-        throw new HttpError(409, 'This company is closed. Open the deal to change it.');
-      }
-      if (!scheduleAllowedStages.has(stage)) {
-        throw new HttpError(409, 'A call cannot be booked at this stage.');
-      }
-
-      const hours = readWorkingHours(db);
-      if (handoff.later_on && handoff.later_on > calendarDayInWorkingHours(clock(), hours))
-        throw new HttpError(409, 'This company is set to Later. Refresh before booking.');
-      const scheduledIso = validateScheduledSlot(input.scheduled_at, clock(), hours);
-      const previousOpen = db
-        .prepare(
-          `SELECT id, scheduled_at, channel, caller_id FROM sales_calls
-           WHERE project_id = ? AND lead_id = ? AND status = 'SCHEDULED'`,
-        )
-        .get(project.id, lead.id) as Pick<RawCallRow, 'id' | 'scheduled_at' | 'channel' | 'caller_id'> | undefined;
-      if (
-        previousOpen && previousOpen.scheduled_at === scheduledIso &&
-        previousOpen.channel === input.channel && previousOpen.caller_id === callerId
-      ) {
-        booking.record(previousOpen.id);
-        return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId: null };
-      }
-      if (previousOpen?.id !== input.replaces_call_id)
-        throw new HttpError(409, 'The booking changed. Refresh before moving the call.');
-      const stamp = nowIso();
-
-      if (handoff.owner_id === null) {
-        atomicTakeUnowned(project.id, lead.id, callerId, stamp);
-      } else {
-        db.prepare(
-          `UPDATE sales_handoffs
-           SET owner_id = ?, taken_at = COALESCE(taken_at, ?), later_on = NULL, updated_at = ?
-           WHERE project_id = ? AND lead_id = ?`,
-        ).run(
-          req.user.role === 'admin' ? callerId : handoff.owner_id,
-          stamp,
-          stamp,
-          project.id,
-          lead.id,
-        );
-      }
-
-      const movedCount = db
-        .prepare(
-          `UPDATE sales_calls
-           SET status = 'MOVED', closed_at = ?
-           WHERE project_id = ? AND lead_id = ? AND status = 'SCHEDULED'`,
-        )
-        .run(stamp, project.id, lead.id).changes;
-
-      let newCallId = 0;
-      try {
-        newCallId = Number(
-          db
-            .prepare(
-              `INSERT INTO sales_calls
-                (project_id, lead_id, scheduled_at, channel, caller_id, status, created_by_id, created_by, created_at, replaces_call_id)
-               VALUES (?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, ?, ?)`,
-            )
-            .run(
-              project.id,
-              lead.id,
-              scheduledIso,
-              input.channel,
-              callerId,
-              req.user.id,
-              req.user.name,
-              stamp,
-              previousOpen?.id ?? null,
-            ).lastInsertRowid,
-        );
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        if (/UNIQUE/i.test(msg)) {
-          throw new HttpError(409, 'A call is already booked for this company.');
-        }
-        throw err;
-      }
-
-      if (stage !== 'CALL_BOOKED') {
-        moveSalesStage(db, {
-          projectId: project.id,
-          leadId: lead.id,
-          to: 'CALL_BOOKED',
-          from: stage,
-          user: req.user,
-          at: stamp,
-        });
-      }
-
-      audit(
-        db,
-        project.id,
-        req.user.name,
-        movedCount > 0 ? 'sales.call_moved' : 'sales.call_scheduled',
-        `${lead.name}: ${input.channel} at ${scheduledIso}`,
-      );
-      booking.record(newCallId);
-      return { sales: readLeadSales(db, project.id, lead.id, clock)!, newCallId };
-    }).immediate();
-    if (updated.newCallId) options?.onCallBooked?.(updated.newCallId);
-    res.status(201).json(updated.sales);
+    res.status(201).json(bookCall(project, req.user, leadId, req.body).sales);
   });
 
   // -------------------------------------------------------------------------
   // 6. POST /api/projects/:projectId/leads/:leadId/sales/calls/:callId/result
   // -------------------------------------------------------------------------
+  function recordCallResult(
+    project: Project,
+    user: User,
+    leadId: number,
+    callId: number,
+    body: unknown,
+  ) {
+    const input = callResultBodySchema.parse(body);
+
+    const updated = db.transaction(() => {
+      const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
+      assertSalesCanActOn(handoff, user);
+
+      if (input.result === 'WON' || input.result === 'LOST')
+        checkLegacyClose(project.id, lead.id, user, input.opportunity_updated_at);
+
+      const call = db
+        .prepare(
+          `SELECT id, caller_id, channel, status
+               FROM sales_calls
+               WHERE id = ? AND project_id = ? AND lead_id = ?`,
+        )
+        .get(callId, project.id, lead.id) as
+        | { id: number; caller_id: number; channel: SalesCallChannel; status: SalesCallStatus }
+        | undefined;
+      if (!call) throw new HttpError(404, 'Call not found.');
+      if (call.status !== 'SCHEDULED') {
+        throw new HttpError(409, 'There is no booked call to record.');
+      }
+
+      const hours = readWorkingHours(db);
+      const currencies = readDealCurrencies(db);
+      const nowMs = clock();
+      const stamp = new Date(nowMs).toISOString();
+      const stage = currentStage(db, project.id, lead.id);
+
+      let callLogOutcome: CallOutcome;
+      let nextActionAt: string | null = null;
+      let nextSlot: { scheduled_at: string; channel: SalesCallChannel } | null = null;
+      let validatedLaterOn: string | null = null;
+      let validatedDeal: ValidatedDeal | null = null;
+
+      if (input.result === 'OFFER') {
+        callLogOutcome = 'INTERESTED';
+      } else if (input.result === 'WON') {
+        if (!input.deal) throw new HttpError(400, 'Enter the deal details.');
+        validatedDeal = validateDealInput({ ...input.deal, outcome: 'WON' }, currencies);
+        callLogOutcome = 'INTERESTED';
+      } else if (input.result === 'LOST') {
+        if (!input.deal?.lost_reason?.trim() && !input.deal?.reason_code?.trim()) {
+          throw new HttpError(400, 'Write why it was lost.');
+        }
+        validatedDeal = validateDealInput({ ...input.deal, outcome: 'LOST' }, currencies);
+        callLogOutcome = 'NOT_INTERESTED';
+      } else if (input.result === 'LATER') {
+        if (!input.later_on) {
+          throw new HttpError(400, 'Choose when to try again.');
+        }
+        validatedLaterOn = validateLaterDate(input.later_on, nowMs, hours);
+        callLogOutcome = 'CALLBACK';
+        nextActionAt = validatedLaterOn;
+      } else {
+        // NO_ANSWER
+        if (!input.next_slot) {
+          throw new HttpError(400, 'Choose when to try again.');
+        }
+        const rawSlot =
+          typeof input.next_slot === 'string'
+            ? { scheduled_at: input.next_slot, channel: call.channel }
+            : {
+                scheduled_at: input.next_slot.scheduled_at,
+                channel: input.next_slot.channel ?? call.channel,
+              };
+        nextSlot = {
+          scheduled_at: validateScheduledSlot(rawSlot.scheduled_at, nowMs, hours),
+          channel: rawSlot.channel,
+        };
+        callLogOutcome = 'NO_ANSWER';
+      }
+
+      const callLogId = recordCall(
+        db,
+        project,
+        { id: lead.id, name: lead.name },
+        { outcome: callLogOutcome, notes: input.notes, next_action_at: nextActionAt },
+        user.name,
+        user.id,
+      );
+
+      db.prepare(
+        `UPDATE sales_calls
+             SET status = 'DONE', result = ?, call_log_id = ?, closed_at = ?
+             WHERE id = ? AND project_id = ? AND lead_id = ?`,
+      ).run(input.result, callLogId, stamp, call.id, project.id, lead.id);
+
+      let bookedNextCallId = 0;
+      if (input.result === 'OFFER') {
+        db.prepare(
+          'UPDATE sales_handoffs SET later_on = NULL, updated_at = ? WHERE project_id = ? AND lead_id = ?',
+        ).run(stamp, project.id, lead.id);
+        if (stage !== 'PROPOSAL') {
+          moveSalesStage(db, {
+            projectId: project.id,
+            leadId: lead.id,
+            to: 'PROPOSAL',
+            from: stage,
+            user,
+            at: stamp,
+          });
+        }
+      } else if (input.result === 'WON' && validatedDeal) {
+        const existing = db
+          .prepare('SELECT * FROM deals WHERE project_id = ? AND lead_id = ?')
+          .get(project.id, lead.id) as RawDealRow | undefined;
+        upsertDealRow(project.id, lead.id, validatedDeal, user, stamp, existing);
+        db.prepare(
+          'UPDATE sales_handoffs SET later_on = NULL, updated_at = ? WHERE project_id = ? AND lead_id = ?',
+        ).run(stamp, project.id, lead.id);
+        if (stage !== 'WON') {
+          moveSalesStage(db, {
+            projectId: project.id,
+            leadId: lead.id,
+            to: 'WON',
+            from: stage,
+            user,
+            at: stamp,
+          });
+        }
+      } else if (input.result === 'LOST' && validatedDeal) {
+        const existing = db
+          .prepare('SELECT * FROM deals WHERE project_id = ? AND lead_id = ?')
+          .get(project.id, lead.id) as RawDealRow | undefined;
+        upsertDealRow(project.id, lead.id, validatedDeal, user, stamp, existing);
+        db.prepare(
+          'UPDATE sales_handoffs SET later_on = NULL, updated_at = ? WHERE project_id = ? AND lead_id = ?',
+        ).run(stamp, project.id, lead.id);
+        if (stage !== 'LOST') {
+          moveSalesStage(db, {
+            projectId: project.id,
+            leadId: lead.id,
+            to: 'LOST',
+            from: stage,
+            reason: validatedDeal.lost_reason || validatedDeal.reason_code || '',
+            user,
+            at: stamp,
+          });
+        }
+      } else if (input.result === 'LATER' && validatedLaterOn) {
+        db.prepare(
+          'UPDATE sales_handoffs SET later_on = ?, updated_at = ? WHERE project_id = ? AND lead_id = ?',
+        ).run(validatedLaterOn, stamp, project.id, lead.id);
+        if (stage !== 'LATER') {
+          moveSalesStage(db, {
+            projectId: project.id,
+            leadId: lead.id,
+            to: 'LATER',
+            from: stage,
+            user,
+            at: stamp,
+          });
+        }
+      } else if (input.result === 'NO_ANSWER' && nextSlot) {
+        bookedNextCallId = Number(
+          db
+            .prepare(
+              `INSERT INTO sales_calls
+                    (project_id, lead_id, scheduled_at, channel, caller_id, status, created_by_id, created_by, created_at, replaces_call_id)
+                   VALUES (?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, ?, NULL)`,
+            )
+            .run(
+              project.id,
+              lead.id,
+              nextSlot.scheduled_at,
+              nextSlot.channel,
+              call.caller_id,
+              user.id,
+              user.name,
+              stamp,
+            ).lastInsertRowid,
+        );
+        if (stage !== 'CALL_BOOKED') {
+          moveSalesStage(db, {
+            projectId: project.id,
+            leadId: lead.id,
+            to: 'CALL_BOOKED',
+            from: stage,
+            user,
+            at: stamp,
+          });
+        }
+      }
+
+      const detailParts = [lead.name + ': ' + salesCallResultLabels[input.result]];
+      if (validatedDeal) detailParts.push(dealAuditSummary(validatedDeal));
+      if (validatedLaterOn) detailParts.push(validatedLaterOn);
+      if (nextSlot) detailParts.push('next try ' + nextSlot.scheduled_at);
+      audit(db, project.id, user.name, 'sales.call_result', detailParts.join(' · '));
+
+      return { sales: readLeadSales(db, project.id, lead.id, clock)!, bookedNextCallId };
+    })();
+    if (updated.bookedNextCallId) options?.onCallBooked?.(updated.bookedNextCallId);
+    return updated.sales;
+  }
   app.post(
     '/api/projects/:projectId/leads/:leadId/sales/calls/:callId/result',
     salesOrAdmin,
@@ -1538,201 +1761,9 @@ export function installSales(
       const project = getProject(db, positiveId(req.params.projectId), req.user);
       const leadId = positiveId(req.params.leadId);
       const callId = positiveId(req.params.callId);
-      const input = callResultBodySchema.parse(req.body);
-
-      const updated = db.transaction(() => {
-        const { lead, handoff } = loadLeadAndHandoff(db, project.id, leadId);
-        assertSalesCanActOn(handoff, req.user);
-
-        if (input.result === 'WON' || input.result === 'LOST')
-          checkLegacyClose(project.id, lead.id, req.user, input.opportunity_updated_at);
-
-        const call = db
-          .prepare(
-            `SELECT id, caller_id, channel, status
-             FROM sales_calls
-             WHERE id = ? AND project_id = ? AND lead_id = ?`,
-          )
-          .get(callId, project.id, lead.id) as
-          | { id: number; caller_id: number; channel: SalesCallChannel; status: SalesCallStatus }
-          | undefined;
-        if (!call) throw new HttpError(404, 'Call not found.');
-        if (call.status !== 'SCHEDULED') {
-          throw new HttpError(409, 'There is no booked call to record.');
-        }
-
-        const hours = readWorkingHours(db);
-        const currencies = readDealCurrencies(db);
-        const nowMs = clock();
-        const stamp = new Date(nowMs).toISOString();
-        const stage = currentStage(db, project.id, lead.id);
-
-        let callLogOutcome: CallOutcome;
-        let nextActionAt: string | null = null;
-        let nextSlot: { scheduled_at: string; channel: SalesCallChannel } | null = null;
-        let validatedLaterOn: string | null = null;
-        let validatedDeal: ValidatedDeal | null = null;
-
-        if (input.result === 'OFFER') {
-          callLogOutcome = 'INTERESTED';
-        } else if (input.result === 'WON') {
-          if (!input.deal) throw new HttpError(400, 'Enter the deal details.');
-          validatedDeal = validateDealInput({ ...input.deal, outcome: 'WON' }, currencies);
-          callLogOutcome = 'INTERESTED';
-        } else if (input.result === 'LOST') {
-          if (!input.deal?.lost_reason?.trim() && !input.deal?.reason_code?.trim()) {
-            throw new HttpError(400, 'Write why it was lost.');
-          }
-          validatedDeal = validateDealInput({ ...input.deal, outcome: 'LOST' }, currencies);
-          callLogOutcome = 'NOT_INTERESTED';
-        } else if (input.result === 'LATER') {
-          if (!input.later_on) {
-            throw new HttpError(400, 'Choose when to try again.');
-          }
-          validatedLaterOn = validateLaterDate(input.later_on, nowMs, hours);
-          callLogOutcome = 'CALLBACK';
-          nextActionAt = validatedLaterOn;
-        } else {
-          // NO_ANSWER
-          if (!input.next_slot) {
-            throw new HttpError(400, 'Choose when to try again.');
-          }
-          const rawSlot =
-            typeof input.next_slot === 'string'
-              ? { scheduled_at: input.next_slot, channel: call.channel }
-              : { scheduled_at: input.next_slot.scheduled_at, channel: input.next_slot.channel ?? call.channel };
-          nextSlot = {
-            scheduled_at: validateScheduledSlot(rawSlot.scheduled_at, nowMs, hours),
-            channel: rawSlot.channel,
-          };
-          callLogOutcome = 'NO_ANSWER';
-        }
-
-        const callLogId = recordCall(
-          db,
-          project,
-          { id: lead.id, name: lead.name },
-          { outcome: callLogOutcome, notes: input.notes, next_action_at: nextActionAt },
-          req.user.name,
-          req.user.id,
-        );
-
-        db.prepare(
-          `UPDATE sales_calls
-           SET status = 'DONE', result = ?, call_log_id = ?, closed_at = ?
-           WHERE id = ? AND project_id = ? AND lead_id = ?`,
-        ).run(input.result, callLogId, stamp, call.id, project.id, lead.id);
-
-        let bookedNextCallId = 0;
-        if (input.result === 'OFFER') {
-          db.prepare(
-            'UPDATE sales_handoffs SET later_on = NULL, updated_at = ? WHERE project_id = ? AND lead_id = ?',
-          ).run(stamp, project.id, lead.id);
-          if (stage !== 'PROPOSAL') {
-            moveSalesStage(db, {
-              projectId: project.id,
-              leadId: lead.id,
-              to: 'PROPOSAL',
-              from: stage,
-              user: req.user,
-              at: stamp,
-            });
-          }
-        } else if (input.result === 'WON' && validatedDeal) {
-          const existing = db
-            .prepare('SELECT * FROM deals WHERE project_id = ? AND lead_id = ?')
-            .get(project.id, lead.id) as RawDealRow | undefined;
-          upsertDealRow(project.id, lead.id, validatedDeal, req.user, stamp, existing);
-          db.prepare(
-            'UPDATE sales_handoffs SET later_on = NULL, updated_at = ? WHERE project_id = ? AND lead_id = ?',
-          ).run(stamp, project.id, lead.id);
-          if (stage !== 'WON') {
-            moveSalesStage(db, {
-              projectId: project.id,
-              leadId: lead.id,
-              to: 'WON',
-              from: stage,
-              user: req.user,
-              at: stamp,
-            });
-          }
-        } else if (input.result === 'LOST' && validatedDeal) {
-          const existing = db
-            .prepare('SELECT * FROM deals WHERE project_id = ? AND lead_id = ?')
-            .get(project.id, lead.id) as RawDealRow | undefined;
-          upsertDealRow(project.id, lead.id, validatedDeal, req.user, stamp, existing);
-          db.prepare(
-            'UPDATE sales_handoffs SET later_on = NULL, updated_at = ? WHERE project_id = ? AND lead_id = ?',
-          ).run(stamp, project.id, lead.id);
-          if (stage !== 'LOST') {
-            moveSalesStage(db, {
-              projectId: project.id,
-              leadId: lead.id,
-              to: 'LOST',
-              from: stage,
-              reason: validatedDeal.lost_reason || validatedDeal.reason_code || '',
-              user: req.user,
-              at: stamp,
-            });
-          }
-        } else if (input.result === 'LATER' && validatedLaterOn) {
-          db.prepare(
-            'UPDATE sales_handoffs SET later_on = ?, updated_at = ? WHERE project_id = ? AND lead_id = ?',
-          ).run(validatedLaterOn, stamp, project.id, lead.id);
-          if (stage !== 'LATER') {
-            moveSalesStage(db, {
-              projectId: project.id,
-              leadId: lead.id,
-              to: 'LATER',
-              from: stage,
-              user: req.user,
-              at: stamp,
-            });
-          }
-        } else if (input.result === 'NO_ANSWER' && nextSlot) {
-          bookedNextCallId = Number(
-            db
-              .prepare(
-                `INSERT INTO sales_calls
-                  (project_id, lead_id, scheduled_at, channel, caller_id, status, created_by_id, created_by, created_at, replaces_call_id)
-                 VALUES (?, ?, ?, ?, ?, 'SCHEDULED', ?, ?, ?, NULL)`,
-              )
-              .run(
-                project.id,
-                lead.id,
-                nextSlot.scheduled_at,
-                nextSlot.channel,
-                call.caller_id,
-                req.user.id,
-                req.user.name,
-                stamp,
-              ).lastInsertRowid,
-          );
-          if (stage !== 'CALL_BOOKED') {
-            moveSalesStage(db, {
-              projectId: project.id,
-              leadId: lead.id,
-              to: 'CALL_BOOKED',
-              from: stage,
-              user: req.user,
-              at: stamp,
-            });
-          }
-        }
-
-        const detailParts = [lead.name + ': ' + salesCallResultLabels[input.result]];
-        if (validatedDeal) detailParts.push(dealAuditSummary(validatedDeal));
-        if (validatedLaterOn) detailParts.push(validatedLaterOn);
-        if (nextSlot) detailParts.push('next try ' + nextSlot.scheduled_at);
-        audit(db, project.id, req.user.name, 'sales.call_result', detailParts.join(' · '));
-
-        return { sales: readLeadSales(db, project.id, lead.id, clock)!, bookedNextCallId };
-      })();
-      if (updated.bookedNextCallId) options?.onCallBooked?.(updated.bookedNextCallId);
-      res.json(updated.sales);
+      res.json(recordCallResult(project, req.user, leadId, callId, req.body));
     },
   );
-
   // -------------------------------------------------------------------------
   // 7. PUT /api/projects/:projectId/leads/:leadId/sales/deal
   // -------------------------------------------------------------------------
@@ -2034,7 +2065,7 @@ export function installSales(
     })();
     res.json(next);
   });
-  return { setLater };
+  return { setLater, takeLead, bookCall, recordCallResult };
 }
 
 export function parseWorkingHours(body: unknown) {

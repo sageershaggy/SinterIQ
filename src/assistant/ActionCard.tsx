@@ -155,6 +155,7 @@ export function ActionView({
   return (
     <section className="assistant-action" aria-label="Assignment">
       <strong>{action.kind === 'sales' ? 'Sales' : 'BDA'} assignment</strong>
+      {action.selection && <p>{action.selection}</p>}
       {waiting && <p className="assistant-note">Currently unassigned</p>}
       {!single &&
         groups.map((group) => (
@@ -163,7 +164,7 @@ export function ActionView({
             <ul>
               {group.companies.map((company) => (
                 <li key={company.id}>
-                  {company.name}
+                  {company.name}{action.selection && ' #' + company.id}
                   {company.skip && <strong> (Skipped. {company.skip})</strong>}
                 </li>
               ))}
@@ -178,7 +179,8 @@ export function ActionView({
       {single && person && (
         <p>
           {waiting && 'Give '}
-          {single.companies[0].name} to {label(person)}
+          {single.companies[0].name}{action.selection && ' #' + single.companies[0].id} to{' '}
+          {label(person)}
         </p>
       )}
       {waiting && single && person && choices.some((p) => p.account_id !== single.account_id) && (
