@@ -1,4 +1,5 @@
 import { AiUnavailable } from './ai-dispatch';
+import { isProviderLimit } from './provider-retry';
 import zlib from 'node:zlib';
 import { contactCitationSql } from './contact-privacy';
 import { hash, now, websiteKey, type DB } from './database';
@@ -718,7 +719,7 @@ export async function collectSources(
         .get(leadId, projectId) as Lead | undefined;
       if (refreshed) lead = refreshed;
     } catch (error) {
-      if (error instanceof AiUnavailable) throw error;
+      if (error instanceof AiUnavailable || isProviderLimit(error)) throw error;
       notes.push('Website discovery could not run; continuing with internal sources.');
     }
   }

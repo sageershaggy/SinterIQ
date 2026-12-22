@@ -1742,6 +1742,10 @@ test('a recheck keeps the stage and only the owner or Manager can resolve its ho
   assert.equal(stage(),'QUALIFIED');
   assert.equal(current().outreach_hold,'NOT_A_TARGET');
   const keep = {run_id:current().run_id,action:'keep'};
+  await send(other, 'post', base + '/review', {
+    run_id: keep.run_id, decision: 'NOT_A_TARGET', notes: 'This must go through the hold.',
+  }).expect(409);
+  assert.equal(stage(), 'QUALIFIED');
   await send(other,'post',base+'/outreach-hold',keep).expect(403);
   await send(owner,'post',base+'/outreach-hold',keep).expect(200);
   assert.equal(current().outreach_hold,null);
@@ -1770,10 +1774,23 @@ test('only a Manager can mark required criteria and publishing freezes those rul
   t.after(() => f.dispose());
   const p = await f.project();
   // Simulate a pre-upgrade workspace. The second open must preserve both additions.
-  f.db.exec('ALTER TABLE leads DROP COLUMN outreach_hold; ALTER TABLE qualification_jobs DROP COLUMN provider_reset_at');
+  const old = await f.lead(p, 'Legacy Pumps');
+  await f.qualify(p, old);
+  f.db.prepare("UPDATE leads SET score=60 WHERE project_id=? AND id=?").run(p.id, old.id);
+  f.db.prepare("INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause,reason) VALUES(?,?,'NEW','QUALIFIED','Test',?,'person','')")
+    .run(p.id, old.id, new Date().toISOString());
+  f.db.exec(`DELETE FROM meta WHERE key='outreach_holds_v1';
+    ALTER TABLE leads DROP COLUMN outreach_hold;
+    ALTER TABLE qualification_jobs DROP COLUMN provider_reset_at`);
   await f.restart();
+  const readHold = () => f.db.prepare('SELECT outreach_hold FROM leads WHERE project_id=? AND id=?').pluck().get(p.id,old.id);
+  assert.equal(readHold(), 'NEEDS_REVIEW');
+  await send(f.admin, 'post', '/projects/' + p.id + '/leads/' + old.id + '/outreach-hold', {
+    run_id: f.db.prepare('SELECT latest_run_id FROM leads WHERE project_id=? AND id=?').pluck().get(p.id, old.id),
+    action: 'keep',
+  }).expect(200);
   await f.restart();
-  f.db.prepare('SELECT outreach_hold FROM leads WHERE project_id=?').all(p.id);
+  assert.equal(readHold(), null);
   f.db.prepare('SELECT provider_reset_at FROM qualification_jobs WHERE project_id=?').all(p.id);
   const bda = await f.researcher('writer',[p.id]);
   const base = '/projects/'+p.id+'/training';

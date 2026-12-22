@@ -993,20 +993,21 @@ export function validateQualification(
     for (const item of result.exclusions)
       if (item.outcome === 'UNKNOWN')
         blockers.push('Could not verify the exclusion: ' + item.criterion);
-  const required = result.criteria.filter(c => snapshot.rubric.required_criteria?.includes(c.criterion)
-    && c.outcome !== 'MATCH');
-  const reasons = required.map(c =>
-    (c.outcome === 'UNKNOWN' ? 'Unable to verify required rule: ' : 'Required rule not met: ') + c.criterion);
+  const required = result.criteria.filter(
+    (c) => snapshot.rubric.required_criteria?.includes(c.criterion) && c.outcome !== 'MATCH',
+  );
+  const reasons = required.map(
+    (c) =>
+      (c.outcome === 'UNKNOWN' ? 'Unable to verify required rule: ' : 'Required rule not met: ') +
+      c.criterion,
+  );
   blockers.push(...reasons);
   if (reasons.length) result.summary = reasons.join('. ') + '. ' + result.summary;
   result.blockers = blockers;
-  result.decision = excluded ? 'NOT_A_TARGET'
-    : !shown.size || required.some(c => c.outcome === 'UNKNOWN') ? 'NEEDS_REVIEW'
-    : result.score < nextStepBands.review ? 'NOT_A_TARGET'
-    : blockers.length ? 'NEEDS_REVIEW'
-    : fitVerdict('QUALIFIED', result.score);
   const unknown = result.criteria.filter((rule) => rule.outcome === 'UNKNOWN').length;
-  const couldQualify = Math.round(((matched + unknown) / result.criteria.length) * 100) >= qualifiedFloor;
+  // A missing page can change either boundary, including Not a fit to Review.
+  const bestPossible = Math.round(((matched + unknown) / result.criteria.length) * 100);
+  const nextBand = result.score < nextStepBands.review ? nextStepBands.review : qualifiedFloor;
   const missingPage = found.incompleteRead || result.criteria.some((rule) =>
     rule.outcome === 'UNKNOWN' &&
     rule.source_ids.some((id) => captures.has(id)),
@@ -1014,15 +1015,20 @@ export function validateQualification(
     rule.outcome === 'UNKNOWN' &&
     /unreachable|inaccessible|not (?:retrieved|accessible|available)|could not (?:be )?(?:access|fetch|read|retriev)|failed to (?:load|fetch)|timed out/i.test(rule.evidence),
   );
-  if (!excluded && (found.disputedExclusion ||
-      (result.score < qualifiedFloor && couldQualify && (missingPage || unknown === result.criteria.length)))) {
-    result.decision = 'NEEDS_REVIEW';
+  const uncertain = found.disputedExclusion ||
+    (result.score < nextBand && bestPossible >= nextBand &&
+      (missingPage || unknown === result.criteria.length));
+  if (!excluded && uncertain) {
     if (!blockers.length || found.disputedExclusion) blockers.push(found.disputedExclusion
       ? 'An exclusion could not be confirmed after a second check. Review the cited evidence.'
       : 'Missing evidence could change the decision. Check the sources and run qualification again.');
   }
-  if (result.score < nextStepBands.review && required.some(c => c.outcome === 'NO_MATCH'))
+  const low = result.score < nextStepBands.review;
+  if (excluded || (low && required.some((c) => c.outcome === 'NO_MATCH')))
     result.decision = 'NOT_A_TARGET';
+  else if (!shown.size || uncertain || required.length || (!low && blockers.length))
+    result.decision = 'NEEDS_REVIEW';
+  else result.decision = fitVerdict('QUALIFIED', result.score);
   if (excluded) result.score = 0;
   if (!website.size) {
     const sources = [

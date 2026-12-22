@@ -1205,7 +1205,7 @@ export function EmailComposer({
             <button
               type="button"
               className="button primary small"
-              disabled={readOnly || preserveDraft || approvingAi}
+              disabled={readOnly || preserveDraft || approvingAi || !!lead.outreach_hold}
               onClick={() => void approveAiDraft()}
             >
               <CheckCircle2 size={14} />

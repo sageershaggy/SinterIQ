@@ -85,7 +85,7 @@ export function funnelHasAbTest(
 ) {
   return steps.some(stepHasVariantB);
 }
-import type { EmailBlock } from './types';
+import { nextStepBands, type EmailBlock, type Lead } from './types';
 
 export type FunnelStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED';
 /**
@@ -93,7 +93,7 @@ export type FunnelStatus = 'DRAFT' | 'ACTIVE' | 'PAUSED';
  * high-quality campaign, 70–79 to the email campaign. Anyone can still pick another.
  */
 export type FitBand = 'ANY' | 'HIGH' | 'EMAIL';
-export const fitBandFloors = { high: 80, email: 70 } as const;
+export const fitBandFloors = { high: nextStepBands.call, email: nextStepBands.email } as const;
 export const fitBandLabels: Record<FitBand, string> = {
   ANY: 'Any fit score',
   HIGH: 'Fit 80–100 · high-quality campaign',
@@ -111,7 +111,7 @@ export function bandForScore(score: number | null): 'HIGH' | 'EMAIL' | 'LOW' | n
  * sequence by accident; without one, a one-off email is the suggestion.
  */
 export function suggestCampaign(
-  lead: { score: number | null; stale?: boolean },
+  lead: Pick<Lead, 'score'> & Partial<Pick<Lead, 'stale' | 'status' | 'outreach_hold'>>,
   campaigns: Array<{ id: number; fit_band: FitBand; status: FunnelStatus; blocked?: string }>,
 ): { funnel_id: number | null; reason: string } {
   const band = lead.stale ? null : bandForScore(lead.score);
@@ -120,18 +120,21 @@ export function suggestCampaign(
       funnel_id: null,
       reason: 'The fit score is out of date. Requalify to get a suggestion.',
     };
+  if (lead.outreach_hold)
+    return { funnel_id: null, reason: 'Review the new check before more outreach.' };
+  if (lead.status === 'NEEDS_REVIEW')
+    return { funnel_id: null, reason: 'Not qualified. Review with client before outreach.' };
+  if (lead.score !== null && lead.score < nextStepBands.review)
+    return { funnel_id: null, reason: 'Fit ' + lead.score + ' is below 50. Not a fit.' };
+  if (lead.status === 'NOT_A_TARGET' || lead.status === 'DISQUALIFIED')
+    return { funnel_id: null, reason: 'Not a fit.' };
   if (band === null)
     return {
       funnel_id: null,
       reason: 'This lead has no fit score yet, so a one-off email is suggested.',
     };
   if (band === 'LOW')
-    return {
-      funnel_id: null,
-      reason: lead.score! < 50
-        ? 'Fit ' + lead.score + ' is below 50. Not a fit.'
-        : 'Not qualified. Review with client before outreach.',
-    };
+    return { funnel_id: null, reason: 'Not qualified. Review with client before outreach.' };
   const rank = (status: FunnelStatus) => (status === 'ACTIVE' ? 0 : status === 'DRAFT' ? 1 : 2);
   const matches = campaigns
     .filter((campaign) => campaign.fit_band === band)

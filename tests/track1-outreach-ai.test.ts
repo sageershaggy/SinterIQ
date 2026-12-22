@@ -472,6 +472,13 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
       VALUES(?,?,'website','Factory expansion','hash',?)`).run(f.project.id,leadId,new Date().toISOString());
     const dna = db.prepare(`INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
       VALUES(?,?,?,'[]','stub','stub','Test',?)`).run(f.project.id,leadId,JSON.stringify([Number(source.lastInsertRowid)]),new Date().toISOString());
+    const reply = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,text,content_hash,fetched_at)
+      VALUES(?,?,'reply','Private correspondence','reply-hash',?)`).run(f.project.id, leadId, new Date().toISOString());
+    db.prepare(`INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json)
+      VALUES(?,9,'service','Confidential reply detail',1,?)`).run(dna.lastInsertRowid, JSON.stringify([
+        { source_id: Number(source.lastInsertRowid), quote: 'Factory expansion' },
+        { source_id: Number(reply.lastInsertRowid), quote: 'Private correspondence' },
+      ]));
     for (let i=0;i<8;i++) {
       db.prepare(`INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json)
         VALUES(?,?,?,?,1,?)`).run(dna.lastInsertRowid,i+1,i===7?'needs':'detail'+i,
@@ -496,8 +503,11 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
     const draftJson = JSON.stringify(draftCall.input);
     const personal = draftCall.input as { profile: string; base_template: {purpose:string} };
     assert.equal(personal.base_template.purpose, 'first_email');
+    assert.doesNotMatch(draftJson, /Confidential reply detail|Private correspondence/);
     assert.match(personal.profile, /Factory expansion/);
     assert.match(personal.profile, /Check:/);
+    assert.match(personal.profile, /custom hydraulic valves/);
+    assert.match(personal.profile, /Home page lacks mobile viewport/);
     assert.doesNotMatch(personal.profile, /Nadia|Khan|private|971509876543/);
     assert.ok(personal.profile.length <= 1500);
     assert.match(draftJson, /custom valves/i);
@@ -528,6 +538,26 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
     assert.match(improveJson, /https:\/\/cal\.com\/innovista\/intro/);
     assert.doesNotMatch(improveJson, /nadia-secret@acme-industrial\.example/);
     assert.doesNotMatch(improveJson, /\+971509876543/);
+    assert.match(improveJson, /Factory expansion/);
+
+    const templates = '/projects/' + f.project.id + '/templates';
+    const template = await f.req('post', templates, {
+      name: 'Demo request', purpose: 'meeting', subject: 'Plant walkthrough',
+      html: '<p>Could we show you our inspection workflow?</p>',
+    });
+    assert.equal(template.status, 201, template.text);
+    const requestDraft = (revision: number) => f.req('post', '/projects/' + f.project.id + '/leads/' + leadId + '/email/draft-ai', {
+      template_id: 'project:' + template.body.id, template_revision: revision, angle: 'intro',
+    });
+    assert.equal((await requestDraft(1)).status, 404);
+    const approved = await f.req('post', templates + '/' + template.body.id + '/approve', {});
+    assert.equal(approved.status, 200, approved.text);
+    assert.equal((await requestDraft(2)).status, 404);
+    assert.equal((await requestDraft(1)).status, 200);
+    const chosen = f.generateCalls.at(-1)!.input as { angle: string; base_template: { purpose: string; html: string } };
+    assert.equal(chosen.angle, 'meeting');
+    assert.equal(chosen.base_template.purpose, 'meeting');
+    assert.match(chosen.base_template.html, /inspection workflow/);
 
     db.prepare('UPDATE leads SET revision=revision+1 WHERE project_id=? AND id=?').run(f.project.id,leadId);
     f.generateCalls.length = 0;

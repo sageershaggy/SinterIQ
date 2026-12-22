@@ -293,7 +293,7 @@ export default function Training({
         method: 'POST',
         body: json({ revision: project.revision }),
       });
-      setEditor(edit(result.rubric));
+      setEditor({ ...edit(result.rubric), required: editor.required });
       setDirty(true);
       setTrained(true);
       // The graph is how the draft is reviewed: which sources ground which rules.
@@ -802,7 +802,7 @@ export default function Training({
                     title={readOnly ? readOnlyTip : undefined}
                     disabled={!canEditRules || !!busy}
                     onClick={() => {
-                      setEditor(edit(item.rubric));
+                      setEditor({ ...edit(item.rubric), required: editor.required });
                       setDirty(true);
                       notify(
                         'Previous proposal loaded into the editor. Review it against the current sources.',

@@ -1,4 +1,4 @@
-import { qualifiedFloor } from '../shared/types';
+import { fitVerdict, qualifiedFloor } from '../shared/types';
 import { dispatchContext, withDispatch } from './ai-dispatch';
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
@@ -22,11 +22,11 @@ import type { Lead, LeadStatus, Project, Qualification, User } from '../shared/t
 export function runRecommendation(db: DB, projectId: number, leadId: number, runId: number) {
   const row = db
     .prepare(
-      "SELECT json_extract(result_json,'$.decision') decision FROM qualification_runs WHERE project_id=? AND lead_id=? AND id=?",
+      "SELECT json_extract(result_json,'$.decision') decision, json_extract(result_json,'$.score') score FROM qualification_runs WHERE project_id=? AND lead_id=? AND id=?",
     )
-    .get(projectId, leadId, runId) as { decision: Qualification['decision'] } | undefined;
+    .get(projectId, leadId, runId) as Pick<Qualification, 'decision' | 'score'> | undefined;
   if (!row) throw new HttpError(409, 'Refresh this company before deciding.');
-  return row.decision;
+  return fitVerdict(row.decision, row.score);
 }
 const THRESHOLD_KEY = 'qualify_threshold';
 
@@ -192,7 +192,7 @@ export function installCheckDecision(
       if (!freshProject) throw new HttpError(404, 'Project not found.');
       const rows = db
         .prepare(
-          'SELECT id,name,score,assigned_to,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND id IN (' +
+          'SELECT id,name,score,assigned_to,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (' +
             ids.map(() => '?').join(',') +
             ')',
         )
@@ -301,7 +301,7 @@ export function installCheckDecision(
         | undefined;
       const fresh = db
         .prepare(
-          'SELECT id,name,status,score,assigned_to,latest_run_id,training_version,qualified_revision,revision,archived_at FROM leads WHERE id=? AND project_id=?',
+          'SELECT id,name,status,score,assigned_to,latest_run_id,training_version,qualified_revision,revision,archived_at,outreach_hold FROM leads WHERE id=? AND project_id=?',
         )
         .get(leadId, project.id) as
         | {
@@ -315,6 +315,7 @@ export function installCheckDecision(
             qualified_revision: number | null;
             revision: number;
             archived_at: string | null;
+            outreach_hold: string | null;
           }
         | undefined;
       if (!freshProject || !fresh) throw new HttpError(404, 'Lead not found in this project.');
@@ -324,6 +325,8 @@ export function installCheckDecision(
       if (fresh.archived_at) {
         throw new HttpError(409, 'Restore this company from the archive first.');
       }
+      if (fresh.outreach_hold)
+        throw new HttpError(409, 'Review the outreach hold before recording another decision.');
 
       const current = currentStage(db, project.id, fresh.id);
       // Rule 1: stale stage guard.

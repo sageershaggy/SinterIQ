@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { providerBusyMessage } from '../shared/provider-busy';
-import { HttpError, providerQuota, providerRateLimit } from './validation';
+import { HttpError, providerErrorCode, providerQuota, providerRateLimit } from './validation';
 import { AiUnavailable, contextOf, guardConfig } from './ai-dispatch';
 import type { Generate } from './ai';
 
@@ -49,22 +49,33 @@ export function providerLimit(
   message: string,
   headers: ResetHeaders = {},
 ) {
+  // Prefer the provider's machine-readable code. A minute-based limit can
+  // mention quota in the explanation even when billing is healthy.
+  const code = providerErrorCode(message);
+  const temporary = code === 'rate_limit_exceeded' ||
+    /per[ _-]?minute|per[ _-]?second|retry in \d|rate[_ -]limit/i.test(message);
   if (
     status === 402 ||
-    /insufficient[_ ]quota|quota[_ ](?:exhausted|exceeded)|exceeded your current quota|out of credits|billing[_ ]hard[_ ]limit/i.test(
-      message,
-    )
+    code === 'insufficient_quota' ||
+    (!code && (/insufficient[_ ]quota|out of credits|billing[_ ]hard[_ ]limit/i.test(message) ||
+      (!temporary && /quota[_ ](?:exhausted|exceeded)|exceeded your current quota/i.test(message))))
   )
     return new HttpError(502, providerQuota);
-  if (status !== 429 && !/too many requests|rate[_ ]limit|resource_exhausted/i.test(message))
+  if (status !== 429 && !/too many requests|rate[_ -]limit|resource_exhausted/i.test(message))
     return;
   const reset = resetTime(headers, Date.now());
   return new ProviderBusy(reset, reset !== undefined);
 }
 
-export function retryChecks(base: Generate): Generate {
+export function isProviderLimit(error: unknown) {
+  return error instanceof ProviderBusy ||
+    (error instanceof HttpError && error.message.endsWith(providerQuota));
+}
+
+export function retryChecks(base: Generate, dnaDiscovery = false): Generate {
   return async (config, system, input, options) => {
-    const researchForCheck = options.op === 'research' && contextOf(config)?.op === 'qualification';
+    const researchForCheck = options.op === 'research' &&
+      (dnaDiscovery || contextOf(config)?.op === 'qualification');
     if (
       config.provider === 'agy' ||
       (!researchForCheck && !['dna', 'qualification'].includes(options.op))
@@ -75,6 +86,7 @@ export function retryChecks(base: Generate): Generate {
         return await base(config, system, input, options);
       } catch (error) {
         if (error instanceof AiUnavailable || !(error instanceof Error)) throw error;
+        if (error instanceof HttpError && error.message.endsWith(providerQuota)) throw error;
         const e = error as Error & { status?: number; headers?: ResetHeaders };
         const busy =
           error instanceof ProviderBusy

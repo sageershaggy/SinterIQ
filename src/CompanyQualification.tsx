@@ -568,7 +568,7 @@ export function CompanyQualification({
               {date(item.created_at)} · {item.created_by} · {item.model}
             </small>
           </span>
-          <Badge value={item.result.decision} />
+          <Badge value={item.id === lead.latest_run_id ? fitVerdict(item.result.decision, item.result.score) : item.result.decision} />
           <ArrowRight size={16} />
         </TipButton>
       ))}

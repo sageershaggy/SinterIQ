@@ -53,7 +53,8 @@ export function ContactUnlock({
     lead.archived_at ||
     lead.stale ||
     (stage !== 'NEW' && stage !== 'ASSIGNED') ||
-    run?.result.decision !== 'QUALIFIED'
+    !run ||
+    fitVerdict(run.result.decision, run.result.score) !== 'QUALIFIED'
   ) return null;
 
   const canDecide =

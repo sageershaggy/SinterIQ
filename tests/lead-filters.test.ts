@@ -352,6 +352,9 @@ test('every Filters facet narrows the lead list on the server', async () => {
     // Qualification: a partition that matches the badge the table shows.
     assert.deepEqual(await names('qualification=RAW'), ['Delta Trading', 'Eta Raw Researched']);
     // Beta has a legacy Qualified verdict at 65. Both views must follow today's badge.
+    const beta = (await list('search=Beta')).body.leads[0];
+    assert.equal(beta.status, 'NEEDS_REVIEW');
+    assert.equal(beta.next_step, 'REVIEW_WITH_CLIENT');
     assert.deepEqual(await names('qualification=QUALIFIED'), ['Alpha Pumps']);
     assert.deepEqual(await names('qualification=NEEDS_REVIEW'), ['Beta Law', 'Gamma Legal']);
     assert.deepEqual(await names('status=NEEDS_REVIEW'), ['Beta Law', 'Gamma Legal']);

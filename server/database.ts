@@ -27,6 +27,7 @@ import { installSalesSchema } from './sales-schema';
 import { installOpportunitiesSchema } from './opportunities-schema';
 import { installDealFieldsSchema } from './deal-fields-schema';
 import { assertStageMigrationAllowed, runStageMigration } from './stage-migration';
+import { backfillOutreachHolds } from './stages';
 import { installActivitySchema } from './activity-schema';
 import { installIntelSchema } from './intel-schema';
 import { installAuditSchema } from './audit-schema';
@@ -325,6 +326,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installSendLaterSchema(db);
     installSequencePauseSchema(db);
     runStageMigration(db, dataDir);
+    backfillOutreachHolds(db);
     applyCameToUsBackfill(db);
     installOpportunitiesSchema(db);
     if (!db.prepare("SELECT 1 FROM meta WHERE key='initialized'").get())

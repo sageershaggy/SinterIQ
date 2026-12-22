@@ -479,7 +479,8 @@ export function createApp(options: {
   const build = readBuildInfo();
   const { db, secrets } = openDatabase(options.dataDir, options.legacyPath);
   if (options.generate) registerGenerationFixture(db);
-  const tracedAi = retryChecks(traceGeneration(options.generate || generateData));
+  const traced = traceGeneration(options.generate || generateData);
+  const tracedAi = retryChecks(traced);
   const callAi = guardGeneration(db, tracedAi);
   const decide = traceDecisions(options.createDecision || createDecision);
   const readWebsite = options.fetchWebsite || fetchWebsite;
@@ -2469,7 +2470,7 @@ export function createApp(options: {
             person.profile_url,
             person.source_kind,
             row.stage || 'NEW',
-            row.status,
+            serialized.status,
             row.score,
             serviceFitText,
             serialized.outreach_status || 'NOT_CONTACTED',
@@ -2583,7 +2584,7 @@ export function createApp(options: {
           calls.total,
           calls.last?.outcome || '',
           calls.last?.notes || '',
-          row.status,
+          serialized.status,
           row.score,
           row.confidence,
           // "Website development (good); App development (possible)", from the same run as the score.
@@ -3285,7 +3286,7 @@ export function createApp(options: {
         actor,
         origin: 'manual',
         config,
-        generate: meteredGenerate(db, callAi, {
+        generate: meteredGenerate(db, retryChecks(traced, true), {
           op: 'research',
           task: 'qualification',
           feature: 'research',
@@ -3489,6 +3490,8 @@ export function createApp(options: {
   app.post('/api/projects/:projectId/leads/:leadId/review', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
+    if (lead.outreach_hold)
+      throw new HttpError(409, 'Review the outreach hold before recording another decision.');
     const input = z
       .object({
         run_id: z.number().int().positive(),
@@ -3733,7 +3736,7 @@ export function createApp(options: {
       if (!freshProject) throw new HttpError(404, 'Project not found.');
       const rows = db
         .prepare(
-          'SELECT id,name,status,reviewed,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND id IN (' +
+          'SELECT id,name,status,reviewed,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (' +
             ids.map(() => '?').join(',') +
             ')',
         )

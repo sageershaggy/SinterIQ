@@ -818,6 +818,8 @@ test('the composer offers every campaign plus a one-off email and pre-selects by
       { id: 3, fit_band: 'EMAIL' as const, status: 'ACTIVE' as const, blocked: 'Not qualified.' },
     ];
     assert.equal(suggestCampaign({ score: 91 }, campaigns).funnel_id, 2);
+    assert.equal(suggestCampaign({ score: 91, status: 'NEEDS_REVIEW' }, campaigns).funnel_id, null);
+    assert.equal(suggestCampaign({ score: 91, outreach_hold: 'NEEDS_REVIEW' }, campaigns).funnel_id, null);
     assert.equal(suggestCampaign({ score: 64 }, campaigns).funnel_id, null);
     assert.match(suggestCampaign({ score: 64 }, campaigns).reason, /Not qualified/);
     assert.equal(suggestCampaign({ score: 91, stale: true }, campaigns).funnel_id, null);

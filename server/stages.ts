@@ -13,7 +13,7 @@ import {
   type LegacyStatus,
   type Stage,
 } from '../shared/stages';
-import type { User } from '../shared/types';
+import { nextStepBands, type User } from '../shared/types';
 
 /**
  * The current stage of a company aliased `l`, New when no stage event has been recorded yet.
@@ -412,6 +412,28 @@ export const retrainingFlagStages: ReadonlySet<Stage> = new Set([
   'PROPOSAL',
   'LATER',
 ]);
+
+/** Hold existing, current disagreements once. Never change a review, stage or run. */
+export function backfillOutreachHolds(db: DB) {
+  db.transaction(() => {
+    const key = 'outreach_holds_v1';
+    if (db.prepare('SELECT 1 FROM meta WHERE key=?').get(key)) return;
+    const stages = [...retrainingFlagStages];
+    db.prepare(`
+      UPDATE leads AS l SET outreach_hold=CASE
+        WHEN l.status='NEEDS_REVIEW' THEN 'NEEDS_REVIEW'
+        WHEN l.status='NOT_A_TARGET' OR l.score<? THEN 'NOT_A_TARGET'
+        ELSE 'NEEDS_REVIEW' END
+      WHERE l.reviewed=0 AND l.outreach_hold IS NULL AND l.qualified_revision=l.revision
+        AND (l.status IN ('NEEDS_REVIEW','NOT_A_TARGET') OR (l.status='QUALIFIED' AND l.score<?))
+        AND ${stageSql} IN (${stages.map(() => '?').join(',')})
+        AND EXISTS (SELECT 1 FROM qualification_runs q JOIN projects p ON p.id=q.project_id
+          WHERE q.id=l.latest_run_id AND q.project_id=l.project_id AND q.lead_id=l.id
+            AND l.training_version=p.active_version AND p.revision=p.trained_revision)
+    `).run(nextStepBands.review, nextStepBands.email, ...stages);
+    db.prepare('INSERT INTO meta(key,value) VALUES(?,?)').run(key, now());
+  }).immediate();
+}
 
 /**
  * Returns the IDs of leads at QUALIFIED or an active later stage whose latest qualification run

@@ -131,6 +131,11 @@ test('a rule call is only made when Jev is sure enough, and the verdict follows 
   });
   assert.deepEqual(quickVerdict([met('MEETS'), met('UNKNOWN')], []).verdict, 'UNSURE');
   assert.equal(quickVerdict([met('MEETS'), met('UNKNOWN')], []).score, 50);
+  for (const call of ['UNKNOWN', 'DOES_NOT_MEET'] as const) {
+    const criteria = [...Array(4).fill(met('MEETS')), { ...met(call), rule: 'Required rule' }];
+    assert.equal(quickVerdict(criteria, []).verdict, 'LIKELY_QUALIFIED');
+    assert.equal(quickVerdict(criteria, [], ['Required rule']).verdict, 'UNSURE');
+  }
   assert.equal(quickVerdict([met('UNKNOWN'), met('UNKNOWN'), met('DOES_NOT_MEET')], []).verdict, 'UNSURE');
   assert.equal(quickVerdict([met('DOES_NOT_MEET'), met('DOES_NOT_MEET')], []).verdict, 'LIKELY_NOT');
   const excluded = quickVerdict([met('MEETS'), met('MEETS')], [{ ...met('MEETS'), rule: 'Makes bearings' }]);

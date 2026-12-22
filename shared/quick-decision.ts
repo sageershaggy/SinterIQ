@@ -106,11 +106,12 @@ export function quickVerdict(criteria: JudgedRule[], exclusions: JudgedRule[], r
   const unknown = criteria.filter((item) => item.call === 'UNKNOWN').length;
   const unknown_share = criteria.length ? unknown / criteria.length : 1;
   const score = excludedBy || !criteria.length ? 0 : Math.round((met / criteria.length) * 100);
-  const verdict: QuickVerdict = excludedBy
+  const unmet = criteria.filter(c => required.includes(c.rule) && c.call !== 'MEETS');
+  const verdict: QuickVerdict = excludedBy || (score < nextStepBands.review && unmet.some(c => c.call === 'DOES_NOT_MEET'))
     ? 'LIKELY_NOT'
-    : score >= qualifiedFloor && !criteria.some(c => required.includes(c.rule) && c.call !== 'MEETS')
+    : score >= qualifiedFloor && !unmet.length
       ? 'LIKELY_QUALIFIED'
-      : score >= nextStepBands.review || unknown_share >= unsureShare || criteria.some(c => required.includes(c.rule) && c.call === 'UNKNOWN')
+      : score >= nextStepBands.review || unknown_share >= unsureShare || unmet.length
         ? 'UNSURE'
         : 'LIKELY_NOT';
   return { verdict, score, excluded_by: excludedBy, unknown_share };

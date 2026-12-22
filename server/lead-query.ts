@@ -14,7 +14,7 @@ import { defaultStage, normalizeStageParam, type Stage } from '../shared/stages'
 import { facetWhere, fitVerdictSql, leadFacetShape } from './lead-filters';
 import { HttpError, text } from './validation';
 import { storedListData } from './import';
-import { nextStepFor, nextStepBands, leadStatusFilters } from '../shared/types';
+import { fitVerdict, nextStepFor, nextStepBands, leadStatusFilters } from '../shared/types';
 import type { Lead, LeadServiceFit, Project, User } from '../shared/types';
 
 export const contactReasonSql = `CASE WHEN l.contact_status='NEEDS_AI' THEN
@@ -175,6 +175,9 @@ export function serializeLead(
     latestIntake,
     resultChangedAfterRetraining,
   );
+  // Keep an explicit human decision intact. Apply the current score bands
+  // to older unreviewed recommendations without rewriting the stored run.
+  if (!base.reviewed && !base.stale) base.status = fitVerdict(base.status, base.score);
   return redactContact(base, base.stage);
 }
 

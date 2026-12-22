@@ -123,7 +123,7 @@ export const actionHelp = {
   'tasks.open_full': 'Open the full My tasks page for this project.',
 
   // Training
-  'training.required': 'Require evidence for this criterion to qualify. A failed or unverified rule prevents automatic qualification.',
+  'training.required': 'Only Managers can mark a criterion required. The check can recommend Qualified only when the company meets every required criterion.',
   'training.publish': 'Publish your saved draft rules as the active version used by future checks.',
   'training.save_draft': 'Save edits to your criteria, exclusions, and service categories without publishing yet.',
   'training.train_ai': 'Ask AI to suggest rules from training material and feedback for you to review.',
