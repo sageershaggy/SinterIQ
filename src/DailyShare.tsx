@@ -69,7 +69,7 @@ export function DailyShare({ projectId, readOnly }: { projectId: number; readOnl
       const result = await api<DailyShareStatus & { assigned?: number }>(
         run ? path + '/run' : path,
         run
-          ? { method: 'POST', body: json({ confirm: true }) }
+          ? { method: 'POST', body: json({ confirm: true, up_to: remaining }) }
           : { method: 'PUT', body: json({ ...form, account_ids: selected }) },
       );
       setData(result);

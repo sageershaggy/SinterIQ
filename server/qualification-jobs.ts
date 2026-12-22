@@ -827,7 +827,8 @@ export function createQualificationJobs(deps: {
     const halted = new Promise<string>((resolve) => {
       const tick = setInterval(() => {
         const job = db.open && jobById(jobId);
-        const reason = !job || job.status !== 'RUNNING' ? 'Stopped.' : haltReason(job);
+        // A recorded limit or failure only ends new claims: a check already admitted may finish.
+        const reason = !job || job.status !== 'RUNNING' ? 'Stopped.' : haltReason({ ...job, last_error: '' });
         if (reason) {
           clearInterval(tick);
           resolve(reason);
@@ -975,6 +976,8 @@ export function createQualificationJobs(deps: {
       .get(projectId, job.id);
     const assist = async (index: number) => {
       while (!stopping && unclaimed()) {
+        const current = jobById(job.id);
+        if (!current || haltReason(current) || qualificationStopReason(db, projectId)) return;
         const here = claudeBridge();
         const ready = here && Date.now() >= computer.until;
         if (ready && index < here.workers && !(await run('claude'))) continue;

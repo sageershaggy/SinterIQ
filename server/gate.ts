@@ -19,7 +19,11 @@ export function assertStageOpen(db: DB, projectId: number, leadId: number): void
   if (!stageOpen(stage)) {
     throw new HttpError(409, gateMessage(stage));
   }
-  // A re-check may leave a company at an advanced stage.
+  assertNotPartner(db, projectId, leadId);
+}
+
+/** A re-check may leave a company at an advanced stage. */
+export function assertNotPartner(db: DB, projectId: number, leadId: number): void {
   if (db.prepare(`SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND ${potentialPartnerSql}`)
       .get(projectId, leadId)) {
     throw new HttpError(409, 'This company is a potential partner.');

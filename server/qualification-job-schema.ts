@@ -101,5 +101,9 @@ export function installQualificationJobSchema(db: DB) {
   if (!has('qualification_job_items', 'worker'))
     db.exec('ALTER TABLE qualification_job_items ADD COLUMN worker TEXT');
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS qualification_bridge_worker
-    ON qualification_job_items(worker) WHERE worker IN ('agy','codex')`);
+    ON qualification_job_items(worker) WHERE worker IN ('agy','codex');
+    CREATE INDEX IF NOT EXISTS qualification_items_unclaimed
+      ON qualification_job_items(project_id,job_id,attempts,id) WHERE status='PENDING' AND claim_id IS NULL;
+    CREATE INDEX IF NOT EXISTS qualification_items_claimed
+      ON qualification_job_items(project_id,job_id,id) WHERE claim_id IS NOT NULL`);
 }

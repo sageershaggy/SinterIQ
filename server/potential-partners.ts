@@ -3,7 +3,7 @@ import type { DB } from './database';
 // Match the rule itself, never a mention in the model's explanation or a source.
 // A competitor label must end or introduce a definition, e.g. "Direct competitor: ...".
 const ruleIntro = /^(?:exclude (?:if )?)?(?:(?:the )?(?:company|business|companies|businesses)(?: itself| that| which)? )?/i;
-const competitorLabel = /^(?:(?:is|are) )?(?:a |our )?(?:direct )?competitors?(?:$|\.(?: |$)| *[:(–—]| - )/i;
+const competitorLabel = /^(?:(?:is|are) )?(?:a |our )?(?:direct )?competitors?(?:$|\.(?: |$)| *[:(–—]| - | of (?:the client|ours|us|our (?:company|business))\b)/i;
 const sameServices = /^(?:sells?|offers?|provides?) (?:the )?(?:same(?:(?: or | *\/ *)similar)?|similar) services\b/i;
 
 export function competitorOnly(result: unknown, evidence: unknown): boolean {

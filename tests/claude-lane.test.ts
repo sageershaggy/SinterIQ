@@ -151,6 +151,29 @@ test('one answer the computer cannot give goes to another worker', async (t) => 
   assert.deepEqual(f.status(), { status: 'DONE', done: 6, failed: 0, skipped: 0 });
 });
 
+test('a recorded limit ends new claims but lets checks in progress finish', async (t) => {
+  workerDir(t).connect(2);
+  const f = await lane(t, 12, async () => {
+    f.db.prepare("UPDATE qualification_jobs SET last_error='Hourly limit reached.'").run();
+    await pause(700);
+  });
+  await f.qualificationJobs.drain(1);
+  const job = f.status() as { status: string; done: number };
+  assert.equal(job.status, 'STOPPED');
+  assert.equal(job.done, f.calls.length, 'longer than the grace period, still saved');
+});
+
+test('the queue is read through its own index', async (t) => {
+  workerDir(t);
+  const f = await lane(t, 2, () => {});
+  const plan = f.db.prepare(`EXPLAIN QUERY PLAN SELECT id FROM qualification_job_items
+    WHERE project_id=1 AND job_id=1 AND status='PENDING' AND claim_id IS NULL ORDER BY attempts,id LIMIT 1`)
+    .all() as { detail: string }[];
+  assert.match(plan.map((row) => row.detail).join(), /qualification_items_unclaimed/);
+  assert.doesNotMatch(plan.map((row) => row.detail).join(), /TEMP B-TREE/);
+  await f.qualificationJobs.drain(1);
+});
+
 test('a stale or malformed capacity file means no computer', (t) => {
   const worker = workerDir(t);
   assert.equal(claudeBridge(), null);

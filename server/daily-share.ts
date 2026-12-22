@@ -64,6 +64,10 @@ const readySql = `
     AND l.status IN ('QUALIFIED','NEEDS_REVIEW')
     AND (@country='' OR trim(l.country)=@country COLLATE NOCASE)
     AND ${stageSql}='NEW'
+    -- Assigning changes the company, which would throw away a check already in progress.
+    AND NOT EXISTS (SELECT 1 FROM qualification_job_items i
+                    JOIN qualification_jobs j ON j.id=i.job_id AND j.status='RUNNING'
+                    WHERE i.lead_id=l.id AND i.status='PENDING')
     AND NOT EXISTS (SELECT 1 FROM daily_share_assignments d
                     WHERE d.project_id=l.project_id AND d.lead_id=l.id)
 `;
@@ -83,7 +87,7 @@ function status(db: DB, id: number, clock: () => number, archived: boolean): Dai
 }
 
 // Called only under BEGIN IMMEDIATE. Re-read the schedule, membership and ledger after locking.
-function handOut(db: DB, id: number, clock: () => number, manager?: User) {
+function handOut(db: DB, id: number, clock: () => number, manager?: User, confirmed = Infinity) {
   const { day, started } = workspaceDay(db, clock());
   if (!manager && !started) return 0;
   const project = db.prepare('SELECT archived_at FROM projects WHERE id=?').get(id) as
@@ -113,6 +117,7 @@ function handOut(db: DB, id: number, clock: () => number, manager?: User) {
   }
   const remaining = settings.daily_limit - total;
   if (!chosen.length || remaining <= 0) return 0;
+  if (remaining > confirmed) throw new HttpError(409, 'The daily share changed. Check the number and try again.');
   const ids = db.prepare(`SELECT id ${readyFrom}
     ORDER BY verdict='QUALIFIED' DESC, score DESC, id LIMIT @remaining`)
     .pluck().all({ id, country: settings.country, remaining }) as number[];
@@ -193,8 +198,8 @@ export function installDailyShare(app: Express, db: DB, clock: () => number) {
   });
   app.post(path + '/run', adminOnly, (req, res) => {
     const id = positiveId(req.params.projectId);
-    z.object({ confirm: z.literal(true) }).strict().parse(req.body);
-    const assigned = db.transaction(() => handOut(db, id, clock, req.user)).immediate();
+    const { up_to } = z.object({ confirm: z.literal(true), up_to: z.number().int().min(0).max(1000) }).strict().parse(req.body);
+    const assigned = db.transaction(() => handOut(db, id, clock, req.user, up_to)).immediate();
     res.json({ assigned, ...status(db, id, clock, false) });
   });
 }

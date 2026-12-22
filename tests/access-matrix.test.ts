@@ -794,7 +794,7 @@ function probe(
     'post /assignment-rules/reorder': { rule_ids: [1] },
     'post /assignment-rules/apply': { confirm: true },
     'put /assignment-rules/daily-share': { enabled: true, daily_limit: 100, account_ids: [2] },
-    'post /assignment-rules/daily-share/run': { confirm: true },
+    'post /assignment-rules/daily-share/run': { confirm: true, up_to: 1000 },
     'post /duplicates/decision': { lead_a_id: id, lead_b_id: 5, decision: 'DIFFERENT' },
     'post /duplicates/merge': { keep_id: id, drop_id: 5, confirm: true },
     'post /website-forms': { campaign_id: 1, name },

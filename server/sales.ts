@@ -7,7 +7,7 @@ import { adminOnly } from './auth';
 import { serializeBrandRow } from './brand-schema';
 import { recordCall } from './calls';
 import { audit, type DB } from './database';
-import { stageOpen } from './gate';
+import { assertNotPartner, stageOpen } from './gate';
 import { tzSchema } from './lead-filters';
 import { salesOrAdmin } from './roles';
 import { currentStage, moveSalesStage, stageSql } from './stages';
@@ -1439,6 +1439,7 @@ export function installSales(
         if (!scheduleAllowedStages.has(stage)) {
           throw new HttpError(409, 'A call cannot be booked at this stage.');
         }
+        assertNotPartner(db, project.id, lead.id);
 
         const hours = readWorkingHours(db);
         if (handoff.later_on && handoff.later_on > calendarDayInWorkingHours(clock(), hours))

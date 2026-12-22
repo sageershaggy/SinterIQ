@@ -725,7 +725,7 @@ test('daily share is off by default, Manager only, validated, confirmed and read
   for (const user of [a, sales]) {
     assert.equal((await user.call('get', url)).status, 403);
     assert.equal((await user.call('put', url, settings)).status, 403);
-    assert.equal((await user.call('post', url + '/run', { confirm: true })).status, 403);
+    assert.equal((await user.call('post', url + '/run', { confirm: true, up_to: 1000 })).status, 403);
   }
   for (const account_ids of [[], [admin.id], [sales.id], [outsider.id]]) {
     assert.equal((await admin.call('put', url, { ...settings, account_ids })).status, 400);
@@ -740,11 +740,11 @@ test('daily share is off by default, Manager only, validated, confirmed and read
   assert.equal((await admin.call('post', url + '/run', {})).status, 400);
   assert.equal((await admin.call('post', '/admin/view-as', { account_id: a.id })).status, 200);
   assert.equal((await admin.call('put', url, settings)).status, 403);
-  assert.equal((await admin.call('post', url + '/run', { confirm: true })).status, 403);
+  assert.equal((await admin.call('post', url + '/run', { confirm: true, up_to: 1000 })).status, 403);
   await admin.call('delete', '/admin/view-as');
   assert.equal((await admin.call('post', `/projects/${id}/archive`, {})).status, 200);
   assert.equal((await admin.call('put', url, settings)).status, 409);
-  assert.equal((await admin.call('post', url + '/run', { confirm: true })).status, 409);
+  assert.equal((await admin.call('post', url + '/run', { confirm: true, up_to: 1000 })).status, 409);
   tick();
   assert.equal(ledger().length, 0);
 });
@@ -779,13 +779,31 @@ test('daily share uses current Companies verdict, score and id order, New stage,
   for (const [i, lead] of order.entries()) {
     const data = await save(i + 1, ' germany ');
     if (!i) assert.deepEqual(data.ready, { qualified: 4, review: 2 });
-    const r = await admin.call('post', url + '/run', { confirm: true });
+    const r = await admin.call('post', url + '/run', { confirm: true, up_to: 1000 });
     assert.equal(r.status, 200, r.text);
     assert.equal(r.body.assigned, 1);
     assert.equal(currentStage(db, id, lead), 'ASSIGNED');
     assert.equal(ledger().length, i + 1);
   }
   assert.deepEqual((await save(100, 'Germany')).ready, { qualified: 0, review: 0 });
+});
+
+test('daily share leaves companies being checked alone and keeps to the confirmed number', async t => {
+  const { db, id, url, admin, add, save, ledger } = await dailyFixture(t);
+  const waiting = add(95);
+  const free = add(80);
+  const job = Number(db.prepare(`INSERT INTO qualification_jobs
+    (project_id,status,scope,training_version,training_revision,total,created_by_id,created_by,created_at,updated_at)
+    VALUES (?,'RUNNING','ids',1,1,1,?,'Manager','2026-12-22','2026-12-22')`).run(id, admin.id).lastInsertRowid);
+  db.prepare("INSERT INTO qualification_job_items(job_id,project_id,lead_id,status) VALUES (?,?,?,'PENDING')")
+    .run(job, id, waiting);
+  await save(10);
+  assert.equal((await admin.call('post', url + '/run', { confirm: true, up_to: 9 })).status, 409);
+  assert.deepEqual(ledger(), []);
+  assert.equal((await admin.call('post', url + '/run', { confirm: true, up_to: 10 })).body.assigned, 1);
+  assert.deepEqual(ledger().map(r => r.lead_id), [free]);
+  db.prepare("UPDATE qualification_job_items SET status='DONE' WHERE job_id=?").run(job);
+  assert.equal((await admin.call('post', url + '/run', { confirm: true, up_to: 9 })).body.assigned, 1);
 });
 
 test('daily share balances odd top-ups, survives a restart, repeated ticks and settings edits', async t => {
@@ -814,7 +832,7 @@ test('daily share balances odd top-ups, survives a restart, repeated ticks and s
   tick(15);
   assert.deepEqual(ledger().map(r => r.account_id), [b.id, a.id, b.id]);
   for (let i = 0; i < 9; i++) add();
-  const run = await admin.call('post', url + '/run', { confirm: true });
+  const run = await admin.call('post', url + '/run', { confirm: true, up_to: 1000 });
   assert.equal(run.body.assigned, 2);
   assert.equal(run.body.next, 'tomorrow');
   assert.deepEqual(run.body.today.map((p: { count: number }) => p.count), [2, 3]);

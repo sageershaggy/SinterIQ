@@ -873,6 +873,7 @@ test('only supported competitor exclusions identify potential partners', () => {
     'Company provides similar services to ours', 'Offers the same services as us',
     'Exclude direct competitors', 'Companies that sell the same or similar services',
     'Exclude if the company itself sells the same services',
+    'Direct competitors of the client.',
   ]) {
     const result = { exclusions: [rule(label), rule('Government', 'NO_MATCH')] };
     assert.equal(competitorOnly(result, evidence), true, label);

@@ -130,7 +130,12 @@ function companyLookup(db: DB, projectId: number, kind: Kind, clock: () => numbe
 function queue(db: DB, projectId: number, kind: Kind, clock: () => number) {
   if (kind === 'sales') {
     const { rows } = listSalesLeads(db, projectId, { clock });
-    const waiting = rows.filter((row) => row.step === 'new');
+    const partner = db.prepare(
+      `SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND ${potentialPartnerSql}`,
+    );
+    const waiting = rows.filter(
+      (row) => row.step === 'new' && !partner.get(projectId, row.lead_id),
+    );
     return { ids: waiting.slice(0, limit).map((row) => row.lead_id), total: waiting.length };
   }
   const rows = db
