@@ -265,7 +265,7 @@ test('bridge errors map to safe AiUnavailable codes, including expired leases an
   }
 });
 
-test('125 s lease and 230 s run reply complete, 250 s run aborts', async (t) => {
+test('125 s lease and 285 s run reply complete, 310 s run aborts', async (t) => {
   const { fake, run } = await fixture(t);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const grant = fake.lease;
@@ -274,11 +274,11 @@ test('125 s lease and 230 s run reply complete, 250 s run aborts', async (t) => 
     grant(res);
   };
   fake.run = (res) => {
-    t.mock.timers.tick(230000);
+    t.mock.timers.tick(285000);
     reply(res, success);
   };
   assert.equal((await run()).model, 'agy/' + model);
-  fake.run = () => t.mock.timers.tick(250000);
+  fake.run = () => t.mock.timers.tick(310000);
   await assert.rejects(run(), (e) => e instanceof AiUnavailable && e.code === 'timeout');
 });
 
