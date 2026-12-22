@@ -25,7 +25,7 @@ import { stepChannelLabels, stepTitle } from '../shared/funnels';
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import type { LeadContact } from '../shared/research';
-import { composerMessage } from '../shared/email';
+import { campaignsFor, composerMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import {
@@ -359,7 +359,10 @@ export function EmailComposer({
     [imageRecipient, setImageRecipient] = useState(''),
     [wordCount, setWordCount] = useState(0),
     [guardProblems, setGuardProblems] = useState<FirstEmailProblem[]>([]),
-    [previewPending, setPreviewPending] = useState(false);
+    [previewPending, setPreviewPending] = useState(false),
+    [seenRecipient, setSeenRecipient] = useState(''),
+    [previewRound, setPreviewRound] = useState(0);
+  const [picked, setPicked] = useState<{ id: number; campaigns: CampaignOption[] | null } | null>(null);
   const [device, setDevice] = useState<Device>('desktop');
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false),
@@ -397,7 +400,8 @@ export function EmailComposer({
       window.document.removeEventListener('keydown', key);
     };
   }, [templateMenu]);
-  const campaign = offer?.campaigns.find((item) => item.id === campaignId);
+  const campaigns = campaignsFor(offer?.campaigns ?? [], picked, doc.contact_id);
+  const campaign = campaigns.find((item) => item.id === campaignId);
 
   /** The campaign's defaults: its first message, its files and its follow-up times. */
   async function seed(id: number | null, source: Offer, library: EmailTemplate[]) {
@@ -596,6 +600,7 @@ export function EmailComposer({
     if (readOnly || stage !== 'edit') return;
     let cancelled = false;
     setPreviewPending(true);
+    setSeenRecipient('');
     const attachmentIds = attachmentKey ? attachmentKey.split(',').map(Number) : [];
     const timer = setTimeout(() => {
       api<{
@@ -607,6 +612,7 @@ export function EmailComposer({
         recipient_has_sent: boolean;
         word_count: number;
         guard_problems: FirstEmailProblem[];
+        recipient_details: string;
       }>(base + '/email/preview', {
         method: 'POST',
         body: json({
@@ -617,6 +623,7 @@ export function EmailComposer({
         .then((result) => {
           if (cancelled) return;
           setPreview(result.html);
+          setSeenRecipient(result.recipient_details);
           setWarnings(result.warnings || []);
           setMissing(result.missing_merge_fields || []);
           setEmailRules(result.first_email_rules);
@@ -639,7 +646,21 @@ export function EmailComposer({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [doc.reply_to_message_id, doc.to, doc.contact_id, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base, readOnly]);
+  }, [doc.reply_to_message_id, doc.to, doc.contact_id, doc.subject, doc.preview_text, doc.html, attachmentKey, stage, base, readOnly, previewRound]);
+
+  // The offer says which sequences the primary contact can join; a picked person has their own answer.
+  useEffect(() => {
+    const id = doc.contact_id;
+    setPicked(null);
+    if (id === undefined || readOnly) return;
+    let cancelled = false;
+    api<{ campaigns: CampaignOption[] }>(`${base}/contacts/${id}/campaigns`)
+      .then((result) => !cancelled && setPicked({ id, campaigns: result.campaigns }))
+      .catch(() => !cancelled && setPicked({ id, campaigns: null }));
+    return () => {
+      cancelled = true;
+    };
+  }, [base, doc.contact_id, readOnly]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   async function chooseCampaign(id: number | null) {
@@ -682,7 +703,7 @@ export function EmailComposer({
     }));
   }
   async function approveAiDraft() {
-    if (approvingAi || readOnly || preserveDraft) return;
+    if (approvingAi || readOnly || preserveDraft || !seenRecipient) return;
     setApprovingAi(true);
     setError('');
     try {
@@ -691,11 +712,13 @@ export function EmailComposer({
       if (savedJson.current !== documentJson) return;
       await api(base + '/email/draft/approve', {
         method: 'POST',
-        body: json({ revision: revision.current }),
+        body: json({ revision: revision.current, recipient_details: seenRecipient }),
       });
       setAiUnapproved(false);
       setSaveState('AI draft approved');
     } catch (e) {
+      // Show the current details, so what is approved next is what was read.
+      setPreviewRound((round) => round + 1);
       setError((e as Error).message);
     } finally {
       setApprovingAi(false);
@@ -1007,7 +1030,7 @@ export function EmailComposer({
             <Alert>{error}</Alert>
           ))}
         <CampaignPicker
-          campaigns={offer.campaigns}
+          campaigns={campaigns}
           suggested={offer.suggested}
           selected={campaignId}
           score={lead.stale ? null : lead.score}
@@ -1195,7 +1218,7 @@ export function EmailComposer({
             <button
               type="button"
               className="button primary small"
-              disabled={readOnly || preserveDraft || approvingAi}
+              disabled={readOnly || preserveDraft || approvingAi || !seenRecipient}
               onClick={() => void approveAiDraft()}
             >
               <CheckCircle2 size={14} />

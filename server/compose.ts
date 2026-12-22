@@ -1,7 +1,7 @@
 import { AiUnavailable } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { providerPrivacy, providerKit, screenDraftInput } from './email-projection';
-import { endGeneration, recordGeneration } from './draft-review';
+import { endGeneration, recipientDetails, recordGeneration } from './draft-review';
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
@@ -660,6 +660,7 @@ export function installCompose(
     const id = await outreach
       .send({
         deliveryKey: video?.key,
+        contactId: recipient.contact_id,
         projectId: project.id,
         leadId: lead.id,
         actor: req.user.name,
@@ -828,6 +829,7 @@ export function installCompose(
         missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
         warnings: checkHtml(rendered, subject.merged),
         block_problems: [],
+        recipient_details: recipientDetails(recipient),
         first_email: firstEmail,
         recipient_has_sent,
         word_count: countWords(bodyText),

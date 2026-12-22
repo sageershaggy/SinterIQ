@@ -7,6 +7,7 @@ import request from 'supertest';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app';
 import { defaultSendLaterSlot } from '../shared/send-later';
+import { campaignsFor, type CampaignOption } from '../shared/email';
 import { RecipientRejected, type Send } from '../server/email';
 import type { ReceivedMail } from '../server/imap';
 import type { Lead, Project, TrainingSnapshot } from '../shared/types';
@@ -830,4 +831,83 @@ test('the enrollment key migration keeps every row and its id, and runs once', a
   } finally {
     f.dispose();
   }
+});
+
+test('review: an email cannot start a sequence for one person when a later message goes to someone else', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const lead = await f.lead('primary@pumps.example', { country: 'Germany' });
+  const contact = f.contact(lead, 'Nadia Buyer', 'Director', 'nadia@pumps.example');
+  const funnel = await f.funnel([personal[0], { ...personal[1], to: 'other@pumps.example' }]);
+  await f.activate(funnel);
+  const sent = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+    to: 'nadia@pumps.example', contact_id: contact, funnel_id: funnel.id,
+    subject: 'Hello', body: 'Could we speak about your pumps?',
+  });
+  assert.equal(sent.status, 409, sent.text);
+  assert.match(sent.body.error, /Message 2 .*addressed to someone else/);
+  assert.equal(f.messages.length, 0);
+});
+
+test('review: a scheduled opener blocked by another sequence keeps the person out of the audit trail', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const lead = await f.lead('primary@pumps.example', { country: 'Germany' });
+  const contact = f.contact(lead, 'Nadia Buyer', 'Director', 'nadia@pumps.example');
+  const [first, second] = [await f.funnel(), await f.funnel()];
+  await f.activate(first);
+  await f.activate(second);
+  const due = defaultSendLaterSlot(Date.now(), 'Germany').scheduled_for;
+  await f.req('post', `${f.base}/leads/${lead.id}/email/schedule`, {
+    to: 'nadia@pumps.example', contact_id: contact, funnel_id: first.id,
+    subject: 'Hello', body: 'Could we speak about your pumps?', scheduled_for: due,
+  }).expect(201);
+  assert.equal((await f.add(second, lead, contact)).status, 201);
+  await f.sendLater.tick(due);
+  const audit = f.db
+    .prepare("SELECT * FROM audit_events WHERE action='email.schedule_blocked'")
+    .all();
+  assert.equal(audit.length, 1);
+  assert.doesNotMatch(JSON.stringify(audit), /Nadia/);
+});
+
+for (const later of [false, true]) {
+  test(`review: a bounce of a ${later ? 'scheduled' : 'direct'} opener to one person leaves the primary sequence running`, async (t) => {
+    const f = await fixture();
+    t.after(f.dispose);
+    const lead = await f.lead('primary@pumps.example', { country: 'Germany' });
+    const contact = f.contact(lead, 'Nadia Buyer', 'Director', 'nadia@pumps.example');
+    const [first, second] = [await f.funnel(), await f.funnel()];
+    await f.activate(first);
+    await f.activate(second);
+    const enrolled = await f.req('post', `${f.base}/funnels/${first.id}/enrollments`, {
+      lead_ids: [lead.id],
+    });
+    assert.equal(enrolled.body.enrolled, 1, enrolled.text);
+    f.rejected.add('nadia@pumps.example');
+    const due = defaultSendLaterSlot(Date.now(), 'Germany').scheduled_for;
+    const sent = await f.req('post', `${f.base}/leads/${lead.id}/email${later ? '/schedule' : ''}`, {
+      to: 'nadia@pumps.example', contact_id: contact, funnel_id: second.id,
+      subject: 'Hello', body: 'Could we speak about your pumps?',
+      ...(later ? { scheduled_for: due } : {}),
+    });
+    if (later) {
+      assert.equal(sent.status, 201, sent.text);
+      await f.sendLater.tick(due);
+    }
+    assert.ok(
+      f.db.prepare("SELECT 1 FROM email_suppressions WHERE recipient='nadia@pumps.example'").get(),
+    );
+    assert.deepEqual(f.rows(lead.id).map((row) => [row.contact_id, row.status]), [[null, 'QUEUED']]);
+  });
+}
+
+test('review: the composer judges sequences for the picked person, not the primary contact', () => {
+  const option = (blocked: string) => ({ id: 1, blocked }) as CampaignOption;
+  const primary = [option('Pump Company already has an active sequence.')];
+  assert.deepEqual(campaignsFor(primary, null, undefined), primary);
+  assert.match(campaignsFor(primary, null, 7)[0].blocked, /Checking/);
+  assert.match(campaignsFor(primary, { id: 8, campaigns: [option('')] }, 7)[0].blocked, /Checking/);
+  assert.equal(campaignsFor(primary, { id: 7, campaigns: [option('')] }, 7)[0].blocked, '');
+  assert.match(campaignsFor(primary, { id: 7, campaigns: null }, 7)[0].blocked, /could not be checked/);
 });

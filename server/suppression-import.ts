@@ -57,7 +57,7 @@ export function importSuppressions(db: DB, bytes: Buffer, actor: string) {
       "UPDATE funnel_enrollments SET status='UNSUBSCRIBED',reason=?,updated_at=? " +
         "WHERE status IN ('QUEUED','SENDING','BLOCKED') AND (recipient IN (SELECT recipient FROM import_optouts) OR " +
         '(contact_id IS NULL AND lead_id IN (SELECT d.lead_id FROM email_deliveries d JOIN import_optouts i ON i.recipient=d.recipient ' +
-        "WHERE d.status IN ('SENDING','SENT','UNKNOWN') AND NOT EXISTS " +
+        "WHERE d.status IN ('SENDING','SENT','UNKNOWN') AND d.contact_id IS NULL AND NOT EXISTS " +
         "(SELECT 1 FROM funnel_enrollments c WHERE c.contact_id IS NOT NULL AND d.delivery_key LIKE 'funnel:' || c.id || ':%'))))",
     ).run(reason, stamp);
     db.prepare(

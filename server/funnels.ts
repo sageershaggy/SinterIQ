@@ -1080,7 +1080,7 @@ export function createFunnels(options: {
     if (!contact.email)
       throw new HttpError(
         409,
-        contact.name + ' has no published email address, so they cannot be emailed.',
+        'This contact has no published email address, so they cannot be emailed.',
       );
     return {
       lead,
@@ -1089,7 +1089,10 @@ export function createFunnels(options: {
       recipient: recipientKey(contact.email),
     };
   }
-  /** Throws the reason this contact cannot join this sequence now. */
+  /**
+   * Throws the reason this contact cannot join this sequence now. A blocked scheduled email
+   * records the reason in the audit trail, so it never names the person.
+   */
   function contactCanJoin(project: Project, leadId: number, funnel: Funnel, contactId: number) {
     const target = contactTarget(project, leadId, contactId);
     const { lead, contact, recipient } = target;
@@ -1106,7 +1109,7 @@ export function createFunnels(options: {
         )
         .get(project.id, funnel.id, lead.id, contact.id, recipient)
     )
-      throw new HttpError(409, contact.name + ' has already been in this sequence.');
+      throw new HttpError(409, 'This contact has already been in this sequence.');
     if (
       db
         .prepare(
@@ -1114,7 +1117,7 @@ export function createFunnels(options: {
         )
         .get(recipient)
     )
-      throw new HttpError(409, contact.name + ' already has an active sequence.');
+      throw new HttpError(409, 'This contact already has an active sequence.');
     return target;
   }
   /** The reason this lead (or one of its contacts) cannot start this sequence, or '' when it can. */
@@ -1216,10 +1219,18 @@ export function createFunnels(options: {
           lead.contact_email +
           '). Send to that address, or choose One-off email.',
       );
-    for (const step of funnel.steps.slice(1)) {
-      if (isNonEmailStep(step)) continue;
+    for (const [index, step] of funnel.steps.entries()) {
+      if (index === 0 || isNonEmailStep(step)) continue;
       const built = compose(step, lead, config, sender, 'check');
-      assertCanContact(db, stepRecipient(built, lead.contact_email));
+      const sendTo = stepRecipient(built, lead.contact_email);
+      if (contactId !== null && sendTo !== recipient)
+        throw new HttpError(
+          409,
+          'Message ' +
+            (index + 1) +
+            ' of this sequence is addressed to someone else, so it cannot be used for one person at a company.',
+        );
+      assertCanContact(db, sendTo);
       if (stepHasVariantB(step)) {
         compose(stepForVariant(step, 'B'), lead, config, sender, 'check');
       }

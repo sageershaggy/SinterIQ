@@ -1120,3 +1120,50 @@ test('delta: archived interrupted sends release recipient and deletion locks wit
     'UNKNOWN',
   );
 });
+
+test('review: erasing one person keeps mail addressed to a colleague at the same mailbox', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
+  const { email, doc, lead, path } = await pickedRecipient(fx, 'Shared Works', 'sales@shared.example');
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due }).expect(201);
+  const other = Number(
+    fx.db
+      .prepare(
+        `INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by)
+         VALUES(?,?,'Alex Roy','alex roy','Buyer','purchasing',?,'','','',?,'QA')`,
+      )
+      .run(fx.proj.id, lead.id, doc.to, new Date().toISOString()).lastInsertRowid,
+  );
+  await fx.admin('delete', path + '/contacts/' + other).expect(200);
+  assert.deepEqual(
+    fx.db
+      .prepare('SELECT status,to_email,contact_id FROM scheduled_emails WHERE project_id=? AND lead_id=?')
+      .get(fx.proj.id, lead.id),
+    { status: 'SCHEDULED', to_email: doc.to, contact_id: doc.contact_id },
+  );
+  assert.equal((await fx.bda('get', email + '/draft')).body.saved.document.contact_id, doc.contact_id);
+});
+
+test('review: approval is refused when the contact changed after the preview the sender read', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { email, doc, lead } = await pickedRecipient(fx, 'Seen Works', 'buyer@seen.example');
+  await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
+  await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
+  const preview = async () =>
+    (await fx.bda('post', email + '/preview', doc).expect(200)).body.recipient_details as string;
+  const seen = await preview();
+  assert.match(seen, /^[a-f0-9]{64}$/);
+  fx.db.prepare("UPDATE lead_contacts SET name='Anna Haddad' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(fx.proj.id, lead.id, doc.contact_id);
+  const refused = await fx
+    .bda('post', email + '/draft/approve', { revision: 1, recipient_details: seen })
+    .expect(409);
+  assert.match(refused.body.error, /contact.*changed/i);
+  assert.equal((await fx.bda('get', email + '/draft')).body.ai_unapproved, true);
+  await fx
+    .bda('post', email + '/draft/approve', { revision: 1, recipient_details: await preview() })
+    .expect(200);
+});

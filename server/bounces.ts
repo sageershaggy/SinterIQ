@@ -23,11 +23,12 @@ const daemon = /^(mailer-daemon|mailerdaemon|mail-daemon|postmaster)@/i;
 /**
  * The leads whose mail reached an address (the one `?` parameter) other than through a
  * researched contact's own sequence. A primary-contact sequence may mail other addresses through
- * a step's own To, so it answers for them; a contact's sequence only ever mails that contact, so
- * what it sent says nothing about the lead's other sequences.
+ * a step's own To, so it answers for them; a contact's sequence, or an email
+ * written to a picked contact, only ever mails that contact, so what it sent says nothing about the lead's other sequences.
  */
 export const primaryMailTo = (statuses: string) =>
   `SELECT d.lead_id FROM email_deliveries d WHERE d.recipient=? AND d.status IN (${statuses})
+    AND d.contact_id IS NULL
     AND NOT EXISTS (SELECT 1 FROM funnel_enrollments c WHERE c.contact_id IS NOT NULL
       AND d.delivery_key LIKE 'funnel:' || c.id || ':%')`;
 const addressPattern = /[a-z0-9._%+'-]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,24}/gi;
