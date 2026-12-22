@@ -29,12 +29,12 @@ import {
   pollSavedTurn,
   sendLiveTurn,
   settleChat,
-  suggestions,
   TOOL_LABELS,
   toolStepLabel,
   updateCard,
   type LiveTurn,
 } from '../src/assistant/Chat';
+import { starters } from '../src/assistant/Starters';
 import { ThreadList } from '../src/assistant/ThreadList';
 import { ChoiceCard } from '../src/assistant/ChoiceCard';
 
@@ -338,11 +338,11 @@ test('the brief is visible before chat loads and in View as', () => {
 
 test('suggestions follow the open company, search pages and day on other pages', () => {
   for (const view of ['today', 'calls', 'leads', 'review', 'pipeline'] as const) {
-    const questions = suggestions({ ...today, view });
-    assert.ok(questions.length > 0 && questions.length <= 3);
+    const questions = starters({ ...today, view }).map((s) => s.text);
+    assert.ok(questions.length > 0 && questions.length <= 5);
     assert.match(questions.join(' '), ['today', 'calls'].includes(view) ? /today/ : /companies/);
-    const company = suggestions({ ...today, view, company_id: 7 });
-    assert.ok(company.length > 0 && company.length <= 3);
+    const company = starters({ ...today, view, company_id: 7 }).map((s) => s.text);
+    assert.ok(company.length > 0 && company.length <= 5);
     assert.match(company.join(' '), /this company/);
   }
 });
@@ -369,14 +369,14 @@ function composer(draft: string, waiting = false, error = '') {
       error,
       setDraft: idle,
       send: idle,
-      questions: suggestions(today),
+      questions: starters(today),
     }),
   );
 }
 
 test('ready chat offers questions, limits text and explains what is sent', () => {
   const html = composer('');
-  assert.ok(html.includes(suggestions(today)[0]));
+  assert.ok(html.includes(starters(today)[0].label));
   assert.match(html, /maxLength="4000"/i);
   assert.match(html, /<button[^>]*type="submit"[^>]*aria-label="Send"[^>]*disabled=""/);
   assert.ok(

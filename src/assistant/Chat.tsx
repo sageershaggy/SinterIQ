@@ -3,7 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { FeedbackButtons } from '../AssistantQuality';
 import { assistantAccessDenied } from '../../shared/project-ai';
 import { api, ApiError, StreamError, streamPost, type StreamEvent } from '../api';
-import { ActionWithTip, Alert, Spinner } from '../ui';
+import { BookOpen, FileCheck, GraduationCap, Mail, Phone, Plus } from 'lucide-react';
+import { ActionWithTip, Alert, Menu, MenuItem, Spinner } from '../ui';
 import { ChoiceCard } from './ChoiceCard';
 import type { Choice } from '../../server/assistant/followups';
 import { Answer } from './Answer';
@@ -14,6 +15,7 @@ import { ThreadList, type Threads } from './ThreadList';
 import { consumeChatLink, keepsConversation, requestKey, type PageContext } from './pageContext';
 import { Composer, focusComposer } from './Composer';
 import { useConnection, useReportTurn } from './PanelStatus';
+import { followUps, StarterRows, starters } from './Starters';
 import { editQuestion, UserMessage } from './UserMessage';
 
 type Status = 'loading' | 'locked' | 'off' | 'viewing' | 'failed' | 'ready';
@@ -427,14 +429,6 @@ export function LiveTurnView({ live }: { live: LiveTurn }) {
   );
 }
 
-export function suggestions({ company_id, view }: PageContext) {
-  if (company_id !== null)
-    return ['What is next for this company?', 'What did the check find?', 'What proof is missing?'];
-  if (['leads', 'pipeline', 'review'].includes(view))
-    return ['Which companies are assigned to me?', 'Which companies are qualified?'];
-  return ['What should I do first today?', 'Which companies have calls due?'];
-}
-
 export async function settleChat<T>(
   signal: AbortSignal,
   request: Promise<T>,
@@ -492,6 +486,8 @@ export function ChatNotice({
 export { Composer } from './Composer';
 
 interface Page {
+  /** The greeting at the top of a new chat. */
+  intro?: ReactNode;
   suggested?: (ask?: (request: BriefRequest) => void) => ReactNode;
   brief?: BriefRequest;
   onBriefStart?: () => void;
@@ -505,6 +501,7 @@ interface Page {
 }
 
 function Conversation({
+  intro,
   suggested,
   brief,
   onBriefStart,
@@ -565,7 +562,8 @@ function Conversation({
   const last = history.messages.at(-1);
   useLayoutEffect(() => {
     if (last || live) latest.current?.scrollIntoView({ block: 'nearest' });
-  }, [last, live?.steps.length, live?.provisional, live?.phase]);
+    // The follow-up buttons return when an answer ends, and take room from the chat.
+  }, [last, live?.steps.length, live?.provisional, live?.phase, !busy]);
 
   async function run<T>(
     path: string | ((signal: AbortSignal) => Promise<T>),
@@ -856,65 +854,143 @@ function Conversation({
   }
 
   const { messages, next_before } = history;
+  const home = !messages.length && !live && !list && !changes;
   shown.current = messages;
-  useReportTurn(notice ? null : { busy, live, historyOpen: !!list, connection }, () =>
-    list ? setList(null) : listThreads(),
+  function startNew() {
+    const reset = () => {
+      setDraft('');
+      setList(null);
+      setChanges(null);
+      show(null, { messages: [], next_before: null });
+      focusComposer();
+    };
+    if (threadId) void run('/threads/' + threadId + '/state', { method: 'DELETE' }, reset);
+    else reset();
+  }
+  function toggleChanges() {
+    if (!changes) proposals();
+    else if (threadId) read(threadId);
+    else setChanges(null);
+  }
+  useReportTurn(
+    notice ? null : { busy, live, historyOpen: !!list, connection },
+    () => (list ? setList(null) : listThreads()),
+    startNew,
   );
+  // Conversations and Proposed changes open at the top, wherever the chat was scrolled to.
+  // Only the panel scrolls; scrollIntoView would move the page behind it too.
+  const top = useRef<HTMLElement>(null);
+  const aside = !!list || !!changes;
+  useLayoutEffect(() => {
+    if (aside) top.current?.closest('.assistant-body')?.scrollTo(0, 0);
+  }, [aside]);
   if (notice)
     return (
       <>
+        {intro}
         {suggested?.()}
         {children}
         {notice}
       </>
     );
+  const emailHelp = !context.company_id
+    ? []
+    : sales
+      ? ['Draft a reply', 'Triage the latest reply']
+      : [
+          'Draft a first email',
+          'Draft a reply',
+          'Draft a follow-up after a call',
+          'Triage the latest reply',
+        ];
+  const tools = (
+    <Menu icon label="More tools" trigger={<Plus size={20} aria-hidden="true" />}>
+      <MenuItem tip="assistant.proposed_changes">
+        <button type="button" disabled={!!busy} onClick={toggleChanges}>
+          <FileCheck size={16} aria-hidden="true" />
+          {changes ? 'Back to chat' : 'Proposed changes'}
+        </button>
+      </MenuItem>
+      <MenuItem tip="assistant.approved_answers">
+        <a href={`#projects/${context.project_id}/answers`}>
+          <BookOpen size={16} aria-hidden="true" />
+          Approved answers
+        </a>
+      </MenuItem>
+      {canAssign && (
+        <MenuItem tip="assistant.training_coach">
+          <a href={`#projects/${context.project_id}/training`}>
+            <GraduationCap size={16} aria-hidden="true" />
+            Training coach
+          </a>
+        </MenuItem>
+      )}
+      {context.company_id && !canAssign && (
+        <MenuItem tip="assistant.practice_call">
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => send({ company_id: context.company_id, text: 'Practice a call' })}
+          >
+            <Phone size={16} aria-hidden="true" />
+            Practice a call
+          </button>
+        </MenuItem>
+      )}
+      {emailHelp.map((text) => (
+        <MenuItem key={text} tip="assistant.email_help">
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => send({ company_id: context.company_id!, text })}
+          >
+            <Mail size={16} aria-hidden="true" />
+            {text}
+          </button>
+        </MenuItem>
+      ))}
+    </Menu>
+  );
   return (
     <>
-      {suggested?.(busy ? undefined : send)}
-      {!messages.length && !live && children}
-      <section className="assistant-chat" aria-label="Ask IMT">
-        <div className="assistant-row">
-          <h2>Ask IMT</h2>
-          <ActionWithTip id="assistant.new_chat">
-            <button
-              type="button"
-              className="text-button"
-              disabled={!!busy}
-              onClick={() => {
-                const reset = () => {
-                  setDraft('');
-                  show(null, { messages: [], next_before: null });
-                };
-                if (threadId)
-                  void run('/threads/' + threadId + '/state', { method: 'DELETE' }, reset);
-                else reset();
-              }}
-            >
-              New
-            </button>
-          </ActionWithTip>
-        </div>
+      {home && (
+        <>
+          {intro}
+          <StarterRows
+            items={starters(context)}
+            disabled={!!busy}
+            pick={(text) => {
+              setDraft(text);
+              focusComposer();
+            }}
+          />
+          {suggested?.(busy ? undefined : send)}
+          {children}
+        </>
+      )}
+      <section
+        ref={top}
+        className="assistant-chat"
+        aria-label="Ask IMT"
+        data-home={home ? '1' : undefined}
+      >
+        <h2 className="visually-hidden">Ask IMT</h2>
         {busy === 'loading' && <Spinner />}
-        <TipButton
-          tip="Review changes suggested by the assistant."
-          type="button"
-          className="text-button"
-          disabled={!!busy}
-          aria-expanded={!!changes}
-          onClick={() => {
-            if (!changes) proposals();
-            else if (threadId) read(threadId);
-            else setChanges(null);
-          }}
-        >
-          Proposed changes
-        </TipButton>
         {changes && (
           <section aria-label="Proposed changes">
             {!changes.actions.length && <p>No proposed changes yet.</p>}
             {changes.actions.map((action) => (
               <ActionCard key={action.id} action={action} {...cardProps} />
             ))}
+            <TipButton
+              tip="Close this list and go back to the chat."
+              type="button"
+              className="text-button"
+              disabled={!!busy}
+              onClick={toggleChanges}
+            >
+              Back to chat
+            </TipButton>
             {changes.next_before && (
               <button
                 type="button"
@@ -1088,49 +1164,6 @@ function Conversation({
             )}
           </div>
         )}
-        {!changes && (
-          <div className="assistant-row">
-            <a href={`#projects/${context.project_id}/answers`}>Approved answers</a>
-            {canAssign && <a href={`#projects/${context.project_id}/training`}>Training coach</a>}
-            {context.company_id && !canAssign && (
-              <TipButton
-                tip="Start a practice call with the assistant."
-                type="button"
-                className="text-button"
-                disabled={!!busy}
-                onClick={() => send({ company_id: context.company_id, text: 'Practice a call' })}
-              >
-                Practice a call
-              </TipButton>
-            )}
-          </div>
-        )}
-        {context.company_id && !changes && (
-          <details className="assistant-email">
-            <summary>Email help</summary>
-            {(sales
-              ? ['Draft a reply', 'Triage the latest reply']
-              : [
-                  'Draft a first email',
-                  'Draft a reply',
-                  'Draft a follow-up after a call',
-                  'Triage the latest reply',
-                ]
-            ).map((text) => (
-              <TipButton
-                tip="Send this question to the assistant for this company."
-                key={text}
-                type="button"
-                className="text-button"
-                disabled={!!busy}
-                onClick={() => send({ company_id: context.company_id!, text })}
-              >
-                {text}
-              </TipButton>
-            ))}
-            {sales && <p>Sales can only use a prepared video reply.</p>}
-          </details>
-        )}
         {failed && (
           <Alert>
             <strong>That didn’t go through. You can ask again.</strong>
@@ -1165,7 +1198,16 @@ function Conversation({
         <Composer
           draft={draft}
           setDraft={setDraft}
-          questions={messages.length || live ? [] : suggestions(context)}
+          questions={
+            home ||
+            aside ||
+            busy ||
+            live ||
+            (last?.question && skipped !== last.question.question_id)
+              ? []
+              : followUps(context, messages.filter((m) => m.author === 'person').at(-1)?.content)
+          }
+          tools={tools}
           waiting={busy === 'sending'}
           loading={busy === 'loading'}
           error={error}

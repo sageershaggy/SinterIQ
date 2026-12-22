@@ -1,5 +1,5 @@
 import { TipButton } from './ui/InfoTip';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { ListChecks, Trash2, X } from 'lucide-react';
 import type { TaskItem, TaskListResponse } from '../shared/tasks';
 import type { Account, Project, Lead } from '../shared/types';
@@ -531,42 +531,95 @@ export function MyTasks({
     </div>
   );
 }
+/** Open tasks that are overdue or due today, on the task list's own calendar day. */
+export function dueCount({ tasks, tz }: Pick<TaskListResponse, 'tasks' | 'tz'>, now = Date.now()) {
+  const zone = parseTimeZone(tz) ?? UTC_TIME_ZONE;
+  const today = calendarDayInTimeZone(now, zone);
+  return tasks.filter(
+    (t) => !t.done_at && t.due_at && calendarDayInTimeZone(Date.parse(t.due_at), zone) <= today,
+  ).length;
+}
+
+/** My tasks in the top bar: a count of what is due, and the list below it. */
 export function TaskDock(props: Props) {
+  const { project, owner, refresh } = props;
   const [open, set] = useState(false);
+  const [due, setDue] = useState(0);
+  const root = useRef<HTMLDivElement>(null);
+  const version = useTaskVersion();
   useEffect(() => {
+    let live = true;
+    api<TaskListResponse>(
+      `/projects/${project.id}/my-tasks?filter=open` + (owner ? `&owner_id=${owner}` : ''),
+    )
+      .then((data) => {
+        if (live) setDue(dueCount(data));
+      })
+      .catch(() => {
+        // The list itself reports a load problem; the button only loses its count.
+        if (live) setDue(0);
+      });
+    return () => {
+      live = false;
+    };
+  }, [project.id, owner, version, refresh]);
+  useEffect(() => {
+    if (!open) return;
     const close = () => set(false);
+    const away = (e: PointerEvent) => {
+      if (!root.current?.contains(e.target as Node)) close();
+    };
+    // Before other Escape handlers, so only this list closes and Ask IMT stays open.
     const escape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close();
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector(':modal')) return;
+      e.preventDefault();
+      close();
+      root.current?.querySelector('button')?.focus();
     };
     window.addEventListener('hashchange', close);
-    window.addEventListener('keydown', escape);
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', escape, true);
     return () => {
       window.removeEventListener('hashchange', close);
-      window.removeEventListener('keydown', escape);
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', escape, true);
     };
-  }, []);
+  }, [open]);
   return (
-    <>
+    <div className="task-dock-wrap" ref={root}>
       <TipButton
         tip="Open your personal task list."
-        className="button secondary small"
+        type="button"
+        className="icon-button notification-bell"
+        aria-label={due ? `My tasks, ${due} due` : 'My tasks'}
         aria-expanded={open}
         data-readonly-allow="1"
         onClick={() => set(!open)}
       >
-        <ListChecks size={15} /> My tasks
+        <ListChecks size={19} aria-hidden="true" />
+        {due > 0 && (
+          <span className="notification-count is-tasks" aria-hidden="true">
+            {due > 99 ? '99+' : due}
+          </span>
+        )}
       </TipButton>
       {open && (
         <aside className="task-dock" aria-label="My tasks">
           <div className="crm-line">
-            <strong>{props.project.name}</strong>
-            <button aria-label="Close My tasks" onClick={() => set(false)}>
-              <X size={16} />
-            </button>
+            <strong>My tasks</strong>
+            <TipButton
+              tip="Close this list."
+              type="button"
+              data-readonly-allow="1"
+              aria-label="Close My tasks"
+              onClick={() => set(false)}
+            >
+              <X size={16} aria-hidden="true" />
+            </TipButton>
           </div>
           <MyTasks {...props} docked />
         </aside>
       )}
-    </>
+    </div>
   );
 }

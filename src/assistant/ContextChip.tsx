@@ -37,7 +37,7 @@ function useCompany(projectId: number, companyId: number | null) {
   return company && company.id === companyId ? company : null;
 }
 
-/** "On: <record> · <stage>": what Ask IMT uses from the open page. */
+/** "Looking at <record>, <stage>": what Ask IMT uses from the open page. */
 export function ContextChip({
   page,
   detached,
@@ -55,24 +55,21 @@ export function ContextChip({
   );
   return (
     <div className="assistant-context">
-      <span className="assistant-context-chip">
-        <span>
-          On: <strong>{record}</strong>
-          {detail && <> · {detail}</>}
-        </span>
-        {usesCompany && onDetach && (
-          <TipButton
-            tip="Ask without this company. Opening another company uses it again."
-            type="button"
-            className="assistant-context-remove"
-            aria-label={`Stop using ${company?.name ?? 'this company'} in Ask IMT`}
-            onClick={onDetach}
-          >
-            <X size={14} aria-hidden="true" />
-          </TipButton>
-        )}
+      <span className="assistant-context-text">
+        Looking at {record}
+        {detail && <>, {detail}</>}
       </span>
-      <span className="assistant-context-note">Follows you across pages</span>
+      {usesCompany && onDetach && (
+        <TipButton
+          tip="Ask without this company. Opening another company uses it again."
+          type="button"
+          className="assistant-context-remove"
+          aria-label={`Stop using ${company?.name ?? 'this company'} in Ask IMT`}
+          onClick={onDetach}
+        >
+          <X size={14} aria-hidden="true" />
+        </TipButton>
+      )}
     </div>
   );
 }

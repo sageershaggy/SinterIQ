@@ -23,6 +23,7 @@ import {
   Route,
   ScanLine,
   Search,
+  Sparkles,
   Send,
   Radio,
   Settings as SettingsIcon,
@@ -992,6 +993,17 @@ export default function App({
           </TipButton>
           <div className="topbar-right">
             {activeProject && onProjectView && <ProjectAiHeaderBadge summary={projectAi} compact />}
+            {assistantContext && activeProject && (
+              <TaskDock
+                key={activeProject.id + '-' + effectiveUser.id}
+                project={activeProject}
+                refresh={refresh}
+                owner={viewAs?.id}
+                isManager={effectiveUser.role === 'admin' && !readOnly}
+                currentUserId={effectiveUser.id}
+                readOnly={readOnly}
+              />
+            )}
             <ProjectColours.Provider value={projectColours}>
               {effectiveUser.role !== 'sales' && <AnalysisIndicator key={'analysis:' + effectiveUser.id} />}
               <Notifications key={'notifications:' + effectiveUser.id} refresh={refresh} />
@@ -1522,28 +1534,20 @@ export default function App({
         </ViewAsContext.Provider>
         {assistantContext && (
           <UtilityBar>
-            {activeProject && (
-              <TaskDock
-                key={activeProject.id + '-' + effectiveUser.id}
-                project={activeProject}
-                refresh={refresh}
-                owner={viewAs?.id}
-                isManager={effectiveUser.role === 'admin' && !readOnly}
-                currentUserId={effectiveUser.id}
-                readOnly={readOnly}
-              />
-            )}
+            {/* Kept in place while the panel is open, so closing it can return focus here. */}
             <TipButton
-              tip="Open the assistant for this workspace."
+              tip="Open Ask IMT for this project."
               type="button"
               id="assistant-toggle"
-              className="button secondary small"
+              className="assistant-launcher"
               data-readonly-allow="1"
+              aria-label="Ask IMT"
               aria-expanded={assistant.open}
               aria-controls={assistant.open ? 'assistant-panel' : undefined}
+              hidden={assistant.open}
               onClick={assistant.toggle}
             >
-              Assistant
+              <Sparkles size={26} aria-hidden="true" />
             </TipButton>
           </UtilityBar>
         )}

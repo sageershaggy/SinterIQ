@@ -25,6 +25,7 @@ export function Menu({
   disabled,
   title,
   primary = false,
+  icon = false,
 }: {
   label: string;
   tip?: ActionHelpId;
@@ -33,6 +34,8 @@ export function Menu({
   disabled?: boolean;
   title?: string;
   primary?: boolean;
+  /** The trigger is a bare icon, and the menu lines up with its left edge. */
+  icon?: boolean;
 }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -65,7 +68,10 @@ export function Menu({
       const width = document.documentElement.clientWidth;
       const height = window.innerHeight;
       menu.style.left =
-        Math.max(8, Math.min(width - menu.offsetWidth - 8, rect.right - menu.offsetWidth)) + 'px';
+        Math.max(
+          8,
+          Math.min(width - menu.offsetWidth - 8, icon ? rect.left : rect.right - menu.offsetWidth),
+        ) + 'px';
       const below = rect.bottom + 4;
       menu.style.top =
         Math.max(
@@ -102,7 +108,9 @@ export function Menu({
   const control = (
     <button
       type="button"
-      className={'button ui-trigger ' + (primary ? 'primary' : 'secondary')}
+      className={
+        icon ? 'ui-icon-trigger' : 'button ui-trigger ' + (primary ? 'primary' : 'secondary')
+      }
       aria-label={label}
       title={title ?? label}
       disabled={disabled}
@@ -127,7 +135,7 @@ export function Menu({
       }}
     >
       {trigger}
-      <ChevronDown size={15} aria-hidden="true" />
+      {!icon && <ChevronDown size={15} aria-hidden="true" />}
     </button>
   );
   return (

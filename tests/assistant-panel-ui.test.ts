@@ -14,6 +14,9 @@ import {
   type PanelBridge,
 } from '../src/assistant/PanelStatus';
 import { groupThreads, ThreadList } from '../src/assistant/ThreadList';
+import { followUps, StarterRows, starters } from '../src/assistant/Starters';
+import { dueCount } from '../src/MyTasks';
+import type { TaskItem } from '../shared/tasks';
 import { editQuestion, UserMessage } from '../src/assistant/UserMessage';
 import { ChoiceCard, choiceKey } from '../src/assistant/ChoiceCard';
 import { expiryLine, minutesLeft, undoLabel, failureSentence } from '../src/assistant/cardCopy';
@@ -193,11 +196,16 @@ test('a question bubble offers Copy and Edit, and Edit only fills the composer',
 });
 
 test('inside the panel the composer waits for the footer slot', () => {
-  const bridge: PanelBridge = { composerSlot: null, report: idle, history: { current: null } };
+  const bridge: PanelBridge = {
+    composerSlot: null,
+    report: idle,
+    history: { current: null },
+    newChat: { current: null },
+  };
   const props = {
     draft: '',
     setDraft: idle,
-    questions: ['What should I do first today?'],
+    questions: [{ text: 'What should I do first today?', label: 'First today' }],
     waiting: false,
     error: '',
     send: idle,
@@ -209,15 +217,25 @@ test('inside the panel the composer waits for the footer slot', () => {
   const alone = renderToStaticMarkup(createElement(Composer, props));
   assert.match(alone, /role="group" aria-label="Suggested questions"/);
   assert.match(alone, /class="assistant-chip"/);
-  assert.match(alone, /Answers from: IMT data/);
-  assert.match(alone, /Nothing changes until you confirm\. AI can be wrong\./);
+  assert.match(alone, />First today</);
+  // One slim line below the box, and the full privacy text stays one click away.
+  assert.match(
+    alone,
+    /<summary>.*AI can be wrong\. Nothing changes until you confirm\..*What is sent to the AI/s,
+  );
+  assert.match(alone, /id="assistant-privacy".*are sent to the AI provider/s);
+  assert.match(alone, /<textarea[^>]*rows="1"/);
+  assert.doesNotMatch(alone, /Enter to send/);
   assert.match(alone, /id="assistant-input"/);
 });
 
-test('the panel docks at 440 px without a shadow and goes full screen on phones', () => {
+test('the panel docks as a card with room around it and goes full screen on phones', () => {
   const panel = css('AssistantPanel.css');
-  assert.match(panel, /grid-template-columns:\s*minmax\(0, 1fr\) 440px/);
-  assert.match(panel, /\.assistant-panel \{[^}]*box-shadow:\s*none/);
+  assert.match(panel, /grid-template-columns:\s*minmax\(0, 1fr\) 472px/);
+  assert.match(panel, /margin: 12px 16px 16px 0;[^}]*border-radius:\s*20px/);
+  // The bottom bar is gone, so nothing reserves dead space under the message box.
+  const shell = readFileSync(new URL('../src/Shell.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(shell, /ui-utilities/);
   assert.match(panel, /@media \(width < 600px\)[^@]*inset:\s*0;[^@]*env\(safe-area-inset-bottom\)/);
   assert.match(panel, /height:\s*100dvh/);
 });
@@ -351,4 +369,41 @@ test('connection status takes precedence over waiting cards and preserves light 
       css('PanelShell.css'),
       new RegExp(selector + ' \\{[^}]*border: 1px solid var\\(--ai-field-line\\)'),
     );
+});
+
+test('a new chat lists questions for the open page, and follow-ups skip the one just asked', () => {
+  const today = { view: 'today' as const, company_id: null };
+  const company = { view: 'leads' as const, company_id: 7 };
+  const html = renderToStaticMarkup(
+    createElement(StarterRows, { items: starters(today), pick: idle }),
+  );
+  assert.match(html, /aria-label="Suggested questions"/);
+  assert.equal(html.match(/class="assistant-starter-row"/g)?.length, 5);
+  assert.match(html, /How is this week’s scorecard\?/);
+  assert.match(html, /What can I do\?/);
+  assert.match(starters(company)[0].text, /this company/);
+
+  const texts = (asked?: string) => followUps(today, asked).map((item) => item.text);
+  assert.equal(texts().length, 3);
+  assert.ok(!texts("how is this week's scorecard?").some((text) => /scorecard/.test(text)));
+  assert.equal(texts('How is this week’s scorecard?').at(-1), 'What can I do?');
+  assert.ok(!texts('What can I do?').includes('What can I do?'));
+});
+
+test('the My tasks count is what is overdue or due today, each task once', () => {
+  const now = Date.parse('2026-12-22T10:00:00Z');
+  const task = (due_at: string | null, done_at: string | null = null) =>
+    ({ due_at, done_at }) as TaskItem;
+  const tasks = [
+    task('2026-12-20T09:00:00Z'),
+    task('2026-12-22T08:00:00Z'), // Overdue and today: counted once.
+    task('2026-12-22T17:00:00Z'),
+    task('2026-12-22T19:30:00Z'), // Already 23 December in India.
+    task('2026-12-25T09:00:00Z'),
+    task(null),
+    task('2026-12-20T09:00:00Z', '2026-12-21T09:00:00Z'),
+  ];
+  assert.equal(dueCount({ tasks, tz: 'UTC' }, now), 4);
+  assert.equal(dueCount({ tasks, tz: 'Asia/Kolkata' }, now), 3);
+  assert.equal(dueCount({ tasks: [], tz: 'UTC' }, now), 0);
 });

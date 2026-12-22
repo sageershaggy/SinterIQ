@@ -132,7 +132,9 @@
 
 .nav-more-indicators > svg {
   color: var(--rail-muted);
-  transition: transform 0.16s ease, color 120ms var(--ease-out);
+  transition:
+    transform 0.16s ease,
+    color 120ms var(--ease-out);
   transform: rotate(-90deg);
 }
 
@@ -405,7 +407,8 @@
 
 .app-shell .main-content {
   max-width: 1600px;
-  padding: 16px 16px 58px;
+  /* The last row can scroll clear of the round Ask IMT button. */
+  padding: 16px 16px 92px;
 }
 .app-shell .topbar {
   padding-inline: 16px;
@@ -441,9 +444,6 @@
   border-radius: 5px;
 }
 
-.main-shell:has(> .ui-utilities) > .assistant-panel {
-  padding-bottom: 54px;
-}
 @media (min-width: 901px) {
   .app-shell {
     --rail-w: 224px;

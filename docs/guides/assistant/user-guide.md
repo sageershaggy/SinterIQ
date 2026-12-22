@@ -2,11 +2,21 @@
 
 > **Full manual:** For complete day-to-day instructions for Managers, BDAs, and Sales, see **Chapter 6 (The assistant)** of the [IMT Team Guide Book](../imt-guide-book.md#6-the-assistant). For step-by-step verification checks, see the [Assistant test guide](test-guide.md).
 
-The **Assistant** button sits in the **bottom-right utility bar** (beside **My tasks**) on every active project page. It is hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.
+The round **Ask IMT** button sits at the bottom right of every active project page, and **My tasks** is an icon in the top bar with a count of tasks that are overdue or due today. Both are hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.
 
-Inside the **Assistant** panel are three parts:
+### Finding your way around the panel
 
-- **Suggested here** — sits at the top of the panel (above **Start my day**), adapts to the page or company you have open (`For <company>` on a company page), uses fixed rules from data already in IMT, and costs nothing when a page loads.
+- **A new chat** greets you, then lists questions that fit the open page. Click one to put it in the message box, then send it. **Suggested here** and **Start my day** come below.
+- **An open conversation** uses the whole panel. A few short follow-up buttons sit above the message box. Click **New chat** (the pencil at the top) to go back to the greeting, **Suggested here**, **Start my day** and **How this page works**.
+- **Conversations** (the clock at the top) opens your earlier chats, and the arrows make the panel wider.
+- **Looking at …** under the title shows the page or company Ask IMT is using. On a company, click the small **×** to ask without it.
+- **The + button** beside the message box holds **Proposed changes**, **Approved answers**, **Training coach** (Managers), **Practice a call** (BDA and Sales, on a company) and the email help drafts (on a company).
+- **Enter** sends, and **Shift+Enter** starts a new line.
+- Click the line under the message box to read **What is sent to the AI**.
+
+Inside the panel are three parts:
+
+- **Suggested here** — sits above **Start my day** in a new chat, adapts to the page or company you have open (`For <company>` on a company page), uses fixed rules from data already in IMT, and costs nothing when a page loads.
 - **Start my day** — loads immediately, uses no AI, and spends zero AI credits. It shows your ranked priorities for the current project, your overdue and due-today tasks (`1 task is due` / `<N> tasks are due` with a **Show** link to **My tasks**), and — for Managers — ranked warnings across the project (waiting Sales hand-offs, unanswered replies, overdue inquiries over 4 working hours, paused mailboxes, stalled calls/proposals, reply-rate drops, unassigned companies, and the BDA with the most checks waiting).
 - **Ask IMT** — an AI assistant for the current project. It uses the **Assistant chat** model chosen under **Settings → Models by task** (which follows **Workspace default** unless overridden) and unlocks once that exact model passes the Assistant AI test and a Manager switches **Enable assistant chat** on in **Settings → Assistant**.
 

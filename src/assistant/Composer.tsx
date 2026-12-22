@@ -1,9 +1,11 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, Info, Square } from 'lucide-react';
+import { actionHelp, type ActionHelpId } from '../../shared/action-help';
 import { TipButton } from '../ui/InfoTip';
-import { ActionWithTip, Alert } from '../ui';
+import { Alert } from '../ui';
 import { usePanelBridge } from './PanelStatus';
+import type { Starter } from './Starters';
 
 export const COMPOSER_ID = 'assistant-input';
 
@@ -20,6 +22,7 @@ export function Composer({
   draft,
   setDraft,
   questions,
+  tools,
   waiting,
   loading,
   error,
@@ -28,7 +31,9 @@ export function Composer({
 }: {
   draft: string;
   setDraft: (value: string) => void;
-  questions: string[];
+  questions: Pick<Starter, 'text' | 'label'>[];
+  /** The + menu beside the message box. */
+  tools?: ReactNode;
   waiting: boolean;
   loading?: boolean;
   error: string;
@@ -37,6 +42,7 @@ export function Composer({
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const bridge = usePanelBridge();
+  const actionTip: ActionHelpId = 'assistant.send';
   const form = (
     <form
       className="assistant-compose"
@@ -50,31 +56,32 @@ export function Composer({
     >
       {!draft && questions.length > 0 && (
         <div className="assistant-starters" role="group" aria-label="Suggested questions">
-          {questions.map((question) => (
+          {questions.map(({ text, label }) => (
             <TipButton
-              tip="Place this question in the editor for review."
-              key={question}
+              tip={`Put “${text}” in the message box. You send it.`}
+              key={text}
               type="button"
               className="assistant-chip"
               onClick={() => {
-                setDraft(question);
+                setDraft(text);
                 box.current?.focus();
               }}
             >
-              {question}
+              {label}
             </TipButton>
           ))}
         </div>
       )}
       {error && <Alert>{error}</Alert>}
       <div className="assistant-compose-box">
+        {tools}
         <textarea
           id={COMPOSER_ID}
           aria-label="Ask IMT"
           aria-describedby="assistant-privacy"
           placeholder="Ask or tell IMT…"
           ref={box}
-          rows={2}
+          rows={1}
           maxLength={4000}
           readOnly={waiting}
           value={draft}
@@ -86,51 +93,58 @@ export function Composer({
             event.currentTarget.form?.requestSubmit();
           }}
         />
-        <div className="assistant-compose-bar">
-          <span className="assistant-compose-hint" aria-hidden="true">
-            Enter to send · Shift+Enter for a new line
-          </span>
-          <ActionWithTip id="assistant.send" className="assistant-compose-actions">
-            {waiting && stop ? (
-              <button
-                className="assistant-send is-stop"
-                type="button"
-                aria-label="Stop generating answer"
-                onClick={() => {
-                  stop();
-                  box.current?.focus({ preventScroll: true });
-                }}
-              >
-                <Square size={12} fill="currentColor" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                className="assistant-send"
-                type="submit"
-                aria-label={waiting ? 'Waiting for the answer' : 'Send'}
-                aria-busy={waiting || undefined}
-                disabled={loading || waiting || !draft.trim()}
-              >
-                <ArrowUp size={16} strokeWidth={2.2} aria-hidden="true" />
-              </button>
-            )}
-          </ActionWithTip>
+        {waiting && stop ? (
+          <TipButton
+            tip="Stop this answer."
+            className="assistant-send is-stop"
+            type="button"
+            aria-label="Stop generating answer"
+            onClick={() => {
+              stop();
+              box.current?.focus({ preventScroll: true });
+            }}
+          >
+            <Square size={14} fill="currentColor" aria-hidden="true" />
+          </TipButton>
+        ) : (
+          <TipButton
+            tip={actionHelp[actionTip]}
+            className="assistant-send"
+            type="submit"
+            aria-label={waiting ? 'Waiting for the answer' : 'Send'}
+            aria-busy={waiting || undefined}
+            disabled={loading || waiting || !draft.trim()}
+          >
+            <ArrowUp size={20} strokeWidth={2.2} aria-hidden="true" />
+          </TipButton>
+        )}
+      </div>
+      <details
+        className="assistant-privacy"
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !event.currentTarget.open) return;
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.open = false;
+        }}
+      >
+        <summary>
+          <span>AI can be wrong. Nothing changes until you confirm.</span>
+          <Info size={14} aria-hidden="true" />
+          <span className="visually-hidden">What is sent to the AI</span>
+        </summary>
+        <div className="assistant-privacy-text">
+          <strong>What is sent to the AI</strong>
+          <p id="assistant-privacy" className="assistant-note">
+            Answers come from your IMT data. AI can be wrong. Check before you act. What you type,
+            and website quotes that may include names, are sent to the AI provider. Call prep also
+            uses this company’s hand-off and last call note. Reply help uses the latest reply with
+            quotes, signatures and known contact details removed. The AI receives only the number of
+            tasks due. Task titles appear only in the panel. Practice uses only this company’s
+            website quotes and the current practice conversation. Answer lookup uses approved
+            questions, brands and tags.
+          </p>
         </div>
-      </div>
-      <div className="assistant-foot-line">
-        <span>Answers from: IMT data</span>
-        <span>Nothing changes until you confirm. AI can be wrong.</span>
-      </div>
-      <details className="assistant-privacy">
-        <summary>What is sent to the AI</summary>
-        <p id="assistant-privacy" className="assistant-note">
-          AI can be wrong. Check before you act. What you type, and website quotes that may include
-          names, are sent to the AI provider. Call prep also uses this company’s hand-off and last
-          call note. Reply help uses the latest reply with quotes, signatures and known contact
-          details removed. The AI receives only the number of tasks due. Task titles appear only in
-          the panel. Practice uses only this company’s website quotes and the current practice
-          conversation. Answer lookup uses approved questions, brands and tags.
-        </p>
       </details>
     </form>
   );

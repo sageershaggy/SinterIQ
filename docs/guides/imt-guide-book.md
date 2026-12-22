@@ -115,18 +115,18 @@ Click any company (for example, **Pinecrest Machinery**) to open its record:
 - **Profile tab:** **Company DNA**, **Deal** / **Sales** panel (with inline edits), **Deals** related list, **Contacts** (with buying roles), **Tasks**, and **Where it came from** (source, campaign, and **UTM tags**).
 - **Right column & other tabs:** **Activity** timeline in the right column (with **Task**, **Note**, **Email** for BDAs/Managers, and **Call** tabs), plus the **Outreach**, **Qualification** (rule-by-rule evidence), and **Activity** (team comments and chronological timeline) tabs.
 
-### My tasks and the bottom-right utility bar
+### My tasks and the Ask IMT button
 
-On every active project page, the bottom-right utility bar gives quick access to **My tasks** and **Assistant**. (This bar is hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.)
+The round **Ask IMT** button sits at the bottom right of every active project page, and **My tasks** is an icon in the top bar with a count of tasks that are overdue or due today. Both are hidden on **Projects**, **Settings**, **Setup checklist**, and archived projects.
 
-- Open **Project → My tasks** or click **My tasks** in the bottom-right bar to open the slide-over dock (**Open My tasks** opens the full page).
+- Open **Project → My tasks** or click the **My tasks** icon in the top bar to open a short list (**Open My tasks** opens the full page).
 - Filter by **Open**, **Overdue**, **Today**, **Upcoming**, **No date**, or **Completed**. Managers can also use the teammate filter (**My tasks**, each active project teammate, or **Owner removed**) and choose **Assigned to** when creating a task.
 - Click **Add a task** on **My tasks**, click **New** on a company's **Tasks** list (opening **New task**), or use the inline **Activity → Task** tab, enter a title, optional **Due in your local time (optional)**, and optional **Company (optional)**, then click **Add task**.
 - Tick a checkbox to complete a task, untick it to reopen a completed task, or click **Delete** → **Confirm** to delete a task you own (Managers can also complete, reopen, or delete teammates' tasks). Open tasks whose owner left the workspace show an **Owner removed** badge.
 
 ### Opening Ask IMT
 
-Click **Assistant** in the bottom-right corner on any active project page.
+Click the round **Ask IMT** button at the bottom right of any active project page.
 - **Start my day** loads immediately and uses no AI. It lists your top priorities and due tasks (`1 task is due` / `<N> tasks are due` with a **Show** link to **My tasks**).
 - **Ask IMT** lets you ask questions, prepare actions with **Confirm** cards, draft emails, and look up **Approved answers**. It uses the **Assistant chat** model chosen under **Models by task** in **Settings → AI → AI provider** (which follows **Workspace default** unless overridden). Chat stays locked until it is unlocked on the server, an OpenAI-compatible AI provider and key are saved, that exact provider, endpoint, and Assistant chat model passes the Assistant AI test, and a Manager turns on **Enable assistant chat** in **Settings → Assistant**.
 
@@ -166,7 +166,7 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 - **Team (`Workspace → Settings`):** Invite teammates, assign projects, change roles, or remove accounts. Removing an account ends its sessions and returns assigned leads to the pool while keeping history. The last active Manager cannot be demoted or removed.
 - **Targets (`Settings → Sales process → Targets` and `Settings → Sales process → CRM fields and pipeline`):** Set weekly activity targets and **Monthly revenue targets** per project, month, and currency, then click **Save targets**.
 - **Monday summary email (`Settings → Sales process → CRM fields and pipeline`):** Toggle **Monday summary email** on or off to receive Monday 08:00 workspace-time counts and links for all active projects.
-- **My tasks (`Project → My tasks` and bottom-right dock):** Track your own follow-ups, use **Filter by teammate** (**My tasks**, each active project teammate, or **Owner removed**), assign tasks to active project members (**Assigned to**), and complete, reopen, or delete tasks.
+- **My tasks (`Project → My tasks` and top bar icon):** Track your own follow-ups, use **Filter by teammate** (**My tasks**, each active project teammate, or **Owner removed**), assign tasks to active project members (**Assigned to**), and complete, reopen, or delete tasks.
 - **Pipeline, Deals, and Contacts:** Review **Companies** (saved views and **No activity for** filters) and **Pipeline → Kanban** (**What moved since Monday**, **Forecast · Monthly revenue for this month and next**, and stage moves). On any handed-over company, edit inline **Deal** fields, manage multiple **Deals** with structured **Won** / **Lost** reasons and **Competitor**, reassign Sales hand-offs (which moves open deals owned by the previous Sales person to the new owner), and manage **Contacts** with **Buying role** labels and the right-column **Activity** timeline.
 
 ### Training, rule suggestions, Training coach, and Approved answers
@@ -202,7 +202,7 @@ As a **Manager**, you reach every project, oversee team performance, set the rul
 
 - **Inbox (`Project → Inbox`):** Review matched replies and `Possible unsubscribe mention — review in Inbox before blocking.` notes. An opt-out is always honoured, even for archived companies; possible opt-outs on archived companies wait in **Inbox** for a person to confirm. Only a Manager can click **Remove this block** to undo a mistaken automatic reply block (logged in Audit history; never restarts stopped sequences).
 - **Deals & hand-offs:** Reassigning a company's Sales hand-off automatically moves open deals owned by the previous Sales person to the new Sales owner.
-- **Monitoring & Ask IMT:** Open **Assistant → Start my day** for ranked Manager warnings: hand-offs waiting, unanswered replies, overdue inquiries (>4 working hours), paused mailboxes, stalled calls/proposals (7+ days), reply-rate drops (>30% vs prior 4 weeks), unassigned companies, and the BDA with the most checks waiting. Use **Ask IMT** for numbers questions, **Confirm** action cards (including assigning up to 50 unassigned companies, reopening `Not a fit`, and changing campaign status), **Email help** and reply triage, **Find companies like this**, **Fill missing details**, **Prepare for this call**, and **Why contact this company now?** briefs (see [Chapter 6](#6-the-assistant)). Use `Ctrl+K` (`⌘+K` on Mac) for plain-English company filters.
+- **Monitoring & Ask IMT:** Open **Ask IMT → Start my day** for ranked Manager warnings: hand-offs waiting, unanswered replies, overdue inquiries (>4 working hours), paused mailboxes, stalled calls/proposals (7+ days), reply-rate drops (>30% vs prior 4 weeks), unassigned companies, and the BDA with the most checks waiting. Use **Ask IMT** for numbers questions, **Confirm** action cards (including assigning up to 50 unassigned companies, reopening `Not a fit`, and changing campaign status), **Email help** and reply triage, **Find companies like this**, **Fill missing details**, **Prepare for this call**, and **Why contact this company now?** briefs (see [Chapter 6](#6-the-assistant)). Use `Ctrl+K` (`⌘+K` on Mac) for plain-English company filters.
 - **Team guide book (`Settings → Team guide book`):** Turn **Show the guide book to everyone signed in** **On** or **Off** for any install (default **Off**; saves immediately and logs in **Audit history**). When **On**, every signed-in Manager, BDA, and Sales user can open the guide book, release notes, and team user guides from **How this page works** and **Guide book** in the **Account menu**. Test guides and sample CSV files stay sandbox-only. On the sandbox, all guides are always available as **Testing guides** even when this switch is **Off**.
 - **Alerts & integrations (`Settings`):** Configure **Real-time alert webhooks** per project (6 events; **Booked call starting in 15 minutes** and **BDA callback due now** stay **Bell only**), set up workspace **Calendar** and **Slack** apps, use **Add to calendar** on booked calls, and connect **Company status in Chrome** (see [Chapter 8](#8-admin-settings-integrations-and-one-time-upgrade-step)).
 - **Assistant quality (`Settings → Assistant quality`):** Switch between **7**, **30**, and **90** days to view **Questions asked**, **People using it**, **Thumbs up rate**, **AI cost this month**, **By skill** (including failure attribution), **Usage by person**, and **Latest evaluation** (`Passed`, `Failed`, or `Not run`). No private chat text is ever shown.
@@ -216,7 +216,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 
 ### Your daily routine
 
-1. Open **Today** or click **Assistant → Start my day** in the bottom-right bar to see your companies to check, replies, calls due, and due tasks (**Show** links to **My tasks**). Manage personal and company follow-ups in **Project → My tasks** or the bottom-right **My tasks** dock.
+1. Open **Today** or click **Ask IMT → Start my day** to see your companies to check, replies, calls due, and due tasks (**Show** links to **My tasks**). Manage personal and company follow-ups in **Project → My tasks** or the **My tasks** icon in the top bar.
 2. Open **Companies** (starts on **Mine** by default). Switch to **Unassigned** and click **Take it** to claim new companies, filter by **No activity for** 7, 14, or 30 days, and use **View actions** to save, customize **Columns**, **Pin**, or share your own saved views. You can also press `Ctrl+K` (`⌘+K` on Mac) for plain-English filters, or check **Pipeline → Kanban** to move companies across allowed BDA stages.
 3. Check **More → Inquiries** so **They came to us** leads are checked within 4 working hours. Watch for **Contacted us again** badges and bell alerts on companies you own, and toggle **Monday summary email** in **Settings → Sales process → CRM fields and pipeline**.
 
@@ -243,7 +243,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 2. Open the email composer on a qualified company:
    - Click **Templates** to pick a Manager-approved template, or save your own drafts (`Whole project` draft or `Only me` personal template) in **Sequences → Templates & snippets**.
    - Click **Snippet (/)** or type `/` in the editor to insert reusable text blocks.
-   - Or open **Ask IMT → Email help** and click **Draft a first email**, **Draft a reply**, or **Draft a follow-up after a call**, then click **Confirm and open composer**.
+   - Or open **Ask IMT**, click **+** beside the message box, and click **Draft a first email**, **Draft a reply**, or **Draft a follow-up after a call**, then click **Confirm and open composer**.
    - Under **Company contacts**, tick up to **3 people**, most senior first. Each person gets a separate email, two working hours apart.
 3. If AI drafted or improved your message, review it carefully (check any voice kit warning banner for removed banned phrases or flagged numbers) and click **Approve AI draft** before scheduling. Editing an approved AI draft clears approval until you approve it again.
 4. Send right away, or click **Send later** to pick a working day and time in the recipient's estimated time zone (`Estimated <time zone>`).
@@ -253,7 +253,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 
 ### Replies, calls, practice, and giving to Sales
 
-- **Inbox (`Project → Inbox`):** Answer replies or use **Ask IMT → Email help → Triage the latest reply** to classify a reply and open the right **Confirm** card. If you see `Possible unsubscribe mention — review in Inbox before blocking.`, read it and click **Unsubscribe** if the person wants to opt out. An opt-out is always honoured, even for archived companies; possible opt-outs on archived companies wait in **Inbox** for a person to confirm.
+- **Inbox (`Project → Inbox`):** Answer replies or use **Ask IMT → + → Triage the latest reply** to classify a reply and open the right **Confirm** card. If you see `Possible unsubscribe mention — review in Inbox before blocking.`, read it and click **Unsubscribe** if the person wants to opt out. An opt-out is always honoured, even for archived companies; possible opt-outs on archived companies wait in **Inbox** for a person to confirm.
 - **Practice, Ask IMT, & answers:** Ask **Ask IMT** pipeline, scorecard, campaign, sequence, or revenue questions, use **Confirm** cards for allowed BDA actions, and rate answers with thumbs up or down. Click **Practice a call** inside **Ask IMT** on any company page to rehearse privately (only you can see your practice chat), and click **Prepare for this call** on any company with a booked call. Search **More → Approved answers** or ask **Ask IMT** `"Find an approved answer about…"` for cited answers.
 - **Give to Sales:** When a prospect is ready for Sales, click **Give to Sales** (or ask **Ask IMT** to propose it), enter a clear **Note for Sales**, and confirm. Queued outreach sequences stop automatically; **Qualified** or **Contacted** companies move to **Replied** (companies already at **Replied** or **Audit sent** keep their stage).
 - **After hand-off & personal tools:** You can still read all **Deals**, **Pipeline** forecasts, and **Campaigns → Payback**, update **Next step** on companies you own, receive bell reminders (`BDA callback due now`, `Booked call starting in 15 minutes`), and click **Add to calendar** on **Calls** or **Profile → Sales** for a booked call on a company you own. Connect your own **Calendar** sync, **Slack** alerts (`/imt` and DMs), and **Company status in Chrome** in **Settings** (see [Chapter 8](#8-admin-settings-integrations-and-one-time-upgrade-step)).
@@ -271,7 +271,7 @@ As **Sales**, you work inside projects assigned to you. Your sidebar focuses on 
 
 ### Taking hand-offs and booking calls
 
-1. Check **Today**, **Sales leads**, **My tasks** (or the bottom-right **My tasks** dock), or **Assistant → Start my day** for waiting hand-offs, booked calls, stalled offers, and due tasks. You can also save custom views on **Companies**, use `Ctrl+K` (`⌘+K` on Mac) with filters such as `mine` or `overdue calls`, and toggle **Monday summary email** in **Settings → Sales process → CRM fields and pipeline**.
+1. Check **Today**, **Sales leads**, **My tasks** (or the **My tasks** icon in the top bar), or **Ask IMT → Start my day** for waiting hand-offs, booked calls, stalled offers, and due tasks. You can also save custom views on **Companies**, use `Ctrl+K` (`⌘+K` on Mac) with filters such as `mine` or `overdue calls`, and toggle **Monday summary email** in **Settings → Sales process → CRM fields and pipeline**.
 2. On **Sales leads** (or a company's **Profile → Sales** panel), click **Take** on an unassigned hand-off. Taking is first come, first served.
 3. Book a call inside workspace working hours (at most one active booked call per company; calls can be booked only at **Replied**, **Audit sent**, **Call booked**, or **Later** once its return date arrives). Watch your **Notifications** bell (and optional Slack DM) for `Sales hand-off waiting over 2 working hours` and `Booked call starting in 15 minutes`.
 4. Click **Add to calendar** on **Sales leads → Call booked**, **Calls**, or the company's **Profile → Sales** panel to download `call-<id>.ics`. If you reschedule with **Move call**, downloading again updates the same calendar event. Or connect automatic one-way calendar sync in **Settings → Calendar**, opt into **Slack** alerts and `/imt`, and connect **Company status in Chrome** (see [Chapter 8](#8-admin-settings-integrations-and-one-time-upgrade-step)).
@@ -301,7 +301,7 @@ As **Sales**, you work inside projects assigned to you. Your sidebar focuses on 
 
 ### Prepared video replies
 
-After a company is handed over at `Replied` or later, you can send a prepared video reply from the company's **Outreach** tab or **Ask IMT → Email help → Draft a reply** (plus **Triage the latest reply**). Click **Confirm and open composer** to review before sending. Approved project templates and shared snippets are read-only for reference; **Sequences**, **Outbox**, and cold outreach emails remain with BDAs and Managers.
+After a company is handed over at `Replied` or later, you can send a prepared video reply from the company's **Outreach** tab or **Ask IMT → + → Draft a reply** (plus **Triage the latest reply**). Click **Confirm and open composer** to review before sending. Approved project templates and shared snippets are read-only for reference; **Sequences**, **Outbox**, and cold outreach emails remain with BDAs and Managers.
 
 ### What Sales cannot do
 
@@ -312,7 +312,7 @@ After a company is handed over at `Replied` or later, you can send a prepared vi
 
 ## 6. The assistant
 
-Click **Assistant** in the bottom-right corner on any active project page.
+Click the round **Ask IMT** button at the bottom right of any active project page.
 
 ### Start my day vs Ask IMT
 
@@ -398,7 +398,7 @@ These rules are enforced by the IMT server on every request.
 
 - Archiving a project makes it hidden from default lists and strictly read-only. You can still open it to read past records.
 - Every write route on an archived project — including creating, editing, reordering, or deleting that project's **DNA questions** — is refused (`409 This project is archived. Restore it first.`).
-- No emails, sequences, inbox syncs, alerts, Slack DMs, or calendar syncs run for an archived project. The bottom-right utility bar (**My tasks** and **Assistant**) and **Add to calendar** are hidden.
+- No emails, sequences, inbox syncs, alerts, Slack DMs, or calendar syncs run for an archived project. The **My tasks** icon, the round **Ask IMT** button and **Add to calendar** are hidden.
 - **One deliberate Manager exception:** Managers may still invite people or update team project membership for an archived project in **Settings**, so the right team is ready before clicking **Restore**.
 - Deleting a project is Manager-only, requires typing the exact project name, and first writes a verified database snapshot. Workspace-wide recipient history (deliveries, bounces, suppressions, unsubscribes) stays intact even after a project is deleted.
 
@@ -608,7 +608,7 @@ Before rolling out a release, run this **38-item quick smoke test** in a sandbox
 | 4 | Sales | Open **Pipeline → Kanban** and move a handed-over `Replied` company to **Proposal**; try moving a `New` company. | Moving `Replied` → `Proposal` succeeds; pre-`Replied` moves are blocked. | |
 | 5 | BDA | Open a `New` company and inspect **Contacts**, then mark it **Qualified** on a current check. | Email and phone show `Locked` before qualification and unlock once a person marks it **Qualified**. | |
 | 6 | BDA | On a qualified company's **Contacts** list, click **New** (opening **New contact**), assign a **Buying role** (`Decision maker`), and log a **Note** and **Task** in **Activity**. | Contact saves with `Added by <BDA>` badge and buying role; timeline shows the new note and task. | |
-| 7 | Sales | Open **My tasks** (and the bottom-right **My tasks** dock), create a task due today linked to a company, and check **Start my day**. | Task appears in **My tasks**, the dock, the company **Tasks** list, and **Start my day** (`Show` link); checking it off moves it to **Completed**. | |
+| 7 | Sales | Open **My tasks** (and the **My tasks** icon in the top bar), create a task due today linked to a company, and check **Start my day**. | Task appears in **My tasks**, the top bar list, the company **Tasks** list, and **Start my day** (`Show` link); checking it off moves it to **Completed**. | |
 | 8 | Sales | On a handed-over company's **Profile → Deal** panel, edit **Expected value per month**, **Close date**, **Confidence**, and **Next step**. | Fields save inline without changing qualification score or stage; stale concurrent edits return `409`. | |
 | 9 | Sales | Under **Deals**, click **New deal**, create a second deal, then click **Mark lost** with `Chose a competitor` and **Competitor (optional)**, and click **Confirm lost**. | Both deals appear in **Deals**; closed deal shows reason and competitor; legacy Sales dialog refuses to overwrite closed deals. | |
 | 10 | Manager | Set **Monthly revenue targets** in **Settings → Sales process → CRM fields and pipeline** and open **Pipeline → Forecast · Monthly revenue for this month and next**. | **What moved since Monday** and **Forecast** show **Target**, **Won**, **Expected**, **Weighted** (70%/40%/10%), **No confidence**, and `No date` count across all open deals. | |

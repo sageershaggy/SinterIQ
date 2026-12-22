@@ -3,19 +3,26 @@
 /* ---------- Header ---------- */
 .assistant-head {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px 12px;
-  border-bottom: 1px solid var(--ai-line-soft);
+  padding: 16px 12px 12px 24px;
   background: var(--ai-panel);
 }
 
 .assistant-head-row {
   display: flex;
   align-items: center;
+  gap: 12px;
+}
+
+.assistant-head-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.assistant-head-line {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  min-height: 32px;
+  min-width: 0;
 }
 
 .assistant-mark {
@@ -28,24 +35,23 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 600 var(--fs-16) / 1.3 var(--font-display);
+  font: 600 17px / 1.3 var(--font-display);
 }
 
 .assistant-head-tools {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 2px;
-  margin-left: auto;
 }
 
 .assistant-icon {
   display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: 0;
-  border-radius: var(--ai-r-sm);
+  border-radius: 10px;
   background: none;
   color: var(--ai-muted);
 }
@@ -61,16 +67,15 @@
   cursor: not-allowed;
 }
 
-/* Status slot: a fixed width so the header never jumps. */
+/* Status beside the title. At rest it stays in the page only for screen readers. */
 .assistant-status {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  width: 150px;
-  height: 26px;
-  padding: 0 10px;
+  height: 22px;
+  padding: 0 9px;
   border-radius: 999px;
   font-size: var(--fs-12);
   font-weight: 500;
@@ -81,8 +86,12 @@
 }
 
 .assistant-status.is-rest {
-  background: var(--ai-rest-bg);
-  color: var(--ai-rest-ink);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .assistant-status.is-busy {
@@ -124,42 +133,23 @@
   white-space: nowrap;
 }
 
-/* Context: "On: <record> · <stage>" */
+/* Context: "Looking at <record>, <stage>" */
 .assistant-context {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  font-size: var(--fs-12);
-}
-
-.assistant-context-chip {
-  display: inline-flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-width: 100%;
-  padding: 3px 10px;
-  border: 1px solid var(--ai-line-soft);
-  border-radius: 999px;
-  background: var(--ai-ground);
-  color: var(--ai-ink-2);
+  min-height: 20px;
+  font-size: var(--fs-13);
+  line-height: 1.4;
+  color: var(--ai-muted);
 }
 
-.assistant-context-chip:has(.assistant-context-remove) {
-  padding-right: 4px;
-}
-
-.assistant-context-chip > span {
+.assistant-context-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.assistant-context-chip strong {
-  font-weight: 600;
-  color: var(--ai-ink);
 }
 
 .assistant-context-remove {
@@ -180,25 +170,18 @@
   color: var(--ai-ink);
 }
 
-.assistant-context-note {
-  color: var(--ai-muted);
-}
-
 /* ---------- Body and footer ---------- */
 .assistant-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 14px 16px 16px;
+  padding: 12px 24px 24px;
 }
 
 .assistant-foot {
   flex: none;
-  max-height: 60dvh;
-  overflow: auto;
-  padding: 12px 16px 14px;
-  border-top: 1px solid var(--ai-line-soft);
+  padding: 0 16px 14px;
   background: var(--ai-panel);
 }
 
@@ -206,12 +189,9 @@
   display: none;
 }
 
-/* Empty state greeting */
+/* A new chat: greeting, questions to start from, then the day. */
 .assistant-greeting {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-bottom: 16px;
+  margin: 20px 0 24px;
 }
 
 .assistant-greeting p {
@@ -219,44 +199,85 @@
 }
 
 .assistant-greeting-title {
-  font: 600 20px / 1.25 var(--font-display);
-  letter-spacing: -0.01em;
+  font-size: var(--fs-16);
+  line-height: 1.4;
+  color: var(--ai-gold);
 }
 
 .assistant-greeting-line {
-  font-size: var(--fs-14);
-  line-height: 1.5;
-  color: var(--ai-ink-2);
+  margin-top: 8px !important;
+  font: 500 24px / 1.3 var(--font-display);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 
-/* The panel header already says Ask IMT; keep the section heading for screen readers. */
-.assistant-chat > .assistant-row:first-child > h2 {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
+.assistant-starter-rows {
+  margin: 0 0 32px;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--ai-line);
 }
 
-.assistant-chat > .assistant-row:first-child {
-  justify-content: flex-end;
+.assistant-starter-rows li {
+  border-bottom: 1px solid var(--ai-line);
+}
+
+.assistant-starter-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px;
+  border: 0;
+  background: none;
+  color: var(--ai-ink);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.assistant-starter-row:hover:not(:disabled) {
+  background: var(--ai-wash);
+}
+
+.assistant-starter-row > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.assistant-starter-row > svg {
+  flex: none;
+  color: var(--ai-teal);
+}
+
+.assistant-starter-row > svg:last-child {
+  color: var(--ai-muted);
+}
+
+/* An open conversation gets the whole height; a new chat brings the help back. */
+.assistant-body:has(> .assistant-chat:not([data-home])) > .ui-page-help {
+  display: none;
 }
 
 /* ---------- Transcript ---------- */
 .assistant-chat [role='log'] {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin-top: 12px;
-  font-size: var(--fs-14);
-  line-height: 1.55;
+  gap: 28px;
+  font-size: 15px;
+  line-height: 1.65;
 }
 
 .assistant-chat [role='log'] > *,
 .assistant-live {
   animation: ai-rise var(--ai-slow) var(--ai-ease) both;
+}
+
+/* Room between the newest message and the buttons under it. */
+.assistant-chat [role='log'] > * {
+  scroll-margin-bottom: 20px;
 }
 
 .assistant-turn-person {
@@ -270,19 +291,19 @@
 
 .assistant-question {
   margin: 0;
-  padding: 10px 14px;
-  border-radius: 16px 16px 4px 16px;
+  padding: 12px 18px;
+  border-radius: 18px 18px 4px 18px;
   background: var(--ai-bubble);
   color: var(--ai-bubble-ink);
-  font-size: var(--fs-14);
-  line-height: 1.45;
+  font-size: 15px;
+  line-height: 1.5;
   white-space: pre-wrap;
 }
 
 .assistant-live .assistant-question {
   width: fit-content;
   max-width: 85%;
-  margin: 0 0 8px auto;
+  margin: 0 0 20px auto;
 }
 
 /* The live question has no visible label; screen readers hear who asked it. */
@@ -330,27 +351,42 @@
   cursor: not-allowed;
 }
 
+/* With a mouse, Copy and Edit use the gap below the question instead of adding to it. */
+@media (hover: hover) and (pointer: fine) {
+  .assistant-turn-person {
+    position: relative;
+  }
+
+  .assistant-question-tools {
+    position: absolute;
+    top: calc(100% + 2px);
+    right: 0;
+  }
+}
+
 /* ---------- Composer ---------- */
 .assistant-compose {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 .assistant-starters {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
+  padding-inline: 8px;
 }
 
 .assistant-chip {
-  min-height: 30px;
-  padding: 4px 10px;
-  border: 1px solid var(--ai-line-soft);
+  min-height: 34px;
+  padding: 4px 13px;
+  border: 1px solid var(--ai-field-line);
   border-radius: 999px;
-  background: var(--ai-surface);
+  background: none;
   color: var(--ai-ink-2);
-  font-size: var(--fs-12);
+  font-size: var(--fs-13);
+  font-weight: 500;
   line-height: 1.35;
   text-align: left;
   transition:
@@ -366,14 +402,33 @@
 }
 
 .assistant-compose-box {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 7px;
   border: 1px solid var(--ai-field-line);
-  border-radius: var(--ai-r-lg);
+  border-radius: var(--ai-r-xl);
   background: var(--ai-surface);
   transition: border-color var(--ai-fast) var(--ai-ease);
+}
+
+.assistant-compose-box .ui-icon-trigger {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ai-muted);
+}
+
+.assistant-compose-box .ui-icon-trigger:is(:hover, [aria-expanded='true']) {
+  background: var(--ai-wash);
+  color: var(--ai-ink);
 }
 
 .assistant-compose-box:has(textarea:focus-visible) {
@@ -383,20 +438,21 @@
 }
 
 .assistant-compose-box textarea {
-  display: block;
-  width: 100%;
-  min-height: 42px;
-  max-height: 40dvh;
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 0;
+  min-height: 40px;
+  max-height: 30dvh;
   margin: 0;
-  padding: 0;
+  padding: 9px 4px;
   border: 0;
   border-radius: 0;
   box-shadow: none;
   background: none;
   color: var(--ai-ink);
   font: inherit;
-  font-size: var(--fs-14);
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 22px;
   resize: none;
   field-sizing: content;
 }
@@ -405,37 +461,15 @@
   color: var(--ai-muted);
 }
 
-.assistant-compose-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.assistant-compose-hint {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: var(--fs-12);
-  color: var(--ai-muted);
-}
-
-.assistant-compose-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-
 .assistant-send {
+  flex: none;
   display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
+  border-radius: 11px;
   background: var(--ai-teal);
   color: var(--ai-teal-ink);
 }
@@ -461,30 +495,53 @@
   color: var(--ai-stop-ink);
 }
 
-.assistant-foot-line {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 12px;
-  font-size: 11px;
-  line-height: 1.4;
-  color: var(--ai-muted);
+/* One slim line under the box. Its icon opens what is sent to the AI, above the box. */
+.assistant-privacy {
+  position: relative;
 }
 
 .assistant-privacy summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   width: fit-content;
-  font-size: 11px;
+  min-height: 24px;
+  margin-inline: auto;
+  font-weight: 400;
+  border-radius: var(--ai-r-sm);
+  font-size: var(--fs-12);
+  line-height: 1.4;
   color: var(--ai-muted);
   cursor: pointer;
+  list-style: none;
+}
+
+.assistant-privacy summary::-webkit-details-marker {
+  display: none;
 }
 
 .assistant-privacy summary:hover {
   color: var(--ai-ink);
 }
 
-.assistant-privacy .assistant-note {
-  margin-top: 4px;
-  font-size: 11px;
+.assistant-privacy-text {
+  position: absolute;
+  z-index: 2;
+  inset: auto 0 calc(100% + 8px);
+  max-height: 50dvh;
+  overflow: auto;
+  padding: 16px;
+  border: 1px solid var(--ai-field-line);
+  border-radius: 14px;
+  background: var(--ai-panel);
+  box-shadow: var(--shadow-float);
+  font-size: var(--fs-13);
+}
+
+.assistant-privacy-text .assistant-note {
+  margin-top: 6px;
+  font-size: var(--fs-13);
 }
 
 /* ---------- History ---------- */
@@ -721,7 +778,8 @@
 }
 
 /* The box around the text carries the ring instead. */
-.assistant-panel :is(.assistant-compose-box textarea, .assistant-threads-search input):focus-visible {
+.assistant-panel
+  :is(.assistant-compose-box textarea, .assistant-threads-search input):focus-visible {
   outline: none;
   box-shadow: none;
 }
@@ -740,6 +798,7 @@
       .assistant-tool,
       .assistant-send,
       .assistant-chip,
+      .ui-icon-trigger,
       .assistant-thread-open,
       .assistant-thread-delete,
       .assistant-context-remove,
@@ -751,7 +810,7 @@
     min-height: 44px;
   }
 
-  .assistant-send {
+  :is(.assistant-send, .assistant-compose-box .ui-icon-trigger) {
     width: 44px;
     height: 44px;
   }

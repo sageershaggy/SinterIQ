@@ -22,6 +22,8 @@
   --ai-warn: var(--warn-ink);
   --ai-warn-bg: var(--warn-bg);
   --ai-signal: var(--signal);
+  /* The greeting: the signal colour, dark enough to read on a light panel */
+  --ai-gold: #7a5200;
   --ai-danger: var(--bad-ink);
 
   /* Component roles */
@@ -52,6 +54,7 @@
 /* Dark mode keeps text at 4.5:1 and boundaries at 3:1 against the dark panel. */
 [data-theme='dark'] .assistant-panel {
   --ai-ink-2: #c9d3ce;
+  --ai-gold: var(--signal);
   --ai-busy-bg: color-mix(in srgb, var(--ai-teal) 16%, transparent);
   --ai-rest-bg: #26302c;
   --ai-bubble: #26302c;

@@ -9,6 +9,25 @@
   padding: 2px 8px;
 }
 
+/* On a phone the badge shortens, so every top bar button keeps its room. */
+@media (max-width: 760px) {
+  .app-shell .topbar-right {
+    min-width: 0;
+  }
+  .project-ai-header-badge.is-compact {
+    flex: 0 1 auto;
+    min-width: 84px;
+    overflow: hidden;
+  }
+  .project-ai-header-badge.is-compact .badge {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 .project-ai-settings fieldset {
   display: grid;
   gap: 14px;

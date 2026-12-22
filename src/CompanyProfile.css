@@ -587,16 +587,11 @@
     flex: none;
   }
   .main-shell:has(.company-tab-bar) > .ui-utilities {
-    bottom: calc(54px + env(safe-area-inset-bottom, 0px));
-    right: 10px;
-    border-radius: 6px;
-    box-shadow: 0 2px 12px rgb(23 33 30 / 0.14);
-  }
-  .main-shell:has(.company-tab-bar) > .ui-utilities .button {
-    border-radius: 6px;
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+    right: 12px;
   }
   .main-shell:has(.company-tab-bar) .main-content {
-    padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(136px + env(safe-area-inset-bottom, 0px));
   }
   .main-shell:has(.company-tab-bar) .task-dock {
     max-height: min(65dvh, calc(100dvh - 150px));

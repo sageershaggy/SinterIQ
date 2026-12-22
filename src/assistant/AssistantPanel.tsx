@@ -1,6 +1,7 @@
 import { TipButton } from '../ui/InfoTip';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { History, Maximize2, Minimize2, Sparkles, X } from 'lucide-react';
+import { History, Maximize2, Minimize2, Sparkles, SquarePen, X } from 'lucide-react';
+import { actionHelp, type ActionHelpId } from '../../shared/action-help';
 import type { DayBrief } from '../../shared/assistant';
 import { api } from '../api';
 import { Alert, PageHelp, Spinner } from '../ui';
@@ -183,12 +184,14 @@ function PanelDialog({
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [body, setBody] = useState<HTMLElement | null>(null);
   const history = useRef<(() => void) | null>(null);
+  const newChat = useRef<(() => void) | null>(null);
   const bridge = useMemo<PanelBridge>(
-    () => ({ composerSlot: slot, report: setTurn, history }),
+    () => ({ composerSlot: slot, report: setTurn, history, newChat }),
     [slot],
   );
   const waitingCard = useWaitingCard(body);
   const viewedId = viewAs?.id ?? null;
+  const actionTip: ActionHelpId = 'assistant.new_chat';
   const key = requestKey(context, realUser.id, viewedId, null);
   const panel = useRef<HTMLDialogElement>(null);
   const fromChat = useRef<PageContext | null>(null);
@@ -200,6 +203,8 @@ function PanelDialog({
       dialog.close();
       if (narrow.matches) dialog.showModal();
       else dialog.show();
+      // Start on the panel itself, not on the first small button and its tip.
+      dialog.focus({ preventScroll: true });
     }
     show();
     narrow.addEventListener('change', show);
@@ -227,6 +232,7 @@ function PanelDialog({
       ref={panel}
       className={wide ? 'assistant-panel is-wide' : 'assistant-panel'}
       aria-label="Ask IMT"
+      tabIndex={-1}
       onKeyDown={(event) => {
         if (
           !event.currentTarget.matches(':modal') ||
@@ -269,13 +275,44 @@ function PanelDialog({
       <PanelBridgeContext.Provider value={bridge}>
         <header className="assistant-head">
           <div className="assistant-head-row">
-            <Sparkles className="assistant-mark" size={18} aria-hidden="true" />
-            <h2>{viewAs ? `${viewAs.name}'s day` : 'Ask IMT'}</h2>
-            {/* Only a ready chat has a status; locked, off and View as show none. */}
-            {turn && (
-              <PanelStatus state={panelState(turn.busy, turn.live, waitingCard, turn.connection)} />
-            )}
+            <Sparkles className="assistant-mark" size={22} aria-hidden="true" />
+            <div className="assistant-head-title">
+              <div className="assistant-head-line">
+                <h2>{viewAs ? `${viewAs.name}'s day` : 'Ask IMT'}</h2>
+                {/* Only a ready chat has a status; locked, off and View as show none. */}
+                {turn && (
+                  <PanelStatus
+                    state={panelState(turn.busy, turn.live, waitingCard, turn.connection)}
+                  />
+                )}
+              </div>
+              <ContextChip
+                page={page}
+                detached={isDetached}
+                onDetach={
+                  viewAs
+                    ? undefined
+                    : () => {
+                        // Keep the open conversation: this is the same as following a chat link.
+                        fromChat.current = { ...page, company_id: null };
+                        setDetached(page.company_id);
+                      }
+                }
+              />
+            </div>
             <span className="assistant-head-tools">
+              {turn && (
+                <TipButton
+                  tip={actionHelp[actionTip]}
+                  type="button"
+                  className="assistant-icon"
+                  aria-label="New chat"
+                  disabled={!!turn.busy}
+                  onClick={() => newChat.current?.()}
+                >
+                  <SquarePen size={18} aria-hidden="true" />
+                </TipButton>
+              )}
               {turn && (
                 <TipButton
                   tip="Show or hide your earlier conversations in this project."
@@ -286,7 +323,7 @@ function PanelDialog({
                   disabled={!!turn.busy}
                   onClick={() => history.current?.()}
                 >
-                  <History size={16} aria-hidden="true" />
+                  <History size={18} aria-hidden="true" />
                 </TipButton>
               )}
               <TipButton
@@ -301,9 +338,9 @@ function PanelDialog({
                 onClick={() => setWide(!wide)}
               >
                 {wide ? (
-                  <Minimize2 size={16} aria-hidden="true" />
+                  <Minimize2 size={18} aria-hidden="true" />
                 ) : (
-                  <Maximize2 size={16} aria-hidden="true" />
+                  <Maximize2 size={18} aria-hidden="true" />
                 )}
               </TipButton>
               <TipButton
@@ -314,27 +351,15 @@ function PanelDialog({
                 aria-label="Close Ask IMT"
                 onClick={onClose}
               >
-                <X size={16} aria-hidden="true" />
+                <X size={20} aria-hidden="true" />
               </TipButton>
             </span>
           </div>
-          <ContextChip
-            page={page}
-            detached={isDetached}
-            onDetach={
-              viewAs
-                ? undefined
-                : () => {
-                    // Keep the open conversation: this is the same as following a chat link.
-                    fromChat.current = { ...page, company_id: null };
-                    setDetached(page.company_id);
-                  }
-            }
-          />
         </header>
         <div className="assistant-body" ref={setBody}>
           <PageHelp id="assistant" role={viewAs?.role ?? realUser.role} compact />
           <Chat
+            intro={!viewAs && <Greeting name={realUser.name} context={context} />}
             suggested={(ask) => (
               <SuggestedHere key={`${key}:${refresh}`} context={context} ask={ask} />
             )}
@@ -351,7 +376,6 @@ function PanelDialog({
             draft={draft}
             setDraft={setDraft}
           >
-            {!viewAs && <Greeting name={realUser.name} context={context} />}
             {!viewAs && <h2>Start my day</h2>}
             <Brief key={`${key}:${refresh}`} projectId={context.project_id} viewedId={viewedId} />
           </Chat>

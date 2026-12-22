@@ -235,7 +235,7 @@ export const pageHelp = {
       researcher: 'BDAs can manage their own tasks and see teammates’ tasks on company records.',
       sales: 'Sales can manage their own tasks and see teammates’ tasks on company records.',
     },
-    guide: guide('My tasks and the bottom-right utility bar', 'my-tasks-and-the-bottom-right-utility-bar'),
+    guide: guide('My tasks and the Ask IMT button', 'my-tasks-and-the-ask-imt-button'),
   },
   funnels: {
     title: 'Sequences',

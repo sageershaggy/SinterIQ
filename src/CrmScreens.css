@@ -100,18 +100,33 @@
   max-height: 65vh;
   overflow: auto;
 }
+.task-dock-wrap {
+  position: relative;
+}
+.notification-count.is-tasks {
+  background: var(--signal);
+  color: #17211e;
+}
 .task-dock {
   position: absolute;
+  z-index: 110;
   right: 0;
-  bottom: 100%;
+  top: 48px;
   width: min(420px, calc(100vw - 32px));
   max-height: 75dvh;
   overflow: auto;
   background: var(--panel);
   border: 1px solid var(--line);
-  box-shadow: var(--shadow-panel);
-  padding: 12px;
-  border-radius: 6px;
+  box-shadow: var(--shadow-float);
+  padding: 16px;
+  border-radius: 14px;
+}
+@media (max-width: 760px) {
+  .task-dock {
+    position: fixed;
+    right: 16px;
+    top: 65px;
+  }
 }
 .task-dock > .crm-line,
 .scorecard-summary {

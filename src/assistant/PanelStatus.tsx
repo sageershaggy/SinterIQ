@@ -101,6 +101,8 @@ export interface PanelBridge {
   report: (turn: TurnReport | null) => void;
   /** The conversation's own history toggle, kept current on each render. */
   history: { current: (() => void) | null };
+  /** Starts a new chat, kept current on each render. */
+  newChat: { current: (() => void) | null };
 }
 
 export const PanelBridgeContext = createContext<PanelBridge | null>(null);
@@ -113,12 +115,19 @@ export function usePanelBridge() {
  * Tells the panel header what the conversation is doing, or null while chat is not available.
  * A no-op outside the panel.
  */
-export function useReportTurn(turn: TurnReport | null, toggleHistory: () => void) {
+export function useReportTurn(
+  turn: TurnReport | null,
+  toggleHistory: () => void,
+  startNew: () => void,
+) {
   const bridge = usePanelBridge();
   const toggle = useRef(toggleHistory);
   toggle.current = toggleHistory;
+  const fresh = useRef(startNew);
+  fresh.current = startNew;
   const report = bridge?.report;
   const history = bridge?.history;
+  const newChat = bridge?.newChat;
   const key = JSON.stringify(
     turn && [
       turn.busy,
@@ -133,11 +142,13 @@ export function useReportTurn(turn: TurnReport | null, toggleHistory: () => void
     // The key carries everything the header reads from the turn.
   }, [report, key]);
   useEffect(() => {
-    if (!history || !report) return;
+    if (!history || !newChat || !report) return;
     history.current = () => toggle.current();
+    newChat.current = () => fresh.current();
     return () => {
       history.current = null;
+      newChat.current = null;
       report(null);
     };
-  }, [history, report]);
+  }, [history, newChat, report]);
 }

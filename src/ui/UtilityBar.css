@@ -1,16 +1,7 @@
+/* Floats over the page, clear of its edge. It holds the round Ask IMT button. */
 .ui-utilities {
   position: fixed;
   z-index: 16;
-  bottom: 0;
-  right: 16px;
-  display: flex;
-  align-items: center;
-  border-radius: 6px 6px 0 0;
-  background: var(--panel);
-  box-shadow: 0 -2px 12px rgb(23 33 30 / 0.1);
-}
-.ui-utilities .button {
-  border-radius: 6px 6px 0 0;
-  min-height: 32px;
-  font-size: 13px;
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  right: calc(20px + env(safe-area-inset-right, 0px));
 }

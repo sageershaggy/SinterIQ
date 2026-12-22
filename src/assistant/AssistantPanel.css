@@ -4,7 +4,7 @@
   .main-shell:has(> .assistant-panel) {
     --assistant-top: 62px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 440px;
+    grid-template-columns: minmax(0, 1fr) 472px;
     /* Top bar, optional project stripe, then content beside the panel. */
     grid-template-rows: auto auto 1fr;
   }
@@ -15,7 +15,7 @@
 
   /* Wide view: more room for long answers and cards, never more than half the window. */
   .main-shell:has(> .assistant-panel.is-wide) {
-    grid-template-columns: minmax(0, 1fr) clamp(440px, 50vw, 760px);
+    grid-template-columns: minmax(0, 1fr) clamp(472px, 50vw, 760px);
   }
 
   .main-shell:has(> .assistant-panel) > :is(.topbar, .project-stripe) {
@@ -46,15 +46,13 @@
     min-width: 0;
     overflow-x: auto;
   }
-
-  .assistant-panel {
-    position: sticky;
-    inset: var(--assistant-top) auto auto;
-    height: calc(100dvh - var(--assistant-top));
-  }
 }
 
 @media (900px <= width <= 1150px) {
+  .main-shell:has(> .assistant-panel:not(.is-wide)) {
+    grid-template-columns: minmax(0, 1fr) 420px;
+  }
+
   .main-shell:has(> .assistant-panel):has(.topbar .view-as) {
     --assistant-top: 100px;
   }
@@ -64,27 +62,31 @@
   }
 }
 
-.topbar:has(#assistant-toggle) .breadcrumb {
-  min-width: 0;
-  flex-wrap: nowrap;
+/* The round button that opens Ask IMT. */
+.assistant-launcher {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--action);
+  color: var(--action-ink);
+  box-shadow: var(--shadow-float);
 }
 
-.topbar:has(#assistant-toggle) .breadcrumb > :is(strong, button:not(.mobile-menu)) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.assistant-launcher:hover {
+  background: var(--action-hover);
 }
 
-@media (max-width: 600px) {
-  .topbar:has(#assistant-toggle) .breadcrumb > :not(.mobile-menu) {
-    display: none;
-  }
+.assistant-launcher:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 3px;
 }
 
-#assistant-toggle[aria-expanded='true'] {
-  background: var(--action-soft);
-  color: var(--action);
-  border-color: var(--action);
+.assistant-launcher[hidden] {
+  display: none;
 }
 
 .assistant-panel {
@@ -94,9 +96,6 @@
   margin: 0;
   padding: 0;
   border: 0;
-  /* Docked: a single hairline against the page, no shadow. */
-  border-left: 1px solid var(--ai-line);
-  box-shadow: none;
   color: var(--ai-ink);
   background: var(--ai-panel);
   font-family: var(--font-body);
@@ -104,9 +103,27 @@
   overflow-wrap: anywhere;
 }
 
+.assistant-panel:focus {
+  outline: none;
+}
+
 .assistant-panel[open] {
   display: flex;
   flex-direction: column;
+}
+
+/* Docked: a rounded card with the page showing around it. */
+@media (width >= 900px) {
+  .assistant-panel {
+    position: sticky;
+    inset: calc(var(--assistant-top) + 12px) auto auto;
+    width: calc(100% - 16px);
+    height: calc(100dvh - var(--assistant-top) - 28px);
+    margin: 12px 16px 16px 0;
+    border: 1px solid var(--ai-line);
+    border-radius: 20px;
+    box-shadow: var(--shadow-panel);
+  }
 }
 
 /* A narrow window shows the panel as a sheet over the page. */
@@ -127,7 +144,7 @@
     overflow: hidden;
   }
 
-  .assistant-expand {
+  .assistant-icon.assistant-expand {
     display: none;
   }
 }
@@ -187,7 +204,6 @@
   padding: 10px 0;
 }
 
-.assistant-chat,
 .assistant-body > .assistant-note {
   margin-top: 16px;
   padding-top: 16px;
@@ -199,16 +215,11 @@
   gap: 8px;
 }
 
-.assistant-chat h2 {
-  margin-right: auto;
-}
-
 .assistant-chat .text-button {
   min-width: 0;
   text-align: left;
   white-space: normal;
 }
-
 
 .assistant-answer p,
 .assistant-answer :is(ol, ul) {
@@ -482,17 +493,6 @@
 }
 .assistant-draft {
   white-space: pre-wrap;
-}
-.assistant-email {
-  margin-block: 10px;
-}
-.assistant-email summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.assistant-email button {
-  display: block;
-  margin-top: 8px;
 }
 
 .assistant-suggestions {
