@@ -57,6 +57,7 @@ import { focusedCompanyListFilter, installPipelineBoard } from './pipeline-board
 import { salesGuard } from './roles';
 import { applyAssignment, applyShares, assertAssignee } from './assign';
 import { applyAssignmentRulesOnCreate, installAssignmentRules } from './assign-rules';
+import { installDailyShare, runDailyShares } from './daily-share';
 import { findCrossProjectDomains, installDuplicates } from './duplicates';
 import { installCheckOutcomes } from './check-outcomes';
 import { escalateOverdueInquiries, installInboundEscalation } from './inbound-escalation';
@@ -821,6 +822,7 @@ export function createApp(options: {
     getAiModel: (id) => qualificationModelHint(db, secrets, id),
   });
   installScorecard(app, { db, getProject, clock: options.clock });
+  installDailyShare(app, db, clock);
   installAssignmentRules(app, { db, getProject });
   installDuplicates(app, { db, getProject });
   installCheckOutcomes(app, { db, getProject, clock: options.clock });
@@ -4490,6 +4492,15 @@ export function createApp(options: {
       }
     }, 5 * 60_000);
     escalationTimer.unref?.();
+    const shareTimer = setInterval(() => {
+      if (!db.open) return clearInterval(shareTimer);
+      try {
+        runDailyShares(db, clock);
+      } catch {
+        // Retry on the next minute, using the committed totals.
+      }
+    }, 60_000);
+    shareTimer.unref?.();
     const sendLaterTimer = setInterval(() => {
       if (db.open) {
         void sendLater.tick().catch(() => {

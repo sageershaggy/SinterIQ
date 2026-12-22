@@ -685,9 +685,11 @@ export const pageHelp = {
   },
   'assign-rules': {
     title: 'Assignment rules',
-    short: 'Automatically route newly added unassigned companies to the right BDA or pool.',
-    what: 'Rules run from top to bottom for new companies without an owner. The first match can assign someone, share work among BDAs or leave the company unassigned.',
+    short: 'Route incoming companies or share checked companies daily.',
+    what: 'The first matching rule handles incoming companies. Daily share separately splits checked companies that still have no owner, starting at 08:00 workspace time.',
     how: [
+      'For Daily share, choose BDAs, set a total for the whole group and optionally enter a country. Enable it and save.',
+      'Check today’s counts and the next run. Confirm Give out today’s share now to use the same daily limit early.',
       'Click New rule to set matching conditions and choose a specific owner, an even-share BDA group, or Leave unassigned.',
       'Reorder rules so more specific rules run above broader ones—the first matching rule wins.',
       'Use the Test form to verify which rule matches a sample company.',

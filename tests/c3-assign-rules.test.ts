@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { runDailyShares } from '../server/daily-share';
+import { openDatabase } from '../server/database';
 import { currentStage } from '../server/stages';
 import type { Generate } from '../server/ai';
 import type { Role } from '../shared/roles';
@@ -25,9 +27,9 @@ interface Caller {
   call: (method: HttpMethod, url: string, body?: object) => request.Test;
 }
 
-async function createFixture() {
+async function createFixture(clock?: () => number) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c3-assign-rules-'));
-  const instance = createApp({ dataDir: dir, generate: noAi, runJobs: false });
+  const instance = createApp({ dataDir: dir, generate: noAi, runJobs: false, clock });
   const makeCall =
     (agent: ReturnType<typeof request.agent>, csrf: string) =>
     (method: HttpMethod, url: string, body?: object) => {
@@ -677,4 +679,207 @@ test('assignment rules: run on every creation path (manual, extension, import, d
   });
   assert.equal(fallthroughRes.status, 201, fallthroughRes.text);
   assert.equal(fallthroughRes.body.assigned_to, bdaFallback);
+});
+
+async function dailyFixture(t: import('node:test').TestContext) {
+  let ms = Date.parse('2026-12-22T02:29:00Z'); // 07:59 in Kolkata
+  const clock = () => ms;
+  const fx = await createFixture(clock);
+  t.after(() => fx.cleanup());
+  const { db, projectId: id, admin } = fx;
+  const a = await fx.createUser('ada', 'Ada', 'researcher');
+  const b = await fx.createUser('bea', 'Bea', 'researcher');
+  const url = `/projects/${id}/assignment-rules/daily-share`;
+  const settings = { enabled: true, daily_limit: 100, account_ids: [a.id, b.id], country: '' };
+  db.prepare("INSERT OR REPLACE INTO settings VALUES ('workspace_time_zone','Asia/Kolkata')").run();
+  db.prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id IN (?,?)')
+    .run(id, fx.otherProjectId);
+  const insert = db.prepare(`INSERT INTO leads
+    (project_id,name,name_key,country,status,score,latest_run_id,training_version,qualified_revision,created_at,updated_at)
+    VALUES (?,'Co','co','Germany',?,?,1,1,1,'2026-12-22','2026-12-22')`);
+  const add = (score = 90, status = 'QUALIFIED', project = id) =>
+    Number(insert.run(project, status, score).lastInsertRowid);
+  const ledger = () => db.prepare(
+    'SELECT lead_id,account_id FROM daily_share_assignments WHERE project_id=? ORDER BY lead_id',
+  ).all(id) as Array<{ lead_id: number; account_id: number }>;
+  async function save(limit: number, country = '') {
+    const r = await admin.call('put', url, { ...settings, daily_limit: limit, country });
+    assert.equal(r.status, 200, r.text);
+    return r.body;
+  }
+  function tick(minutes = 0) {
+    ms += minutes * 60_000;
+    runDailyShares(db, clock);
+  }
+  return { ...fx, a, b, id, url, settings, add, ledger, save, tick, clock };
+}
+
+test('daily share is off by default, Manager only, validated, confirmed and read-only in View as or archive', async t => {
+  const { admin, createUser, a, url, settings, otherProjectId, id, add, save, tick, ledger } =
+    await dailyFixture(t);
+  const sales = await createUser('salesdaily', 'Sam', 'sales');
+  const outsider = await createUser('outsider', 'Outsider', 'researcher', [otherProjectId]);
+  const initial = await admin.call('get', url);
+  assert.equal(initial.body.settings.enabled, false);
+  assert.equal(initial.body.time_zone, 'Asia/Kolkata');
+  for (const user of [a, sales]) {
+    assert.equal((await user.call('get', url)).status, 403);
+    assert.equal((await user.call('put', url, settings)).status, 403);
+    assert.equal((await user.call('post', url + '/run', { confirm: true })).status, 403);
+  }
+  for (const account_ids of [[], [admin.id], [sales.id], [outsider.id]]) {
+    assert.equal((await admin.call('put', url, { ...settings, account_ids })).status, 400);
+  }
+  for (const daily_limit of [0, 1.5, 1001]) {
+    assert.equal((await admin.call('put', url, { ...settings, daily_limit })).status, 400);
+  }
+  add();
+  tick(1);
+  assert.equal(ledger().length, 0);
+  await save(1000);
+  assert.equal((await admin.call('post', url + '/run', {})).status, 400);
+  assert.equal((await admin.call('post', '/admin/view-as', { account_id: a.id })).status, 200);
+  assert.equal((await admin.call('put', url, settings)).status, 403);
+  assert.equal((await admin.call('post', url + '/run', { confirm: true })).status, 403);
+  await admin.call('delete', '/admin/view-as');
+  assert.equal((await admin.call('post', `/projects/${id}/archive`, {})).status, 200);
+  assert.equal((await admin.call('put', url, settings)).status, 409);
+  assert.equal((await admin.call('post', url + '/run', { confirm: true })).status, 409);
+  tick();
+  assert.equal(ledger().length, 0);
+});
+
+test('daily share uses current Companies verdict, score and id order, New stage, country and project', async t => {
+  const { add, db, id, admin, url, otherProjectId, save, ledger } = await dailyFixture(t);
+  const low = add(68); // older Qualified now counts as Needs review
+  const review = add(99, 'NEEDS_REVIEW');
+  const q1 = add(75);
+  const q2 = add(75);
+  const best = add(88);
+  const human = add(45);
+  db.prepare('UPDATE leads SET reviewed=1 WHERE id=? AND project_id=?').run(human, id);
+  add(49);
+  add(100, 'NOT_A_TARGET');
+  add(100, 'DISQUALIFIED');
+  add(100, 'UNREVIEWED');
+  add(100, 'QUALIFIED', otherProjectId);
+  for (const change of [
+    'revision=2', 'training_version=2', 'latest_run_id=NULL', "archived_at='2026-12-22'",
+    "outreach_hold='NEEDS_REVIEW'", "country='France'", `assigned_to=${admin.id}`,
+  ]) {
+    db.prepare(`UPDATE leads SET ${change} WHERE project_id=? AND id=?`).run(id, add(100));
+  }
+  db.prepare(`INSERT INTO lead_status_events
+    (project_id,lead_id,from_status,to_status,created_by,created_at)
+    VALUES (?,?,'NEW','ASSIGNED','IMT','2026-12-22')`).run(id, add(100));
+  db.prepare('UPDATE projects SET revision=revision+1 WHERE id=?').run(id);
+  assert.deepEqual((await save(1, 'germany')).ready, { qualified: 0, review: 0 });
+  db.prepare('UPDATE projects SET trained_revision=revision WHERE id=?').run(id);
+  const order = [best, q1, q2, human, review, low];
+  for (const [i, lead] of order.entries()) {
+    const data = await save(i + 1, ' germany ');
+    if (!i) assert.deepEqual(data.ready, { qualified: 4, review: 2 });
+    const r = await admin.call('post', url + '/run', { confirm: true });
+    assert.equal(r.status, 200, r.text);
+    assert.equal(r.body.assigned, 1);
+    assert.equal(currentStage(db, id, lead), 'ASSIGNED');
+    assert.equal(ledger().length, i + 1);
+  }
+  assert.deepEqual((await save(100, 'Germany')).ready, { qualified: 0, review: 0 });
+});
+
+test('daily share balances odd top-ups, survives a restart, repeated ticks and settings edits', async t => {
+  const { a, b, db, dir, id, url, admin, add, save, tick, ledger, clock } = await dailyFixture(t);
+  const open = add();
+  db.prepare('UPDATE leads SET assigned_to=? WHERE project_id=? AND id=?').run(a.id, id, open);
+  db.prepare(`INSERT INTO lead_status_events
+    (project_id,lead_id,from_status,to_status,created_by,created_at)
+    VALUES (?,?,'NEW','ASSIGNED','IMT','2026-12-22')`).run(id, open);
+  const first = add();
+  assert.equal((await save(5)).next, 'today');
+  tick();
+  assert.deepEqual(ledger(), []);
+  tick(1);
+  assert.deepEqual(ledger(), [{ lead_id: first, account_id: b.id }]);
+  assert.equal((await admin.call('get', url)).body.next, 'top_up');
+  // Returning a company to New must neither release its slot nor put it back in the share.
+  db.prepare('UPDATE leads SET assigned_to=NULL WHERE project_id=? AND id=?').run(id, first);
+  db.prepare(`INSERT INTO lead_status_events
+    (project_id,lead_id,from_status,to_status,created_by,created_at)
+    VALUES (?,?,'ASSIGNED','NEW','Manager','2026-12-22')`).run(id, first);
+  tick();
+  assert.equal(currentStage(db, id, first), 'NEW');
+  add();
+  add();
+  tick(15);
+  assert.deepEqual(ledger().map(r => r.account_id), [b.id, a.id, b.id]);
+  for (let i = 0; i < 9; i++) add();
+  const run = await admin.call('post', url + '/run', { confirm: true });
+  assert.equal(run.body.assigned, 2);
+  assert.equal(run.body.next, 'tomorrow');
+  assert.deepEqual(run.body.today.map((p: { count: number }) => p.count), [2, 3]);
+  tick();
+  tick();
+  await save(2);
+  tick();
+  assert.equal(ledger().length, 5);
+  await save(5);
+  db.close();
+  const reopened = openDatabase(dir).db;
+  try {
+    runDailyShares(reopened, clock);
+    const count = () => reopened.prepare('SELECT COUNT(*) FROM daily_share_assignments WHERE project_id=?')
+      .pluck().get(id);
+    assert.equal(count(), 5);
+    runDailyShares(reopened, () => clock() + 3 * 86_400_000);
+    assert.equal(count(), 10); // no catch-up for missed days
+  } finally {
+    reopened.close();
+  }
+});
+
+test('daily share skips departed BDAs and warns Managers once across days without anyone eligible', async t => {
+  const { a, b, admin, id, db, save, tick, ledger, add } = await dailyFixture(t);
+  await save(2);
+  db.prepare('DELETE FROM project_members WHERE project_id=? AND account_id=?').run(id, a.id);
+  add();
+  add();
+  add();
+  tick(1);
+  assert.deepEqual(ledger().map(r => r.account_id), [b.id, b.id]);
+  db.prepare('UPDATE accounts SET active=0 WHERE id=?').run(b.id);
+  tick(1440);
+  tick(1440);
+  assert.equal(ledger().length, 2);
+  assert.deepEqual(db.prepare(`SELECT account_id FROM project_notifications
+    WHERE project_id=? AND kind='daily_share_empty'`).pluck().all(id), [admin.id]);
+});
+
+test('daily share rolls back failed batches and shares 100 of 10,000 with one summary per BDA', async t => {
+  const { db, id, add, save, tick, ledger, a, b } = await dailyFixture(t);
+  db.transaction(() => {
+    for (let i = 0; i < 10_000; i++) add();
+  })();
+  assert.equal((await save(100)).ready.qualified, 10_000);
+  db.exec(`CREATE TEMP TRIGGER fail_second BEFORE INSERT ON daily_share_assignments
+    WHEN NEW.account_id=${b.id} BEGIN SELECT RAISE(ABORT,'test rollback'); END`);
+  assert.throws(() => tick(1), /test rollback/);
+  db.exec('DROP TRIGGER fail_second');
+  assert.equal(ledger().length, 0);
+  assert.equal(db.prepare('SELECT COUNT(*) FROM leads WHERE project_id=? AND assigned_to IS NOT NULL')
+    .pluck().get(id), 0);
+  const start = performance.now();
+  tick();
+  const elapsed = performance.now() - start;
+  t.diagnostic(`100 of 10,000 assigned in ${elapsed.toFixed(1)} ms`);
+  assert.ok(elapsed < 3000);
+  assert.equal(ledger().length, 100);
+  assert.deepEqual(db.prepare(`SELECT account_id,title FROM notifications
+    WHERE project_id=? AND kind='assignment' ORDER BY account_id`).all(id),
+    [a.id, b.id].map(account_id => ({ account_id, title: '50 companies were assigned to you.' })));
+  assert.equal(db.prepare(`SELECT COUNT(*) FROM lead_status_events
+    WHERE project_id=? AND to_status='ASSIGNED' AND cause='system'`).pluck().get(id), 100);
+  assert.deepEqual(db.prepare(`SELECT action FROM audit_events WHERE project_id=?
+    AND action IN ('daily_share.saved','leads.assigned') ORDER BY id`).pluck().all(id),
+    ['daily_share.saved', 'leads.assigned']);
 });

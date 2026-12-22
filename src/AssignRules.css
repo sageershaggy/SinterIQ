@@ -143,6 +143,7 @@
 }
 
 .c3-field input[type='text'],
+.c3-field input[type='number'],
 .c3-field select,
 .c3-test-row select {
   height: 32px;

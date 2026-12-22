@@ -793,6 +793,8 @@ function probe(
     },
     'post /assignment-rules/reorder': { rule_ids: [1] },
     'post /assignment-rules/apply': { confirm: true },
+    'put /assignment-rules/daily-share': { enabled: true, daily_limit: 100, account_ids: [2] },
+    'post /assignment-rules/daily-share/run': { confirm: true },
     'post /duplicates/decision': { lead_a_id: id, lead_b_id: 5, decision: 'DIFFERENT' },
     'post /duplicates/merge': { keep_id: id, drop_id: 5, confirm: true },
     'post /website-forms': { campaign_id: 1, name },
@@ -948,6 +950,8 @@ const roleFirst = methods([
   'GET,POST /assignment-rules',
   'DELETE,PUT /assignment-rules/:ruleId',
   'POST /assignment-rules/apply',
+  'GET,PUT /assignment-rules/daily-share',
+  'POST /assignment-rules/daily-share/run',
   'GET /assignment-rules/preview',
   'POST /assignment-rules/reorder',
   'GET /assignment-rules/test',
@@ -1116,6 +1120,7 @@ const missingRecord = methods([
   'GET /website-forms/:formId/snippet',
 ]);
 const prerequisite = methods([
+  'POST /assignment-rules/daily-share/run',
   'POST /lead-library/jobs',
   'POST /api/lead-library/refresh',
   'POST /api/account/calendar/connect',

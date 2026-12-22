@@ -12,6 +12,7 @@ import type { Brand } from '../shared/brands';
 import type { Campaign, ImtLists } from '../shared/campaigns';
 import type { Assignee, Lead } from '../shared/types';
 import { api, json } from './api';
+import { DailyShare } from './DailyShare';
 import { useViewAs } from './ViewAs';
 import { ActionWithTip, Alert, DataTable, PageHeader, Spinner } from './ui';
 import './AssignRules.css';
@@ -397,6 +398,7 @@ export function AssignRules({
         </div>
       )}
 
+      <DailyShare key={projectId} projectId={projectId} readOnly={readOnly} />
       {loading ? (
         <Spinner text="Loading assignment rules…" />
       ) : (
@@ -404,10 +406,7 @@ export function AssignRules({
           <div className="c3-panel">
             {rules.length === 0 ? (
               <div className="c3-empty">
-                <p>
-                  No assignment rules yet. Companies follow the usual assignment flow until you add
-                  one.
-                </p>
+                <p>No rules for incoming companies yet.</p>
               </div>
             ) : (
               <DataTable

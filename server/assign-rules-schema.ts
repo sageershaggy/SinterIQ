@@ -23,5 +23,24 @@ export function installAssignRulesSchema(db: DB): void {
     );
     CREATE INDEX IF NOT EXISTS assignment_rules_project
       ON assignment_rules(project_id, position, id);
+
+    CREATE TABLE IF NOT EXISTS daily_shares (
+      project_id INTEGER PRIMARY KEY REFERENCES projects(id),
+      enabled INTEGER NOT NULL DEFAULT 0,
+      daily_limit INTEGER NOT NULL CHECK(daily_limit BETWEEN 1 AND 1000),
+      account_ids_json TEXT NOT NULL,
+      country TEXT NOT NULL DEFAULT '',
+      notified_empty INTEGER NOT NULL DEFAULT 0
+    );
+    -- Keep the original recipient and count even if ownership changes or the lead is removed.
+    CREATE TABLE IF NOT EXISTS daily_share_assignments (
+      project_id INTEGER NOT NULL REFERENCES projects(id),
+      day TEXT NOT NULL,
+      lead_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      PRIMARY KEY(project_id, lead_id)
+    );
+    CREATE INDEX IF NOT EXISTS daily_share_totals
+      ON daily_share_assignments(project_id, day, account_id);
   `);
 }
