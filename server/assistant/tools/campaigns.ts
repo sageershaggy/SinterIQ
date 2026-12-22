@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { listProjectCampaigns } from '../../campaigns';
+import { readLanes } from '../../workspace-lists';
 import { textMask } from '../projections';
 import { offset, page, read, type ReadArea } from './read';
 
@@ -8,9 +9,9 @@ export const campaigns: ReadArea = {
   summary: 'Read project campaigns.',
   actions: {
     list_campaigns: read(
-      'List IDs, names, statuses and company counts. Optional offset to continue.',
+      'List IDs, names, statuses and company counts, with the workspace lanes for a Manager. Optional offset to continue.',
       z.strictObject({ offset }),
-      ({ db, project }, { offset = 0 }) => {
+      ({ db, project, user }, { offset = 0 }) => {
         const { clean } = textMask(db);
         return page(
           'campaigns',
@@ -20,6 +21,8 @@ export const campaigns: ReadArea = {
             entity: { kind: 'campaign', id, label: clean(name).slice(0, 120) },
             item: { id, name: clean(name).slice(0, 120), status, leads, qualified, interested },
           }),
+          // Only a Manager can create a campaign, and it must sit in one of these lanes.
+          user.role === 'admin' ? { workspace_lanes: readLanes(db).map(clean) } : {},
         );
       },
     ),

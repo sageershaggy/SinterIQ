@@ -990,7 +990,7 @@ const tools = {
     ['admin', 'researcher'],
   ),
   propose_sequence_draft: tool(
-    'Create a draft only. Start with email, then wait at least one day per step. Give email writing briefs, never recipient details. To change timing supply based_on_sequence_id and the requested timing. For a numbered step change the server preserves all other steps. Copies retain existing content.',
+    'Create a draft only. Start with email, then wait at least one day per step. wait_days counts from the step before, so use each number the person gives as it is. Give email writing briefs, never recipient details. To change timing supply based_on_sequence_id and the requested timing. For a numbered step change the server preserves all other steps. Copies retain existing content.',
     sequenceDraftSchema,
     (ctx, args) => {
       if (args.based_on_sequence_id) {

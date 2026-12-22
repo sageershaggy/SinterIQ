@@ -145,6 +145,9 @@ test('read areas share the HTTP row queries and return only the allowed fields',
         assert.doesNotMatch(JSON.stringify(output), /private|@|snippet|subject|title|notes|body/i);
         assert.equal(output.plan, undefined);
         const data = JSON.parse(output.content);
+        // Only a Manager creates campaigns, so only a Manager sees the lanes to choose from.
+        if (name === 'campaigns' && allowed)
+          assert.equal(Array.isArray(data.workspace_lanes), user.role === 'admin', user.role);
         if (!allowed) {
           assert.deepEqual(data, { error: 'Tool not allowed.' });
           assert.deepEqual(output.links, []);
