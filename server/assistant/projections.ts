@@ -24,6 +24,10 @@ export interface SafeCompany {
   brand: string | null;
   next_step: string;
   person_decision: { outcome: string; reason: string } | null;
+  /** How many people at the company have an email saved (primary contact included). Never the addresses. */
+  contacts_with_email: number;
+  /** Whether the company's own general email is saved. Never the address. */
+  company_email_saved: boolean;
   check: null | {
     recommendation: string;
     score: number | null;
@@ -376,6 +380,17 @@ export function safeCompany(
     person_decision: decision
       ? { outcome: decision.outcome, reason: clean(decision.reason) }
       : null,
+    // Yes/no facts only, so "no recipient" errors can be explained without any address.
+    contacts_with_email:
+      (db
+        .prepare(
+          `SELECT COUNT(*) FROM lead_contacts WHERE project_id=? AND lead_id=? AND trim(email)<>''
+             AND lower(trim(email))<>lower(trim(?))`,
+        )
+        .pluck()
+        .get(project.id, lead.id, lead.contact_email ?? '') as number) +
+      (lead.contact_email?.trim() ? 1 : 0),
+    company_email_saved: !!lead.company_email?.trim(),
     check,
   };
 }
