@@ -1170,6 +1170,9 @@ test('review: approval is refused when the contact changed after the preview the
   const preview = async () =>
     (await fx.bda('post', email + '/preview', doc).expect(200)).body.recipient_details as string;
   const seen = await preview();
+  const shown = (await fx.bda('post', email + '/preview', doc).expect(200)).body;
+  assert.equal(shown.subject, 'Question for Nadia Haddad');
+  assert.equal(shown.preview_line, 'For Nadia');
   assert.match(seen, /^[a-f0-9]{64}$/);
   fx.db.prepare("UPDATE lead_contacts SET name='Anna Haddad' WHERE project_id=? AND lead_id=? AND id=?")
     .run(fx.proj.id, lead.id, doc.contact_id);

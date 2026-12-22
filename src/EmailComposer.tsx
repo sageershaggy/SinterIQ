@@ -361,6 +361,7 @@ export function EmailComposer({
     [guardProblems, setGuardProblems] = useState<FirstEmailProblem[]>([]),
     [previewPending, setPreviewPending] = useState(false),
     [seenRecipient, setSeenRecipient] = useState(''),
+    [shownLines, setShownLines] = useState({ subject: '', preview: '' }),
     [previewRound, setPreviewRound] = useState(0);
   const [picked, setPicked] = useState<{ id: number; campaigns: CampaignOption[] | null } | null>(null);
   const [device, setDevice] = useState<Device>('desktop');
@@ -606,6 +607,8 @@ export function EmailComposer({
         word_count: number;
         guard_problems: FirstEmailProblem[];
         recipient_details: string;
+        subject: string;
+        preview_line: string;
       }>(base + '/email/preview', {
         method: 'POST',
         body: json({
@@ -617,6 +620,7 @@ export function EmailComposer({
           if (cancelled) return;
           setPreview(result.html);
           setSeenRecipient(result.recipient_details);
+          setShownLines({ subject: result.subject, preview: result.preview_line });
           setWarnings(result.warnings || []);
           setMissing(result.missing_merge_fields || []);
           setEmailRules(result.first_email_rules);
@@ -627,6 +631,9 @@ export function EmailComposer({
         })
         .catch((e) => {
           if (!cancelled) {
+            // An old preview may show details that have changed; without one, Send stays off.
+            setPreview('');
+            setShownLines({ subject: '', preview: '' });
             setImageRecipient('');
             setError((e as Error).message);
           }
@@ -1549,6 +1556,18 @@ export function EmailComposer({
                 ))}
               </ul>
             </div>
+          )}
+          {shownLines.subject && (
+            <p className="ai-subject">
+              <small>Subject</small>
+              {shownLines.subject}
+            </p>
+          )}
+          {shownLines.preview && (
+            <p className="ai-subject">
+              <small>Inbox preview</small>
+              {shownLines.preview}
+            </p>
           )}
           <div className={'preview-frame ' + device}>
             {/* Sandboxed with no allow-scripts: the preview renders, it never executes. */}

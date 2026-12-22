@@ -1059,7 +1059,7 @@ export function executeMerge(
           cId,
         );
         db.prepare(
-          `UPDATE email_drafts SET document_json=json_set(document_json,'$.contact_id',?)
+          `UPDATE email_drafts SET document_json=json_set(document_json,'$.contact_id',CAST(? AS INTEGER))
            WHERE project_id=? AND json_extract(document_json,'$.contact_id')=?`,
         ).run(existingId, project.id, cId);
         for (const ref of contactFkRefs) {
