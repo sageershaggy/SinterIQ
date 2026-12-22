@@ -9,6 +9,7 @@ import path from 'node:path';
 import request from 'supertest';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app';
+import { defaultSendLaterSlot } from '../shared/send-later';
 import { RecipientRejected, type Send } from '../server/email';
 import type { ReceivedMail } from '../server/imap';
 import type { Lead, Project, TrainingSnapshot } from '../shared/types';
@@ -188,6 +189,9 @@ async function fixture() {
     get worker() {
       return instance.funnels;
     },
+    get sendLater() {
+      return instance.sendLater;
+    },
     set beforeDeliver(hook: (() => void) | null) {
       beforeDeliver = hook;
     },
@@ -322,6 +326,33 @@ async function fixture() {
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+for (const later of [false, true]) {
+  test(`review: a sequence from a ${later ? 'scheduled' : 'direct'} email follows the selected person`, async (t) => {
+    const f = await fixture();
+    t.after(f.dispose);
+    const lead = await f.lead('team@pumps.example', { country: 'Germany' });
+    const contact = f.contact(lead, 'Nadia Buyer', 'Director', lead.contact_email);
+    const funnel = await f.funnel();
+    await f.activate(funnel);
+    const url = `${f.base}/leads/${lead.id}`;
+    const due = defaultSendLaterSlot(Date.now(), 'Germany').scheduled_for;
+    await f.req('post', url + (later ? '/email/schedule' : '/email'), {
+      to: lead.contact_email, contact_id: contact, funnel_id: funnel.id,
+      subject: 'Hello {{contact_first_name}}', body: 'Could we speak about your pumps?',
+      ...(later ? { scheduled_for: due } : {}),
+    }).expect(201);
+    if (later) await f.sendLater.tick(due);
+    assert.equal(f.messages[0].subject, 'Hello Nadia');
+    const [row] = f.rows(lead.id);
+    assert.equal(row.contact_id, contact);
+    await f.worker.tick(row.next_send_at);
+    assert.equal(f.messages[1].subject, 'Following up, Nadia');
+    assert.match(f.messages[1].text, /as Director/);
+    await f.req('delete', url + '/contacts/' + contact).expect(200);
+    assert.equal(f.row(lead.id, contact).stop_cause, 'CONTACT_ERASED');
+  });
 }
 
 test('a researched contact joins a running campaign and is mailed with their own merge fields', async () => {
@@ -883,7 +914,9 @@ test('rank, two working hours across a DST weekend, and the per-company cap', as
         lead_ids: [lead.id],
         contact_ids,
       });
-    assert.equal((await add(ids)).status, 400);
+    const tooMany = await add(ids);
+    assert.equal(tooMany.status, 400);
+    assert.match(tooMany.body.error, /3 people per company/);
     assert.equal((await add(ids.slice(0, 2))).body.enrolled, 2);
     assert.equal((await add(ids.slice(2))).status, 409);
     const rows = f.rows(lead.id);

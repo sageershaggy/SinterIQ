@@ -772,8 +772,29 @@ test('social searches match the handle against company or domain and resolve leg
   assert.deepEqual(urls(), ['https://instagram.com/copperworks', 'https://www.facebook.com/987654321012345']);
 });
 
+test('a contact\'s facebook.com/people profile is neither suggested nor capturable for the company', async () => {
+  const ws = await setupWorkspace({ generate: makeEchoAi() });
+  try {
+    const project = await ws.createProject('People Project');
+    const lead = await ws.createLead(project.id, { name: 'Harbor Cranes', website: 'https://harbor.example/' });
+    const person = 'https://www.facebook.com/people/Alex-Smith/100012345678901/';
+    ws.db.prepare(`INSERT INTO lead_contacts
+      (project_id, lead_id, name, name_key, role_category, profile_url, source_url, evidence, created_at, created_by)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`)
+      .run(project.id, lead.id, 'Alex Smith', 'alex smith', 'management', person, 'https://harbor.example/team', 'Team page', now(), 'Test');
+    assert.ok(!missingProfilesForLead(ws.db, project.id, lead.id).some((m) => m.url.includes('/people/')));
+    await ws.admin
+      .post(`/api/projects/${project.id}/leads/${lead.id}/dna/capture`)
+      .set(ws.adminHeaders)
+      .send({ url: person, title: 'Alex Smith', text: 'Alex Smith profile page text for a person.' })
+      .expect(400);
+  } finally {
+    ws.cleanup();
+  }
+});
+
 test('3. LinkedIn/Facebook URLs on a company are never fetched and stay in missing until captured', async (t) => {
-  const page = 'https://www.facebook.com/people/Rooftop-Power/123456789012345/';
+  const page = 'https://www.facebook.com/people/Social-Co/123456789012345/';
   const site = await startFakeSite({
     'social.example/': htmlPage(
       'Social Co',
@@ -844,7 +865,7 @@ test('3. LinkedIn/Facebook URLs on a company are never fetched and stay in missi
   await ws.admin
     .post(`/api/projects/${project.id}/leads/${lead.id}/dna/capture`)
     .set(ws.adminHeaders)
-    .send({ url: page, title: 'Rooftop Power', text: 'Social Co supplies rooftop solar equipment across Southern Europe.' })
+    .send({ url: page, title: 'Social Co', text: 'Social Co supplies rooftop solar equipment across Southern Europe.' })
     .expect(201);
   assert.deepEqual(missingProfilesForLead(ws.db, project.id, lead.id), []);
 

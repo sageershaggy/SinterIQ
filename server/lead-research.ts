@@ -1175,7 +1175,7 @@ export function createLeadResearch(deps: {
           project.id,
           lead.id,
         );
-        eraseScheduledContact(db, project.id, lead.id, existing.email);
+        eraseScheduledContact(db, project.id, lead.id, existing.email, contactId);
         stopContactSequences(db, project.id, lead.id, [contactId]);
         audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
       })();
@@ -1205,7 +1205,7 @@ export function createLeadResearch(deps: {
         const result = db
           .prepare('DELETE FROM lead_contacts WHERE project_id=? AND lead_id=?')
           .run(project.id, lead.id);
-        for (const row of rows) eraseScheduledContact(db, project.id, lead.id, row.email);
+        for (const row of rows) eraseScheduledContact(db, project.id, lead.id, row.email, row.id);
         stopContactSequences(db, project.id, lead.id, ids);
         audit(
           db,

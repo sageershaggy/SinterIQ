@@ -74,6 +74,29 @@ export function ContactPicker({
   }, [base, contacts]);
   const people = rankedContacts(contacts ?? loaded);
   if (!people.length) return null;
+  if (people.length === 1 && !selected.length) {
+    const person = people[0];
+    return (
+      <label>
+        Company contacts <InfoTip id="company.email_contacts" />
+        <select
+          value=""
+          disabled={disabled}
+          onChange={(event) => {
+            if (Number(event.target.value) === person.id) onChange([person]);
+          }}
+        >
+          <option value="" disabled>
+            Choose a contact
+          </option>
+          <option value={person.id}>
+            {person.name} · {person.email.trim()}
+          </option>
+        </select>
+        <small>{seniority(person).reason}</small>
+      </label>
+    );
+  }
   return (
     <fieldset className="form-stack" disabled={disabled}>
       <legend>

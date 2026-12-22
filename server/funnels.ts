@@ -1253,17 +1253,20 @@ export function createFunnels(options: {
     followups: string[] | undefined,
     config: SmtpConfig,
     sender: string,
+    contactId: number | null,
     scheduledStart?: number,
-    contactId?: number | null,
     scheduledId = 0,
   ) {
     const start = scheduledStart ?? clock();
     const funnel = getFunnel(project.id, funnelId);
-    const reason = blockedReason(project, leadId, funnel, contactId ?? undefined, scheduledId);
-    if (reason) throw new HttpError(409, reason);
-    const lead = contactId
-      ? contactTarget(project, leadId, contactId).person
-      : eligible(project, leadId);
+    let lead: Lead;
+    if (contactId !== null) {
+      lead = contactCanJoin(project, leadId, funnel, contactId, scheduledId).person;
+    } else {
+      const reason = blockedReason(project, leadId, funnel, undefined, scheduledId);
+      if (reason) throw new HttpError(409, reason);
+      lead = eligible(project, leadId);
+    }
     const recipient = recipientKey(lead.contact_email);
     if (recipientKey(to) !== recipient)
       throw new HttpError(
@@ -1315,13 +1318,7 @@ export function createFunnels(options: {
         previous = time;
       }
     }
-    return {
-      funnel,
-      lead,
-      recipient,
-      contactId,
-      schedule: [null, ...times] as Array<number | null>,
-    };
+    return { funnel, lead, recipient, contactId, schedule: [null, ...times] as Array<number | null> };
   }
   /** Enrolls the lead with its first message already sent and its follow-ups scheduled. */
   function startCampaign(
@@ -1344,7 +1341,7 @@ export function createFunnels(options: {
         project.id,
         plan.funnel.id,
         plan.lead.id,
-        plan.contactId ?? null,
+        plan.contactId,
         plan.recipient,
         plan.lead.revision,
         project.active_version,
@@ -2014,7 +2011,8 @@ export function createFunnels(options: {
           lead_ids: z.array(z.number().int().positive()).min(1).max(100),
           /** One of the lead's researched contacts, mailed instead of its primary contact. */
           contact_id: z.number().int().positive().optional(),
-          contact_ids: z.array(z.number().int().positive()).min(1).max(3, contactLimit).optional(),
+          contact_ids: z.array(z.number().int().positive()).min(1)
+            .refine((ids) => ids.length <= 3, contactLimit).optional(),
         })
         .strict()
         .refine(
@@ -2491,9 +2489,10 @@ export function createFunnels(options: {
     ).get({
       project: job.project_id, lead: job.lead_id, recipient: job.recipient, contact: job.contact_id,
     });
-    return multiple
-      ? contactDeliverySlot(db, job.project_id, job.lead_id, job.recipient, time, country)
-      : time;
+    return contactDeliverySlot(
+      db, job.project_id, job.lead_id, job.recipient, time, recipientZone(country),
+      multiple ? 'scheduled' : 'individual',
+    );
   }
 
   async function tick(time = clock()) {
@@ -2708,7 +2707,7 @@ export function createFunnels(options: {
               // which counts toward the three-email limit and would falsely block the 3rd send.
               const { lead: current } = verify();
               const nowMs = Math.max(time, clock());
-              const slot = deliverySlot(job, nowMs, current.country);
+              const slot = deliverySlot({ ...job, recipient: sendTo }, nowMs, current.country);
               if (slot > nowMs) throw new DeliveryHold('Waiting for the next contact slot.', slot);
               const again = compose(step, current, config, config.from_name, 'check');
               if (stepRecipient(again, job.recipient) !== sendTo)

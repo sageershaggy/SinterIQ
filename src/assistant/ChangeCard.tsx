@@ -5,6 +5,7 @@ import { datedCallOutcomes } from '../../shared/calls';
 import { textToHtml } from '../../shared/email-html';
 import { ActionWithTip, Alert, Modal } from '../ui';
 import { api, ApiError, json } from '../api';
+import { isActionExpiry } from './actionExpiry';
 const EmailComposer = lazy(async () => ({
   default: (await import('../EmailComposer')).EmailComposer,
 }));
@@ -12,7 +13,7 @@ const VideoEmailComposer = lazy(async () => ({
   default: (await import('../EmailComposer')).VideoEmailComposer,
 }));
 import { UndoButton } from './UndoButton';
-import type { Action } from './ActionCard';
+import type { Action, CardProps } from './ActionCard';
 
 export function composerDraft(request: { subject: string; body: string; reply_id?: number }) {
   return {
@@ -22,8 +23,7 @@ export function composerDraft(request: { subject: string; body: string; reply_id
   };
 }
 
-type Props = { action: Action; base: string; onChanged: () => void };
-export function ChangeCard({ action, base, onChanged }: Props) {
+export function ChangeCard({ action, base, onChanged, onAction }: CardProps) {
   const [saved, setSaved] = useState<Action>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -51,6 +51,7 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         { method: 'POST', body: json(fields) },
       );
       setSaved(result);
+      onAction?.(result);
       if (result.status === 'undone') onChanged();
       if (result.status === 'done') {
         if (r.kind !== 'draft') onChanged();
@@ -60,6 +61,12 @@ export function ChangeCard({ action, base, onChanged }: Props) {
         }
       }
     } catch (e) {
+      if (isActionExpiry(e)) {
+        const expired: Action = { ...current, status: 'expired' };
+        setSaved(expired);
+        onAction?.(expired);
+        return;
+      }
       if (verb === 'undo' && e instanceof ApiError && [403, 404, 409].includes(e.status))
         setUndoBlocked(true);
       setError((e as Error).message);

@@ -59,6 +59,7 @@ export interface CampaignSuggestion {
 export interface EmailDraftDocument {
   reply_to_message_id?: number;
   contacts?: { id: number; email: string }[];
+  contact_id?: number;
   to: string;
   subject: string;
   preview_text: string;
@@ -84,6 +85,7 @@ export function composerMessage(
   const { to, subject, preview_text, html, reply_to_message_id } = draft;
   return {
     to,
+    contact_id: draft.contact_id,
     subject,
     preview_text,
     html,

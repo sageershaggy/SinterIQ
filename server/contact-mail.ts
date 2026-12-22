@@ -1,63 +1,39 @@
 import type { DB } from './database';
-import type { Lead } from '../shared/types';
+import { emailRecipient } from './email-recipient';
 import { z } from 'zod';
 import { contactLimit } from '../shared/contact-rank';
 import { HttpError, requiredText } from './validation';
-import { nextContactSlot, nextWorkingSlot, recipientZone } from '../shared/send-later';
+import { nextContactSlot, nextWorkingSlot } from '../shared/send-later';
 
 export const recipients = z
   .array(z.object({ id: z.number().int().positive(), email: requiredText(200) }).strict())
   .min(1)
-  .max(3, contactLimit);
+  .refine((people) => people.length <= 3, contactLimit);
 
-export function validateRecipients(
+export function messageRecipients(
   db: DB,
-  projectId: number,
-  leadId: number,
+  lead: Parameters<typeof emailRecipient>[1],
   message: Pick<
     import('../shared/email').EmailDraftDocument,
-    'to' | 'contacts' | 'reply_to_message_id'
+    'to' | 'contacts' | 'contact_id' | 'reply_to_message_id'
   >,
 ) {
-  if (!message.contacts) return;
-  if (message.reply_to_message_id)
-    throw new HttpError(400, 'Replies can only go to the original sender.');
+  if (!message.contacts) return [emailRecipient(db, lead, message.to, message.contact_id)];
+  if (message.contact_id || message.reply_to_message_id)
+    throw new HttpError(400, 'Choose a single recipient for a reply or a list for a new message.');
   const addresses = message.contacts.map((c) => c.email.trim().toLowerCase());
   if (
     addresses[0] !== message.to.trim().toLowerCase() ||
     new Set(addresses).size !== addresses.length
   )
     throw new HttpError(400, 'Choose distinct recipients and keep the first address in To.');
-  const saved = db.prepare(
-    'SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND id=? AND lower(trim(email))=?',
-  );
-  for (const [index, person] of message.contacts.entries()) {
-    if (!saved.get(projectId, leadId, person.id, addresses[index]))
+  try {
+    return message.contacts.map(({ id, email }) => emailRecipient(db, lead, email, id));
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 400)
       throw new HttpError(409, 'A selected contact changed. Choose the recipients again.');
+    throw error;
   }
-}
-
-export function forRecipient(db: DB, lead: Lead, email: string, contactId?: number | null): Lead {
-  const address = email.trim().toLowerCase();
-  if (!contactId && (!address || lead.contact_email.trim().toLowerCase() === address)) return lead;
-  const person = db
-    .prepare(
-      'SELECT name,role,email,phone FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=? AND (? IS NULL OR id=?) ORDER BY id LIMIT 1',
-    )
-    .get(lead.project_id, lead.id, address, contactId ?? null, contactId ?? null) as
-    Pick<import('../shared/research').LeadContact, 'name' | 'role' | 'email' | 'phone'> | undefined;
-  if (!person) {
-    if (contactId)
-      throw new HttpError(409, 'A selected contact changed. Choose the recipients again.');
-    return lead;
-  }
-  return {
-    ...lead,
-    contact_name: person.name,
-    contact_role: person.role,
-    contact_email: person.email,
-    contact_phone: person.phone,
-  };
 }
 
 // Recheck the delivery ledger when a queue wakes late or a mailbox resumes.
@@ -67,14 +43,30 @@ export function contactDeliverySlot(
   leadId: number,
   recipient: string,
   time: number,
-  country: string,
+  zone: string,
+  mode: 'scheduled' | 'individual',
 ) {
+  // A lone manual send or sequence should ignore superseded and erased addresses.
+  // Scheduled groups keep their full spacing even if a previous contact disappears.
   const { last } = db
     .prepare(
-      `SELECT max(started_at) AS last FROM email_deliveries
-    WHERE project_id=? AND lead_id=? AND recipient<>? AND status IN ('SENT','SENDING','UNKNOWN')`,
+      `SELECT max(d.started_at) AS last FROM email_deliveries d
+       WHERE d.project_id=? AND d.lead_id=? AND d.recipient<>?
+         AND d.status IN ('SENT','SENDING','UNKNOWN')
+         AND (? OR EXISTS (
+           SELECT 1 FROM lead_contacts c WHERE c.project_id=d.project_id AND c.lead_id=d.lead_id
+             AND lower(trim(c.email))=d.recipient
+         ) OR EXISTS (
+           SELECT 1 FROM leads l WHERE l.project_id=d.project_id AND l.id=d.lead_id
+             AND lower(trim(l.contact_email))=d.recipient
+         ))`,
     )
-    .get(projectId, leadId, recipient) as { last: number | null };
-  const zone = recipientZone(country);
-  return nextWorkingSlot(last === null ? time : Math.max(time, nextContactSlot(last, zone)), zone);
+    .get(projectId, leadId, recipient, Number(mode === 'scheduled')) as { last: number | null };
+  // An individual manual send can still go immediately when there is no other
+  // recipient to space it from. A scheduled group always observes opening hours.
+  if (last !== null) {
+    const earliest = nextContactSlot(last, zone);
+    if (time < earliest) return earliest;
+  }
+  return mode === 'scheduled' ? nextWorkingSlot(time, zone) : time;
 }
