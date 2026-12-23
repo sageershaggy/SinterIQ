@@ -289,6 +289,7 @@ async function runRoute(
   // Quota and reserve are measured for agy only; the Codex bridge reports its own refusals.
   if (agy) checkReserve(readQuota(db), reserve);
   const sandbox = isSandboxGuidesOrigin(process.env.INNOVISTA_ORIGIN);
+  options.onPhase?.('waiting');
   const ticket = await bridgeRequest(
     '/imt/lease',
     sandbox ? 40000 : 130000,
@@ -311,6 +312,7 @@ async function runRoute(
     // The bridge allows a run 180 s, plus up to 50 s before and 50 s after it to clean up and
     // recheck sign-in and quota. Giving up sooner would hide a timeout that Codex can take over.
     attempt.phase = 'run';
+    options.onPhase?.('running');
     // Video work runs on agy's Orchestrator, which the bridge allows 720 s.
     const wait = agy && job.op === 'video' ? 840000 : 300000;
     reply = await bridgeRequest('/imt/run', wait, payload, ctx, undefined, route, metadata);

@@ -179,6 +179,8 @@ export interface GenerateOptions {
   answerSchema?: Record<string, unknown>;
   /** Which of the bridge's models does this, when not the usual one for `op`. */
   bridgeOp?: DispatchOp;
+  /** A bridge call first waits for a free slot, then runs. Told again when another engine takes over. */
+  onPhase?: (phase: 'waiting' | 'running') => void;
   onUsage?: (usage: {
     input_tokens: number;
     output_tokens: number;

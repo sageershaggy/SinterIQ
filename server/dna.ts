@@ -1,3 +1,4 @@
+import { checkProgress } from './check-progress';
 import { actualModel, contextOf, withDispatch } from './ai-dispatch';
 import { requireQualificationPrice, reserveCompanyCheck } from './qualification-limits';
 import { projectConfig } from './ai-task-config';
@@ -700,14 +701,18 @@ export async function runDna(
       leadId,
       actor: user.name,
     });
+    const progress = checkProgress(db);
+    progress.step(leadId, 'answering');
     const rawResult = await generate(options.config, dnaSystemPrompt, promptInput, {
       op: 'dna',
+      onPhase: progress.phase(leadId, 'answering'),
       onUsage: (usage) => {
         inputTokens = (inputTokens ?? 0) + usage.input_tokens;
         outputTokens = (outputTokens ?? 0) + usage.output_tokens;
       },
     });
 
+    progress.step(leadId, 'saving');
     const parsed = aiAnswerSchema.safeParse(rawResult);
     if (!parsed.success) {
       throw new HttpError(502, 'The AI returned an incomplete DNA analysis. No result was saved.');
@@ -950,79 +955,84 @@ export function createDnaRunner(deps: DnaRouteDeps) {
         'Only the person who owns this company, or an administrator, can run a DNA check.',
       );
     }
-    return deps.single('dna:' + lead.id, async () => {
-      running.set(lead.id, new Date().toISOString());
-      try {
-        const config = projectConfig(db, secrets, 'dna', project.id, 'dna');
-        if (forQualification) {
-          requireQualificationPrice(
-            db,
-            projectConfig(db, secrets, 'qualification', project.id, 'qualification'),
-          );
-          reserveCompanyCheck(db, user);
-        }
-        const collectOpts: CollectSourcesOptions = {
-          fetchWebsite: deps.fetchWebsite,
-          fetchText: deps.fetchText,
-          robotsRequest: deps.robotsRequest,
-          ...(deps.findWebsite
-            ? {
-                findWebsite: async (currentLead) => {
-                  await withDispatch(contextOf(config)!, () =>
-                    deps.findWebsite!(project, currentLead, user.name),
-                  );
-                },
-              }
-            : {}),
-        };
-        if (forQualification && project.active_version) {
-          const version = db
-            .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')
-            .get(project.id, project.active_version) as { snapshot_json: string };
-          collectOpts.terms = ruleTerms(
-            (JSON.parse(version.snapshot_json) as TrainingSnapshot).rubric.criteria,
-          );
-        }
-        const brandCheck = startBrandCheck(db, project.id, lead.id);
-        const collected = await collectSources(db, project.id, lead.id, collectOpts);
-        const offline = deps.fetchWebsite && deps.fetchWebsite !== fetchWebsite;
-        const [run] = await Promise.all([
-          runDna(db, project.id, lead.id, user, { generate: deps.generate, config }),
-          refreshCompanyBrand(
-            db,
-            project.id,
-            lead.id,
-            deps.brandRequest ?? (offline ? async () => null : guardedBrandRequest()),
-            brandCheck,
-          ),
-        ]);
-        // The check may have just found the website, or the company may have been deleted meanwhile.
-        const checked = db
-          .prepare('SELECT * FROM leads WHERE project_id=? AND id=?')
-          .get(project.id, lead.id) as Lead | undefined;
-        if (!checked)
-          throw new HttpError(404, 'This company was deleted while it was being checked.');
-        let brand: LeadDnaResponse['brand'] = null;
+    return checkProgress(db).during(lead.id, forQualification, () =>
+      deps.single('dna:' + lead.id, async () => {
+        running.set(lead.id, new Date().toISOString());
         try {
-          brand = companyBrand(db, checked);
-        } catch {
-          // The answers are saved. The look of the site is an extra.
+          const config = projectConfig(db, secrets, 'dna', project.id, 'dna');
+          if (forQualification) {
+            requireQualificationPrice(
+              db,
+              projectConfig(db, secrets, 'qualification', project.id, 'qualification'),
+            );
+            reserveCompanyCheck(db, user);
+          }
+          const collectOpts: CollectSourcesOptions = {
+            fetchWebsite: deps.fetchWebsite,
+            fetchText: deps.fetchText,
+            robotsRequest: deps.robotsRequest,
+            onPages: (read, total) => checkProgress(db).pages(lead.id, read, total),
+            ...(deps.findWebsite
+              ? {
+                  findWebsite: async (currentLead) => {
+                    await withDispatch(contextOf(config)!, () =>
+                      deps.findWebsite!(project, currentLead, user.name),
+                    );
+                  },
+                }
+              : {}),
+          };
+          if (forQualification && project.active_version) {
+            const version = db
+              .prepare(
+                'SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?',
+              )
+              .get(project.id, project.active_version) as { snapshot_json: string };
+            collectOpts.terms = ruleTerms(
+              (JSON.parse(version.snapshot_json) as TrainingSnapshot).rubric.criteria,
+            );
+          }
+          const brandCheck = startBrandCheck(db, project.id, lead.id);
+          const collected = await collectSources(db, project.id, lead.id, collectOpts);
+          const offline = deps.fetchWebsite && deps.fetchWebsite !== fetchWebsite;
+          const [run] = await Promise.all([
+            runDna(db, project.id, lead.id, user, { generate: deps.generate, config }),
+            refreshCompanyBrand(
+              db,
+              project.id,
+              lead.id,
+              deps.brandRequest ?? (offline ? async () => null : guardedBrandRequest()),
+              brandCheck,
+            ),
+          ]);
+          // The check may have just found the website, or the company may have been deleted meanwhile.
+          const checked = db
+            .prepare('SELECT * FROM leads WHERE project_id=? AND id=?')
+            .get(project.id, lead.id) as Lead | undefined;
+          if (!checked)
+            throw new HttpError(404, 'This company was deleted while it was being checked.');
+          let brand: LeadDnaResponse['brand'] = null;
+          try {
+            brand = companyBrand(db, checked);
+          } catch {
+            // The answers are saved. The look of the site is an extra.
+          }
+          return {
+            run,
+            brand,
+            ...(forQualification ? { crawl: collected } : {}),
+            missing: missingProfilesForLead(db, project.id, lead.id),
+            source_counts: sourceCountsForLead(db, project.id, lead.id),
+            collected: {
+              website_pages: collected.website_pages,
+              internal_sources: collected.internal_sources,
+            },
+          };
+        } finally {
+          running.delete(lead.id);
         }
-        return {
-          run,
-          brand,
-          ...(forQualification ? { crawl: collected } : {}),
-          missing: missingProfilesForLead(db, project.id, lead.id),
-          source_counts: sourceCountsForLead(db, project.id, lead.id),
-          collected: {
-            website_pages: collected.website_pages,
-            internal_sources: collected.internal_sources,
-          },
-        };
-      } finally {
-        running.delete(lead.id);
-      }
-    });
+      }),
+    );
   }
   return Object.assign(runLeadDna, {
     runningSince: (leadId: number) => running.get(leadId) ?? null,
@@ -1245,6 +1255,13 @@ export function installDnaRoutes(app: Express, deps: DnaRouteDeps) {
       brand: companyBrand(db, lead),
       ...buildDna(db, project, lead),
     });
+  });
+
+  // Read every few seconds while a check runs, so it answers from memory.
+  app.get('/api/projects/:projectId/leads/:leadId/dna/progress', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const lead = getLead(db, project, positiveId(req.params.leadId));
+    res.json({ progress: checkProgress(db).get(lead.id) });
   });
 
   const logoPath = '/api/projects/:projectId/leads/:leadId/dna/logo';

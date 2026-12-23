@@ -179,6 +179,7 @@ import { installCrm } from './crm';
 import { companyActivityRows } from './company-activity';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, runRecommendation, installCheckDecision } from './check-decision';
+import { checkProgress } from './check-progress';
 import { installIntakeRoutes, latestIntakeByLead, recordIntake } from './intake';
 import { hasWhatsAppConsentsForContact, installWhatsAppRoutes } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
@@ -3010,6 +3011,8 @@ export function createApp(options: {
       }
       const stageKey = 'lead:' + before.id;
       markStage(stageKey, 'research');
+      const progress = checkProgress(db);
+      progress.step(before.id, 'research');
       const researched = await withDeadline(
         options.researchDeadlineMs ?? 5 * 60_000,
         async () => ({
@@ -3232,7 +3235,10 @@ export function createApp(options: {
       for (const post of posts)
         evidence.push({ ...post.evidence, id: 'E' + (evidence.length + 1) });
       markStage(stageKey, 'AI qualification');
-      const qualified = await qualify(config, snapshot, lead, evidence, meteredGenerate, {
+      progress.step(before.id, 'scoring');
+      const onPhase = progress.phase(before.id, 'scoring');
+      const scored: Generate = (c, system, input, o) => meteredGenerate(c, system, input, { ...o, onPhase });
+      const qualified = await qualify(config, snapshot, lead, evidence, scored, {
         research: found.context,
         origin: found.origin,
         // A website on record that could not be read is a blocker, not a low score.

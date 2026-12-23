@@ -1,0 +1,50 @@
+.check-progress {
+  display: grid;
+  gap: 8px;
+  max-width: 620px;
+}
+.check-progress-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.check-progress-line strong {
+  font-weight: 600;
+}
+.check-progress-line small,
+.check-progress-time,
+.check-progress > p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.check-progress-line small {
+  margin-left: 6px;
+}
+.check-progress-time {
+  font-variant-numeric: tabular-nums;
+}
+.check-progress > p {
+  margin: 0;
+}
+.check-progress-bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--accent);
+}
+.check-progress-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand);
+  transition: width 1s linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  .check-progress-bar > i {
+    transition: none;
+  }
+}

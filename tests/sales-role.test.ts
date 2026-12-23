@@ -1207,6 +1207,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'GET /leads/:leadId/dna',
       'GET /leads/:leadId/dna/logo',
       'GET /leads/:leadId/dna/sources',
+      'GET /leads/:leadId/dna/progress',
       'GET /leads/:leadId/audit',
       'POST /leads/:leadId/audit',
       'GET /leads/:leadId/video',

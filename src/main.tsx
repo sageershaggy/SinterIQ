@@ -15,6 +15,7 @@ import { ExtensionCapture } from './ExtensionCapture';
 import { initTheme } from './theme';
 import { applyPalette, initAppearance } from './palette';
 import './index.css';
+import './CheckProgress.css';
 import './CalmLayout.css';
 
 initTheme();

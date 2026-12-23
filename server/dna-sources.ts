@@ -614,6 +614,7 @@ export interface CollectSourcesOptions {
   robotsRequest?: RobotsRequestFn;
   /** Optional website-discovery hook when the lead has no website yet (server/enrich.ts). */
   findWebsite?: (lead: Lead) => Promise<void>;
+  onPages?: (read: number, total: number) => void;
 }
 
 export interface CollectSourcesResult {
@@ -760,6 +761,7 @@ export async function collectSources(
             ? { db, projectId, leadId, terms: options.terms, limit: Math.min(crawlLimit + 4, limits.pageLimit - 1) }
             : undefined,
           isAllowed: guarded.isAllowed,
+          onPages: options.onPages,
         });
         notes.push(...reading.notes);
         attemptedUrls.push(validStart.href, ...(reading.pages[0]?.attemptedUrls ?? []));

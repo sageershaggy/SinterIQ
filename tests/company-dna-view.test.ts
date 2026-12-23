@@ -108,7 +108,7 @@ test('1. No run: gate card shows; BDA owner and Manager see "Run the DNA check";
   assert.ok(!otherBdaHtml.includes('Run the DNA check'));
 
   const runningHtml = renderDna({ data, canRun: true, running: true });
-  assert.ok(runningHtml.includes('Reading the website and saved pages…'));
+  assert.ok(runningHtml.includes('Checking…'));
   assert.ok(!runningHtml.includes('Run the DNA check'));
 });
 

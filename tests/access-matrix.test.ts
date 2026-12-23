@@ -925,6 +925,7 @@ const salesAccess = methods([
   'GET /leads/:leadId/dna',
   'GET /leads/:leadId/dna/changes',
   'GET /leads/:leadId/dna/logo',
+  'GET /leads/:leadId/dna/progress',
   'GET /leads/:leadId/dna/sources',
   'GET /leads/:leadId/handoff',
   'GET /leads/:leadId/image',

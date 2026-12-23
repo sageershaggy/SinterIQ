@@ -1,5 +1,5 @@
 import { TipButton } from './ui/InfoTip';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { ArrowUpRight, FileText, RefreshCw, X } from 'lucide-react';
 import {
   DNA_NOT_FOUND,
@@ -16,6 +16,7 @@ import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json, safeHref } from './api';
 import { ActionWithTip, Alert, Drawer, Spinner } from './ui';
 import { CompanyBrand } from './CompanyBrand';
+import { CheckProgressBar, stoppedAt, useCheckProgress } from './CheckProgress';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -200,8 +201,6 @@ export function DnaSourcesDrawer({
 
 const lostCheck =
   'The last DNA check stopped before it finished, so nothing was saved. Run it again.';
-const runningNote =
-  'This takes about 2 minutes. You can leave this page, and the answers will be saved here.';
 
 /** What became of the check that began at `since`: a newer saved run means it finished. */
 export function dnaCheckState(since: string, fresh: LeadDnaResponse): 'running' | 'saved' | 'lost' {
@@ -216,6 +215,8 @@ export interface CompanyDnaViewProps {
   onJumpCheck?: () => void;
   canRun: boolean;
   running?: boolean;
+  /** The bar shown while a check runs. */
+  progress?: ReactNode;
   readOnly?: boolean;
   readOnlyTip?: string;
   error?: string;
@@ -243,6 +244,7 @@ export function CompanyDnaView({
   onJumpCheck,
   canRun,
   running = false,
+  progress,
   readOnly = false,
   readOnlyTip = VIEW_AS_READ_ONLY_TIP,
   error = '',
@@ -325,7 +327,7 @@ export function CompanyDnaView({
             the DNA questions with quotes.
           </p>
           {error && <Alert>{error}</Alert>}
-          {running && <p className="muted">{runningNote}</p>}
+          {progress}
           {canRun && (
             <div className="dna-gate-actions">
               <ActionWithTip id="company.dna_run">
@@ -337,7 +339,7 @@ export function CompanyDnaView({
                   onClick={onRun}
                 >
                   {running ? (
-                    <Spinner text="Reading the website and saved pages…" />
+                    <Spinner text="Checking…" />
                   ) : (
                     'Run the DNA check'
                   )}
@@ -388,7 +390,7 @@ export function CompanyDnaView({
               onClick={onRun}
             >
               {running ? (
-                <Spinner text="Reading the website and saved pages…" />
+                <Spinner text="Checking…" />
               ) : (
                 <>
                   <RefreshCw size={14} aria-hidden="true" />
@@ -399,7 +401,7 @@ export function CompanyDnaView({
           </ActionWithTip>
         )}
       </div>
-      {running && <p className="muted">{runningNote}</p>}
+      {progress}
 
       {error && <Alert>{error}</Alert>}
 
@@ -534,6 +536,7 @@ export function CompanyDna({
 
   // The check goes on when this page is left or reloaded, so follow it to its end.
   const since = data?.running_since ?? null;
+  const check = useCheckProgress(base, running || Boolean(since));
   useEffect(() => {
     if (!since || running) return;
     let cancelled = false;
@@ -545,7 +548,7 @@ export function CompanyDna({
           if (state === 'running') return;
           setData(fresh);
           setSources(null);
-          if (state === 'lost') setError(lostCheck);
+          if (state === 'lost') setError(stoppedAt(check.last.current, lostCheck));
           else {
             notify?.('Company DNA updated for ' + lead.name + '.');
             onChanged?.();
@@ -620,7 +623,7 @@ export function CompanyDna({
       const fresh = await api<LeadDnaResponse>(base + '/dna').catch(() => null);
       if (fresh) setData(fresh);
       if (!fresh || !(fresh.running_since || (fresh.run?.id ?? 0) > (data?.run?.id ?? 0)))
-        setError((e as Error).message);
+        setError(stoppedAt(check.last.current, (e as Error).message));
     } finally {
       setRunning(false);
     }
@@ -669,6 +672,17 @@ export function CompanyDna({
       onJumpCheck={onJumpCheck}
       canRun={canRun}
       running={running || Boolean(since)}
+      progress={
+        // A company check shows its own bar, so one is enough on the page.
+        check.progress &&
+        (check.progress.qualify ? (
+          <p className="muted">
+            This is part of the company check. The answers will be saved here.
+          </p>
+        ) : (
+          <CheckProgressBar progress={check.progress} />
+        ))
+      }
       readOnly={readOnly}
       readOnlyTip={readOnlyTip}
       error={error}

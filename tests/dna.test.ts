@@ -2782,6 +2782,8 @@ test('A DNA check that is still running says so to anyone who opens the company'
   const gate = new Promise<void>((resolve) => (answer = resolve));
   const echo = makeEchoAi();
   const generate: Generate = async (...args) => {
+    // The search for a website comes first and asks the AI too.
+    if (args[3].op !== 'dna') return echo(...args);
     asked();
     await gate;
     return echo(...args);
@@ -2797,9 +2799,14 @@ test('A DNA check that is still running says so to anyone who opens the company'
   const during = (await ws.admin.get(url).expect(200)).body;
   assert.equal(during.run, null);
   assert.ok(Date.parse(during.running_since));
+  const progress = async () => (await ws.admin.get(url + '/progress').expect(200)).body.progress;
+  const step = await progress();
+  assert.equal(step.step, 'answering');
+  assert.equal(step.qualify, false);
   answer();
   assert.equal((await check).status, 200);
   const after = (await ws.admin.get(url).expect(200)).body;
   assert.equal(after.running_since, null);
+  assert.equal(await progress(), null);
   assert.ok(after.run.created_at >= during.running_since);
 });

@@ -1,6 +1,6 @@
 import { needsAssignment } from '../shared/flow';
 import { TipButton } from './ui/InfoTip';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { GuidedDecision } from './GuidedDecision';
 import { Lock } from 'lucide-react';
 import { defaultQualifyThreshold } from '../shared/qualify';
@@ -8,6 +8,8 @@ import { defaultStage, type Stage } from '../shared/stages';
 import { type Lead, type Run, type User } from '../shared/types';
 import { api, json } from './api';
 import { AssignDialog } from './AssignDialog';
+import { CheckProgressBar, stoppedAt, useCheckProgress } from './CheckProgress';
+import type { CheckProgress } from '../shared/check-progress';
 import { NotFitDialog } from './NotFitDialog';
 import { ActionWithTip, Alert, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
@@ -38,7 +40,33 @@ export function CheckCompany({
   notify: (text: string) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [checking, setChecking] = useState(false);
+  const [asked, setAsked] = useState(false);
+  // A check goes on when its page is left or reloaded, so one that is already running is followed.
+  const [found, setFound] = useState(false);
+  const checking = asked || found;
+  const check = useCheckProgress(base, checking);
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | undefined;
+    const look = (following: boolean) =>
+      api<{ progress: CheckProgress | null }>(base + '/dna/progress')
+        .then(({ progress }) => {
+          if (cancelled) return;
+          const going = Boolean(progress?.qualify);
+          setFound(going);
+          if (going) timer = window.setTimeout(() => void look(true), 5000);
+          else if (following) onChanged();
+        })
+        // The server may be restarting. The next look will tell.
+        .catch(() => {
+          if (!cancelled && following) timer = window.setTimeout(() => void look(true), 5000);
+        });
+    void look(false);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [base]);
   const [taking, setTaking] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [notFitOpen, setNotFitOpen] = useState(false);
@@ -80,7 +108,7 @@ export function CheckCompany({
       onTraining();
       return;
     }
-    setChecking(true);
+    setAsked(true);
     setError('');
     try {
       const { result } = await api<{ result: Run['result'] }>(base + '/check', {
@@ -90,9 +118,9 @@ export function CheckCompany({
       notify(lead.name + ' scored ' + result.score);
       onChanged();
     } catch (e) {
-      setError((e as Error).message);
+      setError(stoppedAt(check.last.current, (e as Error).message));
     } finally {
-      setChecking(false);
+      setAsked(false);
     }
   }
 
@@ -123,6 +151,7 @@ export function CheckCompany({
         and what to offer, and gives a score out of 100.
       </p>
       {error && <Alert>{error}</Alert>}
+      {check.progress && <CheckProgressBar progress={check.progress} />}
       {!isSales && (
         <div className="check-actions">
           {!hasOwner ? (
@@ -161,7 +190,7 @@ export function CheckCompany({
                 onClick={() => void runCheck()}
               >
                 {checking ? (
-                  <Spinner text="Checking the website, job posts and news…" />
+                  <Spinner text="Checking…" />
                 ) : (
                   'Check the company'
                 )}

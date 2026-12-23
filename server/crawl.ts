@@ -421,6 +421,8 @@ export async function readSite(
     contactOnly?: boolean;
     /** Optional reuse of stored DNA website pages younger than 7 days (default off). */
     reuseStored?: ReuseStoredPagesOptions;
+    /** Told after the home page and after each page tried. */
+    onPages?: (read: number, total: number) => void;
   } = {},
 ): Promise<SiteReading> {
   const reading: SiteReading = { pages: [], failures: [], notes: [] };
@@ -474,6 +476,8 @@ export async function readSite(
   reading.pages[0].attemptedUrls = plan.map(item => item.url);
   reading.pages[0].failedUrls = reading.failures;
   const results: Array<CrawledPage | null> = plan.map(() => null);
+  let tried = 1;
+  options.onPages?.(tried, plan.length + 1);
   await readAll(
     plan.map((item, index) => ({ ...item, index })),
     async (item) => {
@@ -490,6 +494,8 @@ export async function readSite(
         results[item.index] = { page, category: item.category as CrawlCategory | 'other' };
       } catch {
         reading.failures.push(item.url);
+      } finally {
+        options.onPages?.(++tried, plan.length + 1);
       }
     },
   );
