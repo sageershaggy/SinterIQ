@@ -339,8 +339,7 @@ export default function Settings({
             <table className="team-table">
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th>Email</th>
+                  <th>Name and email</th>
                   <th>Role</th>
                   <th>Status</th>
                   <th>Projects</th>
@@ -376,15 +375,9 @@ export default function Settings({
                             {account.username !== account.email && (
                               <small className="table-subtext">@{account.username}</small>
                             )}
+                            <small className="table-subtext">{account.email || 'No email'}</small>
                           </div>
                         </div>
-                      </td>
-                      <td>
-                        {account.email ? (
-                          account.email
-                        ) : (
-                          <span className="muted">No email</span>
-                        )}
                       </td>
                       <td>{roleLabels[account.role]}</td>
                       <td>

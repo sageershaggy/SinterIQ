@@ -4204,6 +4204,12 @@ th:last-child {
 .team-table {
   min-width: 780px;
 }
+.team-table :is(td, th):last-child {
+  width: 36%;
+}
+.team-table .team-member-cell .table-subtext {
+  overflow-wrap: anywhere;
+}
 .team-table td:first-child,
 .team-table th:first-child {
   padding-left: var(--ui-cell-x);
@@ -4230,11 +4236,15 @@ th:last-child {
 .team-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 6px 14px;
   align-items: center;
 }
 .team-actions .text-button {
-  font-size: 11px;
+  font-size: 12px;
+}
+.team-actions select {
+  width: auto;
+  min-width: 110px;
 }
 .text-button.danger {
   color: var(--danger);

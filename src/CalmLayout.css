@@ -154,9 +154,15 @@
   flex-wrap: nowrap;
   min-width: 0;
 }
+/* A long label may wrap, but only a word too long for its line is broken. `anywhere` would let a
+   table squeeze its action column to one letter. */
 .main-content .ui-action-tip > :first-child {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+}
+.main-content :is(td, th) .ui-action-tip > .text-button {
+  min-width: max-content;
+  white-space: nowrap;
 }
 .main-content .ui-action-tip > .button {
   white-space: normal;
