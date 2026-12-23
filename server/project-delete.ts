@@ -190,6 +190,8 @@ export function installProjectDeletion(
         409,
         'A message from this project is being sent right now. Wait a minute for it to finish, then delete the project.',
       );
+    if (db.prepare('SELECT 1 FROM bulk_import_runs WHERE project_id=? AND finished_at IS NULL').get(project.id))
+      throw new HttpError(409, 'Stop the bulk imports in this project before deleting it.');
     if (options.mailboxSyncing?.(project.id))
       throw new HttpError(
         409,

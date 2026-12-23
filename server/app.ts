@@ -48,6 +48,7 @@ import { installCalendar, integrationRequest, type IntegrationRequest } from './
 import { installSlack } from './slack';
 import { createContactFinder } from './contact-finder';
 import { resolveContactSearch } from './contact-resolution';
+import { installBulkImports } from './bulk-import';
 import { installLeadLibrarySettings } from './lead-library-settings';
 import type { DriveTransport } from './lead-library-drive';
 import { installExtensionStatus } from './extension-status';
@@ -729,7 +730,7 @@ export function createApp(options: {
     if (row.archived_at) throw new HttpError(409, 'This project is archived. Restore it first.');
     next();
   });
-  installLeadLibrarySettings(
+  const library = installLeadLibrarySettings(
     app,
     db,
     secrets,
@@ -3487,6 +3488,7 @@ export function createApp(options: {
     resolveProjectAi: (id) => resolveProjectAi(db, secrets, 'qualification', id, 'qualification'),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,
+    clock,
     haltPollMs: options.haltPollMs,
     stopGraceMs: options.stopGraceMs,
     workerPollMs: options.workerPollMs,
@@ -3494,6 +3496,7 @@ export function createApp(options: {
     workerPauseMs: options.workerPauseMs,
   });
   qualificationJobs.install(app);
+  const bulkImports = installBulkImports(app, db, clock, library, qualificationJobs, options.runJobs !== false);
   installAiWorkers(app, { db, load: qualificationJobs.workerLoad, limit: expensiveLimit, pollMs: options.workerPollMs });
   const googlePlacesSearch: GooglePlacesSearchFn = tracePlaces(
     options.googlePlacesSearch ?? searchGooglePlaces,
@@ -4572,6 +4575,7 @@ export function createApp(options: {
     mailbox,
     qualificationJobs,
     introVideos,
+    bulkImports,
     contactFinder,
     signalPulls,
     dnaRefresh,

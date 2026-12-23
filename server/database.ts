@@ -81,6 +81,7 @@ import { installWebsiteFormsSchema } from './website-forms-schema';
 import { installInboundEscalationSchema } from './inbound-escalation-schema';
 import { installCalendarSchema } from './calendar-sync-schema';
 import { installSlackSchema } from './slack-schema';
+import { installBulkImportSchema } from './bulk-import-schema';
 import { installLeadLibrarySchema } from './lead-library-schema';
 import { installExtensionStatusSchema } from './extension-status';
 import { installTemplateLibrarySchema } from './template-library-schema';
@@ -328,6 +329,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installCalendarSchema(db);
     installSlackSchema(db);
     installLeadLibrarySchema(db);
+    installBulkImportSchema(db);
     installExtensionStatusSchema(db);
     installTemplateLibrarySchema(db);
     installSendLaterSchema(db);

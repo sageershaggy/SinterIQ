@@ -24,9 +24,21 @@ export function videoLook(brand?: Pick<CompanyBrand, 'colours'> | null) {
   const accent = colours.find((c) => contrast(c, ink) >= 3) ?? '#93b4cb';
   return { ink, accent, on_accent: contrast(paper, accent) >= 4.5 ? paper : '#000000', paper };
 }
+// Like the worker manager: a private file in the data folder, so a release needs no new secret.
+export const videoServiceFile = 'video-service.json';
+function savedConfig(): { url?: string; token?: string } {
+  try {
+    const folder = path.resolve(process.env.INNOVISTA_DATA_DIR || 'data');
+    const { url, token } = JSON.parse(fs.readFileSync(path.join(folder, videoServiceFile), 'utf8'));
+    return typeof url === 'string' && typeof token === 'string' ? { url, token } : {};
+  } catch {
+    return {};
+  }
+}
 export function renderConfig() {
-  const url = process.env.IMT_VIDEO_URL?.replace(/\/+$/, ''),
-    token = process.env.IMT_VIDEO_TOKEN?.trim();
+  const saved = process.env.IMT_VIDEO_URL ? {} : savedConfig();
+  const url = (process.env.IMT_VIDEO_URL || saved.url)?.replace(/\/+$/, ''),
+    token = (process.env.IMT_VIDEO_URL ? process.env.IMT_VIDEO_TOKEN : saved.token)?.trim();
   if (!url || !token || !/^https?:\/\//i.test(url))
     throw new HttpError(503, 'Video making is not set up on this server');
   return { url, token };

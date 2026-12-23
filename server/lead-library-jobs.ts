@@ -10,7 +10,7 @@ import { adminOnly } from './auth';
 import { audit, type DB, type Secrets } from './database';
 import { LibraryError, type LibraryDrive } from './lead-library-drive';
 import { findRequest, planFiles, runFind } from './lead-library-find';
-import { canReach, getProject } from './lead-query';
+import { canReach, getProject, projectForWork } from './lead-query';
 import { activeStarter, addRequest, finishAdd, runAdd, selectCandidates } from './lead-library-add';
 import { allowance, cap, capKey, checkChoices, overlapReader } from './lead-library-policy';
 import { HttpError, positiveId } from './validation';
@@ -95,7 +95,7 @@ function readJob(db: DB, project: number, id: number) {
       `SELECT id,started_by,status,target,include_overlaps,files_read,scanned,matched,
     already_in_project,deleted_before,in_other_projects,blocked_contacts,added,skipped,ambiguous,
     failed,fresh,overlaps,last_error,started_at,updated_at,ready_at,finished_at
-    FROM lead_library_jobs WHERE project_id=? AND id=?`,
+    FROM lead_library_jobs WHERE project_id=? AND id=? AND bulk_run_id IS NULL`,
     )
     .get(project, id) as
     | { id: number; started_by: number; status: string; target: number; include_overlaps: number }
@@ -179,8 +179,16 @@ function result(
 export function sweepLibraryJobs(db: DB, now: number, startup = false) {
   const stamp = new Date(now).toISOString();
   if (startup) {
+    // A bulk Find can be replayed from the last committed cursor. A bulk Add
+    // already has an atomic chunk checkpoint, so keep its candidates.
+    db.prepare(
+      `UPDATE lead_library_jobs SET status='CANCELLED',updated_at=?,finished_at=?
+      WHERE bulk_run_id IS NOT NULL AND status='FINDING'`,
+    ).run(stamp, stamp);
     const interrupted = db
-      .prepare("SELECT project_id,id FROM lead_library_jobs WHERE status='ADDING'")
+      .prepare(
+        "SELECT project_id,id FROM lead_library_jobs WHERE status='ADDING' AND bulk_run_id IS NULL",
+      )
       .all() as { project_id: number; id: number }[];
     for (const job of interrupted)
       finishAdd(
@@ -198,8 +206,75 @@ export function sweepLibraryJobs(db: DB, now: number, startup = false) {
   }
   db.prepare(
     `UPDATE lead_library_jobs SET status='EXPIRED',updated_at=?,finished_at=?
-    WHERE status='READY' AND ready_at<=?`,
+    WHERE status='READY' AND bulk_run_id IS NULL AND ready_at<=?`,
   ).run(stamp, stamp, new Date(now - 24 * hour).toISOString());
+}
+
+export function reserveSearch(
+  db: DB,
+  clock: () => number,
+  connect: () => LibraryDrive,
+  project: number,
+  user: User,
+  body: unknown,
+) {
+  const starter = { id: user.id, role: user.role };
+  const filters = findRequest.parse(body);
+  checkChoices(db, projectForWork(db, project, user), user, filters);
+  const { remaining } = allowance(db, user, clock());
+  if (remaining === 0) throw new HttpError(409, 'No Lead Library allowance left today.');
+  filters.target = Math.min(filters.target, remaining ?? filters.target);
+  const drive = connect();
+  const countries = planFiles(db, filters);
+  const stamp = new Date(clock()).toISOString();
+  const created = db
+    .prepare(
+      `INSERT INTO lead_library_jobs
+      (project_id,started_by,status,filters_json,target,include_overlaps,started_at,updated_at)
+      VALUES(?,?,'FINDING',?,?,?,?,?) ON CONFLICT DO NOTHING`,
+    )
+    .run(
+      project,
+      starter.id,
+      JSON.stringify(filters),
+      filters.target,
+      Number(filters.include_overlaps),
+      stamp,
+      stamp,
+    );
+  if (!created.changes)
+    throw new HttpError(409, 'You or this project already have an active Lead Library job.');
+  const id = Number(created.lastInsertRowid);
+
+  return {
+    id,
+    run(signal: AbortSignal) {
+      return runFind(db, drive, clock, signal, id, project, starter, filters, countries).catch(
+        (error) => {
+          if (!db.open) return;
+          const message =
+            error instanceof LibraryError
+              ? error.message
+              : 'The Lead Library search failed. Try again.';
+          const end = new Date(clock()).toISOString();
+          db.prepare(
+            `UPDATE lead_library_jobs SET status='FAILED',last_error=?,updated_at=?,finished_at=?
+          WHERE project_id=? AND id=? AND status='FINDING'`,
+          ).run(message, end, end, project, id);
+        },
+      );
+    },
+  };
+}
+
+export function claimAdd(db: DB, project: number, id: number, include: boolean, now: number) {
+  const claim = db
+    .prepare(
+      `UPDATE lead_library_jobs SET status='ADDING',include_overlaps=?,updated_at=?
+      WHERE project_id=? AND id=? AND status='READY'`,
+    )
+    .run(Number(include), new Date(now).toISOString(), project, id);
+  if (!claim.changes) throw new HttpError(409, 'This search is not ready to add.');
 }
 
 export function installLibraryJobs(
@@ -254,7 +329,7 @@ export function installLibraryJobs(
       .prepare(
         `SELECT j.project_id,j.id FROM lead_library_jobs j
       JOIN projects p ON p.id=j.project_id WHERE j.started_by=? AND p.archived_at IS NULL
-      AND j.status IN ('FINDING','READY','ADDING')`,
+      AND j.bulk_run_id IS NULL AND j.status IN ('FINDING','READY','ADDING')`,
       )
       .get(req.user.id) as { project_id: number; id: number } | undefined;
     if (!active || !canReach(db, req.user, active.project_id)) return res.json(null);
@@ -273,50 +348,11 @@ export function installLibraryJobs(
   });
   app.post(jobs, limit, (req, res) => {
     const project = positiveId(req.params.projectId);
-    const starter = { id: req.user.id, role: req.user.role };
-    const filters = findRequest.parse(req.body);
-    checkChoices(db, getProject(db, project, req.user), req.user, filters);
-    const { remaining } = allowance(db, req.user, clock());
-    if (remaining === 0) throw new HttpError(409, 'No Lead Library allowance left today.');
-    filters.target = Math.min(filters.target, remaining ?? filters.target);
-    const drive = connect();
-    const countries = planFiles(db, filters);
-    const stamp = new Date(clock()).toISOString();
-    const created = db
-      .prepare(
-        `INSERT INTO lead_library_jobs
-      (project_id,started_by,status,filters_json,target,include_overlaps,started_at,updated_at)
-      VALUES(?,?,'FINDING',?,?,?,?,?) ON CONFLICT DO NOTHING`,
-      )
-      .run(
-        project,
-        starter.id,
-        JSON.stringify(filters),
-        filters.target,
-        Number(filters.include_overlaps),
-        stamp,
-        stamp,
-      );
-    if (!created.changes)
-      throw new HttpError(409, 'You or this project already have an active Lead Library job.');
-    const id = Number(created.lastInsertRowid);
+    const { id, run } = reserveSearch(db, clock, connect, project, req.user, req.body);
     const controller = new AbortController();
     running.set(id, controller);
     res.status(202).json(readJob(db, project, id));
-    void runFind(db, drive, clock, controller.signal, id, project, starter, filters, countries)
-      .catch((error) => {
-        if (!db.open) return;
-        const message =
-          error instanceof LibraryError
-            ? error.message
-            : 'The Lead Library search failed. Try again.';
-        const end = new Date(clock()).toISOString();
-        db.prepare(
-          `UPDATE lead_library_jobs SET status='FAILED',last_error=?,updated_at=?,finished_at=?
-          WHERE project_id=? AND id=? AND status='FINDING'`,
-        ).run(message, end, end, project, id);
-      })
-      .finally(() => running.delete(id));
+    void run(controller.signal).finally(() => running.delete(id));
   });
   app.get(jobs + '/:id', (req, res) => {
     res.json(
@@ -351,13 +387,7 @@ export function installLibraryJobs(
     const input = approval(project, id, req.user, req.body);
     const now = clock();
     sweepLibraryJobs(db, now);
-    const claim = db
-      .prepare(
-        `UPDATE lead_library_jobs SET status='ADDING',include_overlaps=?,updated_at=?
-      WHERE project_id=? AND id=? AND status='READY'`,
-      )
-      .run(Number(input.include_overlaps), new Date(now).toISOString(), project, id);
-    if (!claim.changes) throw new HttpError(409, 'This search is not ready to add.');
+    claimAdd(db, project, id, input.include_overlaps, now);
     res.status(202).json(readJob(db, project, id));
     void runAdd(db, clock, project, id, input, req.user);
   });

@@ -42,11 +42,9 @@ export function applyAssignment(
   const targetAccount = accountId !== null ? assertAssignee(db, project, accountId) : null;
   const found = db
     .prepare(
-      'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (' +
-        ids.map(() => '?').join(',') +
-        ')',
+      'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (SELECT value FROM json_each(?))',
     )
-    .all(project.id, ...ids) as Array<{ id: number; name: string; assigned_to: number | null }>;
+    .all(project.id, JSON.stringify(ids)) as Array<{ id: number; name: string; assigned_to: number | null }>;
   if (opts?.requireAll && found.length !== ids.length)
     throw new HttpError(409, 'A company changed during assignment. Try again.');
   if (found.length > 0 && user.role !== 'admin') {

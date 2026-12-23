@@ -55,7 +55,7 @@ function line(id: number, extra: Record<string, string> = {}) {
 }
 const first = header.join(',') + '\r\n';
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, overrides: Partial<Parameters<typeof createApp>[0]> = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'imt-find-'));
   const files = new Map<string, Buffer>();
   const calls: { id: string; range?: string; signal?: AbortSignal; deadline?: number }[] = [];
@@ -123,8 +123,14 @@ async function fixture(t: TestContext) {
       };
     },
   };
-  const options = { dataDir, runJobs: false, driveTransport, clock: () => Date.parse(date) };
-  const { app, db, secrets } = createApp(options);
+  const options = {
+    dataDir,
+    runJobs: false,
+    driveTransport,
+    clock: () => Date.parse(date),
+    ...overrides,
+  };
+  const { app, db, secrets, bulkImports, qualificationJobs } = createApp(options);
   t.after(() => {
     if (db.open) db.close();
     rmSync(dataDir, { recursive: true, force: true });
@@ -244,6 +250,9 @@ async function fixture(t: TestContext) {
   }
   return {
     app,
+    secrets,
+    bulkImports,
+    qualificationJobs,
     admin,
     auth,
     db,

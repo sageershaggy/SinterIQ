@@ -139,6 +139,11 @@ Restore into a copy, verify the copy, and only then point the app at it.
 
 ## Operations
 
+### Roll back Bulk import
+Stop IMT before starting an older version. Run `node scripts/bulk-import-rollback.mjs <data-folder>` with this version.
+It stops open bulk jobs, saves both tables in a private `bulk-import-rollback-*.json` beside `innovista.db` and drops them.
+Start the older version only after success. A repeat reports zero counts.
+
 ### Read-only smoke check
 
 After deployment, set `SMOKE_ORIGIN` to the site origin and supply a Manager’s `SMOKE_USERNAME` and `SMOKE_PASSWORD` through the environment. Run `npm run smoke`.

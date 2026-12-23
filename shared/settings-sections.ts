@@ -77,6 +77,7 @@ export const settingsGroups = [
       item('assistant-quality', 'Assistant quality', 'feedback ratings evaluation metrics'),
       item('ai-service-log', 'AI service log', 'agy codex timeouts requests failures', 'manager-self'),
       item('ai-workers', 'AI workers', 'bulk company checks claude agy codex pause sign-in', 'manager-self'),
+      item('bulk-import', 'Bulk import', 'library companies checks workers schedule history', 'manager-self'),
       item('ai-cost', 'AI cost', 'planner prices pricing tokens usage estimates'),
       item('jev', 'Jev', 'fast decisions openrouter triage'),
     ],

@@ -1,0 +1,175 @@
+.bulk-import {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.bulk-import :is(h3, h4, dl, dd, fieldset, legend, ul) {
+  margin: 0;
+  padding: 0;
+}
+.bulk-import h3 {
+  font-size: var(--fs-16);
+}
+.bulk-import :is(h4, legend, label, dd, strong) {
+  font-weight: 600;
+}
+.bulk-import :is(p, dt, small) {
+  color: var(--ink-2);
+  font-size: var(--fs-13);
+}
+.bulk-import p {
+  margin: 6px 0;
+  line-height: 1.5;
+}
+.bulk-import .button {
+  white-space: normal;
+  min-width: 0;
+}
+.bulk-section,
+.bulk-editor,
+.bulk-editor h4 {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+.bulk-import h4 {
+  margin: 12px 0 0;
+  padding-top: 18px;
+  font-size: var(--fs-16);
+}
+.bulk-entry {
+  padding: 16px 0 0;
+}
+.bulk-entry + .bulk-entry {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.bulk-row,
+.bulk-import dl,
+.bulk-pairs li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.bulk-between,
+.bulk-pairs li {
+  justify-content: space-between;
+}
+.bulk-between > div:first-child {
+  flex: 1 1 16rem;
+}
+.bulk-import dl {
+  gap: 12px 28px;
+  margin: 12px 0;
+}
+.bulk-import dd {
+  margin-top: 4px;
+  font-size: var(--fs-16);
+}
+.bulk-import progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--action);
+}
+.bulk-import fieldset {
+  border: 0;
+  min-inline-size: 0;
+}
+.bulk-editor,
+.bulk-steps,
+.bulk-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.bulk-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 16px 24px;
+  align-items: start;
+}
+.bulk-editor :is(label, legend) {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+.bulk-editor .ui-action-tip:has(label) {
+  width: 100%;
+  max-width: 32rem;
+}
+.bulk-editor .ui-action-tip > label {
+  flex: 1;
+}
+.bulk-editor :is(input, select, label, .ui-action-tip),
+.bulk-row > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.bulk-editor :is(input, select) {
+  width: 100%;
+}
+.bulk-editor .bulk-choice {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-weight: 400;
+  cursor: pointer;
+}
+.bulk-choice input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--action);
+}
+.bulk-editor legend {
+  margin-bottom: 6px;
+}
+.bulk-options {
+  max-height: 12rem;
+  overflow-y: auto;
+  margin-top: 8px;
+  padding: 4px;
+}
+.bulk-import :is(input, select, button, a):focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.bulk-editor p {
+  margin: 0;
+}
+.bulk-entry summary {
+  width: fit-content;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  cursor: pointer;
+}
+.bulk-pairs {
+  list-style: none;
+  font-size: var(--fs-13);
+}
+.bulk-pairs li {
+  padding: 8px 0;
+  gap: 4px 16px;
+}
+.bulk-pairs li + li {
+  border-top: 1px solid var(--line);
+}
+.bulk-pairs small {
+  flex-basis: 100%;
+}
+@media (max-width: 550px) {
+  .bulk-import dl {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .bulk-import .bulk-row {
+    gap: 8px;
+  }
+  .bulk-pairs span {
+    flex-basis: 100%;
+  }
+}

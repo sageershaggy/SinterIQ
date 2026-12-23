@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
@@ -345,6 +346,23 @@ test('setup, permissions, current DNA, script repair and person edits', async (t
   await admin('post', root, { service }).expect(503, {
     error: 'Video making is not set up on this server',
   });
+  // Production keeps the address in a private file. A broken file means not set up.
+  const folder = fs.mkdtempSync(path.join(tmpdir(), 'imt-video-config-'));
+  const before = process.env.INNOVISTA_DATA_DIR;
+  process.env.INNOVISTA_DATA_DIR = folder;
+  t.after(() => {
+    if (before === undefined) delete process.env.INNOVISTA_DATA_DIR;
+    else process.env.INNOVISTA_DATA_DIR = before;
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+  const file = path.join(folder, 'video-service.json');
+  const token = process.env.IMT_VIDEO_TOKEN;
+  fs.writeFileSync(file, '{');
+  await admin('post', root, { service }).expect(503);
+  fs.writeFileSync(file, JSON.stringify({ url, token }));
+  delete process.env.IMT_VIDEO_TOKEN;
+  await admin('post', root, { service }).expect(409, { error: 'Fill in the sender details first' });
+  process.env.IMT_VIDEO_TOKEN = token;
   process.env.IMT_VIDEO_URL = url;
   await admin('post', root, { service }).expect(409, { error: 'Fill in the sender details first' });
   await admin('put', settings, { ...sender, logo: sender.logo.slice(0, -8) }).expect(400);
