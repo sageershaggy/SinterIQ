@@ -5,11 +5,10 @@
   gap: 8px 12px;
   padding: 12px 16px;
   margin: 0 0 18px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-left: 3px solid var(--action);
   border-radius: var(--r-control);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
   color: var(--ink);
   font-size: var(--fs-13);
   line-height: 1.45;

@@ -12,10 +12,9 @@
   flex-direction: column;
   gap: 12px;
   padding: 20px 22px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
 }
 
 .dna-gate-head h3 {
@@ -135,10 +134,9 @@
   flex-direction: column;
   gap: 10px;
   padding: 18px 20px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
 }
 
 .dna-card-title {
@@ -410,7 +408,7 @@
   align-items: flex-start;
   gap: 12px;
   padding: 18px 20px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
 }

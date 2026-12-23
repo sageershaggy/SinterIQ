@@ -1,20 +1,15 @@
 .ui-record {
   container: record / inline-size;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
 }
 .ui-record .ui-header {
   margin: 0;
-  border: none;
 }
 .ui-record dl {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
   margin: 0;
-  padding: 10px 16px;
-  border-top: 1px solid var(--line-soft);
+  padding: 12px 0 4px;
 }
 .ui-record dd .brand-chip {
   white-space: normal;
@@ -44,6 +39,5 @@
 @container record (max-width:540px) {
   .ui-record dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: 10px;
   }
 }

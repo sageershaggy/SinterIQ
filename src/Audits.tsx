@@ -103,7 +103,7 @@ export function CompanyAudit({
     <>
       {error && <p role="alert">{error}</p>}
       {data && (
-        <section className="panel" aria-label="Company audit">
+        <section className="company-audit" aria-label="Company audit">
           <strong>
             {data.usage.used} of {data.usage.cap} audits this week
           </strong>{' '}

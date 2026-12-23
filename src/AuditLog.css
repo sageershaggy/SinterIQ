@@ -6,7 +6,7 @@
   align-items: end;
   margin-bottom: 14px;
   padding: 12px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 8px;
   background: var(--surface-subtle);
 }

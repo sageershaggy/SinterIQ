@@ -16,7 +16,8 @@
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  color: var(--muted);
+  /* Lighter than the action it explains; full strength when pointed at or focused. */
+  color: color-mix(in srgb, var(--muted) 72%, transparent);
   cursor: pointer;
   transition:
     background 120ms var(--ease-out),

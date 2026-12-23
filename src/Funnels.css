@@ -365,7 +365,7 @@ label.funnel-sort {
   gap: 12px 16px;
   margin-top: 10px;
   padding: 14px 16px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 10px;
   background: var(--canvas);
 }

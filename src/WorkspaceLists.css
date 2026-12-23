@@ -78,7 +78,7 @@
 }
 :is(.today-page, .signals-layout, .training-layout, .research-log) .panel {
   padding: 16px;
-  border-radius: 6px;
+  border-radius: 10px;
   min-width: 0;
 }
 :is(.ii-page, .dup-page, .wf-page, .c3-page, .signals-layout, .inbox-page) > .ui-header {

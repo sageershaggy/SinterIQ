@@ -374,10 +374,9 @@
 .mail-center {
   display: grid;
   grid-template-columns: 165px minmax(0, 1fr);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
   overflow: hidden;
 }
 .mail-folders {
@@ -734,9 +733,8 @@
 .company-workspace .detail-heading {
   padding: 20px 24px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
-  box-shadow: var(--shadow-panel);
 }
 .company-workspace .detail-meta {
   font-size: 12px;
@@ -922,10 +920,9 @@
 }
 .company-campaign-card {
   padding: 20px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
   margin: 16px 0;
 }
 .company-campaign-card small {
@@ -1132,10 +1129,9 @@
 .funnel-card {
   text-align: left;
   padding: 22px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
   transition:
     border-color 120ms var(--ease-out),
     background 120ms var(--ease-out);
@@ -1721,7 +1717,6 @@ details + details {
   background: var(--panel);
   border-color: var(--line);
   color: var(--ink);
-  box-shadow: var(--shadow-panel);
 }
 .button.secondary:hover:not(:disabled) {
   background: var(--panel-2);
@@ -2143,9 +2138,8 @@ details + details {
   gap: 35px;
   padding: 31px 41px 31px 35px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-hero);
-  box-shadow: var(--shadow-panel);
   min-height: 278px;
   margin-bottom: 28px;
   overflow: hidden;
@@ -2455,13 +2449,11 @@ details + details {
   grid-template-columns: repeat(4, 1fr);
   gap: 17px;
   margin-bottom: 25px;
+  background: var(--surface);
+  border-radius: 10px;
 }
 .stat {
   padding: 20px 22px 18px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: 12px;
-  box-shadow: var(--shadow-sm);
 }
 .stat > span {
   display: flex;
@@ -2572,13 +2564,15 @@ details + details {
   right: 22px;
   color: var(--ink-secondary);
 }
+/* A panel is told apart by its surface alone. Edges are kept for things you can press or type in. */
 .panel {
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--r-panel);
+  border-radius: 10px;
   padding: 20px;
   margin-bottom: 20px;
-  box-shadow: var(--shadow-panel);
+}
+.panel .panel {
+  background: var(--panel-2);
 }
 .activity-panel .section-title {
   margin-bottom: 10px;
@@ -3757,7 +3751,7 @@ th:last-child {
   display: grid;
   grid-template-columns: 1.7fr 1fr 1fr 0.7fr;
   background: var(--canvas);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 8px;
   margin-bottom: 22px;
   padding: 20px 0;
@@ -5488,7 +5482,7 @@ label {
   font-weight: 500;
   border-radius: var(--r-tag);
   white-space: nowrap;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   background: var(--panel-2);
   color: var(--ink-2);
   line-height: 1.4;
@@ -5509,7 +5503,7 @@ label {
   color: var(--warn-ink);
 }
 .outreach-box {
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 10px;
   padding: 18px 20px;
   margin: 18px 0;
@@ -5540,7 +5534,7 @@ label {
   align-items: center;
   gap: 9px;
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-control);
   background: var(--panel);
 }

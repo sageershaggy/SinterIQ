@@ -2,7 +2,7 @@
 
 .contact-plan {
   padding: 16px 18px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 12px;
   background: var(--surface);
 }
