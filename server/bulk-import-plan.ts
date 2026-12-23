@@ -1,0 +1,65 @@
+import type { BulkConfig, BulkSelection, BulkPair } from '../shared/bulk-import';
+import { calendarDayInTimeZone, type ParsedTimeZone } from '../shared/lead-filters';
+import { wallClockPartsInZone } from '../shared/sales';
+
+// Largest remainders with stable ties in the order the Manager chose.
+export function splitBulk({ criteria, split, total }: BulkSelection): BulkPair[] {
+  const pairs =
+    split === 'even'
+      ? criteria.services.flatMap((service) =>
+          criteria.countries.map((country) => ({ service, country, percent: 1 })),
+        )
+      : split;
+  const divisor = split === 'even' ? pairs.length : 100;
+  const result = pairs.map(({ service, country, percent }) => ({
+    service,
+    country,
+    wanted: Math.floor((total * percent) / divisor),
+  }));
+  const left = total - result.reduce((n, p) => n + p.wanted, 0);
+  const order = pairs
+    .map((p, i) => ({ i, remainder: (total * p.percent) % divisor }))
+    .sort((a, b) => b.remainder - a.remainder);
+  for (const { i } of order.slice(0, left)) result[i].wanted++;
+  return result;
+}
+
+const day = 86400000;
+function shift(date: string, n: number) {
+  return new Date(Date.parse(date) + n * day).toISOString().slice(0, 10);
+}
+
+// Try both offsets on a transition day. Use the first occurrence in a fold
+// and shift forward by the gap for an absent wall time.
+export function localInstant(date: string, time: string, zone: ParsedTimeZone) {
+  const wall = Date.parse(date + 'T' + time + ':00Z');
+  if (zone.kind === 'offset') return wall - zone.minutes * 60000;
+  function asWall(ms: number) {
+    const p = wallClockPartsInZone(ms, zone.kind === 'iana' ? zone.zone : 'UTC');
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  }
+  const choices = [wall - day, wall + day]
+    .map((ms) => wall + ms - asWall(ms))
+    .sort((a, b) => a - b);
+  return choices.find((ms) => asWall(ms) === wall) ?? choices[1];
+}
+
+export function nextBulk(schedule: BulkConfig['schedule'], zone: ParsedTimeZone, from: number) {
+  if (schedule.kind === 'now') return null;
+  if (schedule.kind === 'once') return localInstant(schedule.date, schedule.time, zone);
+  const date = calendarDayInTimeZone(from, zone);
+  for (let i = 0; i <= 7; i++) {
+    const d = shift(date, i);
+    if (!schedule.days.includes(new Date(d).getUTCDay() || 7)) continue;
+    const at = localInstant(d, schedule.time, zone);
+    if (at >= from) return at;
+  }
+  throw new Error('Invalid schedule');
+}
+
+export function bulkStop(at: number, zone: ParsedTimeZone, time: string | null) {
+  if (!time) return null;
+  const date = calendarDayInTimeZone(at, zone);
+  const stop = localInstant(date, time, zone);
+  return stop > at ? stop : localInstant(shift(date, 1), time, zone);
+}

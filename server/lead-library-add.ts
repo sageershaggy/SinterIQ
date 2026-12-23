@@ -237,17 +237,19 @@ export async function runAdd(
   id: number,
   input: z.infer<typeof addRequest>,
   viewer: Pick<User, 'id' | 'role'>,
+  bulkReady?: () => boolean,
 ) {
   const exceptions = new Set(input.overlap_exceptions);
   try {
     const job = db
       .prepare(
-        `SELECT filters_json,offsets_json,target FROM lead_library_jobs
+        `SELECT filters_json,offsets_json,target,bulk_after FROM lead_library_jobs
       WHERE project_id=? AND id=? AND status='ADDING'`,
       )
       .get(projectId, id) as {
       filters_json: string;
       offsets_json: string;
+      bulk_after: number;
       target: number;
     };
     const filters = findRequest.parse(JSON.parse(job.filters_json));
@@ -310,6 +312,7 @@ export async function runAdd(
         channel: filters.channel,
         matchApollo: false,
         deferSummary: true,
+        deferAssignment: !!bulkReady,
         notes: [],
       });
       const record = db.prepare(`INSERT INTO lead_library_ledger
@@ -371,6 +374,12 @@ export async function runAdd(
         projectId,
         id,
       );
+      if (bulkReady)
+        db.prepare('UPDATE lead_library_jobs SET bulk_after=? WHERE project_id=? AND id=?').run(
+          last,
+          projectId,
+          id,
+        );
       if (starter.added + result.created >= job.target || !more) {
         finishAdd(db, projectId, id, stamp);
         return null;
@@ -378,10 +387,10 @@ export async function runAdd(
       return last;
     });
 
-    let after: number | null = 0;
+    let after: number | null = job.bulk_after;
     while (after !== null) {
       await setImmediate();
-      if (!db.open) return;
+      if (!db.open || (bulkReady && !bulkReady())) return;
       after = chunk.immediate(after);
     }
   } catch (error) {

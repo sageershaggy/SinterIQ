@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import type { BulkWorker } from '../shared/bulk-import';
+import { bulkBlock, bulkHeld } from './bulk-import-schema';
 import {
   agyBridge, claudeContainers, codexBridge, containerUrl, maxClaudeContainers, ownComputer, type BridgeRoute,
 } from './funding';
@@ -94,6 +96,9 @@ type QualifyLead = (
 export type JobStep = 'idle' | 'next' | 'wait' | 'finished';
 
 interface JobRow {
+  bulk_run_id: number | null;
+  workers_json: string | null;
+  worker_retry: string;
   route_fingerprint: string | null;
   pricing: string | null;
   parent_trace_id?:string|null;
@@ -273,6 +278,7 @@ export function createQualificationJobs(deps: {
   limit?: RequestHandler;
   /** False leaves the runner to the caller (tests step it with runNext and drain). */
   autoRun?: boolean;
+  clock?: () => number;
   /** How often a lead in progress re-reads the stop flag. Tests shorten it. */
   haltPollMs?: number;
   /** How long a stop waits for the lead in progress before leaving it. Tests shorten it. */
@@ -286,6 +292,29 @@ export function createQualificationJobs(deps: {
 }) {
   const { db } = deps;
   const autoRun = deps.autoRun !== false;
+  const clock = deps.clock ?? Date.now;
+  const held = (job: JobRow) =>
+    !!job.bulk_run_id && bulkHeld(db, job.project_id, job.bulk_run_id, clock());
+  const selectedLimit = (job: JobRow, key: string) => {
+    const workers: BulkWorker[] | null = job.workers_json ? JSON.parse(job.workers_json) : null;
+    return workers ? (workers.find((w) => w.key === key)?.limit ?? 0) : Infinity;
+  };
+  const available = (job: JobRow, key: string) =>
+    selectedLimit(job, key) > 0 &&
+    (!job.bulk_run_id || !(JSON.parse(job.worker_retry)[key] > clock()));
+  function coolingDown(job: JobRow) {
+    if (!job.bulk_run_id || job.worker_retry === '{}') return false;
+    const selected: BulkWorker[] | null = JSON.parse(job.workers_json ?? 'null');
+    const keys = selected?.map((w) => w.key) ?? [
+      ...(agyBridge() ? ['agy'] : []),
+      ...(codexBridge() ? ['codex'] : []),
+      ...[ownComputer, ...claudeContainers().map((c) => c.key)]
+        .filter((k) => claudeCapacity(k) > 0)
+        .map(workerName),
+    ];
+    return keys.length > 0 && keys.every((key) => !available(job, key));
+  }
+  let onBulkFinish: (() => void) | undefined;
   // One record for each Claude account, shared by its workers: a failed sign-in or limit affects
   // them all, and says nothing about the other accounts.
   const records = new Map<string, { failures: number; until: number; busySince: number; token: string }>();
@@ -293,8 +322,11 @@ export function createQualificationJobs(deps: {
   const claudeTaken = new Map<string, number>();
   /** Bulk checks that go one by one, because a single bridge serves every project. */
   const soloTaken = { agy: 0, codex: 0 };
-  const claudeRoom = (key: string) =>
-    (claudeTaken.get(key) ?? 0) < claudeSlots(key) && Date.now() >= recordOf(key).until;
+  const claudeRoom = (key: string, job: JobRow, local: number) =>
+    local < selectedLimit(job, workerName(key)) &&
+    available(job, workerName(key)) &&
+    (claudeTaken.get(key) ?? 0) < claudeSlots(key) &&
+    Date.now() >= recordOf(key).until;
   function recordOf(key: string) {
     let record = records.get(key);
     if (!record) records.set(key, (record = { failures: 0, until: 0, busySince: 0, token: '' }));
@@ -452,7 +484,47 @@ export function createQualificationJobs(deps: {
     confirm(project, user, context, input, actualCount, false);
   };
 
-  function start(project: Project, user: User, input: z.infer<typeof startSchema>, context?: CombinedSelection) {
+  function start(
+    project: Project,
+    user: User,
+    input: z.infer<typeof startSchema>,
+    context?: CombinedSelection,
+  ) {
+    return createJob(project, user, input, context);
+  }
+
+  // Only the scheduler can supply a run. No HTTP request accepts these fields.
+  function startBulk(
+    project: Project,
+    user: User,
+    ids: number[],
+    run: number,
+    workers: BulkWorker[] | null,
+  ) {
+    if (
+      user.role !== 'admin' ||
+      bulkBlock(db, project.id, user.id) ||
+      !db
+        .prepare(
+          `SELECT 1 FROM bulk_import_runs WHERE project_id=? AND id=? AND owner_id=?
+        AND status IN ('carry','checking') AND finished_at IS NULL AND paused=0`,
+        )
+        .get(project.id, run, user.id)
+    )
+      throw new HttpError(409, 'This bulk import is no longer active.');
+    return createJob(project, user, startSchema.parse({ scope: 'ids', lead_ids: ids }), undefined, {
+      run,
+      workers,
+    });
+  }
+
+  function createJob(
+    project: Project,
+    user: User,
+    input: z.infer<typeof startSchema>,
+    context?: CombinedSelection,
+    bulk?: { run: number; workers: BulkWorker[] | null },
+  ) {
     if (project.archived_at)
       throw new HttpError(409, 'This project is archived. Restore it first.');
     if (projectWideScopes.includes(input.scope) && user.role !== 'admin')
@@ -474,7 +546,21 @@ export function createQualificationJobs(deps: {
       if (leads.length === 1) requireSingleSlot(db, user.id);
       if (runningJob(project.id)) throw new HttpError(409, qualificationJobBusy);
       const target = context ?? { count: leads.length, selection: jobSelection(input, leads) };
-      const pricing = confirm(project, user, target, input, leads.length, true);
+      let pricing: string;
+      if (bulk) {
+        if (dispatchContext(db, project.id, 'qualification').funding !== 'agy')
+          throw new HttpError(
+            409,
+            'Configure subscription workers for this project before bulk checking.',
+          );
+        checkBatchSize(db, user, leads.length);
+        const config = requireGenerationConfig(deps.resolveProjectAi(project.id));
+        pricing = qualificationPricing(
+          db,
+          config,
+          requireQualificationPrice(db, config, leads.length > 1),
+        );
+      } else pricing = confirm(project, user, target, input, leads.length, true);
       if (!leads.length)
         throw input.scope === 'ids'
           ? new HttpError(404, 'No matching leads in this project.')
@@ -487,7 +573,7 @@ export function createQualificationJobs(deps: {
       if (input.confirmed_count !== undefined && leads.length > input.confirmed_count)
         throw new HttpError(409, 'More companies now match. Reload to review the new estimate.');
       checkHourlyAllowance(db, user);
-      const at = now();
+      const at = bulk ? new Date(clock()).toISOString() : now();
       const jobId = Number(
         db
           .prepare(
@@ -515,6 +601,10 @@ export function createQualificationJobs(deps: {
         project.id,
         jobId,
       );
+      if (bulk)
+        db.prepare(
+          'UPDATE qualification_jobs SET bulk_run_id=?,workers_json=? WHERE project_id=? AND id=?',
+        ).run(bulk.run, JSON.stringify(bulk.workers), project.id, jobId);
       const insert = db.prepare(
         "INSERT INTO qualification_job_items (job_id,project_id,lead_id,status) VALUES (?,?,?,'PENDING')",
       );
@@ -534,7 +624,7 @@ export function createQualificationJobs(deps: {
       );
       return jobId;
     });
-    kick(project.id);
+    if (!bulk) kick(project.id);
     return id;
   }
 
@@ -600,7 +690,7 @@ export function createQualificationJobs(deps: {
     db.transaction(() => {
       const job = jobById(jobId);
       if (!job || job.status !== 'RUNNING') return;
-      const at = now();
+      const at = job.bulk_run_id ? new Date(clock()).toISOString() : now();
       db.prepare(
         'UPDATE qualification_jobs SET status=?,last_error=?,current_lead_id=NULL,finished_at=?,updated_at=? WHERE id=?',
       ).run(status, reason, at, at, job.id);
@@ -613,11 +703,16 @@ export function createQualificationJobs(deps: {
         line,
       );
       notifyProject(db, job.project_id, 'qualification_job', line);
+      if (job.bulk_run_id && autoRun) setImmediate(() => onBulkFinish?.());
     })();
   }
 
   /** Why a running job must not take its next lead, or '' when it may. */
   function haltReason(job: JobRow) {
+    if (job.bulk_run_id) {
+      const reason = bulkBlock(db, job.project_id, job.created_by_id);
+      if (reason) return reason;
+    }
     if (job.stop_requested_by) return 'Stopped by ' + job.stop_requested_by + '.';
     if (job.last_error) return job.last_error;
     if (job.codex_since && job.codex_unavailable && !claudeWorks()) return 'Both agy and Codex are unavailable.';
@@ -698,8 +793,14 @@ export function createQualificationJobs(deps: {
            WHERE project_id=? AND job_id=? AND id=? AND claim_id=? AND status='PENDING'`,
         )
         .run(
-          status, detail.decision ?? null, detail.error ?? '', now(),
-          job.project_id, job.id, item.id, item.claim_id,
+          status,
+          detail.decision ?? null,
+          detail.error ?? '',
+          job.bulk_run_id ? new Date(clock()).toISOString() : now(),
+          job.project_id,
+          job.id,
+          item.id,
+          item.claim_id,
         );
       if (!changed.changes) throw new AiUnavailable('cancelled');
       const counter = status === 'DONE' ? 'done' : status === 'FAILED' ? 'failed' : 'skipped';
@@ -726,6 +827,7 @@ export function createQualificationJobs(deps: {
    * rather than naming it, so a lead qualified in the meantime is work already done.
    */
   function alreadyCurrent(job: JobRow, lead: LeadState) {
+    if (job.bulk_run_id) return lead.latest_run_id !== null;
     if (job.scope === 'ids') return false;
     if (
       lead.latest_run_id === null ||
@@ -795,6 +897,14 @@ export function createQualificationJobs(deps: {
         countResult(db, workerOf(token), 'failed');
       const current = jobById(job.id)!;
       const halt = haltReason(current);
+      if (job.bulk_run_id && token.engine && canSwitchBridge(error) && error.code !== 'busy') {
+        // Keep the item pending and rest only the refusing account, across restarts.
+        db.prepare(
+          `UPDATE qualification_jobs SET worker_retry=json_set(worker_retry,?,?)
+          WHERE project_id=? AND id=?`,
+        ).run('$.' + workerOf(token), clock() + 600_000, job.project_id, job.id);
+        return 'pause' as const;
+      }
       if (token.engine === 'claude' && (lostComputer(error) || badAnswer(error))) {
         // The computer went offline or refused. Only this server saves verdicts, so the company can
         // safely go to any worker. It goes behind the others, and is not passed around for ever.
@@ -833,6 +943,7 @@ export function createQualificationJobs(deps: {
         if (Date.now() - lane.busySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
           return 'wait' as const;
       }
+      if (job.bulk_run_id && token.engine && canSwitchBridge(error)) return 'wait' as const;
       if (token.engine && canSwitchBridge(error)) {
         // Only the other worker can retry this item. Persist the switch before releasing it.
         if (token.engine === 'agy') token.handover!.record();
@@ -925,9 +1036,9 @@ export function createQualificationJobs(deps: {
 
   // Serialize selection with assignment. A claimed item stays PENDING for counts
   // and restart, but neither worker can select it until its owner releases it.
-  const claim = db.transaction((job: JobRow, worker: Worker) => {
+  const claim = db.transaction((job: JobRow, worker: Worker, key:string) => {
     const current = runningJob(job.project_id);
-    if (!current || current.id !== job.id) return;
+    if (!current || current.id !== job.id || held(current) || !available(current, key)) return;
     if (haltReason(current) || qualificationStopReason(db, job.project_id)) return;
     if (current.provider_reset_at && current.provider_reset_at > Date.now()) return 'wait';
     if (worker === 'agy' && current.codex_since) return;
@@ -939,7 +1050,17 @@ export function createQualificationJobs(deps: {
         WHERE worker NOT IN ('serial','claude')`).pluck().all());
       // Count them: after a Manager lowers the number, checks above it finish first.
       const lanes = laneNames(worker), busy = lanes.filter((lane) => taken.has(lane)).length;
-      if (busy < bulkSlots(worker)) name = lanes.find((lane) => !taken.has(lane));
+      const local = job.workers_json
+        ? count(
+            'SELECT COUNT(*) n FROM qualification_job_items WHERE project_id=? AND job_id=? AND (worker=? OR worker LIKE ?)',
+            job.project_id,
+            job.id,
+            worker,
+            worker + ':%',
+          )
+        : 0;
+      if (busy < bulkSlots(worker) && local < selectedLimit(current, key))
+        name = lanes.find((lane) => !taken.has(lane));
       else name = undefined;
       if (!name) return 'wait';
     }
@@ -983,7 +1104,12 @@ export function createQualificationJobs(deps: {
       finish(job.id, 'STOPPED', halt);
       return 'finished';
     }
-    if (job.provider_reset_at && job.provider_reset_at > Date.now()) return 'wait';
+    if (
+      held(job) ||
+      coolingDown(job) ||
+      (job.provider_reset_at && job.provider_reset_at > Date.now())
+    )
+      return 'wait';
     // A job has one pass at a time, so a claim from before this one was never given back.
     db.prepare(`UPDATE qualification_job_items SET worker=NULL,claim_id=NULL
       WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NOT NULL`).run(projectId, job.id);
@@ -992,13 +1118,35 @@ export function createQualificationJobs(deps: {
     // Dispatch validates the project's grant and source. Never infer access from
     // bridge configuration alone or run two workers against the same origin.
     const parallel =
-      job.total > 1 && agy && codex && agy.origin !== codex.origin &&
+      (job.total > 1 || !!job.bulk_run_id) &&
+      agy &&
+      codex &&
+      agy.origin !== codex.origin &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
     // With one bridge, or two names for the same one, a job takes its companies one by one. A pause
     // and the number of checks still hold, and every project's job counts.
-    const only = parallel ? null : agy ? 'agy' : codex ? 'codex' : null;
-    const solo = job.total > 1 && only &&
-      dispatchContext(db, projectId, 'qualification').funding === 'agy' ? only : null;
+    const only = parallel
+      ? null
+      : agy && available(job, 'agy') && (!job.bulk_run_id || !workerPaused('agy'))
+        ? 'agy'
+        : codex && available(job, 'codex') && (!job.bulk_run_id || !workerPaused('codex'))
+          ? 'codex'
+          : null;
+    let soloHelper: string | undefined;
+    if (job.bulk_run_id && !parallel && !only) {
+      if (!claudeSlotsReady()) await learnClaudeSlots();
+      if (!db.open) return 'finished';
+      soloHelper = [ownComputer, ...claudeContainers().map((c) => c.key)].find((key) =>
+        claudeRoom(key, job, 0),
+      );
+      if (!soloHelper) return 'wait';
+    }
+    const solo =
+      (job.total > 1 || !!job.bulk_run_id) &&
+      only &&
+      dispatchContext(db, projectId, 'qualification').funding === 'agy'
+        ? only
+        : null;
     if (solo) {
       if (workerPaused(solo) || soloTaken[solo] >= bulkSlots(solo)) {
         void learnBridgeSlots((agy ?? codex)!);
@@ -1013,7 +1161,10 @@ export function createQualificationJobs(deps: {
     // bridge that changes its count, or answers late, is used fully without a new job.
     const workers: Worker[] = parallel
       ? Array.from({ length: 2 * maxBridgeSlots }, (_, i) => (i % 2 ? 'codex' : 'agy'))
-      : ['serial'];
+      : [soloHelper ? 'claude' : 'serial'];
+    const localClaude = new Map<string, number>();
+    const room = (key: string, current: JobRow) =>
+      claudeRoom(key, current, localClaude.get(key) ?? 0);
     const lanes: Partial<Record<Worker, Lane>> = { agy: { busySince: 0 }, codex: { busySince: 0 } };
     // Claude accounts may connect, drop out or be added during a job, so each is looked at until the end.
     const helpers = parallel ? new Set([
@@ -1022,6 +1173,7 @@ export function createQualificationJobs(deps: {
       ...claudeContainers().map((helper) => helper.key),
     ]) : [];
     if (solo) soloTaken[solo]++;
+    if (soloHelper) claudeTaken.set(soloHelper, (claudeTaken.get(soloHelper) ?? 0) + 1);
     const active = new Map<Claim, JobToken>();
     let stopping = false;
     let wait = false;
@@ -1039,15 +1191,26 @@ export function createQualificationJobs(deps: {
           // have lowered the number. Everyone in line is counted, so those above it leave.
           if (helper && ((claudeTaken.get(helper) ?? 0) > claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
         }
-        const item = claim.immediate(job, worker);
+        const item = claim.immediate(job, worker, helper ? workerName(helper) : solo || worker);
         if (!item) return 'none';
         if (item === 'wait') return item;
-        const token = jobToken(Infinity, () => db.open && !!db.prepare(`
+        const token = jobToken(
+          Infinity,
+          () =>
+            db.open &&
+            (!job.bulk_run_id || !bulkBlock(db, projectId, job.created_by_id)) &&
+            !!db
+              .prepare(
+                `
           SELECT 1 FROM qualification_job_items i JOIN qualification_jobs j ON j.id=i.job_id
           WHERE i.project_id=? AND i.job_id=? AND i.id=? AND i.lead_id=? AND i.claim_id=?
             AND i.status='PENDING' AND j.status='RUNNING'
-        `).get(projectId, job.id, item.id, item.lead_id, item.claim_id));
+        `,
+              )
+              .get(projectId, job.id, item.id, item.lead_id, item.claim_id),
+        );
         if (worker !== 'serial') token.engine = worker;
+        else if (job.bulk_run_id && solo) token.engine = solo;
         token.helper = helper;
         token.handover = {
           done: !!job.codex_since,
@@ -1097,8 +1260,8 @@ export function createQualificationJobs(deps: {
       try {
         // A busy slot clears in seconds. In a shared job the other workers may run for days, so
         // this one waits here instead of sitting out until they finish.
-        while ((await run(worker)) === 'wait') {
-          if (!parallel) {
+        while ((await run(worker, soloHelper)) === 'wait') {
+          if (!parallel || (job.bulk_run_id && !active.size)) {
             wait = true;
             return;
           }
@@ -1120,13 +1283,15 @@ export function createQualificationJobs(deps: {
       const going = new Set<Promise<void>>();
       let failure: { error: unknown } | undefined;
       const fill = async () => {
-        while (!stopping && unclaimed() && claudeRoom(key)) {
+        while (!stopping && unclaimed() && room(key, job)) {
+          localClaude.set(key, (localClaude.get(key) ?? 0) + 1);
           claudeTaken.set(key, (claudeTaken.get(key) ?? 0) + 1);
           let step;
           try {
             step = await run('claude', key);
           } finally {
             claudeTaken.set(key, claudeTaken.get(key)! - 1);
+            localClaude.set(key, localClaude.get(key)! - 1);
           }
           if (step) return;
         }
@@ -1135,12 +1300,21 @@ export function createQualificationJobs(deps: {
         // A company in progress may still come back, and the bridges may be paused.
         while (!stopping && !failure && unfinished()) {
           const current = jobById(job.id);
-          if (!current || haltReason(current) || qualificationStopReason(db, projectId)) break;
+          if (
+            !current ||
+            held(current) ||
+            haltReason(current) ||
+            qualificationStopReason(db, projectId)
+          )
+            break;
           let started = false;
-          while (unclaimed() && claudeRoom(key)) {
+          while (unclaimed() && room(key, current)) {
             started = true;
             const check = fill()
-              .catch((error) => { failure ??= { error }; wake(); })
+              .catch((error) => {
+                failure ??= { error };
+                wake();
+              })
               .finally(() => going.delete(check));
             going.add(check);
           }
@@ -1175,7 +1349,7 @@ export function createQualificationJobs(deps: {
     const watch = watchForHalt(job.id);
     const workDone = Promise.all([
       ...workers.map(work),
-      ...[...helpers].map(assist),
+      ...[...helpers].filter((key) => available(job, workerName(key))).map(assist),
     ]).then(() => '');
     let reason = '';
     try {
@@ -1197,6 +1371,7 @@ export function createQualificationJobs(deps: {
       }
     } finally {
       if (solo) soloTaken[solo]--;
+      if (soloHelper) claudeTaken.set(soloHelper, claudeTaken.get(soloHelper)! - 1);
       watch.cancel();
       clearInterval(learner);
       learning.abort();
@@ -1224,7 +1399,13 @@ export function createQualificationJobs(deps: {
       return 'finished';
     }
     // A worker may have run out of work just before its sibling returned an item.
-    return wait ? 'wait' : 'next';
+    if (
+      job.bulk_run_id &&
+      (after.worker_retry !== job.worker_retry ||
+        (parallel && !available(after, 'agy') && !available(after, 'codex')))
+    )
+      return 'wait';
+    return wait || held(after) ? 'wait' : 'next';
   }
 
   /** Runs one step for a project, or joins the one already running there. */
@@ -1482,5 +1663,26 @@ export function createQualificationJobs(deps: {
     return { active, waiting, resting: (key: string) => Date.now() < recordOf(key).until };
   }
 
-  return { install, start, confirm: preflight, runNext, drain, resume, idle, workerLoad };
+  function stopBulk(project: number, run: number, reason: string, drain: boolean) {
+    const job = runningJob(project);
+    if (!job || job.bulk_run_id !== run) return;
+    if (drain && inFlight.has(project)) return;
+    finish(job.id, 'STOPPED', reason);
+  }
+  return {
+    install,
+    start,
+    startBulk,
+    stopBulk,
+    kick,
+    onBulkFinish(callback: () => void) {
+      onBulkFinish = callback;
+    },
+    confirm: preflight,
+    runNext,
+    drain,
+    resume,
+    idle,
+    workerLoad,
+  };
 }

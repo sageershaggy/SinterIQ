@@ -88,7 +88,7 @@ function requiresManager(method: Method, path: string) {
   }
   if (['/api/lead-library/catalog', '/api/lead-library/jobs/active'].includes(path) && !write)
     return false;
-  if (/^\/api\/(admin|ai-workers|users|mailboxes|lead-library)(\/|$)/.test(path)) return true;
+  if (/^\/api\/(admin|ai-workers|users|mailboxes|lead-library|bulk-imports)(\/|$)/.test(path)) return true;
   if (/^\/api\/workspace(\/|$)/.test(path)) {
     return (
       write || !['/api/workspace', '/api/workspace/public', '/api/workspace/logo'].includes(path)
@@ -1042,6 +1042,8 @@ const salesDenied = methods([
   'POST,PUT /leads/:leadId/video/script',
 ]);
 const viewDenied = methods([
+  'GET /api/bulk-imports',
+  'GET /api/bulk-imports/runs',
   'GET /api/ai-workers',
   'GET /api/admin/ai-service-logs',
   'GET /api/admin/audit',
@@ -1056,6 +1058,10 @@ const viewDenied = methods([
 // Probes for missing child records, disabled integrations, workflow prerequisites
 // and invalid input have one specific expected error. New routes default to success.
 const missingRecord = methods([
+  'POST /api/bulk-imports/:id/run',
+  'POST /api/bulk-imports/runs/:id/pause',
+  'POST /api/bulk-imports/runs/:id/resume',
+  'POST /api/bulk-imports/runs/:id/stop',
   'DELETE,GET /leads/:leadId/dna/logo',
   'GET /assistant/turns/:clientTurnId',
   'GET /lead-library/jobs/:id',
@@ -1191,6 +1197,10 @@ const prerequisite = methods([
   'POST /training/duplicates/remove',
 ]);
 const invalidInput = methods([
+  'POST /api/bulk-imports',
+  'POST /api/bulk-imports/preview',
+  'PUT /api/bulk-imports/:id',
+  'DELETE /api/bulk-imports/:id',
   'PUT /api/lead-library/settings',
   'POST /alerts/test',
   'POST /api/account/calendar/callback',

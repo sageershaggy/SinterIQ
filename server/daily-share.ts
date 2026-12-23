@@ -71,6 +71,12 @@ const readySql = `
     AND NOT EXISTS (SELECT 1 FROM qualification_job_items i
                     JOIN qualification_jobs j ON j.id=i.job_id AND j.status='RUNNING'
                     WHERE i.lead_id=l.id AND i.status='PENDING')
+    -- Leave explicitly shared imports for their selected recipients until the run ends.
+    AND NOT EXISTS (SELECT 1 FROM lead_library_ledger g
+                    JOIN lead_library_jobs j ON j.project_id=g.project_id AND j.id=g.job_id
+                    JOIN bulk_import_runs r ON r.project_id=j.project_id AND r.id=j.bulk_run_id
+                    WHERE g.project_id=l.project_id AND g.lead_id=l.id AND r.finished_at IS NULL
+                      AND json_type(r.config,'$.afterwards')='array')
     AND NOT EXISTS (SELECT 1 FROM daily_share_assignments d
                     WHERE d.project_id=l.project_id AND d.lead_id=l.id)
 `;

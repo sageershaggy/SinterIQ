@@ -661,6 +661,7 @@ export function importLeads(
     deferSummary?: boolean;
     assignTo?: number | null;
     assignMode?: 'even' | null;
+    deferAssignment?: boolean;
     reassignExisting?: boolean;
     lane?: string | null;
     channel?: string | null;
@@ -933,7 +934,7 @@ export function importLeads(
       });
       if (!options.deferSummary)
         notifyLeadAssignment(db, project, assignedIds[0], assignedIds.length, assignTo, options.actor);
-    } else if (assignMode === null && assignTo === null && createdIds.length > 0) {
+    } else if (!options.deferAssignment && assignMode === null && assignTo === null && createdIds.length > 0) {
       const ruleResult = applyAssignmentRulesOnCreate(db, project, createdIds, options.deferSummary);
       if (ruleResult.assignedByLead.size > 0) {
         const countsByAcc = new Map<number, number>();

@@ -159,6 +159,8 @@ export const exportedTables: Readonly<Record<string, string>> = {
 export const omittedTables: Readonly<Record<string, string>> = {
   contact_find_tasks: 'Private website contact candidates and internal search progress',
   contact_find_sites: 'Internal domain cooldown and hourly crawl accounting',
+  bulk_imports: 'Private Manager schedules and worker settings',
+  bulk_import_runs: 'Private import history and pending company IDs',
   lead_library_config: 'Encrypted Google Drive service account credentials',
   lead_library_files: 'Lead Library catalog rebuilt from Drive',
   lead_library_jobs: 'Temporary import filters, progress and file positions',
