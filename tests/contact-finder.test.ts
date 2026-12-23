@@ -476,11 +476,15 @@ test('a DNA check saves every person published with their own address, once, and
       VALUES(1,?,'website',?,?,?,?,'hash',?)`,
       )
       .run(id, 'https://' + host + path, kind, gzipSync(html), path, f.stamp);
-  page('/', 'home', home);
+  // Claire's address is on the home page too, without her name.
+  page('/', 'home', home + '<a href="mailto:claire.bennett@acmewidgets.co.uk">Write to us</a>');
+  // The main contact is on the company already.
+  f.db.prepare('UPDATE leads SET contact_name=?,contact_email=? WHERE id=?').run('Mona Reyes', 'mona.reyes@' + host, id);
   page(
     '/team',
     'about',
     team +
+      '<h3>Mona Reyes</h3><p>Managing Director</p><a href="mailto:mona.reyes@acmewidgets.co.uk">Write to Mona</a>' +
       '<h3>Peter Lawson</h3><p>Sales Director</p><a href="mailto:p.lawson@acmewidgets.co.uk">Write to Peter</a>' +
       '<h3>Nora Whitfield</h3><p>Operations Manager</p><a href="mailto:info@acmewidgets.co.uk">Office</a>' +
       '<h3>Owen Fletcher</h3><p>Finance Director</p><a href="mailto:owen.fletcher@gmail.com">Write to Owen</a>',
@@ -505,11 +509,15 @@ test('a DNA check saves every person published with their own address, once, and
   );
   const many = [1, 2, 3, 4].map((n) => ({ ...peter, id: 10 + n, email: 'p' + n + '@' + host }));
   assert.equal(defaultRecipients([claire, { ...claire, id: 9 }, ...many]).length, 3);
+  // A main contact who is not in the list is never swapped for someone else.
+  assert.deepEqual(defaultRecipients([claire, peter], 'alice@' + host), []);
 
   await f.admin
     .delete(root + '/' + id + '/contacts/' + peter.id)
     .set(f.auth)
     .expect(200);
+  // Not even after the company gets another name.
+  f.db.prepare("UPDATE leads SET name='Acme UK',name_key='acme uk' WHERE id=?").run(id);
   assert.equal(saveSitePeople(f.db, 1, id), 0);
   assert.equal(saved().length, 1);
 });

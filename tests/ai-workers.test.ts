@@ -237,6 +237,24 @@ test('Claude takes the last company again after giving it back, with the bridges
   assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0 });
 });
 
+test('a Claude account that is resting when a job starts joins it afterwards', async (t) => {
+  const data = dataDir(t);
+  const claude = await server(t, () => [200, { auth: 'signed_in', slots: 2, max: 2 }]);
+  data.containers(claude);
+  const f = await setup(t, 8);
+  const key = 'local-' + new URL(claude).port;
+  f.db.prepare('UPDATE qualification_jobs SET worker_retry=?').run(JSON.stringify({ [key]: Date.now() + 600_000 }));
+  let done = false;
+  void f.drain().then(() => { done = true; });
+  await until(() => f.held.length, 'the bridges to start');
+  await pause(100);
+  assert.ok(f.held.every((check) => check.key !== claude), 'it rests');
+  f.db.prepare("UPDATE qualification_jobs SET worker_retry='{}'").run();
+  await until(() => f.held.some((check) => check.key === claude), 'Claude to join');
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 8, failed: 0 });
+});
+
 test('a claim that could not be given back is taken again', async (t) => {
   dataDir(t);
   const f = await setup(t, 2);

@@ -4149,8 +4149,8 @@ export function createApp(options: {
       db.prepare(
         `UPDATE leads SET contact_name='',contact_role='',contact_email='',contact_phone='',
           company_email='',company_phone='',company_linkedin='',address='',contact_status='',
-          revision=revision+1,updated_at=? WHERE id=? AND project_id=?`,
-      ).run(stamp, lead.id, project.id);
+          contacts_erased_at=?,revision=revision+1,updated_at=? WHERE id=? AND project_id=?`,
+      ).run(stamp, stamp, lead.id, project.id);
       eraseInspection(db, project.id);
       // The stored citation usually contains the personal detail itself, so removing the
       // contact removes its provenance rows too rather than leaving the quote behind.

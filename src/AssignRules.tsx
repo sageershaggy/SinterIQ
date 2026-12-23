@@ -209,7 +209,9 @@ export function AssignRules({
     setError('');
     setNotice('');
     try {
-      const conditions: AssignRuleConditions = {};
+      const conditions: Omit<AssignRuleConditions, 'filter'> & {
+        filter: AssignRuleConditions['filter'] | null;
+      } = { filter: built.filter ?? editing.unreadable ?? null };
       if (editing.country.trim()) conditions.country = editing.country.trim();
       if (editing.industry.trim()) conditions.industry = editing.industry.trim();
       if (editing.lane.trim()) conditions.lane = editing.lane.trim();
@@ -219,8 +221,6 @@ export function AssignRules({
       if (editing.brand_id) conditions.brand_id = Number(editing.brand_id);
       if (editing.came_to_us === 'yes') conditions.came_to_us = true;
       if (editing.came_to_us === 'no') conditions.came_to_us = false;
-      const filter = built.filter ?? editing.unreadable;
-      if (filter) conditions.filter = filter;
 
       const payload = {
         name: editing.name.trim(),

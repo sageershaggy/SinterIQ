@@ -984,6 +984,12 @@ test('assignment rules: the AND/OR filter decides matching, preview, test, apply
   assert.equal(saved.status, 200, saved.text);
   const stale = await admin.call('post', base + '/apply', { confirm: true, fingerprint: found.fingerprint });
   assert.equal(stale.status, 409);
+  // A page from before filters sends none, and must not lift the restriction.
+  const older = await admin.call('put', `${base}/${made.body.id}`, {
+    name: 'Renamed', enabled: true, conditions: {}, target_type: 'person', target_account_id: gulf.id,
+  });
+  assert.equal(older.status, 409, older.text);
+  assert.match(older.text, /Refresh the page/);
   // The plain conditions still apply on top of the filter.
   const narrow = await rule('Narrow', filterOf({ field: 'country', op: 'is_not', values: ['Spain'] }), estate.id, { country: 'France' });
   assert.equal(narrow.status, 201, narrow.text);

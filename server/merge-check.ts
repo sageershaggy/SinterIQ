@@ -208,15 +208,23 @@ export function safeTemplateLine(before: string, after: string, projectId: numbe
   const tags = (html: string) => all(html, /<(?:a|img)\b[^>]*>/gi);
   const old = text(before),
     next = text(after);
-  if (!next.trim() || !same(tags(before), tags(after))) return false;
+  if (!next.trim() || next.includes('[redacted]') || !same(tags(before), tags(after))) return false;
   const had = all(old, /\{\{[^}]*\}\}/g),
     has = all(next, /\{\{[^}]*\}\}/g);
   if (had.some((token) => !has.includes(token))) return false;
   const allowed = new Set([...offered, ...mergeFieldsIn(old)]);
   if (mergeFieldsIn(next).some((name) => !allowed.has(name))) return false;
+  const plain = (value: string) => value.replace(/\{\{[^}]*\}\}/g, ' ');
+  // A number may go away inside a field, but never change.
+  const numbers = all(plain(old), /\d+(?:[.,]\d+)*/g);
+  for (const number of all(plain(next), /\d+(?:[.,]\d+)*/g)) {
+    const at = numbers.indexOf(number);
+    if (at < 0) return false;
+    numbers.splice(at, 1);
+  }
   const seen = new Set(words(old));
   // Swapping a detail for a field may need a small word or two around it, and nothing more.
-  return words(next.replace(/\{\{[^}]*\}\}/g, ' ')).filter((word) => !seen.has(word)).length <= 4;
+  return words(plain(next)).filter((word) => !seen.has(word)).length <= 4;
 }
 
 export const templatePrompt = [

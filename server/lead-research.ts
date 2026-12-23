@@ -1177,6 +1177,7 @@ export function createLeadResearch(deps: {
         );
         eraseScheduledContact(db, project.id, lead.id, existing.email, contactId);
         stopContactSequences(db, project.id, lead.id, [contactId]);
+        db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=? AND project_id=?').run(now(), lead.id, project.id);
         audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
       })();
       const remaining = contactsOf(project, lead.id);
@@ -1207,6 +1208,7 @@ export function createLeadResearch(deps: {
           .run(project.id, lead.id);
         for (const row of rows) eraseScheduledContact(db, project.id, lead.id, row.email, row.id);
         stopContactSequences(db, project.id, lead.id, ids);
+        db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=? AND project_id=?').run(now(), lead.id, project.id);
         audit(
           db,
           project.id,

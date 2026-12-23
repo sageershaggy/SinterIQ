@@ -28,11 +28,7 @@ export function saveSitePeople(db: DB, projectId: number, leadId: number, nowMs 
   if (!lead?.website) return 0;
   // Someone erased contacts here. A check must not bring them back.
   if (
-    db
-      .prepare(
-        "SELECT 1 FROM audit_events WHERE project_id=? AND action='lead.contact_removed' AND (detail=? OR substr(detail,1,length(?)+1)=?||':')",
-      )
-      .get(projectId, lead.name, lead.name, lead.name)
+    db.prepare('SELECT contacts_erased_at FROM leads WHERE id=?').pluck().get(leadId)
   )
     return 0;
   const pages = loadFreshStoredPages(
@@ -40,10 +36,10 @@ export function saveSitePeople(db: DB, projectId: number, leadId: number, nowMs 
     { db, projectId, leadId, nowMs, contactOnly: true },
     20,
   );
-  const data = extractContacts(
-    pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content })),
-    lead,
-  );
+  const read = pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content }));
+  const data = extractContacts(read, lead);
+  // An address on several pages is kept once above. Page by page it is found beside its owner too.
+  data.emails = read.flatMap((page) => extractContacts([page], lead).emails);
   return db.transaction(() => {
     const known = new Set(
       (
@@ -53,6 +49,8 @@ export function saveSitePeople(db: DB, projectId: number, leadId: number, nowMs 
           .all(projectId, leadId) as string[]
       ).filter(Boolean),
     );
+    // The main contact is already on the company, and is erased there.
+    known.add((lead.contact_email ?? '').trim().toLowerCase());
     let added = 0;
     for (const person of data.people) {
       const email = personEmail(data, person, lead.website)?.value.trim().toLowerCase();

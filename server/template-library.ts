@@ -55,7 +55,8 @@ const templateInputSchema = z
     purpose: z.enum(templatePurposes).optional(),
     category: z.enum(['outreach', 'follow_up', 'meeting', 'transactional']).optional(),
     service: text(120).optional().default(''),
-    ai_prompt: text(1000).optional().default(''),
+    /** Left out by a page opened before prompts existed, so an edit there keeps the saved one. */
+    ai_prompt: text(1000).optional(),
     description: text(300).optional().default(''),
     subject: requiredText(200),
     preview_text: text(200).optional().default(''),
@@ -485,7 +486,7 @@ export function installTemplateLibrary(
               req.user.name,
               stamp,
               stamp,
-              input.ai_prompt,
+              input.ai_prompt ?? '',
             ).lastInsertRowid,
         );
         db.prepare(
@@ -508,7 +509,7 @@ export function installTemplateLibrary(
           req.user.id,
           req.user.name,
           stamp,
-          input.ai_prompt,
+          input.ai_prompt ?? '',
         );
         audit(db, project.id, req.user.name, 'email.template_created', input.name);
         return readTemplate(project, id);
@@ -579,7 +580,7 @@ export function installTemplateLibrary(
         nextRevision,
         input.availability,
         stamp,
-        input.ai_prompt,
+        input.ai_prompt ?? existing.ai_prompt,
         existing.id,
         project.id,
       );
@@ -606,7 +607,7 @@ export function installTemplateLibrary(
           req.user.id,
           req.user.name,
           stamp,
-          input.ai_prompt,
+          input.ai_prompt ?? existing.ai_prompt,
         );
       } else {
         db.prepare(
@@ -627,7 +628,7 @@ export function installTemplateLibrary(
           req.user.id,
           req.user.name,
           stamp,
-          input.ai_prompt,
+          input.ai_prompt ?? existing.ai_prompt,
           project.id,
           existing.id,
           nextRevision,

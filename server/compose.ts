@@ -1206,8 +1206,19 @@ export function installCompose(
         const known = encode(context[name].trim());
         return known && known.length > 1 ? swapWords(out, known, '{{' + name + '}}') : out;
       }, value);
+    const sender = req.user.name.trim();
+    const senders = [sender, sender.split(/\s+/)[0]].filter((name) => name.length > 2);
+    const nameless = (value: string, encode?: (text: string) => string) =>
+      senders.reduce(
+        (out, name) => swapWords(out, encode ? encode(name) : name, '{{sender_name}}'),
+        plain(value, encode),
+      );
     const work = fillWordedFields(
-      { subject: plain(email.subject), preview_text: plain(email.preview_text), html: plain(email.html, escapeHtml) },
+      {
+        subject: nameless(email.subject),
+        preview_text: nameless(email.preview_text),
+        html: nameless(email.html, escapeHtml),
+      },
       context,
       project.id,
       true,
@@ -1221,6 +1232,13 @@ export function installCompose(
         value: (context[name as keyof typeof context] ?? '').slice(0, 600),
       }))
       .filter((item) => item.value);
+    const privacy = providerPrivacy(db, lead);
+    const screen = providerScreen(privacy);
+    // Formatting inside an address can hide it from the screen, so the words are screened as well.
+    const shown = work.lines.filter(({ html }) => {
+      const words = emailText(parseEmailHtml(screen(html), { projectId: project.id }));
+      return screen(words) === words;
+    });
     const raw = await meteredGenerate(db, options.generate, {
       op: 'writing',
       feature: 'drafts',
@@ -1231,10 +1249,7 @@ export function installCompose(
     })(
       projectConfig(db, secrets, 'writing', project.id, 'writing'),
       templatePrompt,
-      screenDraftInput(
-        { lines: work.lines.map(({ id, html }) => ({ id, html })), fields },
-        providerPrivacy(db, lead),
-      ),
+      screenDraftInput({ lines: shown.map(({ id, html }) => ({ id, html })), fields }, privacy),
       { op: 'writing', bridgeOp: 'reply', answerSchema: mergeCheckSchema },
     );
     assertStageOpen(db, project.id, lead.id);

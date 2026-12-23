@@ -1443,7 +1443,8 @@ export function createQualificationJobs(deps: {
     const watch = watchForHalt(job.id);
     const workDone = Promise.all([
       ...workers.map(work),
-      ...[...helpers].filter((key) => available(job, workerName(key))).map(assist),
+      // One that is resting now joins when its rest ends, so it is looked at from the start.
+      ...[...helpers].filter((key) => selectedLimit(job, workerName(key)) > 0).map(assist),
     ]).then(() => '');
     let reason = '';
     try {

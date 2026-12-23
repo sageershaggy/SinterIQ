@@ -22,9 +22,13 @@ export function seniority(person: Pick<LeadContact, 'role' | 'buying_role'> & { 
   return { rank: 3, reason: person.buying_role || person.role || 'Other' };
 }
 
-/** Who a new email goes to unless someone unticks them: the `first` address, then the most senior. */
+/**
+ * Who a new email goes to unless someone unticks them: the `first` address, then the most senior.
+ * Nobody when `first` is not a saved contact, because choosing others would drop that person.
+ */
 export function defaultRecipients(contacts: LeadContact[], first = '') {
   const key = (email: string) => email.trim().toLowerCase();
+  if (first.trim() && !contacts.some((c) => key(c.email) === key(first))) return [];
   const ranked = rankedContacts(contacts);
   const seen = new Set<string>();
   return [...ranked]

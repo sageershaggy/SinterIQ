@@ -255,6 +255,15 @@ function matchesConditions(lead: LeadRuleContext, cond: AssignRuleConditions): b
 
 type FilterMatches = ReadonlyMap<number, ReadonlySet<number>>;
 
+/** Checked once per loaded rule, not once per company. */
+const readable = new WeakMap<object, boolean>();
+function filterReadable(filter: object) {
+  let ok = readable.get(filter);
+  if (ok === undefined)
+    readable.set(filter, (ok = storedCompanyFilterSchema.safeParse(filter).success));
+  return ok;
+}
+
 /** Which of these companies each enabled rule's AND/OR filter keeps, asked of the database once. */
 function filterMatches(
   db: DB,
@@ -303,7 +312,7 @@ function evaluateLeadAgainstRules(
       skipped.push({
         rule_id: rule.id,
         rule_name: rule.name,
-        reason: storedCompanyFilterSchema.safeParse(rule.conditions.filter).success
+        reason: filterReadable(rule.conditions.filter)
           ? 'The company does not match this rule’s filter.'
           : 'This rule’s filter can no longer be read. Edit the rule and set it again.',
       });
@@ -639,9 +648,12 @@ export function installAssignmentRules(
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const ruleId = positiveId(req.params.ruleId);
     const existing = db
-      .prepare('SELECT id FROM assignment_rules WHERE id=? AND project_id=?')
-      .get(ruleId, project.id) as { id: number } | undefined;
+      .prepare("SELECT json_extract(conditions_json,'$.filter') AS filter FROM assignment_rules WHERE id=? AND project_id=?")
+      .get(ruleId, project.id) as { filter: unknown } | undefined;
     if (!existing) throw new HttpError(404, 'Assignment rule not found in this project.');
+    // A page opened before filters existed never sends one. Saving it would drop the restriction.
+    if (existing.filter && req.body?.conditions && !('filter' in req.body.conditions))
+      throw new HttpError(409, 'This rule has a filter this page cannot show. Refresh the page and edit it again.');
 
     const data = validateRuleInput(db, project, req.body);
 

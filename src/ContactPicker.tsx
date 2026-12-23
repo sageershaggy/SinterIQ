@@ -76,7 +76,8 @@ export function ContactPicker({
   useEffect(() => {
     if (!preselect || disabled || ticked.current || !people.length) return;
     ticked.current = true;
-    if (!selected.length) onChange(defaultRecipients(people, first));
+    const everyone = defaultRecipients(contacts ?? loaded, first);
+    if (!selected.length && everyone.length) onChange(everyone);
   });
   if (!people.length) return null;
   if (people.length === 1 && !selected.length) {

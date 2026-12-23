@@ -1114,6 +1114,11 @@ export function executeMerge(
       }
     }
 
+    // Someone's erased contacts stay erased on the company that is kept.
+    db.prepare(
+      'UPDATE leads SET contacts_erased_at=coalesce(contacts_erased_at,(SELECT contacts_erased_at FROM leads WHERE id=?)) WHERE id=? AND project_id=?',
+    ).run(drop.id, keep.id, project.id);
+
     // 2. Move sales_handoffs (UNIQUE(project_id, lead_id)) and merge blank forecast fields when both exist.
     const keepHandoff = db
       .prepare('SELECT * FROM sales_handoffs WHERE project_id=? AND lead_id=?')

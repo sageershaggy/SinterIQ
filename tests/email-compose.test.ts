@@ -1159,6 +1159,24 @@ test('a prompt rewrites with DNA answers, and the result can become a template w
     assert.match(template.body.html, /at \{\{company\}\}\. \{\{dna_weak\}\}/);
     assert.ok(!JSON.stringify(f.state.templateInput).includes('dana@pumps.example'));
 
+    // Formatting inside an address does not carry it past the screen, and the sender's name stays here.
+    const hidden = await f.req('post', email + '/as-template', {
+      subject: 'Hello',
+      html: '<p>Write to <strong>dana</strong>@pumps.example today.</p><p>Regards, Compose Administrator</p>',
+    });
+    assert.equal(hidden.status, 200, hidden.text);
+    const given = JSON.stringify(f.state.templateInput);
+    assert.ok(!given.includes('pumps.example'), given);
+    assert.ok(!given.includes('Compose'), given);
+    assert.match(hidden.body.html, /Regards, \{\{sender_name\}\}/);
+
+    // A reworded question does not take over the old answer.
+    db.prepare('UPDATE dna_runs SET questions_json=? WHERE id=?').run(
+      JSON.stringify([{ id: 1, key: 'weak', question: 'What was weak last year?' }]),
+      run,
+    );
+    assert.equal((await f.req('get', email + '/draft')).body.merge_values.dna_weak, undefined);
+
     const saved = await f.req('post', `${f.base}/templates`, {
       name: 'Gap first',
       purpose: 'first_email',
@@ -1169,6 +1187,17 @@ test('a prompt rewrites with DNA answers, and the result can become a template w
     });
     assert.equal(saved.status, 201, saved.text);
     assert.equal(saved.body.ai_prompt, 'Open with the gap.');
+    // A page opened before prompts existed does not send one, and must not wipe it.
+    const { ai_prompt: _prompt, ...older } = saved.body;
+    const edited = await f.req('put', `${f.base}/templates/${saved.body.id}`, {
+      name: older.name,
+      purpose: older.purpose,
+      subject: 'A new subject',
+      html: older.html,
+      service: older.service,
+    });
+    assert.equal(edited.status, 200, edited.text);
+    assert.equal(edited.body.ai_prompt, 'Open with the gap.');
     assert.equal(f.messages.length, 0);
   } finally {
     f.dispose();

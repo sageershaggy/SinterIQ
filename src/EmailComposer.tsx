@@ -2220,7 +2220,7 @@ export function EmailComposer({
               >
                 Cancel
               </button>
-              <TipButton tip="Store this draft as a reusable template." className="button primary" disabled={!templateName.trim()}>
+              <TipButton tip="Store this draft as a reusable template." className="button primary" disabled={makingReusable || !templateName.trim()}>
                 Save draft template
               </TipButton>
             </div>
