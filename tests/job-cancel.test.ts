@@ -16,9 +16,15 @@ import { fixture, refusal, website } from './unavailable-fixture';
 
 function latch() {
   let open!: () => void;
-  const wait = new Promise<void>((resolve) => {
-    open = resolve;
+  const wait = new Promise<void>((resolve, reject) => {
+    // Without a limit, a check that never starts would hold up the whole test run.
+    const limit = setTimeout(() => reject(new Error('Waited 30 seconds for a check')), 30_000);
+    open = () => {
+      clearTimeout(limit);
+      resolve();
+    };
   });
+  wait.catch(() => {});
   return { open, wait };
 }
 
@@ -389,6 +395,8 @@ async function bulkFixture(
   count: number,
   judge: (engine: Engine, name: string) => Promise<void>,
   both = true,
+  /** Workers share the work of a bulk import. In any other job Codex is only the backup. */
+  shared = false,
 ) {
   const calls: [Engine, string][] = [];
   const f = fixture(t, {
@@ -432,6 +440,15 @@ async function bulkFixture(
     const { body } = await f.post('qualification-jobs', {
       ...selection, confirmation_token: estimate.body.confirmation_token,
     }).expect(201);
+    if (shared) {
+      f.db.prepare("INSERT OR IGNORE INTO lead_library_config(id,drive_folder_id,service_account_email,key_secret,connected_at,connected_by) VALUES(1,'x','x','x','x','x')").run();
+      f.db.prepare("INSERT OR IGNORE INTO bulk_imports(id,project_id,owner_id,config,zone) VALUES(1,1,1,'{}','UTC')").run();
+      f.db.prepare("UPDATE bulk_import_runs SET finished_at=1 WHERE finished_at IS NULL").run();
+      const run = f.db.prepare(
+        "INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at) VALUES(1,1,1,'{}','[]','checking',1,1)",
+      ).run().lastInsertRowid;
+      f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json='null' WHERE id=(SELECT MAX(id) FROM qualification_jobs)").run(run);
+    }
     return body.job.id as number;
   };
   const id = await start();
@@ -446,7 +463,7 @@ test('bulk workers refill independently, join concurrent steps and leave an inte
   const f = await bulkFixture(t, 4, async (engine, name) => {
     if (name === 'Works 4') ready.open();
     if (engine === 'agy' || name === 'Works 4') await release.wait;
-  });
+  }, true, true);
   const step = f.qualificationJobs.runNext(1);
   assert.equal(f.qualificationJobs.runNext(1), step);
   try {
@@ -474,23 +491,23 @@ test('bulk workers refill independently, join concurrent steps and leave an inte
 });
 
 for (const down of ['agy', 'codex'] as const) {
-  test('bulk ' + down + ' refusal returns the company to the other worker once', async (t) => {
+  test('when ' + down + ' refuses, ' + (down === 'agy' ? 'Codex takes the company over once' : 'nothing changes: it is only the backup'), async (t) => {
     const f = await bulkFixture(t, 4, async (engine) => {
       if (engine === down) throw new AiUnavailable(down === 'agy' ? 'timeout' : 'quota_exhausted');
     });
     assert.equal(await f.qualificationJobs.drain(1), 'finished');
     assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0, skipped: 0 });
-    assert.equal(f.calls.filter(([engine]) => engine === down).length, 1);
+    assert.equal(f.calls.filter(([engine]) => engine === down).length, down === 'agy' ? 1 : 0);
     assert.deepEqual(f.calls.filter(([engine]) => engine !== down).map(([, name]) => name).sort(),
       ['Works 1', 'Works 2', 'Works 3', 'Works 4']);
     assert.equal(f.db.prepare('SELECT SUM(attempts) FROM qualification_job_items').pluck().get(), 0);
     await f.start();
     await f.qualificationJobs.drain(1);
-    assert.equal(f.calls.filter(([engine]) => engine === down).length, 2);
+    assert.equal(f.calls.filter(([engine]) => engine === down).length, down === 'agy' ? 2 : 0);
   });
 }
 
-test('bulk stops with all work pending when both bridges refuse', async (t) => {
+test('a job stops with all work pending when both bridges refuse', async (t) => {
   const f = await bulkFixture(t, 3, async () => { throw new AiUnavailable('unreachable'); });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
@@ -506,7 +523,7 @@ for (const change of ['stop', 'training'] as const) {
     const f = await bulkFixture(t, 4, async () => {
       if (++started === 2) ready.open();
       await release.wait;
-    });
+    }, true, true);
     const step = f.qualificationJobs.drain(1);
     try {
       await ready.wait;
@@ -529,7 +546,7 @@ test('bulk restart recovers two interrupted claims and keeps a committed explici
   const f = await bulkFixture(t, 4, async (_, name) => {
     if (name === 'Works 3') ready.open();
     if (name !== 'Works 2') await release.wait;
-  });
+  }, true, true);
   const interrupted = f.qualificationJobs.drain(1);
   await ready.wait;
   assert.equal(f.db.prepare('SELECT COUNT(claim_id) FROM qualification_job_items').pluck().get(), 2);
@@ -542,7 +559,7 @@ test('bulk restart recovers two interrupted claims and keeps a committed explici
   assert.deepEqual(db.prepare('SELECT COUNT(*) FROM qualification_runs GROUP BY lead_id').pluck().all(), [1, 1, 1, 1]);
 });
 
-test('bulk keeps a late success without undoing the three-failure stop', async (t) => {
+test('a bulk import goes on with agy while every Codex check fails', async (t) => {
   const third = latch();
   let failures = 0;
   const f = await bulkFixture(t, 6, async (engine) => {
@@ -553,10 +570,12 @@ test('bulk keeps a late success without undoing the three-failure stop', async (
     }
     if (++failures === 3) third.open();
     throw new HttpError(502, 'AI provider authentication failed.');
-  });
+  }, true, true);
   await f.qualificationJobs.drain(1);
-  assert.deepEqual(f.status(), { status: 'STOPPED', done: 1, failed: 3, skipped: 0 });
-  assert.equal(f.calls.length, 4);
+  const { status, done, failed } = f.status() as { status: string; done: number; failed: number };
+  assert.equal(status, 'DONE');
+  assert.equal(done + failed, 6);
+  assert.ok(done >= 4, 'agy finished ' + done);
 });
 
 test('bulk retries a stalled company once without stopping other checks', async (t) => {

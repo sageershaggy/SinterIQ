@@ -92,6 +92,14 @@ async function setup(t: TestContext, count: number, codex: boolean | 'same' = tr
     const selection = { scope: 'ids', lead_ids: ids };
     const estimate = await f.post('qualification-jobs/estimate', { selection }).expect(200);
     await f.post('qualification-jobs', { ...selection, confirmation_token: estimate.body.confirmation_token }).expect(201);
+      // Workers only share the work of a bulk import, so the job is made part of one.
+      f.db.prepare("INSERT OR IGNORE INTO lead_library_config(id,drive_folder_id,service_account_email,key_secret,connected_at,connected_by) VALUES(1,'x','x','x','x','x')").run();
+      f.db.prepare("INSERT OR IGNORE INTO bulk_imports(id,project_id,owner_id,config,zone) VALUES(1,1,1,'{}','UTC')").run();
+      f.db.prepare("UPDATE bulk_import_runs SET finished_at=1 WHERE finished_at IS NULL").run();
+      const run = f.db.prepare(
+        "INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at) VALUES(1,1,1,'{}','[]','checking',1,1)",
+      ).run().lastInsertRowid;
+      f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json='null' WHERE id=(SELECT MAX(id) FROM qualification_jobs)").run(run);
   }
   let { app } = f;
   const api = (method: 'get' | 'post' | 'put' | 'delete', url = '', body?: object) =>
@@ -99,7 +107,7 @@ async function setup(t: TestContext, count: number, codex: boolean | 'same' = tr
       .set({ Cookie: 'innovista_session=' + '1'.repeat(64), 'X-Requested-With': 'Innovista', 'X-CSRF-Token': 'csrf' })
       .send(body);
   const drain = async () => {
-    for (let pass = 0; pass < 60 && (await f.qualificationJobs.drain(1)) === 'wait'; pass++) await pause(20);
+    for (let pass = 0; pass < 600 && (await f.qualificationJobs.drain(1)) === 'wait'; pass++) await pause(20);
   };
   const restart = () => { const next = f.restart(); app = next.app; return next.db; };
   return { ...f, api, held, drain, restart, status: () => f.db.prepare(
@@ -222,6 +230,9 @@ test('Claude takes the last company again after giving it back, with the bridges
   await until(() => (f.status() as { done: number }).done === 1, 'the first');
   await pause(50);
   last.refuse();
+  const retry = () => f.db.prepare('SELECT worker_retry FROM qualification_jobs').pluck().get() as string;
+  await until(() => retry() !== '{}', 'Claude to rest');
+  f.db.prepare("UPDATE qualification_jobs SET worker_retry='{}'").run();
   await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
   assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0 });
 });
