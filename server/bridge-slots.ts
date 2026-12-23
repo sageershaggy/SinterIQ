@@ -1,5 +1,5 @@
 import { bridgeRequest } from './agy-http';
-import { agyBridge, codexBridge, type BridgeRoute } from './funding';
+import { agyBridge, claudeBridge, claudeContainers, codexBridge, ownComputer, type BridgeRoute } from './funding';
 
 /** The most jobs one bridge may run at once (JOB_SLOTS in services/agy-bridge). */
 export const maxBridgeSlots = 4;
@@ -41,4 +41,34 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
   } catch {
     // The jobs themselves report an unreachable bridge.
   }
+}
+
+/** The most checks one Claude container may run at once (JOB_SLOTS in deploy/claude). */
+export const maxContainerSlots = 12;
+const containerSlots = new Map<string, number>();
+const containerPeak = new Map<string, number>();
+
+/** Checks this Claude account takes at once: 0 while it is away, signed out or at its limit. */
+export function claudeSlots(key: string) {
+  return key === ownComputer ? (claudeBridge()?.workers ?? 0) : (containerSlots.get(key) ?? 0);
+}
+/** All Claude accounts together, for sizing the analysis pool. */
+export function allClaudeSlots() {
+  return claudeContainers().reduce((n, { key }) => n + (containerPeak.get(key) ?? 0), claudeSlots(ownComputer));
+}
+export const claudeSlotsKnown = () => claudeContainers().every(({ key }) => containerSlots.has(key));
+/** Asks every container. One that does not answer gets no work until it does. */
+export async function learnClaudeSlots(signal?: AbortSignal) {
+  await Promise.all(claudeContainers().map(async ({ key, route }) => {
+    let count = 0;
+    try {
+      const { status, body } = await bridgeRequest('/health', 10_000, undefined, undefined, signal, route);
+      if (status === 200 && Number.isInteger(body.slots))
+        count = Math.min(Math.max(Number(body.slots), 0), maxContainerSlots);
+    } catch {
+      if (signal?.aborted) return;
+    }
+    containerSlots.set(key, count);
+    containerPeak.set(key, Math.max(count, containerPeak.get(key) ?? 0));
+  }));
 }

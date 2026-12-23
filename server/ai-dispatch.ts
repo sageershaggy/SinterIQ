@@ -67,6 +67,8 @@ export interface JobToken {
   signal: AbortSignal;
   /** Bulk workers own one bridge through research, judgement and repairs. */
   engine?: 'agy' | 'codex' | 'claude';
+  /** Which Claude account, when the engine is claude. The owner's computer if left out. */
+  helper?: string;
   /** Set by a job that stays with Codex once Codex has finished work agy could not. */
   handover?: { done: boolean; record(): void };
   readonly cancelled: boolean;
@@ -82,6 +84,7 @@ export function jobToken(deadline = Infinity, running = () => true, parent?: Job
     parent,
     signal,
     engine: parent?.engine,
+    helper: parent?.helper,
     handover: parent?.handover,
     get cancelled() {
       return signal.aborted;

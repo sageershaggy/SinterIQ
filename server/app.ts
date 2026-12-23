@@ -1,10 +1,9 @@
 import { retryChecks, ProviderBusy } from './provider-retry';
 import { canSwitchBridge } from './agy';
-import { claudeBridge } from './funding';
 import { mailboxTestBody } from './signature';
 import { companyLogo } from './company-brand-store';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
-import { allBridgeSlots } from './bridge-slots';
+import { allBridgeSlots, allClaudeSlots } from './bridge-slots';
 import { projectSearch, missingTavily } from './project-search';
 import {
   actualModel,
@@ -1406,9 +1405,9 @@ export function createApp(options: {
    * Stop still ends a job without waiting. A lead that reaches the limit is put back once.
    */
   const single = pool(
-    // One for each check a bulk job can have on the bridges, and one for a person. Checks on the
-    // owner's computer come on top, so they never take a person's slot.
-    () => 1 + allBridgeSlots() + (claudeBridge()?.workers ?? 0),
+    // One for each check a bulk job can have on the bridges, and one for a person. Checks on
+    // Claude accounts come on top, so they never take a person's slot.
+    () => 1 + allBridgeSlots() + allClaudeSlots(),
     'Analysis is already running for this item.',
     'Three analyses are already running. Please retry when one finishes.',
     options.poolDeadlineMs ?? 15 * 60_000,

@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
-import { allBridgeSlots, bridgeSlots, learnBridgeSlots } from '../server/bridge-slots';
-import { claudeBridge, claudeWorkerFile, type BridgeRoute } from '../server/funding';
+import { allBridgeSlots, allClaudeSlots, bridgeSlots, claudeSlots, learnBridgeSlots, learnClaudeSlots } from '../server/bridge-slots';
+import { claudeBridge, claudeContainers, claudeContainersFile, claudeHelper, claudeWorkerFile, type BridgeRoute } from '../server/funding';
 import { HttpError } from '../server/validation';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
@@ -47,6 +47,7 @@ async function lane(
   const open = setInterval(() => {}, 1000);
   t.after(() => clearInterval(open));
   const calls: [string | undefined, string][] = [];
+  let check: ((engine: string | undefined, helper: string | undefined) => Promise<unknown>) | undefined;
   const f = fixture(t, {
     haltPollMs: 20, stopGraceMs: 500, workerPollMs: 10, workerPauseMs, busyPatienceMs: more.busyPatienceMs,
     generate: async (config, _system, input, options) => {
@@ -54,6 +55,7 @@ async function lane(
       const engine = contextOf(config)?.jobToken?.engine;
       const name = (input as { lead: { name: string } }).lead.name;
       calls.push([engine, name]);
+      if (check) return (await check(engine, contextOf(config)?.jobToken?.helper)) ?? judgement;
       return (await judge(engine, name)) ?? judgement;
     },
   });
@@ -81,7 +83,7 @@ async function lane(
   await start();
   const status = () => f.db.prepare(
     'SELECT status,done,failed,skipped FROM qualification_jobs WHERE project_id=1 ORDER BY id DESC').get();
-  return { ...f, calls, status, start };
+  return { ...f, calls, status, start, onCheck: (next: typeof check) => { check = next; } };
 }
 async function finish(f: { qualificationJobs: { drain(id: number): Promise<string> } }) {
   for (let pass = 0; pass < 40 && (await f.qualificationJobs.drain(1)) === 'wait'; pass++) await pause(45);
@@ -434,4 +436,84 @@ test('a bridge that stays full hands the job over', async (t) => {
   assert.deepEqual(f.status(), { status: 'DONE', done: 5, failed: 0, skipped: 0 });
   assert.ok(f.db.prepare('SELECT codex_since FROM qualification_jobs').pluck().get());
   assert.equal(f.db.prepare('SELECT SUM(attempts) FROM qualification_job_items').pluck().get(), 0);
+});
+
+const containers = (worker: { file: string }, ...urls: string[]) =>
+  fs.writeFileSync(path.join(path.dirname(worker.file), claudeContainersFile),
+    JSON.stringify(urls.map((url, i) => ({ url, token: String(i + 1).repeat(64) }))));
+
+test('Claude containers work beside the owner\'s computer, each up to its own slots', async (t) => {
+  const worker = workerDir(t);
+  worker.connect(2);
+  const one = await healthBridge(t, { slots: 3 }), two = await healthBridge(t, { slots: 1 });
+  containers(worker, one, two);
+  const full = gate();
+  const now = new Map<string, number>(), most = new Map<string, number>();
+  let running = 0;
+  const f = await lane(t, 16, async () => {}, 40);
+  f.onCheck(async (engine, helper) => {
+    const key = helper ?? engine!;
+    now.set(key, (now.get(key) ?? 0) + 1);
+    most.set(key, Math.max(most.get(key) ?? 0, now.get(key)!));
+    if (++running === 8) full.open();
+    await full.wait;
+    await pause(10);
+    now.set(key, now.get(key)! - 1);
+  });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 16, failed: 0, skipped: 0 });
+  assert.equal(f.calls.length, 16, 'each company once');
+  assert.deepEqual(Object.fromEntries(most), { agy: 1, codex: 1, computer: 2, [one]: 3, [two]: 1 });
+});
+
+test('a container at its limit rests alone while the other one works', async (t) => {
+  const worker = workerDir(t);
+  const one = await healthBridge(t, { slots: 1 }), two = await healthBridge(t, { slots: 1 });
+  containers(worker, one, two);
+  const f = await lane(t, 6, () => {}, 10_000);
+  const used: string[] = [];
+  f.onCheck(async (engine, helper) => {
+    if (engine !== 'claude') throw new AiUnavailable('quota_exhausted');
+    used.push(helper!);
+    await pause(5);
+    if (helper === one) throw new AiUnavailable('quota_exhausted');
+  });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 6, failed: 0, skipped: 0 });
+  assert.equal(used.filter((key) => key === one).length, 1);
+});
+
+test('a signed-out or missing container gets no work, and only private addresses are used', async (t) => {
+  const worker = workerDir(t);
+  let slots = 0;
+  const origin = await healthBridge(t, () => ({ slots }));
+  containers(worker, origin, 'http://127.0.0.1:9');
+  await learnClaudeSlots();
+  assert.deepEqual([claudeSlots(origin), claudeSlots('http://127.0.0.1:9')], [0, 0]);
+  const f = await lane(t, 3, () => {});
+  await f.qualificationJobs.drain(1);
+  assert.ok(!f.calls.some(([engine]) => engine === 'claude'));
+  slots = 99;
+  await learnClaudeSlots();
+  assert.equal(claudeSlots(origin), 12);
+  assert.equal(allClaudeSlots(), 12);
+  assert.equal(claudeHelper(origin)?.token, '1'.repeat(64));
+  containers(worker, 'http://example.com:8790', 'https://imt-claude-1:8790', 'http://imt-claude-1:8790/x', 'http://imt-claude-1:8790');
+  assert.deepEqual(claudeContainers().map(({ key }) => key), ['http://imt-claude-1:8790']);
+});
+
+test('the container server checks its token and offers nothing until Claude is signed in', async (t) => {
+  const token = 'f'.repeat(64), port = 18790;
+  const child = spawn(process.execPath, ['deploy/claude/server.mjs'],
+    { env: { ...process.env, CLAUDE_BRIDGE_TOKEN: token, PORT: String(port), PATH: '', Path: '' }, stdio: 'ignore' });
+  t.after(() => child.kill());
+  const ask = (url: string, body?: object, key = token) => fetch('http://127.0.0.1:' + port + url,
+    { method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { Authorization: 'Bearer ' + key } });
+  for (let i = 0; i < 100; i++) if (await ask('/health').then(() => true, () => false)) break; else await pause(50);
+  assert.equal((await ask('/health', undefined, 'e'.repeat(64))).status, 401);
+  assert.equal((await (await ask('/health')).json()).slots, 0);
+  const refused = await ask('/imt/lease', { op: 'qualification' });
+  assert.equal(refused.status, 503);
+  assert.deepEqual(await refused.json(), { error: 'signed_out' });
+  assert.equal((await ask('/imt/run', { lease: 'a' })).status, 409);
 });

@@ -91,6 +91,39 @@ export function claudeBridge(): (BridgeRoute & { workers: number }) | null {
 }
 export const maxClaudeWorkers = 8;
 
+export const claudeContainersFile = 'claude-containers.json';
+/** One Claude account that helps with bulk checks: the owner's computer, or a container by address. */
+export type ClaudeHelper = { key: string; route: BridgeRoute };
+/**
+ * Claude containers on the private network (deploy/claude/README.md). The operator writes this file
+ * in the data folder: [{"url":"http://imt-claude-1:8790","token":"64 hex characters"}].
+ */
+export function claudeContainers(): ClaudeHelper[] {
+  try {
+    const file = path.join(path.resolve(process.env.INNOVISTA_DATA_DIR || 'data'), claudeContainersFile);
+    const list: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(list)) return [];
+    const helpers = new Map<string, ClaudeHelper>();
+    for (const entry of list.slice(0, 4)) {
+      const { url, token } = (entry ?? {}) as { url?: unknown; token?: unknown };
+      // Only the private containers or a local test server may receive the bearer.
+      if (
+        typeof url === 'string' && /^http:\/\/(imt-claude-[1-9]|127\.0\.0\.1):\d{2,5}$/.test(url) &&
+        URL.canParse(url) && typeof token === 'string' && /^[a-f0-9]{64}$/.test(token)
+      )
+        helpers.set(url, { key: url, route: { origin: url, token, engine: 'claude' } });
+    }
+    return [...helpers.values()];
+  } catch {
+    return [];
+  }
+}
+export const ownComputer = 'computer';
+export function claudeHelper(key = ownComputer): BridgeRoute | null {
+  if (key === ownComputer) return claudeBridge();
+  return claudeContainers().find((helper) => helper.key === key)?.route ?? null;
+}
+
 const warned = new Set<string>();
 export function agyGranted(project: ProjectIdentity): boolean {
   const uid = project?.ai_uid?.trim().toLowerCase();
