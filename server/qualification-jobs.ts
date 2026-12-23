@@ -4,7 +4,7 @@ import {
 } from './funding';
 import { canSwitchBridge } from './agy';
 import {
-  bridgeSlots, claudeSlots, claudeSlotsKnown, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
+  bridgeSlots, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
 } from './bridge-slots';
 import { ProviderBusy } from './provider-retry';
 import {
@@ -285,13 +285,15 @@ export function createQualificationJobs(deps: {
   const autoRun = deps.autoRun !== false;
   // One record for each Claude account, shared by its workers: a failed sign-in or limit affects
   // them all, and says nothing about the other accounts.
-  const records = new Map<string, { failures: number; until: number; token: string }>();
+  const records = new Map<string, { failures: number; until: number; busySince: number; token: string }>();
+  /** Claude slots in use by any project's job, for as long as a company check takes. */
+  const claudeTaken = new Set<string>();
   function recordOf(key: string) {
     let record = records.get(key);
-    if (!record) records.set(key, (record = { failures: 0, until: 0, token: '' }));
+    if (!record) records.set(key, (record = { failures: 0, until: 0, busySince: 0, token: '' }));
     // Every connection of the owner's computer has its own token, so a new one starts clean.
     const token = claudeHelper(key)?.token;
-    if (token && token !== record.token) Object.assign(record, { failures: 0, until: 0, token });
+    if (token && token !== record.token) Object.assign(record, { failures: 0, until: 0, busySince: 0, token });
     return record;
   }
   const claudeWorks = () => [ownComputer, ...claudeContainers().map((helper) => helper.key)]
@@ -774,7 +776,7 @@ export function createQualificationJobs(deps: {
         },
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
       );
-      if (token.engine === 'claude') computer.failures = 0;
+      if (token.engine === 'claude') computer.failures = computer.busySince = 0;
       if (lane) lane.busySince = 0;
     } catch (error) {
       if (!db.open || token.cancelled || !token.running()) return;
@@ -790,8 +792,12 @@ export function createQualificationJobs(deps: {
         // Requests cut off with an earlier connection say nothing about the new one.
         recordOf(token.helper ?? ownComputer);
         if (connection !== computer.token) return;
-        // Another project's job may have its slots. That is not a fault.
-        if (error instanceof AiUnavailable && error.code === 'busy') return 'pause' as const;
+        // A slot can take a moment to clear. That is not a fault, unless it never clears.
+        if (error instanceof AiUnavailable && error.code === 'busy') {
+          computer.busySince ||= Date.now();
+          if (Date.now() - computer.busySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
+            return 'pause' as const;
+        } else computer.busySince = 0;
         if (error instanceof AiUnavailable && !['agy_failed', 'timeout'].includes(error.code)) {
           computer.failures++;
           const long = ['quota_exhausted', 'signed_out'].includes(error.code);
@@ -952,7 +958,7 @@ export function createQualificationJobs(deps: {
   async function advance(projectId: number): Promise<JobStep> {
     const job = runningJob(projectId);
     if (!job) return 'idle';
-    if (!claudeSlotsKnown()) await learnClaudeSlots();
+    if (job.total > 1 && !claudeSlotsReady()) await learnClaudeSlots();
     if (!db.open) return 'finished';
     const halt = haltReason(job) || qualificationStopReason(db, projectId);
     if (halt) {
@@ -1065,8 +1071,19 @@ export function createQualificationJobs(deps: {
       while (!stopping && unclaimed()) {
         const current = jobById(job.id);
         if (!current || haltReason(current) || qualificationStopReason(db, projectId)) return;
-        const usable = () => index < claudeSlots(key) && Date.now() >= recordOf(key).until;
-        if (usable() && !(await run('claude', key))) continue;
+        const slot = key + '#' + index;
+        const usable = () =>
+          index < claudeSlots(key) && !claudeTaken.has(slot) && Date.now() >= recordOf(key).until;
+        if (usable()) {
+          claudeTaken.add(slot);
+          let step;
+          try {
+            step = await run('claude', key);
+          } finally {
+            claudeTaken.delete(slot);
+          }
+          if (!step) continue;
+        }
         // Nobody is working on this job now: end the pass, so its state is reviewed and agy and
         // Codex can take what was given back.
         if (!others && !active.size && !usable()) {

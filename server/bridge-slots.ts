@@ -56,7 +56,8 @@ export function claudeSlots(key: string) {
 export function allClaudeSlots() {
   return claudeContainers().reduce((n, { key }) => n + (containerPeak.get(key) ?? 0), claudeSlots(ownComputer));
 }
-export const claudeSlotsKnown = () => claudeContainers().every(({ key }) => containerSlots.has(key));
+/** False while a container is unknown or was last seen without room: it may have recovered. */
+export const claudeSlotsReady = () => claudeContainers().every(({ key }) => containerSlots.get(key));
 /** Asks every container. One that does not answer gets no work until it does. */
 export async function learnClaudeSlots(signal?: AbortSignal) {
   await Promise.all(claudeContainers().map(async ({ key, route }) => {

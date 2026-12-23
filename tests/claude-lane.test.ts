@@ -483,6 +483,30 @@ test('a container at its limit rests alone while the other one works', async (t)
   assert.equal(used.filter((key) => key === one).length, 1);
 });
 
+test('a container that recovered between jobs is used before the job gives up', async (t) => {
+  const worker = workerDir(t);
+  let slots = 0;
+  containers(worker, await healthBridge(t, () => ({ slots })));
+  await learnClaudeSlots();
+  slots = 1;
+  const f = await lane(t, 3, (engine) => {
+    if (engine !== 'claude') throw new AiUnavailable('quota_exhausted');
+  });
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 3, failed: 0, skipped: 0 });
+});
+
+test('a container that is always busy does not keep a job running for ever', async (t) => {
+  const worker = workerDir(t);
+  containers(worker, await healthBridge(t, { slots: 1 }));
+  const f = await lane(t, 3, (engine) => {
+    throw new AiUnavailable(engine === 'claude' ? 'busy' : 'quota_exhausted');
+  }, 4, { busyPatienceMs: 100 });
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
+  assert.ok(f.calls.filter(([engine]) => engine === 'claude').length > 6, 'waited first');
+});
+
 test('a signed-out or missing container gets no work, and only private addresses are used', async (t) => {
   const worker = workerDir(t);
   let slots = 0;

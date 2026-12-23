@@ -71,7 +71,7 @@ const server = createServer((req, res) => {
       leases.set(lease, setTimeout(() => leases.delete(lease), 20_000).unref());
       return send(res, 200, { lease });
     }
-    const timer = leases.get(String(body?.lease));
+    const timer = typeof body?.lease === 'string' && leases.get(body.lease);
     if (!timer) return send(res, 409, { error: 'busy' });
     clearTimeout(timer);
     leases.delete(body.lease);
