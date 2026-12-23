@@ -69,7 +69,7 @@ At the top of **Settings → Lead sources → Lead Library**, set **Find contact
 
 ## Importing companies
 
-Open **Project → Lead Library** in the left sidebar (directly below **Companies**).
+Open **Find companies → Lead Library** in the left sidebar.
 
 ### 1. Choose your filters
 

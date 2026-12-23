@@ -35,7 +35,7 @@ Use this checklist to test every merged feature from the parity updates in a san
 | # | Role to sign in as | Step | Expected result | Pass / Fail |
 |---|---|---|---|---|
 | 1.1 | Manager | Open **Projects**, **Today**, **Calls**, **Inbox**, **Signals**, **Training**, **Mailbox**, and **Research log** on desktop and narrow viewport. | All screens use the unified page header, searchable/compact responsive tables with mobile field labels, count badges, and consistent row action menus. **Projects** displays a searchable table instead of a card grid. | |
-| 1.2 | Manager | Open **Project Alpha → Companies**. Click **Collapse navigation** and **Expand navigation** in the left rail. | The sidebar folds to icons and expands cleanly. **Project** includes **My tasks**; **More** includes **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, and **Approved answers**. | |
+| 1.2 | Manager | Open **Project Alpha → Companies**. Click **Collapse navigation** and **Expand navigation** in the left rail. | The sidebar folds to icons and expands cleanly. **Daily work** includes **My tasks**; the other groups include **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, and **Approved answers**. | |
 | 1.3 | BDA | Open **Project Alpha → Companies**, open **Filters → No activity for 14 days**, then open **View actions → Save as new view** (`Stale mine`). Pin it via **View actions → Pin**, customize **Columns**, then test **Share with project** / **Stop sharing**. | Default view opens on **Mine**. Saved view persists, pinned view stays at top, column toggles update the table, and only the view owner can **Share with project**, **Rename**, or **Delete** a private view. | |
 | 1.4 | Manager | Try to **Share with project**, **Rename**, or **Delete** a private saved view created by BDA `Samir Khan`. | Another person's private view is hidden even from Managers, and direct `PATCH`/`DELETE` returns HTTP `404` — only the owner can **Share with project**, **Rename**, or **Delete** a private view (Managers may only **Stop sharing** or **Delete** shared views). | |
 | 1.5 | Manager | Open **Project Alpha → Pipeline → Kanban**. Inspect cards, filter by owner and **No activity for 7 days**, then drag a qualified card (or open its card menu and click **Move to…** / **Move company…** to open **Move \<company\> to…**) to an allowed later stage, and back to an earlier stage. | Cards show expected monthly value, close date (past-due highlighted), and **Stalled** badge alongside owner initials, days in stage, and fit score. Moving forward updates immediately; moving backward or to **Not a fit** opens **Move to \<Stage\>** requiring a reason for **Not a fit**. | |
@@ -200,7 +200,7 @@ Use this checklist to test every merged feature from the parity updates in a san
 |---|---|---|---|---|
 | 15.1 | Manager | Open **Reports and setup → Assignment rules**, create an enabled rule matching Country `Germany` → `Samir Khan`, test it with the built-in test form, and add a new unassigned company with Country `Germany`. | Test form matches the rule; adding the company automatically assigns it to `Samir Khan`, moves stage to `Assigned`, and sends a bell notification. | |
 | 15.2 | Manager | In **Reports and setup → Assignment rules**, click **Apply rules to unassigned** to preview matches against existing unassigned companies, inspect matches, and click **Confirm (N)**. | Only matching unassigned companies are assigned; already-owned companies are untouched; Sales and removed accounts are never assigned. | |
-| 15.3 | BDA & Sales | Check **More** in the left rail and call `GET`/`POST /api/projects/:id/assignment-rules`. | **Assignment rules** is hidden from the sidebar and direct API calls return HTTP `403`. | |
+| 15.3 | BDA & Sales | Open every group in the left rail and call `GET`/`POST /api/projects/:id/assignment-rules`. | **Assignment rules** is hidden from the sidebar and direct API calls return HTTP `403`. | |
 
 ---
 
@@ -232,7 +232,7 @@ Use this checklist to test every merged feature from the parity updates in a san
 | 18.1 | Manager | Open **Reports and setup → Website forms**, create a form, copy its HTML snippet, and post a valid submission with consent and `utm_source=linkedin`, `utm_medium=paid`, `utm_campaign=q2_test`. Open the created company's **Where it came from** panel. | Neutral success response returns, a `New` company marked **They came to us** is created, assignment rules run, and **Where it came from** displays **UTM tags** (`Source: linkedin`, `Medium: paid`, `Campaign: q2_test`). | |
 | 18.2 | Public | Submit the website form once with the hidden `homepage` spam trap filled in, and once without consent checked. | Honeypot submission is silently dropped with the same neutral response; missing consent is rejected cleanly. | |
 | 18.3 | Manager | In **Reports and setup → Website forms**, use the row overflow menu to **Rotate link**, then post to the old `/f/:oldToken`. | Old token returns `404`; new token works. | |
-| 18.4 | BDA & Sales | Check **More** in the left rail and call `GET`/`POST /api/projects/:id/website-forms`. | **Website forms** is hidden and direct API calls return HTTP `403`. Both BDA and Sales can still read **UTM tags** in **Where it came from** on company pages. | |
+| 18.4 | BDA & Sales | Open every group in the left rail and call `GET`/`POST /api/projects/:id/website-forms`. | **Website forms** is hidden and direct API calls return HTTP `403`. Both BDA and Sales can still read **UTM tags** in **Where it came from** on company pages. | |
 
 ---
 
@@ -241,7 +241,7 @@ Use this checklist to test every merged feature from the parity updates in a san
 | # | Role to sign in as | Step | Expected result | Pass / Fail |
 |---|---|---|---|---|
 | 19.1 | Manager | Open **Checks and answers → Do our checks find good customers?** on **Project Alpha**. | Tables render by **Score band** (`0–49`, `50–59`, `60–79`, `80–100`), **Training version**, **Service**, **Source**, and **Month** with raw `(count/checked)` figures, **Too new** (<30 days) separated, and **Too few to tell** (<10 mature companies) flagged. | |
-| 19.2 | BDA & Sales | Check **More** in the left rail and call `GET /api/projects/:id/reports/check-outcomes`. | Menu item is hidden and direct GET returns HTTP `403`. | |
+| 19.2 | BDA & Sales | Open every group in the left rail and call `GET /api/projects/:id/reports/check-outcomes`. | Menu item is hidden and direct GET returns HTTP `403`. | |
 
 ---
 

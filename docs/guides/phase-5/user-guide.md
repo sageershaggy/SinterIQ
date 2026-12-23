@@ -1,5 +1,7 @@
 # IMT Phase 5 Team Guide
 
+> **Menu change, December 2026:** the project pages are now grouped as **Daily work**, **Find companies**, **Outreach**, **Checks and answers** and **Reports and setup** for Managers and BDAs, and **Daily work** and **More** for Sales. Where this guide describes the older menu, use the [guide book](../imt-guide-book.md#left-navigation-rail).
+
 ## Build 33 guide for review and learning
 
 15 December 2026 · Sandbox `e5422ba` · [Open IMT](https://imt.sb.zengineeringapp.com)
