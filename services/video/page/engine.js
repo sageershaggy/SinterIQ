@@ -253,7 +253,7 @@ window.seek = (t) => {
 };
 /** Gives each shot the largest text that fits, never under 28 px, and says what still does not fit. */
 window.ready = async () => {
-  await Promise.all([...document.fonts].map((f) => f.load().catch(() => {})));
+  await Promise.all([...document.fonts].map((f) => f.load().catch(() => problems.push('A font could not be loaded.'))));
   await Promise.all([...document.images].map((i) => i.decode().catch(() => problems.push('A logo could not be shown.'))));
   seek(timing.length);
   const tall = (x) => x.scrollHeight > x.clientHeight + 2, wide = (x) => x.clientWidth > 0 && x.scrollWidth > x.clientWidth + 2;
@@ -266,6 +266,12 @@ window.ready = async () => {
     let f = 1.32;
     const set = () => fits.forEach(({ e }) => e.style.setProperty('--f', e.matches('.chat') ? Math.min(f, 1.12) : f));
     for (set(); fits.some(tight) && f > 0.84; set()) f -= 0.04;
+    // Still full: pack the crowded columns closer, and start again from the normal size.
+    if (fits.some(tight)) {
+      fits.filter(tight).forEach(({ e }) => e.parentElement.classList.add('tight'));
+      f = 1;
+      for (set(); fits.some(tight) && f > 0.84; set()) f -= 0.04;
+    }
     for (const x of fits) if (tight(x)) problems.push(`Too much content: ${x.name}. Use fewer or shorter items, or give it more room.`);
   }
   seek(0);
