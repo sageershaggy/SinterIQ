@@ -30,7 +30,7 @@ const pngDepths: Record<number, number[]> = {
   6: [8, 16],
 };
 
-function validPng(data: Buffer) {
+export function validPng(data: Buffer, maxWidth = 1200) {
   let hasImageData = false;
   for (let offset = 8; offset + 12 <= data.length;) {
     const length = data.readUInt32BE(offset);
@@ -42,7 +42,7 @@ function validPng(data: Buffer) {
       if (chunk !== 'IHDR' || length !== 13) return false;
       const width = data.readUInt32BE(16);
       const height = data.readUInt32BE(20);
-      if (!width || width > 1200 || !height || height > 0x7fffffff) return false;
+      if (!width || width > maxWidth || !height || height > 0x7fffffff) return false;
       const [depth, colour, compression, filter, interlace] = data.subarray(24, 29);
       if (!pngDepths[colour]?.includes(depth) || compression || filter || interlace > 1)
         return false;

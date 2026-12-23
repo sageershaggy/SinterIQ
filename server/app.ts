@@ -104,6 +104,8 @@ import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
+import { installPublicVideos } from './intro-video-share';
+import { companyMovies } from './intro-video-render';
 import {
   installQualificationLimits,
   requireQualificationBudget,
@@ -620,11 +622,15 @@ export function createApp(options: {
   // Chosen import rows can be far above 1 MB; that route parses its own body after sign-in.
   // Public campaign forms only accept 8 KB urlencoded POSTs and handle their own parsing.
   const parseJson = express.json({ limit: '1mb' });
+  const parseVideoSender = express.json({ limit: '1450kb' });
+  installPublicVideos(app, db, secrets);
   const publicCampaignPath = /^\/(?:c|f)(?:\/|$)/i;
   app.use((req, res, next) =>
     importRowsPath.test(req.path) || publicCampaignPath.test(req.path)
       ? next()
-      : parseJson(req, res, next),
+      : /^\/api\/projects\/\d+\/video-sender\/?$/i.test(req.path)
+        ? parseVideoSender(req, res, next)
+        : parseJson(req, res, next),
   );
   installUnsubscribe(app, db);
   installCampaignForm(app, { db, secrets, origin, clock: options.clock });
@@ -1069,7 +1075,8 @@ export function createApp(options: {
   const trainingLibrary = createTrainingLibrary({ db, getProject });
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
-  installCompose(app, {
+  const introVideos = installCompose(app, {
+    origin,
     db,
     secrets,
     getProject,
@@ -3958,7 +3965,8 @@ export function createApp(options: {
    * preserved reference records. Training versions are unaffected.
    */
   function removeLeads(project: Project, ids: number[], actor: string) {
-    return db.transaction(() => {
+    const cleanup = ids.map((id) => companyMovies(db, project.id, id));
+    const removed = db.transaction(() => {
       const found = db
         .prepare(
           'SELECT id,name FROM leads WHERE project_id=? AND id IN (' +
@@ -4068,6 +4076,8 @@ export function createApp(options: {
       );
       return found.length;
     })();
+    cleanup.forEach((remove) => remove());
+    return removed;
   }
   app.delete('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -4474,11 +4484,14 @@ export function createApp(options: {
     robotsRequest: options.robotsRequest,
   });
   qualificationJobs.resume();
+  void introVideos.resume().catch(() => undefined);
   if (options.runJobs !== false) {
     // Also pick up a job that was queued by a maintenance script. resume() joins a running loop.
     const jobTimer = setInterval(() => {
-      if (db.open) qualificationJobs.resume();
-      else clearInterval(jobTimer);
+      if (db.open) {
+        qualificationJobs.resume();
+        void introVideos.resume().catch(() => undefined);
+      } else clearInterval(jobTimer);
     }, 60_000);
     jobTimer.unref();
     contactFinder.resume();
@@ -4557,6 +4570,7 @@ export function createApp(options: {
     sendLater,
     mailbox,
     qualificationJobs,
+    introVideos,
     contactFinder,
     signalPulls,
     dnaRefresh,

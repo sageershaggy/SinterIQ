@@ -18,6 +18,7 @@ import { leadEffectiveBrandId, readBrandName } from './brands';
 import { type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { activeVideoRules, installVideoRules } from './video-rules';
+import { introLink } from './intro-video-share';
 import { escapeHtml, parseEmailHtml, emailText, type EmailNode } from '../shared/email-html';
 import {
   validateVideoHosts,
@@ -72,7 +73,7 @@ function view(db: DB, lead: Lead): CompanyVideoRecord | null {
     status,
     script_source,
     rules_version: row.rules_version,
-    video_url,
+    video_url: video_url.startsWith('intro:') ? '' : video_url,
     video_host,
     updated_at,
     sent_at,
@@ -103,7 +104,7 @@ function restriction(db: DB, lead: Lead, user: User) {
       'A video is made for companies scoring ' + min_score + ' or more, or that replied.',
     );
 }
-function check(db: DB, lead: Lead, user: User) {
+export function checkVideoAccess(db: DB, lead: Lead, user: User) {
   const error = restriction(db, lead, user);
   if (error) throw error;
 }
@@ -214,7 +215,7 @@ function editable(db: DB, lead: Lead) {
   return row;
 }
 export function prefill(db: DB, lead: Lead, user: User, key?: string): VideoPrefill {
-  check(db, lead, user);
+  checkVideoAccess(db, lead, user);
   const row = current(db, lead);
   if (
     !row ||
@@ -233,7 +234,9 @@ export function prefill(db: DB, lead: Lead, user: User, key?: string): VideoPref
       .get(lead.project_id, lead.id, to)
   )
     throw new HttpError(409, 'Send an introduction to this address before sending a video.');
-  const link = parseVideoUrl(row.video_url, settings(db).hosts);
+  const link = row.video_url.startsWith('intro:')
+    ? { url: introLink(db, lead, row.video_url) }
+    : parseVideoUrl(row.video_url, settings(db).hosts);
   const brand = readBrandName(db, row.brand_id);
   return {
     to,
@@ -279,7 +282,8 @@ export function videoDelivery(
     key,
     verify,
     start(bodyHtml: string | null) {
-      const link = current(db, lead)!.video_url;
+      const stored = current(db, lead)!.video_url;
+      const link = stored.startsWith('intro:') ? introLink(db, lead, stored) : stored;
       const hasLink = (nodes: EmailNode[]): boolean =>
         nodes.some(
           (n) =>
@@ -295,7 +299,7 @@ export function videoDelivery(
             .prepare(
               "UPDATE lead_videos SET delivery_key=? WHERE project_id=? AND lead_id=? AND id=? AND status='READY' AND superseded_at IS NULL AND delivery_key IS NULL AND video_url=?",
             )
-            .run(key, p, l, id, link).changes
+            .run(key, p, l, id, stored).changes
         )
           throw new HttpError(409, 'Video delivery already started.');
         reservation = hooks.reserve(p, l, id, user.id) ?? null;
@@ -387,7 +391,7 @@ export function installVideo(
   });
   app.post(root + '/script', aiLimit, async (req, res) => {
     const { project, lead } = scope(req.params, req.user);
-    check(db, lead, req.user);
+    checkVideoAccess(db, lead, req.user);
     const before = current(db, lead);
     if (before?.delivery_key) throw new HttpError(409, 'Check the previous video delivery first.');
     const brandId = leadEffectiveBrandId(db, lead);
@@ -398,7 +402,7 @@ export function installVideo(
         .get(req.user.id) as User | undefined;
       if (!account) throw new HttpError(403, 'Your account is no longer active.');
       const fresh = scope(req.params, account);
-      check(db, fresh.lead, account);
+      checkVideoAccess(db, fresh.lead, account);
       const existing = current(db, fresh.lead);
       if (
         existing?.delivery_key ||
@@ -440,7 +444,7 @@ export function installVideo(
   });
   app.put(root + '/script', (req, res) => {
     const { project, lead } = scope(req.params, req.user);
-    check(db, lead, req.user);
+    checkVideoAccess(db, lead, req.user);
     const row = editable(db, lead);
     const input = z
       .object({ script: z.array(z.unknown()).max(6), expected_updated_at: z.string() })
@@ -471,7 +475,7 @@ export function installVideo(
   });
   app.put(root + '/link', (req, res) => {
     const { project, lead } = scope(req.params, req.user);
-    check(db, lead, req.user);
+    checkVideoAccess(db, lead, req.user);
     const input = z
       .object({ url: z.string(), expected_updated_at: z.string().optional() })
       .strict()

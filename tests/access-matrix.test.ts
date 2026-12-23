@@ -41,6 +41,8 @@ const publicRoutes = new Set([
   'POST /api/auth/set-password', // Single-use invite or reset link
   'GET /unsubscribe/:token', // Recipient confirmation page
   'POST /unsubscribe/:token', // Recipient-owned opt-out
+  'GET /v/:token',
+  'GET /v/:token/video',
   'GET /e/o/:file', // Opaque email open pixel
   'GET /c/{*token}', // Public campaign page
   'POST /c/{*token}', // Campaign form
@@ -72,6 +74,7 @@ type Layer = {
 // must still fail the test. Some handlers check the role after checking membership.
 function requiresManager(method: Method, path: string) {
   const write = method !== 'get';
+  if (path === project + '/video-sender') return write;
   if (path === project + '/nba/settings') return true;
   if (path.startsWith('/api/settings/')) {
     return (
@@ -752,6 +755,7 @@ function probe(
     'put /leads/:leadId/sales/deal': { outcome: 'LOST', lost_reason: note },
     'post /leads/:leadId/sales/later': { later_on: '2030-01-07' },
     'patch /leads/:leadId/sales-next-step': { sales_next_step: note },
+    'put /video-sender': { facts: ['We build tools.'], reply: 'Reply with a time.', person: 'Pat', title: 'Director', website: 'example.com', email: 'team@example.com' },
     'post /leads/:leadId/video/cost': { cost_usd: 1 },
     'delete /': { confirm_name: 'Project ' + id },
     'put /': { name, revision },
@@ -851,8 +855,22 @@ function methods(entries: string[]) {
   );
 }
 
+const introRoutes = [
+  'GET /leads/:leadId/intro-videos',
+  'POST /leads/:leadId/intro-videos',
+  'PUT /leads/:leadId/intro-videos/:id/script',
+  'POST /leads/:leadId/intro-videos/:id/approve',
+  'POST /leads/:leadId/intro-videos/:id/retry',
+  'DELETE /leads/:leadId/intro-videos/:id',
+  'GET /leads/:leadId/intro-videos/:id/file',
+  'PUT /leads/:leadId/intro-videos/:id/share',
+  'POST /leads/:leadId/intro-videos/:id/use',
+];
+
 // The email probe contains no handed-off video, so Sales must be refused.
 const salesAccess = methods([
+  ...introRoutes,
+  'GET /video-sender',
   'GET /nba',
   'POST /nba/dismiss',
   'GET /',
@@ -952,6 +970,7 @@ const salesAccess = methods([
 // These routes explicitly require Manager or Sales privileges before project
 // resolution. All other project probes must hide membership with exactly 404.
 const roleFirst = methods([
+  'PUT /video-sender',
   'GET,PUT /nba/settings',
   'GET,PUT /assistant/members',
   'GET /assistant/audit',
@@ -1048,6 +1067,7 @@ const bdaDenied = methods([
   'GET /sales',
 ]);
 const salesDenied = methods([
+  ...introRoutes,
   'GET /api/lead-library/catalog',
   'GET /api/lead-library/jobs/active',
   'GET /api/me/daily-progress',
@@ -1148,6 +1168,7 @@ const missingRecord = methods([
   'GET /website-forms/:formId/snippet',
 ]);
 const prerequisite = methods([
+  ...introRoutes,
   'POST /assignment-rules/daily-share/run',
   'POST /lead-library/jobs',
   'POST /api/lead-library/refresh',
@@ -1249,6 +1270,7 @@ function expected(route: Route, caller: Caller): number[] | undefined {
     if (path === project + '/nba' || path.startsWith(project + '/assistant/')) return [409];
     if (dnaQuestions && method !== 'get') return [409];
     if (videoRules) return [409];
+    if (path === project + '/video-sender' || path.includes('/intro-videos')) return [409];
     if (scoped && method !== 'get') return [409];
     if (policyKey === 'GET /sales/calls/:callId/invite.ics') return [409];
   }

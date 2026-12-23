@@ -1,3 +1,4 @@
+import { companyMovies } from './intro-video-render';
 import { mergeCompanyBrands } from './company-brand-store';
 import type { Express } from 'express';
 import { z } from 'zod';
@@ -1714,7 +1715,10 @@ export function executeMerge(
     };
   });
 
-  return runMerge.immediate();
+  const cleanup = companyMovies(db, project.id, input.dropId);
+  const result = runMerge.immediate();
+  cleanup();
+  return result;
 }
 
 export function installDuplicates(

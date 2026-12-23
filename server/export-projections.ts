@@ -90,6 +90,9 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,lead_id,origin,lead_revision,result_revision,summary_json,created_at,created_by',
   lead_status_events:
     'id,project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason',
+  video_sender: 'project_id,facts_json,reply,person,title,website,email,also,meeting_uae,meeting_other',
+  intro_videos:
+    'id,project_id,lead_id,brand_id,service,state,error,angle,script_json,facts_json,script_source,rules_id,rules_version,script_approved_by,script_approved_at,board_json,problems_json,seconds,bytes,share_on,revision,created_by,created_at,updated_at',
   lead_videos:
     'id,project_id,lead_id,brand_id,script_json,script_facts_hash,script_source,rules_id,rules_version,video_url,video_host,status,created_by,created_at,updated_at,sent_message_id,sent_at,superseded_at',
   video_rules: 'id,project_id,version,title,body,source,created_by,created_at',

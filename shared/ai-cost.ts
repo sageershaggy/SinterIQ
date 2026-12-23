@@ -6,6 +6,8 @@ export const aiFeatures = [
   'training_analysis',
   'dna',
   'video_script',
+  'intro_video_script',
+  'intro_video_storyboard',
   'company_image',
   'video',
   'other',
@@ -84,6 +86,8 @@ export interface LeadAiCost {
 
 export const aiFeatureLabels: Record<AiFeature, string> = {
   video_script: 'Script',
+  intro_video_script: 'Company intro script',
+  intro_video_storyboard: 'Company intro storyboard',
   company_image: 'Image',
   video: 'Video',
   qualification: 'Qualification',
