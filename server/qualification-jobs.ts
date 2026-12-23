@@ -1373,7 +1373,7 @@ export function createQualificationJobs(deps: {
       const going = new Set<Promise<void>>();
       let failure: { error: unknown } | undefined;
       const fill = async () => {
-        while (!stopping && unclaimed() && room(key, job)) {
+        while (!stopping && unclaimed() && room(key, jobById(job.id) ?? job)) {
           localClaude.set(key, (localClaude.get(key) ?? 0) + 1);
           claudeTaken.set(key, (claudeTaken.get(key) ?? 0) + 1);
           let step;
