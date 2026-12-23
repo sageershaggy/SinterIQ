@@ -1,15 +1,15 @@
 .ui-path {
   margin: 10px 0;
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 8px;
+  border-radius: 10px;
+  padding: 14px 16px;
 }
 .ui-path > ol {
   display: flex;
   position: relative;
   margin: 0;
   padding: 0;
+  gap: 5px;
   overflow: auto;
   list-style: none;
 }
@@ -17,36 +17,31 @@
   flex: 1 0 auto;
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 4px;
   font-size: 12px;
-  font-weight: 600;
-  min-height: 32px;
-  padding: 0 16px;
-  color: var(--ink-2);
-  background: var(--panel-2);
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%, 10px 50%);
-  margin-left: -6px;
-}
-.ui-path > ol > li:first-child {
-  margin-left: 0;
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 50%, calc(100% - 10px) 100%, 0 100%);
+  font-weight: 500;
+  min-height: 34px;
+  margin: 0;
+  padding: 0 10px 0 0;
+  color: var(--muted);
+  border-top: 4px solid var(--line);
 }
 .ui-path > ol > li[data-state='done'] {
-  background: var(--action-soft);
-  color: var(--action);
+  border-color: color-mix(in srgb, var(--action) 45%, var(--panel));
+  color: var(--ink-2);
 }
 .ui-path > ol > li[aria-current] {
-  background: var(--action);
-  color: var(--action-ink);
+  border-color: var(--action);
+  color: var(--ink);
+  font-weight: 700;
 }
 .ui-path > ol > li[data-state='current-bad'] {
-  background: var(--bad-ink);
-  color: var(--action-ink);
+  border-color: var(--bad-ink);
+  color: var(--bad-ink);
 }
 .ui-path > ol > li[data-state='current-warn'] {
-  background: var(--later-bg);
-  color: var(--later-ink);
+  border-color: var(--warn-ink);
+  background: linear-gradient(var(--warn-bg), transparent);
 }
 .ui-path summary {
   font-weight: 600;
@@ -61,9 +56,8 @@
 .ui-path > ol > li > button {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 4px;
-  padding: 0 16px;
+  padding: 0 10px 0 0;
   width: 100%;
   min-height: 32px;
   font: inherit;
@@ -72,7 +66,7 @@
   cursor: pointer;
 }
 .ui-path > ol > li > button:is(:hover, :focus-visible, [aria-pressed='true']) {
-  background: var(--signal);
-  color: var(--signal-ink);
+  background: var(--action-soft);
+  color: var(--action);
   outline-offset: -3px;
 }

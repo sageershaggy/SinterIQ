@@ -65,7 +65,8 @@ export function installIntroVideos(
     res.json({ services: videoServices(db, project, lead, brand), videos: rows.map(present) });
   });
 
-  async function write(req: Request, service: string, retry?: IntroRow) {
+  // The revision is the one the person saw. A script or video changed since then is never replaced.
+  async function write(req: Request, service: string, seen?: number) {
     const { project, lead, brand } = scope(req);
     renderConfig();
     const input = scriptInput(db, project, lead, brand, service);
@@ -79,7 +80,7 @@ export function installIntroVideos(
           .prepare('SELECT * FROM intro_videos WHERE project_id=? AND lead_id=? AND service=?')
           .get(project.id, lead.id, service) as IntroRow | undefined;
         if (before) {
-          if (before.state === 'WRITING' || (retry && retry.revision !== before.revision))
+          if (before.state === 'WRITING' || seen !== before.revision)
             throw changed();
           return changeVideo(db, before, req.user.name, 'writing', {
             ...clearApproval,
@@ -159,10 +160,10 @@ export function installIntroVideos(
   }
   app.post(root, aiLimit, async (req, res) => {
     scope(req);
-    const { service } = z
-      .strictObject({ service: z.string().trim().min(1).max(80) })
+    const { service, revision: seen } = z
+      .strictObject({ service: z.string().trim().min(1).max(80), revision: revision.optional() })
       .parse(req.body);
-    res.status(201).json({ video: present(await write(req, service)) });
+    res.status(201).json({ video: present(await write(req, service, seen)) });
   });
   app.put(item + '/script', (req, res) => {
     const { project, lead, brand, row } = find(req);
@@ -223,11 +224,12 @@ export function installIntroVideos(
     const { row } = find(req);
     if (row.state !== 'FAILED') throw changed();
     if (!row.script_approved_at)
-      return res.json({ video: present(await write(req, row.service, row)) });
+      return res.json({ video: present(await write(req, row.service, row.revision)) });
     res.status(202).json({ video: present(enqueue(req, true)) });
   });
   app.delete(item, (req, res) => {
     const { row } = find(req, true);
+    if (z.strictObject({ revision }).parse(req.body).revision !== row.revision) throw changed();
     db.transaction(() => {
       db.prepare('DELETE FROM intro_videos WHERE project_id=? AND lead_id=? AND id=?').run(
         row.project_id,
@@ -251,7 +253,8 @@ export function installIntroVideos(
   });
   app.put(item + '/share', (req, res) => {
     const { row } = find(req, req.body?.on === false);
-    const { on } = z.strictObject({ on: z.boolean() }).parse(req.body);
+    const { on, revision: seen } = z.strictObject({ on: z.boolean(), revision }).parse(req.body);
+    if (seen !== row.revision) throw changed();
     const result = share(db, row, req.user.name, on, origin || 'http://' + req.headers.host);
     res.json({ video: present(result.row), url: result.url });
   });

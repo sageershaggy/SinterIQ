@@ -16,7 +16,7 @@
 
 .wf-panel {
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 8px;
   padding: 14px;
 }

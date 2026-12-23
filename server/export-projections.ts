@@ -5,6 +5,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   training_flags: 'project_id,rule_number,rule_hash',
   accounts:
     "id,name,username,email,role,CASE WHEN removed_at IS NOT NULL THEN 'removed' WHEN active=0 THEN 'revoked' WHEN password_set=0 THEN 'invited' ELSE 'active' END AS status,created_at",
+  ai_worker_days: 'worker,day,done,failed',
   ai_usage_events:
     'id,month,feature,project_id,lead_id,provider,model,input_tokens,output_tokens,units,cost_micros,cost_source,actor,created_at,trace_id',
   api_usage_events: 'id,month,provider,action,project_id,units,actor,detail,created_at',

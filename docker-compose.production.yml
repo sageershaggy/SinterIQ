@@ -93,9 +93,9 @@ services:
     ports:
       # Bound to localhost ONLY — the host nginx proxies the public domain here.
       - "127.0.0.1:${APP_PORT:-8112}:3000"
-    # imt-agy-prod and imt-codex-prod are external and must exist on the host before this compose file is deployed
-    # (see deploy/agy/DEPLOY.md).
-    networks: [imt-production_net, imt-agy-prod, imt-codex-prod]
+    # imt-agy-prod, imt-codex-prod, imt-claude-prod and imt-workers-prod are external and must exist on the host before this compose file is deployed
+    # (see deploy/agy/DEPLOY.md, deploy/claude/README.md and deploy/workers/README.md).
+    networks: [imt-production_net, imt-agy-prod, imt-codex-prod, imt-claude-prod, imt-workers-prod]
     logging: *default-logging
     restart: unless-stopped
 
@@ -110,6 +110,12 @@ networks:
     external: true
   imt-codex-prod:
     name: imt-codex-prod
+    external: true
+  imt-claude-prod:
+    name: imt-claude-prod
+    external: true
+  imt-workers-prod:
+    name: imt-workers-prod
     external: true
 
 volumes:

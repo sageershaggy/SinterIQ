@@ -39,6 +39,7 @@ import './AssistantSettings.css';
 import { AssistantQuality } from './AssistantQuality';
 import { CostPlanner } from './CostPlanner';
 import { AiServiceLog } from './AiServiceLog';
+import { AiWorkers } from './AiWorkers';
 import { RequestHistory } from './RequestHistory';
 import { AuditLog } from './AuditLog';
 import { AiCostSettings } from './AiCostSettings';
@@ -784,6 +785,7 @@ export default function Settings({
           )}
           {section === 'ai-cost' && manager && !readOnly && <CostPlanner />}
           {section === 'ai-service-log' && manager && !readOnly && <AiServiceLog />}
+          {section === 'ai-workers' && manager && !readOnly && <AiWorkers />}
           {section === 'request-history' && user.role === 'admin' && !readOnly && (
             <RequestHistory
               key={query}

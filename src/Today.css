@@ -6,12 +6,33 @@
   gap: 12px;
 }
 
+/* This week's numbers, in one plain row under the next step */
+.today-week {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 24px;
+  padding: 0 2px;
+}
+.today-week:empty {
+  display: none;
+}
+.today-week > * {
+  flex: 0 1 auto;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
 /* Stage strip (Manager) */
 .today-flow-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
-  gap: 6px;
-  padding: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
+  gap: 2px;
+}
+.today-page .today-flow-strip.panel {
+  padding: 8px;
 }
 
 .today-strip-btn {
@@ -19,10 +40,9 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
+  padding: 8px;
+  border: 1px solid transparent;
   border-radius: var(--r-control);
-  background: var(--panel);
   color: var(--ink);
   text-decoration: none;
   transition:
@@ -36,10 +56,6 @@
   background: var(--action-soft);
 }
 
-.today-strip-btn.is-needs-you {
-  border-color: var(--warning-border);
-  background: var(--warn-bg);
-}
 
 .today-strip-btn.is-needs-you b {
   color: var(--warn-ink);
@@ -47,11 +63,16 @@
 
 .today-strip-btn b {
   font-family: var(--font-display);
-  font-size: var(--fs-14);
+  font-size: var(--fs-18);
   font-weight: 700;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
+}
+
+.today-strip-btn.is-zero b {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .today-strip-btn span {
@@ -67,10 +88,8 @@
   gap: 24px;
   flex-wrap: wrap;
   padding: 12px 16px;
-  border-radius: 6px;
-  background: var(--deep);
-  border: 1px solid var(--deep-line);
-  color: var(--deep-ink);
+  border-radius: 10px;
+  background: var(--panel);
 }
 
 .today-hero-left {
@@ -84,14 +103,14 @@
   font-family: var(--font-display);
   font-size: var(--fs-18);
   font-weight: 600;
-  color: var(--deep-ink);
+  color: var(--ink);
 }
 
 .today-hero-def {
   margin: 0;
   font-size: var(--fs-13);
   line-height: 1.45;
-  color: var(--deep-muted);
+  color: var(--muted);
 }
 
 .today-hero-tally {
@@ -108,12 +127,12 @@
   line-height: 0.95;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  color: var(--signal);
+  color: var(--action);
 }
 
 .today-hero-sub {
   font-size: var(--fs-14);
-  color: var(--deep-muted);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
@@ -121,18 +140,17 @@
 .today-day-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-  gap: 12px;
+  gap: 2px;
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--panel);
 }
 
 .today-day-cell {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-panel);
-  background: var(--panel);
-  box-shadow: var(--shadow-panel);
+  padding: 8px 12px;
 }
 
 .today-day-label {
@@ -143,7 +161,7 @@
 
 .today-day-value {
   font-family: var(--font-display);
-  font-size: var(--fs-14);
+  font-size: var(--fs-18);
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.02em;

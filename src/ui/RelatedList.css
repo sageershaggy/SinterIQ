@@ -1,5 +1,5 @@
 .ui-related {
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   background: var(--panel);
   border-radius: 6px;
   padding: 10px;

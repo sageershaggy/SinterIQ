@@ -11,7 +11,7 @@ import { assertUsageModel } from './ai-cost';
 import { parseJson } from './validation';
 import { serviceCall } from './service-attempt';
 import { bridgeRequest } from './agy-http';
-import { agyBridge, claudeBridge, codexBridge, type BridgeRoute } from './funding';
+import { agyBridge, claudeHelper, codexBridge, type BridgeRoute } from './funding';
 import { readQuota, rememberQuota } from './agy-quota';
 import { quotaView, type AgyReserve, type AgySnapshot } from '../shared/agy-quota-view';
 import { isSandboxGuidesOrigin } from './guides';
@@ -179,10 +179,10 @@ export async function generateAgy(
   const codex = codexBridge();
   // agy already failed in this job and Codex took over: do not wait for agy on every company.
   const engine = ctx.jobToken?.engine;
-  // The owner's computer is only ever used by the bulk workers assigned to it.
+  // A Claude account is only ever used by the bulk workers assigned to it.
   const routes = (
     engine === 'claude'
-      ? [claudeBridge()]
+      ? [claudeHelper(ctx.jobToken?.helper)]
       : [handover?.done && codex ? null : agyBridge(), codex]
   ).filter((r): r is BridgeRoute => !!r && (!engine || r.engine === engine));
   if (!routes.length) throw failure('unreachable');

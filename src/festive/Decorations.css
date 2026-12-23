@@ -16,11 +16,11 @@
 @media screen {
   .app-shell:has(.festive-sky) {
     isolation: isolate;
-    --winter: linear-gradient(#7ea3bb, #a9c5d5 45%, #e3edf3);
+    --winter: linear-gradient(#b3cad7, #d2e0e8 45%, var(--ground));
     --gold: #765117;
   }
   .app-shell:has(.festive-sky[data-season='christmas']) {
-    --winter: linear-gradient(#5f938f, #97bdb8 45%, #e0ece9);
+    --winter: linear-gradient(#a6c6c1, #cddeda 45%, var(--ground));
     --rail: #0b382e;
     --rail-muted: #bbd4cb;
     --deep: #103c32;
@@ -40,7 +40,7 @@
     --ridge: #397668;
   }
   .app-shell:has(.festive-sky[data-season='year']) {
-    --winter: linear-gradient(#7088bd, #a3b4d9 45%, #e2e8f5);
+    --winter: linear-gradient(#b2c0de, #d3dbec 45%, var(--ground));
     --rail: #101e39;
     --deep: #142543;
     --rail-muted: #c4cde0;
@@ -96,6 +96,10 @@
     position: fixed;
     inset: 0 0 0 var(--rail-w);
     z-index: -1;
+    background: var(--ground);
+  }
+  /* White flakes need a tinted sky; without snow the page stays plain. */
+  .festive-sky:has(canvas) {
     background: var(--winter);
   }
   [data-theme='dark'] .festive-sky {
@@ -133,21 +137,44 @@
 
   /* Keep the regular reading surface behind every route, including headings,
      toolbars, empty states and future pages. Today already has spaced opaque cards. */
-  .main-content:has(> .festive-sky):not(:has(> .today-page)) {
+  .main-content:has(> .festive-sky canvas):not(:has(> .today-page)) {
     --reading-top: 8px;
-    background: linear-gradient(var(--ground) 0 0) center var(--reading-top) / calc(100% - 16px)
+    background: linear-gradient(var(--ground) calc(100% - 60px), transparent) center var(--reading-top) / calc(100% - 16px)
       calc(100% - var(--reading-top) - 84px) no-repeat;
   }
-  .main-content:has(> .festive-lights):not(:has(> .today-page)) {
+  .main-content:has(> .festive-sky canvas):has(> .festive-lights):not(:has(> .today-page)) {
     --reading-top: 35px;
   }
-  .main-content:has(> .festive-sky) > .crm-line,
-  .main-content:has(> .festive-sky) .today-page > :is(p, .ui-spinner, .scorecard-today-line) {
+  .main-content:has(> .festive-sky canvas) > .crm-line,
+  .main-content:has(> .festive-sky canvas)
+    .today-page
+    > :is(p, .ui-spinner, .today-week) {
     background: var(--panel);
-    padding: 9px 14px;
-    border-radius: 6px;
+    padding-block: 9px;
+    padding-left: 14px;
+    border-radius: 10px;
   }
-  .main-content:has(> .festive-sky) .today-page > :is(.scorecard-today-line, .nba) {
+  .main-content:has(> .festive-sky canvas) .today-page > .today-week {
+    padding-right: 14px;
+  }
+  /* The winter picture fades into the heading's surface, and the help line belongs to that heading. */
+  .today-page > .ui-header:has(.festive-scene) {
+    background: var(--panel);
+    padding-block: 9px;
+    padding-left: 14px;
+    border-radius: 10px 10px 0 0;
+  }
+  .main-content:has(> .festive-sky canvas) .today-page > :is(.ui-header, .ui-page-help) {
+    background: var(--panel);
+  }
+  .today-page > .ui-header:has(.festive-scene) + .ui-page-help {
+    background: var(--panel);
+    padding-left: 14px;
+    margin: -12px 0 0;
+    padding-block: 2px;
+    border-radius: 0 0 10px 10px;
+  }
+  .main-content:has(> .festive-sky) .today-page > .nba {
     margin-bottom: 0;
   }
   .today-page .ui-header:has(.festive-scene) {

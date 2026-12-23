@@ -802,9 +802,9 @@ test('JOB_SLOTS defaults to one, is bounded and is reported by /health', async (
   const { body } = await b.health();
   assert.deepEqual([body.slots, body.active, body.busy], [3, 0, false]);
   const bridge = (JOB_SLOTS: string) => createBridge({ tokens, jobs: '.' }, { JOB_SLOTS });
-  for (const bad of ['0', '5', '-1', '1.5', 'many'])
+  for (const bad of ['0', '9', '-1', '1.5', 'many'])
     assert.throws(() => bridge(bad), /Invalid JOB_SLOTS/, bad);
-  for (const good of ['', ' 2 ', '4']) bridge(good);
+  for (const good of ['', ' 2 ', '8']) bridge(good);
 });
 
 test('several jobs run at once, each with its own lease and folder', async (t) => {

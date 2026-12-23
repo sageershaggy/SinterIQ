@@ -10,7 +10,7 @@
 
 .conv-section {
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 14px;
   padding: 20px 22px;
 }

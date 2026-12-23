@@ -1140,6 +1140,19 @@ export const pageHelp = {
     ],
     guide: guide('Monitoring, replies, quality, and audit', 'monitoring-replies-quality-and-audit'),
   },
+  'settings:ai-workers': {
+    title: 'AI workers',
+    short: 'Manage the workers that check companies in bulk.',
+    what: 'IMT shows how many companies are waiting and how many each worker is checking. Pausing only affects bulk checks. Checks in progress finish first.',
+    how: [
+      'Compare the number waiting with the number being checked. The counts refresh every five seconds.',
+      'Pause or resume one worker, or use Pause all and Resume all for the whole team.',
+      'Change Companies at a time and select Save to set how many companies one worker can check together.',
+      'To add a Claude worker, open its sign-in link, approve access and paste the code back into IMT.',
+      'Check the sign-in end date. IMT warns you when a sign-in ends within seven days.',
+    ],
+    guide: guide('Bulk AI qualification guard rails', 'bulk-ai-qualification-guard-rails'),
+  },
   'settings:audit': {
     title: 'Audit history & request history',
     short: 'Filter workspace audit events, sign-in records, and export Audit history CSV.',

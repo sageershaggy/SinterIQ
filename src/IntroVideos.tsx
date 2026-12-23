@@ -260,8 +260,10 @@ export function ServiceVideo({
   function saveScript({ revision, angle, scenes }: IntroVideo) {
     return save(item + '/script', 'PUT', { revision, angle, scenes });
   }
-  const write = () => save(root, 'POST', { service: service.name });
-  const share = (on: boolean) => save(item + '/share', 'PUT', { on });
+  // Each change names the version on screen, so a newer one is never replaced unseen.
+  const seen = video && { revision: video.revision };
+  const write = () => save(root, 'POST', { service: service.name, ...seen });
+  const share = (on: boolean) => save(item + '/share', 'PUT', { on, ...seen });
   function apply(action: Change) {
     setConfirm(undefined);
     if (
@@ -281,7 +283,7 @@ export function ServiceVideo({
           await write();
           break;
         case 'Delete':
-          await api(item, { method: 'DELETE' });
+          await api(item, { method: 'DELETE', body: json(seen!) });
           update();
           setLink(undefined);
           break;

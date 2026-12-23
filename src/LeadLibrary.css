@@ -179,7 +179,7 @@
 
 .lead-library-counters > div {
   background: var(--panel-2);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-control);
   padding: 10px 14px;
   min-width: 120px;

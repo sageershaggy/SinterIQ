@@ -1,0 +1,329 @@
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import test from 'node:test';
+import { setImmediate as settle } from 'node:timers/promises';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup as render } from 'react-dom/server';
+import {
+  changedLimit,
+  signInLink,
+  signInWarning,
+  type View,
+  type Worker,
+} from '../shared/ai-workers';
+import { visibleSettingsGroups } from '../shared/settings-sections';
+
+const hooks = registerHooks({
+  load(url, context, next) {
+    if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+    return next(url, context);
+  },
+});
+const { WorkerList, WorkerDialog, workerRequests } = await import('../src/AiWorkers');
+const { default: Settings } = await import('../src/Settings');
+hooks.deregister();
+
+const worker: Worker = {
+  key: 'claude-2',
+  id: 'claude-2-abc',
+  name: 'Claude 2',
+  kind: 'container',
+  state: 'working',
+  paused: false,
+  active: 5,
+  limit: 8,
+  max: 12,
+  done_today: 95,
+  failed_today: 3,
+  sign_in_ends: '2025-01-01T00:00:00Z',
+  can_sign_in: true,
+  can_delete: true,
+};
+const view: View = {
+  all_paused: false,
+  waiting: 42,
+  can_add: true,
+  add_note: '',
+  max_containers: 4,
+  workers: [worker],
+};
+const change = async () => true;
+const noop = () => {};
+
+test('only Managers outside View as see AI workers beside the service log with collapsed help', () => {
+  const ids = visibleSettingsGroups('admin').flatMap((g) => g.items.map((item) => item.id));
+  assert.equal(ids[ids.indexOf('ai-service-log') + 1], 'ai-workers');
+  assert.ok(
+    !visibleSettingsGroups('admin', true).some((g) => g.items.some((i) => i.id === 'ai-workers')),
+  );
+  for (const role of ['admin', 'researcher', 'sales'] as const) {
+    const html = render(
+      h(Settings, {
+        user: { id: 1, name: 'Alex', username: 'alex', role },
+        projects: [],
+        query: 'section=ai-workers',
+        notify: noop,
+        onCreateProject: noop,
+      }),
+    );
+    if (role !== 'admin') {
+      assert.doesNotMatch(html, /section=ai-workers|settings-ai-workers/);
+      continue;
+    }
+    assert.match(html, /href="#settings\?section=ai-workers" aria-current="page"/);
+    assert.match(html, /id="settings-ai-workers"/);
+    assert.match(
+      html,
+      /data-page-help="settings:ai-workers".*?aria-expanded="false".*?How this page works/,
+    );
+  }
+});
+
+test('cards sum active checks, show limits and results, and respect capabilities', () => {
+  const second: Worker = {
+    ...worker,
+    key: 'codex',
+    id: 'codex',
+    name: 'Codex',
+    kind: 'codex',
+    active: 2,
+    paused: true,
+    state: 'finishing',
+    can_delete: false,
+    can_sign_in: false,
+    sign_in_ends: null,
+  };
+  const list = (data: View) =>
+    render(
+      h(WorkerList, {
+        view: data,
+        busy: false,
+        adding: false,
+        change,
+        confirmDelete: noop,
+      }),
+    );
+  const html = list({
+    ...view,
+    workers: [worker, second],
+    can_add: false,
+    add_note: 'No space left.',
+  });
+  assert.match(html, /Waiting for bulk checks<\/dt><dd>42/);
+  assert.match(html, /Being checked now<\/dt><dd>7/);
+  assert.match(html, /Pause all.*Chat, DNA, drafts and single checks continue/);
+  assert.match(
+    html,
+    /Claude 2.*Working.*Checking 5 of 8.*Done today.*95.*Failed today.*3.*Expired/,
+  );
+  assert.match(
+    html,
+    /Companies at a time.*type="number".*min="1" max="12".*value="8".*disabled="">Save/,
+  );
+  assert.match(html, /Codex.*Finishing.*Resume/);
+  assert.match(html, /No space left\..*disabled=""[^>]*>Add Claude worker/);
+  assert.equal(html.match(/>Sign in( again)?</g)?.length, 1);
+  assert.equal(html.match(/>Delete</g)?.length, 1);
+  for (const action of [
+    'workers_pause',
+    'worker_pause',
+    'worker_resume',
+    'worker_save',
+    'worker_limit',
+    'worker_add',
+    'worker_sign_in',
+    'worker_delete',
+  ]) {
+    assert.ok(html.includes('data-action-help="settings.' + action + '"'));
+  }
+  const removing = list({ ...view, all_paused: true, workers: [{ ...worker, state: 'removing' }] });
+  assert.match(removing, /Resume all.*Removing/);
+  assert.doesNotMatch(removing, />Delete<|>Save<|>Sign in/);
+});
+
+test('only a changed whole number in range can be saved', () => {
+  for (const invalid of ['', '0', '-1', '8', '8.0', '1.5', '13', 'NaN']) {
+    assert.equal(changedLimit(invalid, worker), null);
+  }
+  assert.equal(changedLimit('1', worker), 1);
+  assert.equal(changedLimit('12', worker), 12);
+});
+
+test('sign-in warnings start seven days before the end, including the boundary', () => {
+  const now = Date.parse('2026-01-01T00:00:00Z');
+  assert.equal(signInWarning('2026-01-08T00:00:01Z', now), null);
+  assert.equal(signInWarning('2026-01-08T00:00:00Z', now), 'Ends soon');
+  assert.equal(signInWarning('2026-01-01T00:00:00Z', now), 'Expired');
+});
+
+test('only exact Claude HTTPS hosts are accepted without credentials or custom ports', () => {
+  for (const host of ['claude.ai', 'claude.com', 'anthropic.com']) {
+    const url = 'https://' + host + '/login?state=abc';
+    assert.equal(signInLink(url), url);
+  }
+  for (const invalid of [
+    'http://claude.ai',
+    '//claude.com',
+    'javascript:alert(1)',
+    'https://claude.ai.example.org',
+    'https://fakeclaude.com',
+    'https://evil@claude.ai',
+    'https://claude.ai@evil.test',
+    'https://anthropic.com:4567',
+    'https://sub.claude.ai',
+    'bad link',
+  ])
+    assert.equal(signInLink(invalid), null);
+});
+
+test('sign-in has three steps and a fresh link after failure, deletion explains what stays', () => {
+  const props = { view, busy: '', error: '', change, close: noop };
+  const dialog = { kind: 'sign-in' as const, worker, url: 'https://claude.ai/start' };
+  const html = render(h(WorkerDialog, { ...props, dialog }));
+  assert.equal(html.match(/<li>/g)?.length, 3);
+  assert.match(html, /href="https:\/\/claude.ai\/start" target="_blank" rel="noopener noreferrer"/);
+  assert.match(html, /Approve access.*Paste the code.*type="password" autoComplete="off"/i);
+  assert.doesNotMatch(html, /<input[^>]* (?:value|name)=/);
+  const retry = render(h(WorkerDialog, { ...props, dialog, error: 'Code expired.' }));
+  assert.match(retry, /Code expired\..*Get a new link/);
+  assert.doesNotMatch(retry, /href=/);
+  const remove = render(h(WorkerDialog, { ...props, dialog: { kind: 'delete', worker } }));
+  assert.match(
+    remove,
+    /Delete Claude 2\?.*finish checking.*container and its sign-in.*company data stays/,
+  );
+  assert.match(remove, /data-action-help="settings.worker_confirm"/);
+  const stale = render(
+    h(WorkerDialog, {
+      ...props,
+      dialog: { kind: 'delete', worker },
+      view: { ...view, workers: [{ ...worker, can_delete: false }] },
+    }),
+  );
+  assert.match(stale, /no longer available/);
+  assert.doesNotMatch(stale, /settings.worker_confirm/);
+});
+
+function client() {
+  const results = { views: [] as View[], loadError: '', error: '', busy: '', link: '', dialog: '' };
+  const requests = workerRequests({
+    show: (v) => results.views.push(v),
+    loadError: (value) => {
+      results.loadError = value;
+    },
+    busy: (value) => {
+      results.busy = value;
+    },
+    showDialog: (value) => {
+      results.dialog = value?.worker.key ?? '';
+    },
+    showLink: (value) => {
+      results.link = value;
+    },
+    actionError: (value) => {
+      results.error = value;
+    },
+  });
+  return { ...requests, results };
+}
+
+test('writes use the fixed routes, add starts sign-in, and a rejected code can be retried', async (t) => {
+  const { change, results } = client();
+  const calls: unknown[] = [];
+  const url = 'https://claude.ai/start';
+  const replies = [
+    Response.json(view),
+    Response.json(view),
+    Response.json(view),
+    Response.json({ ...view, added: worker.key }, { status: 201 }),
+    Response.json({ url, attempt: 'one' }),
+    Response.json({ error: 'The code expired.' }, { status: 400 }),
+    Response.json({ url, attempt: 'one' }),
+    Response.json(view),
+    Response.json(view),
+  ];
+  t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
+    calls.push([options.method, path, JSON.parse(String(options.body))]);
+    return replies.shift();
+  });
+  await change({ kind: 'all', paused: true });
+  await change({ kind: 'pause', worker });
+  await change({ kind: 'limit', worker, limit: 3 });
+  const adding = change({ kind: 'add' });
+  assert.match(results.busy, /30 seconds/);
+  await adding;
+  assert.equal(results.dialog, worker.key);
+  assert.equal(results.link, url);
+  assert.equal(await change({ kind: 'code', worker, code: 'example', attempt: 'one' }), false);
+  assert.equal(results.error, 'The code expired.');
+  assert.equal(results.dialog, worker.key);
+  await change({ kind: 'sign-in', worker });
+  assert.equal(results.error, '');
+  await change({ kind: 'code', worker, code: 'new-example', attempt: 'one' });
+  assert.equal(results.dialog, '');
+  await change({ kind: 'delete', worker });
+  const base = '/api/ai-workers';
+  const one = base + '/claude-2';
+  assert.deepEqual(calls, [
+    ['PUT', base + '/all', { paused: true }],
+    ['PUT', one, { paused: true }],
+    ['PUT', one, { limit: 3 }],
+    ['POST', base, {}],
+    ['POST', one + '/sign-in', {}],
+    ['POST', one + '/sign-in/code', { code: 'example', attempt: 'one' }],
+    ['POST', one + '/sign-in', {}],
+    ['POST', one + '/sign-in/code', { code: 'new-example', attempt: 'one' }],
+    ['DELETE', one, { confirm: 'claude-2-abc' }],
+  ]);
+});
+
+test('visible polling skips busy ticks, ignores stale replies and keeps the last view on error', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const page = Object.assign(new EventTarget(), { hidden: true });
+  Object.defineProperty(globalThis, 'document', { value: page, configurable: true });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+  const calls: { signal: AbortSignal; reply: (response: Response) => void }[] = [];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    (_url: string, options: RequestInit) =>
+      new Promise<Response>((reply) => calls.push({ signal: options.signal!, reply })),
+  );
+  const { watch, change, results } = client();
+  const stop = watch();
+  t.mock.timers.tick(5000);
+  assert.equal(calls.length, 0);
+  page.hidden = false;
+  page.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(5000);
+  assert.equal(calls.length, 1);
+  const saving = change({ kind: 'pause', worker });
+  assert.ok(calls[0].signal.aborted);
+  t.mock.timers.tick(5000);
+  assert.equal(calls.length, 2);
+  calls[1].reply(Response.json(view));
+  await saving;
+  calls[0].reply(Response.json({ ...view, waiting: 99 }));
+  await settle();
+  assert.deepEqual(results.views, [view]);
+  t.mock.timers.tick(4999);
+  assert.equal(calls.length, 2);
+  t.mock.timers.tick(1);
+  calls[2].reply(Response.json({ error: 'Try later.' }, { status: 503 }));
+  await settle();
+  assert.equal(results.loadError, 'Try later.');
+  assert.deepEqual(results.views, [view]);
+  t.mock.timers.tick(5000);
+  calls[3].reply(Response.json({ ...view, waiting: 12 }));
+  await settle();
+  assert.equal(results.loadError, '');
+  assert.equal(results.views.at(-1)?.waiting, 12);
+  t.mock.timers.tick(5000);
+  stop();
+  assert.ok(calls[4].signal.aborted);
+  page.dispatchEvent(new Event('visibilitychange'));
+  t.mock.timers.tick(5000);
+  assert.equal(calls.length, 5);
+});

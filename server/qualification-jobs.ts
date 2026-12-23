@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { agyBridge, claudeBridge, codexBridge, maxClaudeWorkers, type BridgeRoute } from './funding';
+import {
+  agyBridge, claudeContainers, codexBridge, containerUrl, maxClaudeContainers, ownComputer, type BridgeRoute,
+} from './funding';
 import { canSwitchBridge } from './agy';
-import { bridgeSlots, learnBridgeSlots, maxBridgeSlots } from './bridge-slots';
+import {
+  bridgeSlots, bulkSlots, claudeCapacity, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots,
+} from './bridge-slots';
+import { countResult, workerName, workerPaused } from './worker-controls';
 import { ProviderBusy } from './provider-retry';
 import {
   AiUnavailable,
@@ -250,6 +255,8 @@ function shortReason(error: unknown) {
   if (error instanceof HttpError && error.status < 500) return message.slice(0, 200);
   return 'The analysis could not be completed; nothing was saved for this lead.';
 }
+const workerOf = (token: JobToken) =>
+  token.engine === 'claude' ? workerName(token.helper ?? ownComputer) : token.engine!;
 /** Worker names of a bridge's slots. The first is the plain name earlier versions used. */
 const laneNames = (engine: 'agy' | 'codex') =>
   Array.from({ length: maxBridgeSlots }, (_, i) => (i ? engine + ':' + (i + 1) : engine));
@@ -279,16 +286,26 @@ export function createQualificationJobs(deps: {
 }) {
   const { db } = deps;
   const autoRun = deps.autoRun !== false;
-  // Shared by every worker on the owner's computer: one failed sign-in or limit affects them all.
-  const computer = { failures: 0, until: 0, token: '' };
-  function connectedComputer() {
-    const here = claudeBridge();
-    // Every connection has its own token, so a new one starts with a clean record.
-    if (here && here.token !== computer.token)
-      Object.assign(computer, { failures: 0, until: 0, token: here.token });
-    return here;
+  // One record for each Claude account, shared by its workers: a failed sign-in or limit affects
+  // them all, and says nothing about the other accounts.
+  const records = new Map<string, { failures: number; until: number; busySince: number; token: string }>();
+  /** Checks each Claude account has from any project's job, for as long as a check takes. */
+  const claudeTaken = new Map<string, number>();
+  /** Bulk checks that go one by one, because a single bridge serves every project. */
+  const soloTaken = { agy: 0, codex: 0 };
+  const claudeRoom = (key: string) =>
+    (claudeTaken.get(key) ?? 0) < claudeSlots(key) && Date.now() >= recordOf(key).until;
+  function recordOf(key: string) {
+    let record = records.get(key);
+    if (!record) records.set(key, (record = { failures: 0, until: 0, busySince: 0, token: '' }));
+    // An account that came back starts clean.
+    const token = claudeConnection(key);
+    if (token && token !== record.token) Object.assign(record, { failures: 0, until: 0, busySince: 0, token });
+    return record;
   }
-  const computerWorks = () => !!connectedComputer() && computer.failures < 6;
+  // A paused account still counts: the job waits for it instead of ending.
+  const claudeWorks = () => [ownComputer, ...claudeContainers().map((helper) => helper.key)]
+    .some((key) => claudeCapacity(key) > 0 && recordOf(key).failures < 6);
   /** Concurrent callers join the same project runner. */
   const inFlight = new Map<number, Promise<JobStep>>();
   /** Background loops per project, while autoRun is on. */
@@ -603,7 +620,7 @@ export function createQualificationJobs(deps: {
   function haltReason(job: JobRow) {
     if (job.stop_requested_by) return 'Stopped by ' + job.stop_requested_by + '.';
     if (job.last_error) return job.last_error;
-    if (job.codex_since && job.codex_unavailable && !computerWorks()) return 'Both agy and Codex are unavailable.';
+    if (job.codex_since && job.codex_unavailable && !claudeWorks()) return 'Both agy and Codex are unavailable.';
     if (job.failure_streak >= SYSTEMIC_LIMIT) {
       const last = db
         .prepare(
@@ -728,6 +745,7 @@ export function createQualificationJobs(deps: {
     token: JobToken,
     lane?: Lane,
   ) {
+    const computer = recordOf(token.helper ?? ownComputer);
     const connection = computer.token;
     const lead = db
       .prepare(
@@ -766,11 +784,15 @@ export function createQualificationJobs(deps: {
         },
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
       );
-      if (token.engine === 'claude') computer.failures = 0;
+      if (token.engine === 'claude') computer.failures = computer.busySince = 0;
+      if (token.engine) countResult(db, workerOf(token), 'done');
       if (lane) lane.busySince = 0;
     } catch (error) {
       if (!db.open || token.cancelled || !token.running()) return;
       token.cancel();
+      // Being full, signed out or at a limit is not a failed company.
+      if (token.engine && !(error instanceof AiUnavailable && !['agy_failed', 'timeout'].includes(error.code)))
+        countResult(db, workerOf(token), 'failed');
       const current = jobById(job.id)!;
       const halt = haltReason(current);
       if (token.engine === 'claude' && (lostComputer(error) || badAnswer(error))) {
@@ -780,8 +802,14 @@ export function createQualificationJobs(deps: {
         // do several failures in a row: then the computer is the problem.
         const pause = deps.workerPauseMs ?? 60_000;
         // Requests cut off with an earlier connection say nothing about the new one.
-        connectedComputer();
+        recordOf(token.helper ?? ownComputer);
         if (connection !== computer.token) return;
+        // A slot can take a moment to clear. That is not a fault, unless it never clears.
+        if (error instanceof AiUnavailable && error.code === 'busy') {
+          computer.busySince ||= Date.now();
+          if (Date.now() - computer.busySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
+            return 'pause' as const;
+        } else computer.busySince = 0;
         if (error instanceof AiUnavailable && !['agy_failed', 'timeout'].includes(error.code)) {
           computer.failures++;
           const long = ['quota_exhausted', 'signed_out'].includes(error.code);
@@ -885,10 +913,10 @@ export function createQualificationJobs(deps: {
     return { halted, cancel };
   }
 
-  /** Checks this job has on the bridges now. */
+  /** Checks this job has on the bridges and Claude accounts now. */
   const bridgeClaims = (jobId: number) =>
     count(`SELECT COUNT(*) n FROM qualification_job_items
-      WHERE worker NOT IN ('serial','claude') AND job_id=?`, jobId);
+      WHERE worker<>'serial' AND job_id=?`, jobId);
 
   function stopAfterClaims(job: JobRow, reason: string) {
     db.prepare("UPDATE qualification_jobs SET last_error=? WHERE project_id=? AND id=? AND last_error=''")
@@ -909,8 +937,10 @@ export function createQualificationJobs(deps: {
     if (worker === 'agy' || worker === 'codex') {
       const taken = new Set(db.prepare(`SELECT worker FROM qualification_job_items
         WHERE worker NOT IN ('serial','claude')`).pluck().all());
-      name = laneNames(worker).slice(0, bridgeSlots(worker === 'agy' ? agyBridge() : codexBridge()))
-        .find((lane) => !taken.has(lane));
+      // Count them: after a Manager lowers the number, checks above it finish first.
+      const lanes = laneNames(worker), busy = lanes.filter((lane) => taken.has(lane)).length;
+      if (busy < bulkSlots(worker)) name = lanes.find((lane) => !taken.has(lane));
+      else name = undefined;
       if (!name) return 'wait';
     }
     const item = db.prepare(`
@@ -942,12 +972,21 @@ export function createQualificationJobs(deps: {
   async function advance(projectId: number): Promise<JobStep> {
     const job = runningJob(projectId);
     if (!job) return 'idle';
+    // Only a job that shares its work ever sets these, and only Claude can still help it.
+    const last = !!job.codex_since && !!job.codex_unavailable;
+    if (last && !claudeSlotsReady()) {
+      await learnClaudeSlots();
+      if (!db.open) return 'finished';
+    }
     const halt = haltReason(job) || qualificationStopReason(db, projectId);
     if (halt) {
       finish(job.id, 'STOPPED', halt);
       return 'finished';
     }
     if (job.provider_reset_at && job.provider_reset_at > Date.now()) return 'wait';
+    // A job has one pass at a time, so a claim from before this one was never given back.
+    db.prepare(`UPDATE qualification_job_items SET worker=NULL,claim_id=NULL
+      WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NOT NULL`).run(projectId, job.id);
     const agy = agyBridge();
     const codex = codexBridge();
     // Dispatch validates the project's grant and source. Never infer access from
@@ -955,21 +994,51 @@ export function createQualificationJobs(deps: {
     const parallel =
       job.total > 1 && agy && codex && agy.origin !== codex.origin &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
+    // With one bridge, or two names for the same one, a job takes its companies one by one. A pause
+    // and the number of checks still hold, and every project's job counts.
+    const only = parallel ? null : agy ? 'agy' : codex ? 'codex' : null;
+    const solo = job.total > 1 && only &&
+      dispatchContext(db, projectId, 'qualification').funding === 'agy' ? only : null;
+    if (solo) {
+      if (workerPaused(solo) || soloTaken[solo] >= bulkSlots(solo)) {
+        void learnBridgeSlots((agy ?? codex)!);
+        return 'wait';
+      }
+    }
+    if (parallel && !last && !claudeSlotsReady()) {
+      await learnClaudeSlots();
+      if (!db.open) return 'finished';
+    }
     // As many workers as a bridge can ever have slots. Those above its present count wait, so a
     // bridge that changes its count, or answers late, is used fully without a new job.
     const workers: Worker[] = parallel
-      ? [...Array(maxBridgeSlots).fill('agy'), ...Array(maxBridgeSlots).fill('codex')]
+      ? Array.from({ length: 2 * maxBridgeSlots }, (_, i) => (i % 2 ? 'codex' : 'agy'))
       : ['serial'];
     const lanes: Partial<Record<Worker, Lane>> = { agy: { busySince: 0 }, codex: { busySince: 0 } };
-    // The owner's computer may connect or drop out during a job, so its workers are always present
-    // and wait while it is away.
-    const extra: Worker[] = parallel ? Array(maxClaudeWorkers).fill('claude') : [];
+    // Claude accounts may connect, drop out or be added during a job, so each is looked at until the end.
+    const helpers = parallel ? new Set([
+      ownComputer,
+      ...Array.from({ length: maxClaudeContainers }, (_, i) => containerUrl(i + 1)),
+      ...claudeContainers().map((helper) => helper.key),
+    ]) : [];
+    if (solo) soloTaken[solo]++;
     const active = new Map<Claim, JobToken>();
     let stopping = false;
     let wait = false;
 
-    const run = async (worker: Worker): Promise<'none' | 'pause' | 'wait' | void> => {
+    // Many workers start or finish together, and claiming is synchronous. One claims at a time, with
+    // people's requests served in between, and every worker gets its turn.
+    let line = Promise.resolve();
+    const turn = () => (line = line.then(() => new Promise<void>((resolve) => { setImmediate(resolve); })));
+    const run = async (worker: Worker, helper?: string): Promise<'none' | 'pause' | 'wait' | void> => {
       do {
+        if (parallel) {
+          await turn();
+          if (stopping || !db.open) return;
+          // While this worker stood in line the account may have reached its limit, or a Manager may
+          // have lowered the number. Everyone in line is counted, so those above it leave.
+          if (helper && ((claudeTaken.get(helper) ?? 0) > claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
+        }
         const item = claim.immediate(job, worker);
         if (!item) return 'none';
         if (item === 'wait') return item;
@@ -979,6 +1048,7 @@ export function createQualificationJobs(deps: {
             AND i.status='PENDING' AND j.status='RUNNING'
         `).get(projectId, job.id, item.id, item.lead_id, item.claim_id));
         if (worker !== 'serial') token.engine = worker;
+        token.helper = helper;
         token.handover = {
           done: !!job.codex_since,
           record() {
@@ -1043,28 +1113,60 @@ export function createQualificationJobs(deps: {
     const unclaimed = () => db.open && !!db.prepare(`SELECT 1 FROM qualification_job_items
       WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NULL LIMIT 1`)
       .get(projectId, job.id);
-    const assist = async (index: number) => {
-      while (!stopping && unclaimed()) {
-        const current = jobById(job.id);
-        if (!current || haltReason(current) || qualificationStopReason(db, projectId)) return;
-        const here = connectedComputer();
-        const usable = () => !!here && index < here.workers && Date.now() >= computer.until;
-        if (usable() && !(await run('claude'))) continue;
-        // Nobody is working on this job now: end the pass, so its state is reviewed and agy and
-        // Codex can take what was given back.
-        if (!others && !active.size && !usable()) {
-          wait = true;
-          return;
+    const unfinished = () => db.open && !!db.prepare(`SELECT 1 FROM qualification_job_items
+      WHERE project_id=? AND job_id=? AND status='PENDING' LIMIT 1`).get(projectId, job.id);
+    /** Keeps one Claude account busy: starts a check in every free slot, and looks again now and then. */
+    const assist = async (key: string) => {
+      const going = new Set<Promise<void>>();
+      let failure: { error: unknown } | undefined;
+      const fill = async () => {
+        while (!stopping && unclaimed() && claudeRoom(key)) {
+          claudeTaken.set(key, (claudeTaken.get(key) ?? 0) + 1);
+          let step;
+          try {
+            step = await run('claude', key);
+          } finally {
+            claudeTaken.set(key, claudeTaken.get(key)! - 1);
+          }
+          if (step) return;
         }
-        await rest(deps.workerPollMs ?? RETRY_MS);
+      };
+      try {
+        // A company in progress may still come back, and the bridges may be paused.
+        while (!stopping && !failure && unfinished()) {
+          const current = jobById(job.id);
+          if (!current || haltReason(current) || qualificationStopReason(db, projectId)) break;
+          let started = false;
+          while (unclaimed() && claudeRoom(key)) {
+            started = true;
+            const check = fill()
+              .catch((error) => { failure ??= { error }; wake(); })
+              .finally(() => going.delete(check));
+            going.add(check);
+          }
+          // Nobody is working on this job now: end the pass, so its state is reviewed and agy and
+          // Codex can take what was given back.
+          if (!started && !others && !active.size) {
+            wait = true;
+            break;
+          }
+          await rest(deps.workerPollMs ?? RETRY_MS);
+        }
+      } finally {
+        await Promise.all(going);
       }
+      // Reported once the other checks are done, so the job is tried again like after any other error.
+      if (failure) throw failure.error;
     };
 
     const learning = new AbortController();
     const learn = async () => {
       if (!parallel) return;
       const before = bridgeSlots(agy) + bridgeSlots(codex);
-      await Promise.all([agy, codex].map((route) => learnBridgeSlots(route, learning.signal)));
+      await Promise.all([
+        ...[agy, codex].map((route) => learnBridgeSlots(route, learning.signal)),
+        learnClaudeSlots(learning.signal),
+      ]);
       if (!stopping && bridgeSlots(agy) + bridgeSlots(codex) > before) wake();
     };
     const learner = setInterval(learn, SLOT_CHECK_MS).unref();
@@ -1073,7 +1175,7 @@ export function createQualificationJobs(deps: {
     const watch = watchForHalt(job.id);
     const workDone = Promise.all([
       ...workers.map(work),
-      ...extra.map((_, index) => assist(index)),
+      ...[...helpers].map(assist),
     ]).then(() => '');
     let reason = '';
     try {
@@ -1094,6 +1196,7 @@ export function createQualificationJobs(deps: {
             : ' Unfinished checks were left for a later job.';
       }
     } finally {
+      if (solo) soloTaken[solo]--;
       watch.cancel();
       clearInterval(learner);
       learning.abort();
@@ -1365,5 +1468,19 @@ export function createQualificationJobs(deps: {
     });
   }
 
-  return { install, start, confirm: preflight, runNext, drain, resume, idle };
+  /** Bulk checks each worker has now, and the companies no worker has taken yet. */
+  function workerLoad() {
+    const active: Record<string, number> = {};
+    const add = (worker: string) => { active[worker] = (active[worker] ?? 0) + 1; };
+    for (const lane of db.prepare(`SELECT worker FROM qualification_job_items
+      WHERE worker NOT IN ('serial','claude')`).pluck().all() as string[]) add(lane.split(':')[0]);
+    for (const [key, running] of Object.entries(soloTaken)) if (running) active[key] = (active[key] ?? 0) + running;
+    for (const [key, running] of claudeTaken) if (running) active[workerName(key)] = running;
+    const waiting = count(`SELECT COUNT(*) n FROM qualification_job_items i
+      JOIN qualification_jobs j ON j.id=i.job_id
+      WHERE j.status='RUNNING' AND i.status='PENDING' AND i.claim_id IS NULL`);
+    return { active, waiting, resting: (key: string) => Date.now() < recordOf(key).until };
+  }
+
+  return { install, start, confirm: preflight, runNext, drain, resume, idle, workerLoad };
 }

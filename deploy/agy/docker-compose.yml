@@ -12,10 +12,10 @@ services:
         max-size: "20m"
         max-file: "5"
     # Each of the JOB_SLOTS runs needs about 235 MB, over a base of about 85 MB, chat comes on top.
-    mem_limit: 1536m
-    memswap_limit: 1536m
-    cpus: '1.0'
-    pids_limit: 256
+    mem_limit: 2560m
+    memswap_limit: 2560m
+    cpus: '2.0'
+    pids_limit: 512
     read_only: true
     sysctls: { net.ipv4.ip_forward: 0 }
     tmpfs:
@@ -24,7 +24,7 @@ services:
     cap_add: [SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
     environment:
-      JOB_SLOTS: ${JOB_SLOTS:-3}
+      JOB_SLOTS: ${JOB_SLOTS:-6}
       CHAT_ENABLED: ${CHAT_ENABLED:-1}
       CHAT_SLOTS_PRODUCTION: ${CHAT_SLOTS_PRODUCTION:-1}
       CHAT_SLOTS_SANDBOX: ${CHAT_SLOTS_SANDBOX:-1}

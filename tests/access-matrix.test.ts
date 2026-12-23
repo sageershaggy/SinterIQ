@@ -74,7 +74,7 @@ type Layer = {
 // must still fail the test. Some handlers check the role after checking membership.
 function requiresManager(method: Method, path: string) {
   const write = method !== 'get';
-  if (path === project + '/video-sender') return write;
+  if (path === project + '/video-sender') return true;
   if (path === project + '/nba/settings') return true;
   if (path.startsWith('/api/settings/')) {
     return (
@@ -91,7 +91,7 @@ function requiresManager(method: Method, path: string) {
   }
   if (['/api/lead-library/catalog', '/api/lead-library/jobs/active'].includes(path) && !write)
     return false;
-  if (/^\/api\/(admin|users|mailboxes|lead-library|video-rules)(\/|$)/.test(path)) return true;
+  if (/^\/api\/(admin|ai-workers|users|mailboxes|lead-library|video-rules)(\/|$)/.test(path)) return true;
   if (/^\/api\/workspace(\/|$)/.test(path)) {
     return (
       write || !['/api/workspace', '/api/workspace/public', '/api/workspace/logo'].includes(path)
@@ -590,6 +590,10 @@ function probe(
     'post /api/auth/password': { current_password: password, password: password + 'new' },
     'post /api/admin/view-as': { account_id: caller === 'View as BDA' ? 3 : 2 },
     'put /api/admin/request-history/capture': { enabled: false },
+    'put /api/ai-workers/all': { paused: false },
+    'put /api/ai-workers/:key': { paused: true },
+    'post /api/ai-workers/:key/sign-in/code': { code: 'matrix-code', attempt: '0'.repeat(32) },
+    'delete /api/ai-workers/:key': { confirm: 'qualify_threshold' },
     'post /api/users': { name, username: 'matrix', password, role: 'researcher' },
     'patch /api/users/:id': { name },
     'put /api/users/:id/projects': { project_ids: [3, id] },
@@ -870,7 +874,6 @@ const introRoutes = [
 // The email probe contains no handed-off video, so Sales must be refused.
 const salesAccess = methods([
   ...introRoutes,
-  'GET /video-sender',
   'GET /nba',
   'POST /nba/dismiss',
   'GET /',
@@ -970,6 +973,7 @@ const salesAccess = methods([
 // These routes explicitly require Manager or Sales privileges before project
 // resolution. All other project probes must hide membership with exactly 404.
 const roleFirst = methods([
+  'GET /video-sender',
   'PUT /video-sender',
   'GET,PUT /nba/settings',
   'GET,PUT /assistant/members',
@@ -1083,6 +1087,7 @@ const salesDenied = methods([
 const viewDenied = methods([
   'GET /api/video-rules',
   'GET /api/video-rules/:id',
+  'GET /api/ai-workers',
   'GET /api/admin/ai-service-logs',
   'GET /api/admin/audit',
   'GET /api/admin/request-history',
@@ -1108,6 +1113,9 @@ const missingRecord = methods([
   'GET /api/guides/:phase/img/:image',
   'POST /api/notifications/:id/read',
   'POST /api/notifications/project/:id/read',
+  'DELETE,PUT /api/ai-workers/:key',
+  'POST /api/ai-workers/:key/sign-in',
+  'POST /api/ai-workers/:key/sign-in/code',
   'DELETE,PUT /api/settings/signup-domains/:domain',
   'GET /api/workspace/exports/:id/download',
   'GET /api/workspace/limits',
@@ -1169,6 +1177,7 @@ const missingRecord = methods([
 ]);
 const prerequisite = methods([
   ...introRoutes,
+  'POST /api/ai-workers',
   'POST /assignment-rules/daily-share/run',
   'POST /lead-library/jobs',
   'POST /api/lead-library/refresh',

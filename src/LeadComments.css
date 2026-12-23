@@ -122,10 +122,9 @@
 }
 .lead-comments-side {
   padding: 16px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
 }
 .lead-comments-side h3 {
   margin-bottom: 8px;

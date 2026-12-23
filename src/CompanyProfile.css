@@ -67,7 +67,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 18px 20px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 12px;
   background: var(--surface);
 }
@@ -353,7 +353,7 @@
 
 .company-sequences-section {
   padding: 20px 22px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 12px;
   background: var(--surface);
 }
@@ -371,7 +371,7 @@
 }
 
 .company-qual-section {
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 12px;
   background: var(--surface);
   overflow: hidden;
@@ -487,6 +487,10 @@
 }
 .company-fit-details :is(.lead-fit-help, .badge) {
   white-space: normal;
+}
+.company-audit {
+  margin-bottom: 14px;
+  font-size: 13px;
 }
 .company-guidance {
   display: flex;

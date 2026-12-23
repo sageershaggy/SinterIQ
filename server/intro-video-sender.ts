@@ -83,7 +83,7 @@ export function installVideoSender(app: Express, db: DB) {
     storage: multer.memoryStorage(),
     limits: { fileSize: 1024 * 1024 + 1, fields: 10, fieldSize: 4096 },
   }).single('logo');
-  app.get(route, (req, res) => {
+  app.get(route, adminOnly, (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     if (project.archived_at)
       throw new HttpError(409, 'This project is archived. Restore it first.');

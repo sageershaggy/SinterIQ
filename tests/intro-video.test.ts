@@ -456,8 +456,12 @@ test('approve, remote 409 repair and busy retry, private streaming and email pre
     .set('Range', 'bytes=100-')
     .expect(416);
   await admin('post', item + '/use').expect(409);
+  const revision = () =>
+    db.prepare('SELECT revision FROM intro_videos WHERE id=?').pluck().get(ready.id) as number;
   const enable = async () =>
-    new URL((await admin('put', item + '/share', { on: true }).expect(200)).body.url);
+    new URL(
+      (await admin('put', item + '/share', { on: true, revision: revision() }).expect(200)).body.url,
+    );
   const watch = (url: string) => request(app).get(url).set('Host', 'video.example.com');
   const first = await enable();
   assert.match(first.pathname, /^\/v\/[a-f0-9]{64}$/);
@@ -495,14 +499,22 @@ test('approve, remote 409 repair and busy retry, private streaming and email pre
       assert.equal((await watch(url.pathname + suffix).expect(404)).text, miss);
   };
   await missing(first);
-  await admin('put', item + '/share', { on: false }).expect(200);
+  // An old screen cannot share, stop sharing, replace or delete a newer version.
+  const old = revision() - 1;
+  await admin('put', item + '/share', { on: false, revision: old }).expect(409);
+  await admin('put', item + '/share', { on: true, revision: old }).expect(409);
+  await admin('delete', item, { revision: old }).expect(409);
+  await admin('post', root, { service, revision: old }).expect(409);
+  await admin('post', root, { service }).expect(409);
+  await watch(second.pathname).expect(200);
+  await admin('put', item + '/share', { on: false, revision: revision() }).expect(200);
   await missing(second);
   const third = await enable();
   db.prepare("UPDATE projects SET archived_at='now' WHERE id=?").run(p);
   await admin('get', root).expect(409);
   await missing(third);
   db.prepare('UPDATE projects SET archived_at=NULL WHERE id=?').run(p);
-  await admin('delete', item).expect(200);
+  await admin('delete', item, { revision: revision() }).expect(200);
   await missing(third);
   assert.deepEqual(fs.readdirSync(dir), []);
 });
