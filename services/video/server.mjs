@@ -27,9 +27,10 @@ async function read(req) {
   for await (const p of req) { if ((size += p.length) > maxBody) throw new Refused(413, { error: 'The job is too large.' }); parts.push(p); }
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new Refused(400, { error: 'The job is not valid JSON.' }); }
 }
-function run(cmd, args, minutes, signal) {
+const voiceEnv = process.env.VOICE_TMP ? { ...childEnv, TMPDIR: process.env.VOICE_TMP } : childEnv;
+function run(cmd, args, minutes, signal, env = childEnv) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { cwd: here, env: childEnv, signal, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(cmd, args, { cwd: here, env, signal, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     const stop = () => { try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, 'SIGKILL'); } catch { /* already gone */ } };
     const timer = setTimeout(stop, minutes * 60_000);
@@ -68,7 +69,7 @@ async function prepare(job, b, signal) {
   // The voice is the same for a check, its repair and the render, so it is made once.
   if (!(await stat(path.join(kept, 'timing.json')).catch(() => null))) {
     const fresh = await mkdtemp(path.join(work, 'voice-'));
-    try { await writeFile(path.join(fresh, 'script.json'), script); await run(python, ['narrate.py', fresh], 3, signal); await rm(path.join(work, 'voices'), { recursive: true, force: true }); await mkdir(path.join(work, 'voices')); await rename(fresh, kept); }
+    try { await writeFile(path.join(fresh, 'script.json'), script); await run(python, ['narrate.py', fresh], 3, signal, voiceEnv); await rm(path.join(work, 'voices'), { recursive: true, force: true }); await mkdir(path.join(work, 'voices')); await rename(fresh, kept); }
     catch (e) { await rm(fresh, { recursive: true, force: true }); throw e; }
   }
   for (const f of ['voice.wav', 'timing.json']) await writeFile(path.join(job, f), await readFile(path.join(kept, f)));
