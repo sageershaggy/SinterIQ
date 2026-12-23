@@ -859,17 +859,20 @@ function methods(entries: string[]) {
   );
 }
 
-const introRoutes = [
-  'GET /leads/:leadId/intro-videos',
+const introChanges = [
   'POST /leads/:leadId/intro-videos',
   'PUT /leads/:leadId/intro-videos/:id/script',
   'POST /leads/:leadId/intro-videos/:id/approve',
   'POST /leads/:leadId/intro-videos/:id/retry',
-  'DELETE /leads/:leadId/intro-videos/:id',
-  'GET /leads/:leadId/intro-videos/:id/file',
   'PUT /leads/:leadId/intro-videos/:id/share',
   'POST /leads/:leadId/intro-videos/:id/use',
 ];
+
+const introMissing = [
+  'DELETE /leads/:leadId/intro-videos/:id',
+  'GET /leads/:leadId/intro-videos/:id/file',
+];
+const introRoutes = ['GET /leads/:leadId/intro-videos', ...introMissing, ...introChanges];
 
 // The email probe contains no handed-off video, so Sales must be refused.
 const salesAccess = methods([
@@ -1103,6 +1106,7 @@ const viewDenied = methods([
 // Probes for missing child records, disabled integrations, workflow prerequisites
 // and invalid input have one specific expected error. New routes default to success.
 const missingRecord = methods([
+  ...introMissing,
   'POST /api/bulk-imports/:id/run',
   'POST /api/bulk-imports/runs/:id/pause',
   'POST /api/bulk-imports/runs/:id/resume',
@@ -1182,7 +1186,7 @@ const missingRecord = methods([
   'GET /website-forms/:formId/snippet',
 ]);
 const prerequisite = methods([
-  ...introRoutes,
+  ...introChanges,
   'POST /api/ai-workers',
   'POST /assignment-rules/daily-share/run',
   'POST /lead-library/jobs',
@@ -1302,6 +1306,7 @@ function expected(route: Route, caller: Caller): number[] | undefined {
   )
     return [403];
   if (caller === 'Manager' && policyKey === 'POST /leads/:leadId/sales/take') return [403];
+  if (policyKey === 'GET /leads/:leadId/intro-videos') return [200];
   if (missingRecord.has(policyKey)) return [404];
   if (prerequisite.has(policyKey)) return [409];
   if (invalidInput.has(policyKey)) return [400];

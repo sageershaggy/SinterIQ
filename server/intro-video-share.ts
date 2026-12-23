@@ -34,16 +34,24 @@ export function introLink(db: DB, lead: Lead, reference: string) {
   const [, id, revision] = reference.split(':');
   const row = db
     .prepare(
-      "SELECT share_encrypted,share_hash FROM intro_videos WHERE project_id=? AND lead_id=? AND id=? AND revision=? AND share_on=1 AND state='READY'",
+      "SELECT share_encrypted,share_hash,file FROM intro_videos WHERE project_id=? AND lead_id=? AND id=? AND revision=? AND share_on=1 AND state='READY'",
     )
     .get(lead.project_id, lead.id, id, revision) as IntroRow | undefined;
   if (!row?.share_encrypted) throw unavailable();
+  if (!row.file || !fs.statSync(moviePath(db, row.file), { throwIfNoEntry: false })?.isFile())
+    throw new HttpError(409, 'The video file is missing. Try again.');
   const url = stores.get(db)!.decrypt(row.share_encrypted);
   const token = new URL(url).pathname.match(/^\/v\/([a-f0-9]{64})$/)?.[1];
   if (!token || digest(token) !== row.share_hash) throw unavailable();
   return url;
 }
-export function useVideo(db: DB, lead: Lead, row: IntroRow, actor: string) {
+export function useVideo(
+  db: DB,
+  lead: Lead,
+  row: IntroRow,
+  actor: string,
+  reply: (url: string) => { html: string; to: string; subject: string },
+) {
   return db
     .transaction(() => {
       const p = row.project_id,
@@ -51,6 +59,7 @@ export function useVideo(db: DB, lead: Lead, row: IntroRow, actor: string) {
         stamp = now();
       const ref = 'intro:' + row.id + ':' + row.revision;
       const link = introLink(db, lead, ref);
+      const draft = reply(link);
       if (
         db
           .prepare(
@@ -80,7 +89,7 @@ export function useVideo(db: DB, lead: Lead, row: IntroRow, actor: string) {
           stamp,
         );
       audit(db, p, actor, 'intro_video.used', 'Prepared video #' + row.id + ' for company #' + l);
-      return { video_id: Number(result.lastInsertRowid) };
+      return { ...draft, video_id: Number(result.lastInsertRowid) };
     })
     .immediate();
 }
@@ -125,14 +134,17 @@ export function installPublicVideos(app: Express, db: DB, secrets: Secrets) {
     if (!/^[a-f0-9]{64}$/.test(token)) return;
     return db
       .prepare(
-        "SELECT v.file,l.name,b.name sender FROM intro_videos v JOIN projects p ON p.id=v.project_id JOIN leads l ON l.project_id=p.id AND l.id=v.lead_id JOIN brands b ON v.brand_id=b.id WHERE v.share_hash=? AND v.share_on=1 AND v.state='READY' AND p.archived_at IS NULL AND l.archived_at IS NULL",
+        "SELECT v.file,v.display_name name,v.approved_brand sender FROM intro_videos v JOIN projects p ON p.id=v.project_id JOIN leads l ON l.project_id=p.id AND l.id=v.lead_id WHERE v.share_hash=? AND v.share_on=1 AND v.state='READY' AND p.archived_at IS NULL AND l.archived_at IS NULL",
       )
       .get(digest(token)) as { file: string; name: string; sender: string } | undefined;
   }
   app.get('/v/:token', (req, res) => {
     const video = lookup(req.params.token);
     if (!video?.file || !fs.existsSync(moviePath(db, video.file))) return missing(res);
-    const title = 'For ' + escapeHtml(video.name) + ' from ' + escapeHtml(video.sender);
+    const title =
+      (video.name ? 'For ' + escapeHtml(video.name) : 'A video for you') +
+      ' from ' +
+      escapeHtml(video.sender);
     res
       .type('html')
       .send(

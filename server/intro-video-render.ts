@@ -57,17 +57,39 @@ export function discardMovie(db: DB, file: string | null) {
     /* Startup retries leftover files. */
   }
 }
-export function companyMovies(db: DB, projectId: number, leadId?: number) {
-  const rows = db
-    .prepare(
-      'SELECT file FROM intro_videos WHERE project_id=? AND (? IS NULL OR lead_id=?) AND file IS NOT NULL',
-    )
-    .pluck()
-    .all(projectId, leadId ?? null, leadId ?? null) as string[];
-  return () => rows.forEach((file) => discardMovie(db, file));
+export function companyMovies(db: DB, projectId: number, ids?: number[]) {
+  const sql = 'SELECT file FROM intro_videos WHERE project_id=? AND file IS NOT NULL';
+  const rows = ids
+    ? db
+        .prepare(sql + ' AND lead_id IN (' + ids.map(() => '?').join(',') + ')')
+        .pluck()
+        .all(projectId, ...ids)
+    : db.prepare(sql).pluck().all(projectId);
+  return () => rows.forEach((file) => discardMovie(db, file as string));
 }
 export function cleanInterruptedFiles(db: DB) {
   const dir = fileDirectory(db);
+  const message = 'The video file is missing. Try again.';
+  const ready = db
+    .prepare("SELECT project_id,lead_id,id,file FROM intro_videos WHERE state='READY'")
+    .all() as { project_id: number; lead_id: number; id: number; file: string | null }[];
+  const missing =
+    db.prepare(`UPDATE intro_videos SET state='FAILED', file=NULL, seconds=NULL, bytes=NULL,
+    share_on=0,share_hash=NULL,share_encrypted=NULL,error=?,problems_json=?,revision=revision+1,updated_at=?
+    WHERE project_id=? AND lead_id=? AND id=? AND state='READY'`);
+  db.transaction(() => {
+    for (const row of ready) {
+      if (!row.file || !fs.statSync(moviePath(db, row.file), { throwIfNoEntry: false })?.isFile())
+        missing.run(
+          message,
+          JSON.stringify([message]),
+          new Date().toISOString(),
+          row.project_id,
+          row.lead_id,
+          row.id,
+        );
+    }
+  })();
   if (!fs.existsSync(dir)) return;
   const keep = new Set(
     db.prepare('SELECT file FROM intro_videos WHERE file IS NOT NULL').pluck().all(),
@@ -89,6 +111,7 @@ export interface RenderInput {
   look: ReturnType<typeof videoLook>;
   company: { name: string; logo?: string; logo_light: boolean };
   sender: {
+    brand: string;
     logo: string;
     facts: string[];
     meeting: string;
@@ -148,7 +171,13 @@ export async function checkPlan(input: RenderInput, active: () => void) {
   if (!Array.isArray(problems)) throw new Error('Invalid check response.');
   return problems;
 }
-export async function renderMovie(db: DB, file: string, input: RenderInput, active: () => void) {
+export async function renderMovie(
+  db: DB,
+  file: string,
+  input: RenderInput,
+  active: () => void,
+  current = active,
+) {
   const response = await post('render', input, active);
   if (Array.isArray(response)) return { problems: response };
   const seconds = Number(response.headers.get('x-seconds'));
@@ -165,7 +194,7 @@ export async function renderMovie(db: DB, file: string, input: RenderInput, acti
   try {
     try {
       for await (const chunk of response.body! as unknown as AsyncIterable<Uint8Array>) {
-        active();
+        current();
         if (bytes < 8) header.set(chunk.subarray(0, 8 - bytes), bytes);
         bytes += chunk.length;
         if (bytes > maximum || (bytes >= 8 && header.toString('latin1', 4) !== 'ftyp'))

@@ -1,5 +1,7 @@
 import type { Express } from 'express';
 import multer from 'multer';
+import { createHash } from 'node:crypto';
+import { videoLimits as limits } from '../shared/intro-video-limits';
 import { z } from 'zod';
 import { audit, type DB } from './database';
 import { adminOnly } from './auth';
@@ -8,33 +10,48 @@ import { validPng } from './logo';
 import { HttpError, positiveId } from './validation';
 
 export const pngUri = (data: Buffer) => 'data:image/png;base64,' + data.toString('base64');
-const line = z.string().trim().min(1).max(200);
+const line = z.string().trim().min(1).max(limits.line);
 function sayLines(text: string) {
-  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
-  const pairs = lines.map((l) => /^([\p{L}\p{N}][\p{L}\p{N} .'-]{0,39}?)\s*=\s*(\S.{0,59})$/u.exec(l));
-  return lines.length <= 20 && pairs.every((p) => p) ? pairs.map((p) => [p![1], p![2]] as const) : null;
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const pairs = lines.map((l) =>
+    /^([\p{L}\p{N}][\p{L}\p{N} .'-]{0,39}?)\s*=\s*(\S.{0,59})$/u.exec(l),
+  );
+  return lines.length <= 20 && pairs.every((p) => p)
+    ? pairs.map((p) => [p![1], p![2]] as const)
+    : null;
 }
 /** Written name to spoken name, for the narrator. */
 export const pronunciations = (text: string) => Object.fromEntries(sayLines(text) ?? []);
-const details = z.strictObject({
-  facts: z.array(line).min(1).max(3),
-  reply: line,
-  person: line,
-  title: line,
-  website: line.regex(/^(?:https?:\/\/)?[\w.-]+\.[a-z]{2,}(?:\/[^\s]*)?$/i),
-  email: z.string().trim().email().max(254),
-  also: z.string().trim().max(240).default(''),
-  /** How to say names, one per line: Shahmin = Shah-meen. */
-  say: z
-    .string()
-    .trim()
-    .max(1000)
-    .default('')
-    .refine((text) => sayLines(text) !== null, 'Write one name per line, like Name = Nay-m. Up to 20.'),
-  meeting_uae: line.default("We're based in the UAE and happy to meet you in person."),
-  meeting_other: line.default('We can meet on a video call in your business hours.'),
-  logo: z.string().nullable().optional(),
-});
+const details = z
+  .strictObject({
+    facts: z.array(line.max(limits.approved)).min(1).max(3),
+    reply: line,
+    person: line,
+    title: line,
+    website: line.regex(/^(?:https?:\/\/)?[\w.-]+\.[a-z]{2,}(?:\/[^\s]*)?$/i),
+    email: z.string().trim().email().max(limits.email),
+    also: z.string().trim().max(limits.also).default(''),
+    /** How to say names, one per line: Shahmin = Shah-meen. */
+    say: z
+      .string()
+      .trim()
+      .max(1000)
+      .default('')
+      .refine(
+        (text) => sayLines(text) !== null,
+        'Write one name per line, like Name = Nay-m. Up to 20.',
+      ),
+    meeting_uae: line.default("We're based in the UAE and happy to meet you in person."),
+    meeting_other: line.default('We can meet on a video call in your business hours.'),
+    logo: z.string().nullable().optional(),
+  })
+  .refine(
+    ({ person, title }) => person.length + title.length <= limits.personAndTitle,
+    'Keep the person and job title to ' + limits.personAndTitle + ' characters combined.',
+  );
 const prefix = 'data:image/png;base64,';
 function decodeLogo(uri: string) {
   const data = Buffer.from(uri.slice(prefix.length), 'base64');
@@ -74,7 +91,11 @@ export function videoSender(db: DB, id: number, country: string) {
   const meeting = /^(?:AE|U\.?A\.?E\.?|United Arab Emirates)$/i.test(country.trim())
     ? meeting_uae
     : meeting_other;
-  return { ...sender, meeting };
+  const { facts, reply, person, title } = sender;
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify([facts, reply, person, title, meeting_uae, meeting_other]))
+    .digest('hex');
+  return { ...sender, meeting, fingerprint };
 }
 
 export function installVideoSender(app: Express, db: DB) {

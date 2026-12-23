@@ -19,7 +19,9 @@ export function CompanyVideo({
   isSales,
   notify,
   onChanged,
+  locked,
 }: {
+  locked?: boolean;
   base: string;
   projectId: number;
   leadId: number;
@@ -301,22 +303,22 @@ export function CompanyVideo({
 
   return (
     <>
-      {data.eligible && (
+      {data.can_manage && (
         <IntroVideos
           base={base}
           projectId={projectId}
           leadId={leadId}
           refresh={refresh}
           notify={notify}
-          onUse={async (id) => {
+          onUse={async (draft) => {
+            setEditor(undefined);
+            setUrl(undefined);
             reload((n) => n + 1);
-            const draft = await api<VideoPrefill>(path + '/prefill');
-            if (draft.video_id !== id) throw new Error('The video changed. Refresh and try again.');
             setMessage(draft);
           }}
         />
       )}
-      {replyCard}
+      {!locked && replyCard}
     </>
   );
 }

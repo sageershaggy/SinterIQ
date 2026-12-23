@@ -1,3 +1,4 @@
+import type { VideoPrefill } from '../shared/video';
 import { useEffect, useRef, useState } from 'react';
 import { Clapperboard } from 'lucide-react';
 import { api, json, safeHref } from './api';
@@ -29,8 +30,10 @@ export interface IntroVideo {
   error: string;
   seconds: number | null;
   share_on: boolean;
+  other?: boolean;
 }
 interface VideoList {
+  eligible: boolean;
   services: Service[];
   videos: IntroVideo[];
 }
@@ -40,7 +43,7 @@ interface Props {
   leadId: number;
   refresh: number;
   notify: (message: string) => void;
-  onUse: (id: number) => Promise<void>;
+  onUse: (draft: VideoPrefill) => Promise<void>;
 }
 
 const status: Record<IntroVideo['state'], string> = {
@@ -109,6 +112,8 @@ export function IntroVideos(props: Props) {
     );
   }
 
+  const others = data?.videos.filter((v) => v.other) ?? [];
+  if (data && !data.eligible && !others.length && !error) return null;
   return (
     <section className="panel video-fields intro-videos" aria-label="Intro videos">
       <div className="section-title">
@@ -133,19 +138,39 @@ export function IntroVideos(props: Props) {
       <p className="muted">Nothing is sent to the company when you make a video.</p>
       {error && <Alert>{error}</Alert>}
       {!data && !error && <Spinner text="Loading services…" />}
-      {data?.services.length === 0 && (
+      {data?.eligible && data.services.length === 0 && (
         <p className="muted">This brand has no services yet. Ask a Manager to add one in Brands.</p>
       )}
-      {data?.services.map((service) => (
-        <ServiceVideo
-          key={service.name}
-          {...props}
-          onRefresh={() => setReload((n) => n + 1)}
-          service={service}
-          video={data.videos.find((v) => v.service === service.name)}
-          update={(video) => update(service.name, video)}
-        />
-      ))}
+      {data?.services
+        .filter((s) => !others.some((v) => v.service.toLowerCase() === s.name.toLowerCase()))
+        .map((service) => (
+          <ServiceVideo
+            key={service.name}
+            {...props}
+            onRefresh={() => setReload((n) => n + 1)}
+            service={service}
+            video={data.videos.find((v) => v.service === service.name)}
+            update={(video) => update(service.name, video)}
+          />
+        ))}
+      {others.length > 0 && (
+        <section className="video-fields">
+          <h4>Other videos</h4>
+          {others.map((video) => (
+            <ServiceVideo
+              key={video.id}
+              {...props}
+              service={{ name: video.service, reason: '', fit: 'NONE' }}
+              video={video}
+              onRefresh={() => setReload((n) => n + 1)}
+              update={(next) => {
+                update(video.service, next && { ...next, other: true });
+                if (!next) setReload((n) => n + 1);
+              }}
+            />
+          ))}
+        </section>
+      )}
       {error && (
         <ActionWithTip id="video.refresh">
           <button type="button" className="text-button" onClick={() => setReload((n) => n + 1)}>
@@ -230,6 +255,7 @@ export function ServiceVideo({
   const url =
     video?.share_on && link?.id === video.id && link.revision === video.revision ? link.url : '';
   const changed = !!draft && (video?.id !== draft.id || video.revision !== draft.revision);
+  const other = video?.other;
   const script = draft ?? (video?.state === 'SCRIPT' ? video : undefined);
 
   async function run(label: string, action: () => Promise<void>) {
@@ -262,7 +288,7 @@ export function ServiceVideo({
   }
   // Each change names the version on screen, so a newer one is never replaced unseen.
   const seen = video && { revision: video.revision };
-  const write = () => save(root, 'POST', { service: service.name, ...seen });
+  const write = () => save(root, 'POST', { service: service.name, id: video?.id, ...seen });
   const share = (on: boolean) => save(item + '/share', 'PUT', { on, ...seen });
   function apply(action: Change) {
     setConfirm(undefined);
@@ -337,7 +363,7 @@ export function ServiceVideo({
           </ActionWithTip>
         </div>
       )}
-      {script && (
+      {!other && script && (
         <ScriptEditor
           saved={video}
           script={script}
@@ -371,10 +397,12 @@ export function ServiceVideo({
             {video.seconds} seconds ·{' '}
             {video.share_on ? 'Sharing by private link' : 'Sharing is off'}
           </p>
-          <p className="muted">
-            Anyone with the link can watch. If you make a new link, the old one stops working.
-          </p>
-          {url && (
+          {!other && (
+            <p className="muted">
+              Anyone with the link can watch. If you make a new link, the old one stops working.
+            </p>
+          )}
+          {!other && url && (
             <div className="video-actions">
               <label className="intro-link">
                 Private link · Copy it now. It appears only once.
@@ -398,20 +426,22 @@ export function ServiceVideo({
             </div>
           )}
           <div className="video-actions">
-            <ActionWithTip id="video.share">
-              <button
-                type="button"
-                className="button secondary"
-                disabled={disabled}
-                onClick={() =>
-                  video.share_on
-                    ? setConfirm('Make a new link')
-                    : void run('Creating link', () => share(true))
-                }
-              >
-                {video.share_on ? 'Make a new link' : 'Share by private link'}
-              </button>
-            </ActionWithTip>
+            {!other && (
+              <ActionWithTip id="video.share">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={disabled}
+                  onClick={() =>
+                    video.share_on
+                      ? setConfirm('Make a new link')
+                      : void run('Creating link', () => share(true))
+                  }
+                >
+                  {video.share_on ? 'Make a new link' : 'Share by private link'}
+                </button>
+              </ActionWithTip>
+            )}
             {video.share_on && (
               <ActionWithTip id="video.stop">
                 <button
@@ -424,31 +454,33 @@ export function ServiceVideo({
                 </button>
               </ActionWithTip>
             )}
-            <ActionWithTip id="video.use">
-              <button
-                type="button"
-                className="button primary"
-                disabled={disabled || !video.share_on}
-                onClick={() =>
-                  void run('Preparing email', async () => {
-                    const result = await api<{ video_id: number }>(item + '/use', {
-                      method: 'POST',
-                      body: json({}),
-                    });
-                    await onUse(result.video_id);
-                  })
-                }
-              >
-                Use in email
-              </button>
-            </ActionWithTip>
+            {!other && (
+              <ActionWithTip id="video.use">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={disabled || !video.share_on}
+                  onClick={() =>
+                    void run('Preparing email', async () => {
+                      const result = await api<VideoPrefill>(item + '/use', {
+                        method: 'POST',
+                        body: json(seen!),
+                      });
+                      await onUse(result);
+                    })
+                  }
+                >
+                  Use in email
+                </button>
+              </ActionWithTip>
+            )}
           </div>
-          {!video.share_on && (
+          {!other && !video.share_on && (
             <small className="muted">Turn on sharing to use this video in email.</small>
           )}
         </>
       )}
-      {!draft && video?.state === 'FAILED' && (
+      {!other && !draft && video?.state === 'FAILED' && (
         <>
           <ul>
             {(video.problems.length ? video.problems : [video.error]).map((message, i) => (
@@ -463,7 +495,7 @@ export function ServiceVideo({
                 type="button"
                 className="button primary"
                 disabled={disabled}
-                onClick={() => void run('Trying again', () => save(item + '/retry'))}
+                onClick={() => void run('Trying again', () => save(item + '/retry', 'POST', seen))}
               >
                 Try again
               </button>
@@ -471,9 +503,9 @@ export function ServiceVideo({
           </div>
         </>
       )}
-      {video && !inProgress(video) && (
+      {video && (
         <div className="video-actions">
-          {video.state === 'READY' && !draft && (
+          {!other && video.state === 'READY' && !draft && (
             <ActionWithTip id="video.edit">
               <button
                 type="button"
@@ -485,8 +517,8 @@ export function ServiceVideo({
               </button>
             </ActionWithTip>
           )}
-          {rewrite}
-          {video.state === 'READY' && !draft && (
+          {!other && !inProgress(video) && rewrite}
+          {!draft && (
             <ActionWithTip id="video.delete">
               <button
                 type="button"

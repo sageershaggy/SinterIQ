@@ -82,18 +82,18 @@ function view(db: DB, lead: Lead): CompanyVideoRecord | null {
     pending: !!row.delivery_key,
   };
 }
-function restriction(db: DB, lead: Lead, user: User) {
+export function canManageVideos(db: DB, lead: Lead, user: User) {
+  return user.role !== 'sales' || !!db
+    .prepare('SELECT 1 FROM sales_handoffs WHERE project_id=? AND lead_id=?')
+    .get(lead.project_id, lead.id);
+}
+
+export function restriction(db: DB, lead: Lead, user: User) {
   if (db.prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NOT NULL').get(lead.project_id))
     return new HttpError(409, 'This project is archived. Restore it first.');
   const stage = currentStage(db, lead.project_id, lead.id);
   const replied = (stageRank[stage] ?? 0) >= stageRank.REPLIED!;
-  if (
-    user.role === 'sales' &&
-    (!replied ||
-      !db
-        .prepare('SELECT 1 FROM sales_handoffs WHERE project_id=? AND lead_id=?')
-        .get(lead.project_id, lead.id))
-  )
+  if (user.role === 'sales' && (!replied || !canManageVideos(db, lead, user)))
     return new HttpError(403, 'Sales can reply with a video after the company is given to Sales.');
   if (!stageOpen(stage)) return new HttpError(409, gateMessage(stage));
   if (lead.archived_at) return new HttpError(409, 'Restore this company first.');
@@ -224,6 +224,13 @@ export function prefill(db: DB, lead: Lead, user: User, key?: string): VideoPref
     row.brand_id !== leadEffectiveBrandId(db, lead)
   )
     throw new HttpError(409, 'Save the video link first.');
+  const url = row.video_url.startsWith('intro:')
+    ? introLink(db, lead, row.video_url)
+    : parseVideoUrl(row.video_url, settings(db).hosts).url;
+  return { video_id: row.id, ...videoReply(db, lead, user, url, row.brand_id) };
+}
+
+export function videoReply(db: DB, lead: Lead, user: User, url: string, brandId: number) {
   const to = lead.contact_email.trim().toLowerCase();
   if (
     !to ||
@@ -234,17 +241,13 @@ export function prefill(db: DB, lead: Lead, user: User, key?: string): VideoPref
       .get(lead.project_id, lead.id, to)
   )
     throw new HttpError(409, 'Send an introduction to this address before sending a video.');
-  const link = row.video_url.startsWith('intro:')
-    ? { url: introLink(db, lead, row.video_url) }
-    : parseVideoUrl(row.video_url, settings(db).hosts);
-  const brand = readBrandName(db, row.brand_id);
+  const brand = readBrandName(db, brandId);
   return {
     to,
-    video_id: row.id,
     subject: 'A short video from ' + brand,
     html:
       '<p>Thanks for your interest. Here is the short video we prepared for you.</p><p><a href="' +
-      escapeHtml(link.url) +
+      escapeHtml(url) +
       '">Watch the video</a></p><p>' +
       escapeHtml(user.name) +
       '<br>' +
@@ -384,6 +387,7 @@ export function installVideo(
     res.json({
       video: stageOpen(currentStage(db, lead.project_id, lead.id)) ? view(db, lead) : null,
       eligible: !reason,
+      can_manage: !lead.archived_at && canManageVideos(db, lead, req.user),
       reason,
       hosts: settings(db).hosts,
       brand: reason ? null : companyBrand(db, lead),

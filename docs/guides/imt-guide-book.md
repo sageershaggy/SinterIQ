@@ -326,6 +326,8 @@ You'll need a service on the company's brand, a quoted fact from **Company DNA**
 4. Click **Share by private link**, then **Copy**. Copy it now, as the link appears only once. Anyone with the link can watch. **Stop sharing** turns it off. **Make a new link** replaces it. Both stop the old link working, even in emails already sent.
 5. To email the video, leave sharing on and click **Use in email**. This replaces the current video reply. IMT must already have sent an introduction to the company's saved email address. Check the recipient and message, then click **Send the video**. Managers and BDAs can edit the email and must keep the link. Sales can send only the prepared reply unchanged.
 
+Changing the company’s stage leaves shared links working. If the stage, score, brand or services change, look under **Other videos** below the services. You can still watch a ready video, **Stop sharing** or **Delete** it.
+
 If you see **Failed**, read the message, correct the problem and click **Try again**. **Write again** replaces the script and video. On a ready video, **Edit script** lets you change the words and approve them again. To remove the ready video and its script, click **Delete** and confirm. All three actions stop sharing.
 
 ### Prepared video replies
@@ -504,7 +506,7 @@ Managers configure the workspace in **Settings**:
 
 As a Manager, open **Settings → Email and outreach → Company videos** and choose the **Project**.
 
-1. Under **Sender details**, add one to three approved lines about your team. Keep each to 90 characters or fewer. Fill in **Person**, **Job title**, **Website** and **Email**. Include a short **Also line (optional)** for now. Leaving it blank can stop the video from being made.
+1. Under **Sender details**, add one to three approved lines about your team. Keep each to 90 characters or fewer. Fill in **Person**, **Job title**, **Website** and **Email**.
 2. Check the **Reply line** and both meeting lines. IMT picks the meeting line by the company's country. Choose a PNG logo up to 1 MB and click **Save sender details**.
 3. Under **Video rules**, check **Active rules**. IMT uses the project's rules first, then the workspace rules, then its own. To change them, choose **This project** or **The workspace** under **Edit rules for**. Type your rules or click **Upload .md file**, then **Save as a new version**. In **Version history**, click **View** to read an older version or **Use this version** to bring it back.
 4. Under **Video hosts**, check **Minimum score before a reply**. If you change it, click **Save video settings**. This score applies across the workspace.

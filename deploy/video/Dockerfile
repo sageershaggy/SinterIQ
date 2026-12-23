@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3-
  && chmod 644 /opt/voice/*
 WORKDIR /app
 RUN npm init -y >/dev/null && npm pkg set type=module && npm install --omit=dev --no-audit --no-fund playwright@1.63.0
-COPY shared/drawing.ts ./shared/
+COPY shared/drawing.ts shared/intro-video-limits.ts ./shared/
 COPY services/video/ ./services/video/
 ENV PYTHON=/opt/py/bin/python VOICE_TMP=/run/voice PROFILE=/tmp/profile WORK_DIR=/tmp/work WORKERS=2 HOME=/tmp PYTHONDONTWRITEBYTECODE=1
 USER pwuser

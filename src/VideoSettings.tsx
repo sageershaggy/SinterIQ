@@ -1,3 +1,4 @@
+import { videoLimits as limits } from '../shared/intro-video-limits';
 import { useEffect, useRef, useState } from 'react';
 import { Video } from 'lucide-react';
 import type { Project } from '../shared/types';
@@ -232,6 +233,12 @@ function SenderEditor({ projectId, notify, onDirty }: EditorProps) {
       onSubmit={async (e) => {
         e.preventDefault();
         if (busy) return;
+        if (sender.person.trim().length + sender.title.trim().length > limits.personAndTitle) {
+          setError(
+            'Keep the person and job title to ' + limits.personAndTitle + ' characters combined.',
+          );
+          return;
+        }
         if (!sender.logo) {
           setError('Choose a PNG logo first.');
           return;
@@ -256,7 +263,7 @@ function SenderEditor({ projectId, notify, onDirty }: EditorProps) {
           <input
             key={i}
             required={i === 0}
-            maxLength={200}
+            maxLength={limits.approved}
             aria-label={'Approved line ' + (i + 1)}
             placeholder={i ? 'Optional' : 'One short fact about us'}
             value={sender.facts[i] ?? ''}
@@ -277,7 +284,9 @@ function SenderEditor({ projectId, notify, onDirty }: EditorProps) {
               disabled={busy}
               type={key === 'email' ? 'email' : 'text'}
               required={key !== 'also'}
-              maxLength={key === 'also' ? 240 : key === 'email' ? 254 : 200}
+              maxLength={
+                key === 'also' ? limits.also : key === 'email' ? limits.email : limits.line
+              }
               value={sender[key]}
               onChange={(e) => change({ [key]: e.target.value })}
             />

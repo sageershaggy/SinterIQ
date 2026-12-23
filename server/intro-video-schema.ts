@@ -15,6 +15,8 @@ export function installIntroVideoSchema(db: DB) {
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
       brand_id INTEGER NOT NULL REFERENCES brands(id),
+      display_name TEXT NOT NULL DEFAULT '', sender_hash TEXT NOT NULL DEFAULT '',
+      approved_role TEXT, approved_brand TEXT,
       service TEXT NOT NULL COLLATE NOCASE,
       state TEXT NOT NULL CHECK(state IN ('WRITING','SCRIPT','QUEUED','PLANNING','RENDERING','READY','FAILED')),
       error TEXT NOT NULL DEFAULT '', angle TEXT NOT NULL DEFAULT '',

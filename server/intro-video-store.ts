@@ -7,6 +7,10 @@ export interface IntroRow {
   lead_id: number;
   brand_id: number;
   service: string;
+  display_name: string;
+  sender_hash: string;
+  approved_role: string | null;
+  approved_brand: string | null;
   state: 'WRITING' | 'SCRIPT' | 'QUEUED' | 'PLANNING' | 'RENDERING' | 'READY' | 'FAILED';
   revision: number;
   error: string;
@@ -33,6 +37,9 @@ export interface IntroRow {
 
 export function present(row: IntroRow) {
   const {
+    sender_hash,
+    approved_role,
+    approved_brand,
     share_hash,
     share_encrypted,
     board_json,
@@ -55,6 +62,8 @@ export const sharingOff = { share_on: 0, share_hash: null, share_encrypted: null
 export const clearApproval = {
   ...sharingOff,
   board_json: null,
+  approved_role: null,
+  approved_brand: null,
   script_approved_by: null,
   script_approved_at: null,
   error: '',

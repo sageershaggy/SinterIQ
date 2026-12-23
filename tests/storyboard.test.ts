@@ -454,32 +454,33 @@ test('plans accept exactly 9,000 characters per drawing and reject larger inputs
     malformed({ ...plan(), drawings: { pump: sized(length) } }, 'drawings.pump');
 });
 
-// Known checker defects are documented in the independent video review.
 for (const [name, drawing] of [
   ['nested SVG', svg(pump)],
   ['two roots', pump + pump],
 ]) {
-  test.todo(name + ' passes because drawingProblem checks tags without tracking the root', () => {
+  test(name + ' is refused', () => {
     assert.ok(drawingProblem(drawing));
     rejects({ ...plan(), drawings: { pump: drawing } }, /Drawing "pump"/);
   });
 }
-test.todo('drawingProblem lacks the 9,000-character bound enforced by its callers', () => {
+test('drawingProblem applies the 9,000-character bound enforced by its callers', () => {
   assert.ok(drawingProblem(sized(100_000)));
 });
-test.todo('inherited keys currently count as drawings even when the dictionary is empty', () => {
+test('inherited keys cannot supply drawings', () => {
   rejects({ ...withBlock({ type: 'picture', drawing: 'constructor' }), drawings: {} }, /missing/);
 });
 for (const [name, entry] of [
   ['card', null],
   ['move', { ...card, moves: [null] }],
 ] as const) {
-  test.todo('countNames reads lane on a null ' + name + ' before validation', () => {
+  test('rejects a null ' + name, () => {
     malformed(withBlock({ ...board, cards: [entry] }));
   });
 }
-test.todo('countNames exhausts the stack on deeply nested malformed JSON', () => {
+test('bounds normalization of deeply nested malformed JSON', () => {
   let raw: unknown = null;
   for (let i = 0; i < 6000; i++) raw = [raw];
   malformed(raw);
+  assert.match(storyboardProblems(raw, []).problems[0], /12 levels/);
+  assert.ok(drawingProblem(svg('<g><circle></g></circle>')));
 });

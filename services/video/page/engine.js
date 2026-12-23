@@ -37,8 +37,12 @@ const tickIcon = () => {
   return s;
 };
 function drawing(name) {
-  const code = storyboard.drawings?.[name];
-  if (!code) return null;
+  const drawings = storyboard.drawings ?? {};
+  if (!Object.hasOwn(drawings, name) || typeof drawings[name] !== 'string') {
+    problems.push(`The drawing "${name}" is missing.`);
+    return null;
+  }
+  const code = drawings[name];
   const s = new DOMParser().parseFromString(code.includes('xmlns=') ? code : code.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'), 'image/svg+xml').documentElement;
   if (s.nodeName !== 'svg') { problems.push(`The drawing "${name}" could not be read.`); return null; }
   s.setAttribute('class', 'art'); s.setAttribute('preserveAspectRatio', 'xMidYMid slice');
@@ -198,7 +202,7 @@ storyboard.scenes.forEach((scene, n) => {
     ask.append(show(el('div', 'button', sender.reply), S[n].lines.at(-1).start), show(el('p', '', sender.person), S[n].lines.at(-1).start + 0.3));
     ask.lastChild.style.fontSize = '32px'; ask.lastChild.style.whiteSpace = 'pre-line';
     const logo = el('img'); logo.src = sender.logo;
-    const us = el('div', '', null, logo, el('div', '', sender.website), el('div', '', sender.email), el('small', '', sender.also)); us.id = 'us';
+    const us = el('div', '', null, logo, el('div', '', sender.website), el('div', '', sender.email), sender.also && el('small', '', sender.also)); us.id = 'us';
     every(() => { const k = go(turn + 0.25, 0.35); get.style.opacity = 1 - go(turn, 0.25); ask.style.opacity = k; us.style.opacity = k; });
     box.append(get, ask, us);
     return;
@@ -223,6 +227,8 @@ storyboard.scenes.forEach((scene, n) => {
 });
 const cursor = $('cursor'), corner = $('corner').firstChild;
 corner.src = sender.logo;
+const label = $('label');
+label.textContent = sender.brand + ' concept demo · Sample data';
 clicks.sort((a, b) => a.at - b.at);
 function place(e) { let x = e.offsetWidth * 0.6, y = e.offsetHeight * 0.6; for (; e && e !== stage; e = e.offsetParent) { x += e.offsetLeft; y += e.offsetTop; } return [x, y]; }
 function moveCursor() {
@@ -255,6 +261,8 @@ window.seek = (t) => {
 window.ready = async () => {
   await Promise.all([...document.fonts].map((f) => f.load().catch(() => problems.push('A font could not be loaded.'))));
   await Promise.all([...document.images].map((i) => i.decode().catch(() => problems.push('A logo could not be shown.'))));
+  const available = $('corner').offsetLeft - label.offsetLeft - 24;
+  if (label.scrollWidth > available) label.style.transform = 'scale(' + available / label.scrollWidth + ')';
   seek(timing.length);
   const tall = (x) => x.scrollHeight > x.clientHeight + 2, wide = (x) => x.clientWidth > 0 && x.scrollWidth > x.clientWidth + 2;
   const tight = ({ e }) => {

@@ -1,12 +1,12 @@
 import type { Express, Request, RequestHandler } from 'express';
 import { z } from 'zod';
 import { audit, now } from './database';
-import { getLead, getProject } from './lead-query';
+import { getLead, projectForWork } from './lead-query';
 import { providerPrivacy, providerScreen } from './email-projection';
 import { positiveId, HttpError } from './validation';
-import { checkVideoAccess } from './video';
+import { checkVideoAccess, canManageVideos, restriction, videoReply } from './video';
 import { activeVideoRules } from './video-rules';
-import { leadEffectiveBrandId } from './brands';
+import { leadEffectiveBrandId, readBrandName } from './brands';
 import {
   scriptInput,
   scriptProblems,
@@ -42,34 +42,62 @@ export function installIntroVideos(
   installVideoSender(app, db);
   const root = '/api/projects/:projectId/leads/:leadId/intro-videos';
   const item = root + '/:id';
-  function scope(req: Request) {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
+  function scope(req: Request, manage = false) {
+    const project = projectForWork(db, positiveId(req.params.projectId), req.user);
     const lead = getLead(db, project, positiveId(req.params.leadId));
-    checkVideoAccess(db, lead, req.user);
+    if (!manage || project.archived_at || lead.archived_at || !canManageVideos(db, lead, req.user))
+      checkVideoAccess(db, lead, req.user);
     return { project, lead, brand: leadEffectiveBrandId(db, lead) };
   }
   function find(req: Request, allowOld = false) {
-    const current = scope(req);
+    const current = scope(req, allowOld);
     const row = findVideo(db, current.project.id, current.lead.id, positiveId(req.params.id));
-    if (!row) throw new HttpError(404, 'Video not found.');
+    if (!row) {
+      if (/\/(?:retry|use)\/?$/i.test(req.path)) throw changed();
+      throw new HttpError(404, 'Video not found.');
+    }
     if (!allowOld && row.brand_id !== current.brand)
       throw new HttpError(409, 'The brand changed. Write a new script.');
+    if (
+      !allowOld &&
+      !videoServices(db, current.project, current.lead, current.brand).some(
+        (s) => s.name === row.service,
+      )
+    )
+      throw new HttpError(409, 'The service changed. Choose a current service.');
     return { ...current, row };
   }
 
   app.get(root, (req, res) => {
-    const { project, lead, brand } = scope(req);
+    const { project, lead, brand } = scope(req, true);
     const rows = db
       .prepare('SELECT * FROM intro_videos WHERE project_id=? AND lead_id=? ORDER BY id')
       .all(project.id, lead.id) as IntroRow[];
-    res.json({ services: videoServices(db, project, lead, brand), videos: rows.map(present) });
+    const eligible = !restriction(db, lead, req.user);
+    const services = eligible ? videoServices(db, project, lead, brand) : [];
+    const videos = rows.map((row) => ({
+      ...present(row),
+      other: row.brand_id !== brand || !services.some((s) => s.name === row.service),
+    }));
+    res.json({ eligible, services, videos });
   });
 
   // The revision is the one the person saw. A script or video changed since then is never replaced.
-  async function write(req: Request, service: string, seen?: number) {
+  async function write(
+    req: Request,
+    service: string,
+    id?: number,
+    seen?: number,
+    expectedSender?: string,
+  ) {
     const { project, lead, brand } = scope(req);
+    if (id !== undefined || seen !== undefined) {
+      const target = id && findVideo(db, project.id, lead.id, id);
+      if (!target || target.service !== service || target.revision !== seen) throw changed();
+    }
     renderConfig();
-    const input = scriptInput(db, project, lead, brand, service);
+    const context = scriptInput(db, project, lead, brand, service, expectedSender);
+    const { input, displayName, senderHash } = context;
     const rules = activeVideoRules(db, project.id);
     const call = videoWriter(options, lead, req.user.name);
     const stamp = now(),
@@ -80,12 +108,14 @@ export function installIntroVideos(
           .prepare('SELECT * FROM intro_videos WHERE project_id=? AND lead_id=? AND service=?')
           .get(project.id, lead.id, service) as IntroRow | undefined;
         if (before) {
-          if (before.state === 'WRITING' || seen !== before.revision)
+          if (before.state === 'WRITING' || id !== before.id || seen !== before.revision)
             throw changed();
           return changeVideo(db, before, req.user.name, 'writing', {
             ...clearApproval,
             state: 'WRITING',
             brand_id: brand,
+            display_name: displayName,
+            sender_hash: senderHash,
             rules_id: rules.id,
             rules_version: rules.version,
             angle: '',
@@ -94,9 +124,10 @@ export function installIntroVideos(
             facts_json,
           });
         }
+        if (id !== undefined || seen !== undefined) throw changed();
         const result = db
           .prepare(
-            "INSERT INTO intro_videos(project_id,lead_id,brand_id,service,state,facts_json,rules_id,rules_version,created_by,created_at,updated_at) VALUES(?,?,?,?,'WRITING',?,?,?,?,?,?) RETURNING *",
+            "INSERT INTO intro_videos(project_id,lead_id,brand_id,service,state,facts_json,display_name,sender_hash,rules_id,rules_version,created_by,created_at,updated_at) VALUES(?,?,?,?,'WRITING',?,?,?,?,?,?,?,?) RETURNING *",
           )
           .get(
             project.id,
@@ -104,6 +135,8 @@ export function installIntroVideos(
             brand,
             service,
             facts_json,
+            displayName,
+            senderHash,
             rules.id,
             rules.version,
             req.user.id,
@@ -140,7 +173,7 @@ export function installIntroVideos(
             fresh.lead.revision !== lead.revision ||
             findVideo(db, project.id, lead.id, row.id)?.revision !== row.revision ||
             JSON.stringify(scriptInput(db, fresh.project, fresh.lead, brand, service)) !==
-              JSON.stringify(input)
+              JSON.stringify(context)
           )
             throw changed();
         },
@@ -160,10 +193,18 @@ export function installIntroVideos(
   }
   app.post(root, aiLimit, async (req, res) => {
     scope(req);
-    const { service, revision: seen } = z
-      .strictObject({ service: z.string().trim().min(1).max(80), revision: revision.optional() })
+    const {
+      service,
+      id,
+      revision: seen,
+    } = z
+      .strictObject({
+        service: z.string().trim().min(1).max(80),
+        id: revision.optional(),
+        revision: revision.optional(),
+      })
       .parse(req.body);
-    res.status(201).json({ video: present(await write(req, service, seen)) });
+    res.status(201).json({ video: present(await write(req, service, id, seen)) });
   });
   app.put(item + '/script', (req, res) => {
     const { project, lead, brand, row } = find(req);
@@ -171,7 +212,16 @@ export function installIntroVideos(
       .strictObject({ revision, angle: z.unknown(), scenes: z.unknown() })
       .parse(req.body);
     if (row.revision !== expected || row.state === 'WRITING') throw changed();
-    const input = scriptInput(db, project, lead, brand, row.service);
+    const { input, displayName } = scriptInput(
+      db,
+      project,
+      lead,
+      brand,
+      row.service,
+      row.sender_hash,
+    );
+    if (displayName !== row.display_name)
+      throw new HttpError(409, 'Company name changed. Write a new script.');
     if (row.facts_json !== JSON.stringify(input.facts))
       throw new HttpError(409, 'Company facts changed. Write a new script.');
     const problems = scriptProblems(script, input, providerScreen(providerPrivacy(db, lead)));
@@ -196,7 +246,16 @@ export function installIntroVideos(
     )
       throw changed();
     renderConfig();
-    const input = scriptInput(db, project, lead, brand, row.service);
+    const { input, displayName } = scriptInput(
+      db,
+      project,
+      lead,
+      brand,
+      row.service,
+      row.sender_hash,
+    );
+    if (displayName !== row.display_name)
+      throw new HttpError(409, 'Company name changed. Write a new script.');
     if (
       row.facts_json !== JSON.stringify(input.facts) ||
       scriptProblems(
@@ -211,6 +270,8 @@ export function installIntroVideos(
       error: '',
       problems_json: '[]',
       board_json: null,
+      approved_role: req.user.role,
+      approved_brand: readBrandName(db, brand),
       script_approved_by: req.user.id,
       script_approved_at: now(),
     });
@@ -222,9 +283,12 @@ export function installIntroVideos(
   );
   app.post(item + '/retry', aiLimit, async (req, res) => {
     const { row } = find(req);
-    if (row.state !== 'FAILED') throw changed();
+    if (row.state !== 'FAILED' || req.body?.revision !== row.revision) throw changed();
+    z.strictObject({ revision }).parse(req.body);
     if (!row.script_approved_at)
-      return res.json({ video: present(await write(req, row.service, row.revision)) });
+      return res.json({
+        video: present(await write(req, row.service, row.id, row.revision, row.sender_hash)),
+      });
     res.status(202).json({ video: present(enqueue(req, true)) });
   });
   app.delete(item, (req, res) => {
@@ -248,7 +312,7 @@ export function installIntroVideos(
     res.json({ deleted: 1 });
   });
   app.get(item + '/file', (req, res) => {
-    const { row } = find(req);
+    const { row } = find(req, true);
     sendMovie(db, res, row.state === 'READY' ? row.file : null);
   });
   app.put(item + '/share', (req, res) => {
@@ -260,7 +324,13 @@ export function installIntroVideos(
   });
   app.post(item + '/use', (req, res) => {
     const { row, lead } = find(req);
-    res.json(useVideo(db, lead, row, req.user.name));
+    if (req.body?.revision !== row.revision) throw changed();
+    z.strictObject({ revision }).parse(req.body);
+    res.json(
+      useVideo(db, lead, row, req.user.name, (url) =>
+        videoReply(db, lead, req.user, url, row.brand_id),
+      ),
+    );
   });
   return worker;
 }

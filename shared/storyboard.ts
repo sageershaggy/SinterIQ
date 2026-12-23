@@ -200,24 +200,37 @@ export const storyboardSchema = z.strictObject({
 export type Storyboard = z.infer<typeof storyboardSchema>;
 
 /** Writers often name a lane or an option instead of counting it. */
-function countNames(raw: unknown): unknown {
-  if (Array.isArray(raw)) return raw.map(countNames);
+function countNames(raw: unknown, path = 'plan', depth = 1): unknown {
   if (!raw || typeof raw !== 'object') return raw;
-  const o = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, countNames(v)]));
+  if (depth > 12) throw new RangeError(path + ': use at most 12 levels.');
+  const child = (value: unknown, key: string | number) => countNames(value, path + '.' + key, depth + 1);
+  if (Array.isArray(raw)) return raw.map(child);
+  const o = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, child(v, k)]));
   if (o.type === 'decision' && typeof o.chosen === 'string' && Array.isArray(o.options))
     return { ...o, chosen: o.options.indexOf(o.chosen) + 1 || Number(o.chosen) };
   if (o.type !== 'board' || !Array.isArray(o.lanes) || !Array.isArray(o.cards)) return o;
   const lanes = o.lanes;
-  const count = (x: Record<string, unknown>) => ({ ...x, lane: typeof x.lane === 'string' ? lanes.indexOf(x.lane) + 1 : x.lane });
-  return {
-    ...o,
-    cards: o.cards.map((c) => ({ ...count(c), ...(Array.isArray(c?.moves) ? { moves: c.moves.map(count) } : {}) })),
+  const count = (x: unknown): unknown => {
+    if (!x || typeof x !== 'object' || Array.isArray(x)) return x;
+    const item = x as Record<string, unknown>;
+    return {
+      ...item,
+      lane: typeof item.lane === 'string' ? lanes.indexOf(item.lane) + 1 : item.lane,
+      ...(Array.isArray(item.moves) ? { moves: item.moves.map(count) } : {}),
+    };
   };
+  return { ...o, cards: o.cards.map(count) };
 }
 
 /** Everything wrong with a plan, in words the writer can act on. */
 export function storyboardProblems(raw: unknown, lines: number[]): { board: Storyboard | null; problems: string[] } {
-  const parsed = storyboardSchema.safeParse(countNames(raw));
+  let normalized: unknown;
+  try {
+    normalized = countNames(raw);
+  } catch (error) {
+    return { board: null, problems: [error instanceof RangeError ? error.message : 'Invalid plan.'] };
+  }
+  const parsed = storyboardSchema.safeParse(normalized);
   if (!parsed.success)
     return {
       board: null,
@@ -252,7 +265,7 @@ export function storyboardProblems(raw: unknown, lines: number[]): { board: Stor
           'drawing' in b ? b.drawing : undefined,
           ...(b.type === 'chat' ? b.messages.map((m) => m.drawing) : []),
         ];
-        for (const d of names) if (d && !board.drawings[d]) problems.push(`${where} uses the drawing "${d}", which is missing.`);
+        for (const d of names) if (d && (!Object.hasOwn(board.drawings, d) || typeof board.drawings[d] !== 'string')) problems.push(`${where} uses the drawing "${d}", which is missing.`);
         if (b.type === 'chat' && b.messages.some((m) => !m.text && !m.drawing && !m.file)) problems.push(`${where} has an empty message.`);
         if (b.type === 'table' && b.rows.some((r) => r.cells.length !== b.columns.length)) problems.push(`${where} has a table row with the wrong number of cells.`);
         if (b.type === 'board' && b.cards.some((c) => [c.lane, ...(c.moves ?? []).map((m) => m.lane)].some((l) => l > b.lanes.length))) problems.push(`${where} moves a card to a lane that does not exist.`);

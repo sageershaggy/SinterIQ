@@ -17,6 +17,7 @@ export interface CompanyVideoRecord {
 export interface CompanyVideoResponse {
   video: CompanyVideoRecord | null;
   eligible: boolean;
+  can_manage?: boolean;
   reason: string;
   hosts: string[];
   /** The company's own look, for whoever makes the video. */

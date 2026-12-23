@@ -3969,7 +3969,7 @@ export function createApp(options: {
    * preserved reference records. Training versions are unaffected.
    */
   function removeLeads(project: Project, ids: number[], actor: string) {
-    const cleanup = ids.map((id) => companyMovies(db, project.id, id));
+    const cleanup = companyMovies(db, project.id, ids);
     const removed = db.transaction(() => {
       const found = db
         .prepare(
@@ -4080,7 +4080,7 @@ export function createApp(options: {
       );
       return found.length;
     })();
-    cleanup.forEach((remove) => remove());
+    cleanup();
     return removed;
   }
   app.delete('/api/projects/:projectId/leads/:leadId', (req, res) => {

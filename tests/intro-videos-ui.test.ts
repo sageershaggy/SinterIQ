@@ -16,6 +16,7 @@ const hooks = registerHooks({
 const { IntroVideos, ServiceVideo, ScriptEditor, VideoProblem, spokenWords, inProgress } =
   await import('../src/IntroVideos');
 const { activeRulesLabel, rulePayload, readVideoLogo } = await import('../src/VideoSettings');
+const { leadCostDetail } = await import('../src/LeadAiCostLine');
 const { default: Settings } = await import('../src/Settings');
 hooks.deregister();
 
@@ -203,4 +204,37 @@ test('oversized and non-PNG files fail before reading the logo', async () => {
     readVideoLogo(new File([new Uint8Array(1024 * 1024 + 1)], 'x.png', { type: 'image/png' })),
     /1 MB/,
   );
+});
+
+test('other videos allow watching, stopping sharing and deleting only', () => {
+  const html = row({ state: 'READY', share_on: true, other: true });
+  assert.match(html, /<video/);
+  assert.match(html, /Stop sharing/);
+  assert.match(html, /Delete/);
+  assert.doesNotMatch(html, /Use in email|Make a new link|Edit script|Write again/);
+  for (const state of ['FAILED', 'SCRIPT', 'PLANNING'] as const) {
+    const old = row({ state, other: true });
+    assert.match(old, /Delete/);
+    assert.doesNotMatch(old, /Approve|Write again|Try again|textarea/);
+  }
+});
+
+test('priced scripts include both types and count storyboard calls separately', () => {
+  const features = ['intro_video_script', 'video_script', 'intro_video_storyboard'] as const;
+  const line = leadCostDetail({
+    cost_usd: 1,
+    input_tokens: 0,
+    output_tokens: 0,
+    events: [],
+    by_feature: features.map((feature, i) => ({
+      feature,
+      units: i + 2,
+      events: 1,
+      funding: 'workspace',
+      input_tokens: 0,
+      output_tokens: 0,
+      cost_usd: 1,
+    })),
+  });
+  assert.match(line, /script 5, storyboard 4/);
 });

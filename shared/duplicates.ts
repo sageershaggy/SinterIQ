@@ -120,6 +120,7 @@ export interface MergeMoveCounts {
 
 export interface MergePreview {
   preview_version: string;
+  deleted_intro_services: string[];
   supersede_drop_video: boolean;
   keep: DuplicateLeadSummary;
   drop: DuplicateLeadSummary;

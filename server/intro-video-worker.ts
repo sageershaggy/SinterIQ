@@ -1,12 +1,13 @@
 import { storyboardProblems } from '../shared/storyboard';
 import type { User } from '../shared/types';
-import { leadEffectiveBrandId } from './brands';
+import { leadEffectiveBrandId, readBrandName } from './brands';
 import { companyBrand, companyLogo } from './company-brand-store';
-import { getProject, getLead } from './lead-query';
+import { HttpError } from './validation';
+import { canReach, projectForWork, getLead } from './lead-query';
 import { providerPrivacy, providerScreen } from './email-projection';
 import { storyboardPrompt } from './storyboard-prompt';
-import { checkVideoAccess } from './video';
-import { activeVideoRules } from './video-rules';
+import { canManageVideos } from './video';
+import { DEFAULT_VIDEO_RULES } from './video-rules';
 import { videoSender, pngUri, pronunciations } from './intro-video-sender';
 import {
   checkPlan,
@@ -54,7 +55,7 @@ export function createVideoWorker(options: VideoAI) {
   async function make(row: IntroRow) {
     const { project_id: p, lead_id: l, id } = row;
     let problem = 'Could not plan the video. Try again.';
-    const active = () => {
+    const current = () => {
       if (
         !db.open ||
         !db
@@ -65,21 +66,40 @@ export function createVideoWorker(options: VideoAI) {
       )
         throw changed();
     };
-    try {
-      renderConfig();
+    const active = () => {
+      current();
       const user = db
         .prepare(
           'SELECT id,role,name,username FROM accounts WHERE id=? AND active=1 AND removed_at IS NULL',
         )
         .get(row.script_approved_by) as User | undefined;
-      if (!user || !row.script_approved_at) throw changed();
-      const project = getProject(db, p, user),
+      if (
+        !user ||
+        !row.script_approved_at ||
+        user.role !== row.approved_role ||
+        !canReach(db, user, p)
+      )
+        throw new HttpError(409, 'The approver no longer has access. Approve the script again.');
+      const project = projectForWork(db, p),
         lead = getLead(db, project, l);
-      checkVideoAccess(db, lead, user);
-      if (leadEffectiveBrandId(db, lead) !== row.brand_id) throw changed();
-      const input = scriptInput(db, project, lead, row.brand_id, row.service);
+      if (!canManageVideos(db, lead, user))
+        throw new HttpError(409, 'The approver no longer has access. Approve the script again.');
+      if (
+        leadEffectiveBrandId(db, lead) !== row.brand_id ||
+        readBrandName(db, row.brand_id) !== row.approved_brand
+      )
+        throw new HttpError(409, 'The brand changed. Write a new script.');
+      const { input, displayName } = scriptInput(
+        db,
+        project,
+        lead,
+        row.brand_id,
+        row.service,
+        row.sender_hash,
+      );
       const scenes = JSON.parse(row.script_json) as IntroScript['scenes'];
       if (
+        displayName !== row.display_name ||
         JSON.stringify(input.facts) !== row.facts_json ||
         scriptProblems(
           { angle: row.angle, scenes },
@@ -87,7 +107,12 @@ export function createVideoWorker(options: VideoAI) {
           providerScreen(providerPrivacy(db, lead)),
         ).length
       )
-        return failed(db, row, ['The facts or sender details changed. Write a new script.']);
+        throw new HttpError(409, 'The company facts changed. Write a new script.');
+      return { input, lead, user, scenes, brand: row.approved_brand };
+    };
+    try {
+      renderConfig();
+      const { input, lead, user, scenes, brand } = active();
       const script = {
         scenes: scenes.map((s) => ({ name: s.name, sentences: sentences(s.voice) })),
       };
@@ -98,9 +123,20 @@ export function createVideoWorker(options: VideoAI) {
         logo_light: !!logo?.light,
         ...(logo ? { logo: pngUri(logo.png) } : {}),
       };
-      const { title, person, say, ...details } = videoSender(db, p, lead.country);
-      const sender = { ...details, person: person + ', ' + title };
-      const system = storyboardPrompt + '\n\nVideo rules\n\n' + activeVideoRules(db, p).body;
+      const { title, person, say, fingerprint, ...details } = videoSender(db, p, lead.country);
+      const sender = { ...details, brand, person: person + ', ' + title };
+      const rules =
+        row.rules_id === null && row.rules_version === 0
+          ? DEFAULT_VIDEO_RULES
+          : db
+              .prepare(
+                'SELECT body FROM video_rules WHERE (project_id=? OR project_id IS NULL) AND id=? AND version=?',
+              )
+              .pluck()
+              .get(p, row.rules_id, row.rules_version);
+      if (typeof rules !== 'string')
+        throw new HttpError(409, 'Video rules unavailable. Write again.');
+      const system = storyboardPrompt + '\n\nVideo rules\n\n' + rules;
       const call = videoWriter(options, lead, user.name, true);
       const plan = {
         script: {
@@ -125,7 +161,11 @@ export function createVideoWorker(options: VideoAI) {
         );
         const board = result.board;
         problems = result.problems;
-        if (!board) continue;
+        if (!board) {
+          // Avoid serializing an unbounded response into the repair request.
+          if (problems.some((p) => p.includes('12 levels'))) last = null;
+          continue;
+        }
         if (board.scenes[1]?.kind !== 'who') problems.push('Scene 2 must introduce us.');
         for (const scene of board.scenes)
           if (scene.kind === 'demo')
@@ -134,7 +174,13 @@ export function createVideoWorker(options: VideoAI) {
                 if (block.type === 'quote' && !input.facts.some((f) => f.quote === block.text))
                   problems.push('Copy the exact quote from a fact or omit the quote block.');
         if (problems.length) continue;
-        const job = { script: { ...script, say: pronunciations(say) }, company, sender, look, storyboard: board };
+        const job = {
+          script: { ...script, say: pronunciations(say) },
+          company,
+          sender,
+          look,
+          storyboard: board,
+        };
         problem = 'The video service could not check the plan. Try again.';
         problems = await checkPlan(job, active);
         active();
@@ -144,7 +190,13 @@ export function createVideoWorker(options: VideoAI) {
           board_json: JSON.stringify(board),
         });
         problem = 'The video service could not make a valid MP4. Try again.';
-        const movie = await renderMovie(db, id + '-' + (row.revision + 1) + '.mp4', job, active);
+        const movie = await renderMovie(
+          db,
+          id + '-' + (row.revision + 1) + '.mp4',
+          job,
+          active,
+          current,
+        );
         if ('problems' in movie && movie.problems) {
           problems = movie.problems;
           if (!attempt) row = changeVideo(db, row, 'IMT', 'repairing', { state: 'PLANNING' });
@@ -166,7 +218,8 @@ export function createVideoWorker(options: VideoAI) {
         return;
       }
       return failed(db, row, problems);
-    } catch {
+    } catch (error) {
+      if (error instanceof HttpError) problem = error.message;
       if (db.open && findVideo(db, p, l, id)?.revision === row.revision) failed(db, row, [problem]);
     }
   }

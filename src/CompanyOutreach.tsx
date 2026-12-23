@@ -340,18 +340,17 @@ export function CompanyOutreach({
         <>
           <LeadAiCostLine base={base} refresh={refresh} />
           <ProjectSignatures key={project.id} projectId={project.id} />
-          {!locked && (
-            <CompanyVideo
-              key={base}
-              base={base}
-              projectId={project.id}
-              leadId={lead.id}
-              refresh={refresh}
-              isSales={isSales}
-              notify={notify}
-              onChanged={onChanged}
-            />
-          )}
+          <CompanyVideo
+            key={base}
+            base={base}
+            projectId={project.id}
+            leadId={lead.id}
+            refresh={refresh}
+            isSales={isSales}
+            notify={notify}
+            onChanged={onChanged}
+            locked={locked}
+          />
         </>
       }
       composer={
