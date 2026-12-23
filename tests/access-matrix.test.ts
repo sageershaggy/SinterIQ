@@ -578,7 +578,7 @@ function probe(
     'put /api/admin/request-history/capture': { enabled: false },
     'put /api/ai-workers/all': { paused: false },
     'put /api/ai-workers/:key': { paused: true },
-    'post /api/ai-workers/:key/sign-in/code': { code: 'matrix-code' },
+    'post /api/ai-workers/:key/sign-in/code': { code: 'matrix-code', attempt: '0'.repeat(32) },
     'delete /api/ai-workers/:key': { confirm: 'qualify_threshold' },
     'post /api/users': { name, username: 'matrix', password, role: 'researcher' },
     'patch /api/users/:id': { name },

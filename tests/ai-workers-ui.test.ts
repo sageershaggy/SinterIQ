@@ -236,9 +236,9 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
     Response.json(view),
     Response.json(view),
     Response.json({ ...view, added: worker.key }, { status: 201 }),
-    Response.json({ url }),
+    Response.json({ url, attempt: 'one' }),
     Response.json({ error: 'The code expired.' }, { status: 400 }),
-    Response.json({ url }),
+    Response.json({ url, attempt: 'one' }),
     Response.json(view),
     Response.json(view),
   ];
@@ -254,12 +254,12 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
   await adding;
   assert.equal(results.dialog, worker.key);
   assert.equal(results.link, url);
-  assert.equal(await change({ kind: 'code', worker, code: 'example' }), false);
+  assert.equal(await change({ kind: 'code', worker, code: 'example', attempt: 'one' }), false);
   assert.equal(results.error, 'The code expired.');
   assert.equal(results.dialog, worker.key);
   await change({ kind: 'sign-in', worker });
   assert.equal(results.error, '');
-  await change({ kind: 'code', worker, code: 'new-example' });
+  await change({ kind: 'code', worker, code: 'new-example', attempt: 'one' });
   assert.equal(results.dialog, '');
   await change({ kind: 'delete', worker });
   const base = '/api/ai-workers';
@@ -270,9 +270,9 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
     ['PUT', one, { limit: 3 }],
     ['POST', base, {}],
     ['POST', one + '/sign-in', {}],
-    ['POST', one + '/sign-in/code', { code: 'example' }],
+    ['POST', one + '/sign-in/code', { code: 'example', attempt: 'one' }],
     ['POST', one + '/sign-in', {}],
-    ['POST', one + '/sign-in/code', { code: 'new-example' }],
+    ['POST', one + '/sign-in/code', { code: 'new-example', attempt: 'one' }],
     ['DELETE', one, { confirm: 'claude-2-abc' }],
   ]);
 });

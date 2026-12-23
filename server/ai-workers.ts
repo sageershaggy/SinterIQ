@@ -94,7 +94,7 @@ const changeBody = z.object({
   paused: z.boolean().optional(),
   limit: z.number().int().min(1).optional(),
 }).strict().refine((body) => body.paused !== undefined || body.limit !== undefined, 'Nothing to change.');
-const codeBody = z.object({ code: z.string().trim().min(8).max(2000) }).strict();
+const codeBody = z.object({ code: z.string().trim().min(8).max(2000), attempt: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
 
 export function installAiWorkers(
   app: Express,
@@ -290,16 +290,17 @@ export function installAiWorkers(
   app.post('/api/ai-workers/:key/sign-in', limit, async (req, res) => {
     const reply = await call(signedIn(String(req.params.key)), 'POST', '/imt/login', 20_000, {});
     const url = reply?.status === 200 ? signInLink(reply.body.url) : null;
-    if (!url) throw new HttpError(502, 'Claude did not give a sign-in link. Try again in a minute.');
+    const attempt = reply?.body.attempt;
+    if (!url || typeof attempt !== 'string') throw new HttpError(502, 'Claude did not give a sign-in link. Try again in a minute.');
     recheckAdminWrite(db, req);
-    res.json({ url });
+    res.json({ url, attempt });
   });
   app.post('/api/ai-workers/:key/sign-in/code', limit, async (req, res) => {
     const key = String(req.params.key);
     // Never repeat the code back, not even in a validation message.
     const parsed = codeBody.safeParse(req.body);
     if (!parsed.success) throw new HttpError(400, 'Paste the whole code from the Claude page.');
-    const reply = await call(signedIn(key), 'POST', '/imt/login/code', 40_000, { code: parsed.data.code });
+    const reply = await call(signedIn(key), 'POST', '/imt/login/code', 40_000, parsed.data);
     if (!reply) throw new HttpError(502, 'The worker did not answer. Get a new link and try again.');
     if (reply.status !== 200)
       throw new HttpError(400, 'Claude did not accept this code. Get a new link and try again.');

@@ -247,14 +247,15 @@ test('a Claude worker is added, signed in and deleted after its checks finish', 
   // The new container answers under its real name, which only exists on the server.
   let link = 'https://claude.com/cai/oauth/authorize?code=true';
   let auth = 'signed_out';
-  const secret = 'sign-in-code#state';
+  const secret = 'sign-in-code#state', attempt = 'a1'.repeat(16);
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     if (!url.startsWith(containerUrl(1))) return real(url, init);
     assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer ' + made.get(1));
     const reply = (status: number, body: object) => new Response(JSON.stringify(body), { status });
     if (url.endsWith('/health')) return reply(200, { auth, slots: auth === 'signed_in' ? 12 : 0, max: 12 });
-    if (url.endsWith('/imt/login')) return reply(200, { url: link });
+    if (url.endsWith('/imt/login')) return reply(200, { url: link, attempt });
+    assert.equal(JSON.parse(String(init.body)).attempt, attempt);
     if (JSON.parse(String(init.body)).code !== secret) return reply(400, { error: 'bad_code' });
     auth = 'signed_in';
     return reply(200, { signed_in: true });
@@ -280,14 +281,14 @@ test('a Claude worker is added, signed in and deleted after its checks finish', 
   assert.deepEqual([one(view, 'claude-1').state, one(view, 'claude-1').limit, one(view, 'claude-1').max], ['signed_out', 8, 12]);
   assert.equal(claudeContainers()[0].route.token, made.get(1));
 
-  assert.equal((await f.api('post', '/claude-1/sign-in').expect(200)).body.url, link);
+  assert.deepEqual((await f.api('post', '/claude-1/sign-in').expect(200)).body, { url: link, attempt });
   for (link of ['http://claude.ai/x', 'https://claude.ai.example.org/x', 'https://user@claude.ai/x', 'javascript:alert(1)'])
     await f.api('post', '/claude-1/sign-in').expect(502);
   await f.api('post', '/agy/sign-in').expect(404);
-  const wrong = await f.api('post', '/claude-1/sign-in/code', { code: 'a-wrong-code' }).expect(400);
+  const wrong = await f.api('post', '/claude-1/sign-in/code', { code: 'a-wrong-code', attempt }).expect(400);
   assert.doesNotMatch(wrong.text, /a-wrong-code/);
   assert.doesNotMatch((await f.api('post', '/claude-1/sign-in/code', { code: 'short', x: 1 }).expect(400)).text, /short/);
-  view = (await f.api('post', '/claude-1/sign-in/code', { code: secret }).expect(200)).body;
+  view = (await f.api('post', '/claude-1/sign-in/code', { code: secret, attempt }).expect(200)).body;
   assert.equal(one(view, 'claude-1').state, 'ready');
   const history = JSON.stringify(f.db.prepare('SELECT * FROM audit_events').all());
   assert.match(history, /Signed in AI worker claude-1/);
@@ -407,7 +408,7 @@ test('the container signs in through its own CLI and never logs the code', { ski
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'claude'), `#!/bin/sh
 if [ "$2" = status ]; then [ -f "${dir}/in" ]; exit $?; fi
-echo "Visit: https://claude.com/cai/oauth/authorize?code=true&state=state"
+echo "Visit: https://claude.com/cai/oauth/authorize?code=true"
 printf 'Paste code here if prompted > '
 read code
 [ "$code" = 'good-code#state' ] && touch "${dir}/in"
@@ -430,12 +431,13 @@ read code
   };
   await until(() => ask('/health').then(() => true, () => false), 'the container server');
   assert.equal((await ask('/imt/login/code', { code: 'good-code#state' })).status, 400, 'no link was asked for');
-  assert.deepEqual((await ask('/imt/login', {})).body, { url: 'https://claude.com/cai/oauth/authorize?code=true&state=state' });
-  assert.equal((await ask('/imt/login/code', { code: 'bad-code#state' })).status, 400);
-  assert.equal((await ask('/imt/login/code', { code: 'good-code\nmore' })).status, 400);
-  await ask('/imt/login', {});
-  assert.equal((await ask('/imt/login/code', { code: 'good-code#older' })).status, 400, 'a code from an older link');
-  const both = await Promise.all([1, 2].map(() => ask('/imt/login/code', { code: 'good-code#state' })));
+  const { url, attempt: older } = (await ask('/imt/login', {})).body;
+  assert.equal(url, 'https://claude.com/cai/oauth/authorize?code=true');
+  assert.equal((await ask('/imt/login/code', { code: 'good-code\nmore', attempt: older })).status, 400);
+  assert.equal((await ask('/imt/login/code', { code: 'bad-code#state', attempt: older })).status, 400);
+  const { attempt } = (await ask('/imt/login', {})).body;
+  assert.equal((await ask('/imt/login/code', { code: 'good-code#state', attempt: older })).status, 400, 'an older link');
+  const both = await Promise.all([1, 2].map(() => ask('/imt/login/code', { code: 'good-code#state', attempt })));
   assert.deepEqual(both.map(({ status }) => status).sort(), [200, 400], 'one link takes one code');
   const health = await ask('/health');
   assert.deepEqual([health.body.auth, health.body.slots, health.body.sign_in_ends], ['signed_in', 8, '2027-01-20T00:00:00.000Z']);

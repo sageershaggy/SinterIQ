@@ -16,7 +16,7 @@ const errorText = (error: unknown) =>
   error instanceof ApiError ? error.message : 'Could not reach IMT. Try again.';
 
 type Dialog =
-  { kind: 'delete'; worker: Worker } | { kind: 'sign-in'; worker: Worker; url?: string };
+  { kind: 'delete'; worker: Worker } | { kind: 'sign-in'; worker: Worker; url?: string; attempt?: string };
 
 type Change =
   | { kind: 'all'; paused: boolean }
@@ -25,7 +25,7 @@ type Change =
   | { kind: 'add' }
   | { kind: 'delete'; worker: Worker }
   | { kind: 'sign-in'; worker: Worker }
-  | { kind: 'code'; worker: Worker; code: string };
+  | { kind: 'code'; worker: Worker; code: string; attempt: string };
 
 const progress = {
   all: 'Updating bulk checks…',
@@ -44,7 +44,7 @@ export function workerRequests(ui: {
   loadError: (message: string) => void;
   busy: (message: string) => void;
   showDialog: (dialog: Dialog | null) => void;
-  showLink: (url: string) => void;
+  showLink: (url: string, attempt: string) => void;
   actionError: (message: string) => void;
 }) {
   let poll: AbortController | undefined;
@@ -93,14 +93,14 @@ export function workerRequests(ui: {
     async function signIn(worker: Worker) {
       ui.showDialog({ kind: 'sign-in', worker });
       ui.busy(progress['sign-in']);
-      const result = await api<{ url: string }>(workerPath(worker) + '/sign-in', {
+      const result = await api<{ url: string; attempt: string }>(workerPath(worker) + '/sign-in', {
         method: 'POST',
         body: json({}),
         signal,
       });
       if (signal.aborted) return;
       const url = signInLink(result.url);
-      if (url) ui.showLink(url);
+      if (url) ui.showLink(url, result.attempt);
       else ui.actionError('Claude did not return a valid sign-in link.');
     }
 
@@ -125,7 +125,7 @@ export function workerRequests(ui: {
         let view: View;
         switch (command.kind) {
           case 'code':
-            view = await send('POST', { code: command.code }, '/sign-in/code');
+            view = await send('POST', { code: command.code, attempt: command.attempt }, '/sign-in/code');
             break;
           case 'delete':
             view = await send('DELETE', { confirm: command.worker.id });
@@ -404,7 +404,8 @@ export function WorkerDialog({
           } else if (dialog.url && !error && input.current) {
             const code = input.current.value.trim();
             input.current.value = '';
-            if (code) void change({ kind: 'code', worker, code });
+            if (code && dialog.attempt)
+              void change({ kind: 'code', worker, code, attempt: dialog.attempt });
           }
         }}
       >
@@ -499,8 +500,10 @@ export function AiWorkers() {
       loadError: setLoadError,
       busy: setBusy,
       showDialog: setDialog,
-      showLink: (url) =>
-        setDialog((current) => (current?.kind === 'sign-in' ? { ...current, url } : current)),
+      showLink: (url, attempt) =>
+        setDialog((current) =>
+          current?.kind === 'sign-in' ? { ...current, url, attempt } : current,
+        ),
       actionError: setError,
     }),
   );

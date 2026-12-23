@@ -37,12 +37,12 @@ function signInEnds() {
  * A Manager signs this account in from IMT: the CLI prints a link, the Manager approves it in a
  * browser and gives back a code. Neither is logged. A new attempt replaces the one before.
  */
-let login, loginState;
+let login;
 function startLogin() {
   login?.kill();
   const child = spawn('claude', ['auth', 'login', '--claudeai'], { env });
+  child.attempt = randomBytes(16).toString('hex');
   login = child;
-  loginState = undefined;
   child.stdin.on('error', () => {});
   const expire = setTimeout(() => child.kill(), 10 * 60_000).unref();
   child.once('close', () => {
@@ -58,8 +58,7 @@ function startLogin() {
       const url = /https:\/\/[^\s\x1b]+(?=\s)/.exec(out)?.[0];
       if (!url) return;
       clearTimeout(timer);
-      if (login === child) loginState = URL.parse(url)?.searchParams.get('state');
-      resolve(url);
+      resolve({ url, attempt: child.attempt });
     };
     child.stdout.setEncoding('utf8').on('data', read);
     child.stderr.setEncoding('utf8').on('data', read);
@@ -68,11 +67,11 @@ function startLogin() {
     child.once('close', failed);
   });
 }
-function finishLogin(code) {
+function finishLogin(code, attempt) {
   // Each link takes one code, so two people cannot both be told that theirs worked.
   const child = login;
-  // The code names the link it came from. One from an older link must not use up the newer attempt.
-  if (!child || (loginState && code.split('#')[1] !== loginState)) return Promise.resolve(false);
+  // A code from an older link must not use up the newer attempt.
+  if (!child || attempt !== child.attempt) return Promise.resolve(false);
   login = undefined;
   return new Promise((resolve) => {
     const timer = setTimeout(() => child.kill(), 30_000);
@@ -135,13 +134,13 @@ const server = createServer((req, res) => {
       return send(res, 400, { error: 'bad_request' });
     }
     if (req.url === '/imt/login') {
-      const url = await startLogin();
-      return url ? send(res, 200, { url }) : send(res, 502, { error: 'no_link' });
+      const link = await startLogin();
+      return link ? send(res, 200, link) : send(res, 502, { error: 'no_link' });
     }
     if (req.url === '/imt/login/code') {
       const code = body?.code;
       if (typeof code !== 'string' || !/^[\w#.~+/=-]{8,2000}$/.test(code)) return send(res, 400, { error: 'bad_code' });
-      return (await finishLogin(code)) ? send(res, 200, { signed_in: true }) : send(res, 400, { error: 'bad_code' });
+      return (await finishLogin(code, body.attempt)) ? send(res, 200, { signed_in: true }) : send(res, 400, { error: 'bad_code' });
     }
     if (req.url === '/imt/lease') {
       const error = refusal() ?? (leases.size + active >= slots ? 'busy' : null);
