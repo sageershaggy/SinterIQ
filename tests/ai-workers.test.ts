@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
-import { contextOf } from '../server/ai-dispatch';
+import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { workerManagerFile } from '../server/ai-workers';
 import { claudeContainers, claudeContainersFile, containerUrl } from '../server/funding';
 import { setWorkerControl } from '../server/worker-controls';
@@ -60,13 +60,14 @@ const one = (body: View, key: string) => body.workers.find((worker) => worker.ke
 async function setup(t: TestContext, count: number, codex: boolean | 'same' = true) {
   const open = setInterval(() => {}, 1000);
   t.after(() => clearInterval(open));
-  const held: { key: string; release: () => void }[] = [];
+  const held: { key: string; release: () => void; refuse: () => void }[] = [];
   const f = fixture(t, {
     haltPollMs: 20, stopGraceMs: 500, workerPollMs: 10, workerPauseMs: 40,
     generate: async (config, _system, _input, options) => {
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       const job = contextOf(config)?.jobToken;
-      await new Promise<void>((release) => { held.push({ key: job?.helper ?? job?.engine ?? '', release }); });
+      await new Promise<void>((release, reject) => { held.push({ key: job?.helper ?? job?.engine ?? '', release,
+        refuse: () => reject(new AiUnavailable('unreachable')) }); });
       return judgement;
     },
   });
@@ -206,6 +207,33 @@ test('a database error while Claude takes a company reaches the job, not the pro
   void f.drain().then(() => { done = true; });
   await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
   assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0 });
+});
+
+test('Claude takes the last company again after giving it back, with the bridges paused', async (t) => {
+  const data = dataDir(t);
+  data.containers(await server(t, () => [200, { auth: 'signed_in', slots: 2, max: 2 }]));
+  const f = await setup(t, 2);
+  for (const key of ['agy', 'codex']) await f.api('put', '/' + key, { paused: true }).expect(200);
+  let done = false;
+  void f.drain().then(() => { done = true; });
+  await until(() => f.held.length === 2, 'both checks');
+  const [first, last] = f.held.splice(0);
+  first.release();
+  await until(() => (f.status() as { done: number }).done === 1, 'the first');
+  await pause(50);
+  last.refuse();
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0 });
+});
+
+test('a claim that could not be given back is taken again', async (t) => {
+  dataDir(t);
+  const f = await setup(t, 2);
+  f.db.prepare("UPDATE qualification_job_items SET claim_id='lost',worker='agy' WHERE id=(SELECT min(id) FROM qualification_job_items)").run();
+  let done = false;
+  void f.drain().then(() => { done = true; });
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0 });
 });
 
 test('unusable entries in the container list never hide a worker', (t) => {

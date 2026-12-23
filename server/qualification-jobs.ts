@@ -984,6 +984,9 @@ export function createQualificationJobs(deps: {
       return 'finished';
     }
     if (job.provider_reset_at && job.provider_reset_at > Date.now()) return 'wait';
+    // A job has one pass at a time, so a claim from before this one was never given back.
+    db.prepare(`UPDATE qualification_job_items SET worker=NULL,claim_id=NULL
+      WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NOT NULL`).run(projectId, job.id);
     const agy = agyBridge();
     const codex = codexBridge();
     // Dispatch validates the project's grant and source. Never infer access from
@@ -1110,6 +1113,8 @@ export function createQualificationJobs(deps: {
     const unclaimed = () => db.open && !!db.prepare(`SELECT 1 FROM qualification_job_items
       WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NULL LIMIT 1`)
       .get(projectId, job.id);
+    const unfinished = () => db.open && !!db.prepare(`SELECT 1 FROM qualification_job_items
+      WHERE project_id=? AND job_id=? AND status='PENDING' LIMIT 1`).get(projectId, job.id);
     /** Keeps one Claude account busy: starts a check in every free slot, and looks again now and then. */
     const assist = async (key: string) => {
       const going = new Set<Promise<void>>();
@@ -1127,11 +1132,12 @@ export function createQualificationJobs(deps: {
         }
       };
       try {
-        while (!stopping && !failure && unclaimed()) {
+        // A company in progress may still come back, and the bridges may be paused.
+        while (!stopping && !failure && unfinished()) {
           const current = jobById(job.id);
           if (!current || haltReason(current) || qualificationStopReason(db, projectId)) break;
           let started = false;
-          while (claudeRoom(key)) {
+          while (unclaimed() && claudeRoom(key)) {
             started = true;
             const check = fill()
               .catch((error) => { failure ??= { error }; wake(); })
