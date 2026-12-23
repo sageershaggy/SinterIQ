@@ -280,6 +280,18 @@ test('agy comes back to the same job after its rest, also when the job starts du
   });
 });
 
+test('a job that is told to stop does not wait for a resting worker', async (t) => {
+  const data = dataDir(t);
+  data.containers(await server(t, () => [200, { auth: 'signed_in', slots: 1, max: 1 }]));
+  const f = await setup(t, 12);
+  f.db.prepare('UPDATE qualification_jobs SET worker_retry=?').run(JSON.stringify({ agy: Date.now() + 600_000 }));
+  void f.drain();
+  await until(() => f.held.length === 2, 'Codex and Claude to start');
+  f.db.prepare("UPDATE qualification_jobs SET last_error='The key was removed.'").run();
+  await until(() => { for (const check of f.held.splice(0)) check.release();
+    return (f.status() as { status: string }).status === 'STOPPED'; }, 'the job to stop');
+});
+
 test('a claim that could not be given back is taken again', async (t) => {
   dataDir(t);
   const f = await setup(t, 2);

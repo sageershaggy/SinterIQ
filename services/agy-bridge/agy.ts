@@ -24,9 +24,11 @@ const high = 'gemini-4-neon-high';
 // Same answers as Neon in our timing test, in about half the time. Used where many run in a row.
 const bulk = 'gemini-helium-high';
 const low = 'gemini-4-neon-low';
+// With an answer form, as complete as Neon High in our test and three to four times as fast.
+const notes = 'gemini-helium-medium';
 const models = new Map([
   ['qualification', bulk],
-  ['dna', high],
+  ['dna', notes],
   ['training', high],
   ['writing', high],
   ['research', bulk],

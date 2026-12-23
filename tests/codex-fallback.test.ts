@@ -306,6 +306,17 @@ test('a scene plan agy writes as text is used, not the empty form beside it', as
   assert.ok(!calls.some((c) => c.startsWith('codex')));
 });
 
+test('a form for agy alone is not sent to Codex', async (t) => {
+  const { config, agy, codex } = await fixture(t);
+  const forms: unknown[] = [];
+  const refuse = (res: ServerResponse) => reply(res, { error: 'agy_failed', quota: null }, 502);
+  agy.run = (res, body) => { forms.push(JSON.parse(body!).schema); refuse(res); };
+  const answer = codex.run;
+  codex.run = (res, body) => { forms.push(JSON.parse(body!).schema); answer(res); };
+  await generateData(config, 'rules', { id: 1 }, { op, agySchema: { type: 'object' } });
+  assert.deepEqual(forms, [{ type: 'object' }, undefined]);
+});
+
 test('video plans use the video planner, and a short draft can ask for the faster model', async (t) => {
   const { db, secrets, agy } = await fixture(t);
   const ops: string[] = [];
@@ -326,6 +337,8 @@ test('an answer agy writes twice, with an empty one between, is read once', () =
   assert.deepEqual(readAnswer('{"a":1}{"a":2}{}'), { a: 2 }, 'the last full one counts');
   assert.throws(() => readAnswer('{"scenes":[{"a":1}'), 'a cut-off answer is not used');
   assert.throws(() => readAnswer('nothing here'));
+  assert.deepEqual(readAnswer('{}\n{"answers":[{"key":"a"},{"key":"b"}]}'), { answers: [{ key: 'a' }, { key: 'b' }] });
+  assert.deepEqual(readAnswer('[{"a":1},{"a":2}]'), [{ a: 1 }, { a: 2 }]);
 });
 
 test('only a bulk worker asks the bridge to let people go first', async (t) => {

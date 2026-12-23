@@ -177,6 +177,8 @@ export interface GenerateOptions {
   qualificationFormat?: ReturnType<typeof qualificationFormat>;
   /** The exact shape a bridge must answer in. Keyed providers get it in words only. */
   answerSchema?: Record<string, unknown>;
+  /** A form for agy alone. It writes loose text without one; the other workers answer well as they are. */
+  agySchema?: Record<string, unknown>;
   /** Which of the bridge's models does this, when not the usual one for `op`. */
   bridgeOp?: DispatchOp;
   /** A bridge call first waits for a free slot, then runs. Told again when another engine takes over. */

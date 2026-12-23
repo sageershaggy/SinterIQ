@@ -229,7 +229,8 @@ test('locked arguments, fixed prompt and all nine model choices', () => {
   ];
   for (const [model, ops] of Object.entries({
     'gemini-4-neon-low': ['screening', 'reply', 'discovery'],
-    'gemini-4-neon-high': ['dna', 'training', 'writing'],
+    'gemini-4-neon-high': ['training', 'writing'],
+    'gemini-helium-medium': ['dna'],
     'gemini-pro-orchestrator-neon': ['video'],
     'gemini-helium-high': ['qualification', 'research'],
   })) {

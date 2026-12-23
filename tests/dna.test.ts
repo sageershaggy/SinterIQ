@@ -1,3 +1,4 @@
+import { schemaGuard } from '../services/agy-bridge/input';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -2813,4 +2814,26 @@ test('A DNA check that is still running says so to anyone who opens the company'
   assert.equal(after.running_since, null);
   assert.equal(await progress(), null);
   assert.ok(after.run.created_at >= during.running_since);
+});
+
+test('many quotes or a missing list never cost the other answers, and agy gets a valid form', async (t) => {
+  const site = await startFakeSite({ 'quotes.example/': htmlPage('Quotes Co',
+    'Quotes Co builds pumps in Muscat. ' + Array.from({ length: 14 }, (_, i) => `Pump model number ${i + 10} is in stock.`).join(' ')) });
+  let form: unknown;
+  const echo = makeEchoAi({ overrideAnswers: (questions, sources) => {
+    const id = Number(/<source id="(\d+)"[^>]*>[^<]*Pump model/.exec(sources)![1]);
+    return questions.map((q, i) => ({ key: q.key, answer: 'Quotes Co builds pumps.', found: true,
+      evidence: i === 1 ? (null as never)
+        : Array.from({ length: i ? 1 : 14 }, (_, n) => ({ source_id: id, quote: `Pump model number ${n + 10} is in stock.` })) }));
+  } });
+  const ws = await setupWorkspace({ fetchWebsite: site.fetchWebsite, fetchText: site.fetchText,
+    generate: async (config, system, input, options) => { form = options?.agySchema ?? form; return echo(config, system, input, options); } });
+  t.after(async () => { await site.close(); ws.cleanup(); });
+  const project = await ws.createProject('Quotes');
+  const lead = await ws.createLead(project.id, { name: 'Quotes Co', website: 'https://quotes.example/' });
+  const { body } = await ws.admin.post(`/api/projects/${project.id}/leads/${lead.id}/dna`).set(ws.adminHeaders).send({}).expect(200);
+  const answers = body.run.answers as { found: boolean; evidence: unknown[] }[];
+  assert.equal(answers[0].evidence.length, 10);
+  assert.deepEqual(answers.map((a) => a.found), answers.map((_, i) => i !== 1));
+  assert.ok(schemaGuard(form), 'the bridge accepts the form');
 });

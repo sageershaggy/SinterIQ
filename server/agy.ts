@@ -244,7 +244,10 @@ const fallbackCodes = new Set<string>([
  */
 export function readAnswer(text: string): unknown {
   try {
-    return parseJson(text);
+    const value = parseJson(text);
+    // An empty object before the answer makes the reader fall back to the list inside the answer.
+    if (Array.isArray(value) && text.trimStart().startsWith('{')) throw Error('Not the whole answer');
+    return value;
   } catch (error) {
     let depth = 0,
       start = 0,
@@ -304,6 +307,7 @@ async function runRoute(
     const q = agy ? rememberQuota(db, ticket.body.quota) : null;
     throw failure(ticket.body.error, agy ? quotaView(q, reserve).resetsAt : undefined);
   }
+  if (agy && !job.schema && options.agySchema) job = { ...job, schema: options.agySchema };
   const lease = ticket.body.lease;
   if (typeof lease !== 'string' || !/^[a-f0-9]{64}$/.test(lease)) throw failure('busy');
   const payload = JSON.stringify({ ...job, lease });

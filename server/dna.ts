@@ -210,6 +210,24 @@ const dnaSystemPrompt = staticInstruction(
   ].join('\n'),
 );
 
+const formField = (properties: Record<string, unknown>) =>
+  ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+const dnaAnswerForm = formField({
+  answers: {
+    type: 'array',
+    items: formField({
+      key: { type: 'string' },
+      answer: { type: 'string' },
+      found: { type: 'boolean' },
+      evidence: {
+        type: 'array',
+        description: 'One to four short quotes',
+        items: formField({ source_id: { type: 'integer' }, quote: { type: 'string' } }),
+      },
+    }),
+  },
+});
+
 const aiAnswerSchema = z.object({
   answers: z.array(
     z.object({
@@ -232,8 +250,9 @@ const aiAnswerSchema = z.object({
               .transform((v) => (v ?? '').trim()),
           }),
         )
-        .max(10)
-        .default([]),
+        .nullish()
+        // Too many quotes is no reason to lose the whole analysis. The first ten are kept.
+        .transform((list) => (list ?? []).slice(0, 10)),
     }),
   ),
 });
@@ -713,6 +732,7 @@ export async function runDna(
     progress.step(leadId, 'answering');
     const rawResult = await generate(options.config, dnaSystemPrompt, promptInput, {
       op: 'dna',
+      agySchema: dnaAnswerForm,
       onPhase: progress.phase(leadId, 'answering'),
       onUsage: (usage) => {
         inputTokens = (inputTokens ?? 0) + usage.input_tokens;

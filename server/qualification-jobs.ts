@@ -1116,10 +1116,10 @@ export function createQualificationJobs(deps: {
   const claim = db.transaction((job: JobRow, worker: Worker, key:string) => {
     const current = runningJob(job.project_id);
     if (!current || current.id !== job.id || held(current)) return;
+    if (haltReason(current) || qualificationStopReason(db, job.project_id)) return;
     // A worker that is resting comes back to this job; one that was not chosen never joins it.
     if (!available(current, key))
       return current.bulk_run_id && selectedLimit(current, key) > 0 ? 'wait' : undefined;
-    if (haltReason(current) || qualificationStopReason(db, job.project_id)) return;
     if (current.provider_reset_at && current.provider_reset_at > Date.now()) return 'wait';
     if (worker === 'agy' && current.codex_since) return;
     if (worker === 'codex' && current.codex_unavailable) return;
