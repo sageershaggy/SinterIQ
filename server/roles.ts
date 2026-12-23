@@ -50,7 +50,6 @@ export const salesAllowlist: ReadonlyArray<{
   { method: 'GET', path: '/pipeline-board', pattern: /^\/pipeline-board$/i },
   { method: 'GET', path: '/lead-facets', pattern: /^\/lead-facets$/i },
   { method: 'GET', path: '/leads/:leadId', pattern: new RegExp(`^/leads/${id}$`, 'i') },
-  { method: 'GET', path: '/video-sender', pattern: /^\/video-sender$/i },
   { method: 'GET', path: '/leads/:leadId/intro-videos', pattern: new RegExp(`^/leads/${id}/intro-videos$`, 'i') },
   { method: 'POST', path: '/leads/:leadId/intro-videos', pattern: new RegExp(`^/leads/${id}/intro-videos$`, 'i') },
   { method: 'PUT', path: '/leads/:leadId/intro-videos/:id/script', pattern: new RegExp(`^/leads/${id}/intro-videos/${id}/script$`, 'i') },
