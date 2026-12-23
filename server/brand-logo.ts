@@ -15,7 +15,7 @@ export interface RenderedLogo {
   colours: string[];
 }
 
-function rasterKind(bytes: Buffer) {
+export function rasterKind(bytes: Buffer) {
   if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
   if (/^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6))) return 'image/gif';
@@ -42,7 +42,7 @@ function jpegSize(bytes: Buffer) {
   }
   return null;
 }
-function rasterSize(bytes: Buffer, type: string) {
+export function rasterSize(bytes: Buffer, type: string) {
   if (type === 'image/jpeg') return jpegSize(bytes);
   if (type === 'image/gif') return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) };
   return bytes.toString('latin1', 12, 16) === 'IHDR'

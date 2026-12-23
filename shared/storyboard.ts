@@ -287,10 +287,14 @@ export function storyboardProblems(
 export function pictureProblems(board: Storyboard, photos: string[] = []) {
   const problems: string[] = [];
   const pictured = board.scenes.map((scene) => new Set(
-    scene.kind !== 'demo' ? [] : scene.shots.flatMap((s) => s.blocks).flatMap((b) => [
-      ...('drawing' in b && b.drawing ? [b.drawing] : []),
-      ...(b.type === 'chat' ? b.messages.flatMap((m) => m.drawing ?? []) : []),
-    ]),
+    scene.kind !== 'demo' ? [] : scene.shots.flatMap((s, i) => {
+      // What comes after the next shot has begun is never seen.
+      const seen = (at?: number) => (at ?? 0) < (scene.shots[i + 1]?.at ?? Infinity);
+      return s.blocks.filter((b) => seen(b.at)).flatMap((b) => [
+        ...('drawing' in b && b.drawing ? [b.drawing] : []),
+        ...(b.type === 'chat' ? b.messages.flatMap((m) => (m.drawing && seen(m.at) ? [m.drawing] : [])) : []),
+      ]);
+    }),
   ));
   const shown = new Set(pictured.flatMap((names) => [...names]));
   const used = photos.filter((name) => shown.has(name)).length, wanted = Math.min(3, photos.length);

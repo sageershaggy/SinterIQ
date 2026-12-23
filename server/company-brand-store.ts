@@ -150,11 +150,16 @@ export function removeCompanyLogo(db: DB, lead: Lead, actor: string, version: st
   })();
 }
 
-/** Public addresses only, within one time budget, and never where robots.txt says no. */
-export function guardedBrandRequest(): BrandRequest {
+/**
+ * Public addresses only, within one time budget, and never where robots.txt says no.
+ * With `site`, a picture that moved to another website is not followed.
+ */
+export function guardedBrandRequest(site = ''): BrandRequest {
   const deadline = Date.now() + budgetMs;
   const policies = new Map<string, Promise<(url: string) => boolean>>();
+  const own = websiteKey(site);
   const allowed = async (url: URL) => {
+    if (own && websiteKey(url.origin) !== own) return false;
     let policy = policies.get(url.origin);
     if (!policy) {
       policy = fetchRobotsPolicy(url.href, undefined, false, publicRequest, deadline);

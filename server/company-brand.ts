@@ -33,7 +33,7 @@ interface Page {
   fontLinks: string[];
 }
 
-function attributes(text: string) {
+export function attributes(text: string) {
   const attrs: Record<string, string> = {};
   for (const m of text.slice(0, 20_000).matchAll(/([^\s=>/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g))
     attrs[m[1].toLowerCase()] ??= decodeHTML(m[2] ?? m[3] ?? m[4] ?? '').trim();
@@ -43,7 +43,7 @@ const words = (attrs: Record<string, string>) =>
   [attrs.class, attrs.id, attrs.alt, attrs.title, attrs['aria-label'], attrs['data-testid']].join(' ');
 
 /** Finds the `>` that ends a tag, ignoring any inside quotes. */
-function tagEnd(html: string, from: number) {
+export function tagEnd(html: string, from: number) {
   const mark = /[>"']/g;
   mark.lastIndex = from;
   for (let m = mark.exec(html); m; m = mark.exec(html)) {

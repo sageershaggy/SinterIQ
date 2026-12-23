@@ -67,6 +67,7 @@ export function createVideoWorker(options: VideoAI) {
       )
         throw changed();
     };
+    let website: string | undefined;
     const active = () => {
       current();
       const user = db
@@ -90,6 +91,10 @@ export function createVideoWorker(options: VideoAI) {
         readBrandName(db, row.brand_id) !== row.approved_brand
       )
         throw new HttpError(409, 'The brand changed. Write a new script.');
+      // The logo, colours and photos come from the website the work began with.
+      website ??= lead.website ?? '';
+      if (website !== (lead.website ?? ''))
+        throw new HttpError(409, 'The company website changed. Approve the script again.');
       const { input, displayName } = scriptInput(
         db,
         project,
@@ -118,10 +123,12 @@ export function createVideoWorker(options: VideoAI) {
         scenes: scenes.map((s) => ({ name: s.name, sentences: sentences(s.voice) })),
       };
       // A company checked before IMT kept its look has no logo or colours yet, so they are read now.
-      const request = options.brandRequest ?? guardedBrandRequest();
-      if (!companyBrand(db, lead)) await refreshCompanyBrand(db, p, l, request);
-      const screen = providerScreen(providerPrivacy(db, lead));
-      const photos = await companyPhotos(db, lead, request, screen);
+      if (!companyBrand(db, lead))
+        await refreshCompanyBrand(db, p, l, options.brandRequest ?? guardedBrandRequest());
+      active();
+      let photos = await companyPhotos(
+        db, lead, options.brandRequest ?? guardedBrandRequest(lead.website ?? ''),
+      );
       active();
       const look = videoLook(companyBrand(db, lead));
       const logo = companyLogo(db, lead);
@@ -129,7 +136,6 @@ export function createVideoWorker(options: VideoAI) {
         name: input.company,
         logo_light: !!logo?.light,
         ...(logo ? { logo: pngUri(logo.png) } : {}),
-        ...(photos.length ? { photos: Object.fromEntries(photos.map((x) => [x.name, x.data])) } : {}),
       };
       const { title, person, say, fingerprint, ...details } = videoSender(db, p, lead.country);
       const sender = { ...details, brand, person: person + ', ' + title };
@@ -155,14 +161,16 @@ export function createVideoWorker(options: VideoAI) {
         },
         company: { name: input.company, facts: input.facts },
         look,
-        photos: photos.map(({ name, about, page }) => ({ name, about, page })),
       };
       let last: unknown,
         problems: string[] = [];
       for (let attempt = 0; attempt < 2; attempt++) {
         active();
         problem = 'Could not plan the video. Try again.';
-        last = await call(system, attempt ? { ...plan, last_plan: last, problems } : plan);
+        // Screened each time, because a contact may have been added while the photos loaded.
+        const screen = providerScreen(providerPrivacy(db, lead));
+        const fields = { ...plan, photos: photos.map((x) => ({ name: x.name, about: screen(x.about) })) };
+        last = await call(system, attempt ? { ...fields, last_plan: last, problems } : fields);
         active();
         const result = storyboardProblems(
           last,
@@ -186,7 +194,10 @@ export function createVideoWorker(options: VideoAI) {
         if (problems.length) continue;
         const job = {
           script: { ...script, say: pronunciations(say) },
-          company,
+          company: {
+            ...company,
+            ...(photos.length ? { photos: Object.fromEntries(photos.map((x) => [x.name, x.data])) } : {}),
+          },
           sender,
           look,
           storyboard: board,
@@ -194,6 +205,8 @@ export function createVideoWorker(options: VideoAI) {
         problem = 'The video service could not check the plan. Try again.';
         problems = await checkPlan(job, active);
         active();
+        // A broken photo is taken away, so the next plan is not asked to show it.
+        photos = photos.filter((x) => !problems.some((text) => text.startsWith(x.name + ' ')));
         if (problems.length) continue;
         row = changeVideo(db, row, 'IMT', 'rendering', {
           state: 'RENDERING',

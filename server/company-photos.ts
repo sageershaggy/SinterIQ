@@ -1,44 +1,43 @@
 import zlib from 'node:zlib';
-import { decodeHTML } from 'entities';
 import type { DB } from './database';
 import { websiteKey } from './database';
 import { DNA_MAX_HTML_BYTES } from '../shared/dna';
-import type { BrandRequest } from './company-brand';
+import { attributes, tagEnd, type BrandRequest } from './company-brand';
+import { rasterKind, rasterSize } from './brand-logo';
 
 /** A picture from the company's own website, ready to be shown in its video. */
 export interface CompanyPhoto {
   name: string;
   about: string;
-  page: string;
   data: string;
 }
 interface Candidate {
   url: string;
   about: string;
-  page: string;
   described: boolean;
 }
 
 const maxPhotos = 6;
 const maxTries = 10;
 const maxTotal = 3.5 * 1024 * 1024;
+const maxTags = 300;
+/** A small file can unpack to a huge picture, so the size it claims is checked before anything opens it. */
+const maxSide = 6000;
+const maxPixels = 24_000_000;
 /** Logos, icons and other companies say nothing about the work. Portraits and reviews show private people. */
 const notAScene =
   /logo|icon|favicon|sprite|avatar|badge|banner-ad|placeholder|payment|partner|client|customer|testimonial|review|award|certificat|portrait|headshot|\bteam\b|founder|\bceo\b|director|signature|flag|qr-?code|captcha|screenshot/i;
-
-function attributes(tag: string) {
-  const attrs: Record<string, string> = {};
-  for (const m of tag.slice(0, 5000).matchAll(/([^\s=>/"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g))
-    attrs[m[1]!.toLowerCase()] ??= decodeHTML(m[2] ?? m[3] ?? '').trim();
-  return attrs;
-}
 
 /** The pictures of one stored page, in page order. */
 export function pagePhotos(html: string, pageUrl: string): Candidate[] {
   const found: Candidate[] = [];
   const site = websiteKey(pageUrl);
-  for (const [tag] of html.matchAll(/<img\b[^>]*>/gi)) {
-    const a = attributes(tag);
+  const opening = /<img(?=[\s/>])/gi;
+  for (let n = 0, m = opening.exec(html); m && n < maxTags; n++, m = opening.exec(html)) {
+    const end = tagEnd(html, opening.lastIndex);
+    if (end < 0) break;
+    const a = attributes(html.slice(opening.lastIndex, end));
+    opening.lastIndex = end + 1;
     const source = [a['data-src'], a['data-lazy-src'], a.src].find((x) => x && !x.startsWith('data:'));
     if (!source) continue;
     let url: URL;
@@ -51,28 +50,40 @@ export function pagePhotos(html: string, pageUrl: string): Candidate[] {
     const about = (a.alt ?? '').replace(/\s+/g, ' ').slice(0, 160);
     if (/\.(?:svg|gif|ico)(?:$|\?)/i.test(url.href) || notAScene.test(url.pathname + ' ' + about + ' ' + (a.class ?? ''))) continue;
     if ([a.width, a.height].some((x) => x && Number(x) > 0 && Number(x) < 200)) continue;
-    found.push({ url: url.href, about, page: pageUrl, described: about.split(' ').length >= 3 });
+    found.push({ url: url.href, about, described: about.split(' ').length >= 3 });
   }
   return found;
 }
 
-/** The picture type by its first bytes, never by its name. */
-function pictureType(bytes: Buffer) {
-  if (bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'jpeg';
-  if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]))) return 'png';
-  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return 'webp';
-  return null;
+/** WebP keeps its size in one of three places, by the kind of its first part. */
+function webpSize(b: Buffer) {
+  if (b.length < 30) return null;
+  const kind = b.toString('latin1', 12, 16);
+  if (kind === 'VP8X') return { width: b.readUIntLE(24, 3) + 1, height: b.readUIntLE(27, 3) + 1 };
+  if (kind === 'VP8 ') return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
+  if (kind !== 'VP8L') return null;
+  const bits = b.readUInt32LE(21);
+  return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+}
+
+/** The type of a usable photo by its first bytes, never by its name. */
+function photoType(bytes: Buffer) {
+  const webp = bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+  const type = webp ? 'image/webp' : rasterKind(bytes);
+  if (!type || !/^image\/(?:webp|jpeg|png)$/.test(type)) return null;
+  const size = webp ? webpSize(bytes) : rasterSize(bytes, type);
+  if (!size || size.width < 420 || size.height < 280) return null;
+  return Math.max(size.width, size.height) <= maxSide && size.width * size.height <= maxPixels ? type : null;
 }
 
 /**
  * Photos of the company's own work from its stored website pages. Described pictures come first. A site without
- * usable pictures gives an empty list, and the video is drawn instead. `clean` screens each description.
+ * usable pictures gives an empty list, and the video is drawn instead. Descriptions are as written on the site.
  */
 export async function companyPhotos(
   db: DB,
   lead: { id: number; project_id: number; website: string },
   request: BrandRequest,
-  clean: (text: string) => string = (text) => text,
 ): Promise<CompanyPhoto[]> {
   const key = websiteKey(lead.website);
   if (!key) return [];
@@ -101,15 +112,15 @@ export async function companyPhotos(
   let total = 0;
   ordered.forEach((photo, i) => {
     const bytes = loaded[i];
-    const type = bytes && pictureType(bytes);
-    // Under 12 KB it is a thumbnail or a plain shape.
-    if (!bytes || !type || bytes.length < 12 * 1024 || photos.length >= maxPhotos || total + bytes.length > maxTotal) return;
+    // Under 12 KB it is a thumbnail, a plain shape or a broken file.
+    if (!bytes || bytes.length < 12 * 1024) return;
+    const type = photoType(bytes);
+    if (!type || photos.length >= maxPhotos || total + bytes.length > maxTotal) return;
     total += bytes.length;
     photos.push({
       name: 'photo' + (photos.length + 1),
-      about: photo.described ? clean(photo.about) : 'No description. Use it only as a general view.',
-      page: photo.page,
-      data: `data:image/${type};base64,` + bytes.toString('base64'),
+      about: photo.described ? photo.about : 'No description. Use it only as a general view.',
+      data: `data:${type};base64,` + bytes.toString('base64'),
     });
   });
   return photos;

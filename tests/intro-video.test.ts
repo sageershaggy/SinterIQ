@@ -183,6 +183,7 @@ async function fixture(t: TestContext) {
     planning: undefined as undefined | (() => void),
     busy: false,
     checkProblem: false,
+    checkText: '',
     rejectRender: false,
     redirect: false,
     oversized: false,
@@ -206,7 +207,7 @@ async function fixture(t: TestContext) {
       modes.checkProblem = false;
       res
         .writeHead(problem ? 409 : 200, { 'Content-Type': 'application/json' })
-        .end(JSON.stringify({ problems: problem ? ['A caption does not fit.'] : [], seconds: 75 }));
+        .end(JSON.stringify({ problems: problem ? [modes.checkText || 'A caption does not fit.'] : [], seconds: 75 }));
       return;
     }
     assert.equal(req.url, '/render');
@@ -492,7 +493,9 @@ test('a company without a saved look gets its logo, colours and own photos befor
   db.prepare('UPDATE leads SET website=? WHERE id=?').run(site, id);
   const draft = await start();
   const image = Buffer.alloc(20_000, 7);
-  image.set([0xff, 0xd8, 0xff]);
+  // A JPEG header that says 1200 by 800.
+  image.set([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 3, 0x20, 4, 0xb0, 3]);
+  image.set([0xff, 0xda, 0, 12], 21);
   modes.site[site + 'logo.svg'] = Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="40" height="40" fill="#f6c80e"/><circle cx="60" cy="20" r="12" fill="#f6c80e"/></svg>',
   );
@@ -516,6 +519,44 @@ test('a company without a saved look gets its logo, colours and own photos befor
   assert.match(company.logo ?? '', /^data:image\/png/);
   assert.match(company.photos?.photo1 ?? '', /^data:image\/jpeg/);
   assert.notDeepEqual(look, videoLook(null));
+});
+
+test('a photo that cannot be shown is dropped, and names in descriptions are hidden', async (t) => {
+  const { admin, db, p, id, root, start, modes, ai, jobs, done } = await fixture(t);
+  const site = 'https://kestrel.example/';
+  db.prepare('UPDATE leads SET website=? WHERE id=?').run(site, id);
+  const draft = await start();
+  const image = Buffer.alloc(20_000, 7);
+  image.set([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 3, 0x20, 4, 0xb0, 3]);
+  image.set([0xff, 0xda, 0, 12], 21);
+  modes.site[site + 'bench.jpg'] = image;
+  db.prepare("UPDATE dna_sources SET page_kind='home',html_gz=? WHERE project_id=? AND lead_id=?").run(
+    zlib.gzipSync('<img src="/bench.jpg" alt="Hannah Weber tests a pump">'), p, id,
+  );
+  modes.checkProblem = true;
+  modes.checkText = 'photo1 is too small or cannot be shown. Use another picture.';
+  modes.boards.push(JSON.parse(JSON.stringify(plan()).replace('"drawing":"pump"', '"drawing":"photo1"')), plan());
+  const approve = async (revision: number) =>
+    admin('post', root + '/' + draft.id + '/approve', { revision }).expect(202);
+  await approve(draft.revision);
+  const ready = await done();
+  assert.equal(ready.state, 'READY', ready.error);
+  const plans = ai.filter((call) => call.system.startsWith('You design'));
+  assert.match(JSON.stringify(plans[0].input), /photo1/);
+  assert.doesNotMatch(JSON.stringify(plans), /Hannah|Weber/);
+  assert.deepEqual((plans[1].input as { photos: unknown[] }).photos, []);
+  assert.equal(jobs.at(-1)!.company.photos, undefined);
+});
+
+test('the video stops when the company website changes while it is planned', async (t) => {
+  const { admin, db, id, root, start, modes, done } = await fixture(t);
+  const draft = await start();
+  modes.planning = () =>
+    void db.prepare('UPDATE leads SET website=? WHERE id=?').run('https://other.example/', id);
+  await admin('post', root + '/' + draft.id + '/approve', { revision: draft.revision }).expect(202);
+  const stopped = await done();
+  assert.equal(stopped.state, 'FAILED');
+  assert.match(stopped.error, /website changed|facts changed/);
 });
 
 test('approve, remote 409 repair and busy retry, private streaming and email prefill, archive and deletion', async (t) => {

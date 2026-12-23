@@ -108,6 +108,11 @@ test('photos are used by name, and a video without enough pictures is sent back'
   assert.match(check([[], ['photo1', 'photo2']]), /Scene 1 needs a picture/);
   assert.match(check([['pump'], []], []), /at least 2 different pictures[^]*2 demo scenes/);
   assert.equal(check([['photo1'], ['pump']], ['photo1']), '');
+  const late = withPictures(['photo1'], []) as { drawings: object; scenes: unknown[] };
+  late.scenes[2] = { kind: 'demo', shots: [
+    shot({ ...picture('photo2'), at: 3 }, notice), { ...shot(notice, picture('photo3')), at: 2 },
+  ] };
+  assert.match(pictureProblems(storyboardProblems(late, lines, photos).board!, photos).join(), /shows 2/);
   // A photo the company does not have is a missing drawing.
   assert.match(storyboardProblems(withPictures(['photo9']), lines, photos).problems.join(), /"photo9", which is missing/);
 });
