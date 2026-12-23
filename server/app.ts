@@ -3497,7 +3497,7 @@ export function createApp(options: {
     qualifyLead: (project, id, actor, starter, pricing, onQualified) =>
       qualifyLead(project, id, actor, undefined, starter, pricing, onQualified),
     runDna: (project, id, starter) =>
-      dnaRoutes.runLeadDna(project, getLead(db, project, id), starter),
+      dnaRoutes.runLeadDna(project, getLead(db, project, id), starter, false, true),
     resolveProjectAi: (id) => resolveProjectAi(db, secrets, 'qualification', id, 'qualification'),
     limit: expensiveLimit,
     autoRun: options.runJobs !== false,

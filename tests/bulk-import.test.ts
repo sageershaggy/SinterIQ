@@ -910,6 +910,11 @@ test('companies at or above the score get DNA from the chosen worker, before the
   const after = await reach(f, (r) => r.status === 'finished');
   assert.deepEqual(dnaLeads(f.db), ids.slice(1));
   assert.deepEqual(f.dnaCalls, ['codex', 'codex']);
+  // Reading the website again does not undo the check that has just used it.
+  assert.ok(f.db.prepare("SELECT count(*) FROM dna_sources WHERE kind='website'").pluck().get());
+  assert.equal(
+    f.db.prepare('SELECT count(*) FROM leads WHERE qualified_revision=revision').pluck().get(), 3,
+  );
   // DNA work never counts as qualification.
   assert.equal(after.checked, 3);
   assert.equal(after.qualified + after.needs_review, 3);
@@ -947,13 +952,17 @@ test('DNA checks left at the stop time wait for the next run, and a training edi
   const f = await setup(t);
   f.file('one', [line(1), line(2)]);
   const schedule = { kind: 'now' as const, stop_time: '23:00' };
-  const id = await f.save({ total: 2, schedule, dna: { from_score: 50 } });
+  const id = await f.save({ total: 2, schedule, dna: { from_score: 50 }, afterwards: [1] });
   await f.run(id);
   await scored(f, [90, 90]);
   assert.equal((await reach(f, (r) => r.dna!.running)).dna!.waiting, 2);
   f.advance(24 * 3600_000);
   await reach(f, (r) => r.status === 'stopped');
   assert.deepEqual(dnaLeads(f.db), []);
+  // Their checks are done, so the people they are for still get them.
+  assert.deepEqual(
+    f.db.prepare('SELECT assigned_to FROM leads').pluck().all(), [1, 1],
+  );
   await f.run(id);
   await reach(f, (r) => r.dna!.running);
   f.db.exec('UPDATE projects SET revision=revision+1 WHERE id=1');

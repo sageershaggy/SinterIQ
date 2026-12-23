@@ -612,6 +612,29 @@ export function installBulkImports(
     return () => search.run(active.get(r.id)!.signal);
   }
 
+  function share(r: Run, people: BulkConfig['afterwards'], only?: 'checked') {
+    if (people === 'unassigned') return;
+    const leads = db
+      .prepare(
+        `SELECT DISTINCT l.id FROM (${importedIds} UNION ALL ${carryIds}) s
+         CROSS JOIN leads l ON l.id=s.lead_id
+         WHERE l.project_id=@project AND l.assigned_to IS NULL AND l.archived_at IS NULL
+         ${only ? 'AND l.latest_run_id IS NOT NULL' : ''} ORDER BY l.id`,
+      )
+      .pluck()
+      .all({ project: r.project_id, run: r.id, carry: r.carry_ids }) as number[];
+    if (!leads.length) return;
+    const user = db
+      .prepare('SELECT id,name,username,role FROM accounts WHERE id=?')
+      .get(r.owner_id) as User;
+    applyShares(
+      db,
+      project(r.project_id, user),
+      leads.map((leadId, i) => ({ leadId, accountId: people[i % people.length] })),
+      user,
+    );
+  }
+
   function advance(r: Run): (() => Promise<void>) | undefined {
     const p = r.project_id;
     const blocked = bulkBlock(db, p, r.owner_id);
@@ -620,6 +643,9 @@ export function installBulkImports(
       return;
     }
     if (r.stop_at !== null && clock() >= r.stop_at) {
+      const { dna, afterwards }: BulkConfig = JSON.parse(r.config);
+      // DNA makes a run longer. The companies it has already checked still go to their people.
+      if (dna) share(r, afterwards, 'checked');
       end(r, 'Stop time reached.', true);
       return;
     }
@@ -696,24 +722,7 @@ export function installBulkImports(
       phase(r, 'importing');
       return;
     }
-    const people = config.afterwards;
-    if (people !== 'unassigned') {
-      const leads = db
-        .prepare(
-          `SELECT DISTINCT l.id FROM (${importedIds} UNION ALL ${carryIds}) s
-           CROSS JOIN leads l ON l.id=s.lead_id
-           WHERE l.project_id=@project AND l.assigned_to IS NULL AND l.archived_at IS NULL ORDER BY l.id`,
-        )
-        .pluck()
-        .all({ project: p, run: r.id, carry: r.carry_ids }) as number[];
-      if (leads.length)
-        applyShares(
-          db,
-          project(p, user),
-          leads.map((leadId, i) => ({ leadId, accountId: people[i % people.length] })),
-          user,
-        );
-    }
+    share(r, config.afterwards);
     end(r, null);
   }
 

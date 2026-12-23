@@ -233,6 +233,7 @@ interface UpsertSourceInput {
   fetchedAt: string;
   capturedById?: number | null;
   maxSourceChars: number;
+  keepVerdict?: boolean;
 }
 
 function normalizedSource(text: string, max: number) {
@@ -307,7 +308,7 @@ function upsertDnaSource(
 
   // The previous run is immutable. Use the existing stale gate for lists,
   // check decisions, jobs and delivery without changing the lead's stage.
-  if (input.kind === 'website' || input.kind === 'capture') {
+  if (!input.keepVerdict && (input.kind === 'website' || input.kind === 'capture')) {
     db.prepare(`UPDATE leads SET qualified_revision=NULL, reviewed=0
       WHERE project_id=? AND id=? AND latest_run_id IS NOT NULL AND qualified_revision=revision`)
       .run(input.projectId, input.leadId);
@@ -615,6 +616,8 @@ export interface CollectSourcesOptions {
   /** Optional website-discovery hook when the lead has no website yet (server/enrich.ts). */
   findWebsite?: (lead: Lead) => Promise<void>;
   onPages?: (read: number, total: number) => void;
+  /** The company was just checked against this website, so reading it again does not undo that. */
+  keepVerdict?: boolean;
 }
 
 export interface CollectSourcesResult {
@@ -825,6 +828,7 @@ export async function collectSources(
         httpStatus: page.status ?? 200,
         fetchedAt: stamp,
         maxSourceChars: limits.maxSourceChars,
+        keepVerdict: options.keepVerdict,
       });
       if (res.id) {
         websitePagesStored++;

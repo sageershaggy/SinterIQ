@@ -948,6 +948,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
     lead: Lead,
     user: Pick<User, 'id' | 'name' | 'role'>,
     forQualification = false,
+    keepVerdict = false,
   ): Promise<LeadDnaExecutionResult> {
     if (!canRunDna(user, lead)) {
       throw new HttpError(
@@ -968,6 +969,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
             reserveCompanyCheck(db, user);
           }
           const collectOpts: CollectSourcesOptions = {
+            keepVerdict,
             fetchWebsite: deps.fetchWebsite,
             fetchText: deps.fetchText,
             robotsRequest: deps.robotsRequest,
