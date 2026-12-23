@@ -72,10 +72,13 @@ export const bulkConfig = selection.safeExtend({
       stop_time,
     }),
   ]),
+  /** Companies whose AI score reaches this also get a DNA check. Null leaves DNA to people. */
+  dna: z.strictObject({ from_score: z.int().min(0).max(100) }).nullable().default(null),
   afterwards: z
     .union([z.literal('unassigned'), z.array(id).min(1).max(1000).refine(distinct)])
     .default('unassigned'),
 });
+export const defaultDnaScore = 50;
 export const bulkSave = bulkConfig.safeExtend({ request_id: z.uuid() });
 export const bulkStart = z.strictObject({ request_id: z.uuid(), revision: id });
 export const bulkEdit = bulkSave.safeExtend({ revision: id });
@@ -154,6 +157,14 @@ export type BulkRun = {
   failed: number;
   waiting: number;
   handled_elsewhere: number;
+  /** Left out by runs that ended before DNA checks could be chosen. */
+  dna?: {
+    from_score: number;
+    done: number;
+    failed: number;
+    waiting: number;
+    running: boolean;
+  } | null;
   companies_per_minute: number | null;
   estimated_finish: number | null;
 };

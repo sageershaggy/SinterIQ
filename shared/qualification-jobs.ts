@@ -56,6 +56,7 @@ export interface QualificationEstimate {
   batch_limit: number | null;
 }
 
+export type BulkTask = 'qualification' | 'dna';
 export type QualificationJobStatus = 'RUNNING' | 'STOPPED' | 'DONE';
 
 export interface QualificationJob {
@@ -63,6 +64,8 @@ export interface QualificationJob {
   project_id: number;
   status: QualificationJobStatus;
   scope: QualificationJobScope;
+  /** A bulk import runs DNA checks through the same workers. */
+  task: BulkTask;
   /** The training version every lead in this job is qualified against. */
   training_version: number;
   /** Leads still in the job: processed plus those waiting. */
@@ -94,8 +97,9 @@ export interface QualificationJob {
 export function currentChecks(job: QualificationJob) {
   const leads = job.current_leads ?? (job.current_lead ? [job.current_lead] : []);
   const names = leads.slice(0, 2).map((lead) => lead.name);
-  if (leads.length > 2) return 'Checking ' + names.join(', ') + ' and ' + (leads.length - 2) + ' more';
-  return names.length ? 'Checking ' + names.join(' and ') : '';
+  const verb = job.task === 'dna' ? 'Reading ' : 'Checking ';
+  if (leads.length > 2) return verb + names.join(', ') + ' and ' + (leads.length - 2) + ' more';
+  return names.length ? verb + names.join(' and ') : '';
 }
 
 /** A job as the header's "Analysis running" indicator lists it, with the project it runs in. */

@@ -100,7 +100,7 @@ type Job = {
   project: number | null;
   lead?: number;
   name:
-    'qualification' | 'dna-refresh' | 'signals' | 'mail-sync' | 'funnel-delivery' | 'dna-retention';
+    'qualification' | 'dna' | 'dna-refresh' | 'signals' | 'mail-sync' | 'funnel-delivery' | 'dna-retention';
   parent?: string | null;
 };
 type Runner = <T>(job: Job, run: () => Promise<T>) => Promise<T>;

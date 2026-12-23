@@ -77,6 +77,7 @@ function view(f: Fixture): RunningAnalysisJob {
   const finishedAt = status === 'RUNNING' ? null : new Date(now).toISOString();
   return {
     id: f.id,
+    task: 'qualification',
     project_id: f.project_id,
     project_name: f.project_name,
     mine: f.mine,

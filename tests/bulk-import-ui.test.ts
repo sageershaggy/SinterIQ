@@ -647,3 +647,28 @@ test('Run now sends the displayed revision and refreshes the list on conflict', 
   await settle();
   assert.equal(state.boards[0][0].revision, 5);
 });
+
+test('the DNA setting starts at 50 for a new import and stays off for an older one', () => {
+  assert.deepEqual(bulkDraft(3).config.dna, { from_score: 50 });
+  assert.equal(bulkDraft(3, { ...saved, dna: null }).config.dna, null);
+  const lists = (dna: BulkRun['dna'], finished_at: number | null = null) =>
+    render(
+      h(ImportLists, {
+        board: { runs: [{ ...run, dna, finished_at }], saved: [], next_cursor: null },
+        more: noop,
+        projects: [project],
+        zone: 'UTC',
+        ready: true,
+        editing: false,
+        edit: noop,
+        busy: false,
+        confirm: noop,
+        change: noop,
+      }),
+    ).replace(/<[^>]*>/g, ' ');
+  const dna = { from_score: 50, done: 4, failed: 0, waiting: 7, running: true };
+  assert.match(lists(dna), /Running DNA checks.*DNA done +4.*DNA waiting +7/);
+  assert.doesNotMatch(lists(dna), /DNA failed/);
+  assert.match(lists({ ...dna, failed: 2, running: false }, 9000), /DNA done +4.*DNA failed +2/);
+  assert.doesNotMatch(lists(undefined), /DNA/);
+});
