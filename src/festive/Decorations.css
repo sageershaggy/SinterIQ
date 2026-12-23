@@ -148,7 +148,7 @@
   .main-content:has(> .festive-sky canvas) > .crm-line,
   .main-content:has(> .festive-sky canvas)
     .today-page
-    > :is(p, .ui-spinner, .ui-header, .ui-page-help, .today-week) {
+    > :is(p, .ui-spinner, .today-week) {
     background: var(--panel);
     padding-block: 9px;
     padding-left: 14px;
@@ -163,6 +163,9 @@
     padding-block: 9px;
     padding-left: 14px;
     border-radius: 10px 10px 0 0;
+  }
+  .main-content:has(> .festive-sky canvas) .today-page > :is(.ui-header, .ui-page-help) {
+    background: var(--panel);
   }
   .today-page > .ui-header:has(.festive-scene) + .ui-page-help {
     background: var(--panel);

@@ -15,6 +15,9 @@
   gap: 4px 24px;
   padding: 0 2px;
 }
+.today-week:empty {
+  display: none;
+}
 .today-week > * {
   flex: 0 1 auto;
   margin: 0;
@@ -27,6 +30,8 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(86px, 1fr));
   gap: 2px;
+}
+.today-page .today-flow-strip.panel {
   padding: 8px;
 }
 

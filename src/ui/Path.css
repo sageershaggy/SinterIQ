@@ -40,7 +40,8 @@
   color: var(--bad-ink);
 }
 .ui-path > ol > li[data-state='current-warn'] {
-  border-color: var(--later-bg);
+  border-color: var(--warn-ink);
+  background: linear-gradient(var(--warn-bg), transparent);
 }
 .ui-path summary {
   font-weight: 600;
