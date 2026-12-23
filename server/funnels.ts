@@ -75,7 +75,6 @@ import {
   serializeEmailHtml,
   textToHtml,
 } from '../shared/email-html';
-import { discardOpenToken, issueOpenToken, withOpenPixel } from './funnel-opens';
 import {
   emptyCounts,
   funnelGenerateAngles,
@@ -215,7 +214,7 @@ const sequenceSchema = (limit: number) => z
     stop_on_reply: z.boolean().default(true),
     /** Skip Saturday/Sunday and honor recipient country business hours when scheduling sends. */
     skip_weekends: z.boolean().default(true),
-    /** "Count opens": each message's HTML carries a 1×1 image (server/funnel-opens.ts). */
+    /** "Count opens": each message with an HTML part carries a 1×1 image (server/funnel-opens.ts). */
     track_opens: z.boolean().default(true),
     /** Which fit scores this sequence is for; the composer pre-selects by it. */
     fit_band: z.enum(['ANY', 'HIGH', 'EMAIL']).default('ANY'),
@@ -2770,55 +2769,44 @@ export function createFunnels(options: {
             includeFooter: false,
           });
         const deliveryKey = 'funnel:' + job.id + ':' + job.next_step;
-        // With "Count opens" on, follow-up messages get their own image address.
-        // A first email carries no hidden open-tracking image.
-        const open =
-          !firstEmail && f.track_opens && html
-            ? issueOpenToken(db, publicOrigin, {
-                projectId: job.project_id,
-                leadId: job.lead_id,
-                enrollmentId: job.id,
-                step: job.next_step,
-              })
-            : null;
-        try {
-          await outreach.send({
-            projectId: job.project_id,
-            leadId: job.lead_id,
-            contactId: job.contact_id,
-            actor: job.created_by,
-            sentByAccountId: job.account_id,
-            kind: 'outreach',
-            actorId: job.account_id,
-            config,
-            to: sendTo,
-            subject: built.subject,
-            text: built.body,
-            html: open ? withOpenPixel(html, open.url) : html,
-            files: built.files,
-            deliveryKey,
-            templateId: step.template_id,
-            templateRevision: step.template_revision,
-            nowMs: time,
-            beforeSend: () => {
-              // Do not call assertCanContact here: outreach already reserved a SENDING row,
-              // which counts toward the three-email limit and would falsely block the 3rd send.
-              const { lead: current } = verify();
-              const nowMs = Math.max(time, clock());
-              const slot = deliverySlot({ ...job, recipient: sendTo }, nowMs, current.country);
-              if (slot > nowMs) throw new DeliveryHold('Waiting for the next contact slot.', slot);
-              const again = compose(step, current, config, config.from_name, 'check');
-              if (stepRecipient(again, job.recipient) !== sendTo)
-                throw new HttpError(
-                  409,
-                  'Lead, recipient or training changed after enrollment. Review this lead before contacting again.',
-                );
-            },
-          });
-        } catch (error) {
-          if (open) discardOpenToken(db, open.tokenHash, deliveryKey);
-          throw error;
-        }
+        await outreach.send({
+          projectId: job.project_id,
+          leadId: job.lead_id,
+          contactId: job.contact_id,
+          actor: job.created_by,
+          sentByAccountId: job.account_id,
+          kind: 'outreach',
+          actorId: job.account_id,
+          config,
+          to: sendTo,
+          subject: built.subject,
+          text: built.body,
+          html,
+          files: built.files,
+          deliveryKey,
+          sequenceOpens: {
+            enabled: f.track_opens,
+            enrollmentId: job.id,
+            step: job.next_step,
+          },
+          templateId: step.template_id,
+          templateRevision: step.template_revision,
+          nowMs: time,
+          beforeSend: () => {
+            // Do not call assertCanContact here: outreach already reserved a SENDING row,
+            // which counts toward the three-email limit and would falsely block the 3rd send.
+            const { lead: current } = verify();
+            const nowMs = Math.max(time, clock());
+            const slot = deliverySlot({ ...job, recipient: sendTo }, nowMs, current.country);
+            if (slot > nowMs) throw new DeliveryHold('Waiting for the next contact slot.', slot);
+            const again = compose(step, current, config, config.from_name, 'check');
+            if (stepRecipient(again, job.recipient) !== sendTo)
+              throw new HttpError(
+                409,
+                'Lead, recipient or training changed after enrollment. Review this lead before contacting again.',
+              );
+          },
+        });
         const next = job.next_step + 1;
         const nextStep = f.steps[next];
         // A time the author picked for this follow-up wins over the funnel's own delay.

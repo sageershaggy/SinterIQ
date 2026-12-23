@@ -109,7 +109,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   project_notifications: 'id,account_id,project_id,kind,title,created_at,read_at',
   project_revenue_targets: 'project_id,month,currency,monthly_target,updated_by,updated_at',
   projects:
-    'id,name,description,website,revision,trained_revision,active_version,rubric_json,created_at,updated_at,weak_site_opportunity,first_email_max_words,first_email_allow_links,first_email_plain_text,archived_at,archived_by',
+    'id,name,description,website,revision,trained_revision,active_version,rubric_json,created_at,updated_at,weak_site_opportunity,first_email_max_words,first_email_allow_links,first_email_plain_text,track_email_opens,track_email_clicks,archived_at,archived_by',
   qualification_job_items: 'id,job_id,project_id,lead_id,status,decision,error,updated_at,attempts',
   qualification_jobs:
     'id,project_id,status,scope,training_version,training_revision,total,done,failed,skipped,failure_streak,current_lead_id,stop_requested_by,last_error,provider_reset_at,codex_since,created_by_id,created_by,created_at,updated_at,finished_at',
@@ -211,6 +211,8 @@ export const omittedTables: Readonly<Record<string, string>> = {
   nba_views: 'Private record view times used to choose who is ranked',
   nba_service: 'Worker bookkeeping: when each project was last served',
   funnel_message_opens: 'Tracking tokens and open counters',
+  email_links: 'Tracking tokens and their link addresses',
+  email_link_clicks: 'Click times recorded against tracking tokens',
   email_ai_origins: 'Internal AI output fingerprints',
   ai_service_attempts: 'Diagnostic AI service metadata',
   request_history: 'Diagnostic request metadata',

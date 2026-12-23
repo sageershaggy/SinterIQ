@@ -312,12 +312,14 @@ export const pageHelp = {
   },
   'funnels:reports': {
     title: 'Email reports',
-    short: 'Compare reply rates across template revisions, sequence steps, and send times.',
+    short: 'Compare replies, clicks and opens across template revisions, sequence steps, and send times.',
     what: 'Email reports summarises outreach performance by template revision, sequence step, and recipient-local send time so your team can see what actually earns human replies.',
     how: [
+      'Start with All emails for the project’s reply, click, open, bounce and unsubscribe rates.',
       'Check Results by template revision to compare human replies, positive replies, calls booked, and hand-offs.',
       'Review Results by sequence step to spot which follow-up step performs best.',
       'Check Best send times (estimated from each company’s country); small samples show “too few” to avoid misleading rates.',
+      'Read “3 of 12” as 3 of the 12 emails sent with counting on. Emails sent without it are left out of open and click rates.',
     ],
     guide: guide('Brand voice kit, templates, sequences, Outbox, and reports', 'brand-voice-kit-templates-sequences-outbox-and-reports'),
   },

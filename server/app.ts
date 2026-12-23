@@ -70,6 +70,7 @@ import { competitorOnly, potentialPartnerSql } from './potential-partners';
 import { createOutreach, installUnsubscribe } from './outreach';
 import { isFirstEmail } from './first-email-guards';
 import { installOpenTracking } from './funnel-opens';
+import { installLinkTracking } from './email-tracking';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createReminders } from './reminders';
 import { createFunnels, serializeEnrollment } from './funnels';
@@ -640,7 +641,9 @@ export function createApp(options: {
   );
   installUnsubscribe(app, db);
   installCampaignForm(app, { db, secrets, origin, clock: options.clock });
+  installLinkTracking(app, db, options.clock);
   installOpenTracking(app, db, {
+    clock: options.clock,
     onHotOpen: (event) => {
       if (!db.open) return;
       let leadRow: { name: string } | undefined;
@@ -658,7 +661,7 @@ export function createApp(options: {
         event.projectId,
         'hot_open',
         {
-          text: `Hot email open: ${leadName} opened step ${event.step + 1} (${event.openCount}×)`,
+          text: `Hot email open: ${leadName} opened ${event.enrollmentId ? `step ${event.step + 1}` : 'your email'} (${event.openCount}×)`,
           lead_id: event.leadId,
           lead_name: leadName,
           ...(origin
@@ -666,8 +669,9 @@ export function createApp(options: {
             : {}),
           details: {
             open_count: event.openCount,
-            step: event.step + 1,
-            enrollment_id: event.enrollmentId,
+            ...(event.enrollmentId
+              ? { step: event.step + 1, enrollment_id: event.enrollmentId }
+              : {}),
           },
         },
         options.sendWebhook,
@@ -1543,6 +1547,8 @@ export function createApp(options: {
         first_email_max_words: z.number().int().min(20).max(500).optional(),
         first_email_allow_links: z.boolean().optional(),
         first_email_plain_text: z.boolean().optional(),
+        track_email_opens: z.boolean().optional(),
+        track_email_clicks: z.boolean().optional(),
       })
       .parse(body);
     const editsEmailRules =
@@ -1551,6 +1557,10 @@ export function createApp(options: {
       input.first_email_plain_text !== undefined;
     if (req.user.role !== 'admin' && editsEmailRules)
       throw new HttpError(403, 'Only Managers can change first email rules.');
+    const editsCounting =
+      input.track_email_opens !== undefined || input.track_email_clicks !== undefined;
+    if (req.user.role !== 'admin' && editsCounting)
+      throw new HttpError(403, 'Only Managers can change email tracking.');
     if (input.weak_site_opportunity !== undefined && req.user.role !== 'admin')
       throw new HttpError(
         403,
@@ -1560,7 +1570,7 @@ export function createApp(options: {
     // Keep optimistic locking without making a current qualification stale for email edits.
     const weakSite = input.weak_site_opportunity ?? project.weak_site_opportunity;
     const emailOnly =
-      editsEmailRules &&
+      (editsEmailRules || editsCounting) &&
       input.name === project.name &&
       input.description === project.description &&
       input.website === project.website &&
@@ -1568,6 +1578,7 @@ export function createApp(options: {
     db.prepare(
       `UPDATE projects SET name=?,description=?,website=?,weak_site_opportunity=?,
        first_email_max_words=?,first_email_allow_links=?,first_email_plain_text=?,
+       track_email_opens=?,track_email_clicks=?,
        trained_revision=CASE WHEN ? AND trained_revision=revision THEN revision+1 ELSE trained_revision END,
        revision=revision+1,updated_at=? WHERE id=?`,
     ).run(
@@ -1578,6 +1589,8 @@ export function createApp(options: {
       input.first_email_max_words ?? project.first_email_max_words,
       Number(input.first_email_allow_links ?? project.first_email_allow_links),
       Number(input.first_email_plain_text ?? project.first_email_plain_text),
+      Number(input.track_email_opens ?? project.track_email_opens),
+      Number(input.track_email_clicks ?? project.track_email_clicks),
       Number(emailOnly),
       now(),
       project.id,
@@ -1588,7 +1601,9 @@ export function createApp(options: {
       req.user.name,
       'project.updated',
       emailOnly
-        ? 'First email rules updated.'
+        ? editsCounting
+          ? 'Email rules and tracking updated.'
+          : 'First email rules updated.'
         : 'Project context changed; training requires publishing again.',
     );
     res.json(getProject(db, project.id));

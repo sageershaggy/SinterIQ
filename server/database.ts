@@ -38,6 +38,7 @@ import { installVideoSchema } from './video-schema';
 import { installIntroVideoSchema } from './intro-video-schema';
 import { installContactOutreachSchema } from './contact-outreach-schema';
 import { installFunnelTrackingSchema } from './funnel-tracking-schema';
+import { installEmailTrackingSchema } from './email-tracking-schema';
 import { installQualificationJobSchema } from './qualification-job-schema';
 import { installServiceFitSchema } from './service-fit-schema';
 import { installRuleSuggestionsSchema } from './rule-suggestions-schema';
@@ -289,6 +290,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     if (!db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name=?").get(name))
       db.exec(`ALTER TABLE projects ADD COLUMN ${name} INTEGER NOT NULL DEFAULT ${value}`);
   }
+  installEmailTrackingSchema(db);
   installProjectAiSchema(db, secrets);
   installAiCostSchema(db, secrets);
   installWorkspaceProfileSchema(db);

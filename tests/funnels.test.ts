@@ -1626,6 +1626,8 @@ test('the open image answers every request alike, needs no session and counts on
       'created_at',
       'first_opened_at',
       'open_count',
+      'last_opened_at',
+      'message_id',
     ]);
     const row = (value: string) =>
       f.db

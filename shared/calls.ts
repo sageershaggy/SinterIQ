@@ -147,6 +147,8 @@ export interface WarmEmailLead {
   contact_phone: string;
   researched_phone: string;
   open_count: number;
+  /** Clicks on links in our emails, without the ones that look automatic. */
+  click_count: number;
   reason: string;
   score: number | null;
   stage?: import('./stages').Stage;

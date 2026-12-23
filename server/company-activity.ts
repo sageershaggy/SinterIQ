@@ -1,5 +1,6 @@
 import type { Project, User } from '../shared/types';
 import { leadCrm } from './crm';
+import { leadEngagement } from './email-engagement';
 import type { DB } from './database';
 import { stageSql } from './stages';
 
@@ -34,6 +35,12 @@ export function companyActivityRows(
     )
     .all(project.id, leadId) as Array<{ updated_at: string }>;
 
+  const emails = read(columns, 'email_messages ' + recent);
+  if (!dates && emails.length) {
+    const engagement = leadEngagement(db, project.id, leadId);
+    for (const email of emails) email.engagement = engagement.get(Number(email.id));
+  }
+
   return {
     runs: read(columns, 'qualification_runs WHERE project_id=? AND lead_id=? ORDER BY id DESC'),
     reviews: read(
@@ -45,7 +52,7 @@ export function companyActivityRows(
       'lead_feedback f JOIN leads l ON l.id=f.lead_id WHERE f.project_id=? AND f.lead_id=? ORDER BY f.id DESC',
     ),
     calls: read(columns, 'call_logs ' + recent),
-    emails: read(columns, 'email_messages ' + recent),
+    emails,
     outreach_events: read(columns, 'outreach_events ' + recent),
     campaigns,
     ...leadCrm(db, project.id, leadId, user),

@@ -4,9 +4,11 @@ import { rateLimit } from 'express-rate-limit';
 import { hash, now, type DB } from './database';
 
 /**
- * "Count opens" for funnel messages, and nothing else: individual mail never carries the image.
+ * Counting opens, for every outgoing email that has an HTML part. server/email-tracking.ts decides
+ * which messages carry the image: a sequence's own "Count opens", or the project setting for mail
+ * outside a sequence. Mailbox tests, system mail and internal notifications never carry it.
  *
- * A funnel message's HTML part ends with a 1×1 transparent GIF whose address holds a random
+ * The HTML part ends with a 1×1 transparent GIF whose address holds a random
  * token made for that one message (256 bits, only its hash stored). When a mail app loads the
  * image, GET /e/o/<token>.gif records the first time and counts the fetch. Like the unsubscribe
  * page, the route sits outside /api: no session and no CSRF header, because the recipient's mail
@@ -23,32 +25,36 @@ const pixel = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBR
 const pixelFile = /^([a-f0-9]{64})\.gif$/;
 
 /**
- * Makes the token for one funnel message, before it is sent: an open can then never arrive for
- * a token the database does not hold yet. Returns the image address to put in its HTML.
+ * Makes the token for one message, before it is sent: an open can then never arrive for a token
+ * the database does not hold yet. Returns the image address to put in its HTML. A message outside
+ * a sequence has enrollment 0 and step 0.
  */
 export function issueOpenToken(
   db: DB,
   publicOrigin: string,
-  message: { projectId: number; leadId: number; enrollmentId: number; step: number },
+  message: {
+    projectId: number;
+    leadId: number;
+    enrollmentId: number;
+    step: number;
+    messageId?: number;
+  },
 ) {
   const token = crypto.randomBytes(32).toString('hex');
   const tokenHash = hash(token);
   db.prepare(
-    `INSERT INTO funnel_message_opens (token_hash,project_id,lead_id,enrollment_id,step,created_at)
-    VALUES (?,?,?,?,?,?)`,
-  ).run(tokenHash, message.projectId, message.leadId, message.enrollmentId, message.step, now());
+    `INSERT INTO funnel_message_opens (token_hash,project_id,lead_id,enrollment_id,step,created_at,message_id)
+    VALUES (?,?,?,?,?,?,?)`,
+  ).run(
+    tokenHash,
+    message.projectId,
+    message.leadId,
+    message.enrollmentId,
+    message.step,
+    now(),
+    message.messageId ?? null,
+  );
   return { tokenHash, url: publicOrigin + '/e/o/' + token + '.gif' };
-}
-
-/**
- * A message that certainly did not leave takes its token with it. One whose acceptance is
- * uncertain keeps it: an open would show that it arrived after all.
- */
-export function discardOpenToken(db: DB, tokenHash: string, deliveryKey: string) {
-  db.prepare(
-    `DELETE FROM funnel_message_opens WHERE token_hash=? AND NOT EXISTS (SELECT 1 FROM email_deliveries
-      WHERE delivery_key=? AND status IN ('SENDING','SENT','UNKNOWN'))`,
-  ).run(tokenHash, deliveryKey);
 }
 
 /**
@@ -69,6 +75,7 @@ export function withOpenPixel(html: string, url: string) {
 export interface HotOpenEvent {
   projectId: number;
   leadId: number;
+  /** 0 for an email outside a sequence. */
   enrollmentId: number;
   step: number;
   openCount: number;
@@ -77,7 +84,7 @@ export interface HotOpenEvent {
 export function installOpenTracking(
   app: Express,
   db: DB,
-  options?: { onHotOpen?: (event: HotOpenEvent) => void },
+  options?: { onHotOpen?: (event: HotOpenEvent) => void; clock?: () => number },
 ) {
   const answer = (res: Response) => {
     res.setHeader('Content-Type', 'image/gif');
@@ -91,8 +98,8 @@ export function installOpenTracking(
   };
   const record = db.prepare(
     `UPDATE funnel_message_opens
-     SET open_count=open_count+1,first_opened_at=COALESCE(first_opened_at,?)
-     WHERE token_hash=?
+     SET open_count=open_count+1,first_opened_at=COALESCE(first_opened_at,@at),last_opened_at=@at
+     WHERE token_hash=@token
      RETURNING project_id,lead_id,enrollment_id,step,open_count`,
   );
   const limit = rateLimit({
@@ -106,18 +113,25 @@ export function installOpenTracking(
   app.get('/e/o/:file', limit, (req, res) => {
     const match = pixelFile.exec(String(req.params.file));
     // Express answers HEAD with this route too; a link checker's HEAD is not an open.
-    const updated =
-      match && req.method === 'GET'
-        ? (record.get(now(), hash(match[1])) as
-            | {
-                project_id: number;
-                lead_id: number;
-                enrollment_id: number;
-                step: number;
-                open_count: number;
-              }
-            | undefined)
-        : undefined;
+    let updated:
+      | {
+          project_id: number;
+          lead_id: number;
+          enrollment_id: number;
+          step: number;
+          open_count: number;
+        }
+      | undefined;
+    try {
+      if (match && req.method === 'GET')
+        updated = record.get({
+          at: new Date(options?.clock?.() ?? Date.now()).toISOString(),
+          token: hash(match[1]),
+        }) as typeof updated;
+    } catch (error) {
+      // A reader never sees a broken image because an open could not be saved.
+      console.error('[mail] Open not saved:', (error as { code?: string }).code || 'UnknownError');
+    }
     answer(res);
     // Fire hot-open alert asynchronously once per token when open_count transitions 1 -> 2.
     if (updated && updated.open_count === 2 && options?.onHotOpen) {

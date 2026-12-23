@@ -2,9 +2,19 @@ import type { Express } from 'express';
 import type { DB } from './database';
 import { HttpError, positiveId } from './validation';
 import {
+  inWindow,
+  loadMessageCounts,
+  loadOutcomeSignals,
+  messageOutcome,
+  sentWindows,
+  type MessageCounts,
+} from './email-engagement';
+import {
   BEST_SEND_TIME_MIN_SAMPLE,
   buildSendTimeCells,
+  type EmailCounts,
   type EmailPerformanceReport,
+  type EmailRates,
   type SequenceStepMetrics,
   type TemplateRevisionMetrics,
 } from '../shared/email-reports';
@@ -16,22 +26,37 @@ function rate(count: number, total: number): number | null {
   return total > 0 ? Math.round((count / total) * 10000) / 10000 : null;
 }
 
-interface IncomingRow {
-  lead_id: number;
-  from_email: string;
-  reply_category: string;
-  received_ms: number;
-}
+const noCounts = (): EmailCounts => ({
+  sent: 0,
+  human_replies: 0,
+  positive_replies: 0,
+  calls_booked: 0,
+  handoffs: 0,
+  bounces: 0,
+  unsubscribes: 0,
+  opens: 0,
+  tracked_opens: 0,
+  clicks: 0,
+  tracked_clicks: 0,
+});
 
-interface TimeEvent {
-  lead_id: number;
-  ms: number;
-  recipient?: string;
-  outcome?: string;
-}
+/** Emails sent without counting could never show an open or a click, so they are left out. */
+const rates = (c: EmailCounts): EmailRates => ({
+  reply_rate: rate(c.human_replies, c.sent),
+  positive_rate: rate(c.positive_replies, c.sent),
+  bounce_rate: rate(c.bounces, c.sent),
+  unsubscribe_rate: rate(c.unsubscribes, c.sent),
+  open_rate: rate(c.opens, c.tracked_opens),
+  click_rate: rate(c.clicks, c.tracked_clicks),
+});
 
-function inWindow(ms: number, startMs: number, endMs: number): boolean {
-  return Number.isFinite(ms) && ms >= startMs && ms < endMs;
+function addOpen(c: EmailCounts, tracked: boolean, opened: boolean) {
+  if (tracked) c.tracked_opens++;
+  if (opened) c.opens++;
+}
+function addClicks(c: EmailCounts, counted: MessageCounts | undefined) {
+  if (counted?.clicks_counted) c.tracked_clicks++;
+  if (counted?.click_count) c.clicks++;
 }
 
 export function computeEmailPerformanceReport(
@@ -40,31 +65,9 @@ export function computeEmailPerformanceReport(
   viewerId?: number,
 ): EmailPerformanceReport {
   // Preload project-scoped outcome signals once into memory for fast, exact window attribution.
-  const incomingByLead = new Map<number, IncomingRow[]>();
-  const rawIncoming = db
-    .prepare(
-      `SELECT lead_id, lower(trim(from_email)) AS from_email, COALESCE(reply_category,'') AS reply_category, received_at
-       FROM incoming_messages
-       WHERE project_id=? AND lead_id IS NOT NULL`,
-    )
-    .all(projectId) as Array<{
-    lead_id: number;
-    from_email: string;
-    reply_category: string;
-    received_at: string;
-  }>;
-  for (const r of rawIncoming) {
-    const ms = Date.parse(r.received_at);
-    if (!Number.isFinite(ms)) continue;
-    const list = incomingByLead.get(r.lead_id) ?? [];
-    list.push({
-      lead_id: r.lead_id,
-      from_email: r.from_email,
-      reply_category: r.reply_category,
-      received_ms: ms,
-    });
-    incomingByLead.set(r.lead_id, list);
-  }
+  const signals = loadOutcomeSignals(db, projectId);
+  const { incomingByLead, bouncesByLead, suppressionsByRecipient, outreachEventsByLead } = signals;
+  const counts = loadMessageCounts(db, projectId);
 
   const callsBookedByLead = new Map<number, number[]>();
   const addLeadTime = (map: Map<number, number[]>, leadId: number, iso: string) => {
@@ -101,63 +104,15 @@ export function computeEmailPerformanceReport(
     addLeadTime(handoffsByLead, r.lead_id, r.given_at);
   }
 
-  const bouncesByLead = new Map<number, TimeEvent[]>();
-  for (const r of db
+  // Sequence messages recorded before opens named their email are found by enrollment and step.
+  const opensByEnrollmentStep = new Map<string, boolean>();
+  for (const o of db
     .prepare(
-      'SELECT lead_id, lower(trim(recipient)) AS recipient, created_at FROM email_bounces WHERE project_id=? AND lead_id IS NOT NULL',
+      `SELECT enrollment_id, step, MAX(open_count) AS opens FROM funnel_message_opens
+       WHERE project_id=? AND enrollment_id<>0 GROUP BY enrollment_id, step`,
     )
-    .all(projectId) as Array<{ lead_id: number; recipient: string; created_at: string }>) {
-    const ms = Date.parse(r.created_at);
-    if (!Number.isFinite(ms)) continue;
-    const list = bouncesByLead.get(r.lead_id) ?? [];
-    list.push({ lead_id: r.lead_id, recipient: r.recipient, ms });
-    bouncesByLead.set(r.lead_id, list);
-  }
-
-  const suppressionsByRecipient = new Map<string, number[]>();
-  for (const r of db
-    .prepare(
-      // A workspace suppression is counted once, on the last delivery to this
-      // address. An inbound message, when available, determines its project and lead.
-      `SELECT lower(trim(s.recipient)) AS recipient,s.created_at,m.lead_id
-       FROM email_suppressions s JOIN email_messages m ON m.id=(
-         SELECT x.id FROM email_messages x WHERE x.status='SENT'
-           AND lower(trim(x.to_email))=s.recipient AND x.created_at<=s.created_at
-           AND (s.incoming_message_id IS NULL OR EXISTS(
-             SELECT 1 FROM incoming_messages i WHERE i.id=s.incoming_message_id AND i.project_id=x.project_id AND i.lead_id=x.lead_id))
-         ORDER BY x.created_at DESC,x.id DESC LIMIT 1)
-       WHERE m.project_id=? AND s.source NOT IN ('bounce','import')`,
-    )
-    .all(projectId) as Array<{ lead_id: number; recipient: string; created_at: string }>) {
-    const ms = Date.parse(r.created_at);
-    if (!Number.isFinite(ms)) continue;
-    const list = suppressionsByRecipient.get(`${r.lead_id}:${r.recipient}`) ?? [];
-    list.push(ms);
-    suppressionsByRecipient.set(`${r.lead_id}:${r.recipient}`, list);
-  }
-
-  const outreachEventsByLead = new Map<number, TimeEvent[]>();
-  for (const r of db
-    .prepare(
-      `SELECT lead_id, outcome, created_at FROM outreach_events o WHERE project_id=?
-      AND (outcome<>'UNSUBSCRIBED' OR NOT EXISTS(SELECT 1 FROM email_suppressions s WHERE s.created_at=o.created_at))`,
-    )
-    .all(projectId) as Array<{ lead_id: number; outcome: string; created_at: string }>) {
-    const ms = Date.parse(r.created_at);
-    if (!Number.isFinite(ms)) continue;
-    const list = outreachEventsByLead.get(r.lead_id) ?? [];
-    list.push({ lead_id: r.lead_id, outcome: r.outcome, ms });
-    outreachEventsByLead.set(r.lead_id, list);
-  }
-
-  const opensByEnrollmentStep = new Set<string>();
-  const openRows = db
-    .prepare(
-      'SELECT enrollment_id, step FROM funnel_message_opens WHERE project_id=? AND open_count>0',
-    )
-    .all(projectId) as Array<{ enrollment_id: number; step: number }>;
-  for (const o of openRows) {
-    opensByEnrollmentStep.add(`${o.enrollment_id}:${o.step}`);
+    .all(projectId) as Array<{ enrollment_id: number; step: number; opens: number }>) {
+    opensByEnrollmentStep.set(`${o.enrollment_id}:${o.step}`, o.opens > 0);
   }
 
   const deliveryKeyByMessageId = new Map<number, string>();
@@ -192,18 +147,7 @@ export function computeEmailPerformanceReport(
     country: string;
   }>;
 
-  // Descending (time,id) gives even simultaneous sends a deterministic winner.
-  const nextCompany = new Map<number, number>();
-  const nextAddress = new Map<string, number>();
-  const sentWithBounds = sentMessages.map((msg) => {
-    const startMs = Date.parse(msg.created_at);
-    const key = `${msg.lead_id}:${msg.recipient}`;
-    const endMs = nextAddress.get(key) ?? Infinity;
-    const companyEnd = nextCompany.get(msg.lead_id) ?? Infinity;
-    nextAddress.set(key, startMs);
-    nextCompany.set(msg.lead_id, startMs);
-    return { ...msg, startMs, endMs, companyEnd };
-  });
+  const sentWithBounds = sentWindows(sentMessages);
 
   // 1) By template revision
   const tplMeta = new Map<number, { name: string; purpose: string; status: string }>();
@@ -231,22 +175,16 @@ export function computeEmailPerformanceReport(
 
   const tplBuckets = new Map<
     string,
-    {
+    EmailCounts & {
       template_id: number;
       template_revision: number;
       template_name: string;
       purpose: string;
       status: string;
-      sent: number;
-      human_replies: number;
-      positive_replies: number;
-      calls_booked: number;
-      handoffs: number;
-      bounces: number;
-      unsubscribes: number;
-      opens: number;
     }
   >();
+
+  const overall = noCounts();
 
   // 3) Best send times accumulator (only kind='outreach')
   const sendTimeMap = new Map<
@@ -257,12 +195,7 @@ export function computeEmailPerformanceReport(
   for (const msg of sentWithBounds) {
     if (!Number.isFinite(msg.startMs)) continue;
     const inc = incomingByLead.get(msg.lead_id) ?? [];
-    const humanReplied = inc.some(
-      (i) =>
-        i.from_email === msg.recipient &&
-        i.reply_category !== 'OUT_OF_OFFICE' &&
-        inWindow(i.received_ms, msg.startMs, msg.endMs),
-    );
+    const { replied, bounced, unsubscribed } = messageOutcome(signals, msg);
     const events = outreachEventsByLead.get(msg.lead_id) ?? [];
     const positiveReplied =
       inc.some(
@@ -282,23 +215,22 @@ export function computeEmailPerformanceReport(
     const handoff = (handoffsByLead.get(msg.lead_id) ?? []).some((ms) =>
       inWindow(ms, msg.startMs, msg.companyEnd),
     );
-    const bounced = (bouncesByLead.get(msg.lead_id) ?? []).some(
-      (b) => b.recipient === msg.recipient && inWindow(b.ms, msg.startMs, msg.endMs),
-    );
-    const unsubscribed =
-      (suppressionsByRecipient.get(`${msg.lead_id}:${msg.recipient}`) ?? []).some((ms) =>
-        inWindow(ms, msg.startMs, msg.endMs),
-      ) ||
-      events.some(
-        (e) => e.outcome === 'UNSUBSCRIBED' && inWindow(e.ms, msg.startMs, msg.companyEnd),
-      );
-
     const dKey = deliveryKeyByMessageId.get(msg.id);
-    let opened = false;
-    if (dKey) {
-      const m = /^funnel:(\d+):(\d+)$/.exec(dKey);
-      if (m && opensByEnrollmentStep.has(`${m[1]}:${m[2]}`)) opened = true;
-    }
+    const counted = counts.get(msg.id);
+    const byStep = dKey ? opensByEnrollmentStep.get(dKey.slice('funnel:'.length)) : undefined;
+    const opened = byStep || Boolean(counted?.open_count);
+    const openTracked = byStep !== undefined || Boolean(counted?.opens_counted);
+    const add = (bucket: EmailCounts) => {
+      bucket.sent++;
+      if (replied) bucket.human_replies++;
+      if (positiveReplied) bucket.positive_replies++;
+      if (callBooked) bucket.calls_booked++;
+      if (handoff) bucket.handoffs++;
+      if (bounced) bucket.bounces++;
+      if (unsubscribed) bucket.unsubscribes++;
+      addOpen(bucket, openTracked, opened);
+      addClicks(bucket, counted);
+    };
 
     if (
       msg.template_id !== null &&
@@ -314,28 +246,15 @@ export function computeEmailPerformanceReport(
           template_name: tplRevNames.get(key) || meta?.name || `Template #${msg.template_id}`,
           purpose: meta?.purpose || 'first_email',
           status: meta?.status || 'DRAFT',
-          sent: 0,
-          human_replies: 0,
-          positive_replies: 0,
-          calls_booked: 0,
-          handoffs: 0,
-          bounces: 0,
-          unsubscribes: 0,
-          opens: 0,
+          ...noCounts(),
         };
         tplBuckets.set(key, bucket);
       }
-      bucket.sent++;
-      if (humanReplied) bucket.human_replies++;
-      if (positiveReplied) bucket.positive_replies++;
-      if (callBooked) bucket.calls_booked++;
-      if (handoff) bucket.handoffs++;
-      if (bounced) bucket.bounces++;
-      if (unsubscribed) bucket.unsubscribes++;
-      if (opened) bucket.opens++;
+      add(bucket);
     }
 
     if (msg.kind === 'outreach') {
+      add(overall);
       const local = recipientLocalParts(
         msg.startMs,
         msg.recipient_zone || recipientZone(msg.country),
@@ -347,7 +266,7 @@ export function computeEmailPerformanceReport(
         sendTimeMap.set(cellKey, cell);
       }
       cell.sent++;
-      if (humanReplied) cell.replies++;
+      if (replied) cell.replies++;
     }
   }
 
@@ -360,11 +279,7 @@ export function computeEmailPerformanceReport(
     )
     .map((b) => ({
       ...b,
-      reply_rate: rate(b.human_replies, b.sent),
-      positive_rate: rate(b.positive_replies, b.sent),
-      bounce_rate: rate(b.bounces, b.sent),
-      unsubscribe_rate: rate(b.unsubscribes, b.sent),
-      open_rate: rate(b.opens, b.sent),
+      ...rates(b),
     }));
 
   // 2) By sequence step
@@ -374,7 +289,7 @@ export function computeEmailPerformanceReport(
 
   const stepBuckets = new Map<
     string,
-    {
+    EmailCounts & {
       funnel_id: number;
       funnel_name: string;
       funnel_status: string;
@@ -382,14 +297,6 @@ export function computeEmailPerformanceReport(
       step_number: number;
       channel: string;
       label: string;
-      sent: number;
-      human_replies: number;
-      positive_replies: number;
-      calls_booked: number;
-      handoffs: number;
-      bounces: number;
-      unsubscribes: number;
-      opens: number;
     }
   >();
 
@@ -412,33 +319,33 @@ export function computeEmailPerformanceReport(
         step_number: idx + 1,
         channel,
         label: String(label).slice(0, 120),
-        sent: 0,
-        human_replies: 0,
-        positive_replies: 0,
-        calls_booked: 0,
-        handoffs: 0,
-        bounces: 0,
-        unsubscribes: 0,
-        opens: 0,
+        ...noCounts(),
       });
     });
   }
 
   // Gather sent deliveries per enrollment.
-  const deliveriesByEnrollment = new Map<number, Array<{ step: number; startedAt: number }>>();
+  const deliveriesByEnrollment = new Map<
+    number,
+    Array<{ step: number; startedAt: number; messageId?: number | null }>
+  >();
   for (const d of db
     .prepare(
-      `SELECT delivery_key, started_at
+      `SELECT delivery_key, started_at, message_id
        FROM email_deliveries
        WHERE project_id=? AND status='SENT' AND delivery_key LIKE 'funnel:%'`,
     )
-    .all(projectId) as Array<{ delivery_key: string; started_at: number }>) {
+    .all(projectId) as Array<{
+    delivery_key: string;
+    started_at: number;
+    message_id: number | null;
+  }>) {
     const m = /^funnel:(\d+):(\d+)$/.exec(d.delivery_key);
     if (!m) continue;
     const enrId = Number(m[1]);
     const step = Number(m[2]);
     const list = deliveriesByEnrollment.get(enrId) ?? [];
-    list.push({ step, startedAt: Number(d.started_at) });
+    list.push({ step, startedAt: Number(d.started_at), messageId: d.message_id });
     deliveriesByEnrollment.set(enrId, list);
   }
 
@@ -500,9 +407,9 @@ export function computeEmailPerformanceReport(
       const bucket = stepBuckets.get(`${enr.funnel_id}:${s.step}`);
       if (!bucket) continue;
       bucket.sent++;
-      if (opensByEnrollmentStep.has(`${enr.id}:${s.step}`)) {
-        bucket.opens++;
-      }
+      const opened = opensByEnrollmentStep.get(`${enr.id}:${s.step}`);
+      addOpen(bucket, opened !== undefined, Boolean(opened));
+      if (s.messageId) addClicks(bucket, counts.get(s.messageId));
     }
 
     const updatedMs = Date.parse(enr.updated_at);
@@ -595,23 +502,22 @@ export function computeEmailPerformanceReport(
 
   const bySequenceStep: SequenceStepMetrics[] = [...stepBuckets.values()].map((b) => ({
     ...b,
-    reply_rate: rate(b.human_replies, b.sent),
-    positive_rate: rate(b.positive_replies, b.sent),
-    bounce_rate: rate(b.bounces, b.sent),
-    unsubscribe_rate: rate(b.unsubscribes, b.sent),
-    open_rate: rate(b.opens, b.sent),
+    ...rates(b),
   }));
 
   const { cells, top } = buildSendTimeCells([...sendTimeMap.values()], BEST_SEND_TIME_MIN_SAMPLE);
 
   return {
+    overall: { ...overall, ...rates(overall) },
     by_template_revision: byTemplateRevision,
     by_sequence_step: bySequenceStep,
     best_send_times: cells,
     top_send_times: top,
     min_sample: BEST_SEND_TIME_MIN_SAMPLE,
     opens_note:
-      'Opens are approximate (many email clients block or pre-load images) and are shown as secondary signals only.',
+      'Opens are approximate (many email clients block or pre-load images) and are shown as secondary signals only. ' +
+      'Open and click rates use only emails sent with counting on, so older emails do not lower them. ' +
+      'Clicks that look like a security scanner are left out.',
   };
 }
 

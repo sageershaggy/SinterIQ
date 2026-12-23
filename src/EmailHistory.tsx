@@ -3,6 +3,7 @@ import { Image as ImageIcon, Paperclip } from 'lucide-react';
 import type { EmailMessage } from '../shared/types';
 import { api, date } from './api';
 import { Badge } from './ui';
+import { EmailOutcome, EmailStatusBadge } from './EmailOutcome';
 import { fileUrl, formatSize } from './emailFiles';
 import './EmailTab.css';
 
@@ -47,9 +48,13 @@ export function EmailHistory({
         emails.map((message) => (
           <div className="human-review-history" key={message.id}>
             <div>
-              <Badge value={message.status === 'SENT' ? 'QUALIFIED' : 'NEEDS_REVIEW'}>
-                {message.status === 'SENT' ? 'Sent' : 'Delivery not confirmed'}
-              </Badge>
+              {message.engagement ? (
+                <EmailStatusBadge engagement={message.engagement} />
+              ) : (
+                <Badge value={message.status === 'SENT' ? 'QUALIFIED' : 'NEEDS_REVIEW'}>
+                  {message.status === 'SENT' ? 'Sent' : 'Delivery not confirmed'}
+                </Badge>
+              )}
               <small>
                 {message.to_email} · {message.created_by} · {date(message.created_at)}
               </small>
@@ -57,6 +62,7 @@ export function EmailHistory({
             <p>
               <strong>{message.subject}</strong>
             </p>
+            {message.engagement && <EmailOutcome engagement={message.engagement} />}
             <p className="preserve-text">{message.body}</p>
             {files[message.id]?.length > 0 && (
               <ul className="email-history-files">

@@ -37,7 +37,7 @@ function cell(value: unknown) {
     typeof value === 'string'
       ? value
           .replace(/\/f\/[a-f0-9]{64}\.[a-f0-9]{32}/gi, '/f/[removed]')
-          .replace(/(\/(?:unsubscribe|e\/o|c|v)\/|#set-password=)[a-z0-9_-]{20,}/gi, '$1[removed]')
+          .replace(/(\/(?:unsubscribe|e\/[oc]|c|v)\/|#set-password=)[a-z0-9_-]{20,}/gi, '$1[removed]')
           .replace(
             /([?&](?:access_token|api_key|token|key|signature)=)[^\s&#"<>]+/gi,
             '$1[removed]',

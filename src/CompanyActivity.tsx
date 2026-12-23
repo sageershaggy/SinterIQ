@@ -186,6 +186,40 @@ export function CompanyActivity({
       icon: <Mail size={15} />,
       onOpen: () => onTab('outreach', 'email'),
     })),
+    // One line per email and signal, at its latest time. A single open is too weak to list.
+    ...(lead.emails || []).flatMap(({ id, subject, engagement: e }) => {
+      const signal = (key: string, when: string, title: string, detail: string) => ({
+        key: key + id,
+        when,
+        title,
+        detail,
+        who: '',
+        icon: <Mail size={15} />,
+        onOpen: () => onTab('outreach', 'email'),
+      });
+      return [
+        ...(e?.last_clicked_at
+          ? [
+              signal(
+                'email-click-',
+                e.last_clicked_at,
+                'Link clicked in our email',
+                [subject, ...e.links.map((link) => link.url)].join(' · '),
+              ),
+            ]
+          : []),
+        ...(e?.last_opened_at && e.open_count >= 2
+          ? [
+              signal(
+                'email-open-',
+                e.last_opened_at,
+                `Email opened about ${e.open_count} times`,
+                subject,
+              ),
+            ]
+          : []),
+      ];
+    }),
     ...(lead.outreach_events || []).map((item) => ({
       key: 'response-' + item.id,
       when: item.created_at,

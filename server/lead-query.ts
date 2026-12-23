@@ -28,6 +28,7 @@ export const contactedAgainSql =
 const projectFields = `SELECT p.id,p.name,p.description,p.website,p.revision,p.trained_revision,
   p.active_version,p.rubric_json,p.created_at,p.updated_at,p.weak_site_opportunity,
   p.first_email_max_words,p.first_email_allow_links,p.first_email_plain_text,
+  p.track_email_opens,p.track_email_clicks,
   p.archived_at,p.archived_by,p.brand_colour,p.show_stripe,
   p.logo IS NOT NULL AS has_logo,p.logo_updated_at AS logo_version,
   (p.id=(SELECT CAST(value AS INTEGER) FROM meta WHERE key='starter_project_id')) is_starter`;
@@ -50,6 +51,8 @@ export const serializeProject = (row: Record<string, unknown>) => {
     ...rest,
     first_email_allow_links: Boolean(rest.first_email_allow_links),
     first_email_plain_text: Boolean(rest.first_email_plain_text),
+    track_email_opens: Boolean(rest.track_email_opens),
+    track_email_clicks: Boolean(rest.track_email_clicks),
     has_logo: Boolean(rest.has_logo),
     show_stripe: Boolean(rest.show_stripe),
     is_starter: Boolean(rest.is_starter),

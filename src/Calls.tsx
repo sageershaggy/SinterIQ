@@ -757,8 +757,8 @@ export default function Calls({
                   <span className="warm-leads-count">{warmLeads.length}</span>
                 </h2>
                 <p>
-                  Unassigned prospects who opened your emails repeatedly or completed a sequence
-                  without replying yet.
+                  Unassigned prospects who clicked a link, opened your emails repeatedly or completed
+                  a sequence without replying yet.
                 </p>
               </div>
             </div>
@@ -783,7 +783,7 @@ export default function Calls({
                       )}
                     </div>
                     <div className="warm-lead-meta">
-                      <span className={'warm-lead-badge' + (lead.open_count >= 2 ? ' is-hot' : '')}>
+                      <span className={'warm-lead-badge' + (lead.click_count > 0 || lead.open_count >= 2 ? ' is-hot' : '')}>
                         {lead.reason}
                       </span>
                       {location && <span>{location}</span>}

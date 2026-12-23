@@ -44,6 +44,7 @@ const publicRoutes = new Set([
   'GET /v/:token',
   'GET /v/:token/video',
   'GET /e/o/:file', // Opaque email open pixel
+  'GET /e/c/:token', // Counted email link, leads only to the address stored at send time
   'GET /c/{*token}', // Public campaign page
   'POST /c/{*token}', // Campaign form
   'POST /f/{*token}', // Signed website form

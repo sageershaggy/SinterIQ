@@ -1740,7 +1740,7 @@ function ProjectForm({
     if (busy || archiving || brandingBusy || aiBusy) return;
     const form = new FormData(e.currentTarget);
     const { weak_site_opportunity, first_email_max_words, first_email_allow_links,
-      first_email_plain_text, ...data } = Object.fromEntries(form);
+      first_email_plain_text, track_email_opens, track_email_clicks, ...data } = Object.fromEntries(form);
     setBusy(true);
     setError('');
     try {
@@ -1755,6 +1755,8 @@ function ProjectForm({
             first_email_max_words: Number(first_email_max_words),
             first_email_allow_links: first_email_allow_links === 'on',
             first_email_plain_text: first_email_plain_text === 'on',
+            track_email_opens: track_email_opens === 'on',
+            track_email_clicks: track_email_clicks === 'on',
           } : {}),
           ...(project ? { revision: project.revision } : {}),
         }),
@@ -1826,6 +1828,25 @@ function ProjectForm({
               Require plain text <InfoTip id="project.email_plain" />
             </label>
             <small>Always fill in every placeholder before sending.</small>
+          </fieldset>
+        )}
+        {project && canEditProjectRules && (
+          <fieldset className="form-stack">
+            <legend>Email tracking</legend>
+            <label className="checkbox-label">
+              <input type="checkbox" name="track_email_opens"
+                defaultChecked={project.track_email_opens} />
+              Count opens <InfoTip id="project.track_opens" />
+            </label>
+            <label className="checkbox-label">
+              <input type="checkbox" name="track_email_clicks"
+                defaultChecked={project.track_email_clicks} />
+              Count link clicks <InfoTip id="project.track_clicks" />
+            </label>
+            <small>
+              Tracked links can make cold emails more likely to land in spam. Opens are approximate
+              because some mail apps load images by themselves. Plain text emails are never tracked.
+            </small>
           </fieldset>
         )}
         {canEditProjectRules && (

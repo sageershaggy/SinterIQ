@@ -18,6 +18,11 @@
 .feedback-tab .email-history > h3 {
   margin: 20px 0 8px;
 }
+.email-outcome {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
 .email-history-files {
   display: flex;
   flex-wrap: wrap;
