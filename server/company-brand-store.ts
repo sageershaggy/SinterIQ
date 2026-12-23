@@ -179,13 +179,21 @@ export function guardedBrandRequest(): BrandRequest {
 const latestCheck = new WeakMap<DB, Map<string, number>>();
 let checks = 0;
 
-/** Reads the look of the company's site from its stored home page. Never fails the DNA check. */
-export async function refreshCompanyBrand(db: DB, projectId: number, leadId: number, request: BrandRequest) {
+/** Called when a check begins, before it reads the website, so one that ran out of time cannot overtake its retry. */
+export function startBrandCheck(db: DB, projectId: number, leadId: number) {
   const running = latestCheck.get(db) ?? new Map<string, number>();
   latestCheck.set(db, running);
+  running.set(projectId + ':' + leadId, ++checks);
+  return checks;
+}
+
+/** Reads the look of the company's site from its stored home page. Never fails the DNA check. */
+export async function refreshCompanyBrand(
+  db: DB, projectId: number, leadId: number, request: BrandRequest, check = startBrandCheck(db, projectId, leadId),
+) {
+  const running = latestCheck.get(db)!;
   const company = projectId + ':' + leadId;
-  const check = ++checks;
-  running.set(company, check);
+  if (running.get(company) !== check) return;
   try {
     const lead = db
       .prepare('SELECT id,project_id,name,website FROM leads WHERE project_id=? AND id=?')

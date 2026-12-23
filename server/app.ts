@@ -739,10 +739,17 @@ export function createApp(options: {
     const lead = getLead(db, project, positiveId(req.params.leadId));
     const { current, history } = imageHistory(db, project.id, lead.id);
     let stale = true;
+    // A logo that cannot be read counts as changed.
+    let logo: string | null = null;
+    try {
+      logo = companyLogo(db, lead)?.sha ?? '';
+    } catch {
+      console.error('[company-brand] Could not read the logo of a company image.');
+    }
     if (current && current.revision === lead.revision) {
       try {
         stale =
-          current.company_logo !== (companyLogo(db, lead)?.sha ?? '') ||
+          current.company_logo !== logo ||
           JSON.stringify(current.facts) !== JSON.stringify(imageFacts(db, project, lead));
       } catch (error) {
         if (!(error instanceof HttpError && error.status === 409)) throw error;

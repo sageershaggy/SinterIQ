@@ -94,6 +94,13 @@ test('a sale in the menu corner or a shared common word does not beat the declar
   const corner = '<header><a class="navbar-brand" href="/"><img src="/sale.png" alt="Acme summer sale"></a></header>';
   assert.equal(await look(declared('Acme') + corner, 'Acme'), 'https://acme.example/declared.png');
   assert.equal(await look(corner, 'Acme'), 'https://acme.example/sale.png');
+  for (const html of [
+    corner.replace('navbar-brand', 'site-logo'),
+    '<header><a href="/"><img class="brand-banner" src="/sale.png"></a></header>',
+  ])
+    assert.equal(await look(declared('Acme') + html, 'Acme'), 'https://acme.example/declared.png');
+  assert.equal(await look(declared('Other LLC'), 'Royal Group LLC'), undefined);
+  assert.equal(await look(declared('Other L.L.C'), 'Royal Trading L.L.C.'), undefined);
   assert.equal(await look(declared('The Other Group'), 'The Zenith Group'), undefined);
   assert.equal(await look(declared('Zenith LLC'), 'The Zenith Group'), 'https://acme.example/declared.png');
 });
