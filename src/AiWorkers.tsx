@@ -128,7 +128,7 @@ export function workerRequests(ui: {
             view = await send('POST', { code: command.code }, '/sign-in/code');
             break;
           case 'delete':
-            view = await send('DELETE', { confirm: command.worker.key });
+            view = await send('DELETE', { confirm: command.worker.id });
             break;
           case 'limit':
             view = await send('PUT', { limit: command.limit });
@@ -186,7 +186,13 @@ type Controls = {
   confirmDelete: (worker: Worker) => void;
 };
 
-function WorkerCard({ worker, busy, change, confirmDelete }: Controls & { worker: Worker }) {
+function WorkerCard({
+  worker,
+  allPaused,
+  busy,
+  change,
+  confirmDelete,
+}: Controls & { worker: Worker; allPaused: boolean }) {
   const [draft, setDraft] = useState<string>();
   const value = draft ?? String(worker.limit);
   const limit = changedLimit(value, worker);
@@ -195,7 +201,9 @@ function WorkerCard({ worker, busy, change, confirmDelete }: Controls & { worker
     <article className="worker-card" aria-label={worker.name}>
       <div className="worker-row">
         <h3>{worker.name}</h3>
-        <Badge tone={tones[worker.state]}>{label(worker.state)}</Badge>
+        <Badge tone={tones[worker.state]}>
+          {worker.state === 'limited' ? 'At its limit' : label(worker.state)}
+        </Badge>
         <strong>
           Checking {worker.active} of {worker.limit}
         </strong>
@@ -256,7 +264,7 @@ function WorkerCard({ worker, busy, change, confirmDelete }: Controls & { worker
               <button
                 className="button secondary"
                 type="button"
-                disabled={busy}
+                disabled={busy || allPaused}
                 onClick={() => change({ kind: 'pause', worker })}
               >
                 {worker.paused ? 'Resume' : 'Pause'}
@@ -325,8 +333,11 @@ export function WorkerList({
         </ActionWithTip>
       </div>
       <p>Pausing only affects bulk company checks. Chat, DNA, drafts and single checks continue.</p>
+      {view.all_paused && (
+        <p>All workers are paused. Use Resume all to pause or resume them one by one again.</p>
+      )}
       {view.workers.map((worker) => (
-        <WorkerCard key={worker.key} worker={worker} {...controls} />
+        <WorkerCard key={worker.id} worker={worker} allPaused={view.all_paused} {...controls} />
       ))}
       <div className="worker-row worker-add">
         <div>
@@ -368,7 +379,7 @@ export function WorkerDialog({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const { worker } = dialog;
-  const current = view.workers.find((item) => item.key === worker.key);
+  const current = view.workers.find((item) => item.id === worker.id);
   const available =
     current &&
     current.state !== 'removing' &&

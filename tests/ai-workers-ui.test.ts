@@ -25,6 +25,7 @@ hooks.deregister();
 
 const worker: Worker = {
   key: 'claude-2',
+  id: 'claude-2-abc',
   name: 'Claude 2',
   kind: 'container',
   state: 'working',
@@ -82,6 +83,7 @@ test('cards sum active checks, show limits and results, and respect capabilities
   const second: Worker = {
     ...worker,
     key: 'codex',
+    id: 'codex',
     name: 'Codex',
     kind: 'codex',
     active: 2,
@@ -271,7 +273,7 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
     ['POST', one + '/sign-in/code', { code: 'example' }],
     ['POST', one + '/sign-in', {}],
     ['POST', one + '/sign-in/code', { code: 'new-example' }],
-    ['DELETE', one, { confirm: 'claude-2' }],
+    ['DELETE', one, { confirm: 'claude-2-abc' }],
   ]);
 });
 

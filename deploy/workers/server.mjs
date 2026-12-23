@@ -52,15 +52,24 @@ async function find(n) {
   return data;
 }
 
+/** A sign-in volume may outlive its container. It is only ours to delete when it carries our label. */
+async function findVolume(n) {
+  const { status, data } = await docker('GET', '/volumes/' + volume(n));
+  if (status === 404) return null;
+  if (status !== 200) throw Error('Docker answered ' + status);
+  return { ours: data.Labels?.['com.zengineering.app'] === 'imt-claude' };
+}
+
+/** Numbers in use: by a container, or by a sign-in that was kept. */
 async function list() {
-  const all = await Promise.all([1, 2, 3, 4].map(async (n) => ({ n, found: await find(n) })));
-  return all.filter(({ found }) => found).map(({ n, found }) => ({ n, running: !!found.State?.Running }));
+  const all = await Promise.all([1, 2, 3, 4].map(async (n) => ({ n, found: await find(n), kept: await findVolume(n) })));
+  return all.filter(({ found, kept }) => found || kept).map(({ n, found }) => ({ n, running: !!found?.State?.Running }));
 }
 
 async function create(n, bearer) {
-  if (await find(n)) return false;
+  if ((await find(n)) || (await findVolume(n))) return false;
   const memory = 2560 * 1024 * 1024;
-  await must(docker('POST', '/volumes/create', { Name: volume(n) }));
+  await must(docker('POST', '/volumes/create', { Name: volume(n), Labels: { 'com.zengineering.app': 'imt-claude' } }));
   try {
     await must(docker('POST', '/containers/create?name=' + name(n), {
       Image: image,
@@ -88,8 +97,10 @@ async function create(n, bearer) {
 }
 
 async function remove(n) {
-  if (await find(n)) await must(docker('DELETE', `/containers/${name(n)}?force=true`), [404]);
-  await must(docker('DELETE', '/volumes/' + volume(n)), [404]);
+  const found = await find(n), kept = await findVolume(n);
+  if (found) await must(docker('DELETE', `/containers/${name(n)}?force=true`), [404]);
+  else if (kept && !kept.ours) throw Error(volume(n) + ' was not made here, so it is left alone');
+  if (kept) await must(docker('DELETE', '/volumes/' + volume(n)), [404]);
 }
 
 const send = (res, status, body) =>

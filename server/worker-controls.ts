@@ -43,6 +43,7 @@ export function forgetWorker(db: DB, worker: string) {
 const usual: Record<string, number> = { agy: 6 };
 export const workerLimit = (worker: string, reported: number) =>
   Math.min(workerControl(worker).limit ?? usual[worker] ?? 8, reported);
+/** Paused by itself, or with all the others. */
 export const workerPaused = (worker: string) => controls.all || !!workerControl(worker).paused;
 /** Bulk checks this worker may run at once now, given what it reports. */
 export const allowedSlots = (worker: string, reported: number) =>

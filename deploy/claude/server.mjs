@@ -67,7 +67,9 @@ function startLogin() {
   });
 }
 function finishLogin(code) {
+  // Each link takes one code, so two people cannot both be told that theirs worked.
   const child = login;
+  login = undefined;
   if (!child) return Promise.resolve(false);
   return new Promise((resolve) => {
     const timer = setTimeout(() => child.kill(), 30_000);

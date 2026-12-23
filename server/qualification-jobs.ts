@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
-  agyBridge, claudeContainers, codexBridge, containerUrl, maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
+  agyBridge, claudeContainers, codexBridge, containerUrl, maxClaudeContainers, ownComputer, type BridgeRoute,
 } from './funding';
 import { canSwitchBridge } from './agy';
 import {
-  bridgeSlots, bulkSlots, claudeCapacity, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
+  bridgeSlots, bulkSlots, claudeCapacity, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots,
 } from './bridge-slots';
-import { countResult, workerName } from './worker-controls';
+import { countResult, workerName, workerPaused } from './worker-controls';
 import { ProviderBusy } from './provider-retry';
 import {
   AiUnavailable,
@@ -289,8 +289,10 @@ export function createQualificationJobs(deps: {
   // One record for each Claude account, shared by its workers: a failed sign-in or limit affects
   // them all, and says nothing about the other accounts.
   const records = new Map<string, { failures: number; until: number; busySince: number; token: string }>();
-  /** Claude slots in use by any project's job, for as long as a company check takes. */
-  const claudeTaken = new Set<string>();
+  /** Checks each Claude account has from any project's job, for as long as a check takes. */
+  const claudeTaken = new Map<string, number>();
+  const claudeRoom = (key: string) =>
+    (claudeTaken.get(key) ?? 0) < claudeSlots(key) && Date.now() >= recordOf(key).until;
   function recordOf(key: string) {
     let record = records.get(key);
     if (!record) records.set(key, (record = { failures: 0, until: 0, busySince: 0, token: '' }));
@@ -933,8 +935,10 @@ export function createQualificationJobs(deps: {
     if (worker === 'agy' || worker === 'codex') {
       const taken = new Set(db.prepare(`SELECT worker FROM qualification_job_items
         WHERE worker NOT IN ('serial','claude')`).pluck().all());
-      name = laneNames(worker).slice(0, bulkSlots(worker))
-        .find((lane) => !taken.has(lane));
+      // Count them: after a Manager lowers the number, checks above it finish first.
+      const lanes = laneNames(worker), busy = lanes.filter((lane) => taken.has(lane)).length;
+      if (busy < bulkSlots(worker)) name = lanes.find((lane) => !taken.has(lane));
+      else name = undefined;
       if (!name) return 'wait';
     }
     const item = db.prepare(`
@@ -985,6 +989,10 @@ export function createQualificationJobs(deps: {
     const parallel =
       job.total > 1 && agy && codex && agy.origin !== codex.origin &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
+    // With one bridge a job takes its companies one by one, and a pause still holds it.
+    const only = agy && codex ? null : agy ? 'agy' : codex ? 'codex' : null;
+    if (job.total > 1 && only && workerPaused(only) &&
+      dispatchContext(db, projectId, 'qualification').funding === 'agy') return 'wait';
     if (parallel && !last && !claudeSlotsReady()) {
       await learnClaudeSlots();
       if (!db.open) return 'finished';
@@ -995,16 +1003,12 @@ export function createQualificationJobs(deps: {
       ? Array.from({ length: 2 * maxBridgeSlots }, (_, i) => (i % 2 ? 'codex' : 'agy'))
       : ['serial'];
     const lanes: Partial<Record<Worker, Lane>> = { agy: { busySince: 0 }, codex: { busySince: 0 } };
-    // Claude accounts may connect or drop out during a job, so their workers are always present
-    // and wait while they are away.
-    const extra: { key: string; index: number }[] = [];
-    if (parallel) {
-      for (let index = 0; index < maxClaudeWorkers; index++) extra.push({ key: ownComputer, index });
-      // A container added while the job runs starts helping without a new job.
-      const containers = Array.from({ length: maxClaudeContainers }, (_, i) => containerUrl(i + 1));
-      for (const key of new Set([...containers, ...claudeContainers().map((helper) => helper.key)]))
-        for (let index = 0; index < maxContainerSlots; index++) extra.push({ key, index });
-    }
+    // Claude accounts may connect, drop out or be added during a job, so each is looked at until the end.
+    const helpers = parallel ? new Set([
+      ownComputer,
+      ...Array.from({ length: maxClaudeContainers }, (_, i) => containerUrl(i + 1)),
+      ...claudeContainers().map((helper) => helper.key),
+    ]) : [];
     const active = new Map<Claim, JobToken>();
     let stopping = false;
     let wait = false;
@@ -1095,30 +1099,41 @@ export function createQualificationJobs(deps: {
     const unclaimed = () => db.open && !!db.prepare(`SELECT 1 FROM qualification_job_items
       WHERE project_id=? AND job_id=? AND status='PENDING' AND claim_id IS NULL LIMIT 1`)
       .get(projectId, job.id);
-    const assist = async ({ key, index }: { key: string; index: number }) => {
-      while (!stopping && unclaimed()) {
-        const current = jobById(job.id);
-        if (!current || haltReason(current) || qualificationStopReason(db, projectId)) return;
-        const slot = key + '#' + index;
-        const usable = () =>
-          index < claudeSlots(key) && !claudeTaken.has(slot) && Date.now() >= recordOf(key).until;
-        if (usable()) {
-          claudeTaken.add(slot);
+    /** Keeps one Claude account busy: starts a check in every free slot, and looks again now and then. */
+    const assist = async (key: string) => {
+      const going = new Set<Promise<void>>();
+      const fill = async () => {
+        while (!stopping && unclaimed() && claudeRoom(key)) {
+          claudeTaken.set(key, (claudeTaken.get(key) ?? 0) + 1);
           let step;
           try {
             step = await run('claude', key);
           } finally {
-            claudeTaken.delete(slot);
+            claudeTaken.set(key, claudeTaken.get(key)! - 1);
           }
-          if (!step) continue;
+          if (step) return;
         }
-        // Nobody is working on this job now: end the pass, so its state is reviewed and agy and
-        // Codex can take what was given back.
-        if (!others && !active.size && !usable()) {
-          wait = true;
-          return;
+      };
+      try {
+        while (!stopping && unclaimed()) {
+          const current = jobById(job.id);
+          if (!current || haltReason(current) || qualificationStopReason(db, projectId)) return;
+          let started = false;
+          while (claudeRoom(key)) {
+            started = true;
+            const check = fill().finally(() => going.delete(check));
+            going.add(check);
+          }
+          // Nobody is working on this job now: end the pass, so its state is reviewed and agy and
+          // Codex can take what was given back.
+          if (!started && !others && !active.size) {
+            wait = true;
+            return;
+          }
+          await rest(deps.workerPollMs ?? RETRY_MS);
         }
-        await rest(deps.workerPollMs ?? RETRY_MS);
+      } finally {
+        await Promise.all(going);
       }
     };
 
@@ -1138,7 +1153,7 @@ export function createQualificationJobs(deps: {
     const watch = watchForHalt(job.id);
     const workDone = Promise.all([
       ...workers.map(work),
-      ...extra.map(assist),
+      ...[...helpers].map(assist),
     ]).then(() => '');
     let reason = '';
     try {
@@ -1436,7 +1451,7 @@ export function createQualificationJobs(deps: {
     const add = (worker: string) => { active[worker] = (active[worker] ?? 0) + 1; };
     for (const lane of db.prepare(`SELECT worker FROM qualification_job_items
       WHERE worker NOT IN ('serial','claude')`).pluck().all() as string[]) add(lane.split(':')[0]);
-    for (const slot of claudeTaken) add(workerName(slot.slice(0, slot.lastIndexOf('#'))));
+    for (const [key, running] of claudeTaken) if (running) active[workerName(key)] = running;
     const waiting = count(`SELECT COUNT(*) n FROM qualification_job_items i
       JOIN qualification_jobs j ON j.id=i.job_id
       WHERE j.status='RUNNING' AND i.status='PENDING' AND i.claim_id IS NULL`);

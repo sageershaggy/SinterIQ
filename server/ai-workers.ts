@@ -1,6 +1,6 @@
 import type { Express, Request, RequestHandler } from 'express';
-import { randomBytes } from 'node:crypto';
-import { chmodSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { View, Worker } from '../shared/ai-workers';
@@ -71,9 +71,14 @@ function saveContainers(change: (list: { url?: unknown }[]) => object[]) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
   const next = file + '.' + randomBytes(6).toString('hex');
-  writeFileSync(next, JSON.stringify(change(list)), { mode: 0o600, flag: 'wx' });
-  chmodSync(next, 0o600);
-  renameSync(next, file);
+  try {
+    writeFileSync(next, JSON.stringify(change(list)), { mode: 0o600, flag: 'wx' });
+    chmodSync(next, 0o600);
+    renameSync(next, file);
+  } finally {
+    // It holds the tokens: never leave it behind when a step fails.
+    rmSync(next, { force: true });
+  }
 }
 
 const linkHosts = ['claude.ai', 'claude.com', 'anthropic.com'];
@@ -100,6 +105,11 @@ export function installAiWorkers(
 
   const container = (key: string) =>
     claudeContainers().find((helper) => workerName(helper.key) === key) ?? null;
+  /** Tells a worker from an earlier one with the same number, without showing its token. */
+  const idOf = (key: string) => {
+    const token = container(key)?.route.token;
+    return token ? key + '-' + createHash('sha256').update(token).digest('hex').slice(0, 12) : key;
+  };
   const numberOf = (key: string) => Number(/^claude-([1-4])$/.exec(key)?.[1]) || 0;
 
   async function workers(): Promise<Worker[]> {
@@ -115,7 +125,7 @@ export function installAiWorkers(
         : paused ? (running ? 'finishing' : 'paused')
           : problem ?? (running ? 'working' : 'ready');
       return {
-        key, name, kind, state, paused, active: running, limit: workerLimit(key, max), max,
+        key, id: idOf(key), name, kind, state, paused: !!workerControl(key).paused, active: running, limit: workerLimit(key, max), max,
         done_today: today.get(key)?.done ?? 0, failed_today: today.get(key)?.failed ?? 0,
         sign_in_ends: typeof ends === 'string' ? ends : null,
         can_sign_in: kind === 'container' && problem !== 'offline' && !workerControl(key).removing,
@@ -255,17 +265,17 @@ export function installAiWorkers(
       if (!n) throw new HttpError(409, 'You have the most Claude workers this server allows.');
       recheckAdminWrite(db, req);
       const token = randomBytes(32).toString('hex'), key = 'claude-' + n, url = containerUrl(n);
-      const created = await call(helper, 'POST', '/workers/' + n, 90_000, { token });
-      try {
-        if (created?.status !== 201) throw new HttpError(502, 'The server could not create the worker. Try again in a minute.');
-        recheckAdminWrite(db, req);
-        saveContainers((list) => [...list.filter((entry) => entry?.url !== url), { url, token }]);
-      } catch (error) {
-        // Never leave a container behind that the page does not show.
-        if (created?.status !== 409) await call(helper, 'DELETE', '/workers/' + n, 90_000);
-        throw error;
-      }
+      // Listed first: if IMT stops halfway, the page still shows the worker and can delete it.
       forgetWorker(db, key);
+      saveContainers((list) => [...list.filter((entry) => entry?.url !== url), { url, token }]);
+      const created = await call(helper, 'POST', '/workers/' + n, 90_000, { token });
+      if (created?.status !== 201) {
+        // Without a clear answer the container may exist. It stays listed unless it is surely gone.
+        const gone = created?.status === 409 ||
+          (await call(helper, 'DELETE', '/workers/' + n, 90_000))?.status === 200;
+        if (gone) saveContainers((list) => list.filter((entry) => entry?.url !== url));
+        throw new HttpError(502, 'The server could not create the worker. Try again in a minute.');
+      }
       note(req, 'added', 'Added AI worker ' + key + '.');
       const route: BridgeRoute = { origin: url, token, engine: 'claude' };
       for (let tries = 0; tries < 20 && !(await health(route)); tries++)
@@ -298,8 +308,10 @@ export function installAiWorkers(
   });
   app.delete('/api/ai-workers/:key', async (req, res) => {
     const key = String(req.params.key);
-    z.object({ confirm: z.literal(key) }).strict().parse(req.body);
+    const { confirm } = z.object({ confirm: z.string().max(100) }).strict().parse(req.body);
     const worker = await known(key);
+    if (confirm !== worker.id || confirm !== idOf(key))
+      throw new HttpError(409, 'This is a different worker now. Refresh the page and look again.');
     if (!worker.can_delete) throw new HttpError(409, 'This AI worker cannot be deleted here.');
     recheckAdminWrite(db, req);
     setWorkerControl(db, key, { paused: true, removing: true });

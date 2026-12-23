@@ -9,6 +9,8 @@ export interface View {
 
 export interface Worker {
   key: string;
+  /** Changes when a worker is deleted and its number is used again. */
+  id: string;
   name: string;
   kind: 'agy' | 'codex' | 'computer' | 'container';
   state:
@@ -20,6 +22,7 @@ export interface Worker {
     | 'limited'
     | 'offline'
     | 'removing';
+  /** Paused by itself. While all workers are paused, only `state` says so. */
   paused: boolean;
   active: number;
   limit: number;

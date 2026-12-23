@@ -51,12 +51,12 @@ const judgement = {
   exclusions: [], gaps: [], next_steps: [],
 };
 type View = { all_paused: boolean; waiting: number; can_add: boolean; add_note: string; added?: string;
-  workers: { key: string; state: string; active: number; limit: number; max: number; done_today: number;
+  workers: { key: string; id: string; paused: boolean; state: string; active: number; limit: number; max: number; done_today: number;
     can_delete: boolean; sign_in_ends: string | null }[] };
 const one = (body: View, key: string) => body.workers.find((worker) => worker.key === key)!;
 
 /** An app whose bulk checks wait until they are let through. */
-async function setup(t: TestContext, count: number) {
+async function setup(t: TestContext, count: number, codex = true) {
   const open = setInterval(() => {}, 1000);
   t.after(() => clearInterval(open));
   const held: { key: string; release: () => void }[] = [];
@@ -73,7 +73,7 @@ async function setup(t: TestContext, count: number) {
   const env = {
     IMT_FUNDING_MODE: 'strict', IMT_INHOUSE_PROJECTS: uid, IMT_AGY_PROJECTS: uid,
     AGY_BRIDGE_URL: await server(t, () => [200, { slots: 3 }]), AGY_BRIDGE_TOKEN: 'a'.repeat(64),
-    CODEX_BRIDGE_URL: await server(t, () => [200, { slots: 1 }]), CODEX_BRIDGE_TOKEN: 'b'.repeat(64),
+    ...(codex && { CODEX_BRIDGE_URL: await server(t, () => [200, { slots: 1 }]), CODEX_BRIDGE_TOKEN: 'b'.repeat(64) }),
   };
   Object.assign(process.env, env);
   t.after(() => { for (const key of Object.keys(env)) delete process.env[key]; });
@@ -130,6 +130,7 @@ test('a Manager pauses, limits and resumes workers while a bulk job runs', async
   // Pausing all keeps the checks in progress and the job, and hands out nothing new.
   view = (await f.api('put', '/all', { paused: true }).expect(200)).body;
   assert.deepEqual([view.all_paused, one(view, key).state, one(view, 'agy').state], [true, 'finishing', 'paused']);
+  assert.deepEqual([one(view, key).paused, one(view, 'agy').paused], [false, true], 'its own setting is kept');
   for (const check of f.held.splice(0)) check.release();
   await until(() => (f.status() as { done: number }).done === 3, 'the checks in progress to finish');
   await pause(100);
@@ -140,12 +141,32 @@ test('a Manager pauses, limits and resumes workers while a bulk job runs', async
   view = (await f.api('put', '/all', { paused: false }).expect(200)).body;
   await until(() => f.held.length === 6, 'agy to join in');
   assert.equal(f.held.filter((check) => check.key === 'agy').length, 3);
+  // With a lower number, the first to finish does not start another while two still run.
+  await f.api('put', '/agy', { limit: 1 }).expect(200);
+  const agy = f.held.filter((check) => check.key === 'agy');
+  for (const check of agy.slice(0, 2)) check.release();
+  await until(() => (f.status() as { done: number }).done === 5, 'two agy checks');
+  await pause(100);
+  assert.equal(f.held.filter((check) => check.key === 'agy').length, 3, 'none started');
   let done = false;
   void running.then(() => { done = true; });
   await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
   assert.deepEqual(f.status(), { status: 'DONE', done: 12, failed: 0 });
   view = (await f.api('get').expect(200)).body;
   assert.equal(view.workers.reduce((sum, worker) => sum + worker.done_today, 0), 12);
+});
+
+test('a pause also holds a bulk job that has only one bridge', async (t) => {
+  dataDir(t);
+  const f = await setup(t, 2, false);
+  await f.api('put', '/all', { paused: true }).expect(200);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  assert.equal(f.held.length, 0);
+  await f.api('put', '/all', { paused: false }).expect(200);
+  let done = false;
+  void f.drain().then(() => { done = true; });
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0 });
 });
 
 test('settings survive a restart and an unreadable value pauses nothing', async (t) => {
@@ -167,13 +188,13 @@ test('a Claude worker is added, signed in and deleted after its checks finish', 
   data.containers();
   const made = new Map<number, string>();
   const asked: string[] = [];
-  let broken = false;
+  let broken = '';
   data.manager(await server(t, (req, body) => {
     asked.push(req.method + ' ' + req.url);
     assert.equal(req.headers.authorization, 'Bearer ' + '2'.repeat(64));
     const n = Number(req.url!.split('/')[2]);
     if (req.method === 'GET') return [200, { workers: [...made.keys()].map((n) => ({ n, running: true })) }];
-    if (broken) return [502, { error: 'docker_failed' }];
+    if (broken.includes(req.method!)) return [502, { error: 'docker_failed' }];
     if (req.method === 'POST') { made.set(n, JSON.parse(body).token); return [201, { n }]; }
     made.delete(n);
     return [200, { n }];
@@ -196,11 +217,18 @@ test('a Claude worker is added, signed in and deleted after its checks finish', 
   t.after(() => { globalThis.fetch = real; });
   const f = await setup(t, 0);
 
-  broken = true;
+  broken = 'POST';
   await f.api('post').expect(502);
   assert.deepEqual(asked.slice(-2), ['POST /workers/1', 'DELETE /workers/1'], 'nothing is left behind');
   assert.deepEqual(claudeContainers(), []);
-  broken = false;
+  // When nobody can say whether it exists, it stays on the page and can be deleted there.
+  broken = 'POST DELETE';
+  await f.api('post').expect(502);
+  assert.deepEqual(claudeContainers().map(({ key }) => key), [containerUrl(1)]);
+  broken = '';
+  const left = one((await f.api('get').expect(200)).body, 'claude-1');
+  await f.api('delete', '/claude-1', { confirm: left.id }).expect(200);
+  await until(() => !claudeContainers().length, 'the leftover to go');
 
   let view = (await f.api('post').expect(201)).body as View;
   assert.equal(view.added, 'claude-1');
@@ -220,9 +248,10 @@ test('a Claude worker is added, signed in and deleted after its checks finish', 
   assert.match(history, /Signed in AI worker claude-1/);
   assert.ok(!history.includes(secret) && !history.includes(made.get(1)!));
 
-  await f.api('delete', '/claude-1', { confirm: 'claude-2' }).expect(400);
+  await f.api('delete', '/claude-1').expect(400);
+  await f.api('delete', '/claude-1', { confirm: left.id }).expect(409); // An earlier worker with this number.
   await f.api('delete', '/agy', { confirm: 'agy' }).expect(409);
-  await f.api('delete', '/claude-1', { confirm: 'claude-1' }).expect(200);
+  await f.api('delete', '/claude-1', { confirm: one(view, 'claude-1').id }).expect(200);
   await until(() => !made.size && !claudeContainers().length, 'the container to go');
   view = (await f.api('get').expect(200)).body;
   assert.equal(one(view, 'claude-1'), undefined);
@@ -243,12 +272,17 @@ test('the worker manager only makes and removes its own four containers', async 
     ? '\\\\.\\pipe\\imt-workers-' + process.pid : path.join(os.tmpdir(), 'imt-workers-' + process.pid + '.sock');
   const calls: { method: string; url: string; body: any }[] = [];
   const existing = new Map<string, object>();
+  const volumes = new Map<string, Record<string, string>>();
   let label = 'imt-claude', failStart = false;
   const docker = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req.setEncoding('utf8')) text += chunk;
     const url = req.url!.replace('/v1.44', ''), body = text ? JSON.parse(text) : undefined;
     const reply = (status: number, data: object = {}) => res.writeHead(status).end(status === 204 ? '' : JSON.stringify(data));
+    if (req.method === 'GET' && url.startsWith('/volumes/')) {
+      const labels = volumes.get(url.slice(9));
+      return labels ? reply(200, { Labels: labels }) : reply(404);
+    }
     if (req.method === 'GET') {
       const name = url.split('/')[2];
       return existing.has(name)
@@ -258,7 +292,8 @@ test('the worker manager only makes and removes its own four containers', async 
     calls.push({ method: req.method!, url, body });
     if (url.startsWith('/containers/create')) existing.set(url.split('name=')[1], body);
     if (url.endsWith('/start')) return failStart ? reply(500, { message: 'no' }) : reply(204);
-    if (req.method === 'DELETE') existing.delete(url.split('/')[2].split('?')[0]);
+    if (url === '/volumes/create') volumes.set(body.Name, body.Labels);
+    if (req.method === 'DELETE') (url.startsWith('/volumes/') ? volumes : existing).delete(url.split('/')[2].split('?')[0]);
     reply(req.method === 'DELETE' ? 204 : 201);
   });
   await new Promise<void>((done) => docker.listen(socket, done));
@@ -301,7 +336,16 @@ test('the worker manager only makes and removes its own four containers', async 
 
   failStart = true;
   assert.equal((await ask('POST', '/workers/2', bearer)).status, 502);
-  assert.equal(existing.size, 0, 'a failed start is cleaned up');
+  assert.equal(existing.size + volumes.size, 0, 'a failed start is cleaned up');
+
+  // A sign-in kept from before is never overwritten, nor deleted unless it is ours.
+  failStart = false;
+  calls.length = 0;
+  volumes.set('imt-claude-4-home', {});
+  assert.equal((await ask('POST', '/workers/4', bearer)).status, 409);
+  assert.equal((await ask('DELETE', '/workers/4')).status, 502);
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await ask('GET', '/workers')).body, { workers: [{ n: 4, running: false }] });
 });
 
 test('the container signs in through its own CLI and never logs the code', { skip: process.platform === 'win32' }, async (t) => {
@@ -336,7 +380,8 @@ read code
   assert.equal((await ask('/imt/login/code', { code: 'bad-code#state' })).status, 400);
   assert.equal((await ask('/imt/login/code', { code: 'good-code\nmore' })).status, 400);
   await ask('/imt/login', {});
-  assert.equal((await ask('/imt/login/code', { code: 'good-code#state' })).status, 200);
+  const both = await Promise.all([1, 2].map(() => ask('/imt/login/code', { code: 'good-code#state' })));
+  assert.deepEqual(both.map(({ status }) => status).sort(), [200, 400], 'one link takes one code');
   const health = await ask('/health');
   assert.deepEqual([health.body.auth, health.body.slots, health.body.sign_in_ends], ['signed_in', 8, '2027-01-20T00:00:00.000Z']);
   assert.ok(!JSON.stringify(health.body).includes('private-value'));
