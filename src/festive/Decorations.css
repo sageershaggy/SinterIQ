@@ -1,0 +1,355 @@
+@media print {
+  .festive-defs,
+  .festive-sky,
+  .festive-rail,
+  .festive-only-xmas,
+  .festive-wish,
+  .festive-scene,
+  .festive-lights,
+  .festive-trim,
+  .festive-man,
+  .festive-splats,
+  .festive-burst {
+    display: none !important;
+  }
+}
+@media screen {
+  .app-shell:has(.festive-sky) {
+    isolation: isolate;
+    --winter: linear-gradient(#7ea3bb, #a9c5d5 45%, #e3edf3);
+    --gold: #765117;
+  }
+  .app-shell:has(.festive-sky[data-season='christmas']) {
+    --winter: linear-gradient(#5f938f, #97bdb8 45%, #e0ece9);
+    --rail: #0b382e;
+    --rail-muted: #bbd4cb;
+    --deep: #103c32;
+    --deep-muted: #c1d7cc;
+    --signal: #f0bc53;
+    --fir: #2b6859;
+    --sky: #c9e4da;
+    --mist: #99c6b7;
+    --ridge: #6ca391;
+  }
+  [data-theme='dark'] .app-shell:has(.festive-sky[data-season='christmas']) {
+    --rail: #082c25;
+    --deep: #0c342b;
+    --fir: #236356;
+    --sky: #154038;
+    --mist: #26584f;
+    --ridge: #397668;
+  }
+  .app-shell:has(.festive-sky[data-season='year']) {
+    --winter: linear-gradient(#7088bd, #a3b4d9 45%, #e2e8f5);
+    --rail: #101e39;
+    --deep: #142543;
+    --rail-muted: #c4cde0;
+    --deep-muted: #c4cfe2;
+    --signal: #f0cb7f;
+    --action: #254e82;
+    --action-hover: #1b3d69;
+    --ground: #eef1f6;
+    --line: #d4dce6;
+    --ink: #15253e;
+    --sky: #e5eaf1;
+    --mist: #b4c4da;
+    --ridge: #516b90;
+  }
+  [data-theme='dark'] .app-shell:has(.festive-sky[data-season='year']) {
+    --rail: #09162d;
+    --deep: #0c1b35;
+    --panel: #172338;
+    --panel-2: #1e2d47;
+    --ground: #0f1a2d;
+    --line: #33435c;
+    --action: #f0cb7f;
+    --action-hover: #ffdb90;
+    --ink: #ebf1fc;
+    --muted: #a9b9d1;
+    --ink-2: #c2cee2;
+    --sky: #101e39;
+    --mist: #324969;
+    --ridge: #49658b;
+    --gold: #f1ce82;
+  }
+  .festive-defs {
+    position: absolute;
+  }
+  .festive-sky,
+  .festive-rail,
+  .festive-burst,
+  .festive-scene,
+  .festive-only-xmas,
+  .festive-lights,
+  .festive-trim,
+  .festive-splats {
+    pointer-events: none;
+  }
+  .festive-splats {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 100;
+  }
+  .festive-sky {
+    position: fixed;
+    inset: 0 0 0 var(--rail-w);
+    z-index: -1;
+    background: var(--winter);
+  }
+  [data-theme='dark'] .festive-sky {
+    background: var(--ground);
+  }
+  .festive-rail,
+  .festive-sky canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .festive-rail {
+    z-index: -1;
+  }
+  .festive-only-xmas {
+    margin-left: 8px;
+    flex: none;
+  }
+  .nav-collapsed .festive-only-xmas,
+  .nav-collapsed .sidebar .festive-man {
+    display: none;
+  }
+  .festive-trim,
+  .festive-lights {
+    display: block;
+    width: calc(100% + 32px);
+    margin: -16px -16px 12px;
+    height: 31px;
+  }
+  .festive-trim {
+    height: 10px;
+    margin-bottom: 6px;
+  }
+
+  /* Keep the regular reading surface behind every route, including headings,
+     toolbars, empty states and future pages. Today already has spaced opaque cards. */
+  .main-content:has(> .festive-sky):not(:has(> .today-page)) {
+    --reading-top: 8px;
+    background: linear-gradient(var(--ground) 0 0) center var(--reading-top) / calc(100% - 16px)
+      calc(100% - var(--reading-top) - 84px) no-repeat;
+  }
+  .main-content:has(> .festive-lights):not(:has(> .today-page)) {
+    --reading-top: 35px;
+  }
+  .main-content:has(> .festive-sky) > .crm-line,
+  .main-content:has(> .festive-sky) .today-page > :is(p, .ui-spinner, .scorecard-today-line) {
+    background: var(--panel);
+    padding: 9px 14px;
+    border-radius: 6px;
+  }
+  .main-content:has(> .festive-sky) .today-page > :is(.scorecard-today-line, .nba) {
+    margin-bottom: 0;
+  }
+  .today-page .ui-header:has(.festive-scene) {
+    position: relative;
+    padding-right: clamp(145px, 30%, 490px);
+  }
+  .festive-scene {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: 30%;
+    height: auto;
+    max-height: 100%;
+    border-radius: 0 5px 5px 0;
+  }
+  .festive-wish {
+    flex-basis: 100%;
+    font-size: 13px;
+    color: var(--action);
+    font-weight: 600;
+  }
+  .festive-sky[data-season='year'] ~ .today-page .festive-wish {
+    font: 600 15px var(--font-display);
+    color: var(--gold);
+  }
+  .festive-wish b {
+    font-size: 22px;
+  }
+  .festive-sky[data-season='year'] ~ .today-page .today-hero-band {
+    border-color: #cea959;
+  }
+  .festive-man {
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: end;
+    gap: 8px;
+    flex: none;
+    padding: 0 4px 10px;
+  }
+  .festive-man svg {
+    flex: none;
+  }
+  .festive-ghost {
+    opacity: 0.16;
+  }
+  .festive-man:hover svg {
+    transform: rotate(-3deg);
+  }
+  .festive-man.gone [data-part] {
+    visibility: hidden;
+  }
+  .festive-count {
+    margin: 0 0 6px;
+    font-size: 12px;
+    line-height: 1.35;
+    color: var(--rail-muted);
+  }
+  .festive-man b {
+    display: block;
+    color: white;
+    font-weight: 600;
+  }
+  .festive-man [data-part] {
+    transform-box: fill-box;
+    transform-origin: 50% 100%;
+    transform: scale(var(--grow, 0));
+    transition: transform 0.3s ease-out;
+  }
+  .festive-man.built svg {
+    animation: festive-hop 0.5s ease-out 2;
+  }
+  @keyframes festive-hop {
+    40% {
+      transform: translateY(-7px);
+    }
+  }
+  .festive-burst {
+    position: fixed;
+    margin: -42px;
+    width: 85px;
+    height: 85px;
+    opacity: 0;
+    color: #af7615;
+    z-index: 130;
+  }
+  [data-theme='dark'] .festive-burst {
+    color: #f7cc74;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .festive-sky:has(canvas[data-running]) ~ .festive-lights .festive-bulb {
+      animation-name: festive-glimmer;
+      animation-duration: 3.8s;
+      animation-iteration-count: infinite;
+    }
+    @keyframes festive-glimmer {
+      0%,
+      65%,
+      100% {
+        opacity: 0.53;
+      }
+      82% {
+        opacity: 1;
+      }
+    }
+    .festive-lights
+      ~ .today-page
+      :is(.today-day-cell, .today-flow-strip, [aria-labelledby='today-my-tasks-heading']),
+    .main-content:has(.festive-lights) > .stat-grid > * {
+      position: relative;
+    }
+    .main-content:has(.festive-lights):has(.festive-sky canvas)
+      :is(
+        .today-day-cell,
+        .today-flow-strip,
+        [aria-labelledby='today-my-tasks-heading'],
+        .stat-grid > *
+      )::after {
+      content: '';
+      position: absolute;
+      pointer-events: none;
+      background: url('./cap.svg') center / 100% 100% no-repeat;
+      width: 48%;
+      max-width: 220px;
+      height: 13px;
+      left: 5px;
+      top: -9px;
+      filter: drop-shadow(0 1px 1px #5387994a);
+    }
+    .main-content:has(.festive-lights):has(.festive-sky canvas)
+      :is(.today-day-cell:nth-child(even), [aria-labelledby='today-my-tasks-heading'])::after {
+      left: auto;
+      right: 6px;
+      transform: scaleX(-1);
+      width: 36%;
+    }
+  }
+  @media (max-height: 780px) {
+    .sidebar .festive-man {
+      padding-top: 4px;
+      border-top: 1px solid var(--rail-line);
+    }
+    .sidebar .festive-man svg {
+      width: 52px;
+      height: 58px;
+    }
+  }
+  @media (max-width: 900px) {
+    .festive-sky {
+      left: 0;
+    }
+    .sidebar .festive-man {
+      display: none;
+    }
+    .main-content > .festive-man {
+      position: fixed;
+      right: 14px;
+      bottom: 10px;
+      z-index: 3;
+      padding: 8px 12px 4px;
+      background: var(--rail);
+      border: 1px solid var(--rail-line);
+      border-radius: 10px;
+    }
+    .main-content > .festive-man svg {
+      width: 44px;
+      height: 49px;
+    }
+    .main-shell:has(.assistant-launcher:not([hidden])) .festive-man {
+      right: 86px;
+    }
+  }
+  @media (hover: none), (min-width: 901px) {
+    .main-content > .festive-man {
+      display: none;
+    }
+  }
+  @media (max-width: 680px) {
+    .today-page .ui-header:has(.festive-scene) {
+      padding-right: 10px;
+    }
+    .festive-scene {
+      width: 36%;
+      max-height: 52px;
+      top: 0;
+      bottom: auto;
+    }
+    .today-page .ui-header:has(.festive-scene) .ui-title > :is(h1, span) {
+      display: block;
+      padding-right: 40%;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .festive-sky canvas,
+    .festive-rail,
+    .festive-trim,
+    .festive-burst,
+    .festive-man {
+      display: none;
+    }
+  }
+}

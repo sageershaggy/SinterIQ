@@ -88,6 +88,7 @@ import {
 import { Notifications } from './Notifications';
 import { MyTasks, TaskDock } from './MyTasks';
 import { AccountMenu } from './AccountMenu';
+import { FestiveProvider, FestiveSlot } from './festive/Festive';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { ProjectBadge, ProjectColours } from './ProjectBadge';
 import { ProjectBranding } from './ProjectBranding';
@@ -737,6 +738,7 @@ export default function App({
     : accountContext;
   return (
     <ViewAsContext.Provider value={accountContext}>
+      <FestiveProvider key={user.id} account={user.id}>
       <div
         className={navCollapsed ? 'app-shell nav-collapsed' : 'app-shell'}
         style={activeProject?.brand_colour ? { '--project-colour': activeProject.brand_colour } as CSSProperties : undefined}
@@ -757,6 +759,7 @@ export default function App({
           onClick={() => navigate('today')}
         >
           <Brand key={identity?.logoVersion} compact product={product} logo={identity?.has_logo} />
+          <FestiveSlot place="tree" />
         </button>
 
         <div className="sidebar-scroll">
@@ -923,6 +926,7 @@ export default function App({
           )}
         </div>
 
+        <FestiveSlot place="sidebar" />
         <div className="sidebar-account">
           <AccountMenu
             variant="sidebar"
@@ -993,6 +997,7 @@ export default function App({
           </TipButton>
           <div className="topbar-right">
             {activeProject && onProjectView && <ProjectAiHeaderBadge summary={projectAi} compact />}
+            <FestiveSlot place="menu" />
             {assistantContext && activeProject && (
               <TaskDock
                 key={activeProject.id + '-' + effectiveUser.id}
@@ -1021,6 +1026,7 @@ export default function App({
         <ViewAsContext.Provider value={projectContext}>
         <BriefLauncher value={archived ? null : assistant.launcher}>
         <main className="main-content" id="main-content">
+          <FestiveSlot place="sky" />
           <ViewAsBar />
           {onProjectView && activeProject?.uses_agy && !archived && (
             <AgyBanner key={activeProject.id + '-' + effectiveUser.id} projectId={activeProject.id} />
@@ -1672,6 +1678,7 @@ export default function App({
         />
       )}
       </div>
+      </FestiveProvider>
     </ViewAsContext.Provider>
   );
 }
