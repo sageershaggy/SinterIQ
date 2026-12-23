@@ -89,6 +89,11 @@ export function installTemplateLibrarySchema(db: DB) {
       ON email_snippets(project_id, id DESC);
   `);
 
+  // The instruction AI follows each time the template is opened for a company.
+  for (const table of ['project_email_templates', 'email_template_revisions'])
+    if (!hasColumn(db, table, 'ai_prompt'))
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ai_prompt TEXT NOT NULL DEFAULT ''`);
+
   // Backfill revision 1 for any existing project_email_templates row lacking a revision snapshot.
   db.exec(`
     INSERT OR IGNORE INTO email_template_revisions

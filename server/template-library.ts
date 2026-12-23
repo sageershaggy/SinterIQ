@@ -6,6 +6,7 @@ import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
 import { redactContact } from './contact-privacy';
 import { currentStage } from './stages';
+import { dnaFieldLabels } from './dna-fields';
 import { applyMerge, blocksSchema, mergeContext, mergeFields } from './email-blocks';
 import { renderHtmlEmail } from './email-html';
 import { imageLoader } from './email-files';
@@ -54,6 +55,7 @@ const templateInputSchema = z
     purpose: z.enum(templatePurposes).optional(),
     category: z.enum(['outreach', 'follow_up', 'meeting', 'transactional']).optional(),
     service: text(120).optional().default(''),
+    ai_prompt: text(1000).optional().default(''),
     description: text(300).optional().default(''),
     subject: requiredText(200),
     preview_text: text(200).optional().default(''),
@@ -95,6 +97,7 @@ interface RawTemplateRow {
   brand_name: string | null;
   purpose: string;
   service: string;
+  ai_prompt: string;
   owner_id: number | null;
   owner_name: string | null;
   status: string;
@@ -169,6 +172,7 @@ function serializeTemplate(row: RawTemplateRow, project: Project): LibraryTempla
     brand_id: row.brand_id ?? null,
     brand_name: row.brand_name ?? '',
     service: row.service ?? '',
+    ai_prompt: row.ai_prompt ?? '',
     description: row.description ?? '',
     subject: row.subject,
     preview_text: row.preview_text ?? '',
@@ -271,6 +275,7 @@ export function installTemplateLibrary(
         ...evaluateFirstEmailGuard(project, s.subject, s.html),
       }));
 
+      const questions = dnaFieldLabels(db, project.id);
       if (legacy) {
         res.json({
           templates: [
@@ -278,14 +283,16 @@ export function installTemplateLibrary(
             ...starters,
           ],
           categories: templateCategories,
-          merge_fields: mergeFields,
+          merge_fields: [...mergeFields, ...Object.keys(questions)],
+          dna_questions: questions,
         });
         return;
       }
       res.json({
         templates,
         starters,
-        merge_fields: mergeFields,
+        merge_fields: [...mergeFields, ...Object.keys(questions)],
+        dna_questions: questions,
       });
     },
   );
@@ -310,7 +317,7 @@ export function installTemplateLibrary(
     const rows = db
       .prepare(
         `SELECT r.id, r.project_id, r.template_id, r.revision, r.name, r.brand_id,
-                COALESCE(b.name, '') AS brand_name, r.purpose, r.service, r.subject,
+                COALESCE(b.name, '') AS brand_name, r.purpose, r.service, r.ai_prompt, r.subject,
                 r.preview_text, r.html, r.status, r.availability,
                 r.saved_by_id, r.saved_by, r.saved_at
          FROM email_template_revisions r
@@ -458,8 +465,8 @@ export function installTemplateLibrary(
               `INSERT INTO project_email_templates
               (project_id, name, category, description, subject, preview_text, blocks_json, html,
                brand_id, purpose, service, owner_id, status, revision, availability,
-               created_by, created_at, updated_at)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'DRAFT',1,?,?,?,?)`,
+               created_by, created_at, updated_at, ai_prompt)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'DRAFT',1,?,?,?,?,?)`,
             )
             .run(
               project.id,
@@ -478,13 +485,14 @@ export function installTemplateLibrary(
               req.user.name,
               stamp,
               stamp,
+              input.ai_prompt,
             ).lastInsertRowid,
         );
         db.prepare(
           `INSERT INTO email_template_revisions
           (project_id, template_id, revision, name, brand_id, purpose, service, subject,
-           preview_text, html, blocks_json, status, availability, saved_by_id, saved_by, saved_at)
-         VALUES (?,?,1,?,?,?,?,?,?,?,?,'DRAFT',?,?,?,?)`,
+           preview_text, html, blocks_json, status, availability, saved_by_id, saved_by, saved_at, ai_prompt)
+         VALUES (?,?,1,?,?,?,?,?,?,?,?,'DRAFT',?,?,?,?,?)`,
         ).run(
           project.id,
           id,
@@ -500,6 +508,7 @@ export function installTemplateLibrary(
           req.user.id,
           req.user.name,
           stamp,
+          input.ai_prompt,
         );
         audit(db, project.id, req.user.name, 'email.template_created', input.name);
         return readTemplate(project, id);
@@ -554,7 +563,7 @@ export function installTemplateLibrary(
       db.prepare(
         `UPDATE project_email_templates
          SET name=?, category=?, description=?, subject=?, preview_text=?, blocks_json=?, html=?,
-             brand_id=?, purpose=?, service=?, revision=?, availability=?, updated_at=?
+             brand_id=?, purpose=?, service=?, revision=?, availability=?, updated_at=?, ai_prompt=?
          WHERE id=? AND project_id=?`,
       ).run(
         input.name,
@@ -570,6 +579,7 @@ export function installTemplateLibrary(
         nextRevision,
         input.availability,
         stamp,
+        input.ai_prompt,
         existing.id,
         project.id,
       );
@@ -578,8 +588,8 @@ export function installTemplateLibrary(
         db.prepare(
           `INSERT INTO email_template_revisions
             (project_id, template_id, revision, name, brand_id, purpose, service, subject,
-             preview_text, html, blocks_json, status, availability, saved_by_id, saved_by, saved_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,'APPROVED',?,?,?,?)`,
+             preview_text, html, blocks_json, status, availability, saved_by_id, saved_by, saved_at, ai_prompt)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,'APPROVED',?,?,?,?,?)`,
         ).run(
           project.id,
           existing.id,
@@ -596,12 +606,13 @@ export function installTemplateLibrary(
           req.user.id,
           req.user.name,
           stamp,
+          input.ai_prompt,
         );
       } else {
         db.prepare(
           `UPDATE email_template_revisions
            SET name=?, brand_id=?, purpose=?, service=?, subject=?, preview_text=?, html=?,
-               blocks_json=?, availability=?, saved_by_id=?, saved_by=?, saved_at=?
+               blocks_json=?, availability=?, saved_by_id=?, saved_by=?, saved_at=?, ai_prompt=?
            WHERE project_id=? AND template_id=? AND revision=?`,
         ).run(
           input.name,
@@ -616,6 +627,7 @@ export function installTemplateLibrary(
           req.user.id,
           req.user.name,
           stamp,
+          input.ai_prompt,
           project.id,
           existing.id,
           nextRevision,

@@ -157,7 +157,7 @@ export function fileIdFromSrc(src: string, projectId?: number) {
 export function safeLink(value: string | undefined) {
   const href = (value || '').trim();
   if (!href || href.length > 2000 || /[\s<>"]/.test(href.replace(/\{\{[^}]*\}\}/g, ''))) return;
-  if (/^mailto:(?:[^@\s]{1,200}@[^@\s]{1,200}|\{\{\s*[a-z_]{1,40}\s*\}\})$/i.test(href))
+  if (/^mailto:(?:[^@\s]{1,200}@[^@\s]{1,200}|\{\{\s*[a-z0-9_]{1,40}\s*\}\})$/i.test(href))
     return href;
   if (!/^https?:\/\//i.test(href)) return;
   try {
@@ -460,7 +460,7 @@ export function fileIds(nodes: EmailNode[], projectId?: number): number[] {
 export function mergeFieldsIn(...values: string[]) {
   const found = new Set<string>();
   for (const value of values)
-    for (const match of value.matchAll(/\{\{\s*([a-z_]{1,40})(?:\|[^}]{0,80})?\s*\}\}/gi))
+    for (const match of value.matchAll(/\{\{\s*([a-z0-9_]{1,40})(?:\|[^}]{0,80})?\s*\}\}/gi))
       found.add(match[1].toLowerCase());
   return [...found];
 }

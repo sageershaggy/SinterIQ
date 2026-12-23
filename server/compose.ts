@@ -35,8 +35,11 @@ import {
   fillWordedFields,
   mergeCheckPrompt,
   mergeCheckSchema,
+  safeTemplateLine,
+  templatePrompt,
 } from './merge-check';
-import { isWorded } from '../shared/merge-fields';
+import { describeField, isWorded } from '../shared/merge-fields';
+import { dnaFieldLabels, dnaFieldValues } from './dna-fields';
 import { starterTemplates, templateCategories } from './email-templates';
 import { assertAddress, draftFor, getProjectMailSettings, renderEmail } from './email';
 import { leadEffectiveBrandId, readBrandName } from './brands';
@@ -75,6 +78,7 @@ import {
   sanitizeEmailHtml,
   serializeEmailHtml,
   type EmailNode,
+  escapeHtml,
 } from '../shared/email-html';
 import type { EmailDraftDocument } from '../shared/email';
 import { emailRecipient, pickedContact } from './email-recipient';
@@ -107,13 +111,21 @@ const sendSchema = z
   })
   .strict();
 const improveSchema = z
-  .object({ subject: text(200).default(''), html: z.string().max(maxEmailHtml) })
+  .object({
+    subject: text(200).default(''),
+    html: z.string().max(maxEmailHtml),
+    /** The author's own prompt, or the one saved with the template. */
+    instruction: text(1000).default(''),
+    service: text(120).default(''),
+  })
   .strict();
 const mergeCheckInput = z
   .object({
     subject: text(200).default(''),
     preview_text: text(200).default(''),
     html: z.string().max(maxEmailHtml),
+    /** The service this email offers. It decides which part of a DNA answer matters. */
+    service: text(120).default(''),
   })
   .strict();
 // A draft written by AI states the facts itself, so it only needs the fields that hold a name or link.
@@ -126,6 +138,7 @@ const draftAiSchema = z
     template_id: z.string().trim().max(80).default(''),
     template_revision: z.number().int().positive().optional(),
     angle: z.enum(['intro', 'follow_up', 'meeting', 'weak_website']).default('intro'),
+    service: text(120).default(''),
   })
   .strict();
 const batchDraftAiSchema = z
@@ -163,6 +176,7 @@ const buildDraftAiPrompt = (firstEmail: boolean) =>
     'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
     'Rules: if a base_template is provided, keep its purpose and any offer it makes, but rewrite it to follow the structure below, tailored to this company using verified facts in profile, company, project, qualification, site_health_findings, signal, sender_proof and booking_link.',
     'If no base_template is provided, write for the requested angle (intro, follow_up, meeting, or weak_website).',
+    serviceRule,
     'If custom_instruction is supplied, follow it as long as it does not break the rules on facts.',
     outreachCraft,
     humanVoice,
@@ -187,13 +201,22 @@ const suggestionSchema = z.object({
   html: z.string().min(1).max(maxEmailHtml),
   notes: text(600).default(''),
 });
-const buildImprovePrompt = (firstEmail: boolean) =>
+const serviceRule =
+  'service is the one service this email offers. Use only the research that matters for it, and name no other service.';
+const buildImprovePrompt = (firstEmail: boolean, own = false) =>
   [
     'You edit short business outreach emails. Improve the draft so it is more likely to get a reply,',
     'grounding it in the verified research evidence supplied alongside the draft.',
     'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
     'Keep what the author is offering and asking for; restructure and tighten the wording around it.',
     outreachCraft,
+    ...(own
+      ? [
+          'instruction is how the author wants this email changed. Follow it, and let it win over the advice on how to write, but never over the rules on facts, merge fields, links and first emails.',
+          'research holds what our team found about this company, question by question. Use what the instruction and the service need. Turn a criticism into a polite observation.',
+        ]
+      : []),
+    serviceRule,
     humanVoice,
     'Rules: keep every merge field such as {{company}} exactly as written and never invent new ones.',
     ...(firstEmail
@@ -211,6 +234,30 @@ const buildImprovePrompt = (firstEmail: boolean) =>
     'Do not add a signature, a sender name or an unsubscribe line; those are added when it is sent.',
     '"notes" is one or two sentences on what you changed.',
   ].join(' ');
+// Longest first, so a full name is not left half replaced.
+const templateNames = [
+  'contact_email',
+  'contact_name',
+  'contact_first_name',
+  'company',
+  'company_short',
+] as const;
+const templateDetails = mergeFields.filter(
+  (field) => isWorded(field) && !['signal_date', 'signal_source'].includes(field),
+);
+/** Replaces whole words only, and never inside a tag, a link or a field. */
+function swapWords(html: string, words: string, field: string) {
+  const escaped = words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return html
+    .split(/(<[^>]*>|\{\{[^}]*\}\})/)
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part.replace(new RegExp('(?<![\\p{L}\\p{N}])' + escaped + '(?![\\p{L}\\p{N}])', 'gu'), () => field),
+    )
+    .join('');
+}
+const offered = (service: string) => (service ? { service, best_service: service } : {});
 function draftTemplate(db: DB, projectId: number, user: User, id: string, revision?: number) {
   if (!id && !revision) return {};
   const approved = id.startsWith('project:')
@@ -457,6 +504,8 @@ export function installCompose(
       }),
       to: lead.contact_email,
       merge_values: mergeContext(db, lead, offerMailbox?.from_name || req.user.name),
+      services: (project.rubric?.categories ?? []).map((category) => category.name),
+      best_service: qual.best_service,
       saved,
       ai_unapproved: saved.ai_unapproved,
       ai_approved_at: saved.ai_approved_at,
@@ -998,7 +1047,15 @@ export function installCompose(
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     assertStageOpen(db, project.id, lead.id);
     const input = improveSchema.parse(req.body);
-    const nodes = parseEmailHtml(input.html, { projectId: project.id });
+    // A prompt works on real words, so the fields that hold them are filled in first.
+    const filled = input.instruction
+      ? fillWordedFields(
+          { ...input, preview_text: '' },
+          mergeContext(db, lead, req.user.name),
+          project.id,
+        ).result()
+      : input;
+    const nodes = parseEmailHtml(filled.html, { projectId: project.id });
     if (!emailText(nodes).trim())
       throw new HttpError(400, 'Write a first version; the AI improves what is already there.');
     const evidence = leadEmailEvidence(db, project, lead);
@@ -1014,14 +1071,19 @@ export function installCompose(
       actor: req.user.name,
     })(
       projectConfig(db, secrets, 'writing', project.id, 'writing'),
-      buildImprovePrompt(firstEmail),
+      buildImprovePrompt(firstEmail, Boolean(input.instruction)),
       screenDraftInput(
         {
-          subject: input.subject,
+          ...(input.instruction && {
+            instruction: input.instruction,
+            research: dnaResearch(project.id, lead.id),
+          }),
+          subject: filled.subject,
           html: emailText(nodes),
           first_email: firstEmail,
           brand_voice_kit: providerKit(voiceKit),
           ...evidence,
+          ...offered(input.service),
           merge_fields: mergeFields,
         },
         providerPrivacy(db, lead),
@@ -1097,6 +1159,8 @@ export function installCompose(
             email: emailText(parseEmailHtml(work.result().html, { projectId: project.id })),
             lines: work.lines.map(({ id, html }) => ({ id, html })),
             filled: work.filled,
+            research: work.research,
+            ...(input.service && { service: input.service }),
           },
           providerPrivacy(db, lead),
         ),
@@ -1120,6 +1184,65 @@ export function installCompose(
         ? failed + (kept === 1 ? 'One line keeps' : kept + ' lines keep') + ' the original wording. Read before you use it.'
         : '',
     });
+  });
+
+  /** The DNA answers with their questions, for AI that rewrites an email. */
+  function dnaResearch(projectId: number, leadId: number) {
+    const questions = dnaFieldLabels(db, projectId);
+    return Object.entries(dnaFieldValues(db, projectId, leadId))
+      .filter(([field, answer]) => questions[field] && answer)
+      .map(([field, answer]) => ({ question: questions[field], answer: answer.slice(0, 600) }));
+  }
+
+  /** Swaps this company's details for merge fields, so the email can be saved as a template. */
+  app.post(lead('/as-template'), aiLimit, async (req, res) => {
+    const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
+    const { service: _service, ...email } = mergeCheckInput.parse(req.body);
+    const context = mergeContext(db, lead, req.user.name);
+    // Names of people never leave IMT, so they become fields here.
+    const plain = (value: string, encode = (text: string) => text) =>
+      templateNames.reduce((out, name) => {
+        const known = encode(context[name].trim());
+        return known && known.length > 1 ? swapWords(out, known, '{{' + name + '}}') : out;
+      }, value);
+    const work = fillWordedFields(
+      { subject: plain(email.subject), preview_text: plain(email.preview_text), html: plain(email.html, escapeHtml) },
+      context,
+      project.id,
+      true,
+    );
+    if (!work.lines.length) throw new HttpError(400, 'Write the email first.');
+    const questions = dnaFieldLabels(db, project.id);
+    const fields = [...templateDetails, ...Object.keys(questions)]
+      .map((name) => ({
+        name,
+        meaning: describeField(name, questions)?.label ?? name,
+        value: (context[name as keyof typeof context] ?? '').slice(0, 600),
+      }))
+      .filter((item) => item.value);
+    const raw = await meteredGenerate(db, options.generate, {
+      op: 'writing',
+      feature: 'drafts',
+      task: 'writing',
+      projectId: project.id,
+      leadId: lead.id,
+      actor: req.user.name,
+    })(
+      projectConfig(db, secrets, 'writing', project.id, 'writing'),
+      templatePrompt,
+      screenDraftInput(
+        { lines: work.lines.map(({ id, html }) => ({ id, html })), fields },
+        providerPrivacy(db, lead),
+      ),
+      { op: 'writing', bridgeOp: 'reply', answerSchema: mergeCheckSchema },
+    );
+    assertStageOpen(db, project.id, lead.id);
+    const names = fields.map((item) => item.name);
+    const { kept, ...template } = applyCorrections(work, raw, project.id, (line, html) =>
+      safeTemplateLine(line.html, html, project.id, names),
+    );
+    res.json({ ...template, kept });
   });
 
   /**
@@ -1151,6 +1274,7 @@ export function installCompose(
           first_email: firstEmail,
           brand_voice_kit: providerKit(voiceKit),
           ...evidence,
+          ...offered(input.service),
           merge_fields: draftFields,
         },
         providerPrivacy(db, lead),

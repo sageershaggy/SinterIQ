@@ -51,6 +51,8 @@ export interface LibraryTemplate {
   brand_id: number | null;
   brand_name: string;
   service: string;
+  /** What AI should do with this template for each company. Empty when it is used as written. */
+  ai_prompt: string;
   description: string;
   subject: string;
   preview_text: string;
@@ -83,6 +85,7 @@ export interface TemplateRevision {
   brand_name: string;
   purpose: TemplatePurpose;
   service: string;
+  ai_prompt: string;
   subject: string;
   preview_text: string;
   html: string;

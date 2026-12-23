@@ -8,6 +8,8 @@ import { getProjectMailSettings } from './email';
 import { unfilledPlaceholders } from '../shared/first-email-guards';
 import { meetingLine } from './intro-video-sender';
 import { greeting, outwardText, shortCompanyName } from './outward-text';
+import { isDnaField } from '../shared/merge-fields';
+import { dnaFieldValues } from './dna-fields';
 
 export { unfilledPlaceholders };
 
@@ -99,7 +101,9 @@ export const mergeFields = [
   'meeting_line',
   'booking_link',
 ] as const;
-export type MergeContext = Record<(typeof mergeFields)[number], string>;
+export type MergeContext = Record<(typeof mergeFields)[number], string> & {
+  [dna: `dna_${string}`]: string;
+};
 
 export interface CurrentQualificationContext {
   current: boolean;
@@ -261,6 +265,7 @@ export function mergeContext(
     site_health_issue: qual.site_health_issue,
     meeting_line: meetingLine(db, lead.project_id, lead.country),
     booking_link: (mailbox?.booking_link || '').trim(),
+    ...dnaFieldValues(db, lead.project_id, lead.id),
   };
 }
 /**
@@ -272,10 +277,10 @@ export function mergeContext(
 export function applyMerge(value: string, context: MergeContext) {
   const missing = new Set<string>();
   const merged = value.replace(
-    /\{\{\s*([a-z_]{1,40})(?:\|([^}]{0,80}))?\s*\}\}/gi,
+    /\{\{\s*([a-z0-9_]{1,40})(?:\|([^}]{0,80}))?\s*\}\}/gi,
     (whole, rawKey: string, rawFallback?: string) => {
       const key = rawKey.toLowerCase() as (typeof mergeFields)[number];
-      if (!mergeFields.includes(key)) {
+      if (!mergeFields.includes(key) && !isDnaField(key)) {
         missing.add(rawKey);
         return whole;
       }

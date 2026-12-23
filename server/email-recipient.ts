@@ -2,6 +2,7 @@ import type { Lead } from '../shared/types';
 import type { DB } from './database';
 import { HttpError } from './validation';
 import { mergeContext } from './email-blocks';
+import { isDnaField } from '../shared/merge-fields';
 
 type Contact = { id: number; name: string; role: string };
 
@@ -23,7 +24,9 @@ function liveValues(db: DB, { id, project_id }: Pick<Lead, 'id' | 'project_id'>)
     | undefined;
   if (!lead) throw new HttpError(404, 'Lead not found in this project.');
   const values = mergeContext(db, lead, '');
+  const dna = Object.entries(values).filter(([field]) => isDnaField(field));
   return {
+    ...Object.fromEntries(dna),
     signal_title: values.signal_title,
     signal_source: values.signal_source,
     signal_date: values.signal_date,

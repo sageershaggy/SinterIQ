@@ -78,4 +78,20 @@ export const mergeFieldInfo: Record<string, MergeFieldInfo> = {
   },
   booking_link: { label: 'Your booking link', from: 'Project mailbox settings' },
 };
-export const isWorded = (field: string) => mergeFieldInfo[field]?.worded === true;
+/** DNA questions are set per project, so their fields are named after the question's key. */
+export const dnaField = (key: string) => 'dna_' + key.toLowerCase();
+export const isDnaField = (field: string) => /^dna_[a-z0-9_]{1,36}$/.test(field);
+export const isWorded = (field: string) =>
+  isDnaField(field) || mergeFieldInfo[field]?.worded === true;
+/** What a field is and where its value comes from. `questions` names this project's DNA fields. */
+export const describeField = (
+  field: string,
+  questions: Record<string, string> = {},
+): MergeFieldInfo | undefined =>
+  isDnaField(field)
+    ? {
+        label: 'DNA: ' + (questions[field] ?? field.slice(4).replace(/_/g, ' ')),
+        from: 'The latest DNA check. It was written for your team, so AI rewords it before you send',
+        worded: true,
+      }
+    : mergeFieldInfo[field];

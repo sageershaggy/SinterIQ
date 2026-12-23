@@ -62,7 +62,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,shortcut,title,body,owner_id,availability,created_by,created_at,updated_at',
   email_suppressions: 'recipient,reason,created_at,source,incoming_message_id',
   email_template_revisions:
-    'id,project_id,template_id,revision,name,brand_id,purpose,service,subject,preview_text,html,blocks_json,status,availability,saved_by_id,saved_by,saved_at',
+    'id,project_id,template_id,revision,name,brand_id,purpose,service,subject,preview_text,html,blocks_json,status,availability,saved_by_id,saved_by,saved_at,ai_prompt',
   extension_capture_events: 'id,account_id,project_id,signal_id,lead_id,outcome,created_at',
   funnel_enrollments:
     'id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause,contact_id,variant,mailbox_id,paused_at,paused_until,paused_by,pause_reason',
@@ -104,7 +104,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   notifications: 'id,account_id,project_id,lead_id,kind,title,created_at,read_at',
   outreach_events: 'id,project_id,lead_id,outcome,notes,created_by,created_at',
   project_email_templates:
-    'id,project_id,name,category,description,subject,preview_text,blocks_json,created_by,created_at,html,brand_id,purpose,service,owner_id,status,revision,availability,updated_at,approved_by,approved_at,retired_by,retired_at',
+    'id,project_id,name,category,description,subject,preview_text,blocks_json,created_by,created_at,html,brand_id,purpose,service,owner_id,status,revision,availability,updated_at,approved_by,approved_at,retired_by,retired_at,ai_prompt',
   project_members: 'project_id,account_id,assigned_by,assigned_at',
   project_notifications: 'id,account_id,project_id,kind,title,created_at,read_at',
   project_revenue_targets: 'project_id,month,currency,monthly_target,updated_by,updated_at',
