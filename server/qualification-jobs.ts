@@ -1351,8 +1351,11 @@ export function createQualificationJobs(deps: {
         for (;;) {
           const step = await run(worker, soloHelper);
           if (step !== 'wait' && !(step === 'pause' && parallel && job.bulk_run_id)) break;
-          const idle = !!job.bulk_run_id && !active.size;
-          // Others may be about to start, so an idle pass is looked at twice.
+          // Others may be about to start, so an idle pass is looked at twice. A Claude account that
+          // is taking a company, or has a free slot, is only between two of them.
+          const current = jobById(job.id) ?? job;
+          const idle = !!job.bulk_run_id && !active.size &&
+            ![...helpers].some((key) => localClaude.get(key) || room(key, current));
           if (idle && quiet) closing = true;
           if (!parallel || closing) {
             wait = true;
