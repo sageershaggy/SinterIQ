@@ -82,6 +82,21 @@ test('another company, a campaign or a nested publisher is never taken for the l
     assert.deepEqual((await chosen(html)).asked, [], html);
 });
 
+test('a sale in the menu corner or a shared common word does not beat the declared logo', async () => {
+  const declared = (name: string) =>
+    `<script type="application/ld+json">{"@type":"Organization","name":"${name}","logo":"/declared.png"}</script>`;
+  const asked: string[] = [];
+  const look = async (html: string, company: string) => {
+    asked.length = 0;
+    await collectBrand(html, 'https://acme.example/', async (url) => (asked.push(url), null), { company });
+    return asked[0];
+  };
+  const corner = '<header><a class="navbar-brand" href="/"><img src="/sale.png" alt="Acme summer sale"></a></header>';
+  assert.equal(await look(declared('Acme') + corner, 'Acme'), 'https://acme.example/declared.png');
+  assert.equal(await look(corner, 'Acme'), 'https://acme.example/sale.png');
+  assert.equal(await look(declared('The Other Group'), 'The Zenith Group'), undefined);
+  assert.equal(await look(declared('Zenith LLC'), 'The Zenith Group'), 'https://acme.example/declared.png');
+});
 test('a logo elsewhere on the page needs the name of the company or its domain', async () => {
   const body = '<main><img src="/files/acme-logo.png"></main>';
   assert.equal((await chosen(body)).url, 'https://acme.example/files/acme-logo.png');

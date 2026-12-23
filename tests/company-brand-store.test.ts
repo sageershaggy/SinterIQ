@@ -230,6 +230,15 @@ test('a new logo retires images of the old one, and a merge keeps removed logos'
   assert.equal(companyBrand(w.db, w.lead())?.logo_removed, true);
   assert.equal(w.db.prepare('SELECT COUNT(*) FROM company_brands').pluck().get(), 1);
 
+  // An image with a logo the merged company does not use can no longer be sent. One without a logo can.
+  const image = (logo: string) => w.db.prepare('UPDATE company_images SET superseded_at=NULL,company_logo=?').run(logo);
+  image('discarded');
+  mergeCompanyBrands(w.db, w.projectId, w.leadId, other, site);
+  assert.equal(live(), 0);
+  image('');
+  mergeCompanyBrands(w.db, w.projectId, w.leadId, other, site);
+  assert.equal(live(), 1);
+
   // The merge form can choose the other company's website: its details are the ones to keep.
   storeHome(w.db, w.projectId, other, html);
   await refreshCompanyBrand(w.db, w.projectId, other, get('#e63946'));
@@ -240,6 +249,28 @@ test('a new logo retires images of the old one, and a merge keeps removed logos'
   w.db.prepare("UPDATE company_brands SET website_key='old.example' WHERE lead_id=?").run(w.leadId);
   mergeCompanyBrands(w.db, w.projectId, w.leadId, other, site);
   assert.equal(w.db.prepare('SELECT lead_id FROM company_brands').pluck().get(), other);
+});
+
+test('the check that started last wins, on the newest page of the present website', async (t) => {
+  const w = await workspace(t, () => '');
+  storeHome(w.db, w.projectId, w.leadId, page('<img class="logo" src="/logo.png">'));
+  storeHome(w.db, w.projectId, w.leadId, page('<img class="logo" src="/logo.png">'), 'https://elsewhere.example/');
+  w.db.prepare('UPDATE dna_sources SET superseded_at=NULL WHERE lead_id=?').run(w.leadId);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const get = (fill: string, wait?: Promise<void>): BrandRequest => async (_url, kind) => {
+    await wait;
+    return kind === 'image' ? Buffer.from(svg(fill)) : null;
+  };
+  const early = refreshCompanyBrand(w.db, w.projectId, w.leadId, get('#176358', held));
+  let releaseLate = () => {};
+  const late = refreshCompanyBrand(w.db, w.projectId, w.leadId, get('#1d4ed8', new Promise<void>((r) => (releaseLate = r))));
+  release();
+  await early;
+  assert.equal(companyLogo(w.db, w.lead()), null);
+  releaseLate();
+  await late;
+  assert.ok(companyLogo(w.db, w.lead()));
 });
 
 test('an existing workspace gets the tone question once, last, and off when it is full', async (t) => {

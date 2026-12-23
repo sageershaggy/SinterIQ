@@ -2,6 +2,7 @@ import { retryChecks, ProviderBusy } from './provider-retry';
 import { canSwitchBridge } from './agy';
 import { claudeBridge } from './funding';
 import { mailboxTestBody } from './signature';
+import { companyLogo } from './company-brand-store';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
 import { projectSearch, missingTavily } from './project-search';
 import {
@@ -740,7 +741,9 @@ export function createApp(options: {
     let stale = true;
     if (current && current.revision === lead.revision) {
       try {
-        stale = JSON.stringify(current.facts) !== JSON.stringify(imageFacts(db, project, lead));
+        stale =
+          current.company_logo !== (companyLogo(db, lead)?.sha ?? '') ||
+          JSON.stringify(current.facts) !== JSON.stringify(imageFacts(db, project, lead));
       } catch (error) {
         if (!(error instanceof HttpError && error.status === 409)) throw error;
       }
