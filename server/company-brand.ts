@@ -156,7 +156,7 @@ function scan(html: string, pageUrl: string, company: string): Page {
       if (name === 'script' && /ld\+json/i.test(attrs.type ?? '')) page.jsonLd.push(body.slice(0, 200_000));
       if (name === 'style' && !/print/i.test(attrs.media ?? '')) page.inlineCss += body + '\n';
       if (name === 'svg' && close - start < 100_000 && !uiIcon.test(words(attrs))) {
-        const title = /<title[^>]*>([^<]{0,100})/i.exec(body)?.[1] ?? '';
+        const title = /<title[^<>]{0,200}>([^<]{0,100})/i.exec(body)?.[1] ?? '';
         consider(
           'data:image/svg+xml;base64,' + Buffer.from(html.slice(start, close) + '</svg>').toString('base64'),
           words(attrs) + ' ' + title,
