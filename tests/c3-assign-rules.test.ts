@@ -6,6 +6,8 @@ import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import { runDailyShares } from '../server/daily-share';
+import { splitDay } from '../server/daily-share-split';
+import { evenPercents, rescalePercents } from '../shared/assign-rules';
 import { openDatabase } from '../server/database';
 import { currentStage } from '../server/stages';
 import type { Generate } from '../server/ai';
@@ -912,4 +914,230 @@ test('daily share rolls back failed batches and shares 100 of 10,000 with one su
   assert.deepEqual(db.prepare(`SELECT action FROM audit_events WHERE project_id=?
     AND action IN ('daily_share.saved','leads.assigned') ORDER BY id`).pluck().all(id),
     ['daily_share.saved', 'leads.assigned']);
+});
+
+const filterOf = (...conditions: object[]) => ({
+  match: 'any',
+  groups: [{ match: 'all', conditions }],
+});
+
+test('assignment rules: the AND/OR filter decides matching, preview, test, apply and the fingerprint', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const { admin, db, projectId: id } = fx;
+  const base = `/projects/${id}/assignment-rules`;
+  const gulf = await fx.createUser('gulf', 'Gulf Person', 'researcher');
+  const estate = await fx.createUser('estate', 'Estate Person', 'researcher');
+  const rule = (name: string, filter: unknown, person: number, extra = {}) =>
+    admin.call('post', base, {
+      name, conditions: { ...extra, filter }, target_type: 'person', target_account_id: person,
+    });
+  const make = async (name: string, country: string, industry: string) => {
+    const r = await admin.call('post', `/projects/${id}/leads`, { name, country, industry });
+    assert.equal(r.status, 201, r.text);
+    return r.body as { id: number; assigned_to: number | null };
+  };
+  const old = await make('Old Emirates Co', 'UAE', 'Retail');
+  const scored = await make('Scored Co', 'India', 'Retail');
+  const plain = await make('Plain Co', 'France', 'Retail');
+
+  const either = {
+    match: 'any',
+    groups: [
+      { match: 'all', conditions: [
+        { field: 'country', op: 'is', values: ['United Arab Emirates', 'India'] },
+        { field: 'fit_score', op: 'at_least', value: 60 },
+      ] },
+      { match: 'all', conditions: [{ field: 'industry', op: 'is', values: ['Real estate'] }] },
+    ],
+  };
+  const made = await rule('Gulf or estate', either, gulf.id);
+  assert.equal(made.status, 201, made.text);
+  assert.deepEqual(made.body.conditions, { filter: either });
+  // On arrival there is no score, so only the industry group can match.
+  assert.equal((await make('Villas Co', 'France', 'Real estate')).assigned_to, gulf.id);
+  assert.equal((await make('Unscored Co', 'UAE', 'Retail')).assigned_to, null);
+
+  const preview = async () => (await admin.call('get', base + '/preview')).body;
+  assert.equal((await preview()).to_assign_count, 0);
+  db.prepare(`UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?`).run(id);
+  db.prepare(`UPDATE leads SET score=70,status='QUALIFIED',latest_run_id=1,training_version=1,
+    qualified_revision=(SELECT revision FROM projects WHERE id=leads.project_id) WHERE id IN (?,?,?)`)
+    .run(old.id, scored.id, plain.id);
+  const found = await preview();
+  assert.deepEqual(
+    found.matches.map((m: { lead_id: number }) => m.lead_id).sort((a: number, b: number) => a - b),
+    [old.id, scored.id],
+  );
+  const tested = await admin.call('get', `${base}/test?lead_id=${plain.id}`);
+  assert.equal(tested.body.matched, false);
+  assert.match(JSON.stringify(tested.body), /does not match this rule’s filter/);
+  assert.equal((await admin.call('get', `${base}/test?lead_id=${old.id}`)).body.rule_name, 'Gulf or estate');
+
+  // A changed filter makes the preview out of date, even when the same companies match.
+  const wider = structuredClone(either);
+  (wider.groups[0].conditions[1] as { value: number }).value = 50;
+  const saved = await admin.call('put', `${base}/${made.body.id}`, {
+    name: 'Gulf or estate', enabled: true, conditions: { filter: wider },
+    target_type: 'person', target_account_id: gulf.id,
+  });
+  assert.equal(saved.status, 200, saved.text);
+  const stale = await admin.call('post', base + '/apply', { confirm: true, fingerprint: found.fingerprint });
+  assert.equal(stale.status, 409);
+  // The plain conditions still apply on top of the filter.
+  const narrow = await rule('Narrow', filterOf({ field: 'country', op: 'is_not', values: ['Spain'] }), estate.id, { country: 'France' });
+  assert.equal(narrow.status, 201, narrow.text);
+  const fresh = await preview();
+  const applied = await admin.call('post', base + '/apply', { confirm: true, fingerprint: fresh.fingerprint });
+  assert.equal(applied.body.assigned, 3, applied.text);
+  const owner = (lead: number) => db.prepare('SELECT assigned_to FROM leads WHERE id=?').pluck().get(lead);
+  assert.deepEqual([old, scored, plain].map((l) => owner(l.id)), [gulf.id, gulf.id, estate.id]);
+
+  for (const filter of [
+    {}, filterOf(), filterOf({ field: 'assignee', op: 'is', values: ['none'] }),
+    filterOf({ field: 'creator', op: 'is', values: ['me'] }),
+    filterOf({ field: 'campaign', op: 'is', values: ['999'] }),
+    filterOf({ field: 'brand', op: 'is', values: ['999'] }),
+  ])
+    assert.equal((await rule('Bad', filter, gulf.id)).status, 400, JSON.stringify(filter));
+});
+
+test('assignment rules: a stored filter that cannot be read matches nothing and is not dropped', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const { admin, db, projectId: id } = fx;
+  const base = `/projects/${id}/assignment-rules`;
+  const bda = await fx.createUser('bea', 'Bea', 'researcher');
+  const made = await admin.call('post', base, {
+    name: 'Broken', conditions: {}, target_type: 'person', target_account_id: bda.id,
+  });
+  db.prepare('UPDATE assignment_rules SET conditions_json=? WHERE id=?')
+    .run('{"country":"Germany","filter":{"match":"any","groups":[]}}', made.body.id);
+  const lead = await admin.call('post', `/projects/${id}/leads`, { name: 'Sample Co', country: 'Germany' });
+  assert.equal(lead.body.assigned_to, null);
+  const tested = await admin.call('get', `${base}/test?lead_id=${lead.body.id}`);
+  assert.match(tested.text, /can no longer be read/);
+  const [rule] = (await admin.call('get', base)).body.rules;
+  assert.ok(rule.conditions.filter);
+  const resave = await admin.call('put', `${base}/${rule.id}`, {
+    name: rule.name, enabled: true, conditions: rule.conditions,
+    target_type: 'person', target_account_id: bda.id,
+  });
+  assert.equal(resave.status, 400);
+});
+
+test('daily share percentages: validated, exact over the day and across top-ups', async (t) => {
+  const { add, admin, url, settings, a, b, tick, ledger, db } = await dailyFixture(t);
+  const split = (x: number, y: number) => [
+    { account_id: a.id, percent: x }, { account_id: b.id, percent: y },
+  ];
+  const put = (extra: object) => admin.call('put', url, { ...settings, ...extra });
+  for (const percentages of [
+    split(70, 20), split(100, 0), split(69.5, 30.5), split(70, 30).slice(0, 1),
+    [split(70, 30)[0], split(70, 30)[0]], [split(70, 30)[0], { account_id: admin.id, percent: 30 }],
+  ])
+    assert.equal((await put({ percentages })).status, 400, JSON.stringify(percentages));
+  assert.deepEqual((await put({})).body.settings.percentages, []);
+  const saved = await put({ percentages: split(70, 30) });
+  assert.equal(saved.status, 200, saved.text);
+  assert.deepEqual(saved.body.settings.percentages, split(70, 30));
+  // A page opened before percentages existed sends none, and must not wipe them.
+  assert.deepEqual((await put({})).body.settings.percentages, split(70, 30));
+
+  const counts = () => [a, b].map((p) => ledger().filter((row) => row.account_id === p.id).length);
+  for (let i = 0; i < 10; i++) add(99 - i);
+  tick(1);
+  assert.deepEqual(counts(), [7, 3]);
+  // Bea's three are spread down the ranked list, not the three weakest.
+  const places = ledger().flatMap((row, index) => (row.account_id === b.id ? [index] : []));
+  assert.ok(places[0] <= 3 && places[2] >= 6, places.join());
+  for (let i = 0; i < 3; i++) {
+    add();
+    tick(1);
+  }
+  assert.deepEqual(counts(), [9, 4]);
+  for (let i = 0; i < 120; i++) add();
+  tick(1);
+  assert.deepEqual(counts(), [70, 30]);
+  assert.doesNotMatch(
+    (db.prepare("SELECT group_concat(detail,' ') FROM audit_events").pluck().get() as string) ?? '',
+    /Ada 70|70%/,
+  );
+});
+
+test('daily share: a chosen person who leaves gives their part to the others in proportion', async (t) => {
+  const fx = await dailyFixture(t);
+  const c = await fx.createUser('cleo', 'Cleo', 'researcher');
+  const people = [fx.a, fx.b, c];
+  const saved = await fx.admin.call('put', fx.url, {
+    ...fx.settings, daily_limit: 40, account_ids: people.map((p) => p.id),
+    percentages: [50, 30, 20].map((percent, i) => ({ account_id: people[i].id, percent })),
+  });
+  assert.equal(saved.status, 200, saved.text);
+  fx.db.prepare('UPDATE accounts SET active=0 WHERE id=?').run(fx.a.id);
+  for (let i = 0; i < 50; i++) fx.add();
+  fx.tick(1);
+  const counts = people.map((p) => fx.ledger().filter((row) => row.account_id === p.id).length);
+  assert.deepEqual(counts, [0, 24, 16]);
+});
+
+test('daily share hands out only companies its filter matches, on top of the country', async (t) => {
+  const { add, admin, url, settings, tick, ledger, db } = await dailyFixture(t);
+  const high = add(95);
+  add(75);
+  const france = add(96);
+  db.prepare("UPDATE leads SET country='France' WHERE id=?").run(france);
+  const filter = filterOf({ field: 'fit_score', op: 'at_least', value: 90 });
+  const saved = await admin.call('put', url, { ...settings, country: 'Germany', filter });
+  assert.equal(saved.status, 200, saved.text);
+  assert.deepEqual(saved.body.settings.filter, filter);
+  assert.deepEqual(saved.body.ready, { qualified: 1, review: 0 });
+  tick(1);
+  assert.deepEqual(ledger().map((row) => row.lead_id), [high]);
+  // Broken: share nothing rather than everything.
+  db.prepare("UPDATE daily_shares SET filter_json='{}'").run();
+  tick(1);
+  assert.equal(ledger().length, 1);
+  const run = await admin.call('post', url + '/run', { confirm: true, up_to: 1000 });
+  assert.equal(run.status, 409);
+  assert.equal((await admin.call('put', url, { ...settings, filter: {} })).status, 400);
+  const cleared = await admin.call('put', url, { ...settings, filter: null });
+  assert.deepEqual(cleared.body.ready, { qualified: 2, review: 0 });
+});
+
+test('daily share split: largest remainder, closest running totals and fair ranking', () => {
+  const people = (...weights: number[]) =>
+    weights.map((weight, i) => ({ id: i + 1, name: 'Person ' + (i + 1), weight }));
+  const count = (owners: number[], n: number) =>
+    Array.from({ length: n }, (_, i) => owners.filter((id) => id === i + 1).length);
+  const none = new Map<number, number>();
+  const day = (weights: number[], limit: number) =>
+    count(splitDay(people(...weights), none, limit, limit, none), weights.length);
+  assert.deepEqual(day([70, 30], 100), [70, 30]);
+  assert.deepEqual(day([70, 30], 7), [5, 2]);
+  assert.deepEqual(day([34, 33, 33], 100), [34, 33, 33]);
+  assert.deepEqual(day([60, 26, 14], 10), [6, 3, 1]);
+  assert.deepEqual(splitDay([], none, 3, 3, none), []);
+  // However the day arrives, it ends on the same totals and never runs ahead of them.
+  for (const weights of [[70, 30], [55, 30, 15], [97, 1, 1, 1], [1, 1, 1]])
+    for (const limit of [1, 9, 50])
+      for (const step of [1, 2, 7]) {
+        const today = new Map<number, number>();
+        for (let given = 0; given < limit; ) {
+          const n = Math.min(step, limit - given);
+          const owners = splitDay(people(...weights), today, n, limit - given, none);
+          assert.equal(owners.length, n);
+          for (const id of owners) today.set(id, (today.get(id) ?? 0) + 1);
+          given += n;
+        }
+        const sum = weights.reduce((x, y) => x + y, 0);
+        weights.forEach((weight, i) => {
+          const exact = (weight * limit) / sum;
+          assert.ok(Math.abs((today.get(i + 1) ?? 0) - exact) < 1, `${weights} ${limit} ${step}`);
+        });
+      }
+  assert.deepEqual(rescalePercents([50, 30, 20].map((percent, i) => ({ account_id: i, percent })), [1, 2]), [
+    { account_id: 1, percent: 60 }, { account_id: 2, percent: 40 },
+  ]);
+  assert.deepEqual(evenPercents(3), [34, 33, 33]);
 });

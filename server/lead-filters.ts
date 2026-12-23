@@ -706,7 +706,25 @@ export function installLeadFilters(
           ' GROUP BY value',
       )
       .all(...params) as Array<{ value: string; count: number }>;
+    const linked = (column: 'campaign_id' | 'brand_id', from: string, ...ids: number[]) =>
+      db
+        .prepare(
+          `SELECT CAST(o.id AS TEXT) value,o.name label,coalesce(n.count,0) count FROM ${from}
+           LEFT JOIN (SELECT l.${column} id,COUNT(*) count FROM leads l WHERE ${where}
+             GROUP BY l.${column}) n ON n.id=o.id
+           WHERE ${ids.length ? 'o.project_id=?' : 'o.archived_at IS NULL'}
+           ORDER BY o.name COLLATE NOCASE,o.id LIMIT 500`,
+        )
+        .all(...params, ...ids) as NonNullable<LeadFacetOptions['campaign']>;
     const body: LeadFacetOptions = {
+      lane: db
+        .prepare(
+          `SELECT MIN(trim(coalesce(l.lane,''))) value,COUNT(*) count FROM leads l WHERE ${where}
+           GROUP BY trim(coalesce(l.lane,'')) COLLATE NOCASE ORDER BY value COLLATE NOCASE LIMIT 500`,
+        )
+        .all(...params) as LeadFacetOptions['lane'],
+      campaign: linked('campaign_id', 'campaigns o', project.id),
+      brand: linked('brand_id', 'brands o'),
       channel: db.prepare(`SELECT ${acquisitionChannel} AS value, count(*) AS count
         FROM leads l WHERE ${where} GROUP BY value HAVING value<>'' ORDER BY value LIMIT 500`)
         .all(...params) as LeadFacetOptions['channel'],

@@ -1,3 +1,5 @@
+import type { CompanyFilter } from './company-filter';
+
 export const assignRuleTargetTypes = ['person', 'fewest_open', 'leave_unassigned'] as const;
 export type AssignRuleTargetType = (typeof assignRuleTargetTypes)[number];
 
@@ -10,6 +12,8 @@ export interface AssignRuleConditions {
   service_fit?: string;
   brand_id?: number;
   came_to_us?: boolean;
+  /** AND/OR groups, on top of the conditions above. */
+  filter?: CompanyFilter;
 }
 
 export interface AssignRule {
@@ -66,11 +70,43 @@ export interface AssignRuleApplyResult {
   left_unassigned: number;
 }
 
+export interface DailySharePercent {
+  account_id: number;
+  percent: number;
+}
+
+/** Whole percentages for an even split: 34, 33, 33. For show; an even split stores none. */
+export function evenPercents(count: number) {
+  return Array.from(
+    { length: count },
+    (_, index) => Math.floor(100 / count) + (index < 100 % count ? 1 : 0),
+  );
+}
+
+/** When a chosen person has left, the others share their part in proportion. Totals 100 again. */
+export function rescalePercents(percentages: DailySharePercent[], active: readonly number[]) {
+  const kept = percentages.filter((p) => active.includes(p.account_id));
+  if (kept.length === percentages.length) return percentages;
+  const total = kept.reduce((sum, p) => sum + p.percent, 0);
+  const next = kept.map((p) => ({ ...p, percent: Math.floor((p.percent * 100) / total) }));
+  const spare = 100 - next.reduce((sum, p) => sum + p.percent, 0);
+  kept
+    .map((p, index) => ({ index, rest: (p.percent * 100) % total }))
+    .sort((a, b) => b.rest - a.rest)
+    .slice(0, spare)
+    .forEach(({ index }) => next[index].percent++);
+  return next;
+}
+
 export interface DailyShareSettings {
   enabled: boolean;
   daily_limit: number;
   account_ids: number[];
   country: string;
+  /** One whole percentage per chosen person, 100 in total. Empty means an even split. */
+  percentages: DailySharePercent[];
+  /** Which ready companies to hand out. Null means all of them. */
+  filter: CompanyFilter | null;
 }
 
 export interface DailyShareStatus {

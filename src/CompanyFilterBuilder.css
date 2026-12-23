@@ -1,0 +1,200 @@
+/* The AND/OR company filter, on Companies, Assignment rules and the daily share. */
+.company-filter {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  border: 0;
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.company-filter > legend {
+  margin-bottom: 8px;
+  padding: 0;
+  font-weight: 600;
+}
+.company-filter-match {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0;
+}
+p.company-filter-match,
+.company-filter-match > span,
+.company-filter-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.company-filter-match > button {
+  margin-left: auto;
+}
+.company-filter-group {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+}
+.company-filter-group > .company-filter-match,
+.company-filter-group > ul {
+  width: 100%;
+}
+.company-filter-group > ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.company-filter-condition {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+.company-filter-condition > select {
+  flex: 0 1 170px;
+}
+.company-filter-value {
+  display: flex;
+  flex: 1 1 220px;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.company-filter select,
+.company-filter input[type='text'],
+.company-filter input[type='number'],
+.company-filter input[type='date'],
+.company-filter-values > summary {
+  min-width: 0;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+.company-filter input[type='number'] {
+  width: 84px;
+}
+.company-filter-values {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.company-filter-values > summary {
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.company-filter-values > small {
+  color: var(--muted);
+}
+.company-filter-search {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.company-filter-search > input {
+  flex: 1 1 160px;
+}
+.company-filter-options {
+  display: grid;
+  gap: 2px;
+  max-height: 220px;
+  margin-top: 6px;
+  overflow-y: auto;
+}
+.company-filter-options > label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--ink);
+  font-weight: 400;
+  cursor: pointer;
+}
+.company-filter-options input {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+.company-filter-options span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.company-filter-remove {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.company-filter-remove:hover {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+.company-filter :is(select, input, summary, button):focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+@media (max-width: 640px) {
+  .company-filter-condition > select,
+  .company-filter-value {
+    flex: 1 1 100%;
+  }
+  .company-filter-range {
+    flex-wrap: wrap;
+  }
+}
+
+/* A percentage beside each person in the daily share. */
+.daily-share-people {
+  display: grid;
+  gap: 8px;
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.daily-share-person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 34px;
+}
+.daily-share-person > label:first-child {
+  min-width: 160px;
+}
+.daily-share-percent {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.c3-field .daily-share-percent input {
+  width: 72px;
+}
+.daily-share-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.daily-share-total .is-wrong {
+  color: var(--bad-ink);
+  font-weight: 600;
+}

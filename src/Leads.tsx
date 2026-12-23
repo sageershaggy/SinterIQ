@@ -94,8 +94,8 @@ import {
   ServiceFitCell,
   SortHeader,
   countView,
-  useLeadFacetOptions,
 } from './LeadFilters';
+import { useLeadFacetOptions } from './companyFilterLabels';
 import { AssignForCalling } from './LeadAssign';
 import { AssignDialog } from './AssignDialog';
 import {
@@ -371,6 +371,9 @@ export default function Leads({
       .then((data) => {
         if (!cancelled) {
           setLeads(data.leads);
+          // Rows ticked while the old list was still showing may not be in the new one.
+          const shownIds = new Set(data.leads.map((lead) => lead.id));
+          setSelected((ids) => ids.filter((id) => shownIds.has(id)));
           setTotal(data.total);
           setPages(data.pages);
           setSummary(data.summary);
