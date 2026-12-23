@@ -1,3 +1,4 @@
+import { humanVoice } from './human-voice';
 import { messageSignature } from './signature';
 import { contactLimit } from '../shared/contact-rank';
 import { nextContactSlot, nextWorkingSlot, recipientZone } from '../shared/send-later';
@@ -428,6 +429,7 @@ const generateFunnelPrompt = [
   '- If include_ab_test is true, provide a meaningfully different subject_b and html_b on step 1 (e.g. curiosity question vs concrete observation).',
   '- Use only p and br tags on step 1; on follow-up steps you may use: p, br, strong, em, u, ul, ol, li, a, h2, h3, blockquote.',
   '- Never invent metrics, case studies, prices, guarantees, or claims not supported by the supplied project context.',
+  humanVoice,
   voiceKitSystemRule,
   '- Do not add an unsubscribe footer; the mailer adds that automatically. You may end with a short sign-off using {{sender_name}}.',
   '- "notes" is one or two sentences explaining the sequence strategy and A/B test angle.',

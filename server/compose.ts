@@ -28,6 +28,7 @@ import {
   unfilledPlaceholders,
   validateBlocks,
 } from './email-blocks';
+import { humanVoice } from './human-voice';
 import { latestAcceptedSignal } from './signals';
 import {
   applyCorrections,
@@ -164,6 +165,7 @@ const buildDraftAiPrompt = (firstEmail: boolean) =>
     'If no base_template is provided, write for the requested angle (intro, follow_up, meeting, or weak_website).',
     'If custom_instruction is supplied, follow it as long as it does not break the rules on facts.',
     outreachCraft,
+    humanVoice,
     'Use merge fields with fallbacks such as {{contact_first_name|there}} and {{company}} where natural; only use merge fields from the supplied merge_fields list.',
     ...(firstEmail
       ? [
@@ -192,6 +194,7 @@ const buildImprovePrompt = (firstEmail: boolean) =>
     'Return strict JSON: {"subject": string, "html": string, "notes": string}.',
     'Keep what the author is offering and asking for; restructure and tighten the wording around it.',
     outreachCraft,
+    humanVoice,
     'Rules: keep every merge field such as {{company}} exactly as written and never invent new ones.',
     ...(firstEmail
       ? [
@@ -1067,7 +1070,7 @@ export function installCompose(
   });
 
   /**
-   * Fills in the fields that hold words and has AI fit them into their sentences. Like the other AI
+   * Fills in the fields that hold words, then has AI fix and humanize the email. Like the other AI
    * help, it returns a suggestion for a person to read. Without AI the filled text still comes back.
    */
   app.post(lead('/check-fields'), aiLimit, async (req, res) => {
@@ -1075,7 +1078,7 @@ export function installCompose(
     assertStageOpen(db, project.id, lead.id);
     const input = mergeCheckInput.parse(req.body);
     const work = fillWordedFields(input, mergeContext(db, lead, req.user.name), project.id);
-    if (!work.lines.length) throw new HttpError(400, 'There are no merge fields to check.');
+    if (!work.lines.length) throw new HttpError(400, 'Write the email first. There is no text to check.');
     let raw: unknown;
     let failed = '';
     try {
@@ -1097,11 +1100,12 @@ export function installCompose(
           },
           providerPrivacy(db, lead),
         ),
-        { op: 'writing', answerSchema: mergeCheckSchema },
+        // Someone is waiting: the quicker model corrected our samples as well, in a third of the time.
+        { op: 'writing', bridgeOp: 'reply', answerSchema: mergeCheckSchema },
       );
     } catch (error) {
       if (!(error instanceof AiUnavailable)) throw error;
-      failed = 'AI could not check the grammar just now. ';
+      failed = 'AI could not check the email just now. ';
     }
     assertStageOpen(db, project.id, lead.id);
     const { kept, ...checked } = applyCorrections(work, raw, project.id);
@@ -1111,9 +1115,9 @@ export function installCompose(
       });
     res.json({
       ...checked,
-      notes: 'The fields are filled in. Check that every sentence is true and reads well.',
+      notes: 'Mistakes are fixed and stiff wording is made natural. Check that every sentence is true.',
       warning: kept
-        ? failed + (kept === 1 ? 'One sentence was' : kept + ' sentences were') + ' filled in but not corrected. Read before you use it.'
+        ? failed + (kept === 1 ? 'One line keeps' : kept + ' lines keep') + ' the original wording. Read before you use it.'
         : '',
     });
   });

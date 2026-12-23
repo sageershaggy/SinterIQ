@@ -248,10 +248,20 @@ export function findUnverifiedNumbers(
   return flagged;
 }
 
+/** Dashes AI likes and people rarely type, in text only: links and other attributes stay as they are. */
+export const plainDashes = (text: string) =>
+  text.replace(/(^|>)([^<]+)/g, (_, start: string, words: string) =>
+    start +
+    words
+      .replace(/(\d)\s*[–—]\s*(?=\d)/g, '$1-')
+      .replace(/\s*(?:—|&mdash;)\s*|\s+(?:–|&ndash;)\s+/g, ', '),
+  );
+
 /**
- * Applies the brand voice kit to a draft (subject + html or plain text):
+ * Applies the brand voice kit to a draft AI wrote (subject + html or plain text):
  * 1. Removes banned phrases from subject and body (text nodes only for HTML) and records them.
- * 2. Flags any number not present in the kit's proof points/tone rules or the verified facts.
+ * 2. Replaces the long dashes that give AI writing away.
+ * 3. Flags any number not present in the kit's proof points/tone rules or the verified facts.
  */
 export function enforceVoiceKitOnEmail(options: {
   subject?: string;
@@ -269,21 +279,21 @@ export function enforceVoiceKitOnEmail(options: {
   const kit = options.kit;
   const removed = new Set<string>();
 
-  let subject = options.subject ?? '';
+  let subject = plainDashes(options.subject ?? '');
   if (subject && kit.banned_phrases.length) {
     const res = stripBannedPhrasesFromText(subject, kit.banned_phrases);
     subject = res.text;
     res.removed.forEach((p) => removed.add(p));
   }
 
-  let html = options.html ?? '';
+  let html = plainDashes(options.html ?? '');
   if (html && kit.banned_phrases.length) {
     const res = stripBannedPhrasesFromHtml(html, kit.banned_phrases, options.projectId);
     html = res.html;
     res.removed.forEach((p) => removed.add(p));
   }
 
-  let plain = options.text ?? '';
+  let plain = plainDashes(options.text ?? '');
   if (plain && kit.banned_phrases.length) {
     const res = stripBannedPhrasesFromText(plain, kit.banned_phrases);
     plain = res.text;

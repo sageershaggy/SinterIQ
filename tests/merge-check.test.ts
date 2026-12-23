@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import '../server/app';
 import { mergeFields, type MergeContext } from '../server/email-blocks';
 import { applyCorrections, fillWordedFields, safeCorrection } from '../server/merge-check';
+import { plainDashes } from '../shared/brand-voice';
 import { isWorded, mergeFieldInfo } from '../shared/merge-fields';
 
 const context = {
@@ -29,7 +30,7 @@ test('every merge field says what it is and where it comes from', () => {
   assert.deepEqual(Object.keys(mergeFieldInfo).sort(), [...mergeFields].sort());
 });
 
-test('only sentences with words filled in go to AI, and people stay as fields', () => {
+test('greetings and lone fields are left out, and people stay as fields', () => {
   const { lines, result } = fill();
   assert.deepEqual(lines.map((line) => line.id), ['L1', 'L2', 'subject']);
   const sent = JSON.stringify(lines);
@@ -86,4 +87,38 @@ test('a field without a value names itself, and a backup is used when there is o
   assert.match(one('<p>In {{city|your area}} today</p>').result().html, /In your area today/);
   assert.equal(one('<p>Hello {{company}}</p>').lines.length, 0);
   assert.ok(!isWorded('company') && isWorded('site_health_issue'));
+});
+
+test('the whole email is corrected, with or without merge fields', () => {
+  const work = fillWordedFields(
+    {
+      subject: 'Your bookng form',
+      preview_text: '',
+      html: '<p>Hi {{contact_first_name|there}},</p><p>We leverages robust solutions — to elevate your enquiries.</p><p><img src="https://example.com/a.png" alt="Chart"></p>',
+    },
+    context,
+    1,
+  );
+  assert.deepEqual(work.lines.map((line) => line.id), ['L1', 'subject']);
+  const checked = applyCorrections(
+    work,
+    {
+      lines: [
+        { id: 'L1', html: 'We can help you answer enquiries faster — usually the same day.' },
+        { id: 'subject', html: 'Your booking form' },
+      ],
+    },
+    1,
+  );
+  assert.equal(checked.kept, 0);
+  assert.equal(checked.subject, 'Your booking form');
+  assert.match(checked.html, /<p>We can help you answer enquiries faster, usually the same day\.<\/p>/);
+  assert.match(checked.html, /Hi \{\{contact_first_name\|there\}\}/);
+});
+
+test('long dashes go from the words and stay in links', () => {
+  assert.equal(
+    plainDashes('<p>One site — five branches, 9–5 <a href="https://example.com/a—b">here</a> – today</p>'),
+    '<p>One site, five branches, 9-5 <a href="https://example.com/a—b">here</a>, today</p>',
+  );
 });

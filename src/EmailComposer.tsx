@@ -352,6 +352,10 @@ export function EmailComposer({
   const seenRecipient = previewResult?.recipient_details;
   const warnings = shown?.warnings ?? [];
   // Fields that hold words need their sentence checked. One without a value is reported as missing.
+  const latestDoc = useRef(doc);
+  useEffect(() => {
+    latestDoc.current = doc;
+  }, [doc]);
   const unchecked = mergeFieldsIn(doc.subject, doc.preview_text, doc.html).some(isWorded);
   const missing = [...new Set(previews.flatMap((item) => item.missing_merge_fields ?? []))];
   const emailRules = shown?.first_email_rules;
@@ -369,7 +373,7 @@ export function EmailComposer({
     [suggestion, setSuggestion] = useState<{
       subject: string;
       preview_text?: string;
-      /** Sentences the grammar check filled in but could not correct. */
+      /** Lines Fix and humanize had to leave as they were. */
       kept?: number;
       html: string;
       notes: string;
@@ -645,18 +649,21 @@ export function EmailComposer({
       );
     }
   }
+  function openTemplate({ subject, preview_text, html }: EmailTemplate | LibraryTemplate) {
+    const message = { subject, preview_text, html: html || '' };
+    setSuggestion(null);
+    setDoc((current) => ({ ...current, ...message }));
+    latestDoc.current = { ...latestDoc.current, ...message };
+    if (!readOnly && mergeFieldsIn(subject, preview_text, message.html).some(isWorded))
+      void humanize(message);
+  }
   function applyTemplate(template: EmailTemplate) {
     setTemplateMenu(false);
     if (touched && !window.confirm('Replace the current message with “' + template.name + '”?'))
       return;
     setSelectedTemplate(null);
     setStarterId(template.id);
-    setDoc((current) => ({
-      ...current,
-      subject: template.subject,
-      preview_text: template.preview_text,
-      html: template.html || '',
-    }));
+    openTemplate(template);
   }
   function applyLibraryTemplate(template: LibraryTemplate) {
     setTemplateMenu(false);
@@ -664,12 +671,7 @@ export function EmailComposer({
       return;
     setStarterId(undefined);
     setSelectedTemplate({ id: template.id, revision: template.revision, name: template.name });
-    setDoc((current) => ({
-      ...current,
-      subject: template.subject,
-      preview_text: template.preview_text,
-      html: template.html || '',
-    }));
+    openTemplate(template);
   }
   async function approveAiDraft() {
     if (approvingAi || readOnly || preserveDraft || previewPending) return;
@@ -775,16 +777,21 @@ export function EmailComposer({
       setImproving(false);
     }
   }
-  async function checkFields() {
+  /** Reads `message` rather than the editor when a template has just been chosen. */
+  async function humanize(message: Pick<Doc, 'subject' | 'preview_text' | 'html'> = doc) {
+    const { subject, preview_text, html } = message;
     setCheckingFields(true);
     setError('');
     try {
-      setSuggestion(
-        await api(base + '/email/check-fields', {
-          method: 'POST',
-          body: json({ subject: doc.subject, preview_text: doc.preview_text, html: doc.html }),
-        }),
-      );
+      const checked = await api<NonNullable<typeof suggestion>>(base + '/email/check-fields', {
+        method: 'POST',
+        body: json({ subject, preview_text, html }),
+      });
+      const now = latestDoc.current;
+      // Someone kept writing meanwhile, and this answer would undo their words.
+      if (now.subject === subject && now.preview_text === preview_text && now.html === html)
+        setSuggestion(checked);
+      else setError('The email changed while AI was reading it. Click Fix and humanize again.');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -1061,7 +1068,7 @@ export function EmailComposer({
     followupProblem ||
     (previewPending && 'Checking the email preview…') ||
     (missing.length > 0 && 'Fill in {{' + missing[0] + '}} before sending.') ||
-    (unchecked && 'Check the merge fields before sending.') ||
+    (unchecked && 'Click Fix and humanize before sending.') ||
     (guardError && (guardError.message || 'Resolve the email checks before sending.')) ||
     (!preview && 'Check the message and wait for a preview before sending.') ||
     '';
@@ -1491,8 +1498,8 @@ export function EmailComposer({
           {unchecked && !suggestion && (
             <div className="ai-suggestion" role="status">
               <p>
-                This email has merge fields that hold words. IMT fills them in and AI fixes the
-                grammar around them. You read it before it is used.
+                This email has merge fields that hold words. IMT fills them in, then AI fixes
+                mistakes and makes the email sound like a person. You read it before it is used.
               </p>
               <ActionWithTip id="company.email_check_fields">
                 <button
@@ -1500,9 +1507,9 @@ export function EmailComposer({
                   className="button primary"
                   disabled={readOnly || checkingFields || improving || draftingAi}
                   title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => void checkFields()}
+                  onClick={() => void humanize()}
                 >
-                  {checkingFields ? <Spinner text="Checking…" /> : 'Fill in and check grammar'}
+                  {checkingFields ? <Spinner text="Reading it through…" /> : 'Fix and humanize'}
                 </button>
               </ActionWithTip>
             </div>
@@ -1511,7 +1518,7 @@ export function EmailComposer({
             <section className="ai-suggestion" aria-label="AI suggestion">
               <div className="ai-suggestion-head">
                 <Sparkles size={15} />
-                <strong>{suggestion.kept === undefined ? 'Suggested rewrite' : 'Fields filled in'}</strong>
+                <strong>{suggestion.kept === undefined ? 'Suggested rewrite' : 'Fixed and humanized'}</strong>
                 <small>Nothing changes unless you use it.</small>
               </div>
               <p className="ai-subject">
@@ -1772,6 +1779,19 @@ export function EmailComposer({
             </button>
           </ActionWithTip>
         </div>
+        {!unchecked && (
+          <ActionWithTip id="company.email_check_fields">
+            <button
+              type="button"
+              className="button secondary"
+              disabled={readOnly || checkingFields || improving || draftingAi || !doc.html}
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => void humanize()}
+            >
+              {checkingFields ? <Spinner text="Reading it through…" /> : 'Fix and humanize'}
+            </button>
+          </ActionWithTip>
+        )}
         <ActionWithTip id="company.email_ai_draft">
           <button
             type="button"

@@ -512,19 +512,19 @@ export function BulkEmailDrafts({
                           />
 
                           <div className="form-actions">
-                            {hasWordedFields(active) && !active.sent && (
+                            {!active.sent && (
                               <ActionWithTip id="company.email_check_fields">
                                 <button
                                   type="button"
                                   className="button secondary"
-                                  disabled={readOnly || checking}
+                                  disabled={readOnly || checking || !active.html}
                                   title={readOnly ? readOnlyTip : undefined}
                                   onClick={() => void checkFields(active)}
                                 >
                                   {checking ? (
-                                    <Spinner text="Checking…" />
+                                    <Spinner text="Reading it through…" />
                                   ) : (
-                                    'Fill in and check grammar'
+                                    'Fix and humanize'
                                   )}
                                 </button>
                               </ActionWithTip>
@@ -547,7 +547,7 @@ export function BulkEmailDrafts({
                                   readOnly
                                     ? readOnlyTip
                                     : hasWordedFields(active)
-                                      ? 'Check the merge fields before sending.'
+                                      ? 'Click Fix and humanize before sending.'
                                       : undefined
                                 }
                                 onClick={() => void sendDraft(active)}

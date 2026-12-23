@@ -85,7 +85,7 @@ async function fixture(deliver?: Send) {
       }),
     generate: async (_config, system, input) => {
       if (/edit short business outreach emails/.test(system)) return state.suggestion;
-      if (/correct the grammar of sentences/.test(system)) {
+      if (/You edit a business email before it is sent/.test(system)) {
         state.checkInput = input;
         if (state.checked instanceof Error) throw state.checked;
         return state.checked;
@@ -1091,7 +1091,7 @@ test('Check fields fills in real values, keeps people out of AI and still answer
     f.state.checked = new AiUnavailable('unreachable');
     const down = await f.req('post', url, body);
     assert.equal(down.status, 200, down.text);
-    assert.match(down.body.warning, /AI could not check the grammar just now/);
+    assert.match(down.body.warning, /AI could not check the email just now/);
     assert.ok(!down.body.html.includes('{{industry'));
     assert.equal((await f.req('post', url, { html: '<p>Hello {{company}}</p>' })).status, 400);
     assert.equal(f.messages.length, 0);

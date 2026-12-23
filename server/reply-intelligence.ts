@@ -1,3 +1,4 @@
+import { humanVoice } from './human-voice';
 import { decodeHTMLStrict } from 'entities';
 import { providerKit, screenDraftInput, type ProviderPrivacy } from './email-projection';
 import { z } from 'zod';
@@ -665,6 +666,7 @@ const suggestPrompt = [
   'If brand_voice_kit is supplied, follow its tone_rules, only cite proof from its proof_points, never use any phrase in banned_phrases, and only use numbers present in the kit or verified company facts.',
   'If the sender is interested or asking to meet and booking_link is non-empty, include booking_link cleanly.',
   'Never invent prices, timelines, case studies, or commitments not in the context.',
+  humanVoice,
   'Do not include a signature or unsubscribe footer; those are added automatically when sent.',
   'Keep it plain text (no HTML), concise (under 130 words), and helpful. "notes" is one sentence on the approach.',
 ].join(' ');

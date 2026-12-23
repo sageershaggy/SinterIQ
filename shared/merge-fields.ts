@@ -1,7 +1,7 @@
 /**
  * What each merge field puts in an email and where IMT reads it. Shown beside the field when a
  * person picks one. `worded` fields hold a phrase or sentence, which rarely fits the words around
- * it, so an email that uses one is filled in and its grammar checked before it can be sent.
+ * it, so an email that uses one is filled in and corrected before it can be sent.
  */
 interface MergeFieldInfo {
   label: string;

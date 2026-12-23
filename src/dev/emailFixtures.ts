@@ -154,6 +154,16 @@ const templates = [
     blocks: [],
     html: '<h3>How can we help?</h3><p>Hello,</p><p>I am getting in touch with the team at {{company}}.</p>',
   },
+  {
+    id: 'home-page',
+    name: 'Home page problem',
+    category: 'outreach',
+    description: 'Uses fields that IMT fills in and AI corrects.',
+    subject: 'Your website',
+    preview_text: '',
+    blocks: [],
+    html: '<p>{{greeting}},</p><p>I noticed that {{site_health_issue}}</p>',
+  },
   ...[
     ['follow-up-1', '2nd email · first follow-up', 'The second email in a sequence.'],
     ['follow-up-2', '3rd email · second follow-up', 'The third email: closes the loop.'],
@@ -456,7 +466,7 @@ export const emailWrites: Array<[string, RegExp, (body: unknown) => unknown]> = 
         preview_text,
         html: '<p>Hello {{contact_first_name}},</p><p>I noticed that your home page took more than 4 seconds to load.</p>',
         kept: 0,
-        notes: 'The fields are filled in. Check that every sentence is true and reads well.',
+        notes: 'Mistakes are fixed and stiff wording is made natural. Check that every sentence is true.',
         warning: '',
       };
     },
