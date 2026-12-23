@@ -1433,6 +1433,10 @@ test('7. runDna puts active questions in order and wraps sources in <source> tag
   );
 
   assert.match(capturedSystem, /untrusted|data.*never.*instructions/i);
+  // Answers go into emails: no claims about pages IMT has not read, and no verdict on the company.
+  assert.match(capturedSystem, /Never say or suggest that something does not exist on the website/);
+  assert.match(capturedSystem, /never decline or comment on fit/);
+  assert.match((capturedInput as { today: string }).today, /^\d{4}-\d\d-\d\d$/);
   const serialized = JSON.stringify(capturedInput);
   const payload = capturedInput as {
     questions: Array<{ key: string; question: string }>;

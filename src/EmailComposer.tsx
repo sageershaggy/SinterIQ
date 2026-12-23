@@ -318,6 +318,8 @@ export function EmailComposer({
   const [approvingAi, setApprovingAi] = useState(false);
   const [leadScheduled, setLeadScheduled] = useState<ScheduledEmailItem[]>([]);
   const [people, setPeople] = useState<Pick<LeadContact, 'id' | 'email'>[]>([]);
+  // A new email starts with everyone ticked. Once someone chooses, their choice stands.
+  const [tickAll, setTickAll] = useState(false);
   const [previewId, setPreviewId] = useState<number>();
   const previewIndex = Math.max(0, people.findIndex((person) => person.id === previewId));
   const previewPerson = people[previewIndex];
@@ -447,6 +449,7 @@ export function EmailComposer({
     let cancelled = false;
     setStage('loading');
     setPeople([]);
+    setTickAll(false);
     Promise.all([
       api<{ templates: LibraryTemplate[]; starters: EmailTemplate[]; merge_fields: string[]; dna_questions?: Record<string, string> }>(
         projectBase + '/templates?composer=1',
@@ -542,7 +545,10 @@ export function EmailComposer({
         } else {
           // Opening the email creates its draft at once, pre-filled for the suggested campaign.
           await seed(loaded.suggested.funnel_id, loaded, library.starters || []);
-          if (!cancelled) setStage('pick');
+          if (!cancelled) {
+            setTickAll(true);
+            setStage('pick');
+          }
         }
       })
       .catch((e) => {
@@ -650,6 +656,7 @@ export function EmailComposer({
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
   function selectPeople(rows: LeadContact[]) {
+    setTickAll(false);
     setPreviewId(undefined);
     const next = { ...doc, to: rows[0]?.email.trim() ?? offer?.to ?? '' };
     if (!touched) seedJson.current = JSON.stringify([next, draftDocument.attachment_ids]);
@@ -1098,6 +1105,8 @@ export function EmailComposer({
           key={base}
           base={base}
           disabled={readOnly}
+          preselect={tickAll}
+          first={doc.to}
           selected={people}
           onChange={selectPeople}
         />
@@ -1414,6 +1423,7 @@ export function EmailComposer({
                 placeholder="Recipient email"
                 onChange={(e) => {
                   const to = e.target.value;
+                  setTickAll(false);
                   setPeople([]);
                   setDoc((current) => ({ ...current, to }));
                 }}
@@ -1424,6 +1434,8 @@ export function EmailComposer({
                 key={base}
                 base={base}
                 disabled={readOnly || scheduling || sending}
+                preselect={tickAll}
+                first={doc.to}
                 selected={people}
                 onChange={selectPeople}
               />

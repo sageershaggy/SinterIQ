@@ -19,6 +19,7 @@ x-claude: &claude
   environment:
     CLAUDE_BRIDGE_TOKEN: ${CLAUDE_BRIDGE_TOKEN:?Set the token}
     CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-haiku-5-5}
+    CLAUDE_DNA_MODEL: ${CLAUDE_DNA_MODEL:-claude-sonnet-5-6}
     JOB_SLOTS: ${JOB_SLOTS:-8}
   networks: [imt-claude-prod]
   healthcheck:

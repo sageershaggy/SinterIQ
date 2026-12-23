@@ -7,6 +7,7 @@ import { createGuardedCompanyFetch, type GuardedCompanyFetchOptions } from './dn
 import { isSharedMailDomain, notACompanySite } from './enrich';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { fetchWebsite, publicRequest } from './network';
+import { personEmail } from './site-people';
 import { HttpError, leadSchema } from './validation';
 
 const hour = 3_600_000;
@@ -93,20 +94,7 @@ function extract(task: Task, pages: CrawledPage[]): Result {
     add('contact_role', { value: person.title, page: person.page });
     // The extractor returns addresses separately. Require an actual matching address on
     // the person's page. An info mailbox must never become a person's direct address.
-    const words = person.name.toLowerCase().split(' ');
-    const first = words[0],
-      last = words[words.length - 1];
-    const names = [first + last, last + first, first[0] + last, first + last[0]];
-    if (data.people.length === 1) names.push(first, last);
-    add(
-      'contact_email',
-      data.emails.find(
-        (e) =>
-          e.page === person.page &&
-          checkEmail(e.value, task.website).ownDomain &&
-          names.includes(e.value.split('@')[0].toLowerCase().replace(/[._-]/g, '')),
-      ),
-    );
+    add('contact_email', personEmail(data, person, task.website));
   }
   return { found, pages: pages.length, reason: '' };
 }

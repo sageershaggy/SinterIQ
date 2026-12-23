@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { rankedContacts, seniority } from '../shared/contact-rank';
+import { useEffect, useRef, useState } from 'react';
+import { defaultRecipients, rankedContacts, seniority } from '../shared/contact-rank';
 import type { LeadContact } from '../shared/research';
 import { campaignsForPeople, type CampaignOption, type ContactCampaigns } from '../shared/email';
 import { api } from './api';
@@ -43,13 +43,20 @@ export function ContactPicker({
   selected,
   onChange,
   disabled,
+  preselect = false,
+  first,
 }: {
   base: string;
   contacts?: LeadContact[];
   selected: Recipient[];
   onChange: (contacts: LeadContact[]) => void;
   disabled?: boolean;
+  /** Tick everyone (up to 3) once the contacts are known. The team then only unticks. */
+  preselect?: boolean;
+  /** The company's main contact. They stay the first recipient. */
+  first?: string;
 }) {
+  const ticked = useRef(false);
   const [loaded, setLoaded] = useState<LeadContact[]>([]);
   useEffect(() => {
     if (contacts) return;
@@ -66,6 +73,11 @@ export function ContactPicker({
     };
   }, [base, contacts]);
   const people = rankedContacts(contacts ?? loaded);
+  useEffect(() => {
+    if (!preselect || disabled || ticked.current || !people.length) return;
+    ticked.current = true;
+    if (!selected.length) onChange(defaultRecipients(people, first));
+  });
   if (!people.length) return null;
   if (people.length === 1 && !selected.length) {
     const person = people[0];
@@ -123,7 +135,8 @@ export function ContactPicker({
         );
       })}
       <small>
-        Most senior first. Select up to 3 people for separate emails, two working hours apart.
+        Most senior first. Untick anyone who should not get it. Up to 3 people get separate emails,
+        two working hours apart.
       </small>
     </fieldset>
   );

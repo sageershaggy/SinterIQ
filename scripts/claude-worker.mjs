@@ -3,7 +3,7 @@
  * Collects bulk qualification jobs from the app and answers them with the signed-in Claude Code CLI.
  */
 import { spawn } from 'node:child_process';
-import { ask, log, running, totals, validJob } from './claude-ask.mjs';
+import { ask, modelFor, log, running, totals, validJob } from './claude-ask.mjs';
 import { onLines, toLine } from './claude-lines.mjs';
 
 const [workers = '3', model = 'claude-haiku-5-5', host = 'hostinger', container = 'imt-production-app'] =
@@ -25,7 +25,7 @@ function connect() {
     if (job.ready) { failures = 0; return log('Connected with', job.ready, 'workers,', model); }
     if (job.cancel) return running.get(job.id)?.kill();
     if (!validJob(job) || running.size >= Number(workers)) return send({ id: job.id, error: 'agy_failed' });
-    const answer = await ask(job, model).catch(() => ({ error: 'agy_failed' }));
+    const answer = await ask(job, modelFor(job.op, model)).catch(() => ({ error: 'agy_failed' }));
     totals[answer.error ? 'failed' : 'ok']++;
     if (answer.error) log(job.op, answer.error);
     send({ id: job.id, ...answer });

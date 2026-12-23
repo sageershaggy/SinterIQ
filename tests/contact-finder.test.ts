@@ -11,6 +11,9 @@ import { createApp } from '../server/app';
 import { websiteKey } from '../server/database';
 import { installLeadLibrarySchema } from '../server/lead-library-schema';
 import { installFieldHistorySchema } from '../server/field-history-schema';
+import { saveSitePeople } from '../server/site-people';
+import { defaultRecipients } from '../shared/contact-rank';
+import type { LeadContact } from '../shared/research';
 import { siteLinks, websiteText } from '../server/network';
 import { assertExportCoverage, exportedTables } from '../server/workspace-export';
 import type { Lead } from '../shared/types';
@@ -461,4 +464,52 @@ test('upgrades the history constraint without changing existing rows or their ID
       .get(id),
     'UK',
   );
+});
+
+test('a DNA check saves every person published with their own address, once, and never brings an erased one back', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  const page = (path: string, kind: string, html: string) =>
+    f.db
+      .prepare(
+        `INSERT INTO dna_sources(project_id,lead_id,kind,url,page_kind,html_gz,text,content_hash,fetched_at)
+      VALUES(1,?,'website',?,?,?,?,'hash',?)`,
+      )
+      .run(id, 'https://' + host + path, kind, gzipSync(html), path, f.stamp);
+  page('/', 'home', home);
+  page(
+    '/team',
+    'about',
+    team +
+      '<h3>Peter Lawson</h3><p>Sales Director</p><a href="mailto:p.lawson@acmewidgets.co.uk">Write to Peter</a>' +
+      '<h3>Nora Whitfield</h3><p>Operations Manager</p><a href="mailto:info@acmewidgets.co.uk">Office</a>' +
+      '<h3>Owen Fletcher</h3><p>Finance Director</p><a href="mailto:owen.fletcher@gmail.com">Write to Owen</a>',
+  );
+  const saved = () =>
+    f.db.prepare('SELECT * FROM lead_contacts WHERE lead_id=? ORDER BY id').all(id) as LeadContact[];
+  assert.equal(saveSitePeople(f.db, 1, id), 2);
+  assert.deepEqual(
+    saved().map((c) => [c.name, c.email, c.source_kind, c.source_url]),
+    [
+      ['Claire Bennett', 'claire.bennett@' + host, 'website', 'https://' + host + '/team'],
+      ['Peter Lawson', 'p.lawson@' + host, 'website', 'https://' + host + '/team'],
+    ],
+  );
+  assert.equal(saveSitePeople(f.db, 1, id), 0);
+
+  // The main contact comes first, then the most senior. Never more than three, never one address twice.
+  const [claire, peter] = saved();
+  assert.deepEqual(
+    defaultRecipients([claire, peter], 'P.Lawson@' + host).map((c) => c.name),
+    ['Peter Lawson', 'Claire Bennett'],
+  );
+  const many = [1, 2, 3, 4].map((n) => ({ ...peter, id: 10 + n, email: 'p' + n + '@' + host }));
+  assert.equal(defaultRecipients([claire, { ...claire, id: 9 }, ...many]).length, 3);
+
+  await f.admin
+    .delete(root + '/' + id + '/contacts/' + peter.id)
+    .set(f.auth)
+    .expect(200);
+  assert.equal(saveSitePeople(f.db, 1, id), 0);
+  assert.equal(saved().length, 1);
 });

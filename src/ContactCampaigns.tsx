@@ -1,3 +1,4 @@
+import { defaultRecipients } from '../shared/contact-rank';
 import { ContactPicker, useContactCampaigns } from './ContactPicker';
 import { TipButton } from './ui/InfoTip';
 import { isNonEmailStep, stepChannelLabels } from '../shared/funnels';
@@ -105,7 +106,7 @@ export function ContactCampaigns({
     [joined, setJoined] = useState<ContactEnrolled | null>(null);
   const projectBase = base.split('/leads/')[0];
   async function show() {
-    setPeople([contact]);
+    setPeople(defaultRecipients(contacts, contact.email));
     setOpen(true);
     setJoined(null);
     setError('');

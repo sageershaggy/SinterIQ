@@ -2604,6 +2604,7 @@ export function EnrollmentPicker({
               key={chosen[0]}
               base={base + '/leads/' + chosen[0]}
               disabled={busy}
+              preselect
               selected={people}
               onChange={(rows) => {
                 setPeople(rows);
