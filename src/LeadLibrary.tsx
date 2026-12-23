@@ -661,6 +661,14 @@ export function LeadLibrary({
         title="Lead Library"
         helpId="lead-library"
         helpRole={user.role}
+        actions={!loading && !job && catalog && catalog.services.length > 0 && (
+            <ActionWithTip id="library.find">
+              <button className="button primary" type="submit" form="library-search" disabled={!canStart}>
+                <Search size={16} aria-hidden="true" />
+                Find companies
+              </button>
+            </ActionWithTip>
+        )}
         meta="Pick companies from the shared library by service, country and quality. No AI is used during import."
       />
 
@@ -681,7 +689,7 @@ export function LeadLibrary({
       )}
 
       {!loading && !job && catalog && catalog.services.length > 0 && (
-        <form className="panel lead-library-form" onSubmit={(e) => void startFind(e)}>
+        <form id="library-search" className="panel lead-library-form" onSubmit={(e) => void startFind(e)}>
           <div className="lead-library-grid">
             <div className="lead-library-field">
               <label htmlFor={projectSelectId}>Project</label>
@@ -1053,12 +1061,6 @@ export function LeadLibrary({
               )}
             </div>
 
-            <ActionWithTip id="library.find">
-              <button className="button primary" type="submit" disabled={!canStart}>
-                <Search size={16} aria-hidden="true" />
-                Find companies
-              </button>
-            </ActionWithTip>
           </div>
         </form>
       )}

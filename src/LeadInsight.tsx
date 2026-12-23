@@ -2,7 +2,6 @@ import { ContactSource } from './CompanyContact';
 import { TipButton } from './ui/InfoTip';
 import { type ComponentProps, useId, useState, type ReactNode } from 'react';
 import {
-  Building2,
   ArrowDownToLine,
   ArrowRight,
   ArrowUpRight,
@@ -56,6 +55,9 @@ import {
   Menu,
   MenuItem,
   RecordHeader,
+  NextStep,
+  StepList,
+  StepItem,
 } from './ui';
 import { ContactCampaigns, ResearchedContactsPrompt } from './ContactCampaigns';
 import { FlowLine } from './FlowLine';
@@ -72,24 +74,41 @@ export const fitBandsText =
   '.';
 
 /** The owner's words for a rule outcome. An exclusion that is met is what disqualifies. */
-export function ruleOutcomeLabel(outcome: CriterionResult['outcome'], kind: 'criterion' | 'exclusion') {
+export function ruleOutcomeLabel(
+  outcome: CriterionResult['outcome'],
+  kind: 'criterion' | 'exclusion',
+) {
   if (kind === 'exclusion' && outcome === 'MATCH') return 'Meets (excluded)';
   return ruleOutcomeLabels[outcome];
 }
 
 /** What each band means, with the current one marked. */
-export function FitBands({ score, inline, review }: { score: number | null; inline?: boolean; review?: boolean }) {
+export function FitBands({
+  score,
+  inline,
+  review,
+}: {
+  score: number | null;
+  inline?: boolean;
+  review?: boolean;
+}) {
   const current = fitBandFor(review && score !== null ? nextStepBands.review : score);
   return (
-    <ul className={'fit-bands' + (inline ? ' is-inline' : '')} aria-label="What the fit score means">
+    <ul
+      className={'fit-bands' + (inline ? ' is-inline' : '')}
+      aria-label="What the fit score means"
+    >
       {fitBands.map((band) => (
         <li
           key={band.label}
           className={current?.label === band.label ? 'is-current' : ''}
           aria-current={current?.label === band.label ? 'true' : undefined}
         >
-          <strong>{review && current === band && score !== null && (score < band.min || score > band.max)
-            ? 'Check needs review' : bandRange(band)}</strong>
+          <strong>
+            {review && current === band && score !== null && (score < band.min || score > band.max)
+              ? 'Check needs review'
+              : bandRange(band)}
+          </strong>
           <span>{band.label}</span>
         </li>
       ))}
@@ -121,7 +140,7 @@ export function FitScore({ lead }: { lead: Lead }) {
             <span>/100</span>
           </>
         ) : (
-          <strong className="lead-fit-empty">—</strong>
+          <strong className="lead-fit-empty">Not scored</strong>
         )}
       </div>
       <p className="lead-fit-band">
@@ -156,15 +175,22 @@ export function FitScore({ lead }: { lead: Lead }) {
       </button>
       {open && (
         <div className="lead-fit-legend" id={legendId}>
-          <FitBands review={review} score={lead.stale || verdict === 'DISQUALIFIED' || verdict === 'NOT_A_TARGET' ? null : lead.score} />
+          <FitBands
+            review={review}
+            score={
+              lead.stale || verdict === 'DISQUALIFIED' || verdict === 'NOT_A_TARGET'
+                ? null
+                : lead.score
+            }
+          />
           <p>
             The score is the share of the project’s positive criteria this company meets, with a web
             source or your lead list behind each. A supported exclusion sets it to 0.
           </p>
           <p>
-            Qualified starts at {qualifiedFloor}. Scores from 50 to 69 need client review.
-            Scores below 50 mean Not a fit. Unverified evidence or a missing required
-            criterion can send a check to review even at a high score.
+            Qualified starts at {qualifiedFloor}. Scores from 50 to 69 need client review. Scores
+            below 50 mean Not a fit. Unverified evidence or a missing required criterion can send a
+            check to review even at a high score.
           </p>
         </div>
       )}
@@ -267,7 +293,9 @@ export function ServiceFitList({ run }: { run: Run }) {
       <ul>
         {sorted.map((item) => (
           <li key={item.category} className={'is-' + item.fit.toLowerCase()}>
-            <span className={'service-chip is-' + item.fit.toLowerCase()}>{fitLabels[item.fit]}</span>
+            <span className={'service-chip is-' + item.fit.toLowerCase()}>
+              {fitLabels[item.fit]}
+            </span>
             <div>
               <strong>{item.category}</strong>
               {item.reason && <p>{item.reason}</p>}
@@ -293,6 +321,8 @@ export function LeadHeader({
   researching,
   next,
   onNext,
+  onCheck,
+  onOpenMail,
   nextBusy = false,
   readOnly = false,
   onEdit,
@@ -320,6 +350,8 @@ export function LeadHeader({
   next?: FlowGuide | null;
   /** Handles non-Sales next actions; Sales-owned actions link via `flowActionHref`. */
   onNext?: (action: FlowAction) => void;
+  onCheck?: () => void;
+  onOpenMail?: () => void;
   nextBusy?: boolean;
   /** True while "View as" is active (task 1.12): disables the primary action with a tooltip. */
   readOnly?: boolean;
@@ -338,7 +370,8 @@ export function LeadHeader({
   children?: ReactNode;
 }) {
   const { viewAs, readOnly: contextReadOnly, readOnlyTip } = useViewAs();
-  const isReadOnly = readOnly || contextReadOnly || Boolean(project.archived_at);
+  const isReadOnly =
+    readOnly || contextReadOnly || Boolean(project.archived_at || lead?.archived_at);
   const disabledReason = viewAs
     ? FLOW_READ_ONLY_TIP
     : project.archived_at
@@ -356,11 +389,22 @@ export function LeadHeader({
   const nextHref = lead && next?.action ? flowActionHref(next.action.id, project.id) : null;
   const showSecondaryGiveToSales = onGiveToSales && next?.action?.id !== 'give_to_sales';
   const stage = lead?.stage || lead?.pipeline_status || defaultStage;
+  const qualified = !!lead && !emailLocked;
+  const needsOwner =
+    stage === 'QUALIFIED' &&
+    lead?.assigned_to === null &&
+    !lead.has_handoff &&
+    lead.is_first_email !== false;
+  const assignFirst = needsOwner && status.userRole !== 'sales';
+  const firstEmail = lead?.emails?.some((message) => message.status === 'SENT');
+  const remaining =
+    Number(!qualified) + Number(!lead?.assigned_to) + Number(!lead?.brand_id) + Number(!firstEmail);
   const showReview = !compact || next?.action?.id !== 'qualify_or_not';
   return (
     <>
       <RecordHeader
-        icon={<Building2 size={21} />}
+        helpId="company"
+        helpRole={status.userRole}
         object={'Company · ' + project.name}
         title={lead?.name || 'Loading company…'}
         meta={
@@ -386,6 +430,12 @@ export function LeadHeader({
                   </span>
                 )}
               </div>
+            )}
+            {lead && (
+              <dl className="header-brand">
+                <dt>Brand</dt>
+                <dd>{brand}</dd>
+              </dl>
             )}
             {lead?.contact_locked && (
               <div className="lead-header-locked">
@@ -416,15 +466,19 @@ export function LeadHeader({
                     </>
                   ),
                 },
-                { label: 'Owner', value: owner || lead.assigned_to_name || 'Unassigned' },
-                { label: 'Brand', value: brand },
+                {
+                  label: 'Owner',
+                  value: next
+                    ? lead.assigned_to_name || 'Unassigned'
+                    : owner || lead.assigned_to_name || 'Unassigned',
+                },
                 {
                   label: 'Fit score',
                   value: (
                     <details className="company-fit-details">
                       <summary>
-                        {lead.score ?? '—'}
-                        {lead.score !== null && ' / 100'}
+                        {lead.score ?? 'Not scored'}
+                        {lead.score != null && ' / 100'}
                         {lead.stale && ' · Out of date'}
                       </summary>
                       <FitScore lead={lead} />
@@ -441,9 +495,9 @@ export function LeadHeader({
                               ' ' +
                               lead.handoff.expected_value.toLocaleString() +
                               '/mo'
-                            : '—',
+                            : 'Not set',
                       },
-                      { label: 'Close date', value: lead.handoff.expected_close_date || '—' },
+                      { label: 'Close date', value: lead.handoff.expected_close_date || 'Not set' },
                     ]
                   : [
                       { label: 'Lane', value: lane },
@@ -454,9 +508,40 @@ export function LeadHeader({
         }
         actions={
           <>
+            {lead && (
+              <div className="score-overview">
+                <span
+                  className="score-ring"
+                  style={{ '--score': (lead.score ?? 0) + '%' } as React.CSSProperties}
+                >
+                  {lead.score ?? 'N/A'}
+                </span>
+                <div>
+                  <strong>Fit score</strong>
+                  <ActionWithTip id="company.fit_detail">
+                    <button
+                      type="button"
+                      className="text-button"
+                      data-readonly-allow="1"
+                      onClick={(event) => {
+                        const detail = event.currentTarget
+                          .closest('.ui-record')
+                          ?.querySelector<HTMLDetailsElement>('.company-fit-details');
+                        if (detail) {
+                          detail.open = true;
+                          detail.querySelector('summary')?.focus();
+                        }
+                      }}
+                    >
+                      See why
+                    </button>
+                  </ActionWithTip>
+                </div>
+              </div>
+            )}
             {next?.action?.id === 'schedule_call' &&
               (!isReadOnly && !emailLocked && nextHref ? (
-                <a className="button primary" href={nextHref}>
+                <a className="button secondary" href={nextHref}>
                   <Phone size={15} /> Schedule call
                 </a>
               ) : (
@@ -588,59 +673,151 @@ export function LeadHeader({
               )}
           </>
         }
-      />
-      {lead && (
-        <LeadStatus
-          key={stage}
-          {...status}
-          lead={lead}
-          readOnly={isReadOnly}
-          disabledReason={disabledReason}
-          guidance={
-            next && (
-              <FlowLine guide={next} compact={compact}>
-                {lead.handoff && lane}
-                {showReview && next?.action && next.action.id !== 'schedule_call' ? (
-                  nextHref && !isReadOnly ? (
-                    <a className="button primary" href={nextHref}>
-                      {next.action.label}
-                    </a>
-                  ) : (
-                    <TipButton
-                      tip="Continue with the suggested next step for this company."
-                      type="button"
-                      className="button primary"
-                      disabled={!lead || isReadOnly || nextBusy || busy || researching}
-                      title={isReadOnly ? disabledReason : undefined}
-                      onClick={() => onNext?.(next.action!.id)}
-                    >
-                      {nextBusy ? <Spinner text="Working…" /> : next.action.label}
-                    </TipButton>
-                  )
-                ) : next?.chip ? (
-                  <span className="flow-status-chip" role="status">
-                    {next.chip}
-                  </span>
-                ) : null}
-                {showSecondaryGiveToSales && onGiveToSales && (
-                  <ActionWithTip id="company.give_to_sales">
-                    <button
-                      type="button"
-                      className="button secondary"
-                      onClick={onGiveToSales}
-                      disabled={!lead || isReadOnly || busy || researching}
-                      title={isReadOnly ? disabledReason : undefined}
-                    >
-                      <ArrowRight size={16} />
-                      Give to Sales
-                    </button>
-                  </ActionWithTip>
-                )}
-              </FlowLine>
-            )
-          }
-        />
-      )}
+      >
+        {lead && (
+          <LeadStatus
+            key={stage}
+            {...status}
+            lead={lead}
+            readOnly={isReadOnly}
+            disabledReason={disabledReason}
+            guidance={
+              next && (
+                <>
+                  <NextStep
+                    label={
+                      <>
+                        Next step
+                        {lead.is_first_email &&
+                          ['NEW', 'ASSIGNED', 'QUALIFIED'].includes(stage) &&
+                          !firstEmail &&
+                          ' · ' + remaining + ' left before first email'}{' '}
+                        · {next.title}
+                      </>
+                    }
+                    title={
+                      assignFirst
+                        ? 'Assign an owner'
+                        : (next.action?.label ?? next.chip ?? next.title.split(': ').at(-1))
+                    }
+                    reason={
+                      assignFirst
+                        ? 'Nobody owns this company yet. Choose a person to follow up.'
+                        : next.text
+                    }
+                    actions={
+                      <>
+                        {assignFirst && (
+                          <ActionWithTip id="company.assign">
+                            <button
+                              type="button"
+                              className="button primary"
+                              disabled={isReadOnly || nextBusy || busy}
+                              onClick={() =>
+                                onNext?.(status.userRole === 'admin' ? 'assign' : 'take')
+                              }
+                            >
+                              {status.userRole === 'admin' ? 'Assign' : 'Take it'}
+                            </button>
+                          </ActionWithTip>
+                        )}
+                        {showReview && next?.action ? (
+                          nextHref && !isReadOnly && !emailLocked ? (
+                            <ActionWithTip id="company.sales_next">
+                              <a className="button primary" href={nextHref}>
+                                {next.action.label}
+                              </a>
+                            </ActionWithTip>
+                          ) : (
+                            <TipButton
+                              tip="Continue with the suggested next step for this company."
+                              type="button"
+                              className={'button ' + (assignFirst ? 'secondary' : 'primary')}
+                              disabled={
+                                !lead ||
+                                isReadOnly ||
+                                nextBusy ||
+                                busy ||
+                                researching ||
+                                (!!nextHref && emailLocked)
+                              }
+                              title={isReadOnly ? disabledReason : undefined}
+                              onClick={() => onNext?.(next.action!.id)}
+                            >
+                              {nextBusy ? <Spinner text="Working…" /> : next.action.label}
+                            </TipButton>
+                          )
+                        ) : null}
+                        {showSecondaryGiveToSales && onGiveToSales && (
+                          <ActionWithTip id="company.give_to_sales">
+                            <button
+                              type="button"
+                              className="button secondary"
+                              onClick={onGiveToSales}
+                              disabled={!lead || isReadOnly || busy || researching}
+                              title={isReadOnly ? disabledReason : undefined}
+                            >
+                              <ArrowRight size={16} />
+                              Give to Sales
+                            </button>
+                          </ActionWithTip>
+                        )}
+                      </>
+                    }
+                  >
+                    <StepList>
+                      <StepItem state={qualified ? 'done' : 'current'}>
+                        <ActionWithTip id="company.check_status">
+                          <button type="button" data-readonly-allow="1" onClick={onCheck}>
+                            Qualified{' '}
+                            <span>
+                              {qualified
+                                ? lead.score != null
+                                  ? lead.score + ' / 100'
+                                  : 'Yes'
+                                : stage === 'NOT_A_FIT'
+                                  ? 'Not a fit'
+                                  : 'Not yet'}
+                            </span>
+                          </button>
+                        </ActionWithTip>
+                      </StepItem>
+                      <StepItem state={lead.assigned_to ? 'done' : 'current'}>
+                        Owner <span>{owner || lead.assigned_to_name || 'Not assigned'}</span>
+                      </StepItem>
+                      <StepItem state={lead.brand_id ? 'done' : undefined}>
+                        Brand <span>{brand}</span>
+                      </StepItem>
+                      <StepItem state={firstEmail ? 'done' : undefined}>
+                        <ActionWithTip id="company.email_status">
+                          <button type="button" data-readonly-allow="1" onClick={onOpenMail}>
+                            First email{' '}
+                            <span>
+                              {firstEmail
+                                ? 'Sent'
+                                : lead.is_first_email === false
+                                  ? 'Check history'
+                                  : 'Not sent'}
+                            </span>
+                          </button>
+                        </ActionWithTip>
+                      </StepItem>
+                    </StepList>
+                  </NextStep>
+                  {assignFirst && (
+                    <p className="muted">
+                      {next.text}
+                      {next.chip && ' · ' + next.chip}
+                    </p>
+                  )}
+                  {lead.handoff && lane}
+                  {compact && <FlowLine guide={next} compact />}
+                </>
+              )
+            }
+          />
+        )}
+      </RecordHeader>
     </>
   );
 }

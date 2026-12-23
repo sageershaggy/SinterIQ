@@ -78,7 +78,7 @@ import {
   ExternalLink,
   Modal,
   NewBadge,
-  PageHelp,
+  PageHeader, PageHelp,
   Spinner,
   TipButton,
   Toast,
@@ -1026,15 +1026,9 @@ export default function App({
               )}
               {view === 'projects' && (
                 <>
-                  <div className="page-heading">
-                    <div>
-                      <span className="eyebrow">RESEARCH, WITH CONTEXT</span>
-                      <h1>
-                        Your research projects
-                        <span className="heading-dot">.</span>
-                      </h1>
-                      <p>A dedicated space for every business. A clear reason behind every lead.</p>
-                    </div>
+                  <PageHeader object="Projects" title="Projects" helpId="projects" helpRole={effectiveUser.role}
+                    meta={visibleProjects.length + (visibleProjects.length === 1 ? ' project' : ' projects')}
+                    actions={<>
                     {effectiveUser.role === 'admin' && (
                       <ActionWithTip id="project.new">
                         <button className="button primary" onClick={() => setNewProject(true)}>
@@ -1043,8 +1037,7 @@ export default function App({
                         </button>
                       </ActionWithTip>
                     )}
-                  </div>
-                  <PageHelp id="projects" role={effectiveUser.role} />
+                  </>} />
                   {/* No workspace totals here: each project card carries its own numbers. */}
                   <ProjectLibrary
                     projects={visibleProjects}
@@ -1095,21 +1088,10 @@ export default function App({
               )}
               {activeProject && view === 'overview' && (
                 <>
-                  <div className="page-heading">
-                    <div>
-                      <span className="eyebrow">
-                        PROJECT / {String(activeProject.id).padStart(2, '0')}
-                      </span>
-                      <h1 className="project-heading">
-                        <ProjectBadge project={activeProject} />
-                        {activeProject.name}
-                        <span className="heading-dot">.</span>
-                      </h1>
-                      <p>
-                        {activeProject.description ||
-                          'Build the context for your next research project.'}
-                      </p>
-                    </div>
+                  <PageHeader object="Project" title={<><ProjectBadge project={activeProject} />{activeProject.name}</>}
+                    helpId="overview" helpRole={effectiveUser.role}
+                    meta={<>Project {String(activeProject.id).padStart(2, '0')} · {activeProject.description || 'Build the context for your next research project.'}</>}
+                    actions={
                     <div className="heading-actions">
                       {!readOnly && effectiveUser.role !== 'sales' && (
                         <ActionWithTip id="project.settings">
@@ -1135,8 +1117,7 @@ export default function App({
                         </button>
                       </ActionWithTip>
                     </div>
-                  </div>
-                  <PageHelp id="overview" role={effectiveUser.role} />
+                  } />
                   <div className="project-meta">
                     <ExternalLink url={activeProject.website} />
                     <span>Created {date(activeProject.created_at)}</span>
@@ -1486,6 +1467,7 @@ export default function App({
               )}
               {view === 'settings' && (
                 <Settings
+                  setup={setup.state}
                   key={viewAs?.id ?? 'self'}
                   user={effectiveUser}
                   projects={activeProjects}

@@ -1,3 +1,5 @@
+import { listDueTasks } from './tasks';
+import { countInboxWaiting } from './inbox';
 import type { Express } from 'express';
 import { latestCallSql } from './calls';
 import type { DB } from './database';
@@ -251,6 +253,16 @@ export function readToday(
   const [y, m, d] = today.split('-').map(Number);
   const dayStartIso = dayStartIsoInTimeZone(y, m, d, tz, 0);
   const dayEndIso = dayStartIsoInTimeZone(y, m, d, tz, 1);
+  // The same access check and local day as the rest of this person's Today response.
+  let totalDue = 0;
+  const due = listDueTasks(db, project.id, target.id, nowMs, count => { totalDue = count; }, dayEndIso);
+  const priorities = {
+    due_tasks: {total: totalDue, rows: due.slice(0, 5)},
+    replies_waiting: countInboxWaiting(db, project.id, target),
+    unassigned_count: (db.prepare(
+      'SELECT COUNT(*) AS n FROM leads WHERE project_id=? AND assigned_to IS NULL AND archived_at IS NULL',
+    ).get(project.id) as {n:number}).n,
+  };
   const monthStartIso = dayStartIsoInTimeZone(y, m, 1, tz, 0);
   const nextMonthY = m === 12 ? y + 1 : y;
   const nextMonthM = m === 12 ? 1 : m + 1;
@@ -432,6 +444,7 @@ export function readToday(
       today,
       tz: tz.raw,
       person: target,
+      ...priorities,
       strip,
       no_person: { total: noPersonTotal, rows: noPersonRows },
       interested_today,
@@ -536,6 +549,7 @@ export function readToday(
       today,
       tz: tz.raw,
       person: target,
+      ...priorities,
       emails_today: act?.emails_sent ?? 0,
       calls_today: act?.calls ?? 0,
       calls_due,
@@ -577,6 +591,7 @@ export function readToday(
 
   const body: SalesToday = {
     kind: 'sales',
+    ...priorities,
     project_id: project.id,
     today,
     tz: tz.raw,

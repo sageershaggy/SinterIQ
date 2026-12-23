@@ -48,18 +48,6 @@
   font-weight: 500;
   color: var(--ink-2);
 }
-.ui-page-help-preview {
-  flex: 0 1 auto;
-  min-width: 0;
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ui-page-help.is-open .ui-page-help-preview {
-  display: none;
-}
 .ui-page-help-chevron {
   flex: none;
   color: var(--muted);
@@ -125,9 +113,6 @@
   color: var(--action-hover);
 }
 @media (max-width: 600px) {
-  .ui-page-help-preview {
-    display: none;
-  }
   .ui-page-help-inner {
     padding: 10px;
   }

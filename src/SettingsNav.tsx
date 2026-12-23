@@ -10,11 +10,14 @@ import './SettingsNav.css';
 export function SettingsNav({
   groups,
   section,
+  overviewSearch,
 }: {
   groups: SettingsGroup[];
   section: SettingsSection;
+  overviewSearch?: string;
 }) {
-  const [search, setSearch] = useState('');
+  const [localSearch, setSearch] = useState('');
+  const search = overviewSearch ?? localSearch;
   const list = useRef<HTMLDivElement>(null);
   const previous = useRef(section);
   const matches = searchSettings(groups, search);
@@ -36,7 +39,7 @@ export function SettingsNav({
 
   return (
     <nav className="settings-nav" aria-label="Settings sections" data-readonly-allow="1">
-      <label className="settings-search">
+      {overviewSearch === undefined && <label className="settings-search">
         <Search size={16} aria-hidden="true" />
         <input
           type="search"
@@ -45,7 +48,7 @@ export function SettingsNav({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
-      </label>
+      </label>}
       {matches.length === 0 ? (
         <p className="muted" role="status">
           No settings found.

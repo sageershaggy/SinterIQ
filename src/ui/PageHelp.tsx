@@ -69,7 +69,6 @@ export function PageHelp({
       >
         <HelpCircle size={15} className="ui-page-help-icon" aria-hidden="true" />
         <span className="ui-page-help-label">How this page works</span>
-        <span className="ui-page-help-preview">{entry.short}</span>
         <ChevronDown
           size={15}
           className={'ui-page-help-chevron' + (open ? ' is-open' : '')}

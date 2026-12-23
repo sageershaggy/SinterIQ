@@ -637,9 +637,15 @@ export function ScorecardTodayLineView({
   const { contacts, reply_rate, positive } = week.total;
   const replyText = formatScorecardRate(reply_rate);
   return (
-    <div className="scorecard-today-line" aria-label="This week scorecard">
+    <div className="weekly-summary" aria-label="This week scorecard">
+      <h3>This week</h3>
+      <div className="weekly-metrics">
+        <div><b data-zero={!contacts}>{contacts}</b>Contacted</div>
+        <div><b data-zero={!week.total.replied}>{week.total.replied}</b>Replied</div>
+        <div><b data-zero={!week.total.calls_booked}>{week.total.calls_booked}</b>Calls booked</div>
+      </div>
       <span>
-        This week: {contacts} contacts, {replyText} replies, {positive} positive
+        {replyText} replies · {positive} positive
       </span>
       <a className="scorecard-today-link" href={`#projects/${projectId}/leads?scorecard=open`}>
         Open scorecard

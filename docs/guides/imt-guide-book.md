@@ -96,13 +96,13 @@ Across the top of IMT you will find:
 
 ### Saved views and filters on Companies
 
-Open **Project → Companies**.
+Open **Project → Companies**. Read **Next step** beside the fit score. Look below the table for **Summary**, **Archive**, **Export**, **Find contact**, **Needs research** and AI agreement when available for your role.
 
 Choose **Summary → Potential partners** to see companies whose current check found evidence that they sell the same or similar services and matched no other exclusion. Each scores zero and stays out of sales outreach and automatic assignment. The summary counts them separately from **Not a fit**. Use **Export → Potential partners** for a CSV. The **potential_partner** column also appears in the full company export.
 
 The badge appears on the company row and in its record. Confirming **Not a fit** keeps it. The badge disappears when someone marks the company **Qualified**, requests more research or the check becomes outdated. A new check updates the badge.
 
-- Use the view picker beside the page title to switch between **All companies**, **Mine**, **Unassigned**, and your pinned or shared saved views. BDAs start on **Mine** by default.
+- Use the view picker between search and **Filters** to switch between **All companies**, **Mine**, **Unassigned**, and your pinned or shared saved views. BDAs start on **Mine** by default.
 - Open **Filters** to narrow by stage, channel, email address, overdue calls, or **No activity for** (`7`, `14`, or `30` days).
 - Open **View actions** to **Save as new view**, pick **Columns**, **Pin** or **Unpin** a view at the top, **Save**, **Rename**, **Share with project** (or **Stop sharing** on a shared view), or **Delete** it.
 - Only the person who created a private view can **Rename**, **Share with project**, or **Delete** it.
@@ -110,7 +110,7 @@ The badge appears on the company row and in its record. Confirming **Not a fit**
 ### Pipeline and Kanban board
 
 Open **Project → Pipeline**:
-- At the top, read **What moved since Monday** (**New offers**, **Close dates pushed**, **Deals won**, **Deals lost**). Click **New offers** or **Close dates pushed** to filter **Companies** to those records.
+- Below the board or table, read **What moved since Monday** (**New offers**, **Close dates pushed**, **Deals won**, **Deals lost**). Click **New offers** or **Close dates pushed** to filter **Companies** to those records.
 - Expand **Forecast · Monthly revenue for this month and next** to compare **Target**, **Won**, **Expected**, **Weighted**, and **No confidence** by currency, plus `No date · N deals outside the forecast`.
 - Switch between **Kanban** and **Table**. Each **Kanban** card shows the company name, owner initials, days in stage, fit score, expected monthly value, close date (highlighted if past due), and a **Stalled** badge when inactive.
 - Drag a card to an allowed stage or open its card menu and click **Move to…** (or **Move company…** on a deal card) to open **Move \<company\> to…**. Moving backward or to **Not a fit** opens **Move to \<Stage\>** so you can enter a reason (required for **Not a fit**).
@@ -120,7 +120,8 @@ Open **Project → Pipeline**:
 
 Click any company (for example, **Pinecrest Machinery**) to open its record:
 - **Header:** six key fields (**Stage**, **Owner**, **Brand**, **Fit score**, **Lane**, **Service**) plus main actions.
-- **Path:** horizontal stage bar with **Mark as current stage**, **Move stage back**, and the **Stage history** clock icon. Expand **Guidance** to see the recommended next step.
+- **Path:** horizontal stage bar with **Mark as current stage**, **Move stage back**, and the **Stage history** clock icon. **Guidance** starts open with your next step and the **Qualified**, **Owner**, **Brand** and **First email** checklist. Choose **See why** beside the fit score for more detail.
+- A Manager or the owning BDA can choose an active brand in the Companies table, header, checklist or Profile, even before a check. The menu shows available scores and the suggestion. The first email attempt fixes the brand. If there are no active brands, a Manager can choose **Add a brand** to open **Settings → Brands**.
 - **Profile tab:** **Company DNA**, **Deal** / **Sales** panel (with inline edits), **Deals** related list, **Contacts** (with buying roles), **Tasks**, and **Where it came from** (source, campaign, and **UTM tags**).
 - **Right column & other tabs:** **Activity** timeline in the right column (with **Task**, **Note**, **Email** for BDAs/Managers, and **Call** tabs), plus the **Outreach**, **Qualification** (rule-by-rule evidence), and **Activity** (team comments and chronological timeline) tabs.
 
@@ -141,7 +142,7 @@ Click the round **Ask IMT** button at the bottom right of any active project pag
 
 ### Settings menu
 
-Open **Workspace → Settings** to view settings in a left-hand menu of grouped sections. Choosing a section shows only its cards on the right and updates the URL (`#settings?section=<id>`).
+Open **Workspace → Settings** for a group overview and any outstanding setup steps. Select a group to open its first section, or go straight to a section in the list below. Choosing a section shows only its cards on the right and updates the URL (`#settings?section=<id>`).
 
 - **Groups and sections:**
   - **Your account:** **Password and sign-in**, **Appearance** (**Your view**: light/dark mode and spacing)
@@ -160,7 +161,7 @@ Open **Workspace → Settings** to view settings in a left-hand menu of grouped 
 
 Every page, tab, and Settings section includes built-in guidance in plain English:
 - **Navigation hints:** Hover over or `Tab` to any sidebar item, sub-page tab, or Settings link (**Open setup guide** in **Workspace → Company profile** and **Workspace → Company profile** in **Workspace → Company theme**; **Audit history** and **Assistant quality** are regular left-menu items) to see a one-line description of what it does. Moving the pointer away, tabbing away, or pressing `Escape` closes it.
-- **How this page works:** Directly under each page, sub-tab, or Settings section heading, click **How this page works** (which shows a one-line preview beside it) to expand **What it does**, **How to use it** (3–6 short steps), and a role note for your active role (**Manager note:**, **BDA note:**, or **Sales note:**). When a Manager turns **Team guide book** on (or on the sandbox), it also shows a **Team Guide Book** section link (`Team Guide Book: <section>`) that opens in a new tab, and the **Account menu** shows **Guide book** (or **Testing guides** on the sandbox). When **Team guide book** is off on a non-sandbox install, those links are hidden. The panel starts collapsed by default, closes again when you switch pages or tabs, and closes on `Escape`. It also works in **View as** (showing the viewed role's note).
+- **How this page works:** Click **How this page works** near a page or section heading to expand **What it does**, **How to use it** (3–6 short steps), and a role note for your active role (**Manager note:**, **BDA note:**, or **Sales note:**). When a Manager turns **Team guide book** on (or on the sandbox), it also shows a **Team Guide Book** section link (`Team Guide Book: <section>`) that opens in a new tab, and the **Account menu** shows **Guide book** (or **Testing guides** on the sandbox). When **Team guide book** is off on a non-sandbox install, those links are hidden. The panel starts collapsed by default, closes again when you switch pages or tabs, and closes on `Escape`. It also works in **View as** (showing the viewed role's note).
 - **Action info icons (`i`):** Look for the small info button (`i`) beside action buttons and dropdown menu items — including disabled actions and read-only **View as** controls. It sits outside the action button so reading a tip never triggers the action. Hover with a mouse, focus with `Tab`, or tap on a phone or tablet to read the tip. Tapping pins the tip open until you tap it again, tap outside, or press `Escape`.
 
 ---
@@ -231,7 +232,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 
 ### Your daily routine
 
-1. Open **Today** or click **Ask IMT → Start my day** to see your companies to check, replies, calls due, and due tasks (**Show** links to **My tasks**). Manage personal and company follow-ups in **Project → My tasks** or the **My tasks** icon in the top bar.
+1. Open **Today**. **Start here** shows your first suggestion and counts that open the corresponding queues. **After that** lists more suggestions and due tasks beside **This week** and the scorecard. In **Calls**, **Call now** shows the first due company in the filtered list. **Start the call** opens the outcome form. Dial separately. You can also click **Ask IMT → Start my day** to see your companies to check, replies, calls due, and due tasks (**Show** links to **My tasks**). Manage personal and company follow-ups in **Project → My tasks** or the **My tasks** icon in the top bar.
 2. Open **Companies** (starts on **Mine** by default). Switch to **Unassigned** and click **Take it** to claim new companies, filter by **No activity for** 7, 14, or 30 days, and use **View actions** to save, customize **Columns**, **Pin**, or share your own saved views. You can also press `Ctrl+K` (`⌘+K` on Mac) for plain-English filters, or check **Pipeline → Kanban** to move companies across allowed BDA stages.
 3. Check **Find companies → Inquiries** so **They came to us** leads are checked within 4 working hours. Watch for **Contacted us again** badges and bell alerts on companies you own, and toggle **Monday summary email** in **Settings → Sales process → CRM fields and pipeline**.
 

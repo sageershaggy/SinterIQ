@@ -1251,7 +1251,10 @@ test('16. UI render: null rate shows dash, met target shows tick, high bounce sh
     }),
   );
   assert.ok(
-    todayHtml.includes('This week: 142 contacts, 4.4% replies, 5 positive'),
+    todayHtml.includes('This week') && todayHtml.includes('142</b>Contacted') &&
+      todayHtml.includes('4.4% replies · 5 positive') &&
+      todayHtml.includes(sampleData.weeks[0].total.replied + '</b>Replied') &&
+      todayHtml.includes(sampleData.weeks[0].total.calls_booked + '</b>Calls booked'),
     `Unexpected Today line: ${todayHtml}`,
   );
   assert.ok(todayHtml.includes('Open scorecard'));

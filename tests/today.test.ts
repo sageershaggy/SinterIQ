@@ -180,10 +180,18 @@ async function todayFixture(clockIso = '2026-12-10T10:00:00.000Z') {
 test('1. BDA without person -> kind bda; Sales -> kind sales; Manager -> kind manager', async () => {
   const f = await todayFixture();
   try {
+    const addTask = async (title: string, due_at: string, projectId=f.project1Id) => {
+      const res = await f.bda1.call('post', '/projects/' + projectId + '/my-tasks', {title,due_at});
+      assert.equal(res.status, 201, res.text);
+    };
+    await addTask('Review pricing','2026-12-10T10:15:00.000Z');
+    await addTask('Tomorrow','2026-12-11T12:00:00.000Z');
     const bdaRes = await f.bda1.call('get', `/projects/${f.project1Id}/today`);
     assert.equal(bdaRes.status, 200, bdaRes.text);
     assert.equal((bdaRes.body as BdaToday).kind, 'bda');
     assert.equal((bdaRes.body as BdaToday).person.id, f.bda1.id);
+    assert.equal(bdaRes.body.due_tasks.total, 1);
+    assert.deepEqual(bdaRes.body.due_tasks.rows.map((row: {title:string})=>row.title), ['Review pricing']);
 
     // Passing own person id is also allowed.
     const bdaOwn = await f.bda1.call('get', `/projects/${f.project1Id}/today?person=${f.bda1.id}`);
@@ -194,6 +202,8 @@ test('1. BDA without person -> kind bda; Sales -> kind sales; Manager -> kind ma
     assert.equal(salesRes.status, 200, salesRes.text);
     assert.equal((salesRes.body as SalesToday).kind, 'sales');
     assert.equal((salesRes.body as SalesToday).person.id, f.sales1.id);
+    assert.equal(salesRes.body.due_tasks.total, 0);
+    assert.equal(salesRes.body.replies_waiting, 0);
 
     const salesOwn = await f.sales1.call(
       'get',

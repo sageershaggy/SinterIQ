@@ -33,3 +33,5 @@ export { ExternalLink } from './ExternalLink';
 export { GrowingTextarea } from './GrowingTextarea';
 export { NewBadge } from './NewBadge';
 export { daysInStage } from './Kanban';
+
+export { NextStep, StepList, StepItem } from './NextStep';

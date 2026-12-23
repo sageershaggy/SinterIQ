@@ -56,13 +56,13 @@ export function Path({
           </li>
         ))}
       </ol>
-      {action}
       {guidance && (
         <details open>
           <summary>Guidance</summary>
           {guidance}
         </details>
       )}
+      {action}
     </div>
   );
 }

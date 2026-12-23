@@ -1,7 +1,7 @@
-import { useContext, useEffect, useReducer, useState } from 'react';
+import { type ReactNode, useContext, useEffect, useReducer, useState } from 'react';
 import { NBA_REFRESH_EVENT, type NbaItem, type NbaReading, type NbaRecord } from '../../shared/nba';
 import { ApiError, api, json } from '../api';
-import { ActionWithTip, InfoTip } from '../ui';
+import { ActionWithTip, InfoTip, NextStep } from '../ui';
 import { useViewAs } from '../viewAsContext';
 import { BriefLauncher, type BriefRequest } from './CompanyBrief';
 import './NextAction.css';
@@ -12,7 +12,9 @@ function Row({
   readOnly,
   onDismiss,
   onAsk,
+  counts,
 }: {
+  counts?: ReactNode;
   item: NbaItem;
   primary: boolean;
   readOnly: boolean;
@@ -20,6 +22,61 @@ function Row({
   onAsk?: (prompt: string) => void;
 }) {
   const action = item.action;
+  const actions = (
+    <div className="nba-buttons">
+      {action.kind === 'link' ? (
+        <ActionWithTip id="nba.do_it">
+          <a
+            href={action.href}
+            className={'button small ' + (primary ? 'primary' : 'secondary')}
+            aria-label={'Do it: ' + item.title}
+          >
+            Do it
+          </a>
+        </ActionWithTip>
+      ) : (
+        <ActionWithTip id="nba.ask">
+          <button
+            type="button"
+            className={'button small ' + (primary ? 'primary' : 'secondary')}
+            disabled={!onAsk}
+            aria-label={'Do it: ' + item.title + ' (Uses AI)'}
+            onClick={() => onAsk?.(action.prompt)}
+          >
+            Do it
+          </button>
+        </ActionWithTip>
+      )}
+      {!readOnly && (
+        <ActionWithTip id="nba.not_now">
+          <button
+            type="button"
+            className="button small ghost"
+            aria-label={'Not now: ' + item.title}
+            onClick={() => onDismiss(item.id)}
+          >
+            Not now
+          </button>
+        </ActionWithTip>
+      )}
+    </div>
+  );
+  if (counts)
+    return (
+      <NextStep
+        label="Start here"
+        title={item.title}
+        reason={
+          <>
+            {item.why}
+            {item.uses_ai && <small> · Uses AI</small>}
+          </>
+        }
+        actions={actions}
+      >
+        {counts}
+      </NextStep>
+    );
   return (
     <div className={'nba-row' + (primary ? ' is-next' : '')}>
       <div className="nba-text">
@@ -27,43 +84,7 @@ function Row({
         <p>{item.why}</p>
         {item.uses_ai && <small>Uses AI</small>}
       </div>
-      <div className="nba-buttons">
-        {action.kind === 'link' ? (
-          <ActionWithTip id="nba.do_it">
-            <a
-              href={action.href}
-              className={'button small ' + (primary ? 'primary' : 'secondary')}
-              aria-label={'Do it: ' + item.title}
-            >
-              Do it
-            </a>
-          </ActionWithTip>
-        ) : (
-          <ActionWithTip id="nba.ask">
-            <button
-              type="button"
-              className={'button small ' + (primary ? 'primary' : 'secondary')}
-              disabled={!onAsk}
-              aria-label={'Do it: ' + item.title + ' (Uses AI)'}
-              onClick={() => onAsk?.(action.prompt)}
-            >
-              Do it
-            </button>
-          </ActionWithTip>
-        )}
-        {!readOnly && (
-          <ActionWithTip id="nba.not_now">
-            <button
-              type="button"
-              className="button small ghost"
-              aria-label={'Not now: ' + item.title}
-              onClick={() => onDismiss(item.id)}
-            >
-              Not now
-            </button>
-          </ActionWithTip>
-        )}
-      </div>
+      {actions}
     </div>
   );
 }
@@ -156,14 +177,77 @@ export function visibleReading(state: NbaState, key: string) {
  * project and after an Ask IMT card is confirmed. Do it only navigates or opens chat; nothing
  * changes until the person confirms there.
  */
+interface TodayLayout {
+  counts: ReactNode;
+  due: ReactNode;
+  week: ReactNode;
+  emptyAction: ReactNode;
+  pendingTitle?: string;
+}
+
+export function TodayPlan({
+  layout,
+  data,
+  error,
+  ...handlers
+}: {
+  layout: TodayLayout;
+  data: NbaReading | null;
+  error: string;
+  readOnly: boolean;
+  onDismiss: (id: string) => void;
+  onAsk?: (prompt: string) => void;
+}) {
+  return (
+    <section className="today-plan" aria-label="Next action" aria-live="polite">
+      {error && <p className="nba-error">{error}</p>}
+      {data?.next ? (
+        <Row item={data.next} primary counts={layout.counts} {...handlers} />
+      ) : (
+        <NextStep
+          label="Start here"
+          title={
+            layout.pendingTitle ||
+            (data
+              ? 'Nothing needs you here right now.'
+              : error
+                ? 'Suggestions unavailable'
+                : 'Checking your day…')
+          }
+          actions={layout.emptyAction}
+        >
+          {layout.counts}
+        </NextStep>
+      )}
+      <div className="today-columns">
+        <div>
+          <div className="nba-head">
+            <h3>After that</h3>
+            {data?.source === 'rules' && <span className="muted">Suggested (rules)</span>}
+            <InfoTip id="nba.why" />
+          </div>
+          {data?.also.map((item) => (
+            <Row key={item.id} item={item} primary={false} {...handlers} />
+          ))}
+          {layout.due}
+          {data && !data.also.length && !layout.due && <p className="muted">No other work due.</p>}
+        </div>
+        {layout.week}
+      </div>
+    </section>
+  );
+}
+
 export function NextAction({
   projectId,
   record,
   refreshKey = 0,
+  todayLayout,
 }: {
   projectId: number;
   record: NbaRecord;
   refreshKey?: number;
+  todayLayout?: TodayLayout;
 }) {
   const { readOnly } = useViewAs();
   const launcher = useContext(BriefLauncher);
@@ -234,6 +318,17 @@ export function NextAction({
             text: prompt,
           } satisfies BriefRequest)
       : undefined;
+  if (todayLayout)
+    return (
+      <TodayPlan
+        layout={todayLayout}
+        data={data}
+        error={error}
+        readOnly={readOnly}
+        onAsk={ask}
+        onDismiss={dismiss}
+      />
+    );
   if (error && !data) return <p className="nba-error">{error}</p>;
   if (!data) return null;
   return (

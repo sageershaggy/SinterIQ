@@ -414,7 +414,9 @@ export default function SalesLeads({
         icon={<Briefcase size={19} />}
         helpId="sales"
         helpRole={user.role}
-        title={
+        title="Sales leads"
+        meta={<>
+          <span>{data?.open_count ?? 0} open</span>
           <SavedViews
             project={project}
             user={user}
@@ -450,8 +452,7 @@ export default function SalesLeads({
               setSort(v.sort);
             }}
           />
-        }
-        meta={(data?.open_count ?? 0) + ' open'}
+        </>}
         actions={
           <select
             aria-label="Sort sales leads"

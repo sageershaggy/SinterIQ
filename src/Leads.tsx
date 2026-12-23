@@ -65,7 +65,7 @@ import './CompanyProfile.css';
 import { LeadHeader, fitBandsText } from './LeadInsight';
 import { leadLink, type LeadSection, type LeadTab } from './navigation';
 import { DecisionInsights } from './GuidedDecision';
-import { BrandChip } from './BrandPanel';
+import { BrandChoice } from './BrandPanel';
 import { LaneChannelChips } from './LaneChannelChips';
 import './Leads.css';
 import type { Brand } from '../shared/brands';
@@ -148,6 +148,27 @@ export function defaultListFilters(queue: boolean, role: User['role']) {
   } as const;
 }
 
+export function companyNextStep(lead: Lead, brands: readonly Brand[], user: User) {
+  const input = flowInputFromLead(lead, brands);
+  // List rows omit the delivery history. Do not infer that an email has been sent.
+  if (lead.is_first_email === undefined) input.first_email_ready = undefined;
+  if (input.stage === 'QUALIFIED' && input.assigned_to == null) return 'Assign an owner';
+  const next = flowGuide(input, user);
+  return next.action?.label ?? next.chip ?? next.text;
+}
+
+function ContactReason({ lead }: { lead: Lead }) {
+  const result = lead.runs?.find((run) => run.id === lead.latest_run_id)?.result;
+  const reason = result?.opportunity?.summary || result?.outreach?.why_qualified;
+  if (!reason || lead.stale) return null;
+  return (
+    <section className="contact-reason">
+      <h3>Why contact them now</h3>
+      <p>{reason}</p>
+    </section>
+  );
+}
+
 export default function Leads({
   project,
   user,
@@ -210,6 +231,22 @@ export default function Leads({
     [status, setStatus] = useState(filters?.status ?? defaultStatus);
   const [loading, setLoading] = useState(true),
     [error, setError] = useState('');
+  const scorecardOpen = new URLSearchParams(initialQuery).get('scorecard') === 'open';
+  const summaryRef = useRef<HTMLDetailsElement>(null);
+  const positionedSummary = useRef(false);
+  useEffect(() => {
+    if (!scorecardOpen || detailId || queue) {
+      positionedSummary.current = false;
+      return;
+    }
+    if (loading || positionedSummary.current) return;
+    const target = summaryRef.current;
+    if (!target) return;
+    positionedSummary.current = true;
+    target.open = true;
+    target.querySelector('summary')?.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+  }, [scorecardOpen, detailId, queue, loading]);
   // The filter bar's facets and sort, and what the server says about the whole project.
   const [facets, setFacets] = useState<LeadFacets>(filters?.facets ?? defaults.facets),
     [pages, setPages] = useState(1),
@@ -547,45 +584,7 @@ export default function Leads({
           object={queue ? 'For reviewing only' : 'Companies'}
           helpId={queue ? 'review' : 'leads'}
           helpRole={user.role}
-          title={
-            queue ? (
-              'Review queue.'
-            ) : (
-              <SavedViews
-                project={project}
-                user={user}
-                page="companies"
-                builtin={ownerTab}
-                current={{
-                  filters: { ...viewFilters(facets), search, status },
-                  columns: shown,
-                  sort: facets.sort,
-                }}
-                onApply={(v) => {
-                  const f = listFiltersFromQuery(
-                    new URLSearchParams({
-                      search: String(v.filters.search || ''),
-                      status: String(v.filters.status || 'ALL'),
-                    }).toString(),
-                    false,
-                  )!;
-                  setSearch(f.search);
-                  setQuery(f.search);
-                  setStatus(f.status);
-                  changeFacets(viewFacets(v));
-                  setShown(v.columns);
-                }}
-                onColumns={setShown}
-                onBuiltin={(v) => {
-                  clearAll();
-                  changeFacets({
-                    ...emptyFacets,
-                    assignee: v === 'mine' ? ['me'] : v === 'unassigned' ? ['none'] : [],
-                  });
-                }}
-              />
-            )
-          }
+          title={queue ? 'Review queue.' : 'Companies'}
           meta={
             queue ? (
               'This queue is only for reviewing: open a company, check its findings and its email, and record your decision. Nothing here sends email or changes a company by itself.'
@@ -667,172 +666,10 @@ export default function Leads({
                   </>
                 )}
               </Menu>
-              {!queue && !isSales && (
-                <ArchiveTools project={project} onChange={reload} notify={notify} />
-              )}
-              {!isSales && (
-                <Menu
-                  tip="companies.export_menu"
-                  label="More actions and export"
-                  trigger={
-                    <>
-                      <ArrowDownToLine size={15} />
-                      Export
-                    </>
-                  }
-                >
-                  <MenuItem tip="companies.export_csv">
-                    <a
-                      role="menuitem"
-                      href={
-                        '/api' +
-                        base +
-                        '/leads/export?' +
-                        new URLSearchParams([
-                          ['status', status],
-                          ['search', query],
-                          ...facetParams(serverFacets),
-                        ])
-                      }
-                    >
-                      <strong>Current filter</strong>
-                      <small>
-                        {statusFilters(queue).find((o) => o.value === status)?.label}
-                        {query ? ' · matching “' + query + '”' : ''}
-                        {activeFacetCount(facets)
-                          ? ' · ' +
-                            activeFacetCount(facets) +
-                            ' filter' +
-                            (activeFacetCount(facets) === 1 ? '' : 's')
-                          : ''}{' '}
-                        · {total} {total === 1 ? 'company' : 'companies'}
-                      </small>
-                    </a>
-                  </MenuItem>
-                  <div className="export-divider" />
-                  <MenuItem tip="companies.export_csv">
-                    <a
-                      role="menuitem"
-                      href={
-                        '/api' +
-                        base +
-                        '/leads/export?' +
-                        new URLSearchParams([
-                          ['mode', 'contacts'],
-                          ['status', status],
-                          ['search', query],
-                          ...facetParams(serverFacets),
-                        ])
-                      }
-                    >
-                      <strong>Decision-makers (1 row per contact)</strong>
-                      <small>
-                        Current filter · Company + Name, Designation, Email, Phone, LinkedIn
-                      </small>
-                    </a>
-                  </MenuItem>
-                  <MenuItem tip="companies.export_csv">
-                    <a
-                      role="menuitem"
-                      href={'/api' + base + '/leads/export?mode=contacts&status=QUALIFIED'}
-                    >
-                      <strong>Qualified decision-makers (1 row per contact)</strong>
-                      <small>All qualified companies expanded by contact for outreach sheets</small>
-                    </a>
-                  </MenuItem>
-                  <div className="export-divider" />
-                  {exportLists.map((item) => (
-                    <MenuItem key={item.value} tip="companies.export_csv">
-                      <a
-                        role="menuitem"
-                        href={'/api' + base + '/leads/export?status=' + item.value}
-                      >
-                        <strong>{item.label}</strong>
-                        <small>{item.hint}</small>
-                      </a>
-                    </MenuItem>
-                  ))}
-                </Menu>
-              )}
+
             </>
           }
         />
-        {!ready && !isSales && (
-          <div className="inline-notice">
-            <BookOpen size={20} />
-            <span>
-              <strong>Training comes first.</strong> Publish your current training to start
-              qualifying these companies.
-            </span>
-            <TipButton tip="Open training to prepare the project rules." className="text-button" onClick={onTraining}>
-              Open training
-              <ArrowRight size={15} />
-            </TipButton>
-          </div>
-        )}
-        {queue ? (
-          counts
-        ) : (
-          <details
-            className="companies-summary"
-            open={new URLSearchParams(initialQuery).get('scorecard') === 'open'}
-          >
-            <summary>Summary</summary>
-            <ProjectScorecard
-              projectId={project.id}
-              userRole={user.role}
-              initialOpen={new URLSearchParams(initialQuery).get('scorecard') === 'open'}
-              refresh={refresh}
-              onEditTargets={() => {
-                window.location.hash = '#settings?section=targets';
-              }}
-            />
-            {counts}
-            {facetOptions.stage.length > 0 && (
-              <div className="companies-stages" role="group" aria-label="Project totals by stage">
-                {facetOptions.stage.map(({ value, count }) => (
-                  <span key={value}>
-                    {stageLabel(value)} <strong>{count.toLocaleString()}</strong>
-                  </span>
-                ))}
-              </div>
-            )}
-          </details>
-        )}
-        {!isSales && (
-          <div className="guided-queues">
-            {!queue && (
-              <TipButton
-                tip="Show companies waiting for a website contact or marked Needs AI."
-                className="button secondary"
-                aria-pressed={facets.contact_email.includes('find_contact')}
-                onClick={() => {
-                  setStatus('ALL');
-                  changeFacets({ ...facets, contact_email: facets.contact_email.includes('find_contact') ? [] : ['find_contact'] });
-                  setSelected([]);
-                }}
-              >
-                Find contact
-              </TipButton>
-            )}
-            <TipButton
-              tip="Switch between flagged companies and the regular list."
-              className="button secondary"
-              aria-pressed={status === 'RESEARCH_QUEUE'}
-              onClick={() => {
-                setStatus(status === 'RESEARCH_QUEUE' ? defaultStatus : 'RESEARCH_QUEUE');
-                setPage(1);
-                setSelected([]);
-              }}
-            >
-              {status === 'RESEARCH_QUEUE' ? 'Exit research queue' : 'Needs research'}
-            </TipButton>
-            <span>Companies your team flagged for follow-up research</span>
-            {user.role === 'admin' && (
-              <DecisionInsights key={project.id} projectId={project.id} refresh={refresh} />
-            )}
-          </div>
-        )}
         {error && <Alert>{error}</Alert>}
         {!isSales && (
           <QualificationJob
@@ -854,6 +691,41 @@ export default function Leads({
                 placeholder="Search company, industry or country…"
               />
             </div>
+            {!queue && (
+              <SavedViews
+                project={project}
+                user={user}
+                page="companies"
+                builtin={ownerTab}
+                current={{
+                  filters: { ...viewFilters(facets), search, status },
+                  columns: shown,
+                  sort: facets.sort,
+                }}
+                onApply={(v) => {
+                  const f = listFiltersFromQuery(
+                    new URLSearchParams({
+                      search: String(v.filters.search || ''),
+                      status: String(v.filters.status || 'ALL'),
+                    }).toString(),
+                    false,
+                  )!;
+                  setSearch(f.search);
+                  setQuery(f.search);
+                  setStatus(f.status);
+                  changeFacets(viewFacets(v));
+                  setShown(v.columns);
+                }}
+                onColumns={setShown}
+                onBuiltin={(v) => {
+                  clearAll();
+                  changeFacets({
+                    ...emptyFacets,
+                    assignee: v === 'mine' ? ['me'] : v === 'unassigned' ? ['none'] : [],
+                  });
+                }}
+              />
+            )}
             <LeadFiltersButton
               open={filtersOpen}
               count={activeFacetCount(facets) + (status !== defaultStatus ? 1 : 0)}
@@ -1121,6 +993,19 @@ export default function Leads({
               </ActionWithTip>
             </div>
           )}
+        {!ready && !isSales && (
+          <div className="inline-notice">
+            <BookOpen size={20} />
+            <span>
+              <strong>Training comes first.</strong> Publish your current training to start
+              qualifying these companies.
+            </span>
+            <TipButton tip="Open training to prepare the project rules." className="text-button" onClick={onTraining}>
+              Open training
+              <ArrowRight size={15} />
+            </TipButton>
+          </div>
+        )}
           {loading ? (
             <div className="table-loading">
               <Spinner text="Loading companies…" />
@@ -1171,6 +1056,18 @@ export default function Leads({
                   <SortHeader column="name" facets={facets} onChange={changeFacets}>
                     Company
                   </SortHeader>
+                  {shown.includes('score') && (
+                    <SortHeader
+                      column="score"
+                      facets={facets}
+                      onChange={changeFacets}
+                      title={fitBandsText}
+                    >
+                      Fit score · qualification
+                    </SortHeader>
+                  )}
+                  <th>Next step</th>
+                  {shown.includes('owner') && <th>Owner</th>}
                   {shown.includes('contact') && <th>Contact</th>}
                   {shown.includes('industry') && (
                     <SortHeader column="industry" facets={facets} onChange={changeFacets}>
@@ -1183,17 +1080,6 @@ export default function Leads({
                     </th>
                   )}
                   {shown.includes('brand') && <th>Brand</th>}
-                  {shown.includes('score') && (
-                    <SortHeader
-                      column="score"
-                      facets={facets}
-                      onChange={changeFacets}
-                      title={fitBandsText}
-                    >
-                      Fit score · qualification
-                    </SortHeader>
-                  )}
-                  {shown.includes('owner') && <th>Owner</th>}
                   <th className="company-quick-actions">Actions</th>
                 </>
               }
@@ -1230,6 +1116,7 @@ export default function Leads({
                           >
                             {lead.name}
                           </TipButton>
+                          <small className="table-subtext">{[lead.industry, lead.city || lead.country].filter(Boolean).join(', ')}</small>
                           <ExternalLink url={lead.website} />
                           {lead.contact_status && (
                             <div className="table-subtext">
@@ -1244,6 +1131,28 @@ export default function Leads({
                       </div>
                     </div>
                   </td>
+                  {shown.includes('score') && (
+                    <td data-label="Fit score">
+                      <div>
+                        <FitQualification lead={lead} showTrainingVersion={!isSales} />
+                      </div>
+                    </td>
+                  )}
+                  <td data-label="Next step">{companyNextStep(lead, brands, user)}</td>
+                  {shown.includes('owner') && (
+                    <td data-label="Owner">
+                      <div>
+                        {lead.assigned_to_name ? (
+                          <span className="industry-text" title={lead.assigned_to_name}>
+                            {lead.assigned_to_name}
+                          </span>
+                        ) : (
+                          <span className="muted">Unassigned</span>
+                        )}
+                      </div>
+                    </td>
+                  )}
+
                   {shown.includes('contact') && (
                     <td data-label="Contact">
                       <div>
@@ -1266,7 +1175,7 @@ export default function Leads({
                             )}
                           </>
                         ) : (
-                          <span className="muted">—</span>
+                          <span className="muted">Not found</span>
                         )}
                       </div>
                     </td>
@@ -1293,31 +1202,15 @@ export default function Leads({
                   {shown.includes('brand') && (
                     <td data-label="Brand">
                       <div>
-                        <BrandChip lead={lead} brands={brands} />
+                        <BrandChoice base={base + '/leads/' + lead.id} lead={lead}
+                          brands={brands} user={user} notify={notify} disabled={!!project.archived_at}
+                          onSaved={(updated) => {
+                            setLeads(rows => rows.map(row => row.id === lead.id ? {...row, brand_id:updated.brand_id} : row));
+                            reload();
+                          }} />
                       </div>
                     </td>
                   )}
-                  {shown.includes('score') && (
-                    <td data-label="Fit score">
-                      <div>
-                        <FitQualification lead={lead} showTrainingVersion={!isSales} />
-                      </div>
-                    </td>
-                  )}
-                  {shown.includes('owner') && (
-                    <td data-label="Owner">
-                      <div>
-                        {lead.assigned_to_name ? (
-                          <span className="industry-text" title={lead.assigned_to_name}>
-                            {lead.assigned_to_name}
-                          </span>
-                        ) : (
-                          <span className="muted">Unassigned</span>
-                        )}
-                      </div>
-                    </td>
-                  )}
-
                   <td className="company-quick-actions">
                     <Menu label={'Actions for ' + lead.name}>
                       <MenuItem tip="companies.row_open">
@@ -1462,6 +1355,159 @@ export default function Leads({
             <Pager page={page} pages={pages} disabled={loading || !!busy} onPage={setPage} />
           </div>
         </section>
+        <div className="company-tools">
+          {!queue && !isSales && (
+            <ArchiveTools project={project} onChange={reload} notify={notify} />
+          )}
+          {!isSales && (
+            <Menu
+              tip="companies.export_menu"
+              label="More actions and export"
+              trigger={
+                <>
+                  <ArrowDownToLine size={15} />
+                  Export
+                </>
+              }
+            >
+              <MenuItem tip="companies.export_csv">
+                <a
+                  role="menuitem"
+                  href={
+                    '/api' +
+                    base +
+                    '/leads/export?' +
+                    new URLSearchParams([
+                      ['status', status],
+                      ['search', query],
+                      ...facetParams(serverFacets),
+                    ])
+                  }
+                >
+                  <strong>Current filter</strong>
+                  <small>
+                    {statusFilters(queue).find((o) => o.value === status)?.label}
+                    {query ? ' · matching “' + query + '”' : ''}
+                    {activeFacetCount(facets)
+                      ? ' · ' +
+                        activeFacetCount(facets) +
+                        ' filter' +
+                        (activeFacetCount(facets) === 1 ? '' : 's')
+                      : ''}{' '}
+                    · {total} {total === 1 ? 'company' : 'companies'}
+                  </small>
+                </a>
+              </MenuItem>
+              <div className="export-divider" />
+              <MenuItem tip="companies.export_csv">
+                <a
+                  role="menuitem"
+                  href={
+                    '/api' +
+                    base +
+                    '/leads/export?' +
+                    new URLSearchParams([
+                      ['mode', 'contacts'],
+                      ['status', status],
+                      ['search', query],
+                      ...facetParams(serverFacets),
+                    ])
+                  }
+                >
+                  <strong>Decision-makers (1 row per contact)</strong>
+                  <small>
+                    Current filter · Company + Name, Designation, Email, Phone, LinkedIn
+                  </small>
+                </a>
+              </MenuItem>
+              <MenuItem tip="companies.export_csv">
+                <a
+                  role="menuitem"
+                  href={'/api' + base + '/leads/export?mode=contacts&status=QUALIFIED'}
+                >
+                  <strong>Qualified decision-makers (1 row per contact)</strong>
+                  <small>All qualified companies expanded by contact for outreach sheets</small>
+                </a>
+              </MenuItem>
+              <div className="export-divider" />
+              {exportLists.map((item) => (
+                <MenuItem key={item.value} tip="companies.export_csv">
+                  <a
+                    role="menuitem"
+                    href={'/api' + base + '/leads/export?status=' + item.value}
+                  >
+                    <strong>{item.label}</strong>
+                    <small>{item.hint}</small>
+                  </a>
+                </MenuItem>
+              ))}
+            </Menu>
+          )}
+          {queue ? (
+            counts
+          ) : (
+            <details
+              className="companies-summary"
+              ref={summaryRef}
+              open={scorecardOpen}
+            >
+              <summary>Summary</summary>
+              <ProjectScorecard
+                projectId={project.id}
+                userRole={user.role}
+                initialOpen={scorecardOpen}
+                refresh={refresh}
+                onEditTargets={() => {
+                  window.location.hash = '#settings?section=targets';
+                }}
+              />
+              {counts}
+              {facetOptions.stage.length > 0 && (
+                <div className="companies-stages" role="group" aria-label="Project totals by stage">
+                  {facetOptions.stage.map(({ value, count }) => (
+                    <span key={value}>
+                      {stageLabel(value)} <strong>{count.toLocaleString()}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </details>
+          )}
+          {!isSales && (
+            <div className="guided-queues">
+              {!queue && (
+                <TipButton
+                  tip="Show companies waiting for a website contact or marked Needs AI."
+                  className="button secondary"
+                  aria-pressed={facets.contact_email.includes('find_contact')}
+                  onClick={() => {
+                    setStatus('ALL');
+                    changeFacets({ ...facets, contact_email: facets.contact_email.includes('find_contact') ? [] : ['find_contact'] });
+                    setSelected([]);
+                  }}
+                >
+                  Find contact
+                </TipButton>
+              )}
+              <TipButton
+                tip="Switch between flagged companies and the regular list."
+                className="button secondary"
+                aria-pressed={status === 'RESEARCH_QUEUE'}
+                onClick={() => {
+                  setStatus(status === 'RESEARCH_QUEUE' ? defaultStatus : 'RESEARCH_QUEUE');
+                  setPage(1);
+                  setSelected([]);
+                }}
+              >
+                {status === 'RESEARCH_QUEUE' ? 'Exit research queue' : 'Needs research'}
+              </TipButton>
+              <span>Companies your team flagged for follow-up research</span>
+              {user.role === 'admin' && (
+                <DecisionInsights key={project.id} projectId={project.id} refresh={refresh} />
+              )}
+            </div>
+          )}
+        </div>
         {enrolling && (
           <EnrollmentPicker
             projectId={project.id}
@@ -1929,7 +1975,11 @@ function LeadDetail({
           });
           setRefresh((n) => n + 1);
           onChange();
-          notify('You have ' + lead.name + ' now. Next: check it.');
+          notify(
+            lead.stage === 'QUALIFIED'
+              ? 'You now own ' + lead.name + '.'
+              : 'You have ' + lead.name + ' now. Next: check it.',
+          );
         } catch (e) {
           setError((e as Error).message);
         } finally {
@@ -2131,7 +2181,16 @@ function LeadDetail({
             onChange();
           },
         }}
-        brand={lead && <BrandChip lead={lead} brands={brands} />}
+        brand={lead && <BrandChoice {...{base, lead, brands, user, notify}} disabled={crmLocked}
+          onSaved={(updated) => {
+            setLead(current => current && {...current, brand_id: updated.brand_id});
+            crmChanged();
+          }} />}
+        onCheck={() => {
+          setTab('profile');
+          setScrollTarget('check');
+        }}
+        onOpenMail={() => setTab('outreach', 'email')}
         lane={
           <>
             {lead && (
@@ -2200,7 +2259,6 @@ function LeadDetail({
           </MenuItem>
         )}
       </LeadHeader>
-      <PageHelp id="company" role={user.role} />
       {lead && !lead.archived_at && <CompanyAudit key={'audit:' + base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}
       <div className="lead-detail">
         {error && <Alert>{error}</Alert>}
@@ -2308,22 +2366,27 @@ function LeadDetail({
                 <PageHelp id={`company:${activeTab}`} role={user.role} compact />
                 {activeTab === 'profile' && (
                   <>
-                    <DealCard
-                      key={base}
-                      base={base}
-                      user={user}
-                      lead={lead}
-                      refresh={refresh + pageRefresh}
-                      readOnly={crmLocked}
-                      onChanged={crmChanged}
-                    />
-                    <RecordTasks
-                      tasks={activity.tasks}
-                      user={user}
-                      lead={lead}
-                      locked={crmLocked}
-                    />
+                    <ContactReason lead={lead} />
                     <CompanyProfile
+                      afterContact={
+                        <>
+                          <DealCard
+                            key={base}
+                            base={base}
+                            user={user}
+                            lead={lead}
+                            refresh={refresh + pageRefresh}
+                            readOnly={crmLocked}
+                            onChanged={crmChanged}
+                          />
+                          <RecordTasks
+                            tasks={activity.tasks}
+                            user={user}
+                            lead={lead}
+                            locked={crmLocked}
+                          />
+                        </>
+                      }
                       project={project}
                       base={base}
                       lead={lead}

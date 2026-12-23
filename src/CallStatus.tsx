@@ -24,8 +24,7 @@ export function CallStatusBadge({ outcome }: { outcome: CallOutcome | null }) {
 }
 
 /** Today in the viewer's own calendar, as YYYY-MM-DD. */
-export function today() {
-  const now = new Date();
+export function today(now = new Date()) {
   return [
     now.getFullYear(),
     String(now.getMonth() + 1).padStart(2, '0'),

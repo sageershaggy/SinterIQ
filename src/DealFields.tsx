@@ -154,7 +154,7 @@ export function DealFields({
                     {key === 'confidence' && data.confidence
                       ? dealConfidenceLabels[data.confidence]
                       : raw === ''
-                        ? '—'
+                        ? 'Not set'
                         : raw.toLocaleString()}
                   </strong>
                   {editable && (

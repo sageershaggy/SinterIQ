@@ -72,6 +72,9 @@ export interface TodaySalesRow {
 }
 
 interface TodayBase {
+  due_tasks?: { total: number; rows: import('./tasks').DueTaskSummary[] };
+  replies_waiting?: number;
+  unassigned_count?: number;
   project_id: number;
   today: string;
   tz: string;

@@ -190,7 +190,7 @@ export function InquiriesInbox({
                         </td>
                         <td data-label="Stage">{stageLabels[item.stage] ?? item.stage}</td>
                         <td data-label="Waiting">
-                          {item.wait_label || <span className="ii-muted">—</span>}
+                          {item.wait_label || <span className="ii-muted">Not set</span>}
                         </td>
                         <td data-label="Latest message">
                           {item.latest_intake ? (
@@ -203,7 +203,7 @@ export function InquiriesInbox({
                               {item.latest_intake.detail || 'No message written'}
                             </div>
                           ) : (
-                            <span className="ii-muted">—</span>
+                            <span className="ii-muted">Not set</span>
                           )}
                         </td>
                       </tr>

@@ -46,6 +46,7 @@ export function CompanyProfile({
   research,
   checkPanelRef,
   brandPanelRef,
+  afterContact,
   onTraining,
   onTab,
   onJumpCheck,
@@ -67,6 +68,7 @@ export function CompanyProfile({
   refreshKey: number;
   research: ResearchControls;
   checkPanelRef: RefObject<HTMLDivElement | null>;
+  afterContact?: React.ReactNode;
   brandPanelRef: RefObject<HTMLDivElement | null>;
   onTraining: () => void;
   onTab: (tab: LeadTab, section?: LeadSection) => void;
@@ -123,6 +125,10 @@ export function CompanyProfile({
   return (
     <div className="company-profile">
       <div className="company-profile-main" data-profile-section="contacts">
+        {error && <Alert>{error}</Alert>}
+
+        <CompanyContactPanel lead={lead} history={profile?.history} onEdit={writable ? onEditDetails : undefined} />
+        {afterContact}
         {!lead.archived_at && !project.archived_at && (
           <NextAction
             projectId={project.id}
@@ -131,9 +137,6 @@ export function CompanyProfile({
             refreshKey={refreshKey + lead.revision}
           />
         )}
-        {error && <Alert>{error}</Alert>}
-
-        <CompanyContactPanel lead={lead} history={profile?.history} onEdit={writable ? onEditDetails : undefined} />
         <ContactUnlock
           key={base + ':' + lead.latest_run_id}
           lead={lead}
@@ -281,6 +284,7 @@ export function CompanyProfile({
 
         <div ref={brandPanelRef}>
           <BrandPanel
+            disabled={readOnly || !!project.archived_at}
             base={base}
             lead={lead}
             brands={brands}

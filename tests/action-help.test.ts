@@ -47,6 +47,11 @@ function collectUsedActionIds(): { used: Set<string>; callSites: number } {
   for (const file of walkSourceFiles(path.join(repoRoot, 'src'))) {
     const src = fs.readFileSync(file, 'utf8');
 
+    for (const match of src.matchAll(/\bgetActionHelp\(['"]([a-z0-9_]+\.[a-z0-9_]+)['"]\)/g)) {
+      callSites++;
+      used.add(match[1]);
+    }
+
     for (const match of src.matchAll(propRe)) {
       callSites++;
       if (match[1] || match[2]) {

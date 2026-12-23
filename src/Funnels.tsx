@@ -98,7 +98,7 @@ import { api, json, label, date } from './api';
 import { RichEmailEditor } from './RichEmailEditor';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
 import { attachmentAccept, formatSize, uploadEmailFile } from './emailFiles';
-import { ActionWithTip, Alert, Badge, Empty, Modal, PageHelp, Spinner, Tabs } from './ui';
+import { ActionWithTip, Alert, Badge, Empty, Modal, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
 import { TemplateLibrary } from './TemplateLibrary';
 import { OutboxPanel } from './OutboxPanel';
@@ -343,17 +343,9 @@ export default function Funnels({
   }
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">OUTREACH WITH A PLAN</span>
-          <h1>
-            Sequences<span className="heading-dot">.</span>
-          </h1>
-          <p>
-            Each sequence shows the steps it runs, the company data it uses and where every company
-            is.
-          </p>
-        </div>
+      <PageHeader object="Sequences" title="Sequences" helpId="funnels" helpRole={user.role}
+        meta="See the steps, company data and progress of each sequence."
+        actions={<>
         {tab === 'sequences' && user.role === 'admin' && (
           <ActionWithTip id="sequences.new">
             <button
@@ -367,8 +359,7 @@ export default function Funnels({
             </button>
           </ActionWithTip>
         )}
-      </div>
-      <PageHelp id="funnels" role={user.role} />
+      </>} />
       <Tabs
         label="Email tools"
         value={tab}

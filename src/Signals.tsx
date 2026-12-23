@@ -293,6 +293,17 @@ export default function Signals({
         object={project.name}
         title="Signals"
         meta={signals && `${signals.length} posts shown`}
+        actions={!readOnly && (
+            <ActionWithTip id="signals.save_post">
+              <button
+                form="new-signal" type="submit" className="button primary"
+                disabled={readOnly || busy}
+                title={readOnly ? readOnlyTip : undefined}
+              >
+                Save post
+              </button>
+            </ActionWithTip>
+        )}
         helpId="signals"
         helpRole={admin ? 'admin' : 'researcher'}
       />
@@ -302,7 +313,7 @@ export default function Signals({
             Add a post <NewBadge feature="signals" />
           </h2>
         </div>
-        <form className="signals-form" onSubmit={add}>
+        <form id="new-signal" className="signals-form" onSubmit={add}>
           <FormField label="Post address">
             <input name="url" type="url" required />
           </FormField>
@@ -312,17 +323,6 @@ export default function Signals({
           <FormField label="Post text">
             <textarea name="text" rows={5} required maxLength={20000} />
           </FormField>
-          <div>
-            <ActionWithTip id="signals.save_post">
-              <button
-                className="button primary"
-                disabled={readOnly || busy}
-                title={readOnly ? readOnlyTip : undefined}
-              >
-                Save post
-              </button>
-            </ActionWithTip>
-          </div>
         </form>
       </section>}
       {notice && <p role="status">{notice}</p>}

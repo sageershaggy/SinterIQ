@@ -34,7 +34,7 @@ import { stageLabel } from '../shared/stages';
 import type { Assignee, Lead, Project, User } from '../shared/types';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
-import { ActionWithTip, Alert, Badge, DataTable, Empty, Modal, PageHelp, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, Empty, Modal, PageHeader, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './BrandPanel.css';
 import './Campaigns.css';
@@ -168,11 +168,11 @@ export default function Campaigns({
 
   return (
     <div className="campaigns-page">
-      <div className="campaigns-header">
-        <div className="campaigns-header-left">
-          <h1>Campaigns</h1>
-          <span className="campaigns-count">{campaigns.length}</span>
-        </div>
+      <PageHeader object="Campaigns" title="Campaigns"
+        meta={campaigns.length + (campaigns.length === 1 ? ' campaign' : ' campaigns')}
+        helpId={selectedCampaign ? 'campaigns:detail' : 'campaigns'} helpRole={user.role}
+        actions={
+          <>
         {isAdmin && !selectedCampaign && (
           <ActionWithTip id="campaigns.new">
             <button
@@ -187,13 +187,9 @@ export default function Campaigns({
             </button>
           </ActionWithTip>
         )}
-      </div>
-
-      <PageHelp
-        id={selectedCampaign ? 'campaigns:detail' : 'campaigns'}
-        role={user.role}
+          </>
+        }
       />
-
       {error && <Alert>{error}</Alert>}
 
       {loading ? (

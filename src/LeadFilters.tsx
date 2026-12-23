@@ -864,7 +864,7 @@ export function FitQualification({
           </strong>
         ) : (
           <strong>
-            <span aria-hidden="true">—</span>
+            <span aria-hidden="true">Not scored</span>
             <span className="visually-hidden">No fit score yet</span>
           </strong>
         )}
@@ -898,7 +898,7 @@ export function ServiceFitCell({ lead }: { lead: Lead }) {
   if (!fits.length)
     return (
       <span className="muted" title="No service rated a good or possible fit">
-        <span aria-hidden="true">—</span>
+        <span aria-hidden="true">None</span>
         <span className="visually-hidden">No service fit</span>
       </span>
     );

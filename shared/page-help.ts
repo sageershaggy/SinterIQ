@@ -36,11 +36,11 @@ export const pageHelp = {
     what: 'Today brings together the companies, replies, calls, and tasks that need your attention right now in the selected project. It updates as you work so you can start your day in one place.',
     how: [
       'Companies waiting for website contacts appear in Find contact on the Companies page. The check list leaves them out.',
-      'Start with the top priority cards for replies, hand-offs, or companies waiting for a check.',
+      'Start here shows your first suggestion. Use the counts beside it to open your work queues.',
       'Open a company from its name to review details and available actions.',
       'Check the recent website changes list to spot fresh reasons to reach out.',
       'Managers can use Add companies here. Use the project switcher to change projects.',
-      'Next shows the one thing that matters most now, with up to three more under Also. Do it opens the page; Not now hides it for you for 7 days.',
+      'Do it opens a suggestion. Not now hides it for you for 7 days. After that lists other suggestions and due tasks beside This week.',
     ],
     roles: {
       admin: 'Managers see the whole project day, including unassigned companies, waiting hand-offs, and team progress.',
@@ -70,7 +70,7 @@ export const pageHelp = {
     short: 'Manage your account, notifications, integrations, and workspace controls.',
     what: 'Settings holds your personal account preferences alongside workspace-wide controls for team access, AI providers, brands, mailboxes, targets, and integrations.',
     how: [
-      'Choose a section or use Find a setting. Search for Monday to find your summary email preference.',
+      'Choose a group to open its first section, use the section list below or use Find a setting. Search for Monday to find your summary email preference.',
       'Managers can open the setup guide from Company profile and find Audit history or Assistant quality in the menu.',
       'Save each section separately. View as is read-only.',
     ],
@@ -105,9 +105,9 @@ export const pageHelp = {
     short: 'Browse companies, filter the list and open a company to see what to do next.',
     what: 'Companies lists the businesses in this project. Everyone can add a company or record an inquiry.',
     how: [
-      'Start with your current view or choose a saved view. BDAs start with their own companies.',
+      'Choose a view beside Search and Filters. The table shows the next step for each company. BDAs start with their own companies.',
       'Use Search and Filters to narrow by stage, owner, fit score, channel, email availability, or days without activity.',
-      'Select Find contact to see website-only imports. Needs AI explains why the website search found no usable email or phone. No AI runs automatically.',
+      'Below the table, select Find contact to see website-only imports. Needs AI explains why the website search found no usable email or phone. No AI runs automatically.',
       'Open Summary and select Potential partners to see companies ruled out only because they sell similar services.',
       'Managers and BDAs can also upload a list or use Find online.',
       'Select companies, qualify new imports or use Import and qualify in Discovery. Review the AI estimate and monthly budget. If prompted, enter the six-digit code from your account email within 10 minutes. Follow progress or stop checks from Analysis running.',
@@ -188,7 +188,7 @@ export const pageHelp = {
     short: 'Visualise companies by stage on Kanban or Table, plus weekly movement and forecast.',
     what: 'Pipeline shows every active company arranged by stage so you can spot stalled deals, check weekly changes, and review expected monthly revenue.',
     how: [
-      'Check What moved since Monday and expand Forecast to compare targets against won, expected, and weighted revenue.',
+      'Below the board or table, check What moved since Monday and expand Forecast to compare targets against won, expected, and weighted revenue.',
       'Use saved views, owner, inactivity, and sort controls at the top to focus on the right companies.',
       'Switch between Kanban and Table views, or click Open in Companies to work on the filtered list.',
       'Drag a card or use Move to choose an allowed stage. You can add a reason when moving back.',
@@ -374,8 +374,8 @@ export const pageHelp = {
     short: 'Work through due callbacks, booked calls, and sequence call tasks.',
     what: 'Calls lists companies assigned for calling. Check due callbacks and booked calls here. Logging a call leaves the qualification unchanged.',
     how: [
-      'Choose Me, Everyone, or a teammate in Assigned to, then pick a focus filter such as Due now or Call booked.',
-      'Review each company’s contact details, call opener, and last outcome before dialling.',
+      'Choose Me, Everyone or a teammate in Assigned to. Select a status count to filter the list.',
+      'Call now shows the first due company in this view. Start the call opens the outcome form. Dial separately.',
       'Log the outcome after each call, download a calendar invite, or open Prepare for this call for a quick brief.',
     ],
     roles: {
@@ -809,11 +809,11 @@ export const pageHelp = {
     short: 'Full workspace for one company: stage path, DNA, outreach, qualification, and activity.',
     what: 'A company record brings together its current stage, key fields, Company DNA, contacts, outreach, qualification evidence, deals, and full history in one place.',
     how: [
-      'Check the header and stage. If a new check pauses outreach, a Manager or the owning BDA can keep the company qualified or move it to the suggested stage.',
+      'Use See why for the fit score. The stage path shows the next step and a checklist for qualification, owner, brand and first email. If a new check pauses outreach, a Manager or the owning BDA can keep the company qualified or move it to the suggested stage.',
       'Use the four tabs—Profile, Outreach, Qualification, and Activity—to move between research, messaging, evidence, and history.',
       'Remember that contact email and phone stay locked until a person marks the company Qualified on a current check.',
       'Potential partner means the check found a competitor and no other exclusion. Qualifying the company removes the badge.',
-      'Next at the top of Profile picks the action that matters most for this company now (after a hand-off, the Sales steps). Do it opens the card or tab; nothing changes until you confirm.',
+      'Next in Profile picks the action that matters most for this company now (after a hand-off, the Sales steps). Do it opens the card or tab; nothing changes until you confirm.',
     ],
     roles: {
       admin: 'Managers can edit details, assign owners, qualify, choose brands, send outreach, manage deals, and archive or reopen the company.',
@@ -830,7 +830,7 @@ export const pageHelp = {
       'Review contacts and buying roles. Email addresses and phone numbers stay hidden until qualification.',
       'Website contacts show the page where each detail was found. If the search failed, Contact search explains why.',
       'Check the sources behind DNA answers and review website changes.',
-      'Managers and BDAs should choose the brand before the first email attempt locks it.',
+      'A Manager or the owning BDA can choose the brand from Companies, the header, checklist or Profile even before the check. The first email attempt fixes it.',
     ],
     guide: guide('Company page', 'company-page'),
   },

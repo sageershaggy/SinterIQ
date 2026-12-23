@@ -1,3 +1,4 @@
+import { recipientZone } from '../shared/send-later';
 import { useEffect, useId, useState } from 'react';
 import {
   CalendarClock,
@@ -18,11 +19,13 @@ import { ContactLockedInfo, GATE_MESSAGE, GateLock, NOT_A_FIT_GATE_MESSAGE } fro
 import {
   ActionWithTip,
   Alert,
-  Badge,
   DataTable,
   Empty,
   Modal,
   PageHeader,
+  NextStep,
+  StepList,
+  StepItem,
   Spinner,
   TipButton,
 } from './ui';
@@ -59,6 +62,26 @@ const focusOrder = [
   'FOLLOW_UP_REQUIRED',
   'COMPLETED',
 ] as const satisfies readonly Focus[];
+
+function LocalCallTime({ zone }: { zone: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (zone === 'UTC') return;
+    const timer = window.setTimeout(() => setNow(Date.now()), 60000 - (Date.now() % 60000));
+    return () => window.clearTimeout(timer);
+  }, [zone, now]);
+  if (zone === 'UTC') return <>Unknown</>;
+  return (
+    <time dateTime={new Date(now).toISOString()}>
+      {new Intl.DateTimeFormat('en', {
+        timeZone: zone,
+        hour: 'numeric',
+        minute: '2-digit',
+        timeZoneName: 'short',
+      }).format(now)}
+    </time>
+  );
+}
 
 interface CallTarget {
   lead_id: number;
@@ -111,7 +134,13 @@ export default function Calls({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    api<CallQueue>('/projects/' + project.id + '/calls?assignee=' + encodeURIComponent(assignee) + (focusQuery ? '&' + focusQuery : ''))
+    api<CallQueue>(
+      '/projects/' +
+        project.id +
+        '/calls?assignee=' +
+        encodeURIComponent(assignee) +
+        (focusQuery ? '&' + focusQuery : ''),
+    )
       .then((data) => {
         if (!cancelled) {
           setQueue(data);
@@ -208,7 +237,11 @@ export default function Calls({
 
   const day = today();
   const rows = queue?.rows || [];
-  const isDue = (row: CallQueueRow) => !!row.next_action_at && row.next_action_at <= day;
+  const isDue = (row: CallQueueRow) =>
+    Boolean(
+      (row.next_action_at && row.next_action_at <= day) ||
+      (row.open_call && today(new Date(row.open_call.scheduled_at)) <= day),
+    );
   const matches = (row: CallQueueRow, value: Focus) =>
     value === 'ALL' || (value === 'DUE' ? isDue(row) : row.call_stage === value);
   const needle = search.trim().toLowerCase();
@@ -237,20 +270,25 @@ export default function Calls({
           .toLowerCase()
           .includes(needle)),
   );
+  const first = visible.find(isDue);
+  const zone = recipientZone(first?.country || '');
   const mine = assignee === meValue || assignee === String(user.id);
   return (
     <div className="calls-page">
       <PageHeader
         icon={<PhoneCall size={20} />}
         object={project.name}
-        title={
-          <>
-            Calls <Badge>{visible.length}</Badge>
-          </>
-        }
+        title="Calls"
         helpId="calls"
         helpRole={user.role}
-        meta="Call status updates go into the company’s call history and leave qualification unchanged."
+        meta={
+          rows.filter(isDue).length +
+          ' due today or overdue, ' +
+          rows.filter((row) => row.call_stage === 'NO_CALL_YET').length +
+          ' not called yet · ' +
+          visible.length +
+          ' shown'
+        }
         actions={
           <label className="calls-person">
             Assigned to
@@ -268,6 +306,62 @@ export default function Calls({
           </label>
         }
       />
+      {queue && (
+        <NextStep
+          label="Call now"
+          title={first?.name ?? 'No calls due in this view'}
+          reason={
+            first
+              ? [
+                  first.next_action,
+                  first.open_call && date(first.open_call.scheduled_at),
+                  !first.locked && first.last_call_notes,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : 'Check the list below for upcoming calls and follow-ups.'
+          }
+          actions={
+            first &&
+            (first.locked ? (
+              <GateLock
+                compact
+                message={first.stage === 'NOT_A_FIT' ? NOT_A_FIT_GATE_MESSAGE : GATE_MESSAGE}
+                href={leadLink(project.id, first.lead_id, 'qualification', false, 'reasoning')}
+              />
+            ) : (
+              <ActionWithTip id="calls.start">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => setUpdating(first)}
+                >
+                  Start the call
+                </button>
+              </ActionWithTip>
+            ))
+          }
+        >
+          {first && (
+            <StepList>
+              <StepItem state="current">
+                Phone <span>{first.locked ? 'Locked' : first.contact_phone || 'Not found'}</span>
+              </StepItem>
+              <StepItem>
+                Time there{' '}
+                <span>
+                  <LocalCallTime zone={zone} />
+                </span>
+              </StepItem>
+              <StepItem>
+                Last call <span>{first.last_call_at ? date(first.last_call_at) : 'Never'}</span>
+              </StepItem>
+            </StepList>
+          )}
+        </NextStep>
+      )}
       <div className="calls-summary" role="group" aria-label="Show calls">
         {focusOrder.map((value) => (
           <TipButton
@@ -282,11 +376,252 @@ export default function Calls({
             aria-pressed={focus === value}
             onClick={() => setFocus(value)}
           >
-            <strong>{rows.filter((row) => matches(row, value)).length}</strong>
+            <strong data-zero={!rows.some((row) => matches(row, value))}>
+              {rows.filter((row) => matches(row, value)).length}
+            </strong>
             <span>{focusLabels[value]}</span>
           </TipButton>
         ))}
       </div>
+      <section className="calls-panel">
+        <div className="calls-toolbar">
+          <label className="search-input calls-search">
+            <Search size={15} />
+            <span className="visually-hidden">Search calls</span>
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search company, contact, phone or place"
+            />
+          </label>
+          <label className="calls-person">
+            Status
+            <select value={focus} onChange={(e) => setFocus(e.target.value as Focus)}>
+              {focusOrder.map((value) => (
+                <option key={value} value={value}>
+                  {focusLabels[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="calls-dates">
+            <span id={datesId}>Call date</span>
+            <input
+              type="date"
+              aria-labelledby={datesId}
+              aria-label="Called from"
+              value={calledFrom}
+              max={calledTo || undefined}
+              onChange={(e) => setCalledFrom(e.target.value)}
+            />
+            <span aria-hidden="true">to</span>
+            <input
+              type="date"
+              aria-label="Called up to"
+              value={calledTo}
+              min={calledFrom || undefined}
+              onChange={(e) => setCalledTo(e.target.value)}
+            />
+            {(calledFrom || calledTo) && (
+              <TipButton
+                tip="Clear both call date filters."
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  setCalledFrom('');
+                  setCalledTo('');
+                }}
+              >
+                Clear
+              </TipButton>
+            )}
+          </div>
+        </div>
+        {error && <Alert>{error}</Alert>}
+        {loading && !queue ? (
+          <div className="table-loading">
+            <Spinner text="Loading calls…" />
+          </div>
+        ) : !rows.length ? (
+          <Empty
+            icon={<PhoneCall size={26} />}
+            title={mine ? 'No calls assigned to you' : 'No calls assigned'}
+          >
+            A lead appears here as soon as it is assigned for calling. Assign qualified leads from
+            Lead research.
+          </Empty>
+        ) : !visible.length ? (
+          <p className="calls-none">
+            No calls match.{' '}
+            <TipButton
+              tip="Clear the search and focus filter."
+              className="text-button"
+              onClick={() => {
+                setFocus('ALL');
+                setSearch('');
+              }}
+            >
+              Show all
+            </TipButton>
+          </p>
+        ) : (
+          <DataTable
+            label="Calls"
+            className="workspace-list calls-table"
+            head={
+              <>
+                <th>Company & contact</th>
+                <th>Phone & email</th>
+                <th>Location</th>
+                <th>Assigned to</th>
+                <th>Call status</th>
+                <th>Next action</th>
+                <th>Last call</th>
+              </>
+            }
+          >
+            {visible.map((row) => (
+              <tr key={row.lead_id}>
+                <td data-label="Company" className="calls-company-cell">
+                  <a
+                    className="calls-company"
+                    href={leadLink(project.id, row.lead_id, 'outreach', false, 'calls')}
+                  >
+                    {row.name}
+                  </a>
+                  <span className="table-subtext">
+                    {row.contact_name || 'No contact name'}
+                    {row.contact_role ? ' · ' + row.contact_role : ''}
+                  </span>
+                </td>
+                <td data-label="Phone & email">
+                  {row.locked ? (
+                    <ContactLockedInfo
+                      hasEmail={row.has_contact_email}
+                      hasPhone={row.has_contact_phone}
+                    />
+                  ) : (
+                    <span className="calls-channels">
+                      {row.contact_phone ? (
+                        <a
+                          className="calls-channel"
+                          href={'tel:' + row.contact_phone.replace(/[^+\d]/g, '')}
+                        >
+                          <Phone size={13} />
+                          {row.contact_phone}
+                        </a>
+                      ) : (
+                        <span className="calls-missing">No phone</span>
+                      )}
+                      {row.contact_email ? (
+                        <a className="calls-channel" href={'mailto:' + row.contact_email}>
+                          <Mail size={13} />
+                          {row.contact_email}
+                        </a>
+                      ) : (
+                        <span className="calls-missing">No email</span>
+                      )}
+                    </span>
+                  )}
+                </td>
+                <td data-label="Location">
+                  {[row.city, row.country].filter(Boolean).join(', ') || (
+                    <span className="calls-missing">Unknown</span>
+                  )}
+                </td>
+                <td data-label="Assigned to">{row.assigned_to_name || 'Not assigned'}</td>
+                <td data-label="Call status">
+                  <span className="calls-status">
+                    <CallStatusBadge outcome={row.call_status} />
+                    {row.locked ? (
+                      <GateLock
+                        compact
+                        message={row.stage === 'NOT_A_FIT' ? NOT_A_FIT_GATE_MESSAGE : GATE_MESSAGE}
+                        href={leadLink(
+                          project.id,
+                          row.lead_id,
+                          'qualification',
+                          false,
+                          'reasoning',
+                        )}
+                      />
+                    ) : (
+                      <ActionWithTip id="calls.log_status">
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          disabled={readOnly}
+                          title={readOnly ? readOnlyTip : undefined}
+                          onClick={() => setUpdating(row)}
+                          aria-label={'Update call status for ' + row.name}
+                        >
+                          Update status
+                        </button>
+                      </ActionWithTip>
+                    )}
+                  </span>
+                </td>
+                <td data-label="Next action">
+                  <span className="calls-next">{row.next_action}</span>
+                  {row.stage === 'CALL_BOOKED' && <BriefButton id={row.lead_id} booked />}
+                  <CallInviteButton
+                    projectId={project.id}
+                    callId={row.open_call?.id}
+                    user={user}
+                    callerId={row.open_call?.caller_id}
+                    leadOwnerId={row.assigned_to}
+                    salesOwnerId={row.sales_owner_id}
+                    readOnly={readOnly}
+                    archived={Boolean(project.archived_at)}
+                  />
+                  {row.next_action_at && (
+                    <span
+                      className={
+                        'calls-when' +
+                        (row.next_action_at < day
+                          ? ' is-overdue'
+                          : row.next_action_at === day
+                            ? ' is-today'
+                            : '')
+                      }
+                    >
+                      <CalendarClock size={12} />
+                      {row.next_action_at < day
+                        ? 'Overdue · '
+                        : row.next_action_at === day
+                          ? 'Today · '
+                          : ''}
+                      {formatDay(row.next_action_at)}
+                    </span>
+                  )}
+                </td>
+                <td data-label="Last call">
+                  {row.last_call_at ? (
+                    <>
+                      {date(row.last_call_at)}
+                      <span className="table-subtext">
+                        {row.last_call_by} · {row.call_count}{' '}
+                        {row.call_count === 1 ? 'call' : 'calls'}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="calls-missing">Never</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </DataTable>
+        )}
+        {queue?.truncated && (
+          <p className="fine-print calls-footnote">
+            Showing the first 500 assigned leads. Narrow the list by person to see the rest.
+          </p>
+        )}
+      </section>
+      <p className="muted">
+        Call status updates go into the company’s call history and leave qualification unchanged.
+      </p>
       {dueTasks.length > 0 && (
         <section className="calls-due-strip" aria-labelledby="calls-due-heading">
           <div className="calls-due-head">
@@ -492,242 +827,6 @@ export default function Calls({
           </ul>
         </section>
       )}
-      <section className="calls-panel">
-        <div className="calls-toolbar">
-          <label className="search-input calls-search">
-            <Search size={15} />
-            <span className="visually-hidden">Search calls</span>
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search company, contact, phone or place"
-            />
-          </label>
-          <label className="calls-person">
-            Status
-            <select value={focus} onChange={(e) => setFocus(e.target.value as Focus)}>
-              {focusOrder.map((value) => (
-                <option key={value} value={value}>
-                  {focusLabels[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="calls-dates">
-            <span id={datesId}>Call date</span>
-            <input
-              type="date"
-              aria-labelledby={datesId}
-              aria-label="Called from"
-              value={calledFrom}
-              max={calledTo || undefined}
-              onChange={(e) => setCalledFrom(e.target.value)}
-            />
-            <span aria-hidden="true">to</span>
-            <input
-              type="date"
-              aria-label="Called up to"
-              value={calledTo}
-              min={calledFrom || undefined}
-              onChange={(e) => setCalledTo(e.target.value)}
-            />
-            {(calledFrom || calledTo) && (
-              <TipButton
-                tip="Clear both call date filters."
-                type="button"
-                className="text-button"
-                onClick={() => {
-                  setCalledFrom('');
-                  setCalledTo('');
-                }}
-              >
-                Clear
-              </TipButton>
-            )}
-          </div>
-        </div>
-        {error && <Alert>{error}</Alert>}
-        {loading && !queue ? (
-          <div className="table-loading">
-            <Spinner text="Loading calls…" />
-          </div>
-        ) : !rows.length ? (
-          <Empty
-            icon={<PhoneCall size={26} />}
-            title={mine ? 'No calls assigned to you' : 'No calls assigned'}
-          >
-            A lead appears here as soon as it is assigned for calling. Assign qualified leads from
-            Lead research.
-          </Empty>
-        ) : !visible.length ? (
-          <p className="calls-none">
-            No calls match.{' '}
-            <TipButton
-              tip="Clear the search and focus filter."
-              className="text-button"
-              onClick={() => {
-                setFocus('ALL');
-                setSearch('');
-              }}
-            >
-              Show all
-            </TipButton>
-          </p>
-        ) : (
-          <DataTable
-            label="Calls"
-            className="workspace-list calls-table"
-            head={
-              <>
-                <th>Company & contact</th>
-                <th>Phone & email</th>
-                <th>Location</th>
-                <th>Assigned to</th>
-                <th>Call status</th>
-                <th>Next action</th>
-                <th>Last call</th>
-              </>
-            }
-          >
-            {visible.map((row) => (
-              <tr key={row.lead_id}>
-                <td data-label="Company" className="calls-company-cell">
-                  <a
-                    className="calls-company"
-                    href={leadLink(project.id, row.lead_id, 'outreach', false, 'calls')}
-                  >
-                    {row.name}
-                  </a>
-                  <span className="table-subtext">
-                    {row.contact_name || 'No contact name'}
-                    {row.contact_role ? ' · ' + row.contact_role : ''}
-                  </span>
-                </td>
-                <td data-label="Phone & email">
-                  {row.locked ? (
-                    <ContactLockedInfo
-                      hasEmail={row.has_contact_email}
-                      hasPhone={row.has_contact_phone}
-                    />
-                  ) : (
-                    <span className="calls-channels">
-                      {row.contact_phone ? (
-                        <a
-                          className="calls-channel"
-                          href={'tel:' + row.contact_phone.replace(/[^+\d]/g, '')}
-                        >
-                          <Phone size={13} />
-                          {row.contact_phone}
-                        </a>
-                      ) : (
-                        <span className="calls-missing">No phone</span>
-                      )}
-                      {row.contact_email ? (
-                        <a className="calls-channel" href={'mailto:' + row.contact_email}>
-                          <Mail size={13} />
-                          {row.contact_email}
-                        </a>
-                      ) : (
-                        <span className="calls-missing">No email</span>
-                      )}
-                    </span>
-                  )}
-                </td>
-                <td data-label="Location">
-                  {[row.city, row.country].filter(Boolean).join(', ') || (
-                    <span className="calls-missing">Unknown</span>
-                  )}
-                </td>
-                <td data-label="Assigned to">{row.assigned_to_name || '—'}</td>
-                <td data-label="Call status">
-                  <span className="calls-status">
-                    <CallStatusBadge outcome={row.call_status} />
-                    {row.locked ? (
-                      <GateLock
-                        compact
-                        message={row.stage === 'NOT_A_FIT' ? NOT_A_FIT_GATE_MESSAGE : GATE_MESSAGE}
-                        href={leadLink(
-                          project.id,
-                          row.lead_id,
-                          'qualification',
-                          false,
-                          'reasoning',
-                        )}
-                      />
-                    ) : (
-                      <ActionWithTip id="calls.log_status">
-                        <button
-                          type="button"
-                          className="text-button"
-                          disabled={readOnly}
-                          title={readOnly ? readOnlyTip : undefined}
-                          onClick={() => setUpdating(row)}
-                          aria-label={'Update call status for ' + row.name}
-                        >
-                          Update status
-                        </button>
-                      </ActionWithTip>
-                    )}
-                  </span>
-                </td>
-                <td data-label="Next action">
-                  <span className="calls-next">{row.next_action}</span>
-                  {row.stage === 'CALL_BOOKED' && <BriefButton id={row.lead_id} booked />}
-                  <CallInviteButton
-                    projectId={project.id}
-                    callId={row.open_call?.id}
-                    user={user}
-                    callerId={row.open_call?.caller_id}
-                    leadOwnerId={row.assigned_to}
-                    salesOwnerId={row.sales_owner_id}
-                    readOnly={readOnly}
-                    archived={Boolean(project.archived_at)}
-                  />
-                  {row.next_action_at && (
-                    <span
-                      className={
-                        'calls-when' +
-                        (row.next_action_at < day
-                          ? ' is-overdue'
-                          : row.next_action_at === day
-                            ? ' is-today'
-                            : '')
-                      }
-                    >
-                      <CalendarClock size={12} />
-                      {row.next_action_at < day
-                        ? 'Overdue · '
-                        : row.next_action_at === day
-                          ? 'Today · '
-                          : ''}
-                      {formatDay(row.next_action_at)}
-                    </span>
-                  )}
-                </td>
-                <td data-label="Last call">
-                  {row.last_call_at ? (
-                    <>
-                      {date(row.last_call_at)}
-                      <span className="table-subtext">
-                        {row.last_call_by} · {row.call_count}{' '}
-                        {row.call_count === 1 ? 'call' : 'calls'}
-                      </span>
-                    </>
-                  ) : (
-                    <span className="calls-missing">Never</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </DataTable>
-        )}
-        {queue?.truncated && (
-          <p className="fine-print calls-footnote">
-            Showing the first 500 assigned leads. Narrow the list by person to see the rest.
-          </p>
-        )}
-      </section>
       {!readOnly && updating && (
         <Modal title="Update call status" onClose={() => setUpdating(null)}>
           <div className="calls-update">

@@ -440,7 +440,7 @@ export function MyTasks({
       )}
       {!locked && (
         <ActionWithTip id="tasks.add">
-          <button className="button secondary small" onClick={() => setAdding(!adding)}>
+          <button className={docked || adding ? "button secondary small" : "button primary"} onClick={() => setAdding(!adding)}>
             {adding ? 'Cancel' : 'Add a task'}
           </button>
         </ActionWithTip>

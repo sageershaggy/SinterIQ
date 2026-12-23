@@ -8,7 +8,7 @@ import type {
 import { pageHelp } from '../shared/page-help';
 import { formatRevenueList } from '../shared/revenue';
 import { api } from './api';
-import { Alert, PageHelp, Spinner, TipButton } from './ui';
+import { Alert, PageHeader, PageHelp, Spinner, TipButton } from './ui';
 import './CheckOutcomes.css';
 
 type BreakdownTab = 'score_band' | 'training_version' | 'service' | 'source' | 'month';
@@ -76,23 +76,9 @@ export function CheckOutcomes({ projectId }: { projectId: number }) {
 
   return (
     <section className="co-page">
-      <header className="co-header">
-        <div className="co-title-group">
-          <span className="co-icon" aria-hidden="true">
-            <BarChart3 size={18} />
-          </span>
-          <div>
-            <p className="co-eyebrow">Manager report</p>
-            <h2>Do our checks find good customers?</h2>
-            <p className="co-subtitle">
-              See which checks, scores, services, and sources turn into replies, calls, and won
-              revenue. Companies younger than 30 days are counted separately as "too new".
-            </p>
-          </div>
-        </div>
-      </header>
-
-      <PageHelp id="check-outcomes" role="admin" />
+      <PageHeader object="Manager report" title="Do our checks find good customers?"
+        meta={'See which checks, scores, services and sources turn into replies, calls and won revenue. Companies younger than 30 days count as "too new".'}
+        helpId="check-outcomes" helpRole="admin" />
 
       {error && <Alert>{error}</Alert>}
 

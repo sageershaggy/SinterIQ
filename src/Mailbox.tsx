@@ -274,11 +274,8 @@ export default function Mailbox({
         object={project.name}
         helpId="mailbox"
         helpRole="admin"
-        title={
-          <>
-            Mailboxes <Badge>{mailboxes.length}</Badge>
-          </>
-        }
+        title="Mailboxes"
+        meta={mailboxes.length + (mailboxes.length === 1 ? ' mailbox' : ' mailboxes')}
         actions={
           <>
             {editorMode !== 'closed' ? (

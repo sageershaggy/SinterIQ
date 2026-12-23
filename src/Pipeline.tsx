@@ -287,9 +287,7 @@ export default function Pipeline({
         <select
           aria-label="Filter by owner"
           value={assignee}
-          onChange={(e) =>
-            update({ ...filters, assignee: e.target.value ? [e.target.value] : [] })
-          }
+          onChange={(e) => update({ ...filters, assignee: e.target.value ? [e.target.value] : [] })}
         >
           <option value="">All owners</option>
           <option value="me">Mine</option>
@@ -339,62 +337,68 @@ export default function Pipeline({
     </>
   );
 
-  return (
-    <div className="pipeline-page">
+  const renderHeader = (tabList: ReactNode) => (
+    <>
       <PageHeader
         icon={<Columns3 size={20} />}
         object={project.name}
         helpId="pipeline"
         helpRole={user.role}
-        title={
-          <>
-            Pipeline <Badge>{activeTotal ?? '…'}</Badge>
-          </>
-        }
+        title="Pipeline"
         meta={
-          <SavedViews
-            page="pipeline"
-            project={project}
-            user={user}
-            builtin={
-              filters.focus ? null : stalled
-                ? 'stalled'
-                : assignee === 'me'
-                  ? 'mine'
-                  : assignee === 'none'
-                    ? 'unassigned'
-                    : assignee
-                      ? null
-                      : 'all'
-            }
-            current={{
-              filters: viewFilters(
-                selectedStage && mode === 'table'
-                  ? { ...filters, lead_status: [selectedStage] }
-                  : filters,
-              ),
-              sort: filters.sort,
-              columns: shown,
-            }}
-            onApply={(v) => {
-              setShown(v.columns);
-              update(viewFacets(v));
-            }}
-            onColumns={setShown}
-            onBuiltin={(key) =>
-              update({
-                ...emptyFacets,
-                assignee: key === 'mine' ? ['me'] : key === 'unassigned' ? ['none'] : [],
-                ...(key === 'stalled'
-                  ? { lead_status: ['CALL_BOOKED', 'PROPOSAL'], inactive: ['7'] }
-                  : {}),
-              })
-            }
-          />
+          <>
+            <span>
+              {activeTotal == null
+                ? 'Loading companies…'
+                : activeTotal + (activeTotal === 1 ? ' company' : ' companies')}
+            </span>
+            <SavedViews
+              page="pipeline"
+              project={project}
+              user={user}
+              builtin={
+                filters.focus
+                  ? null
+                  : stalled
+                    ? 'stalled'
+                    : assignee === 'me'
+                      ? 'mine'
+                      : assignee === 'none'
+                        ? 'unassigned'
+                        : assignee
+                          ? null
+                          : 'all'
+              }
+              current={{
+                filters: viewFilters(
+                  selectedStage && mode === 'table'
+                    ? { ...filters, lead_status: [selectedStage] }
+                    : filters,
+                ),
+                sort: filters.sort,
+                columns: shown,
+              }}
+              onApply={(v) => {
+                setShown(v.columns);
+                update(viewFacets(v));
+              }}
+              onColumns={setShown}
+              onBuiltin={(key) =>
+                update({
+                  ...emptyFacets,
+                  assignee: key === 'mine' ? ['me'] : key === 'unassigned' ? ['none'] : [],
+                  ...(key === 'stalled'
+                    ? { lead_status: ['CALL_BOOKED', 'PROPOSAL'], inactive: ['7'] }
+                    : {}),
+                })
+              }
+            />
+          </>
         }
         actions={
           <div className="pipeline-controls">
             {boardFilters}
+            {tabList}
             <ActionWithTip id="pipeline.open_companies">
               <a className="button secondary" href={drilldownHref}>
                 Open in Companies
@@ -423,23 +427,20 @@ export default function Pipeline({
           onClearAll={() => update(emptyFacets)}
         />
       )}
-      <ProjectScorecard
-        compact
-        projectId={project.id}
-        userRole={user.role}
-        initialOpen={scorecardInitialOpen}
-        refresh={refresh}
-        onEditTargets={() => {
-          window.location.hash = '#settings?section=targets';
-        }}
-      />
-
-      <PipelineSummary projectId={project.id} refresh={refresh} />
+    </>
+  );
+  return (
+    <div className="pipeline-page">
       {menu && (
         <Modal title={'Move ' + menu.card.name + ' to…'} onClose={() => setMenu(null)}>
           <div className="crm-form">
             {menu.allowed.map((s) => (
-              <TipButton tip="Select the next stage for this company." key={s} className="button secondary" onClick={() => void changed(menu, s)}>
+              <TipButton
+                tip="Select the next stage for this company."
+                key={s}
+                className="button secondary"
+                onClick={() => void changed(menu, s)}
+              >
                 {stageLabels[s]}
               </TipButton>
             ))}
@@ -483,6 +484,7 @@ export default function Pipeline({
       {mode === 'table' && error && <Alert>{error}</Alert>}
 
       <Tabs
+        renderHeader={renderHeader}
         label="Pipeline view"
         value={mode}
         onChange={setMode}
@@ -569,149 +571,161 @@ export default function Pipeline({
                   <Spinner text="Loading stages…" />
                 ) : (
                   <>
-                <section className="panel pipeline-stages-panel" aria-label="Pipeline stages">
-                  <div className="pipeline-stages-head">
-                    <h2>Stages</h2>
-                    {selectedStage && (
-                      <ActionWithTip id="pipeline.show_all_stages">
-                        <button
-                          type="button"
-                          className="text-button"
-                          data-readonly-allow="1"
-                          onClick={() => {
-                            setPage(1);
-                            setSelectedStage(null);
-                          }}
-                        >
-                          Show all stages
-                        </button>
-                      </ActionWithTip>
-                    )}
-                  </div>
-                  <div className="pipeline-stage-grid" role="group" aria-label="Filter by stage">
-                    {visibleStages.map((stage) => {
-                      const column = columns.find((c) => c.stage === stage)!;
-                      const count = column.companies ?? column.count;
-                      const active = selectedStage === stage;
-                      return (
-                        <button
-                          key={stage}
-                          type="button"
-                          className={
-                            'pipeline-stage-card' +
-                            (active ? ' is-active' : '') +
-                            (count === 0 ? ' is-empty' : '')
-                          }
-                          aria-pressed={active}
-                          data-readonly-allow="1"
-                          onClick={() => {
-                            setPage(1);
-                            setSelectedStage((cur) => (cur === stage ? null : stage));
-                          }}
-                        >
-                          <strong className="pipeline-stage-count">{count}</strong>
-                          <span className="pipeline-stage-label">{stageLabels[stage]}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                <section className="panel pipeline-list-panel" aria-label="Pipeline companies">
-                  <div className="pipeline-list-head">
-                    <div>
-                      <h2>
-                        {selectedStage
-                          ? `${stageLabels[selectedStage]} companies`
-                          : 'All pipeline companies'}
-                      </h2>
-                      <p className="muted">
-                        Showing {leads.length} of {total} {total === 1 ? 'company' : 'companies'}
-                      </p>
-                    </div>
-                    <a className="text-button" href={drilldownHref}>
-                      Filter in Companies
-                      <ArrowRight size={14} aria-hidden="true" />
-                    </a>
-                  </div>
-
-                  {loadingLeads ? (
-                    <div className="pipeline-list-state">
-                      <Spinner text="Loading companies…" />
-                    </div>
-                  ) : leads.length === 0 ? (
-                    <EmptyState icon={<Columns3 />} title="No companies in this view">
-                      {selectedStage || assignee
-                        ? 'Try another stage or owner filter.'
-                        : 'Companies appear here once they are added to this project.'}
-                    </EmptyState>
-                  ) : (
-                    <>
-                      <DataTable
-                        label="Pipeline companies"
-                        head={
-                          <>
-                            <th>Company</th>
-                            <th>Stage</th>
-                            {shown.includes('lane') && <th>Lane</th>}
-                            {shown.includes('score') && <th>Fit score</th>}
-                            {shown.includes('owner') && <th>Owner</th>}
-                            <th>Actions</th>
-                          </>
-                        }
+                    <section className="panel pipeline-stages-panel" aria-label="Pipeline stages">
+                      <div className="pipeline-stages-head">
+                        <h2>Stages</h2>
+                        {selectedStage && (
+                          <ActionWithTip id="pipeline.show_all_stages">
+                            <button
+                              type="button"
+                              className="text-button"
+                              data-readonly-allow="1"
+                              onClick={() => {
+                                setPage(1);
+                                setSelectedStage(null);
+                              }}
+                            >
+                              Show all stages
+                            </button>
+                          </ActionWithTip>
+                        )}
+                      </div>
+                      <div
+                        className="pipeline-stage-grid"
+                        role="group"
+                        aria-label="Filter by stage"
                       >
-                        {leads.map((lead) => (
-                          <tr key={lead.id}>
-                            <td>
-                              <a
-                                className="pipeline-company-name"
-                                href={leadLink(project.id, lead.id)}
-                              >
-                                {lead.name}
-                              </a>
-                              <StageAge entered={lead.entered_at} />
-                              <small>
-                                {[lead.industry, lead.city || lead.country]
-                                  .filter(Boolean)
-                                  .join(' · ') || 'No industry or location yet'}
-                              </small>
-                            </td>
-                            <td data-label="Stage">
-                              <div>
-                                <Badge>{stageLabels[lead.stage ?? 'NEW']}</Badge>
-                              </div>
-                            </td>
-                            {shown.includes('lane') && (
-                              <td data-label="Lane">
-                                <div>
-                                  {lead.lane ? (
-                                    <span className={'lane-tag ' + laneToneClass(lead.lane)}>
-                                      {lead.lane}
-                                    </span>
-                                  ) : (
-                                    '—'
-                                  )}
-                                </div>
-                              </td>
-                            )}
-                            {shown.includes('score') && (
-                              <td data-label="Fit score">{lead.score ?? '—'}</td>
-                            )}
-                            {shown.includes('owner') && (
-                              <td data-label="Owner">{lead.assigned_to_name || 'Unassigned'}</td>
-                            )}
-                            <td>
-                              <a className="text-button" href={leadLink(project.id, lead.id)}>
-                                Open <ArrowRight size={13} />
-                              </a>
-                            </td>
-                          </tr>
-                        ))}
-                      </DataTable>
-                      <Pager page={page} pages={pages} disabled={loadingLeads} onPage={setPage} />
-                    </>
-                  )}
-                </section>
+                        {visibleStages.map((stage) => {
+                          const column = columns.find((c) => c.stage === stage)!;
+                          const count = column.companies ?? column.count;
+                          const active = selectedStage === stage;
+                          return (
+                            <button
+                              key={stage}
+                              type="button"
+                              className={
+                                'pipeline-stage-card' +
+                                (active ? ' is-active' : '') +
+                                (count === 0 ? ' is-empty' : '')
+                              }
+                              aria-pressed={active}
+                              data-readonly-allow="1"
+                              onClick={() => {
+                                setPage(1);
+                                setSelectedStage((cur) => (cur === stage ? null : stage));
+                              }}
+                            >
+                              <strong className="pipeline-stage-count">{count}</strong>
+                              <span className="pipeline-stage-label">{stageLabels[stage]}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+
+                    <section className="panel pipeline-list-panel" aria-label="Pipeline companies">
+                      <div className="pipeline-list-head">
+                        <div>
+                          <h2>
+                            {selectedStage
+                              ? `${stageLabels[selectedStage]} companies`
+                              : 'All pipeline companies'}
+                          </h2>
+                          <p className="muted">
+                            Showing {leads.length} of {total}{' '}
+                            {total === 1 ? 'company' : 'companies'}
+                          </p>
+                        </div>
+                        <a className="text-button" href={drilldownHref}>
+                          Filter in Companies
+                          <ArrowRight size={14} aria-hidden="true" />
+                        </a>
+                      </div>
+
+                      {loadingLeads ? (
+                        <div className="pipeline-list-state">
+                          <Spinner text="Loading companies…" />
+                        </div>
+                      ) : leads.length === 0 ? (
+                        <EmptyState icon={<Columns3 />} title="No companies in this view">
+                          {selectedStage || assignee
+                            ? 'Try another stage or owner filter.'
+                            : 'Companies appear here once they are added to this project.'}
+                        </EmptyState>
+                      ) : (
+                        <>
+                          <DataTable
+                            label="Pipeline companies"
+                            head={
+                              <>
+                                <th>Company</th>
+                                <th>Stage</th>
+                                {shown.includes('lane') && <th>Lane</th>}
+                                {shown.includes('score') && <th>Fit score</th>}
+                                {shown.includes('owner') && <th>Owner</th>}
+                                <th>Actions</th>
+                              </>
+                            }
+                          >
+                            {leads.map((lead) => (
+                              <tr key={lead.id}>
+                                <td>
+                                  <a
+                                    className="pipeline-company-name"
+                                    href={leadLink(project.id, lead.id)}
+                                  >
+                                    {lead.name}
+                                  </a>
+                                  <StageAge entered={lead.entered_at} />
+                                  <small>
+                                    {[lead.industry, lead.city || lead.country]
+                                      .filter(Boolean)
+                                      .join(' · ') || 'No industry or location yet'}
+                                  </small>
+                                </td>
+                                <td data-label="Stage">
+                                  <div>
+                                    <Badge>{stageLabels[lead.stage ?? 'NEW']}</Badge>
+                                  </div>
+                                </td>
+                                {shown.includes('lane') && (
+                                  <td data-label="Lane">
+                                    <div>
+                                      {lead.lane ? (
+                                        <span className={'lane-tag ' + laneToneClass(lead.lane)}>
+                                          {lead.lane}
+                                        </span>
+                                      ) : (
+                                        'Not set'
+                                      )}
+                                    </div>
+                                  </td>
+                                )}
+                                {shown.includes('score') && (
+                                  <td data-label="Fit score">{lead.score ?? 'Not scored'}</td>
+                                )}
+                                {shown.includes('owner') && (
+                                  <td data-label="Owner">
+                                    {lead.assigned_to_name || 'Unassigned'}
+                                  </td>
+                                )}
+                                <td>
+                                  <a className="text-button" href={leadLink(project.id, lead.id)}>
+                                    Open <ArrowRight size={13} />
+                                  </a>
+                                </td>
+                              </tr>
+                            ))}
+                          </DataTable>
+                          <Pager
+                            page={page}
+                            pages={pages}
+                            disabled={loadingLeads}
+                            onPage={setPage}
+                          />
+                        </>
+                      )}
+                    </section>
                   </>
                 )}
               </>
@@ -719,6 +733,18 @@ export default function Pipeline({
           },
         ]}
       />
+      <ProjectScorecard
+        compact
+        projectId={project.id}
+        userRole={user.role}
+        initialOpen={scorecardInitialOpen}
+        refresh={refresh}
+        onEditTargets={() => {
+          window.location.hash = '#settings?section=targets';
+        }}
+      />
+
+      <PipelineSummary projectId={project.id} refresh={refresh} />
     </div>
   );
 }
@@ -878,14 +904,6 @@ function ColumnCards({
   }, [cards, focusIndex]);
   return (
     <>
-      <TipButton
-        tip="Show companies in this stage in the table."
-        className="text-button pipeline-select-stage"
-        type="button"
-        onClick={() => onStage(stage)}
-      >
-        View {stageLabels[stage]} in table <ArrowRight size={14} />
-      </TipButton>
       {!count && <p className="muted">No companies</p>}
       {cards.map((card, index) => (
         <CompanyCard
@@ -897,6 +915,14 @@ function ColumnCards({
           linkRef={index === focusIndex ? firstNew : undefined}
         />
       ))}
+      <TipButton
+        tip="Show companies in this stage in the table."
+        className="text-button pipeline-select-stage"
+        type="button"
+        onClick={() => onStage(stage)}
+      >
+        View {stageLabels[stage]} in table <ArrowRight size={14} />
+      </TipButton>
       {error && <Alert>{error}</Alert>}
       {count > cards.length && (
         <ActionWithTip id="pipeline.load_more">
@@ -965,7 +991,9 @@ function CompanyCard({
       <Menu label={'Actions for ' + lead.name + (lead.deal_name ? ' · ' + lead.deal_name : '')}>
         <a href={href}>Open</a>
         {actions && (
-          <TipButton tip="Choose a new stage for this company." onClick={actions.menu}>{lead.deal_id ? 'Move company…' : 'Move to…'}</TipButton>
+          <TipButton tip="Choose a new stage for this company." onClick={actions.menu}>
+            {lead.deal_id ? 'Move company…' : 'Move to…'}
+          </TipButton>
         )}
       </Menu>
       <BoardDeal {...lead} today={today} />

@@ -28,7 +28,17 @@ import { roleHints, roleLabels, roles, type Role } from '../shared/roles';
 import type { Account, Project, User } from '../shared/types';
 import { totalCreated, type TeamActivityRow } from '../shared/team-activity';
 import { api, date, json, setSession, type Session } from './api';
-import { ActionWithTip, Alert, Badge, InfoTip, Modal, PageHelp, Spinner, TipLink } from './ui';
+import {
+  ActionWithTip,
+  Alert,
+  Badge,
+  InfoTip,
+  Modal,
+  PageHeader,
+  PageHelp,
+  Spinner,
+  TipLink,
+} from './ui';
 import { initials } from './AccountMenu';
 import { AiProviderSettings } from './AiProviderSettings';
 import { AiTaskModels } from './AiTaskModels';
@@ -70,7 +80,13 @@ import { SlackSettings, useSlackSettings } from './SlackSettings';
 import { WhatsAppSettings } from './WhatsAppSettings';
 import { TeamActivity } from './TeamActivity';
 import { useViewAs } from './ViewAs';
-import { resolveSettingsSection, visibleSettingsGroups } from '../shared/settings-sections';
+import type { SetupState } from '../shared/onboarding';
+import { getActionHelp } from '../shared/action-help';
+import {
+  searchSettings,
+  resolveSettingsSection,
+  visibleSettingsGroups,
+} from '../shared/settings-sections';
 import { SettingsNav } from './SettingsNav';
 
 function lastActive(value: string | null) {
@@ -108,6 +124,7 @@ export default function Settings({
   user,
   projects,
   query = '',
+  setup,
   notify,
   onCreateProject,
   onProjectsChanged,
@@ -116,6 +133,7 @@ export default function Settings({
   user: User;
   projects: Project[];
   query?: string;
+  setup?: SetupState;
   notify: (message: string) => void;
   onCreateProject: () => void;
   onProjectsChanged?: () => void;
@@ -182,8 +200,14 @@ export default function Settings({
       cancelled = true;
     };
   }, [user.role, projects]);
-  const allProjects = useMemo(() => [...projects, ...archivedProjects], [projects, archivedProjects]);
-  const colours = useMemo(() => new Map(allProjects.map((p) => [p.id, p.brand_colour])), [allProjects]);
+  const allProjects = useMemo(
+    () => [...projects, ...archivedProjects],
+    [projects, archivedProjects],
+  );
+  const colours = useMemo(
+    () => new Map(allProjects.map((p) => [p.id, p.brand_colour])),
+    [allProjects],
+  );
 
   // These cards depend on live account or browser state. Use the same reads for the menu
   // and the selected card, including when returning from a calendar connection.
@@ -199,9 +223,29 @@ export default function Settings({
     calendar: manager || Boolean(calendar.data?.saved || calendar.error),
     slack: manager || Boolean(slack.data?.saved || slack.error),
     extension: extension.installLinks?.enabled !== false,
-    'website-status': Boolean(website.data?.enabled && (extension.installed || website.data.paired)),
+    'website-status': Boolean(
+      website.data?.enabled && (extension.installed || website.data.paired),
+    ),
   });
   const section = resolveSettingsSection(groups, query);
+  const overview = !query || query === 'overview=1';
+  const [search, setSearch] = useState('');
+  useEffect(() => setSearch(''), [query]);
+  const matches = searchSettings(groups, search);
+  const remaining = manager
+    ? (setup?.steps.filter((step) => !step.done && !step.skipped) ?? [])
+    : [];
+  const setupLine = remaining.length
+    ? (remaining.length === 1
+        ? 'One thing needs you'
+        : remaining.length === 2
+          ? 'Two things need you'
+          : remaining.length + ' things need you') +
+      ' · ' +
+      remaining.map((step) => step.title).join(', ')
+    : manager
+      ? 'Manage your research projects, AI provider, account and team.'
+      : 'Manage your account security, email summary, calendar, Slack, and Chrome extension preferences.';
 
   const accounts = allAccounts.filter((account) => account.status !== 'removed');
   const removed = allAccounts.filter((account) => account.status === 'removed');
@@ -597,21 +641,62 @@ export default function Settings({
 
   return (
     <ProjectColours.Provider value={colours}>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">WORKSPACE CONTROLS</span>
-          <h1>A sound foundation.</h1>
-          <p>
-            {user.role === 'admin'
-              ? 'Manage your research projects, AI provider, account and team.'
-              : 'Manage your account security, email summary, calendar, Slack, and Chrome extension preferences.'}
-          </p>
-        </div>
-        <Badge value="ready">{roleLabels[user.role]}</Badge>
-      </div>
-      <PageHelp id="settings" role={user.role} />
+      <PageHeader
+        object="Settings"
+        title="Settings"
+        helpId="settings"
+        helpRole={user.role}
+        meta={
+          <>
+            {setupLine}
+            <Badge value="ready">{roleLabels[user.role]}</Badge>
+          </>
+        }
+        actions={
+          overview ? (
+            <input
+              type="search"
+              aria-label="Find a setting"
+              className="settings-find"
+              data-readonly-allow="1"
+              placeholder="Find a setting"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          ) : (
+            <TipLink href="#settings?overview=1" tip={getActionHelp('settings.overview')}>
+              All settings
+            </TipLink>
+          )
+        }
+      />
+      {overview && (
+        <nav className="settings-groups" aria-label="Settings groups" data-readonly-allow="1">
+          {matches.map((group) => (
+            <TipLink
+              key={group.label}
+              href={'#settings?section=' + group.items[0].id}
+              tip={getActionHelp('settings.group')}
+            >
+              <strong>{group.label}</strong>
+              <small>
+                {group.items
+                  .slice(0, 3)
+                  .map((item) => item.label)
+                  .join(', ')}
+              </small>
+            </TipLink>
+          ))}
+          {!matches.length && <p role="status">No settings found.</p>}
+        </nav>
+      )}
+      {/* Keep direct links and the default form within reach below the overview. */}
       <div className="settings-browser">
-        <SettingsNav groups={groups} section={section} />
+        <SettingsNav
+          groups={groups}
+          section={section}
+          overviewSearch={overview ? search : undefined}
+        />
         <div className="settings-content">
           {error && <Alert>{error}</Alert>}
           {section === 'crm' && <CrmSettings projects={projects} manager={manager} />}
@@ -995,7 +1080,9 @@ export default function Settings({
       )}
       {confirmAccount && !readOnly && (
         <Modal
-          title={(confirmAccount.status === 'removed' ? 'Restore ' : 'Remove ') + confirmAccount.name}
+          title={
+            (confirmAccount.status === 'removed' ? 'Restore ' : 'Remove ') + confirmAccount.name
+          }
           onClose={() => setConfirmAccount(null)}
         >
           <ConfirmAccountChange
@@ -1049,7 +1136,8 @@ function GuideBookSettings({ notify }: { notify: (message: string) => void }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const [savedEnabled, setChecked] = useState<boolean>();
   // On the sandbox guide visibility is independent of the saved switch.
-  const enabled = mode === 'sandbox' || savedEnabled === undefined ? savedEnabled : mode === 'reader';
+  const enabled =
+    mode === 'sandbox' || savedEnabled === undefined ? savedEnabled : mode === 'reader';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -1064,7 +1152,9 @@ function GuideBookSettings({ notify }: { notify: (message: string) => void }) {
       .catch((e) => {
         if (!cancelled) setError(e.message);
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   async function toggle(next: boolean) {
@@ -1088,7 +1178,9 @@ function GuideBookSettings({ notify }: { notify: (message: string) => void }) {
   return (
     <section className="panel" aria-labelledby="guide-book-heading">
       <div className="section-title">
-        <h2 id="guide-book-heading"><BookOpen size={19} /> Team guide book</h2>
+        <h2 id="guide-book-heading">
+          <BookOpen size={19} /> Team guide book
+        </h2>
       </div>
       <PageHelp id="settings:guide-book" role="admin" compact />
       {error && <Alert>{error}</Alert>}
@@ -1111,7 +1203,9 @@ function GuideBookSettings({ notify }: { notify: (message: string) => void }) {
         </div>
       )}
       {mode === 'sandbox' && (
-        <p className="muted">All guides stay available on the sandbox even when this switch is off.</p>
+        <p className="muted">
+          All guides stay available on the sandbox even when this switch is off.
+        </p>
       )}
     </section>
   );
@@ -1133,25 +1227,37 @@ function WebsiteStatus({
   const url = websiteStatusUrl;
   async function pair() {
     const { code } = await api<{ code: string }>(url, { method: 'POST' });
-    if (!(await pairExtension(code)))
-      throw new Error('Update the Chrome extension and try again.');
+    if (!(await pairExtension(code))) throw new Error('Update the Chrome extension and try again.');
   }
   return (
     <section className="panel integration-panel">
       <h2>Company status in Chrome</h2>
-      <p>When you open the extension, it sends the current website’s domain to IMT. Access ends when you sign out. Connect again after restarting Chrome.</p>
+      <p>
+        When you open the extension, it sends the current website’s domain to IMT. Access ends when
+        you sign out. Connect again after restarting Chrome.
+      </p>
       {error && <p role="alert">{error}</p>}
       <div className="integration-actions">
         {installed && (
           <ActionWithTip id="settings.chrome_connect">
-            <button className="button secondary" disabled={busy} onClick={() => void run(pair, 'Chrome connected.')}>
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => void run(pair, 'Chrome connected.')}
+            >
               {data.paired ? 'Reconnect Chrome' : 'Connect Chrome'}
             </button>
           </ActionWithTip>
         )}
         {data.paired && (
           <ActionWithTip id="settings.chrome_connect">
-            <button className="button secondary" disabled={busy} onClick={() => void run(() => api(url, { method: 'DELETE' }), 'Chrome disconnected.')}>Disconnect Chrome</button>
+            <button
+              className="button secondary"
+              disabled={busy}
+              onClick={() => void run(() => api(url, { method: 'DELETE' }), 'Chrome disconnected.')}
+            >
+              Disconnect Chrome
+            </button>
           </ActionWithTip>
         )}
       </div>
@@ -1216,7 +1322,8 @@ function AssignProjects({
                 onChange={() => toggle(project.id)}
               />
               <span>
-                <strong>{project.name}</strong> {project.archived_at && <Badge value="draft">Archived</Badge>}
+                <strong>{project.name}</strong>{' '}
+                {project.archived_at && <Badge value="draft">Archived</Badge>}
                 <small>
                   {project.lead_count} leads · {project.source_count} sources
                 </small>
@@ -1329,7 +1436,8 @@ export function InviteUser({
                   onChange={() => toggle(project.id)}
                 />
                 <span>
-                  <strong>{project.name}</strong> {project.archived_at && <Badge value="draft">Archived</Badge>}
+                  <strong>{project.name}</strong>{' '}
+                  {project.archived_at && <Badge value="draft">Archived</Badge>}
                   <small>
                     {project.lead_count} leads · {project.source_count} sources
                   </small>
@@ -1541,15 +1649,7 @@ function ConfirmAccountChange({
     </form>
   );
 }
-function OneTimeLink({
-  name,
-  link,
-  onClose,
-}: {
-  name: string;
-  link: string;
-  onClose: () => void;
-}) {
+function OneTimeLink({ name, link, onClose }: { name: string; link: string; onClose: () => void }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {

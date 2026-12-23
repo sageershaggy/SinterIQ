@@ -29,7 +29,7 @@ import type {
 } from '../shared/today';
 import type { Lead, Project, User } from '../shared/types';
 
-import { api, json } from './api';
+import { api, date, json } from './api';
 import { AssignDialog } from './AssignDialog';
 import { GiveToSalesDialog } from './GiveToSales';
 import { InquiryDialog } from './InquiryDialog';
@@ -45,7 +45,20 @@ import {
   scheduleCallTip,
   type SalesDialogTarget,
 } from './SalesDialogs';
-import { ActionWithTip, Alert, Avatar, DataTable, Menu, MenuItem, PageHeader, Spinner } from './ui';
+import { getActionHelp } from '../shared/action-help';
+import {
+  StepList,
+  StepItem,
+  TipLink,
+  ActionWithTip,
+  Alert,
+  Avatar,
+  DataTable,
+  Menu,
+  MenuItem,
+  PageHeader,
+  Spinner,
+} from './ui';
 import { TodayWhatChanged } from './TodayWhatChanged';
 import { NextAction } from './assistant/NextAction';
 import { useViewAs } from './ViewAs';
@@ -159,7 +172,9 @@ function DayCell({
   return (
     <div className="today-day-cell">
       <span className="today-day-label">{label}</span>
-      <span className="today-day-value">{value}</span>
+      <span className="today-day-value" data-zero={value === 0}>
+        {value}
+      </span>
       {href ? (
         <a className="today-day-sub" href={href}>
           {sub}
@@ -184,12 +199,12 @@ function InterestedBand({
     <section className="today-hero-band" aria-label="Interested companies today">
       <div className="today-hero-left">
         <div className="today-hero-title">Interested companies today</div>
-        <p className="today-hero-def">
-          Companies handed to Sales. Daily target of {target}.
-        </p>
+        <p className="today-hero-def">Companies handed to Sales. Daily target of {target}.</p>
       </div>
       <div className="today-hero-tally">
-        <span className="today-hero-number">{today}</span>
+        <span className="today-hero-number" data-zero={today === 0}>
+          {today}
+        </span>
         <span className="today-hero-sub">
           of {target} · {month} this month
         </span>
@@ -332,6 +347,38 @@ export default function Today({
     }
   }
 
+  const root = '#projects/' + project.id + '/';
+  const counts = [
+    ...(user.role !== 'sales'
+      ? [
+          {
+            label: 'Reply waiting',
+            page: 'Inbox',
+            value: data?.replies_waiting ?? project.inbox_waiting_count,
+            href: root + 'inbox',
+          },
+        ]
+      : []),
+    {
+      label: 'Calls due today',
+      page: 'Calls',
+      value:
+        data?.kind === 'sales'
+          ? data.calls_due_today_count
+          : data?.kind === 'bda'
+            ? data.calls_due
+            : project.calls_due_count,
+      href: root + 'calls',
+    },
+    { label: 'Tasks due today', page: 'My tasks', value: data?.due_tasks?.total, href: root + 'tasks' },
+    {
+      label: 'Without an owner',
+      page: 'Companies',
+      value: data?.unassigned_count,
+      href: leadsFilterLink(project.id, { ...emptyFacets, assignee: ['none'] }, viewerTz.raw),
+    },
+  ];
+  const pending = counts.find((item) => item.value);
   const headerDate = formatHeaderDate(viewerTz);
   const greeting = `${greetingForNow(viewerTz)}, ${data?.person.name ?? user.name}`;
 
@@ -340,12 +387,12 @@ export default function Today({
       <PageHeader
         icon={<CalendarDays size={20} />}
         object={project.name}
-        title="Today"
+        title={greeting}
         helpId="today"
         helpRole={user.role}
         meta={
           <>
-            {headerDate} · {greeting}
+            {headerDate}
             <FestiveSlot place="today" name={data?.person.name ?? user.name} />
           </>
         }
@@ -357,7 +404,6 @@ export default function Today({
                 label="Add companies"
                 disabled={readOnly}
                 title={readOnly ? readOnlyTip : undefined}
-                primary
                 trigger={
                   <>
                     <Plus size={16} /> Add companies
@@ -402,12 +448,61 @@ export default function Today({
       />
 
       {!project.archived_at && (
-        <NextAction projectId={project.id} record={{ type: 'page', view: 'today' }} refreshKey={refresh} />
+        <NextAction
+          projectId={project.id}
+          record={{ type: 'page', view: 'today' }}
+          refreshKey={refresh}
+          todayLayout={{
+            counts: (
+              <StepList>
+                {counts.map((item) => (
+                  <StepItem key={item.label} state={item === pending ? 'current' : undefined}>
+                    <TipLink href={item.href} tip={getActionHelp('today.queue')}>
+                      {item.label}
+                      <span data-zero={!item.value}>{item.value ?? 0}</span>
+                    </TipLink>
+                  </StepItem>
+                ))}
+              </StepList>
+            ),
+            pendingTitle: pending?.label,
+            emptyAction: (
+              <ActionWithTip id="today.queue">
+                <a
+                  className="button primary"
+                  href={pending?.href ?? root + (user.role === 'sales' ? 'sales' : 'leads')}
+                >
+                  {pending
+                    ? 'Open ' + pending.page
+                    : user.role === 'sales'
+                      ? 'Open Sales leads'
+                      : 'Open Companies'}
+                </a>
+              </ActionWithTip>
+            ),
+            due: data?.due_tasks?.rows.length
+              ? data.due_tasks.rows.map((task) => (
+                  <div className="nba-row" key={task.id}>
+                    <div className="nba-text">
+                      <strong>{task.title}</strong>
+                      <p>{[task.lead_name, date(task.due_at)].filter(Boolean).join(' · ')}</p>
+                    </div>
+                    <TipLink
+                      className="button secondary small"
+                      href={root + 'tasks'}
+                      tip={getActionHelp('today.task')}
+                      aria-label={'Open task ' + task.title}
+                    >
+                      Open
+                    </TipLink>
+                  </div>
+                ))
+              : null,
+            week: <ScorecardTodayLine projectId={project.id} refresh={refresh} />,
+          }}
+        />
       )}
-      <div className="today-week">
-        <ScorecardTodayLine projectId={project.id} />
-        <AuditWeek />
-      </div>
+      {project.archived_at && <ScorecardTodayLine projectId={project.id} refresh={refresh} />}
       {error && <Alert>{error}</Alert>}
 
       {loading && !data ? (
@@ -444,6 +539,9 @@ export default function Today({
         />
       ) : null}
 
+      <div className="today-week">
+        <AuditWeek />
+      </div>
       {data && <TodayWhatChanged projectId={project.id} kind={data.kind} refreshKey={refresh} />}
 
       {assigning && (
@@ -584,10 +682,14 @@ function ManagerView({
                 <button
                   type="button"
                   className="button primary small"
-                  disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
+                  disabled={readOnly}
+                  title={readOnly ? readOnlyTip : undefined}
                   onClick={() => onAssign(data.no_person.rows.map((r) => r.lead_id))}
                 >
-                  {data.no_person.rows.length < data.no_person.total ? 'Assign first' : 'Assign all'} {data.no_person.rows.length}
+                  {data.no_person.rows.length < data.no_person.total
+                    ? 'Assign first'
+                    : 'Assign all'}{' '}
+                  {data.no_person.rows.length}
                 </button>
               </ActionWithTip>
             )}
@@ -611,7 +713,8 @@ function ManagerView({
                     <button
                       type="button"
                       className="button small secondary"
-                      disabled={readOnly} title={readOnly ? readOnlyTip : undefined}
+                      disabled={readOnly}
+                      title={readOnly ? readOnlyTip : undefined}
                       onClick={() => onAssign([row.lead_id], row.name)}
                     >
                       Assign

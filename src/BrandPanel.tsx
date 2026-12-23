@@ -4,7 +4,7 @@ import type { Brand, BrandSuggestionResponse } from '../shared/brands';
 import { lockedStages } from '../shared/stages';
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
-import { ActionWithTip, Alert } from './ui';
+import { ActionWithTip, Alert, Menu, MenuItem } from './ui';
 import { useViewAs } from './ViewAs';
 import './BrandPanel.css';
 
@@ -30,12 +30,135 @@ export function BrandChip({ lead, brands }: { lead: Lead; brands: readonly Brand
     return <span className="brand-chip is-none">Brand not chosen</span>;
   }
   return (
-    <span
-      className="brand-chip"
-      style={{ '--brand-colour': brand.colour } as CSSProperties}
-    >
+    <span className="brand-chip" style={{ '--brand-colour': brand.colour } as CSSProperties}>
       <span className="brand-chip-dot" aria-hidden="true" />
       {chosenOrFixed ? brand.name : 'Suggested: ' + brand.name}
+    </span>
+  );
+}
+
+type BrandChoiceProps = {
+  base: string;
+  lead: Lead;
+  brands: readonly Brand[];
+  user: User;
+  onSaved: (lead: Lead) => void;
+  notify?: (text: string) => void;
+  disabled?: boolean;
+};
+
+function mayChoose(lead: Lead, user: User) {
+  return (
+    !lead.archived_at &&
+    !lead.brand_fixed_at &&
+    (user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id))
+  );
+}
+
+export function BrandOptions({
+  brands,
+  lead,
+  busy,
+  choose,
+}: {
+  brands: readonly Brand[];
+  lead: Lead;
+  busy: boolean;
+  choose: (brand: Brand) => void;
+}) {
+  return (
+    <>
+      {brands.map((brand) => {
+        const score = lead.brand?.scores?.find((s) => s.brand_id === brand.id)?.score;
+        return (
+          <MenuItem key={brand.id} tip="company.brand_save">
+            <button
+              type="button"
+              disabled={busy || brand.id === lead.brand_id}
+              onClick={() => void choose(brand)}
+            >
+              <span
+                className="brand-chip"
+                style={{ '--brand-colour': brand.colour } as CSSProperties}
+              >
+                <span className="brand-chip-dot" aria-hidden="true" />
+                {brand.name}
+              </span>
+              {score != null && <small>{score} / 100</small>}
+              {brand.id === lead.brand?.suggested && <small>Suggested</small>}
+              {brand.id === lead.brand_id && <small>In use</small>}
+            </button>
+          </MenuItem>
+        );
+      })}
+    </>
+  );
+}
+
+async function saveBrand(base: string, brand: Brand) {
+  return api<Lead>(base + '/brand', {
+    method: 'PUT',
+    body: json({ brand_id: brand.id }),
+  });
+}
+
+export function BrandChoice({
+  base,
+  lead,
+  brands,
+  user,
+  onSaved,
+  notify,
+  disabled,
+}: BrandChoiceProps) {
+  const { readOnly } = useViewAs();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const active = brands
+    .filter((b) => !b.archived_at)
+    .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  const chip = <BrandChip lead={lead} brands={brands} />;
+  if (readOnly || disabled || lead.brand_fixed_at || lead.archived_at) return chip;
+  if (!active.length)
+    return (
+      <>
+        {lead.brand_id != null && chip}
+        {user.role === 'admin' ? (
+          <ActionWithTip id="company.brand_add">
+            <a href="#settings?section=brands">Add a brand</a>
+          </ActionWithTip>
+        ) : (
+          <span className="muted">Ask a Manager to add a brand</span>
+        )}
+      </>
+    );
+  if (!mayChoose(lead, user)) return chip;
+
+  async function choose(brand: Brand) {
+    setBusy(true);
+    setError('');
+    try {
+      const updated = await saveBrand(base, brand);
+      onSaved(updated);
+      notify?.('Emails go out as ' + brand.name);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <span className="brand-choice">
+      <Menu
+        tip="company.brand_choose"
+        label={'Choose brand for ' + lead.name}
+        trigger={chip}
+        disabled={busy}
+      >
+        <BrandOptions brands={active} lead={lead} busy={busy} choose={choose} />
+      </Menu>
+      {error && <span role="alert">{error}</span>}
     </span>
   );
 }
@@ -53,14 +176,8 @@ export function BrandPanel({
   user,
   onSaved,
   notify,
-}: {
-  base: string;
-  lead: Lead;
-  brands: readonly Brand[];
-  user: User;
-  onSaved: (lead: Lead) => void;
-  notify?: (text: string) => void;
-}) {
+  disabled,
+}: BrandChoiceProps) {
   const { readOnly, readOnlyTip } = useViewAs();
   const [busy, setBusy] = useState<number | null>(null);
   const [error, setError] = useState('');
@@ -95,15 +212,13 @@ export function BrandPanel({
     lead.stale,
   ]);
 
-  const fixed = suggestion?.fixed ?? Boolean(lead.brand_fixed_at);
-  const canChoose =
-    !fixed &&
-    (user.role === 'admin' || (user.role === 'researcher' && lead.assigned_to === user.id));
+  const fixed = Boolean(lead.brand_fixed_at || suggestion?.fixed);
+  const canChoose = !disabled && !fixed && mayChoose(lead, user);
 
   const scores = suggestion?.brands ?? lead.brand?.scores ?? [];
   const suggestedId = suggestion?.suggested_brand_id ?? lead.brand?.suggested ?? null;
   const weak = suggestion?.weak ?? lead.brand?.weak ?? false;
-  const chosenId = suggestion ? suggestion.brand_id : lead.brand_id ?? null;
+  const chosenId = lead.brand_id ?? suggestion?.brand_id ?? null;
   const inUseId = chosenId ?? suggestedId;
 
   const activeBrands = brands
@@ -120,10 +235,7 @@ export function BrandPanel({
     setBusy(brand.id);
     setError('');
     try {
-      const updated = await api<Lead>(base + '/brand', {
-        method: 'PUT',
-        body: json({ brand_id: brand.id }),
-      });
+      const updated = await saveBrand(base, brand);
       setSuggestion((current) => (current ? { ...current, brand_id: brand.id } : current));
       onSaved(updated);
       notify?.('Emails go out as ' + brand.name);
@@ -138,13 +250,15 @@ export function BrandPanel({
     <section className="brand-panel" aria-label="Brand">
       <div className="brand-panel-header">
         <h3>Brand</h3>
+        <BrandChoice
+          {...{ base, lead, brands, user, notify, onSaved }}
+          disabled={disabled || fixed || busy !== null}
+        />
         <span className="brand-panel-sub">Match out of 100</span>
       </div>
       {error && <Alert>{error}</Alert>}
       {beforeCheck ? (
-        <p className="muted">
-          Both brands can work with this company. The check shows which one fits better.
-        </p>
+        <p className="muted">The check shows how well each brand fits this company.</p>
       ) : (
         <>
           {weak && (
@@ -156,7 +270,7 @@ export function BrandPanel({
           <div className="brand-rows">
             {rows.map((brand) => {
               const scoreEntry = scores.find((s) => s.brand_id === brand.id);
-              const score = scoreEntry?.score ?? 0;
+              const score = scoreEntry?.score ?? 'Not scored';
               const services = scoreEntry?.services ?? brand.services;
               const reason = scoreEntry?.reason ?? '';
               const isSuggested = brand.id === suggestedId;

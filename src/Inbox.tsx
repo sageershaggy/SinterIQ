@@ -280,7 +280,7 @@ export default function Inbox({
           <ActionWithTip id="inbox.refresh">
             <button
               type="button"
-              className="button secondary small"
+              className="button primary"
               disabled={loading}
               onClick={() => setRefresh((n) => n + 1)}
             >
