@@ -255,6 +255,31 @@ test('a Claude account that is resting when a job starts joins it afterwards', a
   assert.deepEqual(f.status(), { status: 'DONE', done: 8, failed: 0 });
 });
 
+test('agy comes back to the same job after its rest, also when the job starts during it', async (t) => {
+  for (const early of [true, false]) await t.test(early ? 'already resting' : 'rests in the middle', async (t) => {
+    dataDir(t);
+    const f = await setup(t, 12);
+    const rests = (value: object) =>
+      f.db.prepare('UPDATE qualification_jobs SET worker_retry=?').run(JSON.stringify(value));
+    const agy = () => f.held.filter((check) => check.key === 'agy');
+    if (early) rests({ agy: Date.now() + 600_000 });
+    let done = false;
+    void f.drain().then(() => { done = true; });
+    await until(() => f.held.length >= (early ? 1 : 4), 'the first checks');
+    if (!early) {
+      for (const check of agy()) { f.held.splice(f.held.indexOf(check), 1); check.refuse(); }
+      await until(() => /agy/.test(f.db.prepare('SELECT worker_retry FROM qualification_jobs').pluck().get() as string), 'agy to rest');
+    }
+    await pause(100);
+    assert.equal(agy().length, 0, 'it rests');
+    assert.ok(f.held.some((check) => check.key === 'codex'), 'Codex goes on');
+    rests({});
+    await until(() => agy().length === 3, 'agy to come back');
+    await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+    assert.deepEqual(f.status(), { status: 'DONE', done: 12, failed: 0 });
+  });
+});
+
 test('a claim that could not be given back is taken again', async (t) => {
   dataDir(t);
   const f = await setup(t, 2);

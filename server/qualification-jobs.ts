@@ -1115,7 +1115,10 @@ export function createQualificationJobs(deps: {
   // and restart, but neither worker can select it until its owner releases it.
   const claim = db.transaction((job: JobRow, worker: Worker, key:string) => {
     const current = runningJob(job.project_id);
-    if (!current || current.id !== job.id || held(current) || !available(current, key)) return;
+    if (!current || current.id !== job.id || held(current)) return;
+    // A worker that is resting comes back to this job; one that was not chosen never joins it.
+    if (!available(current, key))
+      return current.bulk_run_id && selectedLimit(current, key) > 0 ? 'wait' : undefined;
     if (haltReason(current) || qualificationStopReason(db, job.project_id)) return;
     if (current.provider_reset_at && current.provider_reset_at > Date.now()) return 'wait';
     if (worker === 'agy' && current.codex_since) return;
@@ -1345,7 +1348,9 @@ export function createQualificationJobs(deps: {
         // A busy slot clears in seconds. In a shared job the other workers may run for days, so
         // this one waits here instead of sitting out until they finish.
         let quiet = false;
-        while ((await run(worker, soloHelper)) === 'wait') {
+        for (;;) {
+          const step = await run(worker, soloHelper);
+          if (step !== 'wait' && !(step === 'pause' && parallel && job.bulk_run_id)) break;
           const idle = !!job.bulk_run_id && !active.size;
           // Others may be about to start, so an idle pass is looked at twice.
           if (idle && quiet) closing = true;
