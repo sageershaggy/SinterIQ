@@ -352,7 +352,7 @@ export function computeEmailPerformanceReport(
   const enrollments = db
     .prepare(
       `SELECT id, funnel_id, lead_id, lower(trim(recipient)) AS recipient,
-              status, stop_cause, schedule_json, created_at, updated_at
+              status, stop_cause, schedule_json, first_message_id, created_at, updated_at
        FROM funnel_enrollments
        WHERE project_id=?`,
     )
@@ -364,6 +364,7 @@ export function computeEmailPerformanceReport(
     status: string;
     stop_cause: string;
     schedule_json: string;
+    first_message_id: number | null;
     created_at: string;
     updated_at: string;
   }>;
@@ -386,7 +387,11 @@ export function computeEmailPerformanceReport(
   for (const enr of enrollments) {
     const steps = deliveriesByEnrollment.get(enr.id) ?? [];
     if (enr.schedule_json && !steps.some((s) => s.step === 0))
-      steps.push({ step: 0, startedAt: Date.parse(enr.created_at) });
+      steps.push({
+        step: 0,
+        startedAt: Date.parse(enr.created_at),
+        messageId: enr.first_message_id,
+      });
     steps.sort((a, b) => a.startedAt - b.startedAt || a.step - b.step);
     deliveriesByEnrollment.set(enr.id, steps);
     const list = touches.get(enr.lead_id) ?? [];

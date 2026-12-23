@@ -782,6 +782,9 @@ export function installCompose(
         nowMs: sendNowMs,
         templateId: resolvedTemplateId,
         templateRevision: resolvedTemplateRevision,
+        sequenceOpens: plan
+          ? { enabled: plan.funnel.track_opens, enrollmentId: 0, step: 0 }
+          : undefined,
         beforeSend: () => {
           const account = db
             .prepare('SELECT id,username,name,role FROM accounts WHERE id=? AND active=1')
@@ -826,7 +829,7 @@ export function installCompose(
       campaign_error = '';
     if (plan)
       try {
-        campaign = funnels.startCampaign(project, plan, req.user, picked.mailbox_id);
+        campaign = funnels.startCampaign(project, plan, req.user, picked.mailbox_id, id);
       } catch (error) {
         campaign_error =
           'The email was sent, but its follow-ups could not be scheduled: ' +
