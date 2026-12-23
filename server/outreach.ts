@@ -483,7 +483,10 @@ export function createOutreach(
     inReplyTo?: string;
     files?: OutgoingFile[];
     nowMs?: number;
-    /** A sequence's own "Count opens" choice. Other mail follows the project setting. */
+    /**
+     * A sequence's own "Count opens" choice. Other mail follows the project setting. A first
+     * message sent by hand has enrollment 0 until startCampaign enrolls the company.
+     */
     sequenceOpens?: { enabled: boolean; enrollmentId: number; step: number };
   }) {
     const recipient = recipientKey(options.to);

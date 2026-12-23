@@ -8,9 +8,11 @@ import { createApp } from '../server/app';
 import { hash } from '../server/database';
 import { RecipientRejected, type Send } from '../server/email';
 import { rewriteLinks } from '../server/email-tracking';
+import { handoffNotes } from '../server/email-engagement';
 import { installEmailTrackingSchema } from '../server/email-tracking-schema';
 import { createOutreach } from '../server/outreach';
 import { recordBounce } from '../server/bounces';
+import { recordOutcome } from '../server/funnels';
 import { redactText } from '../server/assistant/redact';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -98,6 +100,7 @@ async function fixture(origin = 'https://imt.example.com') {
   return {
     db,
     app: instance.app,
+    sendLater: instance.sendLater,
     req,
     base,
     host,
@@ -818,4 +821,171 @@ test('a tracked address quoted in a reply is hidden from the assistant', () => {
   const token = 'c'.repeat(64);
   assert.ok(!redactText('See https://imt.example.com/e/c/' + token).includes(token));
   assert.ok(!redactText('See https://imt.example.com/e/o/' + token + '.gif').includes(token));
+});
+
+/** Gives a company the current, qualified result that a sequence asks for. */
+function qualify(f: Fixture, leadId: number) {
+  const stamp = new Date(f.time.now).toISOString();
+  f.db
+    .prepare(
+      "INSERT OR IGNORE INTO training_versions (project_id,version,revision,snapshot_json,created_at,created_by) VALUES (?,1,1,'{}',?,'QA')",
+    )
+    .run(f.project.id, stamp);
+  f.db
+    .prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?')
+    .run(f.project.id);
+  const run = f.db
+    .prepare(
+      `INSERT INTO qualification_runs (project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by)
+       VALUES (?,?,1,1,'{}','[]','qa','qa',?,'QA')`,
+    )
+    .run(f.project.id, leadId, stamp).lastInsertRowid;
+  f.db
+    .prepare(
+      "UPDATE leads SET status='QUALIFIED',latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?",
+    )
+    .run(run, leadId);
+}
+
+for (const later of [false, true])
+  test(`a sequence started from the composer keeps its own open choice and counts step one${later ? ' (Send later)' : ''}`, async () => {
+    const f = await fixture();
+    try {
+      if (later) f.time.now = Date.parse('2027-01-13T09:00:00.000Z');
+      for (const sequenceCounts of [false, true]) {
+        // The project setting always says the opposite of the sequence.
+        const setting = await f.settings({ track_email_opens: !sequenceCounts });
+        assert.equal(setting.status, 200, setting.text);
+        const lead = await f.lead();
+        qualify(f, lead.id);
+        const funnel = await f.req('post', f.base + '/funnels', {
+          name: sequenceCounts ? 'Counted sequence' : 'Quiet sequence',
+          audience: 'Pump makers',
+          track_opens: sequenceCounts,
+          skip_weekends: false,
+          steps: [
+            { delay_days: 0, subject: 'Hello', html: oneLink },
+            { delay_days: 3, subject: 'Again', html: oneLink },
+          ],
+        });
+        assert.equal(funnel.status, 201, funnel.text);
+        const message = {
+          to: lead.email,
+          subject: 'Pump bearings',
+          html: oneLink,
+          funnel_id: funnel.body.id,
+        };
+        const url = `${f.base}/leads/${lead.id}/email`;
+        const before = f.messages.length;
+        if (later) {
+          const due = f.time.now + 60 * 60 * second;
+          const scheduled = await f.req('post', url + '/schedule', {
+            ...message,
+            scheduled_for: new Date(due).toISOString(),
+          });
+          assert.equal(scheduled.status, 201, scheduled.text);
+          f.time.now = due;
+          await f.sendLater.tick(due);
+        } else {
+          const sent = await f.req('post', url, message);
+          assert.equal(sent.status, 201, sent.text);
+          assert.equal(sent.body.campaign_error, '');
+        }
+        assert.equal(f.messages.length, before + 1);
+        const { html } = f.messages.at(-1)!;
+        assert.equal(Boolean(pixel(html)), sequenceCounts);
+        f.time.now += 60 * second;
+        await f.visit(clickLinks(html)[0]).expect(302);
+        if (sequenceCounts) await f.visit(pixel(html)!).expect(200);
+        const step = (await f.report()).by_sequence_step.find(
+          (row) => row.funnel_id === funnel.body.id && row.step === 0,
+        )!;
+        assert.deepEqual(
+          [step.sent, step.tracked_clicks, step.clicks, step.tracked_opens, step.opens],
+          [1, 1, 1, sequenceCounts ? 1 : 0, sequenceCounts ? 1 : 0],
+        );
+        const listed = (await f.req('get', f.base + '/funnels')).body.funnels.find(
+          (row: { id: number }) => row.id === funnel.body.id,
+        );
+        assert.equal(listed.counts.opened, sequenceCounts ? 1 : 0);
+      }
+    } finally {
+      f.dispose();
+    }
+  });
+
+test('a reply recorded by hand shows on the email it answers', async () => {
+  const f = await fixture();
+  try {
+    const lead = await f.lead();
+    const statuses = async () => (await f.engagement(lead.id)).map((email) => email.status);
+    /** Records an outcome the way the page does, on the clock of this test. */
+    const record = async (outcome: string) => {
+      const saved = await f.req('post', `${f.base}/leads/${lead.id}/outreach-events`, {
+        outcome,
+        notes: 'They answered by phone.',
+      });
+      assert.equal(saved.status, 201, saved.text);
+      f.db
+        .prepare('UPDATE outreach_events SET created_at=? WHERE id=(SELECT MAX(id) FROM outreach_events)')
+        .run(new Date(f.time.now).toISOString());
+    };
+    await f.send(lead, oneLink);
+    f.time.now += 60 * second;
+    // Handing a company to Sales records an interest, which is not an answer to an email.
+    recordOutcome(f.db, f.project, lead.id, 'INTERESTED', handoffNotes, 'QA');
+    f.db.prepare('UPDATE outreach_events SET created_at=?').run(new Date(f.time.now).toISOString());
+    await record('STOPPED');
+    assert.deepEqual(await statuses(), ['SENT']);
+    await record('REPLIED');
+    f.time.now += 60 * second;
+    const followUp = await f.send(lead, oneLink);
+    assert.equal(followUp.status, 201, followUp.text);
+    // Newest first: the reply answers the first email only.
+    assert.deepEqual(await statuses(), ['SENT', 'REPLIED']);
+    assert.equal((await f.report()).overall.human_replies, 1);
+    // A colleague mailed since does not take the main contact's answer.
+    f.time.now += 60 * second;
+    f.db
+      .prepare(
+        `INSERT INTO email_messages (project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,kind)
+         VALUES (?,?,'colleague@pumps.example','Hi','Hi','SENT','','QA',?,'outreach')`,
+      )
+      .run(f.project.id, lead.id, new Date(f.time.now).toISOString());
+    f.time.now += 60 * second;
+    await record('INTERESTED');
+    assert.deepEqual(await statuses(), ['SENT', 'REPLIED', 'REPLIED']);
+    // With no email to the current main contact, the latest one to the company is answered.
+    f.db.prepare("UPDATE leads SET contact_email='new@pumps.example' WHERE id=?").run(lead.id);
+    assert.deepEqual(await statuses(), ['REPLIED', 'SENT', 'REPLIED']);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('the Calls page and hand-recorded replies look up one company through an index', async () => {
+  const f = await fixture();
+  try {
+    const prepare = f.db.prepare.bind(f.db);
+    let sql = '';
+    let replies = '';
+    f.db.prepare = ((source: string) => {
+      if (source.includes("o.created_by<>'Mailbox'")) replies = source;
+      if (source.includes('funnel_message_opens') && source.includes('click_count')) sql = source;
+      return prepare(source);
+    }) as typeof f.db.prepare;
+    assert.equal((await f.req('get', f.base + '/calls/warm-leads')).status, 200);
+    const plan = (prepare('EXPLAIN QUERY PLAN ' + sql).all(f.project.id) as { detail: string }[])
+      .map((row) => row.detail)
+      .filter((detail) => /^SEARCH o /.test(detail));
+    assert.equal(plan.length, 2);
+    for (const detail of plan) assert.match(detail, /lead_id=\?/);
+    await f.report();
+    const answered = prepare('EXPLAIN QUERY PLAN ' + replies).all(f.project.id, '') as {
+      detail: string;
+    }[];
+    assert.ok(answered.some(({ detail }) => /^SEARCH m .*lead_id=\?/.test(detail)));
+  } finally {
+    f.dispose();
+  }
 });

@@ -20,6 +20,9 @@ export interface TimeEvent {
   outcome?: string;
 }
 
+/** The fixed note on the outcome that a hand-off to Sales records. */
+export const handoffNotes = 'Given to Sales.';
+
 export function inWindow(ms: number, startMs: number, endMs: number): boolean {
   return Number.isFinite(ms) && ms >= startMs && ms < endMs;
 }
@@ -113,7 +116,34 @@ export function loadOutcomeSignals(db: DB, projectId: number, leadId?: number) {
       append(outreachEventsByLead, r.lead_id, { lead_id: r.lead_id, outcome: r.outcome, ms });
   }
 
-  return { incomingByLead, bouncesByLead, suppressionsByRecipient, outreachEventsByLead };
+  // A reply recorded by hand names the company but no address. It answers the latest email sent
+  // before it to the main contact, or to anyone at the company when that person had none.
+  // Mailbox events repeat an incoming message, and a hand-off to Sales is not an answer.
+  // The + keeps SQLite on the company's index instead of reading the project's emails each time.
+  const handAnswered = new Set(
+    db
+      .prepare(
+        `SELECT (SELECT m.id FROM email_messages m
+           WHERE +m.project_id=o.project_id AND m.lead_id=o.lead_id AND m.status='SENT'
+             AND m.created_at<=o.created_at
+           ORDER BY lower(trim(m.to_email))=lower(trim(l.contact_email)) DESC,
+             m.created_at DESC,m.id DESC LIMIT 1)
+         FROM outreach_events o JOIN leads l ON l.id=o.lead_id AND l.project_id=o.project_id
+         WHERE o.project_id=?${one ? ' AND o.lead_id=?' : ''}
+           AND o.outcome IN ('REPLIED','INTERESTED','CONVERTED')
+           AND o.created_by<>'Mailbox' AND o.notes<>?`,
+      )
+      .pluck()
+      .all(...args, handoffNotes) as Array<number | null>,
+  );
+
+  return {
+    incomingByLead,
+    bouncesByLead,
+    suppressionsByRecipient,
+    outreachEventsByLead,
+    handAnswered,
+  };
 }
 
 export type SentWindow<T> = T & { startMs: number; endMs: number; companyEnd: number };
@@ -142,15 +172,17 @@ export function sentWindows<T extends { lead_id: number; recipient: string; crea
 /** Whether this email was answered, bounced or led to an opt-out. */
 export function messageOutcome(
   signals: OutcomeSignals,
-  msg: SentWindow<{ lead_id: number; recipient: string }>,
+  msg: SentWindow<{ id: number; lead_id: number; recipient: string }>,
 ) {
   return {
-    replied: (signals.incomingByLead.get(msg.lead_id) ?? []).some(
-      (i) =>
-        i.from_email === msg.recipient &&
-        i.reply_category !== 'OUT_OF_OFFICE' &&
-        inWindow(i.received_ms, msg.startMs, msg.endMs),
-    ),
+    replied:
+      signals.handAnswered.has(msg.id) ||
+      (signals.incomingByLead.get(msg.lead_id) ?? []).some(
+        (i) =>
+          i.from_email === msg.recipient &&
+          i.reply_category !== 'OUT_OF_OFFICE' &&
+          inWindow(i.received_ms, msg.startMs, msg.endMs),
+      ),
     bounced: (signals.bouncesByLead.get(msg.lead_id) ?? []).some(
       (b) => b.recipient === msg.recipient && inWindow(b.ms, msg.startMs, msg.endMs),
     ),

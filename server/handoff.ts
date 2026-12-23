@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
+import { handoffNotes } from './email-engagement';
 import { recordOutcome } from './funnels';
 import { assertStageOpen } from './gate';
 import { currentStage, moveStage, stageSql } from './stages';
@@ -315,7 +316,7 @@ export function installHandoff(app: Express, db: DB, getProject: GetProject) {
       }
 
       // Pass fixed label, never the note text (which stays out of outreach_events, enrollments, and audit).
-      recordOutcome(db, project, lead.id, 'INTERESTED', 'Given to Sales.', user.name);
+      recordOutcome(db, project, lead.id, 'INTERESTED', handoffNotes, user.name);
 
       if (target) {
         notifyLead(

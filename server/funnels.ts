@@ -1346,18 +1346,19 @@ export function createFunnels(options: {
     project: Project,
     plan: ReturnType<typeof planCampaign>,
     user: User,
-    mailboxId: number | null = null,
+    mailboxId: number | null,
+    firstMessageId: number | null,
   ) {
     const next = plan.schedule[1] ?? clock();
     const done = plan.funnel.steps.length <= 1;
     db.transaction(() => {
       assertRoom(project.id, plan.funnel.id, plan.lead.id, plan.recipient);
       const variant = nextVariant(project.id, plan.funnel);
-      db.prepare(
+      const enrollment = db.prepare(
         `INSERT INTO funnel_enrollments
         (project_id,funnel_id,lead_id,contact_id,recipient,lead_revision,training_version,account_id,created_by,
-         status,next_step,next_send_at,schedule_json,mailbox_id,variant,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?)`,
+         status,next_step,next_send_at,schedule_json,mailbox_id,first_message_id,variant,created_at,updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?,?,?)`,
       ).run(
         project.id,
         plan.funnel.id,
@@ -1372,10 +1373,16 @@ export function createFunnels(options: {
         next,
         JSON.stringify(plan.schedule),
         mailboxId,
+        firstMessageId,
         variant,
         new Date(clock()).toISOString(),
         new Date(clock()).toISOString(),
       );
+      // The first message left before this enrollment existed; its opens belong to step one.
+      db.prepare(
+        `UPDATE funnel_message_opens SET enrollment_id=?
+        WHERE message_id=? AND project_id=? AND lead_id=? AND enrollment_id=0`,
+      ).run(enrollment.lastInsertRowid, firstMessageId, project.id, plan.lead.id);
       touch(project.id, plan.funnel.id);
       audit(
         db,

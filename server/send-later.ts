@@ -711,6 +711,9 @@ export function createSendLater(options: {
         inReplyTo: prepared.inReplyTo,
         files: prepared.files,
         nowMs: timeMs,
+        sequenceOpens: prepared.plan
+          ? { enabled: prepared.plan.funnel.track_opens, enrollmentId: 0, step: 0 }
+          : undefined,
         beforeSend: () => {
           if (
             !db
@@ -742,7 +745,13 @@ export function createSendLater(options: {
 
       if (prepared.plan) {
         try {
-          funnels.startCampaign(project, prepared.plan, account, prepared.picked.mailbox_id);
+          funnels.startCampaign(
+            project,
+            prepared.plan,
+            account,
+            prepared.picked.mailbox_id,
+            msgId,
+          );
         } catch {
           // Email already sent; never undo SENT status if follow-up start fails.
         }

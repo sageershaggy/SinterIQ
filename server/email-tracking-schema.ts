@@ -8,6 +8,9 @@ import type { DB } from './database';
  * - funnel_message_opens now holds the open record of any message, not only sequence messages.
  *   enrollment_id is 0 for a message outside a sequence. message_id names the email it belongs
  *   to, and is filled once for the sequence messages recorded before the column existed.
+ * - funnel_enrollments.first_message_id names the hand-sent email that started a sequence from the
+ *   composer, so reports can count it as step one. No foreign key, like mailbox_id: the table is
+ *   rebuilt by other migrations. NULL for every other enrollment.
  * - email_links holds one row per rewritten link: the hash of its random token and the address
  *   the author wrote. A click can therefore only lead to an address stored when it was sent.
  * - email_link_clicks holds when a link was followed and whether it looked automatic. Nothing
@@ -21,6 +24,8 @@ export function installEmailTrackingSchema(db: DB) {
   for (const column of ['track_email_opens', 'track_email_clicks'])
     if (!has('projects', column))
       db.exec(`ALTER TABLE projects ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 1`);
+  if (!has('funnel_enrollments', 'first_message_id'))
+    db.exec('ALTER TABLE funnel_enrollments ADD COLUMN first_message_id INTEGER');
   if (!has('funnel_message_opens', 'last_opened_at'))
     db.exec('ALTER TABLE funnel_message_opens ADD COLUMN last_opened_at TEXT');
   if (!has('funnel_message_opens', 'message_id'))
@@ -37,6 +42,7 @@ export function installEmailTrackingSchema(db: DB) {
     })();
   db.exec(`
     CREATE INDEX IF NOT EXISTS funnel_message_opens_message ON funnel_message_opens(message_id);
+    CREATE INDEX IF NOT EXISTS funnel_message_opens_lead ON funnel_message_opens(lead_id,project_id);
     CREATE TABLE IF NOT EXISTS email_links (
       id INTEGER PRIMARY KEY,
       token_hash TEXT NOT NULL UNIQUE,
