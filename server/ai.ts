@@ -175,6 +175,8 @@ export interface GenerateOptions {
   /** Re-admit a qualification call before a compatibility or rate-limit retry. */
   beforeRetry?: () => void;
   qualificationFormat?: ReturnType<typeof qualificationFormat>;
+  /** The exact shape a bridge must answer in. Keyed providers get it in words only. */
+  answerSchema?: Record<string, unknown>;
   onUsage?: (usage: {
     input_tokens: number;
     output_tokens: number;

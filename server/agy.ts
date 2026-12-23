@@ -170,7 +170,7 @@ export async function generateAgy(
   if (/[\uD800-\uDFFF]/u.test(system)) throw failure('agy_failed');
   const limit = maxInputBytes();
   const input = buildInput(fields, limit);
-  const schema = options.qualificationFormat?.json_schema.schema;
+  const schema = options.answerSchema ?? options.qualificationFormat?.json_schema.schema;
   const job = { op, system, input, schema };
   // A lease is 32 random bytes rendered in hex. Account for the full encoded envelope.
   if (Buffer.byteLength(JSON.stringify({ ...job, lease: '0'.repeat(64) })) > 2 * limit + 256 * 1024)

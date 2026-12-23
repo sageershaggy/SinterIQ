@@ -9,6 +9,7 @@ import { generateData } from '../server/ai';
 import { AiUnavailable, jobToken } from '../server/ai-dispatch';
 import { meteredGenerate } from '../server/ai-cost';
 import { projectConfig } from '../server/ai-task-config';
+import { videoWriter } from '../server/intro-video-script';
 import { agyGranted } from '../server/funding';
 import { qualificationFormat } from '../server/qualification-format';
 import { saveProjectAi } from '../server/project-ai';
@@ -23,7 +24,7 @@ const options = { op, qualificationFormat: format } as const;
 const reply = (res: ServerResponse, body: unknown, status = 200) =>
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
 
-type Fake = { lease: (res: ServerResponse, body?: string) => void; run: (res: ServerResponse) => void };
+type Fake = { lease: (res: ServerResponse, body?: string) => void; run: (res: ServerResponse, body?: string) => void };
 async function bridge(t: TestContext, name: string, calls: string[], model: string) {
   const fake: Fake = {
     lease: (res) => reply(res, { lease, expiresAt: new Date(Date.now() + 20000).toISOString() }),
@@ -37,7 +38,7 @@ async function bridge(t: TestContext, name: string, calls: string[], model: stri
     assert.equal(req.headers['x-imt-project-id'], '1');
     calls.push(name + ' ' + req.url + ' ' + req.headers.authorization);
     if (req.url === '/imt/lease') fake.lease(res, body);
-    else if (req.url === '/imt/run') fake.run(res);
+    else if (req.url === '/imt/run') fake.run(res, body);
     else reply(res, { healthy: true, auth: 'signed_in', quota: null });
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -273,6 +274,26 @@ test('a job that switched to Codex stays there, and the next job tries agy first
   assert.deepEqual(engines(), ['codex', 'codex']);
   await run(job());
   assert.deepEqual(engines(), ['agy', 'codex']);
+});
+
+test('a video script names its exact shape, and Codex repairs what agy got wrong', async (t) => {
+  const { db, secrets, calls, agy, codex } = await fixture(t);
+  const lead = db.prepare('SELECT * FROM leads WHERE project_id=1 LIMIT 1').get() ?? { id: null, project_id: 1 };
+  const shapes: unknown[] = [];
+  for (const fake of [agy, codex]) {
+    const answer = fake.run;
+    fake.run = (res, body) => {
+      shapes.push(JSON.parse(body!).schema?.properties.scenes.minItems);
+      answer(res);
+    };
+  }
+  const write = videoWriter({ db, secrets, generate: generateData }, lead as never, 'Tester');
+  const engines = () => calls.splice(0).filter((c) => c.includes('/imt/run')).map((c) => c.split(' ')[0]);
+  await write('rules', { facts: [] });
+  assert.deepEqual(engines(), ['agy']);
+  await write('rules', { facts: [], problems: ['Scene 2 needs 2 sentences.'] });
+  assert.deepEqual(engines(), ['codex']);
+  assert.deepEqual(shapes, [5, 5]);
 });
 
 test('only a bulk worker asks the bridge to let people go first', async (t) => {
