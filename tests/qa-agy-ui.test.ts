@@ -239,7 +239,8 @@ test('Finding 13 & 28: Sequences naming, DeleteProject counts, App.tsx audit lab
   assert.match(source('extensionCaptureForm'), /Send to IMT/);
   assert.doesNotMatch(source('AssistantSettings'), /read-only assistant chat/i);
   assert.match(source('Funnels'), /<VoiceWarnings\s+flags=/);
-  assert.match(source('Funnels'), /never the first email/i);
+  // A formatted first email is counted too, so the page must not say otherwise.
+  assert.doesNotMatch(source('Funnels'), /never the first email/i);
   assert.match(source('EmailComposer'), /<VoiceWarnings\s+flags=/);
   assert.match(source('Settings'), /email summary, calendar, Slack, and Chrome extension/);
 });
