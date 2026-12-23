@@ -169,8 +169,8 @@ Use this checklist to test every merged feature from the parity updates in a san
 |---|---|---|---|---|
 | 12.1 | Manager | Open **Project Alpha → Training**, expand **Training coach**, click **Review saved rules**, enter a description and click **Propose draft rules**, and click **Draft rules from this document with AI** on an uploaded document. Confirm a draft-rule card. Also ask **Ask IMT** a normal company/email question to verify the coach does not hijack it. | Coach responds only to explicit training requests (email/company questions route normally). Draft rules save to the rubric (with optional **Must have** display badge that does not change scoring). Draft is **not** published until **Publish** is clicked separately in **Training**. | |
 | 12.2 | BDA & Sales | Check **Training** (BDA) and **Ask IMT** for **Training coach**, then open a company page and click **Practice a call** in **Ask IMT**. Verify another account cannot read the practice thread. | **Training coach** is hidden/blocked (`403`) for BDA and Sales. **Practice a call** runs a private role-play using only that company's website quotes and never edits the company or shares transcripts across accounts. | |
-| 12.3 | Manager | Open **More → Approved answers**, click **New answer**, create one **Approved** answer and one **Draft** answer for an active brand. Ask **Ask IMT** `"Find an approved answer about…"` for each. | **Ask IMT** quotes the **Approved** answer with `[Answer #id]` citation (and rejects any forged citation) and never quotes `Draft`, `Retired`, archived-brand (`Brand archived · not quoted in chat`), or other-project answers. | |
-| 12.4 | BDA & Sales | Open **More → Approved answers**, search and filter answers, and try `POST`/`PUT /api/projects/:id/approved-answers`. | Both BDA and Sales can read/search approved answers and query them in **Ask IMT**; **New answer** / **Edit** are hidden and direct writes return HTTP `403`. | |
+| 12.3 | Manager | Open **Checks and answers → Approved answers**, click **New answer**, create one **Approved** answer and one **Draft** answer for an active brand. Ask **Ask IMT** `"Find an approved answer about…"` for each. | **Ask IMT** quotes the **Approved** answer with `[Answer #id]` citation (and rejects any forged citation) and never quotes `Draft`, `Retired`, archived-brand (`Brand archived · not quoted in chat`), or other-project answers. | |
+| 12.4 | BDA & Sales | Open **Checks and answers → Approved answers** (**More → Approved answers** for Sales), search and filter answers, and try `POST`/`PUT /api/projects/:id/approved-answers`. | Both BDA and Sales can read/search approved answers and query them in **Ask IMT**; **New answer** / **Edit** are hidden and direct writes return HTTP `403`. | |
 
 ---
 
@@ -198,8 +198,8 @@ Use this checklist to test every merged feature from the parity updates in a san
 
 | # | Role to sign in as | Step | Expected result | Pass / Fail |
 |---|---|---|---|---|
-| 15.1 | Manager | Open **More → Assignment rules**, create an enabled rule matching Country `Germany` → `Samir Khan`, test it with the built-in test form, and add a new unassigned company with Country `Germany`. | Test form matches the rule; adding the company automatically assigns it to `Samir Khan`, moves stage to `Assigned`, and sends a bell notification. | |
-| 15.2 | Manager | In **More → Assignment rules**, click **Apply rules to unassigned** to preview matches against existing unassigned companies, inspect matches, and click **Confirm (N)**. | Only matching unassigned companies are assigned; already-owned companies are untouched; Sales and removed accounts are never assigned. | |
+| 15.1 | Manager | Open **Reports and setup → Assignment rules**, create an enabled rule matching Country `Germany` → `Samir Khan`, test it with the built-in test form, and add a new unassigned company with Country `Germany`. | Test form matches the rule; adding the company automatically assigns it to `Samir Khan`, moves stage to `Assigned`, and sends a bell notification. | |
+| 15.2 | Manager | In **Reports and setup → Assignment rules**, click **Apply rules to unassigned** to preview matches against existing unassigned companies, inspect matches, and click **Confirm (N)**. | Only matching unassigned companies are assigned; already-owned companies are untouched; Sales and removed accounts are never assigned. | |
 | 15.3 | BDA & Sales | Check **More** in the left rail and call `GET`/`POST /api/projects/:id/assignment-rules`. | **Assignment rules** is hidden from the sidebar and direct API calls return HTTP `403`. | |
 
 ---
@@ -208,8 +208,8 @@ Use this checklist to test every merged feature from the parity updates in a san
 
 | # | Role to sign in as | Step | Expected result | Pass / Fail |
 |---|---|---|---|---|
-| 16.1 | Manager | Add two similar companies in **Project Alpha** (including two `New` companies sharing a phone number), then open **More → Duplicates**. Also preview an import CSV and Chrome capture containing a domain from **Project Beta**. | Pairs list cleanly with match reasons; locked pre-qualification pairs show `Same phone number` instead of raw digits; import preview and Chrome capture show `Also in <Project>` for accessible projects only. | |
-| 16.2 | BDA | Open **More → Duplicates**, mark a pair as **Decide later** or **Different companies**, and verify merge actions. | Decisions save cleanly; merge preview and merge controls are hidden (`GET .../merge-preview` and `POST .../merge` return HTTP `403`). | |
+| 16.1 | Manager | Add two similar companies in **Project Alpha** (including two `New` companies sharing a phone number), then open **Reports and setup → Duplicates**. Also preview an import CSV and Chrome capture containing a domain from **Project Beta**. | Pairs list cleanly with match reasons; locked pre-qualification pairs show `Same phone number` instead of raw digits; import preview and Chrome capture show `Also in <Project>` for accessible projects only. | |
+| 16.2 | BDA | Open **Reports and setup → Duplicates**, mark a pair as **Decide later** or **Different companies**, and verify merge actions. | Decisions save cleanly; merge preview and merge controls are hidden (`GET .../merge-preview` and `POST .../merge` return HTTP `403`). | |
 | 16.3 | Manager | Click **Same company — merge** on a true duplicate pair, choose surviving record and field values, and confirm merge. | Surviving company keeps all contacts (preserving `Website` vs manual field origins), fixed brand lock (marked `(fixed)` and locked when set on either record), current surviving video (other video moves to history), emails, replies, calls, comments, DNA, qualification history, stage history, hand-off, deals, tasks, audits, and suppressions; merge is audited. | |
 | 16.4 | Sales | Check **More** in the left rail and call `GET /api/projects/:id/duplicates`. | **Duplicates** is hidden and direct API calls return HTTP `403`. | |
 
@@ -219,9 +219,9 @@ Use this checklist to test every merged feature from the parity updates in a san
 
 | # | Role to sign in as | Step | Expected result | Pass / Fail |
 |---|---|---|---|---|
-| 17.1 | Manager | Open **More → Inquiries** and create a new inquiry (`North Demo Co`) left untouched past 4 working hours (or run escalation on an overdue test inquiry). | Inquiry appears in **More → Inquiries** (**New**, **Waiting for a check**, **Overdue**, **Contacted us again**). Active Managers receive one bell alert (`Inquiry waiting over 4 working hours without action`) and see it in **Start my day** (never duplicated). | |
+| 17.1 | Manager | Open **Find companies → Inquiries** and create a new inquiry (`North Demo Co`) left untouched past 4 working hours (or run escalation on an overdue test inquiry). | Inquiry appears in **Find companies → Inquiries** (**New**, **Waiting for a check**, **Overdue**, **Contacted us again**). Active Managers receive one bell alert (`Inquiry waiting over 4 working hours without action`) and see it in **Start my day** (never duplicated). | |
 | 17.2 | Public / BDA / Sales | Submit a hosted campaign form (`/c/:token`) again using an existing company's domain (**Pinecrest Machinery**). Check **Companies**, the company header, and the owner's **Notifications** bell. | Existing company details are **not** overwritten. **Contacted us again** badge appears on **Companies** and the company header, and the current owner gets one bell alert (`Contacted us again via <Campaign>.`). | |
-| 17.3 | BDA & Sales | Check **More → Inquiries** and test `POST /api/projects/:id/inquiries/escalate`. | BDA opens **More → Inquiries** (`200`) but gets `403` on manual escalation; Sales has no sidebar link and gets `403` on both. | |
+| 17.3 | BDA & Sales | Check **Find companies → Inquiries** and test `POST /api/projects/:id/inquiries/escalate`. | BDA opens **Find companies → Inquiries** (`200`) but gets `403` on manual escalation; Sales has no sidebar link and gets `403` on both. | |
 
 ---
 
@@ -229,9 +229,9 @@ Use this checklist to test every merged feature from the parity updates in a san
 
 | # | Role to sign in as | Step | Expected result | Pass / Fail |
 |---|---|---|---|---|
-| 18.1 | Manager | Open **More → Website forms**, create a form, copy its HTML snippet, and post a valid submission with consent and `utm_source=linkedin`, `utm_medium=paid`, `utm_campaign=q2_test`. Open the created company's **Where it came from** panel. | Neutral success response returns, a `New` company marked **They came to us** is created, assignment rules run, and **Where it came from** displays **UTM tags** (`Source: linkedin`, `Medium: paid`, `Campaign: q2_test`). | |
+| 18.1 | Manager | Open **Reports and setup → Website forms**, create a form, copy its HTML snippet, and post a valid submission with consent and `utm_source=linkedin`, `utm_medium=paid`, `utm_campaign=q2_test`. Open the created company's **Where it came from** panel. | Neutral success response returns, a `New` company marked **They came to us** is created, assignment rules run, and **Where it came from** displays **UTM tags** (`Source: linkedin`, `Medium: paid`, `Campaign: q2_test`). | |
 | 18.2 | Public | Submit the website form once with the hidden `homepage` spam trap filled in, and once without consent checked. | Honeypot submission is silently dropped with the same neutral response; missing consent is rejected cleanly. | |
-| 18.3 | Manager | In **More → Website forms**, use the row overflow menu to **Rotate link**, then post to the old `/f/:oldToken`. | Old token returns `404`; new token works. | |
+| 18.3 | Manager | In **Reports and setup → Website forms**, use the row overflow menu to **Rotate link**, then post to the old `/f/:oldToken`. | Old token returns `404`; new token works. | |
 | 18.4 | BDA & Sales | Check **More** in the left rail and call `GET`/`POST /api/projects/:id/website-forms`. | **Website forms** is hidden and direct API calls return HTTP `403`. Both BDA and Sales can still read **UTM tags** in **Where it came from** on company pages. | |
 
 ---
@@ -240,7 +240,7 @@ Use this checklist to test every merged feature from the parity updates in a san
 
 | # | Role to sign in as | Step | Expected result | Pass / Fail |
 |---|---|---|---|---|
-| 19.1 | Manager | Open **More → Do our checks find good customers?** on **Project Alpha**. | Tables render by **Score band** (`0–49`, `50–59`, `60–79`, `80–100`), **Training version**, **Service**, **Source**, and **Month** with raw `(count/checked)` figures, **Too new** (<30 days) separated, and **Too few to tell** (<10 mature companies) flagged. | |
+| 19.1 | Manager | Open **Checks and answers → Do our checks find good customers?** on **Project Alpha**. | Tables render by **Score band** (`0–49`, `50–59`, `60–79`, `80–100`), **Training version**, **Service**, **Source**, and **Month** with raw `(count/checked)` figures, **Too new** (<30 days) separated, and **Too few to tell** (<10 mature companies) flagged. | |
 | 19.2 | BDA & Sales | Check **More** in the left rail and call `GET /api/projects/:id/reports/check-outcomes`. | Menu item is hidden and direct GET returns HTTP `403`. | |
 
 ---

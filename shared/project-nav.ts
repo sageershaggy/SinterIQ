@@ -27,7 +27,7 @@ export type View =
   | 'website-forms'
   | 'check-outcomes';
 
-export type NavGroupId = 'workspace' | 'project' | 'more';
+export type NavGroupId = 'workspace' | 'daily' | 'find' | 'outreach' | 'quality' | 'manage' | 'more';
 
 export type ProjectChildView = Exclude<View, 'projects' | 'settings' | 'welcome' | 'today'>;
 
@@ -85,84 +85,113 @@ const workspaceNavItems: readonly NavChildItem[] = [
   { id: 'settings', label: 'Settings' },
 ];
 
-const projectNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
-  admin: [
-    { id: 'leads', label: 'Companies' },
-    { id: 'lead-library', label: 'Lead Library', roles: ['admin', 'researcher'] },
-    { id: 'campaigns', label: 'Campaigns' },
-    { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
-    { id: 'pipeline', label: 'Pipeline' },
-    { id: 'tasks', label: 'My tasks' },
-    { id: 'funnels', label: 'Sequences', roles: ['admin', 'researcher'] },
-    { id: 'inbox', label: 'Inbox', badge: 'inbox-waiting', roles: ['admin', 'researcher'] },
-    { id: 'calls', label: 'Calls', badge: 'calls-due' },
-    { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
-    { id: 'training', label: 'Training', roles: ['admin', 'researcher'] },
-  ],
-  researcher: [
-    { id: 'leads', label: 'Companies' },
-    { id: 'lead-library', label: 'Lead Library', roles: ['admin', 'researcher'] },
-    { id: 'campaigns', label: 'Campaigns' },
-    { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
-    { id: 'pipeline', label: 'Pipeline' },
-    { id: 'tasks', label: 'My tasks' },
-    { id: 'funnels', label: 'Sequences', roles: ['admin', 'researcher'] },
-    { id: 'inbox', label: 'Inbox', badge: 'inbox-waiting', roles: ['admin', 'researcher'] },
-    { id: 'calls', label: 'Calls', badge: 'calls-due' },
-    { id: 'training', label: 'Training', roles: ['admin', 'researcher'] },
-  ],
-  sales: [
-    { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
-    { id: 'calls', label: 'Calls', badge: 'calls-due' },
-    { id: 'leads', label: 'Companies' },
-    { id: 'pipeline', label: 'Pipeline' },
-    { id: 'tasks', label: 'My tasks' },
-  ],
-};
+/**
+ * Project pages grouped by when people use them. The first group is the daily work, the rest are
+ * opened when needed. `roles` says who sees a page.
+ */
+const teamNavGroups: readonly NavGroup[] = [
+  {
+    id: 'daily',
+    label: 'Daily work',
+    items: [
+      { id: 'leads', label: 'Companies' },
+      { id: 'tasks', label: 'My tasks' },
+      { id: 'inbox', label: 'Inbox', badge: 'inbox-waiting', roles: ['admin', 'researcher'] },
+      { id: 'calls', label: 'Calls', badge: 'calls-due' },
+      { id: 'pipeline', label: 'Pipeline' },
+      { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
+    ],
+  },
+  {
+    id: 'find',
+    label: 'Find companies',
+    items: [
+      { id: 'lead-library', label: 'Lead Library', roles: ['admin', 'researcher'] },
+      { id: 'signals', label: 'Signals', roles: ['admin', 'researcher'] },
+      { id: 'inquiries', label: 'Inquiries', roles: ['admin', 'researcher'] },
+    ],
+  },
+  {
+    id: 'outreach',
+    label: 'Outreach',
+    items: [
+      { id: 'campaigns', label: 'Campaigns' },
+      { id: 'funnels', label: 'Sequences', roles: ['admin', 'researcher'] },
+      { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
+    ],
+  },
+  {
+    id: 'quality',
+    label: 'Checks and answers',
+    items: [
+      { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
+      { id: 'training', label: 'Training', roles: ['admin', 'researcher'] },
+      { id: 'answers', label: 'Approved answers' },
+      {
+        id: 'check-outcomes',
+        label: 'Do our checks find good customers?',
+        adminOnly: true,
+        roles: ['admin'],
+      },
+    ],
+  },
+  {
+    id: 'manage',
+    label: 'Reports and setup',
+    items: [
+      { id: 'overview', label: 'Overview' },
+      { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
+      { id: 'duplicates', label: 'Duplicates', roles: ['admin', 'researcher'] },
+      { id: 'assign-rules', label: 'Assignment rules', adminOnly: true, roles: ['admin'] },
+      { id: 'website-forms', label: 'Website forms', adminOnly: true, roles: ['admin'] },
+    ],
+  },
+];
 
-const moreNavItemsByRole: Record<Role, readonly NavChildItem[]> = {
-  admin: [
-    { id: 'overview', label: 'Overview' },
-    { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
-    { id: 'mailbox', label: 'Mailbox', adminOnly: true, roles: ['admin'] },
-    { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
-    { id: 'inquiries', label: 'Inquiries', roles: ['admin', 'researcher'] },
-    { id: 'duplicates', label: 'Duplicates', roles: ['admin', 'researcher'] },
-    { id: 'assign-rules', label: 'Assignment rules', adminOnly: true, roles: ['admin'] },
-    { id: 'website-forms', label: 'Website forms', adminOnly: true, roles: ['admin'] },
-    {
-      id: 'check-outcomes',
-      label: 'Do our checks find good customers?',
-      adminOnly: true,
-      roles: ['admin'],
-    },
-    { id: 'answers', label: 'Approved answers' },
-  ],
-  researcher: [
-    { id: 'overview', label: 'Overview' },
-    { id: 'review', label: 'Review queue', badge: 'review', roles: ['admin', 'researcher'] },
-    { id: 'activity', label: 'Research log', roles: ['admin', 'researcher'] },
-    { id: 'inquiries', label: 'Inquiries', roles: ['admin', 'researcher'] },
-    { id: 'duplicates', label: 'Duplicates', roles: ['admin', 'researcher'] },
-    { id: 'answers', label: 'Approved answers' },
-  ],
-  sales: [
-    { id: 'overview', label: 'Overview' },
-    { id: 'campaigns', label: 'Campaigns' },
-    { id: 'answers', label: 'Approved answers' },
-  ],
+/** Sales opens few pages, so one group for the daily work and one for the rest is enough. */
+const salesNavGroups: readonly NavGroup[] = [
+  {
+    id: 'daily',
+    label: 'Daily work',
+    items: [
+      { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
+      { id: 'calls', label: 'Calls', badge: 'calls-due' },
+      { id: 'leads', label: 'Companies' },
+      { id: 'pipeline', label: 'Pipeline' },
+      { id: 'tasks', label: 'My tasks' },
+    ],
+  },
+  {
+    id: 'more',
+    label: 'More',
+    items: [
+      { id: 'overview', label: 'Overview' },
+      { id: 'campaigns', label: 'Campaigns' },
+      { id: 'answers', label: 'Approved answers' },
+    ],
+  },
+];
+
+const groupsByRole: Record<Role, readonly NavGroup[]> = {
+  admin: teamNavGroups,
+  researcher: teamNavGroups,
+  sales: salesNavGroups,
 };
 
 /** Full Manager navigation definition (immutable base reference). */
 export const projectNavGroups: readonly NavGroup[] = [
   { id: 'workspace', label: 'Workspace', items: [...workspaceNavItems] },
-  { id: 'project', label: 'Project', items: [...projectNavItemsByRole.admin] },
-  { id: 'more', label: 'More', items: [...moreNavItemsByRole.admin] },
+  ...teamNavGroups,
 ];
 
+/** Open on a first visit: the daily work and finding companies. */
 export const defaultNavGroupState: Record<NavGroupId, boolean> = {
   workspace: true,
-  project: true,
+  daily: true,
+  find: true,
+  outreach: false,
+  quality: false,
+  manage: false,
   more: false,
 };
 
@@ -171,32 +200,16 @@ function isAllowedForRole(item: NavChildItem, role: Role): boolean {
 }
 
 export function visibleNavGroups(role: Role): NavGroup[] {
-  const groups: NavGroup[] = [
-    {
-      id: 'workspace',
-      label: 'Workspace',
-      items: workspaceNavItems.filter((item) => isAllowedForRole(item, role)).map((item) => ({ ...item })),
-    },
-    {
-      id: 'project',
-      label: 'Project',
-      items: projectNavItemsByRole[role]
-        .filter((item) => isAllowedForRole(item, role))
-        .map((item) => ({ ...item })),
-    },
-    {
-      id: 'more',
-      label: 'More',
-      items: moreNavItemsByRole[role]
-        .filter((item) => isAllowedForRole(item, role))
-        .map((item) => ({ ...item })),
-    },
-  ];
-  return groups.filter((group) => group.items.length > 0);
+  return [projectNavGroups[0], ...groupsByRole[role]]
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => isAllowedForRole(item, role)).map((item) => ({ ...item })),
+    }))
+    .filter((group) => group.items.length > 0);
 }
 
 export function firstProjectView(role: Role): View {
-  return projectNavItemsByRole[role][0]?.id ?? 'leads';
+  return groupsByRole[role][0].items[0].id;
 }
 
 export function isProjectViewVisible(view: View, role: Role): boolean {

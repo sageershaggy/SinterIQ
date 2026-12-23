@@ -29,134 +29,47 @@ const noAi: Generate = async () => {
   throw new Error('This suite must never call a provider.');
 };
 
-test('visibleNavGroups returns exact v2 workspace, project and More items in order for admin, researcher and sales', () => {
-  const adminGroups = visibleNavGroups('admin');
-  const researcherGroups = visibleNavGroups('researcher');
-  const salesGroups = visibleNavGroups('sales');
+test('visibleNavGroups groups the pages by use, in order, for admin, researcher and sales', () => {
+  const layout = (role: 'admin' | 'researcher' | 'sales') =>
+    visibleNavGroups(role).map((g) => [g.label, g.items.map((item) => item.id)]);
+  const workspace = ['Workspace', ['today', 'projects', 'settings']];
 
-  for (const groups of [adminGroups, researcherGroups, salesGroups]) {
-    assert.deepEqual(
-      groups.map((g) => g.id),
-      ['workspace', 'project', 'more'],
-    );
-    const workspace = groups.find((g) => g.id === 'workspace')!;
-    assert.deepEqual(
-      workspace.items.map((item) => [item.id, item.label]),
-      [
-        ['today', 'Today'],
-        ['projects', 'Projects'],
-        ['settings', 'Settings'],
-      ],
-    );
-  }
+  assert.deepEqual(layout('admin'), [
+    workspace,
+    ['Daily work', ['leads', 'tasks', 'inbox', 'calls', 'pipeline', 'sales']],
+    ['Find companies', ['lead-library', 'signals', 'inquiries']],
+    ['Outreach', ['campaigns', 'funnels', 'mailbox']],
+    ['Checks and answers', ['review', 'training', 'answers', 'check-outcomes']],
+    ['Reports and setup', ['overview', 'activity', 'duplicates', 'assign-rules', 'website-forms']],
+  ]);
+  assert.deepEqual(layout('researcher'), [
+    workspace,
+    ['Daily work', ['leads', 'tasks', 'inbox', 'calls', 'pipeline']],
+    ['Find companies', ['lead-library', 'signals', 'inquiries']],
+    ['Outreach', ['campaigns', 'funnels']],
+    ['Checks and answers', ['review', 'training', 'answers']],
+    ['Reports and setup', ['overview', 'activity', 'duplicates']],
+  ]);
+  assert.deepEqual(layout('sales'), [
+    workspace,
+    ['Daily work', ['sales', 'calls', 'leads', 'pipeline', 'tasks']],
+    ['More', ['overview', 'campaigns', 'answers']],
+  ]);
 
-  // Manager (admin) project items: exact order, labels and badges
-  const adminProject = adminGroups.find((g) => g.id === 'project')!;
-  assert.deepEqual(
-    adminProject.items.map((item) => [item.id, item.label, item.badge ?? null]),
-    [
-      ['leads', 'Companies', null],
-      ['lead-library', 'Lead Library', null],
-      ['campaigns', 'Campaigns', null],
-      ['signals', 'Signals', null],
-      ['pipeline', 'Pipeline', null],
-      ['tasks', 'My tasks', null],
-      ['funnels', 'Sequences', null],
-      ['inbox', 'Inbox', 'inbox-waiting'],
-      ['calls', 'Calls', 'calls-due'],
-      ['sales', 'Sales leads', 'sales-new'],
-      ['training', 'Training', null],
-    ],
-  );
+  const badges = visibleNavGroups('admin')
+    .flatMap((g) => g.items)
+    .filter((item) => item.badge)
+    .map((item) => [item.id, item.badge]);
+  assert.deepEqual(badges, [
+    ['inbox', 'inbox-waiting'],
+    ['calls', 'calls-due'],
+    ['sales', 'sales-new'],
+    ['review', 'review'],
+  ]);
 
-  // BDA (researcher) project items: exact order, labels and badges (no Sales leads)
-  const researcherProject = researcherGroups.find((g) => g.id === 'project')!;
-  assert.deepEqual(
-    researcherProject.items.map((item) => [item.id, item.label, item.badge ?? null]),
-    [
-      ['leads', 'Companies', null],
-      ['lead-library', 'Lead Library', null],
-      ['campaigns', 'Campaigns', null],
-      ['signals', 'Signals', null],
-      ['pipeline', 'Pipeline', null],
-      ['tasks', 'My tasks', null],
-      ['funnels', 'Sequences', null],
-      ['inbox', 'Inbox', 'inbox-waiting'],
-      ['calls', 'Calls', 'calls-due'],
-      ['training', 'Training', null],
-    ],
-  );
-
-  // Sales project items: exact order, labels and badges
-  const salesProject = salesGroups.find((g) => g.id === 'project')!;
-  assert.deepEqual(
-    salesProject.items.map((item) => [item.id, item.label, item.badge ?? null]),
-    [
-      ['sales', 'Sales leads', 'sales-new'],
-      ['calls', 'Calls', 'calls-due'],
-      ['leads', 'Companies', null],
-      ['pipeline', 'Pipeline', null],
-      ['tasks', 'My tasks', null],
-    ],
-  );
-
-  // "More" lists only existing pages each role may already open
-  const adminMore = adminGroups.find((g) => g.id === 'more')!;
-  assert.deepEqual(
-    adminMore.items.map((item) => item.id),
-    [
-      'overview',
-      'review',
-      'mailbox',
-      'activity',
-      'inquiries',
-      'duplicates',
-      'assign-rules',
-      'website-forms',
-      'check-outcomes',
-      'answers',
-    ],
-  );
-
-  const researcherMore = researcherGroups.find((g) => g.id === 'more')!;
-  assert.deepEqual(
-    researcherMore.items.map((item) => item.id),
-    ['overview', 'review', 'activity', 'inquiries', 'duplicates', 'answers'],
-  );
-  for (const forbidden of ['mailbox', 'sales', 'assign-rules', 'website-forms', 'check-outcomes'] as const) {
-    assert.ok(!researcherMore.items.some((item) => item.id === forbidden));
-  }
-
-  const salesMore = salesGroups.find((g) => g.id === 'more')!;
-  assert.deepEqual(
-    salesMore.items.map((item) => item.id),
-    ['overview', 'campaigns', 'answers'],
-  );
-  for (const forbidden of [
-    'lead-library',
-    'review',
-    'signals',
-    'funnels',
-    'inbox',
-    'mailbox',
-    'training',
-    'activity',
-    'inquiries',
-    'duplicates',
-    'assign-rules',
-    'website-forms',
-    'check-outcomes',
-  ] as const) {
-    assert.ok(!salesProject.items.some((item) => item.id === forbidden));
-    assert.ok(!salesMore.items.some((item) => item.id === forbidden));
-  }
-
-  // Base definition remains untouched
-  assert.ok(
-    projectNavGroups
-      .find((g) => g.id === 'more')
-      ?.items.some((item) => item.id === 'mailbox'),
-  );
+  // Changing a returned group never changes the definition.
+  visibleNavGroups('admin')[1].items.pop();
+  assert.equal(projectNavGroups[1].items.length, 6);
 });
 
 test('home start route: every role lands on Today after sign-in and #projects opens the library', () => {
@@ -286,19 +199,17 @@ test('switchProjectHash keeps current page when allowed for the role, otherwise 
   }
 });
 
-test('groupForView, isProjectViewVisible and ensureGroupExpanded handle primary and More views per role', () => {
+test('groupForView, isProjectViewVisible and ensureGroupExpanded follow the groups of each role', () => {
   assert.equal(groupForView('today'), 'workspace');
-  assert.equal(groupForView('projects'), 'workspace');
   assert.equal(groupForView('settings'), 'workspace');
-  assert.equal(groupForView('leads', 'admin'), 'project');
-  assert.equal(groupForView('pipeline', 'sales'), 'project');
-  assert.equal(groupForView('sales', 'sales'), 'project');
-  assert.equal(groupForView('campaigns', 'admin'), 'project');
+  assert.equal(groupForView('leads', 'admin'), 'daily');
+  assert.equal(groupForView('sales', 'sales'), 'daily');
+  assert.equal(groupForView('sales', 'researcher'), null);
+  assert.equal(groupForView('lead-library', 'researcher'), 'find');
+  assert.equal(groupForView('campaigns', 'admin'), 'outreach');
   assert.equal(groupForView('campaigns', 'sales'), 'more');
-  assert.equal(groupForView('overview', 'admin'), 'more');
-  assert.equal(groupForView('review', 'researcher'), 'more');
-  assert.equal(groupForView('mailbox', 'admin'), 'more');
-  assert.equal(groupForView('activity', 'researcher'), 'more');
+  assert.equal(groupForView('review', 'researcher'), 'quality');
+  assert.equal(groupForView('overview', 'admin'), 'manage');
 
   assert.equal(isProjectViewVisible('pipeline', 'admin'), true);
   assert.equal(isProjectViewVisible('pipeline', 'researcher'), true);
@@ -308,12 +219,12 @@ test('groupForView, isProjectViewVisible and ensureGroupExpanded handle primary 
   assert.equal(isProjectViewVisible('inbox', 'sales'), false);
   assert.equal(isProjectViewVisible('campaigns', 'sales'), true);
 
-  assert.equal(defaultNavGroupState.more, false);
-  const expandedReview = ensureGroupExpanded(defaultNavGroupState, 'review', 'researcher');
-  assert.equal(expandedReview.more, true);
-
-  const expandedSalesCampaigns = ensureGroupExpanded(defaultNavGroupState, 'campaigns', 'sales');
-  assert.equal(expandedSalesCampaigns.more, true);
+  assert.deepEqual(
+    Object.entries(defaultNavGroupState).filter(([, open]) => open).map(([id]) => id),
+    ['workspace', 'daily', 'find'],
+  );
+  assert.equal(ensureGroupExpanded(defaultNavGroupState, 'review', 'researcher').quality, true);
+  assert.equal(ensureGroupExpanded(defaultNavGroupState, 'campaigns', 'sales').more, true);
 
   const unchanged = ensureGroupExpanded(defaultNavGroupState, 'leads', 'admin');
   assert.strictEqual(unchanged, defaultNavGroupState);

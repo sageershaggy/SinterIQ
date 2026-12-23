@@ -18,7 +18,6 @@ import {
   History,
   LayoutGrid,
   Library,
-  MoreHorizontal,
   Plus,
   Route,
   ScanLine,
@@ -153,7 +152,7 @@ function loadBuild() {
   return buildRequest;
 }
 
-const navGroupsStorageKey = 'imt_nav_groups_v2';
+const navGroupsStorageKey = 'imt_nav_groups_v3';
 
 function readStoredProjectId(userId: number): number | null {
   try {
@@ -176,16 +175,13 @@ function writeStoredProjectId(userId: number, projectId: number | null) {
 }
 
 function readNavGroupState(initialView: View, role: User['role']): Record<NavGroupId, boolean> {
-  let state: Record<NavGroupId, boolean> = { ...defaultNavGroupState };
+  const state: Record<NavGroupId, boolean> = { ...defaultNavGroupState };
   try {
     const raw = window.localStorage.getItem(navGroupsStorageKey);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Record<NavGroupId, unknown>>;
-      state = {
-        workspace: true,
-        project: true,
-        more: typeof parsed.more === 'boolean' ? parsed.more : defaultNavGroupState.more,
-      };
+      for (const id of Object.keys(state) as NavGroupId[])
+        if (typeof parsed[id] === 'boolean') state[id] = parsed[id];
     }
   } catch {
     // Fall back to default state.
@@ -659,8 +655,7 @@ export default function App({
   const sidebarProjectReady = project && project.revision === project.trained_revision;
   const groups = visibleNavGroups(effectiveUser.role);
   const workspaceGroup = groups.find((g) => g.id === 'workspace');
-  const projectGroup = groups.find((g) => g.id === 'project');
-  const moreGroup = groups.find((g) => g.id === 'more');
+  const projectGroups = groups.filter((g) => g.id !== 'workspace');
   const isMac =
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || '');
   const headings: Record<View, string> = pageTitles;
@@ -820,61 +815,28 @@ export default function App({
 
           {project ? (
             <nav className="sidebar-project-nav" aria-label={project.name}>
-              {projectGroup?.items.map((item) => {
-                const Icon = navIcons[item.id];
-                const isActive = onProjectView && view === item.id;
-                const desc = pageHelp[item.id].short;
+              {projectGroups.map((group) => {
+                const isOpen = navGroups[group.id];
+                const hasActive = onProjectView && group.items.some((item) => item.id === view);
                 return (
-                  <TipButton
-                    key={item.id}
-                    tip={navCollapsed ? `${item.label} — ${desc}` : desc}
-                    tipPlacement="right"
-                    type="button"
-                    data-readonly-allow="1"
-                    className={'nav-item ' + (isActive ? 'active' : '')}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => navigate(item.id)}
-                  >
-                    <Icon size={17} aria-hidden="true" />
-                    <span>{item.label}</span>
-                    {renderNavBadge(item)}
-                  </TipButton>
-                );
-              })}
-
-              {moreGroup && moreGroup.items.length > 0 && (() => {
-                const isMoreOpen = navGroups.more;
-                const hasActiveMore =
-                  onProjectView && moreGroup.items.some((item) => item.id === view);
-                return (
-                  <div className={'nav-more' + (hasActiveMore ? ' has-active' : '')}>
+                  <div key={group.id} className="nav-group">
                     <button
                       type="button"
                       data-readonly-allow="1"
-                      className={'nav-item nav-more-toggle' + (!isMoreOpen && hasActiveMore ? ' active' : '')}
-                      title={moreGroup.label}
-                      aria-expanded={isMoreOpen}
-                      aria-controls="nav-group-more"
-                      onClick={() => toggleNavGroup('more')}
+                      className="nav-group-toggle"
+                      title={group.label}
+                      aria-expanded={isOpen}
+                      aria-controls={'nav-group-' + group.id}
+                      onClick={() => toggleNavGroup(group.id)}
                     >
-                      <MoreHorizontal size={17} aria-hidden="true" />
-                      <span>{moreGroup.label}</span>
-                      <span className="nav-more-indicators">
-                        {!isMoreOpen && hasActiveMore && (
-                          <span
-                            className="nav-status-dot is-brand"
-                            aria-label="Contains active page"
-                          />
-                        )}
-                        <ChevronDown
-                          size={14}
-                          className={isMoreOpen ? 'is-open' : ''}
-                          aria-hidden="true"
-                        />
-                      </span>
+                      <span>{group.label}</span>
+                      {!isOpen && hasActive && (
+                        <span className="nav-status-dot is-brand" aria-label="Contains active page" />
+                      )}
+                      <ChevronDown size={14} aria-hidden="true" />
                     </button>
-                    <div id="nav-group-more" className="nav-more-items" hidden={!isMoreOpen}>
-                      {moreGroup.items.map((item) => {
+                    <div id={'nav-group-' + group.id} className="nav-group-items" hidden={!isOpen}>
+                      {group.items.map((item) => {
                         const Icon = navIcons[item.id];
                         const isActive = onProjectView && view === item.id;
                         const desc = pageHelp[item.id].short;
@@ -898,7 +860,7 @@ export default function App({
                     </div>
                   </div>
                 );
-              })()}
+              })}
             </nav>
           ) : (
             !loading && (
