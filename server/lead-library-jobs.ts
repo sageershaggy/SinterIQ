@@ -2,7 +2,11 @@ import type { Express } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { qualificationSample } from '../shared/cost-planner';
-import type { LibraryOverlapDetail, LibraryPreviewRow } from '../shared/lead-library';
+import type {
+  LibraryCatalog,
+  LibraryOverlapDetail,
+  LibraryPreviewRow,
+} from '../shared/lead-library';
 import type { User } from '../shared/types';
 import { computeCostMicros, getAiPriceTable } from './ai-cost';
 import { qualificationModelHint } from './ai-task-config';
@@ -67,6 +71,23 @@ function catalog(db: DB) {
     service,
     countries: [...countries.values()],
   }));
+}
+
+// Nearly every search covers one country, so its key is exact. For the others the company's own
+// country name is matched to the catalog key by its letters.
+function takenByProject(db: DB, projectId: number) {
+  return db
+    .prepare(
+      `SELECT json_extract(j.filters_json,'$.service') service,
+        CASE json_array_length(j.filters_json,'$.countries')
+          WHEN 1 THEN json_extract(j.filters_json,'$.countries[0]')
+          ELSE lower(replace(replace(replace(COALESCE(l.country,''),' ',''),'-',''),'_','')) END country,
+        count(*) count
+      FROM lead_library_ledger g JOIN lead_library_jobs j ON j.id=g.job_id
+      LEFT JOIN leads l ON l.id=g.lead_id
+      WHERE g.project_id=? GROUP BY 1,2`,
+    )
+    .all(projectId) as NonNullable<LibraryCatalog['taken']>;
 }
 
 export function libraryQualificationEstimate(db: DB, model: string, count: number) {
@@ -319,7 +340,12 @@ export function installLibraryJobs(
     if (req.user.role === 'sales')
       throw new HttpError(403, 'Sales cannot search the Lead Library.');
     const { daily_cap, remaining } = allowance(db, req.user, clock());
-    res.json({ services: catalog(db), daily_cap, remaining });
+    const asked = req.query.project;
+    const taken =
+      asked === undefined
+        ? undefined
+        : takenByProject(db, getProject(db, positiveId(asked), req.user).id);
+    res.json({ services: catalog(db), daily_cap, remaining, taken });
   });
   app.get('/api/lead-library/jobs/active', (req, res) => {
     res.set('Cache-Control', 'no-store');

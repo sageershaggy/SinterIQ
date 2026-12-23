@@ -4,6 +4,7 @@ import type { DB, Secrets } from './database';
 import { websiteKey } from './database';
 import type { Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
+import { jobToken } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { listActiveBrands } from './brand-schema';
 import { buildDna } from './company-dna';
@@ -129,6 +130,30 @@ export const scriptSchema = z.strictObject({
   scenes: z.array(scene).length(5),
 });
 export type IntroScript = z.infer<typeof scriptSchema>;
+const text = { type: 'string' };
+const answerSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['angle', 'scenes'],
+  properties: {
+    angle: text,
+    scenes: {
+      type: 'array',
+      minItems: 5,
+      maxItems: 5,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'voice', 'facts'],
+        properties: {
+          name: { type: 'string', enum: names },
+          voice: text,
+          facts: { type: 'array', items: text },
+        },
+      },
+    },
+  },
+};
 const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
 export const sentences = (voice: string) =>
   Array.from(segmenter.segment(voice), (s) => s.segment.trim());
@@ -211,7 +236,11 @@ export function videoWriter(
   actor: string,
   storyboard = false,
 ) {
-  const config = projectConfig(db, secrets, 'writing', lead.project_id, 'video');
+  // One unusable answer from agy is enough: the repair goes to Codex.
+  const token = jobToken();
+  const handover = { done: false, record: () => void (handover.done = true) };
+  token.handover = handover;
+  const config = projectConfig(db, secrets, 'writing', lead.project_id, 'video', token);
   const call = meteredGenerate(db, generate, {
     op: 'video',
     task: 'writing',
@@ -220,8 +249,15 @@ export function videoWriter(
     leadId: lead.id,
     actor,
   });
-  return (system: string, input: unknown) =>
-    call(config, system, input, { op: 'video', maxOutputTokens: storyboard ? 12000 : 2000 });
+  return async (system: string, input: unknown) => {
+    const answer = await call(config, system, input, {
+      op: 'video',
+      maxOutputTokens: storyboard ? 12000 : 2000,
+      ...(storyboard ? {} : { answerSchema }),
+    });
+    handover.record();
+    return answer;
+  };
 }
 export async function writeScript(
   call: ReturnType<typeof videoWriter>,

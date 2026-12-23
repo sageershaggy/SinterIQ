@@ -13,7 +13,7 @@ import { HttpError, positiveId } from './validation';
 import { calendarDayInTimeZone } from '../shared/lead-filters';
 import type { User } from '../shared/types';
 import { bulkBlock, bulkHeld } from './bulk-import-schema';
-import { bulkStop, nextBulk, splitBulk } from './bulk-import-plan';
+import { bulkStop, nextBulk, pairKey, splitBulk } from './bulk-import-plan';
 import {
   bulkAction,
   bulkDelete,
@@ -77,6 +77,23 @@ const savedView = ({ id, owner_id, revision, config, next_at, zone }: Saved): Bu
   time_zone: zone,
 });
 
+// Pairs with at least one library file for the chosen contact kind.
+function stockedPairs(db: DB, { services, countries, contact }: BulkSelection['criteria']) {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT service,country FROM lead_library_files
+ WHERE service IN (SELECT value FROM json_each(?)) AND country IN (SELECT value FROM json_each(?))
+ AND (?='both' OR has_contact=?)`,
+    )
+    .all(
+      JSON.stringify(services),
+      JSON.stringify(countries),
+      contact,
+      Number(contact === 'with'),
+    ) as { service: string; country: string }[];
+  return new Set(rows.map((r) => pairKey(r.service, r.country)));
+}
+
 function preview(db: DB, input: BulkSelection): BulkPreviewResponse {
   const { criteria: c, project_id: project, total } = input;
   const matching = new Map<string, number>();
@@ -93,7 +110,7 @@ function preview(db: DB, input: BulkSelection): BulkPreviewResponse {
       Number(c.contact === 'with'),
     ) as { service: string; country: string; rows: number; counts_json: string }[];
   for (const file of files) {
-    const key = JSON.stringify([file.service, file.country]);
+    const key = pairKey(file.service, file.country);
     let n = file.rows;
     // Unclassified rows are possible matches until the CSV itself is read.
     for (const [bucket, count] of Object.entries(
@@ -108,9 +125,9 @@ function preview(db: DB, input: BulkSelection): BulkPreviewResponse {
     }
     matching.set(key, (matching.get(key) ?? 0) + Math.max(0, n));
   }
-  const pairs = splitBulk(input).map((p) => ({
+  const pairs = splitBulk(input, stockedPairs(db, c)).map((p) => ({
     ...p,
-    matching: matching.get(JSON.stringify([p.service, p.country])) ?? 0,
+    matching: matching.get(pairKey(p.service, p.country)) ?? 0,
   }));
   const unchecked = db
     .prepare(
@@ -339,7 +356,7 @@ export function installBulkImports(
         : clock() - at >= hour
           ? 'Scheduled start missed by at least an hour.'
           : null;
-    const pairs = splitBulk(config).map((p) => ({
+    const pairs = splitBulk(config, stockedPairs(db, config.criteria)).map((p) => ({
       ...p,
       found: 0,
       imported: 0,

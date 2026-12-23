@@ -127,6 +127,14 @@
 .bulk-editor legend {
   margin-bottom: 6px;
 }
+.bulk-pick {
+  margin-top: 8px;
+}
+.bulk-import .bulk-left {
+  margin-left: auto;
+  font-weight: 400;
+  white-space: nowrap;
+}
 .bulk-options {
   max-height: 12rem;
   overflow-y: auto;

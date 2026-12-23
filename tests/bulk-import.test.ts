@@ -8,7 +8,7 @@ import { exportAll } from '../server/workspace-export';
 import { join } from 'node:path';
 import { fixture, line, date } from './lead-library-fixture';
 import { bulkSave, type BulkCreateRequest, type BulkRun } from '../shared/bulk-import';
-import { bulkStop, localInstant, nextBulk, splitBulk } from '../server/bulk-import-plan';
+import { bulkStop, localInstant, nextBulk, pairKey, splitBulk } from '../server/bulk-import-plan';
 import { parseTimeZone } from '../shared/lead-filters';
 import { createApp } from '../server/app';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
@@ -40,6 +40,12 @@ test('stable largest remainders, all pairs, strict shares and workers', () => {
     pairs.map((p) => p.wanted),
     [2, 2, 2, 1],
   );
+  const all = bulkSave.parse({ ...input, criteria, total: 7 });
+  const wanted = (stocked: string[], total = 7) =>
+    splitBulk({ ...all, total }, new Set(stocked)).map((p) => p.wanted);
+  assert.deepEqual(wanted([pairKey('Web', 'fr'), pairKey('Print', 'uk')]), [0, 4, 3, 0]);
+  assert.deepEqual(wanted([]), [2, 2, 2, 1]);
+  assert.deepEqual(wanted([], 2), [1, 0, 1, 0]);
   const split = pairs.map(({ service, country }, i) => ({
     service,
     country,
@@ -237,24 +243,31 @@ test('catalog upper bound, shortage per pair, duplicate skip, public confirmatio
   await f.tick(5);
   const [before] = await f.history();
   assert.equal(before.status, 'checking', JSON.stringify(before));
-  assert.equal(before.imported, 2);
-  assert.equal(before.pairs[1].missing, 2);
-  assert.match(before.pairs[1].reason!, /catalog/);
+  // France has no files, so its share goes to the pair that has them.
+  assert.deepEqual(
+    before.pairs.map((p) => p.wanted),
+    [4, 0],
+  );
+  assert.equal(before.imported, 3);
+  assert.equal(before.pairs[0].missing, 1);
+  assert.match(before.pairs[0].reason!, /No more matching/);
+  const { body } = await f.admin.get('/api/lead-library/catalog?project=1').expect(200);
+  assert.deepEqual(body.taken, [{ service: 'Web', country: 'uk', count: 3 }]);
   f.advance(60000);
   await f.qualificationJobs.drain(1);
   await f.tick(2);
   const [after] = await f.history();
-  assert.equal(after.checked, 2, JSON.stringify(after));
-  assert.equal(after.companies_per_minute, 2);
+  assert.equal(after.checked, 3, JSON.stringify(after));
+  assert.equal(after.companies_per_minute, 3);
   assert.equal(after.status, 'finished');
   const fresh = await f.post('/preview', { criteria, project_id: 1, total: 4 }).expect(200);
   assert.equal(fresh.body.estimated_minutes, 2);
-  assert.deepEqual(f.calls, ['codex', 'codex']);
+  assert.deepEqual(f.calls, ['codex', 'codex', 'codex']);
   assert.equal(
     f.db.prepare('SELECT count(*) FROM leads WHERE assigned_to IS NOT NULL').pluck().get(),
     0,
   );
-  assert.equal(f.db.prepare('SELECT count(*) FROM qualification_runs').pluck().get(), 2);
+  assert.equal(f.db.prepare('SELECT count(*) FROM qualification_runs').pluck().get(), 3);
   await f.admin
     .post('/api/projects/1/qualification-jobs')
     .set(f.auth)

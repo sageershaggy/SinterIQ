@@ -64,6 +64,8 @@ export interface LibraryCatalog {
   services: LibraryCatalogService[];
   daily_cap: number | null;
   remaining: number | null;
+  // Companies one project already took from the library, when a project is asked for.
+  taken?: { service: string; country: string; count: number }[];
 }
 
 export interface LibraryFindRequest {
