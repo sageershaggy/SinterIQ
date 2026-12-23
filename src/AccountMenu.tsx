@@ -15,6 +15,7 @@ import type { User } from '../shared/types';
 import { useViewAs } from './ViewAs';
 import { useThemePreference, type ThemePreference } from './theme';
 import './AccountMenu.css';
+import { FestiveSlot } from './festive/Festive';
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: 'light', label: 'Light' },
@@ -295,6 +296,7 @@ export function AccountMenu({
                 </TipButton>
               ))}
             </div>
+            <FestiveSlot place="account" />
             <div className="account-menu-sep" role="separator" />
           </div>
           {mode !== 'off' && (

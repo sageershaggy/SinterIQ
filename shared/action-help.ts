@@ -354,6 +354,7 @@ export const actionHelp = {
   'settings.targets_save': 'Save monthly revenue targets for the selected project and month.',
   'settings.workspace_save': 'Save your workspace product name, logo, and email footer settings.',
   'settings.company_theme': 'Select a theme to change the workspace and sign-in colours for everyone.',
+  'account.festive': 'Choose a festive theme and snowfall for this account on this device. Automatic shows Christmas from 1 to 26 December and New Year through 3 January. You can choose a theme through 7 January.',
   'settings.light_mode': 'Use light or dark colours, or follow your computer when it switches.',
   'settings.density': 'Change the spacing of rows and controls in this browser.',
   'settings.ai_save': 'Save this AI provider, model, and encrypted key for workspace checks and drafting.',

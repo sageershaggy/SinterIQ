@@ -34,11 +34,14 @@ export function useTaskVersion() {
   }, []);
   return version;
 }
-export async function completeTask(task: TaskItem) {
-  await api('/projects/' + task.project_id + '/my-tasks/' + task.id + '/complete', {
+export async function completeTask(task: TaskItem, checkbox?: HTMLInputElement) {
+  const saved = await api<TaskItem>('/projects/' + task.project_id + '/my-tasks/' + task.id + '/complete', {
     method: 'POST',
     body: json({}),
   });
+  if (!task.done_at && saved?.done_at && saved.id === task.id && saved.project_id === task.project_id) {
+    window.dispatchEvent(new CustomEvent('imt-task-completed', { detail: checkbox }));
+  }
   window.dispatchEvent(new Event('imt-tasks'));
 }
 export async function reopenTask(task: TaskItem) {
@@ -226,7 +229,7 @@ export function TaskGroups({
 }: {
   tasks: TaskItem[];
   tz: string;
-  onComplete: (v: TaskItem) => void;
+  onComplete: (v: TaskItem, checkbox: HTMLInputElement) => void;
   onReopen?: (v: TaskItem) => void;
   onDelete?: (v: TaskItem) => void;
   canModify?: (v: TaskItem) => boolean;
@@ -276,7 +279,7 @@ export function TaskGroups({
                   type="checkbox"
                   checked={!!t.done_at}
                   disabled={checkboxDisabled}
-                  onChange={() => (t.done_at ? onReopen?.(t) : onComplete(t))}
+                  onChange={(event) => (t.done_at ? onReopen?.(t) : onComplete(t, event.currentTarget))}
                 />
                 <div>
                   {t.title}{' '}
@@ -491,11 +494,11 @@ export function MyTasks({
             isManager || currentUserId === undefined || t.owner_id === currentUserId
           }
           filter={filter}
-          onComplete={async (t) => {
+          onComplete={async (t, checkbox) => {
             setBusy(true);
             setError('');
             try {
-              await completeTask(t);
+              await completeTask(t, checkbox);
             } catch (e) {
               setError((e as Error).message);
             } finally {

@@ -49,6 +49,7 @@ import { ActionWithTip, Alert, Avatar, DataTable, Menu, MenuItem, PageHeader, Sp
 import { TodayWhatChanged } from './TodayWhatChanged';
 import { NextAction } from './assistant/NextAction';
 import { useViewAs } from './ViewAs';
+import { FestiveSlot } from './festive/Festive';
 import './AssignDialog.css';
 import './BrandPanel.css';
 import './SalesLeads.css';
@@ -345,6 +346,7 @@ export default function Today({
         meta={
           <>
             {headerDate} · {greeting}
+            <FestiveSlot place="today" name={data?.person.name ?? user.name} />
           </>
         }
         actions={

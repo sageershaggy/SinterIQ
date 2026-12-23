@@ -1,0 +1,58 @@
+@media print {
+  .festive-menu,
+  .festive-options,
+  .ui-menu[aria-label='Festive theme'] {
+    display: none;
+  }
+}
+@media screen {
+  .festive-menu {
+    display: inline-flex;
+  }
+  .festive-menu .ui-icon-trigger {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: var(--r-control);
+    color: var(--ink-2);
+  }
+  .festive-menu .ui-icon-trigger:is(:hover, [aria-expanded='true']) {
+    background: var(--panel-2);
+    color: var(--action);
+  }
+  .ui-menu[aria-label='Festive theme'] .account-menu-heading,
+  .festive-options .account-menu-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 9px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .account-dropdown:has(.festive-options) {
+    max-height: calc(100dvh - 130px);
+    overflow: auto;
+  }
+  .festive-options .theme-seg {
+    grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+  }
+  .festive-options .theme-seg button {
+    min-height: 29px;
+  }
+  @media (max-width: 500px) {
+    .topbar-right:has(.festive-menu) .project-ai-header-badge {
+      min-width: 0;
+    }
+    .app-shell:has(.festive-menu) .topbar-right {
+      gap: 1px;
+    }
+    .topbar-right:has(.festive-menu) :is(.icon-button, .ui-icon-trigger) {
+      width: 32px;
+    }
+    .topbar-right:has(.festive-menu) .account-trigger > svg {
+      display: none;
+    }
+  }
+}

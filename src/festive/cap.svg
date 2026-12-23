@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 14" preserveAspectRatio="none">
+<linearGradient id="winter-snow" x2="0" y2="1">
+        <stop stop-color="#fff"/><stop offset=".55" stop-color="#f1faff"/><stop offset="1" stop-color="#bbd9e4"/>
+</linearGradient>
+        <path fill="url(#winter-snow)" stroke="#bed5df" stroke-width=".45" d="M1 10Q5 5 16 6Q22 2 37 4Q54 -2 70 5Q77 7 89 6Q102 3 108 6Q120 5 130 8Q151 6 159 10L95 10Q86 15 81 10L44 10Q38 13 31 10Q29 14 24 10Z"/>
+        <path d="M16 6Q24 2 36 4Q55 -2 70 5M91 6Q101 3 108 6" stroke="#fff" stroke-width="1.4" fill="none"/>
+</svg>
