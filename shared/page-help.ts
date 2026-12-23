@@ -106,7 +106,7 @@ export const pageHelp = {
     what: 'Companies lists the businesses in this project. Everyone can add a company or record an inquiry.',
     how: [
       'Choose a view beside Search and Filters. The table shows the next step for each company. Look below the row for its website, time in stage, qualification, contact, service fit and country. BDAs start with their own companies.',
-      'Use Search and Filters to narrow by stage, owner, fit score, channel, email availability, or days without activity.',
+      'Use Search and Filters to narrow by stage, owner, fit score, channel, email availability, or days without activity. Select Add group in Filters to combine conditions with any or all.',
       'Below the table, select Find contact to see website-only imports. Needs AI explains why the website search found no usable email or phone. No AI runs automatically.',
       'Open Summary and select Potential partners to see companies ruled out only because they sell similar services.',
       'Managers and BDAs can also upload a list or use Find online.',
@@ -689,9 +689,9 @@ export const pageHelp = {
     short: 'Route incoming companies or share checked companies daily.',
     what: 'The first matching rule handles incoming companies. Daily share separately splits checked companies that still have no owner, starting at 08:00 workspace time.',
     how: [
-      'For Daily share, choose BDAs, set a total for the whole group and optionally enter a country. Enable it and save.',
+      'For Daily share, choose BDAs, set a total for the whole group and give each BDA a percentage, or split evenly. Add a country or filter groups if you want only some companies. Enable it and save.',
       'Check today’s counts and the next run. Confirm Give out today’s share now to use the same daily limit early.',
-      'Click New rule to set matching conditions and choose a specific owner, an even-share BDA group, or Leave unassigned.',
+      'Click New rule to set matching conditions, add filter groups that match any or all of their conditions, and choose a specific owner, an even-share BDA group, or Leave unassigned.',
       'Reorder rules so more specific rules run above broader ones—the first matching rule wins.',
       'Use the Test form to verify which rule matches a sample company.',
       'Preview and confirm assignments for unassigned companies at New or Assigned.',

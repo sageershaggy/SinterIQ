@@ -6,6 +6,9 @@ import { openCheckCounts, pickFewestOpen } from './assign-even';
 import { audit, hash, now, type DB } from './database';
 import { stageSql } from './stages';
 import { potentialPartnerSql } from './potential-partners';
+import { assertFilterLinks, storedFilterSql } from './company-filter';
+import { projectForWork } from './lead-query';
+import { resolveScorecardTimeZone } from './scorecard';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import {
   assignRuleTargetTypes,
@@ -17,6 +20,7 @@ import {
   type AssignRuleTargetType,
   type AssignRuleTestResult,
 } from '../shared/assign-rules';
+import { storedCompanyFilterSchema, storedFilterInput } from '../shared/company-filter';
 import type { Project, User } from '../shared/types';
 
 const conditionsSchema = z
@@ -29,6 +33,7 @@ const conditionsSchema = z
     service_fit: text(120).optional(),
     brand_id: z.number().int().positive().optional(),
     came_to_us: z.boolean().optional(),
+    filter: storedFilterInput.optional(),
   })
   .strict();
 
@@ -91,7 +96,9 @@ interface EligibleAccount {
   role: User['role'];
 }
 
-function cleanConditions(raw: AssignRuleConditions): AssignRuleConditions {
+function cleanConditions(
+  raw: Omit<AssignRuleConditions, 'filter'> & { filter?: AssignRuleConditions['filter'] | null },
+): AssignRuleConditions {
   const out: AssignRuleConditions = {};
   if (raw.country?.trim()) out.country = raw.country.trim();
   if (raw.industry?.trim()) out.industry = raw.industry.trim();
@@ -101,6 +108,8 @@ function cleanConditions(raw: AssignRuleConditions): AssignRuleConditions {
   if (raw.service_fit?.trim()) out.service_fit = raw.service_fit.trim();
   if (raw.brand_id !== undefined) out.brand_id = raw.brand_id;
   if (raw.came_to_us !== undefined) out.came_to_us = raw.came_to_us;
+  // An unreadable stored filter is kept: dropping it would make the rule match more companies.
+  if (raw.filter) out.filter = raw.filter;
   return out;
 }
 
@@ -244,9 +253,40 @@ function matchesConditions(lead: LeadRuleContext, cond: AssignRuleConditions): b
   return true;
 }
 
+type FilterMatches = ReadonlyMap<number, ReadonlySet<number>>;
+
+/** Which of these companies each enabled rule's AND/OR filter keeps, asked of the database once. */
+function filterMatches(
+  db: DB,
+  projectId: number,
+  rules: readonly AssignRule[],
+  leads: readonly LeadRuleContext[],
+): FilterMatches {
+  const matches = new Map<number, Set<number>>();
+  const filtered = rules.filter((rule) => rule.enabled && rule.conditions.filter);
+  if (!filtered.length || !leads.length) return matches;
+  const project = projectForWork(db, projectId);
+  const context = { nowMs: Date.now(), tz: resolveScorecardTimeZone(db, undefined) };
+  const ids = JSON.stringify(leads.map((lead) => lead.id));
+  for (const rule of filtered) {
+    const params: (string | number)[] = [projectId, ids];
+    const sql = storedFilterSql(project, rule.conditions.filter, params, context);
+    const kept = db
+      .prepare(
+        `SELECT l.id FROM leads l
+         WHERE l.project_id=? AND l.id IN (SELECT value FROM json_each(?)) AND ${sql}`,
+      )
+      .pluck()
+      .all(...params) as number[];
+    matches.set(rule.id, new Set(kept));
+  }
+  return matches;
+}
+
 function evaluateLeadAgainstRules(
   lead: LeadRuleContext,
   rules: readonly AssignRule[],
+  filters: FilterMatches,
   eligible: ReadonlyMap<number, EligibleAccount>,
   loads: Map<number, number>,
   incrementLoad: boolean,
@@ -259,6 +299,16 @@ function evaluateLeadAgainstRules(
   for (const rule of rules) {
     if (!rule.enabled) continue;
     if (!matchesConditions(lead, rule.conditions)) continue;
+    if (rule.conditions.filter && !filters.get(rule.id)?.has(lead.id)) {
+      skipped.push({
+        rule_id: rule.id,
+        rule_name: rule.name,
+        reason: storedCompanyFilterSchema.safeParse(rule.conditions.filter).success
+          ? 'The company does not match this rule’s filter.'
+          : 'This rule’s filter can no longer be read. Edit the rule and set it again.',
+      });
+      continue;
+    }
 
     if (rule.target_type === 'leave_unassigned') {
       return {
@@ -363,15 +413,23 @@ function loadLeadContexts(db: DB, projectId: number, leadIds?: number[]): LeadRu
     .all(projectId) as LeadRuleContext[];
 }
 
-function planFingerprint(matches: readonly AssignRuleMatch[], totalUnassigned: number): string {
+function planFingerprint(
+  matches: readonly AssignRuleMatch[],
+  totalUnassigned: number,
+  rules: readonly AssignRule[],
+): string {
   const canonical = matches.map((m) => [m.lead_id, m.rule_id, m.action, m.assignee_id]);
-  return hash(JSON.stringify({ totalUnassigned, canonical })).slice(0, 32);
+  const filters = rules
+    .filter((rule) => rule.enabled && rule.conditions.filter)
+    .map((rule) => [rule.id, rule.conditions.filter]);
+  return hash(JSON.stringify({ totalUnassigned, canonical, filters })).slice(0, 32);
 }
 
 /** Read-only preview of applying project assignment rules to currently unassigned companies. */
 export function previewAssignmentRules(db: DB, projectId: number): AssignRulePreview {
   const rules = listAssignmentRules(db, projectId);
   const unassigned = loadLeadContexts(db, projectId);
+  const filters = filterMatches(db, projectId, rules, unassigned);
   const eligible = eligibleAccountsById(db, projectId);
   const loads = new Map(openCheckCounts(db, projectId));
 
@@ -381,7 +439,7 @@ export function previewAssignmentRules(db: DB, projectId: number): AssignRulePre
   let noMatch = 0;
 
   for (const lead of unassigned) {
-    const { match } = evaluateLeadAgainstRules(lead, rules, eligible, loads, true);
+    const { match } = evaluateLeadAgainstRules(lead, rules, filters, eligible, loads, true);
     if (!match) {
       noMatch++;
       continue;
@@ -397,7 +455,7 @@ export function previewAssignmentRules(db: DB, projectId: number): AssignRulePre
     to_assign_count: toAssign,
     left_unassigned_count: leftUnassigned,
     no_match_count: noMatch,
-    fingerprint: planFingerprint(matches, unassigned.length),
+    fingerprint: planFingerprint(matches, unassigned.length, rules),
   };
 }
 
@@ -434,10 +492,11 @@ export function applyAssignmentRulesOnCreate(
 
   const eligible = eligibleAccountsById(db, project.id);
   const loads = new Map(openCheckCounts(db, project.id, leadIds));
+  const filters = filterMatches(db, project.id, rules, leads);
 
   const groups = new Map<number, number[]>();
   for (const lead of leads) {
-    const { match } = evaluateLeadAgainstRules(lead, rules, eligible, loads, true);
+    const { match } = evaluateLeadAgainstRules(lead, rules, filters, eligible, loads, true);
     if (!match) continue;
     matchedLeadIds.add(lead.id);
     if (match.action === 'assign' && match.assignee_id !== null) {
@@ -486,6 +545,7 @@ function validateRuleInput(
       .get(conditions.brand_id);
     if (!brand) throw new HttpError(400, 'Choose an active brand.');
   }
+  if (conditions.filter) assertFilterLinks(db, project.id, conditions.filter);
 
   let targetAccountId: number | null = null;
   let targetAccountIds: number[] = [];
@@ -683,7 +743,15 @@ export function installAssignmentRules(
     const rules = listAssignmentRules(db, project.id);
     const eligible = eligibleAccountsById(db, project.id);
     const loads = new Map(openCheckCounts(db, project.id, [lead.id]));
-    const { match, skipped } = evaluateLeadAgainstRules(lead, rules, eligible, loads, false);
+    const filters = filterMatches(db, project.id, rules, [lead]);
+    const { match, skipped } = evaluateLeadAgainstRules(
+      lead,
+      rules,
+      filters,
+      eligible,
+      loads,
+      false,
+    );
 
     const body: AssignRuleTestResult = {
       lead_id: lead.id,

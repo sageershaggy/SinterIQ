@@ -61,8 +61,25 @@ import {
   type QualificationState,
 } from '../shared/lead-filters';
 import { fitVerdict, type Lead } from '../shared/types';
-import { api, date, label } from './api';
-import { Badge } from './ui';
+import {
+  draftFromFilter,
+  filterFromDraft,
+  readCompanyFilter,
+  type CompanyFilterDraft,
+} from '../shared/company-filter';
+import { label } from './api';
+import { CompanyFilterBuilder } from './CompanyFilterBuilder';
+import {
+  assigneeWords,
+  blankLabel,
+  describeGroups,
+  facetTitles,
+  fixed,
+  rangeLabel,
+  valueLabel,
+  type Option,
+} from './companyFilterLabels';
+import { Alert, Badge } from './ui';
 import './LeadFilters.css';
 
 /**
@@ -72,143 +89,13 @@ import './LeadFilters.css';
  * it back to the person.
  */
 
-const noOptions: LeadFacetOptions = {
-  industry: [],
-  country: [],
-  city: [],
-  assignee: [],
-  creator: [],
-  service_fit: [],
-  stage: [],
-};
-
-/** Values for the Industry, Location, Assigned-to and Service fit facets. Refetched on reload. */
-export function useLeadFacetOptions(base: string, version: number) {
-  const [options, setOptions] = useState<LeadFacetOptions>(noOptions);
-  useEffect(() => {
-    let cancelled = false;
-    api<LeadFacetOptions>(base + '/lead-facets')
-      .then((data) => {
-        if (!cancelled) setOptions(data);
-      })
-      // The bar still works without them: the fixed facets need no options.
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [base, version]);
-  return options;
-}
-
-type Option = { value: string; label: string; hint?: string; count?: number };
-const blankLabel = 'Not set';
-const assigneeWords: Option[] = [
-  { value: ASSIGNED_TO_ME, label: 'Me', hint: 'Companies assigned to you for calling' },
-  { value: ASSIGNED_TO_ANYONE, label: 'Anyone (assigned)', hint: 'Assigned to any person' },
-];
-// Next step and research status are no longer offered in the bar, but a list can still carry
-// them (the server accepts them), so their chips keep their proper names.
-const fixed = {
-  qualification: qualificationFilters.map((value) => ({
-    value,
-    label: qualificationLabels[value],
-    hint: qualificationHints[value],
-  })),
-  score: fitScoreBands.map((band) => ({ value: band.value, label: band.label })),
-  next_step: nextStepFilters.map((value) => ({
-    value,
-    label: nextStepLabels[value],
-    hint: nextStepHints[value],
-  })),
-  call: callStatuses.map((value) => ({
-    value,
-    label: callStatusLabels[value],
-    hint: callStatusHints[value],
-  })),
-  lead_status: leadStatuses.map((value) => ({ value, label: leadStatusLabels[value] })),
-  contact_email: [
-    { value: 'find_contact', label: 'Find contact' },
-    { value: 'check_queue', label: 'Outside Find contact' },
-    { value: 'present', label: 'Primary email present' },
-    { value: 'missing', label: 'No primary email' },
-    { value: 'any_channel', label: 'Has an email or phone' },
-    { value: 'no_channel', label: 'No email or phone' },
-  ],
-  inactive: ['7', '14', '30'].map((value) => ({ value, label: value + ' days' })),
-  pushed: [{ value: 'yes', label: 'Pushed' }],
-  overdue: [{ value: 'calls', label: 'Overdue' }],
-  email_status: emailStatuses.map((value) => ({ value, label: emailStatusLabels[value] })),
-  research: researchStatuses.map((value) => ({
-    value,
-    label: researchStatusLabels[value],
-    hint: researchStatusHints[value],
-  })),
-  quick: quickFilters.map((value) => ({
-    value,
-    label: quickFilterLabels[value],
-    hint: value === 'NONE' ? undefined : quickVerdictHints[value],
-  })),
-};
-const facetTitles: Record<ListFacet, string> = {
-  qualification: 'AI qualification',
-  score: 'Fit score',
-  next_step: 'Next step',
-  call: 'Call status',
-  industry: 'Industry',
-  country: 'Country',
-  city: 'City',
-  assignee: 'Assigned to',
-  creator: 'Added by',
-  lead_status: 'Stage',
-  contact_email: 'Contact details',
-  channel: 'Channel',
-  inactive: 'No activity for',
-  pushed: 'Close date',
-  overdue: 'Calls',
-  email_status: 'Email status',
-  research: 'Research status',
-  service_fit: 'Service fit',
-  quick: 'Fast decision (Jev)',
-};
-function valueLabel(facet: ListFacet, value: string, options: LeadFacetOptions) {
-  if (facet === 'assignee')
-    return (
-      assigneeWords.find((option) => option.value === value)?.label ||
-      options.assignee.find((option) => option.value === value)?.label ||
-      (value === UNASSIGNED ? 'Unassigned' : 'Account #' + value)
-    );
-  if (facet === 'creator')
-    return (
-      (value === ASSIGNED_TO_ME
-        ? 'Me'
-        : value === UNASSIGNED
-          ? 'Before tracking'
-          : value === CREATED_BY_CAMPAIGN
-            ? 'Campaign form'
-            : undefined) ||
-      options.creator.find((option) => option.value === value)?.label ||
-      'Account #' + value
-    );
-  if (facet === 'industry' || facet === 'country' || facet === 'city') return value || blankLabel;
-  if (facet === 'service_fit' || facet === 'channel') return value;
-  return (fixed[facet] as Option[]).find((option) => option.value === value)?.label || label(value);
-}
 function toggle<T extends string>(list: T[], value: T) {
   return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
 }
-const shortDate = (value: string) => date(value + 'T12:00:00');
 function addedLabel(facets: LeadFacets) {
   if (facets.added !== 'CUSTOM') return facets.added ? dateAddedLabels[facets.added] : '';
   return rangeLabel(facets.added_from, facets.added_to);
 }
-function rangeLabel(from: string, to: string) {
-  // Both ends are included, so say so when only one of them is set.
-  if (from && to) return from === to ? shortDate(from) : shortDate(from) + ' – ' + shortDate(to);
-  if (from) return 'on or after ' + shortDate(from);
-  if (to) return 'on or before ' + shortDate(to);
-  return 'Custom range (pick a date)';
-}
-
 /** The Filters button in the toolbar. The bar it opens sits under the toolbar. */
 export function LeadFiltersButton({
   open,
@@ -280,10 +167,18 @@ export function LeadFilterBar({
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState(facets),
-    [draftView, setDraftView] = useState(view);
+    [draftView, setDraftView] = useState(view),
+    [groups, setGroups] = useState<CompanyFilterDraft>(() =>
+      draftFromFilter(readCompanyFilter(facets.match)),
+    ),
+    [error, setError] = useState('');
   const first = useRef<HTMLSelectElement>(null);
   // A chip removed or a count tile clicked while the bar is open changes what is applied.
-  useEffect(() => setDraft(facets), [facets]);
+  useEffect(() => {
+    setDraft(facets);
+    setGroups(draftFromFilter(readCompanyFilter(facets.match)));
+    setError('');
+  }, [facets]);
   useEffect(() => setDraftView(view), [view]);
   useEffect(() => first.current?.focus({ preventScroll: true }), []);
   const backToButton = () =>
@@ -294,7 +189,9 @@ export function LeadFilterBar({
   };
   function apply(event?: FormEvent) {
     event?.preventDefault();
-    let next = draft;
+    const built = filterFromDraft(groups);
+    if (built.error) return setError(built.error);
+    let next = { ...draft, match: built.filter ? JSON.stringify(built.filter) : undefined };
     if (next.added !== 'CUSTOM') next = { ...next, added_from: '', added_to: '' };
     else if (!next.added_from && !next.added_to) next = { ...next, added: '' };
     else if (next.added_from && next.added_to && next.added_from > next.added_to)
@@ -308,6 +205,8 @@ export function LeadFilterBar({
     // The sort belongs to the column headers now, so clearing the filters leaves it alone.
     const cleared = { ...emptyFacets, sort: facets.sort };
     setDraft(cleared);
+    setGroups(draftFromFilter(null));
+    setError('');
     setDraftView(views?.[0]?.value);
     onApply(cleared, views?.[0]?.value);
   }
@@ -455,6 +354,8 @@ export function LeadFilterBar({
           );
         })}
       </div>
+      <CompanyFilterBuilder value={groups} onChange={setGroups} options={options} />
+      {error && <Alert>{error}</Alert>}
       <footer>
         {/* The Review queue's own view is not a facet, so it sits beside the buttons. */}
         {views &&
@@ -509,6 +410,28 @@ export function LeadFilterChips({
     label: 'Lead Library import #' + facets.library_job,
     onRemove: () => onChange({ ...facets, library_job: undefined }),
   });
+  if (facets.match) {
+    const filter = readCompanyFilter(facets.match);
+    if (!filter)
+      chips.push({
+        key: 'match',
+        label: 'A filter that cannot be read',
+        onRemove: () => onChange({ ...facets, match: undefined }),
+      });
+    else
+      describeGroups(filter, options).forEach((words, index) => {
+        const rest = filter.groups.filter((_, at) => at !== index);
+        chips.push({
+          key: 'match:' + index,
+          label: (index ? (filter.match === 'all' ? 'and ' : 'or ') : '') + words,
+          onRemove: () =>
+            onChange({
+              ...facets,
+              match: rest.length ? JSON.stringify({ ...filter, groups: rest }) : undefined,
+            }),
+        });
+      });
+  }
   for (const facet of listFacets)
     for (const value of facets[facet] as string[])
       chips.push({
@@ -539,7 +462,7 @@ export function LeadFilterChips({
           added: '',
           added_from: '',
           added_to: '',
-          tz: facets.entered_from || facets.entered_to || facets.overdue.length ? facets.tz : '',
+          tz: facets.entered_from || facets.entered_to || facets.overdue.length || facets.match ? facets.tz : '',
         }),
     });
   if (facets.sort !== emptyFacets.sort)

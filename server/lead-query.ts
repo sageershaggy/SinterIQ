@@ -13,6 +13,8 @@ import { countSalesNew } from './sales';
 import { redactContact } from './gate';
 import { defaultStage, normalizeStageParam, type Stage } from '../shared/stages';
 import { facetWhere, fitVerdictSql, leadFacetShape } from './lead-filters';
+import { companyFilterSql } from './company-filter';
+import { companyFilterParam } from '../shared/company-filter';
 import { HttpError, text } from './validation';
 import { storedListData } from './import';
 import { fitVerdict, nextStepFor, nextStepBands, leadStatusFilters } from '../shared/types';
@@ -208,6 +210,8 @@ export const leadQuerySchema = z.object({
   // The Filters panel: qualification, fit score, calls, industry, location, assignee, lead
   // status, research, service fit, date added and the sort order (server/lead-filters.ts).
   ...leadFacetShape,
+  // The AND/OR groups, as JSON. They narrow whatever the filters above already allow.
+  match: companyFilterParam.optional(),
   // Archived leads are hidden from every default list; 'only' lists them for restoring.
   archived: z.enum(['exclude', 'only']).default('exclude'),
 });
@@ -330,6 +334,9 @@ export function leadFilter(
     params.push(viewerId);
   }
   where += facetWhere(project, input, params, { viewerId, ...display });
+  if (input.match)
+    where +=
+      ' AND ' + companyFilterSql(project, input.match, params, { viewerId, tz: input.tz, ...display });
   return { where, params };
 }
 

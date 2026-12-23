@@ -43,4 +43,8 @@ export function installAssignRulesSchema(db: DB): void {
     CREATE INDEX IF NOT EXISTS daily_share_totals
       ON daily_share_assignments(project_id, day, account_id);
   `);
+  // No percentages is an even split; no filter hands out every ready company.
+  for (const column of ['percentages_json', 'filter_json'])
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('daily_shares') WHERE name=?").get(column))
+      db.exec(`ALTER TABLE daily_shares ADD COLUMN ${column} TEXT`);
 }

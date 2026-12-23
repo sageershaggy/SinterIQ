@@ -16,6 +16,7 @@ import { initTheme } from './theme';
 import { applyPalette, initAppearance } from './palette';
 import './index.css';
 import './CheckProgress.css';
+import './CompanyFilterBuilder.css';
 import './CalmLayout.css';
 
 initTheme();

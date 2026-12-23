@@ -8,10 +8,19 @@ import type {
   AssignRuleTargetType,
   AssignRuleTestResult,
 } from '../shared/assign-rules';
+import {
+  draftFromFilter,
+  filterFromDraft,
+  storedCompanyFilterSchema,
+  type CompanyFilterDraft,
+} from '../shared/company-filter';
+import type { LeadFacetOptions } from '../shared/lead-filters';
 import type { Brand } from '../shared/brands';
 import type { Campaign, ImtLists } from '../shared/campaigns';
 import type { Assignee, Lead } from '../shared/types';
 import { api, json } from './api';
+import { CompanyFilterBuilder } from './CompanyFilterBuilder';
+import { describeCompanyFilter, useLeadFacetOptions } from './companyFilterLabels';
 import { DailyShare } from './DailyShare';
 import { useViewAs } from './ViewAs';
 import { ActionWithTip, Alert, DataTable, PageHeader, Spinner } from './ui';
@@ -30,6 +39,9 @@ interface RuleDraft {
   service_fit: string;
   brand_id: string;
   came_to_us: 'any' | 'yes' | 'no';
+  filter: CompanyFilterDraft;
+  /** A stored filter this version cannot read. Sent back unless replaced, so the save is refused. */
+  unreadable?: AssignRuleConditions['filter'];
   target_type: AssignRuleTargetType;
   target_account_id: string;
   target_account_ids: number[];
@@ -47,12 +59,14 @@ const emptyDraft: RuleDraft = {
   service_fit: '',
   brand_id: '',
   came_to_us: 'any',
+  filter: draftFromFilter(null),
   target_type: 'person',
   target_account_id: '',
   target_account_ids: [],
 };
 
 function draftFromRule(rule: AssignRule): RuleDraft {
+  const filter = storedCompanyFilterSchema.optional().safeParse(rule.conditions.filter);
   return {
     id: rule.id,
     name: rule.name,
@@ -70,6 +84,8 @@ function draftFromRule(rule: AssignRule): RuleDraft {
         : rule.conditions.came_to_us === false
           ? 'no'
           : 'any',
+    filter: draftFromFilter(filter.data ?? null),
+    unreadable: filter.success ? undefined : rule.conditions.filter,
     target_type: rule.target_type,
     target_account_id: rule.target_account_id ? String(rule.target_account_id) : '',
     target_account_ids: [...rule.target_account_ids],
@@ -80,6 +96,7 @@ function summarizeConditions(
   cond: AssignRuleConditions,
   campaigns: Campaign[],
   brands: Brand[],
+  options: LeadFacetOptions,
 ): string {
   const parts: string[] = [];
   if (cond.came_to_us === true) parts.push('They came to us');
@@ -96,6 +113,14 @@ function summarizeConditions(
   if (cond.brand_id) {
     const brand = brands.find((b) => b.id === cond.brand_id);
     parts.push(`Brand: ${brand ? brand.name : `#${cond.brand_id}`}`);
+  }
+  if (cond.filter) {
+    const filter = storedCompanyFilterSchema.safeParse(cond.filter);
+    parts.push(
+      filter.success
+        ? describeCompanyFilter(filter.data, options)
+        : 'Filter cannot be read. Edit this rule.',
+    );
   }
   return parts.length ? parts.join(' · ') : 'Every company';
 }
@@ -129,6 +154,7 @@ export function AssignRules({
   const [brands, setBrands] = useState<Brand[]>([]);
   const [lists, setLists] = useState<ImtLists>({ lanes: [], channels: [], consent_default: '' });
   const [sampleLeads, setSampleLeads] = useState<Array<{ id: number; name: string }>>([]);
+  const facetOptions = useLeadFacetOptions('/projects/' + projectId, 0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -177,6 +203,8 @@ export function AssignRules({
   async function saveDraft(e: FormEvent) {
     e.preventDefault();
     if (!editing || readOnly) return;
+    const built = filterFromDraft(editing.filter, true);
+    if (built.error) return setError(built.error);
     setSaving(true);
     setError('');
     setNotice('');
@@ -191,6 +219,8 @@ export function AssignRules({
       if (editing.brand_id) conditions.brand_id = Number(editing.brand_id);
       if (editing.came_to_us === 'yes') conditions.came_to_us = true;
       if (editing.came_to_us === 'no') conditions.came_to_us = false;
+      const filter = built.filter ?? editing.unreadable;
+      if (filter) conditions.filter = filter;
 
       const payload = {
         name: editing.name.trim(),
@@ -456,7 +486,7 @@ export function AssignRules({
                       <strong>{rule.name}</strong>
                     </td>
                     <td data-label="When">
-                      {summarizeConditions(rule.conditions, campaigns, brands)}
+                      {summarizeConditions(rule.conditions, campaigns, brands, facetOptions)}
                     </td>
                     <td data-label="Assign to">{summarizeTarget(rule)}</td>
                     <td data-label="On">
@@ -682,6 +712,23 @@ export function AssignRules({
                   </fieldset>
                 )}
               </div>
+
+              <CompanyFilterBuilder
+                title="And the company matches (optional)"
+                value={editing.filter}
+                onChange={(filter) => setEditing({ ...editing, filter, unreadable: undefined })}
+                options={facetOptions}
+                stored
+              />
+              {editing.unreadable && (
+                <Alert>The saved filter can no longer be read. Set it again.</Alert>
+              )}
+              {editing.filter.groups.length > 0 && (
+                <p className="c3-muted">
+                  New companies have no score or check yet. Conditions on those match when you apply
+                  rules to unassigned.
+                </p>
+              )}
 
               <div className="c3-form-actions">
                 <ActionWithTip id="assign_rules.save">

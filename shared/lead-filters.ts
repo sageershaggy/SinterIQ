@@ -247,6 +247,8 @@ export const CREATED_BY_CAMPAIGN = 'campaign';
 export interface LeadFacets {
   focus?: SuggestionFilter<'leads'>;
   library_job?: string;
+  /** The AND/OR groups as JSON (shared/company-filter.ts). Read by the server and the builder. */
+  match?: string;
   qualification: QualificationFilter[];
   score: FitScoreBand[];
   next_step: NextStepFilter[];
@@ -349,6 +351,7 @@ export function activeFacetCount(facets: LeadFacets) {
     listFacets.reduce((total, key) => total + facets[key].length, 0) +
     (facets.focus ? 1 : 0) +
     (facets.library_job ? 1 : 0) +
+    (facets.match ? 1 : 0) +
     (facets.added ? 1 : 0) +
     (facets.entered_from || facets.entered_to ? 1 : 0)
   );
@@ -489,6 +492,7 @@ export function facetParams(
   const pairs: Array<[string, string]> = [];
   if (facets.focus) pairs.push(['focus', facets.focus]);
   if (facets.library_job) pairs.push(['library_job', facets.library_job]);
+  if (facets.match) pairs.push(['match', facets.match]);
   for (const key of listFacets) for (const value of facets[key]) pairs.push([key, value]);
   if (facets.entered_from) pairs.push(['entered_from', facets.entered_from]);
   if (facets.entered_to) pairs.push(['entered_to', facets.entered_to]);
@@ -501,7 +505,7 @@ export function facetParams(
       if (facets.added_to) pairs.push(['added_to', facets.added_to]);
     }
     pairs.push(['tz', String(tz)]);
-  } else if (facets.entered_from || facets.entered_to || facets.overdue.length) {
+  } else if (facets.entered_from || facets.entered_to || facets.overdue.length || facets.match) {
     pairs.push(['tz', String(tz)]);
   } else if (facets.tz) {
     pairs.push(['tz', facets.tz]);
@@ -556,10 +560,12 @@ export function parseFacetParams(query: string): LeadFacets {
     : emptyFacets.sort;
   const focus = suggestionFilter('leads', params.get('focus'));
   const rawLibraryJob = params.get('library_job') ?? '';
+  const match = params.get('match') ?? '';
   const library_job = /^[1-9]\d{0,9}$/.test(rawLibraryJob) ? rawLibraryJob : undefined;
   return {
     ...(focus && { focus }),
     ...(library_job && { library_job }),
+    ...(match && { match }),
     qualification: pickKnown(params, 'qualification', qualificationFilters),
     score: pickKnown(params, 'score', fitScoreValues),
     next_step: pickKnown(params, 'next_step', nextStepFilters),
@@ -620,5 +626,9 @@ export interface LeadFacetOptions {
   assignee: Array<{ value: string; label: string; count: number }>;
   creator: Array<{ value: string; label: string; count: number }>;
   service_fit: Array<{ value: string; count: number }>;
+  /** For the AND/OR builder. */
+  lane?: Array<{ value: string; count: number }>;
+  campaign?: Array<{ value: string; label: string; count: number }>;
+  brand?: Array<{ value: string; label: string; count: number }>;
   stage: Array<{ value: Stage; count: number }>;
 }
