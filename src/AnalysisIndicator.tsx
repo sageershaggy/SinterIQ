@@ -44,10 +44,16 @@ function jobRow(
 ): Row {
   const processed = job.done + job.failed + job.skipped;
   const running = job.status === 'RUNNING';
+  const dna = job.task === 'dna';
+  const name = dna ? 'DNA checks' : 'Analysis';
   const outcomes = [
-    job.outcomes.QUALIFIED + ' qualified',
-    job.outcomes.NOT_A_TARGET + ' not a target',
-    job.outcomes.NEEDS_REVIEW + ' need review',
+    ...(dna
+      ? [job.done + ' done']
+      : [
+          job.outcomes.QUALIFIED + ' qualified',
+          job.outcomes.NOT_A_TARGET + ' not a target',
+          job.outcomes.NEEDS_REVIEW + ' need review',
+        ]),
     ...(job.failed ? [job.failed + ' failed'] : []),
     ...(job.skipped ? [job.skipped + ' already current'] : []),
   ].join(' · ');
@@ -59,10 +65,10 @@ function jobRow(
     total: job.total,
     processed,
     heading: running
-      ? 'Processed ' + processed + ' of ' + job.total
+      ? (dna ? 'DNA checks: ' : 'Processed ') + processed + ' of ' + job.total
       : job.status === 'DONE'
-        ? 'Analysis finished: ' + leads(processed)
-        : 'Analysis stopped after ' + processed + ' of ' + job.total,
+        ? name + ' finished: ' + leads(processed)
+        : name + ' stopped after ' + processed + ' of ' + job.total,
     short: running
       ? processed + ' of ' + job.total
       : job.status === 'DONE'
@@ -83,8 +89,7 @@ function jobRow(
     origin:
       'Started by ' +
       (job.mine ? 'you' : job.created_by) +
-      ' on training v' +
-      job.training_version +
+      (dna ? '' : ' on training v' + job.training_version) +
       '. It runs on the server, so closing this page does not stop it.',
     stopping: stopping || job.stopping,
     canStop: job.can_stop,

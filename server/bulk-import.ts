@@ -12,6 +12,7 @@ import { resolveScorecardTimeZone } from './scorecard';
 import { HttpError, positiveId } from './validation';
 import { calendarDayInTimeZone } from '../shared/lead-filters';
 import type { User } from '../shared/types';
+import type { BulkTask } from '../shared/qualification-jobs';
 import { bulkBlock, bulkHeld } from './bulk-import-schema';
 import { bulkStop, nextBulk, pairKey, splitBulk } from './bulk-import-plan';
 import {
@@ -69,6 +70,7 @@ const minute = 60000;
 const hour = 60 * minute;
 const stamp = (at: number) => new Date(at).toISOString();
 const savedView = ({ id, owner_id, revision, config, next_at, zone }: Saved): BulkImport => ({
+  dna: null,
   ...JSON.parse(config),
   id,
   owner_id,
@@ -140,7 +142,7 @@ function preview(db: DB, input: BulkSelection): BulkPreviewResponse {
       .prepare(
         `SELECT sum(done)*60000.0/sum(duration) FROM (
  SELECT sum(j.done) done, r.finished_at-r.started_at duration FROM bulk_import_runs r
- JOIN qualification_jobs j ON j.project_id=r.project_id AND j.bulk_run_id=r.id
+ JOIN qualification_jobs j ON j.project_id=r.project_id AND j.bulk_run_id=r.id AND j.task='qualification'
  WHERE r.project_id=? AND r.status='finished' AND r.finished_at>r.started_at
  GROUP BY r.id HAVING sum(j.done)>0 ORDER BY r.id DESC LIMIT 10)`,
       )
@@ -150,7 +152,7 @@ function preview(db: DB, input: BulkSelection): BulkPreviewResponse {
       .prepare(
         `SELECT sum(done)*60000.0/sum(duration) FROM (
  SELECT done,(julianday(finished_at)-julianday(created_at))*86400000 AS duration
- FROM qualification_jobs WHERE project_id=? AND status='DONE' AND done>0 AND finished_at>created_at
+ FROM qualification_jobs WHERE project_id=? AND task='qualification' AND status='DONE' AND done>0 AND finished_at>created_at
  ORDER BY id DESC LIMIT 10)`,
       )
       .pluck()
@@ -198,12 +200,13 @@ function progress(db: DB, r: Run, now: number): BulkRun {
     stop_at,
     finished_at,
   } = r;
-  const { name }: BulkConfig = JSON.parse(r.config);
+  const { name, dna: chosen }: BulkConfig = JSON.parse(r.config);
   const pairs = pairProgress(db, r);
   const imported = pairs.reduce((n, p) => n + p.imported, 0);
   const carried = JSON.parse(r.carry_ids).length;
   const end = finished_at ?? now;
-  const since = Math.max(started_at ?? end, end - 10 * minute);
+  // Checks and DNA take turns, so a run with both is measured over a full round of them.
+  const since = Math.max(started_at ?? end, end - (chosen ? 60 : 10) * minute);
   const counts = db
     .prepare(
       `SELECT count(*) FILTER(WHERE i.status='DONE') checked,
@@ -214,7 +217,7 @@ function progress(db: DB, r: Run, now: number): BulkRun {
  count(*) FILTER(WHERE i.status='FAILED') failed,
  count(*) FILTER(WHERE i.status='DONE' AND i.updated_at>=?) recent
  FROM qualification_jobs j CROSS JOIN qualification_job_items i ON i.job_id=j.id AND i.project_id=j.project_id
- WHERE j.project_id=? AND j.bulk_run_id=?`,
+ WHERE j.project_id=? AND j.bulk_run_id=? AND j.task='qualification'`,
     )
     .get(stamp(since), project_id, id) as Record<string, number>;
   const { checked, qualified, needs_review, potential_partner, not_a_target, failed, recent } =
@@ -223,7 +226,16 @@ function progress(db: DB, r: Run, now: number): BulkRun {
   const waiting = unresolved > 0 ? pending(db, r, 'count') : 0;
   const handled_elsewhere = Math.max(0, unresolved - waiting);
   const speed = recent && end > since ? (recent * minute) / (end - since) : null;
+  const dna = chosen ? dnaProgress(db, r, chosen.from_score, stamp(since)) : null;
+  const dnaSpeed = dna?.recent && end > since ? (dna.recent * minute) / (end - since) : null;
   const outstanding = pairs.reduce((n, p) => n + (p.reason ? 0 : p.wanted - p.imported), waiting);
+  function finish() {
+    if (r.paused || finished_at !== null) return null;
+    // Until the last company is scored, its speed already includes the DNA checks in between.
+    if (outstanding || !dna?.waiting)
+      return speed ? now + Math.ceil((outstanding * minute) / speed) : null;
+    return dnaSpeed ? now + Math.ceil((dna.waiting * minute) / dnaSpeed) : null;
+  }
   return {
     id,
     import_id,
@@ -248,11 +260,17 @@ function progress(db: DB, r: Run, now: number): BulkRun {
     failed,
     waiting,
     handled_elsewhere,
+    ...(dna && {
+      dna: {
+        from_score: chosen!.from_score,
+        done: dna.done,
+        failed: dna.failed,
+        waiting: dna.waiting,
+        running: !!dna.running,
+      },
+    }),
     companies_per_minute: speed,
-    estimated_finish:
-      speed && !r.paused && finished_at === null
-        ? now + Math.ceil((outstanding * minute) / speed)
-        : null,
+    estimated_finish: finish(),
   };
 }
 
@@ -296,6 +314,48 @@ function pending(db: DB, r: Run, phase: Batch | 'count') {
     )
     .pluck()
     .all(args) as number[];
+}
+
+/**
+ * Companies of this run that scored enough and have no DNA yet. A run that ran out of time also
+ * leaves its DNA checks to the next run. A failed check is not repeated.
+ */
+function pendingDna(db: DB, r: Run, from: number, phase: 'count'): number;
+function pendingDna(db: DB, r: Run, from: number): number[];
+function pendingDna(db: DB, r: Run, from: number, phase?: 'count') {
+  const waiting = `FROM (${importedIds} UNION ${carryIds}
+ UNION ${priorIds} AND json_type(b.config,'$.dna')='object') s
+ CROSS JOIN leads l ON l.id=s.lead_id
+ WHERE l.project_id=@project AND l.archived_at IS NULL AND l.latest_run_id IS NOT NULL
+ AND l.score>=@from
+ AND NOT EXISTS (SELECT 1 FROM dna_runs d WHERE d.project_id=l.project_id AND d.lead_id=l.id)
+ AND NOT EXISTS (SELECT 1 FROM qualification_job_items i INDEXED BY qualification_job_items_lead
+ CROSS JOIN qualification_jobs q ON q.id=i.job_id AND q.project_id=i.project_id
+ WHERE i.lead_id=l.id AND i.project_id=@project AND q.task='dna' AND i.status<>'PENDING')`;
+  const args = { project: r.project_id, run: r.id, saved: r.import_id, carry: r.carry_ids, from };
+  const query = db.prepare(
+    phase ? 'SELECT count(*) ' + waiting : `SELECT l.id ${waiting} ORDER BY l.score DESC,l.id LIMIT 500`,
+  );
+  return phase ? (query.pluck().get(args) as number) : (query.pluck().all(args) as number[]);
+}
+
+function dnaProgress(db: DB, r: Run, from: number, since: string) {
+  const counts = db
+    .prepare(
+      `SELECT count(*) FILTER(WHERE i.status='DONE') done,
+ count(*) FILTER(WHERE i.status='FAILED') failed,
+ count(*) FILTER(WHERE i.status='DONE' AND i.updated_at>=?) recent,
+ max(j.status='RUNNING') running
+ FROM qualification_jobs j CROSS JOIN qualification_job_items i ON i.job_id=j.id AND i.project_id=j.project_id
+ WHERE j.project_id=? AND j.bulk_run_id=? AND j.task='dna'`,
+    )
+    .get(since, r.project_id, r.id) as {
+    done: number;
+    failed: number;
+    recent: number;
+    running: number | null;
+  };
+  return { ...counts, waiting: r.finished_at === null ? pendingDna(db, r, from, 'count') : 0 };
 }
 
 export function installBulkImports(
@@ -552,6 +612,29 @@ export function installBulkImports(
     return () => search.run(active.get(r.id)!.signal);
   }
 
+  function share(r: Run, people: BulkConfig['afterwards'], only?: 'checked') {
+    if (people === 'unassigned') return;
+    const leads = db
+      .prepare(
+        `SELECT DISTINCT l.id FROM (${importedIds} UNION ALL ${carryIds}) s
+         CROSS JOIN leads l ON l.id=s.lead_id
+         WHERE l.project_id=@project AND l.assigned_to IS NULL AND l.archived_at IS NULL
+         ${only ? 'AND l.latest_run_id IS NOT NULL' : ''} ORDER BY l.id`,
+      )
+      .pluck()
+      .all({ project: r.project_id, run: r.id, carry: r.carry_ids }) as number[];
+    if (!leads.length) return;
+    const user = db
+      .prepare('SELECT id,name,username,role FROM accounts WHERE id=?')
+      .get(r.owner_id) as User;
+    applyShares(
+      db,
+      project(r.project_id, user),
+      leads.map((leadId, i) => ({ leadId, accountId: people[i % people.length] })),
+      user,
+    );
+  }
+
   function advance(r: Run): (() => Promise<void>) | undefined {
     const p = r.project_id;
     const blocked = bulkBlock(db, p, r.owner_id);
@@ -560,6 +643,9 @@ export function installBulkImports(
       return;
     }
     if (r.stop_at !== null && clock() >= r.stop_at) {
+      const { dna, afterwards }: BulkConfig = JSON.parse(r.config);
+      // DNA makes a run longer. The companies it has already checked still go to their people.
+      if (dna) share(r, afterwards, 'checked');
       end(r, 'Stop time reached.', true);
       return;
     }
@@ -589,10 +675,11 @@ export function installBulkImports(
     if (r.status !== 'checking' && r.status !== 'carry') return;
     const last = db
       .prepare(
-        `SELECT status,last_error,worker_retry FROM qualification_jobs WHERE project_id=? AND bulk_run_id=?
+        `SELECT status,last_error,worker_retry,task FROM qualification_jobs WHERE project_id=? AND bulk_run_id=?
     ORDER BY id DESC LIMIT 1`,
       )
-      .get(p, r.id) as { status: string; last_error: string; worker_retry: string } | undefined;
+      .get(p, r.id) as
+      { status: string; last_error: string; worker_retry: string; task: BulkTask } | undefined;
     if (last?.status === 'RUNNING') {
       const retry = JSON.parse(last.worker_retry);
       const keys = config.workers?.map((w) => w.key) ?? ['agy', 'codex'];
@@ -612,10 +699,15 @@ export function installBulkImports(
       note(r, 'Waiting for another qualification job.');
       return;
     }
-    const ids = pending(db, r, r.status);
+    // Take turns, so the companies scored so far have their DNA even if the time runs out.
+    const dna =
+      config.dna && r.status === 'checking' ? pendingDna(db, r, config.dna.from_score) : [];
+    const checks = dna.length && last?.task !== 'dna' ? [] : pending(db, r, r.status);
+    const task: BulkTask = checks.length ? 'qualification' : 'dna';
+    const ids = checks.length ? checks : dna;
     if (ids.length) {
       try {
-        jobs.startBulk(project(p, user), user, ids, r.id, config.workers);
+        jobs.startBulk(project(p, user), user, ids, r.id, config.workers, task);
       } catch (error) {
         if (error instanceof HttpError && error.status === 429) {
           note(r, 'Waiting for a qualification slot.');
@@ -630,24 +722,7 @@ export function installBulkImports(
       phase(r, 'importing');
       return;
     }
-    const people = config.afterwards;
-    if (people !== 'unassigned') {
-      const leads = db
-        .prepare(
-          `SELECT DISTINCT l.id FROM (${importedIds} UNION ALL ${carryIds}) s
-           CROSS JOIN leads l ON l.id=s.lead_id
-           WHERE l.project_id=@project AND l.assigned_to IS NULL AND l.archived_at IS NULL ORDER BY l.id`,
-        )
-        .pluck()
-        .all({ project: p, run: r.id, carry: r.carry_ids }) as number[];
-      if (leads.length)
-        applyShares(
-          db,
-          project(p, user),
-          leads.map((leadId, i) => ({ leadId, accountId: people[i % people.length] })),
-          user,
-        );
-    }
+    share(r, config.afterwards);
     end(r, null);
   }
 

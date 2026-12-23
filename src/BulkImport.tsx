@@ -3,6 +3,7 @@ import type { View, Worker } from '../shared/ai-workers';
 import {
   bulkPreview,
   bulkConfig,
+  defaultDnaScore,
   type BulkRunsResponse,
   type BulkConfig,
   type BulkImport as Saved,
@@ -41,7 +42,7 @@ type Command =
 
 export function bulkDraft(project_id: number, saved?: Saved): Draft {
   if (saved) {
-    const { name, criteria, total, split, workers, schedule, afterwards } = saved;
+    const { name, criteria, total, split, workers, schedule, dna, afterwards } = saved;
     return {
       saved,
       config: {
@@ -52,6 +53,7 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
         split,
         workers,
         schedule,
+        dna,
         afterwards,
       },
     };
@@ -73,6 +75,7 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
       split: 'even',
       workers: null,
       schedule: { kind: 'now', stop_time: null },
+      dna: { from_score: defaultDnaScore },
       afterwards: 'unassigned',
     },
   };
@@ -739,6 +742,42 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
   );
 }
 
+function Dna({ config: { dna }, patch }: Step) {
+  return (
+    <>
+      <h4>DNA check</h4>
+      <div className="bulk-fields">
+        <ActionWithTip id="bulk.dna">
+          <label className="bulk-choice">
+            <input
+              type="checkbox"
+              checked={!!dna}
+              onChange={() => patch({ dna: dna ? null : { from_score: defaultDnaScore } })}
+            />
+            Run a DNA check on companies that score well
+          </label>
+        </ActionWithTip>
+        {dna && (
+          <ActionWithTip id="bulk.dna_score">
+            <label>
+              AI score at or above
+              <input
+                type="number"
+                required
+                min={0}
+                max={100}
+                value={Number.isNaN(dna.from_score) ? '' : dna.from_score}
+                onChange={(e) => patch({ dna: { from_score: e.target.valueAsNumber } })}
+              />
+            </label>
+          </ActionWithTip>
+        )}
+      </div>
+      {dna && <p>Each check takes about two minutes of a worker’s time, so the run takes longer.</p>}
+    </>
+  );
+}
+
 const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 function When({ config, patch, zone }: Step & { zone: string }) {
   const s = config.schedule;
@@ -1050,6 +1089,7 @@ export function ImportForm({
         <Companies projects={projects} catalog={setup.catalog} draft={draft} patch={patch} />
         <HowMany config={config} patch={patch} />
         <Workers config={config} patch={patch} view={view} />
+        <Dna config={config} patch={patch} />
         <When config={config} patch={patch} zone={setup.zone} />
         <Afterwards config={config} patch={patch} />
       </fieldset>
@@ -1120,7 +1160,12 @@ function RunRow({
   const queued = run.status === 'queued';
   const ended = run.finished_at !== null;
   const total = run.pairs.reduce((n, p) => n + p.wanted, run.carried);
-  const state = run.status === 'carry' ? 'Checking previous companies' : label(run.status);
+  const state =
+    run.status === 'carry'
+      ? 'Checking previous companies'
+      : run.dna?.running
+        ? 'Running DNA checks'
+        : label(run.status);
   const missing = run.pairs.reduce((n, p) => n + p.missing, 0);
   const speed = run.companies_per_minute;
   const counts = [
@@ -1132,6 +1177,13 @@ function RunRow({
     ['Failed', run.failed],
     ...(run.handled_elsewhere ? [['Handled elsewhere', run.handled_elsewhere] as const] : []),
     ['Waiting', run.waiting],
+    ...(run.dna
+      ? ([
+          ['DNA done', run.dna.done],
+          ...(run.dna.failed ? [['DNA failed', run.dna.failed] as const] : []),
+          ...(ended ? [] : [['DNA waiting', run.dna.waiting] as const]),
+        ] as const)
+      : []),
   ] as const;
   return (
     <article className="bulk-entry">

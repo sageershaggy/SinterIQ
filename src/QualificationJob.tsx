@@ -206,17 +206,18 @@ export function QualificationJob({
     <>
       {error && <Alert>{error}</Alert>}
       {job && running && (
-        <section className="job-panel is-running" aria-label="Qualification in progress">
+        <section className="job-panel is-running" aria-label={job.task === 'dna' ? 'DNA checks in progress' : 'Qualification in progress'}>
           <div className="job-panel-head">
             <LoaderCircle size={19} className="spin" aria-hidden="true" />
             <div>
               <strong>
-                Processed {processed(job)} of {job.total} on training v
-                {job.training_version}
+                {job.task === 'dna'
+                  ? `DNA checks: ${processed(job)} of ${job.total}`
+                  : `Processed ${processed(job)} of ${job.total} on training v${job.training_version}`}
               </strong>
               <small>
                 Started by {job.created_by}. Checks continue if you close this page.
-                {variant === 'training' && ' Saving a rule change stops it.'}
+                {job.task !== 'dna' && variant === 'training' && ' Saving a rule change stops it.'}
               </small>
             </div>
             {showResults}
@@ -230,7 +231,7 @@ export function QualificationJob({
                 onClick={() => void stop()}
               >
                 <CircleStop size={15} />
-                {job.stopping ? 'Stopping…' : 'Stop analysis'}
+                {job.stopping ? 'Stopping…' : job.task === 'dna' ? 'Stop this import' : 'Stop analysis'}
               </TipButton>
             )}
           </div>

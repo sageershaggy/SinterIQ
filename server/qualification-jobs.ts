@@ -51,6 +51,7 @@ import {
 import { notifyProject } from './notifications';
 import { leadSummary, qualificationStateSql } from './lead-filters';
 import {
+  type BulkTask,
   maxJobLeadIds,
   projectWideScopes,
   qualificationJobScopes,
@@ -97,6 +98,7 @@ type QualifyLead = (
 export type JobStep = 'idle' | 'next' | 'wait' | 'finished';
 
 interface JobRow {
+  task: BulkTask;
   bulk_run_id: number | null;
   workers_json: string | null;
   worker_retry: string;
@@ -275,6 +277,8 @@ export function createQualificationJobs(deps: {
   deliver: Send;
   getProject: (db: DB, id: number, user?: User) => Project;
   qualifyLead: QualifyLead;
+  /** The same DNA check a person starts from the company page. */
+  runDna: (project: Project, leadId: number, starter: User) => Promise<unknown>;
   resolveProjectAi: (id: number) => ProjectAiResolution;
   /** Rate limit for starting a job, shared with the other AI actions. */
   limit?: RequestHandler;
@@ -502,6 +506,7 @@ export function createQualificationJobs(deps: {
     ids: number[],
     run: number,
     workers: BulkWorker[] | null,
+    task: BulkTask = 'qualification',
   ) {
     if (
       user.role !== 'admin' ||
@@ -517,6 +522,7 @@ export function createQualificationJobs(deps: {
     return createJob(project, user, startSchema.parse({ scope: 'ids', lead_ids: ids }), undefined, {
       run,
       workers,
+      task,
     });
   }
 
@@ -525,7 +531,7 @@ export function createQualificationJobs(deps: {
     user: User,
     input: z.infer<typeof startSchema>,
     context?: CombinedSelection,
-    bulk?: { run: number; workers: BulkWorker[] | null },
+    bulk?: { run: number; workers: BulkWorker[] | null; task: BulkTask },
   ) {
     if (project.archived_at)
       throw new HttpError(409, 'This project is archived. Restore it first.');
@@ -534,7 +540,9 @@ export function createQualificationJobs(deps: {
         403,
         'Only an administrator can requalify leads across the project, because it spends AI credits on every one of them.',
       );
-    if (!project.active_version || project.revision !== project.trained_revision)
+    const dna = bulk?.task === 'dna';
+    // A DNA check reads the company's website. It does not use the training rules.
+    if (!dna && (!project.active_version || project.revision !== project.trained_revision))
       throw new HttpError(409, 'Publish the current project training before qualifying leads.');
     requireQualificationBudget(db, project.id);
 
@@ -585,8 +593,8 @@ export function createQualificationJobs(deps: {
           .run(
             project.id,
             input.scope,
-            project.active_version,
-            project.trained_revision,
+            project.active_version ?? 0,
+            project.trained_revision ?? 0,
             leads.length,
             user.id,
             user.name,
@@ -608,8 +616,8 @@ export function createQualificationJobs(deps: {
         const prior = db.prepare(`SELECT worker_retry,worker_failures FROM qualification_jobs
           WHERE project_id=? AND bulk_run_id=? ORDER BY id DESC LIMIT 1`)
           .get(project.id, bulk.run) as JobRow | undefined;
-        db.prepare(`UPDATE qualification_jobs SET bulk_run_id=?,workers_json=?,worker_retry=?,worker_failures=?
-          WHERE project_id=? AND id=?`).run(bulk.run, JSON.stringify(bulk.workers),
+        db.prepare(`UPDATE qualification_jobs SET bulk_run_id=?,task=?,workers_json=?,worker_retry=?,worker_failures=?
+          WHERE project_id=? AND id=?`).run(bulk.run, bulk.task, JSON.stringify(bulk.workers),
             prior?.worker_retry ?? '{}', prior?.worker_failures ?? '{}', project.id, jobId);
       }
       const insert = db.prepare(
@@ -620,14 +628,16 @@ export function createQualificationJobs(deps: {
         db,
         project.id,
         user.name,
-        'qualification_job.started',
-        'Qualifying ' +
-          plural(leads.length, 'lead') +
-          ' (' +
-          scopeLabels[input.scope] +
-          ') on training v' +
-          project.active_version +
-          '.',
+        dna ? 'dna_job.started' : 'qualification_job.started',
+        dna
+          ? 'Running DNA checks on ' + plural(leads.length, 'company', 'companies') + '.'
+          : 'Qualifying ' +
+              plural(leads.length, 'lead') +
+              ' (' +
+              scopeLabels[input.scope] +
+              ') on training v' +
+              project.active_version +
+              '.',
       );
       return jobId;
     });
@@ -637,6 +647,17 @@ export function createQualificationJobs(deps: {
 
   /** The one-line account used for the audit trail and the project update. */
   function summary(job: JobRow, status: 'DONE' | 'STOPPED', reason: string) {
+    if (job.task === 'dna')
+      return (
+        'DNA checks ' +
+        (status === 'DONE' ? 'finished' : 'stopped') +
+        ': ' +
+        plural(job.done, 'company', 'companies') +
+        ' done' +
+        (job.failed ? ', ' + job.failed + ' failed' : '') +
+        '.' +
+        (reason ? ' ' + reason : '')
+      );
     const counts = outcomes(job.id);
     const processed = job.done + job.failed + job.skipped;
     const pending = count(
@@ -706,7 +727,8 @@ export function createQualificationJobs(deps: {
         db,
         job.project_id,
         job.stop_requested_by || job.created_by,
-        status === 'DONE' ? 'qualification_job.finished' : 'qualification_job.stopped',
+        (job.task === 'dna' ? 'dna_job.' : 'qualification_job.') +
+          (status === 'DONE' ? 'finished' : 'stopped'),
         line,
       );
       notifyProject(db, job.project_id, 'qualification_job', line);
@@ -761,10 +783,11 @@ export function createQualificationJobs(deps: {
       throw error;
     }
     if (
-      !project ||
-      project.active_version !== job.training_version ||
-      project.trained_revision !== job.training_revision ||
-      project.revision !== project.trained_revision
+      job.task !== 'dna' &&
+      (!project ||
+        project.active_version !== job.training_version ||
+        project.trained_revision !== job.training_revision ||
+        project.revision !== project.trained_revision)
     )
       return 'Training changed — start again on the new version.';
     // The job spends on its starter's behalf, so it ends with their access.
@@ -834,6 +857,9 @@ export function createQualificationJobs(deps: {
    * rather than naming it, so a lead qualified in the meantime is work already done.
    */
   function alreadyCurrent(job: JobRow, lead: LeadState) {
+    if (job.task === 'dna')
+      return !!db.prepare('SELECT 1 FROM dna_runs WHERE project_id=? AND lead_id=? LIMIT 1')
+        .get(job.project_id, lead.id);
     if (job.bulk_run_id) return lead.latest_run_id !== null;
     if (job.scope === 'ids') return false;
     if (
@@ -890,7 +916,9 @@ export function createQualificationJobs(deps: {
       return settle(job, item, 'SKIPPED', { error: 'Archived after the job started.' });
     if (alreadyCurrent(job, lead))
       return settle(job, item, 'SKIPPED', {
-        error: 'Already qualified on training v' + job.training_version + '.',
+        error: job.task === 'dna'
+          ? 'Already has a DNA check.'
+          : 'Already qualified on training v' + job.training_version + '.',
       });
     try {
       // Read again for every lead: the project row carries the revision qualifyLead checks.
@@ -900,9 +928,18 @@ export function createQualificationJobs(deps: {
       const project = (job.bulk_run_id ? projectForWork : deps.getProject)(db, job.project_id, starter);
       const ctx = dispatchContext(db, project.id, 'qualification', token);
       if (ctx.fingerprint !== job.route_fingerprint) throw new AiUnavailable('settings_changed');
+      const succeeded = () =>
+        db.prepare(`UPDATE qualification_jobs SET worker_failures=json_remove(worker_failures,?)
+          WHERE project_id=? AND id=?`).run('$.' + workerOf(token), job.project_id, job.id);
       const qualify = () =>
-        withDispatch(ctx, () =>
-          deps.qualifyLead(
+        withDispatch(ctx, async () => {
+          if (job.task === 'dna') {
+            await deps.runDna(project, lead.id, starter);
+            settle(job, item, 'DONE');
+            succeeded();
+            return;
+          }
+          await deps.qualifyLead(
             project, lead.id, job.created_by, starter, job.pricing ?? undefined,
             (decision) => {
               settle(job, item, 'DONE', { decision });
@@ -912,17 +949,16 @@ export function createQualificationJobs(deps: {
                   SELECT 1 FROM leads WHERE project_id=? AND id=? AND partner_run_id=latest_run_id)
                   WHERE project_id=? AND job_id=? AND id=?`)
                   .run(job.project_id, lead.id, job.project_id, job.id, item.id);
-              db.prepare(`UPDATE qualification_jobs SET worker_failures=json_remove(worker_failures,?)
-                WHERE project_id=? AND id=?`).run('$.' + workerOf(token), job.project_id, job.id);
+              succeeded();
             },
-          ),
-        );
+          );
+        });
       await tracedJob(
         db,
         {
           project: job.project_id,
           lead: lead.id,
-          name: 'qualification',
+          name: job.task,
           parent: job.parent_trace_id ?? null,
         },
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
@@ -1541,6 +1577,7 @@ export function createQualificationJobs(deps: {
       project_id: job.project_id,
       status: job.status,
       scope: job.scope,
+      task: job.task,
       training_version: job.training_version,
       total: job.done + job.failed + job.skipped + pending,
       done: job.done,
@@ -1567,7 +1604,7 @@ export function createQualificationJobs(deps: {
     const job =
       runningJob(project.id) ||
       (db
-        .prepare('SELECT * FROM qualification_jobs WHERE project_id=? ORDER BY id DESC LIMIT 1')
+        .prepare("SELECT * FROM qualification_jobs WHERE project_id=? AND task='qualification' ORDER BY id DESC LIMIT 1")
         .get(project.id) as JobRow | undefined);
     // The same partition as the lead list's count tiles, over the leads a job can include.
     const counts = leadSummary(db, project, {

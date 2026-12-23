@@ -496,6 +496,8 @@ export const actionHelp = {
   'bulk.total': 'Set the number of new companies to look for in each run.',
   'bulk.split': 'Divide the total evenly or give each pair a whole percentage adding up to 100%.',
   'bulk.workers': 'Use all available workers or tick the ones to use for this import.',
+  'bulk.dna': 'Read the website and answer your DNA questions for each company that reaches the score below.',
+  'bulk.dna_score': 'Choose the lowest AI score that gets a DNA check. A lower number means more checks and a longer run.',
   'bulk.limit': 'Set how many companies this worker can check together for this run.',
   'bulk.when': 'Run now, once on a date or every week on the days you choose.',
   'bulk.date': 'Pick the date in the workspace time zone.',

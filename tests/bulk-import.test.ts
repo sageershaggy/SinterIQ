@@ -88,6 +88,8 @@ async function setup(t: TestContext, solo = false, partner = false) {
     running = 0,
     peak = 0;
   const calls: string[] = [];
+  const dnaCalls: string[] = [];
+  let dnaBroken = false;
   const f = await fixture(t, {
     clock: () => at,
     workerPollMs: 10,
@@ -102,6 +104,10 @@ async function setup(t: TestContext, solo = false, partner = false) {
     webSearch: async () => [],
     tavilySearch: async () => [],
     generate: async (config, _system, _input, options) => {
+      if (options?.op === 'dna') {
+        dnaCalls.push(contextOf(config)?.jobToken?.engine ?? 'none');
+        return dnaBroken ? { fields: [] } : { answers: [] };
+      }
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       calls.push(contextOf(config)?.jobToken?.engine ?? 'none');
       if (failure) throw failure;
@@ -213,6 +219,10 @@ async function setup(t: TestContext, solo = false, partner = false) {
     run,
     tick,
     calls,
+    dnaCalls,
+    breakDna: (v: boolean) => {
+      dnaBroken = v;
+    },
     peak: () => peak,
     fail: (error?: AiUnavailable) => {
       failure = error;
@@ -845,4 +855,117 @@ test('20,000 waiting companies use lead and job indexes with 400,000 historical 
     db.prepare('SELECT status FROM bulk_import_runs WHERE id=1').pluck().get(),
     'finished',
   );
+});
+
+test('DNA setting: off for saved imports without it, 0 to 100 only, kept by an edit', async (t) => {
+  assert.equal(bulkSave.parse(input).dna, null);
+  for (const from_score of [-1, 101, 49.5, Number.NaN])
+    assert.equal(bulkSave.safeParse({ ...input, dna: { from_score } }).success, false);
+  const f = await setup(t);
+  const id = await f.save({ dna: { from_score: 50 } });
+  const read = async () => (await f.admin.get(path + '?project=1').expect(200)).body[0].dna;
+  assert.deepEqual(await read(), { from_score: 50 });
+  f.db.prepare("UPDATE bulk_imports SET config=json_remove(config,'$.dna') WHERE id=?").run(id);
+  assert.equal(await read(), null);
+});
+
+const dnaLeads = (db: Database.Database) =>
+  db.prepare('SELECT lead_id FROM dna_runs ORDER BY lead_id').pluck().all() as number[];
+
+/** Steps the run until it looks as asked. Checks only run when `check` is set. */
+async function reach(
+  f: Awaited<ReturnType<typeof setup>>,
+  ready: (run: BulkRun) => boolean,
+  check = false,
+) {
+  for (let i = 0; i < 20; i++) {
+    const [run] = await f.history();
+    if (ready(run)) return run;
+    await f.tick();
+    if (check) await f.qualificationJobs.drain(1);
+  }
+  assert.fail(JSON.stringify((await f.history())[0]));
+}
+/** Scores every company, then stops before the first DNA check. */
+async function scored(f: Awaited<ReturnType<typeof setup>>, scores: number[]) {
+  await reach(f, () => !!f.db.prepare('SELECT 1 FROM qualification_jobs').get());
+  await f.qualificationJobs.drain(1);
+  const ids = f.db.prepare('SELECT id FROM leads ORDER BY id').pluck().all() as number[];
+  const score = f.db.prepare('UPDATE leads SET score=? WHERE id=?');
+  scores.forEach((n, i) => score.run(n, ids[i]));
+  return ids;
+}
+
+test('companies at or above the score get DNA from the chosen worker, before the run ends', async (t) => {
+  const f = await setup(t);
+  f.file('one', [line(1), line(2), line(3)]);
+  await f.run(await f.save({ dna: { from_score: 50 } }));
+  const ids = await scored(f, [49, 50, 90]);
+  const during = await reach(f, (r) => r.dna!.running);
+  assert.equal(during.status, 'checking');
+  assert.deepEqual(during.dna, {
+    from_score: 50, done: 0, failed: 0, waiting: 2, running: true,
+  });
+  await f.qualificationJobs.drain(1);
+  const after = await reach(f, (r) => r.status === 'finished');
+  assert.deepEqual(dnaLeads(f.db), ids.slice(1));
+  assert.deepEqual(f.dnaCalls, ['codex', 'codex']);
+  // Reading the website again does not undo the check that has just used it.
+  assert.ok(f.db.prepare("SELECT count(*) FROM dna_sources WHERE kind='website'").pluck().get());
+  assert.equal(
+    f.db.prepare('SELECT count(*) FROM leads WHERE qualified_revision=revision').pluck().get(), 3,
+  );
+  // DNA work never counts as qualification.
+  assert.equal(after.checked, 3);
+  assert.equal(after.qualified + after.needs_review, 3);
+  assert.deepEqual(after.dna, {
+    from_score: 50, done: 2, failed: 0, waiting: 0, running: false,
+  });
+  const { job } = (await f.admin.get('/api/projects/1/qualification-jobs/current').expect(200)).body;
+  assert.equal(job.task, 'qualification');
+  assert.equal(
+    f.db.prepare("SELECT count(*) FROM audit_events WHERE action='dna_job.finished'").pluck().get(), 1,
+  );
+});
+
+test('without the setting a run makes no DNA checks', async (t) => {
+  const f = await setup(t);
+  f.file('one', [line(1)]);
+  await f.run(await f.save({ total: 1 }));
+  const run = await reach(f, (r) => r.status === 'finished', true);
+  assert.equal(run.dna, undefined);
+  assert.deepEqual(dnaLeads(f.db), []);
+});
+
+test('a company whose DNA keeps failing is counted once and the run still ends', async (t) => {
+  const f = await setup(t);
+  f.file('one', [line(1)]);
+  f.breakDna(true);
+  await f.run(await f.save({ total: 1, dna: { from_score: 0 } }));
+  const run = await reach(f, (r) => r.status === 'finished', true);
+  assert.equal(run.dna!.failed, 1);
+  assert.equal(run.failed, 0);
+  assert.equal(f.dnaCalls.length, 3);
+});
+
+test('DNA checks left at the stop time wait for the next run, and a training edit does not end them', async (t) => {
+  const f = await setup(t);
+  f.file('one', [line(1), line(2)]);
+  const schedule = { kind: 'now' as const, stop_time: '23:00' };
+  const id = await f.save({ total: 2, schedule, dna: { from_score: 50 }, afterwards: [1] });
+  await f.run(id);
+  await scored(f, [90, 90]);
+  assert.equal((await reach(f, (r) => r.dna!.running)).dna!.waiting, 2);
+  f.advance(24 * 3600_000);
+  await reach(f, (r) => r.status === 'stopped');
+  assert.deepEqual(dnaLeads(f.db), []);
+  // Their checks are done, so the people they are for still get them.
+  assert.deepEqual(
+    f.db.prepare('SELECT assigned_to FROM leads').pluck().all(), [1, 1],
+  );
+  await f.run(id);
+  await reach(f, (r) => r.dna!.running);
+  f.db.exec('UPDATE projects SET revision=revision+1 WHERE id=1');
+  await f.qualificationJobs.drain(1);
+  assert.equal(dnaLeads(f.db).length, 2);
 });

@@ -36,6 +36,7 @@ export function installBulkImportSchema(db: DB) {
       [
         'bulk_run_id INTEGER',
         'workers_json TEXT',
+        "task TEXT NOT NULL DEFAULT 'qualification'",
         "worker_failures TEXT NOT NULL DEFAULT '{}'",
         "worker_retry TEXT NOT NULL DEFAULT '{}'",
       ],
