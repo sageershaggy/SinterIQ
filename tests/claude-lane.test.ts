@@ -95,7 +95,7 @@ test('a connected computer checks companies beside agy and Codex, each company o
   let running = 0, most = 0;
   const f = await lane(t, 12, async () => {
     most = Math.max(most, ++running);
-    await pause(30);
+    await pause(200);
     running--;
   });
   await f.qualificationJobs.drain(1);
@@ -360,7 +360,7 @@ test('the slot count is bounded, and an unanswered question keeps the last one',
   const origin = await healthBridge(t, () => ({ slots }));
   const route: BridgeRoute = { origin, token: 'a'.repeat(64), engine: 'agy' };
   assert.equal(bridgeSlots(route), 1);
-  for (const [reported, used] of [[3, 3], [99, 4], [0, 1], ['3', 1], [2.5, 1], [2, 2]]) {
+  for (const [reported, used] of [[3, 3], [99, 8], [0, 1], ['3', 1], [2.5, 1], [2, 2]]) {
     slots = reported;
     await learnBridgeSlots(route);
     assert.equal(bridgeSlots(route), used, String(reported));
@@ -369,7 +369,7 @@ test('the slot count is bounded, and an unanswered question keeps the last one',
   assert.equal(bridgeSlots(route), 2);
   Object.assign(process.env, { AGY_BRIDGE_URL: origin, AGY_BRIDGE_TOKEN: route.token });
   t.after(() => { delete process.env.AGY_BRIDGE_URL; delete process.env.AGY_BRIDGE_TOKEN; });
-  assert.equal(allBridgeSlots(), 5, 'four checks may still be running on it, and one on Codex');
+  assert.equal(allBridgeSlots(), 9, 'eight checks may still be running on it, and one on Codex');
 });
 
 test('one agy failure ends agy for the job while its other checks finish', async (t) => {
@@ -547,9 +547,10 @@ test('a job that cannot use Claude does not ask the containers', async (t) => {
   const worker = workerDir(t);
   let asked = 0;
   containers(worker, await healthBridge(t, () => ({ slots: ++asked && 0 })));
-  const f = await lane(t, 2, () => {});
-  f.db.prepare('UPDATE qualification_jobs SET total=1').run();
-  await f.qualificationJobs.drain(1);
+  // One address for both bridges: the job checks one company at a time.
+  const f = await lane(t, 2, () => {}, 40, { CODEX_BRIDGE_URL: 'http://127.0.0.1:9' });
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0, skipped: 0 });
   assert.equal(asked, 0);
 });
 

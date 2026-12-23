@@ -130,11 +130,11 @@ test(
 test('Compose caps resources and rotates bridge logs', checkout, async () => {
   const compose = await readFile('deploy/agy/docker-compose.yml', 'utf8');
   const service = compose.replaceAll('\r\n', '\n').split('  imt-agy:\n')[1].split(/^\S/m)[0];
-  assert.match(service, /^    mem_limit: 1536m$/m);
-  assert.match(service, /^    memswap_limit: 1536m$/m);
-  assert.match(service, /^    cpus: '1\.0'$/m);
-  assert.match(service, /^    pids_limit: 256$/m);
-  assert.match(service, /^      JOB_SLOTS: \$\{JOB_SLOTS:-3\}$/m);
+  assert.match(service, /^    mem_limit: 2560m$/m);
+  assert.match(service, /^    memswap_limit: 2560m$/m);
+  assert.match(service, /^    cpus: '2\.0'$/m);
+  assert.match(service, /^    pids_limit: 512$/m);
+  assert.match(service, /^      JOB_SLOTS: \$\{JOB_SLOTS:-6\}$/m);
   const codex = await readFile('deploy/codex/docker-compose.yml', 'utf8');
   assert.match(codex, /^      JOB_SLOTS: \$\{JOB_SLOTS:-2\}\r?$/m);
   assert.match(

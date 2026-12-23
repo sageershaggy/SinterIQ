@@ -2,7 +2,7 @@ import { bridgeRequest } from './agy-http';
 import { agyBridge, claudeBridge, claudeContainers, claudeHelper, codexBridge, ownComputer, type BridgeRoute } from './funding';
 
 /** The most jobs one bridge may run at once (JOB_SLOTS in services/agy-bridge). */
-export const maxBridgeSlots = 4;
+export const maxBridgeSlots = 8;
 
 /** What each bridge last reported, by address, so another bridge never inherits a count. */
 const known = new Map<string, number>();

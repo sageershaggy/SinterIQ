@@ -71,7 +71,7 @@ interface Job {
 }
 
 /** Each CLI run needs about 235 MB. deploy/agy and deploy/codex size the containers for this. */
-const maxSlots = 4;
+const maxSlots = 8;
 /** How long a home folder may stay uncleaned under constant load. */
 const drainAfterMs = 10 * 60_000;
 

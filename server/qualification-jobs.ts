@@ -959,7 +959,8 @@ export function createQualificationJobs(deps: {
     const job = runningJob(projectId);
     if (!job) return 'idle';
     // Only a job that shares its work ever sets these, and only Claude can still help it.
-    if (job.codex_since && job.codex_unavailable && !claudeSlotsReady()) {
+    const last = !!job.codex_since && !!job.codex_unavailable;
+    if (last && !claudeSlotsReady()) {
       await learnClaudeSlots();
       if (!db.open) return 'finished';
     }
@@ -976,7 +977,7 @@ export function createQualificationJobs(deps: {
     const parallel =
       job.total > 1 && agy && codex && agy.origin !== codex.origin &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
-    if (parallel && !claudeSlotsReady()) {
+    if (parallel && !last && !claudeSlotsReady()) {
       await learnClaudeSlots();
       if (!db.open) return 'finished';
     }
@@ -1053,12 +1054,18 @@ export function createQualificationJobs(deps: {
       const timer = setTimeout(resume, ms).unref();
       resting.add(resume);
     });
+    // Many workers start or wake together, and claiming is synchronous. One claims at a time, with
+    // people's requests served in between.
+    let line = Promise.resolve();
+    const turn = () => (line = line.then(() => new Promise<void>((resolve) => { setImmediate(resolve); })));
     let others = workers.length;
     const work = async (worker: Worker) => {
       try {
         // A busy slot clears in seconds. In a shared job the other workers may run for days, so
         // this one waits here instead of sitting out until they finish.
-        while ((await run(worker)) === 'wait') {
+        for (;;) {
+          if (parallel) await turn();
+          if (stopping || !db.open || (await run(worker)) !== 'wait') return;
           if (!parallel) {
             wait = true;
             return;
@@ -1085,6 +1092,8 @@ export function createQualificationJobs(deps: {
           claudeTaken.add(slot);
           let step;
           try {
+            await turn();
+            if (stopping || !db.open) return;
             step = await run('claude', key);
           } finally {
             claudeTaken.delete(slot);
