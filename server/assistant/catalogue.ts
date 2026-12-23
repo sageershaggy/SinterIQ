@@ -115,6 +115,8 @@ export const catalogue: readonly Entry[] = [
     ['GET', lead + '/dna', all, 'project', 'never', 'read'],
     ['POST', lead + '/dna/capture', research, 'assigned', 'never', 'write'],
     ['GET', lead + '/dna/changes', all, 'project', 'send', 'read'],
+    ['GET', lead + '/dna/logo', all, 'project', 'never', 'read'],
+    ['DELETE', lead + '/dna/logo', research, 'assigned', 'never', 'delete'],
     ['POST', lead + '/dna/refresh', research, 'project', 'never', 'paid'],
     ['GET', lead + '/dna/sources', all, 'project', 'never', 'read'],
     ['GET', lead + '/image', all, 'project', 'never', 'read'],

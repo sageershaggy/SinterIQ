@@ -880,6 +880,7 @@ const salesAccess = methods([
   'GET,PATCH /leads/:leadId/deal-fields',
   'GET /leads/:leadId/dna',
   'GET /leads/:leadId/dna/changes',
+  'GET /leads/:leadId/dna/logo',
   'GET /leads/:leadId/dna/sources',
   'GET /leads/:leadId/handoff',
   'GET /leads/:leadId/image',
@@ -1011,6 +1012,7 @@ const bdaDenied = methods([
   'PATCH /leads/:leadId/deal-fields',
   'POST /leads/:leadId/dna',
   'POST /leads/:leadId/dna/capture',
+  'DELETE /leads/:leadId/dna/logo',
   'POST /leads/:leadId/handoff',
   'PUT /leads/:leadId/lane-channel',
   'PATCH /leads/:leadId/sales-next-step',
@@ -1049,6 +1051,7 @@ const viewDenied = methods([
 // Probes for missing child records, disabled integrations, workflow prerequisites
 // and invalid input have one specific expected error. New routes default to success.
 const missingRecord = methods([
+  'DELETE,GET /leads/:leadId/dna/logo',
   'GET /assistant/turns/:clientTurnId',
   'GET /lead-library/jobs/:id',
   'POST /lead-library/jobs/:id/cancel',

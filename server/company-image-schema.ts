@@ -10,6 +10,9 @@ export function installCompanyImageSchema(db: DB) {
  created_by TEXT NOT NULL, created_at TEXT NOT NULL,superseded_at TEXT);
  CREATE INDEX IF NOT EXISTS company_images_lead ON company_images(project_id,lead_id,id DESC);
  CREATE UNIQUE INDEX IF NOT EXISTS company_images_file ON company_images(file_id);`);
+  // Which logo the image shows. Kept out of facts_json, so images made before logos stay valid.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('company_images') WHERE name='company_logo'").get())
+    db.exec("ALTER TABLE company_images ADD COLUMN company_logo TEXT NOT NULL DEFAULT ''");
   db.prepare("INSERT OR IGNORE INTO settings(key,value) VALUES('image_template_map',?)").run(
     JSON.stringify({
       partner: 'grid',

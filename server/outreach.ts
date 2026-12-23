@@ -774,6 +774,17 @@ export function createOutreach(
             mailbox.brand_id !== mailboxBrandId
           )
             throw new HttpError(409, 'Mailbox changed before delivery.');
+          // A wrong logo may have been removed from the company image in the meantime.
+          for (const file of options.files || [])
+            if (
+              db
+                .prepare(
+                  `SELECT 1 FROM email_files f WHERE f.project_id=? AND f.id=? AND f.generated=1 AND NOT EXISTS (
+                    SELECT 1 FROM company_images i WHERE i.project_id=f.project_id AND i.file_id=f.id AND i.superseded_at IS NULL)`,
+                )
+                .get(options.projectId, file.fileId)
+            )
+              throw new HttpError(409, 'That image is outdated or was made for another company.');
         },
       });
     } catch (error) {

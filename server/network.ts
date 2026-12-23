@@ -61,6 +61,8 @@ type RequestOptions = {
    */
   connectTimeout?: number;
   maxBytes?: number;
+  /** latin1 keeps every byte, for images. */
+  encoding?: 'utf8' | 'latin1';
   /** False for a request carrying credentials: a redirect must never receive them. */
   followRedirects?: boolean;
   /** Applied before DNS for the initial request and every redirect. */
@@ -210,7 +212,7 @@ async function performPublicRequest(
     status,
     type,
     location: res.headers.location,
-    text: Buffer.concat(chunks).toString('utf8'),
+    text: Buffer.concat(chunks).toString(options.encoding ?? 'utf8'),
   };
   if (response.status >= 300 && response.status < 400) {
     markRedirect(response.status);

@@ -83,7 +83,7 @@ export function dnaFacts(db: DB, lead: Lead, clean: (value: string) => string): 
       AND s.id=json_extract(e.value,'$.source_id')
     WHERE r.project_id=? AND r.lead_id=? AND r.id=(
       SELECT MAX(id) FROM dna_runs WHERE project_id=r.project_id AND lead_id=r.lead_id)
-      AND a.found=1 AND s.kind='website' AND s.superseded_at IS NULL
+      AND a.found=1 AND a.question_key<>'tone' AND s.kind='website' AND s.superseded_at IS NULL
     ORDER BY a.id, e.key LIMIT 24`,
     )
     .all(lead.project_id, lead.id) as { id: number; text: string; quote: string }[];

@@ -119,7 +119,7 @@ export function verifiedFactsForLead(db: DB, project: Project, lead: Lead): stri
     .get(project.id, lead.id) as { id: number } | undefined;
   if (latestDnaRun) {
     const answers = db
-      .prepare('SELECT answer FROM dna_answers WHERE run_id=? AND found=1')
+      .prepare("SELECT answer FROM dna_answers WHERE run_id=? AND found=1 AND question_key<>'tone'")
       .all(latestDnaRun.id) as Array<{ answer: string }>;
     for (const a of answers) {
       if (a.answer) facts.push(a.answer);
