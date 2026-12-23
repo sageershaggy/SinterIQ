@@ -184,7 +184,7 @@ test('hostile pages, styles and images stay fast', async () => {
   const fill = (text: string, size = 2 * mb) => text.repeat(Math.ceil(size / text.length));
   const pages = [
     fill('<div>') , fill('<a "'), fill('<a x="'), fill('<!--'), fill('<'), fill('<svg>'), fill('<style>'), fill('<div class=logo>') ,
-    fill('</b><i>'), fill('<header><a href="/"><img class="logo" src="x">'),
+    fill('</b><i>'), '<svg>' + fill('<title', 99_000) + '</svg>', fill('<header><a href="/"><img class="logo" src="x">'),
     '<style>' + fill('/*', mb), '<style>' + fill('a{', mb), '<style>' + fill('a{}', mb), '<style>' + fill('a{b:c}', mb), '<style>' + fill('a{color:rgb(', mb), '<style>' + fill('var(--a,(', mb),
     '<style>' + fill('a{--b:var(--b) var(--b) var(--b);color:var(--b)}', mb), '<style>' + fill('@media (', mb),
     `<style>${Array.from({ length: 40_000 }, (_, i) => `a{color:#${(i * 419).toString(16).padStart(6, '0')}}`).join('')}</style>`,
@@ -195,7 +195,9 @@ test('hostile pages, styles and images stay fast', async () => {
     assert.ok(performance.now() - start < 4000, page.slice(0, 40) + ' took ' + Math.round(performance.now() - start));
   }
   for (const body of [fill('<g ', 250_000), fill('<g a="', 250_000), fill('<!--', 250_000), fill('<x>', 250_000), fill('<text>&', 250_000),
-    '<style>' + fill('a:url(', 250_000)]) {
+    '<style>' + fill('a:url(', 250_000),
+    '<mask id="m">' + fill('<path d="M0 0h99v99"/>', 80_000) + '</mask>' + fill('<g mask="url(#m)"><path d="M0 0h99v99"/></g>', 80_000),
+    '<clipPath id="m">' + fill('<path d="M0 0h99v99"/>', 9_000) + '</clipPath>' + fill('<path clip-path="url(#m)" d="M0 0h99v99"/>', 1_800)]) {
     const start = performance.now();
     await renderLogo(Buffer.from(`<svg width="99" height="99">${body}</svg>`));
     assert.ok(performance.now() - start < 4000, body.slice(0, 20));
@@ -252,6 +254,10 @@ test('renderLogo sanitizes hostile SVG, rejects DOCTYPE/ENTITY, and re-encodes i
 
   // Cut-off and looping JPEG headers.
   for (const hex of ['ffd8ff', 'ffd8ffe00000ffe00000', 'ffd8ffc0ffff08'])
+    assert.equal(await renderLogo(Buffer.from(hex, 'hex')), null);
+  // A second frame, or fill bytes, must not hide the real size from the check.
+  const frame = (side: string) => 'ffc0000b08' + side + side + '01011100';
+  for (const hex of ['ffd8' + frame('0040') + frame('ffff') + 'ffda0008010100003f00', 'ffd8ffff' + frame('ffff').slice(2) + 'ffda0008010100003f00'])
     assert.equal(await renderLogo(Buffer.from(hex, 'hex')), null);
   // Oversized GIF header refused before decoding.
   const oversizedGif = Buffer.from('4749463839618813200000000000003b', 'hex');

@@ -1,6 +1,5 @@
 import { resolve } from 'node:path';
 import { decodeHTML } from 'entities';
-import { imageSize } from './email-files';
 import { brandColours } from './brand-colours';
 
 const maxRaster = 1024 * 1024;
@@ -23,6 +22,34 @@ function rasterKind(bytes: Buffer) {
   return '';
 }
 
+/** The one frame size of a JPEG, read the way decoders do. Null for anything unusual, such as two frames. */
+function jpegSize(bytes: Buffer) {
+  let size: { width: number; height: number } | null = null;
+  for (let at = 2; at + 9 < bytes.length; ) {
+    if (bytes[at] !== 0xff) return null;
+    // Any number of fill bytes may come before a marker.
+    while (bytes[at + 1] === 0xff) at++;
+    if (at + 9 >= bytes.length) return null;
+    const marker = bytes[at + 1];
+    const length = bytes.readUInt16BE(at + 2);
+    if (marker === 0xda) return size;
+    if (marker < 0xc0 || (marker >= 0xd0 && marker <= 0xd9) || length < 2) return null;
+    if (marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      if (size) return null;
+      size = { width: bytes.readUInt16BE(at + 7), height: bytes.readUInt16BE(at + 5) };
+    }
+    at += 2 + length;
+  }
+  return null;
+}
+function rasterSize(bytes: Buffer, type: string) {
+  if (type === 'image/jpeg') return jpegSize(bytes);
+  if (type === 'image/gif') return { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) };
+  return bytes.toString('latin1', 12, 16) === 'IHDR'
+    ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+    : null;
+}
+
 // Shapes, text and flat paint only. Everything that can load a file (image, feImage, foreignObject,
 // script) or multiply work when nested (pattern, filter, marker) is left out rather than cleaned.
 const svgTags = new Map(
@@ -36,6 +63,9 @@ const svgTags = new Map(
 const nestedPaint = /clip-path|mask|filter|marker|stroke-dash/;
 const maxUses = 12;
 const maxElements = 5000;
+// Every clip or mask in use draws its shapes again.
+const maxClips = 40;
+const maxClipWork = 20_000;
 
 /** Rebuilds an SVG from allowed tags and attributes. Returns '' when it cannot be trusted. */
 export function cleanSvg(source: string): string {
@@ -44,6 +74,7 @@ export function cleanSvg(source: string): string {
   let elements = 0;
   let uses = 0;
   let clipping = 0;
+  let clips = 0;
   let style = false;
   const open: string[] = [];
   const localUrls = (value: string) =>
@@ -115,6 +146,7 @@ export function cleanSvg(source: string): string {
       else if (/^(?:filter|marker|stroke-dash)/.test(key)) continue;
       else if ((key === 'clip-path' || key === 'mask') && clipping) continue;
       else if (!localUrls(value)) continue;
+      if (key === 'clip-path' || key === 'mask') clips++;
       attributes += ` ${found[1]}="${kept
         .replaceAll('&', '&amp;')
         .replaceAll('<', '&lt;')
@@ -148,6 +180,7 @@ export function cleanSvg(source: string): string {
     if (style) out += css(body);
     else if (name === 'text' || name === 'tspan') out += text(body);
   }
+  if (clips > maxClips || clips * elements * (uses + 1) > maxClipWork) return '';
   return open.length || !out ? '' : out;
 }
 
@@ -162,10 +195,7 @@ export async function renderLogo(bytes: Buffer): Promise<RenderedLogo | null> {
   if (type) {
     let size;
     try {
-      size =
-        type === 'image/gif'
-          ? { width: bytes.readUInt16LE(6), height: bytes.readUInt16LE(8) }
-          : imageSize(bytes, type);
+      size = rasterSize(bytes, type);
     } catch {
       return null; // Cut off or malformed.
     }
