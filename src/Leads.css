@@ -2,8 +2,8 @@
   margin-block: 10px;
   padding: 0 12px;
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
 }
 /* Keep collapsed scorecard controls out of hit testing and geometry queries. */
 .companies-summary:not([open]) > :not(summary) {
@@ -41,7 +41,7 @@
   font-size: 12px;
 }
 .panel.leads-panel {
-  border-radius: 6px;
+  border-radius: 10px;
 }
 .leads-panel .table-toolbar {
   padding: 10px;

@@ -7,9 +7,8 @@
   container: lead-header / inline-size;
   margin-bottom: 16px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
-  box-shadow: var(--shadow-panel);
   overflow: hidden;
 }
 .lead-header-inner {

@@ -5,10 +5,9 @@
   flex-direction: column;
   gap: 14px;
   padding: 18px 20px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
   margin-bottom: 16px;
 }
 

@@ -23,9 +23,8 @@
 
 .sc-cell {
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
-  box-shadow: var(--shadow-panel);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -265,9 +264,6 @@
   flex-wrap: wrap;
   padding: 10px 14px;
   margin-bottom: 16px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface);
   font-size: 13px;
   color: var(--ink);
   font-variant-numeric: tabular-nums;

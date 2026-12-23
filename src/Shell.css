@@ -395,7 +395,7 @@
 
 /* Clean topbar */
 .app-shell .topbar {
-  background: var(--panel);
+  background: var(--ground);
   border-bottom: 1px solid var(--line);
   gap: 12px;
 }
@@ -433,18 +433,28 @@
   text-overflow: ellipsis;
   overflow: hidden;
 }
+/* Name the product and the page in full; a long project name gives way first. */
+.app-shell .breadcrumb {
+  flex: 1 0 auto;
+  max-width: 34%;
+}
+.app-shell .breadcrumb > span,
 .app-shell .breadcrumb .icon-button {
   flex-shrink: 0;
 }
+.app-shell .breadcrumb > button:not(.mobile-menu, .desktop-nav-toggle) {
+  flex-shrink: 9;
+}
 .app-shell .global-search {
   min-height: var(--ui-control);
-  flex: 1 1 290px;
+  flex: 1 1 200px;
   max-width: 420px;
-  min-width: 32px;
+  min-width: 140px;
   margin: 0;
   padding: 4px 9px;
   border-radius: 5px;
-  background: var(--panel-2);
+  border-color: var(--line);
+  background: var(--panel);
 }
 .global-search > svg {
   flex: none;
@@ -526,6 +536,7 @@
   /* A phone shows search as an icon, so the buttons beside it stay on screen. */
   .app-shell .global-search {
     flex: 0 0 36px;
+    min-width: 36px;
     justify-content: center;
     padding-inline: 6px;
   }

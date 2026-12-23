@@ -57,6 +57,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.guided-queues {
+  border-color: transparent;
+  border-radius: 10px;
+}
 .guide-layout > section + section {
   border-top: 4px solid var(--guide-top-border);
 }

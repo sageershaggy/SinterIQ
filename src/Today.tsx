@@ -401,11 +401,13 @@ export default function Today({
         }
       />
 
-      <ScorecardTodayLine projectId={project.id} />
-      <AuditWeek />
       {!project.archived_at && (
         <NextAction projectId={project.id} record={{ type: 'page', view: 'today' }} refreshKey={refresh} />
       )}
+      <div className="today-week">
+        <ScorecardTodayLine projectId={project.id} />
+        <AuditWeek />
+      </div>
       {error && <Alert>{error}</Alert>}
 
       {loading && !data ? (
@@ -557,7 +559,8 @@ function ManagerView({
             href={stageLink(stage)}
             className={
               'today-strip-btn' +
-              (stage === 'NEW' && data.no_person.total > 0 ? ' is-needs-you' : '')
+              (stage === 'NEW' && data.no_person.total > 0 ? ' is-needs-you' : '') +
+              (data.strip[stage] ? '' : ' is-zero')
             }
           >
             <b>{data.strip[stage] ?? 0}</b>

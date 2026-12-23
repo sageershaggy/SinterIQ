@@ -129,10 +129,9 @@
 }
 
 .sales-list-panel {
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: var(--r-panel);
   background: var(--panel);
-  box-shadow: var(--shadow-panel);
   overflow: hidden;
 }
 

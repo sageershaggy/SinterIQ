@@ -5,16 +5,16 @@
   align-items: center;
   gap: 10px 12px;
   padding: 13px 16px;
-  border: 1px solid #ece4ce;
+  border: 1px solid var(--line);
   border-radius: 9px;
-  background: #f7f3e8;
-  color: #5f5334;
+  background: var(--panel-2);
+  color: var(--ink-2);
   font-size: 13px;
   line-height: 1.45;
 }
 .gate-lock > svg {
   flex: none;
-  color: #7b6f4c;
+  color: var(--muted);
 }
 .gate-lock-text {
   flex: 1 1 180px;
