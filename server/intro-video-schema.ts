@@ -7,7 +7,8 @@ export function installIntroVideoSchema(db: DB) {
       facts_json TEXT NOT NULL DEFAULT '[]', reply TEXT NOT NULL DEFAULT '',
       person TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
       website TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', also TEXT NOT NULL DEFAULT '',
-      meeting_uae TEXT NOT NULL DEFAULT '', meeting_other TEXT NOT NULL DEFAULT '', logo_png BLOB
+      meeting_uae TEXT NOT NULL DEFAULT '', meeting_other TEXT NOT NULL DEFAULT '', logo_png BLOB,
+      say TEXT NOT NULL DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS intro_videos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,

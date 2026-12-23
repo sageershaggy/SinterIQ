@@ -9,6 +9,13 @@ import { HttpError, positiveId } from './validation';
 
 export const pngUri = (data: Buffer) => 'data:image/png;base64,' + data.toString('base64');
 const line = z.string().trim().min(1).max(200);
+function sayLines(text: string) {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const pairs = lines.map((l) => /^([\p{L}\p{N}][\p{L}\p{N} .'-]{0,39}?)\s*=\s*(\S.{0,59})$/u.exec(l));
+  return lines.length <= 20 && pairs.every((p) => p) ? pairs.map((p) => [p![1], p![2]] as const) : null;
+}
+/** Written name to spoken name, for the narrator. */
+export const pronunciations = (text: string) => Object.fromEntries(sayLines(text) ?? []);
 const details = z.strictObject({
   facts: z.array(line).min(1).max(3),
   reply: line,
@@ -17,6 +24,13 @@ const details = z.strictObject({
   website: line.regex(/^(?:https?:\/\/)?[\w.-]+\.[a-z]{2,}(?:\/[^\s]*)?$/i),
   email: z.string().trim().email().max(254),
   also: z.string().trim().max(240).default(''),
+  /** How to say names, one per line: Shahmin = Shah-meen. */
+  say: z
+    .string()
+    .trim()
+    .max(1000)
+    .default('')
+    .refine((text) => sayLines(text) !== null, 'Write one name per line, like Name = Nay-m. Up to 20.'),
   meeting_uae: line.default("We're based in the UAE and happy to meet you in person."),
   meeting_other: line.default('We can meet on a video call in your business hours.'),
   logo: z.string().nullable().optional(),
@@ -47,6 +61,7 @@ function readSender(db: DB, id: number) {
     website: row?.website ?? '',
     email: row?.email ?? '',
     also: row?.also ?? '',
+    say: row?.say ?? '',
     meeting_uae: row?.meeting_uae ?? '',
     meeting_other: row?.meeting_other ?? '',
     logo: row?.logo_png ? pngUri(row.logo_png) : '',
@@ -97,7 +112,7 @@ export function installVideoSender(app: Express, db: DB) {
           ? decodeLogo(input.logo)
           : null;
     db.prepare(
-      'INSERT OR REPLACE INTO video_sender(project_id,facts_json,reply,person,title,website,email,also,meeting_uae,meeting_other,logo_png) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      'INSERT OR REPLACE INTO video_sender(project_id,facts_json,reply,person,title,website,email,also,say,meeting_uae,meeting_other,logo_png) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
     ).run(
       project.id,
       JSON.stringify(input.facts),
@@ -107,6 +122,7 @@ export function installVideoSender(app: Express, db: DB) {
       input.website,
       input.email,
       input.also,
+      input.say,
       input.meeting_uae,
       input.meeting_other,
       logo,

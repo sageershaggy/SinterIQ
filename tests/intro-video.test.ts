@@ -63,6 +63,7 @@ const sender = {
   email: 'alex@example.com',
   reply,
   also: 'Service design',
+  say: 'Shahmin = Shah-meen',
   logo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
 };
 const demo = (block: object) => ({ kind: 'demo', shots: [{ layout: '1', blocks: [block] }] });
@@ -347,6 +348,7 @@ test('setup, permissions, current DNA, script repair and person edits', async (t
   process.env.IMT_VIDEO_URL = url;
   await admin('post', root, { service }).expect(409, { error: 'Fill in the sender details first' });
   await admin('put', settings, { ...sender, logo: sender.logo.slice(0, -8) }).expect(400);
+  await admin('put', settings, { ...sender, say: 'no pair' }).expect(400);
   await admin('put', settings, sender).expect(200);
   await admin('post', root, { service }).expect(409, { error: 'Run Company DNA first' });
   dna();
@@ -442,6 +444,7 @@ test('approve, remote 409 repair and busy retry, private streaming and email pre
   assert.equal(jobs.length, 4);
   assert.equal(jobs[0].sender.meeting, meeting);
   assert.equal(jobs[0].script.scenes[4].sentences.length, 4);
+  assert.deepEqual(jobs[0].script.say, { Shahmin: 'Shah-meen' });
   assert.match(JSON.stringify(ai[2].input), /last_plan.*caption does not fit/);
   assert.doesNotMatch(JSON.stringify(ai), /data:image|alex@/);
   await admin('get', item + '/file')

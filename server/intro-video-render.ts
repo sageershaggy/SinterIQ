@@ -72,7 +72,7 @@ export function cleanInterruptedFiles(db: DB) {
 }
 
 export interface RenderInput {
-  script: { scenes: { name: string; sentences: string[] }[] };
+  script: { scenes: { name: string; sentences: string[] }[]; say?: Record<string, string> };
   storyboard: Storyboard;
   look: ReturnType<typeof videoLook>;
   company: { name: string; logo?: string; logo_light: boolean };

@@ -7,7 +7,7 @@ import { providerPrivacy, providerScreen } from './email-projection';
 import { storyboardPrompt } from './storyboard-prompt';
 import { checkVideoAccess } from './video';
 import { activeVideoRules } from './video-rules';
-import { videoSender, pngUri } from './intro-video-sender';
+import { videoSender, pngUri, pronunciations } from './intro-video-sender';
 import {
   checkPlan,
   renderMovie,
@@ -98,7 +98,7 @@ export function createVideoWorker(options: VideoAI) {
         logo_light: !!logo?.light,
         ...(logo ? { logo: pngUri(logo.png) } : {}),
       };
-      const { title, person, ...details } = videoSender(db, p, lead.country);
+      const { title, person, say, ...details } = videoSender(db, p, lead.country);
       const sender = { ...details, person: person + ', ' + title };
       const system = storyboardPrompt + '\n\nVideo rules\n\n' + activeVideoRules(db, p).body;
       const call = videoWriter(options, lead, user.name, true);
@@ -134,7 +134,7 @@ export function createVideoWorker(options: VideoAI) {
                 if (block.type === 'quote' && !input.facts.some((f) => f.quote === block.text))
                   problems.push('Copy the exact quote from a fact or omit the quote block.');
         if (problems.length) continue;
-        const job = { script, company, sender, look, storyboard: board };
+        const job = { script: { ...script, say: pronunciations(say) }, company, sender, look, storyboard: board };
         problem = 'The video service could not check the plan. Try again.';
         problems = await checkPlan(job, active);
         active();
