@@ -115,8 +115,12 @@ async function openPinned(url: URL, options: RequestOptions): Promise<http.Incom
           ...options.headers,
         },
         // Pin the already-validated address for this connection. TLS still verifies the original hostname.
+        // Answer later, as real DNS does: an address with no route (IPv6 here) fails at once, and the
+        // error would otherwise fire before the request listens for it and stop the whole server.
         lookup: ((_host: string, opts: { all?: boolean }, cb: Function) =>
-          opts.all ? cb(null, [address]) : cb(null, address.address, address.family)) as never,
+          setImmediate(() =>
+            opts.all ? cb(null, [address]) : cb(null, address.address, address.family),
+          )) as never,
         signal: signal ? AbortSignal.any([timerSignal, signal]) : timerSignal,
       },
       resolve,

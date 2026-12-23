@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
 import http from 'node:http';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { text } from 'node:stream/consumers';
 import { publicStream } from '../server/network';
 
@@ -68,4 +68,20 @@ test('publicStream pins DNS, passes headers, streams before EOF and never follow
   await assert.rejects(publicStream(base, { deadline: Date.now() - 1 }), /deadline/);
   t.mock.method(dns, 'lookup', async () => [{ address: '127.0.0.1', family: 4 }]);
   await assert.rejects(publicStream(base), /private/);
+});
+
+test('an address that fails at once is an ordinary error, not a crash', async (t) => {
+  t.mock.method(dns, 'lookup', async () => [{ address: '2a02:4780:84::32', family: 6 }]);
+  let returned = false;
+  t.mock.method(http, 'request', (_url: URL, options: http.RequestOptions) => {
+    const request = Object.assign(new EventEmitter(), { end() {} });
+    // With no route the error comes as soon as the address does. Unheard, it would be thrown.
+    options.lookup!('public.example', {}, () => {
+      request.emit('error', Object.assign(new Error('no route'), { code: 'ENETUNREACH' }));
+    });
+    returned = true;
+    return request;
+  });
+  await assert.rejects(publicStream('http://public.example/'), { code: 'ENETUNREACH' });
+  assert.ok(returned);
 });
