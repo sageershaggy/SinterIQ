@@ -1153,6 +1153,19 @@ export const pageHelp = {
     ],
     guide: guide('Bulk AI qualification guard rails', 'bulk-ai-qualification-guard-rails'),
   },
+  'settings:bulk-import': {
+    title: 'Bulk import',
+    short: 'Bring companies in from the library and check them in one run.',
+    what: 'Managers can save a search and run it now or on a schedule. IMT skips companies already in the workspace. Each project runs one import at a time.',
+    how: [
+      'Choose New bulk import, name it and pick a project, services and countries.',
+      'Set the total and split. Check the preview for any shortfall before you save.',
+      'Choose workers, a start time and who gets the companies afterwards.',
+      'Use Save and start to run now, or Save for a schedule. Run now adds a run without changing the schedule.',
+      'Pause, resume or stop a run at the top. History shows what was missing and why.',
+    ],
+    guide: guide('Bulk import', 'bulk-import'),
+  },
   'settings:audit': {
     title: 'Audit history & request history',
     short: 'Filter workspace audit events, sign-in records, and export Audit history CSV.',

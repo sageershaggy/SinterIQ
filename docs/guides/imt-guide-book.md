@@ -148,7 +148,7 @@ Open **Workspace → Settings** to view settings in a left-hand menu of grouped 
   - **Workspace:** **Company profile** (with **Open setup guide** outside **View as**), **Company theme**, **Projects**, **Team**, **Team guide book**
   - **Sales process:** **CRM fields and pipeline**, **Qualification**, **Contact rhythm**, **Company DNA**, **Lists**, **Working hours**, **Targets**, **Weekly audits**, **Alerts**
   - **Email and outreach:** **Mailboxes**, **Brands**, **System email**, **Video replies**, **WhatsApp**, **Website status**
-  - **AI:** **AI provider** (with **Models by task**), **Assistant**, **Assistant quality**, **AI cost**, **Jev**
+  - **AI:** **AI provider** (with **Models by task**), **Assistant**, **Assistant quality**, **AI service log**, **AI workers**, **Bulk import**, **AI cost**, **Jev**
   - **Lead sources:** **Google Places**, **Hybrid discovery**, **Upwork**, **Chrome extension**
   - **Integrations:** **Calendar**, **Slack**
   - **Security and audit:** **Sign-up domains**, **Audit history**, **Request history**
@@ -491,6 +491,14 @@ Managers configure the workspace in **Settings**:
 Use this page when AI work on the in-house **agy** and **Codex** services is slow or failing. Projects that use their own API key don't appear here. It lists each request with the service used (**agy** or **Codex**), the time taken and the result, and totals the failures and timeouts. Open a time to see where it was spent. The log starts on 22 December 2026 and never shows company details or prompts.
 
 In a bulk qualification job on these services, IMT tries agy first. Once agy fails on a company and Codex completes it, the rest of that job goes straight to Codex. The next job tries agy first again.
+
+#### Bulk import
+
+Managers outside **View as** can open **Settings → AI → Bulk import** and choose **New bulk import**. Name the import and choose a project, services and countries from the library. Split up to 20,000 companies evenly or set whole percentages for up to 40 service and country pairs. The preview gives an upper limit. IMT skips duplicates and keeps your filters even if the library runs short.
+
+Choose workers and a start time in the workspace time zone. Limits and pauses in **AI workers** still apply. At the stop time, unchecked companies wait for the next run of this import. Leave companies unassigned or share them between project members.
+
+Choose **Save and start** to run now or **Save** to schedule it. **Run now** adds a run without changing the schedule. Runs for the same project wait in line. Pause, resume or stop a run at the top of the page. **History** shows how many companies IMT found for each pair and why any were missing.
 
 ### Appearance and project branding
 
