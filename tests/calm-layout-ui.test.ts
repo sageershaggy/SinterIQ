@@ -366,7 +366,7 @@ for (const role of ['admin', 'researcher', 'sales'] as const) {
       };
       if (page === 'companies') {
         const row = byClass('company-main');
-        const facts = byClass('company-facts');
+        const facts = byClass('company-fact-row');
         const headers = DomUtils.getElementsByTagName('th', doc);
         assert.equal(headers.length, role === 'sales' ? 6 : 7);
         assert.equal(

@@ -1283,7 +1283,7 @@ export default function Leads({
                       </Menu>
                     </td>
                   </tr>
-                  <tr className="company-facts">
+                  <tr className="company-fact-row">
                     <td
                       colSpan={
                         (isSales ? 3 : 4) +
