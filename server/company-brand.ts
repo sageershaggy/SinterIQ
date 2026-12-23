@@ -67,15 +67,15 @@ const host = (url: string) => new URL(url).hostname.replace(/^www\./, '');
 
 // Alone, these say nothing about which company it is.
 const commonWord =
-  /^(?:the|al|el|a|an|new|first|best|star|royal|golden|modern|advanced|smart|general|national|international|global|world|united|universal|group|company|emirates|emirati|uae|dubai|abu|dhabi|sharjah|ajman|gulf|arab|arabian|middle|east|eastern|western|oriental|orient|prime|premier|elite|super|digital|tech|design|home|city)$/i;
+  /^(?:the|al|el|a|an|new|first|best|star|royal|golden|modern|advanced|smart|general|national|international|global|world|united|universal|group|company|emirates|emirati|uae|dubai|abu|dhabi|sharjah|ajman|gulf|arab|arabian|middle|east|eastern|western|oriental|orient|prime|premier|elite|super|digital|tech|design|home|city|llc|ltd|limited|inc|incorporated|corp|corporation|co|plc|llp|gmbh|sarl|srl|sas|spa|sa|ag|kg|bv|nv|ab|oy|pty|lda|ltda|bhd|sdn|pte|jsc|spc|saog|saoc|bsc|pvt|private|fze|fzco|fzc|fz|fzllc|dmcc|wll|pjsc|psc|est|establishment|branch|holding|holdings|trading|service|services|solutions|contracting|enterprise|enterprises|industries|industrial|technologies|technology|systems|consulting|consultants|consultancy|business|and|for|of)$/i;
 
 /** The names a company's own files are likely to carry, from its domain and its saved name. */
 function ownNames(pageUrl: string, company: string) {
   const plain = (text: string) => text.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
   const labels = host(pageUrl).split('.').slice(0, -1);
   if (labels.length > 1 && /^(?:com?|gov|org|net|ac|edu)$/.test(labels.at(-1)!)) labels.pop();
-  const first = company.split(/\s+/).find((word) => !commonWord.test(word)) ?? '';
-  const names = [plain(labels.at(-1) ?? ''), plain(company), plain(first)];
+  const first = company.split(/\s+/).map(plain).find((word) => word && !commonWord.test(word)) ?? '';
+  const names = [plain(labels.at(-1) ?? ''), plain(company), first];
   const list = names.filter((name) => name.length >= 3);
   return (text: string) => {
     const found = plain(text);
@@ -110,13 +110,13 @@ function scan(html: string, pageUrl: string, company: string): Page {
     const around = open.slice(-3).map((tag) => words(tag.attrs)).join(' ');
     if (parent?.other || otherCompanies.test(own + ' ' + file)) return;
     const named = ours(own + ' ' + file.split('/').at(-1));
-    const marked = logoWord.test(own + ' ' + file) || /logo(?!ut|n)|wordmark/i.test(around);
-    const hinted = marked || logoWord.test(around);
+    // Only the image itself can say so. A menu corner called the logo or the brand may hold anything.
+    const marked = /logo(?!ut|n)|wordmark/i.test(own + ' ' + file.split('/').at(-1));
+    const hinted = logoWord.test(own + ' ' + file + ' ' + around);
     const link = parent?.link ?? null;
     const home = link !== null && isHome(link, page.base, pageUrl);
     let rank = 0;
     if (home && marked) rank = parent!.header ? 1 : 2;
-    // Bootstrap calls the whole corner of a menu its brand, whatever sits there.
     else if (home && hinted) rank = 3;
     else if (home && (named || (parent!.header && !uiIcon.test(own + ' ' + file)))) rank = 3;
     else if (hinted && named) rank = 4;

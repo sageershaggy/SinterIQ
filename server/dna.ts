@@ -36,6 +36,7 @@ import {
   companyLogo,
   guardedBrandRequest,
   refreshCompanyBrand,
+  startBrandCheck,
   removeCompanyLogo,
 } from './company-brand-store';
 import type { BrandRequest } from './company-brand';
@@ -971,6 +972,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
           .get(project.id, project.active_version) as { snapshot_json: string };
         collectOpts.terms = ruleTerms((JSON.parse(version.snapshot_json) as TrainingSnapshot).rubric.criteria);
       }
+      const brandCheck = startBrandCheck(db, project.id, lead.id);
       const collected = await collectSources(db, project.id, lead.id, collectOpts);
       const offline = deps.fetchWebsite && deps.fetchWebsite !== fetchWebsite;
       const [run] = await Promise.all([
@@ -978,6 +980,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
         refreshCompanyBrand(
           db, project.id, lead.id,
           deps.brandRequest ?? (offline ? async () => null : guardedBrandRequest()),
+          brandCheck,
         ),
       ]);
       // The check may have just found the website, or the company may have been deleted meanwhile.

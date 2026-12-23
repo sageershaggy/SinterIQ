@@ -13,6 +13,7 @@ import {
   mergeCompanyBrands,
   refreshCompanyBrand,
   removeCompanyLogo,
+  startBrandCheck,
 } from '../server/company-brand-store';
 import type { BrandRequest } from '../server/company-brand';
 import { leadEmailEvidence } from '../server/compose';
@@ -270,7 +271,14 @@ test('the check that started last wins, on the newest page of the present websit
   assert.equal(companyLogo(w.db, w.lead()), null);
   releaseLate();
   await late;
-  assert.ok(companyLogo(w.db, w.lead()));
+  const saved = companyLogo(w.db, w.lead())?.sha;
+  assert.ok(saved);
+
+  // One that ran out of time while reading the website wakes up after its retry has finished.
+  const expired = startBrandCheck(w.db, w.projectId, w.leadId);
+  await refreshCompanyBrand(w.db, w.projectId, w.leadId, get('#1d4ed8'));
+  await refreshCompanyBrand(w.db, w.projectId, w.leadId, get('#e63946'), expired);
+  assert.equal(companyLogo(w.db, w.lead())?.sha, saved);
 });
 
 test('an existing workspace gets the tone question once, last, and off when it is full', async (t) => {
