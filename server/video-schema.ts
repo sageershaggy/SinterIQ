@@ -1,6 +1,8 @@
 import type { DB } from './database';
+import { installVideoRulesSchema } from './video-rules';
 
 export function installVideoSchema(db: DB) {
+  installVideoRulesSchema(db);
   db.exec(`
  CREATE TABLE IF NOT EXISTS lead_videos (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -19,6 +21,11 @@ export function installVideoSchema(db: DB) {
  CREATE UNIQUE INDEX IF NOT EXISTS one_current_video ON lead_videos(project_id,lead_id) WHERE superseded_at IS NULL;
  CREATE INDEX IF NOT EXISTS lead_videos_sent ON lead_videos(project_id,sent_at);
  `);
+  const columns = db.prepare("SELECT name FROM pragma_table_info('lead_videos')").pluck().all();
+  if (!columns.includes('rules_id'))
+    db.exec('ALTER TABLE lead_videos ADD COLUMN rules_id INTEGER REFERENCES video_rules(id)');
+  if (!columns.includes('rules_version'))
+    db.exec('ALTER TABLE lead_videos ADD COLUMN rules_version INTEGER');
   const seed = db.prepare('INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)');
   seed.run(
     'video_hosts',

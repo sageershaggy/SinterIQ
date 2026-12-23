@@ -5,6 +5,8 @@ export interface CompanyVideoRecord {
   status: 'SCRIPT' | 'READY' | 'SENT';
   script: { at: string; text: string }[];
   script_source: 'AI' | 'PERSON' | 'TEMPLATE';
+  /** Null for legacy videos, zero for the built-in rules. */
+  rules_version: number | null;
   video_url: string;
   video_host: string;
   updated_at: string;

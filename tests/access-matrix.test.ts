@@ -88,7 +88,7 @@ function requiresManager(method: Method, path: string) {
   }
   if (['/api/lead-library/catalog', '/api/lead-library/jobs/active'].includes(path) && !write)
     return false;
-  if (/^\/api\/(admin|users|mailboxes|lead-library)(\/|$)/.test(path)) return true;
+  if (/^\/api\/(admin|users|mailboxes|lead-library|video-rules)(\/|$)/.test(path)) return true;
   if (/^\/api\/workspace(\/|$)/.test(path)) {
     return (
       write || !['/api/workspace', '/api/workspace/public', '/api/workspace/logo'].includes(path)
@@ -200,6 +200,11 @@ function assertCoverage(routes: Route[]) {
       'DELETE /campaigns/:id/members/:leadId',
     ].map((entry) => entry.replace(' ', ' ' + project)),
     ...sessionControls,
+    'GET /api/video-rules',
+    'GET /api/video-rules/:id',
+    'PUT /api/video-rules',
+    'POST /api/video-rules/:id/restore',
+    'DELETE /api/video-rules',
     restoreAccount,
     ...archivedManagerAllowlist.keys(),
     callback,
@@ -375,6 +380,10 @@ async function fixture(t: TestContext) {
       `INSERT INTO dna_questions(id,project_id,key,question,built_in,position,active,created_by,created_at,updated_at)
       VALUES(?,?,?,?,0,?,0,'Manager',?,?)`,
     ).run(900 + id, id, 'custom_' + id, 'Who buys?', 900 + id, at, at);
+    db.prepare(
+      `INSERT INTO video_rules(id,project_id,version,title,body,source,created_by,created_at)
+       VALUES(?,?,1,'Video','Use plain words.','EDITED','Manager',?)`,
+    ).run(id, id, at);
   }
   async function login(username: string, viewAs?: number) {
     const response = await call('post', '/api/auth/login').send({ username, password }).expect(200);
@@ -484,6 +493,7 @@ function urlFor(route: Route, id: number, caller: Caller) {
   params.taskId = params.commentId = params.viewId = String(owner);
   params.clientTurnId = 'turn-matrix-' + String(owner);
   if (route.path.startsWith('/api/dna-questions/')) params.id = String(900 + id);
+  if (route.path.startsWith('/api/video-rules/')) params.id = String(id);
   if (route.path.startsWith('/api/users/')) params.id = route.key === restoreAccount ? '5' : '4';
   return route.path
     .replace('{*token}', route.path.startsWith('/f/') ? token + '.' + 'b'.repeat(32) : token)
@@ -504,6 +514,7 @@ function probe(
     const query: Record<string, object> = {
       '/nba': { type: 'page', view: 'today' },
       '/api/dna-questions': { project_id: id },
+      '/api/video-rules': { project_id: id },
       '/templates/:id/preview': { lead_id: id },
       '/saved-views': { page: 'companies' },
       '/revenue/deals': { outcome: 'WON', from: '2026-01-01', to: '2026-01-31' },
@@ -600,6 +611,15 @@ function probe(
     },
     'put /api/dna-questions/:id': { question: 'Who are the buyers?' },
     'put /api/dna-questions/order': { ids: [900 + id] },
+    'put /api/video-rules': {
+      project_id: id,
+      base_version: 1,
+      source: 'EDITED',
+      title: name,
+      body: note,
+    },
+    'post /api/video-rules/:id/restore': { base_version: 1 },
+    'delete /api/video-rules': { project_id: id, base_version: 1 },
     'post /api/brands': { name, services: ['Research'], colour: '#113355' },
     'post /api/brands/reorder': { ids: [2, 1] },
     'put /api/brands/:brandId': { name, services: ['Research'], colour: '#113355' },
@@ -946,6 +966,9 @@ const roleFirst = methods([
   'POST /api/dna-questions',
   'DELETE,PUT /api/dna-questions/:id',
   'PUT /api/dna-questions/order',
+  'GET,PUT,DELETE /api/video-rules',
+  'GET /api/video-rules/:id',
+  'POST /api/video-rules/:id/restore',
   'POST /approved-answers',
   'PUT /approved-answers/:id',
   'GET,POST /assignment-rules',
@@ -1038,6 +1061,8 @@ const salesDenied = methods([
   'POST,PUT /leads/:leadId/video/script',
 ]);
 const viewDenied = methods([
+  'GET /api/video-rules',
+  'GET /api/video-rules/:id',
   'GET /api/admin/ai-service-logs',
   'GET /api/admin/audit',
   'GET /api/admin/request-history',
@@ -1205,7 +1230,8 @@ function expected(route: Route, caller: Caller): number[] | undefined {
   // Neither project in this fixture uses agy. View as follows the viewed membership.
   if (key === 'GET /api/agy/quota') return caller.startsWith('Manager') ? [200] : [403];
   const dnaQuestions = path.startsWith('/api/dna-questions');
-  const scoped = path.includes(':projectId') || dnaQuestions;
+  const videoRules = path.startsWith('/api/video-rules');
+  const scoped = path.includes(':projectId') || dnaQuestions || videoRules;
   if (caller.startsWith('View as')) {
     if (
       viewDenied.has(policyKey) ||
@@ -1222,6 +1248,7 @@ function expected(route: Route, caller: Caller): number[] | undefined {
     if (status !== undefined) return [status];
     if (path === project + '/nba' || path.startsWith(project + '/assistant/')) return [409];
     if (dnaQuestions && method !== 'get') return [409];
+    if (videoRules) return [409];
     if (scoped && method !== 'get') return [409];
     if (policyKey === 'GET /sales/calls/:callId/invite.ics') return [409];
   }

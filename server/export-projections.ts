@@ -91,7 +91,8 @@ export const exportedTables: Readonly<Record<string, string>> = {
   lead_status_events:
     'id,project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason',
   lead_videos:
-    'id,project_id,lead_id,brand_id,script_json,script_facts_hash,script_source,video_url,video_host,status,created_by,created_at,updated_at,sent_message_id,sent_at,superseded_at',
+    'id,project_id,lead_id,brand_id,script_json,script_facts_hash,script_source,rules_id,rules_version,video_url,video_host,status,created_by,created_at,updated_at,sent_message_id,sent_at,superseded_at',
+  video_rules: 'id,project_id,version,title,body,source,created_by,created_at',
   leads:
     'id,project_id,name,name_key,website,website_key,country,industry,notes,revision,status,score,confidence,latest_run_id,training_version,qualified_revision,reviewed,outreach_hold,legacy_id,created_at,updated_at,contact_name,contact_role,city,employee_count,contact_email,contact_phone,company_email,company_phone,company_linkedin,address,contact_status,assigned_to,assigned_at,outreach_status,archived_at,archived_reason,archived_by,service_fit,brand_id,brand_fixed_at,list_data,created_by,created_via,campaign_id,lane,channel,intake_channel,intake_detail,came_to_us_at,sales_next_step,sales_next_step_at,utm_source,utm_medium,utm_campaign,utm_content,utm_term',
   mailboxes:
