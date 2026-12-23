@@ -476,7 +476,8 @@ test('a DNA check saves every person published with their own address, once, and
       VALUES(1,?,'website',?,?,?,?,'hash',?)`,
       )
       .run(id, 'https://' + host + path, kind, gzipSync(html), path, f.stamp);
-  // Claire's address is on the home page too, without her name.
+  // Claire's address is on the home page too, without her name, and her name elsewhere without it.
+  page('/about', 'about', team.replace(/<a [^>]*mailto:[^>]*>.*?<\/a>/g, ''));
   page('/', 'home', home + '<a href="mailto:claire.bennett@acmewidgets.co.uk">Write to us</a>');
   // The main contact is on the company already.
   f.db.prepare('UPDATE leads SET contact_name=?,contact_email=? WHERE id=?').run('Mona Reyes', 'mona.reyes@' + host, id);
@@ -516,8 +517,12 @@ test('a DNA check saves every person published with their own address, once, and
     .delete(root + '/' + id + '/contacts/' + peter.id)
     .set(f.auth)
     .expect(200);
+  // Erasing the main contact takes the same person off the list as well.
+  f.db.prepare("UPDATE leads SET contact_email=upper(?) WHERE id=?").run(claire.email, id);
+  await f.admin.delete(root + '/' + id + '/contact').set(f.auth).expect(200);
+  assert.equal(saved().length, 0);
   // Not even after the company gets another name.
   f.db.prepare("UPDATE leads SET name='Acme UK',name_key='acme uk' WHERE id=?").run(id);
   assert.equal(saveSitePeople(f.db, 1, id), 0);
-  assert.equal(saved().length, 1);
+  assert.equal(saved().length, 0);
 });

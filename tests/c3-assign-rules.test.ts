@@ -990,6 +990,9 @@ test('assignment rules: the AND/OR filter decides matching, preview, test, apply
   });
   assert.equal(older.status, 409, older.text);
   assert.match(older.text, /Refresh the page/);
+  assert.equal((await admin.call('put', `${base}/${made.body.id}`, {
+    name: 'Renamed', enabled: true, target_type: 'person', target_account_id: gulf.id,
+  })).status, 409);
   // The plain conditions still apply on top of the filter.
   const narrow = await rule('Narrow', filterOf({ field: 'country', op: 'is_not', values: ['Spain'] }), estate.id, { country: 'France' });
   assert.equal(narrow.status, 201, narrow.text);

@@ -1210,12 +1210,16 @@ export function installCompose(
         return known && known.length > 1 ? swapWords(out, known, '{{' + name + '}}') : out;
       }, value);
     const sender = req.user.name.trim();
-    const senders = [sender, sender.split(/\s+/)[0]].filter((name) => name.length > 2);
-    const nameless = (value: string, encode?: (text: string) => string) =>
-      senders.reduce(
-        (out, name) => swapWords(out, encode ? encode(name) : name, '{{sender_name}}'),
-        plain(value, encode),
+    const nameless = (value: string, encode = (text: string) => text) => {
+      const out = plain(value, encode);
+      if (sender.length < 3) return out;
+      // A first name alone is only a signature on a line of its own: "Will Tuesday work?" is not one.
+      const first = encode(sender.split(/\s+/)[0]).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return swapWords(out, encode(sender), '{{sender_name}}').replace(
+        new RegExp(`(^|>)(\\s*)${first}(?=\\s*[,.]?\\s*(?:<|$))`, 'g'),
+        '$1$2{{sender_name}}',
       );
+    };
     const work = fillWordedFields(
       {
         subject: nameless(email.subject),
@@ -1239,8 +1243,10 @@ export function installCompose(
     const screen = providerScreen(privacy);
     // Formatting inside an address can hide it from the screen, so the words are screened as well.
     const shown = work.lines.filter(({ html }) => {
-      const words = emailText(parseEmailHtml(screen(html), { projectId: project.id }));
-      return screen(words) === words;
+      const safe = screen(html);
+      const words = emailText(parseEmailHtml(safe, { projectId: project.id }));
+      const joined = words && safe.replace(/<[^>]*>/g, '');
+      return screen(words) === words && screen(joined) === joined;
     });
     const raw = await meteredGenerate(db, options.generate, {
       op: 'writing',

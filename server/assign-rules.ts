@@ -257,7 +257,8 @@ type FilterMatches = ReadonlyMap<number, ReadonlySet<number>>;
 
 /** Checked once per loaded rule, not once per company. */
 const readable = new WeakMap<object, boolean>();
-function filterReadable(filter: object) {
+function filterReadable(filter: unknown) {
+  if (typeof filter !== 'object' || !filter) return false;
   let ok = readable.get(filter);
   if (ok === undefined)
     readable.set(filter, (ok = storedCompanyFilterSchema.safeParse(filter).success));
@@ -652,7 +653,7 @@ export function installAssignmentRules(
       .get(ruleId, project.id) as { filter: unknown } | undefined;
     if (!existing) throw new HttpError(404, 'Assignment rule not found in this project.');
     // A page opened before filters existed never sends one. Saving it would drop the restriction.
-    if (existing.filter && req.body?.conditions && !('filter' in req.body.conditions))
+    if (existing.filter && !('filter' in Object(req.body?.conditions)))
       throw new HttpError(409, 'This rule has a filter this page cannot show. Refresh the page and edit it again.');
 
     const data = validateRuleInput(db, project, req.body);

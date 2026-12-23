@@ -157,6 +157,6 @@ test('a template line only swaps details for offered fields', () => {
     assert.ok(!ok(bad), bad);
   const price = (after: string) => safeTemplateLine('We quote 1,500 for 2 visits.', after, 1, ['dna_offer']);
   assert.ok(price('We quote 1,500 for {{dna_offer}}.'));
-  for (const bad of ['We quote 1,50 for 2 visits.', 'We quote 500 for 2 visits.', 'We quote 2 for 2 visits.'])
+  for (const bad of ['We quote 1,50 for 2 visits.', 'We quote 500 for 2 visits.', 'We quote 2 for 2 visits.', 'We quote 2 for 1,500 visits.'])
     assert.ok(!price(bad), bad);
 });

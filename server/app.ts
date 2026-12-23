@@ -73,7 +73,7 @@ import { installOpenTracking } from './funnel-opens';
 import { installLinkTracking } from './email-tracking';
 import { dispatchProjectAlert, installAlerts, type SendWebhook } from './alerts';
 import { createReminders } from './reminders';
-import { createFunnels, serializeEnrollment } from './funnels';
+import { createFunnels, serializeEnrollment, stopContactSequences } from './funnels';
 import { createMailbox } from './mailbox';
 import { countInboxWaiting, installInbox } from './inbox';
 import { installMailboxes } from './mailboxes';
@@ -4142,6 +4142,15 @@ export function createApp(options: {
         .pluck()
         .get(project.id, lead.id) as string;
       eraseScheduledContact(db, project.id, lead.id, erasedEmail);
+      // The same person may also be in the contact list.
+      const listed = db
+        .prepare(
+          "SELECT id FROM lead_contacts WHERE project_id=? AND lead_id=? AND trim(email)<>'' AND lower(trim(email))=lower(trim(?))",
+        )
+        .pluck()
+        .all(project.id, lead.id, erasedEmail) as number[];
+      for (const id of listed) db.prepare('DELETE FROM lead_contacts WHERE id=?').run(id);
+      if (listed.length) stopContactSequences(db, project.id, lead.id, listed);
       db.prepare('DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=?').run(
         project.id,
         lead.id,

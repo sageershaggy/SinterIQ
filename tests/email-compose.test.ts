@@ -1162,12 +1162,13 @@ test('a prompt rewrites with DNA answers, and the result can become a template w
     // Formatting inside an address does not carry it past the screen, and the sender's name stays here.
     const hidden = await f.req('post', email + '/as-template', {
       subject: 'Hello',
-      html: '<p>Write to <strong>dana</strong>@pumps.example today.</p><p>Regards, Compose Administrator</p>',
+      html: '<p>Write to <strong>dana</strong>@pumps.example today.</p><p>Or <a href="https://example.net/">dana</a>@pumps.example.</p><p>Compose a reply?</p><p>Compose</p><p>Regards, Compose Administrator</p>',
     });
     assert.equal(hidden.status, 200, hidden.text);
     const given = JSON.stringify(f.state.templateInput);
     assert.ok(!given.includes('pumps.example'), given);
-    assert.ok(!given.includes('Compose'), given);
+    assert.ok(!given.includes('Compose Administrator'), given);
+    assert.match(hidden.body.html, /<p>Compose a reply\?<\/p>\s*<p>\{\{sender_name\}\}<\/p>/);
     assert.match(hidden.body.html, /Regards, \{\{sender_name\}\}/);
 
     // A reworded question does not take over the old answer.

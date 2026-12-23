@@ -39,7 +39,9 @@ export function saveSitePeople(db: DB, projectId: number, leadId: number, nowMs 
   const read = pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content }));
   const data = extractContacts(read, lead);
   // An address on several pages is kept once above. Page by page it is found beside its owner too.
-  data.emails = read.flatMap((page) => extractContacts([page], lead).emails);
+  const each = read.map((page) => extractContacts([page], lead));
+  data.emails = each.flatMap((page) => page.emails);
+  const people = each.flatMap((page) => page.people);
   return db.transaction(() => {
     const known = new Set(
       (
@@ -52,7 +54,7 @@ export function saveSitePeople(db: DB, projectId: number, leadId: number, nowMs 
     // The main contact is already on the company, and is erased there.
     known.add((lead.contact_email ?? '').trim().toLowerCase());
     let added = 0;
-    for (const person of data.people) {
+    for (const person of people) {
       const email = personEmail(data, person, lead.website)?.value.trim().toLowerCase();
       if (!email || known.has(email)) continue;
       const source_url = new URL(person.page, lead.website).href;

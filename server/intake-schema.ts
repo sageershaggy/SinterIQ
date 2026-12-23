@@ -33,7 +33,7 @@ export function installIntakeSchema(db: DB) {
   if (!columns.has('came_to_us_at'))
     db.exec('ALTER TABLE leads ADD COLUMN came_to_us_at TEXT');
   // Set when someone erases a contact, so a website check never brings that person back.
-  if (!columns.has('contacts_erased_at')) {
+  if (!columns.has('contacts_erased_at')) db.transaction(() => {
     db.exec('ALTER TABLE leads ADD COLUMN contacts_erased_at TEXT');
     const mark = db.prepare('UPDATE leads SET contacts_erased_at=? WHERE project_id=? AND name=?');
     for (const row of db
@@ -46,7 +46,7 @@ export function installIntakeSchema(db: DB) {
         row.project_id,
         row.detail.replace(/: \d+ researched contact\(s\) erased\.$/, ''),
       );
-  }
+  })();
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS leads_project_came_to_us

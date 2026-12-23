@@ -131,7 +131,7 @@ export function loadOutcomeSignals(db: DB, projectId: number, leadId?: number) {
          FROM outreach_events o JOIN leads l ON l.id=o.lead_id AND l.project_id=o.project_id
          WHERE o.project_id=?${one ? ' AND o.lead_id=?' : ''}
            AND o.outcome IN ('REPLIED','INTERESTED','CONVERTED')
-           AND o.created_by<>'Mailbox' AND o.notes<>?`,
+           AND o.created_by<>'Mailbox' AND NOT (o.outcome='INTERESTED' AND o.notes=?)`,
       )
       .pluck()
       .all(...args, handoffNotes) as Array<number | null>,

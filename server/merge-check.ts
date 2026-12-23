@@ -215,12 +215,12 @@ export function safeTemplateLine(before: string, after: string, projectId: numbe
   const allowed = new Set([...offered, ...mergeFieldsIn(old)]);
   if (mergeFieldsIn(next).some((name) => !allowed.has(name))) return false;
   const plain = (value: string) => value.replace(/\{\{[^}]*\}\}/g, ' ');
-  // A number may go away inside a field, but never change.
+  // A number may go away inside a field, but never change or swap places.
   const numbers = all(plain(old), /\d+(?:[.,]\d+)*/g);
   for (const number of all(plain(next), /\d+(?:[.,]\d+)*/g)) {
     const at = numbers.indexOf(number);
     if (at < 0) return false;
-    numbers.splice(at, 1);
+    numbers.splice(0, at + 1);
   }
   const seen = new Set(words(old));
   // Swapping a detail for a field may need a small word or two around it, and nothing more.
