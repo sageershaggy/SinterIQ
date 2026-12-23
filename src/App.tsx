@@ -820,11 +820,12 @@ export default function App({
                 const hasActive = onProjectView && group.items.some((item) => item.id === view);
                 return (
                   <div key={group.id} className="nav-group">
-                    <button
+                    <TipButton
+                      tip={navCollapsed ? group.label : isOpen ? 'Hide these pages.' : 'Show these pages.'}
+                      tipPlacement="right"
                       type="button"
                       data-readonly-allow="1"
                       className="nav-group-toggle"
-                      title={group.label}
                       aria-expanded={isOpen}
                       aria-controls={'nav-group-' + group.id}
                       onClick={() => toggleNavGroup(group.id)}
@@ -834,7 +835,7 @@ export default function App({
                         <span className="nav-status-dot is-brand" aria-label="Contains active page" />
                       )}
                       <ChevronDown size={14} aria-hidden="true" />
-                    </button>
+                    </TipButton>
                     <div id={'nav-group-' + group.id} className="nav-group-items" hidden={!isOpen}>
                       {group.items.map((item) => {
                         const Icon = navIcons[item.id];

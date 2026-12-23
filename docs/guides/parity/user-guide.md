@@ -43,8 +43,7 @@ Gives the whole workspace consistent headers, compact responsive tables, custom 
 
 - **Left rail:** click **Collapse navigation** or **Expand navigation** at the top of the sidebar (or **Open navigation** on small screens).
   - **Workspace:** **Today**, **Projects** (searchable table with row action menus), **Settings** (account security, **Monday summary email**, **Project · Targets**, **Chrome extension**, **Company status in Chrome**, **Calendar**, **Slack**, **Brands**, **Mailboxes**, **Real-time alert webhooks**, **Assistant quality**, and **Audit history**).
-  - **Project:** **Companies**, **Campaigns**, **Signals**, **Pipeline**, **My tasks**, **Sequences**, **Inbox**, **Calls**, **Sales leads**, **Training**.
-  - **More:** **Overview**, **Review queue**, **Mailbox**, **Research log**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Do our checks find good customers?**, **Approved answers**.
+  - **Project pages, by group:** **Daily work** (**Companies**, **My tasks**, **Inbox**, **Calls**, **Pipeline**, **Sales leads**), **Find companies** (**Lead Library**, **Signals**, **Inquiries**), **Outreach** (**Campaigns**, **Sequences**, **Mailbox**), **Checks and answers** (**Review queue**, **Training**, **Approved answers**, **Do our checks find good customers?**) and **Reports and setup** (**Overview**, **Research log**, **Duplicates**, **Assignment rules**, **Website forms**).
 - **Top bar:** breadcrumb path, **Search or jump to…** (`Ctrl+K` or `⌘+K`), **Analysis running** indicator, **Notifications** bell, **View as** menu, and your account menu.
 - **Refreshed screens across IMT:** **Today**, **Inbox**, **Calls**, **Signals**, **Training**, **Projects**, **Mailbox**, **Research log**, **Inquiries**, **Duplicates**, **Assignment rules**, **Website forms**, **Audit history**, and **Real-time alert webhooks** (plus the **Weekly scorecard** embedded in **Companies → Summary** and **Pipeline**) all share the same page header, compact responsive tables (with mobile field labels), count badges, and row menus.
 - **Companies** (`Project → Companies`): view picker (**All companies**, **Mine**, **Unassigned**, plus your pinned and shared saved views), **View actions** menu, collapsible **Summary** box, **Filters** (including **No activity for** 7, 14, or 30 days), and compact table.
@@ -665,8 +664,7 @@ Keeps your own companies first, gives you custom saved list views and inactivity
 
 - **Left rail:**
   - **Workspace:** **Today**, **Projects**, **Settings** (account security, **Monday summary email**, **Calendar**, **Slack**, **Chrome extension**, and **Company status in Chrome**).
-  - **Project:** **Companies**, **Campaigns**, **Signals**, **Pipeline**, **My tasks**, **Sequences**, **Inbox**, **Calls**, **Training**.
-  - **More:** **Overview**, **Review queue**, **Research log**, **Inquiries**, **Duplicates**, **Approved answers**.
+  - **Project pages, by group:** **Daily work** (**Companies**, **My tasks**, **Inbox**, **Calls**, **Pipeline**), **Find companies** (**Lead Library**, **Signals**, **Inquiries**), **Outreach** (**Campaigns**, **Sequences**), **Checks and answers** (**Review queue**, **Training**, **Approved answers**) and **Reports and setup** (**Overview**, **Research log**, **Duplicates**).
 - **Companies:** opens on **Mine** by default. Use the view picker and **View actions** to switch or save custom views.
 - **Pipeline:** **What moved since Monday** + **Forecast** strip, saved views, and **Kanban** / **Table** tabs.
 - **Bottom-right utility bar:** **My tasks** dock and **Assistant** button on active assigned projects.
@@ -1159,7 +1157,7 @@ Gives you a clean workspace focused on **Sales leads**, **Calls**, **Companies**
 
 - **Left rail:**
   - **Workspace:** **Today**, **Projects**, **Settings** (account security, **Monday summary email**, **Calendar**, **Slack**, **Chrome extension**, and **Company status in Chrome**).
-  - **Project:** **Sales leads**, **Calls**, **Companies**, **Pipeline**, **My tasks**.
+  - **Daily work:** **Sales leads**, **Calls**, **Companies**, **Pipeline**, **My tasks**.
   - **More:** **Overview**, **Campaigns** (read-only), **Approved answers** (read-only).
 - **Companies:** opens on **All companies** by default; use the view picker and **View actions** to create and pin custom views (such as `Mine` with **No activity for 7 days**).
 - **Pipeline:** **What moved since Monday** + **Forecast** strip, saved views, and **Kanban** / **Table** tabs.
