@@ -9,7 +9,15 @@ interface MergeFieldInfo {
   worded?: true;
 }
 export const mergeFieldInfo: Record<string, MergeFieldInfo> = {
+  greeting: {
+    label: 'Greeting with their name',
+    from: 'The person you are emailing. It says only Hello when there is no name',
+  },
   company: { label: 'Company name', from: 'The company record' },
+  company_short: {
+    label: 'Company name without LLC, Ltd or FZCO',
+    from: 'The company record',
+  },
   contact_name: { label: 'Contact’s full name', from: 'The person you are emailing' },
   contact_first_name: { label: 'Contact’s first name', from: 'The person you are emailing' },
   contact_role: { label: 'Contact’s job title', from: 'The person you are emailing' },
@@ -49,10 +57,24 @@ export const mergeFieldInfo: Record<string, MergeFieldInfo> = {
     from: 'The latest AI qualification',
     worded: true,
   },
+  service_reason: {
+    label: 'Why that service fits them',
+    from: 'The latest AI qualification. It was written for your team, so read it before sending',
+    worded: true,
+  },
+  opportunity: {
+    label: 'What we could improve for them',
+    from: 'The latest AI qualification. It was written for your team, so read it before sending',
+    worded: true,
+  },
   site_health_issue: {
     label: 'First problem found on their home page',
     from: 'IMT’s check of their home page during AI qualification. Open their website to confirm it',
     worded: true,
+  },
+  meeting_line: {
+    label: 'How we can meet, by their country',
+    from: 'The meeting lines in your company video sender details',
   },
   booking_link: { label: 'Your booking link', from: 'Project mailbox settings' },
 };

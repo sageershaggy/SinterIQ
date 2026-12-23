@@ -90,7 +90,7 @@ The QC kit includes the two-company CSV, training text and narrated exercise. Th
 | Action | Expected response |
 |---|---|
 | Try a video on a New company as BDA | 409 “Check and qualify this company first.” |
-| Try a score-70 company before a reply at default settings | 409 “A video is made for companies scoring 80 or more, or that replied.” |
+| Try a score-65 company before a reply at default settings | 409 “A video is made for companies scoring 70 or more, or that replied.” |
 | Try Sales video drafting before the hand-off | 403 “Sales can reply with a video after the company is given to Sales.” |
 | Send ordinary mail as Sales without a video ID | 403 “Sales cannot do this.” |
 | Alter the Sales video reply body | 403 “Sales can only send the prepared video reply.” |

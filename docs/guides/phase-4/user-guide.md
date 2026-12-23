@@ -28,7 +28,7 @@ The controls are available on [Sandbox](https://imt.sb.zengineeringapp.com). The
 
 ## Manager
 
-1. Open **Settings → Video hosts**. Enter one domain per line, without a protocol or path. Subdomains count too. **Save video settings** also saves the minimum score before a reply. The starting score is 80. Emptying the list blocks new video links.
+1. Open **Settings → Video hosts**. Enter one domain per line, without a protocol or path. Subdomains count too. **Save video settings** also saves the minimum score before a reply. The starting score is 70. Emptying the list blocks new video links.
 2. Open **Weekly audits**. Set **Audits per week** and choose whether to **Use the Audit sent stage**. Choose **Save audit settings**. The default is ten across all projects, Monday through Sunday in Dubai time. Zero switches audits off. Hiding the stage keeps the weekly limit.
 3. Enable **WhatsApp click-to-chat** only when the team can document consent. Leave it off for a team using email only.
 4. Under **AI cost**, enter both prices per million tokens in US dollars and choose **Save prices**. Leave an unknown price blank. **Not priced** means the amount is unknown. The company’s **Outreach** tab shows its own usage.

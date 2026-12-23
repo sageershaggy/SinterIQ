@@ -128,7 +128,7 @@ export const workspaceSettings: SettingDef[] = [
     ['loom.com', 'youtube.com', 'youtu.be', 'vimeo.com', 'wistia.com', 'drive.google.com'],
     '4.2',
   ),
-  setting('video_min_score', 'Minimum video score', 'Targets', bounded(0), 80, '4.2'),
+  setting('video_min_score', 'Minimum video score', 'Targets', bounded(0), 70, '4.2'),
   setting(
     'scorecard_targets',
     'Scorecard targets',

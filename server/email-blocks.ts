@@ -6,6 +6,8 @@ import type { DB } from './database';
 import { latestAcceptedSignal } from './signals';
 import { getProjectMailSettings } from './email';
 import { unfilledPlaceholders } from '../shared/first-email-guards';
+import { meetingLine } from './intro-video-sender';
+import { greeting, outwardText, shortCompanyName } from './outward-text';
 
 export { unfilledPlaceholders };
 
@@ -73,7 +75,9 @@ const escapeHtml = (value: string) =>
 
 /** The only substitutions allowed. An unknown field is left visible rather than blanked. */
 export const mergeFields = [
+  'greeting',
   'company',
+  'company_short',
   'contact_name',
   'contact_first_name',
   'contact_role',
@@ -89,7 +93,10 @@ export const mergeFields = [
   'signal_quote',
   'why_qualified',
   'best_service',
+  'service_reason',
+  'opportunity',
   'site_health_issue',
+  'meeting_line',
   'booking_link',
 ] as const;
 export type MergeContext = Record<(typeof mergeFields)[number], string>;
@@ -101,6 +108,7 @@ export interface CurrentQualificationContext {
   call_script: string;
   opportunity_summary: string;
   best_service: string;
+  service_reason: string;
   service_fit: LeadServiceFit;
   site_health_issue: string;
   site_health_findings: string[];
@@ -133,6 +141,7 @@ export function currentQualificationContext(db: DB, lead: Lead): CurrentQualific
     call_script: '',
     opportunity_summary: '',
     best_service: '',
+    service_reason: '',
     service_fit: [],
     site_health_issue: '',
     site_health_findings: [],
@@ -208,6 +217,11 @@ export function currentQualificationContext(db: DB, lead: Lead): CurrentQualific
     call_script: (result?.outreach?.call_script || '').trim(),
     opportunity_summary: opportunitySummary,
     best_service: best,
+    service_reason: (
+      (Array.isArray(result?.service_fit) &&
+        result.service_fit.find((item) => item?.category === best)?.reason) ||
+      ''
+    ).trim(),
     service_fit: fit,
     site_health_issue: siteHealthFindings[0] || '',
     site_health_findings: siteHealthFindings,
@@ -224,7 +238,9 @@ export function mergeContext(
   const qual = currentQualificationContext(db, lead);
   const mailbox = getProjectMailSettings(db, lead.project_id);
   return {
+    greeting: greeting(recipient.contact_name),
     company: lead.name,
+    company_short: shortCompanyName(lead.name),
     contact_name: recipient.contact_name,
     contact_first_name: recipient.contact_name.split(' ')[0] || '',
     contact_role: recipient.contact_role,
@@ -238,9 +254,12 @@ export function mergeContext(
     signal_source: signal?.source ?? '',
     signal_date: signal?.posted_at ?? '',
     signal_quote: signal?.quote ?? '',
-    why_qualified: qual.why_qualified,
+    why_qualified: outwardText(qual.why_qualified),
     best_service: qual.best_service,
+    service_reason: outwardText(qual.service_reason),
+    opportunity: outwardText(qual.opportunity_summary),
     site_health_issue: qual.site_health_issue,
+    meeting_line: meetingLine(db, lead.project_id, lead.country),
     booking_link: (mailbox?.booking_link || '').trim(),
   };
 }

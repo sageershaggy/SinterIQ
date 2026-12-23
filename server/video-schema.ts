@@ -38,5 +38,5 @@ export function installVideoSchema(db: DB) {
       'drive.google.com',
     ]),
   );
-  seed.run('video_min_score', '80');
+  seed.run('video_min_score', '70');
 }

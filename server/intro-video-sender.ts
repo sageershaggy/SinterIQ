@@ -84,13 +84,18 @@ function readSender(db: DB, id: number) {
     logo: row?.logo_png ? pngUri(row.logo_png) : '',
   };
 }
+/** Where we can meet a company in this country, in the Manager's own words. Emails use it too. */
+export function meetingLine(db: DB, id: number, country: string) {
+  const { meeting_uae, meeting_other } = readSender(db, id);
+  return /^(?:AE|U\.?A\.?E\.?|United Arab Emirates)$/i.test(country.trim())
+    ? meeting_uae
+    : meeting_other;
+}
 export function videoSender(db: DB, id: number, country: string) {
   const { meeting_uae, meeting_other, ...sender } = readSender(db, id);
   if (!sender.facts.length || !sender.logo)
     throw new HttpError(409, 'Fill in the sender details first');
-  const meeting = /^(?:AE|U\.?A\.?E\.?|United Arab Emirates)$/i.test(country.trim())
-    ? meeting_uae
-    : meeting_other;
+  const meeting = meetingLine(db, id, country);
   const { facts, reply, person, title } = sender;
   const fingerprint = createHash('sha256')
     .update(JSON.stringify([facts, reply, person, title, meeting_uae, meeting_other]))

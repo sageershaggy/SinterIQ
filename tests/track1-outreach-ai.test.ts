@@ -240,10 +240,10 @@ test('booking_link saves valid https URL, rejects invalid/http/private URLs, and
   }
 });
 
-test('mergeFields has 18 fields and mergeContext resolves rich evidence while gating stale qualifications', async () => {
+test('mergeFields has 23 fields and mergeContext resolves rich evidence while gating stale qualifications', async () => {
   const f = await fixture();
   try {
-    assert.equal(mergeFields.length, 18);
+    assert.equal(mergeFields.length, 23);
     for (const key of [
       'website',
       'why_qualified',
@@ -319,6 +319,16 @@ test('mergeFields has 18 fields and mergeContext resolves rich evidence while ga
     assert.equal(ctx.website, 'https://acme-industrial.example');
     assert.match(ctx.why_qualified, /custom valves/i);
     assert.equal(ctx.best_service, 'Web Redesign');
+    assert.equal(ctx.greeting, 'Hello Nadia');
+    assert.equal(ctx.company_short, 'Acme Industrial');
+    assert.ok(ctx.service_reason, 'Expected the reason for the best service');
+    // Empty until a Manager saves the sender details; then the country picks the line.
+    assert.equal(ctx.meeting_line, '');
+    f.instance.db
+      .prepare("INSERT INTO video_sender(project_id,facts_json,meeting_uae,meeting_other) VALUES(?,'[]','In person.','By video.')")
+      .run(f.project.id);
+    assert.equal(mergeContext(f.instance.db, lead, '').meeting_line, 'In person.');
+    assert.equal(mergeContext(f.instance.db, { ...lead, country: 'Oman' }, '').meeting_line, 'By video.');
     assert.ok(ctx.site_health_issue.length > 0, 'Expected site_health_issue to be populated');
     assert.equal(ctx.signal_quote, 'Looking to modernize our industrial website in Q1.');
     assert.equal(ctx.booking_link, 'https://cal.com/innovista/intro');
@@ -328,6 +338,8 @@ test('mergeFields has 18 fields and mergeContext resolves rich evidence while ga
     const ctxStaleRev = mergeContext(f.instance.db, staleLeadRev, 'Agency Team');
     assert.equal(ctxStaleRev.why_qualified, '');
     assert.equal(ctxStaleRev.best_service, '');
+    assert.equal(ctxStaleRev.service_reason, '');
+    assert.equal(ctxStaleRev.opportunity, '');
     assert.equal(ctxStaleRev.site_health_issue, '');
     assert.equal(ctxStaleRev.signal_quote, 'Looking to modernize our industrial website in Q1.');
     assert.equal(ctxStaleRev.booking_link, 'https://cal.com/innovista/intro');

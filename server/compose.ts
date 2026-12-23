@@ -116,7 +116,10 @@ const mergeCheckInput = z
   })
   .strict();
 // A draft written by AI states the facts itself, so it only needs the fields that hold a name or link.
-const draftFields = mergeFields.filter((field) => !isWorded(field));
+// Nor does it need the ready-made greeting, short name or meeting line.
+const draftFields = mergeFields.filter(
+  (field) => !isWorded(field) && !['greeting', 'company_short', 'meeting_line'].includes(field),
+);
 const draftAiSchema = z
   .object({
     template_id: z.string().trim().max(80).default(''),

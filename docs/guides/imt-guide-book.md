@@ -317,7 +317,7 @@ As **Sales**, you work inside projects assigned to you. Your sidebar focuses on 
 
 ### Company intro videos
 
-Open the company's **Outreach** tab and find **Intro videos**. Managers and BDAs on the project can make and share videos once the company is **Qualified**. Before **Replied**, the company must also meet the minimum video score (80 by default). Sales can make and share videos after hand-off at **Replied** or later. **View as** is read-only.
+Open the company's **Outreach** tab and find **Intro videos**. Managers and BDAs on the project can make and share videos once the company is **Qualified**. Before **Replied**, the company must also meet the minimum video score (70 by default). Sales can make and share videos after hand-off at **Replied** or later. **View as** is read-only.
 
 You'll need a service on the company's brand, a quoted fact from **Company DNA** and the project's **Sender details**. If facts are missing, click **Open Company DNA**. A Manager or the company's BDA can click **Run the DNA check** or **Run again**. Ask a Manager to set up the [sender details and video rules](#sender-details-and-video-rules).
 

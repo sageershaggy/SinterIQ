@@ -82,7 +82,7 @@ export function snapshot(doc: Message, resolved?: Recipient | Recipient[]): stri
       doc.reply_to_message_id ?? null,
       // Preserve existing approval hashes for messages without a picked contact.
       ...(doc.contact_id == null ? [] : [doc.contact_id]),
-      ...(recipient && (fields.includes('contact_name') || fields.includes('contact_first_name'))
+      ...(recipient && ['contact_name', 'contact_first_name', 'greeting'].some((name) => fields.includes(name as never))
         ? [['name', recipient.contact_name]]
         : []),
       ...(recipient && fields.includes('contact_role') ? [['role', recipient.contact_role]] : []),

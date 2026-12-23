@@ -298,7 +298,9 @@ test('UAE website discovery strips legal suffixes and runs broader fallback quer
 
 test('Merge field fallbacks resolve empty fields without marking them missing', () => {
   const ctx: MergeContext = {
+    greeting: 'Hello',
     company: 'Al Noor Trading',
+    company_short: 'Al Noor Trading',
     contact_name: '',
     contact_first_name: '',
     contact_role: '',
@@ -314,7 +316,10 @@ test('Merge field fallbacks resolve empty fields without marking them missing', 
     signal_quote: '',
     why_qualified: '',
     best_service: '',
+    service_reason: '',
+    opportunity: '',
     site_health_issue: '',
+    meeting_line: '',
     booking_link: '',
   };
   const ok = applyMerge('Dear {{contact_first_name|Team}} at {{company}}, from {{sender_name}}', ctx);

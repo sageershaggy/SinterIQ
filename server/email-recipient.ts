@@ -30,6 +30,9 @@ function liveValues(db: DB, { id, project_id }: Pick<Lead, 'id' | 'project_id'>)
     signal_quote: values.signal_quote,
     why_qualified: values.why_qualified,
     best_service: values.best_service,
+    service_reason: values.service_reason,
+    opportunity: values.opportunity,
+    meeting_line: values.meeting_line,
     site_health_issue: values.site_health_issue,
     booking_link: values.booking_link,
   };
