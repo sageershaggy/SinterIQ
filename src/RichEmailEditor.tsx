@@ -1,3 +1,4 @@
+import { mergeFieldInfo } from '../shared/merge-fields';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
@@ -35,6 +36,7 @@ export function RichEmailEditor({
   onChange,
   projectId,
   mergeFields,
+  mergeValues,
   snippets,
   label = 'Message',
   placeholder = 'Write your message…',
@@ -46,6 +48,8 @@ export function RichEmailEditor({
   onChange: (html: string) => void;
   projectId: number;
   mergeFields: string[];
+  /** This company's values, so a person sees what a field will say. */
+  mergeValues?: Record<string, string>;
   snippets?: EmailSnippet[];
   label?: string;
   placeholder?: string;
@@ -401,7 +405,11 @@ export function RichEmailEditor({
             <div className="rte-menu" role="menu">
               {mergeFields.map((field) => (
                 <TipButton
-                  tip="Insert this field at the cursor."
+                  tip={
+                    mergeFieldInfo[field]
+                      ? 'From: ' + mergeFieldInfo[field].from + '.'
+                      : 'Insert this field at the cursor.'
+                  }
                   key={field}
                   type="button"
                   role="menuitem"
@@ -413,7 +421,14 @@ export function RichEmailEditor({
                     setFields(false);
                   }}
                 >
-                  {'{{' + field + '}}'}
+                  <strong>{mergeFieldInfo[field]?.label ?? field}</strong>
+                  <code>{'{{' + field + '}}'}</code>
+                  {mergeValues && (
+                    <span className={mergeValues[field] ? undefined : 'rte-menu-empty'}>
+                      {mergeValues[field] || 'Nothing saved for this company'}
+                    </span>
+                  )}
+                  {mergeFieldInfo[field] && <small>{mergeFieldInfo[field].from}</small>}
                 </TipButton>
               ))}
             </div>

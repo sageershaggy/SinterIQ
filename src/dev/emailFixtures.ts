@@ -176,6 +176,17 @@ const offer = (
   subject: lead.name + ' — a quick question',
   body: '',
   to: lead.contact_email,
+  merge_values: {
+    company: 'Vanst Law LLP',
+    contact_name: 'Jordan Example',
+    contact_first_name: 'Jordan',
+    contact_role: 'Managing partner',
+    sender_name: 'Innovista Research',
+    industry: 'Law firm',
+    best_service: 'Website development',
+    site_health_issue: 'The home page took more than 4 seconds to fetch.',
+    signal_title: '',
+  },
   saved: { revision: 0, document: null, updated_at: null },
   mailbox: {
     configured: true,
@@ -316,7 +327,7 @@ export function emailRoutes(lead: { name: string; score: number | null; contact_
     [/^\/projects\/2\/leads\/8\/contacts\/\d+\/campaigns$/, contactOffer],
     [/^\/projects\/2\/leads\/9$/, () => qualifiedLead],
     [
-      /^\/projects\/2\/email\/templates$/,
+      /^\/projects\/2\/(?:email\/templates|templates\?composer=1)$/,
       () => ({
         templates,
         categories: [],
@@ -326,6 +337,10 @@ export function emailRoutes(lead: { name: string; score: number | null; contact_
           'contact_first_name',
           'contact_role',
           'sender_name',
+          'industry',
+          'best_service',
+          'site_health_issue',
+          'signal_title',
         ],
       }),
     ],
@@ -418,6 +433,21 @@ export const emailWrites: Array<[string, RegExp, (body: unknown) => unknown]> = 
         warnings: [],
         missing_merge_fields: [],
         block_problems: [],
+      };
+    },
+  ],
+  [
+    'POST',
+    /\/email\/check-fields$/,
+    (body) => {
+      const { subject, preview_text } = body as { subject: string; preview_text: string };
+      return {
+        subject,
+        preview_text,
+        html: '<p>Hello {{contact_first_name}},</p><p>I noticed that your home page took more than 4 seconds to load.</p>',
+        kept: 0,
+        notes: 'The fields are filled in. Check that every sentence is true and reads well.',
+        warning: '',
       };
     },
   ],

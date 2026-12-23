@@ -299,6 +299,7 @@ export const actionHelp = {
   'company.email_save_draft': 'Save this message as a draft without sending yet.',
   'company.email_approve_ai': 'Confirm you reviewed this AI-written email so it can be scheduled with Send later.',
   'company.email_ai_draft': 'Ask AI to draft or improve this email using verified company facts and brand voice rules.',
+  'company.email_check_fields': 'Fill in this company’s real values and let AI fix the grammar around them. You read the result before it is used.',
   'company.email_template': 'Choose an approved template you can use for this email.',
   'company.sequence_add': 'Enroll this qualified company into an active outreach sequence.',
   'company.sequence_pause': 'Pause only this company’s sequence enrollment without affecting others.',

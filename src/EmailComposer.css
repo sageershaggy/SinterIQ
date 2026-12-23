@@ -341,6 +341,12 @@
   font-size: 12px;
   color: var(--error-note-ink);
 }
+.compose-actions .ui-action-tip {
+  flex: none;
+}
+.main-content .compose-actions .ui-action-tip > .button {
+  white-space: nowrap;
+}
 .compose-actions {
   display: flex;
   flex-wrap: wrap;

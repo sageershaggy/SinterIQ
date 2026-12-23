@@ -29,6 +29,13 @@ import {
   validateBlocks,
 } from './email-blocks';
 import { latestAcceptedSignal } from './signals';
+import {
+  applyCorrections,
+  fillWordedFields,
+  mergeCheckPrompt,
+  mergeCheckSchema,
+} from './merge-check';
+import { isWorded } from '../shared/merge-fields';
 import { starterTemplates, templateCategories } from './email-templates';
 import { assertAddress, draftFor, getProjectMailSettings, renderEmail } from './email';
 import { leadEffectiveBrandId, readBrandName } from './brands';
@@ -101,6 +108,15 @@ const sendSchema = z
 const improveSchema = z
   .object({ subject: text(200).default(''), html: z.string().max(maxEmailHtml) })
   .strict();
+const mergeCheckInput = z
+  .object({
+    subject: text(200).default(''),
+    preview_text: text(200).default(''),
+    html: z.string().max(maxEmailHtml),
+  })
+  .strict();
+// A draft written by AI states the facts itself, so it only needs the fields that hold a name or link.
+const draftFields = mergeFields.filter((field) => !isWorded(field));
 const draftAiSchema = z
   .object({
     template_id: z.string().trim().max(80).default(''),
@@ -434,6 +450,7 @@ export function installCompose(
         first: isFirstEmail(db, project.id, lead.id),
       }),
       to: lead.contact_email,
+      merge_values: mergeContext(db, lead, offerMailbox?.from_name || req.user.name),
       saved,
       ai_unapproved: saved.ai_unapproved,
       ai_approved_at: saved.ai_approved_at,
@@ -1047,6 +1064,58 @@ export function installCompose(
   });
 
   /**
+   * Fills in the fields that hold words and has AI fit them into their sentences. Like the other AI
+   * help, it returns a suggestion for a person to read. Without AI the filled text still comes back.
+   */
+  app.post(lead('/check-fields'), aiLimit, async (req, res) => {
+    const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    assertStageOpen(db, project.id, lead.id);
+    const input = mergeCheckInput.parse(req.body);
+    const work = fillWordedFields(input, mergeContext(db, lead, req.user.name), project.id);
+    if (!work.lines.length) throw new HttpError(400, 'There are no merge fields to check.');
+    let raw: unknown;
+    let failed = '';
+    try {
+      raw = await meteredGenerate(db, options.generate, {
+        op: 'writing',
+        feature: 'drafts',
+        task: 'writing',
+        projectId: project.id,
+        leadId: lead.id,
+        actor: req.user.name,
+      })(
+        projectConfig(db, secrets, 'writing', project.id, 'writing'),
+        mergeCheckPrompt,
+        screenDraftInput(
+          {
+            email: emailText(parseEmailHtml(work.result().html, { projectId: project.id })),
+            lines: work.lines.map(({ id, html }) => ({ id, html })),
+            filled: work.filled,
+          },
+          providerPrivacy(db, lead),
+        ),
+        { op: 'writing', answerSchema: mergeCheckSchema },
+      );
+    } catch (error) {
+      if (!(error instanceof AiUnavailable)) throw error;
+      failed = 'AI could not check the grammar just now. ';
+    }
+    assertStageOpen(db, project.id, lead.id);
+    const { kept, ...checked } = applyCorrections(work, raw, project.id);
+    if (raw !== undefined) recordGeneration(db, project.id, lead.id, req.user.id, 'improve', checked, {
+        removed_banned_phrases: [],
+        flagged_numbers: [],
+      });
+    res.json({
+      ...checked,
+      notes: 'The fields are filled in. Check that every sentence is true and reads well.',
+      warning: kept
+        ? failed + (kept === 1 ? 'One sentence was' : kept + ' sentences were') + ' filled in but not corrected. Read before you use it.'
+        : '',
+    });
+  });
+
+  /**
    * Drafts a fresh evidence-backed email for human review in the composer. Never sends or saves.
    */
   app.post(lead('/draft-ai'), aiLimit, async (req, res) => {
@@ -1075,7 +1144,7 @@ export function installCompose(
           first_email: firstEmail,
           brand_voice_kit: providerKit(voiceKit),
           ...evidence,
-          merge_fields: mergeFields,
+          merge_fields: draftFields,
         },
         providerPrivacy(db, lead),
       ),
@@ -1261,7 +1330,7 @@ export function installCompose(
               base_template,
               ...(input.custom_instruction ? { custom_instruction: input.custom_instruction } : {}),
               ...leadEvidence,
-              merge_fields: mergeFields,
+              merge_fields: draftFields,
             },
             providerPrivacy(db, leadRow),
           ),

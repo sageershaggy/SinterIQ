@@ -1,3 +1,5 @@
+import { mergeFieldsIn } from '../shared/email-html';
+import { isWorded } from '../shared/merge-fields';
 import { TipButton } from './ui/InfoTip';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import { VoiceWarnings } from './VoiceWarnings';
@@ -53,6 +55,9 @@ const angles = [
   { value: 'follow_up', label: 'Follow-up note' },
 ] as const;
 
+const hasWordedFields = (item: { subject: string; html: string }) =>
+  mergeFieldsIn(item.subject, item.html).some(isWorded);
+
 export function BulkEmailDrafts({
   projectId,
   leadIds,
@@ -67,6 +72,7 @@ export function BulkEmailDrafts({
   const { readOnly, readOnlyTip } = useViewAs();
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
+  const [checking, setChecking] = useState(false);
   const [templateId, setTemplateId] = useState('');
   const [angle, setAngle] = useState<'intro' | 'follow_up' | 'meeting' | 'weak_website'>('intro');
   const [instruction, setInstruction] = useState('');
@@ -155,6 +161,26 @@ export function BulkEmailDrafts({
     }
   }
 
+  /** Puts the checked wording in the editor below, where it is read before sending. */
+  async function checkFields(item: BatchDraftItem) {
+    setChecking(true);
+    updateItem(item.lead_id, { send_error: '' });
+    try {
+      const checked = await api<{ subject: string; html: string; warning: string }>(
+        `/projects/${projectId}/leads/${item.lead_id}/email/check-fields`,
+        { method: 'POST', body: json({ subject: item.subject, html: item.html }) },
+      );
+      updateItem(item.lead_id, {
+        subject: checked.subject,
+        html: checked.html,
+        send_error: checked.warning,
+      });
+    } catch (e) {
+      updateItem(item.lead_id, { send_error: (e as Error).message });
+    } finally {
+      setChecking(false);
+    }
+  }
   async function saveDraft(item: BatchDraftItem) {
     if (readOnly) return;
     setSaving(true);
@@ -486,6 +512,23 @@ export function BulkEmailDrafts({
                           />
 
                           <div className="form-actions">
+                            {hasWordedFields(active) && !active.sent && (
+                              <ActionWithTip id="company.email_check_fields">
+                                <button
+                                  type="button"
+                                  className="button secondary"
+                                  disabled={readOnly || checking}
+                                  title={readOnly ? readOnlyTip : undefined}
+                                  onClick={() => void checkFields(active)}
+                                >
+                                  {checking ? (
+                                    <Spinner text="Checking…" />
+                                  ) : (
+                                    'Fill in and check grammar'
+                                  )}
+                                </button>
+                              </ActionWithTip>
+                            )}
                             <ActionWithTip id="company.email_send">
                               <button
                                 type="button"
@@ -496,9 +539,17 @@ export function BulkEmailDrafts({
                                   Boolean(active.sent) ||
                                   !mailbox?.configured ||
                                   !active.to.trim() ||
-                                  !active.subject.trim()
+                                  !active.subject.trim() ||
+                                  checking ||
+                                  hasWordedFields(active)
                                 }
-                                title={readOnly ? readOnlyTip : undefined}
+                                title={
+                                  readOnly
+                                    ? readOnlyTip
+                                    : hasWordedFields(active)
+                                      ? 'Check the merge fields before sending.'
+                                      : undefined
+                                }
                                 onClick={() => void sendDraft(active)}
                               >
                                 {sending ? (

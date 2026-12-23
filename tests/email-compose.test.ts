@@ -1,3 +1,4 @@
+import { AiUnavailable } from '../server/ai-dispatch';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -68,6 +69,8 @@ async function fixture(deliver?: Send) {
   const state = {
     matches: criteria.length,
     suggestion: null as unknown,
+    checked: null as unknown,
+    checkInput: null as unknown,
     batch: { uid_validity: '1', last_uid: 0, messages: [] as ReceivedMail[] },
   };
   const instance = createApp({
@@ -82,6 +85,11 @@ async function fixture(deliver?: Send) {
       }),
     generate: async (_config, system, input) => {
       if (/edit short business outreach emails/.test(system)) return state.suggestion;
+      if (/correct the grammar of sentences/.test(system)) {
+        state.checkInput = input;
+        if (state.checked instanceof Error) throw state.checked;
+        return state.checked;
+      }
       // Qualification researches a record with blank fields first; this model finds nothing.
       if (system.includes('candidate official website domains')) return { domains: [] };
       if (system.includes('extract company facts')) return { fields: [], notes: [] };
@@ -1054,6 +1062,39 @@ test('Improve with AI returns a sanitized suggestion and never sends or saves an
     f.state.suggestion = { nonsense: true };
     assert.equal((await f.req('post', url, { html: '<p>Some text</p>' })).status, 502);
     assert.equal((await f.req('post', url, { html: '<p> </p>' })).status, 400);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('Check fields fills in real values, keeps people out of AI and still answers when AI is down', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('dana@pumps.example', false);
+    const url = `${f.base}/leads/${lead.id}/email/check-fields`;
+    const body = {
+      subject: 'For {{company}}',
+      preview_text: '',
+      html: '<p>Hello {{contact_first_name|there}},</p><p>We help {{industry|local}} firms, {{contact_email}}.</p>',
+    };
+    const field = (await f.req('get', `${f.base}/leads/${lead.id}/email/draft`)).body;
+    assert.equal(field.merge_values.contact_email, 'dana@pumps.example');
+    f.state.checked = { lines: [{ id: 'L1', html: 'We help local companies too, {{contact_email}}.' }] };
+    const checked = await f.req('post', url, body);
+    assert.equal(checked.status, 200, checked.text);
+    assert.ok(!JSON.stringify(f.state.checkInput).includes('dana@pumps.example'));
+    assert.match(checked.body.html, /Hello \{\{contact_first_name\|there\}\},/);
+    assert.ok(!checked.body.html.includes('{{industry'));
+    assert.equal(checked.body.subject, 'For {{company}}');
+
+    f.state.checked = new AiUnavailable('unreachable');
+    const down = await f.req('post', url, body);
+    assert.equal(down.status, 200, down.text);
+    assert.match(down.body.warning, /AI could not check the grammar just now/);
+    assert.ok(!down.body.html.includes('{{industry'));
+    assert.equal((await f.req('post', url, { html: '<p>Hello {{company}}</p>' })).status, 400);
+    assert.equal(f.messages.length, 0);
   } finally {
     f.dispose();
   }

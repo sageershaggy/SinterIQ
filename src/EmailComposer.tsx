@@ -64,7 +64,8 @@ import {
 } from './emailFiles';
 import { useViewAs } from './ViewAs';
 import './EmailComposer.css';
-import { emailText, parseEmailHtml } from '../shared/email-html';
+import { emailText, mergeFieldsIn, parseEmailHtml } from '../shared/email-html';
+import { isWorded } from '../shared/merge-fields';
 import type { VideoPrefill } from '../shared/video';
 
 /** A one-off video never loads a private draft, a sequence, or the general Sales composer. */
@@ -152,6 +153,7 @@ export function VideoEmailComposer({
 }
 
 interface Offer {
+  merge_values?: Record<string, string>;
   subject: string;
   body: string;
   to: string;
@@ -300,6 +302,13 @@ export function EmailComposer({
     name: string;
   } | null>(null);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
+  const [checkingFields, setCheckingFields] = useState(false);
+  /** The wording a suggestion replaced, until it is put back or the next one is used. */
+  const [replaced, setReplaced] = useState<{
+    before: Pick<EmailDraftDocument, 'subject' | 'preview_text' | 'html'>;
+    unapproved: boolean;
+    used: string;
+  } | null>(null);
   const [aiUnapproved, setAiUnapproved] = useState(false);
   const [voiceFlags, setVoiceFlags] = useState<VoiceKitFlags>();
   const [approvingAi, setApprovingAi] = useState(false);
@@ -342,6 +351,8 @@ export function EmailComposer({
   const preview = shown?.html ?? '';
   const seenRecipient = previewResult?.recipient_details;
   const warnings = shown?.warnings ?? [];
+  // Fields that hold words need their sentence checked. One without a value is reported as missing.
+  const unchecked = mergeFieldsIn(doc.subject, doc.preview_text, doc.html).some(isWorded);
   const missing = [...new Set(previews.flatMap((item) => item.missing_merge_fields ?? []))];
   const emailRules = shown?.first_email_rules;
   const firstEmail = shown?.first_email ?? null;
@@ -357,6 +368,9 @@ export function EmailComposer({
     [angle, setAngle] = useState<DraftAngle>('intro'),
     [suggestion, setSuggestion] = useState<{
       subject: string;
+      preview_text?: string;
+      /** Sentences the grammar check filled in but could not correct. */
+      kept?: number;
       html: string;
       notes: string;
       warning?: string;
@@ -761,6 +775,22 @@ export function EmailComposer({
       setImproving(false);
     }
   }
+  async function checkFields() {
+    setCheckingFields(true);
+    setError('');
+    try {
+      setSuggestion(
+        await api(base + '/email/check-fields', {
+          method: 'POST',
+          body: json({ subject: doc.subject, preview_text: doc.preview_text, html: doc.html }),
+        }),
+      );
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setCheckingFields(false);
+    }
+  }
   async function draftWithAi() {
     setDraftingAi(true);
     setError('');
@@ -1031,6 +1061,7 @@ export function EmailComposer({
     followupProblem ||
     (previewPending && 'Checking the email preview…') ||
     (missing.length > 0 && 'Fill in {{' + missing[0] + '}} before sending.') ||
+    (unchecked && 'Check the merge fields before sending.') ||
     (guardError && (guardError.message || 'Resolve the email checks before sending.')) ||
     (!preview && 'Check the message and wait for a preview before sending.') ||
     '';
@@ -1356,6 +1387,7 @@ export function EmailComposer({
             onChange={(html) => setDoc((current) => ({ ...current, html }))}
             projectId={projectId}
             mergeFields={mergeFields}
+            mergeValues={offer?.merge_values}
             snippets={snippets}
             readOnly={readOnly}
             readOnlyTip={readOnlyTip}
@@ -1437,11 +1469,49 @@ export function EmailComposer({
               </ul>
             )}
           </div>
+          {replaced && !suggestion && doc.html === replaced.used && (
+            <p className="muted" role="status">
+              The new version is in your email.{' '}
+              <TipButton
+                tip="Put back the wording you had before."
+                type="button"
+                className="text-button"
+                disabled={readOnly}
+                title={readOnly ? readOnlyTip : undefined}
+                onClick={() => {
+                  setDoc((current) => ({ ...current, ...replaced.before }));
+                  setAiUnapproved(replaced.unapproved);
+                  setReplaced(null);
+                }}
+              >
+                Undo
+              </TipButton>
+            </p>
+          )}
+          {unchecked && !suggestion && (
+            <div className="ai-suggestion" role="status">
+              <p>
+                This email has merge fields that hold words. IMT fills them in and AI fixes the
+                grammar around them. You read it before it is used.
+              </p>
+              <ActionWithTip id="company.email_check_fields">
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={readOnly || checkingFields || improving || draftingAi}
+                  title={readOnly ? readOnlyTip : undefined}
+                  onClick={() => void checkFields()}
+                >
+                  {checkingFields ? <Spinner text="Checking…" /> : 'Fill in and check grammar'}
+                </button>
+              </ActionWithTip>
+            </div>
+          )}
           {suggestion && (
             <section className="ai-suggestion" aria-label="AI suggestion">
               <div className="ai-suggestion-head">
                 <Sparkles size={15} />
-                <strong>Suggested rewrite</strong>
+                <strong>{suggestion.kept === undefined ? 'Suggested rewrite' : 'Fields filled in'}</strong>
                 <small>Nothing changes unless you use it.</small>
               </div>
               <p className="ai-subject">
@@ -1468,10 +1538,22 @@ export function EmailComposer({
                   disabled={readOnly}
                   title={readOnly ? readOnlyTip : undefined}
                   onClick={() => {
+                    setReplaced({
+                      before: {
+                        subject: doc.subject,
+                        preview_text: doc.preview_text,
+                        html: doc.html,
+                      },
+                      unapproved: aiUnapproved,
+                      used: suggestion.html,
+                    });
                     setDoc((current) => ({
                       ...current,
                       subject: suggestion.subject,
                       html: suggestion.html,
+                      ...(suggestion.preview_text !== undefined && {
+                        preview_text: suggestion.preview_text,
+                      }),
                     }));
                     setVoiceFlags(suggestion.voice_flags);
                     setAiUnapproved(true);

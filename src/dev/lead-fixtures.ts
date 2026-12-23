@@ -211,6 +211,9 @@ export function leadsPage(route: string, base: Record<string, unknown>) {
 
 /** GET /projects/2/lead-facets */
 export const leadFacets = {
+  stage: [{ value: 'NEW' as const, count: 171 }, { value: 'QUALIFIED' as const, count: 27 }],
+  creator: [],
+  channel: [],
   industry: [
     { value: '', count: 120 },
     { value: 'Building maintenance', count: 31 },
