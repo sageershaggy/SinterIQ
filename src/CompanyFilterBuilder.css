@@ -28,6 +28,13 @@ p.company-filter-match,
   align-items: center;
   gap: 8px;
 }
+.company-filter .company-filter-match select {
+  flex: none;
+  width: auto;
+}
+.company-filter-match > span {
+  white-space: nowrap;
+}
 .company-filter-match > button {
   margin-left: auto;
 }
