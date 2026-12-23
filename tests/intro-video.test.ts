@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import { execFileSync, spawnSync } from 'node:child_process';
+import zlib from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { once } from 'node:events';
 import Database from 'better-sqlite3';
@@ -70,15 +71,27 @@ const sender = {
   logo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
 };
 const demo = (block: object) => ({ kind: 'demo', shots: [{ layout: '1', blocks: [block] }] });
+const shape = (cx: number) =>
+  `<svg viewBox="0 0 600 340"><rect width="600" height="340" fill="#eee"/><circle cx="${cx}" cy="80" r="35"/></svg>`;
 const plan = (text = quote) => ({
+  drawings: { pump: shape(80), pipe: shape(200) },
   scenes: [
-    demo({ type: 'prepared' }),
+    { kind: 'demo', shots: [{ layout: '1:1', blocks: [{ type: 'prepared' }, { type: 'picture', drawing: 'pump', column: 2 }] }] },
     {
       kind: 'who',
       steps: ['Read', 'Check', 'Ask'].map((title) => ({ title, text: 'Service step' })),
     },
     demo({ type: 'quote', text }),
-    demo({ type: 'decision', title: 'Ask for size?', options: ['Ask'], chosen: 1, chosen_at: 2 }),
+    {
+      kind: 'demo',
+      shots: [{
+        layout: '1:1',
+        blocks: [
+          { type: 'decision', title: 'Ask for size?', options: ['Ask'], chosen: 1, chosen_at: 2 },
+          { type: 'picture', drawing: 'pipe', column: 2 },
+        ],
+      }],
+    },
     { kind: 'call', items: ['Example', 'Checklist', 'Guide'] },
   ],
 });
@@ -166,6 +179,7 @@ async function fixture(t: TestContext) {
   const modes = {
     scripts: [] as unknown[],
     boards: [] as unknown[],
+    site: {} as Record<string, Buffer>,
     planning: undefined as undefined | (() => void),
     busy: false,
     checkProblem: false,
@@ -234,6 +248,7 @@ async function fixture(t: TestContext) {
     dataDir,
     origin: 'https://video.example.com',
     runJobs: false,
+    brandRequest: async (url: string) => modes.site[url] ?? null,
     generate: async (_: unknown, system: string, input: unknown) => {
       ai.push({ system, input });
       if (system.startsWith('You design')) modes.planning?.();
@@ -469,6 +484,38 @@ test('setup, permissions, current DNA, script repair and person edits', async (t
     JSON.stringify(db.prepare('SELECT detail FROM audit_events').all()),
     /pipe size/,
   );
+});
+
+test('a company without a saved look gets its logo, colours and own photos before the video', async (t) => {
+  const { admin, db, p, id, root, start, modes, ai, jobs, done } = await fixture(t);
+  const site = 'https://kestrel.example/';
+  db.prepare('UPDATE leads SET website=? WHERE id=?').run(site, id);
+  const draft = await start();
+  const image = Buffer.alloc(20_000, 7);
+  image.set([0xff, 0xd8, 0xff]);
+  modes.site[site + 'logo.svg'] = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="40" height="40" fill="#f6c80e"/><circle cx="60" cy="20" r="12" fill="#f6c80e"/></svg>',
+  );
+  modes.site[site + 'bench.jpg'] = image;
+  db.prepare("UPDATE dna_sources SET page_kind='home',html_gz=? WHERE project_id=? AND lead_id=?").run(
+    zlib.gzipSync('<style>a{color:#f6c80e}</style><a href="/"><img src="/logo.svg" alt="Kestrel Pumps logo"></a><img src="/bench.jpg" alt="A pump tested on the bench">'),
+    p,
+    id,
+  );
+  // The first plan leaves the photo out and is sent back.
+  const withPhoto = JSON.parse(JSON.stringify(plan()).replace('"drawing":"pump"', '"drawing":"photo1"'));
+  modes.boards.push(plan(), withPhoto);
+  await admin('post', root + '/' + draft.id + '/approve', { revision: draft.revision }).expect(202);
+  const ready = await done();
+  assert.equal(ready.state, 'READY', ready.error);
+  const plans = ai.filter((call) => call.system.startsWith('You design'));
+  assert.match(JSON.stringify(plans[0].input), /photo1.*A pump tested on the bench/);
+  assert.match(JSON.stringify(plans[1].input), /at least 1 different photos/);
+  assert.doesNotMatch(JSON.stringify(plans), /base64/);
+  const { company, look } = jobs.at(-1)!;
+  assert.match(company.logo ?? '', /^data:image\/png/);
+  assert.match(company.photos?.photo1 ?? '', /^data:image\/jpeg/);
+  assert.notDeepEqual(look, videoLook(null));
 });
 
 test('approve, remote 409 repair and busy retry, private streaming and email prefill, archive and deletion', async (t) => {

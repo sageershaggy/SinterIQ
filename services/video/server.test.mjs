@@ -86,12 +86,21 @@ test('refuses a job that is not safe before it starts any work', async (t) => {
     /pronunciations/,
   );
   assert.match(await refused((b) => (b.script.say = ['a'])), /pronunciations/);
+  for (const photos of [
+    { photo1: 'https://example.com/a.webp' },
+    { photo1: 'data:image/svg+xml;base64,AAAA' },
+    { '../a': png },
+    [png],
+    Object.fromEntries(Array.from({ length: 9 }, (_, i) => ['photo' + i, png])),
+  ])
+    assert.match(await refused((b) => (b.company.photos = photos)), /photos/);
   // A clean job gets past the checks and stops at the missing voice program.
   const good = job();
   good.storyboard.drawings.a =
     '<svg viewBox="0 0 9 9"><rect x="0" y="0" width="9" height="9" fill="#ccc"/></svg>';
   good.script.say = { Shahmin: 'Shah-meen' };
   good.sender.also = '';
+  good.company.photos = { photo1: png };
   good.sender.facts = ['x'.repeat(90)];
   good.sender.person = 'x'.repeat(160);
   await refused((b) => (b.sender.facts = ['x'.repeat(91)]));

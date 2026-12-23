@@ -31,7 +31,13 @@ Blocks. Every block has "type", "column" and an optional "at" (when it comes in)
 
 A button is pressed by a moving mouse pointer at button_at, and then shows button_done.
 
-Drawings: simple flat pictures you draw yourself, up to 3, each used more than once if it helps. One <svg viewBox="0 0 600 340"> with only g, path, rect, circle, ellipse, line, polyline and polygon, and only plain attributes (no style, class, text, image, use, link or script). Fill the whole picture with a background shape first. Draw a real, recognisable thing from their business with 15 to 40 shapes, correct proportions and calm colours. Never a logo, a face or a real person. Leave drawings out when a screen says it better.
+Pictures. Every video needs them: a screen with only words and boxes looks like a template and is refused.
+- "photos" in the input are real photos from the company's own website, each with a name such as photo1 and what it shows. Use a photo's name wherever a "drawing" is asked for, in chat messages, record, website and picture blocks. They are already there, so do not add them to "drawings".
+- Show at least 3 different photos when there are 3 or more, and all of them when there are fewer. Give a photo room: a picture block alone in its column, often in "2:1" or "3:2". Scene 1 always shows one beside "prepared" or in the chat.
+- Choose a photo only when its description fits what the voice says at that sentence. Never call a photo something its description does not say, and never show it as proof of a problem, a mistake or a result.
+- When no photo fits something the viewer must see, such as a customer's damaged part, draw it. Without photos, use at least 2 drawings, one of them in scene 1.
+
+Drawings: simple flat pictures you draw yourself, up to 3, each used more than once if it helps. One <svg viewBox="0 0 600 340"> with only g, path, rect, circle, ellipse, line, polyline and polygon, and only plain attributes (no style, class, text, image, use, link or script). Fill the whole picture with a background shape first. Draw a real, recognisable thing from their business with 15 to 40 shapes, correct proportions and calm colours. Never a logo, a face or a real person.
 
 Design
 - Build it from what this company really does: their customers, products, words and the way requests reach them. If another company's name would fit, plan it again.

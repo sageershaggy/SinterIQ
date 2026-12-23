@@ -1,7 +1,8 @@
-import { storyboardProblems } from '../shared/storyboard';
+import { pictureProblems, storyboardProblems } from '../shared/storyboard';
 import type { User } from '../shared/types';
 import { leadEffectiveBrandId, readBrandName } from './brands';
-import { companyBrand, companyLogo } from './company-brand-store';
+import { companyBrand, companyLogo, guardedBrandRequest, refreshCompanyBrand } from './company-brand-store';
+import { companyPhotos } from './company-photos';
 import { HttpError } from './validation';
 import { canReach, projectForWork, getLead } from './lead-query';
 import { providerPrivacy, providerScreen } from './email-projection';
@@ -116,12 +117,19 @@ export function createVideoWorker(options: VideoAI) {
       const script = {
         scenes: scenes.map((s) => ({ name: s.name, sentences: sentences(s.voice) })),
       };
+      // A company checked before IMT kept its look has no logo or colours yet, so they are read now.
+      const request = options.brandRequest ?? guardedBrandRequest();
+      if (!companyBrand(db, lead)) await refreshCompanyBrand(db, p, l, request);
+      const screen = providerScreen(providerPrivacy(db, lead));
+      const photos = await companyPhotos(db, lead, request, screen);
+      active();
       const look = videoLook(companyBrand(db, lead));
       const logo = companyLogo(db, lead);
       const company = {
         name: input.company,
         logo_light: !!logo?.light,
         ...(logo ? { logo: pngUri(logo.png) } : {}),
+        ...(photos.length ? { photos: Object.fromEntries(photos.map((x) => [x.name, x.data])) } : {}),
       };
       const { title, person, say, fingerprint, ...details } = videoSender(db, p, lead.country);
       const sender = { ...details, brand, person: person + ', ' + title };
@@ -147,6 +155,7 @@ export function createVideoWorker(options: VideoAI) {
         },
         company: { name: input.company, facts: input.facts },
         look,
+        photos: photos.map(({ name, about, page }) => ({ name, about, page })),
       };
       let last: unknown,
         problems: string[] = [];
@@ -158,9 +167,10 @@ export function createVideoWorker(options: VideoAI) {
         const result = storyboardProblems(
           last,
           script.scenes.map((s) => s.sentences.length),
+          photos.map((x) => x.name),
         );
         const board = result.board;
-        problems = result.problems;
+        problems = board && !result.problems.length ? pictureProblems(board, photos.map((x) => x.name)) : result.problems;
         if (!board) {
           // Avoid serializing an unbounded response into the repair request.
           if (problems.some((p) => p.includes('12 levels'))) last = null;

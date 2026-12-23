@@ -223,7 +223,11 @@ function countNames(raw: unknown, path = 'plan', depth = 1): unknown {
 }
 
 /** Everything wrong with a plan, in words the writer can act on. */
-export function storyboardProblems(raw: unknown, lines: number[]): { board: Storyboard | null; problems: string[] } {
+export function storyboardProblems(
+  raw: unknown,
+  lines: number[],
+  photos: string[] = [],
+): { board: Storyboard | null; problems: string[] } {
   let normalized: unknown;
   try {
     normalized = countNames(raw);
@@ -265,7 +269,7 @@ export function storyboardProblems(raw: unknown, lines: number[]): { board: Stor
           'drawing' in b ? b.drawing : undefined,
           ...(b.type === 'chat' ? b.messages.map((m) => m.drawing) : []),
         ];
-        for (const d of names) if (d && (!Object.hasOwn(board.drawings, d) || typeof board.drawings[d] !== 'string')) problems.push(`${where} uses the drawing "${d}", which is missing.`);
+        for (const d of names) if (d && !photos.includes(d) && (!Object.hasOwn(board.drawings, d) || typeof board.drawings[d] !== 'string')) problems.push(`${where} uses the drawing "${d}", which is missing.`);
         if (b.type === 'chat' && b.messages.some((m) => !m.text && !m.drawing && !m.file)) problems.push(`${where} has an empty message.`);
         if (b.type === 'table' && b.rows.some((r) => r.cells.length !== b.columns.length)) problems.push(`${where} has a table row with the wrong number of cells.`);
         if (b.type === 'board' && b.cards.some((c) => [c.lane, ...(c.moves ?? []).map((m) => m.lane)].some((l) => l > b.lanes.length))) problems.push(`${where} moves a card to a lane that does not exist.`);
@@ -277,4 +281,22 @@ export function storyboardProblems(raw: unknown, lines: number[]): { board: Stor
   });
   if (prepared !== 1) problems.push('Scene 1 must hold the "prepared" block once, and no other scene may.');
   return { board, problems };
+}
+
+/** A video of only words and boxes looks like a template, so every plan needs pictures of the company's work. */
+export function pictureProblems(board: Storyboard, photos: string[] = []) {
+  const problems: string[] = [];
+  const pictured = board.scenes.map((scene) => new Set(
+    scene.kind !== 'demo' ? [] : scene.shots.flatMap((s) => s.blocks).flatMap((b) => [
+      ...('drawing' in b && b.drawing ? [b.drawing] : []),
+      ...(b.type === 'chat' ? b.messages.flatMap((m) => m.drawing ?? []) : []),
+    ]),
+  ));
+  const shown = new Set(pictured.flatMap((names) => [...names]));
+  const used = photos.filter((name) => shown.has(name)).length, wanted = Math.min(3, photos.length);
+  if (used < wanted) problems.push(`Show at least ${wanted} different photos of theirs (${photos.join(', ')}). The plan shows ${used}.`);
+  if (shown.size < 2) problems.push('Show at least 2 different pictures: their photos, or drawings of things from their business.');
+  if (!pictured[0]?.size) problems.push('Scene 1 needs a picture: one of their photos, or a drawing.');
+  if (pictured.filter((names) => names.size).length < 2) problems.push('Pictures must be in at least 2 demo scenes.');
+  return problems;
 }

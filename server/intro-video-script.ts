@@ -1,3 +1,4 @@
+import type { BrandRequest } from './company-brand';
 import { z } from 'zod';
 import type { Lead, Project } from '../shared/types';
 import type { DB, Secrets } from './database';
@@ -229,6 +230,8 @@ export interface VideoAI {
   db: DB;
   secrets: Secrets;
   generate: Generate;
+  /** Reads a company's own website. Tests give their own. */
+  brandRequest?: BrandRequest;
 }
 export function videoWriter(
   { db, secrets, generate }: VideoAI,

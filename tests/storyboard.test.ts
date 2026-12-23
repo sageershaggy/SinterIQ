@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { drawingProblem } from '../shared/drawing';
-import { storyboardProblems } from '../shared/storyboard';
+import { pictureProblems, storyboardProblems } from '../shared/storyboard';
 
 const lines = [2, 2, 4, 3, 4];
 const svg = (body: string) => '<svg viewBox="0 0 600 340">' + body + '</svg>';
@@ -86,6 +86,30 @@ test('drawings default to empty and numeric option strings count from one', () =
   const [choice] = scene.shots[0].blocks;
   assert.equal(choice.type, 'decision');
   assert.equal(choice.chosen, 2);
+});
+
+test('photos are used by name, and a video without enough pictures is sent back', () => {
+  const picture = (drawing: string) => ({ type: 'picture', drawing });
+  const withPictures = (...names: string[][]) => ({
+    drawings: { pump },
+    scenes: [
+      demo(prepared, ...(names[0] ?? []).map(picture)), who,
+      demo(notice, ...(names[1] ?? []).map(picture)), demo(decision), call,
+    ],
+  });
+  const photos = ['photo1', 'photo2', 'photo3', 'photo4'];
+  const check = (names: string[][], own = photos) => {
+    const { board, problems } = storyboardProblems(withPictures(...names), lines, own);
+    assert.deepEqual(problems, []);
+    return pictureProblems(board!, own).join('\n');
+  };
+  assert.equal(check([['photo1'], ['photo2', 'photo4']]), '');
+  assert.match(check([['photo1'], ['photo2']]), /at least 3 different photos.*shows 2/);
+  assert.match(check([[], ['photo1', 'photo2']]), /Scene 1 needs a picture/);
+  assert.match(check([['pump'], []], []), /at least 2 different pictures[^]*2 demo scenes/);
+  assert.equal(check([['photo1'], ['pump']], ['photo1']), '');
+  // A photo the company does not have is a missing drawing.
+  assert.match(storyboardProblems(withPictures(['photo9']), lines, photos).problems.join(), /"photo9", which is missing/);
 });
 
 test('the plan and script must agree on scene count', () => {

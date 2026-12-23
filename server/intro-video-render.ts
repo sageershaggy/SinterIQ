@@ -109,7 +109,7 @@ export interface RenderInput {
   script: { scenes: { name: string; sentences: string[] }[]; say?: Record<string, string> };
   storyboard: Storyboard;
   look: ReturnType<typeof videoLook>;
-  company: { name: string; logo?: string; logo_light: boolean };
+  company: { name: string; logo?: string; logo_light: boolean; photos?: Record<string, string> };
   sender: {
     brand: string;
     logo: string;

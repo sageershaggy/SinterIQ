@@ -12,7 +12,7 @@ import { drawingProblem } from '../../shared/drawing.ts';
 const token = process.env.VIDEO_TOKEN ?? '';
 if (token.length < 32) throw new Error('VIDEO_TOKEN must have at least 32 characters.');
 const work = process.env.WORK_DIR || '/tmp/work', here = import.meta.dirname, python = process.env.PYTHON || 'python3';
-const maxBody = 4 * 1024 * 1024, hash = (x) => createHash('sha256').update(x).digest();
+const maxBody = 9 * 1024 * 1024, hash = (x) => createHash('sha256').update(x).digest();
 await rm(work, { recursive: true, force: true });
 await mkdir(path.join(work, 'voices'), { recursive: true });
 const voices = voiceCache(path.join(work, 'voices'));
@@ -60,6 +60,8 @@ function check(b) {
   if (!Array.isArray(b.storyboard?.scenes) || b.storyboard.scenes.length !== s.length) bad('The plan does not match the script.');
   if (!['ink', 'accent', 'on_accent', 'paper'].every((k) => colour.test(b.look?.[k] ?? ''))) bad('The colours are not complete.');
   if (!text(b.company?.name, limits.company) || (b.company.logo && !picture.test(b.company.logo))) bad('The company is not complete.');
+  const photos = b.company.photos ?? {};
+  if (typeof photos !== 'object' || Array.isArray(photos) || Object.keys(photos).length > 8 || !Object.entries(photos).every(([k, v]) => /^photo\d$/.test(k) && typeof v === 'string' && /^data:image\/(png|jpeg|webp);/.test(v) && picture.test(v))) bad('The photos are not valid.');
   const u = b.sender;
   if (!picture.test(u?.logo ?? '') || !Array.isArray(u.facts) || !text(u.brand, 200) || !u.facts.every((f) => text(f, limits.approved)) ||
       !text(u.person, limits.personAndTitle + 2) || !text(u.email, limits.email) ||

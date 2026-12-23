@@ -10,6 +10,7 @@ import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
 import { installIntroVideos } from './intro-videos';
+import type { BrandRequest } from './company-brand';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { now, type DB, type Secrets } from './database';
@@ -319,6 +320,7 @@ export function installCompose(
     getLead: (db: DB, project: Project, id: number) => Lead;
     outreach: ReturnType<typeof createOutreach>;
     videoAudit: VideoAudit;
+    brandRequest?: BrandRequest;
     origin: string;
     funnels: ReturnType<typeof createFunnels>;
     generate: Generate;

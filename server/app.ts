@@ -36,6 +36,7 @@ import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { parse } from 'csv-parse/sync';
 import { z } from 'zod';
+import type { BrandRequest } from './company-brand';
 import { openDatabase, audit, hash, nameKey, websiteKey, now, type DB } from './database';
 import { readBuildInfo } from './build-info';
 import { createVideoAudit, installAdminAuditRoutes, installAudits } from './audit-routes';
@@ -477,6 +478,8 @@ export function createApp(options: {
   resolveTxt?: ResolveTxt;
   sendWebhook?: SendWebhook;
   integrationRequest?: IntegrationRequest;
+  /** Reads a company's own website for its video (tests pass a stub). */
+  brandRequest?: BrandRequest;
   /** Asks an AI provider which models a key may use (tests pass a stub). */
   listModels?: ListModels;
   /** False leaves qualification jobs to the caller, which steps them (tests). */
@@ -1087,6 +1090,7 @@ export function createApp(options: {
     generate: callAi,
     clock,
     videoAudit: createVideoAudit(db),
+    brandRequest: options.brandRequest,
   });
   installTemplateLibrary(app, { db, getProject, getLead });
   const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });

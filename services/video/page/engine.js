@@ -37,6 +37,14 @@ const tickIcon = () => {
   return s;
 };
 function drawing(name) {
+  const photos = company?.photos ?? {};
+  if (Object.hasOwn(photos, name)) {
+    const frame = el('div', 'art photo'), i = el('img');
+    i.src = photos[name]; i.dataset.photo = name; frame.append(i);
+    // A slow move keeps a still photo alive.
+    every(() => (i.style.transform = `scale(${1.04 + 0.07 * io(clamp((now % 14) / 14 < 0.5 ? (now % 14) / 7 : 2 - (now % 14) / 7))})`));
+    return frame;
+  }
   const drawings = storyboard.drawings ?? {};
   if (!Object.hasOwn(drawings, name) || typeof drawings[name] !== 'string') {
     problems.push(`The drawing "${name}" is missing.`);
@@ -45,7 +53,7 @@ function drawing(name) {
   const code = drawings[name];
   const s = new DOMParser().parseFromString(code.includes('xmlns=') ? code : code.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"'), 'image/svg+xml').documentElement;
   if (s.nodeName !== 'svg') { problems.push(`The drawing "${name}" could not be read.`); return null; }
-  s.setAttribute('class', 'art'); s.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  s.setAttribute('class', 'art'); s.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   return document.importNode(s, true);
 }
 function button(text, done, at) {
@@ -260,7 +268,7 @@ window.seek = (t) => {
 /** Gives each shot the largest text that fits, never under 28 px, and says what still does not fit. */
 window.ready = async () => {
   await Promise.all([...document.fonts].map((f) => f.load().catch(() => problems.push('A font could not be loaded.'))));
-  await Promise.all([...document.images].map((i) => i.decode().catch(() => problems.push('A logo could not be shown.'))));
+  await Promise.all([...document.images].map((i) => i.decode().then(() => { if (i.dataset.photo && Math.min(i.naturalWidth, i.naturalHeight * 1.5) < 420) throw 0; }).catch(() => problems.push(i.dataset.photo ? `${i.dataset.photo} is too small or cannot be shown. Use another picture.` : 'A logo could not be shown.'))));
   const available = $('corner').offsetLeft - label.offsetLeft - 24;
   if (label.scrollWidth > available) label.style.transform = 'scale(' + available / label.scrollWidth + ')';
   seek(timing.length);
@@ -268,7 +276,7 @@ window.ready = async () => {
   const tight = ({ e }) => {
     const picture = e.querySelector('.picture');
     return (!e.matches('.shop') && tall(e)) || tall(e.parentElement) || [...e.querySelectorAll('.page,.lane,.slot,.day,.days')].some(tall) ||
-      [e, ...e.querySelectorAll('div,h2,b,td')].some((x) => !x.closest('.front') && wide(x)) || (picture && picture.clientHeight < 195);
+      [e, ...e.querySelectorAll('div,h2,b,td')].some((x) => !x.closest('.front, .photo') && wide(x)) || (picture && picture.clientHeight < 195);
   };
   for (const fits of pages) {
     let f = 1.32;
