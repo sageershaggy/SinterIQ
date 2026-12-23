@@ -1,7 +1,6 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
@@ -347,7 +346,7 @@ test('setup, permissions, current DNA, script repair and person edits', async (t
     error: 'Video making is not set up on this server',
   });
   // Production keeps the address in a private file. A broken file means not set up.
-  const folder = fs.mkdtempSync(path.join(tmpdir(), 'imt-video-config-'));
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-video-config-'));
   const before = process.env.INNOVISTA_DATA_DIR;
   process.env.INNOVISTA_DATA_DIR = folder;
   t.after(() => {
