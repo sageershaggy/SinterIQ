@@ -1,3 +1,4 @@
+import { spokenRange, videoLength } from '../shared/intro-video-limits';
 import type { VideoPrefill } from '../shared/video';
 import { useEffect, useRef, useState } from 'react';
 import { Clapperboard } from 'lucide-react';
@@ -36,6 +37,8 @@ interface VideoList {
   eligible: boolean;
   services: Service[];
   videos: IntroVideo[];
+  /** The fewest and most spoken words that fit the length set by a Manager. */
+  words: [number, number];
 }
 interface Props {
   base: string;
@@ -150,6 +153,7 @@ export function IntroVideos(props: Props) {
             onRefresh={() => setReload((n) => n + 1)}
             service={service}
             video={data.videos.find((v) => v.service === service.name)}
+            words={data.words}
             update={(video) => update(service.name, video)}
           />
         ))}
@@ -162,6 +166,7 @@ export function IntroVideos(props: Props) {
               {...props}
               service={{ name: video.service, reason: '', fit: 'NONE' }}
               video={video}
+              words={data?.words}
               onRefresh={() => setReload((n) => n + 1)}
               update={(next) => {
                 update(video.service, next && { ...next, other: true });
@@ -224,6 +229,7 @@ type Change = keyof typeof changeTips;
 type RowProps = Omit<Props, 'refresh'> & {
   service: Service;
   video?: IntroVideo;
+  words?: VideoList['words'];
   update: (video?: IntroVideo) => void;
   onRefresh: () => void;
 };
@@ -234,6 +240,7 @@ export function ServiceVideo({
   leadId,
   service,
   video,
+  words,
   update,
   onUse,
   notify,
@@ -367,6 +374,7 @@ export function ServiceVideo({
         <ScriptEditor
           saved={video}
           script={script}
+          words={words}
           dirty={!!draft}
           disabled={disabled}
           onChange={setDraft}
@@ -596,6 +604,7 @@ export function ServiceVideo({
 export function ScriptEditor({
   saved,
   script,
+  words = spokenRange(videoLength.usual),
   dirty,
   disabled,
   onChange,
@@ -605,6 +614,7 @@ export function ScriptEditor({
 }: {
   saved?: IntroVideo;
   script: IntroVideo;
+  words?: readonly [number, number];
   dirty: boolean;
   disabled: boolean;
   onChange: (value?: IntroVideo) => void;
@@ -671,7 +681,7 @@ export function ScriptEditor({
           })}
         </div>
       ))}
-      <p role="status">{spokenWords(script.scenes)} words, aim for 130 to 175</p>
+      <p role="status">{spokenWords(script.scenes)} words, aim for {words[0]} to {words[1]}</p>
       <div className="video-actions">
         {dirty && (
           <ActionWithTip id="video.save">

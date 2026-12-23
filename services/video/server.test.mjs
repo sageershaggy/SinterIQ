@@ -100,6 +100,9 @@ test('refuses a job that is not safe before it starts any work', async (t) => {
     '<svg viewBox="0 0 9 9"><rect x="0" y="0" width="9" height="9" fill="#ccc"/></svg>';
   good.script.say = { Shahmin: 'Shah-meen' };
   good.sender.also = '';
+  for (const seconds of [[10, 60], [60, 300], [60, 61], ['60', 90], [60]])
+    assert.match(await refused((b) => (b.seconds = seconds)), /length/);
+  good.seconds = [45, 120];
   good.company.photos = { photo1: png };
   good.sender.facts = ['x'.repeat(90)];
   good.sender.person = 'x'.repeat(160);

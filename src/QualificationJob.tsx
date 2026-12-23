@@ -16,9 +16,8 @@ import { ActionWithTip, Alert } from './ui';
 import { useViewAs } from './ViewAs';
 import './QualificationJob.css';
 
-/** How often a running job is read, and the most often the page around it is asked to refresh. */
+/** How often a running job is read. The page around it is not reloaded. */
 const POLL_MS = 3000;
-const REFRESH_MS = 5000;
 const leads = (n: number) => n + (n === 1 ? ' lead' : ' leads');
 const processed = (job: Job) => job.done + job.failed + job.skipped;
 /** The decisions a job reached, in the words the lead list uses. */
@@ -51,7 +50,7 @@ export function QualificationJob({
   project,
   refresh = 0,
   notify,
-  onProgress,
+  onShowResults,
   variant = 'list',
   openScope = null,
   onOpenScopeHandled,
@@ -60,8 +59,8 @@ export function QualificationJob({
   /** Changes when the page around it reloaded its leads, so the counts follow. */
   refresh?: number;
   notify: (text: string) => void;
-  /** Leads changed: called as the job makes progress (at most every 5 s) and when it ends. */
-  onProgress?: () => void;
+  /** Loads the page's list again. Only ever called when the person asks for the new results. */
+  onShowResults?: () => void;
   variant?: 'list' | 'training';
   /** Opens the existing start dialog for this scope once counts for the active version are ready. */
   openScope?: QualificationJobScope | null;
@@ -114,27 +113,41 @@ export function QualificationJob({
       clearInterval(timer);
     };
   }, [base, running]);
-  // The page's own lists follow the job: when its done count moves (not more than every few
-  // seconds, so a fast job does not reload the table on every lead) and when it ends.
-  const reported = useRef<{ id: number; done: number; running: boolean; at: number } | null>(null);
+  // The list never reloads by itself, because people work in it while a job runs. This counts what
+  // it does not show yet, and the person loads it when ready.
+  const [shown, setShown] = useState<{ id: number; done: number } | null>(null);
+  const latest = useRef(job);
+  latest.current = job;
+  useEffect(() => {
+    if (latest.current) setShown({ id: latest.current.id, done: latest.current.done });
+  }, [refresh]);
+  useEffect(() => {
+    // Results from before the page opened are in the list already.
+    if (state && !shown) setShown({ id: job?.id ?? 0, done: job?.done ?? 0 });
+  }, [state, shown]);
+  const fresh = job && shown ? job.done - (shown.id === job.id ? shown.done : 0) : 0;
+  const showResults = onShowResults && fresh > 0 && (
+    <TipButton
+      tip="Load the list again with the new results. It never reloads by itself while companies are checked."
+      type="button"
+      className="button secondary"
+      onClick={onShowResults}
+    >
+      <RotateCw size={15} />
+      Show {fresh} new {fresh === 1 ? 'result' : 'results'}
+    </TipButton>
+  );
+  const reported = useRef<{ id: number; running: boolean } | null>(null);
   useEffect(() => {
     if (!job) return;
     const last = reported.current;
-    const now = { id: job.id, done: job.done, running, at: Date.now() };
-    if (!last || last.id !== job.id) {
-      reported.current = now;
-      return;
-    }
-    const ended = last.running && !running;
-    if (ended || (job.done !== last.done && now.at - last.at >= REFRESH_MS)) {
-      reported.current = now;
-      onProgress?.();
-      if (ended)
-        notify(
-          (job.status === 'DONE' ? 'Qualification finished: ' : 'Qualification stopped: ') +
-            outcomeLine(job) +
-            '.',
-        );
+    reported.current = { id: job.id, running };
+    if (last?.id === job.id && last.running && !running) {
+      notify(
+        (job.status === 'DONE' ? 'Qualification finished: ' : 'Qualification stopped: ') +
+          outcomeLine(job) +
+          '.',
+      );
     }
   }, [state]);
 
@@ -206,6 +219,7 @@ export function QualificationJob({
                 {variant === 'training' && ' Saving a rule change stops it.'}
               </small>
             </div>
+            {showResults}
             {job.can_stop && (
               <TipButton
                 tip="Stop after current checks finish."
@@ -271,6 +285,7 @@ export function QualificationJob({
                 {job.status === 'STOPPED' && job.stop_reason ? '. ' + job.stop_reason : ''}
               </small>
             </div>
+            {showResults}
             <button
               type="button"
               className="icon-button"
@@ -355,7 +370,8 @@ export function QualificationJob({
             setState(next);
             analysisChanged();
             if (next.job) {
-              reported.current = { id: next.job.id, done: 0, running: true, at: Date.now() };
+              reported.current = { id: next.job.id, running: true };
+              setShown({ id: next.job.id, done: 0 });
               notify(
                 'Qualifying ' +
                   leads(next.job.total) +

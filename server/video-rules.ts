@@ -7,7 +7,7 @@ import { HttpError, positiveId, requiredText } from './validation';
 
 export const DEFAULT_VIDEO_RULES = `# A short company video
 
-Aim for 60 to 90 seconds.
+Keep to the video length set by your Manager.
 Choose one problem, one service and one demo.
 Keep the same example throughout the video.
 

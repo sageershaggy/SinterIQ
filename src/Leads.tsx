@@ -677,7 +677,7 @@ export default function Leads({
             project={project}
             refresh={refresh}
             notify={notify}
-            onProgress={reload}
+            onShowResults={reload}
           />
         )}
         <section className="panel leads-panel">

@@ -1,3 +1,4 @@
+import { lengthProblem, spokenRange } from '../shared/intro-video-limits';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -120,9 +121,18 @@ test('script problems are actionable and apply to spoken lines and citations', (
     /prices/,
     /phone/,
     /meeting line/,
-    /130/,
+    /144 to 216/,
   ])
     assert.match(errors, match);
+});
+
+test('the length a Manager sets decides how many words a script may have', () => {
+  const input = { company: 'Kestrel Pumps', facts, meeting, reply };
+  const length = (seconds: [number, number]) => ({ ...input, length: { seconds, words: spokenRange(seconds) } });
+  assert.deepEqual(scriptProblems(script, length([50, 70])), []);
+  assert.match(scriptProblems(script, length([90, 120])).join(), /Use 216 to 288 spoken words/);
+  assert.equal(lengthProblem([45, 120]), '');
+  for (const wrong of [[44, 90], [60, 121], [60, 74], [90, 60]] as const) assert.ok(lengthProblem(wrong));
 });
 
 test('readable company colours, including dark and very pale brands', () => {

@@ -19,6 +19,9 @@ import { type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { activeVideoRules, installVideoRules } from './video-rules';
 import { introLink } from './intro-video-share';
+import { lengthProblem } from '../shared/intro-video-limits';
+import { videoSeconds, videoSecondsKey } from './video-length';
+import { saveSetting } from './workspace-settings';
 import { escapeHtml, parseEmailHtml, emailText, type EmailNode } from '../shared/email-html';
 import {
   validateVideoHosts,
@@ -49,6 +52,7 @@ function settings(db: DB) {
   return {
     hosts: parseConfiguredVideoHosts(read('video_hosts')),
     min_score: Number(read('video_min_score')),
+    seconds: videoSeconds(db),
   };
 }
 function current(db: DB, lead: Lead) {
@@ -170,7 +174,8 @@ async function draft(
         config,
         system,
         { facts, unsupported_numbers: unsupported, ...(tone ? { company_tone: tone } : {}) },
-        { op: 'video' },
+        // A person waits for this short draft, so it does not use the slower video planner.
+        { op: 'video', bridgeOp: 'writing' },
       );
       const result = validateVideoScript(output, options);
       if (result.ok)
@@ -369,14 +374,18 @@ export function installVideo(
       .object({
         hosts: z.array(z.string()).max(30),
         min_score: z.number().int().min(0).max(100).optional(),
+        seconds: z.tuple([z.number().int(), z.number().int()]).optional(),
       })
       .strict()
       .parse(req.body);
     const hosts = validateVideoHosts(input.hosts);
+    const wrong = input.seconds && lengthProblem(input.seconds);
+    if (wrong) throw new HttpError(400, wrong);
     db.transaction(() => {
       const set = db.prepare('UPDATE settings SET value=? WHERE key=?');
       set.run(JSON.stringify(hosts), 'video_hosts');
       if (input.min_score !== undefined) set.run(String(input.min_score), 'video_min_score');
+      if (input.seconds) db.prepare(saveSetting).run(videoSecondsKey, input.seconds.join('-'));
       audit(db, null, req.user.name, 'video.settings', 'Updated video settings.');
     })();
     res.json(settings(db));

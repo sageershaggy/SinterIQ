@@ -106,14 +106,15 @@ export function createVideoWorker(options: VideoAI) {
       const scenes = JSON.parse(row.script_json) as IntroScript['scenes'];
       if (
         displayName !== row.display_name ||
-        JSON.stringify(input.facts) !== row.facts_json ||
-        scriptProblems(
-          { angle: row.angle, scenes },
-          input,
-          providerScreen(providerPrivacy(db, lead)),
-        ).length
+        JSON.stringify(input.facts) !== row.facts_json
       )
         throw new HttpError(409, 'The company facts changed. Write a new script.');
+      const [wrong] = scriptProblems(
+        { angle: row.angle, scenes },
+        input,
+        providerScreen(providerPrivacy(db, lead)),
+      );
+      if (wrong) throw new HttpError(409, 'This script needs a change first. ' + wrong);
       return { input, lead, user, scenes, brand: row.approved_brand };
     };
     try {
@@ -194,6 +195,7 @@ export function createVideoWorker(options: VideoAI) {
         if (problems.length) continue;
         const job = {
           script: { ...script, say: pronunciations(say) },
+          seconds: input.length.seconds,
           company: {
             ...company,
             ...(photos.length ? { photos: Object.fromEntries(photos.map((x) => [x.name, x.data])) } : {}),

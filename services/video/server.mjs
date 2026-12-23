@@ -6,7 +6,7 @@ import { createReadStream } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { voiceCache } from './voice-cache.mjs';
-import { videoLimits as limits } from '../../shared/intro-video-limits.ts';
+import { lengthProblem, videoLength, videoLimits as limits } from '../../shared/intro-video-limits.ts';
 import { drawingProblem } from '../../shared/drawing.ts';
 
 const token = process.env.VIDEO_TOKEN ?? '';
@@ -53,6 +53,7 @@ function check(b) {
   if (s[0].sentences.length < limits.minSentences || s.at(-1).sentences.length < limits.minSentences) bad('The first and last scene need at least two sentences.');
   if (b.script.voice !== undefined && !/^[ab][fm]_[a-z]{2,20}$/.test(b.script.voice)) bad('The voice is not known.');
   const say = b.script.say ?? {};
+  if (b.seconds !== undefined && !(Array.isArray(b.seconds) && b.seconds.length === 2 && b.seconds.every(Number.isInteger) && !lengthProblem(b.seconds))) bad('The video length is not valid.');
   if (typeof say !== 'object' || Array.isArray(say) || Object.keys(say).length > 20 || !Object.entries(say).every(([k, v]) => /^[\p{L}\p{N}][\p{L}\p{N} .'-]{0,39}$/u.test(k) && text(v, 60))) bad('The pronunciations are not valid.');
   const drawings = b.storyboard?.drawings ?? {};
   if (typeof drawings !== 'object' || Array.isArray(drawings) || Object.keys(drawings).length > 6) bad('The drawings are not valid.');
@@ -98,7 +99,9 @@ const server = http.createServer(async (req, res) => {
     const b = await read(req); check(b);
     job = await mkdtemp(path.join(work, 'job-'));
     const started = Date.now(), seconds = await prepare(job, b, stop.signal);
-    if (seconds > 100 || seconds < 40) throw new Refused(409, { problems: [`The voice takes ${Math.round(seconds)} seconds. It must be 60 to 90 seconds.`] });
+    // The voice cannot be timed exactly from the words, so a little either side is fine.
+    const [least, most] = b.seconds ?? videoLength.usual;
+    if (seconds > most * 1.1 || seconds < least * 0.9) throw new Refused(409, { problems: [`The voice takes ${Math.round(seconds)} seconds. It must be ${least} to ${most} seconds.`] });
     const problems = await shoot(job, req.url === '/check' ? 'check' : 'video', 11, stop.signal);
     console.log(JSON.stringify({ at: new Date().toISOString(), job: req.url, ms: Date.now() - started, seconds, problems: problems.length }));
     if (req.url === '/check') return send(res, 200, { problems, seconds });

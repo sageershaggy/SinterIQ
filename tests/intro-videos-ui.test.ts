@@ -82,7 +82,7 @@ test('service rows show the fit, reason and correct action, with help collapsed'
 test('script counts spoken words, keeps quotes as text and links only to web pages', () => {
   const html = row({});
   assert.equal((html.match(/<textarea/g) ?? []).length, 5);
-  assert.match(html, /10 words, aim for 130 to 175/);
+  assert.match(html, /10 words, aim for 144 to 216/);
   assert.equal(spokenWords([{ name: 'Silent', voice: '  ', facts: [] }]), 0);
   assert.match(
     html,

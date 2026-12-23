@@ -30,11 +30,16 @@ const models = new Map([
   ['training', high],
   ['writing', high],
   ['research', bulk],
-  ['video', high],
+  // Plans with Neon and carries it out with Helium. Slower, so it gets a longer limit below.
+  ['video', 'gemini-pro-orchestrator-neon'],
   ['screening', low],
   ['reply', low],
   ['discovery', low],
 ]);
+
+/** A scene plan took the Orchestrator up to seven minutes in our timing test. */
+const videoTimeout = 720_000;
+export const timeoutFor = (op: string) => (op === 'video' ? videoTimeout : runTimeout);
 
 export function modelFor(op: string) {
   return models.get(op);
@@ -62,7 +67,7 @@ export function agyArgs(op: string, schemaPath?: string) {
     model,
     '--print-timeout',
     // Let the bridge classify the timeout before the CLI exits with a generic error.
-    runTimeout / 1000 + 5 + 's',
+    timeoutFor(op) / 1000 + 5 + 's',
   ];
 }
 

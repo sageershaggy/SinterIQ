@@ -229,11 +229,12 @@ test('locked arguments, fixed prompt and all nine model choices', () => {
   ];
   for (const [model, ops] of Object.entries({
     'gemini-4-neon-low': ['screening', 'reply', 'discovery'],
-    'gemini-4-neon-high': ['dna', 'training', 'writing', 'video'],
+    'gemini-4-neon-high': ['dna', 'training', 'writing'],
+    'gemini-pro-orchestrator-neon': ['video'],
     'gemini-helium-high': ['qualification', 'research'],
   })) {
     for (const name of ops) {
-      const end = ['--model', model, '--print-timeout', '185s'];
+      const end = ['--model', model, '--print-timeout', name === 'video' ? '725s' : '185s'];
       assert.deepEqual(agyArgs(name), [...start, ...end]);
       assert.deepEqual(agyArgs(name, 'schema.json'), [
         ...start,

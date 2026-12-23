@@ -110,7 +110,7 @@ export const pageHelp = {
       'Below the table, select Find contact to see website-only imports. Needs AI explains why the website search found no usable email or phone. No AI runs automatically.',
       'Open Summary and select Potential partners to see companies ruled out only because they sell similar services.',
       'Managers and BDAs can also upload a list or use Find online.',
-      'Select companies, qualify new imports or use Import and qualify in Discovery. Review the AI estimate and monthly budget. If prompted, enter the six-digit code from your account email within 10 minutes. Follow progress or stop checks from Analysis running.',
+      'Select companies, qualify new imports or use Import and qualify in Discovery. Review the AI estimate and monthly budget. If prompted, enter the six-digit code from your account email within 10 minutes. Follow progress or stop checks from Analysis running. The list stays still while you work. Select Show new results to load what is ready.',
     ],
     roles: {
       admin: 'Managers see every company in the project, can assign to any BDA, export CSVs, and archive or merge records.',

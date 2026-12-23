@@ -14,6 +14,7 @@ import {
   parseLogin,
   redactSecrets,
   runAgy,
+  timeoutFor,
 } from './agy.ts';
 import { requestLog } from './request-log.ts';
 import { serviceModel, serviceOutcome } from '../../shared/ai-service-log.ts';
@@ -239,7 +240,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         }
         const message = agyMessage(job.system, job.input);
         const args = agyArgs(job.op, path);
-        return parseAgyOutput(await spawn(args, dir, runTimeout, signal, message, metrics), !!path);
+        return parseAgyOutput(await spawn(args, dir, timeoutFor(job.op), signal, message, metrics), !!path);
       } finally {
         // Other jobs may be running, so each one removes only its own folder.
         await rm(dir, { recursive: true, force: true }).catch(() => {

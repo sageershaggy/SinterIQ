@@ -9,6 +9,7 @@ import { generateData } from '../server/ai';
 import { AiUnavailable, jobToken } from '../server/ai-dispatch';
 import { meteredGenerate } from '../server/ai-cost';
 import { projectConfig } from '../server/ai-task-config';
+import { readAnswer } from '../server/agy';
 import { videoWriter } from '../server/intro-video-script';
 import { agyGranted } from '../server/funding';
 import { qualificationFormat } from '../server/qualification-format';
@@ -294,6 +295,37 @@ test('a video script names its exact shape, and Codex repairs what agy got wrong
   await write('rules', { facts: [], problems: ['Scene 2 needs 2 sentences.'] });
   assert.deepEqual(engines(), ['codex']);
   assert.deepEqual(shapes, [5, 5]);
+});
+
+test('a scene plan agy writes as text is used, not the empty form beside it', async (t) => {
+  const { db, secrets, calls, agy } = await fixture(t);
+  const lead = db.prepare('SELECT * FROM leads WHERE project_id=1 LIMIT 1').get() ?? { id: null, project_id: 1 };
+  agy.run = (res) => reply(res, { data: {}, text: '{"scenes":[1]}', model: 'gemini-4-neon-high', ms: 5, usage, quota: null });
+  const plan = videoWriter({ db, secrets, generate: generateData }, lead as never, 'Tester', true);
+  assert.deepEqual(await plan('rules', { facts: [] }), { scenes: [1] });
+  assert.ok(!calls.some((c) => c.startsWith('codex')));
+});
+
+test('video plans use the video planner, and a short draft can ask for the faster model', async (t) => {
+  const { db, secrets, agy } = await fixture(t);
+  const ops: string[] = [];
+  const answer = agy.lease;
+  agy.lease = (res, body) => {
+    ops.push(JSON.parse(body!).op);
+    answer(res);
+  };
+  const config = projectConfig(db, secrets, 'writing', 1, 'video', jobToken());
+  await generateData(config, 'rules', {}, { op: 'video' });
+  await generateData(config, 'rules', {}, { op: 'video', bridgeOp: 'writing' });
+  assert.deepEqual(ops, ['video', 'writing']);
+});
+
+test('an answer agy writes twice, with an empty one between, is read once', () => {
+  const first = '{"scenes":[{"text":"A } in quotes \\" stays"}]}';
+  assert.deepEqual(readAnswer(first + '\n{}' + first), JSON.parse(first));
+  assert.deepEqual(readAnswer('{"a":1}{"a":2}{}'), { a: 2 }, 'the last full one counts');
+  assert.throws(() => readAnswer('{"scenes":[{"a":1}'), 'a cut-off answer is not used');
+  assert.throws(() => readAnswer('nothing here'));
 });
 
 test('only a bulk worker asks the bridge to let people go first', async (t) => {

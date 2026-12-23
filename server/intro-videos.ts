@@ -29,6 +29,8 @@ import { discardMovie, renderConfig } from './intro-video-render';
 import { installVideoSender } from './intro-video-sender';
 import { sendMovie, share, useVideo } from './intro-video-share';
 import { createVideoWorker } from './intro-video-worker';
+import { spokenRange } from '../shared/intro-video-limits';
+import { videoSeconds } from './video-length';
 
 const revision = z.number().int().positive();
 export function installIntroVideos(
@@ -79,7 +81,7 @@ export function installIntroVideos(
       ...present(row),
       other: row.brand_id !== brand || !services.some((s) => s.name === row.service),
     }));
-    res.json({ eligible, services, videos });
+    res.json({ eligible, services, videos, words: spokenRange(videoSeconds(db)) });
   });
 
   // The revision is the one the person saw. A script or video changed since then is never replaced.
@@ -256,15 +258,14 @@ export function installIntroVideos(
     );
     if (displayName !== row.display_name)
       throw new HttpError(409, 'Company name changed. Write a new script.');
-    if (
-      row.facts_json !== JSON.stringify(input.facts) ||
-      scriptProblems(
-        { angle: row.angle, scenes: JSON.parse(row.script_json) },
-        input,
-        providerScreen(providerPrivacy(db, lead)),
-      ).length
-    )
+    if (row.facts_json !== JSON.stringify(input.facts))
       throw new HttpError(409, 'Company facts or sender details changed. Write a new script.');
+    const [wrong] = scriptProblems(
+      { angle: row.angle, scenes: JSON.parse(row.script_json) },
+      input,
+      providerScreen(providerPrivacy(db, lead)),
+    );
+    if (wrong) throw new HttpError(409, 'This script needs a change first. ' + wrong);
     const queued = changeVideo(db, row, req.user.name, retry ? 'retried' : 'approved', {
       state: 'QUEUED',
       error: '',

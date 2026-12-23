@@ -322,14 +322,16 @@ Open the company's **Outreach** tab and find **Intro videos**. Managers and BDAs
 You'll need a service on the company's brand, a quoted fact from **Company DNA** and the project's **Sender details**. If facts are missing, click **Open Company DNA**. A Manager or the company's BDA can click **Run the DNA check** or **Run again**. Ask a Manager to set up the [sender details and video rules](#sender-details-and-video-rules).
 
 1. Pick one service and click **Write script**. IMT drafts five scenes.
-2. Read the **Angle** and each scene. Check the quotes with **View source**. Edit the wording, aim for 130 to 175 spoken words and click **Save changes**.
-3. Click **Approve and make video**. IMT plans the screens and makes the video. Allow about 4 minutes, plus any time spent **Waiting its turn**. When it says **Ready**, watch it through. Nothing has been sent.
+2. Read the **Angle** and each scene. Check the quotes with **View source**. Edit the wording, keep to the number of words shown below the script and click **Save changes**.
+3. Click **Approve and make video**. IMT plans the screens and makes the video. Allow up to 15 minutes, plus any time spent **Waiting its turn**. When it says **Ready**, watch it through. Nothing has been sent.
 4. Click **Share by private link**, then **Copy**. Copy it now, as the link appears only once. Anyone with the link can watch. **Stop sharing** turns it off. **Make a new link** replaces it. Both stop the old link working, even in emails already sent.
 5. To email the video, leave sharing on and click **Use in email**. This replaces the current video reply. IMT must already have sent an introduction to the company's saved email address. Check the recipient and message, then click **Send the video**. Managers and BDAs can edit the email and must keep the link. Sales can send only the prepared reply unchanged.
 
 Changing the company’s stage leaves shared links working. If the stage, score, brand or services change, look under **Other videos** below the services. You can still watch a ready video, **Stop sharing** or **Delete** it.
 
 If you see **Failed**, read the message, correct the problem and click **Try again**. **Write again** replaces the script and video. On a ready video, **Edit script** lets you change the words and approve them again. To remove the ready video and its script, click **Delete** and confirm. All three actions stop sharing.
+
+A Manager sets how long the videos are under **Settings → Video hosts → Length of company videos**: any range from 45 to 120 seconds (60 to 90 by default).
 
 ### Prepared video replies
 

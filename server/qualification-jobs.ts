@@ -722,7 +722,7 @@ export function createQualificationJobs(deps: {
     }
     if (job.stop_requested_by) return 'Stopped by ' + job.stop_requested_by + '.';
     if (job.last_error) return job.last_error;
-    if (job.codex_since && job.codex_unavailable && !claudeWorks()) return 'Both agy and Codex are unavailable.';
+    if (job.codex_since && job.codex_unavailable && !(job.bulk_run_id && claudeWorks())) return 'Both agy and Codex are unavailable.';
     if (job.failure_streak >= SYSTEMIC_LIMIT) {
       const last = db
         .prepare(
@@ -1084,6 +1084,8 @@ export function createQualificationJobs(deps: {
     if (current.provider_reset_at && current.provider_reset_at > Date.now()) return 'wait';
     if (worker === 'agy' && current.codex_since) return;
     if (worker === 'codex' && current.codex_unavailable) return;
+    // Outside bulk import Codex is only the backup: it starts once agy has given up in this job.
+    if (worker === 'codex' && !current.bulk_run_id && !current.codex_since && bulkSlots('agy') > 0) return 'wait';
     // The bridge's slots are shared by every project's job. Take the first free name.
     let name: string | undefined = worker;
     if (worker === 'agy' || worker === 'codex') {
@@ -1136,7 +1138,7 @@ export function createQualificationJobs(deps: {
     if (!job) return 'idle';
     // Only a job that shares its work ever sets these, and only Claude can still help it.
     const last = !!job.codex_since && !!job.codex_unavailable;
-    if (last && !claudeSlotsReady()) {
+    if (last && job.bulk_run_id && !claudeSlotsReady()) {
       await learnClaudeSlots();
       if (!db.open) return 'finished';
     }
@@ -1194,7 +1196,7 @@ export function createQualificationJobs(deps: {
         return 'wait';
       }
     }
-    if (parallel && !last && !claudeSlotsReady()) {
+    if (parallel && job.bulk_run_id && !last && !claudeSlotsReady()) {
       await learnClaudeSlots();
       if (!db.open) return 'finished';
     }
@@ -1208,7 +1210,8 @@ export function createQualificationJobs(deps: {
       claudeRoom(key, current, localClaude.get(key) ?? 0);
     const lanes: Partial<Record<Worker, Lane>> = { agy: { busySince: 0 }, codex: { busySince: 0 } };
     // Claude accounts may connect, drop out or be added during a job, so each is looked at until the end.
-    const helpers = parallel ? new Set([
+    // Claude accounts only help a bulk import that chose them.
+    const helpers = parallel && job.bulk_run_id ? new Set([
       ownComputer,
       ...Array.from({ length: maxClaudeContainers }, (_, i) => containerUrl(i + 1)),
       ...claudeContainers().map((helper) => helper.key),

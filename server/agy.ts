@@ -171,7 +171,7 @@ export async function generateAgy(
   const limit = maxInputBytes();
   const input = buildInput(fields, limit);
   const schema = options.answerSchema ?? options.qualificationFormat?.json_schema.schema;
-  const job = { op, system, input, schema };
+  const job = { op: options.bridgeOp ?? op, system, input, schema };
   // A lease is 32 random bytes rendered in hex. Account for the full encoded envelope.
   if (Buffer.byteLength(JSON.stringify({ ...job, lease: '0'.repeat(64) })) > 2 * limit + 256 * 1024)
     tooLarge();
@@ -238,6 +238,42 @@ const fallbackCodes = new Set<string>([
   'timeout',
 ]);
 
+/**
+ * agy may write its answer more than once, with an empty object in between. The last full one counts.
+ * Fragments are never used: each object has to start and end at the top level.
+ */
+export function readAnswer(text: string): unknown {
+  try {
+    return parseJson(text);
+  } catch (error) {
+    let depth = 0,
+      start = 0,
+      quoted = false,
+      escaped = false,
+      answer: unknown;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (c === '\\') escaped = true;
+        else if (c === '"') quoted = false;
+      } else if (c === '"') quoted = depth > 0;
+      else if (c === '{') {
+        if (!depth++) start = i;
+      } else if (c === '}' && depth && !--depth) {
+        try {
+          const value = JSON.parse(text.slice(start, i + 1)) as object;
+          if (Object.keys(value).length) answer = value;
+        } catch {
+          // Not an answer. A later one may be.
+        }
+      }
+    }
+    if (answer === undefined) throw error;
+    return answer;
+  }
+}
+
 async function runRoute(
   route: BridgeRoute,
   ctx: NonNullable<ReturnType<typeof contextOf>>,
@@ -275,7 +311,9 @@ async function runRoute(
     // The bridge allows a run 180 s, plus up to 50 s before and 50 s after it to clean up and
     // recheck sign-in and quota. Giving up sooner would hide a timeout that Codex can take over.
     attempt.phase = 'run';
-    reply = await bridgeRequest('/imt/run', 300000, payload, ctx, undefined, route, metadata);
+    // Video work runs on agy's Orchestrator, which the bridge allows 720 s.
+    const wait = agy && job.op === 'video' ? 840000 : 300000;
+    reply = await bridgeRequest('/imt/run', wait, payload, ctx, undefined, route, metadata);
   } catch (error) {
     // The job was handed over; without a reply we cannot tell whether it ran.
     if (error instanceof AiUnavailable) ambiguous.add(error);
@@ -314,11 +352,17 @@ async function runRoute(
   if (status !== 200) throw failure(body.error, agy ? quotaView(q, reserve).resetsAt : undefined);
   checkDispatchJob(ctx);
   if (!actual || !usage) throw failure('agy_failed');
-  if (body.data && typeof body.data === 'object' && !Array.isArray(body.data))
+  // Without a form agy sends an empty object beside its written answer. That is not the answer.
+  if (
+    body.data &&
+    typeof body.data === 'object' &&
+    !Array.isArray(body.data) &&
+    (schema || typeof body.text !== 'string' || Object.keys(body.data).length)
+  )
     return { data: body.data, model: actual, usage };
   if (schema || typeof body.text !== 'string') throw failure('agy_failed');
   try {
-    return { data: parseJson(body.text), model: actual, usage };
+    return { data: readAnswer(body.text), model: actual, usage };
   } catch {
     throw failure('agy_failed');
   }

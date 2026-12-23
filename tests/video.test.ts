@@ -98,7 +98,13 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   const bda = await member('researcher');
   await admin('post', v + '/script', {}).expect(409);
   await admin('put', '/settings/video-hosts', { hosts: ['https://loom.com'] }).expect(400);
-  await admin('put', '/settings/video-hosts', { hosts: ['loom.com'] }).expect(200);
+  const saved = await admin('put', '/settings/video-hosts', { hosts: ['loom.com'] }).expect(200);
+  assert.deepEqual(saved.body.seconds, [60, 90], 'the usual length');
+  for (const seconds of [[30, 60], [60, 130], [60, 70], [90, 60], [60.5, 90]])
+    await admin('put', '/settings/video-hosts', { hosts: ['loom.com'], seconds }).expect(400);
+  const longer = await admin('put', '/settings/video-hosts', { hosts: ['loom.com'], seconds: [75, 120] }).expect(200);
+  assert.deepEqual(longer.body.seconds, [75, 120]);
+  await admin('put', '/settings/video-hosts', { hosts: ['loom.com'], seconds: [60, 90] }).expect(200);
   const stage = (to: string) =>
     db
       .prepare(

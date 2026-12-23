@@ -9,11 +9,12 @@ import { jobToken } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { listActiveBrands } from './brand-schema';
 import { buildDna } from './company-dna';
-import { videoLimits as limits } from '../shared/intro-video-limits';
+import { spokenRange, videoLength, videoLimits as limits } from '../shared/intro-video-limits';
 import { contactNames, namesPerson } from './person-record';
 import { getLatestDnaRun, quoteMatchesSource } from './dna';
 import { providerPrivacy, providerScreen } from './email-projection';
 import { videoSender } from './intro-video-sender';
+import { videoSeconds } from './video-length';
 import { HttpError } from './validation';
 
 const names = ['Their moment', 'Who we are', 'The service at work', 'The hard case', 'The call'];
@@ -22,7 +23,7 @@ const fixed =
   'Return only JSON {angle, scenes:[{name, voice, facts:[ids]}]}. Use exactly five scenes named in this order: ' +
   'Their moment (2 to 8 sentences, include their company name), Who we are (2 sentences), The service at work (4 to 6 sentences), ' +
   'The hard case (3 or 4 sentences), The call (4 sentences: what they receive as three items, ask for a five to ten minute call, ' +
-  'the exact meeting line from meeting, the exact reply line from reply). Write 130 to 175 spoken words total. ' +
+  'the exact meeting line from meeting, the exact reply line from reply). Keep the total spoken words between length.words[0] and length.words[1], so the video lasts length.seconds. ' +
   'No email address, phone number, link, price, percentage or guarantee. Say nothing about the company without a fact ID in that scene. ' +
   'Keep each sentence to ' +
   limits.sentence +
@@ -105,6 +106,7 @@ export function scriptInput(
           .slice(0, limits.company + 1)
           .replace(/\s*\S*$/, '')
           .trimEnd();
+  const seconds = videoSeconds(db);
   return {
     senderHash: sender.fingerprint,
     displayName,
@@ -116,6 +118,7 @@ export function scriptInput(
       approved: sender.facts.map((line) => screen(line)),
       meeting: screen(sender.meeting),
       reply: screen(sender.reply),
+      length: { seconds, words: spokenRange(seconds) },
       facts,
     },
   };
@@ -161,7 +164,8 @@ export const sentences = (voice: string) =>
 
 export function scriptProblems(
   raw: unknown,
-  input: Pick<ScriptInput, 'company' | 'meeting' | 'reply' | 'facts'>,
+  input: Pick<ScriptInput, 'company' | 'meeting' | 'reply' | 'facts'> &
+    Partial<Pick<ScriptInput, 'length'>>,
   screen?: (text: string) => string,
 ): string[] {
   const parsed = scriptSchema.safeParse(raw);
@@ -204,8 +208,12 @@ export function scriptProblems(
   });
   const voice = scenes.map((s) => s.voice).join(' ');
   const words = voice.split(/\s+/).length;
-  if (words < 130 || words > 175)
-    problems.push('Use 130 to 175 spoken words. This script has ' + words + '.');
+  const [least, most] = input.length?.words ?? spokenRange(videoLength.usual);
+  // The voice cannot be timed exactly from the words, so 10% either side is fine, as when it is made.
+  if (words < Math.round(least * 0.9) || words > Math.round(most * 1.1))
+    problems.push(
+      'Use ' + least + ' to ' + most + ' spoken words. This script has ' + words + '.',
+    );
   const text = angle + ' ' + voice;
   if (screen && screen(text) !== text) problems.push('Remove private details and contact names.');
   if (/@|https?:|www\.|\b[\w-]+\.[a-z]{2,}\b|\d(?:[\s.()/+-]*\d){6}/i.test(text))

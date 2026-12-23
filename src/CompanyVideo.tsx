@@ -5,6 +5,7 @@ import type { CompanyVideoResponse, CompanyVideoRecord, VideoPrefill } from '../
 import { api, date, json } from './api';
 import { ActionWithTip, Alert, Badge, Modal, PageHelp } from './ui';
 import { useViewAs } from './ViewAs';
+import { videoLength } from '../shared/intro-video-limits';
 import { CompanyBrand } from './CompanyBrand';
 import './CompanyDna.css';
 import { VideoEmailComposer } from './EmailComposer';
@@ -330,10 +331,14 @@ export function VideoHostSettings({ notify }: { notify: (text: string) => void }
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const path = '/settings/video-hosts';
-  type Config = { hosts: string[]; min_score: number };
+  const [shortest, setShortest] = useState('');
+  const [longest, setLongest] = useState('');
+  type Config = { hosts: string[]; min_score: number; seconds: [number, number] };
   function apply(value: Config) {
     setText(value.hosts.join('\n'));
     setScore(String(value.min_score));
+    setShortest(String(value.seconds[0]));
+    setLongest(String(value.seconds[1]));
   }
   useEffect(() => {
     api<Config>(path)
@@ -358,6 +363,7 @@ export function VideoHostSettings({ notify }: { notify: (text: string) => void }
             how: [
               'List allowed domains, one per line.',
               'Choose a minimum score.',
+              'Set the shortest and longest company video, in seconds.',
               'Save these settings for the workspace.',
             ],
           }}
@@ -378,7 +384,11 @@ export function VideoHostSettings({ notify }: { notify: (text: string) => void }
             apply(
               await api<Config>(path, {
                 method: 'PUT',
-                body: json({ hosts, min_score: Number(score) }),
+                body: json({
+                  hosts,
+                  min_score: Number(score),
+                  seconds: [Number(shortest), Number(longest)],
+                }),
               }),
             );
             notify('Video settings saved.');
@@ -413,6 +423,36 @@ export function VideoHostSettings({ notify }: { notify: (text: string) => void }
             disabled={busy || readOnly}
           />
         </label>
+        <fieldset className="video-length" disabled={busy || readOnly}>
+          <legend>Length of company videos</legend>
+          <label>
+            Shortest, in seconds
+            <input
+              type="number"
+              min={videoLength.min}
+              max={videoLength.max - videoLength.gap}
+              required
+              value={shortest}
+              onChange={(e) => setShortest(e.target.value)}
+            />
+          </label>
+          <label>
+            Longest, in seconds
+            <input
+              type="number"
+              min={videoLength.min + videoLength.gap}
+              max={videoLength.max}
+              required
+              value={longest}
+              onChange={(e) => setLongest(e.target.value)}
+            />
+          </label>
+        </fieldset>
+        <small className="muted">
+          From {videoLength.min} to {videoLength.max} seconds, at least {videoLength.gap} apart. New
+          scripts are written to fit. A script outside the new range needs a change before its video
+          is made.
+        </small>
         {error && <Alert>{error}</Alert>}
         <div>
           <ActionWithTip id="settings.video_save">

@@ -41,8 +41,9 @@ async function lane(
   count: number,
   judge: (engine: string | undefined, name: string) => Promise<unknown> | unknown,
   workerPauseMs = 40,
-  more: { AGY_BRIDGE_URL?: string; CODEX_BRIDGE_URL?: string; busyPatienceMs?: number } = {},
+  more: { AGY_BRIDGE_URL?: string; CODEX_BRIDGE_URL?: string; busyPatienceMs?: number; bulk?: boolean } = {},
 ) {
+  const bulk = more.bulk ?? true;
   // The real server stays open by itself. Waiting workers do not hold a process open.
   const open = setInterval(() => {}, 1000);
   t.after(() => clearInterval(open));
@@ -79,6 +80,15 @@ async function lane(
   const start = async () => {
     const estimate = await f.post('qualification-jobs/estimate', { selection }).expect(200);
     await f.post('qualification-jobs', { ...selection, confirmation_token: estimate.body.confirmation_token }).expect(201);
+    if (!bulk) return;
+    // Workers only share the work of a bulk import, so the job is made part of one.
+    f.db.prepare("INSERT OR IGNORE INTO lead_library_config(id,drive_folder_id,service_account_email,key_secret,connected_at,connected_by) VALUES(1,'x','x','x','x','x')").run();
+    f.db.prepare("INSERT OR IGNORE INTO bulk_imports(id,project_id,owner_id,config,zone) VALUES(1,1,1,'{}','UTC')").run();
+    f.db.prepare("UPDATE bulk_import_runs SET finished_at=1 WHERE finished_at IS NULL").run();
+    const run = f.db.prepare(
+      "INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at) VALUES(1,1,1,'{}','[]','checking',1,1)",
+    ).run().lastInsertRowid;
+    f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json='null' WHERE id=(SELECT MAX(id) FROM qualification_jobs)").run(run);
   };
   await start();
   const status = () => f.db.prepare(
@@ -135,7 +145,7 @@ test('the computer finishes the job when agy and Codex both refuse', async (t) =
   assert.equal(f.calls.filter(([engine]) => engine !== 'claude').length, 2);
 });
 
-test('the job stops when nobody is left', async (t) => {
+test('a bulk import waits when nobody is left, and no company fails', async (t) => {
   const worker = workerDir(t);
   worker.connect(1);
   const f = await lane(t, 5, (engine) => {
@@ -143,18 +153,18 @@ test('the job stops when nobody is left', async (t) => {
     throw new AiUnavailable('quota_exhausted');
   });
   await f.qualificationJobs.drain(1);
-  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
+  assert.deepEqual(f.status(), { status: 'RUNNING', done: 0, failed: 0, skipped: 0 });
 });
 
-test('a broken computer stops the job without marking companies as failed', async (t) => {
+test('a bulk import waits for a broken computer without marking companies as failed', async (t) => {
   workerDir(t).connect(1);
   const f = await lane(t, 8, (engine) => {
     throw new AiUnavailable(engine === 'claude' ? 'agy_failed' : 'quota_exhausted');
   });
   // A pause ends the pass, and the server starts the next one a few seconds later.
   await finish(f);
-  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
-  assert.equal(f.calls.filter(([engine]) => engine === 'claude').length, 6);
+  assert.deepEqual(f.status(), { status: 'RUNNING', done: 0, failed: 0, skipped: 0 });
+  assert.ok(f.calls.filter(([engine]) => engine === 'claude').length <= 6);
 });
 
 test('one answer the computer cannot give goes to another worker', async (t) => {
@@ -177,29 +187,13 @@ test('a company whose answer from the computer has the wrong shape goes to anoth
   assert.deepEqual(f.status(), { status: 'DONE', done: 8, failed: 0, skipped: 0 });
 });
 
-test('a signed-out computer cannot keep a job running for ever', async (t) => {
+test('a signed-out computer fails no company', async (t) => {
   workerDir(t).connect(1);
   const f = await lane(t, 4, (engine) => {
     throw new AiUnavailable(engine === 'claude' ? 'signed_out' : 'quota_exhausted');
   }, 4);
   await finish(f);
-  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
-});
-
-test('a reconnected computer starts with a clean record', async (t) => {
-  const worker = workerDir(t);
-  worker.connect(1);
-  let broken = true;
-  const f = await lane(t, 3, async (engine) => {
-    if (engine !== 'claude' || broken) throw new AiUnavailable('signed_out');
-  });
-  await finish(f);
-  assert.equal((f.status() as { status: string }).status, 'STOPPED');
-  broken = false;
-  worker.connect(1, 'd'.repeat(64));
-  await f.start();
-  await finish(f);
-  assert.deepEqual(f.status(), { status: 'DONE', done: 3, failed: 0, skipped: 0 });
+  assert.deepEqual(f.status(), { status: 'RUNNING', done: 0, failed: 0, skipped: 0 });
 });
 
 test('a company given back after the only computer worker ran out of work is still checked', async (t) => {
@@ -372,6 +366,31 @@ test('the slot count is bounded, and an unanswered question keeps the last one',
   assert.equal(allBridgeSlots(), 9, 'eight checks may still be running on it, and one on Codex');
 });
 
+test('outside bulk import agy works alone, and Codex only takes over when agy gives up', async (t) => {
+  workerDir(t).connect(3);
+  const slots = await slotted(t, { slots: 3 }, { slots: 3 });
+  let running = 0, most = 0;
+  const f = await lane(t, 9, async () => {
+    most = Math.max(most, ++running);
+    await pause(40);
+    running--;
+  }, 40, { ...slots, bulk: false });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 9, failed: 0, skipped: 0 });
+  assert.deepEqual([...new Set(f.calls.map(([engine]) => engine))], ['agy'], 'no Codex and no Claude');
+  assert.ok(most >= 2, 'agy still checks several companies together');
+});
+
+test('outside bulk import Codex finishes a job agy cannot, and Claude never joins', async (t) => {
+  workerDir(t).connect(3);
+  const f = await lane(t, 5, (engine) => {
+    if (engine === 'agy') throw new AiUnavailable('quota_exhausted');
+  }, 40, { bulk: false });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 5, failed: 0, skipped: 0 });
+  assert.deepEqual(f.calls.map(([engine]) => engine), ['agy', 'codex', 'codex', 'codex', 'codex', 'codex']);
+});
+
 test('one agy failure ends agy for the job while its other checks finish', async (t) => {
   workerDir(t);
   const three = gate(), failed = gate();
@@ -387,30 +406,31 @@ test('one agy failure ends agy for the job while its other checks finish', async
     }
     await failed.wait;
     await pause(80);
-  }, 40, await slotted(t, { slots: 3 }, { slots: 2 }));
+  }, 40, { ...(await slotted(t, { slots: 3 }, { slots: 2 })), bulk: false });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'DONE', done: 9, failed: 0, skipped: 0 });
   assert.equal(f.calls.filter(([engine]) => engine === 'agy').length, 3);
   assert.equal(f.calls.length, 10, 'only the failed company ran twice');
 });
 
-test('with both bridges out, checks still running on them are kept before the job stops', async (t) => {
+test('with both bridges out, checks still running on Codex are kept before the job stops', async (t) => {
   workerDir(t);
-  const all = gate();
-  const seen: Record<string, number> = { agy: 0, codex: 0 };
+  const both = gate();
+  let codex = 0;
   const f = await lane(t, 8, async (engine) => {
-    const mine = ++seen[engine!];
-    if (seen.agy + seen.codex === 4) all.open();
-    await all.wait;
+    if (engine === 'agy') throw new AiUnavailable('quota_exhausted');
+    const mine = ++codex;
+    if (codex === 2) both.open();
+    await both.wait;
     if (mine === 1) throw new AiUnavailable('quota_exhausted');
     await pause(900);
-  }, 40, await slotted(t, { slots: 2 }, { slots: 2 }));
+  }, 40, { ...(await slotted(t, { slots: 1 }, { slots: 2 })), bulk: false });
   await f.qualificationJobs.drain(1);
-  assert.deepEqual(f.status(), { status: 'STOPPED', done: 2, failed: 0, skipped: 0 },
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 1, failed: 0, skipped: 0 },
     'longer than the grace period, still saved');
   assert.match(f.db.prepare('SELECT last_error FROM qualification_jobs').pluck().get() as string, /Both agy and Codex/);
   assert.equal(f.db.prepare(`SELECT COUNT(*) FROM qualification_job_items
-    WHERE status='PENDING' AND claim_id IS NULL AND worker IS NULL AND attempts=0`).pluck().get(), 6);
+    WHERE status='PENDING' AND claim_id IS NULL AND worker IS NULL AND attempts=0`).pluck().get(), 7);
 });
 
 test('a full bridge is waited for, but not for ever', async (t) => {
@@ -419,7 +439,7 @@ test('a full bridge is waited for, but not for ever', async (t) => {
   const f = await lane(t, 6, async (engine) => {
     if (engine === 'agy' && refusals++ < 2) throw new AiUnavailable('busy');
     await pause(60);
-  });
+  }, 40, { bulk: false });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'DONE', done: 6, failed: 0, skipped: 0 });
   assert.ok(refusals > 2, 'agy went on after it was busy');
@@ -431,7 +451,7 @@ test('a bridge that stays full hands the job over', async (t) => {
   const f = await lane(t, 5, async (engine) => {
     if (engine === 'agy') throw new AiUnavailable('busy');
     await pause(60);
-  }, 40, { busyPatienceMs: 50 });
+  }, 40, { busyPatienceMs: 50, bulk: false });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'DONE', done: 5, failed: 0, skipped: 0 });
   assert.ok(f.db.prepare('SELECT codex_since FROM qualification_jobs').pluck().get());
@@ -496,15 +516,15 @@ test('a container that recovered between jobs is used before the job gives up', 
   assert.deepEqual(f.status(), { status: 'DONE', done: 3, failed: 0, skipped: 0 });
 });
 
-test('a container that is always busy does not keep a job running for ever', async (t) => {
+test('a container that is always busy fails no company', async (t) => {
   const worker = workerDir(t);
   containers(worker, await healthBridge(t, { slots: 1 }));
   const f = await lane(t, 3, (engine) => {
     throw new AiUnavailable(engine === 'claude' ? 'busy' : 'quota_exhausted');
   }, 4, { busyPatienceMs: 100 });
   await finish(f);
-  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
-  assert.ok(f.calls.filter(([engine]) => engine === 'claude').length > 6, 'waited first');
+  assert.deepEqual(f.status(), { status: 'RUNNING', done: 0, failed: 0, skipped: 0 });
+  assert.ok(f.calls.some(([engine]) => engine === 'claude'), 'the container was tried');
 });
 
 test('a check on a container that then reports no room is kept', async (t) => {
@@ -518,29 +538,8 @@ test('a check on a container that then reports no room is kept', async (t) => {
     await pause(900);
   });
   await finish(f);
-  assert.deepEqual(f.status(), { status: 'STOPPED', done: 1, failed: 0, skipped: 0 },
+  assert.deepEqual(f.status(), { status: 'RUNNING', done: 1, failed: 0, skipped: 0 },
     'longer than the grace period, still saved');
-});
-
-test('a container that comes back after many failures starts with a clean record', async (t) => {
-  const worker = workerDir(t);
-  let slots = 1, broken = true;
-  const origin = await healthBridge(t, () => ({ slots }));
-  containers(worker, origin);
-  const f = await lane(t, 3, (engine) => {
-    if (engine !== 'claude' || broken) throw new AiUnavailable('signed_out');
-  }, 4);
-  await finish(f);
-  assert.equal((f.status() as { status: string }).status, 'STOPPED');
-  broken = false;
-  slots = 0;
-  await learnClaudeSlots();
-  slots = 1;
-  await f.start();
-  await finish(f);
-  assert.deepEqual(f.status(), { status: 'DONE', done: 3, failed: 0, skipped: 0 });
-  containers(worker);
-  assert.equal(claudeSlots(origin), 0, 'removed from the list');
 });
 
 test('a job that cannot use Claude does not ask the containers', async (t) => {

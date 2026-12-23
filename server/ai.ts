@@ -177,6 +177,8 @@ export interface GenerateOptions {
   qualificationFormat?: ReturnType<typeof qualificationFormat>;
   /** The exact shape a bridge must answer in. Keyed providers get it in words only. */
   answerSchema?: Record<string, unknown>;
+  /** Which of the bridge's models does this, when not the usual one for `op`. */
+  bridgeOp?: DispatchOp;
   onUsage?: (usage: {
     input_tokens: number;
     output_tokens: number;
