@@ -2,19 +2,20 @@
 // The folder holds timing.json, storyboard.json, look.json and voice.wav. It gets video.mp4 and sheet.png.
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
 const { spawn, execFileSync } = require('child_process');
-const fs = require('fs'), path = require('path');
+const fs = require('fs'), path = require('path'), { pathToFileURL } = require('url');
 const [folder, mode, list] = process.argv.slice(2), fps = 30, ff = process.env.FFMPEG || 'ffmpeg';
 const job = path.resolve(folder), read = (f) => JSON.parse(fs.readFileSync(path.join(job, f), 'utf8'));
 const timing = read('timing.json'), look = read('look.json'), data = { timing, storyboard: read('storyboard.json'), ...look };
 (async () => {
-  const c = await chromium.launchPersistentContext(process.env.PROFILE || '/tmp/profile', { headless: true, viewport: { width: 1920, height: 1080 }, args: ['--allow-file-access-from-files'] });
+  const c = await chromium.launchPersistentContext(process.env.PROFILE || '/tmp/profile', { headless: true, viewport: { width: 1920, height: 1080 } });
   // Nothing in a video may load from outside this folder.
-  await c.route('**/*', (r) => (/^(file|data):/.test(r.request().url()) ? r.continue() : r.abort()));
+  const base = pathToFileURL(__dirname + path.sep).href, own = [base + 'page/', base + 'fonts/'];
+  await c.route('**/*', (r) => { const u = r.request().url(); return u.startsWith('data:') || (own.some((x) => u.startsWith(x)) && !/\.\.|%2e/i.test(u)) ? r.continue() : r.abort(); });
   await c.route('**/video.js', (r) => r.fulfill({ contentType: 'text/javascript', body: 'const VIDEO=' + JSON.stringify(data) + ';for(const [k,v] of Object.entries(VIDEO.look))document.documentElement.style.setProperty(k,v)' }));
   let problems = [];
   const open = async () => {
     const p = await c.newPage(); p.on('pageerror', (e) => problems.push('Page error: ' + e.message));
-    await p.goto('file:///' + path.join(__dirname, 'page/index.html').replace(/\\/g, '/'));
+    await p.goto(own[0] + 'index.html');
     problems.push(...(await p.evaluate(() => ready()))); return p;
   };
   try {

@@ -10,6 +10,9 @@ voice, speed, say = script.get('voice', 'af_heart'), 0.95, script.get('say', {})
 kokoro = Kokoro(os.path.join(models, 'kokoro.onnx'), os.path.join(models, 'voices.bin'))
 rate, parts, t, scenes = 24000, [], 0.0, []
 
+# One pass, so a replacement is never replaced again.
+words = re.compile('|'.join(r'\b' + re.escape(w) + r'\b' for w in sorted(say, key=len, reverse=True))) if say else None
+
 def quiet(seconds):
     global t
     n = int(seconds * rate)
@@ -23,9 +26,9 @@ quiet(0.5)
 for scene in script['scenes']:
     lines, start = [], t
     for sentence in scene['sentences']:
-        text = sentence
-        for word, sound in say.items():
-            text = re.sub(r'\b' + re.escape(word) + r'\b', lambda _: sound, text)
+        text = words.sub(lambda m: say[m.group(0)], sentence) if words else sentence
+        if len(text) > 600:
+            sys.exit('A sentence is too long to speak.')
         audio, _ = kokoro.create(text, voice=voice, speed=speed, lang='en-gb' if voice[0] == 'b' else 'en-us')
         audio = trim(audio).astype(np.float32)
         lines.append({'text': sentence, 'start': round(t, 3), 'end': round(t + len(audio) / rate, 3)})

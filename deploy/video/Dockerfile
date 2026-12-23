@@ -7,8 +7,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg python3-
  && curl -fsSL -o /opt/voice/voices.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin \
  && chmod 644 /opt/voice/*
 WORKDIR /app
-RUN npm init -y >/dev/null && npm install --omit=dev --no-audit --no-fund playwright@1.63.0
-COPY services/video/ ./
+RUN npm init -y >/dev/null && npm pkg set type=module && npm install --omit=dev --no-audit --no-fund playwright@1.63.0
+COPY shared/drawing.ts ./shared/
+COPY services/video/ ./services/video/
 ENV PYTHON=/opt/py/bin/python PROFILE=/tmp/profile WORK_DIR=/tmp/work WORKERS=2 HOME=/tmp PYTHONDONTWRITEBYTECODE=1
 USER pwuser
-ENTRYPOINT ["/usr/bin/tini", "--", "node", "server.mjs"]
+ENTRYPOINT ["/usr/bin/tini", "--", "node", "services/video/server.mjs"]

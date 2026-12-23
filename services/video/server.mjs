@@ -5,6 +5,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { drawingProblem } from '../../shared/drawing.ts';
 
 const token = process.env.VIDEO_TOKEN ?? '';
 if (token.length < 32) throw new Error('VIDEO_TOKEN must have at least 32 characters.');
@@ -13,6 +14,8 @@ const maxBody = 4 * 1024 * 1024, hash = (x) => createHash('sha256').update(x).di
 await rm(work, { recursive: true, force: true });
 await mkdir(path.join(work, 'voices'), { recursive: true });
 let busy = false;
+// The browser and the voice never see the token.
+const { VIDEO_TOKEN: _token, ...childEnv } = process.env;
 
 class Refused extends Error { constructor(status, body) { super(body.error ?? 'refused'); this.status = status; this.body = body; } }
 const send = (res, status, body) => {
@@ -26,7 +29,7 @@ async function read(req) {
 }
 function run(cmd, args, minutes, signal) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { cwd: here, signal, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(cmd, args, { cwd: here, env: childEnv, signal, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     const stop = () => { try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, 'SIGKILL'); } catch { /* already gone */ } };
     const timer = setTimeout(stop, minutes * 60_000);
@@ -45,6 +48,11 @@ function check(b) {
   if (!Array.isArray(s) || s.length < 4 || s.length > 6 || !s.every((x) => text(x?.name, 60) && Array.isArray(x.sentences) && x.sentences.length >= 1 && x.sentences.length <= 8 && x.sentences.every((l) => text(l, 300)))) bad('The script is not complete.');
   if (s[0].sentences.length < 2 || s.at(-1).sentences.length < 2) bad('The first and last scene need at least two sentences.');
   if (b.script.voice !== undefined && !/^[ab][fm]_[a-z]{2,20}$/.test(b.script.voice)) bad('The voice is not known.');
+  const say = b.script.say ?? {};
+  if (typeof say !== 'object' || Array.isArray(say) || Object.keys(say).length > 20 || !Object.entries(say).every(([k, v]) => /^[\p{L}\p{N}][\p{L}\p{N} .'-]{0,39}$/u.test(k) && text(v, 60))) bad('The pronunciations are not valid.');
+  const drawings = b.storyboard?.drawings ?? {};
+  if (typeof drawings !== 'object' || Array.isArray(drawings) || Object.keys(drawings).length > 6) bad('The drawings are not valid.');
+  for (const svg of Object.values(drawings)) if (!text(svg, 9000) || drawingProblem(svg)) bad('A drawing is not made of plain shapes only.');
   if (!Array.isArray(b.storyboard?.scenes) || b.storyboard.scenes.length !== s.length) bad('The plan does not match the script.');
   if (!['ink', 'accent', 'on_accent', 'paper'].every((k) => colour.test(b.look?.[k] ?? ''))) bad('The colours are not complete.');
   if (!text(b.company?.name, 120) || (b.company.logo && !picture.test(b.company.logo))) bad('The company is not complete.');
