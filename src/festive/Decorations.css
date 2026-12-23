@@ -130,6 +130,11 @@
     margin: -16px -16px 12px;
     height: 31px;
   }
+  /* One quiet row of small lights under the top bar, as in the approved design. */
+  .festive-lights {
+    height: 13px;
+    background: radial-gradient(circle at 22px 4px, #f2b24a 3px, transparent 4px) 0 0 / 44px 13px;
+  }
   .festive-trim {
     height: 10px;
     margin-bottom: 6px;
@@ -143,7 +148,7 @@
       calc(100% - var(--reading-top) - 84px) no-repeat;
   }
   .main-content:has(> .festive-sky canvas):has(> .festive-lights):not(:has(> .today-page)) {
-    --reading-top: 35px;
+    --reading-top: 17px;
   }
   .main-content:has(> .festive-sky canvas) > .crm-line,
   .main-content:has(> .festive-sky canvas)
@@ -268,21 +273,6 @@
     color: #f7cc74;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .festive-sky:has(canvas[data-running]) ~ .festive-lights .festive-bulb {
-      animation-name: festive-glimmer;
-      animation-duration: 3.8s;
-      animation-iteration-count: infinite;
-    }
-    @keyframes festive-glimmer {
-      0%,
-      65%,
-      100% {
-        opacity: 0.53;
-      }
-      82% {
-        opacity: 1;
-      }
-    }
     .festive-lights
       ~ .today-page
       :is(.today-day-cell, .today-flow-strip, [aria-labelledby='today-my-tasks-heading']),

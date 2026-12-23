@@ -12,12 +12,6 @@ export function Definitions() {
         <stop stopColor="#fff5b6"/><stop offset=".28" stopColor="#ffc24d" stopOpacity=".74"/>
         <stop offset="1" stopColor="#ffa526" stopOpacity="0"/>
       </radialGradient>
-      <g id="winter-lamp">
-        <path d="M0 0V4" stroke="#324e42" strokeWidth="1.5"/>
-        <rect x="-2.3" y="2.5" width="4.6" height="4" rx="1" fill="#4b5b46"/>
-        <ellipse cy="8.5" rx="3.1" ry="4.2" fill="#ffc154" stroke="#bc802b" strokeWidth=".65"/>
-        <ellipse cy="9" rx="1.6" ry="2.6" fill="#fffae2"/>
-      </g>
       <g id="winter-star"><path d="M0-7Q1-1 5 0Q1 1 0 7Q-1 1 -5 0Q-1-1 0-7" fill="currentColor"/></g>
       <g id="winter-pine">
         <path fill="currentColor" d="M0 0L-9 19L-5 18L-14 33L-8 31L-18 47Q0 52 18 47L9 31L14 33L6 18L9 19Z"/>
@@ -36,7 +30,7 @@ export function Definitions() {
 
 export function Tree() {
   return (
-    <svg className="festive-only-xmas" width="30" height="34" viewBox="0 0 32 38" aria-hidden="true">
+    <svg className="festive-only-xmas" width="17" height="20" viewBox="0 0 32 38" aria-hidden="true">
           <path stroke="#c58854" strokeWidth="3" d="M16 27V36"/>
           <path d="M16 5L7 18L11 17L4 26L9 24L1 33Q16 36 31 33L23 24L28 26L21 17L25 18Z" fill="#74b696"/>
           <path d="M7 18Q17 18 22 14M4 26Q18 27 24 21M3 32Q19 35 26 28" stroke="#ffe8a6" strokeWidth="1.25" fill="none"/>
@@ -72,33 +66,6 @@ export function Trim() {
             <path fill="url(#winter-snow)" stroke="#b4cfd9" strokeWidth=".5" d="M0-1H365V4Q330 1 300 5T253 5Q228 4 222 7T177 5Q151 2 128 5T90 6Q57 2 47 6T0 4Z"/>
           </pattern></defs><rect width="100%" height="10" fill="url(#winter-lip)"/>
         </svg>
-  );
-}
-
-export function Garland() {
-  return (
-    <svg width="100%" aria-hidden="true" height="31">
-              <defs><pattern id="winter-string" width="640" height="31" patternUnits="userSpaceOnUse">
-                <path d="M0 1Q160 31 320 1Q480 31 640 1" fill="none" stroke="#466053" strokeWidth="1.2"/>
-                <g transform="translate(20 4.52) rotate(-9)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-3.80s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(60 10.14) rotate(-6)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-3.56s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(100 13.89) rotate(-4)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-3.32s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(140 15.77) rotate(-1)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-3.09s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(180 15.77) rotate(1)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-2.85s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(220 13.89) rotate(4)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-2.61s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(260 10.14) rotate(6)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-2.38s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(300 4.52) rotate(9)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-2.14s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(340 4.52) rotate(-9)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-1.90s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(380 10.14) rotate(-6)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-1.66s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(420 13.89) rotate(-4)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-1.42s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(460 15.77) rotate(-1)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-1.19s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(500 15.77) rotate(1)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-0.95s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(540 13.89) rotate(4)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-0.71s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(580 10.14) rotate(6)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-0.48s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-                <g transform="translate(620 4.52) rotate(9)"><use href="#winter-lamp"/><circle className="festive-bulb" style={{animationDelay:"-0.24s"}} cy="8" r="12" fill="url(#winter-halo)"/></g>
-              </pattern></defs>
-              <rect width="100%" height="100%" fill="url(#winter-string)"/>
-            </svg>
   );
 }
 

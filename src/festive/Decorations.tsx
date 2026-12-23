@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Cabin, City, Definitions, Garland, Snowman, Tree, Trim } from './Artwork';
+import { Cabin, City, Definitions, Snowman, Tree, Trim } from './Artwork';
 import type { Winter } from './Festive';
 import type { Season } from './preferences';
 import { dailySnowman, startSnow } from './snow';
@@ -47,11 +47,7 @@ function Sky({ account, date, choices: { snow }, season, rail, snowman, narrow }
         {snow !== 'off' && <canvas ref={sky} />}
       </div>
       {snow !== 'off' && narrow && <SnowmanButton snowman={snowman} />}
-      {season === 'christmas' && (
-        <div className="festive-lights">
-          <Garland />
-        </div>
-      )}
+      {season === 'christmas' && <div className="festive-lights" aria-hidden="true" />}
       {season === 'quiet' && snow !== 'off' && <Trim />}
       {season === 'year' && snow !== 'off' && (
         <svg ref={burst} className="festive-burst" viewBox="-43 -43 86 86" aria-hidden="true">
