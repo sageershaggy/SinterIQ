@@ -513,7 +513,11 @@ export function companyTone(db: DB, lead: Lead): string {
   const site = websiteKey(lead.website);
   if (!site || !answer?.evidence.length) return '';
   // Their own words on their present website, not a page of an earlier one.
-  if (answer.evidence.some((e) => e.kind !== 'website' || websiteKey(e.url) !== site)) return '';
+  const active = db.prepare(
+    'SELECT url FROM dna_sources WHERE project_id=? AND lead_id=? AND id=? AND kind=\'website\' AND superseded_at IS NULL',
+  ).pluck();
+  if (answer.evidence.some((e) => websiteKey((active.get(lead.project_id, lead.id, e.source_id) as string) ?? '') !== site))
+    return '';
   const screen = providerScreen(providerPrivacy(db, lead));
   return screen(scrubContactDetails(answer.answer, contactRedactListForLead(db, lead.project_id, lead)))
     // A tone never needs a link, and one could lead to a person.
@@ -981,9 +985,15 @@ export function createDnaRunner(deps: DnaRouteDeps) {
         | Lead
         | undefined;
       if (!checked) throw new HttpError(404, 'This company was deleted while it was being checked.');
+      let brand: LeadDnaResponse['brand'] = null;
+      try {
+        brand = companyBrand(db, checked);
+      } catch {
+        // The answers are saved. The look of the site is an extra.
+      }
       return {
         run,
-        brand: companyBrand(db, checked),
+        brand,
         ...(forQualification ? { crawl: collected } : {}),
         missing: missingProfilesForLead(db, project.id, lead.id),
         source_counts: sourceCountsForLead(db, project.id, lead.id),

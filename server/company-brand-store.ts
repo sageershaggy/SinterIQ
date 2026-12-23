@@ -97,22 +97,33 @@ function retireImages(db: DB, projectId: number, leadId: number, logo: string) {
     ).run(now(), projectId, leadId, logo);
 }
 
-/** Before a merge: keeps the details that fit the surviving website, and every logo people removed. */
+/** While companies are merged: keeps the details that fit the surviving website, and every logo people removed. */
 export function mergeCompanyBrands(db: DB, projectId: number, keep: number, drop: number, website: string) {
   const find = db.prepare('SELECT * FROM company_brands WHERE project_id=? AND lead_id=?');
   const [kept, dropped] = [keep, drop].map((id) => find.get(projectId, id) as BrandRow | undefined);
-  if (!kept || !dropped) return;
+  if (kept && dropped) joinBrands(db, projectId, keep, drop, website, kept, dropped);
+  const left = (find.get(projectId, keep) ?? find.get(projectId, drop)) as BrandRow | undefined;
+  const logo = left?.website_key === websiteKey(website) ? left.logo_sha : '';
+  // The images of both companies now belong to one. Only those with its own logo, or none, may be sent.
+  db.prepare(
+    `UPDATE company_images SET superseded_at=? WHERE project_id=? AND lead_id IN (?,?) AND superseded_at IS NULL
+      AND company_logo<>'' AND company_logo<>?`,
+  ).run(now(), projectId, keep, drop, logo);
+}
+
+function joinBrands(
+  db: DB, projectId: number, keep: number, drop: number, website: string, kept: BrandRow, dropped: BrandRow,
+) {
   const useDropped = kept.website_key !== websiteKey(website) && dropped.website_key === websiteKey(website);
   const [from, to] = useDropped ? [kept, dropped] : [dropped, kept];
   db.prepare('DELETE FROM company_brands WHERE project_id=? AND lead_id=?').run(projectId, useDropped ? keep : drop);
   const target = useDropped ? drop : keep;
   if (from.website_key !== to.website_key) return;
-  const removed = [...new Set([to, from].flatMap((row) => JSON.parse(row.removed_logos_json) as string[]))].slice(0, 20);
+  const removed = [...new Set([to, from].flatMap((row) => JSON.parse(row.removed_logos_json) as string[]))];
   db.prepare('UPDATE company_brands SET removed_logos_json=? WHERE project_id=? AND lead_id=?').run(
     JSON.stringify(removed), projectId, target,
   );
   if (removed.includes(to.logo_sha)) clearLogo(db, projectId, target);
-  for (const logo of removed) for (const id of [keep, drop]) retireImages(db, projectId, id, logo);
 }
 
 function clearLogo(db: DB, projectId: number, leadId: number) {
@@ -129,7 +140,7 @@ export function removeCompanyLogo(db: DB, lead: Lead, actor: string, version: st
     if (!row?.logo_png) throw new HttpError(404, 'No logo is saved for this company.');
     if (version !== row.logo_sha.slice(0, 12))
       throw new HttpError(409, 'The logo has changed since you opened this page. Refresh and check it again.');
-    const removed = [row.logo_sha, ...(JSON.parse(row.removed_logos_json) as string[])].slice(0, 20);
+    const removed = [row.logo_sha, ...(JSON.parse(row.removed_logos_json) as string[])];
     clearLogo(db, lead.project_id, lead.id);
     db.prepare('UPDATE company_brands SET removed_logos_json=? WHERE project_id=? AND lead_id=?').run(
       JSON.stringify(removed), lead.project_id, lead.id,
@@ -164,23 +175,36 @@ export function guardedBrandRequest(): BrandRequest {
   };
 }
 
+/** The latest check started for each company. An earlier one that ends late changes nothing. */
+const latestCheck = new WeakMap<DB, Map<string, number>>();
+let checks = 0;
+
 /** Reads the look of the company's site from its stored home page. Never fails the DNA check. */
 export async function refreshCompanyBrand(db: DB, projectId: number, leadId: number, request: BrandRequest) {
+  const running = latestCheck.get(db) ?? new Map<string, number>();
+  latestCheck.set(db, running);
+  const company = projectId + ':' + leadId;
+  const check = ++checks;
+  running.set(company, check);
   try {
-    const started = now();
     const lead = db
       .prepare('SELECT id,project_id,name,website FROM leads WHERE project_id=? AND id=?')
       .get(projectId, leadId) as LeadRef & { name: string };
+    const key = websiteKey(lead?.website ?? '');
     const home = db
       .prepare(
-        `SELECT url,html_gz FROM dna_sources WHERE project_id=? AND lead_id=? AND kind='website' AND page_kind='home'
-          AND html_gz IS NOT NULL AND superseded_at IS NULL ORDER BY id DESC LIMIT 1`,
+        `SELECT id,url FROM dna_sources WHERE project_id=? AND lead_id=? AND kind='website' AND page_kind='home'
+          AND html_gz IS NOT NULL AND superseded_at IS NULL ORDER BY fetched_at DESC,id DESC`,
       )
-      .get(projectId, leadId) as { url: string; html_gz: Buffer } | undefined;
-    const key = websiteKey(lead?.website ?? '');
-    // A stored page of an earlier website says nothing about this one.
-    if (!home || !key || websiteKey(home.url) !== key) return;
-    const html = zlib.gunzipSync(home.html_gz, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8');
+      .all(projectId, leadId)
+      // A stored page of an earlier website says nothing about this one.
+      .find((row) => key && websiteKey((row as { url: string }).url) === key) as { id: number; url: string } | undefined;
+    if (!home) return;
+    const page = db
+      .prepare('SELECT html_gz FROM dna_sources WHERE project_id=? AND lead_id=? AND id=?')
+      .pluck()
+      .get(projectId, leadId, home.id) as Buffer;
+    const html = zlib.gunzipSync(page, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8');
     const before = brandRow(db, lead);
     const removed = new Set(JSON.parse(before?.removed_logos_json ?? '[]') as string[]);
     const sha = (png: Buffer) => createHash('sha256').update(png).digest('hex');
@@ -193,9 +217,8 @@ export async function refreshCompanyBrand(db: DB, projectId: number, leadId: num
         .prepare('SELECT id,project_id,website FROM leads WHERE project_id=? AND id=?')
         .get(projectId, leadId) as LeadRef | undefined;
       if (!current || websiteKey(current.website) !== key) return;
+      if (running.get(company) !== check) return;
       const latest = brandRow(db, current);
-      // A newer check finished first.
-      if (latest && latest.checked_at > started) return;
       const { logo, theme, fonts } = found.brand;
       const id = found.logo_png ? sha(found.logo_png) : '';
       const wasRemoved = (JSON.parse(latest?.removed_logos_json ?? '[]') as string[]).includes(id);
@@ -224,5 +247,7 @@ export async function refreshCompanyBrand(db: DB, projectId: number, leadId: num
     })();
   } catch (error) {
     console.error('[company-brand] Could not read brand details:', error instanceof Error ? error.message : 'error');
+  } finally {
+    if (running.get(company) === check) running.delete(company);
   }
 }
