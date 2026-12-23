@@ -1,0 +1,26 @@
+# Creates and removes IMT's Claude workers from the "AI workers" page. See deploy/workers/README.md.
+name: imt-workers
+services:
+  imt-workers:
+    image: imt-workers
+    build: { context: ../.., dockerfile: deploy/workers/Dockerfile }
+    container_name: imt-workers
+    init: true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "3" }
+    cpus: '0.5'
+    mem_limit: 128m
+    pids_limit: 64
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      WORKER_MANAGER_TOKEN: ${WORKER_MANAGER_TOKEN:?Set the token}
+    # The socket is as powerful as root on the server. Only this small program gets it, and only the
+    # app can reach it, over a network with no way out.
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    networks: [imt-workers-prod]
+networks:
+  imt-workers-prod: { external: true }

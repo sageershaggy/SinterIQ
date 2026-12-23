@@ -254,6 +254,7 @@ import {
 } from './operations';
 import { installInspection, eraseInspection } from './inspection';
 import { installServiceLog } from './ai-service-log';
+import { installAiWorkers } from './ai-workers';
 import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
 import { installDiscovery } from './discovery';
 import { installLeadFilters, enteredSql, leadOrder, leadSummary } from './lead-filters';
@@ -3486,6 +3487,7 @@ export function createApp(options: {
     workerPauseMs: options.workerPauseMs,
   });
   qualificationJobs.install(app);
+  installAiWorkers(app, { db, load: qualificationJobs.workerLoad, limit: expensiveLimit, pollMs: options.workerPollMs });
   const googlePlacesSearch: GooglePlacesSearchFn = tracePlaces(
     options.googlePlacesSearch ?? searchGooglePlaces,
   );

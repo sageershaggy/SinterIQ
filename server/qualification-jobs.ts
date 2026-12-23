@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
-  agyBridge, claudeContainers, codexBridge, maxClaudeWorkers, ownComputer, type BridgeRoute,
+  agyBridge, claudeContainers, codexBridge, containerUrl, maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
 } from './funding';
 import { canSwitchBridge } from './agy';
 import {
-  bridgeSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
+  bridgeSlots, bulkSlots, claudeCapacity, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
 } from './bridge-slots';
+import { countResult, workerName } from './worker-controls';
 import { ProviderBusy } from './provider-retry';
 import {
   AiUnavailable,
@@ -254,6 +255,8 @@ function shortReason(error: unknown) {
   if (error instanceof HttpError && error.status < 500) return message.slice(0, 200);
   return 'The analysis could not be completed; nothing was saved for this lead.';
 }
+const workerOf = (token: JobToken) =>
+  token.engine === 'claude' ? workerName(token.helper ?? ownComputer) : token.engine!;
 /** Worker names of a bridge's slots. The first is the plain name earlier versions used. */
 const laneNames = (engine: 'agy' | 'codex') =>
   Array.from({ length: maxBridgeSlots }, (_, i) => (i ? engine + ':' + (i + 1) : engine));
@@ -296,8 +299,9 @@ export function createQualificationJobs(deps: {
     if (token && token !== record.token) Object.assign(record, { failures: 0, until: 0, busySince: 0, token });
     return record;
   }
+  // A paused account still counts: the job waits for it instead of ending.
   const claudeWorks = () => [ownComputer, ...claudeContainers().map((helper) => helper.key)]
-    .some((key) => claudeSlots(key) > 0 && recordOf(key).failures < 6);
+    .some((key) => claudeCapacity(key) > 0 && recordOf(key).failures < 6);
   /** Concurrent callers join the same project runner. */
   const inFlight = new Map<number, Promise<JobStep>>();
   /** Background loops per project, while autoRun is on. */
@@ -777,10 +781,14 @@ export function createQualificationJobs(deps: {
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
       );
       if (token.engine === 'claude') computer.failures = computer.busySince = 0;
+      if (token.engine) countResult(db, workerOf(token), 'done');
       if (lane) lane.busySince = 0;
     } catch (error) {
       if (!db.open || token.cancelled || !token.running()) return;
       token.cancel();
+      // Being full, signed out or at a limit is not a failed company.
+      if (token.engine && !(error instanceof AiUnavailable && !['agy_failed', 'timeout'].includes(error.code)))
+        countResult(db, workerOf(token), 'failed');
       const current = jobById(job.id)!;
       const halt = haltReason(current);
       if (token.engine === 'claude' && (lostComputer(error) || badAnswer(error))) {
@@ -925,7 +933,7 @@ export function createQualificationJobs(deps: {
     if (worker === 'agy' || worker === 'codex') {
       const taken = new Set(db.prepare(`SELECT worker FROM qualification_job_items
         WHERE worker NOT IN ('serial','claude')`).pluck().all());
-      name = laneNames(worker).slice(0, bridgeSlots(worker === 'agy' ? agyBridge() : codexBridge()))
+      name = laneNames(worker).slice(0, bulkSlots(worker))
         .find((lane) => !taken.has(lane));
       if (!name) return 'wait';
     }
@@ -992,7 +1000,9 @@ export function createQualificationJobs(deps: {
     const extra: { key: string; index: number }[] = [];
     if (parallel) {
       for (let index = 0; index < maxClaudeWorkers; index++) extra.push({ key: ownComputer, index });
-      for (const { key } of claudeContainers())
+      // A container added while the job runs starts helping without a new job.
+      const containers = Array.from({ length: maxClaudeContainers }, (_, i) => containerUrl(i + 1));
+      for (const key of new Set([...containers, ...claudeContainers().map((helper) => helper.key)]))
         for (let index = 0; index < maxContainerSlots; index++) extra.push({ key, index });
     }
     const active = new Map<Claim, JobToken>();
@@ -1420,5 +1430,18 @@ export function createQualificationJobs(deps: {
     });
   }
 
-  return { install, start, confirm: preflight, runNext, drain, resume, idle };
+  /** Bulk checks each worker has now, and the companies no worker has taken yet. */
+  function workerLoad() {
+    const active: Record<string, number> = {};
+    const add = (worker: string) => { active[worker] = (active[worker] ?? 0) + 1; };
+    for (const lane of db.prepare(`SELECT worker FROM qualification_job_items
+      WHERE worker NOT IN ('serial','claude')`).pluck().all() as string[]) add(lane.split(':')[0]);
+    for (const slot of claudeTaken) add(workerName(slot.slice(0, slot.lastIndexOf('#'))));
+    const waiting = count(`SELECT COUNT(*) n FROM qualification_job_items i
+      JOIN qualification_jobs j ON j.id=i.job_id
+      WHERE j.status='RUNNING' AND i.status='PENDING' AND i.claim_id IS NULL`);
+    return { active, waiting, resting: (key: string) => Date.now() < recordOf(key).until };
+  }
+
+  return { install, start, confirm: preflight, runNext, drain, resume, idle, workerLoad };
 }

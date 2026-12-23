@@ -17,6 +17,8 @@ export const running = new Map();
 export const totals = { ok: 0, failed: 0, input: 0, output: 0, ms: 0 };
 let quotaUntil = 0;
 export const limited = () => Date.now() < quotaUntil;
+/** Another account signed in: the old one's limit does not apply to it. */
+export const clearLimit = () => { quotaUntil = 0; };
 export const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
 // The CLI never sees the token that opens the container.
 const { CLAUDE_BRIDGE_TOKEN: _token, ...env } = process.env;

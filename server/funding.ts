@@ -104,7 +104,7 @@ export function claudeContainers(): ClaudeHelper[] {
     const list: unknown = JSON.parse(readFileSync(file, 'utf8'));
     if (!Array.isArray(list)) return [];
     const helpers = new Map<string, ClaudeHelper>();
-    for (const entry of list.slice(0, 4)) {
+    for (const entry of list.slice(0, maxClaudeContainers)) {
       const { url, token } = (entry ?? {}) as { url?: unknown; token?: unknown };
       // Only the private containers or a local test server may receive the bearer.
       if (
@@ -119,6 +119,9 @@ export function claudeContainers(): ClaudeHelper[] {
   }
 }
 export const ownComputer = 'computer';
+/** Where IMT's own containers answer. A running job keeps workers ready for all of them. */
+export const maxClaudeContainers = 4;
+export const containerUrl = (n: number) => 'http://imt-claude-' + n + ':8790';
 export function claudeHelper(key = ownComputer): BridgeRoute | null {
   if (key === ownComputer) return claudeBridge();
   return claudeContainers().find((helper) => helper.key === key)?.route ?? null;

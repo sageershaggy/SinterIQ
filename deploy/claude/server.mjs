@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { ask, limited, log, running, totals, validJob } from '../../scripts/claude-ask.mjs';
+import { ask, clearLimit, limited, log, running, totals, validJob } from '../../scripts/claude-ask.mjs';
 
 /*
  * One signed-in Claude Code account for IMT's bulk company checks. It speaks the same protocol as
@@ -19,8 +20,71 @@ const leases = new Map();
 let active = 0;
 let auth = 'unknown';
 
+const { CLAUDE_BRIDGE_TOKEN: _token, ...env } = process.env;
+
+/** When this sign-in stops working. Only the date is read; nothing else leaves the file. */
+function signInEnds() {
+  try {
+    const file = (process.env.HOME || '/home/claude') + '/.claude/.credentials.json';
+    const ends = JSON.parse(readFileSync(file, 'utf8')).claudeAiOauth?.refreshTokenExpiresAt;
+    return Number.isFinite(ends) ? new Date(ends).toISOString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/*
+ * A Manager signs this account in from IMT: the CLI prints a link, the Manager approves it in a
+ * browser and gives back a code. Neither is logged. A new attempt replaces the one before.
+ */
+let login;
+function startLogin() {
+  login?.kill();
+  const child = spawn('claude', ['auth', 'login', '--claudeai'], { env });
+  login = child;
+  child.stdin.on('error', () => {});
+  const expire = setTimeout(() => child.kill(), 10 * 60_000).unref();
+  child.once('close', () => {
+    clearTimeout(expire);
+    if (login === child) login = undefined;
+  });
+  return new Promise((resolve) => {
+    let out = '';
+    const timer = setTimeout(() => child.kill(), 15_000);
+    const read = (chunk) => {
+      if (out.length > 20_000) return;
+      out += chunk;
+      const url = /https:\/\/[^\s\x1b]+(?=\s)/.exec(out)?.[0];
+      if (!url) return;
+      clearTimeout(timer);
+      resolve(url);
+    };
+    child.stdout.setEncoding('utf8').on('data', read);
+    child.stderr.setEncoding('utf8').on('data', read);
+    const failed = () => { clearTimeout(timer); resolve(null); };
+    child.once('error', failed);
+    child.once('close', failed);
+  });
+}
+function finishLogin(code) {
+  const child = login;
+  if (!child) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => child.kill(), 30_000);
+    child.once('close', (exit) => {
+      clearTimeout(timer);
+      if (exit === 0) {
+        clearLimit();
+        auth = 'signed_in';
+        log('Claude account: signed in from IMT');
+      }
+      resolve(exit === 0);
+    });
+    child.stdin.write(code + '\n');
+  });
+}
+
 function checkLogin() {
-  const { CLAUDE_BRIDGE_TOKEN: _token, ...env } = process.env;
   const child = spawn('claude', ['auth', 'status'], { env, stdio: 'ignore', timeout: 30_000 });
   const done = (next) => {
     if (next !== auth) log('Claude account:', (auth = next));
@@ -45,8 +109,9 @@ const refusal = () => (auth !== 'signed_in' ? 'signed_out' : limited() ? 'quota_
 const server = createServer((req, res) => {
   if (!authorized(req.headers.authorization)) return send(res, 401, { error: 'unauthorized' });
   if (req.method === 'GET' && req.url === '/health')
-    return send(res, 200, { healthy: true, auth, limited: limited(), slots: refusal() ? 0 : slots, active });
-  if (req.method !== 'POST' || !['/imt/lease', '/imt/run'].includes(req.url))
+    return send(res, 200, { healthy: true, auth, limited: limited(), slots: refusal() ? 0 : slots, max: slots, active,
+      sign_in_ends: auth === 'signed_in' ? signInEnds() : null });
+  if (req.method !== 'POST' || !['/imt/lease', '/imt/run', '/imt/login', '/imt/login/code'].includes(req.url))
     return send(res, 404, { error: 'not_found' });
   const chunks = [];
   let size = 0;
@@ -63,6 +128,15 @@ const server = createServer((req, res) => {
       body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     } catch {
       return send(res, 400, { error: 'bad_request' });
+    }
+    if (req.url === '/imt/login') {
+      const url = await startLogin();
+      return url ? send(res, 200, { url }) : send(res, 502, { error: 'no_link' });
+    }
+    if (req.url === '/imt/login/code') {
+      const code = body?.code;
+      if (typeof code !== 'string' || !/^[\w#.~+/=-]{8,2000}$/.test(code)) return send(res, 400, { error: 'bad_code' });
+      return (await finishLogin(code)) ? send(res, 200, { signed_in: true }) : send(res, 400, { error: 'bad_code' });
     }
     if (req.url === '/imt/lease') {
       const error = refusal() ?? (leases.size + active >= slots ? 'busy' : null);

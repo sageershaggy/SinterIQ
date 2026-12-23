@@ -1,0 +1,344 @@
+import { test, type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createServer, type IncomingMessage } from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { contextOf } from '../server/ai-dispatch';
+import { workerManagerFile } from '../server/ai-workers';
+import { claudeContainers, claudeContainersFile, containerUrl } from '../server/funding';
+import { saveProjectAi } from '../server/project-ai';
+import { fixture } from './unavailable-fixture';
+
+const pause = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
+async function until(ready: () => unknown, what: string) {
+  for (let i = 0; i < 400; i++) if (await ready()) return; else await pause(10);
+  assert.fail('Timed out: ' + what);
+}
+type Answer = [number, object];
+async function server(t: TestContext, answer: (req: IncomingMessage, body: string) => Answer) {
+  const http = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req.setEncoding('utf8')) body += chunk;
+    const [status, data] = answer(req, body);
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+  });
+  await new Promise<void>((done) => http.listen(0, '127.0.0.1', done));
+  t.after(() => { http.close(); http.closeAllConnections(); });
+  return 'http://127.0.0.1:' + (http.address() as { port: number }).port;
+}
+function dataDir(t: TestContext) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-ai-workers-'));
+  const before = process.env.INNOVISTA_DATA_DIR;
+  process.env.INNOVISTA_DATA_DIR = dir;
+  t.after(() => {
+    if (before === undefined) delete process.env.INNOVISTA_DATA_DIR;
+    else process.env.INNOVISTA_DATA_DIR = before;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return {
+    containers: (...urls: string[]) => fs.writeFileSync(path.join(dir, claudeContainersFile),
+      JSON.stringify(urls.map((url) => ({ url, token: '1'.repeat(64) })))),
+    manager: (url: string) => fs.writeFileSync(path.join(dir, workerManagerFile),
+      JSON.stringify({ url, token: '2'.repeat(64) })),
+  };
+}
+const judgement = {
+  decision: 'QUALIFIED', score: 100, confidence: 90, summary: 'Makes pumps.',
+  criteria: [{ criterion: 'Manufactures pumps', outcome: 'UNKNOWN', evidence: 'No verified evidence.', source_ids: [] }],
+  exclusions: [], gaps: [], next_steps: [],
+};
+type View = { all_paused: boolean; waiting: number; can_add: boolean; add_note: string; added?: string;
+  workers: { key: string; state: string; active: number; limit: number; max: number; done_today: number;
+    can_delete: boolean; sign_in_ends: string | null }[] };
+const one = (body: View, key: string) => body.workers.find((worker) => worker.key === key)!;
+
+/** An app whose bulk checks wait until they are let through. */
+async function setup(t: TestContext, count: number) {
+  const open = setInterval(() => {}, 1000);
+  t.after(() => clearInterval(open));
+  const held: { key: string; release: () => void }[] = [];
+  const f = fixture(t, {
+    haltPollMs: 20, stopGraceMs: 500, workerPollMs: 10, workerPauseMs: 40,
+    generate: async (config, _system, _input, options) => {
+      if (!options?.qualificationFormat) return { fields: [], notes: [] };
+      const job = contextOf(config)?.jobToken;
+      await new Promise<void>((release) => { held.push({ key: job?.helper ?? job?.engine ?? '', release }); });
+      return judgement;
+    },
+  });
+  const uid = f.db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get();
+  const env = {
+    IMT_FUNDING_MODE: 'strict', IMT_INHOUSE_PROJECTS: uid, IMT_AGY_PROJECTS: uid,
+    AGY_BRIDGE_URL: await server(t, () => [200, { slots: 3 }]), AGY_BRIDGE_TOKEN: 'a'.repeat(64),
+    CODEX_BRIDGE_URL: await server(t, () => [200, { slots: 1 }]), CODEX_BRIDGE_TOKEN: 'b'.repeat(64),
+  };
+  Object.assign(process.env, env);
+  t.after(() => { for (const key of Object.keys(env)) delete process.env[key]; });
+  saveProjectAi(f.db, f.secrets, 1,
+    { source: 'agy', revision: 0, agy_reserve_weekly: 0.3, agy_reserve_5h: 0.18 },
+    { id: 1, name: 'Manager', role: 'admin' });
+  f.db.prepare("INSERT INTO settings(key,value) VALUES('qualification_limits',?)")
+    .run(JSON.stringify({ email_code_required: false, bda_batch_size: 10, bda_hourly_cap: 30, monthly_limit_usd: null }));
+  const ids: number[] = [];
+  for (let i = 1; i <= count; i++)
+    ids.push(await f.lead({ name: 'Works ' + i, website: 'https://works' + i + '.example.org' }));
+  if (count) {
+    const selection = { scope: 'ids', lead_ids: ids };
+    const estimate = await f.post('qualification-jobs/estimate', { selection }).expect(200);
+    await f.post('qualification-jobs', { ...selection, confirmation_token: estimate.body.confirmation_token }).expect(201);
+  }
+  let { app } = f;
+  const api = (method: 'get' | 'post' | 'put' | 'delete', url = '', body?: object) =>
+    request(app)[method]('/api/ai-workers' + url)
+      .set({ Cookie: 'innovista_session=' + '1'.repeat(64), 'X-Requested-With': 'Innovista', 'X-CSRF-Token': 'csrf' })
+      .send(body);
+  const drain = async () => {
+    for (let pass = 0; pass < 60 && (await f.qualificationJobs.drain(1)) === 'wait'; pass++) await pause(20);
+  };
+  const restart = () => { const next = f.restart(); app = next.app; return next.db; };
+  return { ...f, api, held, drain, restart, status: () => f.db.prepare(
+    'SELECT status,done,failed FROM qualification_jobs WHERE project_id=1 ORDER BY id DESC').get() };
+}
+
+test('a Manager pauses, limits and resumes workers while a bulk job runs', async (t) => {
+  const data = dataDir(t);
+  const claude = await server(t, () => [200, { auth: 'signed_in', slots: 4, max: 4, sign_in_ends: '2027-01-20T00:00:00.000Z' }]);
+  data.containers(claude);
+  const f = await setup(t, 12);
+  const key = 'local-' + new URL(claude).port;
+  await f.api('put', '/agy', { paused: true }).expect(200);
+  await f.api('put', '/' + key, { limit: 2 }).expect(200);
+  const tooMany = await f.api('put', '/' + key, { limit: 5 }).expect(400);
+  assert.match(tooMany.body.error, /at most 4/);
+  await f.api('put', '/' + key, {}).expect(400);
+  await f.api('put', '/nobody', { paused: true }).expect(404);
+  const running = f.drain();
+  await until(() => f.held.length === 3, 'two on Claude and one on Codex');
+  await pause(100);
+  assert.deepEqual(f.held.map((check) => check.key).sort(), ['codex', claude, claude].sort());
+
+  let view = (await f.api('get').expect(200)).body as View;
+  assert.equal(view.waiting, 9);
+  assert.deepEqual([one(view, 'agy').state, one(view, 'agy').max], ['paused', 3]);
+  assert.deepEqual([one(view, key).state, one(view, key).active, one(view, key).limit], ['working', 2, 2]);
+  assert.equal(one(view, key).sign_in_ends, '2027-01-20T00:00:00.000Z');
+  assert.equal(one(view, key).can_delete, false, 'not made by this server');
+
+  // Pausing all keeps the checks in progress and the job, and hands out nothing new.
+  view = (await f.api('put', '/all', { paused: true }).expect(200)).body;
+  assert.deepEqual([view.all_paused, one(view, key).state, one(view, 'agy').state], [true, 'finishing', 'paused']);
+  for (const check of f.held.splice(0)) check.release();
+  await until(() => (f.status() as { done: number }).done === 3, 'the checks in progress to finish');
+  await pause(100);
+  assert.equal(f.held.length, 0);
+  assert.deepEqual(f.status(), { status: 'RUNNING', done: 3, failed: 0 });
+
+  await f.api('put', '/agy', { paused: false }).expect(200);
+  view = (await f.api('put', '/all', { paused: false }).expect(200)).body;
+  await until(() => f.held.length === 6, 'agy to join in');
+  assert.equal(f.held.filter((check) => check.key === 'agy').length, 3);
+  let done = false;
+  void running.then(() => { done = true; });
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 12, failed: 0 });
+  view = (await f.api('get').expect(200)).body;
+  assert.equal(view.workers.reduce((sum, worker) => sum + worker.done_today, 0), 12);
+});
+
+test('settings survive a restart and an unreadable value pauses nothing', async (t) => {
+  dataDir(t);
+  const f = await setup(t, 0);
+  await f.api('put', '/all', { paused: true }).expect(200);
+  await f.api('put', '/agy', { limit: 1 }).expect(200);
+  const db = f.restart();
+  let view = (await f.api('get').expect(200)).body as View;
+  assert.deepEqual([view.all_paused, one(view, 'agy').limit], [true, 1]);
+  db.prepare("UPDATE settings SET value='{' WHERE key='ai_workers'").run();
+  f.restart();
+  view = (await f.api('get').expect(200)).body;
+  assert.equal(view.all_paused, false);
+});
+
+test('a Claude worker is added, signed in and deleted after its checks finish', async (t) => {
+  const data = dataDir(t);
+  data.containers();
+  const made = new Map<number, string>();
+  const asked: string[] = [];
+  let broken = false;
+  data.manager(await server(t, (req, body) => {
+    asked.push(req.method + ' ' + req.url);
+    assert.equal(req.headers.authorization, 'Bearer ' + '2'.repeat(64));
+    const n = Number(req.url!.split('/')[2]);
+    if (req.method === 'GET') return [200, { workers: [...made.keys()].map((n) => ({ n, running: true })) }];
+    if (broken) return [502, { error: 'docker_failed' }];
+    if (req.method === 'POST') { made.set(n, JSON.parse(body).token); return [201, { n }]; }
+    made.delete(n);
+    return [200, { n }];
+  }));
+  // The new container answers under its real name, which only exists on the server.
+  let link = 'https://claude.com/cai/oauth/authorize?code=true';
+  let auth = 'signed_out';
+  const secret = 'sign-in-code#state';
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (!url.startsWith(containerUrl(1))) return real(url, init);
+    assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer ' + made.get(1));
+    const reply = (status: number, body: object) => new Response(JSON.stringify(body), { status });
+    if (url.endsWith('/health')) return reply(200, { auth, slots: auth === 'signed_in' ? 12 : 0, max: 12 });
+    if (url.endsWith('/imt/login')) return reply(200, { url: link });
+    if (JSON.parse(String(init.body)).code !== secret) return reply(400, { error: 'bad_code' });
+    auth = 'signed_in';
+    return reply(200, { signed_in: true });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = real; });
+  const f = await setup(t, 0);
+
+  broken = true;
+  await f.api('post').expect(502);
+  assert.deepEqual(asked.slice(-2), ['POST /workers/1', 'DELETE /workers/1'], 'nothing is left behind');
+  assert.deepEqual(claudeContainers(), []);
+  broken = false;
+
+  let view = (await f.api('post').expect(201)).body as View;
+  assert.equal(view.added, 'claude-1');
+  assert.deepEqual([one(view, 'claude-1').state, one(view, 'claude-1').limit, one(view, 'claude-1').max], ['signed_out', 8, 12]);
+  assert.equal(claudeContainers()[0].route.token, made.get(1));
+
+  assert.equal((await f.api('post', '/claude-1/sign-in').expect(200)).body.url, link);
+  for (link of ['http://claude.ai/x', 'https://claude.ai.example.org/x', 'https://user@claude.ai/x', 'javascript:alert(1)'])
+    await f.api('post', '/claude-1/sign-in').expect(502);
+  await f.api('post', '/agy/sign-in').expect(404);
+  const wrong = await f.api('post', '/claude-1/sign-in/code', { code: 'a-wrong-code' }).expect(400);
+  assert.doesNotMatch(wrong.text, /a-wrong-code/);
+  assert.doesNotMatch((await f.api('post', '/claude-1/sign-in/code', { code: 'short', x: 1 }).expect(400)).text, /short/);
+  view = (await f.api('post', '/claude-1/sign-in/code', { code: secret }).expect(200)).body;
+  assert.equal(one(view, 'claude-1').state, 'ready');
+  const history = JSON.stringify(f.db.prepare('SELECT * FROM audit_events').all());
+  assert.match(history, /Signed in AI worker claude-1/);
+  assert.ok(!history.includes(secret) && !history.includes(made.get(1)!));
+
+  await f.api('delete', '/claude-1', { confirm: 'claude-2' }).expect(400);
+  await f.api('delete', '/agy', { confirm: 'agy' }).expect(409);
+  await f.api('delete', '/claude-1', { confirm: 'claude-1' }).expect(200);
+  await until(() => !made.size && !claudeContainers().length, 'the container to go');
+  view = (await f.api('get').expect(200)).body;
+  assert.equal(one(view, 'claude-1'), undefined);
+  assert.equal(view.can_add, true);
+});
+
+test('without the worker manager, adding is off and says why', async (t) => {
+  dataDir(t).containers();
+  const f = await setup(t, 0);
+  const view = (await f.api('get').expect(200)).body as View;
+  assert.equal(view.can_add, false);
+  assert.match(view.add_note, /not set up/);
+  await f.api('post').expect(409);
+});
+
+test('the worker manager only makes and removes its own four containers', async (t) => {
+  const socket = process.platform === 'win32'
+    ? '\\\\.\\pipe\\imt-workers-' + process.pid : path.join(os.tmpdir(), 'imt-workers-' + process.pid + '.sock');
+  const calls: { method: string; url: string; body: any }[] = [];
+  const existing = new Map<string, object>();
+  let label = 'imt-claude', failStart = false;
+  const docker = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req.setEncoding('utf8')) text += chunk;
+    const url = req.url!.replace('/v1.44', ''), body = text ? JSON.parse(text) : undefined;
+    const reply = (status: number, data: object = {}) => res.writeHead(status).end(status === 204 ? '' : JSON.stringify(data));
+    if (req.method === 'GET') {
+      const name = url.split('/')[2];
+      return existing.has(name)
+        ? reply(200, { Name: '/' + name, State: { Running: true }, Config: { Labels: { 'com.zengineering.app': label } } })
+        : reply(404);
+    }
+    calls.push({ method: req.method!, url, body });
+    if (url.startsWith('/containers/create')) existing.set(url.split('name=')[1], body);
+    if (url.endsWith('/start')) return failStart ? reply(500, { message: 'no' }) : reply(204);
+    if (req.method === 'DELETE') existing.delete(url.split('/')[2].split('?')[0]);
+    reply(req.method === 'DELETE' ? 204 : 201);
+  });
+  await new Promise<void>((done) => docker.listen(socket, done));
+  t.after(() => { docker.close(); docker.closeAllConnections(); });
+  const token = 'd'.repeat(64), port = 18791;
+  const child = spawn(process.execPath, ['deploy/workers/server.mjs'],
+    { env: { ...process.env, WORKER_MANAGER_TOKEN: token, DOCKER_SOCKET: socket, PORT: String(port) }, stdio: 'ignore' });
+  t.after(() => child.kill());
+  const ask = async (method: string, url: string, body?: object, key = token) => {
+    const res = await fetch('http://127.0.0.1:' + port + url,
+      { method, body: body && JSON.stringify(body), headers: { Authorization: 'Bearer ' + key } });
+    return { status: res.status, body: await res.json() };
+  };
+  await until(() => ask('GET', '/workers').then(() => true, () => false), 'the manager to start');
+
+  assert.equal((await ask('GET', '/workers', undefined, 'e'.repeat(64))).status, 401);
+  const bearer = { token: 'f'.repeat(64) };
+  for (const url of ['/workers/0', '/workers/5', '/workers/1/../../containers', '/workers/1x', '/images'])
+    assert.equal((await ask('POST', url, bearer)).status, 404, url);
+  assert.equal((await ask('POST', '/workers/3', { token: 'x' })).status, 400);
+  assert.equal(calls.length, 0);
+
+  assert.equal((await ask('POST', '/workers/3', bearer)).status, 201);
+  const { body } = calls.find((call) => call.url === '/containers/create?name=imt-claude-3')!;
+  assert.equal(body.Image, 'imt-claude');
+  assert.deepEqual(body.HostConfig.Binds, ['imt-claude-3-home:/home/claude']);
+  assert.deepEqual([body.HostConfig.ReadonlyRootfs, body.HostConfig.CapDrop, body.HostConfig.Privileged], [true, ['ALL'], undefined]);
+  assert.deepEqual((await ask('GET', '/workers')).body, { workers: [{ n: 3, running: true }] });
+  assert.equal((await ask('POST', '/workers/3', bearer)).status, 409);
+
+  // Something else that took the name is left alone.
+  label = 'other';
+  calls.length = 0;
+  assert.equal((await ask('DELETE', '/workers/3')).status, 502);
+  assert.equal(calls.length, 0);
+  label = 'imt-claude';
+  assert.equal((await ask('DELETE', '/workers/3')).status, 200);
+  assert.deepEqual(calls.map((call) => call.method + ' ' + call.url),
+    ['DELETE /containers/imt-claude-3?force=true', 'DELETE /volumes/imt-claude-3-home']);
+
+  failStart = true;
+  assert.equal((await ask('POST', '/workers/2', bearer)).status, 502);
+  assert.equal(existing.size, 0, 'a failed start is cleaned up');
+});
+
+test('the container signs in through its own CLI and never logs the code', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-fake-claude-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'claude'), `#!/bin/sh
+if [ "$2" = status ]; then [ -f "${dir}/in" ]; exit $?; fi
+echo "Visit: https://claude.com/cai/oauth/authorize?code=true"
+printf 'Paste code here if prompted > '
+read code
+[ "$code" = 'good-code#state' ] && touch "${dir}/in"
+`, { mode: 0o755 });
+  fs.mkdirSync(path.join(dir, '.claude'));
+  fs.writeFileSync(path.join(dir, '.claude', '.credentials.json'),
+    JSON.stringify({ claudeAiOauth: { refreshToken: 'private-value', refreshTokenExpiresAt: Date.UTC(2027, 0, 20) } }));
+  const token = 'f'.repeat(64), port = 18792;
+  const child = spawn(process.execPath, ['deploy/claude/server.mjs'], {
+    env: { ...process.env, CLAUDE_BRIDGE_TOKEN: token, PORT: String(port), HOME: dir, PATH: dir + ':/bin:/usr/bin' },
+  });
+  t.after(() => child.kill());
+  let output = '';
+  child.stdout.on('data', (chunk) => { output += chunk; });
+  child.stderr.on('data', (chunk) => { output += chunk; });
+  const ask = async (url: string, body?: object) => {
+    const res = await fetch('http://127.0.0.1:' + port + url, {
+      method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { Authorization: 'Bearer ' + token } });
+    return { status: res.status, body: await res.json() };
+  };
+  await until(() => ask('/health').then(() => true, () => false), 'the container server');
+  assert.equal((await ask('/imt/login/code', { code: 'good-code#state' })).status, 400, 'no link was asked for');
+  assert.deepEqual((await ask('/imt/login', {})).body, { url: 'https://claude.com/cai/oauth/authorize?code=true' });
+  assert.equal((await ask('/imt/login/code', { code: 'bad-code#state' })).status, 400);
+  assert.equal((await ask('/imt/login/code', { code: 'good-code\nmore' })).status, 400);
+  await ask('/imt/login', {});
+  assert.equal((await ask('/imt/login/code', { code: 'good-code#state' })).status, 200);
+  const health = await ask('/health');
+  assert.deepEqual([health.body.auth, health.body.slots, health.body.sign_in_ends], ['signed_in', 8, '2027-01-20T00:00:00.000Z']);
+  assert.ok(!JSON.stringify(health.body).includes('private-value'));
+  assert.ok(!output.includes('good-code') && !output.includes('oauth'));
+});

@@ -566,7 +566,7 @@ test('a signed-out or missing container gets no work, and only private addresses
   assert.ok(!f.calls.some(([engine]) => engine === 'claude'));
   slots = 99;
   await learnClaudeSlots();
-  assert.equal(claudeSlots(origin), 12);
+  assert.equal(claudeSlots(origin), 8, 'eight until a Manager sets a number');
   assert.equal(allClaudeSlots(), 12);
   assert.equal(claudeHelper(origin)?.token, '1'.repeat(64));
   containers(worker, 'http://example.com:8790', 'https://imt-claude-1:8790', 'http://imt-claude-1:8790/x', 'http://imt-claude-1:8790');
