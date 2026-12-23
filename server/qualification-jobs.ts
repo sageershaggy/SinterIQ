@@ -1221,6 +1221,9 @@ export function createQualificationJobs(deps: {
     const active = new Map<Claim, JobToken>();
     let stopping = false;
     let wait = false;
+    // A bulk pass in which nobody has work ends for everyone at once. A worker that left alone would
+    // be missing for as long as the others go on, for example after a Manager resumes them.
+    let closing = false;
 
     // Many workers start or finish together, and claiming is synchronous. One claims at a time, with
     // people's requests served in between, and every worker gets its turn.
@@ -1231,6 +1234,7 @@ export function createQualificationJobs(deps: {
         if (parallel) {
           await turn();
           if (stopping || !db.open) return;
+          if (closing) return 'wait';
           // While this worker stood in line the account may have reached its limit, or a Manager may
           // have lowered the number. Everyone in line is counted, so those above it leave.
           if (helper && ((claudeTaken.get(helper) ?? 0) > claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
@@ -1304,11 +1308,17 @@ export function createQualificationJobs(deps: {
       try {
         // A busy slot clears in seconds. In a shared job the other workers may run for days, so
         // this one waits here instead of sitting out until they finish.
+        let quiet = false;
         while ((await run(worker, soloHelper)) === 'wait') {
-          if (!parallel || (job.bulk_run_id && !active.size)) {
+          const idle = !!job.bulk_run_id && !active.size;
+          // Others may be about to start, so an idle pass is looked at twice.
+          if (idle && quiet) closing = true;
+          if (!parallel || closing) {
             wait = true;
+            wake();
             return;
           }
+          quiet = idle;
           await rest(deps.workerPollMs ?? RETRY_MS);
           if (stopping || !unclaimed()) return;
         }
@@ -1351,8 +1361,12 @@ export function createQualificationJobs(deps: {
             qualificationStopReason(db, projectId)
           )
             break;
+          if (closing) {
+            wait = true;
+            break;
+          }
           let started = false;
-          while (unclaimed() && room(key, current)) {
+          while (!closing && unclaimed() && room(key, current)) {
             started = true;
             const check = fill()
               .catch((error) => {
