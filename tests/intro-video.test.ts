@@ -782,7 +782,7 @@ test('rollback requires an offline workspace, preserves films and permits a 21c8
     'shared',
     'package.json',
   ]);
-  execFileSync('tar', ['-xf', archive, '-C', old]);
+  execFileSync('tar', ['-xf', 'old.tar'], { cwd: old });
   const fromOld = (name: string) =>
     import(pathToFileURL(path.join(old, 'server', name + '.ts')).href);
   const { openDatabase: openOld } = await fromOld('database');
