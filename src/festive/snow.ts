@@ -218,7 +218,8 @@ export function startSnow(
       firework?.cancel();
       return;
     }
-    burst.prepare();
+    // A touch screen has no pointer to catch snow with, so there is nothing to get ready.
+    if (!window.matchMedia('(hover: none)').matches) burst.prepare();
     const scale = Math.min(2, window.devicePixelRatio);
     for (const field of layers) {
       const { canvas, ctx } = field;

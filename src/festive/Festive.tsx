@@ -1,4 +1,5 @@
 ﻿import {
+  Component,
   createContext,
   lazy,
   Suspense,
@@ -24,6 +25,17 @@ export type Winter = {
   narrow: boolean;
 };
 const Context = createContext<Winter | null>(null);
+
+/** Decoration only: if it cannot load or draw, the workspace carries on without it. */
+class Optional extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
 
 export function FestiveProvider({ account, children }: { account: number; children: ReactNode }) {
   const [date, setDate] = useState(() => new Date());
@@ -90,12 +102,14 @@ export function FestiveSlot({
   if (!winter) return null;
   const season = resolveSeason(winter.date, winter.choices.theme);
   return (
-    <Suspense fallback={null}>
-      {place === 'menu' || place === 'account' ? (
-        <Controls {...winter} accountMenu={place === 'account'} />
-      ) : (
-        season && <Decorations {...winter} place={place} season={season} name={name} />
-      )}
-    </Suspense>
+    <Optional>
+      <Suspense fallback={null}>
+        {place === 'menu' || place === 'account' ? (
+          <Controls {...winter} accountMenu={place === 'account'} />
+        ) : (
+          season && <Decorations {...winter} place={place} season={season} name={name} />
+        )}
+      </Suspense>
+    </Optional>
   );
 }
