@@ -335,6 +335,7 @@ export function LeadHeader({
   status,
   owner,
   brand,
+  brandLabel,
   lane,
   brief,
   children,
@@ -365,6 +366,7 @@ export function LeadHeader({
   status: Pick<ComponentProps<typeof LeadStatus>, 'base' | 'userRole' | 'onSaved'>;
   owner: ReactNode;
   brand: ReactNode;
+  brandLabel?: ReactNode;
   lane: ReactNode;
   brief?: ReactNode;
   children?: ReactNode;
@@ -429,13 +431,8 @@ export function LeadHeader({
                     {lead.employee_count} employees
                   </span>
                 )}
+                <span className="header-brand">{brandLabel ?? brand}</span>
               </div>
-            )}
-            {lead && (
-              <dl className="header-brand">
-                <dt>Brand</dt>
-                <dd>{brand}</dd>
-              </dl>
             )}
             {lead?.contact_locked && (
               <div className="lead-header-locked">
@@ -466,25 +463,8 @@ export function LeadHeader({
                     </>
                   ),
                 },
-                {
-                  label: 'Owner',
-                  value: next
-                    ? lead.assigned_to_name || 'Unassigned'
-                    : owner || lead.assigned_to_name || 'Unassigned',
-                },
-                {
-                  label: 'Fit score',
-                  value: (
-                    <details className="company-fit-details">
-                      <summary>
-                        {lead.score ?? 'Not scored'}
-                        {lead.score != null && ' / 100'}
-                        {lead.stale && ' · Out of date'}
-                      </summary>
-                      <FitScore lead={lead} />
-                    </details>
-                  ),
-                },
+                ...(!next ? [{label: 'Owner', value: owner || lead.assigned_to_name || 'Unassigned'}] : []),
+                { label: 'Lane', value: lane },
                 ...(lead.handoff
                   ? [
                       {
@@ -500,7 +480,6 @@ export function LeadHeader({
                       { label: 'Close date', value: lead.handoff.expected_close_date || 'Not set' },
                     ]
                   : [
-                      { label: 'Lane', value: lane },
                       { label: 'Service', value: <ServiceFitCell lead={lead} /> },
                     ]),
               ]
@@ -510,14 +489,20 @@ export function LeadHeader({
           <>
             {lead && (
               <div className="score-overview">
-                <span
-                  className="score-ring"
-                  style={{ '--score': (lead.score ?? 0) + '%' } as React.CSSProperties}
-                >
-                  {lead.score ?? 'N/A'}
-                </span>
+                <details className="company-fit-details">
+                  <summary aria-label={lead.score == null ? 'Not scored' : lead.score + ' / 100'}>
+                    <span
+                      className="score-ring"
+                      style={{ '--score': (lead.score ?? 0) + '%' } as React.CSSProperties}
+                    >
+                      {lead.score ?? 'N/A'}
+                    </span>
+                  </summary>
+                  <FitScore lead={lead} />
+                </details>
                 <div>
                   <strong>Fit score</strong>
+                  {lead.stale && <small>Out of date</small>}
                   <ActionWithTip id="company.fit_detail">
                     <button
                       type="button"
@@ -578,38 +563,6 @@ export function LeadHeader({
                 </button>
               </ActionWithTip>
             )}
-            {onQualify && (
-              <ActionWithTip id="company.qualify">
-                <button
-                  type="button"
-                  className="button secondary"
-                  disabled={!lead || isReadOnly || busy || researching}
-                  onClick={onQualify}
-                  title={
-                    isReadOnly
-                      ? disabledReason
-                      : ready
-                        ? 'Researches any blank details first, then checks every approved rule.'
-                        : 'Publish the project training before qualifying.'
-                  }
-                >
-                  {busy ? (
-                    <Spinner text="Qualifying…" />
-                  ) : (
-                    <>
-                      <Sparkles size={16} />
-                      {!ready
-                        ? 'Open training'
-                        : lead?.latest_run_id
-                          ? 'Run AI qualification again'
-                          : 'Run AI qualification'}
-                    </>
-                  )}
-                </button>
-              </ActionWithTip>
-            )}
-
-            {brief}
             {lead &&
               status.userRole !== 'sales' &&
               (canExport || onResearch || onEdit || children) && (
@@ -681,18 +634,54 @@ export function LeadHeader({
             lead={lead}
             readOnly={isReadOnly}
             disabledReason={disabledReason}
+            tools={
+              <>
+                {onQualify && (
+                  <ActionWithTip id="company.qualify">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={!lead || isReadOnly || busy || researching}
+                      onClick={onQualify}
+                      title={
+                        isReadOnly
+                          ? disabledReason
+                          : ready
+                            ? 'Researches any blank details first, then checks every approved rule.'
+                            : 'Publish the project training before qualifying.'
+                      }
+                    >
+                      {busy ? (
+                        <Spinner text="Qualifying…" />
+                      ) : (
+                        <>
+                          <Sparkles size={16} />
+                          {!ready
+                            ? 'Open training'
+                            : lead?.latest_run_id
+                              ? 'Run AI qualification again'
+                              : 'Run AI qualification'}
+                        </>
+                      )}
+                    </button>
+                  </ActionWithTip>
+                )}
+
+                {brief}
+              </>
+            }
             guidance={
               next && (
                 <>
                   <NextStep
+                    description={next.title}
                     label={
                       <>
                         Next step
                         {lead.is_first_email &&
                           ['NEW', 'ASSIGNED', 'QUALIFIED'].includes(stage) &&
                           !firstEmail &&
-                          ' · ' + remaining + ' left before first email'}{' '}
-                        · {next.title}
+                          ', ' + remaining + ' left before first email'}
                       </>
                     }
                     title={
@@ -810,7 +799,6 @@ export function LeadHeader({
                       {next.chip && ' · ' + next.chip}
                     </p>
                   )}
-                  {lead.handoff && lane}
                   {compact && <FlowLine guide={next} compact />}
                 </>
               )

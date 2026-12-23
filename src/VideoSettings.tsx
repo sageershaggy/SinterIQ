@@ -69,21 +69,21 @@ export function VideoSettings({
           <h2>
             <Video size={20} /> Company videos
           </h2>
+          <PageHelp
+            compact
+            id="settings:outreach"
+            entry={{
+              title: 'Sender details',
+              short: 'Choose who appears in this project’s videos.',
+              what: 'The narrator uses your approved lines and the meeting line for the company’s country.',
+              how: [
+                'Choose a project.',
+                'Add one to three short facts about your team and a PNG logo.',
+                'Check the reply and meeting lines, then save.',
+              ],
+            }}
+          />
         </div>
-        <PageHelp
-          compact
-          id="settings:outreach"
-          entry={{
-            title: 'Sender details',
-            short: 'Choose who appears in this project’s videos.',
-            what: 'The narrator uses your approved lines and the meeting line for the company’s country.',
-            how: [
-              'Choose a project.',
-              'Add one to three short facts about your team and a PNG logo.',
-              'Check the reply and meeting lines, then save.',
-            ],
-          }}
-        />
         {project ? (
           <>
             <div className="video-actions">
@@ -115,21 +115,23 @@ export function VideoSettings({
         )}
       </section>
       <section className="panel video-fields" aria-label="Video rules">
-        <h2>Video rules</h2>
-        <PageHelp
-          compact
-          id="settings:outreach"
-          entry={{
-            title: 'Video rules',
-            short: 'Set the writing style for future videos.',
-            what: 'IMT checks project rules first, then workspace rules, then its own rules.',
-            how: [
-              'Choose which level to edit.',
-              'Type the rules or load a Markdown file.',
-              'Save a new version or use one from history.',
-            ],
-          }}
-        />
+        <div className="section-title">
+          <h2>Video rules</h2>
+          <PageHelp
+            compact
+            id="settings:outreach"
+            entry={{
+              title: 'Video rules',
+              short: 'Set the writing style for future videos.',
+              what: 'IMT checks project rules first, then workspace rules, then its own rules.',
+              how: [
+                'Choose which level to edit.',
+                'Type the rules or load a Markdown file.',
+                'Save a new version or use one from history.',
+              ],
+            }}
+          />
+        </div>
         <p className="muted">
           Fixed safety rules always win. Facts need a source. No prices or guarantees. Every demo
           needs a demo label.

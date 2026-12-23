@@ -337,6 +337,8 @@ export default function Pipeline({
     </>
   );
 
+  const [expanded, setExpanded] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const renderHeader = (tabList: ReactNode) => (
     <>
       <PageHeader
@@ -405,6 +407,21 @@ export default function Pipeline({
                 <ArrowRight size={15} aria-hidden="true" />
               </a>
             </ActionWithTip>
+            {mode === 'kanban' && !project.archived_at && (
+              <ActionWithTip id="pipeline.full_screen">
+                <button
+                  ref={trigger}
+                  type="button"
+                  className="button secondary"
+                  data-readonly-allow="1"
+                  aria-haspopup="dialog"
+                  onClick={() => setExpanded(true)}
+                >
+                  <Maximize2 size={15} aria-hidden="true" />
+                  Full screen
+                </button>
+              </ActionWithTip>
+            )}
           </div>
         }
       />
@@ -494,7 +511,13 @@ export default function Pipeline({
             label: 'Kanban',
             hint: pageHelp['pipeline:kanban'].short,
             content: (
-              <PipelineBoard project={project} role={user.role} filters={boardFilters}>
+              <PipelineBoard
+                project={project}
+                filters={boardFilters}
+                expanded={expanded}
+                setExpanded={setExpanded}
+                trigger={trigger}
+              >
                 {boardAlerts}
                 {boardError ? null : !columns ? (
                   <Spinner text="Loading stages…" />
@@ -549,6 +572,7 @@ export default function Pipeline({
                             onStage={(stage) => {
                               setPage(1);
                               setSelectedStage(stage);
+                              setExpanded(false);
                               setMode('table');
                             }}
                           />
@@ -744,24 +768,30 @@ export default function Pipeline({
         }}
       />
 
-      <PipelineSummary projectId={project.id} refresh={refresh} />
+      <PipelineSummary
+        projectId={project.id}
+        refresh={refresh}
+        help={mode === 'kanban' && <PageHelp id="pipeline:kanban" role={user.role} compact />}
+      />
     </div>
   );
 }
 
 function PipelineBoard({
   project,
-  role,
+  expanded,
+  setExpanded,
+  trigger,
   filters,
   children,
 }: {
   project: Project;
-  role: User['role'];
+  expanded: boolean;
+  setExpanded: (expanded: boolean) => void;
+  trigger: React.RefObject<HTMLButtonElement | null>;
   filters: ReactNode;
   children: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
   const overlay = useRef<HTMLDialogElement>(null);
   const fullScreen = expanded && !project.archived_at;
 
@@ -797,28 +827,10 @@ function PipelineBoard({
       });
       button?.focus({ preventScroll: true });
     };
-  }, [fullScreen]);
+  }, [fullScreen, setExpanded, trigger]);
 
   return (
     <>
-      <div className="pipeline-board-toolbar ui-actions">
-        <PageHelp id="pipeline:kanban" role={role} compact />
-        {!project.archived_at && (
-          <ActionWithTip id="pipeline.full_screen">
-            <button
-              ref={trigger}
-              type="button"
-              className="button secondary"
-              data-readonly-allow="1"
-              aria-haspopup="dialog"
-              onClick={() => setExpanded(true)}
-            >
-              <Maximize2 size={15} aria-hidden="true" />
-              Full screen
-            </button>
-          </ActionWithTip>
-        )}
-      </div>
       {fullScreen ? (
         <dialog
           ref={overlay}

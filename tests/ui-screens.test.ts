@@ -96,8 +96,9 @@ test('company header preserves the Sales route, step guidance and read-only stat
     researching: false,
   };
   const html = renderToStaticMarkup(h(LeadHeader, props));
-  for (const field of ['Stage', 'Owner', 'Brand', 'Fit score', 'Lane', 'Service'])
+  for (const field of ['Stage', 'Lane', 'Service'])
     assert.ok(html.includes('<dt>' + field + '</dt>'));
+  assert.match(html, /Fit score.*See why.*Owner.*Alex.*Brand.*Example/s);
   assert.match(html, /aria-current="step">Replied/);
   assert.match(html, /Step 7 of 7/);
   assert.match(html, /href="#projects\/12\/sales"/);

@@ -645,7 +645,8 @@ export function ScorecardTodayLineView({
         <div><b data-zero={!week.total.calls_booked}>{week.total.calls_booked}</b>Calls booked</div>
       </div>
       <span>
-        {replyText} replies · {positive} positive
+        {reply_rate != null && replyText + ' replies · '}
+        {positive} positive{reply_rate == null && (positive === 1 ? ' reply' : ' replies')}
       </span>
       <a className="scorecard-today-link" href={`#projects/${projectId}/leads?scorecard=open`}>
         Open scorecard

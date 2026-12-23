@@ -19,7 +19,15 @@ function isBeforeCheck(lead: Lead): boolean {
  * - "Suggested: <brand>" after the check until chosen
  * - "<brand>" once chosen or fixed
  */
-export function BrandChip({ lead, brands }: { lead: Lead; brands: readonly Brand[] }) {
+export function BrandChip({
+  lead,
+  brands,
+  plain = false,
+}: {
+  lead: Lead;
+  brands: readonly Brand[];
+  plain?: boolean;
+}) {
   const chosenOrFixed = lead.brand_id != null || Boolean(lead.brand_fixed_at);
   if (!chosenOrFixed && isBeforeCheck(lead)) {
     return <span className="brand-chip is-none">Brand not chosen</span>;
@@ -29,10 +37,21 @@ export function BrandChip({ lead, brands }: { lead: Lead; brands: readonly Brand
   if (!brand) {
     return <span className="brand-chip is-none">Brand not chosen</span>;
   }
+  if (plain)
+    return (
+      <>
+        {chosenOrFixed ? 'Brand ' : 'Suggested brand '}
+        {brand.name}
+      </>
+    );
   return (
-    <span className="brand-chip" style={{ '--brand-colour': brand.colour } as CSSProperties}>
+    <span
+      className="brand-chip"
+      title={brand.name}
+      style={{ '--brand-colour': brand.colour } as CSSProperties}
+    >
       <span className="brand-chip-dot" aria-hidden="true" />
-      {chosenOrFixed ? brand.name : 'Suggested: ' + brand.name}
+      <span className="brand-name">{chosenOrFixed ? brand.name : 'Suggested: ' + brand.name}</span>
     </span>
   );
 }

@@ -235,8 +235,9 @@ export default function Settings({
         : item,
     );
   }
-  const section = resolveSettingsSection(groups, query);
-  const overview = !query || query === 'overview=1';
+  const params = new URLSearchParams(query);
+  const overview = !params.get('section') && params.get('activity') !== 'today';
+  const section = overview ? null : resolveSettingsSection(groups, query);
   const [search, setSearch] = useState('');
   useEffect(() => setSearch(''), [query]);
   const matches = searchSettings(groups, search);
@@ -689,7 +690,6 @@ export default function Settings({
               <strong>{group.label}</strong>
               <small>
                 {group.items
-                  .slice(0, 3)
                   .map((item) => item.label)
                   .join(', ')}
               </small>
@@ -698,15 +698,24 @@ export default function Settings({
           {!matches.length && <p role="status">No settings found.</p>}
         </nav>
       )}
-      {/* Keep direct links and the default form within reach below the overview. */}
-      <div className="settings-browser">
-        <SettingsNav
-          groups={groups}
-          section={section}
-          overviewSearch={overview ? search : undefined}
-        />
-        <div className="settings-content">
-          {error && <Alert>{error}</Alert>}
+      {overview && manager && !readOnly && remaining.length > 0 && (
+        <section className="setup-reminders" aria-label="Setup reminders">
+          <h2>Finish setup</h2>
+          <ul>
+            {remaining.map((step) => (
+              <li key={step.key}>
+                <strong>{step.title}</strong> {step.detail}
+              </li>
+            ))}
+          </ul>
+          <TipLink href="#welcome" tip={pageHelp.welcome.short}>Open setup guide</TipLink>
+        </section>
+      )}
+      {error && <Alert>{error}</Alert>}
+      {/* Keep visited AI editors mounted across All settings without opening a default form. */}
+      <div className={overview ? undefined : 'settings-browser'} hidden={overview}>
+        {section && <SettingsNav groups={groups} section={section} />}
+        <div className={overview ? undefined : 'settings-content'}>
           {section === 'crm' && <CrmSettings projects={projects} manager={manager} />}
           {teamPanel}
           {section === 'workspace' && manager && (

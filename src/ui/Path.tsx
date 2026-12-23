@@ -58,7 +58,10 @@ export function Path({
       </ol>
       {guidance && (
         <details open>
-          <summary>Guidance</summary>
+          <summary aria-label="Guidance" title="Show or hide guidance">
+            <span className="hide-guidance">Hide</span>
+            <span className="show-guidance">Show guidance</span>
+          </summary>
           {guidance}
         </details>
       )}

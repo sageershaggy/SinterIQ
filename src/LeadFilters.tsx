@@ -703,18 +703,45 @@ const columnSorts = {
  */
 export function SortHeader({
   column,
+  secondary,
   facets,
   onChange,
   title,
   children,
 }: {
   column: keyof typeof columnSorts;
+  secondary?: 'industry';
   facets: LeadFacets;
   onChange: (facets: LeadFacets) => void;
   /** What the column means; the sorting hint follows it in the tooltip. */
   title?: string;
   children: ReactNode;
 }) {
+  const active =
+    secondary && columnSorts[secondary].some((sort) => sort === facets.sort) ? secondary : column;
+  const sorted = columnSorts[active].some((sort) => sort === facets.sort);
+  return (
+    <th
+      className={'sort-' + column}
+      aria-sort={sorted ? (facets.sort.endsWith('_asc') ? 'ascending' : 'descending') : undefined}
+    >
+      <SortButton {...{ column, facets, onChange, title }}>{children}</SortButton>
+      {secondary && (
+        <SortButton column={secondary} facets={facets} onChange={onChange}>
+          Industry / location
+        </SortButton>
+      )}
+    </th>
+  );
+}
+
+function SortButton({
+  column,
+  facets,
+  onChange,
+  title,
+  children,
+}: Parameters<typeof SortHeader>[0]) {
   const [first, second] = columnSorts[column];
   const current = facets.sort === first || facets.sort === second ? facets.sort : null;
   const next = current === first ? second : first;
@@ -722,23 +749,22 @@ export function SortHeader({
   const nextLabel = leadSorts.find((sort) => sort.value === next)?.label ?? next;
   const Arrow = !current ? ArrowUpDown : ascending ? ArrowUp : ArrowDown;
   return (
-    <th aria-sort={current ? (ascending ? 'ascending' : 'descending') : undefined}>
-      <TipButton
-        tip="Change the sort order for this column."
-        type="button"
-        className={'th-sort' + (current ? ' is-sorted' : '')}
-        title={
-          (title ? title + ' ' : '') +
-          'Sort by ' +
-          nextLabel.charAt(0).toLowerCase() +
-          nextLabel.slice(1)
-        }
-        onClick={() => onChange({ ...facets, sort: next })}
-      >
-        {children}
-        <Arrow size={12} aria-hidden="true" />
-      </TipButton>
-    </th>
+    <TipButton
+      tip="Change the sort order for this column."
+      type="button"
+      aria-label={column === 'score' ? 'Fit score · qualification' : undefined}
+      className={'th-sort' + (current ? ' is-sorted' : '')}
+      title={
+        (title ? title + ' ' : '') +
+        'Sort by ' +
+        nextLabel.charAt(0).toLowerCase() +
+        nextLabel.slice(1)
+      }
+      onClick={() => onChange({ ...facets, sort: next })}
+    >
+      {children}
+      <Arrow size={12} aria-hidden="true" />
+    </TipButton>
   );
 }
 
@@ -817,11 +843,33 @@ export function Pager({
   );
 }
 
-/**
- * Fit score and qualification are one judgement, so they share one column. Every cell has the
- * same three lines — the score and its bar, one badge, a muted meta line — so rows line up
- * whether or not the lead has been scored.
- */
+export function CompanyScore({ lead }: { lead: Lead }) {
+  const scored = lead.score !== null;
+  return (
+    <span
+      className={'fit-cell-score' + (scored ? '' : ' is-empty') + (lead.stale ? ' is-stale' : '')}
+      title={
+        !scored ? 'No fit score yet' : lead.stale ? 'Fit score from an earlier run' : 'Fit score'
+      }
+    >
+      {scored ? (
+        <strong>
+          {lead.score}
+          <small>/100</small>
+        </strong>
+      ) : (
+        <strong>
+          <span aria-hidden="true">Not scored</span>
+          <span className="visually-hidden">No fit score yet</span>
+        </strong>
+      )}
+      <span className="score-track" aria-hidden="true">
+        <i style={{ width: (lead.score ?? 0) + '%' }} />
+      </span>
+    </span>
+  );
+}
+
 export function FitQualification({
   lead,
   showTrainingVersion = true,
@@ -829,7 +877,6 @@ export function FitQualification({
   lead: Lead;
   showTrainingVersion?: boolean;
 }) {
-  const scored = lead.score !== null;
   const verdict = fitVerdict(lead.status, lead.score);
   const meta = [
     showTrainingVersion
@@ -851,27 +898,6 @@ export function FitQualification({
     .join(' · ');
   return (
     <div className="fit-cell">
-      <span
-        className={'fit-cell-score' + (scored ? '' : ' is-empty') + (lead.stale ? ' is-stale' : '')}
-        title={
-          !scored ? 'No fit score yet' : lead.stale ? 'Fit score from an earlier run' : 'Fit score'
-        }
-      >
-        {scored ? (
-          <strong>
-            {lead.score}
-            <small>/100</small>
-          </strong>
-        ) : (
-          <strong>
-            <span aria-hidden="true">Not scored</span>
-            <span className="visually-hidden">No fit score yet</span>
-          </strong>
-        )}
-        <span className="score-track" aria-hidden="true">
-          <i style={{ width: (lead.score ?? 0) + '%' }} />
-        </span>
-      </span>
       {/* A superseded result keeps its decision on show, marked out of date: requalifying is
           the next step, but the earlier rating is never hidden. */}
       <Badge value={lead.stale ? 'stale' : verdict}>

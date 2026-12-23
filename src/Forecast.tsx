@@ -109,7 +109,15 @@ type Summary = {
   today: string;
   tz: string;
 };
-export function PipelineSummary({ projectId, refresh }: { projectId: number; refresh: number }) {
+export function PipelineSummary({
+  projectId,
+  refresh,
+  help,
+}: {
+  projectId: number;
+  refresh: number;
+  help?: React.ReactNode;
+}) {
   const [summary, setSummary] = useState<Summary>(),
     [error, setError] = useState('');
   useEffect(() => {
@@ -128,8 +136,14 @@ export function PipelineSummary({ projectId, refresh }: { projectId: number; ref
       live = false;
     };
   }, [projectId, refresh]);
-  if (error) return <Alert>{error}</Alert>;
-  if (!summary) return null;
+  if (error)
+    return (
+      <>
+        <Alert>{error}</Alert>
+        {help}
+      </>
+    );
+  if (!summary) return help ?? null;
   return (
     <section className="crm-panel">
       <div className="crm-line">
@@ -156,6 +170,7 @@ export function PipelineSummary({ projectId, refresh }: { projectId: number; ref
         ))}
         <span>Deals won · {summary.moved.won}</span>
         <span>Deals lost · {summary.moved.lost}</span>
+        {help}
       </div>
       <details>
         <summary>Forecast · Monthly revenue for this month and next</summary>

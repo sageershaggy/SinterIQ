@@ -183,6 +183,7 @@ interface TodayLayout {
   week: ReactNode;
   emptyAction: ReactNode;
   pendingTitle?: string;
+  pendingReason?: string;
 }
 
 export function TodayPlan({
@@ -214,6 +215,7 @@ export function TodayPlan({
                 ? 'Suggestions unavailable'
                 : 'Checking your day…')
           }
+          reason={layout.pendingReason}
           actions={layout.emptyAction}
         >
           {layout.counts}

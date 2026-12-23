@@ -348,11 +348,15 @@ export default function Today({
   }
 
   const root = '#projects/' + project.id + '/';
+  const unassigned = data?.unassigned_count ?? 0;
+  const companyCount = unassigned === 1 ? '1 company' : unassigned + ' companies';
   const counts = [
     ...(user.role !== 'sales'
       ? [
           {
             label: 'Reply waiting',
+            title: 'Reply to waiting messages',
+            reason: 'Someone has written back and is waiting for a response.',
             page: 'Inbox',
             value: data?.replies_waiting ?? project.inbox_waiting_count,
             href: root + 'inbox',
@@ -361,6 +365,8 @@ export default function Today({
       : []),
     {
       label: 'Calls due today',
+      title: 'Make today’s calls',
+      reason: 'You have calls due today or overdue.',
       page: 'Calls',
       value:
         data?.kind === 'sales'
@@ -370,9 +376,20 @@ export default function Today({
             : project.calls_due_count,
       href: root + 'calls',
     },
-    { label: 'Tasks due today', page: 'My tasks', value: data?.due_tasks?.total, href: root + 'tasks' },
+    {
+      label: 'Tasks due today',
+      title: 'Review your tasks',
+      reason: 'You have tasks due today or overdue.',
+      page: 'My tasks',
+      value: data?.due_tasks?.total,
+      href: root + 'tasks',
+    },
     {
       label: 'Without an owner',
+      title: user.role === 'sales' ? 'Review unassigned companies' : 'Give ' + companyCount + ' an owner',
+      reason: companyCount + (unassigned === 1
+        ? ' has nobody looking after it.'
+        : ' have nobody looking after them.'),
       page: 'Companies',
       value: data?.unassigned_count,
       href: leadsFilterLink(project.id, { ...emptyFacets, assignee: ['none'] }, viewerTz.raw),
@@ -465,7 +482,8 @@ export default function Today({
                 ))}
               </StepList>
             ),
-            pendingTitle: pending?.label,
+            pendingTitle: pending?.title,
+            pendingReason: pending?.reason,
             emptyAction: (
               <ActionWithTip id="today.queue">
                 <a

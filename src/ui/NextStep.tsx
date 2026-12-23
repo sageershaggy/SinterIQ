@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react';
 
 export function NextStep({
+  description,
   label,
   title,
   reason,
   actions,
   children,
 }: {
+  description?: string;
   label: ReactNode;
   title: ReactNode;
   reason?: ReactNode;
@@ -14,7 +16,7 @@ export function NextStep({
   children?: ReactNode;
 }) {
   return (
-    <section className="next-step">
+    <section className="next-step-card" aria-label={description}>
       <div>
         <div className="next-label">{label}</div>
         <h2>{title}</h2>

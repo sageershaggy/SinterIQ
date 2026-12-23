@@ -89,21 +89,21 @@ export function CompanyVideo({
           <Video size={18} /> Company video
         </h3>
         {video && <Badge value={video.status} />}
+        <PageHelp
+          compact
+          id="company:outreach:email"
+          entry={{
+            title: 'Company video',
+            short: 'Prepare a reply with a video you made elsewhere.',
+            what: 'IMT can draft a script and check a link from an allowed video host.',
+            how: [
+              'Draft and check the script.',
+              'Record the video and save its link.',
+              'Review the email before sending.',
+            ],
+          }}
+        />
       </div>
-      <PageHelp
-        compact
-        id="company:outreach:email"
-        entry={{
-          title: 'Company video',
-          short: 'Prepare a reply with a video you made elsewhere.',
-          what: 'IMT can draft a script and check a link from an allowed video host.',
-          how: [
-            'Draft and check the script.',
-            'Record the video and save its link.',
-            'Review the email before sending.',
-          ],
-        }}
-      />
       {data.reason ? (
         <p className="muted">{data.reason}</p>
       ) : video?.pending ? (
@@ -348,21 +348,21 @@ export function VideoHostSettings({ notify }: { notify: (text: string) => void }
           <Video size={20} />
           Video hosts
         </h2>
+        <PageHelp
+          compact
+          id="settings:outreach"
+          entry={{
+            title: 'Video hosts',
+            short: 'Choose which outside video links the team can use.',
+            what: 'The score sets when the team can prepare videos before a company replies.',
+            how: [
+              'List allowed domains, one per line.',
+              'Choose a minimum score.',
+              'Save these settings for the workspace.',
+            ],
+          }}
+        />
       </div>
-      <PageHelp
-        compact
-        id="settings:outreach"
-        entry={{
-          title: 'Video hosts',
-          short: 'Choose which outside video links the team can use.',
-          what: 'The score sets when the team can prepare videos before a company replies.',
-          how: [
-            'List allowed domains, one per line.',
-            'Choose a minimum score.',
-            'Save these settings for the workspace.',
-          ],
-        }}
-      />
       <form
         className="video-fields"
         onSubmit={async (e) => {

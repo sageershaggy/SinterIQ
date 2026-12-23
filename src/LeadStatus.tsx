@@ -25,6 +25,7 @@ export function LeadStatus({
   lead,
   onSaved,
   guidance,
+  tools,
   readOnly: disabled,
   disabledReason,
   userRole = 'researcher',
@@ -34,6 +35,7 @@ export function LeadStatus({
   lead: Lead;
   onSaved: (crm: LeadCrm) => void;
   guidance?: ReactNode;
+  tools?: ReactNode;
   readOnly?: boolean;
   disabledReason?: string;
   /** Stored role of the signed-in account, used to list only permitted moves. */
@@ -162,6 +164,7 @@ export function LeadStatus({
               </button>
             </ActionWithTip>
           )}
+          {tools}
           {error && !pendingBack && (
             <p className="lead-status-error" role="alert">
               {error}

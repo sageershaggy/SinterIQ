@@ -146,7 +146,10 @@ test('Settings renders the selected cards, current link and help for each destin
     );
   }
 
-  const manager = render('admin');
+  const overview = render('admin');
+  assert.match(overview, /aria-label="Settings groups"/);
+  assert.doesNotMatch(overview, /aria-label="Settings sections"|id="settings-workspace"/);
+  const manager = render('admin', 'section=workspace');
   assert.match(manager, /aria-label="Settings sections"/);
   assert.match(manager, /type="search" aria-label="Find a setting"/);
   assert.match(manager, /<select aria-label="Settings section"/);

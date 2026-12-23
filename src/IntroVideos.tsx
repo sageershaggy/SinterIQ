@@ -120,21 +120,21 @@ export function IntroVideos(props: Props) {
         <h3>
           <Clapperboard size={18} /> Intro videos
         </h3>
+        <PageHelp
+          compact
+          id="company:outreach:email"
+          entry={{
+            title: 'Intro videos',
+            short: 'Make a short video for one service.',
+            what: 'IMT uses Company DNA and approved sender details to write five scenes.',
+            how: [
+              'Choose a service and write a script.',
+              'Check the quotes, save any changes and approve the script.',
+              'Watch the video before sharing a link or preparing an email.',
+            ],
+          }}
+        />
       </div>
-      <PageHelp
-        compact
-        id="company:outreach:email"
-        entry={{
-          title: 'Intro videos',
-          short: 'Make a short video for one service.',
-          what: 'IMT uses Company DNA and approved sender details to write five scenes.',
-          how: [
-            'Choose a service and write a script.',
-            'Check the quotes, save any changes and approve the script.',
-            'Watch the video before sharing a link or preparing an email.',
-          ],
-        }}
-      />
       <p className="muted">Nothing is sent to the company when you make a video.</p>
       {error && <Alert>{error}</Alert>}
       {!data && !error && <Spinner text="Loading services…" />}

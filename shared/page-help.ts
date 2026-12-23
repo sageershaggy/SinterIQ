@@ -70,7 +70,7 @@ export const pageHelp = {
     short: 'Manage your account, notifications, integrations, and workspace controls.',
     what: 'Settings holds your personal account preferences alongside workspace-wide controls for team access, AI providers, brands, mailboxes, targets, and integrations.',
     how: [
-      'Choose a group to open its first section, use the section list below or use Find a setting. Search for Monday to find your summary email preference.',
+      'Choose a group to open its section list or use Find a setting. All settings returns to the group cards. Search for Monday to find your summary email preference.',
       'Managers can open the setup guide from Company profile and find Audit history or Assistant quality in the menu.',
       'Save each section separately. View as is read-only.',
     ],
@@ -105,7 +105,7 @@ export const pageHelp = {
     short: 'Browse companies, filter the list and open a company to see what to do next.',
     what: 'Companies lists the businesses in this project. Everyone can add a company or record an inquiry.',
     how: [
-      'Choose a view beside Search and Filters. The table shows the next step for each company. BDAs start with their own companies.',
+      'Choose a view beside Search and Filters. The table shows the next step for each company. Look below the row for its website, time in stage, qualification, contact, service fit and country. BDAs start with their own companies.',
       'Use Search and Filters to narrow by stage, owner, fit score, channel, email availability, or days without activity.',
       'Below the table, select Find contact to see website-only imports. Needs AI explains why the website search found no usable email or phone. No AI runs automatically.',
       'Open Summary and select Potential partners to see companies ruled out only because they sell similar services.',
@@ -809,7 +809,7 @@ export const pageHelp = {
     short: 'Full workspace for one company: stage path, DNA, outreach, qualification, and activity.',
     what: 'A company record brings together its current stage, key fields, Company DNA, contacts, outreach, qualification evidence, deals, and full history in one place.',
     how: [
-      'Use See why for the fit score. The stage path shows the next step and a checklist for qualification, owner, brand and first email. If a new check pauses outreach, a Manager or the owning BDA can keep the company qualified or move it to the suggested stage.',
+      'Use See why for the fit score. Use Hide or Show guidance to close or reopen the next step. The stage path shows the next step and a checklist for qualification, owner, brand and first email. If a new check pauses outreach, a Manager or the owning BDA can keep the company qualified or move it to the suggested stage.',
       'Use the four tabs—Profile, Outreach, Qualification, and Activity—to move between research, messaging, evidence, and history.',
       'Remember that contact email and phone stay locked until a person marks the company Qualified on a current check.',
       'Potential partner means the check found a competitor and no other exclusion. Qualifying the company removes the badge.',
@@ -830,7 +830,7 @@ export const pageHelp = {
       'Review contacts and buying roles. Email addresses and phone numbers stay hidden until qualification.',
       'Website contacts show the page where each detail was found. If the search failed, Contact search explains why.',
       'Check the sources behind DNA answers and review website changes.',
-      'A Manager or the owning BDA can choose the brand from Companies, the header, checklist or Profile even before the check. The first email attempt fixes it.',
+      'A Manager or the owning BDA can choose the brand from Companies, the checklist or Profile even before the check. The first email attempt fixes it.',
     ],
     guide: guide('Company page', 'company-page'),
   },

@@ -103,8 +103,8 @@ const reading = {
 
 // Seed the data that normally arrives in effects, without a browser, API or production-only props.
 // To regenerate the checked-in control inventory, run this file with IMT_CAPTURE_CONTROLS=1
-// against the original origin/production (21c873c5). Normal test runs need no Git remote.
-const production = '21c873c510513fc750809a72eda75c8a252ff7e3';
+// against origin/production. Snapshot taken at d83a9b3. Normal test runs need no Git remote.
+const production = 'origin/production';
 const capture = process.env.IMT_CAPTURE_CONTROLS === '1';
 const inventory = new URL('./calm-controls.json', import.meta.url);
 const initial: Record<string, Record<string, string>> = {
@@ -115,13 +115,29 @@ const initial: Record<string, Record<string, string>> = {
     loading: 'false',
     total: '1',
   },
+  CompanyVideo: {
+    data: "({eligible:true, can_manage:!isSales, hosts:[], video:{status:'SCRIPT',video_url:''}})",
+  },
+  IntroVideos: {
+    data: "({eligible:true, services:[{name:'Repair',reason:'',fit:'GOOD'}], videos:[]})",
+  },
   Calls: { queue: JSON.stringify({ rows: [lead], people: [] }), loading: 'false' },
   Today: {
     data:
       '({...' +
       JSON.stringify(today) +
+      ',...(project.id === 99 ? {due_tasks:{total:0,rows:[]},unassigned_count:1}:{} )' +
       ",kind:({admin:'manager',researcher:'bda',sales:'sales'})[user.role]})",
     loading: 'false',
+  },
+  Forecast: {
+    summary: JSON.stringify({
+      months: [],
+      moved: { offers: 1, pushed: 0, won: 0, lost: 0 },
+      monday: '2026-01-05',
+      today: '2026-01-06',
+      tz: 'UTC',
+    }),
   },
   Pipeline: {
     columns: JSON.stringify(
@@ -148,6 +164,9 @@ const hooks = registerHooks({
     if (!path.startsWith('src/')) return next(url, context);
     const name = path.slice(4, -4);
     const changed = [
+      'BulkImport',
+      'LeadStatus',
+      'VideoSettings',
       'CompanyProfile',
       'DealFields',
       'Settings',
@@ -178,7 +197,9 @@ const hooks = registerHooks({
     if (name === 'assistant/NextAction')
       source = source.replace(
         'const data = visibleReading(state, key);',
-        'const data = ' + JSON.stringify(reading) + ';',
+        'const data = projectId === 99 ? {next:null,also:[],source:"rules"} : ' +
+          JSON.stringify(reading) +
+          ';',
       );
     return {
       format: 'module',
@@ -201,6 +222,7 @@ const { default: Leads } = await import('../src/Leads');
 const { default: Calls } = await import('../src/Calls');
 const { default: Pipeline } = await import('../src/Pipeline');
 const { default: Settings } = await import('../src/Settings');
+const { ScorecardTodayLineView } = await import('../src/ScorecardView');
 const brandPanel = await import('../src/BrandPanel');
 const nba = await import('../src/assistant/NextAction');
 hooks.deregister();
@@ -278,6 +300,14 @@ for (const role of ['admin', 'researcher', 'sales'] as const) {
     today: h(Today, props),
     companies: h(Leads, { ...props, detailId: null }),
     company: h(Leads, { ...props, detailId: 12 }),
+    outreach: h(Leads, { ...props, detailId: 12, detailTab: 'outreach' }),
+    videos: h(Settings, {
+      user,
+      projects: [project],
+      notify: noop,
+      onCreateProject: noop,
+      query: 'section=video',
+    }),
     calls: h(Calls, props),
     pipeline: h(Pipeline, props),
     settings: h(Settings, { user, projects: [project], notify: noop, onCreateProject: noop }),
@@ -301,7 +331,12 @@ for (const role of ['admin', 'researcher', 'sales'] as const) {
               endViewAs: async () => {},
             },
           },
-          element,
+          !capture && page === 'settings'
+            ? h(Settings, {
+                ...pages.settings.props,
+                query: role === 'admin' ? 'section=workspace' : 'section=password',
+              })
+            : element,
         ),
       );
       const current = controls(html);
@@ -320,25 +355,194 @@ for (const role of ['admin', 'researcher', 'sales'] as const) {
         assert.match(html, /Start here.*Reply to Workshop.*After that.*Call the buyer/s);
         assert.equal(html.includes('Reply waiting'), role !== 'sales');
       }
-      if (page === 'company')
-        assert.match(html, /Next step.*Qualified.*Owner.*Brand.*First email/s);
-      if (page === 'calls') assert.match(html, /Call now.*Workshop.*Start the call/s);
-      if (page === 'settings' && role === 'admin')
-        assert.equal(
-          (html.match(/class="settings-groups".*?<\/nav>/s)?.[0].match(/<a /g) ?? []).length,
-          8,
+      const doc = parseDocument(html);
+      const byClass = (name: string) => {
+        const node = DomUtils.findOne(
+          (el) => el.attribs.class?.split(' ').includes(name),
+          doc.children,
         );
+        assert.ok(node, name);
+        return node;
+      };
+      if (page === 'companies') {
+        const row = byClass('company-main');
+        const facts = byClass('company-facts');
+        const headers = DomUtils.getElementsByTagName('th', doc);
+        assert.equal(headers.length, role === 'sales' ? 6 : 7);
+        assert.equal(
+          DomUtils.getElementsByTagName('td', facts)[0].attribs.colspan,
+          String(headers.length),
+        );
+        assert.match(
+          DomUtils.textContent(headers[role === 'sales' ? 0 : 1]),
+          /Company.*Industry \/ location/,
+        );
+        assert.match(DomUtils.textContent(row), /Workshop.*Repairs, Dubai.*81.*Alex.*Marine/s);
+        assert.doesNotMatch(DomUtils.textContent(row), /workshop.example|Buyer|in stage/);
+        const details = DomUtils.textContent(facts);
+        for (const fact of [
+          'workshop.example',
+          'in stage',
+          'Qualified',
+          'Buyer',
+          'Service fit',
+          'UAE',
+        ])
+          assert.ok(details.includes(fact), details);
+        assert.equal(byClass('brand-chip').attribs.title, 'Marine');
+      }
+      if (page === 'company') {
+        const heading = DomUtils.getElementsByTagName('header', byClass('ui-record'))[0];
+        assert.match(
+          DomUtils.textContent(heading),
+          /Workshop.*workshop.example.*Dubai, UAE.*Repairs.*Marine.*See why/s,
+        );
+        assert.doesNotMatch(
+          DomUtils.getOuterHTML(heading),
+          /Choose brand for|Open training|Run AI qualification|Why contact this/,
+        );
+        assert.equal(
+          DomUtils.textContent(byClass('next-label')),
+          'Next step, 2 left before first email',
+        );
+        assert.match(
+          DomUtils.textContent(byClass('step-list')),
+          /Qualified.*Owner.*Brand.*First email/s,
+        );
+        assert.equal(DomUtils.textContent(byClass('hide-guidance')), 'Hide');
+        const fields = DomUtils.getElementsByTagName('dt', byClass('ui-record')).map((el) =>
+          DomUtils.textContent(el),
+        );
+        assert.ok(fields.includes('Lane'));
+        assert.ok(!fields.includes('Owner') && !fields.includes('Fit score'));
+        if (role !== 'sales')
+          assert.match(DomUtils.textContent(byClass('lead-status')), /Run AI qualification again/);
+        assert.match(
+          html,
+          /class="ui-record".*class="ui-layout".*company-tab-bar.*<aside aria-label="Activity"/s,
+        );
+      }
+      if (page === 'pipeline') {
+        const header = DomUtils.getOuterHTML(byClass('ui-header'));
+        assert.match(
+          header,
+          /pipeline-controls.*Filter by owner.*No activity for.*Sort companies.*Kanban.*Table.*Full screen/s,
+        );
+        assert.doesNotMatch(header, /pipeline:kanban/);
+        assert.match(
+          html,
+          /ui-board.*What moved since Monday.*data-page-help="pipeline:kanban".*Forecast/s,
+        );
+      }
+      if (page === 'outreach') {
+        assert.match(
+          html,
+          /company-outreach.*aria-label="Company video".*section-title.*Help for Company video.*Edit script/s,
+        );
+        assert.equal(html.includes('aria-label="Intro videos"'), role !== 'sales');
+      }
+      if (page === 'videos') {
+        assert.equal(html.includes('class="video-settings"'), role === 'admin');
+        if (role === 'admin')
+          assert.match(html, /Sender details.*Video rules.*Video hosts.*Save video settings/s);
+      }
+      if (page === 'calls') {
+        assert.match(html, /Call now.*Workshop.*Start the call/s);
+        assert.equal(
+          DomUtils.getElementsByTagName('input', byClass('calls-dates')).filter(
+            (el) => el.attribs.type === 'date',
+          ).length,
+          2,
+        );
+      }
+      if (page === 'settings') {
+        assert.match(html, /All settings/);
+        assert.match(html, /settings-browser/);
+        const overview = render(pages.settings);
+        assert.doesNotMatch(
+          overview,
+          /settings-browser|settings-nav|settings-workspace|current_password/,
+        );
+        const cards = overview.match(/class="settings-groups".*?<\/nav>/s)?.[0] ?? '';
+        if (role === 'admin') {
+          assert.equal(cards.match(/<a /g)?.length, 8);
+          assert.match(cards, /AI workers/);
+          assert.match(cards, /Bulk import/);
+          assert.match(cards, /Company videos/);
+        } else assert.doesNotMatch(cards, /AI workers|Bulk import|Company videos/);
+        for (const anchor of DomUtils.getElementsByTagName('a', byClass('settings-links')))
+          assert.ok(cards.includes(DomUtils.textContent(anchor)), DomUtils.textContent(anchor));
+      }
     });
   }
 }
 if (capture)
   test.after(() => {
-    if (Object.keys(original).length === 18)
+    if (Object.keys(original).length === 24)
       writeFileSync(inventory, JSON.stringify(original, null, 2) + '\n');
   });
 
 if (!capture) {
   const manager: User = { id: 1, name: 'Alex', username: 'alex', role: 'admin' };
+  test('Today falls back to an actionable unassigned count and a reason', () => {
+    const html = render(
+      h(Today, {
+        project: { ...project, id: 99 },
+        user: manager,
+        refresh: 1,
+        notify: noop,
+        onChange: noop,
+      }),
+    );
+    assert.match(
+      html,
+      /Start here.*Give 1 company an owner.*1 company has nobody looking after it\..*Open Companies/s,
+    );
+  });
+  test('An unknown reply rate is omitted and zero is a real rate', () => {
+    const week = (reply_rate: number | null) =>
+      render(
+        h(ScorecardTodayLineView, {
+          projectId: 3,
+          week: {
+            total: { contacts: 0, positive: 1, replied: 0, calls_booked: 0, reply_rate },
+          } as import('../shared/scorecard').ScorecardWeek,
+        }),
+      );
+    assert.match(week(null), />1 positive reply</);
+    assert.doesNotMatch(week(null), /– replies|Â|â€|%/);
+    assert.match(week(0), /0(?:\.0)?% replies/);
+  });
+  test('Title, breadcrumb, phone and help styles keep controls together', () => {
+    const css = readFileSync('src/CalmLayout.css', 'utf8');
+    assert.match(css, /\.ui-header \.ui-title\s*\{[^}]*flex: 1 0 max-content/);
+    assert.match(css, /\.topbar \.breadcrumb > strong\s*\{[^}]*flex: none/);
+    assert.match(css, /\.today-page > \.ui-header\s*\{[^}]*margin-bottom: var\(--page-space\)/);
+    assert.match(css, /\.today-page \.festive-scene\s*\{[^}]*bottom: 50%/);
+    assert.match(css, /\.next-label\s*\{[^}]*white-space: normal/);
+    assert.match(css, /\.pipeline-page \.pipeline-controls\s*\{[^}]*repeat\(2, minmax\(0, 1fr\)\)/);
+    assert.match(css, /\.calls-dates input\[type='date'\]\s*\{[^}]*grid-row: 2/);
+    assert.match(css, /\.ui-action-tip\s*\{[^}]*flex-wrap: nowrap/);
+    assert.match(css, /\.ui-info-tip-btn:not\(:hover, :focus,/);
+    assert.match(css, /\.brand-name\s*\{[^}]*text-overflow: ellipsis/);
+  });
+  test('The light next-step label meets 4.5:1 on each light card surface', () => {
+    const css = readFileSync('src/CalmLayout.css', 'utf8');
+    const light = readFileSync('src/index.css', 'utf8')
+      .split("[data-theme='dark']")[0]
+      .split('[data-theme="dark"] {')[0];
+    const panels = Array.from(light.matchAll(/--panel:\s*#([a-f0-9]{6})/gi), (m) => m[1]);
+    const ink = css.match(/--attention:\s*#([a-f0-9]{6})/i)?.[1];
+    assert.ok(ink && panels.length);
+    assert.match(css, /\.next-label\s*\{[^}]*color: var\(--attention\)/);
+    const luminance = (hex: string) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, w, i) => {
+        const c = parseInt(hex.slice(i * 2, i * 2 + 2), 16) / 255;
+        return sum + w * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    for (const panel of panels)
+      assert.ok((luminance(panel) + 0.05) / (luminance(ink) + 0.05) >= 4.5, panel);
+  });
   const base = '/projects/3/leads/12';
   const checked = lead as unknown as Lead;
   const before = {
@@ -432,6 +636,20 @@ if (!capture) {
         }),
       );
     assert.match(header({ ...checked, assigned_to: null }), /Assign an owner.*Not sent/s);
+    const noTraining = render(
+      h(LeadHeader, {
+        ...props,
+        lead: checked,
+        ready: false,
+        onQualify: noop,
+        next: flowGuide(flowInputFromLead(checked, brands), manager),
+        brief: 'Why contact this company now?',
+      }),
+    );
+    assert.match(
+      noTraining,
+      /First email.*Stage history.*Open training.*Why contact this company now/s,
+    );
     assert.match(header(before), /Check the company.*Qualified.*Not yet/s);
     assert.match(
       header({
@@ -476,6 +694,10 @@ if (!capture) {
       } as unknown as import('../shared/onboarding').SetupState,
     };
     assert.match(render(h(Settings, props)), /Two things need you · Mailbox, Team/);
+    assert.match(
+      render(h(Settings, props)),
+      /settings-groups.*setup-reminders.*Mailbox.*Team.*Open setup guide/s,
+    );
     const direct = render(h(Settings, { ...props, query: 'section=brands' }));
     assert.match(direct, /href="#settings\?section=brands" aria-current="page"/);
     assert.doesNotMatch(direct, /settings-groups/);

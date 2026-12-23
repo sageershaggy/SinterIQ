@@ -96,7 +96,7 @@ Across the top of IMT you will find:
 
 ### Saved views and filters on Companies
 
-Open **Project → Companies**. Read **Next step** beside the fit score. Look below the table for **Summary**, **Archive**, **Export**, **Find contact**, **Needs research** and AI agreement when available for your role.
+Open **Project → Companies**. Read **Next step** beside the fit score. The line below each company shows its website, days in stage, qualification, contact, service fit and country. Use **Industry / location** in the Company heading to sort. Look below the table for **Summary**, **Archive**, **Export**, **Find contact**, **Needs research** and AI agreement when available for your role.
 
 Choose **Summary → Potential partners** to see companies whose current check found evidence that they sell the same or similar services and matched no other exclusion. Each scores zero and stays out of sales outreach and automatic assignment. The summary counts them separately from **Not a fit**. Use **Export → Potential partners** for a CSV. The **potential_partner** column also appears in the full company export.
 
@@ -119,9 +119,9 @@ Open **Project → Pipeline**:
 ### Company page
 
 Click any company (for example, **Pinecrest Machinery**) to open its record:
-- **Header:** six key fields (**Stage**, **Owner**, **Brand**, **Fit score**, **Lane**, **Service**) plus main actions.
-- **Path:** horizontal stage bar with **Mark as current stage**, **Move stage back**, and the **Stage history** clock icon. **Guidance** starts open with your next step and the **Qualified**, **Owner**, **Brand** and **First email** checklist. Choose **See why** beside the fit score for more detail.
-- A Manager or the owning BDA can choose an active brand in the Companies table, header, checklist or Profile, even before a check. The menu shows available scores and the suggestion. The first email attempt fixes the brand. If there are no active brands, a Manager can choose **Add a brand** to open **Settings → Brands**.
+- **Header:** company name, website, location, industry, brand and fit score. The row below the next step shows stage history, lane and service or deal details.
+- **Path:** horizontal stage bar with **Mark as current stage**, **Move stage back**, and the **Stage history** clock icon. Use **Hide** or **Show guidance** to close or reopen your next step and the **Qualified**, **Owner**, **Brand** and **First email** checklist. Choose **See why** beside the fit score for more detail.
+- A Manager or the owning BDA can choose an active brand in the Companies table, checklist or Profile, even before a check. The menu shows available scores and the suggestion. The first email attempt fixes the brand. If there are no active brands, a Manager can choose **Add a brand** to open **Settings → Brands**.
 - **Profile tab:** **Company DNA**, **Deal** / **Sales** panel (with inline edits), **Deals** related list, **Contacts** (with buying roles), **Tasks**, and **Where it came from** (source, campaign, and **UTM tags**).
 - **Right column & other tabs:** **Activity** timeline in the right column (with **Task**, **Note**, **Email** for BDAs/Managers, and **Call** tabs), plus the **Outreach**, **Qualification** (rule-by-rule evidence), and **Activity** (team comments and chronological timeline) tabs.
 
@@ -142,7 +142,7 @@ Click the round **Ask IMT** button at the bottom right of any active project pag
 
 ### Settings menu
 
-Open **Workspace → Settings** for a group overview and any outstanding setup steps. Select a group to open its first section, or go straight to a section in the list below. Choosing a section shows only its cards on the right and updates the URL (`#settings?section=<id>`).
+Open **Workspace → Settings** for a group overview and any outstanding setup steps. Select a group to open its first section and the section list. Choose **All settings** to return to the group cards. Choosing a section shows only its cards on the right and updates the URL (`#settings?section=<id>`).
 
 - **Groups and sections:**
   - **Your account:** **Password and sign-in**, **Appearance** (**Your view**: light/dark mode and spacing)
@@ -246,7 +246,7 @@ As a **BDA**, you work inside projects assigned to you. Your job is to bring in 
 
 1. Open an assigned company to check **Company DNA** on **Profile**, and open **Qualification** to gather public website sources and run qualification against the published training rules.
 2. When qualifying more than one company at once — from **Companies** (**Run AI qualification**), **Upload a database** (**Qualify imported leads**), **Discover companies** (**Import & qualify (`<N>`)**), or **Signals** (**Accept & qualify selected**) — review the cost confirmation dialog (estimated tokens, estimated USD cost or `Price not set.`, active model, and remaining monthly budget) before clicking **Start checks** (or **Import and start checks** / **Accept and start checks**). When **Email a code before bulk AI runs** is **On** (the default), clicking the start button emails a 6-digit verification code to your own account email via **System email**; enter it in **Verification code** within 10 minutes and click **Verify and start checks**. Checking a single company never needs a code, but runs one at a time per person. Follow progress or stop after the current company in **Analysis running**. BDAs are limited by the workspace **Companies per BDA batch** (default `10`) and **Company checks per BDA per rolling hour** (default `30` across all projects, counting both single checks and companies checked inside batches); ask a Manager for larger batches or project-wide requalification.
-3. Click **Why contact this company now?** (in the company header, **Companies** row menu, or **Ask IMT**) on any `New`, `Assigned`, or `Qualified` company for a short, cited summary of why it fits and what to check next. Click **Copy brief** if needed.
+3. Click **Why contact this company now?** (below the company’s next step, in the **Companies** row menu, or **Ask IMT**) on any `New`, `Assigned`, or `Qualified` company for a short, cited summary of why it fits and what to check next. Click **Copy brief** if needed.
 4. Make the human check decision: mark the company **Qualified** (unlocking contact email and phone numbers) or **Not a fit** (with a required reason).
    - IMT recommends **Qualified** from a fit score of **70**. It shows **Needs review** for **50 to 69**, or when the company misses a rule your Manager marked under **Required criteria**. You can still decide differently, but you must explain why.
    - `Missing evidence could change the decision` usually means IMT could not read the company's website. Open the address yourself. If it is wrong or dead, correct **Website** on the company and check it again. If the company has closed or sits outside your target country, mark it **Not a fit**.
@@ -294,7 +294,7 @@ As **Sales**, you work inside projects assigned to you. Your sidebar focuses on 
 
 ### Preparing and practising for calls
 
-- Click **Prepare for this call** in the company header, on **Sales leads**, on **Calls**, or by typing `Prepare for this call` in **Ask IMT**. You get a cited brief covering *Who they are*, *Qualification*, *What happened so far*, *Hand-off*, *Deal* (open forecast + closed terms), *Open questions*, *Three questions to ask*, and *Possible objections and answers*. Click **Copy brief** to copy it (**Copied**).
+- Click **Prepare for this call** below the company’s next step, on **Sales leads**, on **Calls**, or by typing `Prepare for this call` in **Ask IMT**. You get a cited brief covering *Who they are*, *Qualification*, *What happened so far*, *Hand-off*, *Deal* (open forecast + closed terms), *Open questions*, *Three questions to ask*, and *Possible objections and answers*. Click **Copy brief** to copy it (**Copied**).
 - Click **Practice a call** in **Ask IMT** on any company page to rehearse discovery and objections privately. You can also ask **Ask IMT** Sales numbers questions (hand-offs, scorecard, revenue), use **Confirm** cards for allowed Sales actions, and rate answers with thumbs up or down.
 - Browse **More → Approved answers** or ask **Ask IMT** `"Find an approved answer about…"` for approved company responses with `[Answer #id]` citations.
 - Check **Contacts** (read-only) for each person's **Buying role**, **Where it came from** for **UTM tags**, **More → Campaigns** (read-only **Campaign members** and **Payback**), and **Activity** to review history or log a **Task**, **Note**, or **Call**.
@@ -716,7 +716,7 @@ Before rolling out a release, run this **38-item quick smoke test** in a sandbox
 - **Inquiry (`They came to us`):** An inbound company from a manual inquiry, hosted campaign form (`/c/:token`), or **Website form**. Sorts ahead of outbound companies and escalates to Managers if untouched after 4 working hours.
 - **Models by task:** Manager-only setting (under **Settings → AI → AI provider**) for choosing separate AI models across five task groups (**Sorting and screening**, **Research and qualification**, **Writing and replies**, **Company DNA and training**, and **Assistant chat**) on the same workspace AI provider and key, or leaving tasks on **Workspace default**.
 - **Outbox (`Sequences → Outbox`):** The queue for **Send later** emails across **Scheduled**, **Sending / unconfirmed**, **Blocked**, **Sent**, and **Cancelled**.
-- **Path:** The horizontal stage bar on a company page showing progress, **Mark as current stage**, **Move stage back**, **Stage history**, and collapsible **Guidance**.
+- **Path:** The horizontal stage bar on a company page showing progress, **Mark as current stage**, **Move stage back**, **Stage history**, and **Hide** or **Show guidance**.
 - **Qualification gate:** The server-enforced rule blocking emails, calls, sequences, and unlocked contact details until a person marks a company **Qualified** on a current check.
 - **Saved view:** A reusable filtered column layout on **Companies** or **Pipeline** that you can **Pin** or share via **Share with project** (and unshare with **Stop sharing**).
 - **Sequence (`Project → Sequences`):** A scheduled multi-step follow-up workflow (up to 4 steps) sent through the project's own brand mailbox.
