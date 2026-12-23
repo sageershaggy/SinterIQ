@@ -143,6 +143,31 @@ test('2. A run with 5 built-in and 2 custom questions shows 7 cards in the confi
   assert.ok(html.includes('Run again'));
 });
 
+test('Their brand: a light logo sits on a dark plate, and only an editor can remove it', () => {
+  const brand = {
+    logo: { width: 200, height: 60, light: true, version: 'abc123' },
+    logo_removed: false,
+    colours: ['#176358'],
+    theme: 'dark' as const,
+    fonts: { heading: 'Inter', body: 'Inter' },
+    checked_at: '2026-12-13T10:30:00.000Z',
+  };
+  const base = '/projects/1/leads/42';
+  const render = (canRun: boolean, readOnly = false, view: LeadDnaResponse['brand'] = brand) =>
+    renderDna({ data: makeData({ run: makeRun([]), brand: view }), canRun, readOnly, base, onRemoveLogo: () => undefined });
+  const owner = render(true);
+  assert.match(owner, /company-brand-plate is-dark/);
+  assert.match(owner, /src="\/api\/projects\/1\/leads\/42\/dna\/logo\?v=abc123"/);
+  assert.match(owner, /#176358/);
+  assert.match(owner, /<dt>Font<\/dt><dd>Inter<\/dd>/);
+  assert.match(owner, /Not their logo/);
+  assert.doesNotMatch(render(false), /Not their logo/);
+  assert.match(render(true, true), /<button[^>]*disabled=""[^>]*>Not their logo/);
+  assert.match(render(true, false, { ...brand, logo: null }), /No logo we can be sure of/);
+  assert.match(render(true, false, { ...brand, logo: null, logo_removed: true }), /The logo was removed/);
+  assert.doesNotMatch(render(true, false, null), /Their brand/);
+});
+
 test('3. An answer with found = false shows "Not found in what we have" in muted text', () => {
   const answers: DnaAnswerView[] = [
     makeAnswer({

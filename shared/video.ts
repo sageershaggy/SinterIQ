@@ -1,3 +1,5 @@
+import type { CompanyBrandView } from './company-brand';
+
 export interface CompanyVideoRecord {
   id: number;
   status: 'SCRIPT' | 'READY' | 'SENT';
@@ -15,6 +17,8 @@ export interface CompanyVideoResponse {
   eligible: boolean;
   reason: string;
   hosts: string[];
+  /** The company's own look, for whoever makes the video. */
+  brand?: CompanyBrandView | null;
 }
 export interface VideoPrefill {
   to: string;

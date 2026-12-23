@@ -15,6 +15,7 @@ import type { Lead, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json, safeHref } from './api';
 import { ActionWithTip, Alert, Drawer, Spinner } from './ui';
+import { CompanyBrand } from './CompanyBrand';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -214,6 +215,10 @@ export interface CompanyDnaViewProps {
   sourcesLoading?: boolean;
   sourcesError?: string;
   onCloseSources?: () => void;
+  /** API path of this company, for its logo. */
+  base?: string;
+  onRemoveLogo?: () => void;
+  removingLogo?: boolean;
 }
 
 /**
@@ -237,6 +242,9 @@ export function CompanyDnaView({
   sourcesLoading = false,
   sourcesError = '',
   onCloseSources,
+  base = '',
+  onRemoveLogo,
+  removingLogo = false,
 }: CompanyDnaViewProps) {
   const { run, missing, source_counts } = data;
 
@@ -379,6 +387,16 @@ export function CompanyDnaView({
 
       {canRun && <MissingProfiles missing={missing} />}
 
+      {data.brand && (
+        <CompanyBrand
+          base={base}
+          brand={data.brand}
+          onRemoveLogo={canRun ? onRemoveLogo : undefined}
+          busy={removingLogo || running}
+          readOnlyTip={readOnly ? readOnlyTip : undefined}
+        />
+      )}
+
       <div className="dna-cards">
         {run.answers.map((item) => (
           <article
@@ -463,6 +481,7 @@ export function CompanyDna({
   const [data, setData] = useState<LeadDnaResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
+  const [removingLogo, setRemovingLogo] = useState(false);
   const [error, setError] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sources, setSources] = useState<DnaSourceSummary[] | null>(null);
@@ -535,6 +554,7 @@ export function CompanyDna({
           run: res.run,
           missing: res.missing,
           source_counts: res.source_counts,
+          brand: res.brand,
         });
       } else {
         const fresh = await api<LeadDnaResponse>(base + '/dna');
@@ -552,6 +572,22 @@ export function CompanyDna({
       setError((e as Error).message);
     } finally {
       setRunning(false);
+    }
+  }
+
+  async function removeLogo() {
+    if (readOnly || !canRun || removingLogo) return;
+    setRemovingLogo(true);
+    setError('');
+    try {
+      const res = await api<Pick<LeadDnaResponse, 'brand'>>(base + '/dna/logo?v=' + (data?.brand?.logo?.version ?? ''), { method: 'DELETE' });
+      setData((prev) => prev && { ...prev, brand: res.brand });
+      notify?.('Logo removed.');
+      onChanged?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRemovingLogo(false);
     }
   }
 
@@ -589,6 +625,9 @@ export function CompanyDna({
       sourcesLoading={sourcesLoading}
       sourcesError={sourcesError}
       onCloseSources={() => setDrawerOpen(false)}
+      base={base}
+      onRemoveLogo={() => void removeLogo()}
+      removingLogo={removingLogo}
     />
   );
 }

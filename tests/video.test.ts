@@ -244,12 +244,27 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
       await admin('put', '/settings/ai-cost/prices', {
         prices: { [fixtureModel]: { in_per_m: 2, out_per_m: 6 } },
       }).expect(200);
+      const source = db
+        .prepare(
+          "INSERT INTO dna_sources(project_id,lead_id,kind,url,title,page_kind,text,content_hash,fetched_at) VALUES(?,?,'website','https://kestrel.example','Home','home','Plain words.','x',?)",
+        )
+        .run(project, id, stamp).lastInsertRowid;
+      const dna = db
+        .prepare(
+          "INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at) VALUES(?,?,'[]','[]','test','test','Tester',?)",
+        )
+        .run(project, id, stamp).lastInsertRowid;
+      db.prepare(
+        "INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json) VALUES(?,(SELECT id FROM dna_questions WHERE key='tone'),'tone','Dry and formal. Ask Hannah.',1,?)",
+      ).run(dna, JSON.stringify([{ source_id: source, quote: 'Plain words.' }]));
+      db.prepare("UPDATE leads SET website='https://kestrel.example' WHERE id=?").run(id);
       const before = prompts.length;
       const response = await admin('post', v + '/script', {}).expect(201);
       assert.equal(prompts.length, before + 1);
       const prompt = prompts[before];
       assert.match(prompt, /Slow mobile catalog/);
       assert.match(prompt, /Simplify quote requests/);
+      assert.match(prompt, /"company_tone":"Dry and formal/);
       const privateFields = /Hannah|Weber|5550192|kestrel\.example|offline-test|secretvideo/i;
       assert.doesNotMatch(prompt, privateFields);
       const stored = (await bda('get', v).expect(200)).body.video;

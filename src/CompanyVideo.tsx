@@ -5,6 +5,8 @@ import type { CompanyVideoResponse, CompanyVideoRecord, VideoPrefill } from '../
 import { api, date, json } from './api';
 import { ActionWithTip, Alert, Badge, Modal } from './ui';
 import { useViewAs } from './ViewAs';
+import { CompanyBrand } from './CompanyBrand';
+import './CompanyDna.css';
 import { VideoEmailComposer } from './EmailComposer';
 import './CompanyVideo.css';
 
@@ -89,6 +91,7 @@ export function CompanyVideo({
       ) : (
         <>
           <p className="muted">Video is made outside IMT. Paste the link here.</p>
+          {data.brand && !sent && <CompanyBrand base={base} brand={data.brand} />}
           <div className="video-actions">
             {video && (
               <TipButton tip="Open the script for this company video." type="button" className="button secondary" onClick={() => setEditor(video)}>

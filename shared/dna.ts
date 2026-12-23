@@ -1,3 +1,5 @@
+import type { CompanyBrandView } from './company-brand';
+
 export const DNA_NOT_FOUND = 'Not found in what we have';
 export const DNA_MAX_ACTIVE_QUESTIONS = 15;
 export const DNA_MAX_QUESTION_LEN = 300;
@@ -117,6 +119,7 @@ export interface LeadDnaResponse {
   run: DnaRunView | null;
   missing: DnaMissingProfile[];
   source_counts: { pages: number; notes: number; total: number };
+  brand?: CompanyBrandView | null;
   ready?: boolean;
   score?: number | null;
   stale?: boolean;

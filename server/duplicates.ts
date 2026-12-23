@@ -1,3 +1,4 @@
+import { mergeCompanyBrands } from './company-brand-store';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { parseContactFieldSources, type ContactProvenanceField, type ContactSourceKind } from '../shared/research';
@@ -1426,6 +1427,8 @@ export function executeMerge(
     ).run(project.id, drop.id);
     db.prepare('UPDATE contact_find_tasks SET lead_id=? WHERE project_id=? AND lead_id=?')
       .run(keep.id, project.id, drop.id);
+
+    mergeCompanyBrands(db, project.id, keep.id, drop.id, nextWebsite);
 
     // 7. Dynamic FK sweep for any future tables referencing leads(id) added by sibling streams.
     // Workspace-wide suppression tables are never touched by a project lead merge.

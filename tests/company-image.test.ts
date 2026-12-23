@@ -28,3 +28,20 @@ test('All three templates render locally with escaped text and no embedded exter
   }
   assert.equal(images.size, 3);
 });
+
+test('their logo replaces their name, on a dark plate when it is light', async () => {
+  const facts = {
+    template: 'conversation', brand_id: 1, headline: 'Check', weak_text: 'Slow', weak_source: 'Site',
+    weak_date: '2026-12-13', offer_name: 'Service', brand_name: 'Example', company_name: 'Acme Pumps', colour: '#176358',
+  };
+  const png = await renderPng('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="100"><rect width="200" height="90" fill="#fff"/></svg>');
+  const logo = { png, sha: 'a', width: 400, height: 100, light: true };
+  const light = buildSvg(facts, logo);
+  assert.doesNotMatch(light, /Acme Pumps/);
+  assert.match(light, /<image x="590" y="30" width="288" height="72" href="data:image\/png;base64,/);
+  assert.match(light, /<rect x="578"/);
+  assert.doesNotMatch(buildSvg(facts, { ...logo, light: false }), /<rect x="578"/);
+  assert.match(buildSvg(facts, null), /Acme Pumps/);
+  const plain = await renderPng(buildSvg(facts));
+  assert.notDeepEqual(await renderPng(light), plain);
+});

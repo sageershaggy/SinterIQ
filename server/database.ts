@@ -64,6 +64,7 @@ import { installContactRhythmSchema } from './contact-rhythm';
 import { backfillIncomingHandled, installInboxSchema } from './inbox-schema';
 import { installWhatsAppSchema } from './whatsapp-schema';
 import { installDnaSchema } from './dna-schema';
+import { installCompanyBrandSchema } from './company-brand-store';
 import { installDnaRefreshSchema } from './dna-refresh-schema';
 import { installScorecardSchema } from './scorecard-schema';
 import { installSavedViewsSchema } from './saved-views-schema';
@@ -307,6 +308,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
       applyLaneChannelBackfill(db);
     }
     installDnaSchema(db);
+    installCompanyBrandSchema(db);
     installDnaRefreshSchema(db);
     installStageSchema(db, dataDir);
     installScorecardSchema(db);

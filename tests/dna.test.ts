@@ -954,7 +954,7 @@ test('4. Companies added by upload, campaign form, and by hand each get a DNA ru
       .send({})
       .expect(200);
     assert.ok(res.body.run.id > 0);
-    assert.equal(res.body.run.answers.length, 5);
+    assert.equal(res.body.run.answers.length, 6);
     assert.ok(res.body.run.evidence_counts.website > 0);
     assert.ok(res.body.run.answers.some((a: { found: boolean }) => a.found));
   }
@@ -1440,7 +1440,7 @@ test('7. runDna puts active questions in order and wraps sources in <source> tag
   };
   assert.deepEqual(
     payload.questions.map((q) => q.key),
-    ['who', 'how_sell', 'weak', 'changed', 'offer'],
+    ['who', 'how_sell', 'weak', 'changed', 'offer', 'tone'],
   );
   assert.match(
     payload.sources,
@@ -1555,15 +1555,15 @@ test('9. Questions CRUD: Manager adds/edits/reorders/deletes custom, rewords/tog
   const bda = await ws.createUser('q-bda', 'Questions BDA', [project.id], 'researcher');
   const sales = await ws.createUser('q-sales', 'Questions Sales', [project.id], 'sales');
 
-  // Members (BDA and Sales) can GET questions (5 built-in seeded)
+  // Members (BDA and Sales) can GET questions (6 built-in seeded)
   const initial = await bda.agent
     .get('/api/dna-questions')
     .set('X-Requested-With', 'Innovista')
     .expect(200);
-  assert.equal(initial.body.questions.length, 5);
+  assert.equal(initial.body.questions.length, 6);
   assert.deepEqual(
     initial.body.questions.map((q: { key: string }) => q.key),
-    ['who', 'how_sell', 'weak', 'changed', 'offer'],
+    ['who', 'how_sell', 'weak', 'changed', 'offer', 'tone'],
   );
   await sales.agent.get('/api/dna-questions').set('X-Requested-With', 'Innovista').expect(200);
 
@@ -1653,8 +1653,8 @@ test('9. Questions CRUD: Manager adds/edits/reorders/deletes custom, rewords/tog
 
   await ws.admin.delete(`/api/dna-questions/${customId}`).set(ws.adminHeaders).expect(200);
 
-  // 15 active max: 5 built-in + 10 custom = 15 allowed, 16th active -> 400
-  for (let i = 1; i <= 10; i++) {
+  // 15 active max: 6 built-in + 9 custom = 15 allowed, 16th active -> 400
+  for (let i = 1; i <= 9; i++) {
     await ws.admin
       .post('/api/dna-questions')
       .set(ws.adminHeaders)
@@ -1664,7 +1664,7 @@ test('9. Questions CRUD: Manager adds/edits/reorders/deletes custom, rewords/tog
   await ws.admin
     .post('/api/dna-questions')
     .set(ws.adminHeaders)
-    .send({ question: 'Custom question 11 (16th active)?' })
+    .send({ question: 'Custom question 10 (16th active)?' })
     .expect(400);
 });
 

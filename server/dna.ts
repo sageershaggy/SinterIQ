@@ -7,7 +7,7 @@ import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { ruleTerms } from './rule-search';
 import { safeWebsiteUrl } from './enrich';
-import { audit, now, type DB, type Secrets } from './database';
+import { audit, now, type DB, type Secrets, websiteKey } from './database';
 import { adminOnly } from './auth';
 import { type GenerationConfig, type Generate } from './ai';
 import { meteredGenerate } from './ai-cost';
@@ -31,6 +31,15 @@ import {
 } from './dna-sources';
 import { HttpError, positiveId } from './validation';
 import { buildDna } from './company-dna';
+import {
+  companyBrand,
+  companyLogo,
+  guardedBrandRequest,
+  refreshCompanyBrand,
+  removeCompanyLogo,
+} from './company-brand-store';
+import type { BrandRequest } from './company-brand';
+import { providerScreen } from './email-projection';
 import {
   DNA_MAX_ANSWER_LEN,
   DNA_MAX_GUIDANCE_LEN,
@@ -496,6 +505,23 @@ export function getLeadDna(db: DB, projectId: number, leadId: number): LeadDnaRe
   };
 }
 
+/** How the company's own website sounds, for matching its manner. Never a source of facts. */
+export function companyTone(db: DB, lead: Lead): string {
+  const answer = getLatestDnaRun(db, lead.project_id, lead.id)?.answers.find(
+    (a) => a.question_key === 'tone' && a.found,
+  );
+  const site = websiteKey(lead.website);
+  if (!site || !answer?.evidence.length) return '';
+  // Their own words on their present website, not a page of an earlier one.
+  if (answer.evidence.some((e) => e.kind !== 'website' || websiteKey(e.url) !== site)) return '';
+  const screen = providerScreen(providerPrivacy(db, lead));
+  return screen(scrubContactDetails(answer.answer, contactRedactListForLead(db, lead.project_id, lead)))
+    // A tone never needs a link, and one could lead to a person.
+    .replace(/\S*(?:\/\/|@|\.[a-z]{2,}\/)\S*/gi, '')
+    .trim()
+    .slice(0, 300);
+}
+
 export interface RunDnaOptions {
   generate: Generate;
   config: GenerationConfig;
@@ -876,6 +902,8 @@ export interface DnaRouteDeps {
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
   robotsRequest?: RobotsRequestFn;
+  /** Fetches the logo and style sheets. Left out, a replaced fetchWebsite means no other network use. */
+  brandRequest?: BrandRequest;
   findWebsite?: (project: Project, lead: Lead, actor: string) => Promise<void>;
   single: <T>(key: string, work: () => Promise<T>) => Promise<T>;
   limit: RequestHandler;
@@ -884,6 +912,7 @@ export interface DnaRouteDeps {
 export interface LeadDnaExecutionResult {
   crawl?: Pick<CollectSourcesResult, 'unread' | 'attemptedUrls' | 'failedUrls'>;
   run: DnaRunView;
+  brand: LeadDnaResponse['brand'];
   missing: ReturnType<typeof missingProfilesForLead>;
   source_counts: ReturnType<typeof sourceCountsForLead>;
   collected: {
@@ -939,12 +968,22 @@ export function createDnaRunner(deps: DnaRouteDeps) {
         collectOpts.terms = ruleTerms((JSON.parse(version.snapshot_json) as TrainingSnapshot).rubric.criteria);
       }
       const collected = await collectSources(db, project.id, lead.id, collectOpts);
-      const run = await runDna(db, project.id, lead.id, user, {
-        generate: deps.generate,
-        config,
-      });
+      const offline = deps.fetchWebsite && deps.fetchWebsite !== fetchWebsite;
+      const [run] = await Promise.all([
+        runDna(db, project.id, lead.id, user, { generate: deps.generate, config }),
+        refreshCompanyBrand(
+          db, project.id, lead.id,
+          deps.brandRequest ?? (offline ? async () => null : guardedBrandRequest()),
+        ),
+      ]);
+      // The check may have just found the website, or the company may have been deleted meanwhile.
+      const checked = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(project.id, lead.id) as
+        | Lead
+        | undefined;
+      if (!checked) throw new HttpError(404, 'This company was deleted while it was being checked.');
       return {
         run,
+        brand: companyBrand(db, checked),
         ...(forQualification ? { crawl: collected } : {}),
         missing: missingProfilesForLead(db, project.id, lead.id),
         source_counts: sourceCountsForLead(db, project.id, lead.id),
@@ -1171,8 +1210,31 @@ export function installDnaRoutes(app: Express, deps: DnaRouteDeps) {
     const lead = getLead(db, project, positiveId(req.params.leadId));
     res.json({
       ...getLeadDna(db, project.id, lead.id),
+      brand: companyBrand(db, lead),
       ...buildDna(db, project, lead),
     });
+  });
+
+  const logoPath = '/api/projects/:projectId/leads/:leadId/dna/logo';
+  app.get(logoPath, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const logo = companyLogo(db, getLead(db, project, positiveId(req.params.leadId)));
+    if (!logo) throw new HttpError(404, 'No logo is saved for this company.');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.type('image/png').send(logo.png);
+  });
+
+  app.delete(logoPath, (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const lead = getLead(db, project, positiveId(req.params.leadId));
+    if (!canRunDna(req.user, lead))
+      throw new HttpError(
+        403,
+        'Only the person who owns this company, or an administrator, can remove its logo.',
+      );
+    removeCompanyLogo(db, lead, req.user.name, String(req.query.v ?? ''));
+    res.json({ brand: companyBrand(db, lead) });
   });
 
   app.get('/api/projects/:projectId/leads/:leadId/dna/sources', (req, res) => {

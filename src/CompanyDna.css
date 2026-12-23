@@ -402,3 +402,91 @@
   margin-top: 6px;
   font-weight: 600;
 }
+
+/* Logo, colours and fonts from the company's own website */
+.company-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+}
+
+.company-brand-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 28px;
+}
+
+.company-brand-body p {
+  margin: 0;
+}
+
+.company-brand-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* Fixed in both app themes: logos are drawn for a white or a dark page. */
+.company-brand-plate {
+  display: flex;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.company-brand-plate.is-dark {
+  background: #152336;
+}
+
+.company-brand-plate img {
+  width: auto;
+  height: auto;
+  max-width: 200px;
+  max-height: 72px;
+}
+
+.company-brand-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.company-brand-facts > div {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.company-brand-facts dt {
+  color: var(--muted);
+}
+
+.company-brand-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  color: var(--ink-secondary);
+}
+
+.company-brand-colour {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.company-brand-colour i {
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}

@@ -269,6 +269,10 @@ export const actionHelp = {
   'company.decision_review': 'Save a research note and mark the company Needs review.',
   'company.dna_run': 'Use available company sources to answer DNA questions with supporting quotes.',
   'company.dna_sources': 'See which sources support the DNA answers, including notes and comments.',
+  'company.brand_details':
+    'Read from the company’s own website during the DNA check. Use it to make videos and images that suit them.',
+  'company.logo_remove':
+    'Take away a wrong logo. IMT stops using it, and the next DNA check will not choose it again.',
   'company.refresh_now': 'Re-read this company’s website now to check for recent changes.',
   'company.requalify_change': 'Run a fresh qualification check after a material website change.',
   'company.research_run': 'Search and read this company’s public website to fill missing company details.',

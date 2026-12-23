@@ -1,3 +1,4 @@
+import { websiteKey } from '../server/database';
 import { test } from 'node:test';
 import { registerHooks } from 'node:module';
 import { createElement } from 'react';
@@ -1030,6 +1031,29 @@ test('Day 4 image is scoped, uses verified DNA, and reaches only the captured se
     assert.equal(first.status, 201, first.text);
     const second = await f.req('post', path, {}).expect(200);
     assert.equal(first.body.file_id, second.body.file_id);
+    // Their logo is not part of the stored facts, so older images stay valid, but a new logo makes a new image.
+    f.db
+      .prepare(
+        `INSERT INTO company_brands(project_id,lead_id,website_key,page_url,logo_png,logo_sha,logo_width,logo_height,checked_at)
+         VALUES(?,?,?,'https://day4.example/',?,'logo-1',1120,630,?)`,
+      )
+      .run(
+        f.project.id, lead.id,
+        websiteKey(String(f.db.prepare('SELECT website FROM leads WHERE id=?').pluck().get(lead.id))),
+        f.db.prepare('SELECT data FROM email_files WHERE id=?').pluck().get(first.body.file_id),
+        new Date().toISOString(),
+      );
+    const branded = await f.req('post', path, {}).expect(201);
+    assert.notEqual(branded.body.file_id, first.body.file_id);
+    assert.deepEqual(branded.body.facts, first.body.facts);
+    await f.req('delete', f.base + '/leads/' + lead.id + '/dna/logo?v=logo-1').expect(200);
+    assert.equal(
+      f.db.prepare('SELECT COUNT(*) FROM company_images WHERE lead_id=? AND superseded_at IS NULL').pluck().get(lead.id), 0,
+      'an image with a removed logo can no longer be sent',
+    );
+    f.db.prepare("DELETE FROM ai_usage_events WHERE feature='company_image'").run();
+    const again = await f.req('post', path, {}).expect(201);
+    first.body.file_id = again.body.file_id;
     const cost = f.db
       .prepare(
         "SELECT units,cost_micros FROM ai_usage_events WHERE project_id=? AND lead_id=? AND feature='company_image'",

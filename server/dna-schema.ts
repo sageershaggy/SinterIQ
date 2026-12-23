@@ -1,4 +1,4 @@
-import { reconcileDnaNotes } from './dna-sources';
+import { getDnaLimits, reconcileDnaNotes } from './dna-sources';
 import { now, type DB } from './database';
 
 export const BUILT_IN_DNA_QUESTIONS = [
@@ -31,6 +31,13 @@ export const BUILT_IN_DNA_QUESTIONS = [
     question: 'What should we offer?',
     guidance: 'Which of our services fits, and why, in one or two sentences.',
     position: 5,
+  },
+  {
+    key: 'tone',
+    question: 'How do they sound?',
+    guidance:
+      'The tone of their website: formal or friendly, plain or technical, warm or direct. One or two sentences, with a sentence of theirs that shows it.',
+    position: 6,
   },
 ] as const;
 
@@ -175,4 +182,26 @@ export function installDnaSchema(db: DB) {
       );
     })();
   }
+
+  // Added after the first five. It goes last, and stays off where a project is already at its limit.
+  db.transaction(() => {
+    if (
+      !db.prepare("INSERT OR IGNORE INTO meta(key,value) VALUES ('dna_question_tone_seeded_v1',?)").run(now()).changes ||
+      db.prepare("SELECT 1 FROM dna_questions WHERE project_id IS NULL AND key='tone' AND built_in=1").get()
+    )
+      return;
+    const tone = BUILT_IN_DNA_QUESTIONS.find((q) => q.key === 'tone')!;
+    const busiest = db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM dna_questions WHERE project_id IS NULL AND active=1) + COALESCE(MAX(c),0) FROM
+          (SELECT COUNT(*) c FROM dna_questions WHERE project_id IS NOT NULL AND active=1 GROUP BY project_id)`,
+      )
+      .pluck()
+      .get() as number;
+    db.prepare(
+      `INSERT INTO dna_questions
+        (project_id, key, question, guidance, built_in, position, active, created_by, created_at, updated_at)
+       SELECT NULL, ?, ?, ?, 1, COALESCE(MAX(position),0)+1, ?, 'System', ?, ? FROM dna_questions`,
+    ).run(tone.key, tone.question, tone.guidance, busiest < getDnaLimits(db).maxActiveQuestions ? 1 : 0, now(), now());
+  })();
 }

@@ -24,10 +24,12 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,campaign_id,campaign_revision,lead_id,outcome,company,website,contact_name,contact_email,contact_phone,ask,consent_text,consent_at,erased_at,created_at,utm_source,utm_medium,utm_campaign,utm_content,utm_term,form_kind,website_form_id',
   campaigns:
     'id,project_id,name,channel,brand_id,service,lane,headline,intro,consent_text,privacy_url,assign_to,status,daily_cap,revision,created_by_id,created_by,created_at,updated_at,campaign_type,start_date,end_date,actual_cost,cost_currency',
+  company_brands:
+    'project_id,lead_id,website_key,page_url,logo_sha,logo_url,logo_width,logo_height,logo_light,logo_colours_json,colours_json,theme,heading_font,body_font,removed_logos_json,checked_at',
   company_changes:
     'id,project_id,lead_id,refresh_id,kind,text,quote,source_url,category,detected_at',
   company_images:
-    'id,project_id,lead_id,file_id,brand_id,template,facts_json,facts_hash,lead_revision,created_by,created_at,superseded_at',
+    'id,project_id,lead_id,file_id,brand_id,template,facts_json,facts_hash,lead_revision,created_by,created_at,superseded_at,company_logo',
   company_page_snapshots:
     'id,project_id,lead_id,url,category,sentence_hashes,content_hash,fetched_at',
   opportunities:

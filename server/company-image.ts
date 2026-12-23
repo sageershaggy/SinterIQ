@@ -8,6 +8,7 @@ import { recordAiUsage } from './ai-cost';
 import { assertStageOpen } from './gate';
 import { HttpError } from './validation';
 import { imageSize } from './email-files';
+import { companyLogo } from './company-brand-store';
 
 const hash = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 const clean = (s: string, n: number) =>
@@ -74,7 +75,8 @@ export function imageFacts(db: DB, project: Project, lead: Lead) {
   };
 }
 type Facts = ReturnType<typeof imageFacts>;
-export function buildSvg(f: Facts) {
+type Logo = NonNullable<ReturnType<typeof companyLogo>>;
+export function buildSvg(f: Facts, logo?: Logo | null) {
   const ink = /^#[0-9a-f]{6}$/i.test(f.colour) ? f.colour : '#176358';
   function label(
     s: string,
@@ -108,8 +110,14 @@ export function buildSvg(f: Facts) {
             )
             .join('')
         : `<path fill="${ink}" d="M810 184h165q24 0 24 24v62q0 24-24 24h-95l-38 32v-32h-32q-24 0-24-24v-62q0-24 24-24"/><path fill="#233756" d="M902 318h122q20 0 20 20v42q0 20-20 20h-10v24l-34-24h-78q-20 0-20-20v-42q0-20 20-20"/><g fill="white"><circle cx="851" cy="240" r="8"/><circle cx="891" cy="240" r="8"/><circle cx="931" cy="240" r="8"/></g>`;
+  // Their logo takes the place of their name. A light one sits on a dark plate.
+  const fit = logo && Math.min(1, 300 / logo.width, 72 / logo.height);
+  const [w, h] = logo && fit ? [logo.width * fit, logo.height * fit] : [0, 0];
+  const theirs = logo
+    ? `${logo.light ? `<rect x="${590 - 12}" y="${66 - h / 2 - 10}" width="${w + 24}" height="${h + 20}" rx="10" fill="#152336"/>` : ''}<image x="590" y="${66 - h / 2}" width="${w}" height="${h}" href="data:image/png;base64,${logo.png.toString('base64')}"/>`
+    : label(f.company_name, 590, 83, 28, 60, 460);
   const lines = clean(f.weak_text, 110).match(/.{1,37}(?:\s|$)|.{1,37}/gu) ?? [];
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="630"><rect width="1120" height="630" fill="#f7f8f5"/><rect width="1120" height="14" fill="${ink}"/><rect x="60" y="120" width="1000" height="2" fill="#d6dcd9"/>${label(f.brand_name, 60, 83, 32, 60, 480, true)}${label(f.company_name, 590, 83, 28, 60, 460)}${label(f.headline, 60, 219, 47, 90, 680, true)}${lines.map((line, i) => label(line, 60, 300 + i * 44, 32, 38, 680)).join('')}${motif}<rect x="0" y="508" width="1120" height="122" fill="#152336"/>${label(f.offer_name, 60, 580, 34, 60, 590, true, '#ffffff')}${label(f.weak_source + '  ' + f.weak_date, 694, 578, 22, 72, 370, false, '#dee6eb')}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="630"><rect width="1120" height="630" fill="#f7f8f5"/><rect width="1120" height="14" fill="${ink}"/><rect x="60" y="120" width="1000" height="2" fill="#d6dcd9"/>${label(f.brand_name, 60, 83, 32, 60, 480, true)}${theirs}${label(f.headline, 60, 219, 47, 90, 680, true)}${lines.map((line, i) => label(line, 60, 300 + i * 44, 32, 38, 680)).join('')}${motif}<rect x="0" y="508" width="1120" height="122" fill="#152336"/>${label(f.offer_name, 60, 580, 34, 60, 590, true, '#ffffff')}${label(f.weak_source + '  ' + f.weak_date, 694, 578, 22, 72, 370, false, '#dee6eb')}</svg>`;
 }
 export async function renderPng(svg: string) {
   try {
@@ -133,6 +141,7 @@ type ImageRow = {
   facts_hash: string;
   facts_json: string;
   template: string;
+  company_logo: string;
   lead_revision: number;
 };
 function current(db: DB, p: number, l: number) {
@@ -143,6 +152,7 @@ function current(db: DB, p: number, l: number) {
     .get(p, l) as ImageRow | undefined;
   return (
     row && {
+      company_logo: row.company_logo,
       revision: row.lead_revision,
       id: row.id,
       file_id: row.file_id,
@@ -172,10 +182,12 @@ export async function createCompanyImage(
     l = lead.id;
   const facts = imageFacts(db, project, lead);
   const json = JSON.stringify(facts);
+  const logo = companyLogo(db, lead);
+  const logoId = logo?.sha ?? '';
   const previous = current(db, p, l);
-  if (previous && previous.revision === lead.revision && JSON.stringify(previous.facts) === json)
+  if (previous && previous.company_logo === logoId && previous.revision === lead.revision && JSON.stringify(previous.facts) === json)
     return { created: false, image: previous };
-  const png = await renderPng(buildSvg(facts));
+  const png = await renderPng(buildSvg(facts, logo));
   const size = imageSize(png, 'image/png');
   if (!size || size.width !== 1120 || size.height !== 630 || png.length > 400 * 1024)
     throw new HttpError(409, 'Image exceeded rendering limits.');
@@ -187,11 +199,12 @@ export async function createCompanyImage(
             'SELECT 1 FROM leads WHERE project_id=? AND id=? AND revision=? AND archived_at IS NULL',
           )
           .get(p, l, lead.revision) ||
-        JSON.stringify(imageFacts(db, project, lead)) !== json
+        JSON.stringify(imageFacts(db, project, lead)) !== json ||
+        (companyLogo(db, lead)?.sha ?? '') !== logoId
       )
         throw new HttpError(409, 'Company changed. Refresh before creating the image.');
       const latest = current(db, p, l);
-      if (latest && latest.revision === lead.revision && JSON.stringify(latest.facts) === json)
+      if (latest && latest.company_logo === logoId && latest.revision === lead.revision && JSON.stringify(latest.facts) === json)
         return { created: false, image: latest };
       const stamp = new Date().toISOString();
       db.prepare(
@@ -214,7 +227,7 @@ export async function createCompanyImage(
           stamp,
         );
       db.prepare(
-        'INSERT INTO company_images(project_id,lead_id,file_id,brand_id,template,facts_json,facts_hash,lead_revision,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO company_images(project_id,lead_id,file_id,brand_id,template,facts_json,facts_hash,lead_revision,created_by,created_at,company_logo) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
       ).run(
         p,
         l,
@@ -226,6 +239,7 @@ export async function createCompanyImage(
         lead.revision,
         actor.name,
         stamp,
+        logoId,
       );
       recordAiUsage(db, {
         feature: 'company_image',
