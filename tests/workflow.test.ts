@@ -2772,7 +2772,7 @@ test('the lead filters are one Filters button and a bar of plain labelled select
   for (const id of ids.filter((id) => id !== 'fieldId'))
     assert.ok(bar.includes('<label htmlFor={' + id + '}>'), id + ' has no label');
   assert.ok(!bar.includes("'sort'"), 'the sort is back in the bar; it lives on the headers');
-  assert.match(source, /<SortHeader column="name"/, 'the table headers no longer sort');
+  assert.match(source, /<SortHeader\s+column="name"/, 'the table headers no longer sort');
   const css = fs.readFileSync(new URL('../src/LeadFilters.css', import.meta.url), 'utf8');
   assert.ok(!/appearance\s*:/.test(css), 'the filter selects must keep their native appearance');
 });
