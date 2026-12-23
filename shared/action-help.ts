@@ -468,8 +468,13 @@ export const actionHelp = {
   'bulk.library': 'Open library settings to connect or refresh the catalogue.',
   'bulk.name': 'Give the import a name you can find again.',
   'bulk.project': 'Choose where to add companies. A saved import stays in its original project.',
-  'bulk.services': 'Search and tick one or more services from the library.',
-  'bulk.countries': 'Choose countries to pair with every selected service.',
+  'bulk.services':
+    'Search and tick one or more services from the library.',
+  'bulk.countries':
+    'Countries with the most companies left come first, for the ticked services, contact, quality and priority. Left is an estimate: it takes away what this project already imported, and duplicates are found during the import.',
+  'bulk.select_all':
+    'Ticks everything listed, or only the matches after a search. Countries with nothing left are skipped.',
+  'bulk.clear': 'Unticks everything in this list, including choices hidden by a search.',
   'bulk.city': 'Limit matches to this city or leave it blank for any city.',
   'bulk.industry': 'Limit matches to this industry or leave it blank for any industry.',
   'bulk.quality': 'Include only the selected contact quality levels.',

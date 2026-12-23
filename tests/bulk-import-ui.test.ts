@@ -23,6 +23,8 @@ const {
   selectionBody,
   withCriteria,
   workerIssue,
+  CatalogChoices,
+  countriesLeft,
   ImportForm,
   ImportLists,
   PreviewSummary,
@@ -129,6 +131,76 @@ function form(data: BulkConfig, workers = view) {
     }),
   );
 }
+
+test('services and countries have select all and clear, which keep what is already ticked', () => {
+  let picked: string[] = [];
+  const choices = (selected: string[]) =>
+    render(
+      h(CatalogChoices, {
+        title: 'Countries',
+        options: ['de', 'uk', 'us'],
+        selected,
+        change: (values) => (picked = values),
+      }),
+    );
+  const button = (html: string, name: RegExp) =>
+    html.match(/<button[^>]*>.*?<\/button>/g)!.find((b) => name.test(b))!;
+  assert.doesNotMatch(button(choices(['uk']), /Select all countries \(3\)/), /disabled/);
+  assert.doesNotMatch(button(choices(['uk']), /Clear countries/), /disabled/);
+  assert.match(button(choices(['de', 'uk', 'us']), /Select all/), /disabled/);
+  assert.match(button(choices([]), /Clear countries/), /disabled/);
+  assert.deepEqual(picked, []);
+  assert.match(form(config), /Select all services \(1\)/);
+  const country = (name: string, n: number) => ({
+    country: name,
+    rows: n,
+    with: n,
+    website_only: 0,
+    counts: { '1|A': n },
+  });
+  const catalog = {
+    services: [
+      { service: 'Milling', countries: [country('de', 10), country('uk', 30), country('us', 5)] },
+      { service: 'Print', countries: [country('us', 100)] },
+    ],
+    daily_cap: null,
+    remaining: null,
+  };
+  const criteria = { ...config.criteria, services: ['Milling'] };
+  assert.deepEqual(
+    [...countriesLeft(catalog, criteria)],
+    [
+      ['uk', 30],
+      ['de', 10],
+      ['us', 5],
+    ],
+  );
+  assert.deepEqual(
+    [...countriesLeft(catalog, { ...criteria, services: [] }).keys()],
+    ['us', 'uk', 'de'],
+  );
+  const taken = [{ service: 'Milling', country: 'uk', count: 30 }];
+  const left = countriesLeft({ ...catalog, taken }, criteria);
+  assert.deepEqual(
+    [...left],
+    [
+      ['de', 10],
+      ['us', 5],
+      ['uk', 0],
+    ],
+  );
+  const listed = render(
+    h(CatalogChoices, {
+      title: 'Countries',
+      options: [...left.keys()],
+      selected: [],
+      change: noop,
+      left,
+    }),
+  );
+  assert.match(listed, /Select all countries \(2\)/);
+  assert.ok(listed.indexOf('10 left') < listed.indexOf('5 left') && listed.includes('0 left'));
+});
 
 test('only Managers outside View as see Bulk import just after AI workers with page help', () => {
   const ids = visibleSettingsGroups('admin').flatMap((g) => g.items.map((i) => i.id));

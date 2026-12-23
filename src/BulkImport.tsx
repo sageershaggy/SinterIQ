@@ -17,12 +17,13 @@ import {
   LIBRARY_PRIORITY_OPTIONS,
   LIBRARY_QUALITY_OPTIONS,
   type LibraryCatalog,
+  type LibraryQualityLevel,
   type LibrarySettings,
 } from '../shared/lead-library';
 import { parseTimeZone } from '../shared/lead-filters';
 import type { Assignee, Project } from '../shared/types';
 import { api, ApiError, json, label } from './api';
-import { formatCount, formatCountryName } from './LeadLibrary';
+import { estimateCatalogMatches, formatCount, formatCountryName } from './LeadLibrary';
 import { ActionWithTip, Alert, InfoTip, Modal, PageHelp, Spinner } from './ui';
 import './BulkImport.css';
 
@@ -307,16 +308,49 @@ export function workerIssue(chosen: BulkConfig['workers'], view?: View) {
   return '';
 }
 
-function CatalogChoices({
+// Countries with the most companies left come first. Left means the library's count for the ticked
+// services (all services when none is ticked) and filters, minus what the project already took.
+export function countriesLeft(
+  { services, taken = [] }: LibraryCatalog,
+  { services: ticked, contact, quality, priority }: BulkConfig['criteria'],
+) {
+  const left = new Map<string, number>();
+  const used = new Map(taken.map((t) => [json([t.service, t.country]), t.count]));
+  for (const service of services) {
+    const counts = !ticked.length || ticked.includes(service.service);
+    for (const { country } of service.countries) {
+      const matches = counts
+        ? estimateCatalogMatches(
+            service,
+            [country],
+            contact,
+            quality as LibraryQualityLevel[],
+            priority,
+          )
+        : 0;
+      const n = Math.max(0, matches - (used.get(json([service.service, country])) ?? 0));
+      left.set(country, (left.get(country) ?? 0) + n);
+    }
+  }
+  return new Map(
+    [...left].sort(
+      ([a, x], [b, y]) => y - x || formatCountryName(a).localeCompare(formatCountryName(b)),
+    ),
+  );
+}
+
+export function CatalogChoices({
   title,
   options,
   selected,
   change,
+  left,
 }: {
   title: 'Services' | 'Countries';
   options: string[];
   selected: string[];
   change: (values: string[]) => void;
+  left?: Map<string, number>;
 }) {
   const [search, setSearch] = useState('');
   const name = title === 'Countries' ? formatCountryName : (s: string) => s;
@@ -324,6 +358,10 @@ function CatalogChoices({
   const query = search.trim().toLowerCase();
   const matches = options.filter((value) => name(value).toLowerCase().includes(query));
   const missing = selected.filter((value) => !options.includes(value));
+  // Select all leaves out countries with nothing left. They can still be ticked one by one.
+  const useful = matches.filter((value) => !left || left.get(value));
+  const unpicked = useful.filter((value) => !picked.has(value));
+  const group = title.toLowerCase();
   return (
     <fieldset>
       <legend>
@@ -331,7 +369,7 @@ function CatalogChoices({
         <InfoTip id={title === 'Services' ? 'bulk.services' : 'bulk.countries'} />
       </legend>
       <label>
-        Search {title.toLowerCase()}
+        Search {group}
         <input
           type="search"
           value={search}
@@ -341,6 +379,28 @@ function CatalogChoices({
           }}
         />
       </label>
+      <div className="bulk-row bulk-pick">
+        <ActionWithTip id="bulk.select_all">
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={!unpicked.length}
+            onClick={() => change([...selected, ...unpicked])}
+          >
+            {`Select ${query ? 'matching' : 'all'} ${group} (${formatCount(useful.length)})`}
+          </button>
+        </ActionWithTip>
+        <ActionWithTip id="bulk.clear">
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={!selected.length}
+            onClick={() => change([])}
+          >
+            Clear {group}
+          </button>
+        </ActionWithTip>
+      </div>
       <div className="bulk-options">
         {[...missing, ...matches].map((value) => (
           <label className="bulk-choice" key={value}>
@@ -351,6 +411,9 @@ function CatalogChoices({
             />
             {name(value)}
             {missing.includes(value) ? ' (no longer listed)' : ''}
+            {left?.has(value) && (
+              <small className="bulk-left">{formatCount(left.get(value)!)} left</small>
+            )}
           </label>
         ))}
         {!matches.length && <p>No matches. Try a shorter search.</p>}
@@ -373,9 +436,21 @@ function Companies({
   const { config, saved } = draft;
   const c = config.criteria;
   const update = (fields: Partial<typeof c>) => patch(withCriteria(config, { ...c, ...fields }));
-  const countries = useMemo(
-    () => [...new Set(catalog.services.flatMap((s) => s.countries.map((x) => x.country)))].sort(),
-    [catalog],
+  const [taken, setTaken] = useState<LibraryCatalog['taken']>();
+  useEffect(() => {
+    const controller = new AbortController();
+    setTaken(undefined);
+    // Without this the list still works; it only leaves out what the project already took.
+    api<LibraryCatalog>('/lead-library/catalog?project=' + config.project_id, {
+      signal: controller.signal,
+    })
+      .then((fresh) => !controller.signal.aborted && setTaken(fresh.taken))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [config.project_id]);
+  const left = useMemo(
+    () => countriesLeft({ ...catalog, taken }, c),
+    [catalog, taken, c.services, c.contact, c.quality, c.priority],
   );
   return (
     <>
@@ -408,7 +483,8 @@ function Companies({
         />
         <CatalogChoices
           title="Countries"
-          options={countries}
+          options={[...left.keys()]}
+          left={left}
           selected={c.countries}
           change={(countries) => update({ countries })}
         />

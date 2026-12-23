@@ -519,7 +519,7 @@ In a bulk qualification job on these services, IMT tries agy first. Once agy fai
 
 #### Bulk import
 
-Managers outside **View as** can open **Settings → AI → Bulk import** and choose **New bulk import**. Name the import and choose a project, services and countries from the library. Split up to 20,000 companies evenly or set whole percentages for up to 40 service and country pairs. The preview gives an upper limit. IMT skips duplicates and keeps your filters even if the library runs short.
+Managers outside **View as** can open **Settings → AI → Bulk import** and choose **New bulk import**. Name the import and choose a project, services and countries from the library. Countries with the most companies left for the ticked services come first, with the number beside each. **Select all** ticks every service, or every country with companies left, and after a search only the matches. **Clear** unticks them. Split up to 20,000 companies evenly over the pairs that have library files or set whole percentages for up to 40 service and country pairs. The preview gives an upper limit. IMT skips duplicates and keeps your filters even if the library runs short.
 
 Choose workers and a start time in the workspace time zone. Limits and pauses in **AI workers** still apply. At the stop time, unchecked companies wait for the next run of this import. Leave companies unassigned or share them between project members.
 
