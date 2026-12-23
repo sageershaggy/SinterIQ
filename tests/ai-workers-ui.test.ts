@@ -120,7 +120,7 @@ test('cards sum active checks, show limits and results, and respect capabilities
   );
   assert.match(html, /Codex.*Finishing.*Resume/);
   assert.match(html, /No space left\..*disabled=""[^>]*>Add Claude worker/);
-  assert.equal(html.match(/>Sign in</g)?.length, 1);
+  assert.equal(html.match(/>Sign in( again)?</g)?.length, 1);
   assert.equal(html.match(/>Delete</g)?.length, 1);
   for (const action of [
     'workers_pause',
@@ -136,7 +136,7 @@ test('cards sum active checks, show limits and results, and respect capabilities
   }
   const removing = list({ ...view, all_paused: true, workers: [{ ...worker, state: 'removing' }] });
   assert.match(removing, /Resume all.*Removing/);
-  assert.doesNotMatch(removing, />Delete<|>Save<|>Sign in</);
+  assert.doesNotMatch(removing, />Delete<|>Save<|>Sign in/);
 });
 
 test('only a changed whole number in range can be saved', () => {

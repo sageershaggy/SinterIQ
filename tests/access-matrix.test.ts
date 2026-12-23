@@ -579,7 +579,7 @@ function probe(
     'put /api/ai-workers/all': { paused: false },
     'put /api/ai-workers/:key': { paused: true },
     'post /api/ai-workers/:key/sign-in/code': { code: 'matrix-code' },
-    'delete /api/ai-workers/:key': { confirm: String(id) },
+    'delete /api/ai-workers/:key': { confirm: 'qualify_threshold' },
     'post /api/users': { name, username: 'matrix', password, role: 'researcher' },
     'patch /api/users/:id': { name },
     'put /api/users/:id/projects': { project_ids: [3, id] },
@@ -1131,6 +1131,7 @@ const missingRecord = methods([
   'GET /website-forms/:formId/snippet',
 ]);
 const prerequisite = methods([
+  'POST /api/ai-workers',
   'POST /assignment-rules/daily-share/run',
   'POST /lead-library/jobs',
   'POST /api/lead-library/refresh',
