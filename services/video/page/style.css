@@ -24,7 +24,7 @@ h1,h2,h3{font-family:var(--head),Noto,sans-serif;font-weight:900;line-height:1.1
 .mark{background:color-mix(in srgb,var(--accent) 26%,#fff)}
 .flag{background:#fef0c7;color:#93370d}.rows .flag span,.rows .flag b{color:#93370d}
 .pill{align-self:flex-start;border-radius:99px;padding:.2em .8em;font-size:max(28px,.86em);font-weight:800;background:#fef0c7;color:#b54708}.pill.good{background:#dcfae6;color:var(--ok)}
-.list{justify-content:flex-start}.list .item{flex:0 1 2.6em}
+.list{justify-content:flex-start}.list .item{flex:0 0 auto;min-height:2.3em}.tight .list .item{min-height:1.6em}.tight .block{padding:.75em;gap:.4em}.tight.column{gap:22px}.tight .page{padding:.7em .8em;gap:.4em}.tight .page h2{font-size:1.4em}.tight .chat,.tight .browser{padding:0;gap:0}
 .item{display:flex;align-items:center;gap:.7em;font-weight:700}
 .tick{width:1.5em;height:1.5em;border-radius:50%;flex:none;display:grid;place-items:center;border:4px solid #d0d5dd}.tick svg{width:1.05em;height:1.05em}
 .button{border-radius:14px;font-weight:800;background:var(--accent);color:var(--on-accent);text-align:center;padding:.65em 1em;margin-top:auto}

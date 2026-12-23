@@ -1,0 +1,102 @@
+/* Makes one video at a time for IMT. It has no database and no internet, and keeps nothing after an answer. */
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const token = process.env.VIDEO_TOKEN ?? '';
+if (token.length < 32) throw new Error('VIDEO_TOKEN must have at least 32 characters.');
+const work = process.env.WORK_DIR || '/tmp/work', here = import.meta.dirname, python = process.env.PYTHON || 'python3';
+const maxBody = 4 * 1024 * 1024, hash = (x) => createHash('sha256').update(x).digest();
+await rm(work, { recursive: true, force: true });
+await mkdir(path.join(work, 'voices'), { recursive: true });
+let busy = false;
+
+class Refused extends Error { constructor(status, body) { super(body.error ?? 'refused'); this.status = status; this.body = body; } }
+const send = (res, status, body) => {
+  if (res.headersSent) return void res.destroy();
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
+};
+async function read(req) {
+  const parts = []; let size = 0;
+  for await (const p of req) { if ((size += p.length) > maxBody) throw new Refused(413, { error: 'The job is too large.' }); parts.push(p); }
+  try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new Refused(400, { error: 'The job is not valid JSON.' }); }
+}
+function run(cmd, args, minutes, signal) {
+  return new Promise((resolve, reject) => {
+    const p = spawn(cmd, args, { cwd: here, signal, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    const stop = () => { try { process.platform === 'win32' ? p.kill() : process.kill(-p.pid, 'SIGKILL'); } catch { /* already gone */ } };
+    const timer = setTimeout(stop, minutes * 60_000);
+    signal.addEventListener('abort', stop, { once: true });
+    p.stdout.on('data', (d) => (out = (out + d).slice(-100_000))); p.stderr.on('data', (d) => (err = (err + d).slice(-2000)));
+    p.on('error', (e) => { clearTimeout(timer); reject(e); });
+    p.on('close', (code) => { clearTimeout(timer); code === 0 ? resolve(out) : reject(new Error(`${path.basename(args[0] ?? cmd)} stopped with ${code}: ${err}`)); });
+  });
+}
+const colour = /^#[0-9a-f]{6}$/i, picture = /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
+const text = (x, max) => typeof x === 'string' && x.length > 0 && x.length <= max;
+/** The app has checked the plan already. This only guards what this service itself depends on. */
+function check(b) {
+  const bad = (m) => { throw new Refused(400, { error: m }); };
+  const s = b?.script?.scenes;
+  if (!Array.isArray(s) || s.length < 4 || s.length > 6 || !s.every((x) => text(x?.name, 60) && Array.isArray(x.sentences) && x.sentences.length >= 1 && x.sentences.length <= 8 && x.sentences.every((l) => text(l, 300)))) bad('The script is not complete.');
+  if (s[0].sentences.length < 2 || s.at(-1).sentences.length < 2) bad('The first and last scene need at least two sentences.');
+  if (b.script.voice !== undefined && !/^[ab][fm]_[a-z]{2,20}$/.test(b.script.voice)) bad('The voice is not known.');
+  if (!Array.isArray(b.storyboard?.scenes) || b.storyboard.scenes.length !== s.length) bad('The plan does not match the script.');
+  if (!['ink', 'accent', 'on_accent', 'paper'].every((k) => colour.test(b.look?.[k] ?? ''))) bad('The colours are not complete.');
+  if (!text(b.company?.name, 120) || (b.company.logo && !picture.test(b.company.logo))) bad('The company is not complete.');
+  const u = b.sender;
+  if (!picture.test(u?.logo ?? '') || !Array.isArray(u.facts) || !u.facts.every((f) => text(f, 90)) || !['meeting', 'reply', 'person', 'website', 'email', 'also'].every((k) => text(u[k], 160))) bad('The sender details are not complete.');
+}
+async function prepare(job, b, signal) {
+  const script = JSON.stringify({ scenes: b.script.scenes, voice: b.script.voice ?? 'af_heart', say: b.script.say ?? {} });
+  const kept = path.join(work, 'voices', hash(script).toString('hex'));
+  const look = { '--ink': b.look.ink, '--accent': b.look.accent, '--on-accent': b.look.on_accent, '--paper': b.look.paper };
+  await writeFile(path.join(job, 'storyboard.json'), JSON.stringify(b.storyboard));
+  await writeFile(path.join(job, 'look.json'), JSON.stringify({ look, company: b.company, sender: b.sender }));
+  // The voice is the same for a check, its repair and the render, so it is made once.
+  if (!(await stat(path.join(kept, 'timing.json')).catch(() => null))) {
+    const fresh = await mkdtemp(path.join(work, 'voice-'));
+    try { await writeFile(path.join(fresh, 'script.json'), script); await run(python, ['narrate.py', fresh], 3, signal); await rm(path.join(work, 'voices'), { recursive: true, force: true }); await mkdir(path.join(work, 'voices')); await rename(fresh, kept); }
+    catch (e) { await rm(fresh, { recursive: true, force: true }); throw e; }
+  }
+  for (const f of ['voice.wav', 'timing.json']) await writeFile(path.join(job, f), await readFile(path.join(kept, f)));
+  return JSON.parse(await readFile(path.join(job, 'timing.json'), 'utf8')).length;
+}
+const shoot = async (job, mode, minutes, signal) => JSON.parse((await run(process.execPath, ['shoot.cjs', job, mode], minutes, signal)).trim().split('\n').at(-1)).problems;
+
+const server = http.createServer(async (req, res) => {
+  const stop = new AbortController(); res.on('close', () => stop.abort());
+  let job, mine = false;
+  try {
+    if (!timingSafeEqual(hash(req.headers.authorization ?? ''), hash('Bearer ' + token))) return send(res, 401, { error: 'Not allowed.' });
+    if (req.method === 'GET' && req.url === '/health') return send(res, 200, { healthy: true, busy });
+    if (req.method !== 'POST' || !['/check', '/render'].includes(req.url)) return send(res, 404, { error: 'Not found.' });
+    if (busy) return send(res, 429, { error: 'Another video is being made.' });
+    busy = mine = true;
+    const b = await read(req); check(b);
+    job = await mkdtemp(path.join(work, 'job-'));
+    const started = Date.now(), seconds = await prepare(job, b, stop.signal);
+    if (seconds > 100 || seconds < 40) throw new Refused(409, { problems: [`The voice takes ${Math.round(seconds)} seconds. It must be 60 to 90 seconds.`] });
+    const problems = await shoot(job, req.url === '/check' ? 'check' : 'video', 11, stop.signal);
+    console.log(JSON.stringify({ at: new Date().toISOString(), job: req.url, ms: Date.now() - started, seconds, problems: problems.length }));
+    if (req.url === '/check') return send(res, 200, { problems, seconds });
+    if (problems.length) throw new Refused(409, { problems });
+    const film = path.join(job, 'video.mp4'), { size } = await stat(film);
+    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': size, 'x-seconds': String(seconds), 'cache-control': 'no-store' });
+    await new Promise((done, fail) => createReadStream(film).on('error', fail).pipe(res).on('finish', done).on('close', done));
+  } catch (e) {
+    if (e instanceof Refused) return send(res, e.status, e.body);
+    if (!stop.signal.aborted) console.error(JSON.stringify({ at: new Date().toISOString(), error: String(e.message).slice(0, 800) }));
+    send(res, 500, { error: 'The video could not be made.' });
+  } finally {
+    if (job) await rm(job, { recursive: true, force: true }).catch(() => {});
+    if (mine) busy = false;
+  }
+});
+server.requestTimeout = 60_000;
+server.listen(Number(process.env.PORT || 8792), process.env.HOST || '0.0.0.0');
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => process.exit(0));
