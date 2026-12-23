@@ -333,8 +333,8 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
     res.json(visibleCalls(db, project, req.viewAs ?? req.user, req.query));
   });
   /**
-   * Warm unassigned email leads: non-archived, non-assigned leads that opened emails 2+ times
-   * without replying, or finished a sequence without replying. Surfaces email intent on Calls.
+   * Warm unassigned email leads: non-archived, non-assigned leads that clicked a link or
+   * opened emails 2+ times without replying, or finished a sequence without replying. Surfaces email intent on Calls.
    */
   app.get('/api/projects/:projectId/calls/warm-leads', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -358,6 +358,8 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
              WHERE o.project_id=l.project_id AND o.lead_id=l.id),
             0
           ) AS open_count,
+          (SELECT COUNT(*) FROM email_link_clicks k
+           WHERE k.project_id=l.project_id AND k.lead_id=l.id AND k.automatic=0) AS click_count,
           l.score,
           (${stageSql}) AS stage
         FROM leads l
@@ -372,11 +374,15 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
               0
             ) >= 2
             OR EXISTS(
+              SELECT 1 FROM email_link_clicks k
+              WHERE k.project_id=l.project_id AND k.lead_id=l.id AND k.automatic=0
+            )
+            OR EXISTS(
               SELECT 1 FROM funnel_enrollments fe
               WHERE fe.project_id=l.project_id AND fe.lead_id=l.id AND fe.status='COMPLETED'
             )
           )
-        ORDER BY open_count DESC, COALESCE(l.score, -1) DESC, l.id DESC
+        ORDER BY click_count DESC, open_count DESC, COALESCE(l.score, -1) DESC, l.id DESC
         LIMIT 25`,
       )
       .all(project.id) as Array<Omit<WarmEmailLead, 'reason' | 'stage' | 'locked'> & { stage: string }>;
@@ -390,9 +396,11 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
         researched_phone: locked ? '' : row.researched_phone,
         locked,
         reason:
-          row.open_count >= 2
-            ? `Opened ${row.open_count}× without replying`
-            : 'Email sequence completed',
+          row.click_count > 0
+            ? 'Clicked a link without replying'
+            : row.open_count >= 2
+              ? `Opened ${row.open_count}× without replying`
+              : 'Email sequence completed',
       };
     });
     res.json({ leads });

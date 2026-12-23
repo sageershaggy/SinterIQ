@@ -3,6 +3,7 @@ import { RefreshCw } from 'lucide-react';
 import {
   weekdayLabels,
   type BestSendTimeCell,
+  type EmailMetrics,
   type EmailPerformanceReport,
 } from '../shared/email-reports';
 import { stepChannelLabels, type FunnelStepChannel } from '../shared/funnels';
@@ -17,6 +18,53 @@ function fmtPct(rate: number | null): string {
 
 function fmtHour(h: number): string {
   return `${String(h).padStart(2, '0')}:00`;
+}
+
+function MetricHeads() {
+  return (
+    <>
+      <th>Sent</th>
+      <th>Human replies</th>
+      <th>Positive</th>
+      <th>Calls booked</th>
+      <th>Hand-offs</th>
+      <th>Bounces</th>
+      <th>Unsubscribes</th>
+      <th>Clicks</th>
+      <th>Opens (approx.)</th>
+    </>
+  );
+}
+
+/** Opens and clicks name their own total: only emails sent with counting on can show them. */
+function counted(count: number, total: number, rate: number | null) {
+  return total ? `${count} of ${total} (${fmtPct(rate)})` : '—';
+}
+
+function MetricCells({ row }: { row: EmailMetrics }) {
+  return (
+    <>
+      <td data-label="Sent">{row.sent}</td>
+      <td data-label="Human replies">
+        {row.human_replies} ({fmtPct(row.reply_rate)})
+      </td>
+      <td data-label="Positive">
+        {row.positive_replies} ({fmtPct(row.positive_rate)})
+      </td>
+      <td data-label="Calls booked">{row.calls_booked}</td>
+      <td data-label="Hand-offs">{row.handoffs}</td>
+      <td data-label="Bounces">
+        {row.bounces} ({fmtPct(row.bounce_rate)})
+      </td>
+      <td data-label="Unsubscribes">
+        {row.unsubscribes} ({fmtPct(row.unsubscribe_rate)})
+      </td>
+      <td data-label="Clicks">{counted(row.clicks, row.tracked_clicks, row.click_rate)}</td>
+      <td data-label="Opens (approx.)" className="muted">
+        {counted(row.opens, row.tracked_opens, row.open_rate)}
+      </td>
+    </>
+  );
 }
 
 export function EmailReports({ projectId }: { projectId: number }) {
@@ -74,6 +122,17 @@ export function EmailReports({ projectId }: { projectId: number }) {
         </ActionWithTip>
       </div>
 
+      {report.overall.sent > 0 && (
+        <section className="panel" aria-label="All emails">
+          <h3 style={{ marginTop: 0 }}>All emails</h3>
+          <DataTable label="All email performance" head={<MetricHeads />}>
+            <tr>
+              <MetricCells row={report.overall} />
+            </tr>
+          </DataTable>
+        </section>
+      )}
+
       <section className="panel" aria-label="Results by template revision">
         <h3 style={{ marginTop: 0 }}>Results by template revision</h3>
         {report.by_template_revision.length === 0 ? (
@@ -87,14 +146,7 @@ export function EmailReports({ projectId }: { projectId: number }) {
               <>
                 <th>Template</th>
                 <th>Rev</th>
-                <th>Sent</th>
-                <th>Human replies</th>
-                <th>Positive</th>
-                <th>Calls booked</th>
-                <th>Hand-offs</th>
-                <th>Bounces</th>
-                <th>Unsubscribes</th>
-                <th>Opens (approx.)</th>
+                <MetricHeads />
               </>
             }
           >
@@ -104,20 +156,7 @@ export function EmailReports({ projectId }: { projectId: number }) {
                   <strong>{row.template_name}</strong>
                 </td>
                 <td data-label="Rev">v{row.template_revision}</td>
-                <td data-label="Sent">{row.sent}</td>
-                <td data-label="Human replies">
-                  {row.human_replies} ({fmtPct(row.reply_rate)})
-                </td>
-                <td data-label="Positive">
-                  {row.positive_replies} ({fmtPct(row.positive_rate)})
-                </td>
-                <td data-label="Calls booked">{row.calls_booked}</td>
-                <td data-label="Hand-offs">{row.handoffs}</td>
-                <td data-label="Bounces">{row.bounces}</td>
-                <td data-label="Unsubscribes">{row.unsubscribes}</td>
-                <td data-label="Opens (approx.)" className="muted">
-                  {row.opens} ({fmtPct(row.open_rate)})
-                </td>
+                <MetricCells row={row} />
               </tr>
             ))}
           </DataTable>
@@ -137,14 +176,7 @@ export function EmailReports({ projectId }: { projectId: number }) {
               <>
                 <th>Sequence</th>
                 <th>Step</th>
-                <th>Sent</th>
-                <th>Human replies</th>
-                <th>Positive</th>
-                <th>Calls booked</th>
-                <th>Hand-offs</th>
-                <th>Bounces</th>
-                <th>Unsubscribes</th>
-                <th>Opens (approx.)</th>
+                <MetricHeads />
               </>
             }
           >
@@ -160,20 +192,7 @@ export function EmailReports({ projectId }: { projectId: number }) {
                     {row.label}
                   </div>
                 </td>
-                <td data-label="Sent">{row.sent}</td>
-                <td data-label="Human replies">
-                  {row.human_replies} ({fmtPct(row.reply_rate)})
-                </td>
-                <td data-label="Positive">
-                  {row.positive_replies} ({fmtPct(row.positive_rate)})
-                </td>
-                <td data-label="Calls booked">{row.calls_booked}</td>
-                <td data-label="Hand-offs">{row.handoffs}</td>
-                <td data-label="Bounces">{row.bounces}</td>
-                <td data-label="Unsubscribes">{row.unsubscribes}</td>
-                <td data-label="Opens (approx.)" className="muted">
-                  {row.opens} ({fmtPct(row.open_rate)})
-                </td>
+                <MetricCells row={row} />
               </tr>
             ))}
           </DataTable>
@@ -238,11 +257,7 @@ export function EmailReports({ projectId }: { projectId: number }) {
                       }
                       const pct = cell.reply_rate ?? 0;
                       const cls =
-                        pct >= 0.15
-                          ? 'c4-cell-good'
-                          : pct >= 0.05
-                            ? 'c4-cell-mid'
-                            : 'c4-cell-low';
+                        pct >= 0.15 ? 'c4-cell-good' : pct >= 0.05 ? 'c4-cell-mid' : 'c4-cell-low';
                       return (
                         <td
                           key={hour}

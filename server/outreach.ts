@@ -1,4 +1,5 @@
 import { embedSignatureLogo } from './signature';
+import { trackMessage, type TrackedMessage } from './email-tracking';
 import { signatureText } from '../shared/signature';
 import { recipientZone } from '../shared/send-later';
 import { workspaceFooter } from './workspace-profile-schema';
@@ -482,6 +483,8 @@ export function createOutreach(
     inReplyTo?: string;
     files?: OutgoingFile[];
     nowMs?: number;
+    /** A sequence's own "Count opens" choice. Other mail follows the project setting. */
+    sequenceOpens?: { enabled: boolean; enrollmentId: number; step: number };
   }) {
     const recipient = recipientKey(options.to);
     const key = options.deliveryKey || crypto.randomUUID();
@@ -752,14 +755,28 @@ export function createOutreach(
       contentType,
       cid,
     }));
+    let tracked: TrackedMessage | undefined;
     try {
+      const outgoing = embedSignatureLogo(html, shortSignature ? null : design, attachments);
+      // Last step before the mail server: only the HTML that leaves carries counting addresses.
+      if (!plainTextOnly && pendingMessageId !== undefined)
+        tracked = trackMessage(db, {
+          publicOrigin,
+          projectId: options.projectId,
+          leadId: options.leadId,
+          messageId: pendingMessageId,
+          html: outgoing.html,
+          nowMs: clock(),
+          sequence: options.sequenceOpens,
+        });
       await deliver(options.config, {
         to: recipient,
         subject,
         text: options.text + footer,
         messageId: internetMessageId,
         inReplyTo: options.inReplyTo,
-        ...embedSignatureLogo(html, shortSignature ? null : design, attachments),
+        ...outgoing,
+        html: tracked?.html ?? outgoing.html,
         plainTextOnly,
         replyTo,
         bcc: options.config.copy_to
@@ -787,8 +804,10 @@ export function createOutreach(
               throw new HttpError(409, 'That image is outdated or was made for another company.');
         },
       });
+      tracked?.accepted(clock());
     } catch (error) {
       if (error instanceof HttpError && error.status < 500) {
+        tracked?.discard();
         const messageId = log('FAILED', error.message);
         db.prepare(
           "UPDATE email_deliveries SET status='BLOCKED',message_id=?,error=?,delivery_key=? WHERE id=?",

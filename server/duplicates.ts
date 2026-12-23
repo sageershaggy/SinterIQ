@@ -1416,6 +1416,8 @@ export function executeMerge(
       'company_changes',
       'outreach_events',
       'funnel_message_opens',
+      'email_links',
+      'email_link_clicks',
       'sequence_tasks',
       'lead_intake',
       'campaign_submissions',

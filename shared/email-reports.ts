@@ -10,12 +10,7 @@ export const weekdayLabels: Record<number, string> = {
   7: 'Sun',
 };
 
-export interface TemplateRevisionMetrics {
-  template_id: number;
-  template_revision: number;
-  template_name: string;
-  purpose: string;
-  status: string;
+export interface EmailCounts {
   sent: number;
   human_replies: number;
   positive_replies: number;
@@ -23,16 +18,36 @@ export interface TemplateRevisionMetrics {
   handoffs: number;
   bounces: number;
   unsubscribes: number;
-  /** Secondary approximate metric. */
+  /** Emails opened at least once. Secondary approximate metric. */
   opens: number;
+  /** Emails that carried the open image: what open_rate is measured against. */
+  tracked_opens: number;
+  /** Emails with at least one click by a person. */
+  clicks: number;
+  /** Emails that carried at least one counted link: what click_rate is measured against. */
+  tracked_clicks: number;
+}
+
+export interface EmailRates {
   reply_rate: number | null;
   positive_rate: number | null;
   bounce_rate: number | null;
   unsubscribe_rate: number | null;
   open_rate: number | null;
+  click_rate: number | null;
 }
 
-export interface SequenceStepMetrics {
+export type EmailMetrics = EmailCounts & EmailRates;
+
+export interface TemplateRevisionMetrics extends EmailMetrics {
+  template_id: number;
+  template_revision: number;
+  template_name: string;
+  purpose: string;
+  status: string;
+}
+
+export interface SequenceStepMetrics extends EmailMetrics {
   funnel_id: number;
   funnel_name: string;
   funnel_status: string;
@@ -40,20 +55,6 @@ export interface SequenceStepMetrics {
   step_number: number;
   channel: string;
   label: string;
-  sent: number;
-  human_replies: number;
-  positive_replies: number;
-  calls_booked: number;
-  handoffs: number;
-  bounces: number;
-  unsubscribes: number;
-  /** Secondary approximate metric. */
-  opens: number;
-  reply_rate: number | null;
-  positive_rate: number | null;
-  bounce_rate: number | null;
-  unsubscribe_rate: number | null;
-  open_rate: number | null;
 }
 
 export interface BestSendTimeCell {
@@ -72,6 +73,8 @@ export interface BestSendTimeCell {
 }
 
 export interface EmailPerformanceReport {
+  /** Every outreach email of the project. Answers sent to someone who wrote first are left out. */
+  overall: EmailMetrics;
   by_template_revision: TemplateRevisionMetrics[];
   by_sequence_step: SequenceStepMetrics[];
   best_send_times: BestSendTimeCell[];

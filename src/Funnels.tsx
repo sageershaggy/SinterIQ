@@ -1767,8 +1767,9 @@ function FunnelEditor({
               Count opens
             </span>
             <small>
-              Adds a 1×1 image to follow-up emails (never the first email) to see when they are
-              opened. {opensNote} Opening your own copy with images shown counts too.
+              Adds a 1×1 image to formatted emails (never plain text ones) to see when they are
+              opened. {opensNote} Opening your own copy with images shown counts too. Link clicks
+              follow the project setting.
             </small>
           </label>
         </div>

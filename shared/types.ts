@@ -113,6 +113,9 @@ export interface CriteriaTemplate {
   summary: string;
 }
 export interface Project extends FirstEmailRules {
+  /** Count opens of mail outside a sequence. A sequence keeps its own choice. */
+  track_email_opens: boolean;
+  track_email_clicks: boolean;
   uses_agy?: boolean;
   brand_colour: string | null;
   has_logo: boolean;
@@ -552,6 +555,8 @@ export interface EmailMessage {
   error: string;
   created_by: string;
   created_at: string;
+  /** What happened after sending. Only for accepted mail, in a company's own history. */
+  engagement?: import('./email-engagement').EmailEngagement;
 }
 /** Settings → Fast decisions (server/jev.ts). The key itself is never sent to the browser. */
 export interface JevSettings {

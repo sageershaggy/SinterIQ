@@ -24,6 +24,8 @@ export const actionHelp = {
   'project.email_words': 'Choose 20 to 500. A limit of 80 allows up to 79 words in the body.',
   'project.email_links': 'Allow web addresses in the first email to a company.',
   'project.email_plain': 'Turn this off to allow formatting and images. Attachments stay blocked.',
+  'project.track_opens': 'Add a tiny image to formatted emails. Each sequence keeps its own choice.',
+  'project.track_clicks': 'Send links through IMT to count clicks. Needs a public HTTPS address for IMT.',
   'project.save': 'Save your changes to this project’s settings.',
   'project.logo_upload': 'Choose a PNG or JPEG to upload immediately for this project.',
   'project.logo_remove': 'Remove the project logo and show its initials instead.',

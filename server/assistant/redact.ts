@@ -16,7 +16,7 @@ const secretPatterns: Array<[RegExp, string]> = [
   [/\bAIza[0-9A-Za-z_-]{35}\b/g, '[hidden key]'],
   [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[hidden token]'],
   // Set-password, unsubscribe, open and click links (as in workspace-export).
-  [/(\/(?:unsubscribe|e\/o|c)\/|#set-password=)[A-Za-z0-9_-]{20,}/g, '$1[removed]'],
+  [/(\/(?:unsubscribe|e\/[oc]|c)\/|#set-password=)[A-Za-z0-9_-]{20,}/g, '$1[removed]'],
   [/\/f\/[a-f0-9]{64}\.[a-f0-9]{32}/gi, '/f/[removed]'],
   // An email address is personal even inside a link (mailto:, ?email=).
   [/\b[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[hidden email]'],
