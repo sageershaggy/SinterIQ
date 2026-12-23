@@ -67,7 +67,7 @@ const host = (url: string) => new URL(url).hostname.replace(/^www\./, '');
 
 // Alone, these say nothing about which company it is.
 const commonWord =
-  /^(?:the|al|el|a|an|new|first|best|star|royal|golden|modern|advanced|smart|general|national|international|global|world|united|universal|group|company|emirates|emirati|uae|dubai|abu|dhabi|sharjah|ajman|gulf|arab|arabian|middle|east|eastern|western|oriental|orient|prime|premier|elite|super|digital|tech|design|home|city|llc|ltd|limited|inc|incorporated|corp|corporation|co|plc|llp|gmbh|pvt|private|fze|fzco|fzc|fz|fzllc|dmcc|wll|pjsc|psc|est|establishment|branch|holding|holdings|trading|service|services|solutions|contracting|enterprise|enterprises|industries|industrial|technologies|technology|systems|consulting|consultants|consultancy|business|and|for|of)$/i;
+  /^(?:the|al|el|a|an|new|first|best|star|royal|golden|modern|advanced|smart|general|national|international|global|world|united|universal|group|company|emirates|emirati|uae|dubai|abu|dhabi|sharjah|ajman|gulf|arab|arabian|middle|east|eastern|western|oriental|orient|prime|premier|elite|super|digital|tech|design|home|city|llc|ltd|limited|inc|incorporated|corp|corporation|co|plc|llp|gmbh|sarl|srl|sas|spa|sa|ag|kg|bv|nv|ab|oy|pty|lda|ltda|bhd|sdn|pte|jsc|spc|saog|saoc|bsc|pvt|private|fze|fzco|fzc|fz|fzllc|dmcc|wll|pjsc|psc|est|establishment|branch|holding|holdings|trading|service|services|solutions|contracting|enterprise|enterprises|industries|industrial|technologies|technology|systems|consulting|consultants|consultancy|business|and|for|of)$/i;
 
 /** The names a company's own files are likely to carry, from its domain and its saved name. */
 function ownNames(pageUrl: string, company: string) {
@@ -111,7 +111,7 @@ function scan(html: string, pageUrl: string, company: string): Page {
     if (parent?.other || otherCompanies.test(own + ' ' + file)) return;
     const named = ours(own + ' ' + file.split('/').at(-1));
     // Only the image itself can say so. A menu corner called the logo or the brand may hold anything.
-    const marked = /logo(?!ut|n)|wordmark/i.test(own + ' ' + file);
+    const marked = /logo(?!ut|n)|wordmark/i.test(own + ' ' + file.split('/').at(-1));
     const hinted = logoWord.test(own + ' ' + file + ' ' + around);
     const link = parent?.link ?? null;
     const home = link !== null && isHome(link, page.base, pageUrl);
