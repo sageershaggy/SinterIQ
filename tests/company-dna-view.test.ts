@@ -14,6 +14,7 @@ import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import {
   canRunDna,
   CompanyDnaView,
+  dnaCheckState,
   formatSourcesStrip,
   type CompanyDnaViewProps,
 } from '../src/CompanyDna';
@@ -462,4 +463,17 @@ test('Company DNA distinguishes the analysis from later captures and offers edit
   const corrected = renderDna({ ...props, website: 'https://vendor.test' });
   assert.match(corrected, /2 website pages/);
   assert.doesNotMatch(corrected, /dna-website-notice/);
+});
+
+test('A check that outlives the page is followed to its end, and a lost one is reported', () => {
+  const since = '2026-12-13T10:00:00.000Z';
+  const saved = makeRun([]);
+  assert.equal(dnaCheckState(since, makeData({ running_since: since })), 'running');
+  // Saved, whatever run was on screen before.
+  assert.equal(dnaCheckState(since, makeData({ run: saved })), 'saved');
+  assert.equal(dnaCheckState(since, makeData({ run: null })), 'lost');
+  assert.equal(
+    dnaCheckState(since, makeData({ run: { ...saved, created_at: '2026-12-12T10:00:00.000Z' } })),
+    'lost',
+  );
 });

@@ -617,7 +617,8 @@ export function createApp(options: {
     '/api',
     rateLimit({
       windowMs: 60_000,
-      limit: 240,
+      // Counted per address, and a whole office shares one. Opening a company is about 17 requests.
+      limit: 1200,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
       message: { error: 'Too many requests. Retry shortly.' },

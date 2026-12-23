@@ -198,6 +198,17 @@ export function DnaSourcesDrawer({
   );
 }
 
+const lostCheck =
+  'The last DNA check stopped before it finished, so nothing was saved. Run it again.';
+const runningNote =
+  'This takes about 2 minutes. You can leave this page, and the answers will be saved here.';
+
+/** What became of the check that began at `since`: a newer saved run means it finished. */
+export function dnaCheckState(since: string, fresh: LeadDnaResponse): 'running' | 'saved' | 'lost' {
+  if (fresh.running_since) return 'running';
+  return fresh.run && fresh.run.created_at >= since ? 'saved' : 'lost';
+}
+
 export interface CompanyDnaViewProps {
   data: LeadDnaResponse;
   website?: string;
@@ -266,7 +277,12 @@ export function CompanyDnaView({
       <div className="dna-overview-title">
         <h2>Company DNA</h2>
         {onJumpCheck && (
-          <TipButton tip="Review the qualification for this company." type="button" className="text-button" onClick={onJumpCheck}>
+          <TipButton
+            tip="Review the qualification for this company."
+            type="button"
+            className="text-button"
+            onClick={onJumpCheck}
+          >
             Go to qualification
           </TipButton>
         )}
@@ -309,6 +325,7 @@ export function CompanyDnaView({
             the DNA questions with quotes.
           </p>
           {error && <Alert>{error}</Alert>}
+          {running && <p className="muted">{runningNote}</p>}
           {canRun && (
             <div className="dna-gate-actions">
               <ActionWithTip id="company.dna_run">
@@ -382,6 +399,7 @@ export function CompanyDnaView({
           </ActionWithTip>
         )}
       </div>
+      {running && <p className="muted">{runningNote}</p>}
 
       {error && <Alert>{error}</Alert>}
 
@@ -483,6 +501,7 @@ export function CompanyDna({
   const [running, setRunning] = useState(false);
   const [removingLogo, setRemovingLogo] = useState(false);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sources, setSources] = useState<DnaSourceSummary[] | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(false);
@@ -497,13 +516,13 @@ export function CompanyDna({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setError('');
+    setLoadError('');
     api<LeadDnaResponse>(base + '/dna')
       .then((res) => {
         if (!cancelled) setData(res);
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setLoadError((e as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -512,6 +531,34 @@ export function CompanyDna({
       cancelled = true;
     };
   }, [base, refreshKey]);
+
+  // The check goes on when this page is left or reloaded, so follow it to its end.
+  const since = data?.running_since ?? null;
+  useEffect(() => {
+    if (!since || running) return;
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      api<LeadDnaResponse>(base + '/dna')
+        .then((fresh) => {
+          if (cancelled) return;
+          const state = dnaCheckState(since, fresh);
+          if (state === 'running') return;
+          setData(fresh);
+          setSources(null);
+          if (state === 'lost') setError(lostCheck);
+          else {
+            notify?.('Company DNA updated for ' + lead.name + '.');
+            onChanged?.();
+          }
+        })
+        // The server may be restarting. The next look will tell.
+        .catch(() => undefined);
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [base, since, running]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -541,7 +588,7 @@ export function CompanyDna({
   }
 
   async function handleRun() {
-    if (readOnly || !canRun || running) return;
+    if (readOnly || !canRun || running || since) return;
     setRunning(true);
     setError('');
     try {
@@ -569,7 +616,11 @@ export function CompanyDna({
       );
       onChanged?.();
     } catch (e) {
-      setError((e as Error).message);
+      // The connection can end before the check does. Ask what became of it before calling it failed.
+      const fresh = await api<LeadDnaResponse>(base + '/dna').catch(() => null);
+      if (fresh) setData(fresh);
+      if (!fresh || !(fresh.running_since || (fresh.run?.id ?? 0) > (data?.run?.id ?? 0)))
+        setError((e as Error).message);
     } finally {
       setRunning(false);
     }
@@ -580,7 +631,10 @@ export function CompanyDna({
     setRemovingLogo(true);
     setError('');
     try {
-      const res = await api<Pick<LeadDnaResponse, 'brand'>>(base + '/dna/logo?v=' + (data?.brand?.logo?.version ?? ''), { method: 'DELETE' });
+      const res = await api<Pick<LeadDnaResponse, 'brand'>>(
+        base + '/dna/logo?v=' + (data?.brand?.logo?.version ?? ''),
+        { method: 'DELETE' },
+      );
       setData((prev) => prev && { ...prev, brand: res.brand });
       notify?.('Logo removed.');
       onChanged?.();
@@ -602,7 +656,7 @@ export function CompanyDna({
   if (!data) {
     return (
       <div className="company-dna">
-        <Alert>{error || 'Could not load company DNA.'}</Alert>
+        <Alert>{loadError || 'Could not load company DNA.'}</Alert>
       </div>
     );
   }
@@ -614,7 +668,7 @@ export function CompanyDna({
       onEditWebsite={onEditWebsite}
       onJumpCheck={onJumpCheck}
       canRun={canRun}
-      running={running}
+      running={running || Boolean(since)}
       readOnly={readOnly}
       readOnlyTip={readOnlyTip}
       error={error}

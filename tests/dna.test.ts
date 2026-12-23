@@ -2774,3 +2774,32 @@ test('upgrade invalidates edited note evidence and prevents previous answer repl
   assert.match(wire, /Replacement text/);
   assert.doesNotMatch(wire, /OldPrivateText|Alex|Weber|030|123 456|hidden/);
 });
+
+test('A DNA check that is still running says so to anyone who opens the company', async (t) => {
+  let answer: () => void = () => {};
+  let asked: () => void = () => {};
+  const reached = new Promise<void>((resolve) => (asked = resolve));
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  const echo = makeEchoAi();
+  const generate: Generate = async (...args) => {
+    asked();
+    await gate;
+    return echo(...args);
+  };
+  const ws = await setupWorkspace({ generate });
+  t.after(() => ws.cleanup());
+  const p = (await ws.createProject('Running check')).id;
+  const l = (await ws.createLead(p, { name: 'Acme Foundry', country: 'Germany', notes: 'Makes castings.' })).id;
+  const url = `/api/projects/${p}/leads/${l}/dna`;
+  assert.equal((await ws.admin.get(url).expect(200)).body.running_since, null);
+  const check = ws.admin.post(url).set(ws.adminHeaders).send({}).then((res) => res);
+  await reached;
+  const during = (await ws.admin.get(url).expect(200)).body;
+  assert.equal(during.run, null);
+  assert.ok(Date.parse(during.running_since));
+  answer();
+  assert.equal((await check).status, 200);
+  const after = (await ws.admin.get(url).expect(200)).body;
+  assert.equal(after.running_since, null);
+  assert.ok(after.run.created_at >= during.running_since);
+});

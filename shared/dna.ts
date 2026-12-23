@@ -120,6 +120,8 @@ export interface LeadDnaResponse {
   missing: DnaMissingProfile[];
   source_counts: { pages: number; notes: number; total: number };
   brand?: CompanyBrandView | null;
+  /** When the check running now began, or null. It goes on after the page that asked is closed. */
+  running_since?: string | null;
   ready?: boolean;
   score?: number | null;
   stale?: boolean;

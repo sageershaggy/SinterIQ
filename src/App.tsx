@@ -1,4 +1,5 @@
 import { AgyBanner } from './AgyBanner';
+import { UpdateNotice } from './UpdateNotice';
 import { useEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties, type FormEvent } from 'react';
 import {
   Archive,
@@ -991,6 +992,7 @@ export default function App({
         <main className="main-content" id="main-content">
           <FestiveSlot place="sky" />
           <ViewAsBar />
+          <UpdateNotice loaded={build} />
           {onProjectView && activeProject?.uses_agy && !archived && (
             <AgyBanner key={activeProject.id + '-' + effectiveUser.id} projectId={activeProject.id} />
           )}
