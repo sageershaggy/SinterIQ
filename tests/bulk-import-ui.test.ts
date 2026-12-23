@@ -78,6 +78,7 @@ const run: BulkRun = {
   potential_partner: 2,
   failed: 1,
   waiting: 982,
+  handled_elsewhere: 0,
   companies_per_minute: 4,
   estimated_finish: 50000,
 };
@@ -237,6 +238,7 @@ function client(t: TestContext, hidden = true) {
     draft: bulkDraft(3, saved) as ReturnType<typeof bulkDraft> | null,
     error: '',
     boards: [] as BulkImport[][],
+    runs: [] as BulkRun[],
   };
   const requests = bulkRequests({
     busy: noop,
@@ -249,7 +251,10 @@ function client(t: TestContext, hidden = true) {
     error: (e) => {
       state.error = e;
     },
-    show: (b) => state.boards.push(b.saved),
+    show: (b) => {
+      state.boards.push(b.saved);
+      state.runs = b.runs;
+    },
   });
   return { ...requests, page, state };
 }
@@ -263,6 +268,12 @@ function mockWrites(t: TestContext, replies: Response[]) {
   return calls;
 }
 
+function requestId(body: unknown) {
+  const id = (body as { request_id: string }).request_id;
+  assert.match(id, /^[a-f0-9-]{36}$/);
+  return id;
+}
+
 const schedules: BulkConfig['schedule'][] = [
   { kind: 'now', stop_time: null },
   { kind: 'once', date: '2030-02-03', time: '12:30', stop_time: '16:00' },
@@ -274,10 +285,18 @@ for (const schedule of schedules)
     const calls = mockWrites(t, [Response.json(saved), Response.json(run)]);
     const body = { ...config, schedule };
     await change({ kind: 'save', draft: { config: body } });
-    assert.deepEqual(calls[0], { method: 'POST', url: base, body: bulkSave.parse(body) });
+    assert.deepEqual(calls[0], {
+      method: 'POST',
+      url: base,
+      body: bulkSave.parse({ ...body, request_id: requestId(calls[0].body) }),
+    });
     assert.equal(calls.length, schedule.kind === 'now' ? 2 : 1);
     if (schedule.kind === 'now')
-      assert.deepEqual(calls[1], { method: 'POST', url: base + '/8/run', body: {} });
+      assert.deepEqual(calls[1], {
+        method: 'POST',
+        url: base + '/8/run',
+        body: { revision: 4, request_id: requestId(calls[1].body) },
+      });
     const html = form(body);
     assert.match(html, /Companies.*How many.*Workers.*When.*Asia\/Dubai.*Afterwards.*Preview/);
     assert.equal(
@@ -303,6 +322,7 @@ test('failed start keeps the saved ID and retries only the run', async (t) => {
     [base, base + '/8/run', base + '/8/run'],
   );
   assert.equal(state.draft, null);
+  assert.deepEqual(calls[1].body, calls[2].body);
 });
 
 function delayed(t: TestContext) {
@@ -350,7 +370,7 @@ test('visible polls preserve a draft, a write beats a poll and 409 retains the o
   page.dispatchEvent(new Event('visibilitychange'));
   const latest = { ...saved, revision: 5 };
   const reply = (offset: number, item: BulkImport) => {
-    calls[offset].reply(Response.json([run]));
+    calls[offset].reply(Response.json({ runs: [run], next_cursor: null }));
     calls[offset + 1].reply(Response.json([item]));
   };
   reply(0, latest);
@@ -362,7 +382,8 @@ test('visible polls preserve a draft, a write beats a poll and 409 retains the o
   t.mock.timers.tick(5000);
   assert.equal(calls.length, 5);
   assert.equal(calls[4].options.method, 'PUT');
-  assert.deepEqual(JSON.parse(String(calls[4].options.body)), { ...original!.config, revision: 4 });
+  const body = JSON.parse(String(calls[4].options.body));
+  assert.deepEqual(body, { ...original!.config, revision: 4, request_id: requestId(body) });
   calls[4].reply(Response.json({ error: 'This import changed.' }, { status: 409 }));
   await writing;
   reply(5, latest);
@@ -388,7 +409,7 @@ test('run controls and deletion send exact routes and the displayed revision', a
     ['/8/run', '/runs/12/pause', '/runs/12/resume', '/runs/12/stop'].map((path) => ({
       method: 'POST',
       url: base + path,
-      body: {},
+      body: path === '/8/run' ? { revision: 4, request_id: requestId(calls[0].body) } : {},
     })),
   );
   assert.deepEqual(calls[4], { method: 'DELETE', url: base + '/8', body: { revision: 4 } });
@@ -404,11 +425,17 @@ test('active runs precede the queue and history starts at 20. Every action has a
   }));
   const board = {
     saved: [saved],
-    runs: [...history, { ...run, id: 2, status: 'queued' as const, paused: true }, run],
+    next_cursor: 20,
+    runs: [
+      ...history.slice(0, 20),
+      { ...run, id: 2, status: 'queued' as const, paused: true },
+      run,
+    ],
   };
   const html = render(
     h(ImportLists, {
       board,
+      more: noop,
       projects: [project],
       zone: 'Asia/Dubai',
       ready: true,
@@ -423,7 +450,22 @@ test('active runs precede the queue and history starts at 20. Every action has a
     html,
     /In progress.*10 of 1,003 checked.*Estimated finish.*Queued.*Resume.*Saved imports.*Runs when you start it.*History 19.*10 missing.*No more matches.*Show more/,
   );
-  assert.doesNotMatch(html, /History 20/);
+  assert.doesNotMatch(html, /History 20|Handled elsewhere/);
+  const handled = render(
+    h(ImportLists, {
+      board: { ...board, runs: [{ ...run, handled_elsewhere: 4 }] },
+      more: noop,
+      projects: [project],
+      zone: 'UTC',
+      ready: true,
+      editing: false,
+      edit: noop,
+      busy: false,
+      confirm: noop,
+      change: noop,
+    }),
+  );
+  assert.match(handled, /Handled elsewhere<\/dt><dd>4</);
   const dialog = { busy: false, error: '', close: noop, change: noop };
   const stop = render(h(ConfirmImport, { ...dialog, dialog: { kind: 'stop', run } }));
   const remove = render(h(ConfirmImport, { ...dialog, dialog: { kind: 'delete', item: saved } }));
@@ -456,4 +498,80 @@ test('active runs precede the queue and history starts at 20. Every action has a
       DomUtils.textContent(btn),
     );
   }
+});
+
+test('uncertain saves and starts keep their IDs until a known answer or new input', async (t) => {
+  const { change } = client(t);
+  const calls = mockWrites(t, [
+    new Response('truncated'),
+    Response.json(saved),
+    Response.json(run),
+    Response.json({ error: 'unknown' }, { status: 503 }),
+    Response.json(run),
+    Response.json(run),
+    Response.json({ error: 'unknown' }, { status: 503 }),
+    Response.json(saved),
+    Response.json(run),
+  ]);
+  const save = () => change({ kind: 'save', draft: { config } });
+  await save();
+  await save();
+  assert.deepEqual(calls[0].body, calls[1].body);
+  assert.notEqual(requestId(calls[1].body), requestId(calls[2].body));
+  for (let i = 0; i < 3; i++) await change({ kind: 'run', item: saved });
+  assert.deepEqual(calls[3].body, calls[4].body);
+  assert.notEqual(requestId(calls[4].body), requestId(calls[5].body));
+  await save();
+  await change({ kind: 'save', draft: { config: { ...config, total: 50 } } });
+  assert.notEqual(requestId(calls[6].body), requestId(calls[7].body));
+});
+
+test('Show more keeps the older cursor and deduplicates a shifting first page while polling', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const { state, watch, more } = client(t, false);
+  const calls = delayed(t);
+  const history = (ids: number[], next_cursor: number | null) =>
+    Response.json({
+      runs: ids.map((id) => ({ ...run, id, finished_at: 123, status: 'finished' })),
+      next_cursor,
+    });
+  const stop = watch();
+  calls[0].reply(history([5, 4], 4));
+  calls[1].reply(Response.json([saved]));
+  await settle();
+  const loading = more();
+  assert.equal(calls[2].url, base + '/runs?cursor=4');
+  t.mock.timers.tick(5000);
+  assert.equal(calls.length, 3);
+  calls[2].reply(history([3, 2], 2));
+  await loading;
+  t.mock.timers.tick(5000);
+  assert.equal(calls[3].url, base + '/runs');
+  calls[3].reply(history([6, 5], 5));
+  calls[4].reply(Response.json([saved]));
+  await settle();
+  const last = more();
+  assert.equal(calls[5].url, base + '/runs?cursor=2');
+  calls[5].reply(history([1], null));
+  await last;
+  assert.deepEqual(
+    state.runs.map((r) => r.id),
+    [6, 5, 4, 3, 2, 1],
+  );
+  stop();
+});
+
+test('Run now sends the displayed revision and refreshes the list on conflict', async (t) => {
+  const { state, change } = client(t, false);
+  const calls = delayed(t);
+  const writing = change({ kind: 'run', item: saved });
+  assert.equal(JSON.parse(String(calls[0].options.body)).revision, 4);
+  const error = 'This import changed. Check it and start again.';
+  calls[0].reply(Response.json({ error }, { status: 409 }));
+  await writing;
+  assert.equal(state.error, error);
+  calls[1].reply(Response.json({ runs: [], next_cursor: null }));
+  calls[2].reply(Response.json([{ ...saved, revision: 5 }]));
+  await settle();
+  assert.equal(state.boards[0][0].revision, 5);
 });

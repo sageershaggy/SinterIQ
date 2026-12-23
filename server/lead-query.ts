@@ -25,12 +25,14 @@ export const contactReasonSql = `CASE WHEN l.contact_status='NEEDS_AI' THEN
 export const contactedAgainSql =
   "(SELECT MAX(cs.created_at) FROM campaign_submissions cs WHERE cs.project_id=l.project_id AND cs.lead_id=l.id AND cs.outcome='DUPLICATE')";
 
-export const projectSelect = `SELECT p.id,p.name,p.description,p.website,p.revision,p.trained_revision,
+const projectFields = `SELECT p.id,p.name,p.description,p.website,p.revision,p.trained_revision,
   p.active_version,p.rubric_json,p.created_at,p.updated_at,p.weak_site_opportunity,
   p.first_email_max_words,p.first_email_allow_links,p.first_email_plain_text,
   p.archived_at,p.archived_by,p.brand_colour,p.show_stripe,
   p.logo IS NOT NULL AS has_logo,p.logo_updated_at AS logo_version,
-  (p.id=(SELECT CAST(value AS INTEGER) FROM meta WHERE key='starter_project_id')) is_starter,
+  (p.id=(SELECT CAST(value AS INTEGER) FROM meta WHERE key='starter_project_id')) is_starter`;
+
+export const projectSelect = `${projectFields},
   (SELECT COUNT(*) FROM leads WHERE project_id=p.id AND legacy_id IS NOT NULL) preserved_lead_count,
   (SELECT COUNT(*) FROM preserved_research WHERE project_id=p.id AND kind='contacts') preserved_contact_count,
   (SELECT COUNT(*) FROM preserved_research WHERE project_id=p.id AND kind<>'contacts') preserved_activity_count,
@@ -62,12 +64,22 @@ export const serializeProject = (row: Record<string, unknown>) => {
  * Administrators reach every project. A researcher reaches only assigned projects, and an
  * unassigned project is reported as missing so membership cannot be probed by ID.
  */
-export function getProject(db: DB, id: number, user?: User) {
-  const row = db.prepare(projectSelect + ' WHERE p.id=?').get(id) as
+function readProject(db: DB, select: string, id: number, user?: User) {
+  const row = db.prepare(select + ' WHERE p.id=?').get(id) as
     | Record<string, unknown>
     | undefined;
   if (!row || (user && !canReach(db, user, id))) throw new HttpError(404, 'Project not found.');
-  return { ...serializeProject(row), sales_new_count: countSalesNew(db, id) };
+  return serializeProject(row);
+}
+
+// Internal work only. Listing counts scan the entire project and must stay
+// out of each bulk poll, library chunk and qualification batch.
+export function projectForWork(db: DB, id: number, user?: User) {
+  return readProject(db, projectFields + ' FROM projects p', id, user);
+}
+
+export function getProject(db: DB, id: number, user?: User) {
+  return { ...readProject(db, projectSelect, id, user), sales_new_count: countSalesNew(db, id) };
 }
 
 export function canReach(db: DB, user: Pick<User, 'id' | 'role'>, projectId: number) {

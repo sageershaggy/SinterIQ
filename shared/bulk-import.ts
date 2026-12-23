@@ -53,7 +53,7 @@ const selection = z
   }, 'Provide each selected pair once, with whole percentages adding to 100.');
 
 export const bulkPreview = selection;
-export const bulkSave = selection.safeExtend({
+export const bulkConfig = selection.safeExtend({
   name: z.string().trim().min(1).max(120),
   workers: z
     .array(worker)
@@ -76,6 +76,8 @@ export const bulkSave = selection.safeExtend({
     .union([z.literal('unassigned'), z.array(id).min(1).max(1000).refine(distinct)])
     .default('unassigned'),
 });
+export const bulkSave = bulkConfig.safeExtend({ request_id: z.uuid() });
+export const bulkStart = z.strictObject({ request_id: z.uuid(), revision: id });
 export const bulkEdit = bulkSave.safeExtend({ revision: id });
 export const bulkDelete = z.strictObject({ revision: id });
 export const bulkList = z.strictObject({
@@ -86,6 +88,7 @@ export const bulkList = z.strictObject({
     .pipe(id)
     .optional(),
 });
+export const bulkRuns = bulkList.extend({ cursor: bulkList.shape.project });
 export const bulkAction = z.strictObject({});
 
 export type BulkPreviewRequest = z.input<typeof bulkPreview>;
@@ -93,9 +96,9 @@ export type BulkCreateRequest = z.input<typeof bulkSave>;
 export type BulkEditRequest = z.input<typeof bulkEdit>;
 export type BulkDeleteRequest = z.input<typeof bulkDelete>;
 export type BulkListQuery = z.input<typeof bulkList>;
-export type BulkRunsQuery = BulkListQuery;
-export type BulkActionRequest = Record<string, never>; // run, pause, resume, stop
-export type BulkConfig = z.output<typeof bulkSave>;
+export type BulkRunsQuery = z.input<typeof bulkRuns>;
+export type BulkActionRequest = Record<string, never>; // pause, resume, stop
+export type BulkConfig = z.output<typeof bulkConfig>;
 export type BulkSelection = z.output<typeof bulkPreview>;
 export type BulkWorker = z.output<typeof worker>;
 export type BulkPair = z.output<typeof pair> & { wanted: number };
@@ -150,10 +153,11 @@ export type BulkRun = {
   potential_partner: number;
   failed: number;
   waiting: number;
+  handled_elsewhere: number;
   companies_per_minute: number | null;
   estimated_finish: number | null;
 };
-export type BulkRunsResponse = BulkRun[];
+export type BulkRunsResponse = { runs: BulkRun[]; next_cursor: number | null };
 export type BulkActionResponse = BulkRun;
 
 // The UI can derive each call's request and response from one route map.
@@ -165,7 +169,7 @@ export type BulkImportApi = {
   'PUT /:id': { body: BulkEditRequest; response: BulkEditResponse };
   'DELETE /:id': { body: BulkDeleteRequest; response: BulkDeleteResponse };
   'POST /preview': { body: BulkPreviewRequest; response: BulkPreviewResponse };
-  'POST /:id/run': Action;
+  'POST /:id/run': { body: z.input<typeof bulkStart>; response: BulkActionResponse };
   'GET /runs': { query: BulkRunsQuery; response: BulkRunsResponse };
   'POST /runs/:id/pause': Action;
   'POST /runs/:id/resume': Action;

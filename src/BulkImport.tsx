@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { View, Worker } from '../shared/ai-workers';
 import {
   bulkPreview,
-  bulkSave,
+  bulkConfig,
+  type BulkRunsResponse,
   type BulkConfig,
   type BulkImport as Saved,
   type BulkPreviewResponse,
@@ -28,7 +29,7 @@ import './BulkImport.css';
 const root = '/bulk-imports';
 const message = (error: unknown) =>
   error instanceof ApiError ? error.message : 'Could not reach IMT. Try again.';
-type Board = { saved: Saved[]; runs: BulkRun[] };
+type Board = BulkRunsResponse & { saved: Saved[] };
 type Draft = { config: BulkConfig; saved?: Saved; retry?: string };
 type Confirmation = { kind: 'stop'; run: BulkRun } | { kind: 'delete'; item: Saved };
 type Command =
@@ -87,37 +88,82 @@ export function bulkRequests(ui: {
   notice: (text: string) => void;
 }) {
   let poll: AbortController | undefined, action: AbortController | undefined;
-  let latest: Saved[] | undefined;
-  async function refresh() {
-    if (document.hidden || poll || action) return;
+  let board: Board | undefined;
+  let expanded = false;
+  async function refresh(older = false) {
+    if (document.hidden || action || (poll && !older)) return;
+    if (older && !board?.next_cursor) return;
+    poll?.abort();
     const request = (poll = new AbortController());
     const { signal } = request;
     try {
-      const [runs, saved] = await Promise.all([
-        api<BulkRun[]>(root + '/runs', { signal }),
-        api<Saved[]>(root, { signal }),
+      const [page, saved] = await Promise.all([
+        api<BulkRunsResponse>(root + '/runs' + (older ? '?cursor=' + board!.next_cursor : ''), {
+          signal,
+        }),
+        older ? board!.saved : api<Saved[]>(root, { signal }),
       ]);
       if (signal.aborted) return;
-      latest = saved;
-      ui.show({ runs, saved });
+      // History is immutable. Keep loaded pages, dropping overlaps when the
+      // newest page shifts. Only the current poll supplies open runs.
+      const runs = older ? [...board!.runs, ...page.runs] : [...page.runs];
+      if (!older && expanded) {
+        const seen = new Set(runs.map((r) => r.id));
+        for (const r of board!.runs) if (r.finished_at !== null && !seen.has(r.id)) runs.push(r);
+      }
+      const next_cursor = expanded && !older ? board!.next_cursor : page.next_cursor;
+      expanded ||= older;
+      board = { runs, saved, next_cursor };
+      ui.show(board);
       ui.loadError('');
     } catch (error) {
-      if (!signal.aborted) ui.loadError(message(error) + ' Retrying in five seconds.');
+      if (!signal.aborted)
+        ui.loadError(
+          message(error) + (older ? ' Choose Show more to retry.' : ' Retrying in five seconds.'),
+        );
     } finally {
       if (poll === request) poll = undefined;
     }
   }
+  const pollLatest = () => void refresh();
   function watch() {
     void refresh();
-    const timer = setInterval(refresh, 5000);
-    document.addEventListener('visibilitychange', refresh);
+    const timer = setInterval(pollLatest, 5000);
+    document.addEventListener('visibilitychange', pollLatest);
     return () => {
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', pollLatest);
       poll?.abort();
       action?.abort();
       poll = action = undefined;
     };
+  }
+  // Keep uncertain requests independent so another action or a poll cannot
+  // turn a retry into a second save or start.
+  const pending = new Map<string, { body: string; id: string }>();
+  async function write<T extends { id: number }>(
+    path: string,
+    method: string,
+    data: object,
+    signal: AbortSignal,
+  ) {
+    const body = json(data);
+    const prior = pending.get(path);
+    const id = prior?.body === body ? prior.id : crypto.randomUUID();
+    pending.set(path, { body, id });
+    try {
+      const result = await api<T>(path, {
+        method,
+        body: json({ ...data, request_id: id }),
+        signal,
+      });
+      if (!Number.isSafeInteger(result?.id)) throw new Error('Missing response ID');
+      pending.delete(path);
+      return result;
+    } catch (error) {
+      if (error instanceof ApiError && error.status < 500) pending.delete(path);
+      throw error;
+    }
   }
   async function change(command: Command) {
     if (action) return;
@@ -128,43 +174,34 @@ export function bulkRequests(ui: {
     ui.busy(true);
     ui.error('');
     ui.notice('');
+    const start = (item: Saved) =>
+      write<BulkRun>(root + '/' + item.id + '/run', 'POST', { revision: item.revision }, signal);
     const post = (path: string) =>
       api<BulkRun>(root + path, { method: 'POST', body: json({}), signal });
     try {
       let result: string;
       if (command.kind === 'save') {
         const { config, saved, retry } = command.draft;
-        if (
-          saved &&
-          retry &&
-          latest &&
-          latest.find((s) => s.id === saved.id)?.revision !== saved.revision
-        ) {
-          throw new ApiError('The saved import changed before the retry.', 409);
-        }
         const item =
           saved && retry === json(config)
             ? saved
-            : await api<Saved>(saved ? root + '/' + saved.id : root, {
-                method: saved ? 'PUT' : 'POST',
-                body: json(saved ? { ...config, revision: saved.revision } : config),
+            : await write<Saved>(
+                saved ? root + '/' + saved.id : root,
+                saved ? 'PUT' : 'POST',
+                saved ? { ...config, revision: saved.revision } : config,
                 signal,
-              });
+              );
         if (signal.aborted) return;
         result = 'Import saved.';
         if (config.schedule.kind === 'now') {
           try {
-            await post('/' + item.id + '/run');
+            await start(item);
             result = 'Import saved and queued.';
           } catch (error) {
             if (!signal.aborted) {
-              // The save is newer than the last poll, including on a second retry.
-              latest = undefined;
-              ui.edit({ config, saved: item, retry: json(config) });
-              ui.error(
-                'Import saved. IMT could not confirm the start. Check the queue before trying again. ' +
-                  message(error),
-              );
+              const stale = error instanceof ApiError && error.status === 409;
+              ui.edit(stale ? null : { config, saved: item, retry: json(config) });
+              ui.error('Import saved. ' + message(error));
             }
             return;
           }
@@ -178,7 +215,7 @@ export function bulkRequests(ui: {
         });
         result = 'Import deleted. History is still available.';
       } else if (command.kind === 'run') {
-        await post('/' + command.item.id + '/run');
+        await start(command.item);
         result = 'Run queued.';
       } else {
         await post('/runs/' + command.run.id + '/' + command.kind);
@@ -207,7 +244,7 @@ export function bulkRequests(ui: {
       }
     }
   }
-  return { watch, change };
+  return { watch, change, more: () => refresh(true) };
 }
 
 type Preview = { body: string; data?: BulkPreviewResponse; error?: string };
@@ -909,7 +946,7 @@ export function ImportForm({
       ? 'Choose someone to share the companies with.'
       : '');
   const now = config.schedule.kind === 'now';
-  const valid = result?.data && !issue && bulkSave.safeParse(config).success;
+  const valid = result?.data && !issue && bulkConfig.safeParse(config).success;
   return (
     <form
       className="bulk-editor"
@@ -1017,6 +1054,7 @@ function RunRow({
     ['Potential partners', run.potential_partner],
     ['Not a target', run.not_a_target],
     ['Failed', run.failed],
+    ...(run.handled_elsewhere ? [['Handled elsewhere', run.handled_elsewhere] as const] : []),
     ['Waiting', run.waiting],
   ] as const;
   return (
@@ -1117,6 +1155,7 @@ function summarize(items: string[]) {
 
 export function ImportLists({
   board,
+  more,
   projects,
   zone,
   ready,
@@ -1126,6 +1165,7 @@ export function ImportLists({
   ...controls
 }: Controls & {
   board: Board;
+  more: () => void;
   projects: Project[];
   zone: string;
   ready: boolean;
@@ -1133,7 +1173,6 @@ export function ImportLists({
   children?: ReactNode;
   edit: (item?: Saved) => void;
 }) {
-  const [limit, setLimit] = useState(20);
   const { busy, change, confirm } = controls;
   const { saved, runs } = board;
   const stamp = useMemo(() => workspaceClock(zone), [zone]);
@@ -1232,10 +1271,10 @@ export function ImportLists({
       <div className="bulk-section">
         <h3>History</h3>
         {!history.length && <p>Start a run to see its results here once it ends.</p>}
-        {history.slice(0, limit).map(row)}
-        {history.length > limit && (
+        {history.map(row)}
+        {board.next_cursor !== null && (
           <ActionWithTip id="bulk.more">
-            <button type="button" className="button secondary" onClick={() => setLimit(limit + 20)}>
+            <button type="button" className="button secondary" disabled={busy} onClick={more}>
               Show more
             </button>
           </ActionWithTip>
@@ -1430,6 +1469,7 @@ export function BulkImport({ projects }: { projects: Project[] }) {
       {board && (
         <ImportLists
           board={board}
+          more={requests.more}
           projects={active}
           zone={setup?.zone ?? 'UTC'}
           ready={ready}

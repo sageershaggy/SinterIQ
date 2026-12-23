@@ -8,7 +8,7 @@ import type { Position } from './lead-library-csv';
 import { LibraryError } from './lead-library-drive';
 import { findRequest, otherProjects, type CandidateRow } from './lead-library-find';
 import { allowance, checkChoices, overlapReader } from './lead-library-policy';
-import { canReach, getProject } from './lead-query';
+import { canReach, projectForWork } from './lead-query';
 import { notifyProject } from './notifications';
 import { HttpError, leadSchema } from './validation';
 import { notifyLeadAssignment } from './workspace';
@@ -268,7 +268,7 @@ export async function runAdd(
         .get(viewer.id, viewer.role);
       if (!starter || !authorized || (viewer.id !== starter.id && viewer.role !== 'admin'))
         throw new LibraryError('You no longer have access to this project.');
-      const project = getProject(db, projectId);
+      const project = projectForWork(db, projectId);
       let assignment;
       try {
         assignment = checkChoices(db, project, starter, filters);

@@ -498,7 +498,11 @@ Managers outside **View as** can open **Settings → AI → Bulk import** and ch
 
 Choose workers and a start time in the workspace time zone. Limits and pauses in **AI workers** still apply. At the stop time, unchecked companies wait for the next run of this import. Leave companies unassigned or share them between project members.
 
-Choose **Save and start** to run now or **Save** to schedule it. **Run now** adds a run without changing the schedule. Runs for the same project wait in line. Pause, resume or stop a run at the top of the page. **History** shows how many companies IMT found for each pair and why any were missing.
+Choose **Save and start** to run now or **Save** to schedule it. **Run now** adds a run without changing the schedule. Runs for the same project wait in line. Pause, resume or stop a run at the top of the page. Schedules run at most once per local date. If the stop time has passed, IMT records a missed run. If another Manager changed the import, check the refreshed settings before starting again.
+
+IMT retries a failed company behind the others and marks it **Failed** after three attempts. A worker at its limit or offline leaves the attempt count unchanged. Five different companies failing in a row give that worker a ten-minute break. Companies carried over for selected people stay reserved for them during the run.
+
+**Handled elsewhere** counts companies checked outside the run, archived or removed. **History** keeps the final counts, including potential partners separate from **Not a target**, and explains shortfalls for each pair. Choose **Show more** for 20 older runs.
 
 ### Appearance and project branding
 

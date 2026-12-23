@@ -4,6 +4,7 @@ import { bulkBlock, bulkHeld } from './bulk-import-schema';
 import {
   agyBridge, claudeContainers, codexBridge, containerUrl, maxClaudeContainers, ownComputer, type BridgeRoute,
 } from './funding';
+import { projectForWork } from './lead-query';
 import { canSwitchBridge } from './agy';
 import {
   bridgeSlots, bulkSlots, claudeCapacity, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots,
@@ -99,6 +100,7 @@ interface JobRow {
   bulk_run_id: number | null;
   workers_json: string | null;
   worker_retry: string;
+  worker_failures: string;
   route_fingerprint: string | null;
   pricing: string | null;
   parent_trace_id?:string|null;
@@ -601,10 +603,15 @@ export function createQualificationJobs(deps: {
         project.id,
         jobId,
       );
-      if (bulk)
-        db.prepare(
-          'UPDATE qualification_jobs SET bulk_run_id=?,workers_json=? WHERE project_id=? AND id=?',
-        ).run(bulk.run, JSON.stringify(bulk.workers), project.id, jobId);
+      if (bulk) {
+        // Worker rests and streaks span the 500-company batches of one import.
+        const prior = db.prepare(`SELECT worker_retry,worker_failures FROM qualification_jobs
+          WHERE project_id=? AND bulk_run_id=? ORDER BY id DESC LIMIT 1`)
+          .get(project.id, bulk.run) as JobRow | undefined;
+        db.prepare(`UPDATE qualification_jobs SET bulk_run_id=?,workers_json=?,worker_retry=?,worker_failures=?
+          WHERE project_id=? AND id=?`).run(bulk.run, JSON.stringify(bulk.workers),
+            prior?.worker_retry ?? '{}', prior?.worker_failures ?? '{}', project.id, jobId);
+      }
       const insert = db.prepare(
         "INSERT INTO qualification_job_items (job_id,project_id,lead_id,status) VALUES (?,?,?,'PENDING')",
       );
@@ -772,7 +779,7 @@ export function createQualificationJobs(deps: {
       return 'This job exceeds the current BDA qualification limit. Ask a Manager to start it again.';
     if (starter.role === 'sales') return job.created_by + ' can no longer run qualifications.';
     try {
-      deps.getProject(db, job.project_id, starter);
+      (job.bulk_run_id ? projectForWork : deps.getProject)(db, job.project_id, starter);
     } catch {
       return job.created_by + ' no longer has access to this project.';
     }
@@ -841,6 +848,30 @@ export function createQualificationJobs(deps: {
     return Boolean(run && run.created_at >= job.created_at);
   }
 
+  // Only availability failures return the company untouched. Ordering claims
+  // by attempts puts retries behind fresh companies for any selected worker.
+  const bulkFailure = db.transaction((job: JobRow, item: Claim, key: string, error: unknown) => {
+    const unavailable = error instanceof ProviderBusy || (error instanceof AiUnavailable &&
+      (error.code.startsWith('quota_') || ['busy', 'signed_out', 'unreachable'].includes(error.code)));
+    const failures: Record<string, number[]> = JSON.parse(job.worker_failures);
+    const streak = failures[key] ?? [];
+    if (!unavailable) {
+      const reason = shortReason(error);
+      db.prepare(`UPDATE qualification_job_items SET attempts=attempts+1,error=?,updated_at=?
+        WHERE project_id=? AND job_id=? AND id=? AND claim_id=?`)
+        .run(reason, new Date(clock()).toISOString(), job.project_id, job.id, item.id, item.claim_id);
+      if (item.attempts >= 2) settle(job, item, 'FAILED', { error: reason });
+      if (!streak.includes(item.lead_id)) streak.push(item.lead_id);
+    }
+    const rest = unavailable || streak.length >= 5;
+    failures[key] = rest ? [] : streak;
+    const retry = JSON.parse(job.worker_retry);
+    if (rest) retry[key] = clock() + 600_000;
+    db.prepare('UPDATE qualification_jobs SET worker_retry=?,worker_failures=? WHERE project_id=? AND id=?')
+      .run(JSON.stringify(retry), JSON.stringify(failures), job.project_id, job.id);
+    return rest ? 'pause' as const : undefined;
+  });
+
   async function processItem(
     job: JobRow,
     item: Claim,
@@ -866,14 +897,24 @@ export function createQualificationJobs(deps: {
       const starter = db
         .prepare('SELECT id,username,name,role FROM accounts WHERE id=?')
         .get(job.created_by_id) as User;
-      const project = deps.getProject(db, job.project_id, starter);
+      const project = (job.bulk_run_id ? projectForWork : deps.getProject)(db, job.project_id, starter);
       const ctx = dispatchContext(db, project.id, 'qualification', token);
       if (ctx.fingerprint !== job.route_fingerprint) throw new AiUnavailable('settings_changed');
       const qualify = () =>
         withDispatch(ctx, () =>
           deps.qualifyLead(
             project, lead.id, job.created_by, starter, job.pricing ?? undefined,
-            (decision) => settle(job, item, 'DONE', { decision }),
+            (decision) => {
+              settle(job, item, 'DONE', { decision });
+              if (!job.bulk_run_id) return;
+              if (decision === 'NOT_A_TARGET')
+                db.prepare(`UPDATE qualification_job_items SET bulk_partner=EXISTS (
+                  SELECT 1 FROM leads WHERE project_id=? AND id=? AND partner_run_id=latest_run_id)
+                  WHERE project_id=? AND job_id=? AND id=?`)
+                  .run(job.project_id, lead.id, job.project_id, job.id, item.id);
+              db.prepare(`UPDATE qualification_jobs SET worker_failures=json_remove(worker_failures,?)
+                WHERE project_id=? AND id=?`).run('$.' + workerOf(token), job.project_id, job.id);
+            },
           ),
         );
       await tracedJob(
@@ -897,13 +938,14 @@ export function createQualificationJobs(deps: {
         countResult(db, workerOf(token), 'failed');
       const current = jobById(job.id)!;
       const halt = haltReason(current);
-      if (job.bulk_run_id && token.engine && canSwitchBridge(error) && error.code !== 'busy') {
-        // Keep the item pending and rest only the refusing account, across restarts.
-        db.prepare(
-          `UPDATE qualification_jobs SET worker_retry=json_set(worker_retry,?,?)
-          WHERE project_id=? AND id=?`,
-        ).run('$.' + workerOf(token), clock() + 600_000, job.project_id, job.id);
-        return 'pause' as const;
+      if (job.bulk_run_id && token.engine) {
+        if (isBusy(error)) return 'wait' as const;
+        if (halt || error instanceof QualificationStop || (error instanceof AiUnavailable &&
+            ['cancelled', 'settings_changed', 'not_allowed', 'no_project_key'].includes(error.code))) {
+          stopAfterClaims(current, halt || (error as Error).message);
+          return;
+        }
+        return bulkFailure.immediate(current, item, workerOf(token), error);
       }
       if (token.engine === 'claude' && (lostComputer(error) || badAnswer(error))) {
         // The computer went offline or refused. Only this server saves verdicts, so the company can
@@ -943,7 +985,6 @@ export function createQualificationJobs(deps: {
         if (Date.now() - lane.busySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
           return 'wait' as const;
       }
-      if (job.bulk_run_id && token.engine && canSwitchBridge(error)) return 'wait' as const;
       if (token.engine && canSwitchBridge(error)) {
         // Only the other worker can retry this item. Persist the switch before releasing it.
         if (token.engine === 'agy') token.handover!.record();

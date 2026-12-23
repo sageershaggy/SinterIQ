@@ -7,7 +7,7 @@ export function installBulkImportSchema(db: DB) {
  CREATE TABLE IF NOT EXISTS bulk_imports(
    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),
    owner_id INTEGER NOT NULL REFERENCES accounts(id), revision INTEGER NOT NULL DEFAULT 1,
-   config TEXT NOT NULL, next_at INTEGER, zone TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
+   config TEXT NOT NULL, last_date TEXT, next_at INTEGER, zone TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0
  );
  CREATE INDEX IF NOT EXISTS bulk_schedule ON bulk_imports(next_at) WHERE deleted=0;
  CREATE TABLE IF NOT EXISTS bulk_import_runs(
@@ -15,21 +15,30 @@ export function installBulkImportSchema(db: DB) {
    import_id INTEGER NOT NULL REFERENCES bulk_imports(id), owner_id INTEGER NOT NULL REFERENCES accounts(id),
    config TEXT NOT NULL, pairs TEXT NOT NULL, carry_ids TEXT NOT NULL DEFAULT '[]',
    status TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0, reason TEXT, timed_out INTEGER NOT NULL DEFAULT 0,
-   scheduled_at INTEGER NOT NULL, started_at INTEGER, stop_at INTEGER, finished_at INTEGER
+   scheduled_at INTEGER NOT NULL, started_at INTEGER, stop_at INTEGER, finished_at INTEGER,
+   history_id INTEGER UNIQUE, final_json TEXT
  );
  CREATE UNIQUE INDEX IF NOT EXISTS bulk_one_running ON bulk_import_runs(project_id)
    WHERE finished_at IS NULL AND started_at IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS bulk_open ON bulk_import_runs(id) WHERE finished_at IS NULL;
+ CREATE INDEX IF NOT EXISTS bulk_project_history ON bulk_import_runs(project_id,history_id);
  CREATE INDEX IF NOT EXISTS bulk_history ON bulk_import_runs(project_id,import_id,id);
- CREATE INDEX IF NOT EXISTS bulk_ledger_job ON lead_library_ledger(project_id,job_id);
+ CREATE INDEX IF NOT EXISTS bulk_ledger_leads ON lead_library_ledger(project_id,job_id,lead_id);
  `);
   for (const [table, fields] of [
+    ['qualification_job_items', ['bulk_partner INTEGER NOT NULL DEFAULT 0']],
     [
       'lead_library_jobs',
       ['bulk_run_id INTEGER', 'bulk_pair INTEGER', 'bulk_after INTEGER NOT NULL DEFAULT 0'],
     ],
     [
       'qualification_jobs',
-      ['bulk_run_id INTEGER', 'workers_json TEXT', "worker_retry TEXT NOT NULL DEFAULT '{}'"],
+      [
+        'bulk_run_id INTEGER',
+        'workers_json TEXT',
+        "worker_failures TEXT NOT NULL DEFAULT '{}'",
+        "worker_retry TEXT NOT NULL DEFAULT '{}'",
+      ],
     ],
   ] as const) {
     for (const field of fields)
@@ -39,9 +48,10 @@ export function installBulkImportSchema(db: DB) {
           .get(table, field.split(' ')[0])
       )
         db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + field);
-    db.exec(
-      `CREATE INDEX IF NOT EXISTS ${table}_bulk ON ${table}(project_id,bulk_run_id) WHERE bulk_run_id IS NOT NULL`,
-    );
+    if (table !== 'qualification_job_items')
+      db.exec(
+        `CREATE INDEX IF NOT EXISTS ${table}_bulk ON ${table}(project_id,bulk_run_id) WHERE bulk_run_id IS NOT NULL`,
+      );
   }
 }
 

@@ -44,10 +44,17 @@ export function localInstant(date: string, time: string, zone: ParsedTimeZone) {
   return choices.find((ms) => asWall(ms) === wall) ?? choices[1];
 }
 
-export function nextBulk(schedule: BulkConfig['schedule'], zone: ParsedTimeZone, from: number) {
+export function nextBulk(
+  schedule: BulkConfig['schedule'],
+  zone: ParsedTimeZone,
+  from: number,
+  last: string | null = null,
+) {
   if (schedule.kind === 'now') return null;
-  if (schedule.kind === 'once') return localInstant(schedule.date, schedule.time, zone);
-  const date = calendarDayInTimeZone(from, zone);
+  if (schedule.kind === 'once')
+    return last && schedule.date <= last ? null : localInstant(schedule.date, schedule.time, zone);
+  const today = calendarDayInTimeZone(from, zone);
+  const date = last && today <= last ? shift(last, 1) : today;
   for (let i = 0; i <= 7; i++) {
     const d = shift(date, i);
     if (!schedule.days.includes(new Date(d).getUTCDay() || 7)) continue;
@@ -57,9 +64,19 @@ export function nextBulk(schedule: BulkConfig['schedule'], zone: ParsedTimeZone,
   throw new Error('Invalid schedule');
 }
 
-export function bulkStop(at: number, zone: ParsedTimeZone, time: string | null) {
+export function bulkStop(at: number, zone: ParsedTimeZone, time: string | null, start?: string) {
   if (!time) return null;
   const date = calendarDayInTimeZone(at, zone);
-  const stop = localInstant(date, time, zone);
-  return stop > at ? stop : localInstant(shift(date, 1), time, zone);
+  // A skipped hour can move a written start beyond a same-day stop.
+  if (!start) {
+    const wall =
+      zone.kind === 'offset'
+        ? new Date(at + zone.minutes * 60000).toISOString().slice(11, 16)
+        : wallClockPartsInZone(at, zone.zone);
+    start =
+      typeof wall === 'string'
+        ? wall
+        : [wall.hour, wall.minute].map((n) => String(n).padStart(2, '0')).join(':');
+  }
+  return localInstant(time <= start ? shift(date, 1) : date, time, zone);
 }

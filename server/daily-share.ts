@@ -72,6 +72,8 @@ const readySql = `
                     JOIN qualification_jobs j ON j.id=i.job_id AND j.status='RUNNING'
                     WHERE i.lead_id=l.id AND i.status='PENDING')
     -- Leave explicitly shared imports for their selected recipients until the run ends.
+    AND l.id NOT IN (SELECT c.value FROM bulk_import_runs r, json_each(r.carry_ids) c
+                     WHERE r.project_id=@id AND r.finished_at IS NULL AND json_type(r.config,'$.afterwards')='array')
     AND NOT EXISTS (SELECT 1 FROM lead_library_ledger g
                     JOIN lead_library_jobs j ON j.project_id=g.project_id AND j.id=g.job_id
                     JOIN bulk_import_runs r ON r.project_id=j.project_id AND r.id=j.bulk_run_id

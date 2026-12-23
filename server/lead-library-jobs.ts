@@ -10,7 +10,7 @@ import { adminOnly } from './auth';
 import { audit, type DB, type Secrets } from './database';
 import { LibraryError, type LibraryDrive } from './lead-library-drive';
 import { findRequest, planFiles, runFind } from './lead-library-find';
-import { canReach, getProject } from './lead-query';
+import { canReach, getProject, projectForWork } from './lead-query';
 import { activeStarter, addRequest, finishAdd, runAdd, selectCandidates } from './lead-library-add';
 import { allowance, cap, capKey, checkChoices, overlapReader } from './lead-library-policy';
 import { HttpError, positiveId } from './validation';
@@ -220,7 +220,7 @@ export function reserveSearch(
 ) {
   const starter = { id: user.id, role: user.role };
   const filters = findRequest.parse(body);
-  checkChoices(db, getProject(db, project, user), user, filters);
+  checkChoices(db, projectForWork(db, project, user), user, filters);
   const { remaining } = allowance(db, user, clock());
   if (remaining === 0) throw new HttpError(409, 'No Lead Library allowance left today.');
   filters.target = Math.min(filters.target, remaining ?? filters.target);
