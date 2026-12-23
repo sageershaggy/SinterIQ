@@ -2,6 +2,7 @@ export const leadTabs = ['profile', 'outreach', 'qualification', 'activity'] as 
 export type LeadTab = (typeof leadTabs)[number];
 
 export const leadSections = [
+  'dna',
   'check',
   'contacts',
   'sales',
@@ -19,7 +20,7 @@ export const leadSections = [
 export type LeadSection = (typeof leadSections)[number];
 
 const sectionsByTab: Record<LeadTab, readonly LeadSection[]> = {
-  profile: ['check', 'contacts', 'sales', 'details', 'deals'],
+  profile: ['dna', 'check', 'contacts', 'sales', 'details', 'deals'],
   outreach: ['email', 'sequences', 'calls'],
   qualification: ['reasoning', 'evidence', 'history', 'feedback'],
   activity: ['comments'],

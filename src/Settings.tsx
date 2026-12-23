@@ -51,7 +51,7 @@ import { DnaRefreshSettings } from './DnaRefreshSettings';
 import './DnaRefreshSettings.css';
 import { QualifySettings } from './QualifySettings';
 import { ContactRhythmSettings } from './ContactRhythmSettings';
-import { VideoSettings } from './CompanyVideo';
+import { VideoSettings } from './VideoSettings';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
 import { ScorecardTargetsSettings } from './Scorecard';
 import { JevSettings } from './JevSettings';
@@ -194,11 +194,19 @@ export default function Settings({
     if (!readOnly) void website.run(async () => {});
   }, [readOnly]);
   const groups = visibleSettingsGroups(user.role, readOnly, {
+    video: !readOnly,
     calendar: manager || Boolean(calendar.data?.saved || calendar.error),
     slack: manager || Boolean(slack.data?.saved || slack.error),
     extension: extension.installLinks?.enabled !== false,
     'website-status': Boolean(website.data?.enabled && (extension.installed || website.data.paired)),
   });
+  for (const group of groups) {
+    group.items = group.items.map((item) =>
+      item.id === 'video'
+        ? { ...item, label: 'Company videos', keywords: 'recording script sender rules hosts replies' }
+        : item,
+    );
+  }
   const section = resolveSettingsSection(groups, query);
 
   const accounts = allAccounts.filter((account) => account.status !== 'removed');
@@ -803,7 +811,13 @@ export default function Settings({
           {section === 'contact-rhythm' && user.role === 'admin' && (
             <ContactRhythmSettings notify={notify} />
           )}
-          {section === 'video' && user.role === 'admin' && <VideoSettings notify={notify} />}
+          {section === 'video' && user.role === 'admin' && !readOnly && (
+            <VideoSettings
+              projects={projects}
+              initialProject={Number(new URLSearchParams(query).get('project'))}
+              notify={notify}
+            />
+          )}
           {section === 'working-hours' && user.role === 'admin' && (
             <WorkingHoursSettings notify={notify} />
           )}

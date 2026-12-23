@@ -7,6 +7,7 @@ import { useViewAs } from '../viewAsContext';
 
 export interface PageHelpProps {
   id: PageHelpId;
+  entry?: PageHelpEntry;
   /** Optional explicit role (defaults to the active viewer's effective role). */
   role?: Role;
   /** Compact inline styling for nested tabs, sub-views, or side panels. */
@@ -18,6 +19,7 @@ export interface PageHelpProps {
 
 export function PageHelp({
   id,
+  entry = pageHelp[id],
   role,
   compact = false,
   defaultOpen = false,
@@ -26,7 +28,6 @@ export function PageHelp({
   const { mode } = useGuides();
   const { effectiveUser } = useViewAs();
   const activeRole = role ?? effectiveUser.role;
-  const entry: PageHelpEntry = pageHelp[id];
   const [open, setOpen] = useState(defaultOpen);
   const prevId = useRef(id);
   const panelId = useId();
