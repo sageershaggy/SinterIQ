@@ -984,7 +984,7 @@ export function createQualificationJobs(deps: {
     // As many workers as a bridge can ever have slots. Those above its present count wait, so a
     // bridge that changes its count, or answers late, is used fully without a new job.
     const workers: Worker[] = parallel
-      ? [...Array(maxBridgeSlots).fill('agy'), ...Array(maxBridgeSlots).fill('codex')]
+      ? Array.from({ length: 2 * maxBridgeSlots }, (_, i) => (i % 2 ? 'codex' : 'agy'))
       : ['serial'];
     const lanes: Partial<Record<Worker, Lane>> = { agy: { busySince: 0 }, codex: { busySince: 0 } };
     // Claude accounts may connect or drop out during a job, so their workers are always present
@@ -999,8 +999,18 @@ export function createQualificationJobs(deps: {
     let stopping = false;
     let wait = false;
 
+    // Many workers start or finish together, and claiming is synchronous. One claims at a time, with
+    // people's requests served in between, and every worker gets its turn.
+    let line = Promise.resolve();
+    const turn = () => (line = line.then(() => new Promise<void>((resolve) => { setImmediate(resolve); })));
     const run = async (worker: Worker, helper?: string): Promise<'none' | 'pause' | 'wait' | void> => {
       do {
+        if (parallel) {
+          await turn();
+          if (stopping || !db.open) return;
+          // The account may have reached its limit while this worker stood in line.
+          if (helper && (!claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
+        }
         const item = claim.immediate(job, worker);
         if (!item) return 'none';
         if (item === 'wait') return item;
@@ -1054,18 +1064,12 @@ export function createQualificationJobs(deps: {
       const timer = setTimeout(resume, ms).unref();
       resting.add(resume);
     });
-    // Many workers start or wake together, and claiming is synchronous. One claims at a time, with
-    // people's requests served in between.
-    let line = Promise.resolve();
-    const turn = () => (line = line.then(() => new Promise<void>((resolve) => { setImmediate(resolve); })));
     let others = workers.length;
     const work = async (worker: Worker) => {
       try {
         // A busy slot clears in seconds. In a shared job the other workers may run for days, so
         // this one waits here instead of sitting out until they finish.
-        for (;;) {
-          if (parallel) await turn();
-          if (stopping || !db.open || (await run(worker)) !== 'wait') return;
+        while ((await run(worker)) === 'wait') {
           if (!parallel) {
             wait = true;
             return;
@@ -1092,8 +1096,6 @@ export function createQualificationJobs(deps: {
           claudeTaken.add(slot);
           let step;
           try {
-            await turn();
-            if (stopping || !db.open) return;
             step = await run('claude', key);
           } finally {
             claudeTaken.delete(slot);
