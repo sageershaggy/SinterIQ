@@ -1,5 +1,5 @@
 import { bridgeRequest } from './agy-http';
-import { agyBridge, claudeBridge, claudeContainers, codexBridge, ownComputer, type BridgeRoute } from './funding';
+import { agyBridge, claudeBridge, claudeContainers, claudeHelper, codexBridge, ownComputer, type BridgeRoute } from './funding';
 
 /** The most jobs one bridge may run at once (JOB_SLOTS in services/agy-bridge). */
 export const maxBridgeSlots = 4;
@@ -47,10 +47,21 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
 export const maxContainerSlots = 12;
 const containerSlots = new Map<string, number>();
 const containerPeak = new Map<string, number>();
+const containerReturns = new Map<string, number>();
 
 /** Checks this Claude account takes at once: 0 while it is away, signed out or at its limit. */
 export function claudeSlots(key: string) {
-  return key === ownComputer ? (claudeBridge()?.workers ?? 0) : (containerSlots.get(key) ?? 0);
+  if (key === ownComputer) return claudeBridge()?.workers ?? 0;
+  // The operator may remove a container while a job runs.
+  return claudeHelper(key) ? (containerSlots.get(key) ?? 0) : 0;
+}
+/**
+ * Changes whenever the account comes back: a new connection of the owner's computer, or a container
+ * with room again after having none. Failures from before then say nothing about it.
+ */
+export function claudeConnection(key: string) {
+  const token = claudeHelper(key)?.token;
+  return token && token + ':' + (containerReturns.get(key) ?? 0);
 }
 /** All Claude accounts together, for sizing the analysis pool. */
 export function allClaudeSlots() {
@@ -69,6 +80,7 @@ export async function learnClaudeSlots(signal?: AbortSignal) {
     } catch {
       if (signal?.aborted) return;
     }
+    if (count && !containerSlots.get(key)) containerReturns.set(key, (containerReturns.get(key) ?? 0) + 1);
     containerSlots.set(key, count);
     containerPeak.set(key, Math.max(count, containerPeak.get(key) ?? 0));
   }));

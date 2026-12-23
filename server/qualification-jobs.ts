@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
-  agyBridge, claudeContainers, claudeHelper, codexBridge, maxClaudeWorkers, ownComputer, type BridgeRoute,
+  agyBridge, claudeContainers, codexBridge, maxClaudeWorkers, ownComputer, type BridgeRoute,
 } from './funding';
 import { canSwitchBridge } from './agy';
 import {
-  bridgeSlots, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
+  bridgeSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
 } from './bridge-slots';
 import { ProviderBusy } from './provider-retry';
 import {
@@ -291,8 +291,8 @@ export function createQualificationJobs(deps: {
   function recordOf(key: string) {
     let record = records.get(key);
     if (!record) records.set(key, (record = { failures: 0, until: 0, busySince: 0, token: '' }));
-    // Every connection of the owner's computer has its own token, so a new one starts clean.
-    const token = claudeHelper(key)?.token;
+    // An account that came back starts clean.
+    const token = claudeConnection(key);
     if (token && token !== record.token) Object.assign(record, { failures: 0, until: 0, busySince: 0, token });
     return record;
   }
@@ -901,10 +901,10 @@ export function createQualificationJobs(deps: {
     return { halted, cancel };
   }
 
-  /** Checks this job has on the bridges now. */
+  /** Checks this job has on the bridges and Claude accounts now. */
   const bridgeClaims = (jobId: number) =>
     count(`SELECT COUNT(*) n FROM qualification_job_items
-      WHERE worker NOT IN ('serial','claude') AND job_id=?`, jobId);
+      WHERE worker<>'serial' AND job_id=?`, jobId);
 
   function stopAfterClaims(job: JobRow, reason: string) {
     db.prepare("UPDATE qualification_jobs SET last_error=? WHERE project_id=? AND id=? AND last_error=''")
@@ -958,8 +958,11 @@ export function createQualificationJobs(deps: {
   async function advance(projectId: number): Promise<JobStep> {
     const job = runningJob(projectId);
     if (!job) return 'idle';
-    if (job.total > 1 && !claudeSlotsReady()) await learnClaudeSlots();
-    if (!db.open) return 'finished';
+    // Only a job that shares its work ever sets these, and only Claude can still help it.
+    if (job.codex_since && job.codex_unavailable && !claudeSlotsReady()) {
+      await learnClaudeSlots();
+      if (!db.open) return 'finished';
+    }
     const halt = haltReason(job) || qualificationStopReason(db, projectId);
     if (halt) {
       finish(job.id, 'STOPPED', halt);
@@ -973,6 +976,10 @@ export function createQualificationJobs(deps: {
     const parallel =
       job.total > 1 && agy && codex && agy.origin !== codex.origin &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
+    if (parallel && !claudeSlotsReady()) {
+      await learnClaudeSlots();
+      if (!db.open) return 'finished';
+    }
     // As many workers as a bridge can ever have slots. Those above its present count wait, so a
     // bridge that changes its count, or answers late, is used fully without a new job.
     const workers: Worker[] = parallel

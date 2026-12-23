@@ -507,6 +507,52 @@ test('a container that is always busy does not keep a job running for ever', asy
   assert.ok(f.calls.filter(([engine]) => engine === 'claude').length > 6, 'waited first');
 });
 
+test('a check on a container that then reports no room is kept', async (t) => {
+  const worker = workerDir(t);
+  let slots = 1;
+  containers(worker, await healthBridge(t, () => ({ slots })));
+  const f = await lane(t, 3, async (engine) => {
+    if (engine !== 'claude') throw new AiUnavailable('quota_exhausted');
+    slots = 0;
+    await learnClaudeSlots();
+    await pause(900);
+  });
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 1, failed: 0, skipped: 0 },
+    'longer than the grace period, still saved');
+});
+
+test('a container that comes back after many failures starts with a clean record', async (t) => {
+  const worker = workerDir(t);
+  let slots = 1, broken = true;
+  const origin = await healthBridge(t, () => ({ slots }));
+  containers(worker, origin);
+  const f = await lane(t, 3, (engine) => {
+    if (engine !== 'claude' || broken) throw new AiUnavailable('signed_out');
+  }, 4);
+  await finish(f);
+  assert.equal((f.status() as { status: string }).status, 'STOPPED');
+  broken = false;
+  slots = 0;
+  await learnClaudeSlots();
+  slots = 1;
+  await f.start();
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 3, failed: 0, skipped: 0 });
+  containers(worker);
+  assert.equal(claudeSlots(origin), 0, 'removed from the list');
+});
+
+test('a job that cannot use Claude does not ask the containers', async (t) => {
+  const worker = workerDir(t);
+  let asked = 0;
+  containers(worker, await healthBridge(t, () => ({ slots: ++asked && 0 })));
+  const f = await lane(t, 2, () => {});
+  f.db.prepare('UPDATE qualification_jobs SET total=1').run();
+  await f.qualificationJobs.drain(1);
+  assert.equal(asked, 0);
+});
+
 test('a signed-out or missing container gets no work, and only private addresses are used', async (t) => {
   const worker = workerDir(t);
   let slots = 0;
