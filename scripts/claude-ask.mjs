@@ -28,6 +28,10 @@ export const validJob = (job) => text(job.id) && /^[a-f0-9]{16}$/.test(job.id) &
   text(job.input?.manifest) && Array.isArray(job.input.parts) &&
   job.input.parts.every((part) => text(part?.name) && text(part.text));
 
+/** Company DNA goes into emails, and the smaller model stated things the pages did not show. */
+export const modelFor = (op, model) =>
+  op === 'dna' ? process.env.CLAUDE_DNA_MODEL || 'claude-sonnet-5-6' : model;
+
 export function ask(job, model) {
   return new Promise((resolve) => {
     if (limited()) return resolve({ error: 'quota_exhausted' });

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { ask, clearLimit, limited, log, running, totals, validJob } from '../../scripts/claude-ask.mjs';
+import { ask, modelFor, clearLimit, limited, log, running, totals, validJob } from '../../scripts/claude-ask.mjs';
 
 /*
  * One signed-in Claude Code account for IMT's bulk company checks. It speaks the same protocol as
@@ -159,7 +159,7 @@ const server = createServer((req, res) => {
     active++;
     // The app gave up on this company: stop asking.
     res.once('close', () => running.get(job.id)?.kill());
-    const answer = await ask(job, model).catch(() => ({ error: 'agy_failed' }));
+    const answer = await ask(job, modelFor(op, model)).catch(() => ({ error: 'agy_failed' }));
     active--;
     totals[answer.error ? 'failed' : 'ok']++;
     if (!answer.error) return send(res, 200, answer);

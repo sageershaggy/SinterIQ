@@ -587,3 +587,10 @@ test('the container server checks its token and offers nothing until Claude is s
   assert.deepEqual(await refused.json(), { error: 'signed_out' });
   assert.equal((await ask('/imt/run', { lease: 'a' })).status, 409);
 });
+
+test('Claude answers DNA with the stronger model and everything else with the set one', async () => {
+  // @ts-expect-error A plain JavaScript file without types.
+  const { modelFor } = await import('../scripts/claude-ask.mjs');
+  assert.equal(modelFor('dna', 'claude-haiku-5-5'), 'claude-sonnet-5-6');
+  assert.equal(modelFor('qualification', 'claude-haiku-5-5'), 'claude-haiku-5-5');
+});
