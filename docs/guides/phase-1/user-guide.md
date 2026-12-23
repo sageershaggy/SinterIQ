@@ -248,7 +248,7 @@ A Manager or BDA can open **Companies**, tick a row and choose **Delete selected
 1. Open **Today** in your project. Scan the stage strip and the **Interested companies today** band (`<n> of 3 · <m> this month`).
 2. Clear **No person yet**: click **Assign all `<n>`** and choose **Share evenly** (or assign individually) so no new company waits without a BDA.
 3. Check **Business development today** (`Emails`, `Calls`, `Checked`, `To check`, `Given to Sales`) and **Sales today** (`Calls made`, `To schedule`, `Booked`, `Offers`, `Won`). Click any person's name to drill straight into **Team activity** for today, or click any count to open the matching filtered list.
-4. Click **More → Overview** once a week to review **Not a fit this week** and click **Reopen** if a company should be checked again.
+4. Click **Reports and setup → Overview** once a week to review **Not a fit this week** and click **Reopen** if a company should be checked again.
 5. Check **Sales leads → New** (via the **N leads waiting** link on **Today**) to confirm no company waits past `Over 2 working hours`.
 6. Use **View as** at the **top right** whenever you want to inspect a BDA's or Sales person's queues without changing anything.
 
@@ -293,7 +293,7 @@ A Manager or BDA can open **Companies**, tick a row and choose **Delete selected
 
 1. Open **Settings** and scroll to **Qualification**.
 2. Set **Qualifying score** (1 to 100, default 60) and select **Save**. The threshold guides review. To disagree with an AI recommendation, add a reason.
-3. To review rejections, open **More → Overview** inside a project and check **Not a fit this week**.
+3. To review rejections, open **Reports and setup → Overview** inside a project and check **Not a fit this week**.
 4. Click **Reopen** on any row to move it back to **Assigned** (if it has an owner) or **New** (if unowned), or click **Reopen** directly in the company page header.
 
 #### 5. Manage Brands, DNA questions, and Working hours

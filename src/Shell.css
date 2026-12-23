@@ -118,39 +118,50 @@
   color: var(--rail-muted);
 }
 
-/* Collapsible "More" section at the end of the project list */
-.nav-more {
-  margin-top: 4px;
+/* Project pages in groups that open and close */
+.nav-group + .nav-group {
+  margin-top: 8px;
 }
 
-.nav-more-indicators {
-  margin-left: auto;
-  display: inline-flex;
+.app-shell .sidebar .nav-group-toggle {
+  display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.nav-more-indicators > svg {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: var(--r-control);
+  background: none;
   color: var(--rail-muted);
-  transition:
-    transform 0.16s ease,
-    color 120ms var(--ease-out);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.app-shell .sidebar .nav-group-toggle:hover {
+  color: var(--rail-ink);
+}
+
+.app-shell .sidebar .nav-group-toggle > svg {
+  flex: none;
+  margin-left: auto;
   transform: rotate(-90deg);
+  transition: transform 0.16s ease;
 }
 
-.nav-more-indicators > svg.is-open {
-  transform: rotate(0deg);
+.app-shell .sidebar .nav-group-toggle[aria-expanded='true'] > svg {
+  transform: none;
 }
 
-.nav-more-items {
+.nav-group-items {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: 2px;
-  padding-left: 12px;
 }
 
-.nav-more-items[hidden] {
+.nav-group-items[hidden] {
   display: none;
 }
 
@@ -192,12 +203,11 @@
   color: var(--rail-active-ink);
 }
 
-.app-shell .sidebar .nav-item:hover > svg,
-.app-shell .sidebar .nav-item:hover .nav-more-indicators > svg {
+.app-shell .sidebar .nav-item:hover > svg {
   color: var(--rail-active-ink);
 }
 
-.app-shell .sidebar .nav-item:focus-visible {
+.app-shell .sidebar :is(.nav-item, .nav-group-toggle):focus-visible {
   outline: 2px solid var(--rail-active-ink);
   outline-offset: -2px;
 }
@@ -213,8 +223,7 @@
   content: none;
 }
 
-.app-shell .sidebar .nav-item.active > svg,
-.app-shell .sidebar .nav-item.active .nav-more-indicators > svg {
+.app-shell .sidebar .nav-item.active > svg {
   color: var(--rail-active-ink);
 }
 
@@ -251,7 +260,7 @@
   flex-shrink: 0;
 }
 
-.app-shell .sidebar .nav-item .nav-status-dot {
+.app-shell .sidebar .nav-status-dot {
   margin-left: auto;
 }
 
@@ -440,7 +449,7 @@
 .global-search > svg {
   flex: none;
 }
-.app-shell .sidebar :is(.nav-item, .sidebar-brand-btn) {
+.app-shell .sidebar :is(.nav-item, .nav-group-toggle, .sidebar-brand-btn) {
   border-radius: 5px;
 }
 
@@ -469,6 +478,7 @@
     gap: 4px;
   }
   .nav-collapsed .sidebar .nav-item > span,
+  .nav-collapsed .nav-group-toggle > span,
   .nav-collapsed .sidebar-brand-btn .brand > div,
   .nav-collapsed .project-switcher-name,
   .nav-collapsed .sidebar-empty-project p {
@@ -478,8 +488,13 @@
     height: 1px;
     overflow: hidden;
   }
-  .nav-collapsed .nav-more-items {
+  .nav-collapsed .sidebar .nav-group-toggle {
+    justify-content: center;
+    min-height: 22px;
     padding: 0;
+  }
+  .nav-collapsed .sidebar .nav-group-toggle > svg {
+    margin: 0;
   }
   .nav-collapsed .sidebar-account,
   .nav-collapsed .sidebar-empty-project {

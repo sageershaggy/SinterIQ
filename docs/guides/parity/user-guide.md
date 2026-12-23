@@ -368,7 +368,7 @@ Helps Managers draft and review qualification rules with AI (**Training coach**)
 ### Where to find it
 
 - **Training coach:** **Project → Training** (expand **Training coach** below the rubric, or click **Draft rules from this document with AI** on an uploaded training document in the source library). Also linked as **Training coach** inside **Ask IMT**.
-- **Approved answers:** **More → Approved answers** in the left rail, and the **Approved answers** link inside **Ask IMT**.
+- **Approved answers:** **Checks and answers → Approved answers** in the left rail, and the **Approved answers** link inside **Ask IMT**.
 
 ### Step by step
 
@@ -376,7 +376,7 @@ Helps Managers draft and review qualification rules with AI (**Training coach**)
 2. Click **Review saved rules** to get feedback on your current criteria and exclusions, type a customer description or rule change and click **Propose draft rules**, or click **Draft rules from this document with AI** beside any uploaded training document.
 3. Review the proposed draft-rule **Confirm** card in **Ask IMT** (showing added or updated rules and any optional **Must have** display flags). Click **Confirm** to save the changes to your draft rubric.
 4. Notice the reminder on the card and in **Training**: **Must have** flags are for human review only and do not change fit-score weights. Saving a draft never publishes it — click **Publish** in **Training** separately when you are ready.
-5. Open **More → Approved answers** to manage the project's answer library. Search by question, brand, or tags, filter by **Status** (`Draft`, `Approved`, `Retired`), and click **New answer** (or **Edit** on a row) to enter a question, answer, brand, tags, and status.
+5. Open **Checks and answers → Approved answers** to manage the project's answer library. Search by question, brand, or tags, filter by **Status** (`Draft`, `Approved`, `Retired`), and click **New answer** (or **Edit** on a row) to enter a question, answer, brand, tags, and status.
 6. In **Ask IMT**, ask `"Find an approved answer about…"` — IMT matches only **Approved** answers from active brands in the current project and quotes them with `[Answer #id]` citations (any forged citation is rejected). Answers tied to an archived brand show `Brand archived · not quoted in chat`. **Training coach** responds only to explicit training or rubric requests so normal company and email questions stay on their own skills.
 
 ### What you cannot do
@@ -446,11 +446,11 @@ Automatically assigns new companies to the right person (or the person with the 
 
 ### Where to find it
 
-**More → Assignment rules** in the left rail (Manager only). Rules also run automatically in the background whenever an unassigned company arrives (manual add, inquiry, Chrome extension, CSV/XLSX import without "share evenly", online search, accepted signal, hosted campaign form, or website form).
+**Reports and setup → Assignment rules** in the left rail (Manager only). Rules also run automatically in the background whenever an unassigned company arrives (manual add, inquiry, Chrome extension, CSV/XLSX import without "share evenly", online search, accepted signal, hosted campaign form, or website form).
 
 ### Step by step
 
-1. Open **More → Assignment rules** inside your project.
+1. Open **Reports and setup → Assignment rules** inside your project.
 2. Create rules in priority order, matching any combination of country, industry, lane, channel, campaign, service fit, brand, or inquiry flag, and choose either a specific active BDA/Manager or an even-share group.
 3. Enable, disable, reorder, or edit rules as needed.
 4. Use the built-in test form to test a sample company against your rules and see which rule wins.
@@ -470,12 +470,12 @@ Finds companies that look like the same business (same website domain, same name
 
 ### Where to find it
 
-- **More → Duplicates** in the left rail.
+- **Reports and setup → Duplicates** in the left rail.
 - Cross-project `Also in <Project>` warnings also appear during **Companies → Add companies → Upload a database** (import preview) and inside Chrome extension capture.
 
 ### Step by step
 
-1. Open **More → Duplicates** inside your project to review possible duplicate pairs and their match reasons.
+1. Open **Reports and setup → Duplicates** inside your project to review possible duplicate pairs and their match reasons.
 2. Mark unrelated businesses as **Different companies** or postpone with **Decide later** (you can reveal postponed pairs again when needed).
 3. On a true duplicate pair, click **Same company — merge**, choose which company to keep (the older company by default), and pick field-by-field values (name, website, country, city, industry, employees, brand, and contact details).
 4. Confirm the merge. IMT moves contacts, emails, replies, calls, comments, company DNA, qualification history, stage history, hand-off, deals/opportunities, tasks, audits, and submissions onto the surviving company in one transaction (keeping the surviving company's current video and moving the other video to history), keeps all email suppressions intact, and logs the merge in **Audit history**.
@@ -494,13 +494,13 @@ Groups all incoming `They came to us` inquiries in one screen, alerts Managers i
 
 ### Where to find it
 
-- **More → Inquiries** in the left rail (groups inquiries into **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**).
+- **Find companies → Inquiries** in the left rail (groups inquiries into **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**).
 - **Contacted us again** badge on the **Companies** table and inside the company page header.
 - Top-bar **Notifications** bell and **Assistant → Start my day** Manager warnings.
 
 ### Step by step
 
-1. Open **More → Inquiries** to review incoming companies across **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**.
+1. Open **Find companies → Inquiries** to review incoming companies across **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**.
 2. Watch your **Notifications** bell and **Start my day** warnings for `Inquiry waiting over 4 working hours without action (<wait>).` (sent once per overdue inquiry to active Managers).
 3. When an existing company submits a hosted campaign form or website form again, IMT keeps the existing company details intact, adds the **Contacted us again** badge on **Companies** and the company header, and sends a bell alert (`Contacted us again via <Campaign>.`) to the Sales owner (if handed over), otherwise the assigned BDA/Manager, otherwise active Managers.
 4. Click any inquiry or alert to assign an owner, run a check, or follow up.
@@ -519,13 +519,13 @@ Lets your own website contact form send inquiries straight into IMT while record
 
 ### Where to find it
 
-- **Setup & snippets:** **More → Website forms** in the left rail (Manager only).
+- **Setup & snippets:** **Reports and setup → Website forms** in the left rail (Manager only).
 - **Hosted campaign forms:** `/c/:token` links copied from **Project → Campaigns** also capture UTM tags automatically.
 - **Saved UTM tags:** **Where it came from** panel on the company page (**UTM tags** list: `Source`, `Medium`, `Campaign`, `Content`, `Term`).
 
 ### Step by step
 
-1. Open **More → Website forms** to create a website form, set allowed website origins and a daily submission limit, and copy its ready-to-paste HTML snippet (which includes the hidden spam trap field and required consent checkbox).
+1. Open **Reports and setup → Website forms** to create a website form, set allowed website origins and a daily submission limit, and copy its ready-to-paste HTML snippet (which includes the hidden spam trap field and required consent checkbox).
 2. Use the overflow action menu on a form row to edit settings, copy the snippet again, **Rotate link** (invalidating the old public endpoint immediately), or delete the form.
 3. For hosted campaign forms, append UTM query parameters to the copied `/c/:token` link (for example `?utm_source=linkedin&utm_campaign=spring`).
 4. When a visitor submits either form, IMT creates a `New` company marked **They came to us** (or records a repeat submission if the company already exists) and displays any captured **UTM tags** inside the company's **Where it came from** panel.
@@ -544,11 +544,11 @@ Checks whether companies with higher fit scores actually turn into qualified lea
 
 ### Where to find it
 
-**More → Do our checks find good customers?** in the left rail (Manager only).
+**Checks and answers → Do our checks find good customers?** in the left rail (Manager only).
 
 ### Step by step
 
-1. Open **More → Do our checks find good customers?** inside your project.
+1. Open **Checks and answers → Do our checks find good customers?** inside your project.
 2. Review conversion tables across **Score band** (`0–49`, `50–59`, `60–79`, `80–100`), **Training version**, **Service**, **Source**, and **Month**.
 3. Companies checked fewer than 30 days ago appear separately under **Too new** so fresh checks do not distort mature conversion rates.
 4. Any group with fewer than 10 mature checked companies is flagged **Too few to tell**. Every percentage displays the raw `(count/checked)` figures behind it.
@@ -606,7 +606,7 @@ Shows an upfront token and dollar estimate before every bulk AI qualification ru
   - **Project → Training** (and the **Companies** requalification banner, Manager only): click **Requalify `<N>` leads**, **Requalify now**, or **Requalify every lead…** (**Requalify leads** dialog → **Requalify `<N>` leads**).
 - **Qualification limits:** **Workspace → Settings → Sales process → Qualification** (card **AI qualification limits**).
 - **Model prices:** **Workspace → Settings → AI → AI cost** (**Model prices** section — also linked as **Set model prices** in **Qualification** and **Model prices (Manager)** inside unpriced confirmation dialogs).
-- **System email and clearer email errors:** **Workspace → Settings → Email and outreach → System email** (sends bulk verification codes, invites, password resets, and Monday summaries; shows **Send test email** and `Last send failed:` alerts), **Settings → Workspace → Team** (where each teammate's account email is stored), and **More → Mailbox** / **Settings → Email and outreach → Mailboxes**.
+- **System email and clearer email errors:** **Workspace → Settings → Email and outreach → System email** (sends bulk verification codes, invites, password resets, and Monday summaries; shows **Send test email** and `Last send failed:` alerts), **Settings → Workspace → Team** (where each teammate's account email is stored), and **Outreach → Mailbox** / **Settings → Email and outreach → Mailboxes**.
 
 ### Step by step
 
@@ -926,13 +926,13 @@ Lets you rehearse calls privately against an AI prospect (**Practice a call**) a
 ### Where to find it
 
 - **Practice a call:** button inside **Ask IMT** when viewing a company page.
-- **Approved answers:** **More → Approved answers** in the left rail, and the **Approved answers** link inside **Ask IMT**.
+- **Approved answers:** **Checks and answers → Approved answers** in the left rail, and the **Approved answers** link inside **Ask IMT**.
 
 ### Step by step
 
 1. Open a company such as **Harbor Valley Dental**, open **Assistant → Ask IMT**, and click **Practice a call**.
 2. Practise your opener and objection handling. The AI uses only that company's website quotes and your current practice conversation. Your practice transcript stays private to your account.
-3. Open **More → Approved answers** to search questions, brands, or tags, or ask **Ask IMT** `"Find an approved answer about…"` to get an exact **Approved** answer from an active brand with an `[Answer #id]` citation.
+3. Open **Checks and answers → Approved answers** to search questions, brands, or tags, or ask **Ask IMT** `"Find an approved answer about…"` to get an exact **Approved** answer from an active brand with an `[Answer #id]` citation.
 
 ### What you cannot do
 
@@ -1001,7 +1001,7 @@ Runs automatically in the background whenever new unassigned companies arrive.
 
 ### What you cannot do
 
-- You cannot open **More → Assignment rules** or create, edit, test, preview, or apply rules (Manager only).
+- You cannot open **Reports and setup → Assignment rules** or create, edit, test, preview, or apply rules (Manager only).
 
 ## 16. Duplicate review and merge
 
@@ -1011,12 +1011,12 @@ Lets you check possible duplicate pairs in your assigned projects, see `Also in 
 
 ### Where to find it
 
-- **More → Duplicates** in the left rail.
+- **Reports and setup → Duplicates** in the left rail.
 - `Also in <Project>` warnings in **Upload a database** import preview and Chrome extension capture.
 
 ### Step by step
 
-1. Open **More → Duplicates** to review possible duplicate pairs in your project.
+1. Open **Reports and setup → Duplicates** to review possible duplicate pairs in your project.
 2. Mark unrelated companies as **Different companies** or postpone with **Decide later**.
 3. Ask a Manager when two records really are the same business and should be merged.
 
@@ -1033,12 +1033,12 @@ Gives you one **Inquiries** screen for incoming `They came to us` leads and noti
 
 ### Where to find it
 
-- **More → Inquiries** in the left rail.
+- **Find companies → Inquiries** in the left rail.
 - **Contacted us again** badge on **Companies** and the company header, plus top-bar **Notifications** bell.
 
 ### Step by step
 
-1. Open **More → Inquiries** to view incoming companies grouped under **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**.
+1. Open **Find companies → Inquiries** to view incoming companies grouped under **New**, **Waiting for a check**, **Overdue**, and **Contacted us again**.
 2. Watch for the **Contacted us again** badge and bell notifications (`Contacted us again via <Campaign>.`) on companies you own.
 3. Check and follow up on new inquiries within 4 working hours so they do not escalate to a Manager.
 
@@ -1054,17 +1054,17 @@ Captures incoming website and campaign form leads with UTM source tags and displ
 
 ### Where to find it
 
-- Incoming leads appear in **Companies** and **More → Inquiries** marked **They came to us**.
+- Incoming leads appear in **Companies** and **Find companies → Inquiries** marked **They came to us**.
 - Captured **UTM tags** (`Source`, `Medium`, `Campaign`, `Content`, `Term`) appear in each company's **Where it came from** panel.
 
 ### Step by step
 
-1. Review new **They came to us** companies in **More → Inquiries** or **Companies** as usual.
+1. Review new **They came to us** companies in **Find companies → Inquiries** or **Companies** as usual.
 2. Open the company's **Where it came from** panel to see which campaign or **UTM tags** brought them in, plus any repeat submissions.
 
 ### What you cannot do
 
-- You cannot open **More → Website forms** or create, edit, copy snippets for, rotate, or delete website forms (Manager only).
+- You cannot open **Reports and setup → Website forms** or create, edit, copy snippets for, rotate, or delete website forms (Manager only).
 
 ## 19. "Do our checks find good customers?" report
 
@@ -1515,7 +1515,7 @@ Top-bar **Notifications** bell and the **Contacted us again** badge on **Compani
 
 ### What you cannot do
 
-- You cannot open **More → Inquiries** or trigger escalation (`Sales cannot do this.`).
+- You cannot open **Find companies → Inquiries** or trigger escalation (`Sales cannot do this.`).
 - You do not receive the 4-hour overdue BDA inquiry escalation alerts (those go to Managers).
 
 ## 18. Website forms with UTM
@@ -1534,7 +1534,7 @@ Captured **UTM tags** appear in the **Where it came from** panel on the company 
 
 ### What you cannot do
 
-- You cannot open **More → Website forms** or create, edit, copy snippets for, rotate, or delete website forms (`Sales cannot do this.`).
+- You cannot open **Reports and setup → Website forms** or create, edit, copy snippets for, rotate, or delete website forms (`Sales cannot do this.`).
 
 ## 19. "Do our checks find good customers?" report
 
