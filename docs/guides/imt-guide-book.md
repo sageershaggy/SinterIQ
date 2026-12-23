@@ -147,7 +147,7 @@ Open **Workspace → Settings** to view settings in a left-hand menu of grouped 
   - **Your account:** **Password and sign-in**, **Appearance** (**Your view**: light/dark mode and spacing)
   - **Workspace:** **Company profile** (with **Open setup guide** outside **View as**), **Company theme**, **Projects**, **Team**, **Team guide book**
   - **Sales process:** **CRM fields and pipeline**, **Qualification**, **Contact rhythm**, **Company DNA**, **Lists**, **Working hours**, **Targets**, **Weekly audits**, **Alerts**
-  - **Email and outreach:** **Mailboxes**, **Brands**, **System email**, **Video replies**, **WhatsApp**, **Website status**
+  - **Email and outreach:** **Mailboxes**, **Brands**, **System email**, **Company videos**, **WhatsApp**, **Website status**
   - **AI:** **AI provider** (with **Models by task**), **Assistant**, **Assistant quality**, **AI service log**, **AI workers**, **Bulk import**, **AI cost**, **Jev**
   - **Lead sources:** **Google Places**, **Hybrid discovery**, **Upwork**, **Chrome extension**
   - **Integrations:** **Calendar**, **Slack**
@@ -313,6 +313,20 @@ As **Sales**, you work inside projects assigned to you. Your sidebar focuses on 
 5. If a prospect asks to reconnect later, set **Later** with a return date. On that date, the company returns to you automatically (or to **New** if the owner left).
 6. Open **Pipeline** to inspect **What moved since Monday** and **Forecast · Monthly revenue for this month and next** (`Likely` 70%, `Possible` 40%, `Long shot` 10%).
 7. You can also click **Add companies** on **Companies** to **Add an inquiry** or **Add one company**, and watch for **Contacted us again** bell alerts if one of your handed-over companies submits a form again.
+
+### Company intro videos
+
+Open the company's **Outreach** tab and find **Intro videos**. Managers and BDAs on the project can make and share videos once the company is **Qualified**. Before **Replied**, the company must also meet the minimum video score (80 by default). Sales can make and share videos after hand-off at **Replied** or later. **View as** is read-only.
+
+You'll need a service on the company's brand, a quoted fact from **Company DNA** and the project's **Sender details**. If facts are missing, click **Open Company DNA**. A Manager or the company's BDA can click **Run the DNA check** or **Run again**. Ask a Manager to set up the [sender details and video rules](#sender-details-and-video-rules).
+
+1. Pick one service and click **Write script**. IMT drafts five scenes.
+2. Read the **Angle** and each scene. Check the quotes with **View source**. Edit the wording, aim for 130 to 175 spoken words and click **Save changes**.
+3. Click **Approve and make video**. IMT plans the screens and makes the video. Allow about 4 minutes, plus any time spent **Waiting its turn**. When it says **Ready**, watch it through. Nothing has been sent.
+4. Click **Share by private link**, then **Copy**. Copy it now, as the link appears only once. Anyone with the link can watch. **Stop sharing** turns it off. **Make a new link** replaces it. Both stop the old link working, even in emails already sent.
+5. To email the video, leave sharing on and click **Use in email**. This replaces the current video reply. IMT must already have sent an introduction to the company's saved email address. Check the recipient and message, then click **Send the video**. Managers and BDAs can edit the email and must keep the link. Sales can send only the prepared reply unchanged.
+
+If you see **Failed**, read the message, correct the problem and click **Try again**. **Write again** replaces the script and video. On a ready video, **Edit script** lets you change the words and approve them again. To remove the ready video and its script, click **Delete** and confirm. All three actions stop sharing.
 
 ### Prepared video replies
 
@@ -485,6 +499,15 @@ Managers configure the workspace in **Settings**:
 - **Working hours, Targets, and CRM fields and pipeline:** Set workspace booking hours (**Working hours**), weekly activity targets (**Targets**), and **Monthly revenue targets** (**CRM fields and pipeline**).
 - **Alerts (`Settings → Sales process → Alerts`):** Configure **Real-time alert webhooks** per project for hand-offs waiting (>2 working hours), deals **Won** / **Lost**, and paused mailboxes. (**Booked call starting in 15 minutes** and **BDA callback due now** are always **Bell only**.) Use **Send test** to verify a webhook URL. Webhooks never send contact emails or phone numbers.
 - **DNA questions & Company refresh:** Manage workspace and per-project Company DNA questions (archived projects' questions are locked and hidden from editing).
+
+#### Sender details and video rules
+
+As a Manager, open **Settings → Email and outreach → Company videos** and choose the **Project**.
+
+1. Under **Sender details**, add one to three approved lines about your team. Keep each to 90 characters or fewer. Fill in **Person**, **Job title**, **Website** and **Email**. Include a short **Also line (optional)** for now. Leaving it blank can stop the video from being made.
+2. Check the **Reply line** and both meeting lines. IMT picks the meeting line by the company's country. Choose a PNG logo up to 1 MB and click **Save sender details**.
+3. Under **Video rules**, check **Active rules**. IMT uses the project's rules first, then the workspace rules, then its own. To change them, choose **This project** or **The workspace** under **Edit rules for**. Type your rules or click **Upload .md file**, then **Save as a new version**. In **Version history**, click **View** to read an older version or **Use this version** to bring it back.
+4. Under **Video hosts**, check **Minimum score before a reply**. If you change it, click **Save video settings**. This score applies across the workspace.
 
 #### AI service log (`Settings → AI → AI service log`, Manager only)
 
