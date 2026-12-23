@@ -16,13 +16,16 @@
   border: 1px solid transparent;
   border-radius: 999px;
   background: transparent;
-  /* Lighter than the action it explains; full strength when pointed at or focused. */
-  color: color-mix(in srgb, var(--muted) 72%, transparent);
+  /* Lighter than the action it explains, but still easy to see; full strength when pointed at. */
+  color: color-mix(in srgb, var(--muted) 86%, transparent);
   cursor: pointer;
   transition:
     background 120ms var(--ease-out),
     color 120ms var(--ease-out),
     border-color 120ms var(--ease-out);
+}
+.sidebar .ui-info-tip-btn {
+  color: var(--muted);
 }
 .ui-info-tip-btn:hover,
 .ui-info-tip-btn[aria-expanded='true'] {
