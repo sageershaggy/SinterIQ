@@ -173,20 +173,21 @@ export function CompanyProfile({
             }}
           />
         </RelatedContacts>
-        <CompanyDna
-          key={'dna:' + base}
-          onEditWebsite={onEditDetails}
-          onJumpCheck={onJumpCheck}
-          base={base}
-          lead={lead}
-          user={user}
-          readOnly={readOnly}
-          readOnlyTip={readOnlyTip}
-          refreshKey={refreshKey}
-          notify={notify}
-          onChanged={onChanged}
-        />
-
+        <div data-profile-section="dna">
+          <CompanyDna
+            key={'dna:' + base}
+            onEditWebsite={onEditDetails}
+            onJumpCheck={onJumpCheck}
+            base={base}
+            lead={lead}
+            user={user}
+            readOnly={readOnly}
+            readOnlyTip={readOnlyTip}
+            refreshKey={refreshKey}
+            notify={notify}
+            onChanged={onChanged}
+          />
+        </div>
         <div ref={checkPanelRef} data-profile-section="check">
           <CheckCompany
             projectId={project.id}

@@ -6,6 +6,7 @@ import { snapshotDatabase } from './snapshot';
 import { HttpError, positiveId } from './validation';
 import type { Project, User } from '../shared/types';
 import type { ProjectDeletionResult, ProjectDeletionSummary } from '../shared/project-deletion';
+import { companyMovies } from './intro-video-render';
 
 /**
  * Deleting a whole project, administrator-only.
@@ -406,6 +407,7 @@ export function installProjectDeletion(
       throw new HttpError(400, 'Type the project name exactly as shown to confirm the deletion.');
     assertIdle(project);
     const snapshotPath = snapshot(project);
+    const cleanup = companyMovies(db, project.id);
     let removed: Record<string, number>;
     try {
       removed = remove(project, req.user.name, snapshotPath);
@@ -422,6 +424,7 @@ export function installProjectDeletion(
           '.',
       );
     }
+    cleanup();
     const result: ProjectDeletionResult = {
       deleted: true,
       name: project.name,

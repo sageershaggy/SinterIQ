@@ -1,0 +1,32 @@
+name: imt-video
+services:
+  imt-video:
+    build:
+      context: ../..
+      dockerfile: deploy/video/Dockerfile
+    container_name: imt-video
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    mem_limit: 3g
+    memswap_limit: 3g
+    # Leaves half of the server for the app and the lead checks.
+    cpus: '2.0'
+    pids_limit: 512
+    read_only: true
+    # The narrator loads its speech library from a temporary copy. Only this small folder may run code.
+    tmpfs: ["/tmp:size=1500m,mode=1777", "/run/voice:size=16m,mode=1777,exec"]
+    shm_size: 512m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      VIDEO_TOKEN: ${VIDEO_TOKEN:?Set the token of the video service}
+    # An internal network: the app can reach this container, and it can reach nothing outside.
+    networks: [imt-video-prod]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8792/health',{headers:{Authorization:'Bearer '+process.env.VIDEO_TOKEN}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+networks:
+  imt-video-prod:
+    external: true

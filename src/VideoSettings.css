@@ -1,0 +1,49 @@
+.video-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.video-settings :is(label, fieldset, input, textarea, select, .button) {
+  min-width: 0;
+  max-width: 100%;
+}
+.video-settings .video-actions > label {
+  flex: 1 1 180px;
+  max-width: calc(100% - 36px);
+}
+.video-settings fieldset {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  margin: 0;
+}
+.sender-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.sender-logo {
+  width: min(100%, 140px);
+  max-height: 80px;
+  object-fit: contain;
+}
+.video-rule-text,
+.video-version-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-family: ui-monospace, monospace;
+}
+.video-settings .button {
+  white-space: normal;
+  line-height: 1.3;
+  padding-block: 8px;
+}
+.video-version {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.video-version > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}

@@ -3,21 +3,28 @@ import { useEffect, useState } from 'react';
 import { Video } from 'lucide-react';
 import type { CompanyVideoResponse, CompanyVideoRecord, VideoPrefill } from '../shared/video';
 import { api, date, json } from './api';
-import { ActionWithTip, Alert, Badge, Modal } from './ui';
+import { ActionWithTip, Alert, Badge, Modal, PageHelp } from './ui';
 import { useViewAs } from './ViewAs';
 import { CompanyBrand } from './CompanyBrand';
 import './CompanyDna.css';
 import { VideoEmailComposer } from './EmailComposer';
+import { IntroVideos } from './IntroVideos';
 import './CompanyVideo.css';
 
 export function CompanyVideo({
   base,
+  projectId,
+  leadId,
   refresh,
   isSales,
   notify,
   onChanged,
+  locked,
 }: {
+  locked?: boolean;
   base: string;
+  projectId: number;
+  leadId: number;
   refresh: number;
   isSales: boolean;
   notify: (text: string) => void;
@@ -26,20 +33,20 @@ export function CompanyVideo({
   const { readOnly } = useViewAs();
   const [data, setData] = useState<CompanyVideoResponse>();
   const [editor, setEditor] = useState<CompanyVideoRecord>();
-  const [url, setUrl] = useState('');
+  const [editedUrl, setUrl] = useState<string>();
   const [message, setMessage] = useState<VideoPrefill>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [revision, reload] = useState(0);
   const path = base + '/video';
   const video = data?.video;
+  const url = editedUrl ?? video?.video_url ?? '';
   useEffect(() => {
     let active = true;
     api<CompanyVideoResponse>(path)
       .then((value) => {
         if (active) {
           setData(value);
-          setUrl(value.video?.video_url ?? '');
         }
       })
       .catch((e) => {
@@ -67,14 +74,15 @@ export function CompanyVideo({
       body: json(payload ?? {}),
     });
     setData((prev) => prev && { ...prev, video: result.video });
-    setUrl(result.video.video_url);
+    setUrl(undefined);
     setEditor(payload ? undefined : result.video);
     if (payload) notify(kind === 'script' ? 'Video script saved.' : 'Video link saved.');
   }
   if (!data) return error ? <Alert>{error}</Alert> : null;
   const disabled = readOnly || busy || !data.eligible || video?.pending;
   const sent = video?.status === 'SENT';
-  return (
+  const intro = video && video.status !== 'SCRIPT' && !video.video_url;
+  const replyCard = (
     <section className="panel video-fields" aria-label="Company video">
       <div className="section-title">
         <h3>
@@ -82,6 +90,20 @@ export function CompanyVideo({
         </h3>
         {video && <Badge value={video.status} />}
       </div>
+      <PageHelp
+        compact
+        id="company:outreach:email"
+        entry={{
+          title: 'Company video',
+          short: 'Prepare a reply with a video you made elsewhere.',
+          what: 'IMT can draft a script and check a link from an allowed video host.',
+          how: [
+            'Draft and check the script.',
+            'Record the video and save its link.',
+            'Review the email before sending.',
+          ],
+        }}
+      />
       {data.reason ? (
         <p className="muted">{data.reason}</p>
       ) : video?.pending ? (
@@ -90,11 +112,20 @@ export function CompanyVideo({
         </Alert>
       ) : (
         <>
-          <p className="muted">Video is made outside IMT. Paste the link here.</p>
+          <p className="muted">
+            {intro
+              ? 'This reply uses an intro video.'
+              : 'For a video made outside IMT, paste the link here.'}
+          </p>
           {data.brand && !sent && <CompanyBrand base={base} brand={data.brand} />}
           <div className="video-actions">
-            {video && (
-              <TipButton tip="Open the script for this company video." type="button" className="button secondary" onClick={() => setEditor(video)}>
+            {video && !intro && (
+              <TipButton
+                tip="Open the script for this company video."
+                type="button"
+                className="button secondary"
+                onClick={() => setEditor(video)}
+              >
                 {sent ? 'View script' : 'Edit script'}
               </TipButton>
             )}
@@ -109,7 +140,7 @@ export function CompanyVideo({
               </button>
             </ActionWithTip>
           </div>
-          {video && !sent && (
+          {video && !sent && !intro && (
             <>
               <label>
                 Video link
@@ -159,10 +190,16 @@ export function CompanyVideo({
           )}
           {video?.sent_at && (
             <p>
-              Sent {date(video.sent_at)} ·{' '}
-              <a href={video.video_url} target="_blank" rel="noopener noreferrer">
-                Open video
-              </a>
+              Sent {date(video.sent_at)}
+              {video.video_url && (
+                <>
+                  {' '}
+                  ·{' '}
+                  <a href={video.video_url} target="_blank" rel="noopener noreferrer">
+                    Open video
+                  </a>
+                </>
+              )}
             </p>
           )}
         </>
@@ -263,9 +300,30 @@ export function CompanyVideo({
       )}
     </section>
   );
+
+  return (
+    <>
+      {data.can_manage && (
+        <IntroVideos
+          base={base}
+          projectId={projectId}
+          leadId={leadId}
+          refresh={refresh}
+          notify={notify}
+          onUse={async (draft) => {
+            setEditor(undefined);
+            setUrl(undefined);
+            reload((n) => n + 1);
+            setMessage(draft);
+          }}
+        />
+      )}
+      {!locked && replyCard}
+    </>
+  );
 }
 
-export function VideoSettings({ notify }: { notify: (text: string) => void }) {
+export function VideoHostSettings({ notify }: { notify: (text: string) => void }) {
   const { readOnly } = useViewAs();
   const [text, setText] = useState('');
   const [score, setScore] = useState('');
@@ -291,6 +349,20 @@ export function VideoSettings({ notify }: { notify: (text: string) => void }) {
           Video hosts
         </h2>
       </div>
+      <PageHelp
+        compact
+        id="settings:outreach"
+        entry={{
+          title: 'Video hosts',
+          short: 'Choose which outside video links the team can use.',
+          what: 'The score sets when the team can prepare videos before a company replies.',
+          how: [
+            'List allowed domains, one per line.',
+            'Choose a minimum score.',
+            'Save these settings for the workspace.',
+          ],
+        }}
+      />
       <form
         className="video-fields"
         onSubmit={async (e) => {

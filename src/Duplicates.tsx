@@ -201,6 +201,12 @@ export function Duplicates({
           <div className="dup-moves-box">
             <h4>What moves from {preview.drop.name}</h4>
             <ul>
+              {preview.deleted_intro_services.map(service => (
+                <li key={service}>
+                  {service} — {preview.keep.name} keeps its intro video. The other video will be
+                  deleted, its links will stop working and any current reply using it will be retired.
+                </li>
+              ))}
               {preview.supersede_drop_video && (
                 <li>
                   The surviving company's video stays current. The other video moves to its history.

@@ -35,6 +35,7 @@ import { installAuditSchema } from './audit-schema';
 import { installCompanyImageSchema } from './company-image-schema';
 import { installEmailSchema } from './email-schema';
 import { installVideoSchema } from './video-schema';
+import { installIntroVideoSchema } from './intro-video-schema';
 import { installContactOutreachSchema } from './contact-outreach-schema';
 import { installFunnelTrackingSchema } from './funnel-tracking-schema';
 import { installQualificationJobSchema } from './qualification-job-schema';
@@ -271,6 +272,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   installServiceFitSchema(db);
   installRuleSuggestionsSchema(db);
   installBrandSchema(db);
+  installIntroVideoSchema(db);
   installMailboxesSchema(db);
   installInboxSchema(db);
   installListDataSchema(db);

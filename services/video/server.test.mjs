@@ -1,0 +1,266 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const token = 't'.repeat(40),
+  port = 18792;
+const png = 'data:image/png;base64,AAAA';
+const job = () => ({
+  script: {
+    scenes: Array.from({ length: 5 }, (_, i) => ({
+      name: 'Scene ' + i,
+      sentences: ['One.', 'Two.'],
+    })),
+  },
+  storyboard: { drawings: {}, scenes: [1, 2, 3, 4, 5] },
+  look: { ink: '#000000', accent: '#ffcc00', on_accent: '#000000', paper: '#ffffff' },
+  company: { name: 'Sample Clinic' },
+  sender: {
+    brand: 'Alderwing Works',
+    logo: png,
+    facts: ['A fact'],
+    meeting: 'm',
+    reply: 'r',
+    person: 'p',
+    website: 'w',
+    email: 'e',
+    also: 'a',
+  },
+});
+test('refuses a job that is not safe before it starts any work', async (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'video-test-'));
+  const p = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], {
+    env: {
+      ...process.env,
+      VIDEO_TOKEN: token,
+      PORT: port,
+      HOST: '127.0.0.1',
+      WORK_DIR: path.join(directory, 'work'),
+      PYTHON: 'no-such-program',
+    },
+    stdio: 'ignore',
+  });
+  t.after(async () => {
+    await stop(p);
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const send = (b, key = token) =>
+    fetch(`http://127.0.0.1:${port}/check`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + key },
+      body: JSON.stringify(b),
+    });
+  for (let i = 0; i < 50; i++) {
+    try {
+      await send({});
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  assert.equal((await send(job(), 'wrong')).status, 401);
+  const refused = async (change) => {
+    const b = job();
+    change(b);
+    const r = await send(b);
+    assert.equal(r.status, 400);
+    return (await r.json()).error;
+  };
+  for (const svg of [
+    '<svg viewBox="0 0 9 9"><script>alert(1)</script></svg>',
+    '<svg viewBox="0 0 9 9" onload="alert(1)"><path d="M0 0"/></svg>',
+    '<svg viewBox="0 0 9 9"><foreignObject><iframe src="file:///etc/passwd"/></foreignObject></svg>',
+    '<svg viewBox="0 0 9 9"><image href="file:///etc/passwd"/></svg>',
+    '<svg viewBox="0 0 9 9"><rect fill="url(http://example.com/a)"/></svg>',
+  ])
+    assert.match(await refused((b) => (b.storyboard.drawings.a = svg)), /plain shapes/);
+  assert.match(await refused((b) => (b.script.say = { a: 'x'.repeat(61) })), /pronunciations/);
+  assert.match(
+    await refused(
+      (b) =>
+        (b.script.say = Object.fromEntries(Array.from({ length: 21 }, (_, i) => ['w' + i, 'x']))),
+    ),
+    /pronunciations/,
+  );
+  assert.match(await refused((b) => (b.script.say = ['a'])), /pronunciations/);
+  // A clean job gets past the checks and stops at the missing voice program.
+  const good = job();
+  good.storyboard.drawings.a =
+    '<svg viewBox="0 0 9 9"><rect x="0" y="0" width="9" height="9" fill="#ccc"/></svg>';
+  good.script.say = { Shahmin: 'Shah-meen' };
+  good.sender.also = '';
+  good.sender.facts = ['x'.repeat(90)];
+  good.sender.person = 'x'.repeat(160);
+  await refused((b) => (b.sender.facts = ['x'.repeat(91)]));
+  await refused((b) => (b.sender.person = 'x'.repeat(161)));
+  await refused((b) => (b.company.name = 'x'.repeat(121)));
+  await refused((b) => (b.script.scenes[0].sentences[0] = 'x'.repeat(301)));
+  assert.equal((await send(good)).status, 500);
+});
+
+import { once } from 'node:events';
+import { voiceCache } from './voice-cache.mjs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+test('cached voice expires 15 minutes after last use', async (t) => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'voice-test-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const voices = voiceCache(folder);
+  writeFileSync(path.join(folder, 'voice.wav'), 'audio');
+  await voices.use('first');
+  voices.idle();
+  t.mock.timers.tick(14 * 60000);
+  await voices.use('first');
+  voices.idle();
+  t.mock.timers.tick(14 * 60000);
+  assert.equal(existsSync(folder), true);
+  t.mock.timers.tick(60000);
+  await voices.use('first');
+  assert.equal(existsSync(folder), false);
+});
+
+async function stop(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const closed = once(child, 'close');
+  child.kill();
+  await closed;
+}
+
+test('a successful render removes the script, timings and audio kept after check', async (t) => {
+  // Run a disposable copy with local stand-ins for both child programs.
+  const dir = mkdtempSync(path.join(tmpdir(), 'video-render-'));
+  const service = path.join(dir, 'services', 'video'),
+    work = path.join(dir, 'work');
+  mkdirSync(service, { recursive: true });
+  mkdirSync(path.join(dir, 'shared'));
+  for (const file of [
+    'server.mjs',
+    'voice-cache.mjs',
+    '../../shared/drawing.ts',
+    '../../shared/intro-video-limits.ts',
+  ])
+    copyFileSync(path.join(import.meta.dirname, file), path.join(service, file));
+  writeFileSync(
+    path.join(service, 'narrate.py'),
+    `
+    const fs=require('node:fs'), folder=process.argv[2];
+    fs.writeFileSync(folder+'/timing.json', '{"length":75}');
+    fs.writeFileSync(folder+'/voice.wav','sample');
+  `,
+  );
+  writeFileSync(
+    path.join(service, 'shoot.cjs'),
+    `
+    require('node:fs').writeFileSync(process.argv[2]+'/video.mp4','film');
+    console.log('{"problems":[]}');
+  `,
+  );
+  const host = '127.0.0.1',
+    url = 'http://' + host + ':' + (port + 1);
+  const child = spawn(process.execPath, [path.join(service, 'server.mjs')], {
+    env: {
+      ...process.env,
+      PYTHON: process.execPath,
+      VIDEO_TOKEN: token,
+      PORT: port + 1,
+      HOST: host,
+      WORK_DIR: work,
+    },
+    stdio: 'ignore',
+  });
+  t.after(async () => {
+    await stop(child);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const headers = { authorization: 'Bearer ' + token };
+  async function waitUntilFree() {
+    for (let i = 0; i < 100; i++) {
+      try {
+        const health = await (await fetch(url + '/health', { headers })).json();
+        if (health.healthy && !health.busy) return;
+      } catch {
+        /* server is starting */
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail('Test service unavailable');
+  }
+  const send = async (route) =>
+    fetch(url + route, { method: 'POST', headers, body: JSON.stringify(job()) });
+  await waitUntilFree();
+  assert.equal((await send('/check')).status, 200);
+  await waitUntilFree();
+  const voices = path.join(work, 'voices');
+  assert.equal(readdirSync(voices).length, 1);
+  assert.equal(await (await send('/render')).text(), 'film');
+  await waitUntilFree();
+  assert.deepEqual(readdirSync(work), []);
+});
+
+test('page fits approved brand text, omits blank Also and rejects inherited drawings without a browser', async () => {
+  const nodes = {};
+  function element(tag) {
+    return {
+      tag,
+      children: [],
+      style: {},
+      classList: { add() {} },
+      append(...items) {
+        this.children.push(...items);
+        this.lastChild = this.children.at(-1);
+      },
+    };
+  }
+  const document = {
+    fonts: [],
+    images: [],
+    createElement: element,
+    getElementById(id) {
+      return (nodes[id] ??= {
+        ...element(id),
+        firstChild: {},
+        offsetLeft: id === 'corner' ? 1600 : 60,
+        scrollWidth: 3000,
+      });
+    },
+  };
+  const sender = { ...job().sender, also: '' };
+  const context = {
+    document,
+    VIDEO: {
+      timing: {
+        length: 60,
+        scenes: [
+          {
+            start: 0,
+            lines: [
+              { start: 0, end: 2, text: 'One.' },
+              { start: 2, end: 60, text: 'Two.' },
+            ],
+          },
+        ],
+      },
+      storyboard: { drawings: {}, scenes: [{ kind: 'call', items: [] }] },
+      sender,
+    },
+  };
+  context.window = context;
+  const source = readFileSync(new URL('page/engine.js', import.meta.url), 'utf8');
+  runInNewContext(source, context);
+  await context.ready();
+  assert.equal(nodes.label.textContent, 'Alderwing Works concept demo · Sample data');
+  assert.match(nodes.label.style.transform, /scale\(0\./);
+  assert.match(
+    readFileSync(new URL('page/style.css', import.meta.url), 'utf8'),
+    /#label\{[^}]*white-space:\s*nowrap/,
+  );
+  assert.equal(nodes.stage.children[0].children[2].children.length, 3);
+  assert.equal(context.drawing('constructor'), null);
+  context.VIDEO.storyboard.drawings.bad = 1;
+  assert.equal(context.drawing('bad'), null);
+});

@@ -1214,6 +1214,16 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'POST /leads/:leadId/video/script',
       'PUT /leads/:leadId/video/script',
       'PUT /leads/:leadId/video/link',
+      // Each one also checks that the company was given to Sales.
+      'GET /leads/:leadId/intro-videos',
+      'POST /leads/:leadId/intro-videos',
+      'PUT /leads/:leadId/intro-videos/:id/script',
+      'POST /leads/:leadId/intro-videos/:id/approve',
+      'POST /leads/:leadId/intro-videos/:id/retry',
+      'DELETE /leads/:leadId/intro-videos/:id',
+      'GET /leads/:leadId/intro-videos/:id/file',
+      'PUT /leads/:leadId/intro-videos/:id/share',
+      'POST /leads/:leadId/intro-videos/:id/use',
       // Keep plain /email in the denied set. Only a specific video reply may pass.
       'GET /leads/:leadId/incoming',
       'GET /leads/:leadId/handoff',

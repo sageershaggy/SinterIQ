@@ -64,6 +64,11 @@ test('the administrator setting lets website checks support a criterion without 
       if (system.includes('candidate official website domains')) return { domains: [] };
       assert.match(system, /Evaluate this lead/);
       evaluated = (input as { evidence: Evidence[] }).evidence;
+      assert.match(system, /any ONE listed example meets it/);
+      assert.equal(
+        system.includes('a site_health finding is direct evidence of the matching example'),
+        evaluated.some(({ kind }) => kind === 'site_health'),
+      );
       const source_ids = [evaluated.find(({ kind }) => kind === 'site_health')?.id ?? 'E1'];
       return {
         decision: 'QUALIFIED',

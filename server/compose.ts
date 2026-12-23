@@ -9,6 +9,7 @@ import { endGeneration, recipientDetails, recordGeneration } from './draft-revie
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
+import { installIntroVideos } from './intro-videos';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { now, type DB, type Secrets } from './database';
@@ -318,6 +319,7 @@ export function installCompose(
     getLead: (db: DB, project: Project, id: number) => Lead;
     outreach: ReturnType<typeof createOutreach>;
     videoAudit: VideoAudit;
+    origin: string;
     funnels: ReturnType<typeof createFunnels>;
     generate: Generate;
     clock?: () => number;
@@ -337,6 +339,7 @@ export function installCompose(
   const mailLimit = perUser(60, 'Email send limit reached. Please retry in 15 minutes.');
   const aiLimit = perUser(30, 'AI suggestion limit reached. Please retry in 15 minutes.');
   installVideo(app, options, aiLimit);
+  const introVideos = installIntroVideos(app, options, aiLimit, options.origin);
   const scope = (projectId: unknown, leadId: unknown, user: User) => {
     const project = getProject(db, positiveId(projectId), user);
     return { project, lead: getLead(db, project, positiveId(leadId)) };
@@ -1388,4 +1391,5 @@ export function installCompose(
       },
     });
   });
+  return introVideos;
 }

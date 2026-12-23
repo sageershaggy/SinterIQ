@@ -5,6 +5,8 @@ export interface CompanyVideoRecord {
   status: 'SCRIPT' | 'READY' | 'SENT';
   script: { at: string; text: string }[];
   script_source: 'AI' | 'PERSON' | 'TEMPLATE';
+  /** Null for legacy videos, zero for the built-in rules. */
+  rules_version: number | null;
   video_url: string;
   video_host: string;
   updated_at: string;
@@ -15,6 +17,7 @@ export interface CompanyVideoRecord {
 export interface CompanyVideoResponse {
   video: CompanyVideoRecord | null;
   eligible: boolean;
+  can_manage?: boolean;
   reason: string;
   hosts: string[];
   /** The company's own look, for whoever makes the video. */

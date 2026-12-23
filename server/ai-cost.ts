@@ -156,6 +156,18 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
       return false;
     });
   }
+  // SQLite cannot extend a CHECK constraint in place. Keep the existing columns
+  // (including funding and trace IDs) and rebuild the indexes below.
+  const previous = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_usage_events'").pluck().get() as string | undefined;
+  if (previous && !previous.includes("'intro_video_script'")) {
+    db.transaction(() => {
+      const expanded = previous.replace("'video_script'", "'video_script','intro_video_script','intro_video_storyboard'");
+      if (expanded === previous) throw new Error('Unrecognized AI usage schema.');
+      db.exec('ALTER TABLE ai_usage_events RENAME TO prior_ai_usage_events');
+      db.exec(expanded);
+      db.exec('INSERT INTO ai_usage_events SELECT * FROM prior_ai_usage_events; DROP TABLE prior_ai_usage_events');
+    })();
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS ai_usage_events (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -168,6 +180,8 @@ export function installAiCostSchema(db: DB, secrets?: Secrets) {
         'training_analysis',
         'dna',
         'video_script',
+        'intro_video_script',
+        'intro_video_storyboard',
         'company_image',
         'video',
         'other'

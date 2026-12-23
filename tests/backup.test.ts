@@ -259,3 +259,33 @@ test('a scheduler sees a non-zero exit for an unusable command line, and nothing
     fs.rmSync(live, { recursive: true, force: true });
   }
 });
+
+test('backup copies only snapshot movies and still saves the database when one is missing', async (t) => {
+  const live = temporary('movie-source-');
+  const dest = temporary('movie-backup-');
+  const db = liveWorkspace(live);
+  t.after(() => {
+    db.close();
+    for (const dir of [live, dest]) fs.rmSync(dir, { recursive: true, force: true });
+  });
+  db.exec(
+    "CREATE TABLE intro_videos(file TEXT); INSERT INTO intro_videos VALUES('4-8.mp4'),(NULL)",
+  );
+  const movies = path.join(live, 'intro-videos');
+  fs.mkdirSync(movies);
+  for (const name of ['4-8.mp4', '4-7.mp4', '5-9.mp4.tmp'])
+    fs.writeFileSync(path.join(movies, name), name);
+  const result = await backup(dest, live);
+  assert.equal(result.code, 0, result.stderr);
+  const saved = path.join(dest, setsIn(dest)[0], 'intro-videos');
+  assert.deepEqual(fs.readdirSync(saved), ['4-8.mp4']);
+  assert.equal(fs.readFileSync(path.join(saved, '4-8.mp4'), 'utf8'), '4-8.mp4');
+  db.exec("INSERT INTO intro_videos VALUES('8-2.mp4')");
+  const next = path.join(dest, 'next');
+  const partial = await backup(next, live);
+  assert.equal(partial.code, 0, partial.stderr);
+  assert.match(partial.stderr, /missing video file 8-2\.mp4/);
+  const set = path.join(next, setsIn(next)[0]);
+  assert.ok(fs.existsSync(path.join(set, 'innovista.db')));
+  assert.deepEqual(fs.readdirSync(path.join(set, 'intro-videos')), ['4-8.mp4']);
+});

@@ -62,12 +62,39 @@ function copyDatabase(source: string, target: string) {
   }
 }
 
-function verifyCopy(copy: string) {
+function copyMovies(snapshot: Database.Database, dataDir: string, setDir: string) {
+  if (
+    !snapshot
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='intro_videos'")
+      .get()
+  )
+    return;
+  const dest = path.join(setDir, 'intro-videos');
+  for (const file of snapshot
+    .prepare('SELECT DISTINCT file FROM intro_videos WHERE file IS NOT NULL')
+    .pluck()
+    .iterate() as Iterable<string>) {
+    if (!/^\d+-\d+\.mp4$/.test(file)) fail('Invalid video file name in the snapshot.');
+    const source = path.join(dataDir, 'intro-videos', file);
+    // One lost video must not cost the database its backup. A restore marks the video as failed.
+    if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) {
+      console.warn('Warning: missing video file ' + file + ', so this backup does not hold it.');
+      continue;
+    }
+    fs.mkdirSync(dest, { mode: 0o700, recursive: true });
+    const target = path.join(dest, file);
+    fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(target, 0o600);
+  }
+}
+
+function verifyCopy(copy: string, dataDir: string, setDir: string) {
   const verify = new Database(copy, { readonly: true, fileMustExist: true });
   let report: string;
   try {
     const rows = verify.pragma('integrity_check') as { integrity_check: string }[];
     report = rows.map((row) => row.integrity_check).join('; ');
+    if (report === 'ok') copyMovies(verify, dataDir, setDir);
   } finally {
     verify.close();
   }
@@ -96,7 +123,7 @@ function run() {
 
   const copy = path.join(setDir, 'innovista.db');
   copyDatabase(source, copy);
-  verifyCopy(copy);
+  verifyCopy(copy, dataDir, setDir);
 
   const keyFile = path.join(dataDir, KEY_FILENAME);
   const keyCopied = fs.existsSync(keyFile);

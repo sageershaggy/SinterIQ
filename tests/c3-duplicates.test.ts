@@ -1463,3 +1463,37 @@ test('delta: an upgraded workspace reserves each historical reference independen
     }
   }
 });
+
+test('merge moves intro files and replies, previewing and retiring only same-service conflicts', async t => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const {db, proj1:p} = fx;
+  const folder = path.join(path.dirname(db.name),'intro-videos');
+  fs.mkdirSync(folder, {recursive:true});
+  const add = db.prepare(`INSERT INTO intro_videos(project_id,lead_id,brand_id,service,state,facts_json,file,created_by,created_at,updated_at)
+    VALUES(?,?,(SELECT min(id) FROM brands),?,'READY','[]',?,1,'now','now')`);
+  const base = '/projects/'+p+'/duplicates/merge';
+  for (const conflict of [false,true]) {
+    const keep = fx.insertRawLead(p,{name:'Larkspur Works'});
+    const drop = fx.insertRawLead(p,{name:'Larkspur Pumps'});
+    const file = drop+'-2.mp4';
+    fs.writeFileSync(path.join(folder,file),'film');
+    const id = add.run(p,drop,'Repairs',file).lastInsertRowid;
+    db.prepare(`INSERT INTO lead_videos(project_id,lead_id,video_url,created_by,created_at,updated_at)
+      VALUES(?,?,?,'QA','now','now')`).run(p,drop,'intro:'+id+':1');
+    const preview = async () => (await fx.admin.call('get',base+'-preview?keep_id='+keep+'&drop_id='+drop).expect(200)).body;
+    const merge = (version:string) => fx.admin.call('post',base,{keep_id:keep,drop_id:drop,field_choices:{},confirm:true,preview_version:version});
+    const first = await preview();
+    if (conflict) {
+      add.run(p,keep,'repairs',keep+'-1.mp4');
+      await merge(first.preview_version).expect(409);
+      assert.ok(fs.existsSync(path.join(folder,file)));
+    }
+    const current = await preview();
+    assert.deepEqual(current.deleted_intro_services,conflict?['Repairs']:[]);
+    await merge(current.preview_version).expect(200);
+    assert.equal(db.prepare('SELECT file FROM intro_videos WHERE project_id=? AND lead_id=?').pluck().get(p,keep),conflict?keep+'-1.mp4':file);
+    assert.equal(Boolean(db.prepare('SELECT superseded_at FROM lead_videos WHERE project_id=? AND lead_id=?').pluck().get(p,keep)),conflict);
+    assert.equal(fs.existsSync(path.join(folder,file)),!conflict);
+  }
+});

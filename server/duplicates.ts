@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { discardMovie } from './intro-video-render';
 import { mergeCompanyBrands } from './company-brand-store';
 import type { Express } from 'express';
 import { z } from 'zod';
@@ -794,8 +796,17 @@ function checkMergeConflicts(db: DB, project: number, keep: RawLeadRow, drop: Ra
     .get(...ids);
 }
 
-function previewVersion(keep: RawLeadRow, drop: RawLeadRow) {
-  return JSON.stringify([keep, drop].map((row) => [row.id, row.created_at, row.revision]));
+function introConflicts(db: DB, project: number, keep: number, drop: number) {
+  return db.prepare(`SELECT d.id,d.service,d.file,d.revision FROM intro_videos d
+    JOIN intro_videos k ON k.project_id=d.project_id AND k.lead_id=? AND k.service=d.service
+    WHERE d.project_id=? AND d.lead_id=? ORDER BY d.id`).all(keep, project, drop) as
+    { id: number; service: string; file: string | null; revision: number }[];
+}
+
+function previewVersion(db: DB, keep: RawLeadRow, drop: RawLeadRow) {
+  const companies = [keep, drop].map(row => [row.id, row.created_at, row.revision]);
+  const videos = introConflicts(db, keep.project_id, keep.id, drop.id);
+  return createHash('sha256').update(JSON.stringify([companies, videos])).digest('hex');
 }
 
 export function buildMergePreview(
@@ -818,7 +829,8 @@ export function buildMergePreview(
   const dropSummary = summarizeLead(drop, crossProject);
 
   return {
-    preview_version: previewVersion(keep, drop),
+    preview_version: previewVersion(db, keep, drop),
+    deleted_intro_services: introConflicts(db, projectId, keep.id, drop.id).map(v => v.service),
     supersede_drop_video: checkMergeConflicts(db, projectId, keep, drop),
     keep: keepSummary,
     drop: dropSummary,
@@ -848,6 +860,7 @@ export function executeMerge(
     throw new HttpError(400, 'Choose two different companies to merge.');
   }
 
+  const deletedFiles: (string | null)[] = [];
   const runMerge = db.transaction(() => {
     const keep = loadSingleLead(db, project.id, input.keepId);
     const drop = loadSingleLead(db, project.id, input.dropId);
@@ -855,7 +868,7 @@ export function executeMerge(
       throw new HttpError(404, 'Both companies must belong to this project.');
     }
 
-    if (input.previewVersion !== undefined && input.previewVersion !== previewVersion(keep, drop))
+    if (input.previewVersion !== undefined && input.previewVersion !== previewVersion(db, keep, drop))
       throw new HttpError(409, 'A company changed. Preview the merge again.');
 
     // Refuse if either company currently has an email in flight or a running DNA refresh.
@@ -889,6 +902,22 @@ export function executeMerge(
       db.prepare('UPDATE lead_videos SET superseded_at=? WHERE project_id=? AND lead_id=? AND superseded_at IS NULL')
         .run(stamp, project.id, drop.id);
     }
+
+    for (const video of introConflicts(db, project.id, keep.id, drop.id)) {
+      db.prepare(`UPDATE lead_videos SET superseded_at=? WHERE project_id=? AND lead_id IN (?,?)
+        AND superseded_at IS NULL AND video_url GLOB ?`)
+        .run(stamp, project.id, keep.id, drop.id, 'intro:' + video.id + ':*');
+      db.prepare('DELETE FROM intro_videos WHERE project_id=? AND lead_id=? AND id=?')
+        .run(project.id, drop.id, video.id);
+      deletedFiles.push(video.file);
+    }
+    // In-flight work is scoped to the old company and cannot finish under the new one.
+    const interrupted = 'The companies merged. Check the script and try again.';
+    db.prepare(`UPDATE intro_videos SET state='FAILED', error=?, problems_json=?, revision=revision+1,
+      updated_at=? WHERE project_id=? AND lead_id=? AND state IN ('WRITING','PLANNING','RENDERING')`)
+      .run(interrupted, JSON.stringify([interrupted]), stamp, project.id, drop.id);
+    db.prepare('UPDATE intro_videos SET lead_id=? WHERE project_id=? AND lead_id=?')
+      .run(keep.id, project.id, drop.id);
 
     // Compute final merged scalar field values.
     const pick = (field: MergeableField): string | number | null => {
@@ -1714,7 +1743,9 @@ export function executeMerge(
     };
   });
 
-  return runMerge.immediate();
+  const result = runMerge.immediate();
+  for (const file of deletedFiles) discardMovie(db, file);
+  return result;
 }
 
 export function installDuplicates(
