@@ -92,7 +92,7 @@ export function AccountMenu({
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
           if (activeEl?.getAttribute('role') !== 'menuitemradio') return;
           const radios = [
-            ...(root.current?.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not(:disabled)') ??
+            ...((activeEl.closest('[role="group"]') ?? root.current)?.querySelectorAll<HTMLElement>('[role="menuitemradio"]:not(:disabled)') ??
               []),
           ];
           const rIdx = radios.indexOf(activeEl);

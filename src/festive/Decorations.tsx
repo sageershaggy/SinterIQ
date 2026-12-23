@@ -32,9 +32,12 @@ function SnowmanButton({ snowman }: Pick<Winter, 'snowman'>) {
 function Sky({ account, date, choices: { snow }, season, rail, snowman, narrow }: Props) {
   const sky = useRef<HTMLCanvasElement>(null);
   const burst = useRef<SVGSVGElement>(null);
-  const progress = useMemo(() => dailySnowman(account, date), [account, date]);
+  const progress = useMemo(
+    () => (snow === 'off' ? null : dailySnowman(account, date)),
+    [account, date, snow],
+  );
   useEffect(() => {
-    if (snow !== 'off' && sky.current && rail.current && snowman.current)
+    if (snow !== 'off' && progress && sky.current && rail.current && snowman.current)
       return startSnow(sky.current, rail.current, snowman.current, progress, snow, burst.current);
   }, [progress, snow, season, rail, snowman, narrow]);
   return (
