@@ -113,6 +113,15 @@ export function sendMovie(db: DB, res: Response, file: string | null) {
   );
 }
 
+// Only this exact style is allowed by the page's security policy.
+const pageStyle =
+  'body{margin:0;min-height:100vh;box-sizing:border-box;padding:32px 20px;display:grid;place-content:center;' +
+  'justify-items:center;gap:24px;background:#0b1720;color:#f4f7f8;font:500 17px/1.5 system-ui,"Segoe UI",sans-serif}' +
+  'h1{margin:0;max-width:22em;font-size:clamp(22px,3.4vw,34px);line-height:1.25;text-align:center;overflow-wrap:anywhere}' +
+  'video{display:block;width:min(1120px,calc(100vw - 40px),calc((100vh - 170px)*16/9));min-width:min(100%,280px);' +
+  'aspect-ratio:16/9;border-radius:14px;background:#000}';
+const styleHash = createHash('sha256').update(pageStyle).digest('base64');
+
 export function installPublicVideos(app: Express, db: DB, secrets: Secrets) {
   stores.set(db, secrets);
   const limit = rateLimit({ windowMs: 60_000, limit: 120, legacyHeaders: false });
@@ -124,7 +133,9 @@ export function installPublicVideos(app: Express, db: DB, secrets: Secrets) {
         'X-Robots-Tag': 'noindex, nofollow',
         'Referrer-Policy': 'no-referrer',
         'Content-Security-Policy':
-          "default-src 'none'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          "default-src 'none'; style-src 'sha256-" +
+          styleHash +
+          "'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
       });
       next();
     },
@@ -150,9 +161,11 @@ export function installPublicVideos(app: Express, db: DB, secrets: Secrets) {
       .send(
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
           title +
-          '</title><h1>' +
+          '</title><style>' +
+          pageStyle +
+          '</style><h1>' +
           title +
-          '</h1><video controls playsinline preload="metadata" width="720" src="/v/' +
+          '</h1><video controls playsinline preload="metadata" src="/v/' +
           req.params.token +
           '/video"></video></html>',
       );
