@@ -104,7 +104,8 @@ export function claudeContainers(): ClaudeHelper[] {
     const list: unknown = JSON.parse(readFileSync(file, 'utf8'));
     if (!Array.isArray(list)) return [];
     const helpers = new Map<string, ClaudeHelper>();
-    for (const entry of list.slice(0, maxClaudeContainers)) {
+    for (const entry of list) {
+      if (helpers.size === maxClaudeContainers) break;
       const { url, token } = (entry ?? {}) as { url?: unknown; token?: unknown };
       // Only the private containers or a local test server may receive the bearer.
       if (

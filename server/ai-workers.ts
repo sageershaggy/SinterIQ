@@ -262,7 +262,8 @@ export function installAiWorkers(
         ...claudeContainers().map(({ key }) => numberOf(workerName(key))),
       ]);
       const n = Array.from({ length: maxClaudeContainers }, (_, i) => i + 1).find((i) => !used.has(i));
-      if (!n) throw new HttpError(409, 'You have the most Claude workers this server allows.');
+      if (!n || claudeContainers().length >= maxClaudeContainers)
+        throw new HttpError(409, 'You have the most Claude workers this server allows.');
       recheckAdminWrite(db, req);
       const token = randomBytes(32).toString('hex'), key = 'claude-' + n, url = containerUrl(n);
       // Listed first: if IMT stops halfway, the page still shows the worker and can delete it.

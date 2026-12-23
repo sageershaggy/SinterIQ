@@ -9,6 +9,7 @@ import request from 'supertest';
 import { contextOf } from '../server/ai-dispatch';
 import { workerManagerFile } from '../server/ai-workers';
 import { claudeContainers, claudeContainersFile, containerUrl } from '../server/funding';
+import { setWorkerControl } from '../server/worker-controls';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
 
@@ -56,7 +57,7 @@ type View = { all_paused: boolean; waiting: number; can_add: boolean; add_note: 
 const one = (body: View, key: string) => body.workers.find((worker) => worker.key === key)!;
 
 /** An app whose bulk checks wait until they are let through. */
-async function setup(t: TestContext, count: number, codex = true) {
+async function setup(t: TestContext, count: number, codex: boolean | 'same' = true) {
   const open = setInterval(() => {}, 1000);
   t.after(() => clearInterval(open));
   const held: { key: string; release: () => void }[] = [];
@@ -70,10 +71,11 @@ async function setup(t: TestContext, count: number, codex = true) {
     },
   });
   const uid = f.db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get();
+  const agy = await server(t, () => [200, { slots: 3 }]);
   const env = {
     IMT_FUNDING_MODE: 'strict', IMT_INHOUSE_PROJECTS: uid, IMT_AGY_PROJECTS: uid,
-    AGY_BRIDGE_URL: await server(t, () => [200, { slots: 3 }]), AGY_BRIDGE_TOKEN: 'a'.repeat(64),
-    ...(codex && { CODEX_BRIDGE_URL: await server(t, () => [200, { slots: 1 }]), CODEX_BRIDGE_TOKEN: 'b'.repeat(64) }),
+    AGY_BRIDGE_URL: agy, AGY_BRIDGE_TOKEN: 'a'.repeat(64),
+    ...(codex && { CODEX_BRIDGE_URL: codex === 'same' ? agy : await server(t, () => [200, { slots: 1 }]), CODEX_BRIDGE_TOKEN: 'b'.repeat(64) }),
   };
   Object.assign(process.env, env);
   t.after(() => { for (const key of Object.keys(env)) delete process.env[key]; });
@@ -156,17 +158,60 @@ test('a Manager pauses, limits and resumes workers while a bulk job runs', async
   assert.equal(view.workers.reduce((sum, worker) => sum + worker.done_today, 0), 12);
 });
 
-test('a pause also holds a bulk job that has only one bridge', async (t) => {
+for (const [name, codex] of [['only one bridge', false], ['two names for one bridge', 'same']] as const) test('a pause also holds a bulk job that has ' + name, async (t) => {
   dataDir(t);
-  const f = await setup(t, 2, false);
+  const f = await setup(t, 2, codex);
   await f.api('put', '/all', { paused: true }).expect(200);
   assert.equal(await f.qualificationJobs.drain(1), 'wait');
   assert.equal(f.held.length, 0);
   await f.api('put', '/all', { paused: false }).expect(200);
   let done = false;
   void f.drain().then(() => { done = true; });
+  await until(() => f.held.length, 'the first check');
+  assert.equal(f.qualificationJobs.workerLoad().active.agy, 1, 'the page shows it');
   await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
   assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0 });
+});
+
+test('a lower number also stops the Claude checks that were about to start', async (t) => {
+  const data = dataDir(t);
+  const claude = await server(t, () => [200, { auth: 'signed_in', slots: 3, max: 3 }]);
+  data.containers(claude);
+  const f = await setup(t, 6);
+  for (const key of ['agy', 'codex']) await f.api('put', '/' + key, { paused: true }).expect(200);
+  const key = 'local-' + new URL(claude).port;
+  // Lowered at the moment the first of three takes its company.
+  f.db.function('lower_limit', () => { queueMicrotask(() => setWorkerControl(f.db, key, { limit: 1 })); return 1; });
+  f.db.exec(`CREATE TEMP TRIGGER lowering AFTER UPDATE OF claim_id ON qualification_job_items
+    WHEN NEW.claim_id IS NOT NULL BEGIN SELECT lower_limit(); END`);
+  let done = false;
+  void f.drain().then(() => { done = true; });
+  await until(() => f.held.length, 'the first check');
+  await pause(100);
+  assert.equal(f.held.length, 1);
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 6, failed: 0 });
+});
+
+test('a database error while Claude takes a company reaches the job, not the process', async (t) => {
+  const data = dataDir(t);
+  data.containers(await server(t, () => [200, { auth: 'signed_in', slots: 3, max: 3 }]));
+  const f = await setup(t, 4);
+  for (const key of ['agy', 'codex']) await f.api('put', '/' + key, { paused: true }).expect(200);
+  f.db.exec(`CREATE TEMP TRIGGER failing BEFORE UPDATE OF claim_id ON qualification_job_items
+    WHEN NEW.claim_id IS NOT NULL BEGIN SELECT RAISE(ABORT,'disk trouble'); END`);
+  await assert.rejects(f.qualificationJobs.drain(1), /disk trouble/);
+  f.db.exec('DROP TRIGGER failing');
+  let done = false;
+  void f.drain().then(() => { done = true; });
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0 });
+});
+
+test('unusable entries in the container list never hide a worker', (t) => {
+  const data = dataDir(t);
+  data.containers('x', 'x', containerUrl(1), containerUrl(1), 'http://example.org:80', containerUrl(2), containerUrl(3), containerUrl(4));
+  assert.deepEqual(claudeContainers().map(({ key }) => key), [1, 2, 3, 4].map(containerUrl));
 });
 
 test('settings survive a restart and an unreadable value pauses nothing', async (t) => {
@@ -273,7 +318,7 @@ test('the worker manager only makes and removes its own four containers', async 
   const calls: { method: string; url: string; body: any }[] = [];
   const existing = new Map<string, object>();
   const volumes = new Map<string, Record<string, string>>();
-  let label = 'imt-claude', failStart = false;
+  let label = 'imt-claude', failStart = false, mounts: object[] = [];
   const docker = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req.setEncoding('utf8')) text += chunk;
@@ -286,7 +331,7 @@ test('the worker manager only makes and removes its own four containers', async 
     if (req.method === 'GET') {
       const name = url.split('/')[2];
       return existing.has(name)
-        ? reply(200, { Name: '/' + name, State: { Running: true }, Config: { Labels: { 'com.zengineering.app': label } } })
+        ? reply(200, { Name: '/' + name, Mounts: mounts, State: { Running: true }, Config: { Labels: { 'com.zengineering.app': label } } })
         : reply(404);
     }
     calls.push({ method: req.method!, url, body });
@@ -346,6 +391,15 @@ test('the worker manager only makes and removes its own four containers', async 
   assert.equal((await ask('DELETE', '/workers/4')).status, 502);
   assert.equal(calls.length, 0);
   assert.deepEqual((await ask('GET', '/workers')).body, { workers: [{ n: 4, running: false }] });
+
+  // A worker made by hand has no label on its sign-in: only the one it really uses goes with it.
+  existing.set('imt-claude-4', {});
+  assert.equal((await ask('DELETE', '/workers/4')).status, 200);
+  assert.deepEqual([existing.has('imt-claude-4'), volumes.has('imt-claude-4-home')], [false, true]);
+  existing.set('imt-claude-4', {});
+  mounts = [{ Type: 'volume', Name: 'imt-claude-4-home' }];
+  assert.equal((await ask('DELETE', '/workers/4')).status, 200);
+  assert.equal(volumes.has('imt-claude-4-home'), false);
 });
 
 test('the container signs in through its own CLI and never logs the code', { skip: process.platform === 'win32' }, async (t) => {
@@ -353,7 +407,7 @@ test('the container signs in through its own CLI and never logs the code', { ski
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'claude'), `#!/bin/sh
 if [ "$2" = status ]; then [ -f "${dir}/in" ]; exit $?; fi
-echo "Visit: https://claude.com/cai/oauth/authorize?code=true"
+echo "Visit: https://claude.com/cai/oauth/authorize?code=true&state=state"
 printf 'Paste code here if prompted > '
 read code
 [ "$code" = 'good-code#state' ] && touch "${dir}/in"
@@ -376,10 +430,11 @@ read code
   };
   await until(() => ask('/health').then(() => true, () => false), 'the container server');
   assert.equal((await ask('/imt/login/code', { code: 'good-code#state' })).status, 400, 'no link was asked for');
-  assert.deepEqual((await ask('/imt/login', {})).body, { url: 'https://claude.com/cai/oauth/authorize?code=true' });
+  assert.deepEqual((await ask('/imt/login', {})).body, { url: 'https://claude.com/cai/oauth/authorize?code=true&state=state' });
   assert.equal((await ask('/imt/login/code', { code: 'bad-code#state' })).status, 400);
   assert.equal((await ask('/imt/login/code', { code: 'good-code\nmore' })).status, 400);
   await ask('/imt/login', {});
+  assert.equal((await ask('/imt/login/code', { code: 'good-code#older' })).status, 400, 'a code from an older link');
   const both = await Promise.all([1, 2].map(() => ask('/imt/login/code', { code: 'good-code#state' })));
   assert.deepEqual(both.map(({ status }) => status).sort(), [200, 400], 'one link takes one code');
   const health = await ask('/health');

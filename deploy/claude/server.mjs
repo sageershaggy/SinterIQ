@@ -37,11 +37,12 @@ function signInEnds() {
  * A Manager signs this account in from IMT: the CLI prints a link, the Manager approves it in a
  * browser and gives back a code. Neither is logged. A new attempt replaces the one before.
  */
-let login;
+let login, loginState;
 function startLogin() {
   login?.kill();
   const child = spawn('claude', ['auth', 'login', '--claudeai'], { env });
   login = child;
+  loginState = undefined;
   child.stdin.on('error', () => {});
   const expire = setTimeout(() => child.kill(), 10 * 60_000).unref();
   child.once('close', () => {
@@ -57,6 +58,7 @@ function startLogin() {
       const url = /https:\/\/[^\s\x1b]+(?=\s)/.exec(out)?.[0];
       if (!url) return;
       clearTimeout(timer);
+      if (login === child) loginState = URL.parse(url)?.searchParams.get('state');
       resolve(url);
     };
     child.stdout.setEncoding('utf8').on('data', read);
@@ -69,8 +71,9 @@ function startLogin() {
 function finishLogin(code) {
   // Each link takes one code, so two people cannot both be told that theirs worked.
   const child = login;
+  // The code names the link it came from. One from an older link must not use up the newer attempt.
+  if (!child || (loginState && code.split('#')[1] !== loginState)) return Promise.resolve(false);
   login = undefined;
-  if (!child) return Promise.resolve(false);
   return new Promise((resolve) => {
     const timer = setTimeout(() => child.kill(), 30_000);
     child.once('close', (exit) => {

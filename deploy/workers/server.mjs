@@ -98,9 +98,11 @@ async function create(n, bearer) {
 
 async function remove(n) {
   const found = await find(n), kept = await findVolume(n);
+  // Workers made by hand have no label on their volume, but they do use it.
+  const ours = kept?.ours || !!found?.Mounts?.some((mount) => mount.Type === 'volume' && mount.Name === volume(n));
   if (found) await must(docker('DELETE', `/containers/${name(n)}?force=true`), [404]);
-  else if (kept && !kept.ours) throw Error(volume(n) + ' was not made here, so it is left alone');
-  if (kept) await must(docker('DELETE', '/volumes/' + volume(n)), [404]);
+  else if (kept && !ours) throw Error(volume(n) + ' was not made here, so it is left alone');
+  if (kept && ours) await must(docker('DELETE', '/volumes/' + volume(n)), [404]);
 }
 
 const send = (res, status, body) =>

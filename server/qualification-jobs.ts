@@ -291,6 +291,8 @@ export function createQualificationJobs(deps: {
   const records = new Map<string, { failures: number; until: number; busySince: number; token: string }>();
   /** Checks each Claude account has from any project's job, for as long as a check takes. */
   const claudeTaken = new Map<string, number>();
+  /** Bulk checks that go one by one, because a single bridge serves every project. */
+  const soloTaken = { agy: 0, codex: 0 };
   const claudeRoom = (key: string) =>
     (claudeTaken.get(key) ?? 0) < claudeSlots(key) && Date.now() >= recordOf(key).until;
   function recordOf(key: string) {
@@ -989,10 +991,17 @@ export function createQualificationJobs(deps: {
     const parallel =
       job.total > 1 && agy && codex && agy.origin !== codex.origin &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
-    // With one bridge a job takes its companies one by one, and a pause still holds it.
-    const only = agy && codex ? null : agy ? 'agy' : codex ? 'codex' : null;
-    if (job.total > 1 && only && workerPaused(only) &&
-      dispatchContext(db, projectId, 'qualification').funding === 'agy') return 'wait';
+    // With one bridge, or two names for the same one, a job takes its companies one by one. A pause
+    // and the number of checks still hold, and every project's job counts.
+    const only = parallel ? null : agy ? 'agy' : codex ? 'codex' : null;
+    const solo = job.total > 1 && only &&
+      dispatchContext(db, projectId, 'qualification').funding === 'agy' ? only : null;
+    if (solo) {
+      if (workerPaused(solo) || soloTaken[solo] >= bulkSlots(solo)) {
+        void learnBridgeSlots((agy ?? codex)!);
+        return 'wait';
+      }
+    }
     if (parallel && !last && !claudeSlotsReady()) {
       await learnClaudeSlots();
       if (!db.open) return 'finished';
@@ -1009,6 +1018,7 @@ export function createQualificationJobs(deps: {
       ...Array.from({ length: maxClaudeContainers }, (_, i) => containerUrl(i + 1)),
       ...claudeContainers().map((helper) => helper.key),
     ]) : [];
+    if (solo) soloTaken[solo]++;
     const active = new Map<Claim, JobToken>();
     let stopping = false;
     let wait = false;
@@ -1022,8 +1032,9 @@ export function createQualificationJobs(deps: {
         if (parallel) {
           await turn();
           if (stopping || !db.open) return;
-          // The account may have reached its limit while this worker stood in line.
-          if (helper && (!claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
+          // While this worker stood in line the account may have reached its limit, or a Manager may
+          // have lowered the number. Everyone in line is counted, so those above it leave.
+          if (helper && ((claudeTaken.get(helper) ?? 0) > claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
         }
         const item = claim.immediate(job, worker);
         if (!item) return 'none';
@@ -1102,6 +1113,7 @@ export function createQualificationJobs(deps: {
     /** Keeps one Claude account busy: starts a check in every free slot, and looks again now and then. */
     const assist = async (key: string) => {
       const going = new Set<Promise<void>>();
+      let failure: { error: unknown } | undefined;
       const fill = async () => {
         while (!stopping && unclaimed() && claudeRoom(key)) {
           claudeTaken.set(key, (claudeTaken.get(key) ?? 0) + 1);
@@ -1115,26 +1127,30 @@ export function createQualificationJobs(deps: {
         }
       };
       try {
-        while (!stopping && unclaimed()) {
+        while (!stopping && !failure && unclaimed()) {
           const current = jobById(job.id);
-          if (!current || haltReason(current) || qualificationStopReason(db, projectId)) return;
+          if (!current || haltReason(current) || qualificationStopReason(db, projectId)) break;
           let started = false;
           while (claudeRoom(key)) {
             started = true;
-            const check = fill().finally(() => going.delete(check));
+            const check = fill()
+              .catch((error) => { failure ??= { error }; wake(); })
+              .finally(() => going.delete(check));
             going.add(check);
           }
           // Nobody is working on this job now: end the pass, so its state is reviewed and agy and
           // Codex can take what was given back.
           if (!started && !others && !active.size) {
             wait = true;
-            return;
+            break;
           }
           await rest(deps.workerPollMs ?? RETRY_MS);
         }
       } finally {
         await Promise.all(going);
       }
+      // Reported once the other checks are done, so the job is tried again like after any other error.
+      if (failure) throw failure.error;
     };
 
     const learning = new AbortController();
@@ -1174,6 +1190,7 @@ export function createQualificationJobs(deps: {
             : ' Unfinished checks were left for a later job.';
       }
     } finally {
+      if (solo) soloTaken[solo]--;
       watch.cancel();
       clearInterval(learner);
       learning.abort();
@@ -1451,6 +1468,7 @@ export function createQualificationJobs(deps: {
     const add = (worker: string) => { active[worker] = (active[worker] ?? 0) + 1; };
     for (const lane of db.prepare(`SELECT worker FROM qualification_job_items
       WHERE worker NOT IN ('serial','claude')`).pluck().all() as string[]) add(lane.split(':')[0]);
+    for (const [key, running] of Object.entries(soloTaken)) if (running) active[key] = (active[key] ?? 0) + running;
     for (const [key, running] of claudeTaken) if (running) active[workerName(key)] = running;
     const waiting = count(`SELECT COUNT(*) n FROM qualification_job_items i
       JOIN qualification_jobs j ON j.id=i.job_id
