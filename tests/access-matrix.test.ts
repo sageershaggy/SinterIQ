@@ -1212,6 +1212,7 @@ const prerequisite = methods([
   'POST /leads/:leadId/dna/refresh',
   'POST /leads/:leadId/email',
   'DELETE,GET,PUT /leads/:leadId/email/draft',
+  'POST /leads/:leadId/email/as-template',
   'POST /leads/:leadId/email/check-fields',
   'POST /leads/:leadId/email/draft-ai',
   'POST /leads/:leadId/email/draft/approve',

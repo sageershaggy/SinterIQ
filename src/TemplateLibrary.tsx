@@ -83,6 +83,7 @@ export function TemplateLibrary({
   const [templates, setTemplates] = useState<LibraryTemplate[]>([]);
   const [snippets, setSnippets] = useState<EmailSnippet[]>([]);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
+  const [dnaQuestions, setDnaQuestions] = useState<Record<string, string>>({});
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -98,6 +99,7 @@ export function TemplateLibrary({
   const [tplBrandId, setTplBrandId] = useState<string>('');
   const [tplPurpose, setTplPurpose] = useState<TemplatePurpose>('first_email');
   const [tplService, setTplService] = useState('');
+  const [tplPrompt, setTplPrompt] = useState('');
   const [tplAvailability, setTplAvailability] = useState<TemplateAvailability>('project');
   const [tplDesc, setTplDesc] = useState('');
   const [tplSubject, setTplSubject] = useState('');
@@ -127,12 +129,13 @@ export function TemplateLibrary({
     setLoading(true);
     try {
       const [tplRes, snipRes, leadRes] = await Promise.all([
-        api<{ templates: LibraryTemplate[]; merge_fields: string[] }>(base + '/templates'),
+        api<{ templates: LibraryTemplate[]; merge_fields: string[]; dna_questions?: Record<string, string> }>(base + '/templates'),
         api<{ snippets: EmailSnippet[] }>(base + '/snippets'),
         api<{ leads: Lead[] }>(base + '/leads?page=1&page_size=50').catch(() => ({ leads: [] })),
       ]);
       setTemplates(tplRes.templates || []);
       setMergeFields(tplRes.merge_fields || []);
+      setDnaQuestions(tplRes.dna_questions || {});
       setSnippets(snipRes.snippets || []);
       setLeads(leadRes.leads || []);
       setError('');
@@ -163,6 +166,7 @@ export function TemplateLibrary({
     setTplBrandId(brands[0] ? String(brands[0].id) : '');
     setTplPurpose('first_email');
     setTplService('');
+    setTplPrompt('');
     setTplAvailability('project');
     setTplDesc('');
     setTplSubject('');
@@ -176,6 +180,7 @@ export function TemplateLibrary({
     setTplBrandId(t.brand_id ? String(t.brand_id) : '');
     setTplPurpose(t.purpose);
     setTplService(t.service || '');
+    setTplPrompt(t.ai_prompt || '');
     setTplAvailability(t.availability);
     setTplDesc(t.description || '');
     setTplSubject(t.subject);
@@ -194,6 +199,7 @@ export function TemplateLibrary({
         brand_id: tplBrandId ? Number(tplBrandId) : null,
         purpose: tplPurpose,
         service: tplService,
+        ai_prompt: tplPrompt,
         availability: tplAvailability,
         description: tplDesc,
         subject: tplSubject,
@@ -725,12 +731,23 @@ export function TemplateLibrary({
               value={tplHtml}
               onChange={setTplHtml}
               projectId={projectId}
-              mergeFields={mergeFields}
+              mergeFields={mergeFields} dnaQuestions={dnaQuestions}
               snippets={snippets}
               readOnly={readOnly}
               readOnlyTip={readOnlyTip}
               onError={setError}
             />
+            <label>
+              Prompt for AI (optional)
+              <textarea
+                rows={3}
+                maxLength={1000}
+                value={tplPrompt}
+                placeholder="Example: Open with what their website lacks, then offer one idea."
+                onChange={(e) => setTplPrompt(e.target.value)}
+              />
+              <small>AI follows this each time someone opens the template in an email.</small>
+            </label>
             <div className="form-actions">
               <button
                 type="button"

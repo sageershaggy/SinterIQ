@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import '../server/app';
 import { mergeFields, type MergeContext } from '../server/email-blocks';
-import { applyCorrections, fillWordedFields, safeCorrection } from '../server/merge-check';
+import { applyCorrections, fillWordedFields, safeCorrection, safeTemplateLine } from '../server/merge-check';
 import { plainDashes } from '../shared/brand-voice';
 import { isWorded, mergeFieldInfo } from '../shared/merge-fields';
 
@@ -121,4 +121,37 @@ test('long dashes go from the words and stay in links', () => {
     plainDashes('<p>One site — five branches, 9–5 <a href="https://example.com/a—b">here</a> – today</p>'),
     '<p>One site, five branches, 9-5 <a href="https://example.com/a—b">here</a>, today</p>',
   );
+});
+
+test('a DNA answer is filled in and may be cut down, but never gains a number or a claim', () => {
+  const dna = { ...context, dna_weak: 'The site shows a 2016 footer. It has 3 forms and no booking page.' };
+  const work = fillWordedFields(
+    { subject: '', preview_text: '', html: '<p>We noticed {{dna_weak}}</p>' },
+    dna,
+    1,
+  );
+  assert.equal(work.lines[0].dna, true);
+  assert.equal(work.research.length, 1);
+  const with_ = (html: string) => applyCorrections(work, { lines: [{ id: 'L1', html }] }, 1);
+  assert.equal(with_('We noticed your site has no booking page.').kept, 0);
+  assert.equal(with_('We noticed your site has 9 forms.').kept, 1);
+  assert.throws(
+    () => fillWordedFields({ subject: '', preview_text: '', html: '<p>{{dna_offer}}</p>' }, dna, 1),
+    /Run a DNA check/,
+  );
+});
+
+test('a template line only swaps details for offered fields', () => {
+  const before = 'We saw that your booking page is missing, {{company}}. <a href="https://example.com/a">See</a>';
+  const ok = (after: string) => safeTemplateLine(before, after, 1, ['dna_weak']);
+  assert.ok(ok('We saw that {{dna_weak}}, {{company}}. <a href="https://example.com/a">See</a>'));
+  assert.ok(ok(before));
+  for (const bad of [
+    'We saw that {{industry}}, {{company}}. <a href="https://example.com/a">See</a>',
+    'We saw that {{dna_weak}}. <a href="https://example.com/a">See</a>',
+    'We saw that {{dna_weak}}, {{company}}. <a href="https://evil.example/a">See</a>',
+    'We promise double revenue within weeks for {{dna_weak}}, {{company}}. <a href="https://example.com/a">See</a>',
+    '',
+  ])
+    assert.ok(!ok(bad), bad);
 });

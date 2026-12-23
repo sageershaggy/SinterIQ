@@ -1255,6 +1255,7 @@ function FunnelEditor({
   const [aiVoiceFlags, setAiVoiceFlags] = useState<VoiceKitFlags | null>(null);
   const [templates, setTemplates] = useState<EmailTemplate[]>([]);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
+  const [dnaQuestions, setDnaQuestions] = useState<Record<string, string>>({});
   const [templateMenu, setTemplateMenu] = useState<number | null>(null);
   const [uploading, setUploading] = useState<number | null>(null);
   const templateMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1263,7 +1264,7 @@ function FunnelEditor({
     let cancelled = false;
     const ids = [...new Set((initial?.steps || []).flatMap((step) => step.attachment_ids || []))];
     Promise.all([
-      api<{ templates: EmailTemplate[]; merge_fields: string[] }>(
+      api<{ templates: EmailTemplate[]; merge_fields: string[]; dna_questions?: Record<string, string> }>(
         base.replace(/\/funnels$/, '') + '/email/templates?composer=1',
       ),
       ids.length
@@ -1274,6 +1275,7 @@ function FunnelEditor({
         if (cancelled) return;
         setTemplates(result.templates);
         setMergeFields(result.merge_fields);
+        setDnaQuestions(result.dna_questions || {});
         if (files.length)
           setSteps((list) =>
             list.map((step, index) => ({
@@ -2172,7 +2174,7 @@ function FunnelEditor({
                 value={step.html}
                 onChange={(html) => update(i, { html })}
                 projectId={projectId}
-                mergeFields={mergeFields}
+                mergeFields={mergeFields} dnaQuestions={dnaQuestions}
                 onError={setError}
               />
               {step1Guard && (
@@ -2242,7 +2244,7 @@ function FunnelEditor({
                         value={step.html_b}
                         onChange={(html_b) => update(i, { html_b })}
                         projectId={projectId}
-                        mergeFields={mergeFields}
+                        mergeFields={mergeFields} dnaQuestions={dnaQuestions}
                         onError={setError}
                       />
                     )}

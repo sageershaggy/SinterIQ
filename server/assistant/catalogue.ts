@@ -319,6 +319,7 @@ export const catalogue: readonly Entry[] = [
     ['GET', lead + '/email/files', research, 'qualified-contact', 'never', 'read'],
     ['POST', lead + '/email/improve', research, 'qualified-contact', 'never', 'paid', 'forbidden'],
     ['POST', lead + '/email/check-fields', research, 'qualified-contact', 'never', 'paid', 'forbidden'],
+    ['POST', lead + '/email/as-template', research, 'qualified-contact', 'never', 'paid', 'forbidden'],
     ['POST', lead + '/email/preview', research, 'qualified-contact', 'never', 'read', 'forbidden'],
     ['POST', lead + '/email/schedule', research, 'qualified-contact', 'never', 'send', 'propose_email_send'],
     ['GET', project + '/mailbox', manager, 'project', 'never', 'read', 'forbidden'],

@@ -1,5 +1,5 @@
 import { ContactPicker, useContactCampaigns } from './ContactPicker';
-import { TipButton } from './ui/InfoTip';
+import { InfoTip, TipButton } from './ui/InfoTip';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -154,6 +154,9 @@ export function VideoEmailComposer({
 
 interface Offer {
   merge_values?: Record<string, string>;
+  /** The project's services, and the one AI rated best for this company. */
+  services?: string[];
+  best_service?: string;
   subject: string;
   body: string;
   to: string;
@@ -198,7 +201,7 @@ interface Doc {
 interface PersonPreview {
   html: string;
   warnings: string[];
-  missing_merge_fields: string[];
+  missing_merge_fields: string[]; dna_questions?: Record<string, string>;
   first_email: boolean;
   first_email_rules: FirstEmailRules;
   recipient_has_sent: boolean;
@@ -302,6 +305,7 @@ export function EmailComposer({
     name: string;
   } | null>(null);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
+  const [dnaQuestions, setDnaQuestions] = useState<Record<string, string>>({});
   const [checkingFields, setCheckingFields] = useState(false);
   /** The wording a suggestion replaced, until it is put back or the next one is used. */
   const [replaced, setReplaced] = useState<{
@@ -380,6 +384,19 @@ export function EmailComposer({
       warning?: string;
       voice_flags?: VoiceKitFlags;
     } | null>(null);
+  const [service, setService] = useState(''),
+    [prompt, setPrompt] = useState(''),
+    [promptOpen, setPromptOpen] = useState(false);
+  /** The email with this company's details swapped for fields, ready to save as a template. */
+  const [reusable, setReusable] = useState<{
+    subject: string;
+    preview_text: string;
+    html: string;
+    kept: number;
+  } | null>(null);
+  const [makingReusable, setMakingReusable] = useState(false),
+    [keepPrompt, setKeepPrompt] = useState(true),
+    [templateError, setTemplateError] = useState('');
   const [templateMenu, setTemplateMenu] = useState(false),
     [templateDialog, setTemplateDialog] = useState(false),
     [templateName, setTemplateName] = useState('');
@@ -431,7 +448,7 @@ export function EmailComposer({
     setStage('loading');
     setPeople([]);
     Promise.all([
-      api<{ templates: LibraryTemplate[]; starters: EmailTemplate[]; merge_fields: string[] }>(
+      api<{ templates: LibraryTemplate[]; starters: EmailTemplate[]; merge_fields: string[]; dna_questions?: Record<string, string> }>(
         projectBase + '/templates?composer=1',
       ),
       api<{ snippets: EmailSnippet[] }>(projectBase + '/snippets').catch(() => ({ snippets: [] })),
@@ -452,7 +469,13 @@ export function EmailComposer({
         setSnippets(snippetRes.snippets || []);
         setLeadScheduled(outboxRes.items || []);
         setMergeFields(library.merge_fields || []);
+        setDnaQuestions(library.dna_questions || {});
         setOffer(loaded);
+        setService(
+          loaded.best_service && loaded.services?.includes(loaded.best_service)
+            ? loaded.best_service
+            : '',
+        );
         if (loaded.default_send_later) {
           setScheduleDate(loaded.default_send_later.local_date);
           setScheduleTime(loaded.default_send_later.local_time);
@@ -649,13 +672,24 @@ export function EmailComposer({
       );
     }
   }
-  function openTemplate({ subject, preview_text, html }: EmailTemplate | LibraryTemplate) {
+  function openTemplate(template: EmailTemplate | LibraryTemplate) {
+    const { subject, preview_text, html } = template;
     const message = { subject, preview_text, html: html || '' };
+    const saved = 'ai_prompt' in template ? template : null;
+    const own = saved?.ai_prompt ?? '';
+    // A template written for one service keeps offering that service.
+    const forService =
+      saved?.service && offer?.services?.includes(saved.service) ? saved.service : service;
+    setService(forService);
+    setPrompt(own);
+    setPromptOpen(Boolean(own));
     setSuggestion(null);
     setDoc((current) => ({ ...current, ...message }));
     latestDoc.current = { ...latestDoc.current, ...message };
-    if (!readOnly && mergeFieldsIn(subject, preview_text, message.html).some(isWorded))
-      void humanize(message);
+    if (readOnly) return;
+    if (own) void improve(own, message, forService);
+    else if (mergeFieldsIn(subject, preview_text, message.html).some(isWorded))
+      void humanize(message, forService);
   }
   function applyTemplate(template: EmailTemplate) {
     setTemplateMenu(false);
@@ -761,16 +795,24 @@ export function EmailComposer({
       setUploading(false);
     }
   }
-  async function improve() {
+  /** With an instruction, AI rewrites the email the way the person asked. */
+  async function improve(
+    instruction = '',
+    message: Pick<Doc, 'subject' | 'preview_text' | 'html'> = doc,
+    forService = service,
+  ) {
+    const { subject, html } = message;
     setImproving(true);
     setError('');
     try {
-      setSuggestion(
-        await api(base + '/email/improve', {
-          method: 'POST',
-          body: json({ subject: doc.subject, html: doc.html }),
-        }),
-      );
+      const result = await api<NonNullable<typeof suggestion>>(base + '/email/improve', {
+        method: 'POST',
+        body: json({ subject, html, instruction, service: forService }),
+      });
+      const now = latestDoc.current;
+      // Someone kept writing meanwhile, and this answer would undo their words.
+      if (now.subject === subject && now.html === html) setSuggestion(result);
+      else setError('The email changed while AI was reading it. Ask AI again.');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -778,14 +820,17 @@ export function EmailComposer({
     }
   }
   /** Reads `message` rather than the editor when a template has just been chosen. */
-  async function humanize(message: Pick<Doc, 'subject' | 'preview_text' | 'html'> = doc) {
+  async function humanize(
+    message: Pick<Doc, 'subject' | 'preview_text' | 'html'> = doc,
+    forService = service,
+  ) {
     const { subject, preview_text, html } = message;
     setCheckingFields(true);
     setError('');
     try {
       const checked = await api<NonNullable<typeof suggestion>>(base + '/email/check-fields', {
         method: 'POST',
-        body: json({ subject, preview_text, html }),
+        body: json({ subject, preview_text, html, service: forService }),
       });
       const now = latestDoc.current;
       // Someone kept writing meanwhile, and this answer would undo their words.
@@ -798,6 +843,24 @@ export function EmailComposer({
       setCheckingFields(false);
     }
   }
+  /** Prepares a version of this email that suits other companies. Nothing is saved yet. */
+  async function makeReusable() {
+    setMakingReusable(true);
+    setTemplateError('');
+    try {
+      const { subject, preview_text, html } = doc;
+      setReusable(
+        await api(base + '/email/as-template', {
+          method: 'POST',
+          body: json({ subject, preview_text, html }),
+        }),
+      );
+    } catch (e) {
+      setTemplateError((e as Error).message);
+    } finally {
+      setMakingReusable(false);
+    }
+  }
   async function draftWithAi() {
     setDraftingAi(true);
     setError('');
@@ -807,6 +870,7 @@ export function EmailComposer({
           method: 'POST',
           body: json({
             angle,
+            service,
             template_id: selectedTemplate ? 'project:' + selectedTemplate.id : starterId,
             template_revision: selectedTemplate?.revision,
           }),
@@ -1208,6 +1272,9 @@ export function EmailComposer({
               title={readOnly ? readOnlyTip : undefined}
               onClick={() => {
                 setTemplateName('');
+                setReusable(null);
+                setTemplateError('');
+                setKeepPrompt(true);
                 setTemplateDialog(true);
               }}
             >
@@ -1393,7 +1460,7 @@ export function EmailComposer({
             value={doc.html}
             onChange={(html) => setDoc((current) => ({ ...current, html }))}
             projectId={projectId}
-            mergeFields={mergeFields}
+            mergeFields={mergeFields} dnaQuestions={dnaQuestions}
             mergeValues={offer?.merge_values}
             snippets={snippets}
             readOnly={readOnly}
@@ -1741,6 +1808,57 @@ export function EmailComposer({
             <span>{sendError}</span>
           </div>
         ))}
+      <details
+        className="compose-prompt"
+        open={promptOpen}
+        onToggle={(event) => setPromptOpen(event.currentTarget.open)}
+      >
+        <summary>Tell AI how to write this email</summary>
+        <div className="form-stack">
+          {Boolean(offer.services?.length) && (
+            <label>
+              Service to offer <InfoTip id="company.email_service" />
+              <select
+                value={service}
+                disabled={readOnly || improving || draftingAi || checkingFields}
+                onChange={(e) => setService(e.target.value)}
+              >
+                <option value="">Any service</option>
+                {offer.services?.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                    {name === offer.best_service ? ' (best fit)' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            Your prompt
+            <textarea
+              rows={3}
+              maxLength={1000}
+              value={prompt}
+              disabled={readOnly}
+              placeholder="Example: Open with what their website lacks for someone who wants to book, then offer one idea. Keep it under 90 words."
+              onChange={(e) => setPrompt(e.target.value)}
+            />
+          </label>
+          <ActionWithTip id="company.email_prompt">
+            <button
+              type="button"
+              className="button secondary"
+              disabled={
+                readOnly || improving || draftingAi || checkingFields || !doc.html || !prompt.trim()
+              }
+              title={readOnly ? readOnlyTip : undefined}
+              onClick={() => void improve(prompt.trim())}
+            >
+              {improving ? <Spinner text="Rewriting…" /> : 'Rewrite with my prompt'}
+            </button>
+          </ActionWithTip>
+        </div>
+      </details>
       <div className="compose-actions">
         <div className="compose-ai-draft-group">
           <select
@@ -1963,8 +2081,9 @@ export function EmailComposer({
             className="form-stack"
             onSubmit={async (e) => {
               e.preventDefault();
-              setError('');
+              setTemplateError('');
               try {
+                const { subject, preview_text, html } = reusable ?? doc;
                 await api<LibraryTemplate>(projectBase + '/templates', {
                   method: 'POST',
                   body: json({
@@ -1973,16 +2092,17 @@ export function EmailComposer({
                     availability: templateAvailability,
                     brand_id: lead.brand_id ?? null,
                     description: 'Saved from composer',
-                    subject: doc.subject,
-                    preview_text: doc.preview_text,
-                    html: doc.html,
+                    subject,
+                    preview_text,
+                    html,
+                    service,
+                    ai_prompt: keepPrompt ? prompt.trim() : '',
                   }),
                 });
                 setSaveState('Template saved as draft');
-              } catch (e) {
-                setError((e as Error).message);
-              } finally {
                 setTemplateDialog(false);
+              } catch (e) {
+                setTemplateError((e as Error).message);
               }
             }}
           >
@@ -2000,6 +2120,58 @@ export function EmailComposer({
                 onChange={(e) => setTemplateName(e.target.value)}
               />
             </label>
+            {templateError && <Alert>{templateError}</Alert>}
+            {reusable ? (
+              <>
+                <p className="muted">
+                  This is what will be saved.{' '}
+                  {reusable.kept > 0
+                    ? `AI left ${reusable.kept} ${reusable.kept === 1 ? 'line' : 'lines'} as written, so check for details about this company.`
+                    : 'Check that no details about this company are left.'}
+                </p>
+                <p className="ai-subject">
+                  <small>Subject</small>
+                  {reusable.subject}
+                </p>
+                <iframe title="Template to save" sandbox="" srcDoc={framed(reusable.html)} />
+                <TipButton
+                  tip="Save the email exactly as it is written now instead."
+                  type="button"
+                  className="text-button"
+                  onClick={() => setReusable(null)}
+                >
+                  Keep my original wording
+                </TipButton>
+              </>
+            ) : (
+              <ActionWithTip id="company.email_as_template">
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={makingReusable}
+                  onClick={() => void makeReusable()}
+                >
+                  {makingReusable ? (
+                    <Spinner text="Finding this company’s details…" />
+                  ) : (
+                    'Swap company details for merge fields'
+                  )}
+                </button>
+              </ActionWithTip>
+            )}
+            {prompt.trim() && (
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={keepPrompt}
+                  onChange={(e) => setKeepPrompt(e.target.checked)}
+                />
+                <span>
+                  Keep my prompt with this template. AI follows it each time someone opens the
+                  template.
+                </span>
+              </label>
+            )}
             <div className="compose-schedule-fields">
               <label>
                 Purpose

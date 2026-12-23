@@ -273,7 +273,8 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
-.ai-suggestion iframe {
+.ai-suggestion iframe,
+.form-stack > iframe {
   width: 100%;
   min-height: 220px;
   border: 1px solid var(--line);
@@ -346,6 +347,17 @@
 }
 .main-content .compose-actions .ui-action-tip > .button {
   white-space: nowrap;
+}
+.compose-prompt {
+  margin-top: 12px;
+}
+.compose-prompt > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.compose-prompt > .form-stack {
+  margin-top: 12px;
+  max-width: 640px;
 }
 .compose-actions {
   display: flex;

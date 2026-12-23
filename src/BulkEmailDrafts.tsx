@@ -72,6 +72,7 @@ export function BulkEmailDrafts({
   const { readOnly, readOnlyTip } = useViewAs();
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [mergeFields, setMergeFields] = useState<string[]>([]);
+  const [dnaQuestions, setDnaQuestions] = useState<Record<string, string>>({});
   const [checking, setChecking] = useState(false);
   const [templateId, setTemplateId] = useState('');
   const [angle, setAngle] = useState<'intro' | 'follow_up' | 'meeting' | 'weak_website'>('intro');
@@ -94,7 +95,7 @@ export function BulkEmailDrafts({
     let alive = true;
     api<{
       templates: Array<{ id: string | number; name: string; category: string; custom?: boolean }>;
-      merge_fields: string[];
+      merge_fields: string[]; dna_questions?: Record<string, string>;
     }>(`/projects/${projectId}/email/templates?composer=1`)
       .then((res) => {
         if (!alive) return;
@@ -107,6 +108,7 @@ export function BulkEmailDrafts({
           })),
         );
         setMergeFields(res.merge_fields || []);
+        setDnaQuestions(res.dna_questions || {});
       })
       .catch(() => {
         // Templates are optional; batch drafting works without them.
@@ -503,7 +505,7 @@ export function BulkEmailDrafts({
                             key={active.lead_id}
                             projectId={projectId}
                             value={active.html}
-                            mergeFields={mergeFields}
+                            mergeFields={mergeFields} dnaQuestions={dnaQuestions}
                             readOnly={readOnly || Boolean(active.sent)}
                             readOnlyTip={readOnlyTip}
                             label="Email body (supports fallbacks like {{contact_first_name|there}})"

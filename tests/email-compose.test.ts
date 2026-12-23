@@ -71,6 +71,9 @@ async function fixture(deliver?: Send) {
     suggestion: null as unknown,
     checked: null as unknown,
     checkInput: null as unknown,
+    improveInput: null as unknown,
+    template: null as unknown,
+    templateInput: null as unknown,
     batch: { uid_validity: '1', last_uid: 0, messages: [] as ReceivedMail[] },
   };
   const instance = createApp({
@@ -84,7 +87,14 @@ async function fixture(deliver?: Send) {
         messages.push(message);
       }),
     generate: async (_config, system, input) => {
-      if (/edit short business outreach emails/.test(system)) return state.suggestion;
+      if (/edit short business outreach emails/.test(system)) {
+        state.improveInput = input;
+        return state.suggestion;
+      }
+      if (/into a template that suits many companies/.test(system)) {
+        state.templateInput = input;
+        return state.template;
+      }
       if (/You edit a business email before it is sent/.test(system)) {
         state.checkInput = input;
         if (state.checked instanceof Error) throw state.checked;
@@ -1094,6 +1104,71 @@ test('Check fields fills in real values, keeps people out of AI and still answer
     assert.match(down.body.warning, /AI could not check the email just now/);
     assert.ok(!down.body.html.includes('{{industry'));
     assert.equal((await f.req('post', url, { html: '<p>Hello {{company}}</p>' })).status, 400);
+    assert.equal(f.messages.length, 0);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a prompt rewrites with DNA answers, and the result can become a template with fields', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('dana@pumps.example', false);
+    const { db } = f;
+    const run = db
+      .prepare(
+        `INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
+         VALUES(?,?,'[]','[]','x','x','Admin','2026-12-23T00:00:00.000Z')`,
+      )
+      .run(f.project.id, lead.id).lastInsertRowid;
+    db.prepare(
+      `INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json)
+       VALUES(?,1,'weak','The booking page is missing.',1,'[]')`,
+    ).run(run);
+    const email = `${f.base}/leads/${lead.id}/email`;
+    const draft = (await f.req('get', email + '/draft')).body;
+    assert.equal(draft.merge_values.dna_weak, 'The booking page is missing.');
+    const library = (await f.req('get', `${f.base}/templates?composer=1`)).body;
+    assert.ok(library.merge_fields.includes('dna_weak'));
+    assert.equal(library.dna_questions.dna_weak, 'What is weak?');
+
+    f.state.suggestion = { subject: 'Booking', html: '<p>Your booking page is missing.</p>', notes: '' };
+    const improved = await f.req('post', email + '/improve', {
+      subject: 'Hello',
+      html: '<p>We noticed this. {{dna_weak}}</p>',
+      instruction: 'Open with the gap.',
+      service: 'Websites',
+    });
+    assert.equal(improved.status, 200, improved.text);
+    const sent = JSON.stringify(f.state.improveInput);
+    assert.match(sent, /Open with the gap/);
+    assert.match(sent, /Websites/);
+    // The rewrite works on the real words, not on the field.
+    assert.ok(!sent.includes('{{dna_weak}}'));
+    assert.ok(!sent.includes('dana@pumps.example'));
+
+    const company = draft.merge_values.company;
+    f.state.template = { lines: [{ id: 'L1', html: 'We noticed this at {{company}}. {{dna_weak}}' }] };
+    const template = await f.req('post', email + '/as-template', {
+      subject: 'For ' + company,
+      html: `<p>We noticed this at ${company}. The booking page is missing.</p>`,
+    });
+    assert.equal(template.status, 200, template.text);
+    assert.equal(template.body.subject, 'For {{company}}');
+    assert.match(template.body.html, /at \{\{company\}\}\. \{\{dna_weak\}\}/);
+    assert.ok(!JSON.stringify(f.state.templateInput).includes('dana@pumps.example'));
+
+    const saved = await f.req('post', `${f.base}/templates`, {
+      name: 'Gap first',
+      purpose: 'first_email',
+      subject: template.body.subject,
+      html: template.body.html,
+      service: 'Websites',
+      ai_prompt: 'Open with the gap.',
+    });
+    assert.equal(saved.status, 201, saved.text);
+    assert.equal(saved.body.ai_prompt, 'Open with the gap.');
     assert.equal(f.messages.length, 0);
   } finally {
     f.dispose();

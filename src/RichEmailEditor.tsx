@@ -1,4 +1,4 @@
-import { mergeFieldInfo } from '../shared/merge-fields';
+import { describeField } from '../shared/merge-fields';
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
@@ -37,6 +37,7 @@ export function RichEmailEditor({
   projectId,
   mergeFields,
   mergeValues,
+  dnaQuestions,
   snippets,
   label = 'Message',
   placeholder = 'Write your message…',
@@ -50,6 +51,8 @@ export function RichEmailEditor({
   mergeFields: string[];
   /** This company's values, so a person sees what a field will say. */
   mergeValues?: Record<string, string>;
+  /** This project's DNA questions by field, so a DNA field shows its question. */
+  dnaQuestions?: Record<string, string>;
   snippets?: EmailSnippet[];
   label?: string;
   placeholder?: string;
@@ -403,11 +406,13 @@ export function RichEmailEditor({
           </TipButton>
           {!readOnly && fields && (
             <div className="rte-menu" role="menu">
-              {mergeFields.map((field) => (
+              {mergeFields.map((field) => {
+                const info = describeField(field, dnaQuestions);
+                return (
                 <TipButton
                   tip={
-                    mergeFieldInfo[field]
-                      ? 'From: ' + mergeFieldInfo[field].from + '.'
+                    info
+                      ? 'From: ' + info.from + '.'
                       : 'Insert this field at the cursor.'
                   }
                   key={field}
@@ -421,16 +426,17 @@ export function RichEmailEditor({
                     setFields(false);
                   }}
                 >
-                  <strong>{mergeFieldInfo[field]?.label ?? field}</strong>
+                  <strong>{info?.label ?? field}</strong>
                   <code>{'{{' + field + '}}'}</code>
                   {mergeValues && (
                     <span className={mergeValues[field] ? undefined : 'rte-menu-empty'}>
                       {mergeValues[field] || 'Nothing saved for this company'}
                     </span>
                   )}
-                  {mergeFieldInfo[field] && <small>{mergeFieldInfo[field].from}</small>}
+                  {info && <small>{info.from}</small>}
                 </TipButton>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
