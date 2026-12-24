@@ -1053,3 +1053,124 @@ test('DNA checks left at the stop time wait for the next run, and a training edi
   await f.qualificationJobs.drain(1);
   assert.equal(dnaLeads(f.db).length, 2);
 });
+
+test('editing workers reaches an open run from its next batch without changing the current batch, other fields or finished runs', async (t) => {
+  const f = await setup(t);
+  f.file('one', [line(1)]);
+  const id = await f.save({ total: 20000, workers: [{ key: 'agy', limit: 1 }] });
+
+  // An import without an open run works as before.
+  const edit = (revision: number, changes: object) =>
+    f.admin
+      .put(path + '/' + id)
+      .set(f.auth)
+      .send({
+        ...input,
+        total: 20000,
+        workers: [{ key: 'agy', limit: 1 }],
+        request_id: crypto.randomUUID(),
+        revision,
+        ...changes,
+      })
+      .expect(200);
+  const idleEdit = await edit(1, { workers: [{ key: 'codex', limit: 1 }] });
+  assert.equal(idleEdit.body.run_updated, undefined);
+  await edit(2, { workers: [{ key: 'agy', limit: 1 }] });
+
+  // Finish one run first so we can verify finished runs never change.
+  const endedId = await f.run(id, 3);
+  await f.post('/runs/' + endedId + '/stop').expect(200);
+  const endedRow = () =>
+    f.db.prepare('SELECT config,final_json FROM bulk_import_runs WHERE id=?').get(endedId) as {
+      config: string;
+      final_json: string;
+    };
+  const endedBefore = endedRow();
+
+  // Editing when only finished runs exist does not touch them or flag run_updated.
+  const afterEnded = await edit(3, { workers: [{ key: 'codex', limit: 1 }] });
+  assert.equal(afterEnded.body.run_updated, undefined);
+  assert.deepEqual(endedRow(), endedBefore);
+  await edit(4, { workers: [{ key: 'agy', limit: 1 }] });
+
+  // Start an open run with 501 companies so it splits into two batches (500 + 1).
+  const openId = await f.run(id, 5);
+  await f.tick(3);
+  const insert = f.db.prepare('INSERT INTO lead_library_ledger VALUES(1,?,?,?,?)');
+  const jobId = f.db.prepare('SELECT max(id) FROM lead_library_jobs').pluck().get() as number;
+  f.db.transaction(() => {
+    for (let i = 2; i <= 501; i++)
+      insert.run('C' + i, f.lead('Fictional ' + i, 'invented' + i + '.example.org'), jobId, date);
+    f.db.prepare('UPDATE lead_library_jobs SET added=501,fresh=501 WHERE id=?').run(jobId);
+  })();
+  await f.tick(3);
+  const batchWorkers = () =>
+    f.db.prepare('SELECT workers_json FROM qualification_jobs ORDER BY id').pluck().all();
+  assert.deepEqual(batchWorkers(), [JSON.stringify([{ key: 'agy', limit: 1 }])]);
+
+  // Editing without changing workers leaves the open run untouched.
+  const sameWorkers = await edit(5, { name: 'Interim name' });
+  assert.equal(sameWorkers.body.run_updated, undefined);
+  assert.equal(
+    f.db
+      .prepare("SELECT count(*) FROM audit_events WHERE action='bulk_import.workers_updated'")
+      .pluck()
+      .get(),
+    0,
+  );
+
+  // Editing workers (plus every other field) updates ONLY workers on the open run.
+  const runBefore = JSON.parse(
+    f.db.prepare('SELECT config FROM bulk_import_runs WHERE id=?').pluck().get(openId) as string,
+  );
+  const updated = await edit(6, {
+    name: 'Next run name',
+    total: 10,
+    criteria: { ...input.criteria, city: 'Leeds' },
+    dna: { from_score: 70 },
+    afterwards: [1],
+    workers: [{ key: 'codex', limit: 2 }],
+  });
+  assert.equal(updated.body.run_updated, true);
+  assert.equal(updated.body.name, 'Next run name');
+  const runAfter = JSON.parse(
+    f.db.prepare('SELECT config FROM bulk_import_runs WHERE id=?').pluck().get(openId) as string,
+  );
+  assert.deepEqual(runAfter, { ...runBefore, workers: [{ key: 'codex', limit: 2 }] });
+  assert.deepEqual(endedRow(), endedBefore);
+  const workerAudits = f.db
+    .prepare("SELECT detail FROM audit_events WHERE action='bulk_import.workers_updated'")
+    .pluck()
+    .all() as string[];
+  assert.equal(workerAudits.length, 1);
+  assert.match(workerAudits[0], new RegExp('Run ' + openId + ' of import ' + id));
+
+  // The batch in progress still uses agy.
+  f.calls.length = 0;
+  await f.qualificationJobs.runNext(1);
+  assert.deepEqual(f.calls, ['agy']);
+  assert.deepEqual(batchWorkers(), [JSON.stringify([{ key: 'agy', limit: 1 }])]);
+
+  // Complete the first batch; the next batch picks up codex from the updated run config.
+  f.db.exec(
+    "UPDATE qualification_job_items SET status='DONE',decision='QUALIFIED'; UPDATE qualification_jobs SET status='DONE',done=500",
+  );
+  f.calls.length = 0;
+  await f.tick();
+  assert.deepEqual(batchWorkers(), [
+    JSON.stringify([{ key: 'agy', limit: 1 }]),
+    JSON.stringify([{ key: 'codex', limit: 2 }]),
+  ]);
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.calls, ['codex']);
+  await f.tick();
+  const [finishedOpen] = await f.history();
+  assert.equal(finishedOpen.id, openId);
+  assert.equal(finishedOpen.status, 'finished');
+  assert.equal(finishedOpen.name, 'Metal firms');
+  assert.equal(finishedOpen.dna, undefined);
+  assert.equal(
+    f.db.prepare('SELECT count(*) FROM leads WHERE assigned_to IS NOT NULL').pluck().get(),
+    0,
+  );
+});

@@ -15,6 +15,12 @@
   font-size: var(--fs-16);
 }
 
+.worker-usual {
+  color: var(--muted);
+  font-size: var(--fs-13);
+  font-weight: 400;
+}
+
 .ai-workers p,
 .ai-workers dt {
   color: var(--ink-2);
@@ -138,6 +144,10 @@
 .worker-controls label {
   font-size: var(--fs-13);
   gap: 4px;
+}
+
+.worker-controls label input[type='text'] {
+  max-width: 13rem;
 }
 
 .worker-controls label input[type='number'] {

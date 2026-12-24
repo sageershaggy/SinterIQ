@@ -478,6 +478,8 @@ export const actionHelp = {
   'settings.fallback_undo': 'Drop your changes and show the saved order.',
   'settings.worker_pause': 'Let this worker finish its current checks without taking more companies. It is skipped as a fallback, and a check of one company still runs on agy.',
   'settings.worker_resume': 'Allow this worker to take companies from the queue again.',
+  'settings.worker_name': 'Names are only for your team. They change nothing about how the worker works.',
+  'settings.worker_name_save': 'Save this name for your team, or clear it to go back to the usual name.',
   'settings.worker_limit': 'Choose how many companies this worker can check at once.',
   'settings.worker_save': 'Apply the new limit to this worker only.',
   'settings.worker_kind': 'Choose agy, Codex or Claude for the new worker.',

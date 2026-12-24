@@ -5,6 +5,7 @@ import { setImmediate as settle } from 'node:timers/promises';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { DomUtils, parseDocument } from 'htmlparser2';
+import { actionHelp } from '../shared/action-help';
 import { bulkSave, type BulkConfig, type BulkImport, type BulkRun } from '../shared/bulk-import';
 import { visibleSettingsGroups } from '../shared/settings-sections';
 import type { View, Worker } from '../shared/ai-workers';
@@ -88,6 +89,7 @@ const worker: Worker = {
   key: 'agy',
   id: 'one',
   name: 'Worker one',
+  usual_name: 'Worker one',
   kind: 'agy',
   limit: 3,
   max: 12,
@@ -309,13 +311,16 @@ function client(t: TestContext, hidden = true) {
   const state = {
     draft: bulkDraft(3, saved) as ReturnType<typeof bulkDraft> | null,
     error: '',
+    notice: '',
     boards: [] as BulkImport[][],
     runs: [] as BulkRun[],
   };
   const requests = bulkRequests({
     busy: noop,
     close: noop,
-    notice: noop,
+    notice: (n) => {
+      state.notice = n;
+    },
     loadError: noop,
     edit: (d) => {
       state.draft = d;
@@ -697,4 +702,74 @@ test('a non-stop import says whether it is still repeating', () => {
   assert.match(list(null), /Non-stop, one run after another/);
   assert.match(list(9999), /Non-stop, now stopped/);
   assert.match(list(9999, 99999), /Non-stop, next run /);
+});
+
+test('named workers show their usual name in the import form when it differs', () => {
+  const named: Worker = {
+    ...worker,
+    key: 'claude-4',
+    id: 'claude-4-abc',
+    name: 'Night shift',
+    usual_name: 'Claude 4',
+    kind: 'container',
+  };
+  const chosen: BulkConfig = { ...config, workers: [{ key: 'claude-4', limit: 3 }] };
+  const both = { ...view, workers: [worker, named] };
+  const html = form(chosen, both);
+  assert.match(html, /Night shift <small[^>]*>\(Claude 4\)<\/small> · Ready/);
+  assert.doesNotMatch(html, /Worker one <small[^>]*>\(Worker one\)/);
+  assert.match(html, /aria-label="Night shift companies at a time"/);
+  assert.match(workerIssue([{ key: 'claude-4', limit: 99 }], both), /for Night shift\./);
+});
+
+test('Edit stays enabled while a run is open or paused, explains next-batch worker updates and reports when an open run was updated', async (t) => {
+  assert.match(actionHelp['bulk.edit'], /next batch.*500 companies.*next run/i);
+  assert.match(form(config), /Worker changes reach a run in progress from its next batch \(up to 500 companies\).*next run/i);
+
+  const nonstopItem: BulkImport = {
+    ...saved,
+    schedule: { kind: 'nonstop', stop_time: null },
+  };
+  for (const paused of [false, true]) {
+    const html = render(
+      h(ImportLists, {
+        board: {
+          saved: [nonstopItem],
+          next_cursor: null,
+          runs: [{ ...run, import_id: nonstopItem.id, paused, finished_at: null }],
+        },
+        more: noop,
+        projects: [project],
+        zone: 'UTC',
+        ready: true,
+        editing: false,
+        edit: noop,
+        busy: false,
+        confirm: noop,
+        change: noop,
+      }),
+    );
+    const editBtn = DomUtils.getElementsByTagName('button', parseDocument(html).children).find(
+      (btn) => DomUtils.textContent(btn).trim() === 'Edit',
+    );
+    assert.ok(editBtn);
+    assert.equal('disabled' in editBtn.attribs, false, 'paused=' + paused);
+  }
+
+  const { state, change } = client(t);
+  const calls = mockWrites(t, [
+    Response.json({ ...saved, revision: 5, run_updated: true }),
+    Response.json({ ...saved, revision: 6 }),
+  ]);
+  await change({ kind: 'save', draft: bulkDraft(3, saved) });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'PUT');
+  assert.equal(
+    state.notice,
+    'Import saved. The run in progress uses the new workers from its next batch.',
+  );
+
+  await change({ kind: 'save', draft: bulkDraft(3, { ...saved, revision: 5 }) });
+  assert.equal(calls.length, 2);
+  assert.equal(state.notice, 'Import saved.');
 });

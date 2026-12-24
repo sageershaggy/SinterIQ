@@ -4,8 +4,8 @@ import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  addKinds, canFallBack, kindName, signInLink as pageLink, type AddKind, type UsageWindow, type View, type Worker,
-  type WorkerUsage,
+  addKinds, badWorkerName, canFallBack, cleanWorkerName, kindName, signInLink as pageLink, type AddKind, type UsageWindow,
+  type View, type Worker, type WorkerUsage,
 } from '../shared/ai-workers';
 import { forgetQuota } from './agy-quota';
 import { adminOnly, recheckAdminWrite } from './auth';
@@ -148,10 +148,19 @@ function addNote(kind: AddKind) {
 }
 
 const allBody = z.object({ paused: z.boolean() }).strict();
+const workerNameField = z
+  .string()
+  .refine((value) => !badWorkerName(value), 'Use plain text without control characters.')
+  .transform(cleanWorkerName)
+  .pipe(z.string().max(40));
 const changeBody = z.object({
   paused: z.boolean().optional(),
   limit: z.number().int().min(1).optional(),
-}).strict().refine((body) => body.paused !== undefined || body.limit !== undefined, 'Nothing to change.');
+  name: workerNameField.optional(),
+}).strict().refine(
+  (body) => body.paused !== undefined || body.limit !== undefined || body.name !== undefined,
+  'Nothing to change.',
+);
 const fallbackBody = z.object({
   revision: z.number().int().min(0),
   workers: z.array(z.string().max(40)).max(12),
@@ -184,21 +193,23 @@ export function installAiWorkers(
     const today = new Map((db.prepare('SELECT worker,done,failed FROM ai_worker_days WHERE day=?')
       .all(workerDay(db)) as { worker: string; done: number; failed: number }[]).map((row) => [row.worker, row]));
     const describe = (
-      key: string, name: string, kind: Worker['kind'], max: number, problem: Worker['state'] | null,
+      key: string, usual_name: string, kind: Worker['kind'], max: number, problem: Worker['state'] | null,
       usage: unknown, ends: unknown = null,
     ): Worker => {
+      const control = workerControl(key);
+      const name = control.name || usual_name;
       const paused = workerPaused(key), running = active[key] ?? 0;
-      const state: Worker['state'] = workerControl(key).removing ? 'removing'
+      const state: Worker['state'] = control.removing ? 'removing'
         : paused ? (running ? 'finishing' : 'paused')
           : problem ?? (running ? 'working' : 'ready');
       return {
-        key, id: idOf(key), name, kind, state, paused: !!workerControl(key).paused, active: running, limit: workerLimit(key, max), max,
+        key, id: idOf(key), name, usual_name, kind, state, paused: !!control.paused, active: running, limit: workerLimit(key, max), max,
         done_today: today.get(key)?.done ?? 0, failed_today: today.get(key)?.failed ?? 0,
         sign_in_ends: typeof ends === 'string' ? ends : null,
         // agy and Codex workers take one sign-in. Another account is another worker.
         can_sign_in: !!container(key) && (kind === 'container' ? problem !== 'offline' : problem === 'signed_out') &&
-          !workerControl(key).removing,
-        can_delete: !!container(key) && managed && made(key) && !workerControl(key).removing,
+          !control.removing,
+        can_delete: !!container(key) && managed && made(key) && !control.removing,
         usage: usageOf(usage),
       };
     };
@@ -252,13 +263,14 @@ export function installAiWorkers(
         const done = helper && (await call(helper, 'DELETE', place(key).path, 90_000));
         if (!db.open) return;
         if (done?.status === 200) {
+          const deletedName = workerControl(key).name ?? key;
           const { file, url } = place(key);
           saveContainers(file, (list) => list.filter((entry) => entry?.url !== url));
           forgetWorker(db, key);
           forgetQuota(db, key);
           startAfresh(db, key);
           failures.delete(key);
-          audit(db, null, 'IMT', 'ai_worker.deleted', 'Deleted AI worker ' + key + '.');
+          audit(db, null, 'IMT', 'ai_worker.deleted', 'Deleted AI worker ' + deletedName + '.');
         } else if ((failures.get(key) ?? 0) >= 4) {
           // Leave it paused, so a Manager can see it and try again.
           setWorkerControl(db, key, { removing: false });
@@ -331,14 +343,32 @@ export function installAiWorkers(
   });
   app.put('/api/ai-workers/:key', async (req, res) => {
     const change = changeBody.parse(req.body);
-    const worker = await known(req.params.key);
+    const list = await workers();
+    const worker = list.find((one) => one.key === req.params.key);
+    if (!worker) throw new HttpError(404, 'This AI worker no longer exists.');
+    if (worker.state === 'removing') throw new HttpError(409, 'This AI worker is being deleted.');
     if (change.limit && change.limit > worker.max)
       throw new HttpError(400, worker.name + ' can check at most ' + worker.max + ' companies at a time.');
+    const nextName =
+      change.name === undefined ? undefined : change.name === worker.usual_name ? '' : change.name;
+    if (nextName) {
+      const wanted = nextName.toLowerCase();
+      if (
+        list.some(
+          (other) =>
+            other.key !== worker.key &&
+            (other.name.toLowerCase() === wanted || other.usual_name.toLowerCase() === wanted),
+        )
+      )
+        throw new HttpError(409, 'Another AI worker already uses that name.');
+    }
     recheckAdminWrite(db, req);
     if (workerControl(worker.key).removing) throw new HttpError(409, 'This AI worker is being deleted.');
-    setWorkerControl(db, worker.key, change);
+    setWorkerControl(db, worker.key, { ...change, ...(nextName !== undefined && { name: nextName }) });
+    const subject = nextName ? worker.usual_name : worker.name;
     note(req, 'changed', [
-      worker.name + ':',
+      subject + ':',
+      nextName === undefined ? '' : 'named ' + (nextName || worker.usual_name) + '.',
       change.paused === undefined ? '' : change.paused ? 'paused.' : 'resumed.',
       change.limit ? change.limit + ' companies at a time.' : '',
     ].filter(Boolean).join(' '));
@@ -398,7 +428,7 @@ export function installAiWorkers(
 
   const kindOf = (route: BridgeRoute) => kindName[route.engine];
   const signedInNow = async (req: Request, key: string) => {
-    note(req, 'signed_in', 'Signed in AI worker ' + key + '.');
+    note(req, 'signed_in', 'Signed in AI worker ' + (workerControl(key).name ?? key) + '.');
     startAfresh(db, key);
     forgetQuota(db, key);
     if (key.startsWith('claude') || key.startsWith('local')) await learnClaudeSlots();

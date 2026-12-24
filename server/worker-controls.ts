@@ -1,3 +1,4 @@
+import { badWorkerName, cleanWorkerName } from '../shared/ai-workers';
 import { calendarDayInTimeZone } from '../shared/lead-filters';
 import type { DB } from './database';
 import { resolveScorecardTimeZone } from './scorecard';
@@ -6,7 +7,7 @@ import { resolveScorecardTimeZone } from './scorecard';
  * What a Manager set for each worker that does bulk company checks. Kept in the settings table and
  * in memory, because every waiting worker asks. One server process owns the analysis pool.
  */
-export type WorkerControl = { paused?: boolean; limit?: number; removing?: boolean };
+export type WorkerControl = { paused?: boolean; limit?: number; removing?: boolean; name?: string };
 type Controls = {
   all: boolean;
   workers: Record<string, WorkerControl>;
@@ -25,9 +26,18 @@ export function loadWorkerControls(db: DB) {
   const row = db.prepare('SELECT value FROM settings WHERE key=?').get(key) as { value: string } | undefined;
   try {
     const saved = JSON.parse(row?.value ?? '{}');
+    const workers: Record<string, WorkerControl> = {};
+    for (const [worker, raw] of Object.entries((saved.workers ?? {}) as Record<string, WorkerControl>)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const name = typeof raw.name === 'string' && !badWorkerName(raw.name) ? cleanWorkerName(raw.name) : '';
+      const next: WorkerControl = { ...raw };
+      if (name && name.length <= 40) next.name = name;
+      else delete next.name;
+      if (Object.keys(next).length) workers[worker] = next;
+    }
     controls = {
       all: saved.all === true,
-      workers: { ...saved.workers },
+      workers,
       fallbacks: Array.isArray(saved.fallbacks)
         ? [...new Set<string>(saved.fallbacks.filter((one: unknown) => typeof one === 'string'))]
         : [],
@@ -47,8 +57,12 @@ export const workerControl = (worker: string): WorkerControl => controls.workers
 export const removingWorkers = () =>
   Object.keys(controls.workers).filter((worker) => controls.workers[worker].removing);
 export const pauseAll = (db: DB, all: boolean) => save(db, { ...controls, all });
-export const setWorkerControl = (db: DB, worker: string, change: WorkerControl) =>
-  save(db, { ...controls, workers: { ...controls.workers, [worker]: { ...workerControl(worker), ...change } } });
+export function setWorkerControl(db: DB, worker: string, change: WorkerControl) {
+  const next: WorkerControl = { ...workerControl(worker), ...change };
+  if (!next.name) delete next.name;
+  const { [worker]: _prev, ...rest } = controls.workers;
+  save(db, { ...controls, workers: Object.keys(next).length ? { ...rest, [worker]: next } : rest });
+}
 export function forgetWorker(db: DB, worker: string) {
   const { [worker]: _gone, ...workers } = controls.workers;
   save(db, { ...controls, workers });

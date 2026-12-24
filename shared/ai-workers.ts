@@ -36,6 +36,7 @@ export interface Worker {
   /** Changes when a worker is deleted and its number is used again. */
   id: string;
   name: string;
+  usual_name: string;
   kind: 'agy' | 'codex' | 'computer' | 'container';
   state:
     | 'working'
@@ -140,6 +141,17 @@ export function changedLimit(value: string, worker: Worker) {
   return Number.isInteger(limit) && limit >= 1 && limit <= worker.max && limit !== worker.limit
     ? limit
     : null;
+}
+
+export const badWorkerName = (value: string) =>
+  /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\p{Cs}]/u.test(value);
+export const cleanWorkerName = (value: string) => value.trim().replace(/\s+/g, ' ');
+export function changedName(value: string, worker: Pick<Worker, 'name' | 'usual_name'>) {
+  if (badWorkerName(value)) return null;
+  const name = cleanWorkerName(value);
+  if (name.length > 40) return null;
+  const next = name === worker.usual_name ? '' : name;
+  return (next || worker.usual_name) !== worker.name ? next : null;
 }
 
 /** The only pages a sign-in link may lead to. */
