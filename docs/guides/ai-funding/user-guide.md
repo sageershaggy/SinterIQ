@@ -28,7 +28,7 @@ Only the server owner can mark a project as in-house or allow `agy`. There is no
 | **In-house `agy` project** | **Workspace AI key**, **This project’s own AI key**, **agy (owner subscription)** | Innovista, Client, or `agy subscription` (`$0.00`) |
 | **Client project** | **This project’s own AI key** only | Client |
 
-**No silent fallback:** IMT never switches payers on its own. A client project without a saved key never uses the workspace key. An `agy` project never falls back to a paid API key, and its daily work moves to Codex or Claude only when a Manager put them on the fallback list on the **AI workers** page. That list starts empty. A bulk import uses only the workers a Manager attached to it.
+**No silent fallback:** IMT never switches payers on its own. A client project without a saved key never uses the workspace key. An `agy` project never falls back to a paid API key, runs its daily work on agy and any agy worker you added, and moves it to Codex or Claude only when a Manager put them on the fallback list on the **AI workers** page. That list starts empty. A bulk import uses only the workers a Manager attached to it.
 
 ### What works with each source (strict mode)
 
