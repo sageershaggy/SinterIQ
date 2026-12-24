@@ -49,10 +49,10 @@ export type Ranking = { order: string[]; facts: Record<string, FactKey[]> };
 
 /**
  * The route a project may rank on (owner decisions D1, D5):
- * - in-house projects on the agy route: agy, then Codex (generateAgy never falls back to a key);
+ * - in-house projects on the agy route: agy only (generateAgy never falls back to Codex or a key);
  * - client projects: only their own key, only while the Assistant is on for that project;
  * - anything else (no key, Assistant off, in-house on a paid workspace key): rules only.
- * A client project never reaches the shared agy/Codex subscription or the workspace key.
+ * A client project never reaches the shared agy subscription or the workspace key.
  */
 export function resolveNbaEngine(
   db: DB,

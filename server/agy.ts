@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { AgyConfig, GenerateOptions, GenerateResult } from './ai';
 import {
@@ -175,20 +176,20 @@ export async function generateAgy(
   // A lease is 32 random bytes rendered in hex. Account for the full encoded envelope.
   if (Buffer.byteLength(JSON.stringify({ ...job, lease: '0'.repeat(64) })) > 2 * limit + 256 * 1024)
     tooLarge();
-  const handover = ctx.jobToken?.handover;
-  const codex = codexBridge();
-  // agy already failed in this job and Codex took over: do not wait for agy on every company.
-  const engine = ctx.jobToken?.engine;
-  // A Claude account is only ever used by the bulk workers assigned to it.
-  const routes = (
+  // Every task runs on agy. Codex and Claude only serve the bulk import workers assigned to them,
+  // and only qualification-jobs.ts names an engine.
+  const engine = ctx.jobToken?.engine ?? 'agy';
+  const route =
     engine === 'claude'
-      ? [claudeHelper(ctx.jobToken?.helper)]
-      : [handover?.done && codex ? null : agyBridge(), codex]
-  ).filter((r): r is BridgeRoute => !!r && (!engine || r.engine === engine));
-  if (!routes.length) throw failure('unreachable');
-  const call = serviceCall(ctx.projectId);
-  let last: unknown;
-  for (const route of routes) {
+      ? claudeHelper(ctx.jobToken?.helper)
+      : engine === 'codex'
+        ? codexBridge()
+        : agyBridge();
+  if (!route) throw failure('unreachable');
+  for (let tries = 1; ; tries++) {
+    const started = Date.now();
+    // Each try is its own line in the service log, matched with the bridge's own record.
+    const call = serviceCall(ctx.projectId);
     const attempt = call.attempt(db, route.engine, op, 'lease');
     try {
       const result = await runRoute(
@@ -202,31 +203,54 @@ export async function generateAgy(
         attempt,
       );
       attempt.finish('ok', result.model.replace(/^agy\/(?:codex-|claude-(?=claude-))?/, ''));
-      // Only an answer from Codex after agy gave up counts, so two failures change nothing.
-      if (last) handover?.record();
       return result;
     } catch (error) {
       attempt.finish(error instanceof AiUnavailable ? error.code : 'failed');
-      last = error;
-      // agy refused or broke: hand the same job to the Codex bridge. Never fall back to a paid key.
-      // A run whose reply was lost may still have finished, so it is not retried elsewhere.
-      if (
-        !canSwitchBridge(error) ||
-        // The job itself ran out of time or was cancelled: report that, start nothing new.
-        ctx.jobToken?.signal.aborted
-      )
-        throw error;
-      checkDispatchJob(ctx);
+      if (tries > 1 || engine !== 'agy' || !worthRetrying(error, ctx, started)) throw error;
+      await pause(ctx);
     }
   }
-  throw last;
 }
 
-const ambiguous = new WeakSet<object>();
-export function canSwitchBridge(error: unknown): error is AiUnavailable {
-  return error instanceof AiUnavailable && fallbackCodes.has(error.code) && !ambiguous.has(error);
+/** The wait before agy is tried again. Tests shorten it. */
+export const agyRetry = { waitMs: 3000 };
+/** Longer than one ordinary request can take: 130 s for a slot and 300 s for the answer. */
+const longRunMs = 450_000;
+/** Less time than this is not enough for another answer. */
+const shortTimeMs = 60_000;
+
+/** A problem that often passes, with time left for a second try. Never falls back to a paid key. */
+function worthRetrying(error: unknown, ctx: NonNullable<ReturnType<typeof contextOf>>, started: number) {
+  return (
+    canRunAgain(error) &&
+    passing.has(error.code) &&
+    // The job itself ran out of time or was cancelled: report that, start nothing new.
+    !ctx.jobToken?.signal.aborted &&
+    (ctx.jobToken?.deadline ?? Infinity) - Date.now() > shortTimeMs &&
+    // A video plan may already have used its twelve minutes.
+    Date.now() - started < longRunMs
+  );
 }
-const fallbackCodes = new Set<string>([
+async function pause(ctx: NonNullable<ReturnType<typeof contextOf>>) {
+  const signal = ctx.jobToken?.signal;
+  try {
+    await sleep(agyRetry.waitMs, undefined, { signal });
+  } catch {
+    throw signal?.reason instanceof AiUnavailable ? signal.reason : new AiUnavailable('cancelled');
+  }
+  checkDispatchJob(ctx);
+}
+const passing = new Set<string>(['busy', 'unreachable', 'quota_unknown', 'agy_failed', 'timeout']);
+
+const ambiguous = new WeakSet<object>();
+/**
+ * Whether the same work may safely run again, now or later. A run whose reply was lost may still
+ * have finished, so it is not repeated.
+ */
+export function canRunAgain(error: unknown): error is AiUnavailable {
+  return error instanceof AiUnavailable && unfinished.has(error.code) && !ambiguous.has(error);
+}
+const unfinished = new Set<string>([
   'quota_exhausted',
   'quota_reserved',
   'quota_unknown',
@@ -289,7 +313,7 @@ async function runRoute(
 ): Promise<GenerateResult> {
   const { db } = ctx;
   const agy = route.engine === 'agy';
-  // Quota and reserve are measured for agy only; the Codex bridge reports its own refusals.
+  // Quota and reserve are measured for agy only; the other bridges report their own refusals.
   if (agy) checkReserve(readQuota(db), reserve);
   const sandbox = isSandboxGuidesOrigin(process.env.INNOVISTA_ORIGIN);
   options.onPhase?.('waiting');
@@ -305,7 +329,8 @@ async function runRoute(
   );
   if (ticket.status !== 200) {
     const q = agy ? rememberQuota(db, ticket.body.quota) : null;
-    throw failure(ticket.body.error, agy ? quotaView(q, reserve).resetsAt : undefined);
+    // A refusal without a reading still has the last known reset time.
+    throw failure(ticket.body.error, agy ? quotaView(q ?? readQuota(db), reserve).resetsAt : undefined);
   }
   if (agy && !job.schema && options.agySchema) job = { ...job, schema: options.agySchema };
   const lease = ticket.body.lease;
@@ -314,7 +339,7 @@ async function runRoute(
   let reply: Awaited<ReturnType<typeof bridgeRequest>>;
   try {
     // The bridge allows a run 180 s, plus up to 50 s before and 50 s after it to clean up and
-    // recheck sign-in and quota. Giving up sooner would hide a timeout that Codex can take over.
+    // recheck sign-in and quota. Giving up sooner would hide a timeout that can be tried again.
     attempt.phase = 'run';
     options.onPhase?.('running');
     // Video work runs on agy's Orchestrator, which the bridge allows 720 s.

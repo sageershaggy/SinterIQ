@@ -10,7 +10,7 @@ import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { workerManagerFile } from '../server/ai-workers';
 import type { WorkerUsage } from '../shared/ai-workers';
 import { claudeContainers, claudeContainersFile, claudeWorkerFile, containerUrl } from '../server/funding';
-import { setWorkerControl } from '../server/worker-controls';
+import { setWorkerControl, workerName } from '../server/worker-controls';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
 
@@ -102,7 +102,8 @@ async function setup(
       const run = f.db.prepare(
         "INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at) VALUES(1,1,1,'{}','[]','checking',1,1)",
       ).run().lastInsertRowid;
-      f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json='null' WHERE id=(SELECT MAX(id) FROM qualification_jobs)").run(run);
+      f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json=? WHERE id=(SELECT MAX(id) FROM qualification_jobs)")
+      .run(run, JSON.stringify(['agy', 'codex', 'computer', ...claudeContainers().map((c) => workerName(c.key))].map((key) => ({ key, limit: 99 }))));
   }
   let { app } = f;
   const api = (method: 'get' | 'post' | 'put' | 'delete', url = '', body?: object) =>

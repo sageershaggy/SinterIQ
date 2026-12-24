@@ -33,7 +33,7 @@ test('AI refusal codes retain their HTTP status and quota reset time', () => {
     assert.equal(error.status, statuses[code], code);
     if (error.status === 429) {
       assert.equal(error.resetsAt, reset);
-      assert.ok(error.message.includes(reset));
+      assert.match(error.message, / until 21 Dec, 12:00 UTC/);
     }
   }
 });

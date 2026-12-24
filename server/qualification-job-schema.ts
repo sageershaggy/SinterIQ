@@ -88,7 +88,8 @@ export function installQualificationJobSchema(db: DB) {
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN pricing TEXT');
   if (!has('qualification_jobs', 'parent_trace_id'))
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN parent_trace_id TEXT');
-  // When Codex took over from agy in this job; later companies then go straight to Codex.
+  // Codex used to take over from agy outside bulk imports. Nothing writes these two columns now,
+  // and a job that still has them set goes on with agy.
   if (!has('qualification_jobs', 'codex_since'))
     db.exec('ALTER TABLE qualification_jobs ADD COLUMN codex_since TEXT');
   if (!has('qualification_jobs', 'codex_unavailable'))

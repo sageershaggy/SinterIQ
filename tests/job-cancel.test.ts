@@ -357,37 +357,6 @@ test('pool expiry cancels its token and blocks late repair calls', async (t) => 
   assert.equal(f.db.prepare('SELECT count(*) FROM ai_usage_events').pluck().get(), 1);
 });
 
-test('a job remembers its switch to Codex for later companies and across a restart', async (t) => {
-  const seen: (boolean | undefined)[] = [];
-  const generate = async (config: Parameters<typeof contextOf>[0], _s: string, _i: unknown, opts?: { qualificationFormat?: unknown }) => {
-    if (!opts?.qualificationFormat) return { fields: [], notes: [] };
-    const handover = contextOf(config)?.jobToken?.handover;
-    seen.push(handover?.done);
-    if (seen.length === 1) handover?.record();
-    return judgement;
-  };
-  const f = fixture(t, { generate });
-  const company = (n: number) => f.lead({ name: 'Works ' + n, website: `https://works${n}.example.org` });
-  const ids = [await company(1), await company(2), await company(3)];
-  await f.post('qualification-jobs', { scope: 'ids', lead_ids: ids.slice(0, 1) }).expect(201);
-  // More companies join the same job without the batch confirmation this test is not about.
-  const add = f.db.prepare(
-    "INSERT INTO qualification_job_items (job_id,project_id,lead_id,status) SELECT id,1,?,'PENDING' FROM qualification_jobs",
-  );
-  for (const id of ids.slice(1)) add.run(id);
-  await f.qualificationJobs.runNext(1);
-  await f.qualificationJobs.runNext(1);
-  assert.deepEqual(seen, [false, true]);
-  const { qualificationJobs, db } = f.restart();
-  await qualificationJobs.drain(1);
-  assert.deepEqual(seen, [false, true, true]);
-  assert.equal(db.prepare('SELECT status FROM qualification_jobs').pluck().get(), 'DONE');
-  const another = await company(4);
-  await f.post('qualification-jobs', { scope: 'ids', lead_ids: [another] }).expect(201);
-  await qualificationJobs.drain(1);
-  assert.equal(seen.at(-1), false, 'a new job tries agy first');
-});
-
 type Engine = JobToken['engine'];
 
 async function bulkFixture(
@@ -395,7 +364,7 @@ async function bulkFixture(
   count: number,
   judge: (engine: Engine, name: string) => Promise<void>,
   both = true,
-  /** Workers share the work of a bulk import. In any other job Codex is only the backup. */
+  /** Codex and agy share the work of a bulk import. Any other job runs on agy alone. */
   shared = false,
 ) {
   const calls: [Engine, string][] = [];
@@ -447,7 +416,8 @@ async function bulkFixture(
       const run = f.db.prepare(
         "INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at) VALUES(1,1,1,'{}','[]','checking',1,1)",
       ).run().lastInsertRowid;
-      f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json='null' WHERE id=(SELECT MAX(id) FROM qualification_jobs)").run(run);
+      f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json=? WHERE id=(SELECT MAX(id) FROM qualification_jobs)")
+      .run(run, JSON.stringify(['agy', 'codex'].map((key) => ({ key, limit: 99 }))));
     }
     return body.job.id as number;
   };
@@ -490,28 +460,21 @@ test('bulk workers refill independently, join concurrent steps and leave an inte
   assert.equal(f.db.prepare('SELECT COUNT(*) FROM qualification_runs').pluck().get(), 5);
 });
 
-for (const down of ['agy', 'codex'] as const) {
-  test('when ' + down + ' refuses, ' + (down === 'agy' ? 'Codex takes the company over once' : 'nothing changes: it is only the backup'), async (t) => {
-    const f = await bulkFixture(t, 4, async (engine) => {
-      if (engine === down) throw new AiUnavailable(down === 'agy' ? 'timeout' : 'quota_exhausted');
-    });
-    assert.equal(await f.qualificationJobs.drain(1), 'finished');
-    assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0, skipped: 0 });
-    assert.equal(f.calls.filter(([engine]) => engine === down).length, down === 'agy' ? 1 : 0);
-    assert.deepEqual(f.calls.filter(([engine]) => engine !== down).map(([, name]) => name).sort(),
-      ['Works 1', 'Works 2', 'Works 3', 'Works 4']);
-    assert.equal(f.db.prepare('SELECT SUM(attempts) FROM qualification_job_items').pluck().get(), 0);
-    await f.start();
-    await f.qualificationJobs.drain(1);
-    assert.equal(f.calls.filter(([engine]) => engine === down).length, down === 'agy' ? 2 : 0);
+test('with agy and Codex set up, a job outside bulk import only ever uses agy', async (t) => {
+  const f = await bulkFixture(t, 4, async (engine) => {
+    if (engine !== 'agy') throw new AiUnavailable('quota_exhausted');
   });
-}
+  assert.equal(await f.qualificationJobs.drain(1), 'finished');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0, skipped: 0 });
+  assert.deepEqual(f.calls, [['agy', 'Works 1'], ['agy', 'Works 2'], ['agy', 'Works 3'], ['agy', 'Works 4']]);
+  assert.equal(f.db.prepare('SELECT codex_since FROM qualification_jobs').pluck().get(), null);
+});
 
-test('a job stops with all work pending when both bridges refuse', async (t) => {
-  const f = await bulkFixture(t, 3, async () => { throw new AiUnavailable('unreachable'); });
+test('a job stops with all work pending when agy refuses', async (t) => {
+  const f = await bulkFixture(t, 3, async () => { throw new AiUnavailable('signed_out'); });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
-  assert.equal(f.calls.length, 2);
+  assert.deepEqual(f.calls, [['agy', 'Works 1']]);
   assert.equal(f.db.prepare(`SELECT COUNT(*) FROM qualification_job_items
     WHERE status='PENDING' AND claim_id IS NULL AND attempts=0`).pluck().get(), 3);
 });
@@ -588,10 +551,9 @@ test('bulk retries a stalled company once without stopping other checks', async 
   assert.equal(f.db.prepare('SELECT SUM(attempts) FROM qualification_job_items').pluck().get(), 1);
 });
 
-test('agy alone still runs one company per step', async (t) => {
+test('agy alone runs a whole job in one pass', async (t) => {
   const f = await bulkFixture(t, 2, async () => {}, false);
-  assert.equal(await f.qualificationJobs.runNext(1), 'next');
-  assert.deepEqual(f.calls, [[undefined, 'Works 1']]);
   assert.equal(await f.qualificationJobs.runNext(1), 'finished');
+  assert.deepEqual(f.calls, [['agy', 'Works 1'], ['agy', 'Works 2']]);
   assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0, skipped: 0 });
 });
