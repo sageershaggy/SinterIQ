@@ -2,7 +2,7 @@ import { checkEmail, emailDomain, siteDomain } from '../shared/contact-check';
 import { companyContactFields } from '../shared/company-contact';
 import { extractContacts } from '../shared/contact-extract';
 import { buildContactFieldSources, classifyRole } from '../shared/research';
-import type { Evidence, Lead } from '../shared/types';
+import type { Evidence, Lead, Outreach } from '../shared/types';
 import { nameKey, now, type DB } from './database';
 import { isSharedMailDomain } from './enrich';
 import { currentOrigin, recordFieldChanges } from './field-history';
@@ -45,10 +45,13 @@ export function emailFitsName(email: string, name: string) {
   );
 }
 
+// "info", "info-uk" and "infouk". A short word needs the separator: "hiren" and "askar" are people.
+const longGeneral =
+  /^(?:info|contact|contactus|enquir(?:y|ies)|inquir(?:y|ies)|sales|office|support|service|services|customerservices?|customercare|clientservices?|reception|marketing|business|commercial|helpdesk|contacto|contato|contatti|kontakt|vertrieb|comercial|commerciale|atencionalcliente|servicioalcliente|kundeservice|kundenservice)(?:[._-]?[a-z]{2,3})?\d*@/i;
+const shortGeneral =
+  /^(?:hello|hi|admin|mail|email|team|general|connect|welcome|ask|help|care|geral|hola|post|biuro|ventas|vendas|bonjour|accueil)(?:[._-][a-z]{2,3})?\d*@/i;
 export const generalMailbox = (email: string) =>
-  /^(?:info|contact|contactus|hello|hi|enquir(?:y|ies)|inquir(?:y|ies)|sales|office|admin|mail|email|team|support|service|customerservice|customercare|reception|general|marketing|business|commercial|connect|welcome|ask|help|helpdesk|services|customerservices|clientservices?|care|contacto|contato|contatti|kontakt|geral|hola|ola|post|biuro|ventas|vendas|vertrieb|comercial|bonjour|accueil|commerciale|atencionalcliente|servicioalcliente|kundeservice|kundenservice)(?:[._-]?[a-z]{2,3})?\d*@/i.test(
-    email.trim(),
-  );
+  longGeneral.test(email.trim()) || shortGeneral.test(email.trim());
 // Mailboxes that must not receive a sales email.
 const notForSales =
   /^(?:no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|unsubscribe|abuse|webmaster|privacy|gdpr|dpo|dataprotection|legal|compliance|hr|jobs?|careers?|cv|recruit\w*|hiring|talent|press|media|invoices?|accounts?|accounting|billing|finance|payments?|complaints?|security)(?:[._-][a-z]{2,3})?@/i;
@@ -65,6 +68,23 @@ export function keepsMainContact(
     return !samePerson(name, found);
   if (name && !samePerson(name, found)) return true;
   return !emailFitsName(lead.contact_email ?? '', found);
+}
+
+/** A check's outreach without the person it names, for a company whose contacts were erased. */
+export function withoutContact(outreach: Outreach): Outreach {
+  const name = outreach.contact_name.trim();
+  const parts = [name, ...name.split(/\s+/).filter((part) => part.length > 2)]
+    .filter(Boolean)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const theirs = new RegExp(`(?<![\\p{L}\\p{N}])(?:${parts.join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+  const clean = (text: string) => (parts.length ? text.replace(theirs, 'the team') : text);
+  return {
+    contact_name: '',
+    contact_role: '',
+    contact_source_ids: [],
+    why_qualified: clean(outreach.why_qualified),
+    call_script: clean(outreach.call_script),
+  };
 }
 
 /** Lists a person the website names, without an address, beside the company's other contacts. */
@@ -132,7 +152,10 @@ export function siteCompanyEmail(
       (email) => checkEmail(email.value, lead.website).ownDomain && generalMailbox(email.value),
     ) ??
     found.find((email) => {
-      const local = email.value.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+      const local = email.value
+        .split('@')[0]
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '');
       return (
         isSharedMailDomain(emailDomain(email.value)) && label.length > 3 && local.includes(label)
       );
@@ -143,19 +166,32 @@ export function siteCompanyEmail(
 /** An erased person's address must not stay behind as the company's. A general mailbox may. */
 export function eraseCompanyEmail(
   db: DB,
-  erased: { projectId: number; leadId: number; emails: string[]; actor: string },
+  erased: {
+    projectId: number;
+    leadId: number;
+    people: { name: string; email: string }[];
+    actor: string;
+  },
 ) {
   const current = db
     .prepare('SELECT company_email FROM leads WHERE project_id=? AND id=?')
     .pluck()
     .get(erased.projectId, erased.leadId) as string | undefined;
   const value = current?.trim().toLowerCase();
-  if (!value || generalMailbox(value)) return;
-  if (!erased.emails.some((email) => email.trim().toLowerCase() === value)) return;
-  db.prepare("UPDATE leads SET company_email='' WHERE project_id=? AND id=?").run(
-    erased.projectId,
-    erased.leadId,
+  if (!value) return;
+  const theirs = erased.people.some(
+    ({ name, email }) =>
+      emailFitsName(value, name) ||
+      (email.trim().toLowerCase() === value && !generalMailbox(value)),
   );
+  if (!theirs) return;
+  // A new revision, so a form or a check opened before this cannot save the address again. A
+  // verdict that was current stays current.
+  db.prepare(
+    `UPDATE leads SET company_email='',updated_at=?,revision=revision+1,
+      qualified_revision=CASE WHEN qualified_revision=revision THEN revision+1 ELSE qualified_revision END
+      WHERE project_id=? AND id=?`,
+  ).run(now(), erased.projectId, erased.leadId);
   recordFieldChanges(db, {
     projectId: erased.projectId,
     leadId: erased.leadId,

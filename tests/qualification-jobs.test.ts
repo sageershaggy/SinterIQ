@@ -2273,4 +2273,6 @@ test("a check never puts the name it found on another person's email", async (t)
   await f.qualify(p, lead);
   assert.equal((read() as Lead).contact_name, '');
   assert.equal(people().length, 0);
+  const result = f.db.prepare('SELECT result_json FROM qualification_runs WHERE lead_id=? ORDER BY id DESC').pluck().get(lead.id) as string;
+  assert.doesNotMatch(result, /Nadia|Brandt/);
 });

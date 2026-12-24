@@ -104,7 +104,7 @@ import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
-import { keepsMainContact, saveNamedPerson, saveSiteCompanyEmail } from './contact-owner';
+import { keepsMainContact, saveNamedPerson, saveSiteCompanyEmail, withoutContact } from './contact-owner';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
 import { installPublicVideos } from './intro-video-share';
@@ -3314,6 +3314,10 @@ export function createApp(options: {
           actor,
         });
         qualified.conflicts = found.conflicts;
+        // Once a person's details were erased, a check does not bring a name back, in the lead or
+        // in the saved result.
+        if (db.prepare('SELECT contacts_erased_at FROM leads WHERE id=? AND project_id=?').pluck().get(lead.id, project.id))
+          qualified.outreach = withoutContact(qualified.outreach);
         const id = Number(
           db
             .prepare(
@@ -3342,10 +3346,7 @@ export function createApp(options: {
         // Nor may the name it found land on somebody else's email or phone: that person is listed
         // as another contact instead.
         const named = qualified.outreach;
-        const erased = !!db.prepare('SELECT contacts_erased_at FROM leads WHERE id=? AND project_id=?')
-          .pluck().get(lead.id, project.id);
-        // Once a person's details were erased, a check does not bring a name back.
-        const keepContact = erased || keepsMainContact(currentLead, named.contact_name);
+        const keepContact = keepsMainContact(currentLead, named.contact_name);
         if (keepContact)
           saveNamedPerson(db, {
             projectId: project.id,

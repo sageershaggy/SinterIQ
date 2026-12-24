@@ -11,6 +11,7 @@ import {
   samePerson,
   eraseCompanyEmail,
   siteCompanyEmail,
+  withoutContact,
 } from '../server/contact-owner';
 import { recordFieldChanges } from '../server/field-history';
 import { repair, rightName, undoRepair } from '../scripts/repair-contacts';
@@ -41,6 +42,19 @@ test('names are compared as people, not as spellings', () => {
   assert.ok(!keepsMainContact({ ...lead, contact_name: 'Jana', contact_email: 'jana@harbourpumps.co.uk' }, 'Jana Weber'));
 });
 
+test('a check of a company whose contacts were erased names nobody', () => {
+  const clean = withoutContact({
+    contact_name: 'Jana Weber', contact_role: 'CEO', contact_source_ids: ['E1'],
+    why_qualified: 'Jana Weber runs sales.', call_script: 'Hello Jana, about pumps.',
+  });
+  assert.deepEqual(clean, {
+    contact_name: '', contact_role: '', contact_source_ids: [],
+    why_qualified: 'the team runs sales.', call_script: 'Hello the team, about pumps.',
+  });
+  const plain = { contact_name: '', contact_role: '', contact_source_ids: [], why_qualified: 'Good.', call_script: 'Hello' };
+  assert.deepEqual(withoutContact(plain), plain);
+});
+
 test('the company email is its own general mailbox, never a job, legal or outside address', () => {
   const find = (text: string, url?: string) => siteCompanyEmail([page(text, url)], site)?.value;
   assert.equal(find('Jobs: hr@harbourpumps.co.uk Jana: jana@harbourpumps.co.uk Mail: info@harbourpumps.co.uk'), 'info@harbourpumps.co.uk');
@@ -53,6 +67,9 @@ test('the company email is its own general mailbox, never a job, legal or outsid
   assert.equal(find('Jana: jana.weber@gmail.com'), undefined);
   assert.ok(generalMailbox('Info@harbourpumps.co.uk'));
   assert.ok(!generalMailbox('infante@harbourpumps.co.uk'));
+  assert.ok(generalMailbox('info.uk@harbourpumps.co.uk') && generalMailbox('hi-de@harbourpumps.co.uk'));
+  for (const person of ['hiren', 'askar', 'ola', 'postma', 'helpan'])
+    assert.ok(!generalMailbox(person + '@harbourpumps.co.uk'), person);
 });
 
 test('only a name the check wrote is corrected', () => {
@@ -153,12 +170,14 @@ test('the repair corrects saved companies once, leaves the rest, and can be undo
   assert.deepEqual(read(a), { contact_name: 'Nadia Brandt', contact_role: 'CEO', company_email: 'info@harbourpumps.co.uk', revision: 1 });
 
   // Erasing a person clears their address as the company's too, but not a general mailbox.
-  const erase = (value: string, email: string) => {
+  const erase = (value: string, email: string, name = 'Jana Weber') => {
     db.prepare('UPDATE leads SET company_email=? WHERE id=?').run(value, a);
-    eraseCompanyEmail(db, { projectId: project, leadId: a, emails: [email], actor: 'Admin' });
+    eraseCompanyEmail(db, { projectId: project, leadId: a, people: [{ name, email }], actor: 'Admin' });
     return (read(a) as { company_email: string }).company_email;
   };
   assert.equal(erase('Jana@harbourpumps.co.uk', 'jana@harbourpumps.co.uk'), '');
-  assert.equal(erase('jana@harbourpumps.co.uk', 'tomas@harbourpumps.co.uk'), 'jana@harbourpumps.co.uk');
+  assert.equal(erase('jana@harbourpumps.co.uk', 'tomas@harbourpumps.co.uk', 'Tomas Lind'), 'jana@harbourpumps.co.uk');
   assert.equal(erase('info@harbourpumps.co.uk', 'info@harbourpumps.co.uk'), 'info@harbourpumps.co.uk');
+  assert.equal(erase('j.weber@harbourpumps.co.uk', ''), '', 'the address is written like the erased name');
+  assert.equal((read(a) as { revision: number }).revision, 3, 'each erased address is a new revision');
 });
