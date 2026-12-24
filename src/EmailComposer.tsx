@@ -156,6 +156,8 @@ export function VideoEmailComposer({
 
 interface Offer {
   merge_values?: Record<string, string>;
+  /** Why nobody, or not the main contact, was put in To. */
+  to_note?: string;
   /** The project's services, and the one AI rated best for this company. */
   services?: string[];
   best_service?: string;
@@ -210,6 +212,7 @@ interface PersonPreview {
   first_email: boolean;
   first_email_rules: FirstEmailRules;
   recipient_has_sent: boolean;
+  recipient_values?: Record<string, string>;
   word_count: number;
   guard_problems: FirstEmailProblem[];
   subject: string;
@@ -434,7 +437,7 @@ export function EmailComposer({
     id: number | null,
     source: Offer,
     library: EmailTemplate[],
-    to = source.to || lead.contact_email,
+    to = source.to,
   ) {
     const chosen = source.campaigns.find((item) => item.id === id);
     const support = library.find((template) => template.id === 'support');
@@ -495,7 +498,11 @@ export function EmailComposer({
           return;
         }
         if (assistantDraft && !reload) {
-          const initial = { ...assistantDraft, to: lead.contact_email, preview_text: '' };
+          const initial = {
+            ...assistantDraft,
+            to: assistantDraft.reply_to_message_id ? lead.contact_email : loaded.to,
+            preview_text: '',
+          };
           setDoc(initial);
           setAiUnapproved(true);
           setVoiceFlags(undefined);
@@ -1131,10 +1138,16 @@ export function EmailComposer({
       onChoose={replaceBounced}
     />
   );
+  const toNote = !doc.reply_to_message_id && !people.length && !!offer.to_note && doc.to === offer.to && (
+    <p className="fine-print" role="status">
+      {offer.to_note}
+    </p>
+  );
   if (stage === 'pick')
     return (
       <div className="composer">
         {bouncedNotice}
+        {toNote}
         {error &&
           (isGateMessage(error) ? (
             <GateLock message={error} onOpenCheck={onOpenCheck} />
@@ -1464,6 +1477,7 @@ export function EmailComposer({
                 }}
               />
             </label>
+            {toNote}
             {!doc.reply_to_message_id && (
               <ContactPicker
                 key={base}
@@ -1508,7 +1522,7 @@ export function EmailComposer({
             onChange={(html) => setDoc((current) => ({ ...current, html }))}
             projectId={projectId}
             mergeFields={mergeFields} dnaQuestions={dnaQuestions}
-            mergeValues={offer?.merge_values}
+            mergeValues={{ ...offer?.merge_values, ...shown?.recipient_values }}
             snippets={snippets}
             readOnly={readOnly}
             readOnlyTip={readOnlyTip}

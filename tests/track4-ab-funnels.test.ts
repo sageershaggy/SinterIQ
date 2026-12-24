@@ -261,7 +261,7 @@ test('Track 4 A/B funnels: validation, HTML sanitization, admin-only, merge-fiel
     assert.equal(funnel.steps[0].html_b?.includes('<script'), false);
     assert.equal(funnel.steps[0].html_b?.includes('javascript:'), false);
 
-    // 4. Create an A/B funnel whose Variant B uses {{contact_name}} (missing on a lead) -> must refuse enrollment!
+    // 4. Create an A/B funnel whose Variant B uses {{contact_role}} (missing on a lead) -> must refuse enrollment!
     const mergeCheckFunnelRes = await admin.req('post', base, {
       name: 'Merge Check AB Funnel',
       skip_weekends: false,
@@ -269,21 +269,21 @@ test('Track 4 A/B funnels: validation, HTML sanitization, admin-only, merge-fiel
         {
           delay_days: 0,
           subject: 'Hello {{company}}',
-          body: 'Hello {{company}}, this Variant A does not need contact_name.',
-          subject_b: 'Hi {{contact_name}} at {{company}}',
-          body_b: 'Hi {{contact_name}}, Variant B requires contact_name to be filled.',
+          body: 'Hello {{company}}, this Variant A does not need contact_role.',
+          subject_b: 'For the {{contact_role}} at {{company}}',
+          body_b: 'As {{contact_role}}, Variant B requires contact_role to be filled.',
         },
       ],
     });
     assert.equal(mergeCheckFunnelRes.status, 201, mergeCheckFunnelRes.text);
     const mergeFunnel = mergeCheckFunnelRes.body as Funnel;
 
-    const leadNoContactName = await addQualifiedLead('NoName Pumps GmbH', 'info@noname.example');
+    const leadNoRole = await addQualifiedLead('NoName Pumps GmbH', 'info@noname.example');
     const refusedEnroll = await admin.req('post', `${base}/${mergeFunnel.id}/enrollments`, {
-      lead_ids: [leadNoContactName.id],
+      lead_ids: [leadNoRole.id],
     });
     assert.equal(refusedEnroll.status, 409, refusedEnroll.text);
-    assert.match(refusedEnroll.body.error, /contact_name/i);
+    assert.match(refusedEnroll.body.error, /contact_role/i);
 
     // 5. Activate the main A/B funnel
     const actRes = await admin.req('patch', `${base}/${funnel.id}`, {

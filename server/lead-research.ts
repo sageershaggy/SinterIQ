@@ -17,6 +17,7 @@ import { checkEmail, checkPhone, emailDomain, type ContactCheck } from '../share
 import { mailDomains, type MailDomain } from './mail-domain';
 import { recordResearchPass } from './research-log';
 import { stopContactSequences } from './funnels';
+import { outreachAddresses, type OutreachAddresses } from './outreach-address';
 import { currentOrigin, leadFieldHistory, recordFieldChanges } from './field-history';
 import {
   conflictFields,
@@ -745,10 +746,25 @@ export function createLeadResearch(deps: {
     };
   }
 
+  /** Only people as well placed as the first choice are ticked with them. */
+  function contactOutreach({ usable, target }: OutreachAddresses, email: string) {
+    const address = usable.find((item) => item.email.toLowerCase() === email.trim().toLowerCase());
+    return {
+      default:
+        !!target?.contact_id &&
+        !!address &&
+        address.rank !== 2 &&
+        address.rank < 5 &&
+        (address.rank < 4 || target.rank === 4),
+      note: address && address.rank >= 4 ? address.source_label : '',
+    };
+  }
+
   function contactsOf(project: Project, leadId: number): LeadContact[] {
     const training = trainingFor(project);
     const sought = rolesSought([training.summary, ...training.criteria]);
     const locked = !stageOpen(currentStage(db, project.id, leadId));
+    const outreach = locked ? null : outreachAddresses(db, readLead(project.id, leadId));
     return (
       db
         .prepare(
@@ -786,6 +802,7 @@ export function createLeadResearch(deps: {
           locked,
           has_email,
           has_phone,
+          ...(outreach && has_email ? { outreach: contactOutreach(outreach, contact.email) } : {}),
           relevant:
             sought.categories.includes(contact.role_category) ||
             sought.phrases.some((phrase) => contact.role.toLowerCase().includes(phrase)),

@@ -633,9 +633,11 @@ test('picked contact fills preview and immediate send, including a restored draf
   const missing = await fx
     .bda('post', email + '/preview', {
       ...unknown,
-      html: '<p>Hello {{contact_name}}</p>',
+      html: '<p>Hello {{contact_name}}, are you {{contact_name}}?</p>',
     })
     .expect(200);
+  // The greeting does without a name; the rest of the message cannot.
+  assert.match(missing.body.text, /^Hello, are you /);
   assert.deepEqual(missing.body.missing_merge_fields, ['contact_name']);
   await fx.bda('post', email, { ...doc, to: lead.contact_email }).expect(400);
   assert.equal(fx.sent.length, 2);

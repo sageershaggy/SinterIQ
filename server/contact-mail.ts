@@ -58,7 +58,7 @@ export function contactDeliverySlot(
              AND lower(trim(c.email))=d.recipient
          ) OR EXISTS (
            SELECT 1 FROM leads l WHERE l.project_id=d.project_id AND l.id=d.lead_id
-             AND lower(trim(l.contact_email))=d.recipient
+             AND d.recipient IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))
          ))`,
     )
     .get(projectId, leadId, recipient, Number(mode === 'scheduled')) as { last: number | null };

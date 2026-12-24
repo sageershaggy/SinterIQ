@@ -4154,11 +4154,12 @@ export function createApp(options: {
     const stamp = now();
     db.transaction(() => {
       // The displayed lead may already have a locked contact.
-      const erasedEmail = db
-        .prepare('SELECT contact_email FROM leads WHERE project_id=? AND id=?')
-        .pluck()
-        .get(project.id, lead.id) as string;
+      const { contact_email: erasedEmail, company_email: erasedCompany } = db
+        .prepare('SELECT contact_email,company_email FROM leads WHERE project_id=? AND id=?')
+        .get(project.id, lead.id) as { contact_email: string; company_email: string };
       eraseScheduledContact(db, project.id, lead.id, erasedEmail);
+      // The company's own address is cleared below too, so nothing may stay queued for it.
+      if (erasedCompany.trim()) eraseScheduledContact(db, project.id, lead.id, erasedCompany);
       // The same person may also be in the contact list.
       const listed = db
         .prepare(

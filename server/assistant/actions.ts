@@ -298,7 +298,10 @@ function card(
       kind === 'email_send'
         ? db
             .prepare(
-              'SELECT contact_email FROM leads WHERE project_id=? AND id=? AND archived_at IS NULL',
+              `SELECT l.contact_email AS email FROM leads l WHERE l.project_id=@projectId AND l.id=@leadId AND l.archived_at IS NULL
+              UNION SELECT l.company_email FROM leads l WHERE l.project_id=@projectId AND l.id=@leadId AND l.archived_at IS NULL
+              UNION SELECT c.email FROM lead_contacts c JOIN leads l ON l.project_id=c.project_id AND l.id=c.lead_id
+                WHERE c.project_id=@projectId AND c.lead_id=@leadId AND l.archived_at IS NULL`,
             )
             .pluck()
         : null;
@@ -306,9 +309,11 @@ function card(
       ({ stamp, mail, ...item }) => {
         if (!mail || !lookup) return item;
         const { recipientHash, senderHash, ...visible } = mail;
-        const to = lookup.get(projectId, item.id) as string | undefined;
+        const to = (lookup.all({ projectId, leadId: item.id }) as string[]).find(
+          (email) => email.trim() && hash(email.trim()) === recipientHash,
+        );
         const open =
-          to && hash(to) === recipientHash && stageOpen(currentStage(db, projectId, item.id));
+          to && stageOpen(currentStage(db, projectId, item.id));
         return { ...item, mail: { ...visible, to: open ? to : undefined } };
       },
     );

@@ -842,6 +842,33 @@ test('composer explains disabled sends, fills To from unlocked contacts and dist
   assert.match(textContent(reason()!), /Manager.*mailbox for Acme/);
 });
 
+test('a new email with no default recipient leaves To empty and says why', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  mockFetch(t, ({ url }) => {
+    if (url.endsWith('/contacts')) return { status: 200, body: [] };
+    if (url.endsWith('/email/preview')) return { status: 200, body: { html: '<p>Hi</p>' } };
+    if (url.endsWith('/email/draft')) return { status: 200, body: {
+      to: '', to_note: 'No recipient was chosen: unconfirmed.', subject: 'Hello', body: 'Hi',
+      saved: { revision: 0, document: null }, files: [], campaigns: [], bounces: [], next_addresses: [],
+      suggested: { funnel_id: null, reason: '' },
+      mailbox: { from_email: 'sender@example.com', brand_name: 'Acme' },
+    } };
+    return { status: 200, body: { templates: [], merge_fields: [] } };
+  });
+  const mounted = mountTree(() => h(ViewAsContext.Provider, { value: viewAsValue() },
+    h(EmailComposer, {
+      lead: { id: 2, stage: 'QUALIFIED', contact_email: 'clerk@pumps.example' } as Lead,
+      base: '/projects/1/leads/2', onSent: noop, onCampaign: noop,
+    })), { stopAt: (fn) => ['RichEmailEditor', 'CompanyImage'].includes(fn.name) });
+  t.after(() => mounted.unmount());
+  await flushAsync();
+  assert.match(textContent(mounted.getTree()), /No recipient was chosen: unconfirmed\./);
+  assert.doesNotMatch(textContent(mounted.getTree()), /clerk@/);
+  for (const input of findAll(mounted.getTree(), (n) => n.tag === 'input' && n.props.type === 'email'))
+    assert.equal(input.props.value, '');
+});
+
 test('choosing another address after a bounce fills in To and sends nothing', async (t) => {
   installBrowserStubs(t);
   t.mock.timers.enable({ apis: ['setTimeout'] });

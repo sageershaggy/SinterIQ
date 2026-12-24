@@ -110,11 +110,12 @@ export function eraseScheduledContact(
       : (
           db
             .prepare(
-              `SELECT contact_email FROM leads WHERE project_id=? AND id=?
-               UNION SELECT email FROM lead_contacts WHERE project_id=? AND lead_id=? AND id<>?`,
+              `SELECT contact_email FROM leads WHERE project_id=@projectId AND id=@leadId
+               UNION SELECT company_email FROM leads WHERE project_id=@projectId AND id=@leadId
+               UNION SELECT email FROM lead_contacts WHERE project_id=@projectId AND lead_id=@leadId AND id<>@contactId`,
             )
             .pluck()
-            .all(projectId, leadId, projectId, leadId, contactId) as string[]
+            .all({ projectId, leadId, contactId }) as string[]
         ).filter((other) => other.trim() && other.trim().toLowerCase() !== address);
   db.prepare(
     `UPDATE assistant_actions SET status='cancelled',

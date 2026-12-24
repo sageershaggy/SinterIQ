@@ -1650,8 +1650,8 @@ function seedChanges(db: DB, dataDir: string) {
   for (const [i, stage] of ['QUALIFIED', 'REPLIED', 'NOT_A_FIT', 'QUALIFIED'].entries()) {
     const id = 501 + i;
     db.prepare(
-      `INSERT INTO leads(id,project_id,name,name_key,assigned_to,contact_name,contact_email,status,training_version,qualified_revision,created_at,updated_at)
- VALUES(?,5,?,?,3,'Nimzella',?,'QUALIFIED',1,1,?,?)`,
+      `INSERT INTO leads(id,project_id,name,name_key,assigned_to,contact_name,contact_email,created_via,status,training_version,qualified_revision,created_at,updated_at)
+ VALUES(?,5,?,?,3,'Nimzella',?,'manual','QUALIFIED',1,1,?,?)`,
     ).run(id, 'Bolta Ltd ' + id, String(id), id + '@example.org', at, at);
     db.prepare(
       `INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at) VALUES(5,?,'NEW',?,'Manager',?)`,

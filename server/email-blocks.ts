@@ -8,6 +8,7 @@ import { getProjectMailSettings } from './email';
 import { unfilledPlaceholders } from '../shared/first-email-guards';
 import { meetingLine } from './intro-video-sender';
 import { greeting, outwardText, shortCompanyName } from './outward-text';
+import { generalMailbox } from '../shared/contact-rank';
 import { isDnaField } from '../shared/merge-fields';
 import { dnaFieldValues } from './dna-fields';
 
@@ -232,22 +233,61 @@ export function currentQualificationContext(db: DB, lead: Lead): CurrentQualific
   };
 }
 
+/**
+ * The saved contact who owns an address, when the company's own record names someone else beside
+ * it. Two people sharing a mailbox say nothing about who reads it, so the record stands.
+ */
+export function addressOwner(
+  db: DB,
+  lead: Pick<Lead, 'id' | 'project_id' | 'contact_name' | 'contact_role' | 'contact_email'>,
+): { contact_name: string; contact_role: string } {
+  const own = { contact_name: lead.contact_name, contact_role: lead.contact_role };
+  const address = (lead.contact_email ?? '').trim().toLowerCase();
+  if (!address || !lead.contact_name?.trim()) return own;
+  const rows = db
+    .prepare(
+      `SELECT name,role FROM lead_contacts
+      WHERE project_id=? AND lead_id=? AND lower(trim(email))=? AND trim(name)<>'' LIMIT 2`,
+    )
+    .all(lead.project_id, lead.id, address) as Array<{ name: string; role: string }>;
+  if (rows.length !== 1) return own;
+  const words = (name: string) => name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const known = new Set(words(lead.contact_name));
+  if (words(rows[0].name).some((word) => known.has(word))) return own;
+  return { contact_name: rows[0].name, contact_role: rows[0].role };
+}
+
+/**
+ * Fills the merge fields for whoever the email goes to. A general mailbox has no one owner, so its
+ * name is the company's team; an address whose owner is unknown gets no name at all.
+ */
 export function mergeContext(
   db: DB,
   lead: Lead,
   senderName: string,
-  recipient: Pick<Lead, 'contact_name' | 'contact_role' | 'contact_email'> = lead,
+  recipient: Pick<Lead, 'contact_name' | 'contact_role' | 'contact_email'> = {
+    ...addressOwner(db, lead),
+    contact_email: lead.contact_email,
+  },
 ): MergeContext {
+  const address = (recipient.contact_email ?? '').trim().toLowerCase();
+  const team =
+    generalMailbox(address) ||
+    (!!address &&
+      !recipient.contact_name.trim() &&
+      address === lead.company_email?.trim().toLowerCase())
+      ? shortCompanyName(lead.name) + ' team'
+      : '';
   const signal = latestAcceptedSignal(db, lead.project_id, lead.id);
   const qual = currentQualificationContext(db, lead);
   const mailbox = getProjectMailSettings(db, lead.project_id);
   return {
-    greeting: greeting(recipient.contact_name),
+    greeting: team ? 'Hello ' + team : greeting(recipient.contact_name),
     company: lead.name,
     company_short: shortCompanyName(lead.name),
-    contact_name: recipient.contact_name,
-    contact_first_name: recipient.contact_name.split(' ')[0] || '',
-    contact_role: recipient.contact_role,
+    contact_name: team || recipient.contact_name,
+    contact_first_name: team || recipient.contact_name.split(' ')[0] || '',
+    contact_role: team ? '' : recipient.contact_role,
     contact_email: recipient.contact_email,
     city: lead.city,
     country: lead.country,
@@ -273,10 +313,19 @@ export function mergeContext(
  * still escaped by the renderer. Supports optional fallback values like {{contact_first_name|there}}:
  * if the merge field is valid and empty, the fallback is substituted instead of failing as missing.
  * Unknown field names or empty fields without a fallback are reported, never silently dropped.
+ * The one exception is a greeting: nobody's name is known for some addresses, so "Hi {{contact_first_name}},"
+ * becomes "Hi," there.
  */
+const greetedName =
+  /(?<![\p{L}\p{N}])(hello|hi|hey|dear)[ \u00a0]+\{\{\s*contact_(?:first_)?name\s*\}\}/giu;
 export function applyMerge(value: string, context: MergeContext) {
   const missing = new Set<string>();
-  const merged = value.replace(
+  const greeted = context.contact_name
+    ? value
+    : value.replace(greetedName, (_whole, word: string) =>
+        word.toLowerCase() === 'dear' ? 'Hello' : word,
+      );
+  const merged = greeted.replace(
     /\{\{\s*([a-z0-9_]{1,40})(?:\|([^}]{0,80}))?\s*\}\}/gi,
     (whole, rawKey: string, rawFallback?: string) => {
       const key = rawKey.toLowerCase() as (typeof mergeFields)[number];

@@ -301,7 +301,7 @@ export const actionHelp = {
   'company.contact_new': 'Add a business contact and buying role to this qualified company.',
   'company.contact_save': 'Save changes to this contact’s details and buying role.',
   'company.contact_erase': 'Erase this contact’s personal details and stop any queued sequences for them.',
-  'company.email_contacts': 'Select up to three saved contacts. Each gets a separate message with their own details, at least two working hours apart.',
+  'company.email_contacts': 'Select up to three saved contacts. Each gets a separate message with their own details, at least two working hours apart. An address from an imported list is marked unconfirmed.',
   'company.email_next_address': 'Put this address in To instead of the one that bounced. Nothing is sent until you press Send.',
   'company.email_send': 'Send this email now through a matching brand mailbox after safety checks.',
   'company.email_send_later': 'Schedule for a weekday from 8 am to 6 pm in the recipient’s estimated local time.',
