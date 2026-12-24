@@ -101,6 +101,14 @@ export interface BounceNotice {
   created_at: string;
 }
 
+/** Another saved address to suggest after a bounce. Null contact_id: the company's own record. */
+export interface NextAddress {
+  email: string;
+  contact_id: number | null;
+  name: string;
+  source_label: string;
+}
+
 /**
  * The sequences as they apply to the person the email is for. The offer judges the primary
  * contact; a picked contact is judged separately, and stays blocked until that answer arrives.

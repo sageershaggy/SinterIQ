@@ -66,6 +66,9 @@ import { messageIds } from './imap';
 import type { createFunnels } from './funnels';
 import type { createOutreach, OutgoingFile } from './outreach';
 import { savedDraft } from './workspace';
+import { mailDomains, noMailMessage, type MailDomainCheck } from './mail-domain';
+import { nextAddresses } from './next-address';
+import { emailDomain } from '../shared/contact-check';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import {
   blocksToHtml,
@@ -390,6 +393,7 @@ export function installCompose(
     outreach: ReturnType<typeof createOutreach>;
     videoAudit: VideoAudit;
     brandRequest?: BrandRequest;
+    mailDomain: MailDomainCheck;
     origin: string;
     funnels: ReturnType<typeof createFunnels>;
     generate: Generate;
@@ -442,7 +446,7 @@ export function installCompose(
    * approved qualification), the sender, the campaigns this lead can start and the one to
    * pre-select, and whether this address has bounced.
    */
-  app.get(lead('/draft'), (req, res) => {
+  app.get(lead('/draft'), async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     assertStageOpen(db, project.id, lead.id);
     const qual = currentQualificationContext(db, lead);
@@ -487,13 +491,7 @@ export function installCompose(
         throw err;
       }
     }
-    const bounce = lead.contact_email
-      ? (db
-          .prepare(
-            'SELECT recipient,source,created_at FROM email_bounces WHERE recipient=? ORDER BY id DESC LIMIT 1',
-          )
-          .get(lead.contact_email.trim().toLowerCase()) as object | undefined)
-      : undefined;
+    const bounced = await nextAddresses(db, lead, document?.to ?? '', options.mailDomain);
     res.json({
       ...draftFor(lead, qual.why_qualified, qual.call_script, {
         bestService: qual.best_service,
@@ -515,7 +513,11 @@ export function installCompose(
       mailbox_brand: brandName,
       mailbox_error: mailboxError,
       ...funnels.campaignOptions(project, lead),
-      bounced: bounce || null,
+      bounced:
+        bounced.bounces.find(
+          (row) => row.recipient === lead.contact_email?.trim().toLowerCase(),
+        ) ?? null,
+      ...bounced,
       files: fileMeta(db, project.id, document?.attachment_ids || []),
     });
   });
@@ -839,7 +841,7 @@ export function installCompose(
   });
 
   /** Renders the body for the desktop/mobile preview, and returns the pre-send checks. */
-  app.post(lead('/preview'), (req, res) => {
+  app.post(lead('/preview'), async (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     assertStageOpen(db, project.id, lead.id);
     const input = z
@@ -870,6 +872,10 @@ export function installCompose(
     });
     const to = input.to ?? lead.contact_email;
     const selected = messageRecipients(db, lead, { ...input, to });
+    const domains = await mailDomains(
+      selected.map((recipient) => emailDomain(recipient.contact_email)),
+      options.mailDomain,
+    );
     const firstEmail = isFirstEmail(db, project.id, lead.id);
     const signature = messageSignature(db, project.id, lead.id, config);
     // Render the whole selection from the same details used for approval.
@@ -925,6 +931,12 @@ export function installCompose(
             });
           }
         }
+        if (domains.get(emailDomain(address)) === 'none')
+          list.unshift({
+            code: 'MAIL_DOMAIN',
+            severity: 'error',
+            message: noMailMessage(address),
+          });
         return list;
       };
       const frame = {

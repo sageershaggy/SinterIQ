@@ -1113,6 +1113,7 @@ export function createApp(options: {
     clock,
     videoAudit: createVideoAudit(db),
     brandRequest: options.brandRequest,
+    mailDomain,
   });
   installTemplateLibrary(app, { db, getProject, getLead });
   const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });

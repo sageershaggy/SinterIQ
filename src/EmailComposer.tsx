@@ -40,14 +40,16 @@ import {
   type LibraryTemplate,
 } from '../shared/template-library';
 import { BrandChip } from './BrandPanel';
+import { BouncedAddress } from './BouncedAddress';
 import type {
   BounceNotice,
   CampaignOption,
   CampaignSuggestion,
   EmailDraftDocument,
   EmailFile,
+  NextAddress,
 } from '../shared/email';
-import { api, date, json, label } from './api';
+import { api, json, label } from './api';
 import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
@@ -189,6 +191,9 @@ interface Offer {
   campaigns: CampaignOption[];
   suggested: CampaignSuggestion;
   bounced: BounceNotice | null;
+  /** Every saved address of this company that bounced, and the others worth trying. */
+  bounces?: BounceNotice[];
+  next_addresses?: NextAddress[];
   files: EmailFile[];
 }
 interface Doc {
@@ -655,12 +660,33 @@ export function EmailComposer({
   }, [previewRequest, stage, base, readOnly, previewRound]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
-  function selectPeople(rows: LeadContact[]) {
+  function selectPeople(rows: Pick<LeadContact, 'id' | 'email'>[]) {
     setTickAll(false);
     setPreviewId(undefined);
     const next = { ...doc, to: rows[0]?.email.trim() ?? offer?.to ?? '' };
     if (!touched) seedJson.current = JSON.stringify([next, draftDocument.attachment_ids]);
     setPeople(rows);
+    setDoc(next);
+    scheduleRequest.current = null;
+  }
+  /** Puts a saved address where the bounced one was. The message and the others chosen stay. */
+  function replaceBounced(address: NextAddress) {
+    const { email, contact_id } = address;
+    const same = (value: string) => value.trim().toLowerCase() === email.toLowerCase();
+    if (contact_id !== null) {
+      const chosen = { id: contact_id, email };
+      const others = people.filter((person) => !same(person.email));
+      const swapped = others.map((person) =>
+        person.email.trim().toLowerCase() === bouncedHere?.recipient ? chosen : person,
+      );
+      return selectPeople(swapped.includes(chosen) ? swapped : [chosen]);
+    }
+    // The company's own record has no contact to select, so it is written straight into To.
+    setTickAll(false);
+    setPeople([]);
+    setPreviewId(undefined);
+    const next = { ...doc, to: email };
+    if (!touched) seedJson.current = JSON.stringify([next, draftDocument.attachment_ids]);
     setDoc(next);
     scheduleRequest.current = null;
   }
@@ -901,10 +927,11 @@ export function EmailComposer({
     }
     return '';
   })();
+  const recipientKeys = [doc.to, ...people.map((person) => person.email)].map((email) =>
+    email.trim().toLowerCase(),
+  );
   const bouncedHere =
-    offer?.bounced && offer.bounced.recipient === doc.to.trim().toLowerCase()
-      ? offer.bounced
-      : null;
+    offer?.bounces?.find((bounce) => recipientKeys.includes(bounce.recipient)) ?? null;
   const blocked = campaign?.blocked || '';
   const size = attachments.reduce((sum, file) => sum + file.size, 0);
   useEffect(() => {
@@ -1092,9 +1119,22 @@ export function EmailComposer({
       </div>
     );
 
+  const bouncedNotice = bouncedHere && (
+    <BouncedAddress
+      bounce={bouncedHere}
+      options={offer.next_addresses ?? []}
+      projectId={projectId}
+      leadId={lead.id}
+      reply={!!doc.reply_to_message_id}
+      disabled={readOnly || sending || scheduling}
+      disabledReason={readOnly ? readOnlyTip : undefined}
+      onChoose={replaceBounced}
+    />
+  );
   if (stage === 'pick')
     return (
       <div className="composer">
+        {bouncedNotice}
         {error &&
           (isGateMessage(error) ? (
             <GateLock message={error} onOpenCheck={onOpenCheck} />
@@ -1350,12 +1390,7 @@ export function EmailComposer({
           </TipButton>
         </div>
       )}
-      {bouncedHere && (
-        <Alert>
-          Email to {bouncedHere.recipient} bounced on {date(bouncedHere.created_at)}, so it cannot
-          be emailed again. Update the lead’s contact email first.
-        </Alert>
-      )}
+      {bouncedNotice}
       {campaign && blocked && (
         <Alert>
           {blocked}{' '}

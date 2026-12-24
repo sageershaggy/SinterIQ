@@ -11,7 +11,8 @@ import { createApp } from '../server/app';
 import { RecipientRejected, renderEmail, sendMail, type Send, type SmtpConfig } from '../server/email';
 import { unfilledPlaceholders } from '../server/email-blocks';
 import { parseReceived, type ReceivedMail } from '../server/imap';
-import { detectBounce } from '../server/bounces';
+import { detectBounce, recordBounce } from '../server/bounces';
+import type { MailDomain } from '../server/mail-domain';
 import { emailTemplates } from '../server/email-templates';
 import { blocksToHtml, htmlToText, sanitizeEmailHtml } from '../shared/email-html';
 import { suggestCampaign } from '../shared/funnels';
@@ -62,7 +63,11 @@ const png = (width = 1200, height = 600) => {
 };
 const pdf = (size = 200) => Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(size, 32)]);
 
-async function fixture(deliver?: Send) {
+async function fixture(
+  deliver?: Send,
+  mailDomain?: (domain: string) => Promise<MailDomain>,
+  clock?: () => number,
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-compose-'));
   const messages: Parameters<Send>[1][] = [];
   /** How many of the four rules a qualification matches: 4 → 100, 3 → 75, 1 → 25. */
@@ -79,6 +84,8 @@ async function fixture(deliver?: Send) {
   const instance = createApp({
     dataDir: dir,
     origin: 'https://research.example.com',
+    mailDomain,
+    clock,
     readInbox: async () => state.batch,
     sendMail:
       deliver ||
@@ -1491,6 +1498,184 @@ test('first-email guards block links, formatting, attachments and 80+ words on c
     });
     assert.equal(second.status, 201, second.text);
     assert.equal(f.messages.length, 2);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('an email to a domain that accepts no mail is stopped before sending, by hand and in a sequence', async () => {
+  const domains: Record<string, MailDomain> = {
+    'closed.example': 'none',
+    'slow.example': 'unknown',
+    'pumps.example': 'mx',
+  };
+  let time = Date.now();
+  const f = await fixture(undefined, async (domain) => domains[domain] ?? 'unknown', () => time);
+  const count = (sql: string) => f.db.prepare(sql).pluck().get() as number;
+  try {
+    await f.mailbox();
+    const lead = await f.lead('dana@closed.example');
+    const url = `${f.base}/leads/${lead.id}/email`;
+    const message = { to: lead.contact_email, subject: 'Hello', html: '<p>A short note.</p>' };
+
+    // The problem shows beside the draft, before anyone presses send.
+    const preview = await f.req('post', url + '/preview', message);
+    assert.equal(preview.status, 200, preview.text);
+    assert.equal(preview.body.guard_problems[0].code, 'MAIL_DOMAIN');
+    assert.equal(preview.body.guard_problems[0].severity, 'error');
+    assert.match(preview.body.guard_problems[0].message, /closed\.example does not accept email/);
+
+    const refused = await f.req('post', url, message);
+    assert.equal(refused.status, 409, refused.text);
+    assert.match(refused.body.error, /closed\.example does not accept email/);
+    assert.equal(f.messages.length, 0);
+    // No bounce, no block, no used send and no fixed brand.
+    assert.equal(count('SELECT COUNT(*) FROM email_bounces'), 0);
+    assert.equal(count('SELECT COUNT(*) FROM email_suppressions'), 0);
+    assert.equal(count('SELECT COUNT(*) FROM email_deliveries'), 0);
+    assert.equal(count(`SELECT COUNT(*) FROM leads WHERE brand_fixed_at IS NOT NULL`), 0);
+    const history = (await f.req('get', `${f.base}/leads/${lead.id}`)).body as Lead;
+    assert.equal(history.emails![0].status, 'FAILED');
+    assert.match(history.emails![0].error, /does not accept email/);
+    assert.notEqual(history.outreach_status, 'BOUNCED');
+
+    // A lookup that gave no answer never blocks.
+    const slow = await f.lead('dana@slow.example');
+    const allowed = await f.req('post', `${f.base}/leads/${slow.id}/email`, {
+      ...message,
+      to: slow.contact_email,
+    });
+    assert.equal(allowed.status, 201, allowed.text);
+    assert.equal(f.messages.length, 1);
+
+    // A sequence step stops with the same reason.
+    const funnel = await f.funnel();
+    const joined = await f.req('post', `${f.base}/funnels/${funnel.id}/enrollments`, {
+      lead_ids: [lead.id],
+    });
+    assert.equal(joined.status, 201, joined.text);
+    await f.activate(funnel);
+    await f.worker.tick(time + 100);
+    const [enrollment] = await f.queue(funnel);
+    assert.equal(enrollment.status, 'BLOCKED');
+    assert.match(enrollment.reason, /closed\.example does not accept email/);
+    assert.equal(f.messages.length, 1);
+
+    // Once the domain is repaired the same address can be mailed again.
+    domains['closed.example'] = 'mx';
+    time += 6 * 60_000;
+    const repaired = await f.req('post', url, message);
+    assert.equal(repaired.status, 201, repaired.text);
+    assert.equal(f.messages.at(-1)!.to, 'dana@closed.example');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('an address erased while its domain is checked is not written back to the history', async () => {
+  let release: (status: MailDomain) => void = () => {};
+  let asked: () => void = () => {};
+  const waiting = new Promise<void>((resolve) => (asked = resolve));
+  const f = await fixture(undefined, () => {
+    asked();
+    return new Promise<MailDomain>((resolve) => (release = resolve));
+  });
+  try {
+    await f.mailbox();
+    const lead = await f.lead('dana@pumps.example');
+    const sending = f
+      .req('post', `${f.base}/leads/${lead.id}/email`, {
+        to: lead.contact_email,
+        subject: 'Hello',
+        html: '<p>A short note.</p>',
+      })
+      .then((response) => response);
+    await waiting;
+    assert.equal((await f.req('delete', `${f.base}/leads/${lead.id}/contact`)).status, 200);
+    release('mx');
+    const response = await sending;
+    assert.equal(response.status, 409, response.text);
+    assert.equal(f.messages.length, 0);
+    assert.equal(
+      f.db.prepare("SELECT COUNT(*) FROM email_messages WHERE to_email<>''").pluck().get(),
+      0,
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('after a bounce the draft offers the other usable addresses, best source first, and only suggests', async () => {
+  const f = await fixture(undefined, async (domain) =>
+    domain === 'closed.example' ? 'none' : 'mx',
+  );
+  try {
+    await f.mailbox();
+    const lead = await f.lead('gone@pumps.example');
+    const url = `${f.base}/leads/${lead.id}/email/draft`;
+    const add = (name: string, role: string, email: string, kind: string) =>
+      Number(
+        f.db
+          .prepare(
+            `INSERT INTO lead_contacts (project_id,lead_id,name,name_key,role,role_category,email,source_url,source_kind,evidence,created_at,created_by)
+            VALUES (?,?,?,?,?,'other',?,'',?,'','2026-12-01','QA')`,
+          )
+          .run(f.project.id, lead.id, name, name.toLowerCase(), role, email, kind).lastInsertRowid,
+      );
+    add('Listed Owner', 'Owner', 'owner@pumps.example', 'import');
+    const buyer = add('Web Buyer', 'Buyer', 'buyer@pumps.example', 'website');
+    add('Typed Director', 'Director', 'director@pumps.example', 'manual');
+    add('Opted Out', 'Owner', 'out@pumps.example', 'website');
+    add('Closed Domain', 'Owner', 'owner@closed.example', 'website');
+    add('Same Mailbox', 'Buyer', 'GONE@pumps.example', 'website');
+    f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    f.db
+      .prepare(
+        "INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES ('out@pumps.example','Asked to stop','2026-12-01','person')",
+      )
+      .run();
+
+    // Nothing is offered while nothing has bounced.
+    const before = (await f.req('get', url)).body;
+    assert.deepEqual([before.bounced, before.bounces, before.next_addresses], [null, [], []]);
+
+    const bounce = (recipient: string) =>
+      recordBounce(f.db, {
+        recipient,
+        projectId: f.project.id,
+        leadId: lead.id,
+        source: 'SMTP',
+        status: '550',
+      });
+    bounce('gone@pumps.example');
+    const enrollments = f.db.prepare('SELECT COUNT(*) FROM funnel_enrollments').pluck();
+    const offer = (await f.req('get', url)).body;
+    assert.equal(offer.bounced.recipient, 'gone@pumps.example');
+    assert.deepEqual(
+      offer.next_addresses.map((item: { email: string }) => item.email),
+      [
+        'director@pumps.example',
+        'buyer@pumps.example',
+        'owner@pumps.example',
+        'info@pumps.example',
+      ],
+    );
+    assert.deepEqual(offer.next_addresses[1], {
+      email: 'buyer@pumps.example',
+      contact_id: buyer,
+      name: 'Web Buyer',
+      source_label: 'Found on the company’s website',
+    });
+    // It only suggests.
+    assert.equal(f.messages.length, 0);
+    assert.equal(enrollments.get(), 0);
+    assert.equal(offer.to, 'gone@pumps.example');
+
+    // A second bounce leaves the list, and an empty list is said to be empty.
+    for (const item of offer.next_addresses) bounce(item.email);
+    const none = (await f.req('get', url)).body;
+    assert.equal(none.bounces.length, 5);
+    assert.deepEqual(none.next_addresses, []);
   } finally {
     f.dispose();
   }

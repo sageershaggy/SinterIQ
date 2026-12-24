@@ -842,6 +842,58 @@ test('composer explains disabled sends, fills To from unlocked contacts and dist
   assert.match(textContent(reason()!), /Manager.*mailbox for Acme/);
 });
 
+test('choosing another address after a bounce fills in To and sends nothing', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls: string[] = [];
+  const saved = { to: 'gone@pumps.example', subject: 'Hello', html: '<p>Hi</p>', preview_text: '' };
+  const option = (email: string, contact_id: number | null) => ({
+    email, contact_id, name: email.split('@')[0], source_label: 'Typed by a person',
+  });
+  mockFetch(t, ({ url, method }) => {
+    calls.push(method + ' ' + url);
+    if (url.endsWith('/contacts')) return { status: 200, body: [
+      { id: 7, name: 'Buyer', email: 'buyer@pumps.example' },
+    ] };
+    if (url.endsWith('/email/preview')) return { status: 200, body: { html: saved.html } };
+    if (method === 'PUT') return { status: 200, body: { revision: 2 } };
+    if (url.endsWith('/email/draft')) return { status: 200, body: {
+      saved: { revision: 1, document: saved }, files: [], campaigns: [],
+      mailbox: { from_email: 'sender@example.com', brand_name: 'Acme' },
+      bounced: null,
+      bounces: [{ recipient: 'gone@pumps.example', source: 'SMTP', created_at: '2026-12-23T10:00:00Z' }],
+      next_addresses: [option('buyer@pumps.example', 7), option('info@pumps.example', null)],
+    } };
+    return { status: 200, body: {} };
+  });
+  const mounted = mountTree(() => h(ViewAsContext.Provider, { value: viewAsValue() },
+    h(EmailComposer, {
+      lead: { id: 2, stage: 'QUALIFIED', contact_email: 'gone@pumps.example' } as Lead,
+      base: '/projects/1/leads/2', onSent: noop, onCampaign: noop,
+    })), { stopAt: (fn) => ['RichEmailEditor', 'CompanyImage'].includes(fn.name) });
+  t.after(() => mounted.unmount());
+  await flushAsync();
+  const nodes = (tag: string) => findAll(mounted.getTree(), (n) => n.tag === tag);
+  const to = () => nodes('input').find((n) => n.props.type === 'email')?.props.value;
+  const use = (email: string) =>
+    nodes('button').find((n) => n.props['aria-label'] === 'Use this address: ' + email)!;
+  assert.match(textContent(mounted.getTree()), /gone@pumps\.example bounced/);
+  (use('info@pumps.example').props.onClick as Function)();
+  assert.equal(to(), 'info@pumps.example');
+  assert.doesNotMatch(textContent(mounted.getTree()), /bounced on/);
+
+  // Typing the bounced address again brings the choice back; a contact is selected as a person.
+  (nodes('input').find((n) => n.props.type === 'email')!.props.onChange as Function)({
+    target: { value: 'gone@pumps.example' },
+  });
+  (use('buyer@pumps.example').props.onClick as Function)();
+  assert.equal(to(), 'buyer@pumps.example');
+  assert.match(textContent(mounted.getTree()), /1 ?\/3/);
+  t.mock.timers.tick(1000);
+  await flushAsync();
+  assert.ok(!calls.some((call) => /POST .*\/(email|email\/schedule|enrollments)$/.test(call)), calls.join());
+});
+
 test('2. AccountMenu renders Testing guides on sandbox, Guide book in reader mode, and no guide link when off', (t) => {
   installBrowserStubs(t);
 
