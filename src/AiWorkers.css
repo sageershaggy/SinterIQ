@@ -61,6 +61,7 @@
 }
 
 .worker-card,
+.worker-fallbacks,
 .worker-add {
   border-top: 1px solid var(--line);
   margin-top: 16px;
@@ -71,6 +72,27 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+}
+
+.worker-fallbacks ol {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.worker-fallbacks li.worker-row {
+  align-items: end;
+}
+
+.worker-fallbacks label {
+  gap: 4px;
+  font-size: var(--fs-13);
+}
+
+.worker-fallbacks select {
+  min-width: 12rem;
 }
 
 .worker-card strong {

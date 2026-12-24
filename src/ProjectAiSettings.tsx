@@ -451,7 +451,7 @@ const SOURCE_OPTIONS: ReadonlyArray<{
   {
     value: 'agy',
     title: 'agy (owner subscription)',
-    detail: 'Runs all daily AI work for this project on agy. Codex and Claude only help a bulk import you attach them to.',
+    detail: 'Runs the daily AI work for this project on agy. Codex and Claude help only when you put them on the fallback list or attach them to a bulk import.',
   },
 ];
 

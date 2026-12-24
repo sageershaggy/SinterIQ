@@ -28,7 +28,7 @@ Only the server owner can mark a project as in-house or allow `agy`. There is no
 | **In-house `agy` project** | **Workspace AI key**, **This project’s own AI key**, **agy (owner subscription)** | Innovista, Client, or `agy subscription` (`$0.00`) |
 | **Client project** | **This project’s own AI key** only | Client |
 
-**No silent fallback:** IMT never switches payers on its own. A client project without a saved key never uses the workspace key. An `agy` project never falls back to a paid API key, and its daily work never moves to Codex or Claude. Those two only check companies for a bulk import a Manager attached them to.
+**No silent fallback:** IMT never switches payers on its own. A client project without a saved key never uses the workspace key. An `agy` project never falls back to a paid API key, and its daily work moves to Codex or Claude only when a Manager put them on the fallback list on the **AI workers** page. That list starts empty. A bulk import uses only the workers a Manager attached to it.
 
 ### What works with each source (strict mode)
 
@@ -94,7 +94,7 @@ Under **AI source**, select one of the options shown for your project:
 
 - **Workspace AI key** — `Uses the workspace AI provider and models configured in Settings.`
 - **This project’s own AI key** — `Uses an encrypted API key saved only for this project.`
-- **agy (owner subscription)** — `Runs all daily AI work for this project on agy. Codex and Claude only help a bulk import you attach them to.`
+- **agy (owner subscription)** — `Runs the daily AI work for this project on agy. Codex and Claude help only when you put them on the fallback list or attach them to a bulk import.`
 
 If the server revokes a source the project used before, IMT shows an alert: `This project’s previous AI source is no longer allowed by the server. Choose an allowed source below and save.`
 

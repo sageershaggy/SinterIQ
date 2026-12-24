@@ -1,7 +1,9 @@
 # Claude containers for bulk company checks
 
 Two containers, `imt-claude-1` and `imt-claude-2`, each signed in to its own Claude Code account.
-IMT gives them companies from bulk checks only, beside agy, Codex and the owner's computer.
+IMT gives them companies from bulk checks, beside agy, Codex and the owner's computer. A Manager can
+also put them on the fallback list for daily work. Then they do company checks, research and Company
+DNA when agy is full or fails. They have no waiting line: a full container answers `busy` at once.
 Each runs `JOB_SLOTS` companies at once (8 by default, 12 at most).
 
 ## Install

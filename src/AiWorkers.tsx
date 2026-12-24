@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  canFallBack,
   changedLimit,
+  moveFallback,
   signInLink,
   signInWarning,
+  skipReason,
   usageLines,
   type View,
   type Worker,
@@ -23,6 +26,7 @@ type Change =
   | { kind: 'all'; paused: boolean }
   | { kind: 'pause'; worker: Worker }
   | { kind: 'limit'; worker: Worker; limit: number }
+  | { kind: 'fallbacks'; revision: number; workers: string[] }
   | { kind: 'add' }
   | { kind: 'delete'; worker: Worker }
   | { kind: 'sign-in'; worker: Worker }
@@ -32,6 +36,7 @@ const progress = {
   all: 'Updating bulk checks…',
   pause: 'Updating worker…',
   limit: 'Saving limit…',
+  fallbacks: 'Saving the order…',
   add: 'Creating a Claude worker. This can take 30 seconds…',
   delete: 'Requesting removal…',
   'sign-in': 'Getting a sign-in link. This can take 20 seconds…',
@@ -120,7 +125,12 @@ export function workerRequests(ui: {
       } else if (command.kind === 'sign-in') {
         await signIn(command.worker);
       } else {
-        const url = command.kind === 'all' ? path + '/all' : workerPath(command.worker);
+        const url =
+          command.kind === 'all'
+            ? path + '/all'
+            : command.kind === 'fallbacks'
+              ? path + '/fallbacks'
+              : workerPath(command.worker);
         const send = (method: string, body: object, suffix = '') =>
           api<View>(url + suffix, { method, body: json(body), signal });
         let view: View;
@@ -136,6 +146,9 @@ export function workerRequests(ui: {
             break;
           case 'pause':
             view = await send('PUT', { paused: !command.worker.paused });
+            break;
+          case 'fallbacks':
+            view = await send('PUT', { revision: command.revision, workers: command.workers });
             break;
           case 'all':
             view = await send('PUT', { paused: command.paused });
@@ -347,6 +360,196 @@ function WorkerCard({
   );
 }
 
+/** The order in which other workers take daily work when agy is full or fails. */
+export function Fallbacks({
+  view,
+  busy,
+  change,
+}: Pick<Controls, 'busy' | 'change'> & { view: View }) {
+  const saved = view.fallbacks;
+  // The page refreshes every few seconds. An order being edited stays as it is until it is saved.
+  const [draft, setDraft] = useState<{ revision: number; workers: string[] }>();
+  const [said, setSaid] = useState('');
+  /** What to focus after the rows change: the first that is there and switched on. */
+  const focus = useRef<string[]>([]);
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const wanted = focus.current;
+    focus.current = [];
+    for (const selector of wanted) {
+      const found = section.current?.querySelector<HTMLButtonElement>(selector);
+      if (found && !found.disabled) return found.focus();
+    }
+  });
+  const list = draft?.workers ?? saved.workers;
+  const choices = view.workers.filter((worker) => canFallBack(worker) && worker.state !== 'removing');
+  const unused = choices.filter((worker) => !list.includes(worker.key));
+  const nameOf = (key: string) => view.workers.find((worker) => worker.key === key)?.name ?? key;
+  const changed = !!draft && draft.workers.join() !== saved.workers.join();
+  const outdated = changed && draft.revision !== saved.revision;
+  const edit = (workers: string[], message: string) => {
+    setDraft({ revision: draft && changed ? draft.revision : saved.revision, workers });
+    setSaid(message);
+  };
+  function move(index: number, by: -1 | 1) {
+    // At the end of the list one button switches off, so the focus goes to its neighbour.
+    const ways = by < 0 ? ['up', 'down'] : ['down', 'up'];
+    focus.current = ways.map((way) => '[data-row="' + list[index] + '"] [data-move="' + way + '"]');
+    edit(moveFallback(list, index, by), nameOf(list[index]) + ' is now fallback ' + (index + by + 1) + '.');
+  }
+  return (
+    <section className="worker-fallbacks" aria-labelledby="fallbacks-title" ref={section}>
+      <h3 id="fallbacks-title">When agy can’t answer</h3>
+      <p>
+        {list.length
+          ? 'agy does the daily work. When agy is full or fails, the work goes at once to the first worker below with a free place, so several can work side by side. When all are full, it waits for the first free place.'
+          : 'No fallback is chosen, so all daily work waits for agy and nothing goes to Codex or Claude.'}
+      </p>
+      {list.length > 0 && (
+        <ol>
+          {list.map((key, index) => {
+            const worker = view.workers.find((one) => one.key === key);
+            const reason = skipReason(worker, view.all_paused);
+            const place = 'Fallback ' + (index + 1);
+            return (
+              <li key={key} data-row={key} className="worker-row">
+                <ActionWithTip id="settings.fallback_worker">
+                  <label>
+                    {place}
+                    <select
+                      value={key}
+                      disabled={busy}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        focus.current = ['[data-row="' + next + '"] select'];
+                        edit(
+                          list.map((one) => (one === key ? next : one)),
+                          place + ' is now ' + nameOf(next) + '.',
+                        );
+                      }}
+                    >
+                      {(worker ? choices.filter((one) => one.key === key || !list.includes(one.key)) : unused).map(
+                        (one) => (
+                          <option key={one.key} value={one.key}>
+                            {one.name}
+                          </option>
+                        ),
+                      )}
+                      {!choices.some((one) => one.key === key) && <option value={key}>{nameOf(key)}</option>}
+                    </select>
+                  </label>
+                </ActionWithTip>
+                <ActionWithTip id="settings.fallback_up">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    data-move="up"
+                    aria-label={'Move ' + nameOf(key) + ' up'}
+                    disabled={busy || !index}
+                    onClick={() => move(index, -1)}
+                  >
+                    Up
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="settings.fallback_down">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    data-move="down"
+                    aria-label={'Move ' + nameOf(key) + ' down'}
+                    disabled={busy || index === list.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    Down
+                  </button>
+                </ActionWithTip>
+                <ActionWithTip id="settings.fallback_remove">
+                  <button
+                    type="button"
+                    className="button secondary"
+                    aria-label={'Remove ' + nameOf(key) + ' from the list'}
+                    disabled={busy}
+                    onClick={() => {
+                      focus.current = ['[data-add]'];
+                      edit(
+                        list.filter((one) => one !== key),
+                        nameOf(key) + ' is off the list.',
+                      );
+                    }}
+                  >
+                    Remove
+                  </button>
+                </ActionWithTip>
+                {reason && <Badge tone="warning">{reason}. Skipped for now.</Badge>}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div className="worker-row">
+        <ActionWithTip id="settings.fallback_add">
+          <button
+            type="button"
+            className="button secondary"
+            data-add
+            disabled={busy || !unused.length}
+            onClick={() =>
+              edit([...list, unused[0].key], unused[0].name + ' is fallback ' + (list.length + 1) + '.')
+            }
+          >
+            Add fallback
+          </button>
+        </ActionWithTip>
+        {changed && (
+          <>
+            <ActionWithTip id="settings.fallback_save">
+              <button
+                type="button"
+                className="button primary"
+                disabled={busy || outdated}
+                onClick={async () => {
+                  if (await change({ kind: 'fallbacks', ...draft })) {
+                    setDraft(undefined);
+                    setSaid('The order is saved.');
+                  }
+                }}
+              >
+                Save order
+              </button>
+            </ActionWithTip>
+            <ActionWithTip id="settings.fallback_undo">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() => {
+                  setDraft(undefined);
+                  setSaid('Your changes are undone.');
+                }}
+              >
+                Undo changes
+              </button>
+            </ActionWithTip>
+            <span>Not saved yet</span>
+          </>
+        )}
+      </div>
+      {outdated && (
+        <Alert>The saved order changed while you were editing. Undo your changes to see it.</Alert>
+      )}
+      {!choices.length && <p>Add a Claude worker below, or set up Codex, to have a fallback.</p>}
+      <p>
+        Codex can do all daily work. Claude helps with company checks, research and Company DNA only,
+        and is skipped for the rest. Bulk imports keep to the workers attached to them. Ask IMT chat
+        uses only an engine that passed the chat test, so never Claude.
+      </p>
+      <span className="visually-hidden" role="status">
+        {said}
+      </span>
+    </section>
+  );
+}
+
 export function WorkerList({
   view,
   adding,
@@ -378,10 +581,14 @@ export function WorkerList({
           </button>
         </ActionWithTip>
       </div>
-      <p>Pausing only affects bulk company checks. Chat, DNA, drafts and single checks continue.</p>
+      <p>
+        A pause stops new checks of many companies, and a paused fallback is skipped. Chat, DNA, drafts
+        and single checks continue on agy.
+      </p>
       {view.all_paused && (
         <p>All workers are paused. Use Resume all to pause or resume them one by one again.</p>
       )}
+      <Fallbacks view={view} busy={busy} change={change} />
       {view.workers.map((worker) => (
         <WorkerCard key={worker.id} worker={worker} allPaused={view.all_paused} {...controls} />
       ))}

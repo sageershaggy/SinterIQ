@@ -31,7 +31,7 @@ export interface AssistantSettingsResponse {
   reason: AssistantReason;
   provider: string;
   model: string;
-  /** The tested live engine for in-house projects on agy: agy, or Codex until agy has passed. */
+  /** The tested live engine for in-house projects on agy: agy, and Codex until agy has passed or as a fallback. */
   engines?: Array<{ engine: 'agy' | 'codex'; model: string }>;
 }
 
