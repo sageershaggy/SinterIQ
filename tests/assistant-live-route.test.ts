@@ -271,40 +271,35 @@ test('agy answers with a tool round trip, streams held-back deltas and meters $0
   );
 });
 
-test('an agy open refusal hands the turn to Codex, metered as agy/codex-<model>', async (t) => {
+test('an agy open refusal ends the turn: no Codex and no paid key', async (t) => {
   const { db, calls, paid, agy, ask } = await fixture(t);
   agy.open = (res) => json(res, { error: 'quota_reserved' }, 429);
+  const res = await ask().expect(502);
+  assert.equal(res.body.error, 'AI unavailable right now.');
+  assert.deepEqual(paths(calls), ['agy /imt/chat/open']);
+  assert.equal(paid.length, 0);
+  assert.equal(db.prepare('SELECT count(*) FROM ai_usage_events').pluck().get(), 0);
+  // The reservation is released: no model work happened.
+  assert.deepEqual(db.prepare('SELECT used FROM assistant_budget').pluck().all(), [0]);
+});
+
+test('until agy passes the chat test, Codex answers, metered as agy/codex-<model>', async (t) => {
+  const { db, calls, paid, ask } = await fixture(t, [engineKey('codex', 'gpt-5')]);
   const res = await ask().expect(200);
   assert.equal(res.body.engine, 'codex');
   assert.equal(res.body.message.content, 'Your day is clear.');
   assert.deepEqual(paths(calls), [
-    'agy /imt/chat/open',
     'codex /imt/chat/open',
     'codex /imt/chat/step',
     'codex /imt/chat/step',
     'codex /imt/chat/close',
   ]);
-  assert.ok(
-    calls.filter((c) => c.engine === 'codex').every((c) => c.auth === 'Bearer ' + codexToken),
-  );
+  assert.ok(calls.every((c) => c.auth === 'Bearer ' + codexToken));
   assert.equal(paid.length, 0);
   assert.deepEqual(
     db.prepare('SELECT DISTINCT model,funding,cost_micros FROM ai_usage_events').all(),
     [{ model: 'agy/codex-gpt-5', funding: 'agy', cost_micros: 0 }],
   );
-});
-
-test('when both engines refuse, chat says AI unavailable right now and never tries a paid key', async (t) => {
-  const { db, calls, paid, agy, codex, ask } = await fixture(t);
-  agy.open = (res) => json(res, { error: 'signed_out' }, 503);
-  codex.open = (res) => json(res, { error: 'quota_exhausted' }, 429);
-  const res = await ask().expect(502);
-  assert.equal(res.body.error, 'AI unavailable right now.');
-  assert.deepEqual(paths(calls), ['agy /imt/chat/open', 'codex /imt/chat/open']);
-  assert.equal(paid.length, 0);
-  assert.equal(db.prepare('SELECT count(*) FROM ai_usage_events').pluck().get(), 0);
-  // The reservation is released: no model work happened.
-  assert.deepEqual(db.prepare('SELECT used FROM assistant_budget').pluck().all(), [0]);
 });
 
 test('a failure after the first step never switches engine', async (t) => {
@@ -508,7 +503,7 @@ for (const [name, text] of [
   });
 }
 
-test('agy opens with the project quota reserve; a reserved agy falls through to Codex', async (t) => {
+test('agy opens with the project quota reserve; a reserved agy ends the turn without Codex', async (t) => {
   const { db, calls, paid, ask } = await fixture(t);
   db.exec('UPDATE project_ai_settings SET agy_reserve_weekly=0.3, agy_reserve_5h=0.25 WHERE project_id=1');
   await ask().expect(200);
@@ -522,10 +517,8 @@ test('agy opens with the project quota reserve; a reserved agy falls through to 
       observedAt: new Date().toISOString(),
     }),
   );
-  const res = await ask().expect(200);
-  assert.equal(res.body.engine, 'codex');
-  assert.ok(calls.every((c) => c.engine === 'codex'), paths(calls).join());
-  assert.equal(calls[0].body.reserve, undefined);
+  await ask().expect(502);
+  assert.deepEqual(paths(calls), []);
   assert.equal(paid.length, 0);
 });
 
@@ -615,9 +608,8 @@ test('Fill details Confirm on agy fails closed when the agy job route is unavail
 });
 
 test('a streamed answer that fails is recorded in request history with its real status', async (t) => {
-  const { db, agy, codex, live } = await fixture(t);
+  const { db, agy, live } = await fixture(t);
   agy.open = (res) => json(res, { error: 'signed_out' }, 503);
-  codex.open = (res) => json(res, { error: 'quota_exhausted' }, 429);
   const res = await live();
   assert.equal(res.status, 200);
   assert.equal(events(res.body as string).at(-1)!.data.status, 502);

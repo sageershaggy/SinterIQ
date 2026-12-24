@@ -61,7 +61,8 @@ function readBridge(engine: 'agy' | 'codex'): BridgeRoute | null {
 export function agyBridge() {
   return readBridge('agy');
 }
-// Codex (ChatGPT sign-in) bridge: same protocol, used when agy refuses a job.
+// Codex (ChatGPT sign-in) bridge: same protocol. Bulk imports it is attached to use it, daily work
+// when it is on the fallback list, and live chat until agy has passed the chat test.
 export function codexBridge() {
   return readBridge('codex');
 }
@@ -143,7 +144,7 @@ export function agyGranted(project: ProjectIdentity): boolean {
     }
     if (!uid || !inHouse.has(uid)) return false;
   }
-  return !!uid && grants.has(uid) && (!!agyBridge() || !!codexBridge());
+  return !!uid && grants.has(uid) && !!agyBridge();
 }
 
 /** Default AI source for a project before any per-project setting is saved. */

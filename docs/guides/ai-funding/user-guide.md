@@ -28,7 +28,7 @@ Only the server owner can mark a project as in-house or allow `agy`. There is no
 | **In-house `agy` project** | **Workspace AI key**, **This project’s own AI key**, **agy (owner subscription)** | Innovista, Client, or `agy subscription` (`$0.00`) |
 | **Client project** | **This project’s own AI key** only | Client |
 
-**No silent fallback:** IMT never switches payers on its own. A client project without a saved key never uses the workspace key. An `agy` project never falls back to a paid API key.
+**No silent fallback:** IMT never switches payers on its own. A client project without a saved key never uses the workspace key. An `agy` project never falls back to a paid API key, and its daily work moves to Codex or Claude only when a Manager put them on the fallback list on the **AI workers** page. That list starts empty. A bulk import uses only the workers a Manager attached to it.
 
 ### What works with each source (strict mode)
 
@@ -58,7 +58,7 @@ The badge never shows keys or key previews. Hover over it to read the detail tex
 | **AI: Workspace key** | Ready on workspace AI | `Uses the workspace AI key configured in Settings.` |
 | **AI: Workspace key needed** | Workspace key missing | `Configure an AI provider in Settings first.` |
 | **AI: Project key** | Ready on project's own key | `Uses this project’s own <Provider> key.` |
-| **AI: agy** | Ready on `agy` route | `Uses the workspace agy route for this project.` |
+| **AI: agy** | Ready on `agy` route | `All daily AI work for this project runs on agy.` |
 | **AI off · Key needed** | Missing key, unreadable key, or revoked source | `Add this project's AI key in Project settings.` (or the specific server message) |
 | **AI paused** | Server emergency pause (`IMT_AI_SUSPENDED=1`) | `AI is paused on this server.` |
 
@@ -94,7 +94,7 @@ Under **AI source**, select one of the options shown for your project:
 
 - **Workspace AI key** — `Uses the workspace AI provider and models configured in Settings.`
 - **This project’s own AI key** — `Uses an encrypted API key saved only for this project.`
-- **agy (owner subscription)** — `Routes single-answer AI calls for this project through agy.`
+- **agy (owner subscription)** — `Runs the daily AI work for this project on agy. Codex and Claude help only when you put them on the fallback list or attach them to a bulk import.`
 
 If the server revokes a source the project used before, IMT shows an alert: `This project’s previous AI source is no longer allowed by the server. Choose an allowed source below and save.`
 

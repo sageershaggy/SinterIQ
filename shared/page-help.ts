@@ -1132,8 +1132,8 @@ export const pageHelp = {
   },
   'settings:ai-service-log': {
     title: 'AI service log',
-    short: 'Find delays and failures in agy and Codex requests.',
-    what: 'Each row shows one engine attempt. IMT keeps the latest 5,000 attempts even when a service log is unavailable. A handover shows why agy stopped and how Codex finished. Prompts and replies stay out of this log.',
+    short: 'Find delays and failures in AI requests.',
+    what: 'Each row shows one engine attempt. IMT keeps the latest 5,000 attempts even when a service log is unavailable. Daily work runs on agy, which tries once more after a passing problem, so one job can show two attempts. Codex and Claude appear for bulk imports that use them and when a Manager put them on the fallback list. Older rows can show a handover from agy to Codex. Prompts and replies stay out of this log.',
     how: [
       'Choose a time range, engine, task or outcome to narrow the list.',
       'Compare the median with p90, the time within which 90% of attempts finished. Failures include timeouts and cancellations.',
@@ -1145,14 +1145,14 @@ export const pageHelp = {
   'settings:ai-workers': {
     title: 'AI workers',
     short: 'Manage the workers that check companies in bulk.',
-    what: 'IMT shows how many companies are waiting and how many each worker is checking. Pausing only affects bulk checks. Checks in progress finish first.',
+    what: 'IMT shows how many companies are waiting and how many each worker is checking. agy does the daily AI work. Codex and Claude help with it only when you put them on the fallback list, and with a bulk import only when you attach them to it. A pause stops new checks of many companies and skips a paused fallback. A check of one company still runs on agy. Checks in progress finish first.',
     how: [
       'Compare the number waiting with the number being checked. The counts refresh every five seconds.',
+      'Under When agy can’t answer, choose who takes daily work when agy is full or fails, in order, and select Save order. Leave it empty to use agy only.',
       'See how much of its 5-hour and weekly limits each worker has used and when they renew. A worker shows only the limits it reports.',
       'Pause or resume one worker, or use Pause all and Resume all for the whole team.',
       'Change Companies at a time and select Save to set how many companies one worker can check together.',
-      'To add a Claude worker, open its sign-in link, approve access and paste the code back into IMT.',
-      'Check the sign-in end date. IMT warns you when a sign-in ends within seven days.',
+      'To add a Claude worker, open its sign-in link, approve access and paste the code back into IMT. IMT warns you when a sign-in ends within seven days.',
     ],
     guide: guide('Bulk AI qualification guard rails', 'bulk-ai-qualification-guard-rails'),
   },
@@ -1163,7 +1163,7 @@ export const pageHelp = {
     how: [
       'Choose New bulk import, name it and pick a project, services and countries.',
       'Set the total and split. Check the preview for any shortfall before you save.',
-      'Choose workers, a DNA check for companies that score well, a start time and who gets the companies.',
+      'Keep agy only or choose the workers for this import, a DNA check for companies that score well, a start time and who gets the companies.',
       'Use Save and start to run now, or Save for a schedule. Run now adds a run without changing the schedule. Non-stop starts a new run whenever one ends.',
       'Pause, resume or stop a run at the top. Handled elsewhere counts companies checked outside the run, archived or removed.',
       'History shows final counts and any shortfall. Choose Show more for 20 older runs.',

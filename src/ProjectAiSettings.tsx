@@ -98,7 +98,7 @@ export function projectAiSourceSummary(summary: ProjectAiMemberResponse): Projec
     return {
       label: 'AI: agy',
       tone: 'ready',
-      detail: 'Uses the workspace agy route for this project.',
+      detail: 'All daily AI work for this project runs on agy.',
     };
   }
   if (summary.source === 'workspace_key') {
@@ -307,7 +307,7 @@ export function projectAssistantStateText(
     case 'untested_model':
       return 'This model has not passed the Assistant test yet.';
     case 'unavailable':
-      return 'AI unavailable right now. No tested agy or Codex engine is ready.';
+      return 'Assistant chat is unavailable right now. agy is not ready for chat on this server.';
     case 'off':
       return 'Assistant is ready. Turn it on for this project.';
     case null:
@@ -451,7 +451,7 @@ const SOURCE_OPTIONS: ReadonlyArray<{
   {
     value: 'agy',
     title: 'agy (owner subscription)',
-    detail: 'Routes single-answer AI calls for this project through agy.',
+    detail: 'Runs the daily AI work for this project on agy. Codex and Claude help only when you put them on the fallback list or attach them to a bulk import.',
   },
 ];
 

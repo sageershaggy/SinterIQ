@@ -106,6 +106,7 @@ const view: View = {
   all_paused: false,
   waiting: 0,
   max_containers: 4,
+  fallbacks: { revision: 0, workers: [] },
   can_add: false,
   add_note: '',
 };

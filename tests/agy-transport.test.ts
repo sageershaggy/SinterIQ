@@ -11,11 +11,13 @@ import { generate, generateData } from '../server/ai';
 import { AiUnavailable, jobToken } from '../server/ai-dispatch';
 import { meteredGenerate } from '../server/ai-cost';
 import { projectConfig, resolveProjectAi } from '../server/ai-task-config';
+import { agyRetry } from '../server/agy';
 import { agyGranted } from '../server/funding';
 import { qualificationFormat } from '../server/qualification-format';
 import { saveProjectAi } from '../server/project-ai';
 
 const op = 'qualification';
+agyRetry.waitMs = 1;
 const token = 'bc'.repeat(32);
 const lease = 'ab'.repeat(32);
 const usage = { input: 33, output: 11, thinking: 7, cache_read: 3 };
@@ -208,7 +210,8 @@ test('a full bridge queue or a source change while waiting never starts a run or
   await assert.rejects(run(), (e) => e instanceof AiUnavailable && e.code === 'settings_changed');
   assert.deepEqual(
     calls.map((c) => c.path),
-    ['/imt/lease', '/imt/lease'],
+    ['/imt/lease', '/imt/lease', '/imt/lease'],
+    'a full queue is tried twice, a changed source once',
   );
 });
 
@@ -227,8 +230,8 @@ test('failed runs record only returned usage and non-schema calls parse JSON tex
   };
   await assert.rejects(invoke(), (e) => e instanceof AiUnavailable && e.code === 'agy_failed');
   assert.deepEqual(events.all(), [
-    { model: 'agy/' + model, funding: 'agy', cost_micros: 0, input_tokens: usage.input },
-  ]);
+    { model: 'agy/' + model, funding: 'agy', cost_micros: 0, input_tokens: 2 * usage.input },
+  ], 'both tries were used');
   fake.run = (res) => {
     reply(res, { ...success, data: undefined, text: '{"ok":true}' });
   };
@@ -300,12 +303,12 @@ test('redirects are refused and responses are bounded to 1 MiB', async (t) => {
     res.writeHead(307, { location: '/imt/run' }).end();
   };
   await assert.rejects(run(), AiUnavailable);
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls.map((c) => c.path), ['/imt/lease', '/imt/lease'], 'tried twice, never redirected');
   fake.lease = (res) => {
     reply(res, { lease, pad: 'z'.repeat(1024 * 1024) });
   };
   await assert.rejects(run(), AiUnavailable);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 4);
 });
 
 test('legal maximum multilingual training, feedback and 40 rules fail before lease with input_too_large', async (t) => {

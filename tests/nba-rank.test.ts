@@ -229,7 +229,7 @@ test('client project without Assistant gets rules and never calls the engine', a
     { source: 'project_key', ...client, api_key: 'client-project-key-123456', revision: 0 },
     manager,
   );
-  // Its own key, but the Assistant is off: still rules only, and never agy/Codex.
+  // Its own key, but the Assistant is off: still rules only, and never agy.
   assert.equal(engineFor(1), null);
   assert.equal(await rankRecord({ db: f.db, clock: () => at, engine: engineFor }, 1, 5), 0);
   assert.equal(calls.length, 0);
@@ -256,7 +256,7 @@ test('client project without Assistant gets rules and never calls the engine', a
   assert.equal(engine?.kind, 'client');
   await engine!.send('system', { candidates: [] });
   assert.deepEqual(calls.at(-1), { op: 'assistant', source: 'project' });
-  // In-house on agy: the agy job route (agy, then Codex), op screening.
+  // In-house on agy: the agy job route (agy only), op screening.
   process.env.IMT_INHOUSE_PROJECTS = uid;
   saveProjectAi(f.db, f.secrets, 1, { source: 'agy', revision: 2 }, manager);
   const agy = engineFor(1);

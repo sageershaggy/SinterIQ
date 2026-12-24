@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { UsageWindow, View, Worker, WorkerUsage } from '../shared/ai-workers';
+import { canFallBack, type UsageWindow, type View, type Worker, type WorkerUsage } from '../shared/ai-workers';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { learnClaudeSlots, maxBridgeSlots, maxContainerSlots } from './bridge-slots';
 import { audit, type DB } from './database';
@@ -12,14 +12,15 @@ import {
   maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
 } from './funding';
 import { HttpError } from './validation';
+import { atLimit, look } from './worker-pool';
 import {
-  allPaused, forgetWorker, installWorkerDays, loadWorkerControls, pauseAll, removingWorkers,
-  setWorkerControl, workerControl, workerDay, workerLimit, workerName, workerPaused,
+  allPaused, dropFallback, fallbackOrder, fallbackRevision, forgetWorker, installWorkerDays, loadWorkerControls, pauseAll, removingWorkers,
+  setFallbacks, setWorkerControl, workerControl, workerDay, workerLimit, workerName, workerPaused,
 } from './worker-controls';
 
 /*
- * The "AI workers" page: what does bulk company checks, how much each does at once, and adding or
- * deleting Claude containers. Containers are made by deploy/workers, never by this app.
+ * The "AI workers" page: what does company checks, how much each does at once, who takes over
+ * daily work when agy can't, and adding or deleting Claude containers. Containers are made by deploy/workers, never by this app.
  */
 type Load = () => { active: Record<string, number>; waiting: number; resting: (key: string) => boolean };
 type Reply = { status: number; body: Record<string, unknown> };
@@ -124,6 +125,10 @@ const changeBody = z.object({
   paused: z.boolean().optional(),
   limit: z.number().int().min(1).optional(),
 }).strict().refine((body) => body.paused !== undefined || body.limit !== undefined, 'Nothing to change.');
+const fallbackBody = z.object({
+  revision: z.number().int().min(0),
+  workers: z.array(z.string().max(40)).max(12),
+}).strict();
 const codeBody = z.object({ code: z.string().trim().min(8).max(2000), attempt: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
 
 export function installAiWorkers(
@@ -167,12 +172,13 @@ export function installAiWorkers(
     const bridge = async (key: 'agy' | 'codex', name: string, route: BridgeRoute | null) => {
       if (!route) return [];
       const now = await health(route);
-      return [describe(key, name, key, whole(now?.slots, 1, maxBridgeSlots, 1), now ? null : 'offline',
+      return [describe(key, name, key, whole(now?.slots, 1, maxBridgeSlots, 1),
+        !now ? 'offline' : now.auth === 'signed_out' ? 'signed_out' : atLimit(db, key) ? 'limited' : null,
         key === 'agy' ? agyUsage(now?.quota) : now?.usage)];
     };
     const claude = claudeContainers().map(async ({ key, route }) => {
       const now = await health(route), name = workerName(key);
-      const problem = !now ? 'offline' : now.auth !== 'signed_in' ? 'signed_out' : now.limited ? 'limited' : null;
+      const problem = !now ? 'offline' : now.auth !== 'signed_in' ? 'signed_out' : now.limited || atLimit(db, name) ? 'limited' : null;
       return describe(name, 'Claude ' + name.replace('claude-', ''), 'container',
         whole(now?.max ?? (now?.slots || null), 1, maxContainerSlots, 8), problem, now?.usage, now?.sign_in_ends);
     });
@@ -195,6 +201,7 @@ export function installAiWorkers(
     return {
       all_paused: allPaused(), waiting: load().waiting, max_containers: maxClaudeContainers,
       can_add: !add_note, add_note, workers: list,
+      fallbacks: { revision: fallbackRevision(), workers: [...fallbackOrder()] },
     };
   }
 
@@ -262,6 +269,25 @@ export function installAiWorkers(
     const { paused } = allBody.parse(req.body);
     pauseAll(db, paused);
     note(req, paused ? 'paused' : 'resumed', (paused ? 'Paused' : 'Resumed') + ' all AI workers.');
+    res.json(await view());
+  });
+  /** The order for daily work when agy is full or fails. Bulk imports never read it. */
+  app.put('/api/ai-workers/fallbacks', async (req, res) => {
+    const { revision, workers: keys } = fallbackBody.parse(req.body);
+    const list = await workers();
+    recheckAdminWrite(db, req);
+    if (revision !== fallbackRevision())
+      throw new HttpError(409, 'Another Manager changed this order. Check it and save again.');
+    if (new Set(keys).size !== keys.length) throw new HttpError(400, 'Choose each worker only once.');
+    const chosen = keys.map((key) => list.find((worker) => worker.key === key && canFallBack(worker)));
+    if (!chosen.every((worker) => !!worker && !workerControl(worker.key).removing))
+      throw new HttpError(400, 'Choose Codex or a Claude worker that is still on this page.');
+    setFallbacks(db, keys);
+    note(req, 'fallbacks', keys.length
+      ? "Order when agy can't answer: " + chosen.map((worker) => worker!.name).join(', ') + '.'
+      : 'Removed all fallback workers. Daily work runs on agy only.');
+    // Learns their places now, so the first request does not wait for it.
+    void look(db, keys);
     res.json(await view());
   });
   app.put('/api/ai-workers/:key', async (req, res) => {
@@ -350,6 +376,7 @@ export function installAiWorkers(
     if (!worker.can_delete) throw new HttpError(409, 'This AI worker cannot be deleted here.');
     recheckAdminWrite(db, req);
     setWorkerControl(db, key, { paused: true, removing: true });
+    dropFallback(db, key);
     note(req, 'deleting', 'Asked to delete ' + worker.name + '.');
     void finishRemovals();
     res.json(await view());

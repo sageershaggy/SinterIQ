@@ -247,11 +247,7 @@ export function videoWriter(
   actor: string,
   storyboard = false,
 ) {
-  // One unusable answer from agy is enough: the repair goes to Codex.
-  const token = jobToken();
-  const handover = { done: false, record: () => void (handover.done = true) };
-  token.handover = handover;
-  const config = projectConfig(db, secrets, 'writing', lead.project_id, 'video', token);
+  const config = projectConfig(db, secrets, 'writing', lead.project_id, 'video', jobToken());
   const call = meteredGenerate(db, generate, {
     op: 'video',
     task: 'writing',
@@ -260,15 +256,12 @@ export function videoWriter(
     leadId: lead.id,
     actor,
   });
-  return async (system: string, input: unknown) => {
-    const answer = await call(config, system, input, {
+  return (system: string, input: unknown) =>
+    call(config, system, input, {
       op: 'video',
       maxOutputTokens: storyboard ? 12000 : 2000,
       ...(storyboard ? {} : { answerSchema }),
     });
-    handover.record();
-    return answer;
-  };
 }
 export async function writeScript(
   call: ReturnType<typeof videoWriter>,

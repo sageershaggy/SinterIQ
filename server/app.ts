@@ -1,5 +1,5 @@
 import { retryChecks, ProviderBusy } from './provider-retry';
-import { canSwitchBridge } from './agy';
+import { canRunAgain } from './agy';
 import { mailboxTestBody } from './signature';
 import { companyLogo } from './company-brand-store';
 import { agyProjects, installAgyQuota, startQuotaPoller } from './agy-quota';
@@ -1197,7 +1197,7 @@ export function createApp(options: {
     db,
     getConfig: (id) => assistantConfigFor(id),
     liveConfig: (id) => assistantLiveConfig(id),
-    // Fill details on an agy project: the same agy job route (agy, then Codex) as lead research.
+    // Fill details on an agy project: the same agy job route (agy, then the fallback list) as lead research.
     agyJob: (id, actor) => {
       const result = resolveProjectAi(db, secrets, 'qualification', id, 'research');
       if (!result.ok || result.route.kind !== 'agy') return null;
@@ -1435,9 +1435,10 @@ export function createApp(options: {
    * left unqualified while the job reported itself finished.
    *
    * The honest ceiling is the sum of what a lead may legitimately do. Research stops at five
-   * minutes. One AI request can wait 130 seconds for a bridge and 300 for its reply, on agy and
-   * then again on Codex: 14 minutes 20. A job then stays with Codex, so a repair pass adds 7
-   * minutes 10, and reading the website a few more. So a lead in a job gets 30 minutes. A check
+   * minutes. One AI request can wait 130 seconds for agy and 300 for its reply. After a failure
+   * agy is tried once more: 14 minutes 25 with the short wait. A repair pass adds 7 minutes 10,
+   * and reading the website a few more. So a lead in a job gets 30 minutes. A repair that also
+   * needs a second try may run past it, and no try starts in the last minute. A check
    * someone waits for on the page keeps 15, because the web server closes the request at 16.
    * Stop still ends a job without waiting. A lead that reaches the limit is put back once.
    */
@@ -2983,8 +2984,8 @@ export function createApp(options: {
       try {
         return await runCheck(config, usage);
       } catch (error) {
-        const switching = contextOf(config)?.jobToken?.engine && canSwitchBridge(error);
-        if (start && (error instanceof ProviderBusy || switching)) releaseCompanyCheck(db, start);
+        const pending = contextOf(config)?.jobToken?.engine && canRunAgain(error);
+        if (start && (error instanceof ProviderBusy || pending)) releaseCompanyCheck(db, start);
         throw error;
       }
     }, onQualified ? jobLeadDeadlineMs : undefined).catch((error) => {
@@ -4634,7 +4635,7 @@ export function createApp(options: {
       }
     }, 30_000);
     sendLaterTimer.unref?.();
-    // Next best action: rank changed companies on the project's own route (agy/Codex for
+    // Next best action: rank changed companies on the project's own route (agy for
     // in-house agy projects, the client's key with Assistant on), else rules only.
     startNbaWorker({ db, clock, engine: nbaEngine });
   }

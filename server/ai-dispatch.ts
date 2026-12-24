@@ -34,18 +34,25 @@ const statuses = {
   cancelled: 409,
   input_too_large: 413,
 };
+function untilTime(resetsAt?: string) {
+  if (!resetsAt || !Number.isFinite(Date.parse(resetsAt))) return '';
+  const at = new Date(resetsAt).toLocaleString('en-GB', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+  });
+  return ' until ' + at + ' UTC';
+}
 function unavailableMessage(code: keyof typeof statuses, resetsAt?: string) {
   switch (code) {
     case 'no_project_key': return "Add this project's AI key in Project settings.";
     case 'settings_changed': return "This project's AI settings changed. Confirm the job again.";
     case 'not_allowed': return 'AI is unavailable for this operation.';
     case 'signed_out': return 'agy is signed out. The owner signs it in again on the server.';
-    case 'quota_exhausted': return 'The agy limit is reached' + (resetsAt ? ' until ' + resetsAt : '') + '.';
-    case 'quota_reserved': return 'agy is paused' + (resetsAt ? ' until ' + resetsAt : '') + ' to keep quota for other tools.';
+    case 'quota_exhausted': return 'The agy limit is reached' + untilTime(resetsAt) + '.';
+    case 'quota_reserved': return 'agy is paused' + untilTime(resetsAt) + ' to keep quota for other tools.';
     case 'quota_unknown': return 'agy usage could not be checked; try again shortly.';
     case 'busy': return 'agy is busy; try again in a minute.';
     case 'unreachable': return 'The agy service is not reachable.';
-    case 'agy_failed': return 'The agy request failed.';
+    case 'agy_failed': return 'agy could not finish this request. Try again.';
     case 'timeout': return 'AI request timed out.';
     case 'cancelled': return 'AI request cancelled.';
     case 'input_too_large': return 'The input is too large for this AI request.';
@@ -65,12 +72,15 @@ export interface JobToken {
   running: () => boolean;
   parent?: JobToken;
   signal: AbortSignal;
-  /** Bulk workers own one bridge through research, judgement and repairs. */
+  /**
+   * Set only by a job's workers (server/qualification-jobs.ts), which keep one engine through
+   * research, judgement and repairs. Everything else starts on agy.
+   */
   engine?: 'agy' | 'codex' | 'claude';
   /** Which Claude account, when the engine is claude. The owner's computer if left out. */
   helper?: string;
-  /** Set by a job that stays with Codex once Codex has finished work agy could not. */
-  handover?: { done: boolean; record(): void };
+  /** The job is daily work: when its worker fails, the fallback list goes on. Never in a bulk import. */
+  fallback?: boolean;
   readonly cancelled: boolean;
   cancel(): void;
   expire(): AiUnavailable;
@@ -85,7 +95,7 @@ export function jobToken(deadline = Infinity, running = () => true, parent?: Job
     signal,
     engine: parent?.engine,
     helper: parent?.helper,
-    handover: parent?.handover,
+    fallback: parent?.fallback,
     get cancelled() {
       return signal.aborted;
     },

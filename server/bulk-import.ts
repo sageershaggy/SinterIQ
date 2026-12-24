@@ -722,7 +722,7 @@ export function installBulkImports(
       { status: string; last_error: string; worker_retry: string; task: BulkTask } | undefined;
     if (last?.status === 'RUNNING') {
       const retry = JSON.parse(last.worker_retry);
-      const keys = config.workers?.map((w) => w.key) ?? ['agy', 'codex'];
+      const keys = config.workers?.map((w) => w.key) ?? ['agy'];
       note(
         r,
         keys.every((k) => retry[k] > clock()) ? 'Waiting for workers to become available.' : null,

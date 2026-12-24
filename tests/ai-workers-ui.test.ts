@@ -6,8 +6,10 @@ import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import {
   changedLimit,
+  moveFallback,
   signInLink,
   signInWarning,
+  skipReason,
   usageLines,
   type View,
   type Worker,
@@ -20,7 +22,7 @@ const hooks = registerHooks({
     return next(url, context);
   },
 });
-const { WorkerList, WorkerDialog, workerRequests } = await import('../src/AiWorkers');
+const { Fallbacks, WorkerList, WorkerDialog, workerRequests } = await import('../src/AiWorkers');
 const { default: Settings } = await import('../src/Settings');
 hooks.deregister();
 
@@ -47,6 +49,7 @@ const view: View = {
   can_add: true,
   add_note: '',
   max_containers: 4,
+  fallbacks: { revision: 0, workers: [] },
   workers: [worker],
 };
 const change = async () => true;
@@ -259,6 +262,43 @@ test('sign-in has three steps and a fresh link after failure, deletion explains 
   assert.doesNotMatch(stale, /settings.worker_confirm/);
 });
 
+test('the fallback section starts empty, shows the order and says who is skipped and why', () => {
+  const codex: Worker = { ...worker, key: 'codex', id: 'codex', name: 'Codex', kind: 'codex', state: 'ready' };
+  const computer: Worker = { ...worker, key: 'computer', id: 'computer', name: 'Owner computer', kind: 'computer' };
+  const agy: Worker = { ...worker, key: 'agy', id: 'agy', name: 'agy', kind: 'agy' };
+  const show = (workers: Worker[], order: string[], all_paused = false) =>
+    render(
+      h(Fallbacks, {
+        view: { ...view, all_paused, workers, fallbacks: { revision: 3, workers: order } },
+        busy: false,
+        change,
+      }),
+    );
+  const all = [worker, computer, agy, codex];
+  const empty = show(all, []);
+  assert.match(empty, /When agy can’t answer.*No fallback is chosen, so all daily work waits for agy/);
+  assert.doesNotMatch(empty, /<select|Save order/);
+  assert.match(empty, /Bulk imports keep to the workers attached to them.*chat.*never Claude/);
+  const html = show(all, ['codex', 'claude-2']);
+  assert.match(html, /agy is full or fails, the work goes at once to the first worker below with a free place/);
+  assert.match(html, /Fallback 1<select.*value="codex" selected="".*Fallback 2<select.*value="claude-2" selected=""/);
+  assert.doesNotMatch(html, /Owner computer|<option value="agy"|Skipped/);
+  assert.match(html, /aria-label="Move Codex up" disabled=""/);
+  assert.match(html, /aria-label="Move Claude 2 down" disabled=""/);
+  assert.match(html, /disabled=""[^>]*>Add fallback/, 'everyone is on the list');
+  for (const action of ['worker', 'up', 'down', 'remove', 'add'])
+    assert.ok(html.includes('data-action-help="settings.fallback_' + action + '"'), action);
+  assert.match(show([{ ...codex, state: 'signed_out' }], ['codex']), /Signed out\. Skipped for now/);
+  assert.match(show([codex], ['codex'], true), /Paused\. Skipped for now/);
+  assert.match(show([], ['codex']), /No longer on this server\. Skipped for now/);
+  assert.equal(skipReason({ ...codex, state: 'limited' }, false), 'At its limit');
+  assert.equal(skipReason({ ...codex, state: 'offline' }, false), 'Offline');
+  assert.equal(skipReason({ ...codex, state: 'working' }, false), null);
+  assert.deepEqual(moveFallback(['a', 'b', 'c'], 2, -1), ['a', 'c', 'b']);
+  assert.deepEqual(moveFallback(['a', 'b', 'c'], 0, 1), ['b', 'a', 'c']);
+  assert.deepEqual(moveFallback(['a', 'b'], 0, -1), ['a', 'b']);
+});
+
 function client() {
   const results = { views: [] as View[], loadError: '', error: '', busy: '', link: '', dialog: '' };
   const requests = workerRequests({
@@ -290,6 +330,7 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
     Response.json(view),
     Response.json(view),
     Response.json(view),
+    Response.json(view),
     Response.json({ ...view, added: worker.key }, { status: 201 }),
     Response.json({ url, attempt: 'one' }),
     Response.json({ error: 'The code expired.' }, { status: 400 }),
@@ -304,6 +345,7 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
   await change({ kind: 'all', paused: true });
   await change({ kind: 'pause', worker });
   await change({ kind: 'limit', worker, limit: 3 });
+  await change({ kind: 'fallbacks', revision: 2, workers: ['codex', 'claude-2'] });
   const adding = change({ kind: 'add' });
   assert.match(results.busy, /30 seconds/);
   await adding;
@@ -323,6 +365,7 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
     ['PUT', base + '/all', { paused: true }],
     ['PUT', one, { paused: true }],
     ['PUT', one, { limit: 3 }],
+    ['PUT', base + '/fallbacks', { revision: 2, workers: ['codex', 'claude-2'] }],
     ['POST', base, {}],
     ['POST', one + '/sign-in', {}],
     ['POST', one + '/sign-in/code', { code: 'example', attempt: 'one' }],

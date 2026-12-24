@@ -31,7 +31,7 @@ export interface AssistantSettingsResponse {
   reason: AssistantReason;
   provider: string;
   model: string;
-  /** Tested live engines for in-house projects on agy (agy first, then Codex). */
+  /** The tested live engine for in-house projects on agy: agy, and Codex until agy has passed or as a fallback. */
   engines?: Array<{ engine: 'agy' | 'codex'; model: string }>;
 }
 
@@ -280,8 +280,9 @@ export function AssistantSettingsView({
                 {data.engines?.length ? (
                   <small>
                     Projects on agy chat on{' '}
-                    {data.engines.map((e) => (e.engine === 'agy' ? 'agy' : 'Codex') + ' (' + e.model + ')').join(', then ')}
+                    {data.engines.map((e) => (e.engine === 'agy' ? 'agy' : 'Codex') + ' (' + e.model + ')').join(', ')}
                     , never on a paid key.
+                    {data.engines[0].engine === 'codex' && ' They move to agy once it passes the Assistant AI test.'}
                   </small>
                 ) : null}
               </div>

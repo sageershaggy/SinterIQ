@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { allBridgeSlots, allClaudeSlots, bridgeSlots, claudeSlots, learnBridgeSlots, learnClaudeSlots } from '../server/bridge-slots';
 import { claudeBridge, claudeContainers, claudeContainersFile, claudeHelper, claudeWorkerFile, type BridgeRoute } from '../server/funding';
+import { setFallbacks, workerName } from '../server/worker-controls';
 import { HttpError } from '../server/validation';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
@@ -36,12 +37,15 @@ function workerDir(t: TestContext) {
   };
 }
 
+const everyone = () => ['agy', 'codex', 'computer', ...claudeContainers().map(({ key }) => workerName(key))];
 async function lane(
   t: TestContext,
   count: number,
   judge: (engine: string | undefined, name: string) => Promise<unknown> | unknown,
   workerPauseMs = 40,
-  more: { AGY_BRIDGE_URL?: string; CODEX_BRIDGE_URL?: string; busyPatienceMs?: number; bulk?: boolean } = {},
+  more: { AGY_BRIDGE_URL?: string; CODEX_BRIDGE_URL?: string; busyPatienceMs?: number; bulk?: boolean;
+    /** Workers attached to the import. Null: none named. Everyone when left out. */
+    chosen?: string[] | null } = {},
 ) {
   const bulk = more.bulk ?? true;
   // The real server stays open by itself. Waiting workers do not hold a process open.
@@ -88,7 +92,8 @@ async function lane(
     const run = f.db.prepare(
       "INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at) VALUES(1,1,1,'{}','[]','checking',1,1)",
     ).run().lastInsertRowid;
-    f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json='null' WHERE id=(SELECT MAX(id) FROM qualification_jobs)").run(run);
+    f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json=? WHERE id=(SELECT MAX(id) FROM qualification_jobs)")
+      .run(run, JSON.stringify(more.chosen === null ? null : (more.chosen ?? everyone()).map((key) => ({ key, limit: 99 }))));
   };
   await start();
   const status = () => f.db.prepare(
@@ -372,96 +377,142 @@ test('the slot count is bounded, and an unanswered question keeps the last one',
   assert.equal(allBridgeSlots(), 9, 'eight checks may still be running on it, and one on Codex');
 });
 
-test('outside bulk import agy works alone, and Codex only takes over when agy gives up', async (t) => {
+for (const alone of [false, true]) test('a job of several companies runs on agy in parallel, ' + (alone ? 'with no other bridge set up' : 'and never on Codex or Claude'), async (t) => {
   workerDir(t).connect(3);
-  const slots = await slotted(t, { slots: 3 }, { slots: 3 });
+  let codexAsked = 0;
+  const env = {
+    AGY_BRIDGE_URL: await healthBridge(t, { slots: 3 }),
+    CODEX_BRIDGE_URL: alone ? '' : await healthBridge(t, () => ({ slots: 3 + 0 * ++codexAsked })),
+  };
   let running = 0, most = 0;
   const f = await lane(t, 9, async () => {
     most = Math.max(most, ++running);
-    await pause(40);
+    await pause(150);
     running--;
-  }, 40, { ...slots, bulk: false });
+  }, 40, { ...env, bulk: false });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'DONE', done: 9, failed: 0, skipped: 0 });
-  assert.deepEqual([...new Set(f.calls.map(([engine]) => engine))], ['agy'], 'no Codex and no Claude');
-  assert.ok(most >= 2, 'agy still checks several companies together');
+  assert.deepEqual([...new Set(f.calls.map(([engine]) => engine))], ['agy']);
+  assert.equal(most, 3, 'every agy slot');
+  assert.equal(codexAsked, 0);
 });
 
-test('outside bulk import Codex finishes a job agy cannot, and Claude never joins', async (t) => {
+const stopped = (f: Awaited<ReturnType<typeof lane>>) =>
+  f.db.prepare('SELECT last_error FROM qualification_jobs').pluck().get() as string;
+const kept = (f: Awaited<ReturnType<typeof lane>>) => f.db.prepare(`SELECT COUNT(*) FROM qualification_job_items
+  WHERE status='PENDING' AND claim_id IS NULL AND worker IS NULL AND attempts=0`).pluck().get();
+
+test('outside bulk import a used-up agy limit stops the job, says until when and keeps its companies', async (t) => {
   workerDir(t).connect(3);
-  const f = await lane(t, 5, (engine) => {
-    if (engine === 'agy') throw new AiUnavailable('quota_exhausted');
+  const f = await lane(t, 5, () => {
+    throw new AiUnavailable('quota_exhausted', undefined, '2026-12-24T15:00:00.000Z');
   }, 40, { bulk: false });
   await f.qualificationJobs.drain(1);
-  assert.deepEqual(f.status(), { status: 'DONE', done: 5, failed: 0, skipped: 0 });
-  assert.deepEqual(f.calls.map(([engine]) => engine), ['agy', 'codex', 'codex', 'codex', 'codex', 'codex']);
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
+  assert.deepEqual(f.calls.map(([engine]) => engine), ['agy']);
+  assert.match(stopped(f), /^The agy limit is reached until 24 Dec, 15:00 UTC\./);
+  assert.doesNotMatch(stopped(f), /Codex|Claude/);
+  assert.equal(kept(f), 5);
 });
 
-test('one agy failure ends agy for the job while its other checks finish', async (t) => {
+test('a company agy cannot finish goes behind the others, and fails alone', async (t) => {
   workerDir(t);
-  const three = gate(), failed = gate();
-  let agy = 0;
-  const f = await lane(t, 9, async (engine) => {
-    if (engine !== 'agy') return void (await three.wait);
-    const mine = ++agy;
-    if (agy === 3) three.open();
-    await three.wait;
-    if (mine === 1) {
-      failed.open();
-      throw new AiUnavailable('timeout');
-    }
-    await failed.wait;
-    await pause(80);
-  }, 40, { ...(await slotted(t, { slots: 3 }, { slots: 2 })), bulk: false });
+  const f = await lane(t, 6, (_engine, name) => {
+    if (name === 'Works 2') throw new AiUnavailable('timeout');
+  }, 40, { bulk: false });
   await f.qualificationJobs.drain(1);
-  assert.deepEqual(f.status(), { status: 'DONE', done: 9, failed: 0, skipped: 0 });
-  assert.equal(f.calls.filter(([engine]) => engine === 'agy').length, 3);
-  assert.equal(f.calls.length, 10, 'only the failed company ran twice');
+  assert.deepEqual(f.status(), { status: 'DONE', done: 5, failed: 1, skipped: 0 });
+  const names = f.calls.map(([, name]) => name);
+  assert.equal(names.filter((name) => name === 'Works 2').length, 2);
+  assert.equal(names.at(-1), 'Works 2');
+  assert.ok(f.calls.every(([engine]) => engine === 'agy'));
 });
 
-test('with both bridges out, checks still running on Codex are kept before the job stops', async (t) => {
+test('three agy failures in a row stop the job before it spends on every company', async (t) => {
+  workerDir(t);
+  const f = await lane(t, 8, () => { throw new AiUnavailable('agy_failed'); }, 40, { bulk: false });
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
+  assert.equal(f.calls.length, 3);
+  assert.match(stopped(f), /3 times in a row/);
+});
+
+test('when agy reaches its limit, its other checks are kept before the job stops', async (t) => {
   workerDir(t);
   const both = gate();
-  let codex = 0;
-  const f = await lane(t, 8, async (engine) => {
-    if (engine === 'agy') throw new AiUnavailable('quota_exhausted');
-    const mine = ++codex;
-    if (codex === 2) both.open();
+  let agy = 0;
+  const f = await lane(t, 8, async () => {
+    const mine = ++agy;
+    if (agy === 2) both.open();
     await both.wait;
     if (mine === 1) throw new AiUnavailable('quota_exhausted');
     await pause(900);
-  }, 40, { ...(await slotted(t, { slots: 1 }, { slots: 2 })), bulk: false });
+  }, 40, { ...(await slotted(t, { slots: 2 }, { slots: 2 })), bulk: false });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'STOPPED', done: 1, failed: 0, skipped: 0 },
     'longer than the grace period, still saved');
-  assert.match(f.db.prepare('SELECT last_error FROM qualification_jobs').pluck().get() as string, /Both agy and Codex/);
-  assert.equal(f.db.prepare(`SELECT COUNT(*) FROM qualification_job_items
-    WHERE status='PENDING' AND claim_id IS NULL AND worker IS NULL AND attempts=0`).pluck().get(), 7);
+  assert.equal(kept(f), 7);
 });
 
-test('a full bridge is waited for, but not for ever', async (t) => {
+for (const code of ['busy', 'unreachable'] as const) test('a ' + code + ' agy is waited for, but not for ever', async (t) => {
   workerDir(t);
   let refusals = 0;
-  const f = await lane(t, 6, async (engine) => {
-    if (engine === 'agy' && refusals++ < 2) throw new AiUnavailable('busy');
-    await pause(60);
+  const f = await lane(t, 6, async () => {
+    if (refusals++ < 2) throw new AiUnavailable(code);
+    await pause(20);
   }, 40, { bulk: false });
   await f.qualificationJobs.drain(1);
   assert.deepEqual(f.status(), { status: 'DONE', done: 6, failed: 0, skipped: 0 });
-  assert.ok(refusals > 2, 'agy went on after it was busy');
-  assert.equal(f.db.prepare('SELECT codex_since FROM qualification_jobs').pluck().get(), null);
+
+  const g = await lane(t, 5, () => { throw new AiUnavailable(code); }, 40, { busyPatienceMs: 50, bulk: false });
+  await g.qualificationJobs.drain(1);
+  assert.deepEqual(g.status(), { status: 'STOPPED', done: 0, failed: 0, skipped: 0 });
+  assert.equal(kept(g), 5);
 });
 
-test('a bridge that stays full hands the job over', async (t) => {
+test('a job that Codex had taken over before the release goes on with agy', async (t) => {
   workerDir(t);
-  const f = await lane(t, 5, async (engine) => {
-    if (engine === 'agy') throw new AiUnavailable('busy');
-    await pause(60);
-  }, 40, { busyPatienceMs: 50, bulk: false });
+  const f = await lane(t, 4, () => {}, 40, { bulk: false });
+  f.db.prepare("UPDATE qualification_jobs SET codex_since='2026-12-23T10:00:00.000Z',codex_unavailable=1").run();
+  f.db.prepare("UPDATE qualification_job_items SET claim_id='old',worker='codex' WHERE id=(SELECT MIN(id) FROM qualification_job_items)").run();
   await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 4, failed: 0, skipped: 0 });
+  assert.ok(f.calls.every(([engine]) => engine === 'agy'));
+});
+
+for (const [chosen, engine] of [[['agy'], 'agy'], [['codex'], 'codex'], [['computer'], 'claude'], [null, 'agy']] as const)
+  test('a bulk import ' + (chosen ? 'with only ' + chosen : 'that names no worker uses agy and') + ' checks companies in parallel', async (t) => {
+    workerDir(t).connect(3);
+    let running = 0, most = 0;
+    const f = await lane(t, 9, async () => {
+      most = Math.max(most, ++running);
+      await pause(150);
+      running--;
+    }, 40, { ...(await slotted(t, { slots: 3 }, { slots: 3 })), chosen: chosen && [...chosen] });
+    await finish(f);
+    assert.deepEqual(f.status(), { status: 'DONE', done: 9, failed: 0, skipped: 0 });
+    assert.deepEqual([...new Set(f.calls.map(([used]) => used))], [engine]);
+    assert.equal(most, 3);
+  });
+
+test('a bulk import ignores the fallback list for daily work', async (t) => {
+  workerDir(t);
+  const f = await lane(t, 5, () => pause(20), 40, { chosen: ['agy'] });
+  setFallbacks(f.db, ['codex']);
+  await finish(f);
   assert.deepEqual(f.status(), { status: 'DONE', done: 5, failed: 0, skipped: 0 });
-  assert.ok(f.db.prepare('SELECT codex_since FROM qualification_jobs').pluck().get());
-  assert.equal(f.db.prepare('SELECT SUM(attempts) FROM qualification_job_items').pluck().get(), 0);
+  assert.ok(f.calls.every(([engine]) => engine === 'agy'));
+});
+
+test('a bulk import whose only worker is not there waits instead of using another one', async (t) => {
+  workerDir(t);
+  const f = await lane(t, 3, () => {}, 40, { chosen: ['computer'] });
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  assert.deepEqual(f.status(), { status: 'RUNNING', done: 0, failed: 0, skipped: 0 });
+  assert.equal(f.calls.length, 0);
+  const g = await lane(t, 3, () => {}, 40, { chosen: ['codex'], CODEX_BRIDGE_URL: '' });
+  assert.equal(await g.qualificationJobs.drain(1), 'wait');
+  assert.equal(g.calls.length, 0);
 });
 
 const containers = (worker: { file: string }, ...urls: string[]) =>
@@ -548,12 +599,11 @@ test('a check on a container that then reports no room is kept', async (t) => {
     'longer than the grace period, still saved');
 });
 
-test('a job that cannot use Claude does not ask the containers', async (t) => {
+test('an import without a Claude worker does not ask the containers', async (t) => {
   const worker = workerDir(t);
   let asked = 0;
   containers(worker, await healthBridge(t, () => ({ slots: ++asked && 0 })));
-  // One address for both bridges: the job checks one company at a time.
-  const f = await lane(t, 2, () => {}, 40, { CODEX_BRIDGE_URL: 'http://127.0.0.1:9' });
+  const f = await lane(t, 2, () => {}, 40, { chosen: ['agy', 'codex'] });
   await finish(f);
   assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0, skipped: 0 });
   assert.equal(asked, 0);

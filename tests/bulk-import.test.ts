@@ -84,6 +84,8 @@ async function setup(t: TestContext, solo = false, partner = false) {
   t.after(() => clearInterval(keep));
   let at = Date.parse(date);
   let failure: AiUnavailable | undefined;
+  /** One entry for each coming check: what it fails with, or undefined when it works. */
+  const script: (AiUnavailable | undefined)[] = [];
   let refuse = false,
     running = 0,
     peak = 0;
@@ -110,6 +112,8 @@ async function setup(t: TestContext, solo = false, partner = false) {
       }
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       calls.push(contextOf(config)?.jobToken?.engine ?? 'none');
+      const scripted = script.shift();
+      if (scripted) throw scripted;
       if (failure) throw failure;
       if (refuse) throw new AiUnavailable('signed_out');
       peak = Math.max(peak, ++running);
@@ -213,6 +217,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
 
   return {
     ...f,
+    script,
     history,
     post,
     save,
@@ -566,14 +571,11 @@ test('worker availability, bounded company retries and a five-company rest are i
   assert.deepEqual(attempts(), [1, 1, 1, 1, 1, 0]);
   f.advance(1);
   f.fail();
-  await f.qualificationJobs.runNext(1);
-  f.fail(new AiUnavailable('agy_failed'));
-  await f.qualificationJobs.runNext(1);
-  assert.deepEqual(attempts(), [2, 1, 1, 1, 1, 0]);
-  f.fail();
-  for (let i = 0; i < 4; i++) await f.qualificationJobs.runNext(1);
-  f.fail(new AiUnavailable('agy_failed', 'Last rejection.'));
+  // The sixth company works, the first fails again, the four others work, and the first fails for good.
+  f.script.push(undefined, new AiUnavailable('agy_failed'), undefined, undefined, undefined, undefined,
+    new AiUnavailable('agy_failed', 'Last rejection.'));
   await f.qualificationJobs.drain(1);
+  assert.equal(f.script.length, 0);
   assert.deepEqual(
     f.db.prepare('SELECT status,attempts,error FROM qualification_job_items WHERE lead_id=1').get(),
     { status: 'FAILED', attempts: 3, error: 'Last rejection.' },

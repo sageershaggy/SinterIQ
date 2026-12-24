@@ -371,7 +371,7 @@ export async function confirmCompany(
 }
 
 /**
- * One research call as an agy job (agy, then Codex; never a paid key), with the same admission,
+ * One research call as an agy job (agy, then the fallback list; never a paid key), with the same admission,
  * reservation and settlement as the metered key path. Usage the engine did not report keeps the
  * reservation counted.
  */

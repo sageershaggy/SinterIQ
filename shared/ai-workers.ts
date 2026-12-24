@@ -5,6 +5,8 @@ export interface View {
   can_add: boolean;
   add_note: string;
   workers: Worker[];
+  /** Workers for daily work when agy can't answer, first choice first. Empty: agy only. */
+  fallbacks: { revision: number; workers: string[] };
 }
 
 export interface UsageWindow {
@@ -45,6 +47,33 @@ export interface Worker {
   can_sign_in: boolean;
   can_delete: boolean;
   usage: WorkerUsage;
+}
+
+/** agy is the main worker, and the owner's computer only joins bulk imports. */
+export const canFallBack = (worker: Pick<Worker, 'kind'>) =>
+  worker.kind === 'codex' || worker.kind === 'container';
+
+/** Why IMT skips this fallback worker now. Null when it can take work. */
+export function skipReason(worker: Worker | undefined, allPaused: boolean) {
+  if (!worker || worker.state === 'removing') return 'No longer on this server';
+  if (allPaused || worker.paused) return 'Paused';
+  switch (worker.state) {
+    case 'signed_out':
+      return 'Signed out';
+    case 'limited':
+      return 'At its limit';
+    case 'offline':
+      return 'Offline';
+    default:
+      return null;
+  }
+}
+/** Swaps a row with the one before (-1) or after it (1). */
+export function moveFallback(list: string[], index: number, by: -1 | 1) {
+  const next = [...list];
+  if (next[index] === undefined || next[index + by] === undefined) return next;
+  [next[index], next[index + by]] = [next[index + by], next[index]];
+  return next;
 }
 
 function duration(ms: number) {

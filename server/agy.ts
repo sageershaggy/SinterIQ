@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { AgyConfig, GenerateOptions, GenerateResult } from './ai';
 import {
@@ -11,7 +12,12 @@ import { assertUsageModel } from './ai-cost';
 import { parseJson } from './validation';
 import { serviceCall } from './service-attempt';
 import { bridgeRequest } from './agy-http';
-import { agyBridge, claudeHelper, codexBridge, type BridgeRoute } from './funding';
+import { ownComputer, type BridgeRoute } from './funding';
+import { workerName } from './worker-controls';
+import {
+  canDo, dailyOrder, hold, kindOf, letGo, look, mainWorker, poolTimes, restAfter, resting, stateOf, take,
+  waitForPlace, worked, workerRoute,
+} from './worker-pool';
 import { readQuota, rememberQuota } from './agy-quota';
 import { quotaView, type AgyReserve, type AgySnapshot } from '../shared/agy-quota-view';
 import { isSandboxGuidesOrigin } from './guides';
@@ -175,58 +181,223 @@ export async function generateAgy(
   // A lease is 32 random bytes rendered in hex. Account for the full encoded envelope.
   if (Buffer.byteLength(JSON.stringify({ ...job, lease: '0'.repeat(64) })) > 2 * limit + 256 * 1024)
     tooLarge();
-  const handover = ctx.jobToken?.handover;
-  const codex = codexBridge();
-  // agy already failed in this job and Codex took over: do not wait for agy on every company.
-  const engine = ctx.jobToken?.engine;
-  // A Claude account is only ever used by the bulk workers assigned to it.
-  const routes = (
-    engine === 'claude'
-      ? [claudeHelper(ctx.jobToken?.helper)]
-      : [handover?.done && codex ? null : agyBridge(), codex]
-  ).filter((r): r is BridgeRoute => !!r && (!engine || r.engine === engine));
-  if (!routes.length) throw failure('unreachable');
-  const call = serviceCall(ctx.projectId);
-  let last: unknown;
-  for (const route of routes) {
-    const attempt = call.attempt(db, route.engine, op, 'lease');
+  const work: Work = { ctx, config, options, reserve, job, op };
+  const token = ctx.jobToken;
+  // The worker a job gave this company to. Only qualification-jobs.ts names one.
+  const own = token?.engine && (token.engine === 'claude' ? workerName(token.helper ?? ownComputer) : token.engine);
+  // A bulk import keeps to the workers attached to it. Everything else is daily work: agy, and when
+  // agy is full or fails, the workers a Manager put on the fallback list. The list starts empty.
+  const daily = !own || !!token?.fallback;
+  const left = daily
+    ? [...new Set([own ?? mainWorker, ...dailyOrder()])].filter((key) => canDo(key, job.op))
+    : [own];
+  const others = left.length > 1;
+  const begun = Date.now();
+  let agyTries = 0;
+  let agyError: AiUnavailable | undefined;
+  for (;;) {
+    const started = Date.now();
+    let place: Place | null = null;
     try {
-      const result = await runRoute(
-        route,
-        ctx,
-        config,
-        options,
-        reserve,
-        job,
-        call.headers,
-        attempt,
-      );
-      attempt.finish('ok', result.model.replace(/^agy\/(?:codex-|claude-(?=claude-))?/, ''));
-      // Only an answer from Codex after agy gave up counts, so two failures change nothing.
-      if (last) handover?.record();
+      place = await findPlace(work, left, own, begun);
+      const result = await runPlace(work, place);
+      if (others) worked(db, place.key);
       return result;
     } catch (error) {
-      attempt.finish(error instanceof AiUnavailable ? error.code : 'failed');
-      last = error;
-      // agy refused or broke: hand the same job to the Codex bridge. Never fall back to a paid key.
-      // A run whose reply was lost may still have finished, so it is not retried elsewhere.
-      if (
-        !canSwitchBridge(error) ||
-        // The job itself ran out of time or was cancelled: report that, start nothing new.
-        ctx.jobToken?.signal.aborted
-      )
-        throw error;
+      place?.release();
+      // None: every place on the list stayed taken, or its workers are out.
+      const key = place?.key ?? failedOn.get(error as object);
+      const main = !!key && kindOf(key) === 'agy';
+      // A lost reply, a cancel and a refusal of the request itself end it here.
+      if (!canRunAgain(error) || token?.signal.aborted) throw error;
+      if (main && !agyTries++ && worthRetrying(error, ctx, started)) {
+        await pause(ctx);
+        continue;
+      }
+      if (others && key) restAfter(db, key, error.code);
+      if (main) agyError = error;
+      if (key) left.splice(left.indexOf(key), 1);
+      const time = Math.min(begun + chainMs, (token?.deadline ?? Infinity) - shortTimeMs);
+      if (!key || !left.length || Date.now() >= time) throw others ? nobody(agyError ?? error) : error;
       checkDispatchJob(ctx);
+    } finally {
+      place?.release();
     }
   }
-  throw last;
 }
 
-const ambiguous = new WeakSet<object>();
-export function canSwitchBridge(error: unknown): error is AiUnavailable {
-  return error instanceof AiUnavailable && fallbackCodes.has(error.code) && !ambiguous.has(error);
+/** One request, whoever answers it. */
+interface Work {
+  ctx: NonNullable<ReturnType<typeof contextOf>>;
+  config: AgyConfig;
+  options: GenerateOptions;
+  reserve: AgyReserve;
+  job: { op: string; system: string; input: unknown; schema: unknown };
+  op: GenerateOptions['op'];
 }
-const fallbackCodes = new Set<string>([
+/** A lease on one worker. */
+interface Place {
+  key: string;
+  route: BridgeRoute;
+  lease: string;
+  call: ReturnType<typeof serviceCall>;
+  attempt: ReturnType<ReturnType<typeof serviceCall>['attempt']>;
+  release(): void;
+}
+/** Which worker a refused lease came from. */
+const failedOn = new WeakMap<object, string>();
+/** After this no other worker is asked, so the answer still comes before the page gives up. */
+const chainMs = 540_000;
+
+/** Says what agy said. Its limit and reset time matter more than why a fallback could not help. */
+function nobody(error: AiUnavailable) {
+  return new AiUnavailable(
+    error.code, error.message + ' No fallback worker could take over.', error.resetsAt,
+  );
+}
+
+/**
+ * Gets a lease for this request. agy comes first. While it is full, or slow to give a place, the
+ * fallback workers are asked in their order, and the first free place anywhere is used.
+ */
+async function findPlace(work: Work, left: string[], own: string | undefined, begun: number): Promise<Place> {
+  const { ctx } = work;
+  const { db } = ctx;
+  const main = left.find((key) => key === mainWorker);
+  const others = left.filter((key) => key !== main);
+  const held = own && left[0] === own;
+  // A bulk worker, a job's own fallback worker, or agy with no list: nothing to choose.
+  if (!others.length || (held && own !== main)) return askPlace(work, left[0], { counted: !held });
+  const taken = (key: string) => askPlace(work, key, { counted: true, held: true });
+  const signal = ctx.jobToken?.signal;
+  if (!main) {
+    const ms = Math.min(poolTimes.waitMs, begun + chainMs - Date.now(), (ctx.jobToken?.deadline ?? Infinity) - shortTimeMs - Date.now());
+    const key = await waitForPlace(db, others, signal, Math.max(ms, 0));
+    checkDispatchJob(ctx);
+    if (!key) throw new AiUnavailable('busy');
+    return taken(key);
+  }
+  await look(db, [main]);
+  // A job already has its place on agy. Resting: agy has just refused, so others go first.
+  const full = resting(db, main) || (!held && stateOf(db, main) !== 'free');
+  if (full) {
+    await look(db, others);
+    const key = take(db, others);
+    checkDispatchJob(ctx);
+    if (key) return taken(key);
+  }
+  // Wait in agy's own line, where people go before jobs, and watch the others meanwhile.
+  const stop = new AbortController();
+  const asked = askPlace(work, main, { counted: !held, stop: stop.signal }).then(
+    (place) => ({ place }),
+    (error: unknown) => ({ error }),
+  );
+  const other = (async () => {
+    if (!full) await sleep(poolTimes.graceMs, undefined, { signal: stop.signal });
+    return waitForPlace(db, others, stop.signal);
+  })().catch(() => null);
+  const overflowed = await Promise.race([
+    asked.then(() => false),
+    other.then((key) => (key ? true : asked.then(() => false))),
+  ]);
+  stop.abort();
+  const [answer, key] = await Promise.all([asked, other]);
+  if ('place' in answer) {
+    // agy gave a place in the same moment: it is preferred.
+    if (key) letGo(db, key);
+    return answer.place;
+  }
+  if (overflowed && key) {
+    checkDispatchJob(ctx);
+    return taken(key);
+  }
+  if (key) letGo(db, key);
+  throw answer.error;
+}
+
+/** Asks one worker for a lease. `counted`: it takes a place of its own; `held`: already taken. */
+async function askPlace(
+  { ctx, reserve, job, op, options }: Work,
+  key: string,
+  { counted, held, stop }: { counted: boolean; held?: boolean; stop?: AbortSignal },
+): Promise<Place> {
+  const { db } = ctx;
+  if (counted && !held) hold(db, key);
+  let open = true;
+  const release = () => {
+    if (open && counted) letGo(db, key);
+    open = false;
+  };
+  try {
+    const route = workerRoute(key);
+    if (!route) throw failure('unreachable');
+    // Each try is its own line in the service log, matched with the bridge's own record.
+    const call = serviceCall(ctx.projectId!);
+    const attempt = call.attempt(db, route.engine, op as string, 'lease');
+    try {
+      const lease = await requestLease(route, ctx, options, reserve, job.op, call.headers, stop, held);
+      return { key, route, lease, call, attempt, release };
+    } catch (error) {
+      // Another worker took the request over while agy was full.
+      attempt.finish(stop?.aborted ? 'busy' : error instanceof AiUnavailable ? error.code : 'failed');
+      throw error;
+    }
+  } catch (error) {
+    release();
+    if (error && typeof error === 'object') failedOn.set(error, key);
+    throw error;
+  }
+}
+async function runPlace({ ctx, config, options, reserve, job }: Work, { route, lease, call, attempt }: Place) {
+  try {
+    const result = await runRoute(route, ctx, config, options, reserve, job, lease, call.headers, attempt);
+    attempt.finish('ok', result.model.replace(/^agy\/(?:codex-|claude-(?=claude-))?/, ''));
+    return result;
+  } catch (error) {
+    attempt.finish(error instanceof AiUnavailable ? error.code : 'failed');
+    throw error;
+  }
+}
+
+/** The wait before agy is tried again. Tests shorten it. */
+export const agyRetry = { waitMs: 3000 };
+/** Longer than one ordinary request can take: 130 s for a slot and 300 s for the answer. */
+const longRunMs = 450_000;
+/** Less time than this is not enough for another answer. */
+const shortTimeMs = 60_000;
+
+/** A problem that often passes, with time left for a second try. Never falls back to a paid key. */
+function worthRetrying(error: unknown, ctx: NonNullable<ReturnType<typeof contextOf>>, started: number) {
+  return (
+    canRunAgain(error) &&
+    passing.has(error.code) &&
+    // The job itself ran out of time or was cancelled: report that, start nothing new.
+    !ctx.jobToken?.signal.aborted &&
+    (ctx.jobToken?.deadline ?? Infinity) - Date.now() > shortTimeMs &&
+    // A video plan may already have used its twelve minutes.
+    Date.now() - started < longRunMs
+  );
+}
+async function pause(ctx: NonNullable<ReturnType<typeof contextOf>>) {
+  const signal = ctx.jobToken?.signal;
+  try {
+    await sleep(agyRetry.waitMs, undefined, { signal });
+  } catch {
+    throw signal?.reason instanceof AiUnavailable ? signal.reason : new AiUnavailable('cancelled');
+  }
+  checkDispatchJob(ctx);
+}
+const passing = new Set<string>(['busy', 'unreachable', 'quota_unknown', 'agy_failed', 'timeout']);
+
+const ambiguous = new WeakSet<object>();
+/**
+ * Whether the same work may safely run again, now or later. A run whose reply was lost may still
+ * have finished, so it is not repeated.
+ */
+export function canRunAgain(error: unknown): error is AiUnavailable {
+  return error instanceof AiUnavailable && unfinished.has(error.code) && !ambiguous.has(error);
+}
+const unfinished = new Set<string>([
   'quota_exhausted',
   'quota_reserved',
   'quota_unknown',
@@ -277,44 +448,62 @@ export function readAnswer(text: string): unknown {
   }
 }
 
+async function requestLease(
+  route: BridgeRoute,
+  ctx: NonNullable<ReturnType<typeof contextOf>>,
+  options: GenerateOptions,
+  reserve: AgyReserve,
+  op: string,
+  metadata: ReturnType<typeof serviceCall>['headers'],
+  stop?: AbortSignal,
+  /** IMT counted a free place there, so a long line means something is wrong. */
+  free?: boolean,
+): Promise<string> {
+  const { db } = ctx;
+  const agy = route.engine === 'agy';
+  // Quota and reserve are measured for agy only; the other bridges report their own refusals.
+  if (agy) checkReserve(readQuota(db), reserve);
+  const sandbox = isSandboxGuidesOrigin(process.env.INNOVISTA_ORIGIN);
+  options.onPhase?.('waiting');
+  const ticket = await bridgeRequest(
+    '/imt/lease',
+    sandbox || free ? 40000 : 130000,
+    // A job's worker says so, and the bridge then serves people's checks first.
+    JSON.stringify({ op, reserve, ...(ctx.jobToken?.engine && { bulk: true }) }),
+    ctx,
+    stop,
+    route,
+    metadata,
+  );
+  if (ticket.status !== 200) {
+    const q = agy ? rememberQuota(db, ticket.body.quota) : null;
+    // A refusal without a reading still has the last known reset time.
+    throw failure(ticket.body.error, agy ? quotaView(q ?? readQuota(db), reserve).resetsAt : undefined);
+  }
+  const lease = ticket.body.lease;
+  if (typeof lease !== 'string' || !/^[a-f0-9]{64}$/.test(lease)) throw failure('busy');
+  return lease;
+}
+
 async function runRoute(
   route: BridgeRoute,
   ctx: NonNullable<ReturnType<typeof contextOf>>,
   config: AgyConfig,
   options: GenerateOptions,
   reserve: AgyReserve,
-  job: { op: string; system: string; input: unknown; schema: unknown },
+  job: Work['job'],
+  lease: string,
   metadata: ReturnType<typeof serviceCall>['headers'],
   attempt: { phase: string },
 ): Promise<GenerateResult> {
   const { db } = ctx;
   const agy = route.engine === 'agy';
-  // Quota and reserve are measured for agy only; the Codex bridge reports its own refusals.
-  if (agy) checkReserve(readQuota(db), reserve);
-  const sandbox = isSandboxGuidesOrigin(process.env.INNOVISTA_ORIGIN);
-  options.onPhase?.('waiting');
-  const ticket = await bridgeRequest(
-    '/imt/lease',
-    sandbox ? 40000 : 130000,
-    // A bulk job's worker says so, and the bridge then serves people's checks first.
-    JSON.stringify({ op: job.op, reserve, ...(ctx.jobToken?.engine && { bulk: true }) }),
-    ctx,
-    undefined,
-    route,
-    metadata,
-  );
-  if (ticket.status !== 200) {
-    const q = agy ? rememberQuota(db, ticket.body.quota) : null;
-    throw failure(ticket.body.error, agy ? quotaView(q, reserve).resetsAt : undefined);
-  }
   if (agy && !job.schema && options.agySchema) job = { ...job, schema: options.agySchema };
-  const lease = ticket.body.lease;
-  if (typeof lease !== 'string' || !/^[a-f0-9]{64}$/.test(lease)) throw failure('busy');
   const payload = JSON.stringify({ ...job, lease });
   let reply: Awaited<ReturnType<typeof bridgeRequest>>;
   try {
     // The bridge allows a run 180 s, plus up to 50 s before and 50 s after it to clean up and
-    // recheck sign-in and quota. Giving up sooner would hide a timeout that Codex can take over.
+    // recheck sign-in and quota. Giving up sooner would hide a timeout that can be tried again.
     attempt.phase = 'run';
     options.onPhase?.('running');
     // Video work runs on agy's Orchestrator, which the bridge allows 720 s.

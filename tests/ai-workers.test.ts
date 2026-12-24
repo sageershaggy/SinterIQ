@@ -10,7 +10,7 @@ import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { workerManagerFile } from '../server/ai-workers';
 import type { WorkerUsage } from '../shared/ai-workers';
 import { claudeContainers, claudeContainersFile, claudeWorkerFile, containerUrl } from '../server/funding';
-import { setWorkerControl } from '../server/worker-controls';
+import { fallbackOrder, setWorkerControl, workerName } from '../server/worker-controls';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
 
@@ -52,7 +52,7 @@ const judgement = {
   criteria: [{ criterion: 'Manufactures pumps', outcome: 'UNKNOWN', evidence: 'No verified evidence.', source_ids: [] }],
   exclusions: [], gaps: [], next_steps: [],
 };
-type View = { all_paused: boolean; waiting: number; can_add: boolean; add_note: string; added?: string;
+type View = { fallbacks: { revision: number; workers: string[] }; all_paused: boolean; waiting: number; can_add: boolean; add_note: string; added?: string;
   workers: { key: string; id: string; paused: boolean; state: string; active: number; limit: number; max: number; done_today: number;
     can_delete: boolean; sign_in_ends: string | null; usage: WorkerUsage }[] };
 const one = (body: View, key: string) => body.workers.find((worker) => worker.key === key)!;
@@ -102,7 +102,8 @@ async function setup(
       const run = f.db.prepare(
         "INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at) VALUES(1,1,1,'{}','[]','checking',1,1)",
       ).run().lastInsertRowid;
-      f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json='null' WHERE id=(SELECT MAX(id) FROM qualification_jobs)").run(run);
+      f.db.prepare("UPDATE qualification_jobs SET bulk_run_id=?,workers_json=? WHERE id=(SELECT MAX(id) FROM qualification_jobs)")
+      .run(run, JSON.stringify(['agy', 'codex', 'computer', ...claudeContainers().map((c) => workerName(c.key))].map((key) => ({ key, limit: 99 }))));
   }
   let { app } = f;
   const api = (method: 'get' | 'post' | 'put' | 'delete', url = '', body?: object) =>
@@ -582,4 +583,45 @@ read code
   assert.deepEqual([health.body.auth, health.body.slots, health.body.sign_in_ends], ['signed_in', 8, '2027-01-20T00:00:00.000Z']);
   assert.ok(!JSON.stringify(health.body).includes('private-value'));
   assert.ok(!output.includes('good-code') && !output.includes('oauth'));
+});
+
+test('a Manager saves the fallback order once, with known workers, and deleting one takes it off', async (t) => {
+  const data = dataDir(t);
+  const gone: string[] = [];
+  data.manager(await server(t, (req) => {
+    if (req.method === 'DELETE') gone.push(req.url!);
+    return [200, { workers: [{ n: 1 }] }];
+  }));
+  data.containers(containerUrl(1), containerUrl(2));
+  const f = await setup(t, 0);
+  const save = (revision: number, ...workers: string[]) => f.api('put', '/fallbacks', { revision, workers });
+  assert.deepEqual((await f.api('get').expect(200)).body.fallbacks, { revision: 0, workers: [] }, 'empty until a Manager fills it');
+  const saved = (await save(0, 'claude-1', 'codex', 'claude-2').expect(200)).body as View;
+  assert.deepEqual(saved.fallbacks, { revision: 1, workers: ['claude-1', 'codex', 'claude-2'] });
+  for (const bad of [['codex', 'codex'], ['agy'], ['computer'], ['claude-4'], ['nobody']])
+    assert.match((await save(1, ...bad).expect(400)).body.error, /only once|still on this page/);
+  assert.match((await save(0, 'codex').expect(409)).body.error, /Another Manager/);
+  await f.api('put', '/fallbacks', { workers: ['codex'] }).expect(400);
+  assert.deepEqual(fallbackOrder(), ['claude-1', 'codex', 'claude-2'], 'a refused change keeps the order');
+  const log = f.db.prepare("SELECT detail FROM audit_events WHERE action='ai_worker.fallbacks'").pluck().all();
+  assert.deepEqual(log, ["Order when agy can't answer: Claude 1, Codex, Claude 2."]);
+
+  const next = f.restart();
+  assert.deepEqual(fallbackOrder(), ['claude-1', 'codex', 'claude-2'], 'kept over a restart');
+  const view = (await f.api('get').expect(200)).body as View;
+  await f.api('delete', '/claude-1', { confirm: one(view, 'claude-1').id }).expect(200);
+  assert.deepEqual([...fallbackOrder()], ['codex', 'claude-2']);
+  await until(() => gone.length, 'the container to be removed');
+  assert.deepEqual((await f.api('get').expect(200)).body.fallbacks, { revision: 2, workers: ['codex', 'claude-2'] });
+  assert.match(String(next.prepare("SELECT value FROM settings WHERE key='ai_workers'").pluck().get()), /"fallbacks":\["codex","claude-2"\]/);
+});
+
+test('only a Manager outside View as may set the fallback order', async (t) => {
+  dataDir(t);
+  const f = await setup(t, 0);
+  for (const role of ['researcher', 'sales']) {
+    f.db.prepare('UPDATE accounts SET role=? WHERE id=1').run(role);
+    await f.api('put', '/fallbacks', { revision: 0, workers: ['codex'] }).expect(403);
+  }
+  assert.deepEqual([...fallbackOrder()], []);
 });
