@@ -183,8 +183,9 @@ for (const [name, codex] of [['only one bridge', false], ['two names for one bri
   await f.api('put', '/all', { paused: false }).expect(200);
   let done = false;
   void f.drain().then(() => { done = true; });
-  await until(() => f.held.length, 'the first check');
-  assert.equal(f.qualificationJobs.workerLoad().active.agy, 1, 'the page shows it');
+  // agy has three places, so both companies run at once.
+  await until(() => f.held.length === 2, 'both checks');
+  assert.equal(f.qualificationJobs.workerLoad().active.agy, 2, 'the page shows them');
   await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
   assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0 });
 });
