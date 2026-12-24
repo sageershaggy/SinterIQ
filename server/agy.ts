@@ -312,6 +312,8 @@ async function findPlace(work: Work, left: string[], own: string | undefined, be
     if (!key && rest && others.some((one) => stateOf(db, one) === 'full')) key = await waitForOthers(rest);
     if (key) return taken(key);
     checkDispatchJob(ctx);
+    // The whole time went by. The page has given up, so nothing new starts.
+    if (Date.now() >= begun + chainMs) throw new AiUnavailable('busy');
   }
   // Wait in agy's own line, where people go before jobs, and watch the others meanwhile.
   const stop = new AbortController();
