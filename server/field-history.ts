@@ -85,7 +85,8 @@ export function recordFieldChanges(
 }
 
 /**
- * Who set a field's current value. The latest recorded change says; with no history (a record
+ * Who set a field's current value. The latest recorded change to exactly this value says (a merge
+ * can add the other record's changes after it), else the latest change; with no history (a record
  * from before it was kept), a research citation of exactly this value still marks it researched,
  * and anything else is the original record (null).
  */
@@ -98,9 +99,9 @@ export function currentOrigin(
 ): FieldOrigin | null {
   const latest = db
     .prepare(
-      'SELECT origin FROM lead_field_history WHERE project_id=? AND lead_id=? AND field=? ORDER BY id DESC LIMIT 1',
+      'SELECT origin FROM lead_field_history WHERE project_id=? AND lead_id=? AND field=? ORDER BY new_value=? DESC, id DESC LIMIT 1',
     )
-    .get(projectId, leadId, field) as { origin: FieldOrigin } | undefined;
+    .get(projectId, leadId, field, value) as { origin: FieldOrigin } | undefined;
   if (latest) return latest.origin;
   const cited = db
     .prepare(

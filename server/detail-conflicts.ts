@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
 import { HttpError, leadSchema, positiveId } from './validation';
+import { provesCompanyLocation } from './country-proof.mjs';
 import { recordFieldChanges, researchMayReplace } from './field-history';
 import {
   conflictFields,
@@ -121,6 +122,12 @@ export function applyFoundConflicts(
     if (!researchMayReplace(db, project.id, lead.id, conflict.field, current)) return conflict;
     const parsed = leadSchema.shape[conflict.field].safeParse(conflict.found_value);
     if (!parsed.success || !parsed.data || same(parsed.data, current)) return conflict;
+    if (
+      (conflict.field === 'country' || conflict.field === 'city') &&
+      current.trim() &&
+      !provesCompanyLocation(conflict.field, parsed.data, conflict.quote)
+    )
+      return conflict;
     const page = sourcePage(conflict, options.evidence);
     if (!page?.url) return conflict;
     writeWebsiteValue(db, {

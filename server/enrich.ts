@@ -1,4 +1,10 @@
 import { AiUnavailable } from './ai-dispatch';
+import {
+  hasWholeWords,
+  isGamblingOrHackedText,
+  provesCompanyLocation,
+} from './country-proof.mjs';
+export { isGamblingOrHackedText, provesCompanyLocation };
 import { isProviderLimit } from './provider-retry';
 import { looksLikePerson, nameKey } from './person-record';
 export { looksLikePerson } from './person-record';
@@ -343,13 +349,7 @@ function identifyingWords(name: string) {
  */
 export function citationSupports(field: ResearchableField, value: string, quote: string) {
   if (field === 'country') {
-    const words = (text: string) =>
-      text
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim();
-    const country = words(value);
-    return !!country && (' ' + words(quote) + ' ').includes(' ' + country + ' ');
+    return !isGamblingOrHackedText(quote) && hasWholeWords(quote, value);
   }
   if (field === 'name')
     return pageNamesPhrase(flatten(value), quote) && !personalDetail.test(quote);
@@ -360,6 +360,7 @@ export function citationSupports(field: ResearchableField, value: string, quote:
     }
     if (field === 'employee_count')
       return headcountWords.test(quote) && flatten(quote).includes(flatten(value));
+    if (field === 'city' && isGamblingOrHackedText(quote)) return false;
     return flatten(quote).includes(flatten(value));
   }
   const words = flatten(value)
@@ -577,8 +578,8 @@ const extractSystem = [
   'Answer a requested field ONLY if a page itself supports it: quote the supporting sentence verbatim in "evidence"',
   'and give that page\'s address in "page_url". Quote the page exactly; do not paraphrase, translate or tidy it.',
   'For a requested name, give the official name of the company that operates the website.',
-  'For country, quote the company headquarters or registered address including the country exactly as printed.',
-  'Never infer it from a city, phone code, customer location or market served.',
+  'For country and city, quote the company’s own head office, headquarters or registered postal address naming only that single country.',
+  'Never infer or take country or city from a customer, project, distributor, branch, shipping destination, phone code, language choice, news item, copyright line, a sentence naming several countries, a bare country name, or gambling or hacked spam text.',
   'If no page supports a field, omit that field and add a short note saying what was missing.',
   'Never guess, never infer a fact from the domain name, and never use knowledge from outside these pages.',
   'Personal contact details may be returned only where a page itself publishes them for business contact.',
@@ -1361,7 +1362,9 @@ export async function researchMissing(options: {
       if (country && !hasCountry() && country.value.length <= limits.country) {
         // Retry only once, using existing pages. Preserve the rest of the pass on provider errors.
         const matches = pages.filter((item) =>
-          citationSupports('country', country.value, item.content),
+          item.content
+            .split(/[\r\n]+|(?<=[.!?])\s+/)
+            .some((line) => citationSupports('country', country.value, line)),
         );
         if (matches.length) {
           try {

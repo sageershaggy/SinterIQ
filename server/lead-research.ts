@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
 import { isPrivateContactField, stageOpen } from './contact-privacy';
 import { currentStage } from './stages';
+import { provesCompanyLocation, sameCountry } from './country-proof.mjs';
 import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
 import { researchSummaryTitle, type GenerationConfig, type Generate, type ResearchContext } from './ai';
 import { checkedUrl, type WebsitePage } from './network';
@@ -287,7 +288,9 @@ export function createLeadResearch(deps: {
               ? (proposal.field as ConflictField)
               : null;
             const origin = detail && currentOrigin(db, project.id, lead.id, detail, previous);
-            const held = previous.trim().toLowerCase() === proposal.value.trim().toLowerCase();
+            const held =
+              previous.trim().toLowerCase() === proposal.value.trim().toLowerCase() ||
+              (proposal.field === 'country' && sameCountry(previous, proposal.value));
             if (held || (origin !== 'import' && origin !== 'research')) {
               outcome.refused.push({
                 field: proposal.field,
@@ -297,6 +300,18 @@ export function createLeadResearch(deps: {
                   : origin === 'person'
                     ? 'A person entered this value, so research left it alone.'
                     : 'This was filled in while the research was running, so it was left alone.',
+              });
+              continue;
+            }
+            if (
+              (proposal.field === 'country' || proposal.field === 'city') &&
+              !provesCompanyLocation(proposal.field, proposal.value, proposal.evidence)
+            ) {
+              outcome.refused.push({
+                field: proposal.field,
+                value: proposal.value,
+                reason:
+                  'The quoted sentence does not show the company’s own head office or registered address, so the existing value was kept.',
               });
               continue;
             }
