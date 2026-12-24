@@ -158,7 +158,7 @@ export function workerRequests(ui: {
             view = await send('DELETE', { confirm: command.worker.id });
             break;
           case 'name':
-            view = await send('PUT', { name: command.name });
+            view = await send('PUT', { name: command.name, id: command.worker.id });
             break;
           case 'limit':
             view = await send('PUT', { limit: command.limit });
@@ -340,6 +340,7 @@ function WorkerCard({
                     if (nameValue === savedName) setNameDraft(undefined);
                   }}
                 />
+                <small>Only your team sees it</small>
               </label>
             </ActionWithTip>
             <ActionWithTip id="settings.worker_name_save">
@@ -479,7 +480,7 @@ export function Fallbacks({
       <p>
         {list.length
           ? daily + ', the work goes at once to the first worker below with a free place, so several can work side by side. When all are full, it waits for the first free place.'
-          : (names.length > 1 ? shared : '') + 'No fallback is chosen, so all daily work waits for ' + firstAgy + ' and nothing goes to Codex or Claude.'}
+          : (names.length > 1 ? shared : '') + 'No fallback is chosen, so all daily work waits for ' + (names.length > 1 ? 'one of them' : firstAgy) + ' and nothing goes to Codex or Claude.'}
       </p>
       {list.length > 0 && (
         <ol>

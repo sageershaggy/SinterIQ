@@ -354,8 +354,8 @@ test('each worker shows its own limits as percent used, checked before they reac
 
 test('unusable entries in the container list never hide a worker', (t) => {
   const data = dataDir(t);
-  data.containers('x', 'x', containerUrl(1), containerUrl(1), 'http://example.org:80', containerUrl(2), containerUrl(3), containerUrl(4));
-  assert.deepEqual(claudeContainers().map(({ key }) => key), [1, 2, 3, 4].map(containerUrl));
+  data.containers('x', 'x', containerUrl(1), containerUrl(1), 'http://example.org:80', containerUrl(2), containerUrl(3), containerUrl(4), containerUrl(5), containerUrl(6));
+  assert.deepEqual(claudeContainers().map(({ key }) => key), [1, 2, 3, 4, 5].map(containerUrl));
 });
 
 test('settings survive a restart and an unreadable value pauses nothing', async (t) => {
@@ -504,10 +504,10 @@ async function workerManager(t: TestContext) {
   return { ask, calls, existing, volumes, docker: fake, bearer: { token: 'f'.repeat(64) } };
 }
 
-test('the worker manager only makes and removes its own four Claude containers', async (t) => {
+test('the worker manager only makes and removes its own five Claude containers', async (t) => {
   const { ask, calls, existing, volumes, docker, bearer } = await workerManager(t);
   assert.equal((await ask('GET', '/workers', undefined, 'e'.repeat(64))).status, 401);
-  for (const url of ['/workers/0', '/workers/5', '/workers/1/../../containers', '/workers/1x', '/images'])
+  for (const url of ['/workers/0', '/workers/6', '/workers/1/../../containers', '/workers/1x', '/images'])
     assert.equal((await ask('POST', url, bearer)).status, 404, url);
   assert.equal((await ask('POST', '/workers/3', { token: 'x' })).status, 400);
   assert.equal(calls.length, 0);
@@ -878,7 +878,7 @@ test('a Manager names a worker, trims and resets it, and duplicates or bad names
   assert.deepEqual([one(initial, 'claude-4').name, one(initial, 'claude-4').usual_name], ['Claude 4', 'Claude 4']);
   assert.deepEqual([one(initial, 'agy').name, one(initial, 'agy').usual_name], ['agy', 'agy']);
 
-  for (const bad of ['a'.repeat(41), 'Night\nshift', 'Night\tshift', 'Night\0shift', 'Night\u202Eshift', 'Night\u200Fshift', 'Night\u2066shift'])
+  for (const bad of ['a'.repeat(41), 'Night\nshift', 'Night\tshift', 'Night\0shift', 'Night\u202Eshift', 'Night\u200Fshift', 'Night\u2066shift', '\u200B'])
     await f.api('put', '/claude-4', { name: bad }).expect(400);
 
   let view = (await f.api('put', '/claude-4', { name: '  Night   shift  ' }).expect(200)).body as View;
@@ -887,13 +887,19 @@ test('a Manager names a worker, trims and resets it, and duplicates or bad names
     db.prepare("SELECT detail FROM audit_events WHERE action LIKE 'ai_worker.%' ORDER BY id").pluck().all() as string[];
   assert.equal(audits().at(-1), 'Claude 4: named Night shift.');
 
-  for (const taken of ['Night shift', 'night shift', 'Claude 4', 'claude 4', 'AGY']) {
+  for (const taken of ['Night shift', 'night shift', 'Claude 4', 'claude 4', 'AGY', 'agy 2', 'Claude 3']) {
     const refused = await f.api('put', '/codex', { name: taken }).expect(409);
     assert.match(refused.body.error, /already/i);
   }
 
   await f.api('put', '/fallbacks', { revision: 0, workers: ['claude-4'] }).expect(200);
-  assert.equal(audits().at(-1), "Order when agy can't answer: Night shift.");
+  assert.equal(audits().at(-1), "Order when agy can't answer: Claude 4 (Night shift).");
+  await f.api('put', '/claude-4', { name: 'Late shift', id: 'claude-4-before' }).expect(409);
+  await f.api('put', '/codex', { name: 'Cafe\u0301' }).expect(200);
+  assert.equal((await f.api('put', '/claude-4', { name: 'Caf\u00E9' }).expect(409)).status, 409);
+  // Two at the same moment: only one may have the name.
+  const both = await Promise.all(['/codex', '/agy'].map((path) => f.api('put', path, { name: 'Twin' })));
+  assert.deepEqual(both.map((answer) => answer.status).sort(), [200, 409]);
   const overLimit = await f.api('put', '/claude-4', { limit: 99 }).expect(400);
   assert.match(overLimit.body.error, /^Night shift can check at most/);
 
@@ -962,7 +968,7 @@ test('deleting a worker forgets its name, a new one with that number starts with
     JSON.stringify([{ key: 'agy-2', url: 'http://imt-agy-2:8790', token: n.made.get('agy-2') }]));
 
   await f.api('delete', '/agy-2', { confirm: one(view, 'agy-2').id }).expect(200);
-  assert.ok(logs().includes('Asked to delete Night shift.'));
+  assert.ok(logs().includes('Asked to delete agy 2 (Night shift).'));
   await until(() => !extraBridges().length, 'the worker to be removed');
   assert.ok(logs().includes('Deleted AI worker agy-2 (Night shift).'));
   assert.doesNotMatch(String(f.db.prepare("SELECT value FROM settings WHERE key='ai_workers'").pluck().get()), /Night shift|agy-2/);

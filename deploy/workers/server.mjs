@@ -29,7 +29,7 @@ const bridge = (kind, memory, slots, pids, env = []) => ({
 /** Keep these in step with the compose files in deploy/claude, deploy/agy and deploy/codex. */
 const kinds = {
   claude: {
-    image: 'imt-claude', app: 'imt-claude', numbers: [1, 2, 3, 4],
+    image: 'imt-claude', app: 'imt-claude', numbers: [1, 2, 3, 4, 5],
     network: () => 'imt-claude-prod',
     volumes: { home: '/home/claude' },
     env: (bearer) => ['CLAUDE_BRIDGE_TOKEN=' + bearer, 'CLAUDE_MODEL=claude-haiku-5-5', 'JOB_SLOTS=12'],

@@ -4,7 +4,7 @@ import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  addKinds, badWorkerName, canFallBack, cleanWorkerName, kindName, signInLink as pageLink, type AddKind,
+  addKinds, badWorkerName, bothNames, canFallBack, cleanWorkerName, kindName, signInLink as pageLink, type AddKind,
   type View, type Worker,
 } from '../shared/ai-workers';
 import { agyProjects, forgetQuota } from './agy-quota';
@@ -135,6 +135,8 @@ const changeBody = z.object({
   paused: z.boolean().optional(),
   limit: z.number().int().min(1).optional(),
   name: workerNameField.optional(),
+  // The worker the page showed. A number can be used again for another one.
+  id: z.string().max(200).optional(),
 }).strict().refine(
   (body) => body.paused !== undefined || body.limit !== undefined || body.name !== undefined,
   'Nothing to change.',
@@ -163,7 +165,7 @@ export function installAiWorkers(
     const token = container(key)?.token;
     return token ? key + '-' + createHash('sha256').update(token).digest('hex').slice(0, 12) : key;
   };
-  const made = (key: string) => /^(claude-[1-4]|(agy|codex)-[23])$/.test(key);
+  const made = (key: string) => /^(claude-[1-5]|(agy|codex)-[23])$/.test(key);
 
   async function workers(): Promise<Worker[]> {
     const managed = !!manager();
@@ -318,7 +320,7 @@ export function installAiWorkers(
       throw new HttpError(400, 'Choose a worker that is still on this page and is not the first agy.');
     setFallbacks(db, keys);
     note(req, 'fallbacks', keys.length
-      ? "Order when agy can't answer: " + chosen.map((worker) => worker!.name).join(', ') + '.'
+      ? "Order when agy can't answer: " + chosen.map((worker) => bothNames(worker!)).join(', ') + '.'
       : 'Removed all fallback workers. Daily work runs on agy only.');
     // Learns their places now, so the first request does not wait for it.
     void look(db, keys);
@@ -340,17 +342,25 @@ export function installAiWorkers(
         list.some(
           (other) =>
             other.key !== worker.key &&
-            (other.name.toLowerCase() === wanted || other.usual_name.toLowerCase() === wanted),
-        )
+            // The live name: another Manager may have saved one while the workers were asked.
+            [workerControl(other.key).name, other.usual_name].some((name) => name?.toLowerCase() === wanted),
+        ) ||
+        // Kept for a worker that may be added later.
+        (wanted !== worker.usual_name.toLowerCase() && /^(agy|codex|claude)( \d+)?$/.test(wanted))
       )
         throw new HttpError(409, 'Another AI worker already uses that name.');
     }
     recheckAdminWrite(db, req);
     if (workerControl(worker.key).removing) throw new HttpError(409, 'This AI worker is being deleted.');
-    setWorkerControl(db, worker.key, { ...change, ...(nextName !== undefined && { name: nextName }) });
-    const subject = nextName ? worker.usual_name : worker.name;
+    if (change.id !== undefined && (change.id !== worker.id || change.id !== idOf(worker.key)))
+      throw new HttpError(409, 'This is a different worker now. Refresh the page and look again.');
+    setWorkerControl(db, worker.key, {
+      ...(change.paused !== undefined && { paused: change.paused }),
+      ...(change.limit !== undefined && { limit: change.limit }),
+      ...(nextName !== undefined && { name: nextName }),
+    });
     note(req, 'changed', [
-      subject + ':',
+      bothNames(worker) + ':',
       nextName === undefined ? '' : 'named ' + (nextName || worker.usual_name) + '.',
       change.paused === undefined ? '' : change.paused ? 'paused.' : 'resumed.',
       change.limit ? change.limit + ' companies at a time.' : '',
@@ -470,7 +480,7 @@ export function installAiWorkers(
     recheckAdminWrite(db, req);
     setWorkerControl(db, key, { paused: true, removing: true });
     dropFallback(db, key);
-    note(req, 'deleting', 'Asked to delete ' + worker.name + '.');
+    note(req, 'deleting', 'Asked to delete ' + bothNames(worker) + '.');
     void finishRemovals();
     res.json(await view());
   });

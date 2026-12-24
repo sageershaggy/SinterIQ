@@ -748,8 +748,8 @@ test('unsaved worker name is kept over a refresh, Enter/form submission saves it
 
   await nameForm().props.onSubmit({ preventDefault: noop });
   assert.deepEqual(calls.slice(-2), [
-    { method: 'PUT', url: '/api/ai-workers/claude-2', body: { name: 'Night shift' } },
-    { method: 'PUT', url: '/api/ai-workers/claude-2', body: { name: 'Night shift' } },
+    { method: 'PUT', url: '/api/ai-workers/claude-2', body: { name: 'Night shift', id: 'claude-2-abc' } },
+    { method: 'PUT', url: '/api/ai-workers/claude-2', body: { name: 'Night shift', id: 'claude-2-abc' } },
   ]);
   assert.match(ui.text(), /Night shift \(Claude 2\)/);
   assert.equal(nameInput().props.value, 'Night shift');

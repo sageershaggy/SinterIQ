@@ -164,7 +164,7 @@ export function claudeContainers(): ClaudeHelper[] {
 }
 export const ownComputer = 'computer';
 /** Where IMT's own containers answer. A running job keeps workers ready for all of them. */
-export const maxClaudeContainers = 4;
+export const maxClaudeContainers = 5;
 export const containerUrl = (n: number) => 'http://imt-claude-' + n + ':8790';
 export function claudeHelper(key = ownComputer): BridgeRoute | null {
   if (key === ownComputer) return claudeBridge();

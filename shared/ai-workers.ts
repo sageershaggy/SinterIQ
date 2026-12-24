@@ -148,8 +148,13 @@ export function changedLimit(value: string, worker: Worker) {
 }
 
 export const badWorkerName = (value: string) =>
-  /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\p{Cs}]/u.test(value);
-export const cleanWorkerName = (value: string) => value.trim().replace(/\s+/g, ' ');
+  /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\p{Cs}]/u.test(value) ||
+  // Something must show: a lone zero-width space would leave the worker without a name.
+  (!!value.trim() && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(value));
+export const cleanWorkerName = (value: string) => value.normalize('NFC').trim().replace(/\s+/g, ' ');
+/** For the audit trail and wherever both help: "Claude 4 (Night shift)". */
+export const bothNames = (worker: Pick<Worker, 'name' | 'usual_name'>) =>
+  worker.usual_name + (worker.name === worker.usual_name ? '' : ' (' + worker.name + ')');
 export function changedName(value: string, worker: Pick<Worker, 'name' | 'usual_name'>) {
   if (badWorkerName(value)) return null;
   const name = cleanWorkerName(value);
