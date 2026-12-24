@@ -475,6 +475,7 @@
 }
 .compose-lock-notice {
   margin-bottom: 0;
+  font-size: 13px;
 }
 .compose-lock-notice .text-button {
   font-size: 12px;
