@@ -61,8 +61,8 @@ function readBridge(engine: 'agy' | 'codex'): BridgeRoute | null {
 export function agyBridge() {
   return readBridge('agy');
 }
-// Codex (ChatGPT sign-in) bridge: same protocol. Only bulk import workers use it, and live chat
-// until agy has passed the chat test.
+// Codex (ChatGPT sign-in) bridge: same protocol. Bulk imports it is attached to use it, daily work
+// when it is on the fallback list, and live chat until agy has passed the chat test.
 export function codexBridge() {
   return readBridge('codex');
 }

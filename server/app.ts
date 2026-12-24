@@ -1180,7 +1180,7 @@ export function createApp(options: {
     db,
     getConfig: (id) => assistantConfigFor(id),
     liveConfig: (id) => assistantLiveConfig(id),
-    // Fill details on an agy project: the same agy job route (agy only) as lead research.
+    // Fill details on an agy project: the same agy job route (agy, then the fallback list) as lead research.
     agyJob: (id, actor) => {
       const result = resolveProjectAi(db, secrets, 'qualification', id, 'research');
       if (!result.ok || result.route.kind !== 'agy') return null;

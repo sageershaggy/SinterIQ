@@ -636,6 +636,7 @@ export const catalogue: readonly Entry[] = [
     ['GET', '/api/ai-workers', manager, 'none', 'never', 'read', 'forbidden'],
     ['POST', '/api/ai-workers', manager, 'none', 'never', 'admin', 'forbidden'],
     ['PUT', '/api/ai-workers/all', manager, 'none', 'never', 'admin', 'forbidden'],
+    ['PUT', '/api/ai-workers/fallbacks', manager, 'none', 'never', 'admin', 'forbidden'],
     ['PUT', '/api/ai-workers/:key', manager, 'none', 'never', 'admin', 'forbidden'],
     ['DELETE', '/api/ai-workers/:key', manager, 'none', 'never', 'delete', 'forbidden'],
     ['POST', '/api/ai-workers/:key/sign-in', manager, 'private', 'never', 'admin', 'forbidden'],

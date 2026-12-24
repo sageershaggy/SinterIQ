@@ -74,11 +74,13 @@ export interface JobToken {
   signal: AbortSignal;
   /**
    * Set only by a job's workers (server/qualification-jobs.ts), which keep one engine through
-   * research, judgement and repairs. Everything else runs on agy.
+   * research, judgement and repairs. Everything else starts on agy.
    */
   engine?: 'agy' | 'codex' | 'claude';
   /** Which Claude account, when the engine is claude. The owner's computer if left out. */
   helper?: string;
+  /** The job is daily work: when its worker fails, the fallback list goes on. Never in a bulk import. */
+  fallback?: boolean;
   readonly cancelled: boolean;
   cancel(): void;
   expire(): AiUnavailable;
@@ -93,6 +95,7 @@ export function jobToken(deadline = Infinity, running = () => true, parent?: Job
     signal,
     engine: parent?.engine,
     helper: parent?.helper,
+    fallback: parent?.fallback,
     get cancelled() {
       return signal.aborted;
     },

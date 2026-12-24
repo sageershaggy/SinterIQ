@@ -1,5 +1,5 @@
 import { bridgeRequest } from './agy-http';
-import { agyBridge, claudeBridge, claudeContainers, claudeHelper, codexBridge, ownComputer, type BridgeRoute } from './funding';
+import { agyBridge, claudeBridge, claudeContainers, claudeHelper, codexBridge, ownComputer, type BridgeRoute, type ClaudeHelper } from './funding';
 import { allowedSlots, workerName } from './worker-controls';
 
 /** The most jobs one bridge may run at once (JOB_SLOTS in services/agy-bridge). */
@@ -30,6 +30,8 @@ export function allBridgeSlots() {
  * count and has one slot. When it does not answer, the last count stands.
  */
 export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal) {
+  // Whether it takes work now. The caller decides what that means.
+  let ready = false;
   try {
     const { status, body } = await bridgeRequest(
       '/health',
@@ -39,7 +41,8 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
       signal,
       route,
     );
-    if (status !== 200) return;
+    if (status !== 200) return false;
+    ready = body.healthy !== false && body.auth !== 'signed_out';
     const slots = Number.isInteger(body.slots) ? Number(body.slots) : 1;
     const count = Math.min(Math.max(slots, 1), maxBridgeSlots);
     known.set(route.origin, count);
@@ -47,6 +50,7 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
   } catch {
     // The jobs themselves report an unreachable bridge.
   }
+  return ready;
 }
 
 /** The most checks one Claude container may run at once (JOB_SLOTS in deploy/claude). */
@@ -79,17 +83,18 @@ export function allClaudeSlots() {
 export const claudeSlotsReady = () => claudeContainers().every(({ key }) => containerSlots.get(key));
 /** Asks every container. One that does not answer gets no work until it does. */
 export async function learnClaudeSlots(signal?: AbortSignal) {
-  await Promise.all(claudeContainers().map(async ({ key, route }) => {
-    let count = 0;
-    try {
-      const { status, body } = await bridgeRequest('/health', 10_000, undefined, undefined, signal, route);
-      if (status === 200 && Number.isInteger(body.slots))
-        count = Math.min(Math.max(Number(body.slots), 0), maxContainerSlots);
-    } catch {
-      if (signal?.aborted) return;
-    }
-    if (count && !containerSlots.get(key)) containerReturns.set(key, (containerReturns.get(key) ?? 0) + 1);
-    containerSlots.set(key, count);
-    containerPeak.set(key, Math.max(count, containerPeak.get(key) ?? 0));
-  }));
+  await Promise.all(claudeContainers().map((helper) => learnClaudeContainer(helper, signal)));
+}
+export async function learnClaudeContainer({ key, route }: ClaudeHelper, signal?: AbortSignal) {
+  let count = 0;
+  try {
+    const { status, body } = await bridgeRequest('/health', 10_000, undefined, undefined, signal, route);
+    if (status === 200 && Number.isInteger(body.slots))
+      count = Math.min(Math.max(Number(body.slots), 0), maxContainerSlots);
+  } catch {
+    if (signal?.aborted) return;
+  }
+  if (count && !containerSlots.get(key)) containerReturns.set(key, (containerReturns.get(key) ?? 0) + 1);
+  containerSlots.set(key, count);
+  containerPeak.set(key, Math.max(count, containerPeak.get(key) ?? 0));
 }

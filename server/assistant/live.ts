@@ -1,5 +1,5 @@
-// Live Assistant chat on a subscription engine (agy, or Codex until agy has passed the chat test)
-// for in-house projects whose AI source is agy. Implements the app side of
+// Live Assistant chat for in-house projects whose AI source is agy. It runs on agy, and on Codex until
+// agy has passed the chat test or when Codex is on the fallback list. Implements the app side of
 // docs/superpowers/specs/2026-12-21-assistant-chat-bridge-protocol.md.
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
@@ -197,7 +197,7 @@ export function liveTransport(options: LiveTransportOptions) {
       let reserveBody: { reserve: AgyReserve } | undefined;
       if (engine === 'agy') {
         // The same quota reserve the agy job route keeps (server/agy.ts runRoute): a reserved or
-        // exhausted agy is an open refusal, and the turn ends.
+        // exhausted agy is an open refusal: Codex goes on if it may, or the turn ends.
         const reserve = agyReserve();
         try {
           checkReserve(readQuota(db), reserve);
@@ -240,7 +240,7 @@ export function liveTransport(options: LiveTransportOptions) {
         );
         if (request.signal?.aborted) throw new AiFailure('cancelled');
         if (error instanceof AiFailure && error.kind === 'timeout') throw error;
-        // Nothing was sent to a model.
+        // Nothing was sent to a model, so the next allowed engine may take the turn.
         continue;
       }
       const id = body.session;

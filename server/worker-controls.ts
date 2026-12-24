@@ -7,17 +7,32 @@ import { resolveScorecardTimeZone } from './scorecard';
  * in memory, because every waiting worker asks. One server process owns the analysis pool.
  */
 export type WorkerControl = { paused?: boolean; limit?: number; removing?: boolean };
-type Controls = { all: boolean; workers: Record<string, WorkerControl> };
+type Controls = {
+  all: boolean;
+  workers: Record<string, WorkerControl>;
+  /** Who takes daily work when agy can't, first choice first. Empty: agy only. */
+  fallbacks: string[];
+  /** Goes up with each saved order, so two Managers cannot overwrite each other. */
+  fallback_revision: number;
+};
 
 const key = 'ai_workers';
-let controls: Controls = { all: false, workers: {} };
+const none: Controls = { all: false, workers: {}, fallbacks: [], fallback_revision: 0 };
+let controls = none;
 
 export function loadWorkerControls(db: DB) {
-  controls = { all: false, workers: {} };
+  controls = none;
   const row = db.prepare('SELECT value FROM settings WHERE key=?').get(key) as { value: string } | undefined;
   try {
     const saved = JSON.parse(row?.value ?? '{}');
-    controls = { all: saved.all === true, workers: { ...saved.workers } };
+    controls = {
+      all: saved.all === true,
+      workers: { ...saved.workers },
+      fallbacks: Array.isArray(saved.fallbacks)
+        ? [...new Set<string>(saved.fallbacks.filter((one: unknown) => typeof one === 'string'))]
+        : [],
+      fallback_revision: Number.isSafeInteger(saved.fallback_revision) ? saved.fallback_revision : 0,
+    };
   } catch {
     // An unreadable setting must not stop the checks.
   }
@@ -37,6 +52,16 @@ export const setWorkerControl = (db: DB, worker: string, change: WorkerControl) 
 export function forgetWorker(db: DB, worker: string) {
   const { [worker]: _gone, ...workers } = controls.workers;
   save(db, { ...controls, workers });
+  dropFallback(db, worker);
+}
+/** Only a Manager's saved order puts a worker here. Nothing adds one by itself. */
+export const fallbackOrder = (): readonly string[] => controls.fallbacks;
+export const fallbackRevision = () => controls.fallback_revision;
+export const setFallbacks = (db: DB, fallbacks: string[]) =>
+  save(db, { ...controls, fallbacks, fallback_revision: controls.fallback_revision + 1 });
+export function dropFallback(db: DB, worker: string) {
+  if (controls.fallbacks.includes(worker))
+    setFallbacks(db, controls.fallbacks.filter((one) => one !== worker));
 }
 
 /** Checks a worker starts with until a Manager sets a number. It never exceeds what it reports. */

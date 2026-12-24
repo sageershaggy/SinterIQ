@@ -12,6 +12,7 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import { passwordHash } from '../server/auth';
 import { SANDBOX_GUIDES_ORIGIN } from '../server/guides';
+import { fallbackRevision } from '../server/worker-controls';
 import { chromeExtensionId } from '../shared/extension-capture';
 
 const project = '/api/projects/:projectId';
@@ -592,6 +593,7 @@ function probe(
     'post /api/admin/view-as': { account_id: caller === 'View as BDA' ? 3 : 2 },
     'put /api/admin/request-history/capture': { enabled: false },
     'put /api/ai-workers/all': { paused: false },
+    'put /api/ai-workers/fallbacks': { revision: fallbackRevision(), workers: [] },
     'put /api/ai-workers/:key': { paused: true },
     'post /api/ai-workers/:key/sign-in/code': { code: 'matrix-code', attempt: '0'.repeat(32) },
     'delete /api/ai-workers/:key': { confirm: 'qualify_threshold' },

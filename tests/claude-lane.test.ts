@@ -9,7 +9,7 @@ import { createInterface } from 'node:readline';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { allBridgeSlots, allClaudeSlots, bridgeSlots, claudeSlots, learnBridgeSlots, learnClaudeSlots } from '../server/bridge-slots';
 import { claudeBridge, claudeContainers, claudeContainersFile, claudeHelper, claudeWorkerFile, type BridgeRoute } from '../server/funding';
-import { workerName } from '../server/worker-controls';
+import { setFallbacks, workerName } from '../server/worker-controls';
 import { HttpError } from '../server/validation';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
@@ -494,6 +494,15 @@ for (const [chosen, engine] of [[['agy'], 'agy'], [['codex'], 'codex'], [['compu
     assert.deepEqual([...new Set(f.calls.map(([used]) => used))], [engine]);
     assert.equal(most, 3);
   });
+
+test('a bulk import ignores the fallback list for daily work', async (t) => {
+  workerDir(t);
+  const f = await lane(t, 5, () => pause(20), 40, { chosen: ['agy'] });
+  setFallbacks(f.db, ['codex']);
+  await finish(f);
+  assert.deepEqual(f.status(), { status: 'DONE', done: 5, failed: 0, skipped: 0 });
+  assert.ok(f.calls.every(([engine]) => engine === 'agy'));
+});
 
 test('a bulk import whose only worker is not there waits instead of using another one', async (t) => {
   workerDir(t);

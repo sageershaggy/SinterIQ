@@ -1,3 +1,4 @@
+import { fallbackOrder } from '../worker-controls';
 import { agyBridge, aiSuspended, codexBridge, isInHouse, type BridgeRoute } from '../funding';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -75,19 +76,23 @@ export function engineKey(engine: LiveEngine, model: string) {
 }
 const enginePattern = /^(agy|codex)-chat:([A-Za-z0-9][A-Za-z0-9._-]{0,110}):(\d{1,9})$/;
 /**
- * The engine live chat may use: agy as soon as an agy key for the current testVersion is listed,
- * and Codex only until then. Its bridge must be configured. The first listed model is used.
+ * The engines live chat may use, in order: only one that passed the chat test (its key for the
+ * current testVersion is listed) and whose bridge is configured. Once agy has passed, Codex answers
+ * only when a Manager put it on the fallback list. The first listed model of each is used.
  */
 export function testedEngines(): Array<{ engine: LiveEngine; model: string; route: BridgeRoute }> {
-  for (const engine of ['agy', 'codex'] as const) {
-    for (const entry of testedEntries()) {
-      const match = enginePattern.exec(entry);
-      if (!match || match[1] !== engine || Number(match[3]) !== testVersion) continue;
-      const route = engine === 'agy' ? agyBridge() : codexBridge();
-      return route ? [{ engine, model: match[2], route }] : [];
-    }
-  }
-  return [];
+  const passed = (engine: LiveEngine) =>
+    testedEntries()
+      .map((entry) => enginePattern.exec(entry))
+      .find((match) => match?.[1] === engine && Number(match[3]) === testVersion)?.[2];
+  const agy = passed('agy');
+  const codex = !agy || fallbackOrder().includes('codex') ? passed('codex') : undefined;
+  return (
+    [
+      ['agy', agy, agyBridge()],
+      ['codex', codex, codexBridge()],
+    ] as const
+  ).flatMap(([engine, model, route]) => (model && route ? [{ engine, model, route }] : []));
 }
 
 export function assistantBudgetProject(db: DB, id: number) {

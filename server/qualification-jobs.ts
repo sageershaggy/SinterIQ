@@ -7,9 +7,12 @@ import {
 import { projectForWork } from './lead-query';
 import { canRunAgain } from './agy';
 import {
-  bridgeSlots, bulkSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots,
+  bridgeSlots, bulkSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
 } from './bridge-slots';
 import { countResult, workerName } from './worker-controls';
+import {
+  chooseForJob, dailyOrder, helperOf, keptForPeople, kindOf, look, poolOf, someoneCanWork,
+} from './worker-pool';
 import { ProviderBusy } from './provider-retry';
 import {
   AiUnavailable,
@@ -129,10 +132,10 @@ interface JobRow {
 }
 type Worker = BridgeRoute['engine'] | 'serial';
 /**
- * How agy is doing in a job outside bulk import, where nothing else can take its place. When it was
- * first out of reach with no finished check since (0 while it is serving), and its failures in a row.
+ * How a job outside bulk import is doing. Its workers are agy and the fallback list. When they were
+ * first out of reach with no finished check since (0 while they serve), and failures in a row.
  */
-type AgyHealth = { awaySince: number; failures: number };
+type DailyHealth = { awaySince: number; failures: number };
 interface Claim {
   id: number;
   lead_id: number;
@@ -209,13 +212,6 @@ function isBusy(error: unknown) {
   );
 }
 /** Failures every following lead would hit too: the provider, its key or its budget. */
-/** The owner's computer went away or could not answer. Our own refusals keep their meaning. */
-function lostComputer(error: unknown): error is AiUnavailable {
-  return (
-    error instanceof AiUnavailable &&
-    !['cancelled', 'settings_changed', 'not_allowed', 'input_too_large'].includes(error.code)
-  );
-}
 /** A finished answer that breaks the required format or leaves rules out, even after one retry. */
 function badAnswer(error: unknown) {
   return error instanceof HttpError && !(error instanceof AiUnavailable) && error.status === 502;
@@ -304,14 +300,15 @@ export function createQualificationJobs(deps: {
   const held = (job: JobRow) =>
     !!job.bulk_run_id && bulkHeld(db, job.project_id, job.bulk_run_id, clock());
   /**
-   * The workers a Manager attached to a bulk import. An import that names none, and every other
-   * job, runs on agy alone.
+   * The workers a Manager attached to a bulk import. An import that names none runs on agy alone.
+   * Every other job is daily work: agy and the fallback list, which is empty until a Manager fills it.
    */
   const attached = (job: JobRow): BulkWorker[] | null =>
     job.bulk_run_id && job.workers_json ? JSON.parse(job.workers_json) : null;
   const selectedLimit = (job: JobRow, key: string) => {
     const workers = attached(job);
-    if (!workers) return key === 'agy' || key === 'serial' ? Infinity : 0;
+    if (!workers)
+      return key === 'serial' || (job.bulk_run_id ? key === 'agy' : dailyOrder().includes(key)) ? Infinity : 0;
     return workers.find((w) => w.key === key)?.limit ?? 0;
   };
   const available = (job: JobRow, key: string) =>
@@ -331,7 +328,7 @@ export function createQualificationJobs(deps: {
   const claudeRoom = (key: string, job: JobRow, local: number) =>
     local < selectedLimit(job, workerName(key)) &&
     available(job, workerName(key)) &&
-    (claudeTaken.get(key) ?? 0) < claudeSlots(key) &&
+    (claudeTaken.get(key) ?? 0) + keptForPeople(db, workerName(key)) < claudeSlots(key) &&
     Date.now() >= recordOf(key).until;
   function recordOf(key: string) {
     let record = records.get(key);
@@ -341,6 +338,19 @@ export function createQualificationJobs(deps: {
     if (token && token !== record.token) Object.assign(record, { failures: 0, until: 0, busySince: 0, token });
     return record;
   }
+  const laneCount = (worker: string) =>
+    count("SELECT COUNT(*) n FROM qualification_job_items WHERE worker=? OR worker LIKE ?", worker, worker + ':%');
+  // Daily requests and jobs share each worker's places.
+  Object.assign(poolOf(db), {
+    jobs: (key: string) => {
+      const helper = helperOf(key);
+      return helper ? (claudeTaken.get(helper) ?? 0) : laneCount(key);
+    },
+    resting: (key: string) => {
+      const helper = helperOf(key);
+      return !!helper && Date.now() < recordOf(helper).until;
+    },
+  });
   /** Concurrent callers join the same project runner. */
   const inFlight = new Map<number, Promise<JobStep>>();
   /** Background loops per project, while autoRun is on. */
@@ -898,10 +908,9 @@ export function createQualificationJobs(deps: {
     job: JobRow,
     item: Claim,
     token: JobToken,
-    agy?: AgyHealth,
+    daily?: DailyHealth,
   ) {
     const computer = recordOf(token.helper ?? ownComputer);
-    const connection = computer.token;
     const lead = db
       .prepare(
         'SELECT id,name,archived_at,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE id=? AND project_id=?',
@@ -961,7 +970,7 @@ export function createQualificationJobs(deps: {
       );
       if (token.engine === 'claude') computer.failures = computer.busySince = 0;
       if (token.engine) countResult(db, workerOf(token), 'done');
-      if (agy) agy.awaySince = agy.failures = 0;
+      if (daily) daily.awaySince = daily.failures = 0;
     } catch (error) {
       if (!db.open || token.cancelled || !token.running()) return;
       token.cancel();
@@ -979,58 +988,43 @@ export function createQualificationJobs(deps: {
         }
         return bulkFailure.immediate(current, item, workerOf(token), error);
       }
-      if (token.engine === 'claude' && (lostComputer(error) || badAnswer(error))) {
-        // The computer went offline or refused. Only this server saves verdicts, so the company can
-        // safely go to any worker. It goes behind the others, and is not passed around for ever.
-        // Being offline or out of quota says nothing about the company, so it is not counted. Nor
-        // do several failures in a row: then the computer is the problem.
-        const pause = deps.workerPauseMs ?? 60_000;
-        // Requests cut off with an earlier connection say nothing about the new one.
-        recordOf(token.helper ?? ownComputer);
-        if (connection !== computer.token) return;
-        // A slot can take a moment to clear. That is not a fault, unless it never clears.
-        if (error instanceof AiUnavailable && error.code === 'busy') {
-          computer.busySince ||= Date.now();
-          if (Date.now() - computer.busySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
-            return 'pause' as const;
-        } else computer.busySince = 0;
-        if (error instanceof AiUnavailable && !['agy_failed', 'timeout'].includes(error.code)) {
-          computer.failures++;
-          const long = ['quota_exhausted', 'signed_out'].includes(error.code);
-          computer.until = Date.now() + pause * (long ? 10 : 1);
-          return 'pause' as const;
-        }
-        if (++computer.failures >= 3) {
-          computer.until = Date.now() + pause;
-          return 'pause' as const;
-        }
-        if (item.attempts >= 4) return settle(job, item, 'FAILED', { error: shortReason(error) });
-        db.prepare(`UPDATE qualification_job_items SET attempts=attempts+1,updated_at=?
-          WHERE project_id=? AND job_id=? AND id=? AND claim_id=?`)
-          .run(now(), job.project_id, job.id, item.id, item.claim_id);
-        return;
-      }
-      if (agy && !halt && canRunAgain(error)) {
-        // People's checks go first and the bridge pauses now and then to clean up, so a full bridge
-        // is not a broken one. Nor is one that restarts. Give the company back, but not for ever.
-        if (['busy', 'unreachable', 'quota_unknown'].includes(error.code)) {
-          agy.awaySince ||= Date.now();
-          if (Date.now() - agy.awaySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
-            return 'wait' as const;
-        } else if (['agy_failed', 'timeout'].includes(error.code)) {
-          // agy already tried this company twice. It goes behind the others for one more go, and
-          // several failures in a row mean agy is the problem, not the companies.
-          if (++agy.failures >= SYSTEMIC_LIMIT) {
-            stopAfterClaims(
-              current,
-              'agy failed ' + SYSTEMIC_LIMIT + ' times in a row. The last reason: ' + error.message + unfinishedNote,
-            );
-            return;
-          }
-          if (item.attempts >= 1) return settle(job, item, 'FAILED', { error: shortReason(error) });
+      if (daily && !halt) {
+        const listed = dailyOrder().length > 1;
+        const again = () =>
           db.prepare(`UPDATE qualification_job_items SET attempts=attempts+1,error=?,updated_at=?
             WHERE project_id=? AND job_id=? AND id=? AND claim_id=?`)
             .run(shortReason(error), now(), job.project_id, job.id, item.id, item.claim_id);
+        if (error instanceof AiUnavailable) {
+          const { code } = error;
+          const lost = ['unreachable', 'timeout', 'busy'].includes(code) && !canRunAgain(error);
+          const refused = ['quota_exhausted', 'quota_reserved', 'signed_out'].includes(code);
+          // People's checks go first and a worker pauses now and then to clean up, so a full one is
+          // not a broken one. Nor is one that restarts, or one of several at its limit. Give the
+          // company back, but not for ever.
+          if (!lost && (['busy', 'unreachable', 'quota_unknown'].includes(code) ||
+              (refused && listed && someoneCanWork(db)))) {
+            daily.awaySince ||= Date.now();
+            if (Date.now() - daily.awaySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
+              return 'wait' as const;
+          } else if (lost ? listed : ['agy_failed', 'timeout'].includes(code)) {
+            // Everyone on the list already tried this company, and agy did twice. It goes behind the
+            // others for one more go. Several failures in a row mean the workers are the problem.
+            if (++daily.failures >= SYSTEMIC_LIMIT) {
+              stopAfterClaims(
+                current,
+                (listed ? 'The AI workers' : 'agy') + ' failed ' + SYSTEMIC_LIMIT +
+                  ' times in a row. The last reason: ' + error.message + unfinishedNote,
+              );
+              return;
+            }
+            // A check whose reply was lost may have finished, so nobody repeats it.
+            if (lost || item.attempts >= 1) return settle(job, item, 'FAILED', { error: shortReason(error) });
+            again();
+            return;
+          }
+        } else if (token.engine !== 'agy' && badAnswer(error) && item.attempts < 1) {
+          // A fallback worker answered in the wrong form. Anyone may take the company once more.
+          again();
           return;
         }
       }
@@ -1040,7 +1034,7 @@ export function createQualificationJobs(deps: {
         return 'wait' as const;
       }
       if (error instanceof AiUnavailable || error instanceof QualificationStop) {
-        stopAfterClaims(current, halt || error.message + (agy ? unfinishedNote : ''));
+        stopAfterClaims(current, halt || error.message + (daily ? unfinishedNote : ''));
         return;
       }
       if (isBusy(error) || halt.startsWith('Training changed'))
@@ -1132,7 +1126,7 @@ export function createQualificationJobs(deps: {
             worker + ':%',
           )
         : 0;
-      if (busy < bulkSlots(worker) && local < selectedLimit(current, key))
+      if (busy + (worker === 'agy' ? 0 : keptForPeople(db, worker)) < bulkSlots(worker) && local < selectedLimit(current, key))
         name = lanes.find((lane) => !taken.has(lane));
       else name = undefined;
       if (!name) return 'wait';
@@ -1185,9 +1179,10 @@ export function createQualificationJobs(deps: {
     const parallel =
       (job.total > 1 || !!job.bulk_run_id) &&
       dispatchContext(db, projectId, 'qualification').funding === 'agy';
-    // Only the workers this job may use are asked anything: agy alone outside bulk import.
+    // Only the workers this job may use are asked anything: outside bulk import, agy and the list.
+    const daily = parallel && !job.bulk_run_id ? { awaySince: 0, failures: 0 } : undefined;
     const usable = (route: BridgeRoute | null) =>
-      parallel && route && selectedLimit(job, route.engine) > 0 ? [route] : [];
+      parallel && !daily && route && selectedLimit(job, route.engine) > 0 ? [route] : [];
     const bridges = [...usable(agyBridge()), ...usable(codexBridge())].filter(
       (route, i, all) => all.findIndex((other) => other.origin === route.origin) === i,
     );
@@ -1198,22 +1193,29 @@ export function createQualificationJobs(deps: {
         ...Array.from({ length: maxClaudeContainers }, (_, i) => containerUrl(i + 1)),
         ...claudeContainers().map((helper) => helper.key),
       ]),
-    ].filter((key) => parallel && selectedLimit(job, workerName(key)) > 0);
+    ].filter((key) => parallel && !daily && selectedLimit(job, workerName(key)) > 0);
     // None of the attached workers is set up on this server now.
-    if (parallel && !bridges.length && !helpers.length) return 'wait';
+    if (parallel && !daily && !bridges.length && !helpers.length) return 'wait';
+    if (daily && dailyOrder().length > 1) await look(db, dailyOrder());
+    if (!db.open) return 'finished';
     if (helpers.length && !claudeSlotsReady()) {
       await learnClaudeSlots();
       if (!db.open) return 'finished';
     }
+    // In daily work each picks agy or the next one on the list for every company it takes.
     // As many workers as a bridge can ever have slots. Those above its present count wait, so a
     // bridge that changes its count, or answers late, is used fully without a new job.
     const workers: Worker[] = parallel
-      ? Array.from({ length: maxBridgeSlots }, () => bridges.map((route) => route.engine)).flat()
+      ? daily
+        ? Array.from({
+            length: Math.min(job.total, dailyOrder().reduce((n, key) =>
+              n + (kindOf(key) === 'claude' ? maxContainerSlots : maxBridgeSlots), 0)),
+          }, () => 'agy' as const)
+        : Array.from({ length: maxBridgeSlots }, () => bridges.map((route) => route.engine)).flat()
       : ['serial'];
     const localClaude = new Map<string, number>();
     const room = (key: string, current: JobRow) =>
       claudeRoom(key, current, localClaude.get(key) ?? 0);
-    const agy = parallel && !job.bulk_run_id ? { awaySince: 0, failures: 0 } : undefined;
     const active = new Map<Claim, JobToken>();
     let stopping = false;
     let wait = false;
@@ -1235,9 +1237,20 @@ export function createQualificationJobs(deps: {
           // have lowered the number. Everyone in line is counted, so those above it leave.
           if (helper && ((claudeTaken.get(helper) ?? 0) > claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
         }
+        if (daily) {
+          if (dailyOrder().length > 1) await look(db, dailyOrder());
+          if (stopping || !db.open) return;
+          // From here to the claim nothing waits, so two of these never take one place.
+          const key = chooseForJob(db);
+          if (!key) return 'wait';
+          worker = kindOf(key);
+          helper = helperOf(key);
+        }
         const item = claim.immediate(job, worker, helper ? workerName(helper) : worker);
         if (!item) return 'none';
         if (item === 'wait') return item;
+        const account = daily && helper;
+        if (account) claudeTaken.set(account, (claudeTaken.get(account) ?? 0) + 1);
         const token = jobToken(
           Infinity,
           () =>
@@ -1255,17 +1268,19 @@ export function createQualificationJobs(deps: {
         );
         if (worker !== 'serial') token.engine = worker;
         token.helper = helper;
+        token.fallback = !!daily;
         active.set(item, token);
         try {
-          const step = await processItem(job, item, token, agy);
+          const step = await processItem(job, item, token, daily);
           if (step) return step;
         } finally {
+          if (account) claudeTaken.set(account, claudeTaken.get(account)! - 1);
           if (active.delete(item) && db.open) release.immediate(job, item);
           // Never wake on a returned company: workers waiting for a slot would wake each other.
           // A bridge that is out, or a limit, is news to them once.
           if (!unclaimed() || changed()) wake();
         }
-        if (worker === 'claude') return;
+        if (worker === 'claude' && !daily) return;
       } while (parallel && !stopping && db.open);
     };
     // Resting workers wake at once when there is nothing left to wait for.
@@ -1384,6 +1399,12 @@ export function createQualificationJobs(deps: {
     const learning = new AbortController();
     const learn = async () => {
       if (!parallel) return;
+      if (daily) {
+        const before = bridgeSlots(agyBridge());
+        await learnBridgeSlots(agyBridge()!, learning.signal);
+        if (!stopping && bridgeSlots(agyBridge()) > before) wake();
+        return;
+      }
       const slots = () => bridges.reduce((sum, route) => sum + bridgeSlots(route), 0);
       const before = slots();
       await Promise.all([
@@ -1705,6 +1726,9 @@ export function createQualificationJobs(deps: {
     for (const lane of db.prepare(`SELECT worker FROM qualification_job_items
       WHERE worker NOT IN ('serial','claude')`).pluck().all() as string[]) add(lane.split(':')[0]);
     for (const [key, running] of claudeTaken) if (running) active[workerName(key)] = running;
+    // Daily work on a fallback worker takes its places too, and a worker is not deleted under it.
+    for (const [key, running] of poolOf(db).used)
+      if (running && key !== 'agy') active[key] = (active[key] ?? 0) + running;
     const waiting = count(`SELECT COUNT(*) n FROM qualification_job_items i
       JOIN qualification_jobs j ON j.id=i.job_id
       WHERE j.status='RUNNING' AND i.status='PENDING' AND i.claim_id IS NULL`);

@@ -9,6 +9,7 @@ import type { AiConfig } from '../server/ai';
 import { createApp } from '../server/app';
 import { reserve } from '../server/assistant/budget';
 import { assistantReady, configKey, engineKey, readAssistantSettings, testedEngines } from '../server/assistant/settings';
+import { setFallbacks } from '../server/worker-controls';
 
 const config: AiConfig = {
   provider: 'openai_compatible',
@@ -69,7 +70,8 @@ test('version 12 invalidates version 11 chat approvals', () => {
   assert.equal(engineKey('codex', 'test'), 'codex-chat:test:12');
 });
 
-test('chat runs on agy alone once agy has passed, and on Codex only until then', (t) => {
+test('chat runs on agy once it has passed, and on Codex until then or when Codex is a fallback', async (t) => {
+  const { db } = await fixture(t);
   const env = {
     AGY_BRIDGE_URL: 'http://127.0.0.1:9', AGY_BRIDGE_TOKEN: 'a'.repeat(64),
     CODEX_BRIDGE_URL: 'http://127.0.0.1:10', CODEX_BRIDGE_TOKEN: 'b'.repeat(64),
@@ -90,6 +92,11 @@ test('chat runs on agy alone once agy has passed, and on Codex only until then',
   assert.deepEqual(tested(codex, 'agy-chat:gemini-4-neon:11'), ['codex gpt-5'], 'an old agy pass does not count');
   assert.deepEqual(tested(codex, agy), ['agy gemini-4-neon']);
   assert.deepEqual(tested(), []);
+  // A Manager put Codex on the fallback list: it may go on when agy refuses, and only if it passed too.
+  setFallbacks(db, ['codex']);
+  assert.deepEqual(tested(codex, agy), ['agy gemini-4-neon', 'codex gpt-5']);
+  assert.deepEqual(tested(agy), ['agy gemini-4-neon']);
+  setFallbacks(db, []);
   delete process.env.AGY_BRIDGE_URL;
   assert.deepEqual(tested(codex, agy), [], 'no way back to Codex when agy is not set up');
 });
