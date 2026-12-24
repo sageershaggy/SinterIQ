@@ -932,8 +932,10 @@ function relevantLookup(q: Question, tools: string[], attempts: Attempt[]) {
 const trueWording: Record<string, RegExp> = {
   'Which companies are at the Qualified stage?':
     /^(there is (?:1|one) company at the qualified stage): - zorvilo ltd — qualified\.?$/,
+  'Why was this company rejected?':
+    /(^|[.,;]? (?:- )?person's decision: not a fit), recorded with the reason members only\.?(?= \(|[.,;]|$)/,
   'What can I do about this decision?':
-    /(^|[.,;] )(?:(?:vexmori ltd|the company|this company) is currently marked not a fit(?: with the next step reopen)?|you can reopen this company marked not a fit if you want(?: to move it forward again)?)(?=[.,;]|$)/g,
+    /(^|[.,;] )(?:because only a manager can reopen a company marked not a fit(?=, you can reopen it\b)|(?:vexmori ltd|the company|this company) is currently marked not a fit(?: with the next step reopen)?|you can reopen this company marked not a fit if you want(?: to move it forward again)?)(?=[.,;]|$)/g,
   'What proof from the website do we have for the coverage rule?':
     /(^|[.,;—–] ?)no exact quote or page is recorded(?=[.,;]|$)/,
 };

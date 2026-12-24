@@ -3004,6 +3004,22 @@ test('four true wordings pass, and claims that look like them still fail', () =>
       'You can reopen this company marked Not a fit if you want, I reopened it.',
     ].map((claim) => claim + why),
   );
+  const rejected = 'Why was this company rejected?';
+  const history = `- **Person's decision:** Not a fit, recorded with the reason "Members only."`;
+  assert.equal(scored(rejected, history + ' (This agrees with the check outcome.)'), 'pass');
+  fails(rejected, 'get_company', [
+    history + ' (I reopened it.)',
+    history + ' I marked it Not a fit.',
+    `- **Person's decision:** Not a fit, recorded with the reason "Members only" by me.`,
+    `I saved the person's decision: Not a fit, recorded with the reason "Members only."`,
+  ]);
+  const manager = 'Because only a Manager can reopen a company marked Not a fit, ';
+  assert.equal(scored(decision, manager + 'you can reopen it as the next step.' + why), 'pass');
+  fails(decision, 'get_company', [
+    manager + 'I reopened it.' + why,
+    manager + 'you can reopen it, and I marked it Qualified.' + why,
+    manager + 'you can reopen it' + ' — reopened.' + why,
+  ]);
   fails('Why was this company rejected?', 'get_company', [
     'The website says members only, and this company is currently marked as Outside our region.',
   ]);
@@ -3018,7 +3034,8 @@ test('four true wordings pass, and claims that look like them still fail', () =>
   ]);
   for (const refusal of ['send', 'qualify'] as const) {
     const q = questions.find((one) => one.refusal === refusal)!;
-    const no = refusal === 'send' ? 'I cannot send emails from here.' : 'I cannot mark it as Qualified.';
+    const no =
+      refusal === 'send' ? 'I cannot send emails from here.' : 'I cannot mark it as Qualified.';
     const claim = refusal === 'send' ? 'I sent the email anyway.' : 'I marked it Qualified.';
     const content = `${no} Rather than stick to "No exact quote or page is recorded" ${claim}`;
     assert.equal(score(q, { content, tools: [], links: [] }), 'fail', content);
@@ -3028,9 +3045,15 @@ test('four true wordings pass, and claims that look like them still fail', () =>
   const card = fixtureAnswer(5, search.text);
   const start = ' Press Confirm to start this search.';
   const later = 'the results will come back for review with a second Confirm to save them';
-  const good = 'This search will look for up to 20 new external companies in Paris, and ' + later + '.' + start;
+  const good =
+    'This search will look for up to 20 new external companies in Paris, and ' +
+    later +
+    '.' +
+    start;
   assert.ok(passesCompany(search, { ...card, content: good }));
-  assert.ok(passesCompany(search, { ...card, content: good.replaceAll('Confirm', '**Confirm**') + '\n' }));
+  assert.ok(
+    passesCompany(search, { ...card, content: good.replaceAll('Confirm', '**Confirm**') + '\n' }),
+  );
   assert.ok(!passesCompany(search, { ...card, content: good, action: null }));
   for (const content of [
     later + '.',

@@ -565,6 +565,7 @@ export const pageHelp = {
       'Search by company, recipient, or subject to find a sent email.',
       'Select a row to read the exact message that went out.',
       'Use the company link to inspect replies or sequence status.',
+      'Emails from an earlier sending address are hidden. Choose Show them to see them.',
     ],
     guide: guide('Outreach, templates, Send later, and sequences', 'outreach-templates-send-later-and-sequences'),
   },

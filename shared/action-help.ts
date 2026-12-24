@@ -210,6 +210,7 @@ export const actionHelp = {
   'mailbox.add': 'Connect a new sending and incoming mailbox for one brand in this project.',
   'mailbox.defaults': 'Set this project’s shared booking link and outreach proof for AI emails.',
   'mailbox.save_defaults': 'Save the shared booking link and proof for every mailbox in this project.',
+  'mailbox.earlier': 'Show or hide emails that went out from an address this project no longer uses. The records are always kept.',
   'mailbox.sync': 'Check connected inboxes now for fresh incoming replies.',
   'mailbox.edit': 'Edit this mailbox’s server credentials, brand, owner, or incoming sync settings.',
   'mailbox.recent_bounces': 'Pause a mailbox when this many of its latest emails bounced, however few it has sent. Resume starts the count again.',

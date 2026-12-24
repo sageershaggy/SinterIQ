@@ -73,6 +73,7 @@ export default function Mailbox({
   const [page, setPage] = useState(1);
   const [data, setData] = useState<MailPage | null>(null);
   const [selected, setSelected] = useState<MailRow | null>(null);
+  const [showEarlier, setShowEarlier] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [mailboxes, setMailboxes] = useState<MailboxPublic[]>([]);
   const [mailboxesLoading, setMailboxesLoading] = useState(true);
@@ -118,7 +119,7 @@ export default function Mailbox({
     const timer = setTimeout(() => {
       const mbParam = filterMailboxId !== null ? `&mailbox_id=${filterMailboxId}` : '';
       api<MailPage>(
-        `${base}?folder=${folder}&page=${page}&q=${encodeURIComponent(query)}${mbParam}`,
+        `${base}?folder=${folder}&page=${page}&q=${encodeURIComponent(query)}${mbParam}${showEarlier ? '&earlier=1' : ''}`,
       )
         .then((result) => {
           if (!cancelled) {
@@ -137,7 +138,7 @@ export default function Mailbox({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [base, folder, page, query, filterMailboxId, refresh]);
+  }, [base, folder, page, query, filterMailboxId, showEarlier, refresh]);
 
   useEffect(() => {
     const timer = setInterval(() => setRefresh((n) => n + 1), 60_000);
@@ -279,7 +280,11 @@ export default function Mailbox({
         actions={
           <>
             {editorMode !== 'closed' ? (
-              <TipButton tip="Return to the message list." className="button secondary" onClick={() => setEditorMode('closed')}>
+              <TipButton
+                tip="Return to the message list."
+                className="button secondary"
+                onClick={() => setEditorMode('closed')}
+              >
                 <Inbox size={15} />
                 Back to messages
               </TipButton>
@@ -289,14 +294,19 @@ export default function Mailbox({
                   <button
                     className="button secondary"
                     aria-pressed={showDefaults}
-                    {...writeProps} onClick={() => setShowDefaults((current) => !current)}
+                    {...writeProps}
+                    onClick={() => setShowDefaults((current) => !current)}
                   >
                     <Settings size={15} />
                     Project defaults
                   </button>
                 </ActionWithTip>
                 <ActionWithTip id="mailbox.add">
-                  <button className="button primary" {...writeProps} onClick={() => setEditorMode('add')}>
+                  <button
+                    className="button primary"
+                    {...writeProps}
+                    onClick={() => setEditorMode('add')}
+                  >
                     <Plus size={15} />
                     Add mailbox
                   </button>
@@ -306,7 +316,8 @@ export default function Mailbox({
             <ActionWithTip id="mailbox.sync">
               <button
                 className="button secondary"
-                title={writeProps.title} disabled={readOnly || busy || syncTargets.length === 0}
+                title={writeProps.title}
+                disabled={readOnly || busy || syncTargets.length === 0}
                 onClick={async () => {
                   setBusy(true);
                   setError('');
@@ -426,7 +437,8 @@ export default function Mailbox({
                 <button
                   type="button"
                   className="button secondary small"
-                  {...writeProps} onClick={() => setEditorMode('add')}
+                  {...writeProps}
+                  onClick={() => setEditorMode('add')}
                 >
                   <Plus size={14} />
                   Add mailbox
@@ -513,12 +525,16 @@ export default function Mailbox({
                         <MailboxBounceCell bounce={mb.bounce} />
                       </td>
                       <td data-label="Actions">
-                        <Menu {...writeProps} label={'Actions for ' + (mb.from_email || 'Mailbox #' + mb.id)}>
+                        <Menu
+                          {...writeProps}
+                          label={'Actions for ' + (mb.from_email || 'Mailbox #' + mb.id)}
+                        >
                           <MenuItem tip="mailbox.edit">
                             <button
                               type="button"
                               className="text-button"
-                              {...writeProps} onClick={() => setEditorMode(mb.id)}
+                              {...writeProps}
+                              onClick={() => setEditorMode(mb.id)}
                             >
                               <Pencil size={14} />
                               Edit
@@ -626,6 +642,25 @@ export default function Mailbox({
                   is never retried automatically.
                 </p>
               )}
+              {data && data.earlier > 0 && (folder === 'sent' || folder === 'outbox') && (
+                <p className="mail-folder-hint">
+                  {data.earlier} {data.earlier === 1 ? 'email' : 'emails'} from an earlier sending
+                  address {data.earlier === 1 ? 'is' : 'are'} {showEarlier ? 'shown' : 'hidden'}.{' '}
+                  <ActionWithTip id="mailbox.earlier">
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => {
+                        setShowEarlier(!showEarlier);
+                        setPage(1);
+                        setSelected(null);
+                      }}
+                    >
+                      {showEarlier ? 'Hide them' : 'Show them'}
+                    </button>
+                  </ActionWithTip>
+                </p>
+              )}
               {folder === 'drafts' && (
                 <p className="mail-folder-hint">
                   Your private saved drafts. Open a company to continue designing or send.
@@ -684,7 +719,8 @@ export default function Mailbox({
                           <TipButton
                             tip="Open mailbox configuration."
                             className="button secondary"
-                            {...writeProps} onClick={() => setEditorMode(mailboxes[0] ? mailboxes[0].id : 'add')}
+                            {...writeProps}
+                            onClick={() => setEditorMode(mailboxes[0] ? mailboxes[0].id : 'add')}
                           >
                             <Settings size={15} /> {mailboxes[0] ? 'Edit mailbox' : 'Add mailbox'}
                           </TipButton>
@@ -730,7 +766,11 @@ export default function Mailbox({
                   ) : (
                     <>
                       <div className="mail-reader-actions">
-                        <TipButton tip="Return to the message list." className="text-button" onClick={() => setSelected(null)}>
+                        <TipButton
+                          tip="Return to the message list."
+                          className="text-button"
+                          onClick={() => setSelected(null)}
+                        >
                           Back to messages
                         </TipButton>
                         <Badge value={selected.status === 'SENT' ? 'ready' : 'draft'}>
@@ -762,7 +802,8 @@ export default function Mailbox({
                               : 'No text preview available.')}
                       </div>
                       {selected.notice && <Alert>{selected.notice}</Alert>}
-                      {!readOnly && selected.kind === 'incoming' &&
+                      {!readOnly &&
+                        selected.kind === 'incoming' &&
                         (selected.project_id && selected.lead_id ? (
                           <ReplyForm
                             key={selected.id}

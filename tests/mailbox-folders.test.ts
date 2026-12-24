@@ -6,7 +6,7 @@ import path from 'node:path';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import type { InboxCursor, ReadInbox, ReceivedMail } from '../server/imap';
-import type { MailFolder, MailRow } from '../shared/mailbox';
+import type { MailFolder, MailPage, MailRow } from '../shared/mailbox';
 import type { Lead, Project } from '../shared/types';
 
 /**
@@ -542,7 +542,9 @@ test('a failing mailbox logs its discriminator and nothing else, and a settled c
       ])
         assert.ok(!printed.includes(secret), 'never logged: ' + secret);
       const stored = failing.db
-        .prepare('SELECT imap_last_error AS last_error FROM mailboxes WHERE project_id=? ORDER BY id LIMIT 1')
+        .prepare(
+          'SELECT imap_last_error AS last_error FROM mailboxes WHERE project_id=? ORDER BY id LIMIT 1',
+        )
         .get(other.project.id) as { last_error: string };
       assert.ok(stored.last_error.startsWith('Incoming connection failed.'));
       assert.ok(!stored.last_error.includes('ETIMEDOUT'));
@@ -614,3 +616,63 @@ async function fixtureWithReader(error: Error) {
     },
   };
 }
+
+test('emails from an address the project no longer uses stay on record but out of Sent and Outbox', async () => {
+  const f = await fixture();
+  try {
+    const target = await f.addProject(1);
+    const other = await f.addProject(2);
+    const add = f.db.prepare(
+      `INSERT INTO email_messages(project_id,lead_id,to_email,subject,body,status,error,created_by,created_at,from_email,internet_message_id)
+       VALUES(?,?,?,?,'Body',?,'','Folder QA',?,?,'')`,
+    );
+    const put = (subject: string, status: string, from: string, minute: number) =>
+      add.run(
+        target.project.id,
+        target.leads[0].id,
+        'a@example.net',
+        subject,
+        status,
+        stamp(minute),
+        from,
+      );
+    put('Old sent', 'SENT', 'former@example.com', 1);
+    put('Old refused', 'FAILED', 'former@example.com', 2);
+    // Another project's address does not count as this project's own.
+    put('Other project address', 'SENT', 'mailbox-2@example.com', 3);
+    put('Current', 'SENT', ' Mailbox-1@Example.com ', 4);
+    put('No address on record', 'SENT', '', 5);
+    const open = async (folder: MailFolder, extra = '') => {
+      const page = await f.req(
+        'get',
+        `/projects/${target.project.id}/mailbox?folder=${folder}${extra}`,
+      );
+      assert.equal(page.status, 200, page.text);
+      return page.body as MailPage;
+    };
+    const subjects = (page: MailPage) => page.items.map((row) => row.subject);
+
+    const sent = await open('sent');
+    assert.deepEqual(subjects(sent), ['No address on record', 'Current']);
+    assert.deepEqual(
+      [sent.total, sent.counts.sent, sent.counts.outbox, sent.earlier],
+      [2, 2, 0, 2],
+    );
+    assert.deepEqual(subjects(await open('sent', '&q=old')), []);
+    const outbox = await open('outbox');
+    assert.deepEqual([outbox.items.length, outbox.earlier], [0, 1]);
+
+    const all = await open('sent', '&earlier=1');
+    assert.equal(all.items.length, 4);
+    assert.deepEqual([all.total, all.counts.sent, all.counts.outbox, all.earlier], [4, 4, 1, 2]);
+    assert.deepEqual(subjects(await open('outbox', '&earlier=1')), ['Old refused']);
+
+    // Without any address to compare with, nothing is hidden.
+    f.db.prepare("UPDATE mailboxes SET from_email='' WHERE project_id=?").run(target.project.id);
+    const none = await open('sent');
+    assert.deepEqual([none.items.length, none.earlier], [4, 0]);
+    assert.equal((await f.list(other.project.id, 'sent')).body.total, 0);
+  } finally {
+    f.dispose();
+  }
+});

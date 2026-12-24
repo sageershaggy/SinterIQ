@@ -223,6 +223,7 @@ const sending: EmailSettings = {
 const mailPage: MailPage = {
   items: [],
   total: 0,
+  earlier: 0,
   counts: { inbox: 0, outbox: 0, sent: 0, drafts: 0 },
   incoming,
   outgoing_configured: false,

@@ -135,6 +135,8 @@ export interface MailPage {
   items: MailRow[];
   total: number;
   counts: Record<MailFolder, number>;
+  /** Emails in this folder sent before a mailbox changed its address. Hidden unless asked for. */
+  earlier: number;
   incoming: IncomingSettings;
   outgoing_configured: boolean;
 }

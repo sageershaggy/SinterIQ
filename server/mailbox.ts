@@ -98,10 +98,7 @@ export function createMailbox(options: {
   const receive = traceInbox(options.readInbox || readInbox);
   const callAi = options.generate || defaultGenerate;
   // Single-flight per mailbox: one mailbox's slow provider must not block another's poll.
-  const running = new Map<
-    number,
-    { projectId: number; promise: Promise<{ received: number }> }
-  >();
+  const running = new Map<number, { projectId: number; promise: Promise<{ received: number }> }>();
   function stored(mailboxId: number): StoredSettings | null {
     const row = db
       .prepare(
@@ -244,7 +241,11 @@ export function createMailbox(options: {
         .prepare('SELECT country FROM leads WHERE project_id=? AND id=?')
         .get(projectId, leadId) as { country?: string } | undefined;
       const returnDate = heuristic.ooo_return_date || '';
-      const snoozeTarget = snoozeTargetForDate(returnDate, mail.received_at, leadRow?.country || '');
+      const snoozeTarget = snoozeTargetForDate(
+        returnDate,
+        mail.received_at,
+        leadRow?.country || '',
+      );
       const snoozeNote = returnDate
         ? 'Out-of-office reply detected; follow-up snoozed until ' + returnDate + '.'
         : 'Out-of-office reply detected; follow-up snoozed.';
@@ -266,12 +267,7 @@ export function createMailbox(options: {
       );
       db.prepare(
         "INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'REPLIED',?,'Mailbox',?)",
-      ).run(
-        projectId,
-        leadId,
-        'Incoming message #' + id + ': ' + snoozeNote,
-        now(),
-      );
+      ).run(projectId, leadId, 'Incoming message #' + id + ': ' + snoozeNote, now());
       notifyLead(
         db,
         projectId,
@@ -384,8 +380,7 @@ export function createMailbox(options: {
       Boolean(
         (
           db.prepare('SELECT archived_at FROM projects WHERE id=?').get(projectId) as
-            | { archived_at: string | null }
-            | undefined
+            { archived_at: string | null } | undefined
         )?.archived_at,
       );
     if (isProjectArchived()) return { received: 0 };
@@ -569,7 +564,9 @@ export function createMailbox(options: {
     const failures: string[] = [];
     for (const { id, project_id } of mailboxes)
       try {
-        received += (await tracedJob(db,{name:'mail-sync',project:project_id},()=>syncMailbox(id))).received;
+        received += (
+          await tracedJob(db, { name: 'mail-sync', project: project_id }, () => syncMailbox(id))
+        ).received;
       } catch (error) {
         failures.push(
           'project ' + project_id + ': ' + (error instanceof Error ? error.message : 'sync failed'),
@@ -610,9 +607,7 @@ export function createMailbox(options: {
     if (host) await resolveMailHost(host);
     if (stored(mailboxId)?.revision !== current.revision)
       throw new HttpError(409, 'Mailbox settings changed. Reload before saving.');
-    if (
-      !db.prepare("SELECT 1 FROM accounts WHERE id=? AND active=1 AND role='admin'").get(user.id)
-    )
+    if (!db.prepare("SELECT 1 FROM accounts WHERE id=? AND active=1 AND role='admin'").get(user.id))
       throw new HttpError(403, 'Administrator access required.');
     // A UID cursor belongs to one account and folder. Resuming a different inbox at that
     // UID would silently skip every message below it, so repointing starts clean.
@@ -699,6 +694,13 @@ export function createMailbox(options: {
       }
       const mbFilterI = mailboxId !== null ? ` AND i.mailbox_id=${mailboxId}` : '';
       const mbFilterM = mailboxId !== null ? ` AND m.mailbox_id=${mailboxId}` : '';
+      // Emails sent before a mailbox changed its address stay on record but out of the way.
+      const earlierM = ` AND trim(coalesce(m.from_email,''))!=''
+        AND EXISTS (SELECT 1 FROM mailboxes b WHERE b.project_id=m.project_id AND trim(coalesce(b.from_email,''))!='')
+        AND NOT EXISTS (SELECT 1 FROM mailboxes b WHERE b.project_id=m.project_id
+          AND lower(trim(b.from_email))=lower(trim(m.from_email)))`;
+      const showEarlier = req.query.earlier === '1';
+      const currentM = showEarlier ? '' : ` AND NOT (1=1${earlierM})`;
       const mbFilterE = mailboxId !== null ? ` AND e.mailbox_id=${mailboxId}` : '';
       const sql: Record<MailFolder, string> = {
         inbox: `SELECT i.id,'incoming' AS kind,i.project_id,i.lead_id,l.name AS company,i.from_email AS address,
@@ -707,11 +709,11 @@ export function createMailbox(options: {
           WHERE i.mailbox_project_id=${project.id}${mbFilterI}`,
         sent: `SELECT m.id,'outgoing' AS kind,m.project_id,m.lead_id,l.name AS company,m.to_email AS address,
           m.subject,m.body,m.status,m.created_at AS timestamp,m.error AS notice FROM email_messages m
-          JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id WHERE m.status='SENT' AND m.project_id=${project.id}${mbFilterM}`,
+          JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id WHERE m.status='SENT' AND m.project_id=${project.id}${mbFilterM}${currentM}`,
         outbox: `SELECT m.id,'outgoing' AS kind,m.project_id,m.lead_id,l.name AS company,m.to_email AS address,
           m.subject,m.body,COALESCE(d.status,m.status) AS status,m.created_at AS timestamp,m.error AS notice
           FROM email_messages m JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
-          LEFT JOIN email_deliveries d ON d.project_id=m.project_id AND d.lead_id=m.lead_id AND d.message_id=m.id WHERE m.status!='SENT' AND m.project_id=${project.id}${mbFilterM}
+          LEFT JOIN email_deliveries d ON d.project_id=m.project_id AND d.lead_id=m.lead_id AND d.message_id=m.id WHERE m.status!='SENT' AND m.project_id=${project.id}${mbFilterM}${currentM}
           UNION ALL SELECT e.id,'queue',e.project_id,e.lead_id,l.name,e.recipient,f.name,'',
           CASE WHEN f.status='ACTIVE' THEN e.status ELSE f.status END,
           strftime('%Y-%m-%dT%H:%M:%fZ',e.next_send_at/1000.0,'unixepoch'),e.reason
@@ -736,26 +738,29 @@ export function createMailbox(options: {
                 'SELECT count(*) AS n FROM incoming_messages WHERE mailbox_project_id=? AND mailbox_id=?',
                 [project.id, mailboxId],
               ]
-            : ['SELECT count(*) AS n FROM incoming_messages WHERE mailbox_project_id=?', [project.id]],
+            : [
+                'SELECT count(*) AS n FROM incoming_messages WHERE mailbox_project_id=?',
+                [project.id],
+              ],
         sent:
           mailboxId !== null
             ? [
-                "SELECT count(*) AS n FROM email_messages WHERE project_id=? AND status='SENT' AND mailbox_id=?",
+                `SELECT count(*) AS n FROM email_messages m WHERE project_id=? AND status='SENT' AND mailbox_id=?${currentM}`,
                 [project.id, mailboxId],
               ]
             : [
-                "SELECT count(*) AS n FROM email_messages WHERE project_id=? AND status='SENT'",
+                `SELECT count(*) AS n FROM email_messages m WHERE project_id=? AND status='SENT'${currentM}`,
                 [project.id],
               ],
         outbox:
           mailboxId !== null
             ? [
-                `SELECT (SELECT count(*) FROM email_messages WHERE project_id=? AND status!='SENT' AND mailbox_id=?)
+                `SELECT (SELECT count(*) FROM email_messages m WHERE project_id=? AND status!='SENT' AND mailbox_id=?${currentM})
                   +(SELECT count(*) FROM funnel_enrollments WHERE project_id=? AND status='QUEUED' AND mailbox_id=?) AS n`,
                 [project.id, mailboxId, project.id, mailboxId],
               ]
             : [
-                `SELECT (SELECT count(*) FROM email_messages WHERE project_id=? AND status!='SENT')
+                `SELECT (SELECT count(*) FROM email_messages m WHERE project_id=? AND status!='SENT'${currentM})
                   +(SELECT count(*) FROM funnel_enrollments WHERE project_id=? AND status='QUEUED') AS n`,
                 [project.id, project.id],
               ],
@@ -774,9 +779,20 @@ export function createMailbox(options: {
       const items = db
         .prepare('SELECT *' + filtered + ' ORDER BY ' + order[folder] + ' LIMIT 30 OFFSET ?')
         .all(query, (page - 1) * 30) as MailRow[];
+      const earlier =
+        folder === 'sent' || folder === 'outbox'
+          ? (
+              db
+                .prepare(
+                  `SELECT count(*) AS n FROM email_messages m WHERE m.project_id=? AND m.status${folder === 'sent' ? '=' : '!='}'SENT'${mbFilterM}${earlierM}`,
+                )
+                .get(project.id) as { n: number }
+            ).n
+          : 0;
       res.json({
         items,
         counts,
+        earlier,
         total: query
           ? (db.prepare('SELECT count(*) AS n' + filtered).get(query) as { n: number }).n
           : counts[folder],
