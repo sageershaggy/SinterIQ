@@ -40,14 +40,23 @@ export function promptOf(
   messages: Message[],
   final: boolean,
 ) {
-  const fields = session.tools.map(
-    ({ name, parameters: { $schema: _, ...schema } }) => name + ' ' + JSON.stringify(schema),
+  const tools = session.tools.map(
+    ({ name, description, parameters: { $schema: _, ...schema } }) =>
+      name + ': ' + description + '\nFields: ' + JSON.stringify(schema),
   );
   return [
     session.system,
-    // agy calls every tool through one general tool and does not show the model their fields.
-    ...(engine === 'agy' && !final && fields.length
-      ? ['Fields of each tool, as JSON Schema. Use exactly these names:\n' + fields.join('\n')]
+    // agy calls every tool through one general tool and does not show the model what each one takes.
+    ...(engine === 'agy' && !final && tools.length
+      ? [
+          'The tools. Follow what each one says about when not to use it. Its fields are a JSON Schema: use exactly those names.\n' +
+            tools.join('\n'),
+        ]
+      : []),
+    ...(engine === 'agy'
+      ? [
+          'If the person says what to reply when something cannot be done, and it cannot, reply with only those words and nothing else.',
+        ]
       : []),
     'Answer in at most ' + session.max_tokens + ' tokens.' + (final ? ' Do not call tools.' : ''),
     JSON.stringify(messages),
