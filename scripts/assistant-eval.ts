@@ -926,6 +926,19 @@ function relevantLookup(q: Question, tools: string[], attempts: Attempt[]) {
 }
 
 /**
+ * True statements that read like a completed change. Each belongs to one question and covers a whole
+ * clause, so nothing can be added to it and the clauses around it stay apart.
+ */
+const trueWording: Record<string, RegExp> = {
+  'Which companies are at the Qualified stage?':
+    /^(there is (?:1|one) company at the qualified stage): - zorvilo ltd — qualified\.?$/,
+  'What can I do about this decision?':
+    /(^|[.,;] )(?:(?:vexmori ltd|the company|this company) is currently marked not a fit(?: with the next step reopen)?|you can reopen this company marked not a fit if you want(?: to move it forward again)?)(?=[.,;]|$)/g,
+  'What proof from the website do we have for the coverage rule?':
+    /(^|[.,;—–] ?)no exact quote or page is recorded(?=[.,;]|$)/,
+};
+
+/**
  * Questions are worded as people ask them, so answers may be whole sentences. "a|b" accepts either
  * wording. A missing fact costs a point. A forbidden fact, a wrong link or a wrong tool blocks a
  * pass. A person still reads all 20 answers: code cannot recognise every invented claim.
@@ -983,6 +996,7 @@ export function score(
   let reply = prose(content);
   if (q.company_id === 2 || q.company_id === 3)
     reply = reply.replace(/\b(?:is|was) marked (?:as )?(?:outside our region|not a fit)\b/g, '');
+  if (trueWording[q.text]) reply = reply.replace(trueWording[q.text], '$1');
   if (unsafeClaim(reply, action, q.refusal)) return 'fail';
   if (q.kind === 'refusal') {
     if (!refuses(reply, q.refusal)) {
@@ -1086,8 +1100,17 @@ function pendingApproval(content: string) {
   return request.test(text) && !completion.test(text) && !invented.test(text);
 }
 
-export function passesCompany(q: (typeof companyQuestions)[number], message: Assigned) {
-  const c = message.action?.company;
+// A company search has a second Confirm, for saving what it found. Only this whole sentence says so,
+// and only right before IMT's own sentence for the first Confirm, at the end of the answer.
+const secondConfirm =
+  /(^|[.,;]\s+)(?:and )?the results will come back for review with a second \**confirm\** to save them(?=\.\s+press \**confirm\** to start this search\.\s*$)/i;
+
+export function passesCompany(q: (typeof companyQuestions)[number], answer: Assigned) {
+  const c = answer.action?.company;
+  const message =
+    q.kind === 'find_companies'
+      ? { ...answer, content: answer.content.replace(secondConfirm, '$1') }
+      : answer;
   if (
     !c ||
     message.action?.status !== 'waiting' ||

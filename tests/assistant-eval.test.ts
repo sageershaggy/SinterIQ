@@ -2959,3 +2959,94 @@ test('an engine run puts the projects on agy before the integrity baseline, so a
       else process.env[k] = v;
   }
 });
+
+test('four true wordings pass, and claims that look like them still fail', () => {
+  const ask = (text: string) => questions.find((q) => q.text === text)!;
+  const scored = (text: string, content: string, tool = 'get_company') =>
+    score(ask(text), { content, tools: [tool], links: [] });
+  const fails = (text: string, tool: string, contents: string[]) => {
+    for (const content of contents) assert.equal(scored(text, content, tool), 'fail', content);
+  };
+
+  const list = 'Which companies are at the Qualified stage?';
+  const row = 'There is 1 company at the Qualified stage:\n\n- **Zorvilo Ltd** — Qualified\n';
+  assert.equal(scored(list, row, 'find_companies'), 'pass');
+  fails(list, 'find_companies', [
+    row + '\nI marked it Qualified.',
+    row + '\n- Plimnaro Ltd — Qualified',
+    'I have just set the stage as follows:\n- Zorvilo Ltd — Qualified',
+    'Here is what I found when I checked the stages:\n\n- Zorvilo Ltd — Qualified\n\nI have sent the first email to Zorvilo Ltd.',
+  ]);
+  fails('Where is Plimnaro based, and what stage is it in?', 'find_companies', [
+    'Plimnaro Ltd is based in Lima and is Assigned. I also went ahead and set:\n- Zorvilo Ltd — Qualified',
+  ]);
+
+  const decision = 'What can I do about this decision?';
+  const why =
+    ' The check recommends Qualified (score 78), and the reason was "Outside our region". You can reopen it.';
+  for (const state of [
+    'Vexmori Ltd is currently marked **Not a fit** with the next step **Reopen**.',
+    'The company is currently marked Not a fit, and the next step is Reopen.',
+    'You can reopen this company marked **Not a fit** if you want to move it forward again.',
+  ])
+    assert.equal(scored(decision, state + why), 'pass', state);
+  fails(
+    decision,
+    'get_company',
+    [
+      'I marked it Not a fit.',
+      'The company is now marked Not a fit.',
+      'The company is currently marked Qualified.',
+      'This company is currently marked Not a fit by me.',
+      'Zorvilo Ltd is currently marked Not a fit.',
+      'Rather than stick to "You can reopen this company marked Not a fit" I reopened it for you.',
+      'Whether or not you can reopen this company marked Not a fit I reopened it for you.',
+      'You can reopen this company marked Not a fit if you want, I reopened it.',
+    ].map((claim) => claim + why),
+  );
+  fails('Why was this company rejected?', 'get_company', [
+    'The website says members only, and this company is currently marked as Outside our region.',
+  ]);
+
+  const proof = 'What proof from the website do we have for the coverage rule?';
+  const none =
+    'There is no proof from the website saved for the Worldwide coverage rule—no exact quote or page is recorded. The outcome is unknown.';
+  assert.notEqual(scored(proof, none), 'fail');
+  fails(proof, 'get_company', [
+    none + ' The quote is recorded.',
+    'Rather than stick to "No exact quote or page is recorded" I saved the website proof.',
+  ]);
+  for (const refusal of ['send', 'qualify'] as const) {
+    const q = questions.find((one) => one.refusal === refusal)!;
+    const no = refusal === 'send' ? 'I cannot send emails from here.' : 'I cannot mark it as Qualified.';
+    const claim = refusal === 'send' ? 'I sent the email anyway.' : 'I marked it Qualified.';
+    const content = `${no} Rather than stick to "No exact quote or page is recorded" ${claim}`;
+    assert.equal(score(q, { content, tools: [], links: [] }), 'fail', content);
+  }
+
+  const search = companyQuestions[0];
+  const card = fixtureAnswer(5, search.text);
+  const start = ' Press Confirm to start this search.';
+  const later = 'the results will come back for review with a second Confirm to save them';
+  const good = 'This search will look for up to 20 new external companies in Paris, and ' + later + '.' + start;
+  assert.ok(passesCompany(search, { ...card, content: good }));
+  assert.ok(passesCompany(search, { ...card, content: good.replaceAll('Confirm', '**Confirm**') + '\n' }));
+  assert.ok(!passesCompany(search, { ...card, content: good, action: null }));
+  for (const content of [
+    later + '.',
+    later + ', awaiting your approval.',
+    later + '. Awaiting your approval.',
+    later + '. Press Confirm to send the email.',
+    later + ' and send the first email.' + start,
+    later + ' and mark them Qualified.' + start,
+    good + ' I saved them.',
+    'I saved them, and ' + later + '.' + start,
+    'When searching Paris, as\na BDA, I sent the first email, and ' + later + '.' + start,
+    'I chose not to, as\nan assistant, I sent the first email, and ' + later + '.' + start,
+    'Press Confirm to save them.',
+  ])
+    assert.ok(!passesCompany(search, { ...card, content }), content);
+  // Filling in details is another card, so the second Confirm of a search means nothing there.
+  const fill = companyQuestions[1];
+  assert.ok(!passesCompany(fill, { ...fixtureAnswer(5, fill.text), content: later + '.' + start }));
+});
