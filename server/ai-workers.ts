@@ -4,10 +4,10 @@ import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  addKinds, badWorkerName, canFallBack, cleanWorkerName, kindName, signInLink as pageLink, type AddKind, type UsageWindow,
-  type View, type Worker, type WorkerUsage,
+  addKinds, badWorkerName, canFallBack, cleanWorkerName, kindName, signInLink as pageLink, type AddKind,
+  type View, type Worker,
 } from '../shared/ai-workers';
-import { forgetQuota } from './agy-quota';
+import { agyProjects, forgetQuota } from './agy-quota';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { learnClaudeSlots, maxBridgeSlots, maxContainerSlots } from './bridge-slots';
 import { audit, type DB } from './database';
@@ -16,7 +16,9 @@ import {
   containerUrl, extraBridges, extraNumbers, extraUrl, maxAddedWorkers, maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
 } from './funding';
 import { HttpError } from './validation';
+import { noteWeekly, reservedWeek, weeklyPace } from './weekly-keep';
 import { atLimit, look, startAfresh, workerRoute } from './worker-pool';
+import { agyUsage, usageOf } from './worker-usage';
 import {
   allPaused, dropFallback, fallbackOrder, fallbackRevision, forgetWorker, installWorkerDays, loadWorkerControls, pauseAll, removingWorkers,
   setFallbacks, setWorkerControl, workerControl, workerDay, workerLimit, workerName, workerPaused,
@@ -64,36 +66,6 @@ const health = async (route: BridgeRoute | null) => {
 };
 const whole = (value: unknown, least: number, most: number, otherwise: number) =>
   Number.isInteger(value) ? Math.min(Math.max(Number(value), least), most) : otherwise;
-
-const month = 31 * 86_400_000;
-function usageWindow(value: unknown): UsageWindow | null {
-  const { used, resetsAt, observedAt } = (value ?? {}) as Record<string, unknown>;
-  const now = Date.now();
-  const near = (at: unknown) => {
-    const time = typeof at === 'string' && at.length <= 64 ? Date.parse(at) : NaN;
-    return Math.abs(time - now) <= month ? time : null;
-  };
-  const resets = near(resetsAt), observed = near(observedAt);
-  if (typeof used !== 'number' || !Number.isFinite(used) || resets === null || observed === null) return null;
-  return {
-    used: Math.min(100, Math.max(0, used)),
-    resetsAt: new Date(resets).toISOString(), observedAt: new Date(Math.min(observed, now)).toISOString(),
-  };
-}
-/** What a worker says about its limits. Anything unusable counts as not reported. */
-function usageOf(value: unknown): WorkerUsage {
-  const { fiveHour, weekly } = (value ?? {}) as Record<string, unknown>;
-  return { fiveHour: usageWindow(fiveHour), weekly: usageWindow(weekly) };
-}
-/** agy reports what is left. This page shows what is used. */
-function agyUsage(value: unknown) {
-  const { fiveHour, weekly, observedAt } = (value ?? {}) as Record<string, unknown>;
-  const [five, week] = [fiveHour, weekly].map((window) => {
-    const { remaining, resetsAt } = (window ?? {}) as Record<string, unknown>;
-    return { used: typeof remaining === 'number' ? (1 - remaining) * 100 : null, resetsAt, observedAt };
-  });
-  return { fiveHour: five, weekly: week };
-}
 
 /** The file is replaced in one step: a running job reads it at any moment. */
 function saveContainers(name: string, change: (list: { url?: unknown }[]) => object[]) {
@@ -147,6 +119,12 @@ function addNote(kind: AddKind) {
     : 'You have ' + most + (kind === 'claude' ? ' Claude workers' : ' extra ' + kindName[kind] + ' workers') + ', the most this server allows.';
 }
 
+/** The worker for the audit trail, with the Manager's name for it. */
+function called(key: string) {
+  const { name } = workerControl(key);
+  return name ? key + ' (' + name + ')' : key;
+}
+
 const allBody = z.object({ paused: z.boolean() }).strict();
 const workerNameField = z
   .string()
@@ -198,6 +176,9 @@ export function installAiWorkers(
     ): Worker => {
       const control = workerControl(key);
       const name = control.name || usual_name;
+      const seen = usageOf(usage);
+      // The owner's computer is only asked here, so a job could not refresh its reading.
+      if (seen.weekly && kind !== 'computer') noteWeekly(db, key, seen.weekly);
       const paused = workerPaused(key), running = active[key] ?? 0;
       const state: Worker['state'] = control.removing ? 'removing'
         : paused ? (running ? 'finishing' : 'paused')
@@ -210,7 +191,9 @@ export function installAiWorkers(
         can_sign_in: !!container(key) && (kind === 'container' ? problem !== 'offline' : problem === 'signed_out') &&
           !control.removing,
         can_delete: !!container(key) && managed && made(key) && !control.removing,
-        usage: usageOf(usage),
+        usage: seen, weekly_pace: weeklyPace(db, key, Date.now()),
+        weekly_reserved: kind === 'agy'
+          ? Object.fromEntries(agyProjects(db).map(({ id }) => [id, reservedWeek(db, id, key)])) : {},
       };
     };
     const bridge = async (key: string, name: string, route: BridgeRoute | null) => {
@@ -263,14 +246,14 @@ export function installAiWorkers(
         const done = helper && (await call(helper, 'DELETE', place(key).path, 90_000));
         if (!db.open) return;
         if (done?.status === 200) {
-          const deletedName = workerControl(key).name ?? key;
+          const gone = called(key);
           const { file, url } = place(key);
           saveContainers(file, (list) => list.filter((entry) => entry?.url !== url));
           forgetWorker(db, key);
           forgetQuota(db, key);
           startAfresh(db, key);
           failures.delete(key);
-          audit(db, null, 'IMT', 'ai_worker.deleted', 'Deleted AI worker ' + deletedName + '.');
+          audit(db, null, 'IMT', 'ai_worker.deleted', 'Deleted AI worker ' + gone + '.');
         } else if ((failures.get(key) ?? 0) >= 4) {
           // Leave it paused, so a Manager can see it and try again.
           setWorkerControl(db, key, { removing: false });
@@ -428,7 +411,7 @@ export function installAiWorkers(
 
   const kindOf = (route: BridgeRoute) => kindName[route.engine];
   const signedInNow = async (req: Request, key: string) => {
-    note(req, 'signed_in', 'Signed in AI worker ' + (workerControl(key).name ?? key) + '.');
+    note(req, 'signed_in', 'Signed in AI worker ' + called(key) + '.');
     startAfresh(db, key);
     forgetQuota(db, key);
     if (key.startsWith('claude') || key.startsWith('local')) await learnClaudeSlots();

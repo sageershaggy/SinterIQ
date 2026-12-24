@@ -949,7 +949,7 @@ test('deleting a worker forgets its name, a new one with that number starts with
   await f.api('post', '/agy-2/sign-in/code', { code: n.state.secret, attempt: n.attempt }).expect(200);
   const logs = () =>
     f.db.prepare("SELECT detail FROM audit_events WHERE action LIKE 'ai_worker.%' ORDER BY id").pluck().all() as string[];
-  assert.ok(logs().includes('Signed in AI worker Night shift.'));
+  assert.ok(logs().includes('Signed in AI worker agy-2 (Night shift).'));
 
   const extraServer = await server(t, (_req, body) => {
     if (body) bridgePrompts.push(body);
@@ -964,7 +964,7 @@ test('deleting a worker forgets its name, a new one with that number starts with
   await f.api('delete', '/agy-2', { confirm: one(view, 'agy-2').id }).expect(200);
   assert.ok(logs().includes('Asked to delete Night shift.'));
   await until(() => !extraBridges().length, 'the worker to be removed');
-  assert.ok(logs().includes('Deleted AI worker Night shift.'));
+  assert.ok(logs().includes('Deleted AI worker agy-2 (Night shift).'));
   assert.doesNotMatch(String(f.db.prepare("SELECT value FROM settings WHERE key='ai_workers'").pluck().get()), /Night shift|agy-2/);
 
   view = (await f.api('post', '', { kind: 'agy' }).expect(201)).body;

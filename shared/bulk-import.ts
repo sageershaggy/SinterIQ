@@ -75,6 +75,8 @@ export const bulkConfig = selection.safeExtend({
     z.strictObject({ kind: z.literal('nonstop'), stop_time: z.null().default(null) }),
   ]),
   /** Companies whose AI score reaches this also get a DNA check. Null leaves DNA to people. */
+  /** Leave this much of each worker's weekly limit when it would run out before the reset. */
+  keep_weekly: z.strictObject({ percent: id.max(90) }).nullable().default(null),
   dna: z.strictObject({ from_score: z.int().min(0).max(100) }).nullable().default(null),
   afterwards: z
     .union([z.literal('unassigned'), z.array(id).min(1).max(1000).refine(distinct)])
@@ -168,6 +170,8 @@ export type BulkRun = {
     waiting: number;
     running: boolean;
   } | null;
+  /** Workers left alone now to keep part of their week, and when each is back. */
+  kept_back?: { key: BulkWorker['key']; name?: string; until: number }[];
   companies_per_minute: number | null;
   estimated_finish: number | null;
 };

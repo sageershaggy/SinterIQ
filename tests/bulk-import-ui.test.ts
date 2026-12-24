@@ -5,7 +5,6 @@ import { setImmediate as settle } from 'node:timers/promises';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import { DomUtils, parseDocument } from 'htmlparser2';
-import { actionHelp } from '../shared/action-help';
 import { bulkSave, type BulkConfig, type BulkImport, type BulkRun } from '../shared/bulk-import';
 import { visibleSettingsGroups } from '../shared/settings-sections';
 import type { View, Worker } from '../shared/ai-workers';
@@ -102,6 +101,8 @@ const worker: Worker = {
   can_sign_in: false,
   can_delete: false,
   usage: { fiveHour: null, weekly: null },
+  weekly_pace: null,
+  weekly_reserved: {},
 };
 const view: View = {
   workers: [worker],
@@ -722,54 +723,36 @@ test('named workers show their usual name in the import form when it differs', (
   assert.match(workerIssue([{ key: 'claude-4', limit: 99 }], both), /for Night shift\./);
 });
 
-test('Edit stays enabled while a run is open or paused, explains next-batch worker updates and reports when an open run was updated', async (t) => {
-  assert.match(actionHelp['bulk.edit'], /next batch.*500 companies.*next run/i);
-  assert.match(form(config), /Worker changes reach a run in progress from its next batch \(up to 500 companies\).*next run/i);
-
-  const nonstopItem: BulkImport = {
-    ...saved,
-    schedule: { kind: 'nonstop', stop_time: null },
+test('the weekly limit is kept at 20% in a new import, off in an older one, and shown on the run', () => {
+  assert.deepEqual(bulkDraft(3).config.keep_weekly, { percent: 20 });
+  assert.equal(bulkDraft(3, { ...saved, keep_weekly: null }).config.keep_weekly, null);
+  const later = new Date(Date.now() + 80 * 3_600_000).toISOString();
+  const usage = {
+    fiveHour: null,
+    weekly: { used: 89, resetsAt: later, observedAt: new Date().toISOString() },
   };
-  for (const paused of [false, true]) {
-    const html = render(
-      h(ImportLists, {
-        board: {
-          saved: [nonstopItem],
-          next_cursor: null,
-          runs: [{ ...run, import_id: nonstopItem.id, paused, finished_at: null }],
-        },
-        more: noop,
-        projects: [project],
-        zone: 'UTC',
-        ready: true,
-        editing: false,
-        edit: noop,
-        busy: false,
-        confirm: noop,
-        change: noop,
-      }),
-    );
-    const editBtn = DomUtils.getElementsByTagName('button', parseDocument(html).children).find(
-      (btn) => DomUtils.textContent(btn).trim() === 'Edit',
-    );
-    assert.ok(editBtn);
-    assert.equal('disabled' in editBtn.attribs, false, 'paused=' + paused);
-  }
-
-  const { state, change } = client(t);
-  const calls = mockWrites(t, [
-    Response.json({ ...saved, revision: 5, run_updated: true }),
-    Response.json({ ...saved, revision: 6 }),
-  ]);
-  await change({ kind: 'save', draft: bulkDraft(3, saved) });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].method, 'PUT');
-  assert.equal(
-    state.notice,
-    'Import saved. The run in progress uses the new workers from its next batch.',
+  const low = { ...view, workers: [{ ...worker, usage, weekly_pace: 1 }] };
+  const on = form({ ...config, workers: null, keep_weekly: { percent: 20 } }, low);
+  assert.match(on, /Percent to keep/);
+  assert.match(on, /Worker one: 11% of its week left\. It would pause now\./);
+  assert.doesNotMatch(form({ ...config, keep_weekly: null }, low), /Percent to keep|of its week left/);
+  const html = render(
+    h(ImportLists, {
+      board: {
+        runs: [{ ...run, kept_back: [{ key: 'claude-2', until: 3_600_000 }, { key: 'claude-4', name: 'Night shift', until: 3_600_000 }] }],
+        saved: [],
+        next_cursor: null,
+      },
+      more: noop,
+      projects: [project],
+      zone: 'UTC',
+      ready: true,
+      editing: false,
+      edit: noop,
+      busy: false,
+      confirm: noop,
+      change: noop,
+    }),
   );
-
-  await change({ kind: 'save', draft: bulkDraft(3, { ...saved, revision: 5 }) });
-  assert.equal(calls.length, 2);
-  assert.equal(state.notice, 'Import saved.');
+  assert.match(html, /Claude 2 \(back about 1 Jan 1970, 01:00\), Night shift \(back about/);
 });

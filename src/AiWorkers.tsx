@@ -450,8 +450,10 @@ export function Fallbacks({
   const main = view.workers.filter((worker) =>
     worker.kind === 'agy' && (worker.key === 'agy' || !list.includes(worker.key)));
   const firstAgy = view.workers.find((worker) => worker.key === 'agy')?.name ?? 'agy';
-  const daily = main.length > 1
-    ? main.map((worker) => worker.name).join(', ').replace(/, ([^,]*)$/, ' and $1') + ' share the daily work. When they are full or fail'
+  const names = main.map((worker) => worker.name);
+  const shared = names.slice(0, -1).join(', ') + ' and ' + names.at(-1) + ' share the daily work. ';
+  const daily = names.length > 1
+    ? shared + 'When they are full or fail'
     : firstAgy + ' does the daily work. When ' + firstAgy + ' is full or fails';
   const nameOf = (key: string) => view.workers.find((worker) => worker.key === key)?.name ?? key;
   const optionLabel = (one: Worker) =>
@@ -477,7 +479,7 @@ export function Fallbacks({
       <p>
         {list.length
           ? daily + ', the work goes at once to the first worker below with a free place, so several can work side by side. When all are full, it waits for the first free place.'
-          : (main.length > 1 ? daily.replace(/\. .*/, '. ') : '') + 'No fallback is chosen, so all daily work waits for ' + firstAgy + ' and nothing goes to Codex or Claude.'}
+          : (names.length > 1 ? shared : '') + 'No fallback is chosen, so all daily work waits for ' + firstAgy + ' and nothing goes to Codex or Claude.'}
       </p>
       {list.length > 0 && (
         <ol>

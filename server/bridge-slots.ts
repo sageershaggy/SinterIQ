@@ -1,6 +1,8 @@
 import { bridgeRequest } from './agy-http';
 import { agyBridge, bridgeByKey, claudeBridge, claudeContainers, claudeHelper, codexBridge, extraBridges, ownComputer, type BridgeRoute, type ClaudeHelper } from './funding';
+import type { UsageWindow } from '../shared/ai-workers';
 import { allowedSlots, workerName } from './worker-controls';
+import { agyUsage, usageOf } from './worker-usage';
 
 /** The most jobs one bridge may run at once (JOB_SLOTS in services/agy-bridge). */
 export const maxBridgeSlots = 8;
@@ -9,6 +11,13 @@ export const maxBridgeSlots = 8;
 const known = new Map<string, number>();
 /** The most each has reported. Checks started before a bridge got smaller still run. */
 const peak = new Map<string, number>();
+
+/** The last weekly reading of each worker, by its key. Null: a Claude container answered without one. */
+export const weeklySeen = new Map<string, UsageWindow | null>();
+function see(key: string, usage: unknown) {
+  const { weekly } = usageOf(usage);
+  if (weekly) weeklySeen.set(key, weekly);
+}
 
 /** Jobs this bridge runs at once. One until it says otherwise. */
 export function bridgeSlots(route: BridgeRoute | null) {
@@ -46,6 +55,7 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
     // An added worker starts signed out, so it has to say that it is signed in.
     ready = body.healthy !== false &&
       (route.worker ? body.auth === 'signed_in' : body.auth !== 'signed_out');
+    see(route.worker || route.engine, route.engine === 'agy' ? agyUsage(body.quota) : body.usage);
     const slots = Number.isInteger(body.slots) ? Number(body.slots) : 1;
     const count = Math.min(Math.max(slots, 1), maxBridgeSlots);
     known.set(route.origin, count);
@@ -92,6 +102,10 @@ export async function learnClaudeContainer({ key, route }: ClaudeHelper, signal?
   let count = 0;
   try {
     const { status, body } = await bridgeRequest('/health', 10_000, undefined, undefined, signal, route);
+    if (status === 200) {
+      if (body.usage === null) weeklySeen.set(workerName(key), null);
+      else see(workerName(key), body.usage);
+    }
     if (status === 200 && Number.isInteger(body.slots))
       count = Math.min(Math.max(Number(body.slots), 0), maxContainerSlots);
   } catch {

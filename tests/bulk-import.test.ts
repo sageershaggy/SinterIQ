@@ -15,6 +15,7 @@ import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { saveProjectAi } from '../server/project-ai';
 import { claudeWorkerFile } from '../server/funding';
 import { setWorkerControl } from '../server/worker-controls';
+import { weeklySeen } from '../server/bridge-slots';
 
 const path = '/api/bulk-imports';
 const input: BulkCreateRequest = {
@@ -92,6 +93,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
   const calls: string[] = [];
   const dnaCalls: string[] = [];
   let dnaBroken = false;
+  let called: (() => void) | undefined;
   const f = await fixture(t, {
     clock: () => at,
     workerPollMs: 10,
@@ -112,6 +114,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
       }
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       calls.push(contextOf(config)?.jobToken?.engine ?? 'none');
+      called?.();
       const scripted = script.shift();
       if (scripted) throw scripted;
       if (failure) throw failure;
@@ -229,6 +232,15 @@ async function setup(t: TestContext, solo = false, partner = false) {
       dnaBroken = v;
     },
     peak: () => peak,
+    onCall: (next: typeof called) => {
+      called = next;
+    },
+    edit: async (id: number, data: Partial<BulkCreateRequest>, revision = 1) =>
+      admin
+        .put(path + '/' + id)
+        .set(auth)
+        .send({ ...input, request_id: crypto.randomUUID(), revision, ...data })
+        .expect(200),
     fail: (error?: AiUnavailable) => {
       failure = error;
     },
@@ -1054,123 +1066,115 @@ test('DNA checks left at the stop time wait for the next run, and a training edi
   assert.equal(dnaLeads(f.db).length, 2);
 });
 
-test('editing workers reaches an open run from its next batch without changing the current batch, other fields or finished runs', async (t) => {
+const reading = (at: number, used: number, resets: number) =>
+  ({ used, resetsAt: new Date(resets).toISOString(), observedAt: new Date(at).toISOString() });
+const hour = 3_600_000;
+const now = Date.parse(date);
+const seen = (t: TestContext, key: string, used: number, observed = now) => {
+  t.after(() => weeklySeen.delete(key));
+  weeklySeen.set(key, reading(observed, used, now + 90 * hour));
+};
+// A pass may end while the only free worker is between two companies. The server then starts another.
+async function finish(f: { qualificationJobs: { drain(id: number): Promise<string> } }) {
+  for (let pass = 0; pass < 40; pass++)
+    if ((await f.qualificationJobs.drain(1)) !== 'wait') return;
+  assert.fail('The batch did not finish.');
+}
+const files = (n: number) => Array.from({ length: n }, (_, i) => line(i + 1));
+
+test('an import leaves a held worker alone and the other one does every company', async (t) => {
   const f = await setup(t);
-  f.file('one', [line(1)]);
-  const id = await f.save({ total: 20000, workers: [{ key: 'agy', limit: 1 }] });
-
-  // An import without an open run works as before.
-  const edit = (revision: number, changes: object) =>
-    f.admin
-      .put(path + '/' + id)
-      .set(f.auth)
-      .send({
-        ...input,
-        total: 20000,
-        workers: [{ key: 'agy', limit: 1 }],
-        request_id: crypto.randomUUID(),
-        revision,
-        ...changes,
-      })
-      .expect(200);
-  const idleEdit = await edit(1, { workers: [{ key: 'codex', limit: 1 }] });
-  assert.equal(idleEdit.body.run_updated, undefined);
-  await edit(2, { workers: [{ key: 'agy', limit: 1 }] });
-
-  // Finish one run first so we can verify finished runs never change.
-  const endedId = await f.run(id, 3);
-  await f.post('/runs/' + endedId + '/stop').expect(200);
-  const endedRow = () =>
-    f.db.prepare('SELECT config,final_json FROM bulk_import_runs WHERE id=?').get(endedId) as {
-      config: string;
-      final_json: string;
-    };
-  const endedBefore = endedRow();
-
-  // Editing when only finished runs exist does not touch them or flag run_updated.
-  const afterEnded = await edit(3, { workers: [{ key: 'codex', limit: 1 }] });
-  assert.equal(afterEnded.body.run_updated, undefined);
-  assert.deepEqual(endedRow(), endedBefore);
-  await edit(4, { workers: [{ key: 'agy', limit: 1 }] });
-
-  // Start an open run with 501 companies so it splits into two batches (500 + 1).
-  const openId = await f.run(id, 5);
-  await f.tick(3);
-  const insert = f.db.prepare('INSERT INTO lead_library_ledger VALUES(1,?,?,?,?)');
-  const jobId = f.db.prepare('SELECT max(id) FROM lead_library_jobs').pluck().get() as number;
-  f.db.transaction(() => {
-    for (let i = 2; i <= 501; i++)
-      insert.run('C' + i, f.lead('Fictional ' + i, 'invented' + i + '.example.org'), jobId, date);
-    f.db.prepare('UPDATE lead_library_jobs SET added=501,fresh=501 WHERE id=?').run(jobId);
-  })();
-  await f.tick(3);
-  const batchWorkers = () =>
-    f.db.prepare('SELECT workers_json FROM qualification_jobs ORDER BY id').pluck().all();
-  assert.deepEqual(batchWorkers(), [JSON.stringify([{ key: 'agy', limit: 1 }])]);
-
-  // Editing without changing workers leaves the open run untouched.
-  const sameWorkers = await edit(5, { name: 'Interim name' });
-  assert.equal(sameWorkers.body.run_updated, undefined);
-  assert.equal(
-    f.db
-      .prepare("SELECT count(*) FROM audit_events WHERE action='bulk_import.workers_updated'")
-      .pluck()
-      .get(),
-    0,
-  );
-
-  // Editing workers (plus every other field) updates ONLY workers on the open run.
-  const runBefore = JSON.parse(
-    f.db.prepare('SELECT config FROM bulk_import_runs WHERE id=?').pluck().get(openId) as string,
-  );
-  const updated = await edit(6, {
-    name: 'Next run name',
-    total: 10,
-    criteria: { ...input.criteria, city: 'Leeds' },
-    dna: { from_score: 70 },
-    afterwards: [1],
-    workers: [{ key: 'codex', limit: 2 }],
-  });
-  assert.equal(updated.body.run_updated, true);
-  assert.equal(updated.body.name, 'Next run name');
-  const runAfter = JSON.parse(
-    f.db.prepare('SELECT config FROM bulk_import_runs WHERE id=?').pluck().get(openId) as string,
-  );
-  assert.deepEqual(runAfter, { ...runBefore, workers: [{ key: 'codex', limit: 2 }] });
-  assert.deepEqual(endedRow(), endedBefore);
-  const workerAudits = f.db
-    .prepare("SELECT detail FROM audit_events WHERE action='bulk_import.workers_updated'")
-    .pluck()
-    .all() as string[];
-  assert.equal(workerAudits.length, 1);
-  assert.match(workerAudits[0], new RegExp('Run ' + openId + ' of import ' + id));
-
-  // The batch in progress still uses agy.
-  f.calls.length = 0;
-  await f.qualificationJobs.runNext(1);
-  assert.deepEqual(f.calls, ['agy']);
-  assert.deepEqual(batchWorkers(), [JSON.stringify([{ key: 'agy', limit: 1 }])]);
-
-  // Complete the first batch; the next batch picks up codex from the updated run config.
-  f.db.exec(
-    "UPDATE qualification_job_items SET status='DONE',decision='QUALIFIED'; UPDATE qualification_jobs SET status='DONE',done=500",
-  );
-  f.calls.length = 0;
+  seen(t, 'agy', 85);
+  f.file('one', files(6));
+  await f.run(await f.save({
+    total: 6, workers: [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }], keep_weekly: { percent: 20 },
+  }));
+  await f.tick(5);
+  await finish(f);
+  const [open] = await f.history();
+  assert.deepEqual(open.kept_back?.map((w) => w.key), ['agy']);
+  assert.deepEqual(new Set(f.calls), new Set(['codex']));
+  assert.equal(f.calls.length, 6);
   await f.tick();
-  assert.deepEqual(batchWorkers(), [
-    JSON.stringify([{ key: 'agy', limit: 1 }]),
-    JSON.stringify([{ key: 'codex', limit: 2 }]),
-  ]);
+  const [run] = await f.history();
+  assert.deepEqual([run.status, run.checked, run.failed], ['finished', 6, 0]);
+});
+
+test('without the option the same worker is used, also by an import saved before it', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 99);
+  f.file('one', files(2));
+  const id = await f.save({ total: 2, workers: [{ key: 'agy', limit: 1 }] });
+  assert.equal((await f.admin.get(path)).body[0].keep_weekly, null);
+  await f.run(id);
+  f.db.exec("UPDATE bulk_import_runs SET config=json_remove(config,'$.keep_weekly')");
+  await f.tick(5);
+  await finish(f);
+  assert.deepEqual(f.calls, ['agy', 'agy']);
+});
+
+test('when all are held the run waits, says why, and goes on after an edit or a new week', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 85);
+  f.file('one', files(3));
+  const id = await f.save({ total: 3, workers: null, keep_weekly: { percent: 20 } });
+  await f.run(id);
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  await f.tick();
+  const [waiting] = await f.history();
+  assert.match(waiting.reason!, /keeping the last 20% of its week/);
+  assert.deepEqual([waiting.status, waiting.failed, waiting.checked], ['checking', 0, 0]);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.db.prepare('SELECT DISTINCT attempts FROM qualification_job_items').pluck().all(), [0]);
+  // An old reading lets one company through, and what it reports counts again.
+  f.advance(3 * hour);
+  f.onCall(() => seen(t, 'agy', 86, now + 3 * hour));
   await f.qualificationJobs.drain(1);
-  assert.deepEqual(f.calls, ['codex']);
+  assert.equal(f.calls.length, 1);
+  f.onCall(undefined);
+  // A Manager turns it off while the run is open.
+  await f.edit(id, { keep_weekly: null });
+  await finish(f);
+  assert.equal(f.calls.length, 3);
   await f.tick();
-  const [finishedOpen] = await f.history();
-  assert.equal(finishedOpen.id, openId);
-  assert.equal(finishedOpen.status, 'finished');
-  assert.equal(finishedOpen.name, 'Metal firms');
-  assert.equal(finishedOpen.dna, undefined);
-  assert.equal(
-    f.db.prepare('SELECT count(*) FROM leads WHERE assigned_to IS NOT NULL').pluck().get(),
-    0,
-  );
+  const [run] = await f.history();
+  assert.deepEqual([run.status, run.checked, run.failed, run.kept_back], ['finished', 3, 0, undefined]);
+});
+
+test('for agy the kept part comes on top of the share the project leaves to other tools', async (t) => {
+  const f = await setup(t);
+  // The project leaves 30% to others, so 45% left is only 15% for IMT.
+  seen(t, 'agy', 55);
+  f.file('one', files(1));
+  await f.run(await f.save({ total: 1, workers: null, keep_weekly: { percent: 20 } }));
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  assert.deepEqual(f.calls, []);
+});
+
+test('after an edit the run still shows who holds up the batch in progress', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 85);
+  f.file('one', files(1));
+  const id = await f.save({ total: 1, workers: null, keep_weekly: { percent: 20 } });
+  await f.run(id);
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  await f.edit(id, { workers: [{ key: 'codex', limit: 1 }], keep_weekly: { percent: 20 } });
+  await f.tick();
+  const [run] = await f.history();
+  assert.deepEqual(run.kept_back?.map((w) => w.key), ['agy']);
+  assert.match(run.reason!, /keeping the last 20%/);
+});
+
+test('an edit gives an open run its workers and weekly setting, and nothing else', async (t) => {
+  const f = await setup(t);
+  f.file('one', files(1));
+  const id = await f.save({ total: 1 });
+  await f.run(id);
+  await f.edit(id, { total: 9, workers: [{ key: 'codex', limit: 1 }], keep_weekly: { percent: 30 } });
+  const config = JSON.parse(f.db.prepare('SELECT config FROM bulk_import_runs').pluck().get() as string);
+  assert.deepEqual([config.total, config.workers, config.keep_weekly],
+    [1, [{ key: 'codex', limit: 1 }], { percent: 30 }]);
 });

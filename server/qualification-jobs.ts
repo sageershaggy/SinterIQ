@@ -7,9 +7,10 @@ import {
 import { projectForWork } from './lead-query';
 import { canRunAgain } from './agy';
 import {
-  bridgeSlots, bulkSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots,
+  bridgeSlots, bulkSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeContainer, learnClaudeSlots, maxBridgeSlots, maxContainerSlots, weeklySeen,
 } from './bridge-slots';
 import { countResult, workerName } from './worker-controls';
+import { heldBack, noteWeekly, reservedWeek } from './weekly-keep';
 import {
   chooseForJob, dailyOrder, helperOf, keptForPeople, kindOf, look, poolOf, someoneCanWork, workerOf,
 } from './worker-pool';
@@ -310,11 +311,40 @@ export function createQualificationJobs(deps: {
       return key === 'serial' || (job.bulk_run_id ? key === 'agy' : dailyOrder().includes(key)) ? Infinity : 0;
     return workers.find((w) => w.key === key)?.limit ?? 0;
   };
-  const available = (job: JobRow, key: string) =>
+  /** How much of each worker's week this import leaves alone. Read again, because a Manager may change it. */
+  const keepWeekly = (job: JobRow) =>
+    job.bulk_run_id
+      ? (db.prepare("SELECT json_extract(config,'$.keep_weekly.percent') FROM bulk_import_runs WHERE project_id=? AND id=?")
+          .pluck().get(job.project_id, job.bulk_run_id) as number | null | undefined) ?? null
+      : null;
+  /** `own`: places on this worker the caller already counted for itself. */
+  const weekLeft = (job: JobRow, key: string, own: number) => {
+    noteWeekly(db, key, weeklySeen.get(key));
+    if (weeklySeen.get(key) === null) weeklySeen.delete(key);
+    const percent = keepWeekly(job);
+    if (percent === null) return true;
+    const hold = heldBack(db, key, percent, clock(), reservedWeek(db, job.project_id, key), true);
+    if (!hold) return true;
+    const helper = helperOf(key) ?? (key === ownComputer ? key : undefined);
+    return hold.probe && (helper ? claudeTaken.get(helper) ?? 0 : laneCount(key)) <= own;
+  };
+  const available = (job: JobRow, key: string, own = 0) =>
     selectedLimit(job, key) > 0 &&
-    (!job.bulk_run_id || !(JSON.parse(job.worker_retry)[key] > clock()));
+    (!job.bulk_run_id || (!(JSON.parse(job.worker_retry)[key] > clock()) && weekLeft(job, key, own)));
+  const weeklyAsked = new Map<string, number>();
+  /** A held worker gets no checks, so its reading is asked for here, at most once a minute. */
+  async function refreshWeekly(job: JobRow) {
+    if (keepWeekly(job) === null) return;
+    const keys = attached(job)?.map((w) => w.key as string) ?? ['agy'];
+    const due = keys.filter((key) => Date.now() - (weeklyAsked.get(key) ?? 0) >= SLOT_CHECK_MS);
+    for (const key of due) weeklyAsked.set(key, Date.now());
+    await Promise.all([
+      ...bridgeWorkers().flatMap((route) => (route && due.includes(bridgeKey(route)) ? [learnBridgeSlots(route)] : [])),
+      ...claudeContainers().flatMap((one) => (due.includes(workerName(one.key)) ? [learnClaudeContainer(one)] : [])),
+    ]);
+  }
   function coolingDown(job: JobRow) {
-    if (!job.bulk_run_id || job.worker_retry === '{}') return false;
+    if (!job.bulk_run_id || (job.worker_retry === '{}' && keepWeekly(job) === null)) return false;
     const keys = attached(job)?.map((w) => w.key) ?? ['agy'];
     return keys.length > 0 && keys.every((key) => !available(job, key));
   }
@@ -1106,7 +1136,7 @@ export function createQualificationJobs(deps: {
     if (!current || current.id !== job.id || held(current)) return;
     if (haltReason(current) || qualificationStopReason(db, job.project_id)) return;
     // A worker that is resting comes back to this job; one that was not chosen never joins it.
-    if (!available(current, key))
+    if (!available(current, key, worker === 'claude' ? 1 : 0))
       return current.bulk_run_id && selectedLimit(current, key) > 0 ? 'wait' : undefined;
     if (current.provider_reset_at && current.provider_reset_at > Date.now()) return 'wait';
     // The bridge's slots are shared by every project's job. Take the first free name.
@@ -1163,6 +1193,10 @@ export function createQualificationJobs(deps: {
     if (halt) {
       finish(job.id, 'STOPPED', halt);
       return 'finished';
+    }
+    if (!held(job)) {
+      await refreshWeekly(job);
+      if (!db.open) return 'finished';
     }
     if (
       held(job) ||
