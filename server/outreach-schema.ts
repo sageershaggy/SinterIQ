@@ -37,6 +37,7 @@ export function installOutreachSchema(db: DB) {
       message_id INTEGER, started_at INTEGER NOT NULL, error TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS deliveries_recipient ON email_deliveries(recipient,status);
+    CREATE INDEX IF NOT EXISTS deliveries_lead ON email_deliveries(project_id,lead_id);
     CREATE INDEX IF NOT EXISTS deliveries_message ON email_deliveries(message_id) WHERE message_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS sent_messages_recipient ON email_messages(lower(trim(to_email))) WHERE status='SENT';
     CREATE UNIQUE INDEX IF NOT EXISTS one_send_per_recipient

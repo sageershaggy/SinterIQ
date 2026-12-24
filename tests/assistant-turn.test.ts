@@ -1474,8 +1474,8 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
  UPDATE projects SET active_version=1,trained_revision=revision WHERE id=1;
  INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) VALUES(1,1,1,'{}','${at}','Manager');
  INSERT INTO qualification_runs(id,project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) VALUES(1,1,1,1,1,'{"decision":"QUALIFIED","score":80}','[]','test','test','${at}','Manager');
- UPDATE leads SET latest_run_id=1,status='QUALIFIED',qualified_revision=revision,training_version=1 WHERE project_id=1;
- INSERT INTO leads(id,project_id,name,name_key,assigned_to,created_at,updated_at) VALUES(3,1,'Not checked','no',2,'${at}','${at}');
+ UPDATE leads SET latest_run_id=1,status='QUALIFIED',qualified_revision=revision,training_version=1,created_via='manual' WHERE project_id=1;
+ INSERT INTO leads(id,project_id,name,name_key,assigned_to,created_via,created_at,updated_at) VALUES(3,1,'Not checked','no',2,'manual','${at}','${at}');
 `);
   const args = { campaign_id: 1, status: 'PAUSED' };
   assert.equal(await propose('campaign', args), null);

@@ -24,9 +24,11 @@ import {
   readSendingPolicy,
   sentToday,
 } from './sending-policy';
+import { emailDomain } from '../shared/contact-check';
 import { HttpError } from './validation';
 import { notifyLead } from './workspace';
 import { primaryMailTo, recordBounce } from './bounces';
+import { noMailMessage, type MailDomainCheck } from './mail-domain';
 
 /** A stored file going out with a message; a cid makes it an inline image. */
 export interface OutgoingFile {
@@ -417,6 +419,7 @@ export function createOutreach(
   publicOrigin: string,
   clock: () => number = Date.now,
   imageSnapshot?: (projectId:number,leadId:number)=>string,
+  mailDomain: MailDomainCheck = async () => 'unknown',
 ) {
   function recover(time = clock()) {
     // An archive stops dispatch, but a crashed worker still holds workspace-wide
@@ -612,6 +615,21 @@ export function createOutreach(
     let mailboxRevision: number;
     let mailboxOwner: number | null;
     let mailboxBrandId: number | undefined;
+    // 1 or 0: whether the address is saved on the company. Undefined once the company is gone.
+    const addressSaved = db
+      .prepare(
+        `SELECT lower(trim(l.contact_email))=@recipient OR lower(trim(l.company_email))=@recipient
+          OR EXISTS (SELECT 1 FROM lead_contacts c WHERE c.project_id=l.project_id AND c.lead_id=l.id
+            AND lower(trim(c.email))=@recipient)
+        FROM leads l WHERE l.project_id=@project AND l.id=@lead`,
+      )
+      .pluck();
+    const saved = () =>
+      addressSaved.get({ recipient, project: options.projectId, lead: options.leadId }) as
+        number | undefined;
+    const savedBefore = saved();
+    // Asked before anything is reserved, so a refusal costs no send, brand or delivery key.
+    const domain = await mailDomain(emailDomain(recipient));
     try {
       const reservation = db.transaction(() => {
         if (db.prepare('SELECT 1 FROM email_deliveries WHERE delivery_key=?').get(key))
@@ -620,6 +638,8 @@ export function createOutreach(
             'This message already has a delivery attempt. Check its history.',
           );
         const mailboxRow = verifyDelivery();
+        // Not a bounce and not a suppression: DNS can be repaired, and the next try asks again.
+        if (domain === 'none') throw new HttpError(409, noMailMessage(recipient));
         // Determine the format before this reservation counts as a delivery.
         const rules = isFirstEmail(db, options.projectId, options.leadId)
           ? firstEmailRules(db, options.projectId)
@@ -712,8 +732,12 @@ export function createOutreach(
         'UPDATE email_messages SET internet_message_id=? WHERE project_id=? AND lead_id=? AND id=?',
       ).run(internetMessageId, options.projectId, options.leadId, pendingMessageId);
     } catch (error) {
-      // Idempotency conflicts should not duplicate history.
-      if (!db.prepare('SELECT 1 FROM email_deliveries WHERE delivery_key=?').get(key))
+      // Idempotency conflicts should not duplicate history, and an address erased during the
+      // domain check must not be written back.
+      if (
+        saved() === savedBefore &&
+        !db.prepare('SELECT 1 FROM email_deliveries WHERE delivery_key=?').get(key)
+      )
         log('FAILED', error instanceof HttpError ? error.message : 'Delivery blocked.');
       throw error;
     }

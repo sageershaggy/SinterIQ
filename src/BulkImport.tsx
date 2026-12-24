@@ -82,6 +82,10 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
 }
 
 // Polls can replace the lists but never the open draft or its edit revision.
+/** Saving starts a non-stop import only when it is new or was on another schedule. */
+const startsNonstop = (config: BulkConfig, saved?: Saved | null) =>
+  config.schedule.kind === 'nonstop' && saved?.schedule.kind !== 'nonstop';
+
 export function bulkRequests(ui: {
   show: (board: Board) => void;
   loadError: (text: string) => void;
@@ -210,6 +214,7 @@ export function bulkRequests(ui: {
             return;
           }
         }
+        if (startsNonstop(config, saved)) result = 'Import saved and queued.';
         if (!signal.aborted) ui.edit(null);
       } else if (command.kind === 'delete') {
         await api(root + '/' + command.item.id, {
@@ -784,7 +789,8 @@ function When({ config, patch, zone }: Step & { zone: string }) {
   const s = config.schedule;
   const stop_time = s.stop_time;
   function choose(kind: string) {
-    const time = s.kind === 'now' ? '09:00' : s.time;
+    const time = 'time' in s ? s.time : '09:00';
+    if (kind === 'nonstop') patch({ schedule: { kind, stop_time: null } });
     if (kind === 'now') patch({ schedule: { kind, stop_time } });
     if (kind === 'once') patch({ schedule: { kind, date: '', time, stop_time } });
     if (kind === 'weekdays') patch({ schedule: { kind, days: [], time, stop_time } });
@@ -801,6 +807,7 @@ function When({ config, patch, zone }: Step & { zone: string }) {
               <option value="now">Now</option>
               <option value="once">Once</option>
               <option value="weekdays">On chosen weekdays</option>
+              <option value="nonstop">Non-stop, one run after another</option>
             </select>
           </label>
         </ActionWithTip>
@@ -817,7 +824,7 @@ function When({ config, patch, zone }: Step & { zone: string }) {
             </label>
           </ActionWithTip>
         )}
-        {s.kind !== 'now' && (
+        {'time' in s && (
           <ActionWithTip id="bulk.time">
             <label>
               Start time
@@ -830,16 +837,18 @@ function When({ config, patch, zone }: Step & { zone: string }) {
             </label>
           </ActionWithTip>
         )}
-        <ActionWithTip id="bulk.stop_time">
-          <label>
-            Stop time (optional)
-            <input
-              type="time"
-              value={s.stop_time ?? ''}
-              onChange={(e) => patch({ schedule: { ...s, stop_time: e.target.value || null } })}
-            />
-          </label>
-        </ActionWithTip>
+        {s.kind !== 'nonstop' && (
+          <ActionWithTip id="bulk.stop_time">
+            <label>
+              Stop time (optional)
+              <input
+                type="time"
+                value={s.stop_time ?? ''}
+                onChange={(e) => patch({ schedule: { ...s, stop_time: e.target.value || null } })}
+              />
+            </label>
+          </ActionWithTip>
+        )}
       </div>
       {s.kind === 'weekdays' && (
         <fieldset>
@@ -859,6 +868,9 @@ function When({ config, patch, zone }: Step & { zone: string }) {
             ))}
           </div>
         </fieldset>
+      )}
+      {s.kind === 'nonstop' && (
+        <p>The next run starts when one ends. Stop the current run to end the cycle.</p>
       )}
       {stop_time && <p>Companies not checked by then wait for the next run.</p>}
     </>
@@ -1061,7 +1073,7 @@ export function ImportForm({
     (config.afterwards !== 'unassigned' && !config.afterwards.length
       ? 'Choose someone to share the companies with.'
       : '');
-  const now = config.schedule.kind === 'now';
+  const now = config.schedule.kind === 'now' || startsNonstop(config, saved);
   const valid = result?.data && !issue && bulkConfig.safeParse(config).success;
   return (
     <form
@@ -1309,6 +1321,8 @@ export function ImportLists({
   const current = runs.filter((r) => r.finished_at === null && r.status !== 'queued');
   const queued = runs.filter((r) => r.status === 'queued').reverse();
   const history = runs.filter((r) => r.finished_at !== null);
+  const running = (item: Saved) =>
+    runs.some((r) => r.import_id === item.id && r.finished_at === null);
   const row = (run: BulkRun) => (
     <RunRow key={run.id} run={run} project={project(run.project_id)} stamp={stamp} {...controls} />
   );
@@ -1356,7 +1370,13 @@ export function ImportLists({
                 {project(item.project_id)}
               </p>
               <p>
-                {item.next_at === null
+                {item.schedule.kind === 'nonstop'
+                  ? running(item)
+                    ? 'Non-stop, one run after another'
+                    : item.next_at !== null
+                    ? 'Non-stop, next run ' + stamp(item.next_at)
+                    : 'Non-stop, now stopped. Choose Run now to start it again'
+                  : item.next_at === null
                   ? 'Runs when you start it'
                   : 'Next start ' + stamp(item.next_at)}
               </p>
@@ -1366,7 +1386,7 @@ export function ImportLists({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={busy || !ready}
+                  disabled={busy || !ready || (item.schedule.kind === 'nonstop' && running(item))}
                   onClick={() => change({ kind: 'run', item })}
                 >
                   Run now
@@ -1434,7 +1454,7 @@ export function ConfirmImport({
     >
       <p>
         {stop
-          ? 'Only this run stops. Imported companies, completed checks, the saved import and its schedule stay in IMT.'
+          ? 'Only this run stops. A non-stop import also stops repeating until you choose Run now. Imported companies, completed checks, the saved import and its schedule stay in IMT.'
           : 'This removes the saved import and its schedule. Imported companies, checks and run history stay in IMT.'}
       </p>
       {error && <Alert>{error}</Alert>}

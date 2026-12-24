@@ -101,6 +101,30 @@ export interface BounceNotice {
   created_at: string;
 }
 
+/** Another saved address to suggest after a bounce. Null contact_id: the company's own record. */
+export interface NextAddress {
+  email: string;
+  contact_id: number | null;
+  name: string;
+  source_label: string;
+  /** With a null contact_id: the sequences as they apply to this address. */
+  campaigns?: CampaignOption[];
+}
+
+/**
+ * The bounce the composer explains: the chosen recipient's, or when nobody could be chosen, the
+ * main contact's or else the first saved one, so an empty To says what happened to it.
+ */
+export function bounceToShow(
+  offer: { to: string; bounced?: BounceNotice | null; bounces?: BounceNotice[] } | null,
+  recipients: string[],
+  reply: boolean,
+): BounceNotice | null {
+  const chosen = offer?.bounces?.find((bounce) => recipients.includes(bounce.recipient));
+  if (chosen || !offer || reply || offer.to || recipients.some(Boolean)) return chosen ?? null;
+  return offer.bounced ?? offer.bounces?.[0] ?? null;
+}
+
 /**
  * The sequences as they apply to the person the email is for. The offer judges the primary
  * contact; a picked contact is judged separately, and stays blocked until that answer arrives.

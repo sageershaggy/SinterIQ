@@ -30,6 +30,7 @@ export function FirstEmailChecklist({
   const attachProblem = problems.find((p) => p.code === 'ATTACHMENT');
   const linkProblem = problems.find((p) => p.code === 'LINKS');
   const lengthProblem = problems.find((p) => p.code === 'TOO_LONG');
+  const domainProblem = problems.find((p) => p.code === 'MAIL_DOMAIN');
   const placeholderProblem = problems.find((p) => p.code === 'PLACEHOLDER');
 
   const plainMessages = [plainProblem?.message, attachProblem?.message].filter(Boolean).join(' ');
@@ -40,6 +41,16 @@ export function FirstEmailChecklist({
       : undefined);
 
   const rows: CheckRow[] = [
+    ...(domainProblem
+      ? [
+          {
+            key: 'mail-domain',
+            label: 'Recipient address',
+            state: domainProblem.severity,
+            message: domainProblem.message,
+          },
+        ]
+      : []),
     ...(firstEmail
       ? [
           {

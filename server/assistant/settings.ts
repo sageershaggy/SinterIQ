@@ -1,4 +1,4 @@
-import { fallbackOrder } from '../worker-controls';
+import { fallbackOrder, workerPaused } from '../worker-controls';
 import { agyBridge, aiSuspended, codexBridge, isInHouse, type BridgeRoute } from '../funding';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -86,7 +86,8 @@ export function testedEngines(): Array<{ engine: LiveEngine; model: string; rout
       .map((entry) => enginePattern.exec(entry))
       .find((match) => match?.[1] === engine && Number(match[3]) === testVersion)?.[2];
   const agy = passed('agy');
-  const codex = !agy || fallbackOrder().includes('codex') ? passed('codex') : undefined;
+  const backup = fallbackOrder().includes('codex') && !workerPaused('codex');
+  const codex = !agy || backup ? passed('codex') : undefined;
   return (
     [
       ['agy', agy, agyBridge()],

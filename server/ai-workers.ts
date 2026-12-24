@@ -16,7 +16,7 @@ import {
   containerUrl, extraBridges, extraNumbers, extraUrl, maxAddedWorkers, maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
 } from './funding';
 import { HttpError } from './validation';
-import { atLimit, look, startAfresh } from './worker-pool';
+import { atLimit, look, startAfresh, workerRoute } from './worker-pool';
 import {
   allPaused, dropFallback, fallbackOrder, fallbackRevision, forgetWorker, installWorkerDays, loadWorkerControls, pauseAll, removingWorkers,
   setFallbacks, setWorkerControl, workerControl, workerDay, workerLimit, workerName, workerPaused,
@@ -317,6 +317,9 @@ export function installAiWorkers(
     if (new Set(keys).size !== keys.length) throw new HttpError(400, 'Choose each worker only once.');
     const chosen = keys.map((key) => list.find((worker) => worker.key === key && canFallBack(worker)));
     if (!chosen.every((worker) => !!worker && !workerControl(worker.key).removing))
+      throw new HttpError(400, 'Choose a worker that is still on this page and is not the first agy.');
+    // A container may have been deleted while the workers were asked.
+    if (!keys.every((key) => workerRoute(key)))
       throw new HttpError(400, 'Choose a worker that is still on this page and is not the first agy.');
     setFallbacks(db, keys);
     note(req, 'fallbacks', keys.length

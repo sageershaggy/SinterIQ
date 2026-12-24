@@ -10,10 +10,12 @@ import {
 import { calendarDayInWorkingHours } from '../../shared/sales';
 import type { Lead, Project, User } from '../../shared/types';
 import { countCallbacks } from '../calls';
+import { notForSales } from '../contact-owner';
 import { readContactPlan } from '../contact-rhythm';
 import type { DB } from '../database';
 import { isFirstEmail } from '../first-email-guards';
 import { assertCanContact, assertOutreachAllowed, recipientKey } from '../outreach';
+import { outreachAddresses } from '../outreach-address';
 
 // The same suppression and three-email checks a send runs: no outreach for a recipient who
 // opted out, bounced or has reached the limit (or whose address is not valid).
@@ -25,7 +27,8 @@ function canEmail(db: DB, projectId: number, lead: Lead, enrollmentId?: number |
           .prepare('SELECT recipient FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND id=?')
           .pluck()
           .get(projectId, lead.id, enrollmentId)
-      : lead.contact_email;
+      : // Without a default recipient the composer still opens, and says why To is empty.
+        outreachAddresses(db, lead).usable.find((item) => !notForSales.test(item.email))?.email;
     if (typeof address !== 'string') return false;
     assertCanContact(db, recipientKey(address));
     return true;
@@ -351,7 +354,6 @@ export function recordRules(
         );
       else if (
         mine &&
-        lead.contact_email &&
         lead.outreach_status === 'NOT_CONTACTED' &&
         isFirstEmail(db, pid, companyId) &&
         canEmail(db, pid, lead)

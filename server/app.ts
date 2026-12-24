@@ -68,6 +68,7 @@ import { escalateOverdueInquiries, installInboundEscalation } from './inbound-es
 import { openCheckCounts, shareEvenly } from './assign-even';
 import { competitorOnly, potentialPartnerSql } from './potential-partners';
 import { createOutreach, installUnsubscribe } from './outreach';
+import { cachedMailDomain, type MailDomainCheck } from './mail-domain';
 import { isFirstEmail } from './first-email-guards';
 import { installOpenTracking } from './funnel-opens';
 import { installLinkTracking } from './email-tracking';
@@ -104,7 +105,7 @@ import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
-import { keepsMainContact, saveNamedPerson, saveSiteCompanyEmail } from './contact-owner';
+import { keepsMainContact, saveNamedPerson, saveSiteCompanyEmail, withoutContact } from './contact-owner';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
 import { installPublicVideos } from './intro-video-share';
@@ -483,6 +484,8 @@ export function createApp(options: {
   integrationRequest?: IntegrationRequest;
   /** Reads a company's own website for its video (tests pass a stub). */
   brandRequest?: BrandRequest;
+  /** Whether a recipient's domain accepts mail (tests pass a stub, never real DNS). */
+  mailDomain?: MailDomainCheck;
   /** Asks an AI provider which models a key may use (tests pass a stub). */
   listModels?: ListModels;
   /** False leaves qualification jobs to the caller, which steps them (tests). */
@@ -525,10 +528,23 @@ export function createApp(options: {
   if (process.env.INNOVISTA_TRUST_PROXY === '1') app.set('trust proxy', 1);
   const origin = options.origin ? new URL(options.origin).origin : '';
   const clock = options.clock ?? Date.now;
-  const outreach = createOutreach(db, deliver, origin, clock, (projectId, leadId) => {
-    const project = getProject(db, projectId);
-    return JSON.stringify(imageFacts(db, project, getLead(db, project, leadId)));
-  });
+  // A caller that supplies its own transport (tests, QA) sends no real mail, so DNS is asked only
+  // when it supplies a resolver too.
+  const mailDomain = cachedMailDomain(
+    options.mailDomain ?? (options.sendMail ? async () => 'unknown' : undefined),
+    clock,
+  );
+  const outreach = createOutreach(
+    db,
+    deliver,
+    origin,
+    clock,
+    (projectId, leadId) => {
+      const project = getProject(db, projectId);
+      return JSON.stringify(imageFacts(db, project, getLead(db, project, leadId)));
+    },
+    mailDomain,
+  );
   const funnels = createFunnels({
     db,
     secrets,
@@ -1098,6 +1114,7 @@ export function createApp(options: {
     clock,
     videoAudit: createVideoAudit(db),
     brandRequest: options.brandRequest,
+    mailDomain,
   });
   installTemplateLibrary(app, { db, getProject, getLead });
   const sendLater = createSendLater({ db, secrets, getProject, getLead, outreach, funnels, clock });
@@ -3315,6 +3332,10 @@ export function createApp(options: {
           actor,
         });
         qualified.conflicts = found.conflicts;
+        // Once a person's details were erased, a check does not bring a name back, in the lead or
+        // in the saved result.
+        if (db.prepare('SELECT contacts_erased_at FROM leads WHERE id=? AND project_id=?').pluck().get(lead.id, project.id))
+          qualified.outreach = withoutContact(qualified.outreach);
         const id = Number(
           db
             .prepare(
@@ -4154,11 +4175,12 @@ export function createApp(options: {
     const stamp = now();
     db.transaction(() => {
       // The displayed lead may already have a locked contact.
-      const erasedEmail = db
-        .prepare('SELECT contact_email FROM leads WHERE project_id=? AND id=?')
-        .pluck()
-        .get(project.id, lead.id) as string;
+      const { contact_email: erasedEmail, company_email: erasedCompany } = db
+        .prepare('SELECT contact_email,company_email FROM leads WHERE project_id=? AND id=?')
+        .get(project.id, lead.id) as { contact_email: string; company_email: string };
       eraseScheduledContact(db, project.id, lead.id, erasedEmail);
+      // The company's own address is cleared below too, so nothing may stay queued for it.
+      if (erasedCompany.trim()) eraseScheduledContact(db, project.id, lead.id, erasedCompany);
       // The same person may also be in the contact list.
       const listed = db
         .prepare(
@@ -4167,7 +4189,6 @@ export function createApp(options: {
         .pluck()
         .all(project.id, lead.id, erasedEmail) as number[];
       for (const id of listed) db.prepare('DELETE FROM lead_contacts WHERE id=?').run(id);
-      if (listed.length) stopContactSequences(db, project.id, lead.id, listed);
       db.prepare('DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=?').run(
         project.id,
         lead.id,
@@ -4177,6 +4198,7 @@ export function createApp(options: {
           company_email='',company_phone='',company_linkedin='',address='',contact_status='',
           contacts_erased_at=?,revision=revision+1,updated_at=? WHERE id=? AND project_id=?`,
       ).run(stamp, stamp, lead.id, project.id);
+      stopContactSequences(db, project.id, lead.id, listed, [erasedEmail, erasedCompany]);
       eraseInspection(db, project.id);
       // The stored citation usually contains the personal detail itself, so removing the
       // contact removes its provenance rows too rather than leaving the quote behind.

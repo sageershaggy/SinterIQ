@@ -6,6 +6,7 @@ import { contactDeliverySlot } from './contact-mail';
 import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import { projectConfig } from './ai-task-config';
 import { providerKit, screenDraftInput } from './email-projection';
+import { addressedToTarget, outreachAddresses, targetContactId } from './outreach-address';
 import { approvedTemplate } from './template-access';
 import type { Express, Response } from 'express';
 import { redactResult } from './assistant/redact';
@@ -143,39 +144,48 @@ class SequenceStop extends HttpError {
     super(409, message);
   }
 }
+/** No email was sent, or tried, to the address on this enrollment. */
+const unlogged = `NOT EXISTS (SELECT 1 FROM email_messages m WHERE m.project_id=funnel_enrollments.project_id
+  AND m.lead_id=funnel_enrollments.lead_id AND lower(trim(m.to_email))=funnel_enrollments.recipient)`;
 /**
  * Erasing a person stops whatever was still due to reach them, inside the caller's transaction.
  * Their enrollments stay as outreach history, but the address on one is removed unless the
  * email log already holds it for this lead (a message went, or was attempted, to it): erasure
- * never leaves more of them behind than that log keeps.
+ * never leaves more of them behind than that log keeps. `addresses` were cleared from the
+ * company's own record, whose sequences name no contact.
  */
 export function stopContactSequences(
   db: DB,
   projectId: number,
   leadId: number,
   contactIds: number[],
+  addresses: string[] = [],
 ) {
+  const theirs = `project_id=@projectId AND lead_id=@leadId AND (contact_id=@contactId OR (
+    contact_id IS NULL AND recipient=@address AND NOT EXISTS (SELECT 1 FROM leads l
+      WHERE l.project_id=@projectId AND l.id=@leadId
+        AND @address IN (lower(trim(l.contact_email)),lower(trim(l.company_email))))))`;
   const stop = db.prepare(
-    `UPDATE funnel_enrollments SET status='STOPPED',stop_cause='CONTACT_ERASED',reason=?,updated_at=?
-    WHERE project_id=? AND lead_id=? AND contact_id=? AND status IN ('QUEUED','BLOCKED')`,
+    `UPDATE funnel_enrollments SET status='STOPPED',stop_cause='CONTACT_ERASED',reason=@reason,updated_at=@at
+    WHERE ${theirs} AND status IN ('QUEUED','BLOCKED')`,
   );
   // A sequence mid-send keeps its address: its delivery is being logged under it right now,
   // and the check just before the message leaves finds the person gone and stops it.
   const redact = db.prepare(
     `UPDATE funnel_enrollments SET recipient='erased contact ' || id
-    WHERE project_id=? AND lead_id=? AND contact_id=? AND status<>'SENDING'
-      AND NOT EXISTS (SELECT 1 FROM email_messages m WHERE m.project_id=funnel_enrollments.project_id
-        AND m.lead_id=funnel_enrollments.lead_id AND lower(trim(m.to_email))=funnel_enrollments.recipient)`,
+    WHERE ${theirs} AND status<>'SENDING' AND ${unlogged}`,
   );
-  for (const contactId of contactIds) {
-    stop.run(
-      'The person was erased from this lead, so the rest of this sequence will not be sent.',
-      now(),
-      projectId,
-      leadId,
-      contactId,
-    );
-    redact.run(projectId, leadId, contactId);
+  for (const [contactId, address] of [
+    ...contactIds.map((id) => [id, null] as const),
+    ...addresses.filter((email) => email.trim()).map((email) => [null, email.trim().toLowerCase()] as const),
+  ]) {
+    const person = { projectId, leadId, contactId, address };
+    stop.run({
+      ...person,
+      reason: 'The person was erased from this lead, so the rest of this sequence will not be sent.',
+      at: now(),
+    });
+    redact.run(person);
   }
 }
 
@@ -767,6 +777,33 @@ export function createFunnels(options: {
       throw new HttpError(409, 'This company has a response or stop recorded.');
     return lead;
   }
+  /**
+   * The company's own address as a sequence recipient, greeted as its team. Null when `to` is the
+   * main contact's address or neither.
+   */
+  function companyRecipient(projectId: number, leadId: number, to: string): Lead | null {
+    const lead = db
+      .prepare('SELECT * FROM leads WHERE project_id=? AND id=?')
+      .get(projectId, leadId) as Lead | undefined;
+    const address = to.trim().toLowerCase();
+    if (
+      !lead ||
+      !address ||
+      address !== lead.company_email?.trim().toLowerCase() ||
+      address === lead.contact_email?.trim().toLowerCase()
+    )
+      return null;
+    return addressedToTarget(lead, { email: lead.company_email.trim(), name: '', role: '' });
+  }
+  /** The lead as `to` receives it, held to the same rules. Without the company's address: the main contact. */
+  function primaryLead(project: Project, leadId: number, to = ''): Lead {
+    const company = companyRecipient(project.id, leadId, to);
+    // BOUNCED is about the main contact's address, not the company's.
+    const lead = eligible(project, leadId, { allowBounced: !!company });
+    return company
+      ? addressedToTarget(lead, { email: company.contact_email, name: '', role: '' })
+      : lead;
+  }
   /** Checks that every file a step names still belongs to the project and fits one message. */
   function assertStepFiles(projectId: number, steps: FunnelStep[]) {
     steps.forEach((step, index) => {
@@ -1193,6 +1230,7 @@ export function createFunnels(options: {
     funnel: Funnel,
     contactId?: number,
     scheduledId = 0,
+    to = '',
   ) {
     try {
       if (contactId !== undefined) {
@@ -1204,16 +1242,16 @@ export function createFunnels(options: {
         }
         return '';
       }
-      const lead = eligible(project, leadId);
+      const lead = primaryLead(project, leadId, to);
       if (!lead.contact_email) return 'Add a contact email to this lead first.';
       const recipient = recipientKey(lead.contact_email);
       assertCanContact(db, recipient);
       // The primary contact joins a campaign once per lead; a contact already enrolled with the
-      // same address counts too.
+      // same address, or chosen as the company's default, counts too.
       if (
         db
           .prepare(
-            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR recipient=?)',
+            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR as_default=1 OR recipient=?)',
           )
           .get(project.id, funnel.id, lead.id, recipient)
       )
@@ -1223,7 +1261,7 @@ export function createFunnels(options: {
       if (
         db
           .prepare(
-            "SELECT 1 FROM funnel_enrollments WHERE ((lead_id=? AND contact_id IS NULL) OR recipient=?) AND status IN ('QUEUED','SENDING')",
+            "SELECT 1 FROM funnel_enrollments WHERE ((lead_id=? AND (contact_id IS NULL OR as_default=1)) OR recipient=?) AND status IN ('QUEUED','SENDING')",
           )
           .get(lead.id, recipient)
       )
@@ -1235,7 +1273,12 @@ export function createFunnels(options: {
     }
   }
   /** The project's campaigns as the composer offers them, and which one to pre-select. */
-  function campaignOptions(project: Project, lead: Lead & { stale?: boolean }) {
+  function campaignOptions(
+    project: Project,
+    lead: Lead & { stale?: boolean },
+    to = '',
+    contactId?: number,
+  ) {
     const campaigns: CampaignOption[] = (
       db
         .prepare(selectFunnel + ' WHERE f.project_id=? ORDER BY f.id DESC')
@@ -1259,7 +1302,7 @@ export function createFunnels(options: {
           send_time: step.send_time || '',
           attachment_ids: step.attachment_ids || [],
         })),
-        blocked: blockedReason(project, lead.id, funnel),
+        blocked: blockedReason(project, lead.id, funnel, contactId, 0, to),
       }));
     return { campaigns, suggested: suggestCampaign(lead, campaigns) };
   }
@@ -1286,9 +1329,9 @@ export function createFunnels(options: {
     if (contactId !== null) {
       lead = contactCanJoin(project, leadId, funnel, contactId, scheduledId).person;
     } else {
-      const reason = blockedReason(project, leadId, funnel, undefined, scheduledId);
+      const reason = blockedReason(project, leadId, funnel, undefined, scheduledId, to);
       if (reason) throw new HttpError(409, reason);
-      lead = eligible(project, leadId);
+      lead = primaryLead(project, leadId, to);
     }
     const recipient = recipientKey(lead.contact_email);
     if (recipientKey(to) !== recipient)
@@ -2133,8 +2176,29 @@ export function createFunnels(options: {
       res.status(201).json(enrollPrimary(p, f, input.lead_ids, req.user));
     });
 
+    /** The lead as its best saved address receives it, or why a person has to choose. */
+    function defaultPerson(p: Project, leadId: number) {
+      const saved = db
+        .prepare('SELECT * FROM leads WHERE project_id=? AND id=?')
+        .get(p.id, leadId) as Lead | undefined;
+      if (!saved) throw new HttpError(404, 'Lead not found in this project.');
+      const { target, reason } = outreachAddresses(db, saved);
+      if (!target) return { person: null, contactId: null, reason };
+      const main = target.email.toLowerCase() === saved.contact_email?.trim().toLowerCase();
+      const lead = eligible(p, leadId, { allowBounced: !main });
+      return {
+        person: addressedToTarget(lead, target),
+        contactId: targetContactId(saved, target),
+        reason,
+      };
+    }
     function checkPrimary(p: Project, f: Funnel, leadId: number, user: User, pending?: Set<string>) {
-      const lead = eligible(p, leadId);
+      const { person, contactId, reason } = defaultPerson(p, leadId);
+      if (!person) {
+        const name = eligible(p, leadId, { allowBounced: true }).name;
+        throw new HttpError(409, name + ': ' + reason);
+      }
+      const lead = person;
       const { config } = tryPickMailboxForPreview(db, secrets, {
         projectId: p.id,
         brandId: leadEffectiveBrandId(db, lead),
@@ -2144,13 +2208,18 @@ export function createFunnels(options: {
         nowMs: clock(),
       });
       // The primary contact joins a campaign once per lead; a researched contact already
-      // enrolled at the same address counts as that too.
+      // enrolled at the same address counts as that too. Any other default address counts as the
+      // company: a better one found later must not start it a second time.
+      const elsewhere = Number(
+        eligible(p, leadId, { allowBounced: true }).contact_email?.trim().toLowerCase() !==
+          lead.contact_email.trim().toLowerCase(),
+      );
       if (
         db
           .prepare(
-            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR recipient=lower(trim(?)))',
+            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR as_default=1 OR recipient=lower(trim(?)) OR ?)',
           )
-          .get(p.id, f.id, lead.id, lead.contact_email)
+          .get(p.id, f.id, lead.id, lead.contact_email, elsewhere)
       ) {
         return null;
       }
@@ -2162,19 +2231,22 @@ export function createFunnels(options: {
       if (
         db
           .prepare(
-            "SELECT 1 FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND contact_id IS NULL AND status IN ('QUEUED','SENDING')",
+            "SELECT 1 FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND (contact_id IS NULL OR as_default=1 OR ?) AND status IN ('QUEUED','SENDING')",
           )
-          .get(p.id, lead.id)
+          .get(p.id, lead.id, elsewhere)
       )
         throw new HttpError(
           409,
           'This company already has an active sequence for this recipient.',
         );
       const stepRecipients = new Set([recipient]);
-      for (const step of f.steps) {
+      for (const [index, step] of f.steps.entries()) {
         if (isNonEmailStep(step)) continue;
         approvedTemplate(db, p.id, user, step);
         const built = compose(step, lead, config, config.from_name || user.name, 'check');
+        // A saved contact's sequence only ever mails that contact.
+        if (contactId !== null)
+          assertContactStep(index, stepRecipient(built, lead.contact_email), recipient);
         stepRecipients.add(stepRecipient(built, lead.contact_email));
         if (stepHasVariantB(step)) {
           compose(
@@ -2203,7 +2275,7 @@ export function createFunnels(options: {
           );
       }
       for (const stepTo of stepRecipients) pending?.add(stepTo);
-      return { lead, recipient };
+      return { lead, recipient, contactId };
     }
 
     function previewEnrollment(p: Project, f: Funnel, leadId: number, user: User, pending: Set<string>) {
@@ -2221,16 +2293,17 @@ export function createFunnels(options: {
             skipped++;
             continue;
           }
-          const { lead, recipient } = checked;
+          const { lead, recipient, contactId } = checked;
           const variant = nextVariant(p.id, f);
           db.prepare(
             `INSERT INTO funnel_enrollments
-            (project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,variant,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+            (project_id,funnel_id,lead_id,contact_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,variant,created_at,updated_at,as_default)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
           ).run(
             p.id,
             f.id,
             lead.id,
+            contactId,
             recipient,
             lead.revision,
             p.active_version,
@@ -2281,7 +2354,7 @@ export function createFunnels(options: {
         throw new HttpError(400, 'This step is not an email. There is nothing to preview.');
       const lead = input.contact_id
         ? contactTarget(p, input.lead_id, input.contact_id).person
-        : eligible(p, input.lead_id);
+        : (defaultPerson(p, input.lead_id).person ?? eligible(p, input.lead_id));
       const { config } = tryPickMailboxForPreview(db, secrets, {
         projectId: p.id,
         brandId: leadEffectiveBrandId(db, lead),
@@ -2383,11 +2456,27 @@ export function createFunnels(options: {
         .get(p.id, job.id)
     )
       throw new SequenceStop('REPLIED', 'A reply was received before this conditional step.');
+    if (
+      job.contact_id === null &&
+      db
+        .prepare(
+          `SELECT 1 FROM funnel_enrollments e JOIN leads l ON l.project_id=e.project_id AND l.id=e.lead_id
+          WHERE e.project_id=? AND e.id=? AND l.contacts_erased_at>=e.created_at
+            AND e.recipient NOT IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))`,
+        )
+        .get(p.id, job.id)
+    )
+      throw new SequenceStop(
+        'CONTACT_ERASED',
+        'The address this sequence was for was erased from the lead, so it stopped. It is never sent to anyone else instead.',
+      );
     // With stop-on-reply turned off, a reply keeps the sequence going. Every other
     // recorded response, an opt-out or a bounce still stops it.
+    const company =
+      job.contact_id === null ? companyRecipient(p.id, job.lead_id, job.recipient) : null;
     const lead = eligible(p, job.lead_id, {
       allowReplied: !f.stop_on_reply,
-      allowBounced: job.contact_id !== null,
+      allowBounced: job.contact_id !== null || !!company,
     });
     const changed = () =>
       new HttpError(
@@ -2412,6 +2501,12 @@ export function createFunnels(options: {
         );
       return { account, f, lead: addressedTo(lead, contact) };
     }
+    if (company)
+      return {
+        account,
+        f,
+        lead: addressedToTarget(lead, { email: company.contact_email, name: '', role: '' }),
+      };
     if (recipientKey(lead.contact_email) !== job.recipient) throw changed();
     return { account, f, lead };
   }
@@ -2845,10 +2940,19 @@ export function createFunnels(options: {
           return;
         }
         if (error instanceof SequenceStop) {
+          // The erasure left the address alone while this message was being sent.
           db.prepare(
-            `UPDATE funnel_enrollments SET status='STOPPED',stop_cause=?,reason=?,updated_at=?
-            WHERE id=? AND project_id=? AND status='SENDING'`,
-          ).run(error.stopCause, error.message, now(), job.id, job.project_id);
+            `UPDATE funnel_enrollments SET status='STOPPED',stop_cause=@cause,reason=@reason,updated_at=@at,
+              recipient=CASE WHEN @cause='CONTACT_ERASED' AND ${unlogged}
+                THEN 'erased contact ' || id ELSE recipient END
+            WHERE id=@id AND project_id=@project AND status='SENDING'`,
+          ).run({
+            cause: error.stopCause,
+            reason: error.message,
+            at: now(),
+            id: job.id,
+            project: job.project_id,
+          });
           return;
         }
         const blocked = db.prepare(

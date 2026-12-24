@@ -92,10 +92,10 @@ export const keptForPeople = (db: DB, key: string) =>
 export const hold = (db: DB, key: string) => void add(poolOf(db).used, key, 1);
 export const letGo = (db: DB, key: string) => void add(poolOf(db).used, key, -1);
 
-export const resting = (db: DB, key: string) => {
-  const until = poolOf(db).rest.get(key)?.until ?? 0;
-  return until > Date.now();
-};
+/** How long this worker is still left alone. */
+export const restLeft = (db: DB, key: string) =>
+  Math.max((poolOf(db).rest.get(key)?.until ?? 0) - Date.now(), 0);
+export const resting = (db: DB, key: string) => restLeft(db, key) > 0;
 export const atLimit = (db: DB, key: string) => resting(db, key) && !!poolOf(db).rest.get(key)?.limited;
 export function restAfter(db: DB, key: string, code: string) {
   const limited = code === 'quota_exhausted' || code === 'quota_reserved';
@@ -161,6 +161,18 @@ export function take(db: DB, keys: readonly string[]) {
   return key ?? null;
 }
 
+async function untilStopped(work: Promise<void>, signal?: AbortSignal) {
+  if (!signal) return work;
+  let stop = () => {};
+  const stopped = new Promise<void>((resolve) => { stop = resolve; });
+  signal.addEventListener('abort', stop, { once: true });
+  if (signal.aborted) stop();
+  try {
+    await Promise.race([work, stopped]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
 /** Waits for the first free place. Null once stopped, out of time, or with nobody left to wait for. */
 export async function waitForPlace(
   db: DB, keys: readonly string[], signal: AbortSignal | undefined, ms = Infinity,
@@ -168,7 +180,8 @@ export async function waitForPlace(
   const end = Date.now() + ms;
   const { waiting } = poolOf(db);
   for (;;) {
-    await look(db, keys);
+    // A first look may take seconds. It goes on for the next request, but nobody has to stay for it.
+    await untilStopped(look(db, keys), signal);
     if (signal?.aborted) return null;
     const key = take(db, keys);
     if (key) return key;

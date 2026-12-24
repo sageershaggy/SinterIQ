@@ -11,10 +11,18 @@ import { createApp } from '../server/app';
 import { RecipientRejected, renderEmail, sendMail, type Send, type SmtpConfig } from '../server/email';
 import { unfilledPlaceholders } from '../server/email-blocks';
 import { parseReceived, type ReceivedMail } from '../server/imap';
-import { detectBounce } from '../server/bounces';
+import { detectBounce, recordBounce } from '../server/bounces';
+import type { MailDomain } from '../server/mail-domain';
 import { emailTemplates } from '../server/email-templates';
 import { blocksToHtml, htmlToText, sanitizeEmailHtml } from '../shared/email-html';
 import { suggestCampaign } from '../shared/funnels';
+import { defaultRecipients, isDecisionMaker } from '../shared/contact-rank';
+import { matchApolloForLead } from '../server/apollo-index';
+import { sharedMailbox } from '../server/contact-owner';
+import { videoReply } from '../server/video';
+import { recordFieldChanges } from '../server/field-history';
+import { defaultSendLaterSlot } from '../shared/send-later';
+import type { LeadContact } from '../shared/research';
 import type { Lead, Project, TrainingSnapshot } from '../shared/types';
 import type { Enrollment, Funnel, FunnelStep } from '../shared/funnels';
 
@@ -62,7 +70,11 @@ const png = (width = 1200, height = 600) => {
 };
 const pdf = (size = 200) => Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(size, 32)]);
 
-async function fixture(deliver?: Send) {
+async function fixture(
+  deliver?: Send,
+  mailDomain?: (domain: string) => Promise<MailDomain>,
+  clock?: () => number,
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-compose-'));
   const messages: Parameters<Send>[1][] = [];
   /** How many of the four rules a qualification matches: 4 → 100, 3 → 75, 1 → 25. */
@@ -72,6 +84,7 @@ async function fixture(deliver?: Send) {
     checked: null as unknown,
     checkInput: null as unknown,
     improveInput: null as unknown,
+    whileDrafting: null as null | (() => Promise<unknown>),
     template: null as unknown,
     templateInput: null as unknown,
     batch: { uid_validity: '1', last_uid: 0, messages: [] as ReceivedMail[] },
@@ -79,6 +92,8 @@ async function fixture(deliver?: Send) {
   const instance = createApp({
     dataDir: dir,
     origin: 'https://research.example.com',
+    mailDomain,
+    clock,
     readInbox: async () => state.batch,
     sendMail:
       deliver ||
@@ -89,6 +104,10 @@ async function fixture(deliver?: Send) {
     generate: async (_config, system, input) => {
       if (/edit short business outreach emails/.test(system)) {
         state.improveInput = input;
+        return state.suggestion;
+      }
+      if (/write short, credible B2B cold outreach/.test(system)) {
+        await state.whileDrafting?.();
         return state.suggestion;
       }
       if (/into a template that suits many companies/.test(system)) {
@@ -1491,6 +1510,844 @@ test('first-email guards block links, formatting, attachments and 80+ words on c
     });
     assert.equal(second.status, 201, second.text);
     assert.equal(f.messages.length, 2);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('an email to a domain that accepts no mail is stopped before sending, by hand and in a sequence', async () => {
+  const domains: Record<string, MailDomain> = {
+    'closed.example': 'none',
+    'slow.example': 'unknown',
+    'pumps.example': 'mx',
+  };
+  let time = Date.now();
+  const f = await fixture(undefined, async (domain) => domains[domain] ?? 'unknown', () => time);
+  const count = (sql: string) => f.db.prepare(sql).pluck().get() as number;
+  try {
+    await f.mailbox();
+    const lead = await f.lead('dana@closed.example');
+    const url = `${f.base}/leads/${lead.id}/email`;
+    const message = { to: lead.contact_email, subject: 'Hello', html: '<p>A short note.</p>' };
+
+    // The problem shows beside the draft, before anyone presses send.
+    const preview = await f.req('post', url + '/preview', message);
+    assert.equal(preview.status, 200, preview.text);
+    assert.equal(preview.body.guard_problems[0].code, 'MAIL_DOMAIN');
+    assert.equal(preview.body.guard_problems[0].severity, 'error');
+    assert.match(preview.body.guard_problems[0].message, /closed\.example does not accept email/);
+
+    const refused = await f.req('post', url, message);
+    assert.equal(refused.status, 409, refused.text);
+    assert.match(refused.body.error, /closed\.example does not accept email/);
+    assert.equal(f.messages.length, 0);
+    // No bounce, no block, no used send and no fixed brand.
+    assert.equal(count('SELECT COUNT(*) FROM email_bounces'), 0);
+    assert.equal(count('SELECT COUNT(*) FROM email_suppressions'), 0);
+    assert.equal(count('SELECT COUNT(*) FROM email_deliveries'), 0);
+    assert.equal(count(`SELECT COUNT(*) FROM leads WHERE brand_fixed_at IS NOT NULL`), 0);
+    const history = (await f.req('get', `${f.base}/leads/${lead.id}`)).body as Lead;
+    assert.equal(history.emails![0].status, 'FAILED');
+    assert.match(history.emails![0].error, /does not accept email/);
+    assert.notEqual(history.outreach_status, 'BOUNCED');
+
+    // A lookup that gave no answer never blocks.
+    const slow = await f.lead('dana@slow.example');
+    const allowed = await f.req('post', `${f.base}/leads/${slow.id}/email`, {
+      ...message,
+      to: slow.contact_email,
+    });
+    assert.equal(allowed.status, 201, allowed.text);
+    assert.equal(f.messages.length, 1);
+
+    // A sequence step stops with the same reason.
+    const funnel = await f.funnel();
+    const joined = await f.req('post', `${f.base}/funnels/${funnel.id}/enrollments`, {
+      lead_ids: [lead.id],
+    });
+    assert.equal(joined.status, 201, joined.text);
+    await f.activate(funnel);
+    await f.worker.tick(time + 100);
+    const [enrollment] = await f.queue(funnel);
+    assert.equal(enrollment.status, 'BLOCKED');
+    assert.match(enrollment.reason, /closed\.example does not accept email/);
+    assert.equal(f.messages.length, 1);
+
+    // Once the domain is repaired the same address can be mailed again.
+    domains['closed.example'] = 'mx';
+    time += 6 * 60_000;
+    const repaired = await f.req('post', url, message);
+    assert.equal(repaired.status, 201, repaired.text);
+    assert.equal(f.messages.at(-1)!.to, 'dana@closed.example');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('an address erased while its domain is checked is not written back to the history', async () => {
+  let release: (status: MailDomain) => void = () => {};
+  let asked: () => void = () => {};
+  const waiting = new Promise<void>((resolve) => (asked = resolve));
+  const f = await fixture(undefined, () => {
+    asked();
+    return new Promise<MailDomain>((resolve) => (release = resolve));
+  });
+  try {
+    await f.mailbox();
+    const lead = await f.lead('dana@pumps.example');
+    const sending = f
+      .req('post', `${f.base}/leads/${lead.id}/email`, {
+        to: lead.contact_email,
+        subject: 'Hello',
+        html: '<p>A short note.</p>',
+      })
+      .then((response) => response);
+    await waiting;
+    assert.equal((await f.req('delete', `${f.base}/leads/${lead.id}/contact`)).status, 200);
+    release('mx');
+    const response = await sending;
+    assert.equal(response.status, 409, response.text);
+    assert.equal(f.messages.length, 0);
+    assert.equal(
+      f.db.prepare("SELECT COUNT(*) FROM email_messages WHERE to_email<>''").pluck().get(),
+      0,
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('after a bounce the draft offers the other usable addresses, best source first, and only suggests', async () => {
+  const f = await fixture(undefined, async (domain) =>
+    domain === 'closed.example' ? 'none' : 'mx',
+  );
+  try {
+    await f.mailbox();
+    const lead = await f.lead('gone@pumps.example');
+    const url = `${f.base}/leads/${lead.id}/email/draft`;
+    const add = (name: string, role: string, email: string, kind: string) =>
+      Number(
+        f.db
+          .prepare(
+            `INSERT INTO lead_contacts (project_id,lead_id,name,name_key,role,role_category,email,source_url,source_kind,evidence,created_at,created_by)
+            VALUES (?,?,?,?,?,'other',?,'',?,'','2026-12-01','QA')`,
+          )
+          .run(f.project.id, lead.id, name, name.toLowerCase(), role, email, kind).lastInsertRowid,
+      );
+    add('Listed Owner', 'Owner', 'owner@pumps.example', 'import');
+    const buyer = add('Web Buyer', 'Buyer', 'buyer@pumps.example', 'website');
+    add('Typed Director', 'Director', 'director@pumps.example', 'manual');
+    add('Opted Out', 'Owner', 'out@pumps.example', 'website');
+    add('Closed Domain', 'Owner', 'owner@closed.example', 'website');
+    add('Same Mailbox', 'Buyer', 'GONE@pumps.example', 'website');
+    f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    f.db
+      .prepare(
+        "INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES ('out@pumps.example','Asked to stop','2026-12-01','person')",
+      )
+      .run();
+
+    // Nothing is offered while nothing has bounced.
+    const before = (await f.req('get', url)).body;
+    assert.deepEqual([before.bounced, before.bounces, before.next_addresses], [null, [], []]);
+
+    const bounce = (recipient: string) =>
+      recordBounce(f.db, {
+        recipient,
+        projectId: f.project.id,
+        leadId: lead.id,
+        source: 'SMTP',
+        status: '550',
+      });
+    bounce('gone@pumps.example');
+    const enrollments = f.db.prepare('SELECT COUNT(*) FROM funnel_enrollments').pluck();
+    const offer = (await f.req('get', url)).body;
+    assert.equal(offer.bounced.recipient, 'gone@pumps.example');
+    assert.deepEqual(
+      offer.next_addresses.map((item: { email: string }) => item.email),
+      [
+        'director@pumps.example',
+        'info@pumps.example',
+        'buyer@pumps.example',
+        'owner@pumps.example',
+      ],
+    );
+    assert.deepEqual(offer.next_addresses[2], {
+      email: 'buyer@pumps.example',
+      contact_id: buyer,
+      name: 'Web Buyer',
+      source_label: 'Found on the company’s website',
+    });
+    // It only suggests.
+    assert.equal(f.messages.length, 0);
+    assert.equal(enrollments.get(), 0);
+    // The main contact bounced, so a new draft opens for the next best address and says so.
+    assert.equal(offer.to, 'director@pumps.example');
+    assert.match(offer.to_note, /gone@pumps\.example bounced/);
+
+    // A second bounce leaves the list, and an empty list is said to be empty.
+    for (const item of offer.next_addresses) bounce(item.email);
+    const none = (await f.req('get', url)).body;
+    assert.equal(none.bounces.length, 5);
+    assert.deepEqual(none.next_addresses, []);
+  } finally {
+    f.dispose();
+  }
+});
+
+/** Saves a person on the company the way a list, the website check or a colleague does. */
+const savePerson = (
+  f: Awaited<ReturnType<typeof fixture>>,
+  leadId: number,
+  name: string,
+  role: string,
+  email: string,
+  kind: 'import' | 'website' | 'manual',
+) =>
+  Number(
+    f.db
+      .prepare(
+        `INSERT INTO lead_contacts (project_id,lead_id,name,name_key,role,role_category,email,source_url,source_kind,evidence,created_at,created_by)
+        VALUES (?,?,?,?,?,'other',?,'',?,'','2026-12-01','QA')`,
+      )
+      .run(f.project.id, leadId, name, name.toLowerCase(), role, email, kind).lastInsertRowid,
+  );
+/** A company from a list, whose main contact is whoever the list named. */
+const imported = (f: Awaited<ReturnType<typeof fixture>>, leadId: number, role = '') => {
+  f.db
+    .prepare("UPDATE leads SET created_via='import',contact_role=? WHERE id=?")
+    .run(role, leadId);
+  f.db.prepare("UPDATE lead_field_history SET origin='import' WHERE lead_id=?").run(leadId);
+};
+
+test('a new draft goes to the best saved address and greets whoever owns it', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('staff@pumps.example', true, 'Harbour Pumps LLC');
+    const url = `${f.base}/leads/${lead.id}`;
+    const draft = async () => (await f.req('get', url + '/email/draft')).body;
+    const contacts = async () => (await f.req('get', url + '/contacts')).body as LeadContact[];
+
+    // 4. Other people from a list are never chosen. They stay selectable, with a note.
+    imported(f, lead.id, 'Accountant');
+    savePerson(f, lead.id, 'Listed Clerk', 'Clerk', 'clerk@pumps.example', 'import');
+    let offer = await draft();
+    assert.equal(offer.to, '');
+    assert.match(offer.to_note, /No recipient was chosen.*unconfirmed/);
+    assert.equal(offer.merge_values.greeting, 'Hello');
+    assert.doesNotMatch(offer.body, /Dana/);
+    let people = await contacts();
+    assert.deepEqual(people[0].outreach, {
+      default: false,
+      note: 'From an imported list, unconfirmed',
+    });
+    assert.deepEqual(defaultRecipients(people), []);
+
+    // 3. A decision-maker from a list.
+    savePerson(f, lead.id, 'Listed Owner', 'Owner', 'owner@pumps.example', 'import');
+    offer = await draft();
+    assert.deepEqual([offer.to, offer.to_note], ['owner@pumps.example', '']);
+    assert.equal(offer.merge_values.contact_first_name, 'Listed');
+    people = await contacts();
+    assert.deepEqual(defaultRecipients(people).map((c) => c.email), ['owner@pumps.example']);
+
+    // 2. The company's own mailbox, greeted as the team.
+    f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    offer = await draft();
+    assert.equal(offer.to, 'info@pumps.example');
+    assert.equal(offer.merge_values.greeting, 'Hello Harbour Pumps team');
+    assert.equal(offer.merge_values.contact_name, 'Harbour Pumps team');
+    assert.equal(offer.merge_values.contact_first_name, 'Harbour Pumps team');
+    assert.match(offer.body, /^Hello Harbour Pumps team,/);
+    assert.deepEqual(defaultRecipients(await contacts()), []);
+
+    // 1. A decision-maker the website names.
+    savePerson(f, lead.id, 'Web Director', 'Managing Director', 'md@pumps.example', 'website');
+    offer = await draft();
+    assert.equal(offer.to, 'md@pumps.example');
+    assert.match(offer.body, /^Hello Web,/);
+    assert.deepEqual(defaultRecipients(await contacts()).map((c) => c.email), ['md@pumps.example']);
+
+    // Bounced and opted-out addresses are passed over.
+    for (const recipient of ['md@pumps.example', 'info@pumps.example'])
+      f.db
+        .prepare(
+          "INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES (?,'Stop','2026-12-01','person')",
+        )
+        .run(recipient);
+    assert.equal((await draft()).to, 'owner@pumps.example');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('an email address a person types on an imported company ranks as typed', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('staff@pumps.example');
+    imported(f, lead.id);
+    const url = `${f.base}/leads/${lead.id}`;
+    assert.equal((await f.req('get', url + '/email/draft')).body.to, '');
+    recordFieldChanges(f.db, {
+      projectId: f.project.id,
+      leadId: lead.id,
+      before: { contact_email: 'staff@pumps.example' },
+      after: { contact_email: 'typed@pumps.example' },
+      origin: 'person',
+      actor: 'QA',
+    });
+    f.db.prepare("UPDATE leads SET contact_email='typed@pumps.example' WHERE id=?").run(lead.id);
+    assert.equal((await f.req('get', url + '/email/draft')).body.to, 'typed@pumps.example');
+    // Who and when, never the address.
+    assert.doesNotMatch(
+      JSON.stringify(f.db.prepare('SELECT * FROM lead_field_history').all()),
+      /pumps\.example/,
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a saved draft keeps the address a person chose, whatever ranks above it', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('staff@pumps.example');
+    imported(f, lead.id);
+    const clerk = savePerson(f, lead.id, 'Listed Clerk', 'Clerk', 'clerk@pumps.example', 'import');
+    const url = `${f.base}/leads/${lead.id}/email/draft`;
+    const saved = await f.req('put', url, {
+      revision: 0,
+      to: 'clerk@pumps.example',
+      contact_id: clerk,
+      subject: 'Hello {{contact_first_name}}',
+      preview_text: '',
+      html: '<p>Hello {{contact_first_name}},</p>',
+    });
+    assert.equal(saved.status, 200, saved.text);
+    f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    savePerson(f, lead.id, 'Web Owner', 'Owner', 'owner@pumps.example', 'website');
+    const offer = (await f.req('get', url)).body;
+    assert.equal(offer.saved.document.to, 'clerk@pumps.example');
+    assert.equal(offer.saved.document.contact_id, clerk);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('previews and sends greet the owner of the address, the team, or nobody', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    // The record names one person beside another person's address.
+    const lead = await f.lead('aamir@pumps.example', true, 'Harbour Pumps LLC');
+    savePerson(f, lead.id, 'Aamir Khan', 'Owner', 'aamir@pumps.example', 'import');
+    f.db.prepare("UPDATE leads SET company_email='desk@pumps.example' WHERE id=?").run(lead.id);
+    const url = `${f.base}/leads/${lead.id}/email`;
+    const html = '<p>Hello {{contact_first_name}},</p><p>Could we talk about pumps?</p>';
+    const greeted = async (to: string) => {
+      const preview = await f.req('post', url + '/preview', { to, subject: 'Pumps', html });
+      assert.equal(preview.status, 200, preview.text);
+      assert.deepEqual(preview.body.missing_merge_fields, []);
+      return preview.body.text.split('\n')[0];
+    };
+    assert.equal(await greeted('aamir@pumps.example'), 'Hello Aamir,');
+    assert.equal(await greeted('desk@pumps.example'), 'Hello Harbour Pumps team,');
+    assert.equal(await greeted('sales@pumps.example'), 'Hello Harbour Pumps team,');
+    assert.equal(await greeted('someone@pumps.example'), 'Hello,');
+
+    const sent = await f.req('post', url, { to: 'desk@pumps.example', subject: 'Pumps', html });
+    assert.equal(sent.status, 201, sent.text);
+    assert.match(f.messages[0].text, /^Hello Harbour Pumps team,/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('Send later accepts the company’s own address, and erasing the contact cancels it', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('staff@pumps.example');
+    f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    const url = `${f.base}/leads/${lead.id}`;
+    const queued = await f.req('post', url + '/email/schedule', {
+      to: 'info@pumps.example',
+      subject: 'Pumps',
+      body: 'Hello {{contact_first_name}}, could we talk about pumps?',
+      scheduled_for: defaultSendLaterSlot(Date.now(), lead.country).scheduled_for,
+    });
+    assert.equal(queued.status, 201, queued.text);
+    const row = () =>
+      f.db.prepare('SELECT status,to_email FROM scheduled_emails').get() as {
+        status: string;
+        to_email: string;
+      };
+    assert.deepEqual(row(), { status: 'SCHEDULED', to_email: 'info@pumps.example' });
+    assert.equal((await f.req('delete', url + '/contact')).status, 200);
+    assert.deepEqual(row(), { status: 'CANCELLED', to_email: '' });
+  } finally {
+    f.dispose();
+  }
+});
+
+test('a sequence starts with the best saved address, and one already running keeps its own', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const greeting: FunnelStep[] = steps.map((step) => ({
+      ...step,
+      body: 'Hello {{contact_first_name}}, could we talk about pumps for {{company}}?',
+    }));
+    const funnel = await f.funnel({ steps: greeting });
+    await f.activate(funnel);
+    const enroll = (id: number, target = funnel) =>
+      f.req('post', `${f.base}/funnels/${target.id}/enrollments`, { lead_ids: [id] });
+
+    // Only an unconfirmed person: nobody is enrolled, and the answer says why.
+    const listed = await f.lead('staff@one.example', true, 'One Pumps');
+    imported(f, listed.id);
+    const refused = await enroll(listed.id);
+    assert.equal(refused.status, 409, refused.text);
+    assert.match(refused.body.error, /One Pumps: No recipient was chosen/);
+
+    // The company's own address, greeted as its team, although the main contact bounced.
+    f.db
+      .prepare("UPDATE leads SET company_email='info@one.example',outreach_status='BOUNCED' WHERE id=?")
+      .run(listed.id);
+    const joined = await enroll(listed.id);
+    assert.equal(joined.status, 201, joined.text);
+
+    // Running with its main contact before a better address is found.
+    const running = await f.lead('dana@two.example', true, 'Two Pumps');
+    assert.equal((await enroll(running.id)).status, 201);
+    savePerson(f, running.id, 'Web Owner', 'Owner', 'owner@two.example', 'website');
+
+    const recipients = f.db
+      .prepare('SELECT recipient,contact_id FROM funnel_enrollments ORDER BY id')
+      .all();
+    assert.deepEqual(recipients, [
+      { recipient: 'info@one.example', contact_id: null },
+      { recipient: 'dana@two.example', contact_id: null },
+    ]);
+    const start = Date.now() + 100;
+    for (let i = 0; i < 3; i++) await f.worker.tick(start + i * 90_000);
+    const texts = Object.fromEntries(f.messages.map((m) => [m.to, m.text.split(',')[0]]));
+    assert.deepEqual(texts, {
+      'info@one.example': 'Hello One Pumps team',
+      'dana@two.example': 'Hello Dana',
+    });
+
+    // A new sequence for the second company goes to the person its website names.
+    const second = await f.funnel({ name: 'Second', steps: greeting });
+    f.db.prepare("UPDATE funnel_enrollments SET status='COMPLETED'").run();
+    const next = await enroll(running.id, second);
+    assert.equal(next.status, 201, next.text);
+    const latest = f.db
+      .prepare('SELECT recipient,contact_id FROM funnel_enrollments ORDER BY id DESC LIMIT 1')
+      .get() as { recipient: string; contact_id: number };
+    assert.equal(latest.recipient, 'owner@two.example');
+    assert.ok(latest.contact_id);
+
+    // An even better address found later does not start the company again in the same sequence.
+    f.db.prepare("UPDATE lead_contacts SET role='Clerk' WHERE id=?").run(latest.contact_id);
+    savePerson(f, running.id, 'Web Founder', 'Founder', 'founder@two.example', 'website');
+    assert.notEqual((await enroll(running.id, second)).body.enrolled, 1);
+    assert.equal(f.db.prepare('SELECT count(*) FROM funnel_enrollments').pluck().get(), 3);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('ranks and mailbox kinds', () => {
+  for (const email of ['info@a.example', 'sales.uae@a.example', 'infouae@a.example', 'hr@a.example'])
+    assert.ok(sharedMailbox(email), email);
+  for (const email of ['hiba@a.example', 'hind@a.example', 'mailin@a.example', 'salesh@a.example'])
+    assert.ok(!sharedMailbox(email), email);
+  assert.ok(isDecisionMaker({ role: 'Clerk', buying_role: 'Decision maker' }));
+  assert.ok(isDecisionMaker({ role: 'General Manager' }));
+  assert.ok(!isDecisionMaker({ role: 'Director', buying_role: 'Gatekeeper' }));
+  assert.ok(!isDecisionMaker({ role: 'Sales Executive' }));
+});
+
+const greetingSteps: FunnelStep[] = steps.map((step) => ({
+  ...step,
+  body: 'Hello {{contact_first_name}}, could we talk about pumps for {{company}}?',
+}));
+const stopMail = (f: Awaited<ReturnType<typeof fixture>>, recipient: string) =>
+  f.db
+    .prepare(
+      "INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES (?,'Stop','2026-12-01','person')",
+    )
+    .run(recipient);
+
+test('review: the company address chosen after a bounce can start a sequence', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const funnel = await f.funnel();
+    await f.activate(funnel);
+    const lead = await f.lead('gone@pumps.example');
+    f.db
+      .prepare("UPDATE leads SET company_email='info@pumps.example',outreach_status='BOUNCED' WHERE id=?")
+      .run(lead.id);
+    const url = `${f.base}/leads/${lead.id}/email`;
+    const saved = await f.req('put', url + '/draft', {
+      revision: 0,
+      to: 'gone@pumps.example',
+      subject: 'Pumps',
+      preview_text: '',
+      html: '<p>Hello</p>',
+      funnel_id: funnel.id,
+    });
+    assert.equal(saved.status, 200, saved.text);
+    recordBounce(f.db, {
+      recipient: 'gone@pumps.example',
+      projectId: f.project.id,
+      leadId: lead.id,
+      source: 'SMTP',
+      status: '550',
+    });
+    const offer = (await f.req('get', url + '/draft')).body;
+    assert.match(offer.campaigns[0].blocked, /bounced/i);
+    const [company] = offer.next_addresses;
+    assert.deepEqual([company.email, company.contact_id], ['info@pumps.example', null]);
+    assert.equal(company.campaigns[0].blocked, '');
+    const sent = await f.req('post', url, {
+      to: company.email,
+      subject: 'Pumps',
+      html: '<p>Hello</p>',
+      funnel_id: funnel.id,
+    });
+    assert.equal(sent.status, 201, sent.text);
+    assert.ok(sent.body.campaign);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('review: a company never joins the same sequence twice, whoever is its best contact', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const funnel = await f.funnel({ steps: greetingSteps });
+    const other = await f.funnel({ name: 'Other', steps: greetingSteps });
+    await f.activate(funnel);
+    await f.activate(other);
+    const lead = await f.lead('staff@pumps.example');
+    imported(f, lead.id, 'Clerk');
+    savePerson(f, lead.id, 'Sara Owner', 'Owner', 'sara@pumps.example', 'website');
+    const enroll = (target: Funnel) =>
+      f.req('post', `${f.base}/funnels/${target.id}/enrollments`, { lead_ids: [lead.id] });
+    assert.equal((await enroll(funnel)).body.enrolled, 1);
+
+    // Someone then types a decision-maker on the company itself.
+    f.db
+      .prepare(
+        "UPDATE leads SET created_via='manual',contact_name='Tom Founder',contact_role='Founder',contact_email='tom@pumps.example' WHERE id=?",
+      )
+      .run(lead.id);
+    recordFieldChanges(f.db, {
+      projectId: f.project.id,
+      leadId: lead.id,
+      before: { contact_email: 'staff@pumps.example' },
+      after: { contact_email: 'tom@pumps.example' },
+      origin: 'person',
+      actor: 'QA',
+    });
+    assert.equal((await f.req('get', `${f.base}/leads/${lead.id}/email/draft`)).body.to, 'tom@pumps.example');
+    assert.deepEqual((await enroll(funnel)).body, { enrolled: 0, skipped: 1 });
+    assert.equal((await enroll(other)).status, 409);
+    const offer = (await f.req('get', `${f.base}/leads/${lead.id}/email/draft`)).body;
+    assert.ok(offer.campaigns.every((campaign: { blocked: string }) => campaign.blocked));
+    assert.equal(f.db.prepare('SELECT count(*) FROM funnel_enrollments').pluck().get(), 1);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('review: the owner of the main address is greeted when the company names nobody', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('sara@pumps.example');
+    f.db.prepare("UPDATE leads SET contact_name='',contact_role='' WHERE id=?").run(lead.id);
+    savePerson(f, lead.id, 'Sara Khan', 'VP Sales', 'sara@pumps.example', 'website');
+    const offer = (await f.req('get', `${f.base}/leads/${lead.id}/email/draft`)).body;
+    assert.deepEqual([offer.to, offer.merge_values.greeting], ['sara@pumps.example', 'Hello Sara']);
+    const funnel = await f.funnel({
+      steps: greetingSteps.map((step) => ({ ...step, subject: 'For the {{contact_role}}' })),
+    });
+    await f.activate(funnel);
+    const joined = await f.req('post', `${f.base}/funnels/${funnel.id}/enrollments`, {
+      lead_ids: [lead.id],
+    });
+    assert.equal(joined.status, 201, joined.text);
+    await f.worker.tick(Date.now() + 100);
+    assert.equal((await f.queue(funnel))[0].reason, '');
+    assert.equal(f.messages[0].subject, 'For the VP Sales');
+    assert.match(f.messages[0].text, /^Hello Sara,/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('review: a video reply skips an introduced address that can no longer be mailed', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('alice@pumps.example');
+    savePerson(f, lead.id, 'Bob Buyer', 'Buyer', 'bob@pumps.example', 'website');
+    const sent = f.db.prepare(
+      `INSERT INTO email_messages (project_id,lead_id,to_email,subject,body,status,error,created_by,created_at)
+      VALUES (?,?,?,'Hello','Hello','SENT','','QA','2026-12-01')`,
+    );
+    for (const to of ['alice@pumps.example', 'bob@pumps.example']) sent.run(f.project.id, lead.id, to);
+    const { brand_id } = f.db.prepare('SELECT id brand_id FROM brands LIMIT 1').get() as { brand_id: number };
+    const to = () =>
+      videoReply(
+        f.db,
+        lead,
+        { id: 1, username: 'qa', name: 'QA', role: 'admin' } as Parameters<typeof videoReply>[2],
+        'https://video.example/1',
+        brand_id,
+      ).to;
+    assert.equal(to(), 'alice@pumps.example');
+    stopMail(f, 'alice@pumps.example');
+    assert.equal(to(), 'bob@pumps.example');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('review: a mailbox that is not for sales is never offered after a bounce', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('gone@pumps.example');
+    f.db.prepare("UPDATE leads SET company_email='hr@pumps.example' WHERE id=?").run(lead.id);
+    savePerson(f, lead.id, 'No Reply', '', 'noreply@pumps.example', 'website');
+    recordBounce(f.db, {
+      recipient: 'gone@pumps.example',
+      projectId: f.project.id,
+      leadId: lead.id,
+      source: 'SMTP',
+      status: '550',
+    });
+    const offer = (await f.req('get', `${f.base}/leads/${lead.id}/email/draft`)).body;
+    assert.deepEqual([offer.to, offer.next_addresses], ['', []]);
+  } finally {
+    f.dispose();
+  }
+});
+
+/** One person in the workspace's own contact list, for the company with this website. */
+const listed = (f: Awaited<ReturnType<typeof fixture>>, lead: Lead, name: string, email: string) =>
+  f.db
+    .prepare(
+      `INSERT INTO workspace_apollo_contacts (company_name,name_key,website,website_key,contact_name,contact_key,role,email,created_at)
+      SELECT name,name_key,website,website_key,?,?,'Coordinator',?,'2026-12-01' FROM leads WHERE id=?`,
+    )
+    .run(name, name.toLowerCase().replace(/ /g, ''), email, lead.id);
+
+test('review: an address copied from a list does not count as typed by a person', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const first = async (lead: Lead) => (await f.req('get', `${f.base}/leads/${lead.id}/email/draft`)).body.to;
+    // A typed company without a contact.
+    const blank = await f.lead('');
+    f.db.prepare("UPDATE leads SET contact_name='' WHERE id=?").run(blank.id);
+    listed(f, blank, 'Cora Clerk', 'cora@one.example');
+    assert.equal(matchApolloForLead(f.db, f.project.id, blank.id, 'QA'), 1);
+    assert.equal(await first(blank), '');
+    // Saved that way before IMT kept a record of it.
+    f.db.prepare("DELETE FROM lead_field_history WHERE field='contact_email'").run();
+    assert.equal(await first(blank), '');
+
+    // A typed address that was cleared, then filled from the list.
+    const typed = await f.lead('typed@two.example');
+    recordFieldChanges(f.db, {
+      projectId: f.project.id,
+      leadId: typed.id,
+      before: { contact_email: 'typed@two.example' },
+      after: { contact_email: '' },
+      origin: 'person',
+      actor: 'QA',
+    });
+    f.db.prepare("UPDATE leads SET contact_name='',contact_email='' WHERE id=?").run(typed.id);
+    listed(f, typed, 'Colin Clerk', 'colin@two.example');
+    assert.equal(matchApolloForLead(f.db, f.project.id, typed.id, 'QA'), 1);
+    assert.equal(await first(typed), '');
+    // The list never brings an erased person back.
+    assert.equal((await f.req('delete', `${f.base}/leads/${typed.id}/contacts`)).status, 200);
+    f.db.prepare("UPDATE leads SET contact_name='',contact_email='' WHERE id=?").run(typed.id);
+    const again = await f.req('post', `${f.base}/leads/match-apollo`, { lead_ids: [typed.id] });
+    assert.deepEqual(again.body, { leads_checked: 1, leads_enriched: 0, contacts_added: 0, leads_erased: 1 });
+    assert.equal(f.db.prepare('SELECT count(*) FROM lead_contacts WHERE lead_id=?').pluck().get(typed.id), 0);
+    assert.equal(f.db.prepare('SELECT contact_email FROM leads WHERE id=?').pluck().get(typed.id), '');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('review: erasing a person also clears mail and sequences to the company address that was theirs', async () => {
+  const f = await fixture();
+  try {
+    await f.mailbox();
+    const lead = await f.lead('staff@pumps.example');
+    f.db.prepare("UPDATE leads SET company_email='jane@pumps.example' WHERE id=?").run(lead.id);
+    const jane = savePerson(f, lead.id, 'Jane Doe', '', '', 'website');
+    const url = `${f.base}/leads/${lead.id}`;
+    const message = { to: 'jane@pumps.example', subject: 'Pumps' };
+    const draft = await f.req('put', url + '/email/draft', {
+      ...message,
+      revision: 0,
+      preview_text: '',
+      html: '<p>Hello</p>',
+    });
+    assert.equal(draft.status, 200, draft.text);
+    const queued = await f.req('post', url + '/email/schedule', {
+      ...message,
+      body: 'Could we talk about pumps?',
+      scheduled_for: defaultSendLaterSlot(Date.now(), lead.country).scheduled_for,
+    });
+    assert.equal(queued.status, 201, queued.text);
+    const funnel = await f.funnel();
+    f.db
+      .prepare(
+        `INSERT INTO funnel_enrollments (project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,created_at,updated_at)
+        VALUES (?,?,?,'jane@pumps.example',1,1,1,'QA',0,'2026-12-01','2026-12-01')`,
+      )
+      .run(f.project.id, funnel.id, lead.id);
+    assert.equal((await f.req('delete', `${url}/contacts/${jane}`)).status, 200);
+    const [enrollment] = await f.queue(funnel);
+    assert.deepEqual([enrollment.status, enrollment.stop_cause], ['STOPPED', 'CONTACT_ERASED']);
+    for (const table of ['leads', 'email_drafts', 'scheduled_emails', 'funnel_enrollments', 'assistant_actions'])
+      assert.doesNotMatch(
+        JSON.stringify(f.db.prepare(`SELECT * FROM ${table}`).all()),
+        /jane@/,
+        table,
+      );
+  } finally {
+    f.dispose();
+  }
+});
+
+test('review: a person erased while a sequence checks their domain leaves no address behind', async () => {
+  let duringCheck: null | (() => Promise<unknown>) = null;
+  const f = await fixture(undefined, async () => {
+    await duringCheck?.();
+    return 'mx';
+  });
+  try {
+    await f.mailbox();
+    const funnel = await f.funnel();
+    await f.activate(funnel);
+    const person = await f.lead('staff@one.example');
+    const alice = savePerson(f, person.id, 'Alice Buyer', 'Buyer', 'alice@one.example', 'website');
+    const company = await f.lead('staff@two.example');
+    f.db.prepare("UPDATE leads SET company_email='jane@two.example',outreach_status='BOUNCED' WHERE id=?").run(company.id);
+    stopMail(f, 'staff@two.example');
+    const jane = savePerson(f, company.id, 'Jane Doe', '', '', 'website');
+    let time = Date.now() + 100;
+    for (const [lead, contact, body] of [
+      [person, alice, { lead_ids: [person.id], contact_id: alice }],
+      [company, jane, { lead_ids: [company.id] }],
+    ] as const) {
+      const joined = await f.req('post', `${f.base}/funnels/${funnel.id}/enrollments`, body);
+      assert.equal(joined.status, 201, joined.text);
+      let erased = 0;
+      duringCheck = async () => {
+        duringCheck = null;
+        erased = (await f.req('delete', `${f.base}/leads/${lead.id}/contacts/${contact}`)).status;
+      };
+      await f.worker.tick((time += 90_000));
+      assert.equal(erased, 200);
+    }
+    const rows = f.db.prepare('SELECT status,stop_cause,recipient FROM funnel_enrollments').all() as Array<
+      Record<string, string>
+    >;
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.deepEqual([row.status, row.stop_cause], ['STOPPED', 'CONTACT_ERASED']);
+      assert.match(row.recipient, /^erased contact \d+$/);
+    }
+    assert.equal(f.messages.length, 0);
+    assert.doesNotMatch(JSON.stringify(f.db.prepare('SELECT * FROM email_messages').all()), /alice@|jane@/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('review: a contact erased while a draft is prepared is not written or shown again', async () => {
+  let duringCheck: null | (() => Promise<unknown>) = null;
+  const f = await fixture(undefined, async () => {
+    await duringCheck?.();
+    return 'mx';
+  });
+  const once = (action: () => Promise<unknown>) => async () => {
+    duringCheck = null;
+    f.state.whileDrafting = null;
+    await action();
+  };
+  try {
+    await f.mailbox();
+    f.state.suggestion = { subject: 'Pumps', html: '<p>Could we talk about pumps?</p>', notes: '' };
+    const batch = async (lead: Lead) => {
+      const result = await f.req('post', `${f.base}/email/draft-ai/batch`, { lead_ids: [lead.id] });
+      assert.equal(result.status, 200, result.text);
+      return result.body.drafts[0];
+    };
+    const drafts = () => JSON.stringify(f.db.prepare('SELECT document_json FROM email_drafts').all());
+    const erase = (lead: Lead) => once(() => f.req('delete', `${f.base}/leads/${lead.id}/contact`));
+
+    // Opening the composer.
+    const open = await f.lead('alice@one.example');
+    duringCheck = erase(open);
+    const offer = await f.req('get', `${f.base}/leads/${open.id}/email/draft`);
+    assert.equal(offer.status, 200, offer.text);
+    assert.equal(offer.body.to, '');
+    assert.doesNotMatch(offer.text, /alice@|Dana/);
+
+    // Locked during the same wait: nothing is shown.
+    const locked = await f.lead('alice@two.example');
+    duringCheck = once(async () =>
+      f.db
+        .prepare(
+          "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'QUALIFIED','NEW',1,'QA',?,'person','')",
+        )
+        .run(f.project.id, locked.id, new Date().toISOString()),
+    );
+    const refused = await f.req('get', `${f.base}/leads/${locked.id}/email/draft`);
+    assert.equal(refused.status, 409, refused.text);
+    assert.doesNotMatch(refused.text, /alice@/);
+
+    // A batch of AI drafts: during the domain check, and while the AI writes.
+    const checking = await f.lead('alice@three.example');
+    duringCheck = erase(checking);
+    assert.equal((await batch(checking)).to, '');
+    const writing = await f.lead('alice@four.example');
+    f.state.whileDrafting = erase(writing);
+    const written = await batch(writing);
+    assert.deepEqual([written.status, written.to, written.contacts], ['generated', '', []]);
+    assert.doesNotMatch(drafts(), /alice@/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('review: the pause between a company’s contacts is looked up by company', async () => {
+  const f = await fixture();
+  try {
+    const plan = f.db
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT max(started_at) FROM email_deliveries WHERE project_id=1 AND lead_id=1 AND recipient<>?',
+      )
+      .all('a') as Array<{ detail: string }>;
+    assert.match(plan[0].detail, /project_id=\? AND lead_id=\?/);
   } finally {
     f.dispose();
   }

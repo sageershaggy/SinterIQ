@@ -13,7 +13,11 @@ import {
   mailboxBounceRate,
   recordBounce,
 } from '../server/bounces';
-import { backfillBounceMailboxes } from '../server/mailbox-schema';
+import {
+  BOUNCE_RECENT_META_KEY,
+  backfillBounceMailboxes,
+  startRecentBounceCount,
+} from '../server/mailbox-schema';
 import { pickMailbox } from '../server/mailbox-pick';
 import { readSendingPolicy } from '../server/sending-policy';
 import { RecipientRejected, type Send, type SmtpConfig } from '../server/email';
@@ -417,7 +421,7 @@ test('6. pickMailbox skips a mailbox whose DMARC is fail, but not one that is un
   }
 });
 
-test('7. Bounce rate: 2 in 100 = 2.0% not paused; 3 in 100 = 3.0% paused with detail; 3 in 20 (below sample) never pauses', async () => {
+test('7. Bounce rate: 2 in 100 = 2.0% not paused; 3 in 100 = 3.0% paused with detail; 2 in 20 (below sample) does not pause', async () => {
   const nowMs = Date.parse('2026-12-13T10:00:00Z');
   const f = await createFixture({
     clock: () => nowMs,
@@ -471,11 +475,11 @@ test('7. Bounce rate: 2 in 100 = 2.0% not paused; 3 in 100 = 3.0% paused with de
     assert.match(auditRow.detail, /a@healthy\.example/);
     assert.match(auditRow.detail, /3 bounces in 100 emails \(3\.0%\)/);
 
-    // Mailbox B: 20 sends, 3 bounces (15% > 2%, but below min_sample 50) -> NOT paused
+    // Mailbox B: 20 sends, 2 bounces (10% > 2%, but below min_sample 50) -> NOT paused
     const mbB = (await f.addMailbox(f.project.id, { from_email: 'b@healthy.example' }))
       .body as MailboxPublic;
     for (let i = 0; i < 20; i++) f.insertDelivery(mbB.id, 'SENT', nowMs - i * 1000, `b-${i}`);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       recordBounce(
         f.db,
         { recipient: `small-${i}@cust.example`, projectId: f.project.id, leadId: null, mailboxId: mbB.id, source: 'DSN', status: '5.1.1' },
@@ -914,6 +918,8 @@ test('14. Sending policy bounce keys validation, check-dns endpoint, and bounce_
     assert.equal(policy.bounce_pause_percent, 2);
     assert.equal(policy.bounce_min_sample, 50);
     assert.equal(policy.bounce_window_days, 7);
+    assert.equal(policy.bounce_recent_limit, 3);
+    assert.equal(policy.bounce_recent_window, 20);
 
     assert.equal(
       (await f.admin('put', '/settings/sending', { revision: policy.revision, bounce_pause_percent: 0.4 })).status,
@@ -1014,6 +1020,182 @@ test('14. Sending policy bounce keys validation, check-dns endpoint, and bounce_
       .prepare("SELECT mailbox_id FROM email_bounces WHERE recipient='legacy@cust.example'")
       .get() as { mailbox_id: number | null };
     assert.equal(backfilled.mailbox_id, mb.id);
+  } finally {
+    f.dispose();
+  }
+});
+
+async function recentFixture() {
+  const time = { ms: Date.parse('2026-12-13T10:00:00Z') };
+  const f = await createFixture({
+    clock: () => time.ms,
+    resolveTxt: makeFakeTxt(allPassRecords('recent.example')).resolveTxt,
+  });
+  const mb = (await f.addMailbox(f.project.id, { from_email: 'a@recent.example' }))
+    .body as MailboxPublic;
+  const address = (n: number) => `person-${n}@customer.example`;
+  return {
+    f,
+    mb,
+    time,
+    sent: (n: number, status: 'SENT' | 'BLOCKED' = 'SENT') => {
+      time.ms += 1000;
+      f.insertDelivery(mb.id, status, time.ms, `recent-${n}`, address(n));
+    },
+    bounce: (n: number, source: 'DSN' | 'SMTP' = 'DSN') => {
+      time.ms += 1000;
+      recordBounce(
+        f.db,
+        { recipient: address(n), projectId: f.project.id, leadId: null, mailboxId: mb.id, source, status: '5.1.1' },
+        time.ms,
+      );
+    },
+    row: () =>
+      f.db
+        .prepare('SELECT paused_at, pause_reason, pause_detail, health_reset_at FROM mailboxes WHERE id=?')
+        .get(mb.id) as {
+        paused_at: string | null;
+        pause_reason: string;
+        pause_detail: string;
+        health_reset_at: string;
+      },
+  };
+}
+
+test('15. Three bounces pause a mailbox that sent fewer than 20 emails; two do not', async () => {
+  const { f, sent, bounce, row } = await recentFixture();
+  try {
+    for (let i = 1; i <= 7; i++) sent(i);
+    bounce(1);
+    bounce(2);
+    bounce(2); // a second report for the same person is still one bounced recipient
+    assert.equal(row().paused_at, null);
+    bounce(3);
+    assert.ok(row().paused_at);
+    assert.equal(row().pause_detail, '3 of the last 7 emails bounced');
+    const audited = f.db
+      .prepare("SELECT detail FROM audit_events WHERE action='mailbox.auto_paused'")
+      .get() as { detail: string };
+    assert.match(audited.detail, /a@recent\.example: 3 of the last 7 emails bounced/);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('16. A bounced email older than the last 20 does not count, even when its report is new', async () => {
+  const { f, sent, bounce, row } = await recentFixture();
+  try {
+    for (let i = 1; i <= 21; i++) sent(i);
+    bounce(1); // 21 emails ago
+    bounce(20);
+    bounce(21);
+    assert.equal(row().paused_at, null);
+    bounce(2); // the oldest of the last 20
+    assert.equal(row().pause_detail, '3 of the last 20 emails bounced');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('17. Addresses refused at send time count in the last 20 as they do in the older rule', async () => {
+  const { f, mb, time, sent, bounce, row } = await recentFixture();
+  try {
+    sent(1);
+    sent(2);
+    // Blocked for another reason: no mail left, so it is not one of the sent emails.
+    f.insertDelivery(mb.id, 'BLOCKED', time.ms, 'other', 'unrelated@customer.example');
+    for (const n of [3, 4]) {
+      sent(n, 'BLOCKED');
+      bounce(n, 'SMTP');
+    }
+    assert.equal(row().paused_at, null);
+    bounce(1);
+    assert.equal(row().pause_detail, '3 of the last 4 emails bounced');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('18. After Resume the last-20 count starts again', async () => {
+  const { f, mb, time, sent, bounce, row } = await recentFixture();
+  try {
+    for (let i = 1; i <= 5; i++) sent(i);
+    for (const n of [1, 2, 3]) bounce(n);
+    assert.ok(row().paused_at);
+    time.ms += 60_000;
+    const resumed = await f.admin('post', `/projects/${f.project.id}/mailboxes/${mb.id}/resume`);
+    assert.equal(resumed.status, 200, resumed.text);
+    for (let i = 11; i <= 14; i++) sent(i);
+    bounce(11);
+    bounce(12);
+    assert.equal(row().paused_at, null);
+    bounce(13);
+    assert.equal(row().pause_detail, '3 of the last 4 emails bounced');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('19. Bounces from before the feature went live do not count for it, and the older rule still sees them', async () => {
+  const { f, mb, time, sent, bounce, row } = await recentFixture();
+  try {
+    // The database as it was before this feature: bounces on file and no go-live stamp.
+    for (let i = 1; i <= 10; i++) sent(i);
+    f.db.prepare("UPDATE mailboxes SET paused_at='hold' WHERE id=?").run(mb.id);
+    for (const n of [1, 2, 3, 4]) bounce(n);
+    f.db.prepare('UPDATE mailboxes SET paused_at=NULL WHERE id=?').run(mb.id);
+    f.db.prepare('DELETE FROM meta WHERE key=?').run(BOUNCE_RECENT_META_KEY);
+    time.ms += 1000;
+    startRecentBounceCount(f.db, new Date(time.ms).toISOString());
+    startRecentBounceCount(f.db, '2030-01-01T00:00:00.000Z'); // a restart keeps the first stamp
+
+    evaluateMailboxHealth(f.db, mb.id, time.ms);
+    assert.equal(row().paused_at, null);
+    bounce(5);
+    bounce(6);
+    assert.equal(row().paused_at, null);
+    assert.equal(row().health_reset_at, '');
+    assert.equal(mailboxBounceRate(f.db, mb.id, time.ms, readSendingPolicy(f.db)).bounced, 6);
+    bounce(7);
+    assert.equal(row().pause_detail, '3 of the last 10 emails bounced');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('20. The Manager can change both numbers, and the count cannot exceed the emails checked', async () => {
+  const { f, sent, bounce, row } = await recentFixture();
+  try {
+    const save = async (body: Record<string, number>) =>
+      f.admin('put', '/settings/sending', { revision: readSendingPolicy(f.db).revision, ...body });
+    assert.equal((await save({ bounce_recent_limit: 0 })).status, 400);
+    assert.equal((await save({ bounce_recent_window: 4 })).status, 400);
+    assert.equal((await save({ bounce_recent_window: 201 })).status, 400);
+    assert.equal((await save({ bounce_recent_limit: 11, bounce_recent_window: 10 })).status, 400);
+    const saved = await save({ bounce_recent_limit: 2, bounce_recent_window: 5 });
+    assert.equal(saved.status, 200, saved.text);
+    assert.equal(saved.body.bounce_recent_limit, 2);
+    assert.equal(saved.body.bounce_recent_window, 5);
+    for (let i = 1; i <= 6; i++) sent(i);
+    bounce(1);
+    bounce(5);
+    assert.equal(row().paused_at, null);
+    bounce(6);
+    assert.equal(row().pause_detail, '2 of the last 5 emails bounced');
+  } finally {
+    f.dispose();
+  }
+});
+
+test('21. Bounces of mail that was not outreach, such as system mail, do not pause a mailbox', async () => {
+  const { f, sent, bounce, row } = await recentFixture();
+  try {
+    sent(1);
+    sent(2);
+    bounce(1);
+    bounce(2);
+    for (let i = 50; i < 55; i++) bounce(i); // no outreach delivery to these addresses
+    assert.equal(row().paused_at, null);
   } finally {
     f.dispose();
   }

@@ -21,4 +21,6 @@ export interface ApolloMatchResult {
   leads_checked: number;
   leads_enriched: number;
   contacts_added: number;
+  /** Companies left out because someone erased their contacts. */
+  leads_erased?: number;
 }

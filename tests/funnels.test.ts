@@ -1295,12 +1295,12 @@ test('a designed funnel message is delivered as email-safe HTML, and every step 
         delay_days: 1,
         subject: 'A note for {{company}}',
         body: '',
-        blocks: [{ type: 'text', text: 'Hello {{contact_first_name}},', align: 'left' }],
+        blocks: [{ type: 'text', text: 'Are you the {{contact_role}}?', align: 'left' }],
       },
     ]);
     const refused = await f.enroll(unresolved, lead);
     assert.equal(refused.status, 409, refused.text);
-    assert.match(refused.text, /contact_first_name/);
+    assert.match(refused.text, /contact_role/);
   } finally {
     f.dispose();
   }

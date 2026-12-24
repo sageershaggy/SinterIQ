@@ -526,3 +526,32 @@ test('a DNA check saves every person published with their own address, once, and
   assert.equal(saveSitePeople(f.db, 1, id), 0);
   assert.equal(saved().length, 0);
 });
+
+test('review: after a contact is erased the website search still finds the company, never its people', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  const add = () =>
+    Number(
+      f.db
+        .prepare(
+          `INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,email,source_url,evidence,created_at,created_by)
+          VALUES(1,?,'Claire Bennett','clairebennett','','other','','','',?,'QA')`,
+        )
+        .run(id, f.stamp).lastInsertRowid,
+    );
+  const erase = (contactId: number) =>
+    f.admin.delete(`${root}/${id}/contacts/${contactId}`).set(f.auth).expect(200);
+  await erase(add());
+  await f.tick();
+  const lead = f.lead(id);
+  assert.deepEqual([lead.contact_name, lead.contact_role, lead.contact_email, lead.company_email], ['', '', '', '']);
+  assert.equal(lead.company_phone, '+442079460123');
+  assert.match(lead.company_linkedin, /acme-widgets/);
+  assert.doesNotMatch(f.task(id).found_json, /Claire|claire/);
+  // A finished search kept from before an erasure goes with the person.
+  f.db
+    .prepare('UPDATE contact_find_tasks SET found_json=? WHERE lead_id=?')
+    .run('{"contact_name":{"value":"Claire Bennett","page":"/team"}}', id);
+  await erase(add());
+  assert.equal(f.task(id), undefined);
+});

@@ -1164,7 +1164,7 @@ export const pageHelp = {
       'Choose New bulk import, name it and pick a project, services and countries.',
       'Set the total and split. Check the preview for any shortfall before you save.',
       'Keep agy only or choose the workers for this import, a DNA check for companies that score well, a start time and who gets the companies.',
-      'Use Save and start to run now, or Save for a schedule. Run now adds a run without changing the schedule.',
+      'Use Save and start to run now, or Save for a schedule. Run now adds a run without changing the schedule. Non-stop starts a new run whenever one ends.',
       'Pause, resume or stop a run at the top. Handled elsewhere counts companies checked outside the run, archived or removed.',
       'History shows final counts and any shortfall. Choose Show more for 20 older runs.',
     ],

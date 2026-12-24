@@ -508,8 +508,11 @@ test('6. Valid POST creates lead, submission, field history, sanitized audit and
     const history = fx.db
       .prepare('SELECT * FROM lead_field_history WHERE project_id=? AND lead_id=?')
       .all(fx.projectId, lead.id) as Array<Record<string, unknown>>;
-    assert.equal(history.length, 1);
-    assert.equal(history[0].origin, 'person');
+    // That a person gave the email is kept, so it ranks as confirmed. The address itself is not.
+    assert.equal(history.length, 2);
+    assert.ok(history.every((row) => row.origin === 'person'));
+    const email = history.find((row) => row.field === 'contact_email')!;
+    assert.deepEqual([email.previous_value, email.new_value], ['', '']);
 
     const audits = fx.db
       .prepare("SELECT * FROM audit_events WHERE project_id=? AND action='campaign.submission'")

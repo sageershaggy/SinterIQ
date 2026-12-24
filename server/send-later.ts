@@ -18,6 +18,7 @@ import { renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import { countImagesInNodes, firstEmailProblems, isFirstEmail } from './first-email-guards';
 import { imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
+import { outreachAddresses, targetContactId } from './outreach-address';
 import { assertOutreachAllowed, DeliveryHold, inboxHealthySql, assertCanContact, recipientKey, type createOutreach, type OutgoingFile } from './outreach';
 import type { createFunnels } from './funnels';
 import { notifyLead, savedDraft } from './workspace';
@@ -870,13 +871,14 @@ export function createSendLater(options: {
   ) {
     checkAssistantRecipient(lead, actor);
     assertOutreachAllowed(db, project.id, lead.id);
-    assertCanContact(db, recipientKey(lead.contact_email));
+    const { target, reason } = outreachAddresses(db, lead);
+    if (!target) throw new HttpError(409, reason);
     const prepared = buildAndValidateMessage({
       project,
       lead,
       actor,
-      to: lead.contact_email,
-      recipient: emailRecipient(db, lead, lead.contact_email),
+      to: target.email,
+      recipient: emailRecipient(db, lead, target.email, targetContactId(lead, target)),
       subject: message.subject,
       body: message.body,
       html: '',

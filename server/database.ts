@@ -17,6 +17,7 @@ import {
   installMailboxesSchema,
   installMailboxSchema,
   migrateToMailboxes,
+  startRecentBounceCount,
 } from './mailbox-schema';
 import { installResearchSchema } from './research-schema';
 import { installResearchSearchSchema } from './research-search-schema';
@@ -353,6 +354,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     adoptWorkspaceMailbox(db);
     migrateToMailboxes(db, dataDir);
     backfillBounceMailboxes(db);
+    startRecentBounceCount(db);
     backfillIncomingHandled(db);
     backfillPotentialPartners(db);
     db.exec(`CREATE INDEX IF NOT EXISTS leads_partner_list ON leads(project_id,updated_at DESC,id DESC)

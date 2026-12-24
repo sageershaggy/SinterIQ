@@ -14,7 +14,7 @@ import { serviceCall } from './service-attempt';
 import { bridgeRequest } from './agy-http';
 import { bridgeKey, type BridgeRoute } from './funding';
 import {
-  canDo, dailyOrder, hold, kindOf, letGo, look, mainWorker, poolTimes, restAfter, resting, stateOf, take,
+  canDo, dailyOrder, hold, kindOf, letGo, look, mainWorker, poolTimes, restAfter, resting, restLeft, stateOf, take,
   waitForPlace, worked, workerOf, workerRoute,
 } from './worker-pool';
 import { readQuota, rememberQuota } from './agy-quota';
@@ -194,6 +194,7 @@ export async function generateAgy(
   const begun = Date.now();
   let agyTries = 0;
   let agyError: AiUnavailable | undefined;
+  let lastError: AiUnavailable | undefined;
   for (;;) {
     const started = Date.now();
     let place: Place | null = null;
@@ -216,9 +217,10 @@ export async function generateAgy(
       if (others && key) restAfter(db, key, error.code);
       // With several agy workers, the first one's reason counts.
       if (main) agyError ??= error;
+      if (key) lastError = error;
       if (key) left.splice(left.indexOf(key), 1);
       const time = Math.min(begun + chainMs, (token?.deadline ?? Infinity) - shortTimeMs);
-      if (!key || !left.length || Date.now() >= time) throw others ? nobody(agyError ?? error) : error;
+      if (!key || !left.length || Date.now() >= time) throw others ? nobody(agyError ?? lastError ?? error) : error;
       checkDispatchJob(ctx);
     } finally {
       place?.release();
@@ -263,28 +265,55 @@ function nobody(error: AiUnavailable) {
 async function findPlace(work: Work, left: string[], own: string | undefined, begun: number): Promise<Place> {
   const { ctx } = work;
   const { db } = ctx;
-  const main = left.find((key) => key === mainWorker);
+  let main = left.find((key) => key === mainWorker);
   const others = left.filter((key) => key !== main);
   const held = own && left[0] === own;
+  if (main && own && own !== main && !held) {
+    // The job's own worker failed. agy's pause and limit hold for jobs, so agy is one of the list here.
+    await look(db, [main]);
+    if (stateOf(db, main, true) === 'free') {
+      checkDispatchJob(ctx);
+      return askPlace(work, main, { counted: true });
+    }
+    main = undefined;
+    if (!others.length) throw new AiUnavailable('busy');
+  }
   // A bulk worker, a job's own fallback worker, or agy with no list: nothing to choose.
   if (!others.length || (held && own !== main)) return askPlace(work, left[0], { counted: !held });
-  const taken = (key: string) => askPlace(work, key, { counted: true, held: true });
+  const taken = (key: string) => {
+    try {
+      checkDispatchJob(ctx);
+    } catch (error) {
+      // The job ended while this waited. Nobody else would give the place back.
+      letGo(db, key);
+      throw error;
+    }
+    return askPlace(work, key, { counted: true, held: true });
+  };
   const signal = ctx.jobToken?.signal;
+  const waitForOthers = (most = poolTimes.waitMs) => {
+    const ms = Math.min(most, begun + chainMs - Date.now(), (ctx.jobToken?.deadline ?? Infinity) - shortTimeMs - Date.now());
+    return waitForPlace(db, others, signal, Math.max(ms, 0));
+  };
   if (!main) {
-    const ms = Math.min(poolTimes.waitMs, begun + chainMs - Date.now(), (ctx.jobToken?.deadline ?? Infinity) - shortTimeMs - Date.now());
-    const key = await waitForPlace(db, others, signal, Math.max(ms, 0));
+    const key = await waitForOthers();
+    if (key) return taken(key);
     checkDispatchJob(ctx);
-    if (!key) throw new AiUnavailable('busy');
-    return taken(key);
+    throw new AiUnavailable('busy');
   }
   await look(db, [main]);
   // A job already has its place on agy. Resting: agy has just refused, so others go first.
   const full = resting(db, main) || (!held && stateOf(db, main) !== 'free');
   if (full) {
     await look(db, others);
-    const key = take(db, others);
-    checkDispatchJob(ctx);
+    let key = take(db, others);
+    // Asking agy again so soon after it refused gains nothing, and a fallback is only busy.
+    const rest = restLeft(db, main);
+    if (!key && rest && others.some((one) => stateOf(db, one) === 'full')) key = await waitForOthers(rest);
     if (key) return taken(key);
+    checkDispatchJob(ctx);
+    // The whole time went by. The page has given up, so nothing new starts.
+    if (Date.now() >= begun + chainMs) throw new AiUnavailable('busy');
   }
   // Wait in agy's own line, where people go before jobs, and watch the others meanwhile.
   const stop = new AbortController();
@@ -307,10 +336,7 @@ async function findPlace(work: Work, left: string[], own: string | undefined, be
     if (key) letGo(db, key);
     return answer.place;
   }
-  if (overflowed && key) {
-    checkDispatchJob(ctx);
-    return taken(key);
-  }
+  if (overflowed && key) return taken(key);
   if (key) letGo(db, key);
   throw answer.error;
 }

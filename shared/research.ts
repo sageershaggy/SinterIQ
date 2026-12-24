@@ -176,6 +176,8 @@ export interface LeadContact {
   locked?: boolean;
   has_email?: boolean;
   has_phone?: boolean;
+  /** Whether a new email may pick this person by itself, and what to know before choosing them. */
+  outreach?: { default: boolean; note: string };
 }
 /** A contact that passed the citation check during a research pass, before it is stored. */
 export interface ContactFinding {

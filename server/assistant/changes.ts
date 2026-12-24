@@ -19,6 +19,7 @@ import { assertStageOpen } from '../gate';
 import { allowedHandoffStages } from '../handoff';
 import { getInternalLead } from '../lead-query';
 import { assertCanContact, recipientKey } from '../outreach';
+import { outreachAddresses, targetContactId } from '../outreach-address';
 import { validateLaterDate, readWorkingHours, laterAllowedStages } from '../sales';
 import { moveStage } from '../stages';
 import { HttpError, calendarDay, requiredText, text } from '../validation';
@@ -400,6 +401,7 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
     if (kind === 'sequence')
       versions.push(
         lead.contact_email,
+        outreachAddresses(db, lead).target?.email,
         lead.brand_id,
         lead.training_version,
         lead.qualified_revision,
@@ -550,7 +552,9 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
       case 'email_send': {
         requireAccess(manager || bda);
         requireState(ctx.previewEmail);
-        const recipient = recipientKey(lead.contact_email);
+        const { target } = outreachAddresses(db, lead);
+        requireState(target);
+        const recipient = recipientKey(target.email);
         requireState(!pending.has(recipient));
         pending.add(recipient);
         const zone = recipientZone(lead.country);
@@ -563,7 +567,7 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
           ...ctx.previewEmail(project, lead, user, r),
           scheduled_for,
           zone,
-          recipientHash: hash(lead.contact_email),
+          recipientHash: hash(target.email),
         };
         row.after = 'Scheduled email';
         versions.push(row.mail, r.subject, r.body);
@@ -573,7 +577,9 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
         assertStageOpen(db, pid, id);
         requireAccess(manager || bda || (role === 'sales' && r.video));
         requireState(!['UNSUBSCRIBED', 'BOUNCED', 'STOPPED'].includes(lead.outreach_status ?? ''));
-        assertCanContact(db, recipientKey(lead.contact_email));
+        // Without a default recipient the composer opens empty and says why.
+        if (r.mode === 'reply' || !outreachAddresses(db, lead).target)
+          assertCanContact(db, recipientKey(lead.contact_email));
         if (r.mode === 'reply') {
           const msg = latestReply(db, pid, id);
           requireState(
@@ -687,12 +693,16 @@ export function applyChange(
           Math.max(mail.scheduled_for, ctx.clock() + 600000),
           mail.zone,
         );
+        const { target } = outreachAddresses(db, lead);
+        requireState(target && hash(target.email) === mail.recipientHash);
+        const contactId = targetContactId(lead, target);
         const item = ops.scheduleEmail(
           project,
           lead,
           user,
           {
-            to: lead.contact_email,
+            to: target.email,
+            ...(contactId === null ? {} : { contact_id: contactId }),
             subject: r.subject,
             body: r.body,
             scheduled_for: mail.scheduled_for,

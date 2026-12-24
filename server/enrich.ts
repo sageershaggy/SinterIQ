@@ -715,6 +715,8 @@ export async function researchMissing(options: {
   training?: ResearchTraining;
   /** Look for the company's people as well as its blank fields (default true). */
   findContacts?: boolean;
+  /** Someone erased this company's people: research the company only, and name nobody. */
+  contactsErased?: boolean;
   derivedName?: boolean;
   /**
    * Web search (server/web-search.ts), already bound to its key. Absent when no OpenRouter key
@@ -740,9 +742,12 @@ export async function researchMissing(options: {
   const clean = providerScreen(privacy);
   const screen = (value: string) => clean(options.screen ? options.screen(value) : value);
   const fetchPage = options.fetchPage || fetchWebsite;
-  const findContacts = options.findContacts !== false;
+  const findContacts = options.findContacts !== false && !options.contactsErased;
   const missing = researchableFields.filter((field) =>
-    field === 'name' ? options.derivedName : !String(lead[field] ?? '').trim(),
+    field === 'name'
+      ? options.derivedName
+      : !String(lead[field] ?? '').trim() &&
+        !(options.contactsErased && field.startsWith('contact_')),
   ) as ResearchableField[];
   const outcome: ResearchOutcome = {
     website: lead.website,

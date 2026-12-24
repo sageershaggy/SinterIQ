@@ -17,6 +17,7 @@ import { checkEmail, checkPhone, emailDomain, type ContactCheck } from '../share
 import { mailDomains, type MailDomain } from './mail-domain';
 import { recordResearchPass } from './research-log';
 import { stopContactSequences } from './funnels';
+import { outreachAddresses, type OutreachAddresses } from './outreach-address';
 import { currentOrigin, leadFieldHistory, recordFieldChanges } from './field-history';
 import {
   conflictFields,
@@ -44,6 +45,7 @@ import {
   type ResearchProfile,
   type ResearchRunSummary,
 } from '../shared/research';
+import { contactsErased, eraseCompanyEmail } from './contact-owner';
 import { recordExtensionCapture } from './extension-usage';
 import { hasWhatsAppConsentsForContact } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
@@ -170,6 +172,7 @@ export function createLeadResearch(deps: {
     const searching = deps.search?.({ projectId: project.id, actor }) ?? { off: '' };
     const outcome: ResearchOutcome = await researchMissing({
       lead,
+      contactsErased: contactsErased(db, lead.id),
       privacy: providerPrivacy(db, lead),
       derivedName: currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import',
       config,
@@ -212,6 +215,17 @@ export function createLeadResearch(deps: {
       const current = readLead(project.id, lead.id);
       // Even after a qualification timeout, never clear a review saved during this pass.
       options.beforeWrite?.(current);
+      // Asked again here: they may have been erased while the pages were being read.
+      if (contactsErased(db, lead.id)) {
+        const company = ({ field }: { field: string }) => !field.startsWith('contact_');
+        outcome.proposals = outcome.proposals.filter(company);
+        outcome.refused = outcome.refused.filter(company);
+        outcome.contacts = [];
+        if (origin === 'manual')
+          outcome.notes.unshift(
+            'No contacts were looked for: someone erased the contacts of this company, so research does not add people here again. You can still add a contact yourself.',
+          );
+      }
       const site = outcome.proposals.find((proposal) => proposal.field === 'website');
       const clash = site
         ? (db
@@ -571,7 +585,9 @@ export function createLeadResearch(deps: {
         pages: [],
       };
     if (
-      !blank(lead).length &&
+      !blank(lead).some(
+        (field) => !field.startsWith('contact_') || !contactsErased(db, lead.id),
+      ) &&
       currentOrigin(db, project.id, lead.id, 'name', lead.name) !== 'import'
     )
       return { research: null, facts: [], opportunities: [], pages: [] };
@@ -745,10 +761,25 @@ export function createLeadResearch(deps: {
     };
   }
 
+  /** Only people as well placed as the first choice are ticked with them. */
+  function contactOutreach({ usable, target }: OutreachAddresses, email: string) {
+    const address = usable.find((item) => item.email.toLowerCase() === email.trim().toLowerCase());
+    return {
+      default:
+        !!target?.contact_id &&
+        !!address &&
+        address.rank !== 2 &&
+        address.rank < 5 &&
+        (address.rank < 4 || target.rank === 4),
+      note: address && address.rank >= 4 ? address.source_label : '',
+    };
+  }
+
   function contactsOf(project: Project, leadId: number): LeadContact[] {
     const training = trainingFor(project);
     const sought = rolesSought([training.summary, ...training.criteria]);
     const locked = !stageOpen(currentStage(db, project.id, leadId));
+    const outreach = locked ? null : outreachAddresses(db, readLead(project.id, leadId));
     return (
       db
         .prepare(
@@ -786,6 +817,7 @@ export function createLeadResearch(deps: {
           locked,
           has_email,
           has_phone,
+          ...(outreach && has_email ? { outreach: contactOutreach(outreach, contact.email) } : {}),
           relevant:
             sought.categories.includes(contact.role_category) ||
             sought.phrases.some((phrase) => contact.role.toLowerCase().includes(phrase)),
@@ -1148,6 +1180,31 @@ export function createLeadResearch(deps: {
       const updated = list.find((c) => c.id === contactId) ?? null;
       res.json({ contact: updated, contacts: list });
     });
+    /** Removes what else IMT holds of people whose rows were just deleted, in the same transaction. */
+    function erasePeople(
+      projectId: number,
+      leadId: number,
+      people: { id: number; name: string; email: string }[],
+      actor: string,
+    ) {
+      // First, so the address no longer counts as the company's when its mail is erased.
+      const company = eraseCompanyEmail(db, { projectId, leadId, people, actor });
+      for (const { id, email } of people) {
+        eraseScheduledContact(db, projectId, leadId, email, id);
+        if (company) eraseScheduledContact(db, projectId, leadId, company, id);
+      }
+      stopContactSequences(db, projectId, leadId, people.map(({ id }) => id), [company]);
+      // A finished website search still holds the names it found. One still running skips them.
+      db.prepare(
+        `DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=? AND found_json<>'{}'
+          AND status NOT IN ('QUEUED','READING')`,
+      ).run(projectId, leadId);
+      db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=? AND project_id=?').run(
+        now(),
+        leadId,
+        projectId,
+      );
+    }
     // Erasure. The row holds the quote that names the person, so deleting it deletes the
     // citation too; nothing about them is left behind in the research log. Whatever campaign
     // mail was still due to reach them stops in the same transaction.
@@ -1158,10 +1215,10 @@ export function createLeadResearch(deps: {
       db.transaction(() => {
         const existing = db
           .prepare(
-            'SELECT id, phone,email FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?',
+            'SELECT id,name,phone,email FROM lead_contacts WHERE id=? AND project_id=? AND lead_id=?',
           )
           .get(contactId, project.id, lead.id) as
-          { id: number; phone: string; email: string } | undefined;
+          { id: number; name: string; phone: string; email: string } | undefined;
         if (!existing) throw new HttpError(404, 'Contact not found on this lead.');
         hadWhatsApp = hasWhatsAppConsentsForContact(
           db,
@@ -1175,9 +1232,7 @@ export function createLeadResearch(deps: {
           project.id,
           lead.id,
         );
-        eraseScheduledContact(db, project.id, lead.id, existing.email, contactId);
-        stopContactSequences(db, project.id, lead.id, [contactId]);
-        db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=? AND project_id=?').run(now(), lead.id, project.id);
+        erasePeople(project.id, lead.id, [existing], req.user.name);
         audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
       })();
       const remaining = contactsOf(project, lead.id);
@@ -1193,8 +1248,8 @@ export function createLeadResearch(deps: {
       let hadWhatsApp = false;
       db.transaction(() => {
         const rows = db
-          .prepare('SELECT id, phone,email FROM lead_contacts WHERE project_id=? AND lead_id=?')
-          .all(project.id, lead.id) as Array<{ id: number; phone: string; email: string }>;
+          .prepare('SELECT id,name,phone,email FROM lead_contacts WHERE project_id=? AND lead_id=?')
+          .all(project.id, lead.id) as Array<{ id: number; name: string; phone: string; email: string }>;
         const ids = rows.map((row) => row.id);
         hadWhatsApp = hasWhatsAppConsentsForContact(
           db,
@@ -1206,9 +1261,7 @@ export function createLeadResearch(deps: {
         const result = db
           .prepare('DELETE FROM lead_contacts WHERE project_id=? AND lead_id=?')
           .run(project.id, lead.id);
-        for (const row of rows) eraseScheduledContact(db, project.id, lead.id, row.email, row.id);
-        stopContactSequences(db, project.id, lead.id, ids);
-        db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=? AND project_id=?').run(now(), lead.id, project.id);
+        erasePeople(project.id, lead.id, rows, req.user.name);
         audit(
           db,
           project.id,

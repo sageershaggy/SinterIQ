@@ -63,6 +63,7 @@ export function nextBulk(
   last: string | null = null,
 ) {
   if (schedule.kind === 'now') return null;
+  if (schedule.kind === 'nonstop') return from;
   if (schedule.kind === 'once')
     return last && schedule.date <= last ? null : localInstant(schedule.date, schedule.time, zone);
   const today = calendarDayInTimeZone(from, zone);

@@ -1,5 +1,5 @@
 import { ProjectChip } from './ProjectBadge';
-import { TipButton } from './ui/InfoTip';
+import { InfoTip, TipButton } from './ui/InfoTip';
 import { useCallback, useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -25,6 +25,10 @@ import {
   BOUNCE_MIN_SAMPLE_MIN,
   BOUNCE_PAUSE_PERCENT_MAX,
   BOUNCE_PAUSE_PERCENT_MIN,
+  BOUNCE_RECENT_LIMIT_MAX,
+  BOUNCE_RECENT_LIMIT_MIN,
+  BOUNCE_RECENT_WINDOW_MAX,
+  BOUNCE_RECENT_WINDOW_MIN,
   BOUNCE_WINDOW_DAYS_MAX,
   BOUNCE_WINDOW_DAYS_MIN,
   DAILY_CAP_MAX,
@@ -160,6 +164,8 @@ export function MailboxPausedNotice({
     } else {
       chipText = 'Paused automatically';
     }
+  } else if (mailbox.paused.reason === 'BOUNCE_RECENT') {
+    chipText = `Paused automatically: ${mailbox.paused.detail}`;
   } else if (mailbox.paused.reason === 'MANUAL') {
     chipText = 'Paused manually';
   } else {
@@ -280,6 +286,8 @@ function SendingRulesCard({
           bounce_pause_percent: policy.bounce_pause_percent,
           bounce_min_sample: policy.bounce_min_sample,
           bounce_window_days: policy.bounce_window_days,
+          bounce_recent_limit: policy.bounce_recent_limit,
+          bounce_recent_window: policy.bounce_recent_window,
           email_target: policy.email_target,
           email_range: policy.email_range,
         }),
@@ -467,6 +475,48 @@ function SendingRulesCard({
                   setPolicy((cur) => ({
                     ...cur,
                     bounce_window_days: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </label>
+          </div>
+          <div className="form-grid sending-bounce-grid">
+            <label>
+              <span>
+                Also pause after this many bounces <InfoTip id="mailbox.recent_bounces" />
+              </span>
+              <input
+                type="number"
+                min={BOUNCE_RECENT_LIMIT_MIN}
+                max={Math.min(BOUNCE_RECENT_LIMIT_MAX, policy.bounce_recent_window)}
+                step={1}
+                required
+                disabled={busy}
+                value={policy.bounce_recent_limit}
+                onChange={(e) =>
+                  setPolicy((cur) => ({
+                    ...cur,
+                    bounce_recent_limit: Number(e.target.value) || 0,
+                  }))
+                }
+              />
+            </label>
+            <label>
+              <span>
+                Out of the last emails sent <InfoTip id="mailbox.recent_window" />
+              </span>
+              <input
+                type="number"
+                min={BOUNCE_RECENT_WINDOW_MIN}
+                max={BOUNCE_RECENT_WINDOW_MAX}
+                step={1}
+                required
+                disabled={busy}
+                value={policy.bounce_recent_window}
+                onChange={(e) =>
+                  setPolicy((cur) => ({
+                    ...cur,
+                    bounce_recent_window: Number(e.target.value) || 0,
                   }))
                 }
               />
