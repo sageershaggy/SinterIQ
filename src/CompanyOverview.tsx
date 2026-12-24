@@ -169,7 +169,9 @@ function ConflictNote({
       <p className="fact-conflict-why">
         {typed
           ? 'Your team entered the value above, so research did not replace it.'
-          : 'Found by an analysis made before research replaced imported values: choose it now, or qualify again.'}
+          : conflict.field === 'country' || conflict.field === 'city'
+            ? 'The sentence is not clear proof of where the company has its head office, so the saved value was kept.'
+            : 'Found by an analysis made before research replaced imported values: choose it now, or qualify again.'}
       </p>
       <details>
         <summary>Show the sentence</summary>
@@ -564,7 +566,7 @@ export function CompanyDetailsCard({
           sentence and the page. Research replaces an imported value and keeps the original under
           “Original imported value”; it never replaces one your team typed.
           {conflicts.length > 0 &&
-            ' Where the website gives something else for a value your team typed, both are shown until you choose.'}
+            ' Where the website gives something else for a value your team typed, or gives a city or country without clear proof, both are shown until you choose.'}
         </p>
       </section>
 
