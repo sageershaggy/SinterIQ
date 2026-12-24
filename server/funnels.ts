@@ -144,39 +144,48 @@ class SequenceStop extends HttpError {
     super(409, message);
   }
 }
+/** No email was sent, or tried, to the address on this enrollment. */
+const unlogged = `NOT EXISTS (SELECT 1 FROM email_messages m WHERE m.project_id=funnel_enrollments.project_id
+  AND m.lead_id=funnel_enrollments.lead_id AND lower(trim(m.to_email))=funnel_enrollments.recipient)`;
 /**
  * Erasing a person stops whatever was still due to reach them, inside the caller's transaction.
  * Their enrollments stay as outreach history, but the address on one is removed unless the
  * email log already holds it for this lead (a message went, or was attempted, to it): erasure
- * never leaves more of them behind than that log keeps.
+ * never leaves more of them behind than that log keeps. `addresses` were cleared from the
+ * company's own record, whose sequences name no contact.
  */
 export function stopContactSequences(
   db: DB,
   projectId: number,
   leadId: number,
   contactIds: number[],
+  addresses: string[] = [],
 ) {
+  const theirs = `project_id=@projectId AND lead_id=@leadId AND (contact_id=@contactId OR (
+    contact_id IS NULL AND recipient=@address AND NOT EXISTS (SELECT 1 FROM leads l
+      WHERE l.project_id=@projectId AND l.id=@leadId
+        AND @address IN (lower(trim(l.contact_email)),lower(trim(l.company_email))))))`;
   const stop = db.prepare(
-    `UPDATE funnel_enrollments SET status='STOPPED',stop_cause='CONTACT_ERASED',reason=?,updated_at=?
-    WHERE project_id=? AND lead_id=? AND contact_id=? AND status IN ('QUEUED','BLOCKED')`,
+    `UPDATE funnel_enrollments SET status='STOPPED',stop_cause='CONTACT_ERASED',reason=@reason,updated_at=@at
+    WHERE ${theirs} AND status IN ('QUEUED','BLOCKED')`,
   );
   // A sequence mid-send keeps its address: its delivery is being logged under it right now,
   // and the check just before the message leaves finds the person gone and stops it.
   const redact = db.prepare(
     `UPDATE funnel_enrollments SET recipient='erased contact ' || id
-    WHERE project_id=? AND lead_id=? AND contact_id=? AND status<>'SENDING'
-      AND NOT EXISTS (SELECT 1 FROM email_messages m WHERE m.project_id=funnel_enrollments.project_id
-        AND m.lead_id=funnel_enrollments.lead_id AND lower(trim(m.to_email))=funnel_enrollments.recipient)`,
+    WHERE ${theirs} AND status<>'SENDING' AND ${unlogged}`,
   );
-  for (const contactId of contactIds) {
-    stop.run(
-      'The person was erased from this lead, so the rest of this sequence will not be sent.',
-      now(),
-      projectId,
-      leadId,
-      contactId,
-    );
-    redact.run(projectId, leadId, contactId);
+  for (const [contactId, address] of [
+    ...contactIds.map((id) => [id, null] as const),
+    ...addresses.filter((email) => email.trim()).map((email) => [null, email.trim().toLowerCase()] as const),
+  ]) {
+    const person = { projectId, leadId, contactId, address };
+    stop.run({
+      ...person,
+      reason: 'The person was erased from this lead, so the rest of this sequence will not be sent.',
+      at: now(),
+    });
+    redact.run(person);
   }
 }
 
@@ -1238,11 +1247,11 @@ export function createFunnels(options: {
       const recipient = recipientKey(lead.contact_email);
       assertCanContact(db, recipient);
       // The primary contact joins a campaign once per lead; a contact already enrolled with the
-      // same address counts too.
+      // same address, or chosen as the company's default, counts too.
       if (
         db
           .prepare(
-            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR recipient=?)',
+            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR as_default=1 OR recipient=?)',
           )
           .get(project.id, funnel.id, lead.id, recipient)
       )
@@ -1252,7 +1261,7 @@ export function createFunnels(options: {
       if (
         db
           .prepare(
-            "SELECT 1 FROM funnel_enrollments WHERE ((lead_id=? AND contact_id IS NULL) OR recipient=?) AND status IN ('QUEUED','SENDING')",
+            "SELECT 1 FROM funnel_enrollments WHERE ((lead_id=? AND (contact_id IS NULL OR as_default=1)) OR recipient=?) AND status IN ('QUEUED','SENDING')",
           )
           .get(lead.id, recipient)
       )
@@ -2208,7 +2217,7 @@ export function createFunnels(options: {
       if (
         db
           .prepare(
-            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR recipient=lower(trim(?)) OR ?)',
+            'SELECT 1 FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND lead_id=? AND (contact_id IS NULL OR as_default=1 OR recipient=lower(trim(?)) OR ?)',
           )
           .get(p.id, f.id, lead.id, lead.contact_email, elsewhere)
       ) {
@@ -2222,7 +2231,7 @@ export function createFunnels(options: {
       if (
         db
           .prepare(
-            "SELECT 1 FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND (contact_id IS NULL OR ?) AND status IN ('QUEUED','SENDING')",
+            "SELECT 1 FROM funnel_enrollments WHERE project_id=? AND lead_id=? AND (contact_id IS NULL OR as_default=1 OR ?) AND status IN ('QUEUED','SENDING')",
           )
           .get(p.id, lead.id, elsewhere)
       )
@@ -2288,8 +2297,8 @@ export function createFunnels(options: {
           const variant = nextVariant(p.id, f);
           db.prepare(
             `INSERT INTO funnel_enrollments
-            (project_id,funnel_id,lead_id,contact_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,variant,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            (project_id,funnel_id,lead_id,contact_id,recipient,lead_revision,training_version,account_id,created_by,next_send_at,variant,created_at,updated_at,as_default)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
           ).run(
             p.id,
             f.id,
@@ -2447,6 +2456,20 @@ export function createFunnels(options: {
         .get(p.id, job.id)
     )
       throw new SequenceStop('REPLIED', 'A reply was received before this conditional step.');
+    if (
+      job.contact_id === null &&
+      db
+        .prepare(
+          `SELECT 1 FROM funnel_enrollments e JOIN leads l ON l.project_id=e.project_id AND l.id=e.lead_id
+          WHERE e.project_id=? AND e.id=? AND l.contacts_erased_at>=e.created_at
+            AND e.recipient NOT IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))`,
+        )
+        .get(p.id, job.id)
+    )
+      throw new SequenceStop(
+        'CONTACT_ERASED',
+        'The address this sequence was for was erased from the lead, so it stopped. It is never sent to anyone else instead.',
+      );
     // With stop-on-reply turned off, a reply keeps the sequence going. Every other
     // recorded response, an opt-out or a bounce still stops it.
     const company =
@@ -2917,10 +2940,19 @@ export function createFunnels(options: {
           return;
         }
         if (error instanceof SequenceStop) {
+          // The erasure left the address alone while this message was being sent.
           db.prepare(
-            `UPDATE funnel_enrollments SET status='STOPPED',stop_cause=?,reason=?,updated_at=?
-            WHERE id=? AND project_id=? AND status='SENDING'`,
-          ).run(error.stopCause, error.message, now(), job.id, job.project_id);
+            `UPDATE funnel_enrollments SET status='STOPPED',stop_cause=@cause,reason=@reason,updated_at=@at,
+              recipient=CASE WHEN @cause='CONTACT_ERASED' AND ${unlogged}
+                THEN 'erased contact ' || id ELSE recipient END
+            WHERE id=@id AND project_id=@project AND status='SENDING'`,
+          ).run({
+            cause: error.stopCause,
+            reason: error.message,
+            at: now(),
+            id: job.id,
+            project: job.project_id,
+          });
           return;
         }
         const blocked = db.prepare(

@@ -87,6 +87,10 @@ export function withoutContact(outreach: Outreach): Outreach {
   };
 }
 
+/** Someone erased people from this company, so nothing automatic may bring them back. */
+export const contactsErased = (db: DB, leadId: number) =>
+  !!db.prepare('SELECT contacts_erased_at FROM leads WHERE id=?').pluck().get(leadId);
+
 /** Lists a person the website names, without an address, beside the company's other contacts. */
 export function saveNamedPerson(
   db: DB,
@@ -95,8 +99,7 @@ export function saveNamedPerson(
   const name = person.name.trim().slice(0, 120);
   const role = person.role.trim().slice(0, 120);
   if (!nameKey(name)) return false;
-  if (db.prepare('SELECT contacts_erased_at FROM leads WHERE id=?').pluck().get(person.leadId))
-    return false;
+  if (contactsErased(db, person.leadId)) return false;
   const known = db
     .prepare('SELECT name FROM lead_contacts WHERE project_id=? AND lead_id=?')
     .pluck()
@@ -163,7 +166,10 @@ export function siteCompanyEmail(
   return best ? { value: best.value.trim().toLowerCase(), page: best.page } : null;
 }
 
-/** An erased person's address must not stay behind as the company's. A general mailbox may. */
+/**
+ * An erased person's address must not stay behind as the company's. A general mailbox may.
+ * Returns the address it cleared, so the caller also erases what was written to it.
+ */
 export function eraseCompanyEmail(
   db: DB,
   erased: {
@@ -172,19 +178,19 @@ export function eraseCompanyEmail(
     people: { name: string; email: string }[];
     actor: string;
   },
-) {
+): string {
   const current = db
     .prepare('SELECT company_email FROM leads WHERE project_id=? AND id=?')
     .pluck()
     .get(erased.projectId, erased.leadId) as string | undefined;
   const value = current?.trim().toLowerCase();
-  if (!value) return;
+  if (!value) return '';
   const theirs = erased.people.some(
     ({ name, email }) =>
       emailFitsName(value, name) ||
       (email.trim().toLowerCase() === value && !generalMailbox(value)),
   );
-  if (!theirs) return;
+  if (!theirs) return '';
   // A new revision, so a form or a check opened before this cannot save the address again. A
   // verdict that was current stays current.
   db.prepare(
@@ -200,6 +206,7 @@ export function eraseCompanyEmail(
     origin: 'person',
     actor: erased.actor,
   });
+  return value;
 }
 
 /** Fills an empty company email from the website. Never replaces, and never undoes a person's edit. */

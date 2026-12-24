@@ -4188,7 +4188,6 @@ export function createApp(options: {
         .pluck()
         .all(project.id, lead.id, erasedEmail) as number[];
       for (const id of listed) db.prepare('DELETE FROM lead_contacts WHERE id=?').run(id);
-      if (listed.length) stopContactSequences(db, project.id, lead.id, listed);
       db.prepare('DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=?').run(
         project.id,
         lead.id,
@@ -4198,6 +4197,7 @@ export function createApp(options: {
           company_email='',company_phone='',company_linkedin='',address='',contact_status='',
           contacts_erased_at=?,revision=revision+1,updated_at=? WHERE id=? AND project_id=?`,
       ).run(stamp, stamp, lead.id, project.id);
+      stopContactSequences(db, project.id, lead.id, listed, [erasedEmail, erasedCompany]);
       eraseInspection(db, project.id);
       // The stored citation usually contains the personal detail itself, so removing the
       // contact removes its provenance rows too rather than leaving the quote behind.
