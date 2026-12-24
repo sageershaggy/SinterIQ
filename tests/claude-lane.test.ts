@@ -104,6 +104,10 @@ async function finish(f: { qualificationJobs: { drain(id: number): Promise<strin
   for (let pass = 0; pass < 40 && (await f.qualificationJobs.drain(1)) === 'wait'; pass++) await pause(45);
 }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+async function until(ready: () => unknown, what: string) {
+  for (let i = 0; i < 300; i++) if (ready()) return; else await pause(10);
+  assert.fail('Timed out: ' + what);
+}
 
 test('a connected computer checks companies beside agy and Codex, each company once', async (t) => {
   workerDir(t).connect(3);
@@ -184,12 +188,19 @@ test('one answer the computer cannot give goes to another worker', async (t) => 
 
 test('a company whose answer from the computer has the wrong shape goes to another worker', async (t) => {
   workerDir(t).connect(3);
-  const f = await lane(t, 8, async (engine) => {
-    await pause(10);
-    if (engine === 'claude') return { summary: 'No decision.' };
+  // Wrong once for each company, with the repair that follows: how often a fast computer gets the same
+  // one again depends on the machine. The others start after its first answer.
+  const wrong = new Map<string, number>();
+  const f = await lane(t, 8, async (engine, name) => {
+    if (engine !== 'claude') return void (await until(() => wrong.size, 'the computer'));
+    const tries = wrong.get(name) ?? 0;
+    if (tries > 1) return;
+    wrong.set(name, tries + 1);
+    return { summary: 'No decision.' };
   });
   await finish(f);
   assert.deepEqual(f.status(), { status: 'DONE', done: 8, failed: 0, skipped: 0 });
+  assert.ok([...wrong].some(([, tries]) => tries === 2), 'an answer and its repair were wrong');
 });
 
 test('a signed-out computer fails no company', async (t) => {
