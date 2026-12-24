@@ -779,7 +779,8 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
         <>
           <p>
             A worker stops here when only this much is left and it would run out before its weekly
-            reset. Daily work can still use it.
+            reset. Daily work can still use it. On agy this comes on top of the share the project’s
+            AI settings leave to other tools.
           </p>
           {percent >= 1 && percent <= 90 && view && (
             <ul className="bulk-outlook">
@@ -787,7 +788,7 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
                 .filter((w) => (workers ? workers.some((one) => one.key === w.key) : w.key === 'agy'))
                 .map((w) => (
                   <li key={w.id}>
-                    {w.name}: {weeklyOutlook(w, percent, Date.now())}
+                    {w.name}: {weeklyOutlook(w, percent, config.project_id, Date.now())}
                   </li>
                 ))}
             </ul>

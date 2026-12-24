@@ -101,6 +101,7 @@ const worker: Worker = {
   can_delete: false,
   usage: { fiveHour: null, weekly: null },
   weekly_pace: null,
+  weekly_reserved: {},
 };
 const view: View = {
   workers: [worker],

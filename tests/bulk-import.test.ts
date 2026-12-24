@@ -1127,13 +1127,39 @@ test('when all are held the run waits, says why, and goes on after an edit or a 
   await f.qualificationJobs.drain(1);
   assert.equal(f.calls.length, 1);
   f.onCall(undefined);
-  // A Manager lowers the percent while the run is open.
-  await f.edit(id, { keep_weekly: { percent: 5 } });
+  // A Manager turns it off while the run is open.
+  await f.edit(id, { keep_weekly: null });
   await f.qualificationJobs.drain(1);
   assert.equal(f.calls.length, 3);
   await f.tick();
   const [run] = await f.history();
   assert.deepEqual([run.status, run.checked, run.failed, run.kept_back], ['finished', 3, 0, undefined]);
+});
+
+test('for agy the kept part comes on top of the share the project leaves to other tools', async (t) => {
+  const f = await setup(t);
+  // The project leaves 30% to others, so 45% left is only 15% for IMT.
+  seen(t, 'agy', 55);
+  f.file('one', files(1));
+  await f.run(await f.save({ total: 1, workers: null, keep_weekly: { percent: 20 } }));
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  assert.deepEqual(f.calls, []);
+});
+
+test('after an edit the run still shows who holds up the batch in progress', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 85);
+  f.file('one', files(1));
+  const id = await f.save({ total: 1, workers: null, keep_weekly: { percent: 20 } });
+  await f.run(id);
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  await f.edit(id, { workers: [{ key: 'codex', limit: 1 }], keep_weekly: { percent: 20 } });
+  await f.tick();
+  const [run] = await f.history();
+  assert.deepEqual(run.kept_back?.map((w) => w.key), ['agy']);
+  assert.match(run.reason!, /keeping the last 20%/);
 });
 
 test('an edit gives an open run its workers and weekly setting, and nothing else', async (t) => {

@@ -7,10 +7,10 @@ import {
 import { projectForWork } from './lead-query';
 import { canRunAgain } from './agy';
 import {
-  bridgeSlots, bulkSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeSlots, maxBridgeSlots, maxContainerSlots, weeklySeen,
+  bridgeSlots, bulkSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeContainer, learnClaudeSlots, maxBridgeSlots, maxContainerSlots, weeklySeen,
 } from './bridge-slots';
 import { countResult, workerName } from './worker-controls';
-import { heldBack, noteWeekly } from './weekly-keep';
+import { heldBack, noteWeekly, reservedWeek } from './weekly-keep';
 import {
   chooseForJob, dailyOrder, helperOf, keptForPeople, kindOf, look, poolOf, someoneCanWork, workerOf,
 } from './worker-pool';
@@ -320,25 +320,27 @@ export function createQualificationJobs(deps: {
   /** `own`: places on this worker the caller already counted for itself. */
   const weekLeft = (job: JobRow, key: string, own: number) => {
     noteWeekly(db, key, weeklySeen.get(key));
+    if (weeklySeen.get(key) === null) weeklySeen.delete(key);
     const percent = keepWeekly(job);
     if (percent === null) return true;
-    const hold = heldBack(db, key, percent, clock(), true);
+    const hold = heldBack(db, key, percent, clock(), reservedWeek(db, job.project_id, key), true);
     if (!hold) return true;
-    const helper = helperOf(key);
+    const helper = helperOf(key) ?? (key === ownComputer ? key : undefined);
     return hold.probe && (helper ? claudeTaken.get(helper) ?? 0 : laneCount(key)) <= own;
   };
   const available = (job: JobRow, key: string, own = 0) =>
     selectedLimit(job, key) > 0 &&
     (!job.bulk_run_id || (!(JSON.parse(job.worker_retry)[key] > clock()) && weekLeft(job, key, own)));
-  let weeklyAsked = 0;
+  const weeklyAsked = new Map<string, number>();
   /** A held worker gets no checks, so its reading is asked for here, at most once a minute. */
   async function refreshWeekly(job: JobRow) {
-    if (keepWeekly(job) === null || Date.now() - weeklyAsked < SLOT_CHECK_MS) return;
-    weeklyAsked = Date.now();
+    if (keepWeekly(job) === null) return;
     const keys = attached(job)?.map((w) => w.key as string) ?? ['agy'];
+    const due = keys.filter((key) => Date.now() - (weeklyAsked.get(key) ?? 0) >= SLOT_CHECK_MS);
+    for (const key of due) weeklyAsked.set(key, Date.now());
     await Promise.all([
-      ...bridgeWorkers().flatMap((route) => (route && keys.includes(bridgeKey(route)) ? [learnBridgeSlots(route)] : [])),
-      ...(keys.some((key) => key.startsWith('claude')) ? [learnClaudeSlots()] : []),
+      ...bridgeWorkers().flatMap((route) => (route && due.includes(bridgeKey(route)) ? [learnBridgeSlots(route)] : [])),
+      ...claudeContainers().flatMap((one) => (due.includes(workerName(one.key)) ? [learnClaudeContainer(one)] : [])),
     ]);
   }
   function coolingDown(job: JobRow) {

@@ -12,8 +12,8 @@ const known = new Map<string, number>();
 /** The most each has reported. Checks started before a bridge got smaller still run. */
 const peak = new Map<string, number>();
 
-/** The last weekly reading of each worker, by its key. */
-export const weeklySeen = new Map<string, UsageWindow>();
+/** The last weekly reading of each worker, by its key. Null: a Claude container answered without one. */
+export const weeklySeen = new Map<string, UsageWindow | null>();
 function see(key: string, usage: unknown) {
   const { weekly } = usageOf(usage);
   if (weekly) weeklySeen.set(key, weekly);
@@ -102,7 +102,10 @@ export async function learnClaudeContainer({ key, route }: ClaudeHelper, signal?
   let count = 0;
   try {
     const { status, body } = await bridgeRequest('/health', 10_000, undefined, undefined, signal, route);
-    if (status === 200) see(workerName(key), body.usage);
+    if (status === 200) {
+      if (body.usage === null) weeklySeen.set(workerName(key), null);
+      else see(workerName(key), body.usage);
+    }
     if (status === 200 && Number.isInteger(body.slots))
       count = Math.min(Math.max(Number(body.slots), 0), maxContainerSlots);
   } catch {

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import {
   addKinds, canFallBack, kindName, signInLink as pageLink, type AddKind, type View, type Worker,
 } from '../shared/ai-workers';
-import { forgetQuota } from './agy-quota';
+import { agyProjects, forgetQuota } from './agy-quota';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { learnClaudeSlots, maxBridgeSlots, maxContainerSlots } from './bridge-slots';
 import { audit, type DB } from './database';
@@ -15,7 +15,7 @@ import {
   containerUrl, extraBridges, extraNumbers, extraUrl, maxAddedWorkers, maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
 } from './funding';
 import { HttpError } from './validation';
-import { noteWeekly, weeklyPace } from './weekly-keep';
+import { noteWeekly, reservedWeek, weeklyPace } from './weekly-keep';
 import { atLimit, look, startAfresh, workerRoute } from './worker-pool';
 import { agyUsage, usageOf } from './worker-usage';
 import {
@@ -159,7 +159,8 @@ export function installAiWorkers(
       usage: unknown, ends: unknown = null,
     ): Worker => {
       const seen = usageOf(usage);
-      noteWeekly(db, key, seen.weekly);
+      // The owner's computer is only asked here, so a job could not refresh its reading.
+      if (seen.weekly && kind !== 'computer') noteWeekly(db, key, seen.weekly);
       const paused = workerPaused(key), running = active[key] ?? 0;
       const state: Worker['state'] = workerControl(key).removing ? 'removing'
         : paused ? (running ? 'finishing' : 'paused')
@@ -173,6 +174,8 @@ export function installAiWorkers(
           !workerControl(key).removing,
         can_delete: !!container(key) && managed && made(key) && !workerControl(key).removing,
         usage: seen, weekly_pace: weeklyPace(db, key, Date.now()),
+        weekly_reserved: kind === 'agy'
+          ? Object.fromEntries(agyProjects(db).map(({ id }) => [id, reservedWeek(db, id, key)])) : {},
       };
     };
     const bridge = async (key: string, name: string, route: BridgeRoute | null) => {

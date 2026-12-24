@@ -14,7 +14,7 @@ import { calendarDayInTimeZone } from '../shared/lead-filters';
 import type { User } from '../shared/types';
 import type { BulkTask } from '../shared/qualification-jobs';
 import { bulkBlock, bulkHeld } from './bulk-import-schema';
-import { heldBack } from './weekly-keep';
+import { heldBack, reservedWeek } from './weekly-keep';
 import { bulkStop, nextBulk, pairKey, splitBulk } from './bulk-import-plan';
 import {
   bulkAction,
@@ -191,12 +191,23 @@ function pairProgress(db: DB, r: Run): BulkPairProgress[] {
   return pairs;
 }
 
-const keysOf = (config: BulkConfig) => config.workers?.map((w) => w.key) ?? (['agy'] as const);
-function keptBack(db: DB, config: BulkConfig, now: number) {
+/** Who checks now. A batch keeps the workers it started with, also after an edit. */
+function keysOf(db: DB, r: Run, config: BulkConfig) {
+  const batch = db
+    .prepare(
+      "SELECT workers_json FROM qualification_jobs WHERE project_id=? AND bulk_run_id=? AND status='RUNNING'",
+    )
+    .get(r.project_id, r.id) as { workers_json: string | null } | undefined;
+  const workers: BulkConfig['workers'] = batch
+    ? JSON.parse(batch.workers_json ?? 'null')
+    : config.workers;
+  return workers?.map((w) => w.key) ?? (['agy'] as const);
+}
+function keptBack(db: DB, r: Run, config: BulkConfig, now: number) {
   const percent = config.keep_weekly?.percent;
   if (!percent) return [];
-  return keysOf(config).flatMap((key) => {
-    const hold = heldBack(db, key, percent, now);
+  return keysOf(db, r, config).flatMap((key) => {
+    const hold = heldBack(db, key, percent, now, reservedWeek(db, r.project_id, key));
     return hold ? [{ key, until: hold.until }] : [];
   });
 }
@@ -285,7 +296,7 @@ function progress(db: DB, r: Run, now: number): BulkRun {
       },
     }),
     ...(finished_at === null && started_at !== null && config.keep_weekly &&
-      { kept_back: keptBack(db, config, now) }),
+      { kept_back: keptBack(db, r, config, now) }),
     companies_per_minute: speed,
     estimated_finish: finish(),
   };
@@ -737,8 +748,8 @@ export function installBulkImports(
       { status: string; last_error: string; worker_retry: string; task: BulkTask } | undefined;
     if (last?.status === 'RUNNING') {
       const retry = JSON.parse(last.worker_retry);
-      const kept = keptBack(db, config, clock()).map((w) => w.key);
-      const out = keysOf(config).every((k) => retry[k] > clock() || kept.includes(k));
+      const kept = keptBack(db, r, config, clock()).map((w) => w.key);
+      const out = keysOf(db, r, config).every((k) => retry[k] > clock() || kept.includes(k));
       note(
         r,
         !out
