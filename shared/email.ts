@@ -33,6 +33,8 @@ export interface CampaignOption {
   }>;
   /** Empty when the lead can join; otherwise the reason it cannot, in plain words. */
   blocked: string;
+  /** Set when one selected contact caused the block. */
+  blocked_recipient?: string;
 }
 /** "Add to campaign" for one person found on the company's website. */
 export interface ContactCampaigns {

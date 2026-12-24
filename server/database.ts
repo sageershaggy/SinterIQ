@@ -286,6 +286,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
   addFundingColumn(db, 'qualification_runs');
   for (const [name, value] of Object.entries({
     first_email_max_words: 80,
+    subject_max_length: 70,
     first_email_allow_links: 0,
     first_email_plain_text: 1,
   })) {

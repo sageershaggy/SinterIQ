@@ -29,7 +29,7 @@ export const contactedAgainSql =
 
 const projectFields = `SELECT p.id,p.name,p.description,p.website,p.revision,p.trained_revision,
   p.active_version,p.rubric_json,p.created_at,p.updated_at,p.weak_site_opportunity,
-  p.first_email_max_words,p.first_email_allow_links,p.first_email_plain_text,
+  p.first_email_max_words,p.subject_max_length,p.first_email_allow_links,p.first_email_plain_text,
   p.track_email_opens,p.track_email_clicks,
   p.archived_at,p.archived_by,p.brand_colour,p.show_stripe,
   p.logo IS NOT NULL AS has_logo,p.logo_updated_at AS logo_version,

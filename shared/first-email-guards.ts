@@ -1,4 +1,5 @@
 import { parseEmailHtml, type EmailNode, type EmailTag } from './email-html';
+import { isDnaField, mergeFieldInfo } from './merge-fields';
 
 export type FirstEmailProblemCode =
   | 'PLAIN_TEXT'
@@ -16,6 +17,7 @@ export interface FirstEmailProblem {
 
 export interface FirstEmailCheckInput {
   subject: string;
+  previewText?: string;
   text: string;
   html: string | null;
   attachments: number;
@@ -24,21 +26,102 @@ export interface FirstEmailCheckInput {
 }
 
 export const firstEmailMaxWords = 80;
+export const defaultSubjectMaxLength = 70;
 export const defaultFirstEmailRules = {
   first_email_max_words: firstEmailMaxWords,
+  subject_max_length: defaultSubjectMaxLength,
   first_email_allow_links: false,
   first_email_plain_text: true,
 };
 export type FirstEmailRules = typeof defaultFirstEmailRules;
 
 const aiPlaceholderLeftover = /\b(?:your\s+name|insert|lorem\s+ipsum|xx+|tbd)\b/i;
+const validMergeTagPattern = /\{\{\s*[a-z0-9_]{1,40}(?:\|[^{}\r\n]{0,80})?\s*\}\}/gi;
+const singleBracePlaceholderWords = new Set([
+  'name',
+  'firstname',
+  'lastname',
+  'fullname',
+  'surname',
+  'email',
+  'phone',
+  'role',
+  'title',
+  'position',
+  'company',
+  'industry',
+  'sector',
+  'vertical',
+  'city',
+  'country',
+  'state',
+  'region',
+  'location',
+  'website',
+  'domain',
+  'link',
+  'url',
+  'service',
+  'product',
+  'offer',
+  'brand',
+  'client',
+  'customer',
+  'prospect',
+  'lead',
+  'recipient',
+  'sender',
+  'author',
+  'owner',
+  'team',
+  'department',
+  'organization',
+  'organisation',
+  'business',
+  'firm',
+  'agency',
+  'competitor',
+  'greeting',
+  'opportunity',
+  'observation',
+  'pain',
+  'goal',
+  'metric',
+  'result',
+  'benefit',
+  'reason',
+  'date',
+  'day',
+  'month',
+  'year',
+  'time',
+  'topic',
+  'subject',
+  'placeholder',
+  'template',
+  'blank',
+]);
+
+function isSingleBracePlaceholder(inner: string): boolean {
+  if (aiPlaceholderLeftover.test(inner)) return true;
+  if (inner.length > 40 || !/^[A-Za-z0-9 _-]+$/.test(inner) || !/[A-Za-z]/.test(inner)) {
+    return false;
+  }
+  const trimmed = inner.trim();
+  if (/[ _-]/.test(trimmed)) return true;
+  if (/^[A-Z][A-Za-z]{1,39}$/.test(trimmed)) return true;
+  const lower = trimmed.toLowerCase();
+  return lower in mergeFieldInfo || isDnaField(lower) || singleBracePlaceholderWords.has(lower);
+}
 
 /**
  * Finds unfilled placeholder shapes in plain text, in order and without duplicates:
- * single-brace {company}, square-bracket [Your name], double-bracket [[x]], angle-bracket
- * <First name> and <<name>>, percent %NAME%, standalone XXX / Lorem ipsum, and (when
- * allowMergeTags is false) unresolved {{merge}} tags. Ignores URLs, email addresses,
- * markdown link labels and numeric footnotes like [1].
+ * single-brace {company}, square-bracket [Your name] and [choice A / choice B] up to 120 chars,
+ * double-bracket [[x]], angle-bracket <First name> and <<name>>, percent %NAME%, standalone
+ * XXX / Lorem ipsum, left-over or half-deleted merge fields ("Hi {Acme,", "Hi {{contact_name}, ",
+ * "{{company}"), and (when allowMergeTags is false) unresolved {{merge}} tags. Ignores URLs,
+ * email addresses, markdown link labels, numeric footnotes like [1], and balanced braces in
+ * ordinary technical text such as {id}.
  */
 export function unfilledPlaceholders(
   value: string,
@@ -53,29 +136,56 @@ export function unfilledPlaceholders(
     const cleaned = m[0].replace(/[.,;:!?]+$/, '');
     urlSpans.push([start, start + cleaned.length]);
   }
+  for (const m of value.matchAll(/\[[^\[\]\r\n]+\]\(((?:https?:|mailto:)[^\s)]+)\)/gi)) {
+    const fullStart = m.index ?? 0;
+    const targetOffset = m[0].lastIndexOf('(' + m[1]);
+    if (targetOffset >= 0) {
+      urlSpans.push([fullStart + targetOffset, fullStart + m[0].length]);
+    }
+  }
   const insideUrl = (start: number, end: number) =>
     urlSpans.some(([uStart, uEnd]) => start >= uStart && end <= uEnd);
 
+  const validMergeSpans: Array<[number, number]> = [];
   const hits: Array<{ index: number; end: number; match: string }> = [];
   const overlapsHit = (start: number, end: number) =>
     hits.some((h) => start < h.end && end > h.index);
+  const overlapsValidMerge = (start: number, end: number) =>
+    validMergeSpans.some(([mStart, mEnd]) => start < mEnd && end > mStart);
   const add = (index: number, match: string) => {
     const end = index + match.length;
-    if (!insideUrl(index, end) && !overlapsHit(index, end)) {
+    if (!insideUrl(index, end) && !overlapsValidMerge(index, end) && !overlapsHit(index, end)) {
       hits.push({ index, end, match });
     }
   };
 
-  if (!allowMergeTags) {
-    for (const m of value.matchAll(/\{\{([^{}\r\n]{1,120})\}\}/g)) {
-      add(m.index ?? 0, m[0]);
+  for (const m of value.matchAll(validMergeTagPattern)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    if (insideUrl(start, end)) continue;
+    if (allowMergeTags) {
+      validMergeSpans.push([start, end]);
+    } else {
+      add(start, m[0]);
     }
+  }
+
+  for (const m of value.matchAll(/\{\{([^{}\r\n]{0,120})\}\}/g)) {
+    add(m.index ?? 0, m[0]);
+  }
+
+  // Half-deleted merge tags with mismatched double/single braces: {{contact_name} or {contact_name}}
+  for (const m of value.matchAll(/\{\{[^{}\r\n]{1,120}\}(?!\})/g)) {
+    add(m.index ?? 0, m[0]);
+  }
+  for (const m of value.matchAll(/(?<!\{)\{[^{}\r\n]{1,120}\}\}/g)) {
+    add(m.index ?? 0, m[0]);
   }
 
   for (const m of value.matchAll(/\[\[([^\[\]\r\n]{1,120})\]\]/g)) {
     const inner = m[1];
     if (/http/i.test(inner)) continue;
-    const standard = inner.length <= 40 && /\p{L}/u.test(inner);
+    const standard = inner.length <= 120 && /\p{L}/u.test(inner);
     if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
   }
 
@@ -85,18 +195,88 @@ export function unfilledPlaceholders(
     if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
   }
 
-  for (const m of value.matchAll(/(?<!\{)\{([^{}\r\n]{1,120})\}(?!\})/g)) {
+  for (const m of value.matchAll(/(?<!\[)\[([^\[\]\r\n]{1,120})\](?!\])(?!\((?:http|mailto:))/gi)) {
     const inner = m[1];
-    const standard =
-      inner.length <= 40 && /^[A-Za-z0-9 _-]+$/.test(inner) && /[A-Za-z]/.test(inner);
+    if (/http/i.test(inner)) continue;
+    const standard = inner.length <= 120 && /\p{L}/u.test(inner);
     if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
   }
 
-  for (const m of value.matchAll(/(?<!\[)\[([^\[\]\r\n]{1,120})\](?!\])(?!\(http)/gi)) {
-    const inner = m[1];
-    if (/http/i.test(inner)) continue;
-    const standard = inner.length <= 40 && /\p{L}/u.test(inner);
-    if (standard || aiPlaceholderLeftover.test(inner)) add(m.index ?? 0, m[0]);
+  // Scan remaining braces for single-brace placeholders and stray/unclosed braces.
+  const isCoveredIndex = (idx: number) =>
+    insideUrl(idx, idx + 1) ||
+    overlapsValidMerge(idx, idx + 1) ||
+    overlapsHit(idx, idx + 1);
+
+  const unmatchedCloseToken = (closeStart: number, closeEnd: number) => {
+    let start = closeStart;
+    while (
+      start > 0 &&
+      closeStart - start < 40 &&
+      /[A-Za-z0-9_|-]/.test(value[start - 1]) &&
+      !isCoveredIndex(start - 1)
+    ) {
+      start--;
+    }
+    add(start, value.slice(start, closeEnd));
+  };
+  const unmatchedOpenToken = (openStart: number, openEnd: number) => {
+    let end = openEnd;
+    while (
+      end < value.length &&
+      end - openEnd < 40 &&
+      /[A-Za-z0-9_|-]/.test(value[end]) &&
+      !isCoveredIndex(end)
+    ) {
+      end++;
+    }
+    add(openStart, value.slice(openStart, end));
+  };
+
+  const openStack: number[] = [];
+  for (let i = 0; i < value.length; i++) {
+    if (isCoveredIndex(i)) continue;
+    const ch = value[i];
+    if (ch === '{') {
+      openStack.push(i);
+    } else if (ch === '}') {
+      if (openStack.length > 0) {
+        const openIdx = openStack[openStack.length - 1];
+        const between = value.slice(openIdx + 1, i);
+        const spansNewlineWithoutCode =
+          /[\r\n]/.test(between) && !/[:";=()]/.test(between);
+        if (spansNewlineWithoutCode) {
+          unmatchedCloseToken(i, i + 1);
+          continue;
+        }
+        openStack.pop();
+        if (
+          between.length >= 1 &&
+          between.length <= 120 &&
+          !/[{}'\r\n]/.test(between) &&
+          !(openIdx > 0 && (value[openIdx - 1] === '/' || value[openIdx - 1] === '$')) &&
+          isSingleBracePlaceholder(between)
+        ) {
+          add(openIdx, value.slice(openIdx, i + 1));
+        }
+      } else {
+        let closeEnd = i + 1;
+        while (closeEnd < value.length && value[closeEnd] === '}' && !isCoveredIndex(closeEnd)) {
+          closeEnd++;
+        }
+        unmatchedCloseToken(i, closeEnd);
+        i = closeEnd - 1;
+      }
+    }
+  }
+  for (let s = 0; s < openStack.length; s++) {
+    const openStart = openStack[s];
+    let openEnd = openStart + 1;
+    while (s + 1 < openStack.length && openStack[s + 1] === openEnd) {
+      s++;
+      openEnd++;
+    }
+    unmatchedOpenToken(openStart, openEnd);
   }
 
   for (const m of value.matchAll(/(?<!<)<([^<>\r\n@]{1,120})>(?!>)/g)) {
@@ -275,17 +455,20 @@ export function placeholderProblems(
  */
 export function firstEmailProblems(
   input: FirstEmailCheckInput,
-  options?: { allowMergeTags?: boolean; rules?: FirstEmailRules },
+  options?: { allowMergeTags?: boolean; rules?: Partial<FirstEmailRules> },
 ): FirstEmailProblem[] {
-  const rules = options?.rules ?? defaultFirstEmailRules;
+  const rules = { ...defaultFirstEmailRules, ...options?.rules };
   const problems: FirstEmailProblem[] = [];
   const { parsedNodes, hasFormattingTag, hasAnchorTag, hasImgTag } = inspectHtml(input.html);
   const allowMergeTags = options?.allowMergeTags ?? false;
   const opts = { allowMergeTags };
 
-  // 1. PLACEHOLDER (subject + body)
+  // 1. PLACEHOLDER (subject + preview text + body)
   const found = new Set<string>();
   for (const p of findPlaceholders(input.subject || '', opts)) found.add(p);
+  if (input.previewText) {
+    for (const p of findPlaceholders(input.previewText, opts)) found.add(p);
+  }
   if (parsedNodes.length) {
     for (const p of unfilledPlaceholdersInNodes(parsedNodes, opts)) found.add(p);
   }

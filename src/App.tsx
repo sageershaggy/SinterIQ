@@ -1739,7 +1739,7 @@ function ProjectForm({
     e.preventDefault();
     if (busy || archiving || brandingBusy || aiBusy) return;
     const form = new FormData(e.currentTarget);
-    const { weak_site_opportunity, first_email_max_words, first_email_allow_links,
+    const { weak_site_opportunity, first_email_max_words, subject_max_length, first_email_allow_links,
       first_email_plain_text, track_email_opens, track_email_clicks, ...data } = Object.fromEntries(form);
     setBusy(true);
     setError('');
@@ -1753,6 +1753,7 @@ function ProjectForm({
             : {}),
           ...(project && canEditProjectRules ? {
             first_email_max_words: Number(first_email_max_words),
+            subject_max_length: Number(subject_max_length),
             first_email_allow_links: first_email_allow_links === 'on',
             first_email_plain_text: first_email_plain_text === 'on',
             track_email_opens: track_email_opens === 'on',
@@ -1816,6 +1817,11 @@ function ProjectForm({
               Fewer than this many words <InfoTip id="project.email_words" />
               <input type="number" name="first_email_max_words" required min={20} max={500}
                 defaultValue={project.first_email_max_words} />
+            </label>
+            <label>
+              Subject length to aim for <InfoTip id="project.email_subject_length" />
+              <input type="number" name="subject_max_length" required min={20} max={200}
+                defaultValue={project.subject_max_length} />
             </label>
             <label className="checkbox-label">
               <input type="checkbox" name="first_email_allow_links"

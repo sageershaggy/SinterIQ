@@ -15,6 +15,8 @@ import {
   countWords,
   firstEmailProblems,
   isFirstEmail,
+  unfilledPlaceholders,
+  unfilledPlaceholdersInNodes,
 } from './first-email-guards';
 import { starterTemplates, templateCategories } from './email-templates';
 import { HttpError, positiveId, requiredText, text } from './validation';
@@ -132,12 +134,34 @@ function parseBlocks(raw: string | null | undefined): EmailBlock[] {
   }
 }
 
-function evaluateFirstEmailGuard(project: Project, subject: string, html: string) {
+function findTemplateUnfilledText(
+  projectId: number,
+  input: { subject: string; preview_text: string; html: string },
+): string | null {
+  const opts = { allowMergeTags: true };
+  for (const p of unfilledPlaceholders(input.subject || '', opts)) return p;
+  if (input.preview_text) {
+    for (const p of unfilledPlaceholders(input.preview_text, opts)) return p;
+  }
+  const nodes = parseEmailHtml(input.html || '', { projectId });
+  if (nodes.length) {
+    for (const p of unfilledPlaceholdersInNodes(nodes, opts)) return p;
+  }
+  return null;
+}
+
+function evaluateFirstEmailGuard(
+  project: Project,
+  subject: string,
+  html: string,
+  previewText = '',
+) {
   const nodes = parseEmailHtml(html, { projectId: project.id });
   const plain = emailText(nodes);
   const problems = firstEmailProblems(
     {
       subject,
+      previewText,
       text: plain,
       html: serializeEmailHtml(nodes),
       attachments: 0,
@@ -162,7 +186,7 @@ function serializeTemplate(row: RawTemplateRow, project: Project): LibraryTempla
     ? (row.status as TemplateStatus)
     : 'DRAFT';
   const availability: TemplateAvailability = row.availability === 'me' ? 'me' : 'project';
-  const guard = evaluateFirstEmailGuard(project, row.subject, html);
+  const guard = evaluateFirstEmailGuard(project, row.subject, html, row.preview_text ?? '');
 
   return {
     id: row.id,
@@ -386,6 +410,9 @@ export function installTemplateLibrary(
     const senderName = (mbRow?.from_name || '').trim() || req.user.name;
     const ctx = mergeContext(db, safeLead, senderName);
     const mergedSubject = applyMerge(subjectSource, ctx);
+    const mergedPreview = previewTextSource
+      ? applyMerge(previewTextSource, ctx)
+      : { merged: '', missing: [] as string[] };
     const rendered = renderHtmlEmail(htmlSource, {
       projectId: project.id,
       context: ctx,
@@ -403,6 +430,7 @@ export function installTemplateLibrary(
     const firstEmail = isFirstEmail(db, project.id, lead.id);
     const firstProblems = firstEmailProblems({
       subject: mergedSubject.merged,
+      previewText: mergedPreview.merged,
       text: bodyText,
       html: bodyHtml,
       attachments: 0,
@@ -419,7 +447,11 @@ export function installTemplateLibrary(
       html: rendered.html,
       text: bodyText,
       missing_merge_fields: [
-        ...new Set([...mergedSubject.missing, ...rendered.missingMergeFields]),
+        ...new Set([
+          ...mergedSubject.missing,
+          ...mergedPreview.missing,
+          ...rendered.missingMergeFields,
+        ]),
       ],
       word_count: countWords(bodyText),
       is_first_email: firstEmail,
@@ -550,6 +582,19 @@ export function installTemplateLibrary(
         ? sanitizeEmailHtml(input.html, { projectId: project.id })
         : blocksToHtml(input.blocks || []);
     assertTemplateImages(db, project.id, html);
+    if (existing.status === 'APPROVED') {
+      const unfilled = findTemplateUnfilledText(project.id, {
+        subject: input.subject,
+        preview_text: input.preview_text,
+        html,
+      });
+      if (unfilled) {
+        throw new HttpError(
+          400,
+          `Replace unfilled text before saving an approved template: "${unfilled}".`,
+        );
+      }
+    }
 
     const purpose: TemplatePurpose =
       input.purpose ?? (input.category ? categoryToPurpose(input.category) : existing.purpose);
@@ -654,6 +699,17 @@ export function installTemplateLibrary(
     const existing = readTemplate(project, positiveId(req.params.id));
     if (!canViewTemplate(existing, req.user, false))
       throw new HttpError(404, 'Template not found.');
+    const unfilled = findTemplateUnfilledText(project.id, {
+      subject: existing.subject,
+      preview_text: existing.preview_text,
+      html: existing.html,
+    });
+    if (unfilled) {
+      throw new HttpError(
+        400,
+        `Replace unfilled text before approving this template: "${unfilled}".`,
+      );
+    }
     const stamp = now();
     const updated = db.transaction(() => {
       db.prepare(

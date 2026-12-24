@@ -217,6 +217,8 @@ export interface InfoTipProps {
   /** Only for unit tests verifying open tooltip markup; always false in app pages. */
   defaultOpen?: boolean;
   className?: string;
+  /** Optional lock reason shown while the paired action button is disabled. */
+  reason?: string;
 }
 
 /**
@@ -229,8 +231,9 @@ export function InfoTip({
   placement = 'auto',
   defaultOpen = false,
   className,
+  reason,
 }: InfoTipProps) {
-  const text = actionHelp[id];
+  const text = reason || actionHelp[id];
   const tipId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(defaultOpen);
@@ -333,18 +336,20 @@ export function InfoTip({
 export function ActionWithTip({
   id,
   label,
+  reason,
   className,
   children,
 }: {
   id: ActionHelpId;
   label?: string;
+  reason?: string;
   className?: string;
   children: ReactNode;
 }) {
   return (
     <span className={className ? `ui-action-tip ${className}` : 'ui-action-tip'}>
       {children}
-      <InfoTip id={id} label={label} />
+      <InfoTip id={id} label={label} reason={reason} />
     </span>
   );
 }

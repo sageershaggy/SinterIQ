@@ -1,5 +1,6 @@
 import { ContactPicker, useContactCampaigns } from './ContactPicker';
-import { InfoTip, TipButton } from './ui/InfoTip';
+import { InfoTip, TipButton, TipLink } from './ui/InfoTip';
+import { leadLink } from './navigation';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -56,7 +57,11 @@ import { RichEmailEditor } from './RichEmailEditor';
 import { CompanyImage } from './CompanyImage';
 import { CampaignPicker } from './CampaignPicker';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
-import type { FirstEmailProblem, FirstEmailRules } from '../shared/first-email-guards';
+import {
+  findPlaceholders,
+  type FirstEmailProblem,
+  type FirstEmailRules,
+} from '../shared/first-email-guards';
 import {
   attachmentAccept,
   emailFileLimits,
@@ -67,7 +72,7 @@ import {
 import { useViewAs } from './ViewAs';
 import './EmailComposer.css';
 import { emailText, mergeFieldsIn, parseEmailHtml } from '../shared/email-html';
-import { isWorded } from '../shared/merge-fields';
+import { isDnaField, mustRewrite } from '../shared/merge-fields';
 import type { VideoPrefill } from '../shared/video';
 
 /** A one-off video never loads a private draft, a sequence, or the general Sales composer. */
@@ -208,10 +213,12 @@ interface Doc {
 interface PersonPreview {
   html: string;
   warnings: string[];
-  missing_merge_fields: string[]; dna_questions?: Record<string, string>;
+  missing_merge_fields: string[];
+  dna_questions?: Record<string, string>;
   first_email: boolean;
   first_email_rules: FirstEmailRules;
   recipient_has_sent: boolean;
+  recipient_saved?: boolean;
   recipient_values?: Record<string, string>;
   word_count: number;
   guard_problems: FirstEmailProblem[];
@@ -315,6 +322,9 @@ export function EmailComposer({
   const [mergeFields, setMergeFields] = useState<string[]>([]);
   const [dnaQuestions, setDnaQuestions] = useState<Record<string, string>>({});
   const [checkingFields, setCheckingFields] = useState(false);
+  const [fillingFields, setFillingFields] = useState(false);
+  const [ignoredRewrite, setIgnoredRewrite] = useState(false);
+  const [suggestionFromHumanize, setSuggestionFromHumanize] = useState(false);
   /** The wording a suggestion replaced, until it is put back or the next one is used. */
   const [replaced, setReplaced] = useState<{
     before: Pick<EmailDraftDocument, 'subject' | 'preview_text' | 'html'>;
@@ -329,7 +339,10 @@ export function EmailComposer({
   // A new email starts with everyone ticked. Once someone chooses, their choice stands.
   const [tickAll, setTickAll] = useState(false);
   const [previewId, setPreviewId] = useState<number>();
-  const previewIndex = Math.max(0, people.findIndex((person) => person.id === previewId));
+  const previewIndex = Math.max(
+    0,
+    people.findIndex((person) => person.id === previewId),
+  );
   const previewPerson = people[previewIndex];
   // The offer judged the draft's address. One chosen after a bounce brings its own answer.
   const replacement = offer?.next_addresses?.find(
@@ -345,7 +358,9 @@ export function EmailComposer({
   const [scheduleTime, setScheduleTime] = useState('09:00');
   const [scheduling, setScheduling] = useState(false);
   const [scheduledItem, setScheduledItem] = useState<ScheduledEmailItem | null>(null);
-  const [templatePurpose, setTemplatePurpose] = useState<'first_email' | 'follow_up' | 'reply' | 'meeting'>('first_email');
+  const [templatePurpose, setTemplatePurpose] = useState<
+    'first_email' | 'follow_up' | 'reply' | 'meeting'
+  >('first_email');
   const [templateAvailability, setTemplateAvailability] = useState<'project' | 'me'>('project');
   const [campaignId, setCampaignId] = useState<number | null>(null);
   const [doc, setDoc] = useState<Doc>({
@@ -378,7 +393,12 @@ export function EmailComposer({
   useEffect(() => {
     latestDoc.current = doc;
   }, [doc]);
-  const unchecked = mergeFieldsIn(doc.subject, doc.preview_text, doc.html).some(isWorded);
+  const rewriteFields = mergeFieldsIn(doc.subject, doc.preview_text, doc.html).filter(mustRewrite);
+  const unchecked = rewriteFields.length > 0;
+  const rewriteFieldList = rewriteFields.map((f) => '{{' + f + '}}').join(', ');
+  useEffect(() => {
+    if (!unchecked) setIgnoredRewrite(false);
+  }, [unchecked]);
   const missing = [...new Set(previews.flatMap((item) => item.missing_merge_fields ?? []))];
   const emailRules = shown?.first_email_rules;
   const firstEmail = shown?.first_email ?? null;
@@ -421,7 +441,10 @@ export function EmailComposer({
   const [preserveDraft, setPreserveDraft] = useState(false);
   const [reload, setReload] = useState(0);
   const attachInput = useRef<HTMLInputElement>(null),
-    templateRef = useRef<HTMLDivElement>(null);
+    templateRef = useRef<HTMLDivElement>(null),
+    toInputRef = useRef<HTMLInputElement>(null),
+    subjectInputRef = useRef<HTMLInputElement>(null),
+    followupsRef = useRef<HTMLElement>(null);
   useEffect(() => {
     // The template menu closes on an outside click or Escape, like every other menu.
     if (!templateMenu) return;
@@ -441,12 +464,7 @@ export function EmailComposer({
   const campaign = contactCampaigns.find((item) => item.id === campaignId);
 
   /** The campaign's defaults: its first message, its files and its follow-up times. */
-  async function seed(
-    id: number | null,
-    source: Offer,
-    library: EmailTemplate[],
-    to = source.to,
-  ) {
+  async function seed(id: number | null, source: Offer, library: EmailTemplate[], to = source.to) {
     const chosen = source.campaigns.find((item) => item.id === id);
     const support = library.find((template) => template.id === 'support');
     const next: Doc = startingMessage(chosen, support, { to });
@@ -467,15 +485,19 @@ export function EmailComposer({
     setPeople([]);
     setTickAll(false);
     Promise.all([
-      api<{ templates: LibraryTemplate[]; starters: EmailTemplate[]; merge_fields: string[]; dna_questions?: Record<string, string> }>(
-        projectBase + '/templates?composer=1',
-      ),
+      api<{
+        templates: LibraryTemplate[];
+        starters: EmailTemplate[];
+        merge_fields: string[];
+        dna_questions?: Record<string, string>;
+      }>(projectBase + '/templates?composer=1'),
       api<{ snippets: EmailSnippet[] }>(projectBase + '/snippets').catch(() => ({ snippets: [] })),
       api<{ items: ScheduledEmailItem[] }>(
         projectBase + '/outbox?status=SCHEDULED&lead_id=' + lead.id,
       ).catch(() => ({ items: [] })),
       api<Offer>(
-        base + '/email/draft' +
+        base +
+          '/email/draft' +
           (assistantDraft && !reload
             ? '?reply_to_message_id=' + (assistantDraft.reply_to_message_id ?? '')
             : ''),
@@ -548,7 +570,9 @@ export function EmailComposer({
           };
           const id = saved.funnel_id ?? null;
           setDoc(restored);
-          setPeople(saved.contacts ?? (saved.contact_id ? [{id:saved.contact_id,email:saved.to}] : []));
+          setPeople(
+            saved.contacts ?? (saved.contact_id ? [{ id: saved.contact_id, email: saved.to }] : []),
+          );
           setCampaignId(id);
           setAttachments(loaded.files);
           const chosen = loaded.campaigns.find((item) => item.id === id);
@@ -637,7 +661,8 @@ export function EmailComposer({
   // Autosave: the draft is created the moment the email opens, then follows every change a
   // moment after typing stops. Never writes while viewing as someone else.
   useEffect(() => {
-    if (preserveDraft || readOnly || stage === 'loading' || stage === 'sent' || conflict || !offer) return;
+    if (preserveDraft || readOnly || stage === 'loading' || stage === 'sent' || conflict || !offer)
+      return;
     if (documentJson === savedJson.current) return;
     const timer = setTimeout(() => save(documentJson), savedJson.current ? 900 : 0);
     return () => clearTimeout(timer);
@@ -736,7 +761,7 @@ export function EmailComposer({
     latestDoc.current = { ...latestDoc.current, ...message };
     if (readOnly) return;
     if (own) void improve(own, message, forService);
-    else if (mergeFieldsIn(subject, preview_text, message.html).some(isWorded))
+    else if (mergeFieldsIn(subject, preview_text, message.html).some(mustRewrite))
       void humanize(message, forService);
   }
   function applyTemplate(template: EmailTemplate) {
@@ -859,8 +884,10 @@ export function EmailComposer({
       });
       const now = latestDoc.current;
       // Someone kept writing meanwhile, and this answer would undo their words.
-      if (now.subject === subject && now.html === html) setSuggestion(result);
-      else setError('The email changed while AI was reading it. Ask AI again.');
+      if (now.subject === subject && now.html === html) {
+        setSuggestionFromHumanize(false);
+        setSuggestion(result);
+      } else setError('The email changed while AI was reading it. Ask AI again.');
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -882,13 +909,52 @@ export function EmailComposer({
       });
       const now = latestDoc.current;
       // Someone kept writing meanwhile, and this answer would undo their words.
-      if (now.subject === subject && now.preview_text === preview_text && now.html === html)
+      if (now.subject === subject && now.preview_text === preview_text && now.html === html) {
+        setSuggestionFromHumanize(true);
         setSuggestion(checked);
-      else setError('The email changed while AI was reading it. Click Fix and humanize again.');
+      } else setError('The email changed while AI was reading it. Click Fix and humanize again.');
     } catch (e) {
+      setIgnoredRewrite(true);
       setError((e as Error).message);
     } finally {
       setCheckingFields(false);
+    }
+  }
+  /** Fills worded merge fields directly from the company record without rewriting or calling AI. */
+  async function fillFieldsWithoutAi() {
+    const { subject, preview_text, html } = doc;
+    setFillingFields(true);
+    setError('');
+    try {
+      const filled = await api<{
+        subject: string;
+        preview_text?: string;
+        html: string;
+      }>(base + '/email/check-fields', {
+        method: 'POST',
+        body: json({ subject, preview_text, html, service, without_ai: true }),
+      });
+      const now = latestDoc.current;
+      if (now.subject === subject && now.preview_text === preview_text && now.html === html) {
+        setReplaced({
+          before: { subject, preview_text, html },
+          unapproved: aiUnapproved,
+          used: filled.html,
+        });
+        setDoc((current) => ({
+          ...current,
+          subject: filled.subject,
+          preview_text: filled.preview_text ?? current.preview_text,
+          html: filled.html,
+        }));
+        setIgnoredRewrite(false);
+      } else {
+        setError('The email changed while fields were being filled. Try again.');
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setFillingFields(false);
     }
   }
   /** Prepares a version of this email that suits other companies. Nothing is saved yet. */
@@ -913,6 +979,7 @@ export function EmailComposer({
     setDraftingAi(true);
     setError('');
     try {
+      setSuggestionFromHumanize(false);
       setSuggestion(
         await api(base + '/email/draft-ai', {
           method: 'POST',
@@ -1017,7 +1084,9 @@ export function EmailComposer({
         {draft && (
           <>
             <strong>{draft.subject}</strong>
-            <p className="preserve-text">{emailText(parseEmailHtml(draft.html || '', { projectId }))}</p>
+            <p className="preserve-text">
+              {emailText(parseEmailHtml(draft.html || '', { projectId }))}
+            </p>
           </>
         )}
       </section>
@@ -1031,7 +1100,9 @@ export function EmailComposer({
   const mailboxError = offer.mailbox
     ? ''
     : !offer.mailbox_error ||
-        /^(This project has no mailbox|There is no mailbox|No mailbox for )/.test(offer.mailbox_error)
+        /^(This project has no mailbox|There is no mailbox|No mailbox for )/.test(
+          offer.mailbox_error,
+        )
       ? 'Ask a Manager to connect or resume a mailbox for ' + brandLabel + ' in this project.'
       : offer.mailbox_error;
   const from = offer.mailbox
@@ -1090,7 +1161,8 @@ export function EmailComposer({
                   ? 'Follow-ups: ' +
                     sent.campaign.followups
                       .map((value, index) => {
-                        const kind = stepChannelLabels[campaign?.steps[index + 1]?.channel ?? 'email'];
+                        const kind =
+                          stepChannelLabels[campaign?.steps[index + 1]?.channel ?? 'email'];
                         return (
                           'step ' +
                           (index + 2) +
@@ -1109,7 +1181,11 @@ export function EmailComposer({
                 {sent.campaign.funnel_status !== 'ACTIVE' &&
                   'They wait until a Manager starts this sequence.'}
               </p>
-              <TipButton tip="Review this company’s sequence and progress." className="text-button" onClick={onCampaign}>
+              <TipButton
+                tip="Review this company’s sequence and progress."
+                className="text-button"
+                onClick={onCampaign}
+              >
                 See the sequence on this company
               </TipButton>
             </>
@@ -1145,11 +1221,14 @@ export function EmailComposer({
       onChoose={replaceBounced}
     />
   );
-  const toNote = !bouncedHere && !doc.reply_to_message_id && !!offer.to_note && doc.to === offer.to && (
-    <p className="fine-print" role="status" style={{ gridColumn: '1 / -1' }}>
-      {offer.to_note}
-    </p>
-  );
+  const toNote = !bouncedHere &&
+    !doc.reply_to_message_id &&
+    !!offer.to_note &&
+    doc.to === offer.to && (
+      <p className="fine-print" role="status" style={{ gridColumn: '1 / -1' }}>
+        {offer.to_note}
+      </p>
+    );
   if (stage === 'pick')
     return (
       <div className="composer">
@@ -1172,7 +1251,9 @@ export function EmailComposer({
         />
         <CampaignPicker
           campaigns={contactCampaigns}
-          suggested={people.length || replacement ? suggestCampaign(lead, contactCampaigns) : offer.suggested}
+          suggested={
+            people.length || replacement ? suggestCampaign(lead, contactCampaigns) : offer.suggested
+          }
           selected={campaignId}
           score={lead.stale ? null : lead.score}
           readOnly={readOnly}
@@ -1186,30 +1267,296 @@ export function EmailComposer({
       </div>
     );
 
-  const guardError = previews
-    .flatMap((item) => item.guard_problems ?? [])
-    .find((problem) => problem.severity === 'error');
-  const sendReason =
-    (lead.outreach_hold && 'Review the new check before sending or scheduling email.') ||
-    (sending && 'Sending email…') ||
-    (preserveDraft && 'Replace the saved draft before sending this one.') ||
-    (!doc.to.trim() && 'No recipient email. Add a contact or choose one for To.') ||
-    mailboxError ||
-    (bouncedHere && 'This address bounced. Choose another recipient.') ||
-    (!doc.subject.trim() && 'Add a subject.') ||
-    blocked ||
-    followupProblem ||
-    (previewPending && 'Checking the email preview…') ||
-    (missing.length > 0 && 'Fill in {{' + missing[0] + '}} before sending.') ||
-    (unchecked && 'Click Fix and humanize before sending.') ||
-    (guardError && (guardError.message || 'Resolve the email checks before sending.')) ||
-    (!preview && 'Check the message and wait for a preview before sending.') ||
-    '';
-  const scheduleReason =
-    sendReason ||
-    (scheduling && 'Scheduling email…') ||
-    (aiUnapproved && 'Review and approve this AI draft to use Send later.') ||
-    '';
+  type SendLockFix = {
+    label: string;
+    tip: string;
+    href?: string;
+    onClick?: () => void;
+  };
+  type SendLock = {
+    reason: string;
+    fix?: SendLockFix;
+  };
+  const recipientLabelFor = (index: number) => {
+    const rv = previews[index]?.recipient_values;
+    const name = rv?.contact_name?.trim() || '';
+    const email =
+      rv?.contact_email?.trim() ||
+      people[index]?.email?.trim() ||
+      (index === 0 ? doc.to.trim() : '');
+    return name && email ? `${name} (${email})` : email || name;
+  };
+  const missingIndices = previews.flatMap((item, idx) =>
+    item.missing_merge_fields?.length ? [idx] : [],
+  );
+  const missingLock = ((): SendLock | null => {
+    if (!missing.length) return null;
+    const field = missing[0];
+    const singleIdx =
+      previews.length > 1 && missingIndices.length === 1
+        ? missingIndices[0]
+        : previews.length === 1 && /^contact_/.test(field)
+          ? 0
+          : -1;
+    const who = singleIdx >= 0 ? recipientLabelFor(singleIdx) : '';
+    const reason = (who ? `For ${who}: ` : '') + `Fill in {{${field}}} before sending.`;
+    const fix: SendLockFix = isDnaField(field)
+      ? {
+          label: 'Open Company DNA',
+          tip: 'Open Company DNA to run or check answers for this company.',
+          href: leadLink(projectId, lead.id, 'profile', false, 'dna'),
+        }
+      : /^contact_/.test(field)
+        ? {
+            label: 'Open contacts',
+            tip: 'Open company contacts to fill in missing contact details.',
+            href: leadLink(projectId, lead.id, 'profile', false, 'contacts'),
+          }
+        : field === 'booking_link'
+          ? {
+              label: 'Open mailboxes',
+              tip: 'Open project mailbox settings to set a booking link.',
+              href: '#projects/' + projectId + '/mailbox',
+            }
+          : {
+              label: 'Open company profile',
+              tip: 'Open the company profile to fill in missing company details.',
+              href: leadLink(projectId, lead.id, 'profile'),
+            };
+    return { reason, fix };
+  })();
+  const guardIndices = previews.flatMap((item, idx) =>
+    (item.guard_problems ?? []).some((p) => p.severity === 'error') ? [idx] : [],
+  );
+  const guardLock = ((): SendLock | null => {
+    if (!guardIndices.length) return null;
+    const idx = guardIndices[0];
+    const guardError = (previews[idx]?.guard_problems ?? []).find((p) => p.severity === 'error');
+    if (!guardError) return null;
+    const who =
+      previews.length > 1 && guardIndices.length === 1
+        ? recipientLabelFor(idx)
+        : guardError.code === 'MAIL_DOMAIN'
+          ? recipientLabelFor(idx)
+          : '';
+    const rawMsg = guardError.message || 'Resolve the email checks before sending.';
+    const email = people[idx]?.email?.trim() || doc.to.trim();
+    const reason =
+      who && (!email || !rawMsg.toLowerCase().includes(email.toLowerCase()))
+        ? `For ${who}: ${rawMsg}`
+        : rawMsg;
+    const fix: SendLockFix | undefined =
+      guardError.code === 'ATTACHMENT' && attachments.length > 0
+        ? {
+            label: 'Remove attachments',
+            tip: 'Remove attached files from this first email.',
+            onClick: () => setAttachments([]),
+          }
+        : guardError.code === 'MAIL_DOMAIN'
+          ? {
+              label: 'Change recipient',
+              tip: 'Move focus to the To field to choose a working email address.',
+              onClick: () => toInputRef.current?.focus(),
+            }
+          : guardError.code === 'PLACEHOLDER' &&
+              findPlaceholders(doc.subject, { allowMergeTags: true }).length > 0
+            ? {
+                label: 'Go to subject',
+                tip: 'Move focus to the subject field to fill in the placeholder.',
+                onClick: () => subjectInputRef.current?.focus(),
+              }
+            : previews.length > 1 &&
+                guardIndices.length === 1 &&
+                people[idx] &&
+                people[idx].id !== previewPerson?.id
+              ? {
+                  label: 'Preview ' + people[idx].email,
+                  tip: 'Switch the preview to this recipient.',
+                  onClick: () => setPreviewId(people[idx].id),
+                }
+              : undefined;
+    return { reason, fix };
+  })();
+  const sharedLock: SendLock | null =
+    (lead.outreach_hold
+      ? {
+          reason: 'Review the new check before sending or scheduling email.',
+          fix: onOpenCheck
+            ? {
+                label: 'Open check',
+                tip: 'Open the qualification check to review this company.',
+                onClick: onOpenCheck,
+              }
+            : {
+                label: 'Open check',
+                tip: 'Open the qualification check to review this company.',
+                href: leadLink(projectId, lead.id, 'qualification', false, 'reasoning'),
+              },
+        }
+      : null) ||
+    (preserveDraft
+      ? {
+          reason: 'Replace the saved draft before sending this one.',
+          fix: {
+            label: 'Replace saved draft',
+            tip: 'Replace your earlier saved draft with this message.',
+            onClick: () => setPreserveDraft(false),
+          },
+        }
+      : null) ||
+    (!doc.to.trim()
+      ? {
+          reason: 'No recipient email. Add a contact or choose one for To.',
+          fix: {
+            label: 'Open contacts',
+            tip: 'Open company contacts to add or choose a recipient.',
+            href: leadLink(projectId, lead.id, 'profile', false, 'contacts'),
+          },
+        }
+      : null) ||
+    (mailboxError
+      ? {
+          reason: mailboxError,
+          fix: {
+            label: 'Open mailboxes',
+            tip: 'Open project mailboxes to connect or resume a sender.',
+            href: '#projects/' + projectId + '/mailbox',
+          },
+        }
+      : null) ||
+    (bouncedHere
+      ? {
+          reason: `${bouncedHere.recipient} bounced. Choose another recipient.`,
+          fix: offer.next_addresses?.length
+            ? {
+                label: 'Use ' + offer.next_addresses[0].email,
+                tip: 'Put this saved address in To instead of the bounced one.',
+                onClick: () => replaceBounced(offer.next_addresses![0]),
+              }
+            : {
+                label: 'Open contacts',
+                tip: 'Open company contacts to add another email address.',
+                href: leadLink(projectId, lead.id, 'profile', false, 'contacts'),
+              },
+        }
+      : null) ||
+    (!doc.subject.trim()
+      ? {
+          reason: 'Add a subject.',
+          fix: {
+            label: 'Go to subject',
+            tip: 'Move focus to the email subject field.',
+            onClick: () => subjectInputRef.current?.focus(),
+          },
+        }
+      : null) ||
+    (blocked
+      ? {
+          reason:
+            campaign?.blocked_recipient && !blocked.includes(campaign.blocked_recipient)
+              ? `For ${campaign.blocked_recipient}: ${blocked}`
+              : blocked,
+          fix: /not running/i.test(blocked)
+            ? {
+                label: 'Open Sequences',
+                tip: 'Open Sequences so a Manager can start this sequence.',
+                href: '#projects/' + projectId + '/funnels',
+              }
+            : {
+                label: 'Send as one-off email',
+                tip: 'Switch to a single message without sequence follow-ups.',
+                onClick: () => void chooseCampaign(null),
+              },
+        }
+      : null) ||
+    (followupProblem
+      ? {
+          reason: followupProblem,
+          fix: {
+            label: 'Go to follow-up dates',
+            tip: 'Move to the follow-up schedule to adjust dates and times.',
+            onClick: () =>
+              (followupsRef.current?.querySelector('input') as HTMLElement | null)?.focus?.(),
+          },
+        }
+      : null) ||
+    (previewPending ? { reason: 'Checking the email preview…' } : null) ||
+    missingLock ||
+    (unchecked
+      ? {
+          reason: ignoredRewrite
+            ? `Use Fix and humanize or Fill the fields without AI for ${rewriteFieldList} before sending.`
+            : `Click Fix and humanize for ${rewriteFieldList} before sending.`,
+          fix: ignoredRewrite
+            ? {
+                label: 'Fill the fields without AI',
+                tip: 'Fill in the company merge fields directly without using AI.',
+                onClick: () => void fillFieldsWithoutAi(),
+              }
+            : {
+                label: 'Fix and humanize',
+                tip: 'Fill in these fields and ask AI to smooth the wording for your review.',
+                onClick: () => void humanize(),
+              },
+        }
+      : null) ||
+    guardLock ||
+    (!preview
+      ? {
+          reason: 'Check the message and wait for a preview before sending.',
+          fix: previewError
+            ? {
+                label: 'Reload preview',
+                tip: 'Reload the email preview and pre-send checks.',
+                onClick: () => setPreviewRound((n) => n + 1),
+              }
+            : undefined,
+        }
+      : null);
+  const sendOnlyLock: SendLock | null = sending ? { reason: 'Sending email…' } : null;
+  const laterOnlyLock: SendLock | null =
+    (scheduling ? { reason: 'Scheduling email…' } : null) ||
+    (aiUnapproved
+      ? {
+          reason:
+            people.length > 1
+              ? 'Review and approve this AI draft before queuing.'
+              : 'Review and approve this AI draft to use Send later.',
+          fix: {
+            label: seenRecipient || previewPending ? 'Approve AI draft' : 'Reload preview',
+            tip: 'Confirm you reviewed this AI-written email so it can be scheduled.',
+            onClick: () => void approveAiDraft(),
+          },
+        }
+      : null) ||
+    (shown?.recipient_saved === false && !doc.reply_to_message_id && doc.to.trim()
+      ? {
+          reason: `Save ${doc.to.trim()} as a contact on this company to use Send later.`,
+          fix: {
+            label: 'Open contacts',
+            tip: 'Open company contacts to save this email address first.',
+            href: leadLink(projectId, lead.id, 'profile', false, 'contacts'),
+          },
+        }
+      : null);
+  const sendLock = sharedLock || sendOnlyLock;
+  const laterLock = sharedLock || laterOnlyLock;
+  const primaryLock = people.length > 1 ? laterLock : sendLock;
+  const primaryReasonText = primaryLock ? 'Cannot send yet: ' + primaryLock.reason : '';
+  const onlyLaterLocked = !primaryLock && Boolean(laterLock);
+  const laterTitle = laterLock === laterOnlyLock ? 'Cannot send later yet:' : 'Cannot send yet:';
+  const laterReasonText = laterLock ? laterTitle + ' ' + laterLock.reason : '';
+  const lockNotices: SendLock[] =
+    primaryLock && laterLock && primaryLock.reason === laterLock.reason
+      ? [primaryLock]
+      : [primaryLock, laterLock].filter((item): item is SendLock => item !== null);
+  const mustFixWarnings = warnings.filter(
+    (w) =>
+      w.startsWith('Unresolved merge field') ||
+      w.startsWith('Placeholder left in the message:') ||
+      w === 'The message is empty.',
+  );
+  const goodToKnowWarnings = warnings.filter((w) => !mustFixWarnings.includes(w));
 
   return (
     <div className="composer compose">
@@ -1240,9 +1587,7 @@ export function EmailComposer({
           <span>
             <small>STEP 2 OF 2 · {campaign ? 'SEQUENCE' : 'ONE-OFF'}</small>
             <strong>
-              {campaign
-                ? campaign.name + ' · step 1 of ' + campaign.steps.length
-                : 'One-off email'}
+              {campaign ? campaign.name + ' · step 1 of ' + campaign.steps.length : 'One-off email'}
             </strong>
           </span>
           <TipButton
@@ -1366,7 +1711,9 @@ export function EmailComposer({
             <button
               type="button"
               className="button primary small"
-              disabled={readOnly || preserveDraft || approvingAi || previewPending || !!lead.outreach_hold}
+              disabled={
+                readOnly || preserveDraft || approvingAi || previewPending || !!lead.outreach_hold
+              }
               onClick={() => void approveAiDraft()}
             >
               <CheckCircle2 size={14} />
@@ -1384,10 +1731,8 @@ export function EmailComposer({
           <span>
             <Clock size={14} /> {leadScheduled.length} scheduled{' '}
             {leadScheduled.length === 1 ? 'email' : 'emails'} in Outbox — next at{' '}
-            <strong>
-              {formatScheduledTime(leadScheduled[0])}
-            </strong>{' '}
-            ({leadScheduled[0].recipient_tz_label})
+            <strong>{formatScheduledTime(leadScheduled[0])}</strong> (
+            {leadScheduled[0].recipient_tz_label})
           </span>
           <TipButton
             tip="Cancel delivery of the scheduled message."
@@ -1471,6 +1816,7 @@ export function EmailComposer({
             <label>
               To
               <input
+                ref={toInputRef}
                 type="email"
                 value={doc.to}
                 maxLength={200}
@@ -1504,6 +1850,7 @@ export function EmailComposer({
             <label>
               Subject
               <input
+                ref={subjectInputRef}
                 value={doc.subject}
                 maxLength={200}
                 required
@@ -1528,7 +1875,8 @@ export function EmailComposer({
             value={doc.html}
             onChange={(html) => setDoc((current) => ({ ...current, html }))}
             projectId={projectId}
-            mergeFields={mergeFields} dnaQuestions={dnaQuestions}
+            mergeFields={mergeFields}
+            dnaQuestions={dnaQuestions}
             mergeValues={{ ...offer?.merge_values, ...shown?.recipient_values }}
             snippets={snippets}
             readOnly={readOnly}
@@ -1633,27 +1981,53 @@ export function EmailComposer({
           {unchecked && !suggestion && (
             <div className="ai-suggestion" role="status">
               <p>
-                This email has merge fields that hold words. IMT fills them in, then AI fixes
-                mistakes and makes the email sound like a person. You read it before it is used.
+                This email uses {rewriteFieldList}, which hold notes written for your team. Fix and
+                humanize fills them in and rewrites the wording so it sounds natural. You read the
+                result before it is used.
               </p>
-              <ActionWithTip id="company.email_check_fields">
-                <button
-                  type="button"
-                  className="button primary"
-                  disabled={readOnly || checkingFields || improving || draftingAi}
-                  title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => void humanize()}
-                >
-                  {checkingFields ? <Spinner text="Reading it through…" /> : 'Fix and humanize'}
-                </button>
-              </ActionWithTip>
+              <div className="form-actions">
+                <ActionWithTip id="company.email_check_fields">
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={
+                      readOnly || checkingFields || fillingFields || improving || draftingAi
+                    }
+                    title={readOnly ? readOnlyTip : undefined}
+                    onClick={() => void humanize()}
+                  >
+                    {checkingFields ? <Spinner text="Reading it through…" /> : 'Fix and humanize'}
+                  </button>
+                </ActionWithTip>
+                {ignoredRewrite && (
+                  <ActionWithTip id="company.email_fill_fields">
+                    <button
+                      type="button"
+                      className="button secondary"
+                      disabled={
+                        readOnly || fillingFields || checkingFields || improving || draftingAi
+                      }
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => void fillFieldsWithoutAi()}
+                    >
+                      {fillingFields ? (
+                        <Spinner text="Filling fields…" />
+                      ) : (
+                        'Fill the fields without AI'
+                      )}
+                    </button>
+                  </ActionWithTip>
+                )}
+              </div>
             </div>
           )}
           {suggestion && (
             <section className="ai-suggestion" aria-label="AI suggestion">
               <div className="ai-suggestion-head">
                 <Sparkles size={15} />
-                <strong>{suggestion.kept === undefined ? 'Suggested rewrite' : 'Fixed and humanized'}</strong>
+                <strong>
+                  {suggestion.kept === undefined ? 'Suggested rewrite' : 'Fixed and humanized'}
+                </strong>
                 <small>Nothing changes unless you use it.</small>
               </div>
               <p className="ai-subject">
@@ -1669,7 +2043,10 @@ export function EmailComposer({
                   tip="Dismiss the suggestion and keep your text."
                   type="button"
                   className="button secondary"
-                  onClick={() => setSuggestion(null)}
+                  onClick={() => {
+                    if (suggestionFromHumanize || unchecked) setIgnoredRewrite(true);
+                    setSuggestion(null);
+                  }}
                 >
                   Ignore
                 </TipButton>
@@ -1733,9 +2110,14 @@ export function EmailComposer({
           {people.length > 1 && (
             <label>
               Preview for
-              <select value={previewPerson.id} onChange={(e) => setPreviewId(Number(e.target.value))}>
+              <select
+                value={previewPerson.id}
+                onChange={(e) => setPreviewId(Number(e.target.value))}
+              >
                 {people.map((person) => (
-                  <option key={person.id} value={person.id}>{person.email}</option>
+                  <option key={person.id} value={person.id}>
+                    {person.email}
+                  </option>
                 ))}
               </select>
             </label>
@@ -1746,33 +2128,45 @@ export function EmailComposer({
               {missing.map((field) => '{{' + field + '}}').join(', ')}.
             </Alert>
           )}
-          {warnings.length > 0 && (
+          {(mustFixWarnings.length > 0 || goodToKnowWarnings.length > 0) && (
             <div className="checks-box">
               <strong>
                 <TriangleAlert size={15} />
                 Before you send
               </strong>
-              <ul>
-                {warnings.map((warning, i) => (
-                  <li
-                    key={i}
-                    className={
-                      warning.startsWith('Placeholder left in the message:')
-                        ? 'compose-guard-item'
-                        : undefined
-                    }
-                  >
-                    {warning}
-                  </li>
-                ))}
-              </ul>
+              {mustFixWarnings.length > 0 && (
+                <div className="checks-section is-blocking">
+                  <span className="checks-section-title">Must fix</span>
+                  <ul>
+                    {mustFixWarnings.map((warning, i) => (
+                      <li key={i} className="compose-guard-item">
+                        {warning}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {goodToKnowWarnings.length > 0 && (
+                <div className="checks-section is-advisory">
+                  <span className="checks-section-title">Good to know</span>
+                  <ul>
+                    {goodToKnowWarnings.map((warning, i) => (
+                      <li key={i}>{warning}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
           {previewError && (
             <Alert>
               {previewError}{' '}
               {!aiUnapproved && (
-                <button type="button" className="text-button" onClick={() => setPreviewRound((n) => n + 1)}>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setPreviewRound((n) => n + 1)}
+                >
                   Reload preview
                 </button>
               )}
@@ -1797,7 +2191,7 @@ export function EmailComposer({
         </div>
       </div>
       {campaign && (
-        <section className="compose-followups" aria-label="Follow-ups">
+        <section ref={followupsRef} className="compose-followups" aria-label="Follow-ups">
           <div className="compose-followups-head">
             <CalendarClock size={17} />
             <div>
@@ -1927,6 +2321,34 @@ export function EmailComposer({
           </ActionWithTip>
         </div>
       </details>
+      {lockNotices.map((notice, idx) => (
+        <div key={idx} className="inline-notice compose-lock-notice" role="status">
+          <TriangleAlert size={17} aria-hidden="true" />
+          <span>
+            <strong>
+              {onlyLaterLocked || (idx === 1 && notice === laterLock)
+                ? laterTitle
+                : 'Cannot send yet:'}
+            </strong>{' '}
+            {notice.reason}
+          </span>
+          {notice.fix &&
+            (notice.fix.href ? (
+              <TipLink tip={notice.fix.tip} className="text-button" href={notice.fix.href}>
+                {notice.fix.label}
+              </TipLink>
+            ) : (
+              <TipButton
+                tip={notice.fix.tip}
+                type="button"
+                className="text-button"
+                onClick={notice.fix.onClick}
+              >
+                {notice.fix.label}
+              </TipButton>
+            ))}
+        </div>
+      ))}
       <div className="compose-actions">
         <div className="compose-ai-draft-group">
           <select
@@ -2037,12 +2459,12 @@ export function EmailComposer({
             Save draft
           </button>
         </ActionWithTip>
-        <ActionWithTip id="company.email_send_later">
+        <ActionWithTip id="company.email_send_later" reason={laterReasonText || undefined}>
           <button
             type="button"
             className="button secondary"
-            title={scheduleReason || 'Schedule this email in the recipient’s working hours'}
-            disabled={Boolean(scheduleReason)}
+            title={laterReasonText || 'Schedule this email in the recipient’s working hours'}
+            disabled={Boolean(laterLock)}
             onClick={() => {
               setSendError('');
               setScheduleOpen(true);
@@ -2052,12 +2474,15 @@ export function EmailComposer({
             Send later
           </button>
         </ActionWithTip>
-        <ActionWithTip id={people.length > 1 ? 'company.email_contacts' : 'company.email_send'}>
+        <ActionWithTip
+          id={people.length > 1 ? 'company.email_contacts' : 'company.email_send'}
+          reason={primaryReasonText || undefined}
+        >
           <button
             type="button"
             className="button primary"
-            title={(people.length > 1 ? scheduleReason : sendReason) || undefined}
-            disabled={Boolean(people.length > 1 ? scheduleReason : sendReason)}
+            title={primaryReasonText || undefined}
+            disabled={Boolean(primaryLock)}
             onClick={() => (people.length > 1 ? void scheduleSend(true) : void send())}
           >
             {sending ? (
@@ -2075,11 +2500,6 @@ export function EmailComposer({
           </button>
         </ActionWithTip>
       </div>
-      {scheduleReason && (
-        <p className="fine-print" role="status">
-          {scheduleReason}
-        </p>
-      )}
       {!readOnly && !lead.outreach_hold && scheduleOpen && (
         <Modal title="Schedule email" onClose={() => !scheduling && setScheduleOpen(false)}>
           <form
@@ -2276,7 +2696,11 @@ export function EmailComposer({
               >
                 Cancel
               </button>
-              <TipButton tip="Store this draft as a reusable template." className="button primary" disabled={makingReusable || !templateName.trim()}>
+              <TipButton
+                tip="Store this draft as a reusable template."
+                className="button primary"
+                disabled={makingReusable || !templateName.trim()}
+              >
                 Save draft template
               </TipButton>
             </div>

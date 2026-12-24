@@ -12,7 +12,11 @@ export function useContactCampaigns(base: string, people: Recipient[], defaults:
   const [checked, setChecked] = useState<{
     base: string;
     people: Recipient[];
-    results: { id: number; campaigns: CampaignOption[] | null }[];
+    results: {
+      id: number;
+      campaigns: CampaignOption[] | null;
+      contact?: ContactCampaigns['contact'];
+    }[];
   }>();
   useEffect(() => {
     if (!people.length) return;
@@ -21,7 +25,7 @@ export function useContactCampaigns(base: string, people: Recipient[], defaults:
       people.map(async ({ id }) => {
         try {
           const result = await api<ContactCampaigns>(base + '/contacts/' + id + '/campaigns');
-          return { id, campaigns: result.campaigns };
+          return { id, campaigns: result.campaigns, contact: result.contact };
         } catch {
           return { id, campaigns: null };
         }
@@ -34,7 +38,30 @@ export function useContactCampaigns(base: string, people: Recipient[], defaults:
     };
   }, [base, people]);
   const current = checked?.base === base && checked.people === people;
-  return campaignsForPeople(defaults, people, current ? checked.results : []);
+  const results = current ? checked.results : [];
+  const combined = campaignsForPeople(defaults, people, results);
+  if (!people.length || !results.length) return combined;
+  return combined.map((campaign) => {
+    if (!campaign.blocked || campaign.blocked.startsWith('Checking ')) return campaign;
+    const blockedContacts = people.flatMap((person) => {
+      const entry = results.find((r) => r.id === person.id);
+      const item = entry?.campaigns?.find((c) => c.id === campaign.id);
+      if (!entry?.campaigns || item?.blocked) {
+        const name = entry?.contact?.name?.trim() || '';
+        const email = entry?.contact?.email?.trim() || person.email.trim();
+        return [name && email ? `${name} (${email})` : email || name];
+      }
+      return [];
+    });
+    if (
+      blockedContacts.length === 1 &&
+      blockedContacts[0] &&
+      (people.length > 1 || /^This (?:contact|person)\b/i.test(campaign.blocked))
+    ) {
+      return { ...campaign, blocked_recipient: blockedContacts[0] };
+    }
+    return campaign;
+  });
 }
 
 export function ContactPicker({

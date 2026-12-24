@@ -1028,8 +1028,8 @@ export function createFunnels(options: {
       if (mode !== 'preview') {
         const placeholders = [
           ...new Set([
-            ...unfilledPlaceholders(subject.merged),
-            ...unfilledPlaceholdersInNodes(rendered.nodes),
+            ...unfilledPlaceholders(subject.merged, { allowMergeTags: false }),
+            ...unfilledPlaceholdersInNodes(rendered.nodes, { allowMergeTags: false }),
           ]),
         ];
         if (placeholders.length)
@@ -1066,7 +1066,10 @@ export function createFunnels(options: {
       ]);
       if (mode !== 'preview') {
         const placeholders = [
-          ...new Set([...unfilledPlaceholders(subject.merged), ...rendered.placeholders]),
+          ...new Set([
+            ...unfilledPlaceholders(subject.merged, { allowMergeTags: false }),
+            ...rendered.placeholders,
+          ]),
         ];
         if (placeholders.length)
           throw new HttpError(
@@ -1090,7 +1093,10 @@ export function createFunnels(options: {
     refuse([...new Set([...(to?.missing || []), ...subject.missing, ...body.missing])]);
     if (mode !== 'preview') {
       const placeholders = [
-        ...new Set([...unfilledPlaceholders(subject.merged), ...unfilledPlaceholders(body.merged)]),
+        ...new Set([
+          ...unfilledPlaceholders(subject.merged, { allowMergeTags: false }),
+          ...unfilledPlaceholders(body.merged, { allowMergeTags: false }),
+        ]),
       ];
       if (placeholders.length)
         throw new HttpError(
@@ -1663,6 +1669,7 @@ export function createFunnels(options: {
         ? (config, system, input, options) =>
             generate(config, system, JSON.parse(redactResult(JSON.stringify(input))), options)
         : generate;
+      const subjectRule = ` Keep every subject (and subject_b) within ${p.subject_max_length} characters.`;
       const raw = await meteredGenerate(db, write, {
         op: 'writing',
         feature: 'drafts',
@@ -1671,9 +1678,9 @@ export function createFunnels(options: {
         actor: user.name,
       })(
         projectConfig(db, secrets, 'writing', p.id, 'writing'),
-        emailBriefs
+        (emailBriefs
           ? generateFunnelPrompt + ' Follow email_briefs_in_order, one brief per email, in order.'
-          : generateFunnelPrompt,
+          : generateFunnelPrompt) + subjectRule,
         screenDraftInput({
           project: {
             name: p.name,
