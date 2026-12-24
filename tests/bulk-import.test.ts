@@ -1074,6 +1074,12 @@ const seen = (t: TestContext, key: string, used: number, observed = now) => {
   t.after(() => weeklySeen.delete(key));
   weeklySeen.set(key, reading(observed, used, now + 90 * hour));
 };
+// A pass may end while the only free worker is between two companies. The server then starts another.
+async function finish(f: { qualificationJobs: { drain(id: number): Promise<string> } }) {
+  for (let pass = 0; pass < 40; pass++)
+    if ((await f.qualificationJobs.drain(1)) !== 'wait') return;
+  assert.fail('The batch did not finish.');
+}
 const files = (n: number) => Array.from({ length: n }, (_, i) => line(i + 1));
 
 test('an import leaves a held worker alone and the other one does every company', async (t) => {
@@ -1084,7 +1090,7 @@ test('an import leaves a held worker alone and the other one does every company'
     total: 6, workers: [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }], keep_weekly: { percent: 20 },
   }));
   await f.tick(5);
-  await f.qualificationJobs.drain(1);
+  await finish(f);
   const [open] = await f.history();
   assert.deepEqual(open.kept_back?.map((w) => w.key), ['agy']);
   assert.deepEqual(new Set(f.calls), new Set(['codex']));
@@ -1103,7 +1109,7 @@ test('without the option the same worker is used, also by an import saved before
   await f.run(id);
   f.db.exec("UPDATE bulk_import_runs SET config=json_remove(config,'$.keep_weekly')");
   await f.tick(5);
-  await f.qualificationJobs.drain(1);
+  await finish(f);
   assert.deepEqual(f.calls, ['agy', 'agy']);
 });
 
@@ -1129,7 +1135,7 @@ test('when all are held the run waits, says why, and goes on after an edit or a 
   f.onCall(undefined);
   // A Manager turns it off while the run is open.
   await f.edit(id, { keep_weekly: null });
-  await f.qualificationJobs.drain(1);
+  await finish(f);
   assert.equal(f.calls.length, 3);
   await f.tick();
   const [run] = await f.history();
