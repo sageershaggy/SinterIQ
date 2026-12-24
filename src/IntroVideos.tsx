@@ -2,9 +2,9 @@ import { spokenRange, videoLength } from '../shared/intro-video-limits';
 import type { VideoPrefill } from '../shared/video';
 import { useEffect, useRef, useState } from 'react';
 import { Clapperboard } from 'lucide-react';
-import { api, json, safeHref } from './api';
+import { api, cancelRequest, endRequest, json, safeHref, startRequest } from './api';
 import { leadLink } from './navigation';
-import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, ListLoadError, Modal, PageHelp, Spinner } from './ui';
 import { useViewAs } from './viewAsContext';
 import './CompanyVideo.css';
 import './IntroVideos.css';
@@ -66,25 +66,33 @@ export const spokenWords = (scenes: Scene[]) =>
 export function IntroVideos(props: Props) {
   const path = props.base + '/intro-videos';
   const [data, setData] = useState<VideoList>();
+  const [loadedPath, setLoadedPath] = useState<string | null>(null);
+  const view = loadedPath !== null && loadedPath !== path ? undefined : data;
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const generation = useRef(0);
-  const polling = data?.videos.some(inProgress) ?? false;
+  const activeReq = useRef<AbortController | null>(null);
+  const polling = view?.videos.some(inProgress) ?? false;
 
   useEffect(() => {
-    const request = ++generation.current;
-    const controller = new AbortController();
+    const controller = startRequest(activeReq);
     api<VideoList>(path, { signal: controller.signal })
       .then((result) => {
-        if (request === generation.current) {
+        if (activeReq.current === controller) {
           setData(result);
+          setLoadedPath(path);
           setError('');
         }
       })
       .catch((e) => {
-        if (!controller.signal.aborted && request === generation.current) setError(e.message);
+        if (!controller.signal.aborted && activeReq.current === controller) setError(e.message);
+      })
+      .finally(() => {
+        endRequest(activeReq, controller);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      endRequest(activeReq, controller);
+    };
   }, [path, props.refresh, reload]);
 
   useEffect(() => {
@@ -93,7 +101,9 @@ export function IntroVideos(props: Props) {
     function schedule() {
       window.clearInterval(timer);
       if (document.visibilityState === 'visible')
-        timer = window.setInterval(() => setReload((n) => n + 1), 10000);
+        timer = window.setInterval(() => {
+          if (!activeReq.current) setReload((n) => n + 1);
+        }, 10000);
     }
     schedule();
     document.addEventListener('visibilitychange', schedule);
@@ -105,7 +115,7 @@ export function IntroVideos(props: Props) {
 
   function update(service: string, video?: IntroVideo) {
     // A list request started before this mutation may still be in flight.
-    generation.current++;
+    cancelRequest(activeReq);
     setData(
       (prev) =>
         prev && {
@@ -115,8 +125,8 @@ export function IntroVideos(props: Props) {
     );
   }
 
-  const others = data?.videos.filter((v) => v.other) ?? [];
-  if (data && !data.eligible && !others.length && !error) return null;
+  const others = view?.videos.filter((v) => v.other) ?? [];
+  if (view && !view.eligible && !others.length && !error) return null;
   return (
     <section className="panel video-fields intro-videos" aria-label="Intro videos">
       <div className="section-title">
@@ -139,12 +149,23 @@ export function IntroVideos(props: Props) {
         />
       </div>
       <p className="muted">Nothing is sent to the company when you make a video.</p>
-      {error && <Alert>{error}</Alert>}
-      {!data && !error && <Spinner text="Loading services…" />}
-      {data?.eligible && data.services.length === 0 && (
+      {error && !view ? (
+        <ListLoadError
+          what="intro videos"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setReload((n) => n + 1);
+          }}
+        />
+      ) : (
+        error && <Alert>{error}</Alert>
+      )}
+      {!view && !error && <Spinner text="Loading services…" />}
+      {view?.eligible && view.services.length === 0 && (
         <p className="muted">This brand has no services yet. Ask a Manager to add one in Brands.</p>
       )}
-      {data?.services
+      {view?.services
         .filter((s) => !others.some((v) => v.service.toLowerCase() === s.name.toLowerCase()))
         .map((service) => (
           <ServiceVideo
@@ -152,8 +173,8 @@ export function IntroVideos(props: Props) {
             {...props}
             onRefresh={() => setReload((n) => n + 1)}
             service={service}
-            video={data.videos.find((v) => v.service === service.name)}
-            words={data.words}
+            video={view.videos.find((v) => v.service === service.name)}
+            words={view.words}
             update={(video) => update(service.name, video)}
           />
         ))}
@@ -166,7 +187,7 @@ export function IntroVideos(props: Props) {
               {...props}
               service={{ name: video.service, reason: '', fit: 'NONE' }}
               video={video}
-              words={data?.words}
+              words={view?.words}
               onRefresh={() => setReload((n) => n + 1)}
               update={(next) => {
                 update(video.service, next && { ...next, other: true });
@@ -176,7 +197,7 @@ export function IntroVideos(props: Props) {
           ))}
         </section>
       )}
-      {error && (
+      {error && view && (
         <ActionWithTip id="video.refresh">
           <button type="button" className="text-button" onClick={() => setReload((n) => n + 1)}>
             Refresh

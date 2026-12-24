@@ -22,6 +22,7 @@ import {
   DataTable,
   EmptyState,
   FormField,
+  ListLoadError,
   NewBadge,
   PageHeader,
   Spinner,
@@ -71,7 +72,8 @@ export default function Signals({
   const [confirming, setConfirming] = useState(false);
   const { readOnly, readOnlyTip } = useViewAs();
   const base = `/projects/${project.id}/signals`;
-  const [signals, setSignals] = useState<Signal[] | null>(null);
+  const [rawSignals, setSignals] = useState<Signal[] | null>(null);
+  const [loadedScope, setLoadedScope] = useState('');
   const [members, setMembers] = useState<Array<{ id: number; name: string }>>([]);
   const [upworkConnected, setUpworkConnected] = useState(false);
   const [sourcesAvailable, setSourcesAvailable] = useState(false);
@@ -111,9 +113,11 @@ export default function Signals({
     };
   }, [base]);
 
+  const signalScope = `${base}?${status}|${source}|${category}|${workflowStatus}|${sort}|${focusQuery}`;
+  const signals = loadedScope === signalScope ? rawSignals : null;
+
   useEffect(() => {
     let active = true;
-    setSignals(null);
     setLoadError('');
     const query = new URLSearchParams({
       status,
@@ -126,6 +130,7 @@ export default function Signals({
       .then((result) => {
         if (!active) return;
         setSignals(result.signals);
+        setLoadedScope(signalScope);
         setSourcesAvailable(result.source_queries === true);
         setSelectedIds((prev) => {
           const valid = new Set(result.signals.filter((s) => s.status === 'NEW').map((s) => s.id));
@@ -139,7 +144,7 @@ export default function Signals({
     return () => {
       active = false;
     };
-  }, [base, status, source, category, workflowStatus, sort, refresh, focusQuery]);
+  }, [base, status, source, category, workflowStatus, sort, refresh, focusQuery, signalScope]);
 
   async function act(action: () => Promise<void>, propagate = false) {
     setBusy(true);
@@ -429,11 +434,16 @@ export default function Signals({
             )}
           </div>
         )}
-        {loadError ? (
-          <Alert>{loadError}</Alert>
-        ) : !signals ? (
-          <Spinner />
-        ) : signals.length === 0 ? (
+        {loadError && (
+          <ListLoadError
+            what="signals"
+            error={loadError}
+            onRetry={() => setRefresh((current) => current + 1)}
+          />
+        )}
+        {!signals ? (
+          !loadError && <Spinner />
+        ) : loadError && signals.length === 0 ? null : signals.length === 0 ? (
           <EmptyState title="No signals match these filters." />
         ) : (
           <DataTable

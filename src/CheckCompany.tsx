@@ -48,8 +48,12 @@ export function CheckCompany({
   useEffect(() => {
     let cancelled = false;
     let timer: number | undefined;
-    const look = (following: boolean) =>
-      api<{ progress: CheckProgress | null }>(base + '/dna/progress')
+    let controller: AbortController | null = null;
+    const look = (following: boolean) => {
+      controller = new AbortController();
+      return api<{ progress: CheckProgress | null }>(base + '/dna/progress', {
+        signal: controller.signal,
+      })
         .then(({ progress }) => {
           if (cancelled) return;
           const going = Boolean(progress?.qualify);
@@ -61,9 +65,11 @@ export function CheckCompany({
         .catch(() => {
           if (!cancelled && following) timer = window.setTimeout(() => void look(true), 5000);
         });
+    };
     void look(false);
     return () => {
       cancelled = true;
+      controller?.abort();
       window.clearTimeout(timer);
     };
   }, [base]);

@@ -10,7 +10,7 @@ import {
 import type { Lead, User } from '../shared/types';
 import { api, json } from './api';
 import { intakeLabel } from './CompanyFacts';
-import { Alert, CameToUsChip, Spinner } from './ui';
+import { Alert, CameToUsChip, ListLoadError, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './IntakePanel.css';
 
@@ -61,7 +61,11 @@ export function IntakePanel({
   initialRows?: LeadIntakeRow[] | null;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [rows, setRows] = useState<LeadIntakeRow[] | null>(initialRows ?? null);
+  const [rawRows, setRows] = useState<LeadIntakeRow[] | null>(initialRows ?? null);
+  const [loadedBase, setLoadedBase] = useState(initialRows !== undefined ? base : '');
+  const rows = loadedBase === base ? rawRows : null;
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -80,19 +84,19 @@ export function IntakePanel({
       .then((data) => {
         if (!cancelled) {
           setRows(data);
-          setError('');
+          setLoadedBase(base);
+          setLoadError('');
         }
       })
       .catch((e) => {
         if (!cancelled) {
-          setRows([]);
-          setError((e as Error).message);
+          setLoadError((e as Error).message);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [base, lead.came_to_us_at, lead.updated_at]);
+  }, [base, lead.came_to_us_at, lead.updated_at, retryKey]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -172,8 +176,29 @@ export function IntakePanel({
         )}
       </div>
       {error && <Alert>{error}</Alert>}
+      {loadError && rows !== null && (
+        <ListLoadError
+          what="intake history"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
       {rows === null ? (
-        <Spinner text="Loading…" />
+        loadError ? (
+          <ListLoadError
+            what="intake history"
+            error={loadError}
+            onRetry={() => {
+              setLoadError('');
+              setRetryKey((n) => n + 1);
+            }}
+          />
+        ) : (
+          <Spinner text="Loading…" />
+        )
       ) : rows.length > 0 ? (
         <ul className="intake-list">
           {rows.map((item) => {

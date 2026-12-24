@@ -15,9 +15,9 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { NotificationFeed, NotificationItem } from '../shared/notifications';
-import { api, date, json } from './api';
+import { api, cancelRequest, date, endRequest, json, startRequest } from './api';
 import { leadLink, type LeadSection, type LeadTab } from './navigation';
-import { Alert, Badge, EmptyState } from './ui';
+import { Alert, Badge, EmptyState, ListLoadError, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './Notifications.css';
 
@@ -63,32 +63,40 @@ function icon(kind: string): ReactNode {
 export function Notifications({ refresh }: { refresh: number }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const [items, setItems] = useState<NotificationItem[]>([]),
-    [unread, setUnread] = useState(0);
+    [unread, setUnread] = useState(0),
+    [loaded, setLoaded] = useState(false),
+    [loadError, setLoadError] = useState('');
   const [open, setOpen] = useState(false),
     [error, setError] = useState('');
   const root = useRef<HTMLDivElement>(null);
-  const sequence = useRef(0);
-  async function load() {
-    const request = ++sequence.current;
+  const activeReq = useRef<AbortController | null>(null);
+  async function load(force = false) {
+    if (activeReq.current && !force) return;
+    const controller = startRequest(activeReq);
     try {
-      const result = await api<NotificationFeed>('/notifications');
-      if (request === sequence.current) {
+      const result = await api<NotificationFeed>('/notifications', { signal: controller.signal });
+      if (!controller.signal.aborted && activeReq.current === controller) {
         setItems(result.items);
         setUnread(result.unread);
-        setError('');
+        setLoaded(true);
+        setLoadError('');
       }
     } catch (e) {
-      if (request === sequence.current) setError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller) {
+        setLoadError((e as Error).message);
+      }
+    } finally {
+      endRequest(activeReq, controller);
     }
   }
   useEffect(() => {
-    void load();
+    void load(true);
     const timer = setInterval(() => {
-      if (!document.hidden) void load();
+      if (!document.hidden) void load(false);
     }, 30000);
     return () => {
       clearInterval(timer);
-      sequence.current++;
+      cancelRequest(activeReq);
     };
   }, [refresh]);
   useEffect(() => {
@@ -111,9 +119,10 @@ export function Notifications({ refresh }: { refresh: number }) {
     };
   }, [open]);
   async function post(url: string, body: object = {}) {
+    setError('');
     try {
       await api(url, { method: 'POST', body: json(body) });
-      await load();
+      await load(true);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -156,7 +165,8 @@ export function Notifications({ refresh }: { refresh: number }) {
         >
           <div className="section-title">
             <h3>
-              Updates <Badge tone={unread ? 'warning' : 'neutral'}>{unread} unread</Badge>
+              Updates{' '}
+              {loaded && <Badge tone={unread ? 'warning' : 'neutral'}>{unread} unread</Badge>}
             </h3>
             <TipButton
               tip="Mark all your notifications as read."
@@ -169,19 +179,21 @@ export function Notifications({ refresh }: { refresh: number }) {
               Mark all read
             </TipButton>
           </div>
-          {error && (
-            <Alert>
-              {error}{' '}
-              <TipButton tip="Try loading notifications again." className="text-button" onClick={() => void load()}>
-                Retry
-              </TipButton>
-            </Alert>
+          {error && <Alert>{error}</Alert>}
+          {loadError && (
+            <ListLoadError
+              what="notifications"
+              error={loadError}
+              onRetry={() => void load(true)}
+            />
           )}
-          {!items.length && (
+          {!loaded && !loadError ? (
+            <Spinner text="Loading updates…" />
+          ) : !items.length && !loadError ? (
             <EmptyState title="No updates yet">
               Training, imports, research, assignments and email updates will appear here.
             </EmptyState>
-          )}
+          ) : null}
           <div className="notification-list">
             {items.map((item) => (
               <a

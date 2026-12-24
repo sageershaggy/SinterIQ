@@ -13,7 +13,7 @@ import {
   type WhatsAppNumberStatus,
 } from '../shared/whatsapp';
 import { api, date, json } from './api';
-import { ActionWithTip, Alert, Modal, Spinner } from './ui';
+import { ActionWithTip, Alert, ListLoadError, Modal, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './CompanyWhatsApp.css';
 
@@ -50,8 +50,11 @@ export function CompanyWhatsApp({
   notify: (message: string) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [state, setState] = useState<WhatsAppLeadState | null>(null);
+  const [rawState, setState] = useState<WhatsAppLeadState | null>(null);
+  const [loadedBase, setLoadedBase] = useState('');
+  const state = loadedBase === base ? rawState : null;
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [showOptIn, setShowOptIn] = useState(false);
@@ -77,10 +80,11 @@ export function CompanyWhatsApp({
     try {
       const data = await api<WhatsAppLeadState>(base + '/whatsapp');
       setState(data);
-      setError('');
+      setLoadedBase(base);
+      setLoadError('');
       setSelectedIndex((prev) => (prev < data.numbers.length ? prev : 0));
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -260,8 +264,29 @@ export function CompanyWhatsApp({
       </div>
 
       {error && <Alert>{error}</Alert>}
+      {loadError && state && (
+        <ListLoadError
+          what="WhatsApp records"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setLoading(true);
+            void load();
+          }}
+        />
+      )}
 
-      {state && state.numbers.length > 0 ? (
+      {!state && loadError ? (
+        <ListLoadError
+          what="WhatsApp records"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setLoading(true);
+            void load();
+          }}
+        />
+      ) : state && state.numbers.length > 0 ? (
         <ul className="whatsapp-numbers" aria-label="WhatsApp numbers">
           {state.numbers.map((item, idx) => {
             const chipText = item.opted_in

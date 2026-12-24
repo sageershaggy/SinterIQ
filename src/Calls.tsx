@@ -21,6 +21,7 @@ import {
   Alert,
   DataTable,
   Empty,
+  ListLoadError,
   Modal,
   PageHeader,
   NextStep,
@@ -117,12 +118,16 @@ export default function Calls({
     user.role === 'admin' || user.role === 'sales' ? 'all' : meValue,
   );
   const [queue, setQueue] = useState<CallQueue | null>(null),
-    [dueTasks, setDueTasks] = useState<SequenceTask[]>([]),
+    [loadedQueueScope, setLoadedQueueScope] = useState<string | null>(null),
+    [rawDueTasks, setDueTasks] = useState<SequenceTask[]>([]),
+    [loadedTasksScope, setLoadedTasksScope] = useState(''),
     [skippingId, setSkippingId] = useState<number | null>(null),
-    [warmLeads, setWarmLeads] = useState<WarmEmailLead[]>([]),
+    [rawWarmLeads, setWarmLeads] = useState<WarmEmailLead[]>([]),
+    [loadedWarmScope, setLoadedWarmScope] = useState(''),
     [assigningId, setAssigningId] = useState<number | null>(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState(''),
+    [loadError, setLoadError] = useState(''),
     [refresh, setRefresh] = useState(0);
   const [focus, setFocus] = useState<Focus>('ALL'),
     [search, setSearch] = useState(''),
@@ -131,6 +136,14 @@ export default function Calls({
     [calledFrom, setCalledFrom] = useState(''),
     [calledTo, setCalledTo] = useState(''),
     [updating, setUpdating] = useState<CallTarget | null>(null);
+  const queueScope = `${project.id}:${assignee}:${focusQuery}`;
+  const shownQueue =
+    loadedQueueScope !== null && loadedQueueScope !== queueScope ? null : queue;
+  const taskAssignee = user.role === 'researcher' ? meValue : assignee;
+  const tasksScope = `${project.id}:${taskAssignee}`;
+  const dueTasks = user.role !== 'sales' && loadedTasksScope === tasksScope ? rawDueTasks : [];
+  const warmScope = `${project.id}`;
+  const warmLeads = user.role !== 'sales' && loadedWarmScope === warmScope ? rawWarmLeads : [];
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -144,11 +157,12 @@ export default function Calls({
       .then((data) => {
         if (!cancelled) {
           setQueue(data);
-          setError('');
+          setLoadedQueueScope(queueScope);
+          setLoadError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (!cancelled) setLoadError(e.message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -156,15 +170,15 @@ export default function Calls({
     return () => {
       cancelled = true;
     };
-  }, [project.id, assignee, refresh, pageRefresh, focusQuery]);
+  }, [project.id, assignee, refresh, pageRefresh, focusQuery, queueScope]);
 
   useEffect(() => {
     if (user.role === 'sales') {
       setDueTasks([]);
+      setLoadedTasksScope('');
       return;
     }
     let cancelled = false;
-    const taskAssignee = user.role === 'researcher' ? meValue : assignee;
     api<{ items: SequenceTask[] }>(
       '/projects/' +
         project.id +
@@ -173,15 +187,16 @@ export default function Calls({
         '&status=open',
     )
       .then((data) => {
-        if (!cancelled) setDueTasks(data.items || []);
+        if (!cancelled) {
+          setDueTasks(data.items || []);
+          setLoadedTasksScope(tasksScope);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setDueTasks([]);
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [project.id, assignee, refresh, pageRefresh, user.role, meValue]);
+  }, [project.id, assignee, refresh, pageRefresh, user.role, meValue, taskAssignee, tasksScope]);
 
   async function skipTask(task: SequenceTask) {
     setSkippingId(task.id);
@@ -201,21 +216,22 @@ export default function Calls({
   useEffect(() => {
     if (user.role === 'sales') {
       setWarmLeads([]);
+      setLoadedWarmScope('');
       return;
     }
     let cancelled = false;
-    setWarmLeads([]);
     api<{ leads: WarmEmailLead[] }>('/projects/' + project.id + '/calls/warm-leads')
       .then((data) => {
-        if (!cancelled) setWarmLeads(data.leads || []);
+        if (!cancelled) {
+          setWarmLeads(data.leads || []);
+          setLoadedWarmScope(warmScope);
+        }
       })
-      .catch(() => {
-        if (!cancelled) setWarmLeads([]);
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [project.id, refresh, pageRefresh, user.role]);
+  }, [project.id, refresh, pageRefresh, user.role, warmScope]);
 
   async function assignWarmLead(lead: WarmEmailLead) {
     setAssigningId(lead.lead_id);
@@ -236,7 +252,7 @@ export default function Calls({
   }
 
   const day = today();
-  const rows = queue?.rows || [];
+  const rows = shownQueue?.rows || [];
   const isDue = (row: CallQueueRow) =>
     Boolean(
       (row.next_action_at && row.next_action_at <= day) ||
@@ -282,12 +298,14 @@ export default function Calls({
         helpId="calls"
         helpRole={user.role}
         meta={
-          rows.filter(isDue).length +
-          ' due today or overdue, ' +
-          rows.filter((row) => row.call_stage === 'NO_CALL_YET').length +
-          ' not called yet · ' +
-          visible.length +
-          ' shown'
+          shownQueue
+            ? rows.filter(isDue).length +
+              ' due today or overdue, ' +
+              rows.filter((row) => row.call_stage === 'NO_CALL_YET').length +
+              ' not called yet · ' +
+              visible.length +
+              ' shown'
+            : undefined
         }
         actions={
           <label className="calls-person">
@@ -295,7 +313,7 @@ export default function Calls({
             <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
               <option value={meValue}>Me</option>
               <option value="all">Everyone</option>
-              {(queue?.people || [])
+              {(shownQueue?.people || [])
                 .filter((person) => person.id !== user.id)
                 .map((person) => (
                   <option key={person.id} value={String(person.id)}>
@@ -306,7 +324,7 @@ export default function Calls({
           </label>
         }
       />
-      {queue && (
+      {shownQueue && (
         <NextStep
           label="Call now"
           title={first?.name ?? 'No calls due in this view'}
@@ -376,8 +394,8 @@ export default function Calls({
             aria-pressed={focus === value}
             onClick={() => setFocus(value)}
           >
-            <strong data-zero={!rows.some((row) => matches(row, value))}>
-              {rows.filter((row) => matches(row, value)).length}
+            <strong data-zero={!shownQueue || !rows.some((row) => matches(row, value))}>
+              {shownQueue ? rows.filter((row) => matches(row, value)).length : '–'}
             </strong>
             <span>{focusLabels[value]}</span>
           </TipButton>
@@ -439,11 +457,21 @@ export default function Calls({
           </div>
         </div>
         {error && <Alert>{error}</Alert>}
-        {loading && !queue ? (
+        {loadError && (
+          <ListLoadError
+            what="calls"
+            error={loadError}
+            onRetry={() => {
+              setLoadError('');
+              setRefresh((n) => n + 1);
+            }}
+          />
+        )}
+        {loading && !shownQueue ? (
           <div className="table-loading">
             <Spinner text="Loading calls…" />
           </div>
-        ) : !rows.length ? (
+        ) : loadError && !rows.length ? null : !rows.length ? (
           <Empty
             icon={<PhoneCall size={26} />}
             title={mine ? 'No calls assigned to you' : 'No calls assigned'}
@@ -613,7 +641,7 @@ export default function Calls({
             ))}
           </DataTable>
         )}
-        {queue?.truncated && (
+        {shownQueue?.truncated && (
           <p className="fine-print calls-footnote">
             Showing the first 500 assigned leads. Narrow the list by person to see the rest.
           </p>

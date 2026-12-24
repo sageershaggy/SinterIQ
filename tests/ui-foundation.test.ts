@@ -116,6 +116,45 @@ test('record landmarks and current step', () => {
     /Person 5/,
   );
 });
+test('RelatedList loading omits zero count and keeps rows during refresh', () => {
+  const loadingHtml = renderToStaticMarkup(
+    h(RelatedList, {
+      title: 'Contacts',
+      rows: [],
+      head: h('th', null, 'Name'),
+      onAll: noop,
+      loading: true,
+    } as Parameters<typeof RelatedList>[0] & { loading?: boolean }),
+  );
+  assert.match(loadingHtml, /<h2>Contacts<\/h2>/);
+  assert.match(loadingHtml, /Loading contacts…/);
+  assert.doesNotMatch(loadingHtml, /\(0\)/);
+  assert.doesNotMatch(loadingHtml, /View all/);
+
+  const emptyHtml = renderToStaticMarkup(
+    h(RelatedList, {
+      title: 'Contacts',
+      rows: [],
+      head: h('th', null, 'Name'),
+      onAll: noop,
+      loading: false,
+    } as Parameters<typeof RelatedList>[0] & { loading?: boolean }),
+  );
+  assert.match(emptyHtml, /Contacts \(0\)/);
+
+  const refreshHtml = renderToStaticMarkup(
+    h(RelatedList, {
+      title: 'Contacts',
+      rows: [1, 2].map((n) => h('tr', { key: n }, h('td', null, 'Person ' + n))),
+      head: h('th', null, 'Name'),
+      onAll: noop,
+      loading: true,
+    } as Parameters<typeof RelatedList>[0] & { loading?: boolean }),
+  );
+  assert.match(refreshHtml, /Contacts \(2\)/);
+  assert.match(refreshHtml, /Person 1/);
+  assert.doesNotMatch(refreshHtml, /Loading contacts…/);
+});
 test('board, timeline, and dock expose structure', () => {
   check(
     h(Kanban, { columns: [{ id: 'NEW', label: 'New', count: 7, children: 'Acme' }] }),

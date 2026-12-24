@@ -94,11 +94,11 @@ import {
   firstEmailProblems,
 } from '../shared/first-email-guards';
 import { pageHelp } from '../shared/page-help';
-import { api, json, label, date } from './api';
+import { api, json, label, date, endRequest, startRequest } from './api';
 import { RichEmailEditor } from './RichEmailEditor';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
 import { attachmentAccept, formatSize, uploadEmailFile } from './emailFiles';
-import { ActionWithTip, Alert, Badge, Empty, Modal, PageHeader, PageHelp, Spinner, Tabs } from './ui';
+import { ActionWithTip, Alert, Badge, Empty, ListLoadError, Modal, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
 import { TemplateLibrary } from './TemplateLibrary';
 import { OutboxPanel } from './OutboxPanel';
@@ -245,11 +245,16 @@ export default function Funnels({
   const base = '/projects/' + project.id + '/funnels';
   const [tab, setTab] = useState<'sequences' | 'templates' | 'outbox' | 'reports'>('sequences');
   const [brands, setBrands] = useState<Brand[]>([]);
-  const [items, setItems] = useState<Funnel[]>([]),
+  const [rawItems, setItems] = useState<Funnel[]>([]),
     [selected, setSelected] = useState<number | null>(null);
   const [loading, setLoading] = useState(true),
+    [loadedScope, setLoadedScope] = useState(''),
+    [loadError, setLoadError] = useState(''),
     [error, setError] = useState(''),
     [refresh, setRefresh] = useState(0);
+  const scope = `${base}:${focusQuery}`;
+  const loaded = loadedScope === scope;
+  const items = loaded ? rawItems : [];
   const [editing, setEditing] = useState<Funnel | 'new' | null>(null),
     [enrolling, setEnrolling] = useState(false);
   const [ready, setReady] = useState(false),
@@ -274,16 +279,18 @@ export default function Funnels({
   }, []);
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     api<{ funnels: Funnel[]; delivery_ready: boolean }>(base + (focusQuery ? '?' + focusQuery : ''))
       .then((result) => {
         if (!cancelled) {
           setItems(result.funnels);
           setReady(result.delivery_ready);
-          setError('');
+          setLoadedScope(`${base}:${focusQuery}`);
+          setLoadError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (!cancelled) setLoadError(e.message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -372,7 +379,7 @@ export default function Funnels({
             content: (
               <>
                 <PageHelp id="funnels:sequences" role={user.role} compact />
-      {!ready && (
+      {loaded && !ready && (
         <div className="funnel-setup">
           <Mail size={20} />
           <div>
@@ -392,8 +399,29 @@ export default function Funnels({
         </div>
       )}
       {error && <Alert>{error}</Alert>}
-      {loading ? (
+      {loadError && loaded && (
+        <ListLoadError
+          what="sequences"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setLoading(true);
+            reload();
+          }}
+        />
+      )}
+      {loading && !loaded ? (
         <Spinner text="Loading sequences…" />
+      ) : loadError && !loaded ? (
+        <ListLoadError
+          what="sequences"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setLoading(true);
+            reload();
+          }}
+        />
       ) : !active ? (
         <>
           <div className="funnel-policy">
@@ -439,7 +467,7 @@ export default function Funnels({
                 </Empty>
               )}
             </>
-          ) : (
+          ) : loadError ? null : (
             <Empty
               icon={<GitBranch size={30} />}
               title="Build your first email sequence"
@@ -2722,10 +2750,19 @@ function FunnelQueue({
   onChange: () => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [rows, setRows] = useState<Enrollment[]>([]),
+  const [rawRows, setRows] = useState<Enrollment[]>([]),
     [page, setPage] = useState(1),
-    [total, setTotal] = useState(0),
+    [rawTotal, setTotal] = useState(0),
+    [loadedScope, setLoadedScope] = useState(''),
+    [loading, setLoading] = useState(true),
+    [loadError, setLoadError] = useState(''),
+    [retryKey, setRetryKey] = useState(0),
     [error, setError] = useState('');
+  const queueScope = `${projectId}:${funnel.id}:${page}`;
+  const loaded = loadedScope === queueScope;
+  const rows = loaded ? rawRows : [];
+  const total = loaded ? rawTotal : 0;
+  const activeReq = useRef<AbortController | null>(null);
   const [outcomeFor, setOutcomeFor] = useState<Enrollment | null>(null),
     [pauseFor, setPauseFor] = useState<Enrollment | null>(null),
     [pauseDate, setPauseDate] = useState(''),
@@ -2777,33 +2814,42 @@ function FunnelQueue({
     }
   }
   useEffect(() => {
-    const timer = setInterval(() => setTick((n) => n + 1), 30000);
+    const timer = setInterval(() => {
+      if (!activeReq.current) setTick((n) => n + 1);
+    }, 30000);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    let cancelled = false;
+    const controller = startRequest(activeReq);
+    setLoading(true);
     api<{ enrollments: Enrollment[]; total: number }>(
       '/projects/' + projectId + '/funnels/' + funnel.id + '/enrollments?page=' + page,
+      { signal: controller.signal },
     )
       .then((data) => {
-        if (!cancelled) {
+        if (activeReq.current === controller) {
           setRows(data.enrollments);
           setTotal(data.total);
-          setError('');
+          setLoadedScope(queueScope);
+          setLoadError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (!controller.signal.aborted && activeReq.current === controller) setLoadError(e.message);
+      })
+      .finally(() => {
+        if (endRequest(activeReq, controller)) setLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
+      endRequest(activeReq, controller);
     };
-  }, [projectId, funnel.id, refresh, tick, page]);
+  }, [projectId, funnel.id, refresh, tick, page, retryKey, queueScope]);
   return (
     <section className="panel funnel-queue">
       <div className="section-title">
         <h2>
-          Delivery queue <span>{total}</span>
+          Delivery queue {loaded && <span>{total}</span>}
         </h2>
         <TipButton tip="Reload the latest sequence activity." className="text-button" onClick={onChange}>
           Refresh
@@ -2814,7 +2860,28 @@ function FunnelQueue({
         further follow-ups. The qualification decision stays unchanged.
       </p>
       {error && <Alert>{error}</Alert>}
-      {rows.length ? (
+      {loadError && rows.length > 0 && (
+        <ListLoadError
+          what="delivery queue"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
+      {loading && !loaded ? (
+        <Spinner text="Loading delivery queue…" />
+      ) : loadError && !rows.length ? (
+        <ListLoadError
+          what="delivery queue"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      ) : rows.length ? (
         <div className="table-scroll">
           <table>
             <thead>
@@ -2921,6 +2988,7 @@ function FunnelQueue({
       ) : (
         <p className="muted">No leads enrolled yet.</p>
       )}
+      {loaded && (
       <div className="table-footer">
         <span>{total} enrollments</span>
         <button
@@ -2939,6 +3007,7 @@ function FunnelQueue({
           Next
         </button>
       </div>
+      )}
       {pauseFor && (
         <Modal
           title={'Pause sequence for ' + pauseFor.lead_name}

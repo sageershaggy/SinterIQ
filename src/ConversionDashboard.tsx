@@ -36,7 +36,9 @@ function hostOf(url: string) {
 }
 
 export function ConversionDashboard({ project, refresh }: { project: Project; refresh: number }) {
-  const [data, setData] = useState<ConversionAnalytics | null>(null);
+  const [rawData, setData] = useState<ConversionAnalytics | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const data = loadedProject === project.id ? rawData : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -47,6 +49,7 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
       .then((res) => {
         if (!cancelled) {
           setData(res);
+          setLoadedProject(project.id);
           setError('');
         }
       })

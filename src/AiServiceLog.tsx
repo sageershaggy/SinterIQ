@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   outcomes,
   serviceTasks,
   type ServicePage,
   type ServiceRow,
 } from '../shared/ai-service-log';
-import { api } from './api';
-import { ActionWithTip, Alert, Badge, InfoTip, PageHelp, Spinner } from './ui';
+import { api, endRequest, startRequest } from './api';
+import { ActionWithTip, Badge, InfoTip, ListLoadError, PageHelp, Spinner } from './ui';
 import './AiServiceLog.css';
 
 const engines = ['agy', 'codex'] as const;
@@ -101,34 +101,42 @@ export function AiServiceLog() {
   const [filters, setFilters] = useState({ engine: '', op: '', outcome: '' });
   const [auto, setAuto] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [page, setPage] = useState<ServicePage>();
+  const [rawPage, setPage] = useState<ServicePage>();
+  const [loadedRange, setLoadedRange] = useState('');
   const [busy, setBusy] = useState(true);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
   const [limit, setLimit] = useState(100);
+  const page = loadedRange === range ? rawPage : undefined;
+  const activeReq = useRef<AbortController | null>(null);
   useEffect(() => {
-    const controller = new AbortController();
+    const controller = startRequest(activeReq);
     setBusy(true);
     api<ServicePage>('/admin/ai-service-logs?range=' + range, { signal: controller.signal })
       .then((result) => {
-        if (!controller.signal.aborted) {
+        if (activeReq.current === controller) {
           setPage(result);
-          setError(false);
+          setLoadedRange(range);
+          setError('');
         }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setError(true);
-          setPage(undefined);
+      .catch((e) => {
+        if (!controller.signal.aborted && activeReq.current === controller) {
+          setError((e as Error).message || 'Try refreshing.');
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setBusy(false);
+        if (endRequest(activeReq, controller)) setBusy(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      endRequest(activeReq, controller);
+    };
   }, [range, refresh]);
   useEffect(() => {
     if (!auto) return;
-    const id = setInterval(() => setRefresh((n) => n + 1), 30000);
+    const id = setInterval(() => {
+      if (!activeReq.current) setRefresh((n) => n + 1);
+    }, 30000);
     return () => clearInterval(id);
   }, [auto]);
   const rows =
@@ -210,7 +218,16 @@ export function AiServiceLog() {
         </ActionWithTip>
       </div>
       {busy && !page && <Spinner text="Loading AI service log…" />}
-      {error && <Alert>Could not load the AI service log. Try refreshing.</Alert>}
+      {error && (
+        <ListLoadError
+          what="AI service log"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setRefresh((n) => n + 1);
+          }}
+        />
+      )}
       {page && (
         <>
           <p role="status">{engines.map((e) => name(e) + ' · ' + page.bridges[e]).join('  |  ')}</p>
@@ -220,7 +237,7 @@ export function AiServiceLog() {
               <Summary key={e} engine={e} rows={rows.filter((r) => r.engine === e)} />
             ))}
           {!rows.length ? (
-            <p>No matching requests in the available logs.</p>
+            error ? null : <p>No matching requests in the available logs.</p>
           ) : (
             <div className="service-table" role="region" aria-label="AI requests" tabIndex={0}>
               <table>

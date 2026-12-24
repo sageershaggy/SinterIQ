@@ -22,7 +22,9 @@ export function NotFitWeek({
   notify: (text: string) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [rows, setRows] = useState<NotAFitItem[] | null>(null);
+  const [rawRows, setRows] = useState<NotAFitItem[] | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const rows = loadedProject === projectId ? rawRows : null;
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [localRefresh, setLocalRefresh] = useState(0);
@@ -32,7 +34,10 @@ export function NotFitWeek({
     setError('');
     api<NotAFitItem[]>('/projects/' + projectId + '/not-a-fit?days=7')
       .then((data) => {
-        if (!cancelled) setRows(data);
+        if (!cancelled) {
+          setRows(data);
+          setLoadedProject(projectId);
+        }
       })
       .catch((e) => {
         if (!cancelled) setError((e as Error).message);

@@ -21,6 +21,7 @@ export { FormField } from './FormField';
 export { Spinner } from './Spinner';
 export { Toast } from './Toast';
 export { Alert } from './Alert';
+export { ListLoadError } from './ListLoadError';
 export { Brand } from './Brand';
 export {
   CameToUsChip,

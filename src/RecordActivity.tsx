@@ -7,45 +7,86 @@ import type { IncomingMessage } from '../shared/mailbox';
 import { stageActorLabel, stageLabel } from '../shared/stages';
 import { callOutcomeLabels } from '../shared/calls';
 import { api, json, label } from './api';
-import { ActionWithTip, ActivityTimeline, Tabs, Alert, RelatedList, Modal, DataTable } from './ui';
+import {
+  ActionWithTip,
+  ActivityTimeline,
+  Tabs,
+  Alert,
+  RelatedList,
+  Modal,
+  DataTable,
+  ListLoadError,
+  Spinner,
+} from './ui';
 import { completeTask, TaskForm, useTaskVersion } from './MyTasks';
 import { useViewAs } from './viewAsContext';
 
 export function useRecordActivity(base: string, refresh: number, locked: boolean) {
-  const [tasks, setTasks] = useState<TaskItem[]>([]),
-    [incoming, setIncoming] = useState<IncomingMessage[]>([]),
-    [error, setError] = useState('');
+  const [rawTasks, setTasks] = useState<TaskItem[]>([]),
+    [tasksBase, setTasksBase] = useState(''),
+    [rawIncoming, setIncoming] = useState<IncomingMessage[]>([]),
+    [incomingBase, setIncomingBase] = useState(''),
+    [tasksError, setTasksError] = useState(''),
+    [incomingError, setIncomingError] = useState(''),
+    [retryKey, setRetryKey] = useState(0);
   const version = useTaskVersion();
   useEffect(() => {
     let live = true;
-    setError('');
+    setTasksError('');
     api<TaskItem[]>(base + '/tasks')
       .then((t) => {
-        if (live) setTasks(t);
+        if (live) {
+          setTasks(t);
+          setTasksBase(base);
+          setTasksError('');
+        }
       })
       .catch((e) => {
-        if (live) setError(e.message);
+        if (live) setTasksError(e.message);
       });
     return () => {
       live = false;
     };
-  }, [base, refresh, version]);
+  }, [base, refresh, version, retryKey]);
   useEffect(() => {
     let live = true;
-    setIncoming([]);
+    setIncomingError('');
     if (!locked)
       api<IncomingMessage[]>(base + '/incoming')
         .then((t) => {
-          if (live) setIncoming(t);
+          if (live) {
+            setIncoming(t);
+            setIncomingBase(base);
+            setIncomingError('');
+          }
         })
         .catch((e) => {
-          if (live) setError(e.message);
+          if (live) setIncomingError(e.message);
         });
     return () => {
       live = false;
     };
-  }, [base, refresh, locked]);
-  return { tasks, incoming: locked ? [] : incoming, error };
+  }, [base, refresh, locked, retryKey]);
+  const tasksLoaded = tasksBase === base;
+  const incomingLoaded = locked || incomingBase === base;
+  const tasks = tasksLoaded ? rawTasks : [];
+  const incoming = !locked && incomingBase === base ? rawIncoming : [];
+  const tasksLoading = !tasksLoaded && !tasksError;
+  const loading = tasksLoading || (!incomingLoaded && !incomingError);
+  const reload = () => {
+    setTasksError('');
+    setIncomingError('');
+    setRetryKey((n) => n + 1);
+  };
+  return {
+    tasks,
+    incoming,
+    tasksLoading,
+    loading,
+    tasksError,
+    error: tasksError || incomingError,
+    reload,
+  };
 }
 
 export function RecordTasks({
@@ -53,11 +94,17 @@ export function RecordTasks({
   user,
   lead,
   locked,
+  loading,
+  loadError,
+  onRetry,
 }: {
   tasks: TaskItem[];
   user: User;
   lead: Lead;
   locked: boolean;
+  loading?: boolean;
+  loadError?: string;
+  onRetry?: () => void;
 }) {
   const [all, setAll] = useState(false),
     [add, setAdd] = useState(false),
@@ -98,10 +145,16 @@ export function RecordTasks({
   return (
     <>
       {error && !all && <Alert>{error}</Alert>}
+      {loadError && tasks.length > 0 && (
+        <ListLoadError what="tasks" error={loadError} onRetry={onRetry} />
+      )}
       <RelatedList
         title="Tasks"
         head={head}
         rows={rows}
+        loading={loading}
+        loadError={tasks.length > 0 ? undefined : loadError}
+        onRetry={onRetry}
         newTip="tasks.add"
         onNew={locked ? undefined : () => setAdd(true)}
         onAll={() => setAll(true)}
@@ -128,21 +181,25 @@ export function RecordActivity({
   base,
   tasks,
   incoming,
+  loading,
   error,
   locked,
   onEmail,
   onCall,
   onChanged,
+  reload,
 }: {
   lead: Lead;
   base: string;
   tasks: TaskItem[];
   incoming: IncomingMessage[];
+  loading?: boolean;
   error: string;
   locked: boolean;
   onEmail?: () => void;
   onCall: () => void;
   onChanged: () => void;
+  reload?: () => void;
 }) {
   const { effectiveUser } = useViewAs();
   const showEmailTab = Boolean(onEmail) && effectiveUser.role !== 'sales';
@@ -309,8 +366,16 @@ export function RecordActivity({
           ]}
         />
       )}
-      {error && <Alert>{error}</Alert>}
-      {items.length ? <ActivityTimeline items={items} /> : <p className="muted">No activity yet</p>}
+      {error && items.length > 0 && <Alert>{error}</Alert>}
+      {items.length ? (
+        <ActivityTimeline items={items} />
+      ) : error ? (
+        <ListLoadError what="activity" error={error} onRetry={reload ?? onChanged} />
+      ) : loading ? (
+        <Spinner text="Loading activity…" />
+      ) : (
+        <p className="muted">No activity yet</p>
+      )}
     </section>
   );
 }

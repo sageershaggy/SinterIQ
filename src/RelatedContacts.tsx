@@ -7,12 +7,18 @@ export function RelatedContacts({
   base,
   contacts,
   locked,
+  loading,
+  loadError,
+  onRetry,
   onSaved,
   children,
 }: {
   base?: string;
   contacts: LeadContact[];
   locked: boolean;
+  loading?: boolean;
+  loadError?: string;
+  onRetry?: () => void;
   onSaved: (msg: string) => void;
   children?: ReactNode;
 }) {
@@ -72,6 +78,9 @@ export function RelatedContacts({
         title="Contacts"
         head={head}
         rows={rows}
+        loading={loading}
+        loadError={loadError}
+        onRetry={onRetry}
         onAll={() => setAll(true)}
         newTip="company.contact_new"
         onNew={

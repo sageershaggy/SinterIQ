@@ -86,20 +86,27 @@ export function AuditLog({ projects }: { projects: Project[] }) {
   const [draft, setDraft] = useState<AuditFilters>(emptyFilters);
   const [applied, setApplied] = useState<AuditFilters>(emptyFilters);
   const [cursorStack, setCursorStack] = useState<Array<string | null>>([null]);
-  const [data, setData] = useState<AuditPage | null>(null);
+  const [rawData, setData] = useState<AuditPage | null>(null);
+  const [loadedScope, setLoadedScope] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const pageIndex = cursorStack.length - 1;
   const activeCursor = cursorStack[pageIndex] ?? null;
+  const scope = buildQuery(applied, activeCursor);
+  const data = loadedScope === scope ? rawData : null;
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError('');
-    api<AuditPage>('/admin/audit?' + buildQuery(applied, activeCursor))
+    const query = buildQuery(applied, activeCursor);
+    api<AuditPage>('/admin/audit?' + query)
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          setLoadedScope(query);
+        }
       })
       .catch((err: Error) => {
         if (!cancelled) setError(err.message);
@@ -140,7 +147,7 @@ export function AuditLog({ projects }: { projects: Project[] }) {
 
   // Disambiguate accounts that share the same display name by showing their username.
   const nameCounts = new Map<string, number>();
-  for (const acc of data?.accounts ?? []) {
+  for (const acc of rawData?.accounts ?? []) {
     const key = acc.name.trim().toLowerCase();
     nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
   }
@@ -177,7 +184,7 @@ export function AuditLog({ projects }: { projects: Project[] }) {
             onChange={(e) => setDraft((prev) => ({ ...prev, account_id: e.target.value }))}
           >
             <option value="">All people</option>
-            {(data?.accounts ?? []).map((acc) => {
+            {(rawData?.accounts ?? []).map((acc) => {
               const duplicate = (nameCounts.get(acc.name.trim().toLowerCase()) ?? 0) > 1;
               const label =
                 acc.name +
@@ -216,7 +223,7 @@ export function AuditLog({ projects }: { projects: Project[] }) {
             onChange={(e) => setDraft((prev) => ({ ...prev, action: e.target.value }))}
           >
             <option value="">All actions</option>
-            {(data?.actions ?? []).map((opt) => (
+            {(rawData?.actions ?? []).map((opt) => (
               <option key={opt.action} value={opt.action}>
                 {opt.label}
               </option>

@@ -77,6 +77,7 @@ import {
   Brand,
   Empty,
   ExternalLink,
+  ListLoadError,
   Modal,
   NewBadge,
   PageHeader, PageHelp,
@@ -377,6 +378,7 @@ export default function App({
       : null;
   const focus = focusedList(view, route.query);
   const [listVisit, setListVisit] = useState(0);
+  const [projectsError, setProjectsError] = useState('');
   const listKey = `${activeProject?.id}-${effectiveUser.id}-${route.query}-${listVisit}`;
   const assistant = useAssistantOpen(user.id, assistantContext, user.role, !!viewAs);
   const reload = () => setRefresh((value) => value + 1);
@@ -484,11 +486,15 @@ export default function App({
           if (!cancelled) {
             setProjects(items);
             setCheckedRoute(id);
+            setProjectsError('');
             setError('');
           }
         })
         .catch((e) => {
-          if (!cancelled) setError(e.message);
+          if (!cancelled) {
+            setProjectsError(e.message);
+            setError(e.message);
+          }
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
@@ -869,23 +875,29 @@ export default function App({
             </nav>
           ) : (
             !loading && (
-              <div className="sidebar-empty-project">
-                <p>{viewAs ? `${viewAs.name} has no assigned projects yet.` : 'No projects yet.'}</p>
-                {effectiveUser.role === 'admin' && !readOnly && (
-                  <TipButton
-                    tip="Create a project for a new set of companies."
-                    type="button"
-                    className="sidebar-empty-cta"
-                    onClick={() => {
-                      setMenu(false);
-                      setNewProject(true);
-                    }}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    New project
-                  </TipButton>
-                )}
-              </div>
+              projectsError ? (
+                <div className="sidebar-empty-project">
+                  <ListLoadError what="projects" error={projectsError} onRetry={reload} />
+                </div>
+              ) : (
+                <div className="sidebar-empty-project">
+                  <p>{viewAs ? `${viewAs.name} has no assigned projects yet.` : 'No projects yet.'}</p>
+                  {effectiveUser.role === 'admin' && !readOnly && (
+                    <TipButton
+                      tip="Create a project for a new set of companies."
+                      type="button"
+                      className="sidebar-empty-cta"
+                      onClick={() => {
+                        setMenu(false);
+                        setNewProject(true);
+                      }}
+                    >
+                      <Plus size={14} aria-hidden="true" />
+                      New project
+                    </TipButton>
+                  )}
+                </div>
+              )
             )
           )}
         </div>
@@ -1005,7 +1017,7 @@ export default function App({
             </div>
           )}
           {archived && <div className="view-as-bar" role="status">Archived project · Read-only</div>}
-          {error && (
+          {error && !(projectsError && !visibleProjects.length) && (
             <Alert>
               {error}{' '}
               <TipButton tip="Try loading the workspace again." className="text-button" onClick={reload}>
@@ -1029,7 +1041,7 @@ export default function App({
               {view === 'projects' && (
                 <>
                   <PageHeader object="Projects" title="Projects" helpId="projects" helpRole={effectiveUser.role}
-                    meta={visibleProjects.length + (visibleProjects.length === 1 ? ' project' : ' projects')}
+                    meta={projectsError && !visibleProjects.length ? undefined : visibleProjects.length + (visibleProjects.length === 1 ? ' project' : ' projects')}
                     actions={<>
                     {effectiveUser.role === 'admin' && (
                       <ActionWithTip id="project.new">
@@ -1041,13 +1053,17 @@ export default function App({
                     )}
                   </>} />
                   {/* No workspace totals here: each project card carries its own numbers. */}
-                  <ProjectLibrary
-                    projects={visibleProjects}
-                    user={effectiveUser}
-                    onOpen={open}
-                    onCreate={() => setNewProject(true)}
-                    onDelete={setDeleting}
-                  />
+                  {projectsError && !visibleProjects.length ? (
+                    <ListLoadError what="projects" error={projectsError} onRetry={reload} />
+                  ) : (
+                    <ProjectLibrary
+                      projects={visibleProjects}
+                      user={effectiveUser}
+                      onOpen={open}
+                      onCreate={() => setNewProject(true)}
+                      onDelete={setDeleting}
+                    />
+                  )}
                   {effectiveUser.role !== 'admin' && visibleProjects.length > 0 && (
                     <ExtensionSettings title="Get the Chrome extension" />
                   )}
@@ -1056,6 +1072,9 @@ export default function App({
               {view === 'today' && !activeProject && !route.projectId && (
                 <>
                   <PageHelp id="today" role={effectiveUser.role} />
+                  {projectsError ? (
+                    <ListLoadError what="projects" error={projectsError} onRetry={reload} />
+                  ) : (
                   <section className="panel">
                   <Empty
                     icon={<FolderOpen />}
@@ -1076,6 +1095,7 @@ export default function App({
                       : 'Create your first project to start seeing Today.'}
                   </Empty>
                 </section>
+                  )}
                 </>
               )}
               {activeProject && view === 'today' && (
@@ -1981,7 +2001,7 @@ function Activity({
   /** The overview shows a summary; this leads to the full, ungrouped record. */
   onViewAll?: () => void;
 }) {
-  const [items, setItems] = useState<
+  const [rawItems, setItems] = useState<
       Array<{
         id: number;
         action: string;
@@ -1990,13 +2010,17 @@ function Activity({
         created_at: string;
       }>
     >([]),
+    [loadedProject, setLoadedProject] = useState<number | null>(null),
     [error, setError] = useState('');
+  const loaded = loadedProject === projectId;
+  const items = loaded ? rawItems : [];
   useEffect(() => {
     let cancelled = false;
-    api<typeof items>('/projects/' + projectId + '/activity')
+    api<typeof rawItems>('/projects/' + projectId + '/activity')
       .then((data) => {
         if (!cancelled) {
           setItems(data);
+          setLoadedProject(projectId);
           setError('');
         }
       })
@@ -2032,7 +2056,9 @@ function Activity({
         <History size={18} />
       </div>
       {error && <Alert>{error}</Alert>}
-      {!items.length && !error ? (
+      {!loaded && !error ? (
+        <Spinner text="Loading activity…" />
+      ) : !items.length && !error ? (
         <Empty icon={<History />} title="A fresh research record">
           Your project activity will appear here.
         </Empty>

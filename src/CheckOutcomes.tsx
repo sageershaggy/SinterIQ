@@ -36,7 +36,9 @@ function RateCell({ metric, denominator }: { metric: CheckOutcomeRate; denominat
 }
 
 export function CheckOutcomes({ projectId }: { projectId: number }) {
-  const [report, setReport] = useState<CheckOutcomesReport | null>(null);
+  const [rawReport, setReport] = useState<CheckOutcomesReport | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const report = loadedProject === projectId ? rawReport : null;
   const [tab, setTab] = useState<BreakdownTab>('score_band');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -47,6 +49,7 @@ export function CheckOutcomes({ projectId }: { projectId: number }) {
     try {
       const res = await api<CheckOutcomesReport>(`/projects/${projectId}/reports/check-outcomes`);
       setReport(res);
+      setLoadedProject(projectId);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -82,7 +85,7 @@ export function CheckOutcomes({ projectId }: { projectId: number }) {
 
       {error && <Alert>{error}</Alert>}
 
-      {loading ? (
+      {loading && !report ? (
         <Spinner text="Loading check outcomes…" />
       ) : report ? (
         <>

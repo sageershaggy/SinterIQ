@@ -618,7 +618,9 @@ export function AssistantQualityView({
 
 export function AssistantQuality() {
   const [period, setPeriod] = useState<QualityPeriodDays>(30);
-  const [data, setData] = useState<AssistantQualityResponse | null>(null);
+  const [rawData, setData] = useState<AssistantQualityResponse | null>(null);
+  const [loadedPeriod, setLoadedPeriod] = useState<QualityPeriodDays | null>(null);
+  const data = loadedPeriod === period ? rawData : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const mounted = useRef(true);
@@ -630,7 +632,10 @@ export function AssistantQuality() {
     setError('');
     try {
       const res = await api<AssistantQualityResponse>(`/settings/assistant/quality?days=${days}`);
-      if (mounted.current && id === seq.current) setData(res);
+      if (mounted.current && id === seq.current) {
+        setData(res);
+        setLoadedPeriod(days);
+      }
     } catch (e) {
       if (mounted.current && id === seq.current) setError((e as Error).message);
     } finally {

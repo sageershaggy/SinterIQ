@@ -37,6 +37,7 @@ export function DnaQuestionsSettings({
   const [limit, setLimit] = useState(DNA_MAX_ACTIVE_QUESTIONS);
   const [drafts, setDrafts] = useState<Record<number, QuestionDraft>>({});
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
   const [draggingId, setDraggingId] = useState<number | null>(null);
@@ -64,6 +65,7 @@ export function DnaQuestionsSettings({
       setQuestions(data.questions);
       setLimit(data.limit || DNA_MAX_ACTIVE_QUESTIONS);
       syncDrafts(data.questions);
+      setLoaded(true);
       setError('');
     } catch (e) {
       setError((e as Error).message);
@@ -235,9 +237,11 @@ export function DnaQuestionsSettings({
           <HelpCircle size={20} />
           DNA questions
         </h2>
-        <span className="muted dna-q-counter">
-          {activeWorkspaceCount} of {limit} active (all projects)
-        </span>
+        {loaded && (
+          <span className="muted dna-q-counter">
+            {activeWorkspaceCount} of {limit} active (all projects)
+          </span>
+        )}
       </div>
       <p className="muted">
         Questions the DNA check answers for every company. Answers always quote where they came
@@ -245,7 +249,7 @@ export function DnaQuestionsSettings({
       </p>
       <PageHelp id="settings:dna" role="admin" compact />
       {error && <Alert>{error}</Alert>}
-      {loading ? (
+      {loading && !loaded ? (
         <Spinner text="Loading DNA questions…" />
       ) : (
         <>

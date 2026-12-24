@@ -11,7 +11,7 @@ import {
 } from '../shared/deal-fields';
 import type { RevenueTargetsResponse } from '../shared/revenue';
 import type { User, Lead } from '../shared/types';
-import { ActionWithTip, Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, ListLoadError, RelatedList } from './ui';
 import { api, json, ApiError } from './api';
 
 const names: Record<DealTrackedField, string> = {
@@ -198,10 +198,13 @@ export function DealCard({
   readOnly: boolean;
   onChanged: () => void;
 }) {
-  const [data, set] = useState<DealList>(),
+  const [rawData, set] = useState<DealList>(),
+    [loadedUrl, setLoadedUrl] = useState(''),
     [codes, setCodes] = useState<string[]>([]),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [retry, setRetry] = useState(0);
   const url = base + '/deal-fields';
+  const data = loadedUrl === url ? rawData : undefined;
   useEffect(() => {
     let live = true;
     Promise.all([
@@ -210,8 +213,9 @@ export function DealCard({
     ])
       .then(([d, t]) => {
         if (live) {
-          set(d);
           setCodes(t.currencies);
+          set(d);
+          setLoadedUrl(url);
           setError('');
         }
       })
@@ -221,19 +225,47 @@ export function DealCard({
     return () => {
       live = false;
     };
-  }, [url, lead.project_id, refresh]);
-  if (error) return <Alert>{error}</Alert>;
-  if (!data) return <Spinner />;
+  }, [url, lead.project_id, refresh, retry]);
+  if (!data)
+    return (
+      <RelatedList
+        title="Deals"
+        head={null}
+        rows={[]}
+        loading={!error}
+        loadError={error || undefined}
+        onRetry={
+          error
+            ? () => {
+                setError('');
+                setRetry((n) => n + 1);
+              }
+            : undefined
+        }
+        onAll={() => {}}
+      />
+    );
   const first = data.opportunities[0];
   const owner = first ? first.owner_id : data.owner_id;
   const canEdit =
     !readOnly && (user.role === 'admin' || (user.role === 'sales' && owner === user.id));
   const save = async (patch: object) => {
     set(await api<DealList>(url, { method: 'PATCH', body: json(patch) }));
+    setLoadedUrl(url);
     onChanged();
   };
   return (
     <>
+      {error && (
+        <ListLoadError
+          what="deals"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setRetry((n) => n + 1);
+          }}
+        />
+      )}
       <DealFields
         key={first?.id}
         data={data.opportunities.length > 1 ? { ...data, has_handoff: false } : data}

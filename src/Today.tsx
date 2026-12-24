@@ -54,6 +54,7 @@ import {
   Alert,
   Avatar,
   DataTable,
+  ListLoadError,
   Menu,
   MenuItem,
   PageHeader,
@@ -258,7 +259,12 @@ export default function Today({
   const { viewAs, readOnly, readOnlyTip } = useViewAs();
   const viewerTz = useMemo(() => browserTimeZone(), []);
   const [data, setData] = useState<TodayData | null>(null);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
+  const todayScope = `${project.id}:${viewAs?.id ?? ''}`;
+  const view = loadedScope !== null && loadedScope !== todayScope ? null : data;
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
 
   // Manager "Add companies" menu & modals.
@@ -289,11 +295,12 @@ export default function Today({
       .then((res) => {
         if (!cancelled) {
           setData(res);
-          setError('');
+          setLoadedScope(`${project.id}:${viewAs?.id ?? ''}`);
+          setLoadError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setLoadError((e as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -301,10 +308,10 @@ export default function Today({
     return () => {
       cancelled = true;
     };
-  }, [project.id, viewerTz.raw, refresh, viewAs?.id]);
+  }, [project.id, viewerTz.raw, refresh, viewAs?.id, retryKey]);
 
   useEffect(() => {
-    if (data?.kind !== 'sales') return;
+    if (view?.kind !== 'sales') return;
     let cancelled = false;
     api<Brand[]>('/brands')
       .then((list) => {
@@ -314,7 +321,7 @@ export default function Today({
     return () => {
       cancelled = true;
     };
-  }, [data?.kind]);
+  }, [view?.kind]);
 
   async function openGiveToSales(row: TodayTaskRow) {
     setLoadingHandoffId(row.lead_id);
@@ -348,7 +355,7 @@ export default function Today({
   }
 
   const root = '#projects/' + project.id + '/';
-  const unassigned = data?.unassigned_count ?? 0;
+  const unassigned = view?.unassigned_count ?? 0;
   const companyCount = unassigned === 1 ? '1 company' : unassigned + ' companies';
   const counts = [
     ...(user.role !== 'sales'
@@ -358,7 +365,7 @@ export default function Today({
             title: 'Reply to waiting messages',
             reason: 'Someone has written back and is waiting for a response.',
             page: 'Inbox',
-            value: data?.replies_waiting ?? project.inbox_waiting_count,
+            value: view?.replies_waiting ?? project.inbox_waiting_count,
             href: root + 'inbox',
           },
         ]
@@ -369,10 +376,10 @@ export default function Today({
       reason: 'You have calls due today or overdue.',
       page: 'Calls',
       value:
-        data?.kind === 'sales'
-          ? data.calls_due_today_count
-          : data?.kind === 'bda'
-            ? data.calls_due
+        view?.kind === 'sales'
+          ? view.calls_due_today_count
+          : view?.kind === 'bda'
+            ? view.calls_due
             : project.calls_due_count,
       href: root + 'calls',
     },
@@ -381,7 +388,7 @@ export default function Today({
       title: 'Review your tasks',
       reason: 'You have tasks due today or overdue.',
       page: 'My tasks',
-      value: data?.due_tasks?.total,
+      value: view?.due_tasks?.total,
       href: root + 'tasks',
     },
     {
@@ -391,13 +398,13 @@ export default function Today({
         ? ' has nobody looking after it.'
         : ' have nobody looking after them.'),
       page: 'Companies',
-      value: data?.unassigned_count,
+      value: view?.unassigned_count,
       href: leadsFilterLink(project.id, { ...emptyFacets, assignee: ['none'] }, viewerTz.raw),
     },
   ];
   const pending = counts.find((item) => item.value);
   const headerDate = formatHeaderDate(viewerTz);
-  const greeting = `${greetingForNow(viewerTz)}, ${data?.person.name ?? user.name}`;
+  const greeting = `${greetingForNow(viewerTz)}, ${view?.person.name ?? user.name}`;
 
   return (
     <div className="today-page">
@@ -410,12 +417,12 @@ export default function Today({
         meta={
           <>
             {headerDate}
-            <FestiveSlot place="today" name={data?.person.name ?? user.name} />
+            <FestiveSlot place="today" name={view?.person.name ?? user.name} />
           </>
         }
         actions={
           <>
-            {data?.kind === 'manager' && (
+            {view?.kind === 'manager' && (
               <Menu
                 tip="companies.add_menu"
                 label="Add companies"
@@ -453,7 +460,7 @@ export default function Today({
                 </MenuItem>
               </Menu>
             )}
-            {data?.kind === 'sales' && (
+            {view?.kind === 'sales' && (
               <ActionWithTip id="today.sales_all">
                 <a className="button secondary" href={`#projects/${project.id}/sales`}>
                   All Sales leads
@@ -476,7 +483,9 @@ export default function Today({
                   <StepItem key={item.label} state={item === pending ? 'current' : undefined}>
                     <TipLink href={item.href} tip={getActionHelp('today.queue')}>
                       {item.label}
-                      <span data-zero={!item.value}>{item.value ?? 0}</span>
+                      <span data-zero={!item.value}>
+                        {item.value !== undefined ? item.value : view ? 0 : '–'}
+                      </span>
                     </TipLink>
                   </StepItem>
                 ))}
@@ -498,8 +507,8 @@ export default function Today({
                 </a>
               </ActionWithTip>
             ),
-            due: data?.due_tasks?.rows.length
-              ? data.due_tasks.rows.map((task) => (
+            due: view?.due_tasks?.rows.length
+              ? view.due_tasks.rows.map((task) => (
                   <div className="nba-row" key={task.id}>
                     <div className="nba-text">
                       <strong>{task.title}</strong>
@@ -522,20 +531,30 @@ export default function Today({
       )}
       {project.archived_at && <ScorecardTodayLine projectId={project.id} refresh={refresh} />}
       {error && <Alert>{error}</Alert>}
+      {loadError && (
+        <ListLoadError
+          what="today"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
 
-      {loading && !data ? (
+      {loading && !view ? (
         <Spinner text="Loading today…" />
-      ) : data?.kind === 'manager' ? (
+      ) : view?.kind === 'manager' ? (
         <ManagerView
           project={project}
-          data={data}
+          data={view}
           tz={viewerTz.raw}
           onAssign={(ids, leadName) => setAssigning({ ids, leadName })}
         />
-      ) : data?.kind === 'bda' ? (
+      ) : view?.kind === 'bda' ? (
         <BdaView
           project={project}
-          data={data}
+          data={view}
           tz={viewerTz.raw}
           viewAsId={viewAs?.id ?? null}
           readOnly={readOnly}
@@ -543,11 +562,11 @@ export default function Today({
           loadingHandoffId={loadingHandoffId}
           onGiveToSales={(row) => void openGiveToSales(row)}
         />
-      ) : data?.kind === 'sales' ? (
+      ) : view?.kind === 'sales' ? (
         <SalesView
           project={project}
           user={user}
-          data={data}
+          data={view}
           viewAsId={viewAs?.id ?? null}
           readOnly={readOnly}
           readOnlyTip={readOnlyTip}
@@ -560,7 +579,7 @@ export default function Today({
       <div className="today-week">
         <AuditWeek />
       </div>
-      {data && <TodayWhatChanged projectId={project.id} kind={data.kind} refreshKey={refresh} />}
+      {view && <TodayWhatChanged projectId={project.id} kind={view.kind} refreshKey={refresh} />}
 
       {assigning && (
         <AssignDialog
@@ -627,13 +646,13 @@ export default function Today({
         />
       )}
 
-      {data?.kind === 'sales' && salesDialog && (
+      {view?.kind === 'sales' && salesDialog && (
         <SalesTodayDialogs
           projectId={project.id}
           archived={Boolean(project.archived_at)}
           readOnly={readOnly}
           user={user}
-          data={data}
+          data={view}
           brands={brands}
           dialog={salesDialog}
           onClose={() => setSalesDialog(null)}

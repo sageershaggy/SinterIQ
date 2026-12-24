@@ -42,6 +42,7 @@ import {
   DataTable,
   EmptyState,
   ExternalLink,
+  ListLoadError,
   ListViewPicker,
   Menu,
   MenuItem,
@@ -202,6 +203,7 @@ export default function Leads({
   const isAdmin = user.role === 'admin';
   const isSales = user.role === 'sales';
   const [leads, setLeads] = useState<Lead[]>([]),
+    [loadedListScope, setLoadedListScope] = useState<string | null>(null),
     [brands, setBrands] = useState<Brand[]>([]),
     [workingHours, setWorkingHours] = useState<WorkingHours | undefined>(undefined),
     [total, setTotal] = useState(0),
@@ -231,7 +233,9 @@ export default function Leads({
     [query, setQuery] = useState(filters?.search ?? ''),
     [status, setStatus] = useState(filters?.status ?? defaultStatus);
   const [loading, setLoading] = useState(true),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [loadError, setLoadError] = useState(''),
+    [retryList, setRetryList] = useState(0);
   const scorecardOpen = new URLSearchParams(initialQuery).get('scorecard') === 'open';
   const summaryRef = useRef<HTMLDetailsElement>(null);
   const positionedSummary = useRef(false);
@@ -251,7 +255,8 @@ export default function Leads({
   // The filter bar's facets and sort, and what the server says about the whole project.
   const [facets, setFacets] = useState<LeadFacets>(filters?.facets ?? defaults.facets),
     [pages, setPages] = useState(1),
-    [summary, setSummary] = useState<LeadSummary | null>(null);
+    [summary, setSummary] = useState<LeadSummary | null>(null),
+    [loadedSummaryProject, setLoadedSummaryProject] = useState<number | null>(null);
   // An explicit list click can repeat the same hash. Closing a detail still keeps manual filters.
   const lastRequest = useRef(listRequest);
   useEffect(() => {
@@ -354,19 +359,32 @@ export default function Leads({
     }, 250);
     return () => clearTimeout(timer);
   }, [search]);
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setSelected([]);
+  const buildLeadsQuery = (targetPage: number) => {
     const params = new URLSearchParams({
       search: query,
       status,
-      page: String(page),
+      page: String(targetPage),
       page_size: '30',
     });
     for (const [key, value] of facetParams(serverFacets)) params.append(key, value);
+    return params.toString();
+  };
+  const listScope = `${viewAs?.id ?? ''}:${base}/leads?${buildLeadsQuery(page)}`;
+  const staleListScope = loadedListScope !== null && loadedListScope !== listScope;
+  const sameListScope =
+    loadedListScope === listScope || (!staleListScope && !loading && leads.length > 0);
+  const shownLeads = staleListScope ? [] : leads;
+  const shownTotal = staleListScope ? 0 : total;
+  const shownPages = staleListScope ? 1 : pages;
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setLoadError('');
+    setSelected([]);
+    const queryStr = buildLeadsQuery(page);
     api<{ leads: Lead[]; total: number; page: number; pages: number; summary: LeadSummary }>(
-      base + '/leads?' + params,
+      base + '/leads?' + queryStr,
     )
       .then((data) => {
         if (!cancelled) {
@@ -377,13 +395,16 @@ export default function Leads({
           setTotal(data.total);
           setPages(data.pages);
           setSummary(data.summary);
+          setLoadedSummaryProject(project.id);
           // The server answers a page past the end with the last page.
           if (data.page !== page) setPage(data.page);
+          setLoadedListScope(`${viewAs?.id ?? ''}:${base}/leads?${buildLeadsQuery(data.page)}`);
+          setLoadError('');
           setError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (!cancelled) setLoadError(e.message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -391,7 +412,7 @@ export default function Leads({
     return () => {
       cancelled = true;
     };
-  }, [project.id, project.active_version, project.revision, refresh, page, query, status, facets, viewAs?.id]);
+  }, [project.id, project.active_version, project.revision, refresh, page, query, status, facets, viewAs?.id, retryList, listScope]);
   async function qualifyOne(lead: Lead) {
     setBusy('lead-' + lead.id);
     setError('');
@@ -573,7 +594,7 @@ export default function Leads({
   }
   const counts = (
     <LeadCounts
-      summary={summary}
+      summary={loadedSummaryProject === project.id ? summary : null}
       active={countView(facets, !query && status === 'ALL')}
       onPick={showCount}
       trainingVersion={!isSales && ready ? project.active_version : null}
@@ -592,10 +613,14 @@ export default function Leads({
           meta={
             queue ? (
               'This queue is only for reviewing: open a company, check its findings and its email, and record your decision. Nothing here sends email or changes a company by itself.'
-            ) : (
+            ) : loadError && !shownLeads.length ? undefined : (
               <>
-                {total.toLocaleString()} {total === 1 ? 'company' : 'companies'} · Sorted by{' '}
-                {leadSorts.find((s) => s.value === facets.sort)?.label}
+                {sameListScope && (
+                  <>
+                    {shownTotal.toLocaleString()} {shownTotal === 1 ? 'company' : 'companies'} ·{' '}
+                  </>
+                )}
+                Sorted by {leadSorts.find((s) => s.value === facets.sort)?.label}
               </>
             )
           }
@@ -1014,11 +1039,30 @@ export default function Leads({
             </TipButton>
           </div>
         )}
-          {loading ? (
+          {loadError && shownLeads.length > 0 && (
+            <ListLoadError
+              what="companies"
+              error={loadError}
+              onRetry={() => {
+                setLoadError('');
+                setRetryList((n) => n + 1);
+              }}
+            />
+          )}
+          {loading && !sameListScope ? (
             <div className="table-loading">
               <Spinner text="Loading companies…" />
             </div>
-          ) : !leads.length ? (
+          ) : loadError && !shownLeads.length ? (
+            <ListLoadError
+              what="companies"
+              error={loadError}
+              onRetry={() => {
+                setLoadError('');
+                setRetryList((n) => n + 1);
+              }}
+            />
+          ) : !shownLeads.length ? (
             <EmptyState
               icon={<ScanLine size={30} />}
               title={filtered ? 'No companies match this view' : 'Your next discovery starts here'}
@@ -1053,10 +1097,12 @@ export default function Leads({
                         aria-label="Select up to 20 visible companies"
                         disabled={!!busy}
                         checked={
-                          selected.length > 0 && selected.length === Math.min(20, leads.length)
+                          selected.length > 0 && selected.length === Math.min(20, shownLeads.length)
                         }
                         onChange={(e) =>
-                          setSelected(e.target.checked ? leads.slice(0, 20).map((l) => l.id) : [])
+                          setSelected(
+                            e.target.checked ? shownLeads.slice(0, 20).map((l) => l.id) : [],
+                          )
                         }
                       />
                     </th>
@@ -1086,7 +1132,7 @@ export default function Leads({
                 </>
               }
             >
-              {leads.map((lead) => (
+              {shownLeads.map((lead) => (
                 <Fragment key={lead.id}>
                   <tr className="company-main">
                     {!isSales && (
@@ -1348,16 +1394,18 @@ export default function Leads({
               ))}
             </DataTable>
           )}
-          <div className="table-footer">
-            <span>
-              {total ? Math.min((page - 1) * 30 + 1, total) : 0}–{Math.min(page * 30, total)} of{' '}
-              {total} {total === 1 ? 'company' : 'companies'}
-            </span>
-            {!isSales && (
-              <span className="fine-print">Select up to 20 companies for group actions.</span>
-            )}
-            <Pager page={page} pages={pages} disabled={loading || !!busy} onPage={setPage} />
-          </div>
+          {sameListScope && !(loadError && !shownLeads.length) && (
+            <div className="table-footer">
+              <span>
+                {shownTotal ? Math.min((page - 1) * 30 + 1, shownTotal) : 0}–{Math.min(page * 30, shownTotal)} of{' '}
+                {shownTotal} {shownTotal === 1 ? 'company' : 'companies'}
+              </span>
+              {!isSales && (
+                <span className="fine-print">Select up to 20 companies for group actions.</span>
+              )}
+              <Pager page={page} pages={shownPages} disabled={loading || !!busy} onPage={setPage} />
+            </div>
+          )}
         </section>
         <div className="company-tools">
           {!queue && !isSales && (
@@ -1397,8 +1445,13 @@ export default function Leads({
                         activeFacetCount(facets) +
                         ' filter' +
                         (activeFacetCount(facets) === 1 ? '' : 's')
-                      : ''}{' '}
-                    · {total} {total === 1 ? 'company' : 'companies'}
+                      : ''}
+                    {sameListScope && (
+                      <>
+                        {' '}
+                        · {shownTotal} {shownTotal === 1 ? 'company' : 'companies'}
+                      </>
+                    )}
                   </small>
                 </a>
               </MenuItem>
@@ -2386,6 +2439,9 @@ function LeadDetail({
                           />
                           <RecordTasks
                             tasks={activity.tasks}
+                            loading={activity.tasksLoading}
+                            loadError={activity.tasksError}
+                            onRetry={activity.reload}
                             user={user}
                             lead={lead}
                             locked={crmLocked}

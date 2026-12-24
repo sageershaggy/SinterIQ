@@ -68,7 +68,9 @@ function MetricCells({ row }: { row: EmailMetrics }) {
 }
 
 export function EmailReports({ projectId }: { projectId: number }) {
-  const [report, setReport] = useState<EmailPerformanceReport | null>(null);
+  const [rawReport, setReport] = useState<EmailPerformanceReport | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const report = loadedProject === projectId ? rawReport : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -79,6 +81,7 @@ export function EmailReports({ projectId }: { projectId: number }) {
         `/projects/${projectId}/reports/email-performance`,
       );
       setReport(data);
+      setLoadedProject(projectId);
       setError('');
     } catch (e) {
       setError((e as Error).message);
@@ -106,8 +109,8 @@ export function EmailReports({ projectId }: { projectId: number }) {
     return [...set].sort((a, b) => a - b);
   }, [report]);
 
-  if (loading) return <Spinner text="Calculating email performance…" />;
-  if (error) return <Alert>{error}</Alert>;
+  if (loading && !report) return <Spinner text="Calculating email performance…" />;
+  if (error && !report) return <Alert>{error}</Alert>;
   if (!report) return null;
 
   return (

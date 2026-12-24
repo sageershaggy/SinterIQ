@@ -49,7 +49,9 @@ export function ProjectScorecard({
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [by, setBy] = useState<ScorecardBy>('none');
-  const [data, setData] = useState<ScorecardResponse | null>(null);
+  const [rawData, setData] = useState<ScorecardResponse | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const data = loadedProject === projectId ? rawData : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [drawerReq, setDrawerReq] = useState<RevenueDrawerRequest | null>(null);
@@ -77,6 +79,7 @@ export function ProjectScorecard({
       .then((res) => {
         if (!cancelled) {
           setData(res);
+          setLoadedProject(projectId);
           setError('');
         }
       })
@@ -150,6 +153,7 @@ export function ProjectScorecard({
       ) : (
         <ScorecardStrip
           week={data?.weeks[0]}
+          loading={!data && loading}
           targets={data?.targets ?? DEFAULT_SCORECARD_TARGETS}
           month={showRevenue ? data?.month : undefined}
           recurringNow={showRevenue ? data?.recurring_now : undefined}
@@ -224,12 +228,17 @@ export function ScorecardTodayLine({
   refresh?: number;
 }) {
   const [week, setWeek] = useState<ScorecardWeek | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const shownWeek = loadedProject !== null && loadedProject !== projectId ? null : week;
 
   useEffect(() => {
     let cancelled = false;
     api<ScorecardResponse>(scorecardQueryUrl(projectId, 'none', 1))
       .then((res) => {
-        if (!cancelled) setWeek(res.weeks[0] ?? null);
+        if (!cancelled) {
+          setWeek(res.weeks[0] ?? null);
+          setLoadedProject(projectId);
+        }
       })
       .catch(() => {
         if (!cancelled) setWeek(null);
@@ -239,8 +248,8 @@ export function ScorecardTodayLine({
     };
   }, [projectId, refresh]);
 
-  if (!week) return null;
-  return <ScorecardTodayLineView projectId={projectId} week={week} />;
+  if (!shownWeek) return null;
+  return <ScorecardTodayLineView projectId={projectId} week={shownWeek} />;
 }
 
 export function ScorecardTargetsSettings({ notify }: { notify: (message: string) => void }) {

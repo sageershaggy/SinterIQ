@@ -1,5 +1,5 @@
 import { useViewAs } from './ViewAs';
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   Inbox,
   Send,
@@ -23,13 +23,14 @@ import type {
 } from '../shared/mailbox';
 import type { Lead, Project } from '../shared/types';
 import { pageHelp } from '../shared/page-help';
-import { api, json, label } from './api';
+import { api, endRequest, json, label, startRequest } from './api';
 import {
   ActionWithTip,
   Alert,
   Badge,
   DataTable,
   Empty,
+  ListLoadError,
   Menu,
   MenuItem,
   PageHeader,
@@ -71,11 +72,12 @@ export default function Mailbox({
   const [folder, setFolder] = useState<MailFolder>('inbox');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<MailPage | null>(null);
+  const [rawData, setData] = useState<MailPage | null>(null);
+  const [loadedMailScope, setLoadedMailScope] = useState('');
   const [selected, setSelected] = useState<MailRow | null>(null);
   const [showEarlier, setShowEarlier] = useState(false);
   const [refresh, setRefresh] = useState(0);
-  const [mailboxes, setMailboxes] = useState<MailboxPublic[]>([]);
+  const [rawMailboxes, setMailboxes] = useState<MailboxPublic[]>([]);
   const [mailboxesLoading, setMailboxesLoading] = useState(true);
   const [filterMailboxId, setFilterMailboxId] = useState<number | null>(null);
   const [editorMode, setEditorMode] = useState<'closed' | 'add' | number>('closed');
@@ -88,7 +90,13 @@ export default function Mailbox({
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadedMailboxesProject, setLoadedMailboxesProject] = useState<number | null>(null);
+  const mailboxesLoaded = loadedMailboxesProject === project.id;
+  const mailboxes = mailboxesLoaded ? rawMailboxes : [];
+  const [mailboxesLoadError, setMailboxesLoadError] = useState('');
+  const [messagesLoadError, setMessagesLoadError] = useState('');
   const [error, setError] = useState('');
+  const activeReq = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,9 +109,11 @@ export default function Mailbox({
         if (cancelled) return;
         setMailboxes(listRes.items);
         setDefaults(projSettings);
+        setLoadedMailboxesProject(project.id);
+        setMailboxesLoadError('');
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setMailboxesLoadError((e as Error).message);
       })
       .finally(() => {
         if (!cancelled) setMailboxesLoading(false);
@@ -113,35 +123,45 @@ export default function Mailbox({
     };
   }, [project.id, refresh]);
 
+  const mailScope = `${base}|${folder}|${page}|${query}|${filterMailboxId ?? ''}|${showEarlier ? '1' : '0'}`;
+  const sameMailScope = loadedMailScope === mailScope;
+  const data = sameMailScope ? rawData : null;
+
   useEffect(() => {
-    let cancelled = false;
+    const controller = startRequest(activeReq);
     setLoading(true);
     const timer = setTimeout(() => {
       const mbParam = filterMailboxId !== null ? `&mailbox_id=${filterMailboxId}` : '';
       api<MailPage>(
         `${base}?folder=${folder}&page=${page}&q=${encodeURIComponent(query)}${mbParam}${showEarlier ? '&earlier=1' : ''}`,
+        { signal: controller.signal },
       )
         .then((result) => {
-          if (!cancelled) {
+          if (activeReq.current === controller) {
             setData(result);
-            setError('');
+            setLoadedMailScope(mailScope);
+            setMessagesLoadError('');
           }
         })
         .catch((e) => {
-          if (!cancelled) setError(e.message);
+          if (!controller.signal.aborted && activeReq.current === controller)
+            setMessagesLoadError(e.message);
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (endRequest(activeReq, controller)) setLoading(false);
         });
     }, 180);
     return () => {
-      cancelled = true;
       clearTimeout(timer);
+      controller.abort();
+      endRequest(activeReq, controller);
     };
-  }, [base, folder, page, query, filterMailboxId, showEarlier, refresh]);
+  }, [base, folder, page, query, filterMailboxId, showEarlier, refresh, mailScope]);
 
   useEffect(() => {
-    const timer = setInterval(() => setRefresh((n) => n + 1), 60_000);
+    const timer = setInterval(() => {
+      if (!activeReq.current) setRefresh((n) => n + 1);
+    }, 60_000);
     return () => clearInterval(timer);
   }, []);
 
@@ -276,7 +296,11 @@ export default function Mailbox({
         helpId="mailbox"
         helpRole="admin"
         title="Mailboxes"
-        meta={mailboxes.length + (mailboxes.length === 1 ? ' mailbox' : ' mailboxes')}
+        meta={
+          mailboxesLoaded
+            ? mailboxes.length + (mailboxes.length === 1 ? ' mailbox' : ' mailboxes')
+            : undefined
+        }
         actions={
           <>
             {editorMode !== 'closed' ? (
@@ -431,7 +455,7 @@ export default function Mailbox({
               <h2>
                 <Mail size={19} />
                 Mailboxes
-                <Badge value="ready">{mailboxes.length}</Badge>
+                {mailboxesLoaded && <Badge value="ready">{mailboxes.length}</Badge>}
               </h2>
               <ActionWithTip id="mailbox.add">
                 <button
@@ -445,8 +469,27 @@ export default function Mailbox({
                 </button>
               </ActionWithTip>
             </div>
-            {mailboxesLoading && mailboxes.length === 0 ? (
+            {mailboxesLoadError && mailboxes.length > 0 && (
+              <ListLoadError
+                what="mailboxes"
+                error={mailboxesLoadError}
+                onRetry={() => {
+                  setMailboxesLoadError('');
+                  setRefresh((n) => n + 1);
+                }}
+              />
+            )}
+            {mailboxesLoading && !mailboxesLoaded ? (
               <Spinner text="Loading mailboxes…" />
+            ) : mailboxesLoadError && mailboxes.length === 0 ? (
+              <ListLoadError
+                what="mailboxes"
+                error={mailboxesLoadError}
+                onRetry={() => {
+                  setMailboxesLoadError('');
+                  setRefresh((n) => n + 1);
+                }}
+              />
             ) : mailboxes.length === 0 ? (
               <p className="muted">
                 No mailboxes connected to {project.name} yet. Click Add mailbox to connect one.
@@ -635,7 +678,7 @@ export default function Mailbox({
                     ))}
                   </select>
                 )}
-                <span className="muted">{data?.total ?? 0} messages</span>
+                {data && <span className="muted">{data.total} messages</span>}
               </div>
               {folder === 'outbox' && (
                 <p className="mail-folder-hint">
@@ -673,8 +716,27 @@ export default function Mailbox({
                   aria-label={label(folder) + ' messages'}
                   aria-busy={loading}
                 >
+                  {messagesLoadError && Boolean(data?.items.length) && (
+                    <ListLoadError
+                      what="messages"
+                      error={messagesLoadError}
+                      onRetry={() => {
+                        setMessagesLoadError('');
+                        setRefresh((n) => n + 1);
+                      }}
+                    />
+                  )}
                   {loading && !data ? (
                     <Spinner text="Loading messages…" />
+                  ) : messagesLoadError && !data?.items.length ? (
+                    <ListLoadError
+                      what="messages"
+                      error={messagesLoadError}
+                      onRetry={() => {
+                        setMessagesLoadError('');
+                        setRefresh((n) => n + 1);
+                      }}
+                    />
                   ) : data?.items.length ? (
                     data.items.map((row) => (
                       <TipButton
@@ -733,29 +795,31 @@ export default function Mailbox({
                         : `Emails and sequences for companies in ${project.name} will appear here.`}
                     </Empty>
                   )}
-                  <div className="mail-pagination">
-                    <button
-                      className="button secondary small"
-                      disabled={page === 1 || loading}
-                      onClick={() => {
-                        setPage((n) => n - 1);
-                        setSelected(null);
-                      }}
-                    >
-                      Previous
-                    </button>
-                    <span>Page {page}</span>
-                    <button
-                      className="button secondary small"
-                      disabled={!data || page * 30 >= data.total || loading}
-                      onClick={() => {
-                        setPage((n) => n + 1);
-                        setSelected(null);
-                      }}
-                    >
-                      Next
-                    </button>
-                  </div>
+                  {data && (
+                    <div className="mail-pagination">
+                      <button
+                        className="button secondary small"
+                        disabled={page === 1 || loading}
+                        onClick={() => {
+                          setPage((n) => n - 1);
+                          setSelected(null);
+                        }}
+                      >
+                        Previous
+                      </button>
+                      <span>Page {page}</span>
+                      <button
+                        className="button secondary small"
+                        disabled={!data || page * 30 >= data.total || loading}
+                        onClick={() => {
+                          setPage((n) => n + 1);
+                          setSelected(null);
+                        }}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <article className="mail-reader" aria-label="Message details">
                   {!selected ? (

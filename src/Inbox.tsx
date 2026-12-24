@@ -9,7 +9,7 @@ import { api, json } from './api';
 import { GiveToSalesDialog, type HandoffOrigin } from './GiveToSales';
 import { ReplyForm } from './IncomingReplies';
 import { leadLink } from './navigation';
-import { ActionWithTip, Alert, Badge, PageHeader, PageHelp, Spinner, Tabs } from './ui';
+import { ActionWithTip, Alert, Badge, ListLoadError, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { useViewAs } from './ViewAs';
 import './EmailTab.css';
 import './Inbox.css';
@@ -75,14 +75,18 @@ export default function Inbox({
   const [filter, setFilter] = useState<InboxFilter>('waiting');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<InboxResponse | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
 
   const [thread, setThread] = useState<IncomingMessage[]>([]);
+  const [loadedThreadScope, setLoadedThreadScope] = useState('');
   const [threadLoading, setThreadLoading] = useState(false);
   const [threadError, setThreadError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [loadedListScope, setLoadedListScope] = useState('');
   const [triageBusy, setTriageBusy] = useState(false);
 
   const [handoffState, setHandoffState] = useState<{
@@ -91,6 +95,7 @@ export default function Inbox({
     company: string;
   } | null>(null);
 
+  const listScope = `${project.id}:${filter}:${page}:${focusQuery}`;
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -98,14 +103,16 @@ export default function Inbox({
       .then((result) => {
         if (cancelled) return;
         setData(result);
-        setError('');
+        setLoadedProject(project.id);
+        setLoadedListScope(listScope);
+        setLoadError('');
         setSelectedId((prev) => {
           if (prev !== null && result.items.some((item) => item.id === prev)) return prev;
           return result.items[0]?.id ?? null;
         });
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setLoadError((e as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -113,16 +120,19 @@ export default function Inbox({
     return () => {
       cancelled = true;
     };
-  }, [project.id, filter, page, refresh, focusQuery]);
+  }, [project.id, filter, page, refresh, focusQuery, listScope]);
 
-  const items = data?.items ?? [];
+  const sameListScope = loadedListScope === listScope;
+  const items = sameListScope ? (data?.items ?? []) : [];
   const selected: InboxItem | null =
     items.find((item) => item.id === selectedId) ?? items[0] ?? null;
   const selectedLeadId = selected?.lead_id ?? null;
+  const threadScope = selectedLeadId === null ? '' : `${project.id}:${selectedLeadId}`;
 
   useEffect(() => {
     if (selectedLeadId === null) {
       setThread([]);
+      setLoadedThreadScope('');
       setThreadError('');
       setThreadLoading(false);
       return;
@@ -132,7 +142,10 @@ export default function Inbox({
     setThreadError('');
     api<IncomingMessage[]>(`/projects/${project.id}/leads/${selectedLeadId}/incoming`)
       .then((messages) => {
-        if (!cancelled) setThread(messages);
+        if (!cancelled) {
+          setThread(messages);
+          setLoadedThreadScope(threadScope);
+        }
       })
       .catch((e) => {
         if (!cancelled) setThreadError((e as Error).message);
@@ -143,9 +156,12 @@ export default function Inbox({
     return () => {
       cancelled = true;
     };
-  }, [project.id, selectedLeadId, refresh]);
+  }, [project.id, selectedLeadId, refresh, threadScope]);
 
-  const selectedFullMessage = selected ? (thread.find((m) => m.id === selected.id) ?? null) : null;
+  const visibleThread = threadScope !== '' && loadedThreadScope === threadScope ? thread : [];
+  const selectedFullMessage = selected
+    ? (visibleThread.find((m) => m.id === selected.id) ?? null)
+    : null;
 
   async function classify(item: InboxItem, category: ReplyCategory) {
     setTriageBusy(true);
@@ -222,9 +238,10 @@ export default function Inbox({
     }
   }
 
-  const counts = data?.counts ?? { waiting: 0, interested: 0, all: 0 };
-  const targetMinutes = data?.target.minutes ?? 120;
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  const projectData = loadedProject === project.id ? data : null;
+  const counts = projectData?.counts ?? { waiting: 0, interested: 0, all: 0 };
+  const targetMinutes = projectData?.target.minutes ?? 120;
+  const totalPages = Math.max(1, Math.ceil(((sameListScope ? data?.total : 0) ?? 0) / PAGE_SIZE));
 
   const ownedItems = isManager ? items.filter((item) => item.assigned_to !== null) : items;
   const unownedItems = isManager ? items.filter((item) => item.assigned_to === null) : [];
@@ -272,7 +289,9 @@ export default function Inbox({
         title={
           <>
             Inbox{' '}
-            <Badge tone={counts.waiting ? 'warning' : 'neutral'}>{counts.waiting} waiting</Badge>
+            {projectData && (
+              <Badge tone={counts.waiting ? 'warning' : 'neutral'}>{counts.waiting} waiting</Badge>
+            )}
           </>
         }
         meta={targetLine(targetMinutes)}
@@ -291,6 +310,16 @@ export default function Inbox({
       />
 
       {error && <Alert>{error}</Alert>}
+      {loadError && items.length > 0 && (
+        <ListLoadError
+          what="replies"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRefresh((n) => n + 1);
+          }}
+        />
+      )}
 
       <Tabs
         label="Inbox filters"
@@ -302,7 +331,7 @@ export default function Inbox({
         }}
         tabs={TABS.map(([id, label]) => ({
           id,
-          label: label + ' (' + counts[id] + ')',
+          label: projectData ? label + ' (' + counts[id] + ')' : label,
           hint: pageHelp[`inbox:${id}`].short,
           content:
             id === filter ? (
@@ -316,10 +345,19 @@ export default function Inbox({
                       <span>Wait</span>
                     </div>
                   )}
-                  {loading && !data ? (
+                  {loading && !sameListScope ? (
                     <div className="inbox-empty-pane">
                       <Spinner text="Loading replies…" />
                     </div>
+                  ) : loadError && items.length === 0 ? (
+                    <ListLoadError
+                      what="replies"
+                      error={loadError}
+                      onRetry={() => {
+                        setLoadError('');
+                        setRefresh((n) => n + 1);
+                      }}
+                    />
                   ) : items.length === 0 ? (
                     <div className="inbox-empty-pane">
                       {filter === 'waiting' ? 'No replies waiting.' : 'No replies in this view.'}
@@ -366,9 +404,11 @@ export default function Inbox({
                 <section className="inbox-reading-pane" aria-label="Reply thread">
                   {!selected ? (
                     <div className="inbox-empty-pane">
-                      {filter === 'waiting'
-                        ? 'No replies waiting.'
-                        : 'Select a reply to read the thread.'}
+                      {loadError || (loading && !sameListScope)
+                        ? null
+                        : filter === 'waiting'
+                          ? 'No replies waiting.'
+                          : 'Select a reply to read the thread.'}
                     </div>
                   ) : (
                     <>
@@ -396,17 +436,21 @@ export default function Inbox({
 
                       {threadError && (
                         <div style={{ padding: '12px 18px 0' }}>
-                          <Alert>{threadError}</Alert>
+                          <ListLoadError
+                            what="thread"
+                            error={threadError}
+                            onRetry={() => setRefresh((n) => n + 1)}
+                          />
                         </div>
                       )}
 
                       <div className="inbox-thread-list">
-                        {threadLoading ? (
+                        {threadLoading && visibleThread.length === 0 ? (
                           <Spinner text="Loading thread…" />
-                        ) : thread.length === 0 ? (
+                        ) : threadError && visibleThread.length === 0 ? null : visibleThread.length === 0 ? (
                           <p className="muted">No messages found on this company.</p>
                         ) : (
-                          thread.map((msg) => (
+                          visibleThread.map((msg) => (
                             <article
                               key={msg.id}
                               className={
@@ -459,7 +503,9 @@ export default function Inbox({
 
                 <aside className="inbox-triage-pane" aria-label="Reply actions">
                   {!selected ? (
-                    <p className="muted">Select a reply to classify it or mark it handled.</p>
+                    loadError || (loading && !sameListScope) ? null : (
+                      <p className="muted">Select a reply to classify it or mark it handled.</p>
+                    )
                   ) : (
                     <>
                       <div className="inbox-triage-head">

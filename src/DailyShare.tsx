@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   evenPercents,
   rescalePercents,
@@ -12,10 +12,10 @@ import {
   storedCompanyFilterSchema,
   type CompanyFilterDraft,
 } from '../shared/company-filter';
-import { api, json } from './api';
+import { api, cancelRequest, endRequest, json, startRequest } from './api';
 import { CompanyFilterBuilder } from './CompanyFilterBuilder';
 import { useLeadFacetOptions } from './companyFilterLabels';
-import { ActionWithTip, Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, ListLoadError, Spinner } from './ui';
 
 const schedule = {
   archived: 'Paused while archived',
@@ -87,35 +87,68 @@ export function SharePeople({ people, percents, even, disabled, onChoose, onPerc
 
 export function DailyShare({ projectId, readOnly }: { projectId: number; readOnly: boolean }) {
   const path = `/projects/${projectId}/assignment-rules/daily-share`;
-  const [data, setData] = useState<DailyShareStatus>();
+  const [rawData, setData] = useState<DailyShareStatus>();
+  const [loadedPath, setLoadedPath] = useState('');
   const [draft, setDraft] = useState<DailyShareSettings>();
   const [groups, setGroups] = useState<CompanyFilterDraft>();
   const options = useLeadFacetOptions('/projects/' + projectId, 0);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const loaded = Boolean(data);
+  const data = loadedPath === path ? rawData : undefined;
+  const loadedRef = useRef(false);
+  loadedRef.current = Boolean(data);
+  const handledRetry = useRef(0);
+  const activeReq = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (busy) return;
     let current = true;
     async function refresh() {
+      if (activeReq.current || !current) return;
+      const controller = startRequest(activeReq);
       try {
-        const latest = await api<DailyShareStatus>(path);
-        if (current) setData(latest);
+        const latest = await api<DailyShareStatus>(path, { signal: controller.signal });
+        if (current && activeReq.current === controller) {
+          setData(latest);
+          setLoadedPath(path);
+          setLoadError('');
+        }
       } catch (e) {
-        if (current) setError((e as Error).message);
+        if (current && !controller.signal.aborted && activeReq.current === controller) {
+          setLoadError((e as Error).message);
+        }
+      } finally {
+        endRequest(activeReq, controller);
       }
     }
-    if (!loaded) void refresh();
-    const timer = window.setInterval(refresh, 60_000);
+    if (!loadedRef.current || retryKey > handledRetry.current) {
+      handledRetry.current = retryKey;
+      void refresh();
+    }
+    const timer = window.setInterval(() => void refresh(), 60_000);
     return () => {
       current = false;
+      cancelRequest(activeReq);
       window.clearInterval(timer);
     };
-  }, [path, busy, loaded]);
+  }, [path, busy, retryKey]);
 
-  if (!data) return error ? <Alert>{error}</Alert> : <Spinner text="Loading daily share…" />;
+  if (!data)
+    return loadError ? (
+      <ListLoadError
+        what="daily share"
+        error={loadError}
+        onRetry={() => {
+          setLoadError('');
+          setRetryKey((n) => n + 1);
+        }}
+      />
+    ) : (
+      <Spinner text="Loading daily share…" />
+    );
 
   const { settings, people, ready, today, total } = data;
   const active = people.map(p => p.id);
@@ -181,6 +214,8 @@ export function DailyShare({ projectId, readOnly }: { projectId: number; readOnl
             }) },
       );
       setData(result);
+      setLoadedPath(path);
+      setLoadError('');
       setDraft(undefined);
       setGroups(undefined);
       setNotice(!run ? 'Daily share saved.' : result.assigned
@@ -194,6 +229,16 @@ export function DailyShare({ projectId, readOnly }: { projectId: number; readOnl
 
   return (
     <form className="c3-panel" onSubmit={e => { e.preventDefault(); void submit(false); }}>
+      {loadError && (
+        <ListLoadError
+          what="daily share"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
       <div className="c3-preview-head">
         <div>
           <h3>Daily share</h3>

@@ -6,7 +6,7 @@ import {
   checkTiming,
   type CheckProgress,
 } from '../shared/check-progress';
-import { api } from './api';
+import { api, cancelRequest, endRequest, startRequest, type ActiveRequest } from './api';
 
 const POLL_MS = 3000;
 
@@ -21,25 +21,35 @@ export function useCheckProgress(base: string, active: boolean) {
     if (!active) return;
     last.current = null;
     let cancelled = false;
+    const activeReq: ActiveRequest = { current: null };
     let seen: { at: number; value: CheckProgress } | null = null;
     const show = () => {
       if (seen) setProgress({ ...seen.value, step_ms: seen.value.step_ms + Date.now() - seen.at });
     };
-    const load = () =>
-      api<{ progress: CheckProgress | null }>(base + '/dna/progress')
+    const load = () => {
+      if (activeReq.current || cancelled) return;
+      const controller = startRequest(activeReq);
+      return api<{ progress: CheckProgress | null }>(base + '/dna/progress', {
+        signal: controller.signal,
+      })
         .then(({ progress: value }) => {
           // Nothing is running once the last step is done; the bar stays until the result is in.
-          if (cancelled || !value) return;
+          if (cancelled || activeReq.current !== controller || !value) return;
           seen = { at: Date.now(), value };
           last.current = value;
           show();
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          endRequest(activeReq, controller);
+        });
+    };
     void load();
     const poll = window.setInterval(() => void load(), POLL_MS);
     const tick = window.setInterval(show, 1000);
     return () => {
       cancelled = true;
+      cancelRequest(activeReq);
       window.clearInterval(poll);
       window.clearInterval(tick);
       setProgress(null);

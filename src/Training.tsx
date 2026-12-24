@@ -127,9 +127,13 @@ export default function Training({
   const canEditRules = canPublish && !readOnly;
   const nextVersion = (project.active_version || 0) + 1;
   const base = '/projects/' + project.id;
-  const [sources, setSources] = useState<Source[]>([]),
-    [versions, setVersions] = useState<Version[]>([]),
+  const [rawSources, setSources] = useState<Source[]>([]),
+    [rawVersions, setVersions] = useState<Version[]>([]),
+    [loadedProject, setLoadedProject] = useState<number | null>(null),
     [loading, setLoading] = useState(true);
+  const loaded = loadedProject === project.id;
+  const sources = loaded ? rawSources : [];
+  const versions = loaded ? rawVersions : [];
   const [editor, setEditor] = useState<Editor>(edit(project.rubric)),
     [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(''),
@@ -163,12 +167,20 @@ export default function Training({
   // Sources that repeat another, for the flag on each row and "Remove duplicates".
   const [duplicates, setDuplicates] = useState<SourceDuplicate[]>([]);
   useEffect(() => {
-    let cancelled = false;
-    api<SourceUpload[]>(base + '/training/uploads')
-      .then((data) => !cancelled && setUploads(data))
-      .catch((e) => !cancelled && setError(e.message));
+    const controller = new AbortController();
+    let retryTimer: number | undefined;
+    api<SourceUpload[]>(base + '/training/uploads', { signal: controller.signal })
+      .then((data) => !controller.signal.aborted && setUploads(data))
+      .catch((e) => {
+        if (controller.signal.aborted) return;
+        setError(e.message);
+        if (readingBefore.current > 0) {
+          retryTimer = window.setTimeout(() => setUploadsKey((n) => n + 1), 3000);
+        }
+      });
     return () => {
-      cancelled = true;
+      controller.abort();
+      window.clearTimeout(retryTimer);
     };
   }, [project.id, project.revision, uploadsKey]);
   useEffect(() => {
@@ -208,6 +220,7 @@ export default function Training({
   const publishedHashes = published ? new Set(published.sources.map((s) => s.sha256)) : null;
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     Promise.all([
       api<{ sources: Source[]; versions: Version[] }>(base),
       api<typeof analyses>(base + '/training/analyses'),
@@ -217,6 +230,7 @@ export default function Training({
           setSources(data.sources);
           setVersions(data.versions);
           setAnalyses(history);
+          setLoadedProject(project.id);
           setEditor(edit(project.rubric));
           setDirty(false);
         }
@@ -504,7 +518,7 @@ export default function Training({
           <section className="panel">
             <div className="section-title">
               <h2>
-                Source library <span>{sources.length}</span>
+                Source library {loaded && <span>{sources.length}</span>}
               </h2>
               <span className="muted">Project knowledge</span>
             </div>
@@ -617,7 +631,7 @@ export default function Training({
                 );
               }}
             />
-            {loading ? (
+            {loading && !loaded ? (
               <Spinner text="Loading source library…" />
             ) : sources.length ? (
               <DataTable
@@ -687,7 +701,7 @@ export default function Training({
                   </tr>
                 ))}
               </DataTable>
-            ) : (
+            ) : !loaded ? null : (
               <Empty icon={<FileText size={26} />} title="No training sources yet">
                 Upload your ideal customer profile, product guide, qualification handbook or a
                 research brief.
@@ -728,7 +742,9 @@ export default function Training({
               <h2>Training versions</h2>
               <History size={18} />
             </div>
-            {versions.length ? (
+            {loading && !loaded ? (
+              <Spinner text="Loading versions…" />
+            ) : versions.length ? (
               shownVersions.map((version) => (
                 <div key={version.version} className="version-entry">
                   <TipButton
@@ -773,7 +789,7 @@ export default function Training({
                   )}
                 </div>
               ))
-            ) : (
+            ) : !loaded ? null : (
               <p className="muted">Your first published version will appear here.</p>
             )}
             {versions.length > versionPreview && (

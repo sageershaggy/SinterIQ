@@ -82,7 +82,7 @@ export function CompanyProfile({
 }) {
   const isSales = user.role === 'sales';
   const writable = !isSales && !readOnly && !lead.archived_at && !project.archived_at;
-  const { profile, error, erasing, erase } = useResearchProfile(
+  const { profile, loading, error, loadError, reload, erasing, erase } = useResearchProfile(
     base,
     lead,
     research.outcome,
@@ -125,7 +125,7 @@ export function CompanyProfile({
   return (
     <div className="company-profile">
       <div className="company-profile-main" data-profile-section="contacts">
-        {error && <Alert>{error}</Alert>}
+        {error && !(!profile && loadError) && <Alert>{error}</Alert>}
 
         <CompanyContactPanel lead={lead} history={profile?.history} onEdit={writable ? onEditDetails : undefined} />
         {afterContact}
@@ -150,6 +150,9 @@ export function CompanyProfile({
           key={'contacts:' + base}
           contacts={profile?.contacts ?? []}
           locked={!!lead.contact_locked}
+          loading={!profile && loading}
+          loadError={!profile ? loadError : undefined}
+          onRetry={reload}
           base={writable ? base : undefined}
           onSaved={(message) => {
             notify(message);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CalendarClock, Pencil, RefreshCw, XCircle } from 'lucide-react';
 import {
   recipientLocalParts,
@@ -8,13 +8,14 @@ import {
   type ScheduledEmailStatus,
   formatScheduledTime,
 } from '../shared/send-later';
-import { api, json } from './api';
+import { api, cancelRequest, endRequest, json, startRequest } from './api';
 import {
   ActionWithTip,
   Alert,
   Badge,
   DataTable,
   EmptyState,
+  ListLoadError,
   Modal,
   PageHelp,
   Spinner,
@@ -63,25 +64,44 @@ export function OutboxPanel({
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('09:00');
   const [editOffset, setEditOffset] = useState('UTC');
+  const [loadError, setLoadError] = useState('');
+  const [loadedScope, setLoadedScope] = useState('');
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const activeReq = useRef<AbortController | null>(null);
+  const currentScope = `${projectId}:${status}`;
+  const sameScope = loadedScope === currentScope;
+  const loaded = loadedProject === projectId;
+  const visibleItems = sameScope ? items : [];
 
   async function load(targetStatus = status) {
+    const controller = startRequest(activeReq);
     setLoading(true);
+    setLoadError('');
     try {
       const res = await api<{ items: ScheduledEmailItem[]; counts: Record<string, number> }>(
         `${base}/outbox?status=${targetStatus}`,
+        { signal: controller.signal },
       );
-      setItems(res.items || []);
-      setCounts(res.counts || {});
-      setError('');
+      if (activeReq.current === controller) {
+        setItems(res.items || []);
+        setCounts(res.counts || {});
+        setLoadedScope(`${projectId}:${targetStatus}`);
+        setLoadedProject(projectId);
+        setLoadError('');
+        setError('');
+      }
     } catch (e) {
-      setError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller) {
+        setLoadError((e as Error).message);
+      }
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
   }
 
   useEffect(() => {
     void load(status);
+    return () => cancelRequest(activeReq);
   }, [projectId, status]);
 
   function openEdit(item: ScheduledEmailItem) {
@@ -181,7 +201,7 @@ export function OutboxPanel({
               className={status === t.id ? 'is-active' : ''}
               onClick={() => setStatus(t.id)}
             >
-              {t.label} ({counts[t.id] ?? 0})
+              {loaded ? `${t.label} (${counts[t.id] ?? 0})` : t.label}
             </TipButton>
           ))}
         </div>
@@ -197,9 +217,14 @@ export function OutboxPanel({
         </ActionWithTip>
       </div>
 
-      {loading ? (
+      {loadError && visibleItems.length > 0 && (
+        <ListLoadError what="outbox" error={loadError} onRetry={() => void load(status)} />
+      )}
+      {loading && !sameScope ? (
         <Spinner text="Loading outbox…" />
-      ) : items.length === 0 ? (
+      ) : loadError && visibleItems.length === 0 ? (
+        <ListLoadError what="outbox" error={loadError} onRetry={() => void load(status)} />
+      ) : visibleItems.length === 0 ? (
         <EmptyState title={`No ${status.toLowerCase()} emails`}>
           Use Send later in any company’s email composer to queue emails in the recipient’s working
           hours.
@@ -219,7 +244,7 @@ export function OutboxPanel({
             </>
           }
         >
-          {items.map((item) => {
+          {visibleItems.map((item) => {
             const tone =
               item.status === 'SENT'
                 ? 'positive'

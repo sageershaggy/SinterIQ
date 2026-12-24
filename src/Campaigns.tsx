@@ -34,7 +34,7 @@ import { stageLabel } from '../shared/stages';
 import type { Assignee, Lead, Project, User } from '../shared/types';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
-import { ActionWithTip, Alert, Badge, DataTable, Empty, Modal, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, Empty, ListLoadError, Modal, PageHeader, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './BrandPanel.css';
 import './Campaigns.css';
@@ -69,13 +69,19 @@ export default function Campaigns({
   const canEditMembers = user.role === 'admin' && !readOnly;
   const base = '/projects/' + project.id;
 
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [rawCampaigns, setCampaigns] = useState<Campaign[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [recentLeads, setRecentLeads] = useState<CampaignRecentLead[]>([]);
+  const [rawRecentLeads, setRecentLeads] = useState<CampaignRecentLead[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [lists, setLists] = useState<ImtLists | null>(null);
   const [assignees, setAssignees] = useState<Assignee[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedScope, setLoadedScope] = useState('');
+  const scope = `${base}:${focusQuery}`;
+  const loaded = loadedScope === scope;
+  const campaigns = loaded ? rawCampaigns : [];
+  const recentLeads = loaded ? rawRecentLeads : [];
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [dialogMode, setDialogMode] = useState<'new' | Campaign | null>(null);
@@ -112,9 +118,10 @@ export default function Campaigns({
       setBrands(brandData.filter((b) => !b.archived_at));
       setLists(listData);
       setAssignees(memberData.filter((m) => m.role !== 'sales'));
-      setError('');
+      setLoadedScope(`${base}:${focusQuery}`);
+      setLoadError('');
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -169,7 +176,7 @@ export default function Campaigns({
   return (
     <div className="campaigns-page">
       <PageHeader object="Campaigns" title="Campaigns"
-        meta={campaigns.length + (campaigns.length === 1 ? ' campaign' : ' campaigns')}
+        meta={loaded ? campaigns.length + (campaigns.length === 1 ? ' campaign' : ' campaigns') : undefined}
         helpId={selectedCampaign ? 'campaigns:detail' : 'campaigns'} helpRole={user.role}
         actions={
           <>
@@ -191,9 +198,14 @@ export default function Campaigns({
         }
       />
       {error && <Alert>{error}</Alert>}
+      {loadError && loaded && (
+        <ListLoadError what="campaigns" error={loadError} onRetry={() => void load()} />
+      )}
 
-      {loading ? (
+      {loading && !loaded ? (
         <Spinner text="Loading campaigns…" />
+      ) : loadError && !loaded ? (
+        <ListLoadError what="campaigns" error={loadError} onRetry={() => void load()} />
       ) : selectedCampaign ? (
         <CampaignDetail
           base={base}
@@ -527,18 +539,20 @@ function CampaignSubmissionsModal({
   const [submissions, setSubmissions] = useState<CampaignSubmission[]>([]);
   const [loading, setLoading] = useState(true);
   const [erasingId, setErasingId] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError('');
+    setLoadError('');
     api<{ submissions: CampaignSubmission[] }>(`${base}/campaigns/${campaign.id}/submissions`)
       .then((res) => {
         if (active) setSubmissions(res.submissions);
       })
       .catch((e) => {
-        if (active) setError((e as Error).message);
+        if (active) setLoadError((e as Error).message);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -546,7 +560,7 @@ function CampaignSubmissionsModal({
     return () => {
       active = false;
     };
-  }, [base, campaign.id]);
+  }, [base, campaign.id, retryKey]);
 
   async function erasePersonalData(submission: CampaignSubmission) {
     if (readOnly) return;
@@ -586,6 +600,12 @@ function CampaignSubmissionsModal({
         {error && <Alert>{error}</Alert>}
         {loading ? (
           <Spinner text="Loading submissions…" />
+        ) : loadError ? (
+          <ListLoadError
+            what="submissions"
+            error={loadError}
+            onRetry={() => setRetryKey((n) => n + 1)}
+          />
         ) : submissions.length === 0 ? (
           <p className="muted">No submissions yet.</p>
         ) : (
@@ -658,9 +678,14 @@ function CampaignDetail({
   onChanged: () => void;
   notify: (text: string) => void;
 }) {
-  const [payback, setPayback] = useState<CampaignPayback | null>(null);
-  const [members, setMembers] = useState<CampaignMember[]>([]);
+  const [rawPayback, setPayback] = useState<CampaignPayback | null>(null);
+  const [rawMembers, setMembers] = useState<CampaignMember[]>([]);
+  const [loadedDetailKey, setLoadedDetailKey] = useState('');
+  const detailKey = `${base}:${campaign.id}`;
+  const payback = loadedDetailKey === detailKey ? rawPayback : null;
+  const members = loadedDetailKey === detailKey ? rawMembers : [];
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState('');
 
@@ -680,9 +705,10 @@ function CampaignDetail({
       ]);
       setPayback(pb);
       setMembers(mem.members || []);
-      setError('');
+      setLoadedDetailKey(`${base}:${campaign.id}`);
+      setLoadError('');
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -695,6 +721,7 @@ function CampaignDetail({
   useEffect(() => {
     if (!addingOpen) return;
     let active = true;
+    setLoadingCandidates(true);
     const timer = setTimeout(() => {
       setLoadingCandidates(true);
       api<{ leads: Lead[] }>(
@@ -813,10 +840,17 @@ function CampaignDetail({
         </div>
 
         {error && <Alert>{error}</Alert>}
+        {loadError && (
+          <ListLoadError
+            what="campaign details"
+            error={loadError}
+            onRetry={() => void loadDetail()}
+          />
+        )}
 
-        {loading || !payback ? (
+        {loading && !payback ? (
           <Spinner text="Loading payback and members…" />
-        ) : (
+        ) : !payback ? null : (
           <div className="campaign-payback-card" aria-label="Campaign payback">
             <h3 style={{ marginTop: 0, marginBottom: 10 }}>Payback</h3>
             <div className="campaign-payback-grid">
@@ -894,7 +928,7 @@ function CampaignDetail({
               <Users size={16} style={{ marginRight: 6 }} />
               Members
             </h2>
-            <span className="campaigns-count">{members.length}</span>
+            {payback && <span className="campaigns-count">{members.length}</span>}
           </div>
           {canEditMembers && (
             <ActionWithTip id="campaigns.add_member">
@@ -904,6 +938,7 @@ function CampaignDetail({
                 onClick={() => {
                   setPicked([]);
                   setSearch('');
+                  setLoadingCandidates(true);
                   setAddingOpen(true);
                 }}
               >
@@ -913,9 +948,9 @@ function CampaignDetail({
           )}
         </div>
 
-        {loading ? (
+        {loading && !payback ? (
           <Spinner text="Loading members…" />
-        ) : members.length === 0 ? (
+        ) : loadError && (!payback || members.length === 0) ? null : members.length === 0 ? (
           <p className="muted">No companies in this campaign yet.</p>
         ) : (
           <DataTable

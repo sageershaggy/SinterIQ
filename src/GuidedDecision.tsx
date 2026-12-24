@@ -5,7 +5,7 @@ import { fitVerdict, type Decision, type Lead, type Run, type User } from '../sh
 import { notFitReasons, type NotFitReason } from '../shared/qualify';
 import type { Stage } from '../shared/stages';
 import { api, json, label } from './api';
-import { ActionWithTip, Alert } from './ui';
+import { ActionWithTip, Alert, Spinner } from './ui';
 import './GuidedDecision.css';
 
 function saveDecision(
@@ -377,14 +377,18 @@ export function GuidedDecision({
 
 type Comparison = { recommendation: Decision; choice: Decision; total: number };
 export function DecisionInsights({ projectId, refresh }: { projectId: number; refresh: number }) {
-  const [rows, setRows] = useState<Comparison[]>([]);
+  const [rawRows, setRows] = useState<Comparison[]>([]);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const loaded = loadedProject === projectId;
+  const rows = loaded ? rawRows : [];
   useEffect(() => {
     let active = true;
     api<Comparison[]>('/projects/' + projectId + '/decision-insights')
       .then((data) => {
         if (active) {
           setRows(data);
+          setLoadedProject(projectId);
           setError('');
         }
       })
@@ -400,10 +404,14 @@ export function DecisionInsights({ projectId, refresh }: { projectId: number; re
   return (
     <details>
       <summary>
-        AI agreement · {total - overrides} of {total} reviewed checks
+        {loaded
+          ? `AI agreement · ${total - overrides} of ${total} reviewed checks`
+          : 'AI agreement'}
       </summary>
       {error ? (
         <Alert>{error}</Alert>
+      ) : !loaded ? (
+        <Spinner text="Loading AI agreement…" />
       ) : (
         <>
           <p>

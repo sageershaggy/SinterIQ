@@ -31,6 +31,7 @@ import {
   Badge,
   DataTable,
   EmptyState,
+  ListLoadError,
   Modal,
   PageHelp,
   Spinner,
@@ -124,9 +125,15 @@ export function TemplateLibrary({
   const [snipTitle, setSnipTitle] = useState('');
   const [snipBody, setSnipBody] = useState('');
   const [snipAvailability, setSnipAvailability] = useState<TemplateAvailability>('project');
+  const [loadError, setLoadError] = useState('');
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const loaded = loadedProject === projectId;
+  const visibleTemplates = loaded ? templates : [];
+  const visibleSnippets = loaded ? snippets : [];
 
   async function loadAll() {
     setLoading(true);
+    setLoadError('');
     try {
       const [tplRes, snipRes, leadRes] = await Promise.all([
         api<{ templates: LibraryTemplate[]; merge_fields: string[]; dna_questions?: Record<string, string> }>(base + '/templates'),
@@ -138,9 +145,11 @@ export function TemplateLibrary({
       setDnaQuestions(tplRes.dna_questions || {});
       setSnippets(snipRes.snippets || []);
       setLeads(leadRes.leads || []);
+      setLoadedProject(projectId);
+      setLoadError('');
       setError('');
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -152,12 +161,12 @@ export function TemplateLibrary({
 
   const filteredTemplates = useMemo(
     () =>
-      templates.filter((t) => {
+      visibleTemplates.filter((t) => {
         if (statusFilter !== 'ALL' && t.status !== statusFilter) return false;
         if (purposeFilter !== 'ALL' && t.purpose !== purposeFilter) return false;
         return true;
       }),
-    [templates, statusFilter, purposeFilter],
+    [templates, loaded, statusFilter, purposeFilter],
   );
 
   function openNewTemplate() {
@@ -362,8 +371,6 @@ export function TemplateLibrary({
     }
   }
 
-  if (loading) return <Spinner text="Loading templates and snippets…" />;
-
   return (
     <div className="c4-section">
       <PageHelp
@@ -381,7 +388,7 @@ export function TemplateLibrary({
             className={section === 'templates' ? 'is-active' : ''}
             onClick={() => setSection('templates')}
           >
-            Templates ({templates.length})
+            {loaded ? `Templates (${visibleTemplates.length})` : 'Templates'}
           </TipButton>
           <TipButton
             type="button"
@@ -389,7 +396,7 @@ export function TemplateLibrary({
             className={section === 'snippets' ? 'is-active' : ''}
             onClick={() => setSection('snippets')}
           >
-            Snippets ({snippets.length})
+            {loaded ? `Snippets (${visibleSnippets.length})` : 'Snippets'}
           </TipButton>
         </div>
 
@@ -444,12 +451,21 @@ export function TemplateLibrary({
         )}
       </div>
 
-      {section === 'templates' ? (
+      {loadError && loaded && (
+        <ListLoadError what={section} error={loadError} onRetry={() => void loadAll()} />
+      )}
+      {loading && !loaded ? (
+        <Spinner text={section === 'snippets' ? 'Loading snippets…' : 'Loading templates…'} />
+      ) : loadError && !loaded ? (
+        <ListLoadError what={section} error={loadError} onRetry={() => void loadAll()} />
+      ) : section === 'templates' ? (
         filteredTemplates.length === 0 ? (
-          <EmptyState title="No templates match">
-            Create a draft template. A Manager approves it before BDAs and Sales see it in the
-            composer.
-          </EmptyState>
+          loadError ? null : (
+            <EmptyState title="No templates match">
+              Create a draft template. A Manager approves it before BDAs and Sales see it in the
+              composer.
+            </EmptyState>
+          )
         ) : (
           <DataTable
             label="Email templates"
@@ -569,10 +585,12 @@ export function TemplateLibrary({
             })}
           </DataTable>
         )
-      ) : snippets.length === 0 ? (
-        <EmptyState title="No snippets yet">
-          Save short reusable blocks and type / in the email composer to insert them.
-        </EmptyState>
+      ) : visibleSnippets.length === 0 ? (
+        loadError ? null : (
+          <EmptyState title="No snippets yet">
+            Save short reusable blocks and type / in the email composer to insert them.
+          </EmptyState>
+        )
       ) : (
         <DataTable
           label="Email snippets"
@@ -587,7 +605,7 @@ export function TemplateLibrary({
             </>
           }
         >
-          {snippets.map((s) => (
+          {visibleSnippets.map((s) => (
             <tr key={s.id}>
               <td data-label="Shortcut">
                 <code>/{s.shortcut}</code>

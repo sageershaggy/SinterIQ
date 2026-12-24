@@ -154,6 +154,9 @@ const initial: Record<string, Record<string, string>> = {
       total: { contacts: 2, replied: 1, positive: 1, calls_booked: 1, reply_rate: 50 },
     }),
   },
+  GuidedDecision: { loadedProject: '3' },
+  CompanyOverview: { loadedBase: "'/projects/3/leads/12'", loading: 'false' },
+  RecordActivity: { tasksBase: "'/projects/3/leads/12'", incomingBase: "'/projects/3/leads/12'" },
   WorkspaceSettings: { profile: JSON.stringify({ company_name: 'Demo', stage_labels: {} }) },
 };
 const hooks = registerHooks({

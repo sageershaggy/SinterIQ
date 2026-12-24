@@ -5,7 +5,7 @@ import { FindCompaniesCard } from './FindCompaniesCard';
 import { CardValue, Confirmed, Expiry } from './CardParts';
 import { ChangeCard } from './ChangeCard';
 import type { DayBrief, DayItem } from '../../shared/assistant';
-import { api, ApiError, json } from '../api';
+import { AMBIGUOUS_WRITE_MESSAGE, api, ApiError, json } from '../api';
 import { isActionExpiry } from './actionExpiry';
 import { ActionWithTip } from '../ui';
 
@@ -70,7 +70,7 @@ export async function saveAction(
         action,
         blocked: blocked || (error instanceof ApiError && error.status === 409),
         error:
-          error instanceof ApiError
+          error instanceof ApiError && error.message !== AMBIGUOUS_WRITE_MESSAGE
             ? error.message
             : 'Could not check the result. Please try again.',
       });
@@ -85,7 +85,10 @@ export async function saveAction(
   if (signal.aborted) return;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   try {
-    const brief = await api<DayBrief>(`${base}/brief?tz=${encodeURIComponent(tz)}`, { signal });
+    const brief = await api<DayBrief>(`${base}/brief?tz=${encodeURIComponent(tz)}`, {
+      signal,
+      retry: false,
+    });
     if (!signal.aborted) update({ action: saved, next: brief.top[0] ?? null });
   } catch {
     // The assignment succeeded even if the next item is unavailable.

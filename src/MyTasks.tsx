@@ -4,7 +4,7 @@ import { ListChecks, Trash2, X } from 'lucide-react';
 import type { TaskItem, TaskListResponse } from '../shared/tasks';
 import type { Account, Project, Lead } from '../shared/types';
 import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../shared/lead-filters';
-import { ActionWithTip, Alert, Badge, PageHeader, Spinner, EmptyState } from './ui';
+import { ActionWithTip, Alert, Badge, PageHeader, Spinner, EmptyState, ListLoadError } from './ui';
 import { leadLink } from './navigation';
 import { api, json } from './api';
 
@@ -357,8 +357,11 @@ export function MyTasks({
   refresh,
   docked = false,
 }: Props & { docked?: boolean }) {
-  const [data, set] = useState<TaskListResponse>(),
+  const [rawData, set] = useState<TaskListResponse>(),
+    [loadedScope, setLoadedScope] = useState(''),
     [error, setError] = useState(''),
+    [loadError, setLoadError] = useState(''),
+    [retry, setRetry] = useState(0),
     [filter, setFilter] = useState('Open'),
     [ownerFilter, setOwnerFilter] = useState(''),
     [members, setMembers] = useState<TaskOwnerOption[]>([]),
@@ -390,9 +393,12 @@ export function MyTasks({
   }, [canManageTeam, project.id]);
 
   const effectiveOwner = owner ? String(owner) : ownerFilter;
+  const scope = `${project.id}:${effectiveOwner}:${focusQuery}`;
+  const data = loadedScope === scope ? rawData : undefined;
 
   useEffect(() => {
     let live = true;
+    setLoadError('');
     api<TaskListResponse>(
       '/projects/' +
         project.id +
@@ -403,16 +409,20 @@ export function MyTasks({
       .then((d) => {
         if (live) {
           set(d);
+          setLoadedScope(scope);
+          setLoadError('');
           setError('');
         }
       })
       .catch((e) => {
-        if (live) setError(e.message);
+        if (live) {
+          setLoadError(e.message);
+        }
       });
     return () => {
       live = false;
     };
-  }, [project.id, effectiveOwner, version, refresh, focusQuery]);
+  }, [project.id, effectiveOwner, version, refresh, focusQuery, retry, scope]);
   const locked = readOnly || !!project.archived_at;
   const actions = (
     <div className="crm-line">
@@ -466,7 +476,7 @@ export function MyTasks({
           title="My tasks"
           icon={<ListChecks />}
           actions={actions}
-          meta={data && data.counts.open + ' open · ' + data.tz}
+          meta={data && !loadError ? data.counts.open + ' open · ' + data.tz : undefined}
           helpId="tasks"
           helpRole={isManager ? 'admin' : undefined}
         />
@@ -484,7 +494,17 @@ export function MyTasks({
         />
       )}
       {error && <Alert>{error}</Alert>}
-      {data ? (
+      {loadError && (
+        <ListLoadError
+          what="tasks"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetry((n) => n + 1);
+          }}
+        />
+      )}
+      {data && !(loadError && data.tasks.length === 0) ? (
         <TaskGroups
           tasks={data.tasks}
           tz={data.tz}
@@ -529,7 +549,7 @@ export function MyTasks({
           }}
         />
       ) : (
-        !error && <Spinner />
+        !loadError && !error && <Spinner />
       )}
     </div>
   );
@@ -544,18 +564,24 @@ export function TaskDock(props: Props) {
   useEffect(() => {
     let live = true;
     let latest = 0;
+    let controller: AbortController | null = null;
     // The same day as Start my day: the one on this computer.
     const tz = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
     const load = () => {
-      if (document.hidden) return;
+      if (document.hidden || controller) return;
+      const current = new AbortController();
+      controller = current;
       const request = ++latest;
-      api<{ due: number }>(`/projects/${project.id}/my-tasks?count=due&tz=${tz}`)
+      api<{ due: number }>(`/projects/${project.id}/my-tasks?count=due&tz=${tz}`, { signal: current.signal })
         .then((data) => {
           if (live && request === latest) setDue(data.due);
         })
         .catch(() => {
           // The list itself reports a load problem; the button only loses its count.
-          if (live && request === latest) setDue(0);
+          if (live && !current.signal.aborted && request === latest) setDue(0);
+        })
+        .finally(() => {
+          if (controller === current) controller = null;
         });
     };
     load();
@@ -564,6 +590,7 @@ export function TaskDock(props: Props) {
     document.addEventListener('visibilitychange', load);
     return () => {
       live = false;
+      controller?.abort();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', load);
     };

@@ -10,7 +10,7 @@ import type {
 } from '../shared/rule-suggestions';
 import type { User } from '../shared/types';
 import { api, json } from './api';
-import { ActionWithTip, Alert, Badge, DataTable, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, ListLoadError, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './SuggestedRules.css';
 import './WorkspaceLists.css';
@@ -56,9 +56,13 @@ export function SuggestedRules({
   const base = '/projects/' + projectId + '/training/suggestions';
   const isManager = user.role === 'admin';
 
-  const [data, setData] = useState<RuleSuggestionsResponse | null>(null);
+  const [rawData, setData] = useState<RuleSuggestionsResponse | null>(null);
+  const [loadedBase, setLoadedBase] = useState('');
+  const data = loadedBase === base ? rawData : null;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -68,16 +72,19 @@ export function SuggestedRules({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setError('');
+    setLoadError('');
     setEditingId(null);
     setExpandedIds({});
     setSelectedIds([]);
     api<RuleSuggestionsResponse>(base)
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!cancelled) {
+          setData(res);
+          setLoadedBase(base);
+        }
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setLoadError((e as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -85,7 +92,7 @@ export function SuggestedRules({
     return () => {
       cancelled = true;
     };
-  }, [base]);
+  }, [base, retryKey]);
 
   async function refresh() {
     setBusy('refresh');
@@ -93,6 +100,7 @@ export function SuggestedRules({
     try {
       const res = await api<RuleSuggestionsResponse>(base + '/refresh', { method: 'POST' });
       setData(res);
+      setLoadedBase(base);
       setEditingId(null);
       const validIds = new Set(res.items.map((item) => item.id));
       setSelectedIds((current) => current.filter((id) => validIds.has(id)));
@@ -260,8 +268,21 @@ export function SuggestedRules({
         Patterns from your project outcomes. Suggestions never change published rules on their own.
       </p>
       {error && <Alert>{error}</Alert>}
-      {loading ? (
+      {loadError && data && (
+        <ListLoadError
+          what="suggested rules"
+          error={loadError}
+          onRetry={() => setRetryKey((n) => n + 1)}
+        />
+      )}
+      {loading && !data ? (
         <Spinner text="Loading suggested rules…" />
+      ) : loadError && !data ? (
+        <ListLoadError
+          what="suggested rules"
+          error={loadError}
+          onRetry={() => setRetryKey((n) => n + 1)}
+        />
       ) : (
         <div className="suggested-rules-bases">
           {bases.map((basisSummary) => {

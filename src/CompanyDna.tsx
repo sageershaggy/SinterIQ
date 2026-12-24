@@ -14,7 +14,7 @@ import {
 import type { Lead, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json, safeHref } from './api';
-import { ActionWithTip, Alert, Drawer, Spinner } from './ui';
+import { ActionWithTip, Alert, Drawer, ListLoadError, Spinner } from './ui';
 import { CompanyBrand } from './CompanyBrand';
 import { CheckProgressBar, stoppedAt, useCheckProgress } from './CheckProgress';
 
@@ -498,12 +498,15 @@ export function CompanyDna({
   notify?: (text: string) => void;
 }) {
   const canRun = canRunDna(user, lead);
-  const [data, setData] = useState<LeadDnaResponse | null>(null);
+  const [rawData, setData] = useState<LeadDnaResponse | null>(null);
+  const [loadedBase, setLoadedBase] = useState('');
+  const data = loadedBase === base ? rawData : null;
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [removingLogo, setRemovingLogo] = useState(false);
   const [error, setError] = useState('');
   const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sources, setSources] = useState<DnaSourceSummary[] | null>(null);
   const [sourcesLoading, setSourcesLoading] = useState(false);
@@ -516,23 +519,26 @@ export function CompanyDna({
   }, [base]);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
     setLoading(true);
     setLoadError('');
-    api<LeadDnaResponse>(base + '/dna')
+    api<LeadDnaResponse>(base + '/dna', { signal: controller.signal })
       .then((res) => {
-        if (!cancelled) setData(res);
+        if (!controller.signal.aborted) {
+          setData(res);
+          setLoadedBase(base);
+        }
       })
       .catch((e) => {
-        if (!cancelled) setLoadError((e as Error).message);
+        if (!controller.signal.aborted) setLoadError((e as Error).message);
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [base, refreshKey]);
+  }, [base, refreshKey, retryKey]);
 
   // The check goes on when this page is left or reloaded, so follow it to its end.
   const since = data?.running_since ?? null;
@@ -540,8 +546,13 @@ export function CompanyDna({
   useEffect(() => {
     if (!since || running) return;
     let cancelled = false;
+    let inFlight = false;
+    let controller: AbortController | null = null;
     const timer = window.setInterval(() => {
-      api<LeadDnaResponse>(base + '/dna')
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      controller = new AbortController();
+      api<LeadDnaResponse>(base + '/dna', { signal: controller.signal })
         .then((fresh) => {
           if (cancelled) return;
           const state = dnaCheckState(since, fresh);
@@ -555,10 +566,14 @@ export function CompanyDna({
           }
         })
         // The server may be restarting. The next look will tell.
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     }, 5000);
     return () => {
       cancelled = true;
+      controller?.abort();
       window.clearInterval(timer);
     };
   }, [base, since, running]);
@@ -659,7 +674,14 @@ export function CompanyDna({
   if (!data) {
     return (
       <div className="company-dna">
-        <Alert>{loadError || 'Could not load company DNA.'}</Alert>
+        <ListLoadError
+          what="company DNA"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
       </div>
     );
   }

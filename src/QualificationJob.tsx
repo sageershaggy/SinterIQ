@@ -84,12 +84,12 @@ export function QualificationJob({
     return () => window.removeEventListener(analysisChangedEvent, bump);
   }, []);
   useEffect(() => {
-    let cancelled = false;
-    api<QualificationJobState>(base + '/current')
-      .then((data) => !cancelled && setState(data))
+    const controller = new AbortController();
+    api<QualificationJobState>(base + '/current', { signal: controller.signal })
+      .then((data) => !controller.signal.aborted && setState(data))
       .catch(() => undefined);
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [base, refresh, changed, project.active_version, project.revision]);
   useEffect(() => {
@@ -103,13 +103,22 @@ export function QualificationJob({
   useEffect(() => {
     if (!running) return;
     let cancelled = false;
+    let inFlight = false;
+    let controller: AbortController | null = null;
     const timer = setInterval(() => {
-      api<QualificationJobState>(base + '/current')
+      if (inFlight || cancelled) return;
+      inFlight = true;
+      controller = new AbortController();
+      api<QualificationJobState>(base + '/current', { signal: controller.signal })
         .then((data) => !cancelled && setState(data))
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     }, POLL_MS);
     return () => {
       cancelled = true;
+      controller?.abort();
       clearInterval(timer);
     };
   }, [base, running]);

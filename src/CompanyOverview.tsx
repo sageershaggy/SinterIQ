@@ -86,26 +86,48 @@ export function useResearchProfile(
   onChanged?: () => void,
   notify?: (text: string) => void,
 ) {
-  const [profile, setProfile] = useState<ResearchProfile | null>(null);
+  const [rawProfile, setProfile] = useState<ResearchProfile | null>(null);
+  const [loadedBase, setLoadedBase] = useState('');
+  const profile = loadedBase === base ? rawProfile : null;
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [erasing, setErasing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLoadError('');
     api<ResearchProfile>(base + '/research-profile')
       .then((data) => {
         if (!cancelled) {
           setProfile(data);
+          setLoadedBase(base);
+          setLoadError('');
           setError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) {
+          const message = (e as Error).message;
+          setLoadError(message);
+          setError(message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [base, lead.revision, lead.updated_at, researchOutcome, refreshKey]);
+  }, [base, lead.revision, lead.updated_at, researchOutcome, refreshKey, retryKey]);
+
+  function reload() {
+    setLoadError('');
+    setError('');
+    setRetryKey((n) => n + 1);
+  }
 
   async function erase(path: string, message: string) {
     setErasing(true);
@@ -126,7 +148,7 @@ export function useResearchProfile(
     }
   }
 
-  return { profile, error, setError, erasing, erase };
+  return { profile, loading: loading || (loadedBase !== base && !loadError), error, setError, loadError, reload, erasing, erase };
 }
 
 /**

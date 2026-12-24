@@ -147,6 +147,7 @@ function RevenueCell({
 
 export function ScorecardStrip({
   week,
+  loading = false,
   targets,
   month,
   recurringNow,
@@ -156,6 +157,7 @@ export function ScorecardStrip({
   onOpenDeals,
 }: {
   week: ScorecardWeek | undefined;
+  loading?: boolean;
   targets: ScorecardTargets;
   month?: ScorecardMonthRevenue;
   recurringNow?: Money[];
@@ -182,22 +184,22 @@ export function ScorecardStrip({
       >
         <div className="sc-cell">
           <span className="sc-cell-label">Contacts this week</span>
-          <span className="sc-cell-value">{total?.contacts ?? 0}</span>
+          <span className="sc-cell-value">{loading && !total ? '–' : (total?.contacts ?? 0)}</span>
           <span className="sc-cell-sub">Target {targets.contacts}</span>
         </div>
         <div className="sc-cell">
           <span className="sc-cell-label">Positive replies</span>
-          <span className="sc-cell-value">{total?.positive ?? 0}</span>
+          <span className="sc-cell-value">{loading && !total ? '–' : (total?.positive ?? 0)}</span>
           <span className="sc-cell-sub">Target {targets.positive}</span>
         </div>
         <div className="sc-cell">
           <span className="sc-cell-label">Calls held</span>
-          <span className="sc-cell-value">{total?.calls_held ?? 0}</span>
+          <span className="sc-cell-value">{loading && !total ? '–' : (total?.calls_held ?? 0)}</span>
           <span className="sc-cell-sub">Target {targets.calls_booked}</span>
         </div>
         <div className="sc-cell">
           <span className="sc-cell-label">Proposals out</span>
-          <span className="sc-cell-value">{total?.proposals ?? 0}</span>
+          <span className="sc-cell-value">{loading && !total ? '–' : (total?.proposals ?? 0)}</span>
           <span className="sc-cell-sub">Target {targets.proposals}</span>
         </div>
         {hasRevenue && month && (

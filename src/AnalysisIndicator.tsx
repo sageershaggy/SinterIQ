@@ -4,7 +4,7 @@ import { TipButton } from './ui/InfoTip';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ArrowRight, CheckCircle2, CircleStop, LoaderCircle, X } from 'lucide-react';
 import { currentChecks, type RunningAnalyses, type RunningAnalysisJob } from '../shared/qualification-jobs';
-import { api, json } from './api';
+import { api, cancelRequest, endRequest, json, startRequest } from './api';
 import { analysisChanged, analysisChangedEvent } from './analysisActivity';
 import { Alert } from './ui';
 import { useViewAs } from './ViewAs';
@@ -123,17 +123,20 @@ export function AnalysisIndicator() {
   /** Jobs this tab saw running: their ending is news here, someone else's old job is not. */
   const seen = useRef(new Set<number>());
   const openedAt = useRef(new Date().toISOString());
-  const sequence = useRef(0);
-  async function load() {
-    const request = ++sequence.current;
+  const activeReq = useRef<AbortController | null>(null);
+  async function load(force = false) {
+    if (activeReq.current && !force) return;
+    const controller = startRequest(activeReq);
     try {
-      const data = await api<RunningAnalyses>('/analysis/running');
-      if (request !== sequence.current) return;
+      const data = await api<RunningAnalyses>('/analysis/running', { signal: controller.signal });
+      if (controller.signal.aborted || activeReq.current !== controller) return;
       for (const job of data.running) seen.current.add(job.id);
       setServer(data);
     } catch {
       // A server without the feed, or a moment offline: show nothing rather than an error on
       // every page. The panels on the lead list and Training still show their own job.
+    } finally {
+      endRequest(activeReq, controller);
     }
   }
   const active = server.running.length > 0;
@@ -144,13 +147,13 @@ export function AnalysisIndicator() {
       timer = undefined;
       // A hidden tab asks nothing; it catches up as soon as it is shown again.
       if (!document.hidden)
-        timer = window.setInterval(() => void load(), active ? RUNNING_POLL_MS : IDLE_POLL_MS);
+        timer = window.setInterval(() => void load(false), active ? RUNNING_POLL_MS : IDLE_POLL_MS);
     };
     const visibility = () => {
-      if (!document.hidden) void load();
+      if (!document.hidden) void load(false);
       arm();
     };
-    const changed = () => void load();
+    const changed = () => void load(true);
     arm();
     document.addEventListener('visibilitychange', visibility);
     window.addEventListener(analysisChangedEvent, changed);
@@ -161,14 +164,14 @@ export function AnalysisIndicator() {
     };
   }, [active]);
   useEffect(() => {
-    void load();
+    void load(true);
     return () => {
-      sequence.current++;
+      cancelRequest(activeReq);
     };
   }, []);
   useEffect(() => {
     if (!open) return;
-    void load();
+    void load(true);
     const outside = (e: MouseEvent) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };

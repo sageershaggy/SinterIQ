@@ -192,11 +192,15 @@ export default function ResearchLog({
   const [tab, setTab] = useState<'log' | 'activity'>('log');
   const [kind, setKind] = useState<'all' | ResearchLogKind>('all');
   const [lead, setLead] = useState<{ id: number; name: string } | null>(null);
-  const [entries, setEntries] = useState<ResearchLogEntry[]>([]),
+  const [rawEntries, setEntries] = useState<ResearchLogEntry[]>([]),
+    [loadedScope, setLoadedScope] = useState(''),
     [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true),
     [loadingMore, setLoadingMore] = useState(false),
     [error, setError] = useState('');
+  const scope = `${project.id}:${kind}:${lead?.id ?? ''}`;
+  const loaded = loadedScope === scope;
+  const entries = loaded ? rawEntries : [];
   const sequence = useRef(0);
   const url = (before?: string) => {
     const params = new URLSearchParams({ kind });
@@ -212,6 +216,7 @@ export default function ResearchLog({
         if (request !== sequence.current) return;
         setEntries(page.entries);
         setNext(page.next_before);
+        setLoadedScope(scope);
         setError('');
       })
       .catch((e) => {
@@ -249,7 +254,7 @@ export default function ResearchLog({
         icon={<ListChecks size={20} />}
         object={project.name}
         title="Research log"
-        meta={tab === 'log' ? `${entries.length} entries shown` : undefined}
+        meta={tab === 'log' && loaded ? `${entries.length} entries shown` : undefined}
         helpId="activity"
       />
       <Tabs
@@ -293,9 +298,9 @@ export default function ResearchLog({
                   )}
                 </div>
                 {error && <Alert>{error}</Alert>}
-                {loading && !entries.length ? (
+                {loading && !loaded ? (
                   <Spinner text="Loading the research log…" />
-                ) : !entries.length && !error ? (
+                ) : !entries.length && !error && loaded ? (
                   <Empty icon={<History />} title="No research recorded yet">
                     Research a lead’s missing details or analyze it against the training, and each
                     step appears here with what it found.

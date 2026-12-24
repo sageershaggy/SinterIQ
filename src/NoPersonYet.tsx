@@ -54,7 +54,9 @@ export function NoPersonYet({
   notify: (text: string) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
-  const [data, setData] = useState<NoPersonResponse | null>(null);
+  const [rawData, setData] = useState<NoPersonResponse | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const data = loadedProject === projectId ? rawData : null;
   const [workingHours, setWorkingHours] = useState<WorkingHours | undefined>(undefined);
   const [error, setError] = useState('');
   const [localRefresh, setLocalRefresh] = useState(0);
@@ -70,6 +72,7 @@ export function NoPersonYet({
       .then(([res, hours]) => {
         if (!cancelled) {
           setData(res);
+          setLoadedProject(projectId);
           setWorkingHours(hours);
         }
       })

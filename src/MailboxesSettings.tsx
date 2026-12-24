@@ -46,7 +46,7 @@ import {
 } from '../shared/sending-policy';
 import type { Project } from '../shared/types';
 import { api, json } from './api';
-import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, ListLoadError, Modal, PageHelp, Spinner } from './ui';
 import { MailboxSettings } from './MailboxSettings';
 import './BrandPanel.css';
 import './MailboxesSettings.css';
@@ -605,6 +605,8 @@ export function MailboxesSettings({
 }) {
   const [items, setItems] = useState<MailboxPublic[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [addingProjectId, setAddingProjectId] = useState<number | null>(null);
@@ -615,12 +617,13 @@ export function MailboxesSettings({
 
   async function load() {
     setLoading(true);
+    setLoadError('');
     try {
       const res = await api<{ items: MailboxPublic[] }>('/mailboxes');
       setItems(res.items);
-      setError('');
+      setLoaded(true);
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -736,7 +739,7 @@ export function MailboxesSettings({
           <h2>
             <Mail size={20} />
             Mailboxes
-            <Badge value="ready">{items.length}</Badge>
+            {loaded && <Badge value="ready">{items.length}</Badge>}
           </h2>
           <ActionWithTip id="mailbox.add">
             <button
@@ -756,8 +759,13 @@ export function MailboxesSettings({
         </p>
         <PageHelp id="settings:mailboxes" role="admin" compact />
         {error && <Alert>{error}</Alert>}
-        {loading ? (
+        {loadError && items.length > 0 && (
+          <ListLoadError what="mailboxes" error={loadError} onRetry={() => void load()} />
+        )}
+        {loading && !loaded ? (
           <Spinner text="Loading mailboxes…" />
+        ) : loadError && items.length === 0 ? (
+          <ListLoadError what="mailboxes" error={loadError} onRetry={() => void load()} />
         ) : items.length === 0 ? (
           <p className="muted">No mailboxes connected yet. Click Add mailbox to connect one.</p>
         ) : (

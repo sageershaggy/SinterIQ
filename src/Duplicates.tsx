@@ -11,7 +11,7 @@ import type {
 } from '../shared/duplicates';
 import type { Role } from '../shared/roles';
 import { api, date, json } from './api';
-import { ActionWithTip, Alert, DataTable, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, ListLoadError, PageHeader, Spinner } from './ui';
 import './Duplicates.css';
 import './WorkspaceLists.css';
 
@@ -38,11 +38,17 @@ export function Duplicates({
   readOnly?: boolean;
 }) {
   const isManager = userRole === 'admin';
-  const [data, setData] = useState<DuplicatesResponse>({ pairs: [], later_count: 0 });
+  const [rawData, setData] = useState<DuplicatesResponse>({ pairs: [], later_count: 0 });
   const [includeLater, setIncludeLater] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadedScope, setLoadedScope] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const currentScope = `${projectId}:${includeLater ? '1' : '0'}`;
+  const loaded = loadedScope === currentScope;
+  const sameProject = loadedScope.startsWith(`${projectId}:`);
+  const data = loaded ? rawData : { pairs: [], later_count: sameProject ? rawData.later_count : 0 };
 
   const [preview, setPreview] = useState<MergePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -51,13 +57,14 @@ export function Duplicates({
 
   const loadPairs = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       const qs = includeLater ? '?include_later=1' : '';
       const res = await api<DuplicatesResponse>(`/projects/${projectId}/duplicates${qs}`);
       setData(res);
+      setLoadedScope(`${projectId}:${includeLater ? '1' : '0'}`);
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -162,6 +169,13 @@ export function Duplicates({
       />
 
       {error && <Alert>{error}</Alert>}
+      {loadError && loaded && data.pairs.length > 0 && (
+        <ListLoadError
+          what="possible duplicates"
+          error={loadError}
+          onRetry={() => void loadPairs()}
+        />
+      )}
       {notice && (
         <div className="dup-notice" role="status">
           <Check size={16} />
@@ -311,8 +325,14 @@ export function Duplicates({
         </div>
       )}
 
-      {loading ? (
+      {loading && !loaded ? (
         <Spinner text="Checking for possible duplicates…" />
+      ) : loadError && data.pairs.length === 0 ? (
+        <ListLoadError
+          what="possible duplicates"
+          error={loadError}
+          onRetry={() => void loadPairs()}
+        />
       ) : data.pairs.length === 0 ? (
         <div className="dup-panel dup-empty">
           <p>No possible duplicates found in this project.</p>

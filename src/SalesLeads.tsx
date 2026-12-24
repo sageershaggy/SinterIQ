@@ -31,7 +31,7 @@ import {
   type SalesDialogTarget,
 } from './SalesDialogs';
 import { pageHelp } from '../shared/page-help';
-import { ActionWithTip, Alert, Empty, InfoTip, PageHelp, Spinner, TipButton } from './ui';
+import { ActionWithTip, Alert, Empty, InfoTip, ListLoadError, PageHelp, Spinner, TipButton } from './ui';
 import { useViewAs } from './ViewAs';
 import { BriefButton } from './assistant/CompanyBrief';
 import './BrandPanel.css';
@@ -106,25 +106,35 @@ export default function SalesLeads({
   const [sort, setSort] = useState('updated');
   const [who, setWho] = useState<string>(initialQuery.who ?? 'all');
   const [tab, setTab] = useState<SalesStep>(focus ? 'call' : initialQuery.tab ?? 'new');
-  const [data, setData] = useState<SalesLeadsData | null>(null);
+  const [rawData, setData] = useState<SalesLeadsData | null>(null);
+  const [loadedScope, setLoadedScope] = useState('');
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [retry, setRetry] = useState(0);
   const [busyKey, setBusyKey] = useState('');
   const [dialog, setDialog] = useState<DialogState>(null);
+
+  const salesScope = `${project.id}:${who}:${sort}:${focusQuery}`;
+  const sameScope = loadedScope === salesScope;
+  const data = sameScope ? rawData : null;
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError('');
     api<SalesLeadsData>(`/projects/${project.id}/sales?who=${who}&sort=${sort}${focusQuery ? '&' + focusQuery : ''}`)
       .then((res) => {
         if (!cancelled) {
           setData(res);
+          setLoadedScope(salesScope);
+          setLoadError('');
           setError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setLoadError((e as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -132,7 +142,7 @@ export default function SalesLeads({
     return () => {
       cancelled = true;
     };
-  }, [project.id, who, refresh, sort, focusQuery]);
+  }, [project.id, who, refresh, sort, focusQuery, retry, salesScope]);
 
   useEffect(() => {
     let cancelled = false;
@@ -416,7 +426,7 @@ export default function SalesLeads({
         helpRole={user.role}
         title="Sales leads"
         meta={<>
-          <span>{data?.open_count ?? 0} open</span>
+          {data && <span>{data.open_count} open</span>}
           <SavedViews
             project={project}
             user={user}
@@ -496,7 +506,7 @@ export default function SalesLeads({
             onClick={() => changeTab(key)}
           >
             {tabLabel}
-            <span className="sales-tab-count">{data?.counts[key] ?? 0}</span>
+            {data && <span className="sales-tab-count">{data.counts[key] ?? 0}</span>}
           </TipButton>
         ))}
       </div>
@@ -512,10 +522,29 @@ export default function SalesLeads({
        closed:'Review the deal value or loss reason in the company history.'
       })[tab]}</span></div>
       <section className="sales-list-panel">
+        {loadError && tabRows.length > 0 && (
+          <ListLoadError
+            what="Sales leads"
+            error={loadError}
+            onRetry={() => {
+              setLoadError('');
+              setRetry((n) => n + 1);
+            }}
+          />
+        )}
         {loading && !data ? (
           <div className="table-loading">
             <Spinner text="Loading Sales leads…" />
           </div>
+        ) : loadError && tabRows.length === 0 ? (
+          <ListLoadError
+            what="Sales leads"
+            error={loadError}
+            onRetry={() => {
+              setLoadError('');
+              setRetry((n) => n + 1);
+            }}
+          />
         ) : tabRows.length === 0 ? (
           <Empty icon={<Briefcase size={24} />} title="Nothing here now">
             {tab === 'new'

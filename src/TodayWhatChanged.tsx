@@ -5,7 +5,7 @@ import { api } from './api';
 import { formatDnaDate } from './CompanyDna';
 import { changeSourceLabel } from './CompanyWhatChanged';
 import { leadLink } from './navigation';
-import { Alert, Badge, DataTable, Spinner } from './ui';
+import { Alert, Badge, DataTable, ListLoadError, Spinner } from './ui';
 
 export const TODAY_CHANGES_DAYS = 7;
 
@@ -25,6 +25,7 @@ export interface TodayWhatChangedViewProps {
   changes: ProjectChangeItem[];
   loading?: boolean;
   error?: string;
+  onRetry?: () => void;
 }
 
 /**
@@ -37,6 +38,7 @@ export function TodayWhatChangedView({
   changes,
   loading = false,
   error = '',
+  onRetry,
 }: TodayWhatChangedViewProps) {
   const scopeHint =
     kind === 'manager' ? 'Last 7 days · all companies' : 'Last 7 days · your companies';
@@ -51,11 +53,17 @@ export function TodayWhatChangedView({
         {changes.length > 0 && <Badge>{changes.length}</Badge>}
       </div>
 
-      {error && <Alert>{error}</Alert>}
+      {error && (
+        onRetry ? (
+          <ListLoadError what="changes" error={error} onRetry={onRetry} />
+        ) : (
+          <Alert>{error}</Alert>
+        )
+      )}
 
       {loading && changes.length === 0 ? (
         <Spinner text="Loading recent changes…" />
-      ) : changes.length === 0 ? (
+      ) : error && changes.length === 0 ? null : changes.length === 0 ? (
         <p className="today-empty-line">No website changes in the last 7 days.</p>
       ) : (
         <DataTable
@@ -115,9 +123,13 @@ export function TodayWhatChanged({
   kind: TodayData['kind'];
   refreshKey?: number;
 }) {
-  const [changes, setChanges] = useState<ProjectChangeItem[]>([]);
+  const [rawChanges, setChanges] = useState<ProjectChangeItem[]>([]);
+  const [loadedScope, setLoadedScope] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
+  const scope = `${projectId}:${kind}`;
+  const changes = loadedScope === scope ? rawChanges : [];
 
   useEffect(() => {
     let cancelled = false;
@@ -126,12 +138,12 @@ export function TodayWhatChanged({
       .then((res) => {
         if (!cancelled) {
           setChanges(res.changes ?? []);
+          setLoadedScope(scope);
           setError('');
         }
       })
       .catch((e) => {
         if (!cancelled) {
-          setChanges([]);
           setError((e as Error).message);
         }
       })
@@ -141,7 +153,7 @@ export function TodayWhatChanged({
     return () => {
       cancelled = true;
     };
-  }, [projectId, kind, refreshKey]);
+  }, [projectId, kind, refreshKey, retryKey, scope]);
 
   return (
     <TodayWhatChangedView
@@ -150,6 +162,10 @@ export function TodayWhatChanged({
       changes={changes}
       loading={loading}
       error={error}
+      onRetry={() => {
+        setError('');
+        setRetryKey((n) => n + 1);
+      }}
     />
   );
 }

@@ -16,7 +16,7 @@ import type { Lead } from '../shared/types';
 import { callOutcomeLabels } from '../shared/calls';
 import type { LeadSection, LeadTab } from './navigation';
 import { date, label } from './api';
-import { Alert } from './ui';
+import { ListLoadError, Spinner } from './ui';
 import { LeadComments, crmEvents } from './LeadComments';
 import { ActivityLog, type LogEvent } from './LeadInsight';
 import {
@@ -58,7 +58,7 @@ export function CompanyActivity({
   onCrmSaved: (crm: LeadCrm) => void;
 }) {
   const commentsRef = useRef<HTMLElement | null>(null);
-  const { profile, error } = useResearchProfile(base, lead, null, refreshKey);
+  const { profile, loading, error, reload } = useResearchProfile(base, lead, null, refreshKey);
   const history = profile?.history || [];
   const researchRuns = profile?.runs || [];
 
@@ -237,7 +237,7 @@ export function CompanyActivity({
 
   return (
     <div className="company-activity">
-      {error && <Alert>{error}</Alert>}
+      {error && <ListLoadError what="research activity" error={error} onRetry={reload} />}
 
       <section
         id="lead-section-comments"
@@ -255,6 +255,8 @@ export function CompanyActivity({
         </div>
         {events.length ? (
           <ActivityLog events={events} />
+        ) : error ? null : !profile && loading ? (
+          <Spinner text="Loading activity…" />
         ) : (
           <p className="muted">
             New company added. Research, emails, calls and comments will appear here as you work.

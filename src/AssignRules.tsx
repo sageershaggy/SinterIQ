@@ -23,7 +23,7 @@ import { CompanyFilterBuilder } from './CompanyFilterBuilder';
 import { describeCompanyFilter, useLeadFacetOptions } from './companyFilterLabels';
 import { DailyShare } from './DailyShare';
 import { useViewAs } from './ViewAs';
-import { ActionWithTip, Alert, DataTable, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, ListLoadError, PageHeader, Spinner } from './ui';
 import './AssignRules.css';
 import './WorkspaceLists.css';
 
@@ -148,7 +148,7 @@ export function AssignRules({
   const { readOnly: viewAsReadOnly, readOnlyTip } = useViewAs();
   const readOnly = readOnlyProp || viewAsReadOnly;
   const lockTip = viewAsReadOnly ? readOnlyTip : 'This project is archived. Restore it first.';
-  const [rules, setRules] = useState<AssignRule[]>([]);
+  const [rawRules, setRules] = useState<AssignRule[]>([]);
   const [assignees, setAssignees] = useState<Assignee[]>([]);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
@@ -169,10 +169,14 @@ export function AssignRules({
   const [preview, setPreview] = useState<AssignRulePreview | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const loaded = loadedProject === projectId;
+  const rules = loaded ? rawRules : [];
+  const [loadError, setLoadError] = useState('');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       const [rulesRes, assigneesRes, campaignsRes, brandsRes, listsRes, leadsRes] =
         await Promise.all([
@@ -189,8 +193,9 @@ export function AssignRules({
       setBrands(brandsRes.filter((b) => !b.archived_at));
       setLists(listsRes);
       setSampleLeads(leadsRes.leads.map((l) => ({ id: l.id, name: l.name })));
+      setLoadedProject(projectId);
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -421,6 +426,13 @@ export function AssignRules({
       />
 
       {error && <Alert>{error}</Alert>}
+      {loadError && loaded && (
+        <ListLoadError
+          what="assignment rules"
+          error={loadError}
+          onRetry={() => void loadAll()}
+        />
+      )}
       {notice && (
         <div className="c3-notice" role="status">
           <Check size={16} />
@@ -429,15 +441,23 @@ export function AssignRules({
       )}
 
       <DailyShare key={projectId} projectId={projectId} readOnly={readOnly} />
-      {loading ? (
+      {loading && !loaded ? (
         <Spinner text="Loading assignment rules…" />
+      ) : loadError && !loaded ? (
+        <ListLoadError
+          what="assignment rules"
+          error={loadError}
+          onRetry={() => void loadAll()}
+        />
       ) : (
         <>
           <div className="c3-panel">
             {rules.length === 0 ? (
-              <div className="c3-empty">
-                <p>No rules for incoming companies yet.</p>
-              </div>
+              loadError ? null : (
+                <div className="c3-empty">
+                  <p>No rules for incoming companies yet.</p>
+                </div>
+              )
             ) : (
               <DataTable
                 label="Assignment rules"

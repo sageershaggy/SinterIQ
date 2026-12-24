@@ -4,7 +4,7 @@ import type { VideoPrefill } from '../../shared/video';
 import { datedCallOutcomes } from '../../shared/calls';
 import { textToHtml } from '../../shared/email-html';
 import { ActionWithTip, Alert, Modal } from '../ui';
-import { api, ApiError, json } from '../api';
+import { AMBIGUOUS_WRITE_MESSAGE, api, ApiError, json } from '../api';
 import { isActionExpiry } from './actionExpiry';
 const EmailComposer = lazy(async () => ({
   default: (await import('../EmailComposer')).EmailComposer,
@@ -81,7 +81,7 @@ export function ChangeCard({ action, base, onChanged, onUpdate }: Props) {
       if (
         verb === 'confirm' &&
         e instanceof ApiError &&
-        [409, 502, 403, 429].includes(e.status) &&
+        ([409, 502, 403, 429].includes(e.status) || e.message === AMBIGUOUS_WRITE_MESSAGE) &&
         onUpdate
       ) {
         try {

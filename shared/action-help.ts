@@ -550,6 +550,9 @@ export const actionHelp = {
   'settings.video_restore': 'Use these rules again as a new version.',
   'settings.video_reset': 'Clear the rules at this level and use the inherited rules.',
 
+  // List loading recovery
+  'list.retry': 'Try loading this list again.',
+
   // Chrome extension capture
   'extension.save_signal': 'Save this captured post into the selected project’s Signals list.',
   'extension.save_dna': 'Attach this captured company page as a stored Company DNA source.',

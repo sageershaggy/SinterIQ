@@ -55,14 +55,17 @@ export function watchLibraryJob(
             project_id: target.project,
             job: await api<LibraryJob>(
               `/projects/${target.project}/lead-library/jobs/${target.id}`,
-              { signal },
+              { signal, retry: false },
             ),
           }
-        : await api<ActiveJob | null>('/lead-library/jobs/active', { signal });
+        : await api<ActiveJob | null>('/lead-library/jobs/active', { signal, retry: false });
     } catch (err) {
       if (signal.aborted) return;
       const transient =
-        !(err instanceof ApiError) || err.status >= 500 || [408, 429].includes(err.status);
+        !(err instanceof ApiError) ||
+        err.status >= 500 ||
+        err.status < 400 ||
+        [408, 429].includes(err.status);
       if (transient) {
         report('Could not check Lead Library progress. Retrying…');
         timer = setTimeout(tick, Math.min(30000, LIBRARY_POLL_MS * 2 ** ++failures));

@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { BookOpen } from 'lucide-react';
 import type { LibraryAnswer } from '../server/assistant/answers';
 import { api, json } from './api';
-import { ActionWithTip, Alert, Badge, DataTable, Modal, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, ListLoadError, Modal, PageHeader, Spinner } from './ui';
 import './ApprovedAnswers.css';
 
 type Brand = { id: number; name: string };
@@ -14,15 +14,22 @@ export default function ApprovedAnswers({
   canEdit: boolean;
 }) {
   const path = '/projects/' + projectId + '/approved-answers';
-  const [rows, setRows] = useState<LibraryAnswer[]>([]);
+  const [rawRows, setRows] = useState<LibraryAnswer[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [edit, setEdit] = useState<LibraryAnswer | 'new' | null>(null);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
+  const [loadedPath, setLoadedPath] = useState('');
+  const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(true);
+  const loaded = loadedPath === path;
+  const rows = loaded ? rawRows : [];
   useEffect(() => {
     const c = new AbortController();
+    setBusy(true);
+    setLoadError('');
     Promise.all([
       api<LibraryAnswer[]>(path, { signal: c.signal }),
       canEdit ? api<Brand[]>('/brands', { signal: c.signal }) : Promise.resolve([]),
@@ -31,16 +38,18 @@ export default function ApprovedAnswers({
         if (!c.signal.aborted) {
           setRows(items);
           setBrands(list);
+          setLoadedPath(path);
+          setLoadError('');
         }
       })
       .catch((e) => {
-        if (!c.signal.aborted) setError(e.message);
+        if (!c.signal.aborted) setLoadError(e.message);
       })
       .finally(() => {
         if (!c.signal.aborted) setBusy(false);
       });
     return () => c.abort();
-  }, [path, canEdit]);
+  }, [path, canEdit, retry]);
   const row = edit === 'new' ? null : edit;
   const archivedBrand =
     row?.brand_archived_at && !brands.some((b) => b.id === row.brand_id)
@@ -92,7 +101,7 @@ export default function ApprovedAnswers({
         icon={<BookOpen size={20} />}
         object="Project library"
         title="Approved answers"
-        meta={shown.length + ' of ' + rows.length + ' · Newest first'}
+        meta={loaded && !(loadError && !rows.length) ? shown.length + ' of ' + rows.length + ' · Newest first' : undefined}
         helpId="answers"
         helpRole={canEdit ? 'admin' : undefined}
         actions={
@@ -131,9 +140,19 @@ export default function ApprovedAnswers({
         </select>
       </div>
       {!edit && error && <Alert>{error}</Alert>}
-      {busy && !edit ? (
+      {loadError && (
+        <ListLoadError
+          what="approved answers"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetry((n) => n + 1);
+          }}
+        />
+      )}
+      {busy && !loaded && !edit ? (
         <Spinner />
-      ) : (
+      ) : !loaded || (loadError && !shown.length) ? null : (
         <DataTable
           label="Answer library"
           head={

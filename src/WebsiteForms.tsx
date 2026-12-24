@@ -3,7 +3,7 @@ import { Check, Code2, Copy, Edit3, Globe, Plus, RefreshCw, Trash2 } from 'lucid
 import { campaignStatusLabels, type Campaign, type CampaignStatus } from '../shared/campaigns';
 import type { WebsiteForm, WebsiteFormSnippet } from '../shared/website-forms';
 import { api, date, json } from './api';
-import { ActionWithTip, Alert, DataTable, Menu, MenuItem, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, DataTable, ListLoadError, Menu, MenuItem, PageHeader, Spinner } from './ui';
 import './WebsiteForms.css';
 import './WorkspaceLists.css';
 
@@ -39,10 +39,15 @@ export function WebsiteForms({
   projectId: number;
   readOnly?: boolean;
 }) {
-  const [forms, setForms] = useState<WebsiteForm[]>([]);
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [rawForms, setForms] = useState<WebsiteForm[]>([]);
+  const [rawCampaigns, setCampaigns] = useState<Campaign[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const loaded = loadedProject === projectId;
+  const forms = loaded ? rawForms : [];
+  const campaigns = loaded ? rawCampaigns : [];
+  const [loadError, setLoadError] = useState('');
   const [notice, setNotice] = useState('');
 
   const [draft, setDraft] = useState<FormDraft | null>(null);
@@ -54,7 +59,7 @@ export function WebsiteForms({
 
   const loadAll = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       const [formsRes, campRes] = await Promise.all([
         api<{ forms: WebsiteForm[] }>(`/projects/${projectId}/website-forms`),
@@ -62,8 +67,9 @@ export function WebsiteForms({
       ]);
       setForms(formsRes.forms);
       setCampaigns(campRes.campaigns);
+      setLoadedProject(projectId);
     } catch (e) {
-      setError((e as Error).message);
+      setLoadError((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -206,6 +212,9 @@ export function WebsiteForms({
       />
 
       {error && <Alert>{error}</Alert>}
+      {loadError && loaded && (
+        <ListLoadError what="website forms" error={loadError} onRetry={() => void loadAll()} />
+      )}
       {notice && (
         <div className="wf-notice" role="status">
           <Check size={16} />
@@ -213,8 +222,10 @@ export function WebsiteForms({
         </div>
       )}
 
-      {loading ? (
+      {loading && !loaded ? (
         <Spinner text="Loading website forms…" />
+      ) : loadError && !loaded ? (
+        <ListLoadError what="website forms" error={loadError} onRetry={() => void loadAll()} />
       ) : (
         <>
           {campaigns.length === 0 && (

@@ -236,7 +236,7 @@ export async function pollSavedTurn<T extends { thread_id: string; message: unkn
 
   while (!signal.aborted) {
     try {
-      const data = await api<{ pending?: boolean } & Partial<T>>(path, { signal });
+      const data = await api<{ pending?: boolean } & Partial<T>>(path, { signal, retry: false });
       if (signal.aborted) return { status: 'aborted' };
       if (!data.pending && data.thread_id && data.message) {
         return { status: 'found', data: data as T };
@@ -250,7 +250,7 @@ export async function pollSavedTurn<T extends { thread_id: string; message: unkn
             : 'This question has no saved answer. Ask again.';
           return { status: 'missing', error: message };
         }
-        if (error.status < 500) {
+        if (error.status >= 400 && error.status < 500) {
           return { status: 'error', error: error.message };
         }
         // Transient gateway/server error while reconnecting: retry until deadline.

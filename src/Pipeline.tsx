@@ -34,6 +34,7 @@ import {
   DataTable,
   EmptyState,
   Kanban,
+  ListLoadError,
   Menu,
   PageHeader,
   PageHelp,
@@ -140,6 +141,7 @@ export default function Pipeline({
   };
   const [leads, setLeads] = useState<Lead[]>([]);
   const [total, setTotal] = useState(0);
+  const [loadedTableScope, setLoadedTableScope] = useState<string | null>(null);
 
   const [loadingLeads, setLoadingLeads] = useState(true);
   const [error, setError] = useState('');
@@ -174,18 +176,23 @@ export default function Pipeline({
     '/pipeline-board?' +
     new URLSearchParams([['details', '1'], ...facetParams(filters)]);
   const [columns, setColumns] = useState<BoardColumn[] | null>(null);
+  const [loadedBoardUrl, setLoadedBoardUrl] = useState<string | null>(null);
+  const shownColumns = loadedBoardUrl !== null && loadedBoardUrl !== boardUrl ? null : columns;
   const [boardError, setBoardError] = useState('');
+  const [retryBoard, setRetryBoard] = useState(0);
+  const [tableLoadError, setTableLoadError] = useState('');
+  const [retryTable, setRetryTable] = useState(0);
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     const request = new AbortController();
     controller.current = request;
     setBoardError('');
-    setColumns(null);
     api<{ columns: BoardColumn[]; today: string }>(boardUrl, { signal: request.signal })
       .then((result) => {
         if (request.signal.aborted) return;
         setToday(result.today);
         setColumns(result.columns);
+        setLoadedBoardUrl(boardUrl);
         setSelectedStage((current) =>
           result.columns.some((c) => c.stage === current) ? current : null,
         );
@@ -194,11 +201,11 @@ export default function Pipeline({
         if (!request.signal.aborted) setBoardError(err.message);
       });
     return () => request.abort();
-  }, [boardUrl, refresh]);
+  }, [boardUrl, refresh, retryBoard]);
 
   const visibleStages = useMemo(
-    () => PIPELINE_STAGES.filter((stage) => columns?.some((c) => c.stage === stage)),
-    [columns],
+    () => PIPELINE_STAGES.filter((stage) => shownColumns?.some((c) => c.stage === stage)),
+    [shownColumns],
   );
   const allStages = visibleStages.length === stages.length ? [] : visibleStages;
   async function loadMore(column: BoardColumn) {
@@ -223,11 +230,18 @@ export default function Pipeline({
     );
   }
 
+  const tableScope = `${boardUrl}|${selectedStage ?? ''}|${page}`;
+  const staleTableScope = loadedTableScope !== null && loadedTableScope !== tableScope;
+  const sameTableScope =
+    loadedTableScope === tableScope || (!staleTableScope && !loadingLeads && leads.length > 0);
+  const shownLeads = staleTableScope ? [] : leads;
+  const shownTotal = staleTableScope ? 0 : total;
+
   useEffect(() => {
-    if (mode !== 'table' || !columns) return;
+    if (mode !== 'table' || !shownColumns) return;
     let cancelled = false;
     setLoadingLeads(true);
-    setLeads([]);
+    setTableLoadError('');
     setError('');
     const params = new URLSearchParams([
       ['page', String(page)],
@@ -248,11 +262,13 @@ export default function Pipeline({
           setTotal(res.total);
           setPages(res.pages);
           setPage(res.page);
+          setLoadedTableScope(`${boardUrl}|${selectedStage ?? ''}|${res.page}`);
+          setTableLoadError('');
           setError('');
         }
       })
       .catch((err) => {
-        if (!cancelled) setError((err as Error).message);
+        if (!cancelled) setTableLoadError((err as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoadingLeads(false);
@@ -260,9 +276,9 @@ export default function Pipeline({
     return () => {
       cancelled = true;
     };
-  }, [project.id, selectedStage, filters, refresh, mode, page, columns]);
+  }, [project.id, selectedStage, filters, refresh, mode, page, shownColumns, retryTable]);
 
-  const activeTotal = columns?.reduce(
+  const activeTotal = shownColumns?.reduce(
     (sum, c) => sum + (mode === 'table' ? (c.companies ?? c.count) : c.count),
     0,
   );
@@ -332,7 +348,6 @@ export default function Pipeline({
   const boardAlerts = (
     <>
       {moveError && <Alert>{moveError}</Alert>}
-      {boardError && <Alert>{boardError}</Alert>}
       {facetError && <Alert>{facetError}</Alert>}
     </>
   );
@@ -519,12 +534,22 @@ export default function Pipeline({
                 trigger={trigger}
               >
                 {boardAlerts}
-                {boardError ? null : !columns ? (
-                  <Spinner text="Loading stages…" />
-                ) : (
+                {boardError && (
+                  <ListLoadError
+                    what="pipeline"
+                    error={boardError}
+                    onRetry={() => {
+                      setBoardError('');
+                      setRetryBoard((n) => n + 1);
+                    }}
+                  />
+                )}
+                {!shownColumns ? (
+                  !boardError && <Spinner text="Loading stages…" />
+                ) : !(boardError && visibleStages.length === 0) ? (
                   <Kanban
                     columns={visibleStages.map((stage) => {
-                      const column = columns.find((c) => c.stage === stage)!;
+                      const column = shownColumns.find((c) => c.stage === stage)!;
                       return {
                         id: stage,
                         label: stageLabels[stage],
@@ -580,7 +605,7 @@ export default function Pipeline({
                       };
                     })}
                   />
-                )}
+                ) : null}
               </PipelineBoard>
             ),
           },
@@ -591,9 +616,19 @@ export default function Pipeline({
             content: (
               <>
                 <PageHelp id="pipeline:table" role={user.role} compact />
-                {boardError ? null : !columns ? (
-                  <Spinner text="Loading stages…" />
-                ) : (
+                {boardError && (
+                  <ListLoadError
+                    what="pipeline"
+                    error={boardError}
+                    onRetry={() => {
+                      setBoardError('');
+                      setRetryBoard((n) => n + 1);
+                    }}
+                  />
+                )}
+                {!shownColumns ? (
+                  !boardError && <Spinner text="Loading stages…" />
+                ) : !(boardError && visibleStages.length === 0) ? (
                   <>
                     <section className="panel pipeline-stages-panel" aria-label="Pipeline stages">
                       <div className="pipeline-stages-head">
@@ -620,7 +655,7 @@ export default function Pipeline({
                         aria-label="Filter by stage"
                       >
                         {visibleStages.map((stage) => {
-                          const column = columns.find((c) => c.stage === stage)!;
+                          const column = shownColumns.find((c) => c.stage === stage)!;
                           const count = column.companies ?? column.count;
                           const active = selectedStage === stage;
                           return (
@@ -655,10 +690,12 @@ export default function Pipeline({
                               ? `${stageLabels[selectedStage]} companies`
                               : 'All pipeline companies'}
                           </h2>
-                          <p className="muted">
-                            Showing {leads.length} of {total}{' '}
-                            {total === 1 ? 'company' : 'companies'}
-                          </p>
+                          {sameTableScope && !(tableLoadError && shownLeads.length === 0) && (
+                            <p className="muted">
+                              Showing {shownLeads.length} of {shownTotal}{' '}
+                              {shownTotal === 1 ? 'company' : 'companies'}
+                            </p>
+                          )}
                         </div>
                         <a className="text-button" href={drilldownHref}>
                           Filter in Companies
@@ -666,11 +703,30 @@ export default function Pipeline({
                         </a>
                       </div>
 
-                      {loadingLeads ? (
+                      {tableLoadError && shownLeads.length > 0 && (
+                        <ListLoadError
+                          what="companies"
+                          error={tableLoadError}
+                          onRetry={() => {
+                            setTableLoadError('');
+                            setRetryTable((n) => n + 1);
+                          }}
+                        />
+                      )}
+                      {loadingLeads && !sameTableScope ? (
                         <div className="pipeline-list-state">
                           <Spinner text="Loading companies…" />
                         </div>
-                      ) : leads.length === 0 ? (
+                      ) : tableLoadError && shownLeads.length === 0 ? (
+                        <ListLoadError
+                          what="companies"
+                          error={tableLoadError}
+                          onRetry={() => {
+                            setTableLoadError('');
+                            setRetryTable((n) => n + 1);
+                          }}
+                        />
+                      ) : shownLeads.length === 0 ? (
                         <EmptyState icon={<Columns3 />} title="No companies in this view">
                           {selectedStage || assignee
                             ? 'Try another stage or owner filter.'
@@ -691,7 +747,7 @@ export default function Pipeline({
                               </>
                             }
                           >
-                            {leads.map((lead) => (
+                            {shownLeads.map((lead) => (
                               <tr key={lead.id}>
                                 <td>
                                   <a
@@ -751,7 +807,7 @@ export default function Pipeline({
                       )}
                     </section>
                   </>
-                )}
+                ) : null}
               </>
             ),
           },

@@ -51,12 +51,16 @@ export const noOptions: LeadFacetOptions = {
 
 /** Values for the Industry, Location, Assigned-to and Service fit facets. Refetched on reload. */
 export function useLeadFacetOptions(base: string, version: number) {
-  const [options, setOptions] = useState<LeadFacetOptions>(noOptions);
+  const [rawOptions, setOptions] = useState<LeadFacetOptions>(noOptions);
+  const [loadedBase, setLoadedBase] = useState('');
   useEffect(() => {
     let cancelled = false;
     api<LeadFacetOptions>(base + '/lead-facets')
       .then((data) => {
-        if (!cancelled) setOptions(data);
+        if (!cancelled) {
+          setOptions(data);
+          setLoadedBase(base);
+        }
       })
       // The bar still works without them: the fixed facets need no options.
       .catch(() => undefined);
@@ -64,7 +68,7 @@ export function useLeadFacetOptions(base: string, version: number) {
       cancelled = true;
     };
   }, [base, version]);
-  return options;
+  return loadedBase === base ? rawOptions : noOptions;
 }
 
 export type Option = { value: string; label: string; hint?: string; count?: number };

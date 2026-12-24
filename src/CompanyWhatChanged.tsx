@@ -11,7 +11,7 @@ import type { Lead, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json, safeHref } from './api';
 import { formatDnaDate } from './CompanyDna';
-import { ActionWithTip, Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, ListLoadError, Spinner } from './ui';
 
 const HOUR_MS = 3_600_000;
 export const MAX_PROFILE_CHANGE_NOTES = 4;
@@ -187,6 +187,8 @@ export interface CompanyWhatChangedViewProps {
   started?: boolean;
   qualifying?: boolean;
   error?: string;
+  loadError?: string;
+  onRetryLoad?: () => void;
   capOrServerReason?: string;
   fallbackFacts?: DnaFact[];
   nowMs?: number;
@@ -215,6 +217,8 @@ export function CompanyWhatChangedView({
   started = false,
   qualifying = false,
   error = '',
+  loadError = '',
+  onRetryLoad,
   capOrServerReason = '',
   fallbackFacts = [],
   nowMs,
@@ -294,6 +298,9 @@ export function CompanyWhatChangedView({
         )}
       </header>
 
+      {loadError && (
+        <ListLoadError what="changes" error={loadError} onRetry={onRetryLoad} />
+      )}
       {error && <Alert>{error}</Alert>}
 
       {showRequalify && (
@@ -421,7 +428,7 @@ export function CompanyWhatChangedView({
             );
           })}
         </ul>
-      ) : (
+      ) : loadError ? null : (
         <p className="muted company-profile-empty">No recent changes recorded.</p>
       )}
 
@@ -460,12 +467,16 @@ export function CompanyWhatChanged({
   onRequalify?: () => void;
   notify: (text: string) => void;
 }) {
-  const [data, setData] = useState<LeadDnaChangesResponse | null>(null);
+  const [rawData, setData] = useState<LeadDnaChangesResponse | null>(null);
+  const [loadedBase, setLoadedBase] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [started, setStarted] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
   const [serverBlockReason, setServerBlockReason] = useState('');
+  const data = loadedBase === base ? rawData : null;
 
   useEffect(() => {
     setStarted(false);
@@ -480,13 +491,13 @@ export function CompanyWhatChanged({
       .then((res) => {
         if (!cancelled) {
           setData(res);
-          setError('');
+          setLoadedBase(base);
+          setLoadError('');
         }
       })
       .catch((e) => {
         if (!cancelled) {
-          setData(null);
-          setError((e as Error).message);
+          setLoadError((e as Error).message);
         }
       })
       .finally(() => {
@@ -495,7 +506,7 @@ export function CompanyWhatChanged({
     return () => {
       cancelled = true;
     };
-  }, [base, lead.revision, lead.updated_at, lead.latest_run_id, refreshKey]);
+  }, [base, lead.revision, lead.updated_at, lead.latest_run_id, refreshKey, retryKey]);
 
   async function handleRefresh() {
     if (readOnly || !canManualRefresh(user) || refreshing) return;
@@ -535,6 +546,28 @@ export function CompanyWhatChanged({
     );
   }
 
+  if (!data && loadError) {
+    return (
+      <article
+        className="company-profile-dna-card what-changed-card"
+        data-dna-section="what_changed"
+        aria-label="What changed"
+      >
+        <header className="company-profile-dna-head">
+          <h3>What changed</h3>
+        </header>
+        <ListLoadError
+          what="changes"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      </article>
+    );
+  }
+
   const effectiveData: LeadDnaChangesResponse = data ?? {
     changes: [],
     last_refreshed_at: null,
@@ -555,6 +588,11 @@ export function CompanyWhatChanged({
       started={started}
       qualifying={qualifying}
       error={error}
+      loadError={loadError}
+      onRetryLoad={() => {
+        setLoadError('');
+        setRetryKey((n) => n + 1);
+      }}
       capOrServerReason={serverBlockReason}
       fallbackFacts={fallbackFacts}
       onRefresh={() => void handleRefresh()}

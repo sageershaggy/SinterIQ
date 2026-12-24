@@ -169,7 +169,7 @@ export function bulkRequests(ui: {
       pending.delete(path);
       return result;
     } catch (error) {
-      if (error instanceof ApiError && error.status < 500) pending.delete(path);
+      if (error instanceof ApiError && error.status >= 400 && error.status < 500) pending.delete(path);
       throw error;
     }
   }

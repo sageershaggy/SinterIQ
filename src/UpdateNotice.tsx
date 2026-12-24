@@ -18,16 +18,23 @@ export function UpdateNotice({ loaded }: { loaded?: BuildInfo }) {
   useEffect(() => {
     if (!loaded || outdated) return;
     let cancelled = false;
+    let inFlight = false;
+    let controller: AbortController | null = null;
     let last = Date.now();
     const check = () => {
-      if (document.hidden) return;
+      if (document.hidden || inFlight || cancelled) return;
+      inFlight = true;
       last = Date.now();
-      fetch('/api/health')
+      controller = new AbortController();
+      fetch('/api/health', { signal: controller.signal })
         .then((response) => response.json())
         .then((health: { build?: BuildInfo }) => {
           if (!cancelled && isOtherBuild(loaded, health.build)) setOutdated(true);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     };
     const shown = () => {
       if (Date.now() - last >= CHECK_MS) check();
@@ -36,6 +43,7 @@ export function UpdateNotice({ loaded }: { loaded?: BuildInfo }) {
     document.addEventListener('visibilitychange', shown);
     return () => {
       cancelled = true;
+      controller?.abort();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', shown);
     };

@@ -6,7 +6,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowRight, Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import { api, json } from './api';
-import { ActionWithTip, Alert, Badge, EmptyState, FormField, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, EmptyState, FormField, ListLoadError, Spinner } from './ui';
 import './EmailTab.css';
 import './WorkspaceLists.css';
 
@@ -214,25 +214,31 @@ export function IncomingReplies({
   onGiveToSales?: (message: IncomingMessage) => void;
   highlightMessageId?: number | null;
 }) {
-  const [messages, setMessages] = useState<IncomingMessage[]>([]),
+  const [rawMessages, setMessages] = useState<IncomingMessage[]>([]),
     [error, setError] = useState('');
   const [loading, setLoading] = useState(true),
     [refresh, setRefresh] = useState(0);
+  const [loadedBase, setLoadedBase] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [more, setMore] = useState(false);
   const [analyzingId, setAnalyzingId] = useState<number | null>(null);
+  const loaded = loadedBase === base;
+  const messages = loaded ? rawMessages : [];
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     api<IncomingMessage[]>(base + '/incoming')
       .then((items) => {
         if (!cancelled) {
           setMessages(items);
           setMore(items.length === 30);
-          setError('');
+          setLoadedBase(base);
+          setLoadError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (!cancelled) setLoadError(e.message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -267,7 +273,7 @@ export function IncomingReplies({
   return (
     <section className="incoming-replies">
       <div className="section-title">
-        <h3>Incoming replies {!loading && <Badge>{messages.length}</Badge>}</h3>
+        <h3>Incoming replies {!loading && loaded && <Badge>{messages.length}</Badge>}</h3>
         <ActionWithTip id="inbox.refresh">
           <button className="button secondary small" onClick={() => setRefresh((n) => n + 1)}>
             <RefreshCw size={14} /> Refresh replies
@@ -275,8 +281,29 @@ export function IncomingReplies({
         </ActionWithTip>
       </div>
       {error && <Alert>{error}</Alert>}
-      {loading ? (
+      {loadError && messages.length > 0 && (
+        <ListLoadError
+          what="incoming replies"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setLoading(true);
+            setRefresh((n) => n + 1);
+          }}
+        />
+      )}
+      {loading && !loaded ? (
         <Spinner text="Loading replies…" />
+      ) : loadError && !messages.length ? (
+        <ListLoadError
+          what="incoming replies"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setLoading(true);
+            setRefresh((n) => n + 1);
+          }}
+        />
       ) : (
         !messages.length && (
           <EmptyState title="No linked incoming messages yet.">

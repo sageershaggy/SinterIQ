@@ -24,7 +24,9 @@ export function CheckTheseCompanies({
   projectId: number;
   refresh: number;
 }) {
-  const [data, setData] = useState<CheckQueueResponse | null>(null);
+  const [rawData, setData] = useState<CheckQueueResponse | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const data = loadedProject === projectId ? rawData : null;
   const [workingHours, setWorkingHours] = useState<WorkingHours | undefined>(undefined);
   const [error, setError] = useState('');
 
@@ -40,6 +42,7 @@ export function CheckTheseCompanies({
       .then(([res, hours]) => {
         if (!cancelled) {
           setData(res);
+          setLoadedProject(projectId);
           setWorkingHours(hours);
         }
       })

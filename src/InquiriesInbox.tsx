@@ -1,5 +1,5 @@
 import { TipButton } from './ui/InfoTip';
-import { ActionWithTip, Alert, Badge, DataTable, EmptyState, PageHeader, PageHelp, Spinner, Tabs } from './ui';
+import { ActionWithTip, Alert, Badge, DataTable, EmptyState, ListLoadError, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, AlertTriangle, Inbox, RotateCcw } from 'lucide-react';
 import { pageHelp } from '../shared/page-help';
@@ -30,21 +30,25 @@ export function InquiriesInbox({
   onOpenLead,
 }: InquiriesInboxProps) {
   const isManager = user.role === 'admin';
-  const [data, setData] = useState<InquiriesInboxResponse | null>(null);
+  const [rawData, setData] = useState<InquiriesInboxResponse | null>(null);
+  const [loadedProject, setLoadedProject] = useState<number | null>(null);
+  const data = loadedProject === projectId ? rawData : null;
   const [activeGroup, setActiveGroup] = useState<InquiryGroupKey>('overdue');
   const [loading, setLoading] = useState(true);
   const [escalating, setEscalating] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
-    setError('');
+    setLoadError('');
     try {
       const res = await api<InquiriesInboxResponse>(`/projects/${projectId}/inquiries`);
       setData(res);
+      setLoadedProject(projectId);
     } catch (err) {
-      setError((err as Error).message);
+      setLoadError((err as Error).message);
     } finally {
       setLoading(false);
     }
@@ -113,6 +117,9 @@ export function InquiriesInbox({
       />
 
       {error && <Alert>{error}</Alert>}
+      {loadError && data && (
+        <ListLoadError what="inquiries" error={loadError} onRetry={() => void load()} />
+      )}
       {notice && (
         <div className="ii-alert ii-alert--ok" role="status">
           {notice}
@@ -125,7 +132,9 @@ export function InquiriesInbox({
         onChange={(id) => setActiveGroup(id as InquiryGroupKey)}
         tabs={inquiryGroupKeys.map((key) => ({
           id: key,
-          label: inquiryGroupLabels[key] + ' (' + (data?.counts[key] ?? 0) + ')',
+          label: data
+            ? inquiryGroupLabels[key] + ' (' + data.counts[key] + ')'
+            : inquiryGroupLabels[key],
           hint: pageHelp[`inquiries:${key}`].short,
           content:
             key !== activeGroup ? null : (
@@ -133,6 +142,8 @@ export function InquiriesInbox({
                 <PageHelp id={`inquiries:${key}`} role={user.role} compact />
                 {loading && !data ? (
                   <Spinner text="Loading inquiries..." />
+                ) : loadError && !data ? (
+                  <ListLoadError what="inquiries" error={loadError} onRetry={() => void load()} />
                 ) : items.length === 0 ? (
                   <EmptyState
                     icon={<Inbox size={20} />}
