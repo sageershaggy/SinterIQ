@@ -104,6 +104,7 @@ import { installEmailReports } from './email-reports';
 import { installEmailFiles } from './email-files';
 import { installArchive } from './archive';
 import { applyFoundConflicts, installDetailConflicts } from './detail-conflicts';
+import { keepsMainContact, saveNamedPerson, saveSiteCompanyEmail } from './contact-owner';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { installProjectDeletion } from './project-delete';
 import { installPublicVideos } from './intro-video-share';
@@ -3338,6 +3339,21 @@ export function createApp(options: {
         );
         // A run that found no contact must not erase one that is already on the record: the
         // panel invites a re-run straight after research, and that would undo it.
+        // Nor may the name it found land on somebody else's email or phone: that person is listed
+        // as another contact instead.
+        const named = qualified.outreach;
+        const keepContact = keepsMainContact(currentLead, named.contact_name);
+        if (keepContact)
+          saveNamedPerson(db, {
+            projectId: project.id,
+            leadId: lead.id,
+            name: named.contact_name,
+            role: named.contact_role,
+            url: evidence.find((item) => named.contact_source_ids.includes(item.id) && item.url)?.url ?? '',
+          });
+        const newName = keepContact ? '' : named.contact_name;
+        const newRole = keepContact ? '' : named.contact_role;
+        saveSiteCompanyEmail(db, project.id, lead.id, website);
         // service_fit is the list's copy of this run's GOOD and POSSIBLE services, replaced with
         // the status and score so the two never describe different runs.
         db.prepare(
@@ -3358,10 +3374,10 @@ export function createApp(options: {
           JSON.stringify(leadServiceFit(qualified.service_fit)),
           qualified.decision === 'NOT_A_TARGET' && qualified.score === 0 &&
             competitorOnly(qualified, evidence) ? id : null,
-          qualified.outreach.contact_name,
-          qualified.outreach.contact_name,
-          qualified.outreach.contact_role,
-          qualified.outreach.contact_role,
+          newName,
+          newName,
+          newRole,
+          newRole,
           now(),
           lead.id,
           project.id,
