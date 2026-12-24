@@ -240,7 +240,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       return [200, { state: status.auth === 'signed_in' ? 'signed_in' : 'failed' }];
     }
     if (action === 'code') {
-      if (await login!.finish(body.code, body.attempt)) await refresh();
+      // Being signed in already says nothing about this code.
+      if (!(await login!.finish(body.code, body.attempt, refresh))) return [400, { error: 'bad_code' }];
       return status.auth === 'signed_in' ? [200, { signed_in: true }] : [400, { error: 'bad_code' }];
     }
     // Work may be running on the present sign-in. Another account means another worker.

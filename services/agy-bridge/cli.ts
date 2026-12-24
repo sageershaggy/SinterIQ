@@ -6,19 +6,21 @@ export const runTimeout = 180_000;
 export function killGroup(
   child: ChildProcess,
   options: { env: NodeJS.ProcessEnv; uid?: number; gid?: number },
+  signal: 'SIGKILL' | 'SIGTERM' = 'SIGKILL',
+  group = child.pid,
 ) {
-  if (!child.pid) return;
+  if (!group) return;
   try {
-    process.kill(-child.pid, 'SIGKILL');
+    process.kill(-group, signal);
   } catch (error) {
     // With CAP_KILL dropped, only the CLI user can signal its own process group.
     if ((error as NodeJS.ErrnoException).code === 'EPERM' && options.uid) {
       spawnSync(
         process.execPath,
-        ['-e', "process.kill(-Number(process.argv[1]), 'SIGKILL')", String(child.pid)],
+        ['-e', 'process.kill(-Number(process.argv[1]), process.argv[2])', String(group), signal],
         { ...options, stdio: 'ignore', timeout: 5000 },
       );
-    } else if (process.platform === 'win32') child.kill('SIGKILL');
+    } else if (process.platform === 'win32' && group === child.pid) child.kill(signal);
   }
 }
 

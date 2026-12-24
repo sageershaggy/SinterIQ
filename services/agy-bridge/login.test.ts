@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { setTimeout as pause } from 'node:timers/promises';
 import { join, resolve } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import request from 'supertest';
-import { pageLogin, readSignIn } from './login.ts';
+import { loginLane, pageLogin, readSignIn, type LoginCommand } from './login.ts';
 import { createBridge } from './server.ts';
 
 const prod = 'a'.repeat(64), sb = 'b'.repeat(64);
@@ -125,4 +126,89 @@ test('agy also takes the address of the page the person landed on', async (t) =>
   const { post } = await setup(t, 'agy', agyCli().replace(secret, page));
   const { attempt } = (await post('/imt/login').expect(200)).body;
   await post('/imt/login/code', { code: page, attempt }).expect(200);
+});
+
+/** Only the sign-in lane. Each CLI notes that it started, and whether an earlier one was still alive. */
+async function lane(t: TestContext, script: string, guard = (work: () => Promise<void>) => work(), command?: (cli: string) => LoginCommand) {
+  const dir = await mkdtemp(resolve('.tmp-bridge-')), cli = join(dir, 'cli.mjs'), jobs = join(dir, 'jobs');
+  await mkdir(jobs);
+  await writeFile(cli, `
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+const log = ${JSON.stringify(join(dir, 'starts'))};
+for (const pid of existsSync(log) ? readFileSync(log, 'utf8').split('\\n').filter(Number) : []) {
+  try { process.kill(Number(pid), 0); appendFileSync(log, 'overlap\\n'); } catch {}
+}
+appendFileSync(log, process.pid + '\\n');
+` + script);
+  const login = loginLane('agy', jobs, guard, command?.(cli) ?? { command: process.execPath, args: [cli], options: { env: process.env } });
+  t.after(async () => {
+    login.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 50, retryDelay: 100 });
+  });
+  const starts = async () => (await readFile(join(dir, 'starts'), 'utf8').catch(() => '')).split('\n').filter(Boolean);
+  return { ...login, starts };
+}
+const prints = `console.log('${google}');`;
+
+test('the login tool starts only once it has the home folder', async (t) => {
+  let free = () => {};
+  const cleaned = new Promise<void>((done) => { free = done; });
+  const login = await lane(t, prints + 'setInterval(() => {}, 1000);', async (work) => { await cleaned; await work(); });
+  const link = login.start();
+  await pause(700);
+  assert.deepEqual(await login.starts(), []);
+  free();
+  assert.equal((await link)?.url, google);
+});
+
+test('one login tool runs at a time, and a replaced attempt is never handed out', async (t) => {
+  const login = await lane(t, prints + 'setInterval(() => {}, 1000);');
+  const [first, second] = await Promise.all([login.start(), login.start()]);
+  assert.equal(first, null);
+  assert.equal(second?.url, google);
+  assert.equal((await login.start())?.url, google);
+  assert.ok(!(await login.starts()).includes('overlap'));
+});
+
+test('while a code is being used no other login starts, and closing ends it', async (t) => {
+  const login = await lane(t, prints + `process.stdin.once('data', () => setTimeout(() => process.exit(0), 700)); setInterval(() => {}, 1000);`);
+  const { attempt } = (await login.start())!;
+  const done = login.finish('some-good-code', attempt);
+  assert.equal(await login.start(), null);
+  assert.equal(await done, true);
+  assert.equal((await login.starts()).length, 1);
+  const slow = await lane(t, prints + 'setInterval(() => {}, 1000);');
+  const begun = Date.now();
+  const ending = slow.finish('some-good-code', (await slow.start())!.attempt);
+  slow.close();
+  assert.equal(await ending, false);
+  assert.ok(Date.now() - begun < 15_000);
+});
+
+test('agy in its own terminal really ends, even when it ignores being asked',
+  { skip: !existsSync('/usr/bin/script') || process.platform === 'win32' }, async (t) => {
+    const login = await lane(t, `for (const s of ['SIGHUP', 'SIGTERM']) process.on(s, () => {}); setInterval(() => {}, 1000);` + prints,
+      undefined, (cli) => {
+        const { command, args } = pageLogin('agy');
+        return { command, options: { env: process.env },
+          args: args.map((arg) => arg.replace('/opt/agy/bin/agy login --no-browser', `'${process.execPath}' '${cli}'`)) };
+      });
+    assert.equal((await login.start())?.url, google);
+    assert.equal((await login.start())?.url, google);
+    const starts = await login.starts();
+    assert.equal(starts.length, 2, starts.join());
+  });
+
+test('a refused code never counts as signed in, and a finished check counts once', async (t) => {
+  const agy = await setup(t, 'agy', agyCli());
+  const { attempt } = (await agy.post('/imt/login').expect(200)).body;
+  await agy.post('/imt/login/code', { code: secret, attempt }).expect(200);
+  await agy.post('/imt/login/code', { code: 'some-other-code', attempt }).expect(400);
+  const codex = await setup(t, 'codex', codexCli(0));
+  const start = (await codex.post('/imt/login').expect(200)).body;
+  await pause(700);
+  const check = async () => (await codex.post('/imt/login/check', { attempt: start.attempt }).expect(200)).body.state;
+  assert.equal(await check(), 'signed_in');
+  assert.equal(await check(), 'failed');
+  await codex.post('/imt/login/code', { code: 'some-other-code', attempt: start.attempt }).expect(400);
 });
