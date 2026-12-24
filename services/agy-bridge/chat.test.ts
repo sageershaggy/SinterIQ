@@ -297,7 +297,7 @@ test('only agy is told the fields of each tool, and not for a final answer', () 
   const session = { system: 'Rules', max_tokens: 9, tools: [{ name: 'assign', description: 'd', parameters }] };
   const ask = (engine: 'agy' | 'codex', final = false) =>
     promptOf(engine, session, [{ role: 'user', content: 'Q' }], final);
-  assert.match(ask('agy'), /assign \{"type":"object","properties":\{"to":\{"enum":\["bda"\]\}\}\}/);
+  assert.match(ask('agy'), /assign: d\nFields: \{"type":"object","properties":\{"to":\{"enum":\["bda"\]\}\}\}/);
   assert.doesNotMatch(ask('codex'), /assign/);
   assert.doesNotMatch(ask('agy', true), /assign/);
 });
