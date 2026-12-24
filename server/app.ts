@@ -68,6 +68,7 @@ import { escalateOverdueInquiries, installInboundEscalation } from './inbound-es
 import { openCheckCounts, shareEvenly } from './assign-even';
 import { competitorOnly, potentialPartnerSql } from './potential-partners';
 import { createOutreach, installUnsubscribe } from './outreach';
+import { cachedMailDomain, type MailDomainCheck } from './mail-domain';
 import { isFirstEmail } from './first-email-guards';
 import { installOpenTracking } from './funnel-opens';
 import { installLinkTracking } from './email-tracking';
@@ -482,6 +483,8 @@ export function createApp(options: {
   integrationRequest?: IntegrationRequest;
   /** Reads a company's own website for its video (tests pass a stub). */
   brandRequest?: BrandRequest;
+  /** Whether a recipient's domain accepts mail (tests pass a stub, never real DNS). */
+  mailDomain?: MailDomainCheck;
   /** Asks an AI provider which models a key may use (tests pass a stub). */
   listModels?: ListModels;
   /** False leaves qualification jobs to the caller, which steps them (tests). */
@@ -524,10 +527,23 @@ export function createApp(options: {
   if (process.env.INNOVISTA_TRUST_PROXY === '1') app.set('trust proxy', 1);
   const origin = options.origin ? new URL(options.origin).origin : '';
   const clock = options.clock ?? Date.now;
-  const outreach = createOutreach(db, deliver, origin, clock, (projectId, leadId) => {
-    const project = getProject(db, projectId);
-    return JSON.stringify(imageFacts(db, project, getLead(db, project, leadId)));
-  });
+  // A caller that supplies its own transport (tests, QA) sends no real mail, so DNS is asked only
+  // when it supplies a resolver too.
+  const mailDomain = cachedMailDomain(
+    options.mailDomain ?? (options.sendMail ? async () => 'unknown' : undefined),
+    clock,
+  );
+  const outreach = createOutreach(
+    db,
+    deliver,
+    origin,
+    clock,
+    (projectId, leadId) => {
+      const project = getProject(db, projectId);
+      return JSON.stringify(imageFacts(db, project, getLead(db, project, leadId)));
+    },
+    mailDomain,
+  );
   const funnels = createFunnels({
     db,
     secrets,
