@@ -94,8 +94,8 @@ export interface Result {
   intentOnly?: boolean;
 }
 
-export function refuse(error: string): Result {
-  return { content: JSON.stringify({ error }), links: [] };
+export function refuse(error: string, expected?: object): Result {
+  return { content: JSON.stringify({ error, expected }), links: [] };
 }
 
 function link(lead: Lead): LinkTarget {
@@ -531,13 +531,15 @@ function tool<T extends z.ZodType>(
   run: (ctx: ToolContext, args: z.infer<T>) => Result,
   allowedRoles: readonly Role[] = roles,
 ) {
+  const parameters = z.toJSONSchema(input);
   return {
     roles: allowedRoles,
     description,
-    parameters: z.toJSONSchema(input),
+    parameters,
     execute(ctx: ToolContext, args: unknown) {
       const parsed = input.safeParse(args);
-      return parsed.success ? run(ctx, parsed.data) : refuse('Invalid arguments.');
+      // agy does not show its model the fields of a tool, so the refusal names them.
+      return parsed.success ? run(ctx, parsed.data) : refuse('Invalid arguments.', parameters);
     },
   };
 }

@@ -11,6 +11,7 @@ import { agyChatConfig } from './cleanup.ts';
 import {
   chatArgs,
   parseEvents,
+  promptOf,
   type ChatEngine,
   type EngineEvent,
   type Session,
@@ -289,6 +290,16 @@ test('a batch job and its probes wipe only job files while chat is open', async 
   assert.equal(b.cleaned(), 0);
   assert.deepEqual(await readdir(b.jobs), []);
   assert.deepEqual(JSON.parse(await readFile(join(dir, 'tools.json'), 'utf8')), tools);
+});
+
+test('only agy is told the fields of each tool, and not for a final answer', () => {
+  const parameters = { $schema: 'x', type: 'object', properties: { to: { enum: ['bda'] } } };
+  const session = { system: 'Rules', max_tokens: 9, tools: [{ name: 'assign', description: 'd', parameters }] };
+  const ask = (engine: 'agy' | 'codex', final = false) =>
+    promptOf(engine, session, [{ role: 'user', content: 'Q' }], final);
+  assert.match(ask('agy'), /assign \{"type":"object","properties":\{"to":\{"enum":\["bda"\]\}\}\}/);
+  assert.doesNotMatch(ask('codex'), /assign/);
+  assert.doesNotMatch(ask('agy', true), /assign/);
 });
 
 test('any tool use outside the relay ends the session; relay calls pass', () => {

@@ -261,6 +261,10 @@ test('area tools: fixed names, role-filtered actions, validated arguments, none 
   assert.equal(error(run({ action: 'constructor' })), 'Unknown action.');
   assert.equal(error(run({ action: 'count', args: { n: 99 } })), 'Invalid arguments.');
   assert.equal(error(run({ action: 'count', args: { n: 1 }, extra: 1 })), 'Invalid arguments.');
+  // A refusal names the fields and the actions this person may use.
+  assert.match(run({ action: 'count', args: { number: 1 } }).content, /"properties":\{"n":/);
+  assert.match(run({ action: 'x' }).content, /"expected":\{"action":\["count"\]\}/);
+  assert.match(runTool(ctx, skill, 'get_company', '{"id":1}').content, /"company_id":\{/);
   // Briefs and coach skills are built with no tools and must stay without area tools too.
   const brief = pickSkill('leads', 1, 'researcher', 'prepare-call');
   assert.deepEqual(toolSpecs(brief, 'researcher'), []);
