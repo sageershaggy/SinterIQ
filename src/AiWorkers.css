@@ -91,6 +91,11 @@
   font-size: var(--fs-13);
 }
 
+.worker-skipped {
+  align-self: end;
+  padding-bottom: 10px;
+}
+
 .worker-fallbacks select {
   min-width: 12rem;
 }

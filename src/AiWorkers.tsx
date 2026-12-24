@@ -480,7 +480,11 @@ export function Fallbacks({
                     Remove
                   </button>
                 </ActionWithTip>
-                {reason && <Badge tone="warning">{reason}. Skipped for now.</Badge>}
+                {reason && (
+                  <span className="worker-skipped">
+                    <Badge tone="warning">{reason}. Skipped for now.</Badge>
+                  </span>
+                )}
               </li>
             );
           })}
@@ -539,8 +543,8 @@ export function Fallbacks({
       )}
       {!choices.length && <p>Add a Claude worker below, or set up Codex, to have a fallback.</p>}
       <p>
-        Codex can do all daily work. Claude helps with company checks, research and Company DNA only,
-        and is skipped for the rest. Bulk imports keep to the workers attached to them. Ask IMT chat
+        Codex can do all daily work, but a long video plan may run out of time there. Claude helps with
+        company checks, research and Company DNA only, and is skipped for the rest. Bulk imports keep to the workers attached to them. Ask IMT chat
         uses only an engine that passed the chat test, so never Claude.
       </p>
       <span className="visually-hidden" role="status">
