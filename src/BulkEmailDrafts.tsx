@@ -384,7 +384,7 @@ export function BulkEmailDrafts({
                       >
                         <strong>{item.lead_name}</strong>
                         <small>
-                          {itemLocked ? 'Hidden until qualified' : item.to || 'No email on record'}
+                          {itemLocked ? 'Hidden until qualified' : item.to || 'No recipient chosen'}
                         </small>
                         <div className="bulk-drafts-item-meta">
                           {item.sent ? (

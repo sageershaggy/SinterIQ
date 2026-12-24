@@ -251,7 +251,12 @@ export function draftMessage(
   lead: Lead,
   sender: Pick<User, 'id' | 'name'>,
 ): string {
-  const context = mergeContext(db, lead, sender.name);
+  // The phone's owner, whatever mailbox is saved beside it.
+  const context = mergeContext(db, lead, sender.name, {
+    contact_name: lead.contact_name,
+    contact_role: lead.contact_role,
+    contact_email: '',
+  });
   const weakFact = firstVerifiedWeakFact(db, lead.project_id, lead);
   let template: string;
   if (weakFact) {

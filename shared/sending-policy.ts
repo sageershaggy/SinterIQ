@@ -18,6 +18,10 @@ export const BOUNCE_MIN_SAMPLE_MIN = 20;
 export const BOUNCE_MIN_SAMPLE_MAX = 500;
 export const BOUNCE_WINDOW_DAYS_MIN = 1;
 export const BOUNCE_WINDOW_DAYS_MAX = 30;
+export const BOUNCE_RECENT_LIMIT_MIN = 1;
+export const BOUNCE_RECENT_LIMIT_MAX = 50;
+export const BOUNCE_RECENT_WINDOW_MIN = 5;
+export const BOUNCE_RECENT_WINDOW_MAX = 200;
 export const EMAIL_TARGET_MIN = 10;
 export const EMAIL_TARGET_MAX = 200;
 export const EMAIL_RANGE_MIN = 1;
@@ -46,6 +50,9 @@ export interface SendingPolicy {
   bounce_pause_percent: number;
   bounce_min_sample: number;
   bounce_window_days: number;
+  /** Pause once this many of the last `bounce_recent_window` emails bounced. */
+  bounce_recent_limit: number;
+  bounce_recent_window: number;
   email_target: number;
   email_range: EmailTargetRange;
   reply_target_minutes: number;
@@ -72,6 +79,8 @@ export const DEFAULT_SENDING_POLICY: SendingPolicy = {
   bounce_pause_percent: 2,
   bounce_min_sample: 50,
   bounce_window_days: 7,
+  bounce_recent_limit: 3,
+  bounce_recent_window: 20,
   email_target: 55,
   email_range: { min: 50, max: 60 },
   reply_target_minutes: 120,

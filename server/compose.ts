@@ -66,6 +66,10 @@ import { messageIds } from './imap';
 import type { createFunnels } from './funnels';
 import type { createOutreach, OutgoingFile } from './outreach';
 import { savedDraft } from './workspace';
+import { mailDomains, noMailMessage, type MailDomainCheck } from './mail-domain';
+import { nextAddresses } from './next-address';
+import { deadDomains, outreachAddresses, targetContactId } from './outreach-address';
+import { emailDomain } from '../shared/contact-check';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import {
   blocksToHtml,
@@ -390,6 +394,7 @@ export function installCompose(
     outreach: ReturnType<typeof createOutreach>;
     videoAudit: VideoAudit;
     brandRequest?: BrandRequest;
+    mailDomain: MailDomainCheck;
     origin: string;
     funnels: ReturnType<typeof createFunnels>;
     generate: Generate;
@@ -442,9 +447,15 @@ export function installCompose(
    * approved qualification), the sender, the campaigns this lead can start and the one to
    * pre-select, and whether this address has bounced.
    */
-  app.get(lead('/draft'), (req, res) => {
-    const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
-    assertStageOpen(db, project.id, lead.id);
+  app.get(lead('/draft'), async (req, res) => {
+    const open = () => {
+      const found = scope(req.params.projectId, req.params.leadId, req.user);
+      assertStageOpen(db, found.project.id, found.lead.id);
+      return found;
+    };
+    const dead = await deadDomains(db, open().lead, options.mailDomain);
+    // Read again: the contact may have been erased, or the company locked, during that wait.
+    const { project, lead } = open();
     const qual = currentQualificationContext(db, lead);
     const signal = latestAcceptedSignal(db, project.id, lead.id);
     const saved = savedDraft(db, project.id, lead.id, req.user.id);
@@ -487,13 +498,15 @@ export function installCompose(
         throw err;
       }
     }
-    const bounce = lead.contact_email
-      ? (db
-          .prepare(
-            'SELECT recipient,source,created_at FROM email_bounces WHERE recipient=? ORDER BY id DESC LIMIT 1',
-          )
-          .get(lead.contact_email.trim().toLowerCase()) as object | undefined)
-      : undefined;
+    const addresses = outreachAddresses(db, lead, dead);
+    const { target } = addresses;
+    const bounced = nextAddresses(db, lead, document?.to ?? '', addresses.usable);
+    // Without a default nobody is named, whoever the main contact is.
+    const chosen = target
+      ? emailRecipient(db, lead, target.email, targetContactId(lead, target))
+      : { contact_name: '', contact_role: '', contact_email: '' };
+    const values = mergeContext(db, lead, offerMailbox?.from_name || req.user.name, chosen);
+    const mainKey = lead.contact_email?.trim().toLowerCase();
     res.json({
       ...draftFor(lead, qual.why_qualified, qual.call_script, {
         bestService: qual.best_service,
@@ -501,9 +514,15 @@ export function installCompose(
         signalQuote: signal?.quote || '',
         bookingLink: projectMail.booking_link,
         first: isFirstEmail(db, project.id, lead.id),
+        greeting: values.greeting,
       }),
-      to: lead.contact_email,
-      merge_values: mergeContext(db, lead, offerMailbox?.from_name || req.user.name),
+      to: target?.email ?? '',
+      to_note:
+        addresses.reason ||
+        (bounced.bounces.some((row) => row.recipient === mainKey)
+          ? 'Email to ' + mainKey + ' bounced, so this goes to the next best saved address.'
+          : ''),
+      merge_values: values,
       services: (project.rubric?.categories ?? []).map((category) => category.name),
       best_service: qual.best_service,
       saved,
@@ -514,8 +533,25 @@ export function installCompose(
       mailbox: offerMailbox,
       mailbox_brand: brandName,
       mailbox_error: mailboxError,
-      ...funnels.campaignOptions(project, lead),
-      bounced: bounce || null,
+      ...(document?.to
+        ? funnels.campaignOptions(project, lead, document.to, document.contact_id)
+        : funnels.campaignOptions(
+            project,
+            lead,
+            target?.email,
+            (target && targetContactId(lead, target)) ?? undefined,
+          )),
+      bounced:
+        bounced.bounces.find(
+          (row) => row.recipient === lead.contact_email?.trim().toLowerCase(),
+        ) ?? null,
+      ...bounced,
+      // The company's own record has no contact to check sequences for, so the answer comes along.
+      next_addresses: bounced.next_addresses.map((address) =>
+        address.contact_id === null
+          ? { ...address, campaigns: funnels.campaignOptions(project, lead, address.email).campaigns }
+          : address,
+      ),
       files: fileMeta(db, project.id, document?.attachment_ids || []),
     });
   });
@@ -839,9 +875,13 @@ export function installCompose(
   });
 
   /** Renders the body for the desktop/mobile preview, and returns the pre-send checks. */
-  app.post(lead('/preview'), (req, res) => {
-    const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
-    assertStageOpen(db, project.id, lead.id);
+  app.post(lead('/preview'), async (req, res) => {
+    const open = () => {
+      const found = scope(req.params.projectId, req.params.leadId, req.user);
+      assertStageOpen(db, found.project.id, found.lead.id);
+      return found;
+    };
+    open();
     const input = z
       .object({
         to: text(320).optional(),
@@ -857,6 +897,17 @@ export function installCompose(
       })
       .strict()
       .parse(req.body);
+    const choose = () => {
+      const { project, lead } = open();
+      const to = input.to ?? outreachAddresses(db, lead).target?.email ?? '';
+      return { project, lead, selected: messageRecipients(db, lead, { ...input, to }) };
+    };
+    const domains = await mailDomains(
+      choose().selected.map((recipient) => emailDomain(recipient.contact_email)),
+      options.mailDomain,
+    );
+    // Read again: the contact may have been erased, or the company locked, during that wait.
+    const { project, lead, selected } = choose();
     const reply = input.reply_to_message_id
       ? incomingForReply(project.id, lead.id, input.reply_to_message_id) : null;
     const { config } = tryPickMailboxForPreview(db, secrets, {
@@ -868,8 +919,6 @@ export function installCompose(
       pinnedMailboxId: reply?.mailbox_id ?? undefined,
       nowMs: clock(),
     });
-    const to = input.to ?? lead.contact_email;
-    const selected = messageRecipients(db, lead, { ...input, to });
     const firstEmail = isFirstEmail(db, project.id, lead.id);
     const signature = messageSignature(db, project.id, lead.id, config);
     // Render the whole selection from the same details used for approval.
@@ -925,6 +974,12 @@ export function installCompose(
             });
           }
         }
+        if (domains.get(emailDomain(address)) === 'none')
+          list.unshift({
+            code: 'MAIL_DOMAIN',
+            severity: 'error',
+            message: noMailMessage(address),
+          });
         return list;
       };
       const frame = {
@@ -946,6 +1001,14 @@ export function installCompose(
         return {
           subject: subject.merged,
           preview_line: mergedPreviewText,
+          // What the field menu shows for this person, whoever the draft first opened for.
+          recipient_values: {
+            greeting: context.greeting,
+            contact_name: context.contact_name,
+            contact_first_name: context.contact_first_name,
+            contact_role: context.contact_role,
+            contact_email: context.contact_email,
+          },
           html: rendered.html,
           text: rendered.text,
           missing_merge_fields: [...new Set([...rendered.missingMergeFields, ...subject.missing])],
@@ -1202,7 +1265,12 @@ export function installCompose(
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
     assertStageOpen(db, project.id, lead.id);
     const { service: _service, ...email } = mergeCheckInput.parse(req.body);
-    const context = mergeContext(db, lead, req.user.name);
+    // The person on the record, not the team a general mailbox is greeted as.
+    const context = {
+      ...mergeContext(db, lead, req.user.name),
+      contact_name: lead.contact_name,
+      contact_first_name: lead.contact_name.split(' ')[0] || '',
+    };
     // Names of people never leave IMT, so they become fields here.
     const plain = (value: string, encode = (text: string) => text) =>
       templateNames.reduce((out, name) => {
@@ -1368,8 +1436,13 @@ export function installCompose(
 
     for (const leadId of uniqueIds) {
       let leadRow: Lead;
+      let dead = new Set<string>();
       try {
         leadRow = getLead(db, project, leadId);
+        if (stageOpen(currentStage(db, project.id, leadRow.id)) && !leadRow.potential_partner) {
+          dead = await deadDomains(db, leadRow, options.mailDomain);
+          leadRow = getLead(db, project, leadId);
+        }
       } catch {
         continue;
       }
@@ -1391,17 +1464,40 @@ export function installCompose(
         });
         continue;
       }
-      const contacts = db
-        .prepare(
-          "SELECT id,name,role,email FROM lead_contacts WHERE project_id=? AND lead_id=? AND trim(email)<>'' ORDER BY id",
-        )
-        .all(project.id, leadRow.id) as Array<{
-        id: number;
-        name: string;
-        role: string;
-        email: string;
-      }>;
-      const defaultTo = (leadRow.contact_email || contacts[0]?.email || '').trim();
+      /** Whom the draft is for. Read again after the AI: a contact may have been erased meanwhile. */
+      const recipients = (lead: Lead) => {
+        const contacts = db
+          .prepare(
+            "SELECT id,name,role,email FROM lead_contacts WHERE project_id=? AND lead_id=? AND trim(email)<>'' ORDER BY id",
+          )
+          .all(project.id, lead.id) as Array<{
+          id: number;
+          name: string;
+          role: string;
+          email: string;
+        }>;
+        const { target, reason } = outreachAddresses(db, lead, dead);
+        // A company without any address is already marked "Needs email".
+        const anyAddress = !!(
+          lead.contact_email?.trim() ||
+          lead.company_email?.trim() ||
+          contacts.length
+        );
+        return {
+          contacts,
+          defaultTo: target?.email ?? '',
+          toWarning: anyAddress ? reason : '',
+          defaultContact: target ? targetContactId(lead, target) : null,
+        };
+      };
+      let { contacts, defaultTo, toWarning, defaultContact } = recipients(leadRow);
+      const readAgain = () => {
+        ({ contacts, defaultTo } = { contacts: [], defaultTo: '' });
+        const fresh = getLead(db, project, leadId) as Lead & { archived_at?: string | null };
+        assertStageOpen(db, project.id, fresh.id);
+        if (fresh.archived_at) throw new HttpError(409, 'Lead is archived.');
+        ({ contacts, defaultTo, toWarning, defaultContact } = recipients(fresh));
+      };
 
       if ((leadRow as Lead & { archived_at?: string | null }).archived_at) {
         drafts.push({
@@ -1491,7 +1587,7 @@ export function installCompose(
           ),
           { op: 'writing' },
         );
-        assertStageOpen(db, project.id, leadRow.id);
+        readAgain();
         const parsed = suggestionSchema.safeParse(raw);
         if (!parsed.success) {
           drafts.push({
@@ -1551,6 +1647,7 @@ export function installCompose(
         const nextDoc: EmailDraftDocument = {
           ...attribution,
           to: defaultTo,
+          ...(defaultContact === null ? {} : { contact_id: defaultContact }),
           subject,
           preview_text: '',
           html,
@@ -1581,6 +1678,7 @@ export function installCompose(
           lead_id: leadRow.id,
           lead_name: leadRow.name,
           to: defaultTo,
+          ...(defaultContact === null ? {} : { contact_id: defaultContact }),
           contacts,
           subject,
           html,
@@ -1589,10 +1687,21 @@ export function installCompose(
           ...attribution,
           status: 'generated',
           voice_flags: enforced.flags,
-          ...(leadEvidence.specific_evidence ? {} : { warning: thinEvidenceWarning }),
+          ...(toWarning || !leadEvidence.specific_evidence
+            ? {
+                warning: [toWarning, leadEvidence.specific_evidence ? '' : thinEvidenceWarning]
+                  .filter(Boolean)
+                  .join(' '),
+              }
+            : {}),
         });
       } catch (err) {
         if (err instanceof AiUnavailable) throw err;
+        try {
+          readAgain();
+        } catch {
+          // The company can no longer be emailed, so the answer names no one.
+        }
         drafts.push({
           lead_id: leadRow.id,
           lead_name: leadRow.name,

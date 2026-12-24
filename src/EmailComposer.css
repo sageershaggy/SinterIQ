@@ -134,6 +134,24 @@
   align-items: center;
   gap: 6px;
 }
+.compose-next-addresses {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.compose-next-addresses li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.compose-next-addresses li > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .compose-voice-flags {
   padding: 8px 10px;
   border: 1px solid #d9b677;

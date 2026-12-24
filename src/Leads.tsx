@@ -880,15 +880,19 @@ export default function Leads({
                         leads_checked: number;
                         leads_enriched: number;
                         contacts_added: number;
+                        leads_erased?: number;
                       }>(base + '/leads/match-apollo', {
                         method: 'POST',
                         body: json({ lead_ids: selected }),
                       });
                       reload();
                       notify(
-                        res.contacts_added > 0
+                        (res.contacts_added > 0
                           ? `Matched ${res.contacts_added} decision-maker(s) across ${res.leads_enriched} ${res.leads_enriched === 1 ? 'company' : 'companies'} from Local Apollo DB.`
-                          : `Checked ${res.leads_checked} ${res.leads_checked === 1 ? 'company' : 'companies'} against Local Apollo DB — no new contacts found.`,
+                          : `Checked ${res.leads_checked} ${res.leads_checked === 1 ? 'company' : 'companies'} against Local Apollo DB — no new contacts found.`) +
+                          (res.leads_erased
+                            ? ` ${res.leads_erased} ${res.leads_erased === 1 ? 'company was' : 'companies were'} left out because the contacts there were erased.`
+                            : ''),
                       );
                     } catch (err) {
                       setError((err as Error).message);

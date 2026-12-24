@@ -26,7 +26,7 @@ import { stepChannelLabels, stepTitle, suggestCampaign } from '../shared/funnels
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import type { LeadContact } from '../shared/research';
-import { composerMessage, startingMessage } from '../shared/email';
+import { bounceToShow, composerMessage, startingMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import {
@@ -40,14 +40,16 @@ import {
   type LibraryTemplate,
 } from '../shared/template-library';
 import { BrandChip } from './BrandPanel';
+import { BouncedAddress } from './BouncedAddress';
 import type {
   BounceNotice,
   CampaignOption,
   CampaignSuggestion,
   EmailDraftDocument,
   EmailFile,
+  NextAddress,
 } from '../shared/email';
-import { api, date, json, label } from './api';
+import { api, json, label } from './api';
 import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
@@ -154,6 +156,8 @@ export function VideoEmailComposer({
 
 interface Offer {
   merge_values?: Record<string, string>;
+  /** Why nobody, or not the main contact, was put in To. */
+  to_note?: string;
   /** The project's services, and the one AI rated best for this company. */
   services?: string[];
   best_service?: string;
@@ -189,6 +193,9 @@ interface Offer {
   campaigns: CampaignOption[];
   suggested: CampaignSuggestion;
   bounced: BounceNotice | null;
+  /** Every saved address of this company that bounced, and the others worth trying. */
+  bounces?: BounceNotice[];
+  next_addresses?: NextAddress[];
   files: EmailFile[];
 }
 interface Doc {
@@ -205,6 +212,7 @@ interface PersonPreview {
   first_email: boolean;
   first_email_rules: FirstEmailRules;
   recipient_has_sent: boolean;
+  recipient_values?: Record<string, string>;
   word_count: number;
   guard_problems: FirstEmailProblem[];
   subject: string;
@@ -323,7 +331,15 @@ export function EmailComposer({
   const [previewId, setPreviewId] = useState<number>();
   const previewIndex = Math.max(0, people.findIndex((person) => person.id === previewId));
   const previewPerson = people[previewIndex];
-  const contactCampaigns = useContactCampaigns(base, people, offer?.campaigns ?? []);
+  // The offer judged the draft's address. One chosen after a bounce brings its own answer.
+  const replacement = offer?.next_addresses?.find(
+    (address) => address.campaigns && address.email.toLowerCase() === doc.to.trim().toLowerCase(),
+  );
+  const contactCampaigns = useContactCampaigns(
+    base,
+    people,
+    replacement?.campaigns ?? offer?.campaigns ?? [],
+  );
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const [scheduleTime, setScheduleTime] = useState('09:00');
@@ -429,7 +445,7 @@ export function EmailComposer({
     id: number | null,
     source: Offer,
     library: EmailTemplate[],
-    to = source.to || lead.contact_email,
+    to = source.to,
   ) {
     const chosen = source.campaigns.find((item) => item.id === id);
     const support = library.find((template) => template.id === 'support');
@@ -490,7 +506,11 @@ export function EmailComposer({
           return;
         }
         if (assistantDraft && !reload) {
-          const initial = { ...assistantDraft, to: lead.contact_email, preview_text: '' };
+          const initial = {
+            ...assistantDraft,
+            to: assistantDraft.reply_to_message_id ? lead.contact_email : loaded.to,
+            preview_text: '',
+          };
           setDoc(initial);
           setAiUnapproved(true);
           setVoiceFlags(undefined);
@@ -655,12 +675,33 @@ export function EmailComposer({
   }, [previewRequest, stage, base, readOnly, previewRound]);
 
   const touched = JSON.stringify([doc, attachments.map((file) => file.id)]) !== seedJson.current;
-  function selectPeople(rows: LeadContact[]) {
+  function selectPeople(rows: Pick<LeadContact, 'id' | 'email'>[]) {
     setTickAll(false);
     setPreviewId(undefined);
     const next = { ...doc, to: rows[0]?.email.trim() ?? offer?.to ?? '' };
     if (!touched) seedJson.current = JSON.stringify([next, draftDocument.attachment_ids]);
     setPeople(rows);
+    setDoc(next);
+    scheduleRequest.current = null;
+  }
+  /** Puts a saved address where the bounced one was. The message and the others chosen stay. */
+  function replaceBounced(address: NextAddress) {
+    const { email, contact_id } = address;
+    const same = (value: string) => value.trim().toLowerCase() === email.toLowerCase();
+    if (contact_id !== null) {
+      const chosen = { id: contact_id, email };
+      const others = people.filter((person) => !same(person.email));
+      const swapped = others.map((person) =>
+        person.email.trim().toLowerCase() === bouncedHere?.recipient ? chosen : person,
+      );
+      return selectPeople(swapped.includes(chosen) ? swapped : [chosen]);
+    }
+    // The company's own record has no contact to select, so it is written straight into To.
+    setTickAll(false);
+    setPeople([]);
+    setPreviewId(undefined);
+    const next = { ...doc, to: email };
+    if (!touched) seedJson.current = JSON.stringify([next, draftDocument.attachment_ids]);
     setDoc(next);
     scheduleRequest.current = null;
   }
@@ -901,10 +942,10 @@ export function EmailComposer({
     }
     return '';
   })();
-  const bouncedHere =
-    offer?.bounced && offer.bounced.recipient === doc.to.trim().toLowerCase()
-      ? offer.bounced
-      : null;
+  const recipientKeys = [doc.to, ...people.map((person) => person.email)].map((email) =>
+    email.trim().toLowerCase(),
+  );
+  const bouncedHere = bounceToShow(offer, recipientKeys, !!doc.reply_to_message_id);
   const blocked = campaign?.blocked || '';
   const size = attachments.reduce((sum, file) => sum + file.size, 0);
   useEffect(() => {
@@ -1092,9 +1133,28 @@ export function EmailComposer({
       </div>
     );
 
+  const bouncedNotice = bouncedHere && (
+    <BouncedAddress
+      bounce={bouncedHere}
+      options={offer.next_addresses ?? []}
+      projectId={projectId}
+      leadId={lead.id}
+      reply={!!doc.reply_to_message_id}
+      disabled={readOnly || sending || scheduling}
+      disabledReason={readOnly ? readOnlyTip : undefined}
+      onChoose={replaceBounced}
+    />
+  );
+  const toNote = !bouncedHere && !doc.reply_to_message_id && !!offer.to_note && doc.to === offer.to && (
+    <p className="fine-print" role="status" style={{ gridColumn: '1 / -1' }}>
+      {offer.to_note}
+    </p>
+  );
   if (stage === 'pick')
     return (
       <div className="composer">
+        {bouncedNotice}
+        {toNote}
         {error &&
           (isGateMessage(error) ? (
             <GateLock message={error} onOpenCheck={onOpenCheck} />
@@ -1112,7 +1172,7 @@ export function EmailComposer({
         />
         <CampaignPicker
           campaigns={contactCampaigns}
-          suggested={people.length ? suggestCampaign(lead, contactCampaigns) : offer.suggested}
+          suggested={people.length || replacement ? suggestCampaign(lead, contactCampaigns) : offer.suggested}
           selected={campaignId}
           score={lead.stale ? null : lead.score}
           readOnly={readOnly}
@@ -1350,12 +1410,7 @@ export function EmailComposer({
           </TipButton>
         </div>
       )}
-      {bouncedHere && (
-        <Alert>
-          Email to {bouncedHere.recipient} bounced on {date(bouncedHere.created_at)}, so it cannot
-          be emailed again. Update the lead’s contact email first.
-        </Alert>
-      )}
+      {bouncedNotice}
       {campaign && blocked && (
         <Alert>
           {blocked}{' '}
@@ -1429,6 +1484,7 @@ export function EmailComposer({
                 }}
               />
             </label>
+            {toNote}
             {!doc.reply_to_message_id && (
               <ContactPicker
                 key={base}
@@ -1473,7 +1529,7 @@ export function EmailComposer({
             onChange={(html) => setDoc((current) => ({ ...current, html }))}
             projectId={projectId}
             mergeFields={mergeFields} dnaQuestions={dnaQuestions}
-            mergeValues={offer?.merge_values}
+            mergeValues={{ ...offer?.merge_values, ...shown?.recipient_values }}
             snippets={snippets}
             readOnly={readOnly}
             readOnlyTip={readOnlyTip}

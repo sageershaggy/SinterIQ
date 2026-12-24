@@ -99,7 +99,10 @@ export function ContactPicker({
             {person.name} · {person.email.trim()}
           </option>
         </select>
-        <small>{seniority(person).reason}</small>
+        <small>
+          {seniority(person).reason}
+          {person.outreach?.note && ' · ' + person.outreach.note}
+        </small>
       </label>
     );
   }
@@ -130,7 +133,10 @@ export function ContactPicker({
             <span>
               {person.name} &middot; {seniority(person).reason}
               <br />
-              <small>{person.email}</small>
+              <small>
+                {person.email}
+                {person.outreach?.note && ' · ' + person.outreach.note}
+              </small>
             </span>
           </label>
         );

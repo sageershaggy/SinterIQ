@@ -12,8 +12,10 @@ import { buildContactFieldSources, classifyRole } from '../shared/research';
 import { titleCase } from '../shared/text-format';
 import type { Project, User } from '../shared/types';
 import { adminOnly } from './auth';
+import { contactsErased } from './contact-owner';
 import { resolveContactSearch } from './contact-resolution';
 import { audit, nameKey, now, websiteKey, type DB } from './database';
+import { recordFieldChanges } from './field-history';
 import { parseWorkbookWithSheets } from './import';
 import { HttpError, positiveId } from './validation';
 
@@ -329,7 +331,8 @@ export function matchApolloForLead(
         contact_phone: string;
       }
     | undefined;
-  if (!lead) return 0;
+  // Erased people do not come back from the list.
+  if (!lead || contactsErased(db, leadId)) return 0;
 
   let matches: IndexedContactRow[] = [];
   if (lead.website_key) {
@@ -399,6 +402,14 @@ export function matchApolloForLead(
       leadId,
       projectId,
     );
+    recordFieldChanges(db, {
+      projectId,
+      leadId,
+      before: { contact_email: lead.contact_email },
+      after: { contact_email: top.email },
+      origin: 'import',
+      actor,
+    });
     resolveContactSearch(db, projectId, leadId, {
       contact_email: top.email,
       contact_phone: top.phone || lead.contact_phone,
@@ -433,6 +444,7 @@ export function matchApolloForLeads(
     leads_checked: leadIds.length,
     leads_enriched: leadsEnriched,
     contacts_added: contactsAdded,
+    leads_erased: leadIds.filter((id) => contactsErased(db, id)).length,
   };
 }
 

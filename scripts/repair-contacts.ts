@@ -11,6 +11,7 @@
  */
 import Database from 'better-sqlite3';
 import { appendFileSync, readFileSync } from 'node:fs';
+import { companyContactFields } from '../shared/company-contact';
 import {
   emailFitsName,
   generalMailbox,
@@ -20,6 +21,7 @@ import {
   siteCompanyEmail,
 } from '../server/contact-owner';
 import { audit, nameKey, type DB } from '../server/database';
+import { currentOrigin } from '../server/field-history';
 import type { Evidence, Lead } from '../shared/types';
 
 type Row = Lead & { contacts_erased_at: string | null };
@@ -37,7 +39,10 @@ export type Counts = {
   people_listed: number;
   company_email: number;
 };
-const key = (value: unknown) => String(value ?? '').trim().toLowerCase();
+const key = (value: unknown) =>
+  String(value ?? '')
+    .trim()
+    .toLowerCase();
 
 /** What the main contact should be called, or null when it is right or cannot be known. */
 export function rightName(
@@ -56,7 +61,10 @@ export function rightName(
   return { name: '', role: '' };
 }
 
-export function repair(db: DB, options: { apply: boolean; record?: (undo: Undo) => void }): Counts {
+export function repair(
+  db: DB,
+  options: { apply: boolean; record?: (undo: Undo[]) => void },
+): Counts {
   const counts: Counts = {
     read: 0,
     owner_restored: 0,
@@ -79,13 +87,17 @@ export function repair(db: DB, options: { apply: boolean; record?: (undo: Undo) 
       AND contact_name=? AND contact_role=? AND contact_email=?`,
   );
   const repairedIn = new Map<number, number>();
+  const savedEmail = db.prepare('SELECT company_email FROM leads WHERE id=?').pluck();
+  let done: Undo[] = [];
 
   const one = (lead: Row) => {
     counts.read++;
     const saved = run.get(lead.latest_run_id, lead.id) as
       { result_json: string; evidence_json: string } | undefined;
     if (!saved) return;
-    let result: { outreach?: { contact_name?: string; contact_role?: string; contact_source_ids?: string[] } };
+    let result: {
+      outreach?: { contact_name?: string; contact_role?: string; contact_source_ids?: string[] };
+    };
     let evidence: Evidence[];
     try {
       result = JSON.parse(saved.result_json);
@@ -144,22 +156,26 @@ export function repair(db: DB, options: { apply: boolean; record?: (undo: Undo) 
         (!options.apply || saveSiteCompanyEmail(db, lead.project_id, lead.id, evidence))
       ) {
         counts.company_email++;
-        undo.company_email = found.value;
+        undo.company_email = options.apply ? (savedEmail.get(lead.id) as string) : found.value;
       }
     }
     if (undo.name || undo.company_email) {
       repairedIn.set(lead.project_id, (repairedIn.get(lead.project_id) ?? 0) + 1);
-      options.record?.(undo);
+      done.push(undo);
     }
   };
-  const together = db.transaction((leads: Row[]) => leads.forEach(one));
-  for (let last = 0; ; ) {
-    const leads = batch.all(last) as Row[];
-    if (!leads.length) break;
-    if (options.apply) together.immediate(leads);
-    else leads.forEach(one);
-    last = leads[leads.length - 1].id;
-  }
+  // Read under the same lock as the changes, so a company edited or erased meanwhile is seen as it is.
+  const next = (after: number) => {
+    done = [];
+    const leads = batch.all(after) as Row[];
+    leads.forEach(one);
+    // Last, so a batch that fails leaves nothing to undo.
+    if (done.length) options.record?.(done);
+    return leads.at(-1)?.id;
+  };
+  const together = db.transaction(next);
+  for (let last: number | undefined = 0; last !== undefined;)
+    last = options.apply ? together.immediate(last) : next(last);
   if (options.apply)
     for (const [projectId, leads] of repairedIn)
       audit(db, projectId, 'IMT', 'leads.contacts_repaired', JSON.stringify({ leads }));
@@ -183,7 +199,11 @@ export function undoRepair(db: DB, entries: Undo[]) {
           `DELETE FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key=?
             AND created_by='IMT' AND email='' AND phone=''`,
         ).run(project_id, lead_id, added_contact);
-      if (company_email) {
+      // An address a person has since saved themselves is theirs, even when it is the same one.
+      if (
+        company_email &&
+        currentOrigin(db, project_id, lead_id, companyContactFields[0], company_email) === 'website'
+      ) {
         const cleared = db
           .prepare(
             "UPDATE leads SET company_email='' WHERE project_id=? AND id=? AND company_email=?",
@@ -213,7 +233,10 @@ if (/repair-contacts\.(?:ts|mjs)$/.test(process.argv[1] ?? '')) {
     console.log({
       undone: undoRepair(
         db,
-        readFileSync(undoFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)),
+        readFileSync(undoFile, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line)),
       ),
     });
   else
@@ -221,10 +244,12 @@ if (/repair-contacts\.(?:ts|mjs)$/.test(process.argv[1] ?? '')) {
       repair(db, {
         apply: mode === '--apply',
         // Written before its batch commits, so nothing is ever changed without a way back.
-        record:
-          mode
-            ? (undo) => appendFileSync(undoFile, JSON.stringify(undo) + '\n', { mode: 0o600 })
-            : undefined,
+        record: mode
+          ? (undo) =>
+              appendFileSync(undoFile, undo.map((one) => JSON.stringify(one) + '\n').join(''), {
+                mode: 0o600,
+              })
+          : undefined,
       }),
     );
   db.close();

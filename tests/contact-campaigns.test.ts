@@ -334,7 +334,7 @@ for (const later of [false, true]) {
   test(`review: a sequence from a ${later ? 'scheduled' : 'direct'} email follows the selected person`, async (t) => {
     const f = await fixture();
     t.after(f.dispose);
-    const lead = await f.lead('team@pumps.example', { country: 'Germany' });
+    const lead = await f.lead('desk@pumps.example', { country: 'Germany' });
     const contact = f.contact(lead, 'Nadia Buyer', 'Director', lead.contact_email);
     const funnel = await f.funnel();
     await f.activate(funnel);
@@ -1029,7 +1029,7 @@ for (const later of [false, true]) {
   test(`review: a bounce of a ${later ? 'scheduled' : 'direct'} opener to one person leaves the primary sequence running`, async (t) => {
     const f = await fixture();
     t.after(f.dispose);
-    const lead = await f.lead('primary@pumps.example', { country: 'Germany' });
+    const lead = await f.lead('primary@pumps.example', { country: 'Germany', contact_role: 'Owner' });
     const contact = f.contact(lead, 'Nadia Buyer', 'Director', 'nadia@pumps.example');
     const [first, second] = [await f.funnel(), await f.funnel()];
     await f.activate(first);
@@ -1115,7 +1115,7 @@ test('group sequence choice waits for each picked contact and rejects missing or
 test('link and imported opt-outs for grouped mail leave an independent primary sequence queued', async (t) => {
   const f = await fixture();
   t.after(f.dispose);
-  const lead = await f.lead('primary@pumps.example');
+  const lead = await f.lead('primary@pumps.example', { contact_role: 'Owner' });
   const contacts = ['Amy', 'Ben'].map((name) => {
     const email = name.toLowerCase() + '@pumps.example';
     return { id: f.contact(lead, name, 'Director', email), email };

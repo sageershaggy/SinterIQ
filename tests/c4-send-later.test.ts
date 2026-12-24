@@ -9,6 +9,7 @@ import { createApp } from '../server/app';
 import { defaultSendLaterSlot, validateSendLaterTime } from '../shared/send-later';
 import type { Generate } from '../server/ai';
 import type { Send } from '../server/email';
+import type { MailDomain } from '../server/mail-domain';
 
 const ORIGIN = 'https://c4-later.example.com';
 const HOST = 'c4-later.example.com';
@@ -47,7 +48,7 @@ test('defaultSendLaterSlot picks next working day 09:00 in recipient timezone an
 async function createFixture(initialNowMs = Date.parse('2026-12-16T08:00:00.000Z')) {
   let nowMs = initialNowMs;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c4-later-'));
-  const hooks: { before?: () => Promise<void> } = {};
+  const hooks: { before?: () => Promise<void>; domain?: MailDomain } = {};
   const sent: Parameters<Send>[1][] = [];
   const fakeAi: Generate = async () => ({
     subject: 'Quick note for {{company}}',
@@ -60,6 +61,7 @@ async function createFixture(initialNowMs = Date.parse('2026-12-16T08:00:00.000Z
     runJobs: false,
     clock: () => nowMs,
     generate: fakeAi,
+    mailDomain: async () => hooks.domain ?? 'unknown',
     sendMail: async (_cfg, msg) => {
       await hooks.before?.();
       msg.beforeSend?.();
@@ -631,9 +633,11 @@ test('picked contact fills preview and immediate send, including a restored draf
   const missing = await fx
     .bda('post', email + '/preview', {
       ...unknown,
-      html: '<p>Hello {{contact_name}}</p>',
+      html: '<p>Hello {{contact_name}}, are you {{contact_name}}?</p>',
     })
     .expect(200);
+  // The greeting does without a name; the rest of the message cannot.
+  assert.match(missing.body.text, /^Hello, are you /);
   assert.deepEqual(missing.body.missing_merge_fields, ['contact_name']);
   await fx.bda('post', email, { ...doc, to: lead.contact_email }).expect(400);
   assert.equal(fx.sent.length, 2);
@@ -1575,4 +1579,37 @@ test('review: approved AI mail stops when the qualification reasons it quotes ch
   await fx.sendLater.tick(due);
   assert.equal(fx.sent.length, 0);
   assert.equal((await fx.bda('get', email + '/draft').expect(200)).body.saved.ai_unapproved, true);
+});
+
+test('a scheduled email to a domain that accepts no mail returns to drafts and can be sent once repaired', async () => {
+  const fx = await createFixture();
+  try {
+    const lead = await fx.createQualifiedLead('Closed Domain Works');
+    const slot = defaultSendLaterSlot(fx.getNow(), 'Germany');
+    const url = `/projects/${fx.proj.id}/leads/${lead.id}/email`;
+    const message = { to: lead.contact_email, subject: 'Hello', html: '<p>A short note.</p>' };
+    const { body } = await fx
+      .bda('post', url + '/schedule', { ...message, scheduled_for: slot.iso })
+      .expect(201);
+    fx.hooks.domain = 'none';
+    fx.setNow(slot.scheduled_for);
+    await fx.sendLater.tick(slot.scheduled_for);
+    const row = fx.db
+      .prepare('SELECT status,blocked_reason FROM scheduled_emails WHERE id=?')
+      .get(body.id) as { status: string; blocked_reason: string };
+    assert.equal(row.status, 'BLOCKED');
+    assert.match(row.blocked_reason, /company\.example does not accept email/);
+    assert.equal(fx.sent.length, 0);
+    assert.equal(fx.db.prepare('SELECT COUNT(*) FROM email_deliveries').pluck().get(), 0);
+    assert.equal(fx.db.prepare('SELECT COUNT(*) FROM email_suppressions').pluck().get(), 0);
+    const draft = (await fx.bda('get', url + '/draft').expect(200)).body;
+    assert.match(draft.blocked_reason, /does not accept email/);
+
+    fx.hooks.domain = 'mx';
+    fx.setNow(slot.scheduled_for + 6 * 60_000);
+    await fx.bda('post', url, message).expect(201);
+    assert.equal(fx.sent.length, 1);
+  } finally {
+    fx.dispose();
+  }
 });

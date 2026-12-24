@@ -9,6 +9,10 @@ import {
   BOUNCE_MIN_SAMPLE_MIN,
   BOUNCE_PAUSE_PERCENT_MAX,
   BOUNCE_PAUSE_PERCENT_MIN,
+  BOUNCE_RECENT_LIMIT_MAX,
+  BOUNCE_RECENT_LIMIT_MIN,
+  BOUNCE_RECENT_WINDOW_MAX,
+  BOUNCE_RECENT_WINDOW_MIN,
   BOUNCE_WINDOW_DAYS_MAX,
   BOUNCE_WINDOW_DAYS_MIN,
   DAILY_CAP_MAX,
@@ -43,6 +47,10 @@ export {
   BOUNCE_MIN_SAMPLE_MIN,
   BOUNCE_PAUSE_PERCENT_MAX,
   BOUNCE_PAUSE_PERCENT_MIN,
+  BOUNCE_RECENT_LIMIT_MAX,
+  BOUNCE_RECENT_LIMIT_MIN,
+  BOUNCE_RECENT_WINDOW_MAX,
+  BOUNCE_RECENT_WINDOW_MIN,
   BOUNCE_WINDOW_DAYS_MAX,
   BOUNCE_WINDOW_DAYS_MIN,
   DAILY_CAP_MAX,
@@ -182,6 +190,20 @@ export function readSendingPolicy(db: DB): SendingPolicy {
     stored.bounce_window_days <= BOUNCE_WINDOW_DAYS_MAX
       ? stored.bounce_window_days
       : DEFAULT_SENDING_POLICY.bounce_window_days;
+  // The two numbers only make sense together, so an unusable pair falls back as a pair.
+  const recentPairOk =
+    typeof stored.bounce_recent_limit === 'number' &&
+    Number.isInteger(stored.bounce_recent_limit) &&
+    stored.bounce_recent_limit >= BOUNCE_RECENT_LIMIT_MIN &&
+    stored.bounce_recent_limit <= BOUNCE_RECENT_LIMIT_MAX &&
+    typeof stored.bounce_recent_window === 'number' &&
+    Number.isInteger(stored.bounce_recent_window) &&
+    stored.bounce_recent_window >= BOUNCE_RECENT_WINDOW_MIN &&
+    stored.bounce_recent_window <= BOUNCE_RECENT_WINDOW_MAX &&
+    stored.bounce_recent_limit <= stored.bounce_recent_window;
+  const { bounce_recent_limit, bounce_recent_window } = (
+    recentPairOk ? stored : DEFAULT_SENDING_POLICY
+  ) as Pick<SendingPolicy, 'bounce_recent_limit' | 'bounce_recent_window'>;
 
   const email_target =
     typeof stored.email_target === 'number' &&
@@ -239,6 +261,8 @@ export function readSendingPolicy(db: DB): SendingPolicy {
     bounce_pause_percent,
     bounce_min_sample,
     bounce_window_days,
+    bounce_recent_limit,
+    bounce_recent_window,
     email_target,
     email_range,
     reply_target_minutes,
@@ -343,6 +367,18 @@ export const updateSendingPolicySchema = z
       .min(BOUNCE_WINDOW_DAYS_MIN)
       .max(BOUNCE_WINDOW_DAYS_MAX)
       .optional(),
+    bounce_recent_limit: z
+      .number()
+      .int()
+      .min(BOUNCE_RECENT_LIMIT_MIN)
+      .max(BOUNCE_RECENT_LIMIT_MAX)
+      .optional(),
+    bounce_recent_window: z
+      .number()
+      .int()
+      .min(BOUNCE_RECENT_WINDOW_MIN)
+      .max(BOUNCE_RECENT_WINDOW_MAX)
+      .optional(),
     email_target: z.number().int().min(EMAIL_TARGET_MIN).max(EMAIL_TARGET_MAX).optional(),
     email_range: emailRangeSchema.optional(),
     reply_target_minutes: z.number().int().min(REPLY_TARGET_MIN).max(REPLY_TARGET_MAX).optional(),
@@ -377,7 +413,7 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
         null,
         req.user.name,
         'settings.sending_updated',
-        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}, bounce_pause_percent=${next.bounce_pause_percent}, bounce_min_sample=${next.bounce_min_sample}, bounce_window_days=${next.bounce_window_days}, email_target=${next.email_target}, email_range=${next.email_range.min}-${next.email_range.max}.`,
+        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}, bounce_pause_percent=${next.bounce_pause_percent}, bounce_min_sample=${next.bounce_min_sample}, bounce_window_days=${next.bounce_window_days}, bounce_recent_limit=${next.bounce_recent_limit}, bounce_recent_window=${next.bounce_recent_window}, email_target=${next.email_target}, email_range=${next.email_range.min}-${next.email_range.max}.`,
       );
       return next;
     })();
@@ -410,6 +446,14 @@ export function saveSendingPolicySetting(db: DB, input: z.infer<typeof updateSen
   if (nextRange.min > nextRange.max || nextTarget < nextRange.min || nextTarget > nextRange.max) {
     throw new HttpError(400, 'Daily email target must be within the target range.');
   }
+  const nextRecentLimit = input.bounce_recent_limit ?? current.bounce_recent_limit;
+  const nextRecentWindow = input.bounce_recent_window ?? current.bounce_recent_window;
+  if (nextRecentLimit > nextRecentWindow) {
+    throw new HttpError(
+      400,
+      'The number of bounces that pauses a mailbox cannot be more than the number of recent emails checked.',
+    );
+  }
   const nextReplyTarget = input.reply_target_minutes ?? current.reply_target_minutes;
   const nextReplyWarn =
     input.reply_warn_minutes ??
@@ -430,6 +474,8 @@ export function saveSendingPolicySetting(db: DB, input: z.infer<typeof updateSen
     bounce_pause_percent: input.bounce_pause_percent ?? current.bounce_pause_percent,
     bounce_min_sample: input.bounce_min_sample ?? current.bounce_min_sample,
     bounce_window_days: input.bounce_window_days ?? current.bounce_window_days,
+    bounce_recent_limit: nextRecentLimit,
+    bounce_recent_window: nextRecentWindow,
     email_target: nextTarget,
     email_range: nextRange,
     reply_target_minutes: nextReplyTarget,

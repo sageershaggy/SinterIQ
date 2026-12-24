@@ -2614,7 +2614,7 @@ export function EnrollmentPicker({
             <small>
               {people.length
                 ? 'Only the selected contacts will join.'
-                : 'Leave contacts unchecked to enroll the primary address.'}
+                : 'Leave contacts unchecked to use the company’s best saved address.'}
             </small>
           </>
         )}

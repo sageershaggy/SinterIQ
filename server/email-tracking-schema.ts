@@ -11,6 +11,8 @@ import type { DB } from './database';
  * - funnel_enrollments.first_message_id names the hand-sent email that started a sequence from the
  *   composer, so reports can count it as step one. No foreign key, like mailbox_id: the table is
  *   rebuilt by other migrations. NULL for every other enrollment.
+ * - funnel_enrollments.as_default is 1 when IMT chose the person for the company, so a better
+ *   contact saved later does not start the same sequence again.
  * - email_links holds one row per rewritten link: the hash of its random token and the address
  *   the author wrote. A click can therefore only lead to an address stored when it was sent.
  * - email_link_clicks holds when a link was followed and whether it looked automatic. Nothing
@@ -26,6 +28,8 @@ export function installEmailTrackingSchema(db: DB) {
       db.exec(`ALTER TABLE projects ADD COLUMN ${column} INTEGER NOT NULL DEFAULT 1`);
   if (!has('funnel_enrollments', 'first_message_id'))
     db.exec('ALTER TABLE funnel_enrollments ADD COLUMN first_message_id INTEGER');
+  if (!has('funnel_enrollments', 'as_default'))
+    db.exec('ALTER TABLE funnel_enrollments ADD COLUMN as_default INTEGER NOT NULL DEFAULT 0');
   if (!has('funnel_message_opens', 'last_opened_at'))
     db.exec('ALTER TABLE funnel_message_opens ADD COLUMN last_opened_at TEXT');
   if (!has('funnel_message_opens', 'message_id'))

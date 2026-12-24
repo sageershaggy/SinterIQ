@@ -1,7 +1,8 @@
 import type { Lead } from '../shared/types';
 import type { DB } from './database';
 import { HttpError } from './validation';
-import { mergeContext } from './email-blocks';
+import { addressOwner, mergeContext } from './email-blocks';
+import { sharedMailbox } from './contact-owner';
 import { isDnaField } from '../shared/merge-fields';
 
 type Contact = { id: number; name: string; role: string };
@@ -41,7 +42,10 @@ function liveValues(db: DB, { id, project_id }: Pick<Lead, 'id' | 'project_id'>)
   };
 }
 
-/** A picked person takes precedence even when two people share a mailbox. */
+/**
+ * Who an address belongs to, so the message names nobody else. A picked person takes precedence
+ * even when two people share a mailbox. A general mailbox has no name: mergeContext greets the team.
+ */
 export function emailRecipient(
   db: DB,
   lead: Pick<Lead, 'id' | 'project_id' | 'contact_email' | 'contact_name' | 'contact_role'>,
@@ -49,12 +53,12 @@ export function emailRecipient(
   contactId?: number | null,
 ) {
   const address = to.trim().toLowerCase();
+  const general = sharedMailbox(address);
   if (contactId == null && address && address === lead.contact_email.trim().toLowerCase()) {
     return {
       saved: true,
       contact_id: null,
-      contact_name: lead.contact_name,
-      contact_role: lead.contact_role,
+      ...(general ? { contact_name: '', contact_role: '' } : addressOwner(db, lead)),
       contact_email: lead.contact_email,
       live: liveValues(db, lead),
     };
@@ -72,11 +76,16 @@ export function emailRecipient(
         : [];
   // Never guess a name for an unknown or ambiguous typed address.
   const contact = matches.length === 1 ? matches[0] : undefined;
+  const companyAddress =
+    !!address &&
+    !!db
+      .prepare('SELECT 1 FROM leads WHERE project_id=? AND id=? AND lower(trim(company_email))=?')
+      .get(lead.project_id, lead.id, address);
   return {
-    saved: matches.length > 0,
+    saved: matches.length > 0 || companyAddress,
     contact_id: contact?.id ?? null,
-    contact_name: contact?.name ?? '',
-    contact_role: contact?.role ?? '',
+    contact_name: general ? '' : (contact?.name ?? ''),
+    contact_role: general ? '' : (contact?.role ?? ''),
     contact_email: to.trim(),
     live: liveValues(db, lead),
   };

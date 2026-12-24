@@ -65,7 +65,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,template_id,revision,name,brand_id,purpose,service,subject,preview_text,html,blocks_json,status,availability,saved_by_id,saved_by,saved_at,ai_prompt',
   extension_capture_events: 'id,account_id,project_id,signal_id,lead_id,outcome,created_at',
   funnel_enrollments:
-    'id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause,contact_id,variant,mailbox_id,paused_at,paused_until,paused_by,pause_reason,first_message_id',
+    'id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause,contact_id,variant,mailbox_id,paused_at,paused_until,paused_by,pause_reason,first_message_id,as_default',
   funnels:
     'id,project_id,name,audience,steps_json,status,revision,created_at,created_by,stop_on_reply,skip_weekends,fit_band,updated_at,track_opens',
   import_screen_verdicts: 'project_id,training_version,row_hash,verdict,reason,rule,created_at',

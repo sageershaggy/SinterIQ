@@ -40,6 +40,28 @@ test('contact picker explains rank, hides unusable rows and disables a fourth ad
   assert.match(html, /<input[^>]*disabled=""[^>]*>[^<]*<span>Person 3/);
 });
 
+test('contact picker marks an address from an imported list and keeps it selectable', () => {
+  const person = (id: number, note: string) =>
+    ({
+      id,
+      role: 'Buyer',
+      name: 'Person ' + id,
+      email: id + '@pumps.example',
+      outreach: { default: !note, note },
+    }) as LeadContact;
+  const html = render(
+    h(ContactPicker, {
+      base: '/company',
+      contacts: [person(1, ''), person(2, 'From an imported list, unconfirmed')],
+      selected: [],
+      onChange: () => {},
+    }),
+  );
+  assert.match(html, /2@pumps\.example · From an imported list, unconfirmed/);
+  assert.equal(html.match(/unconfirmed/g)?.length, 1);
+  assert.doesNotMatch(html, /<input[^>]*disabled/);
+});
+
 test('both signature layouts preview escaped text in light and dark with automatic plain text', () => {
   for (const layout of ['side', 'stack'] as const) {
     const design = {

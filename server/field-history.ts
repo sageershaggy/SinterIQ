@@ -49,12 +49,21 @@ export function recordFieldChanges(
     const next = String(options.after[field] ?? '');
     if (previous === next) continue;
     const personal = field.startsWith('contact_');
-    // Record a manual correction to a website find without starting a history of people.
+    // Record a manual correction to a website find without starting a history of people. That a
+    // person typed the email is kept too, without the address: it ranks above an imported one. So
+    // is a list or research filling it later, or it would still count as typed.
     if (
       personal &&
       options.origin !== 'website' &&
+      !(
+        field === 'contact_email' &&
+        next &&
+        (options.origin === 'person' || Object.hasOwn(options.before, field))
+      ) &&
       (!previous ||
-        currentOrigin(db, options.projectId, options.leadId, field, previous) !== 'website')
+        !['website', ...(field === 'contact_email' ? ['person'] : [])].includes(
+          currentOrigin(db, options.projectId, options.leadId, field, previous) ?? '',
+        ))
     )
       continue;
     const privateField = personal || companyContactFields.some((key) => key === field);

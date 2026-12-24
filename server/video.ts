@@ -235,16 +235,30 @@ export function prefill(db: DB, lead: Lead, user: User, key?: string): VideoPref
   return { video_id: row.id, ...videoReply(db, lead, user, url, row.brand_id) };
 }
 
-export function videoReply(db: DB, lead: Lead, user: User, url: string, brandId: number) {
-  const to = lead.contact_email.trim().toLowerCase();
-  if (
-    !to ||
-    !db
+/**
+ * The main contact when the introduction went there, otherwise the saved address it did go to.
+ * One that bounced or opted out since then cannot get the video.
+ */
+function introducedAddress(db: DB, lead: Lead) {
+  return (
+    (db
       .prepare(
-        "SELECT 1 FROM email_messages WHERE project_id=? AND lead_id=? AND lower(trim(to_email))=? AND status='SENT'",
+        `SELECT lower(trim(m.to_email)) FROM email_messages m
+        JOIN leads l ON l.project_id=m.project_id AND l.id=m.lead_id
+        WHERE m.project_id=? AND m.lead_id=? AND m.status='SENT' AND trim(m.to_email)<>'' AND (
+          lower(trim(m.to_email)) IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))
+          OR EXISTS (SELECT 1 FROM lead_contacts c WHERE c.project_id=m.project_id
+            AND c.lead_id=m.lead_id AND lower(trim(c.email))=lower(trim(m.to_email))))
+          AND NOT EXISTS (SELECT 1 FROM email_suppressions s WHERE s.recipient=lower(trim(m.to_email)))
+        ORDER BY lower(trim(m.to_email))=lower(trim(l.contact_email)) DESC, m.id DESC LIMIT 1`,
       )
-      .get(lead.project_id, lead.id, to)
-  )
+      .pluck()
+      .get(lead.project_id, lead.id) as string | undefined) ?? ''
+  );
+}
+export function videoReply(db: DB, lead: Lead, user: User, url: string, brandId: number) {
+  const to = introducedAddress(db, lead);
+  if (!to)
     throw new HttpError(409, 'Send an introduction to this address before sending a video.');
   const brand = readBrandName(db, brandId);
   return {

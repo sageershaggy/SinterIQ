@@ -536,9 +536,13 @@ export function draftFor(
     signalQuote?: string;
     bookingLink?: string;
     first?: boolean;
+    /** Who the draft greets. It belongs to the chosen address, not always to the main contact. */
+    greeting?: string;
   },
 ) {
-  const greeting = lead.contact_name ? 'Hello ' + lead.contact_name.split(' ')[0] : 'Hello';
+  const greeting =
+    extra?.greeting ??
+    (lead.contact_name ? 'Hello ' + lead.contact_name.split(' ')[0] : 'Hello');
   const reason = whyQualified.trim() || callScript.trim();
   const signalQuote = extra?.signalQuote?.trim() || '';
   const siteHealthIssue = extra?.siteHealthIssue?.trim() || '';

@@ -29,7 +29,7 @@ async function setup(t: TestContext, enabled = true) {
       copy_to: 'copy@example.com',
     })
     .expect(200);
-  f.db.exec('UPDATE leads SET brand_id=1 WHERE project_id=1');
+  f.db.exec("UPDATE leads SET brand_id=1,created_via='manual' WHERE project_id=1");
   if (enabled) await toggle(true).expect(200);
   const propose = async (user = 1, args = {}, text = 'Send an email to company 1') => {
     const res = await f.send(text, [[call(tool, { subject, body, ...args })]], user).expect(200);

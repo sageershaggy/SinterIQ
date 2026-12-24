@@ -1,4 +1,4 @@
-import type { LeadContact } from './research';
+import { classifyRole, type LeadContact } from './research';
 
 export const contactLimit = 'Choose at most 3 people per company per sequence or one-off batch.';
 
@@ -22,9 +22,45 @@ export function seniority(person: Pick<LeadContact, 'role' | 'buying_role'> & { 
   return { rank: 3, reason: person.buying_role || person.role || 'Other' };
 }
 
+/** A buying role someone set decides. Otherwise the title does: director level and up. */
+export function isDecisionMaker(person: {
+  role: string;
+  buying_role?: string | null;
+  role_category?: string;
+}) {
+  if (person.buying_role && person.buying_role !== 'Other')
+    return person.buying_role === 'Decision maker';
+  return (
+    seniority({ role: person.role, buying_role: null }).rank <= 1 ||
+    (person.role_category || classifyRole(person.role)) === 'management'
+  );
+}
+
+/**
+ * How good an address is for a first contact, best first: 1 a decision-maker's confirmed address,
+ * 2 the company's general mailbox, 3 another person's confirmed address, 4 a decision-maker's
+ * unconfirmed address, 5 anyone else, who is never chosen automatically. Confirmed means the
+ * company's website shows it or a person typed it, not that a list held it.
+ */
+export type OutreachRank = 1 | 2 | 3 | 4 | 5;
+export function outreachRank(address: {
+  general: boolean;
+  excluded: boolean;
+  named: boolean;
+  confirmed: boolean;
+  decisionMaker: boolean;
+}): OutreachRank {
+  if (address.excluded) return 5;
+  if (address.general) return 2;
+  const decides = address.named && address.decisionMaker;
+  if (address.confirmed) return decides ? 1 : 3;
+  return decides ? 4 : 5;
+}
+
 /**
  * Who a new email goes to unless someone unticks them: the `first` address, then the most senior.
  * Nobody when `first` is not a saved contact, because choosing others would drop that person.
+ * Contacts the server did not rate as a default are left for a person to tick.
  */
 export function defaultRecipients(contacts: LeadContact[], first = '') {
   const key = (email: string) => email.trim().toLowerCase();
@@ -35,6 +71,7 @@ export function defaultRecipients(contacts: LeadContact[], first = '') {
     .sort((a, b) => Number(key(b.email) === key(first)) - Number(key(a.email) === key(first)))
     .filter((c) => {
       const email = key(c.email);
+      if (c.outreach && !c.outreach.default && email !== key(first)) return false;
       return !seen.has(email) && Boolean(seen.add(email));
     })
     .slice(0, 3);

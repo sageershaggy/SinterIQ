@@ -5,7 +5,8 @@ export type FirstEmailProblemCode =
   | 'LINKS'
   | 'TOO_LONG'
   | 'PLACEHOLDER'
-  | 'ATTACHMENT';
+  | 'ATTACHMENT'
+  | 'MAIL_DOMAIN';
 
 export interface FirstEmailProblem {
   code: FirstEmailProblemCode;

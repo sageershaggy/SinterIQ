@@ -523,3 +523,16 @@ export function migrateToMailboxes(db: DB, dataDir?: string): MailboxesMigration
     return counts;
   })();
 }
+
+export const BOUNCE_RECENT_META_KEY = 'bounce_recent_from_v1';
+
+/**
+ * Marks once when the "last emails" pause rule went live, so bounces already on file cannot pause
+ * a mailbox the moment the rule arrives. A database without bounces has nothing to leave out.
+ */
+export function startRecentBounceCount(db: DB, at = now()) {
+  db.prepare(
+    `INSERT OR IGNORE INTO meta(key,value)
+     SELECT ?, CASE WHEN EXISTS (SELECT 1 FROM email_bounces) THEN ? ELSE '' END`,
+  ).run(BOUNCE_RECENT_META_KEY, at);
+}
