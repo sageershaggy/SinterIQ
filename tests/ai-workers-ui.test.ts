@@ -8,6 +8,7 @@ import {
   changedLimit,
   signInLink,
   signInWarning,
+  usageLines,
   type View,
   type Worker,
 } from '../shared/ai-workers';
@@ -38,6 +39,7 @@ const worker: Worker = {
   sign_in_ends: '2025-01-01T00:00:00Z',
   can_sign_in: true,
   can_delete: true,
+  usage: { fiveHour: null, weekly: null },
 };
 const view: View = {
   all_paused: false,
@@ -139,6 +141,59 @@ test('cards sum active checks, show limits and results, and respect capabilities
   const removing = list({ ...view, all_paused: true, workers: [{ ...worker, state: 'removing' }] });
   assert.match(removing, /Resume all.*Removing/);
   assert.doesNotMatch(removing, />Delete<|>Save<|>Sign in/);
+});
+
+test('usage lines count down, name the local time and say when a reading is old or over', () => {
+  // Local times, so the test does not depend on the computer's time zone.
+  const now = new Date(2030, 0, 1, 8, 20).getTime();
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  const lines = (resets: number, age = 0, used = 61.6) =>
+    usageLines({ fiveHour: { used, resetsAt: at(resets), observedAt: at(-age) }, weekly: null }, now, 'en-GB');
+  assert.deepEqual(lines(190), [
+    { name: '5-hour limit', used: 62, note: 'Renews in 3 h 10 min, 11:30 am today' },
+  ]);
+  const note = (...args: Parameters<typeof lines>) => lines(...args)[0].note;
+  assert.equal(note(0.5), 'Renews in 1 min, 8:20 am today');
+  assert.equal(note(60), 'Renews in 1 h, 9:20 am today');
+  assert.equal(note(24 * 60 * 4 + 60), 'Renews in 4 d 1 h, Sat 5 Jan, 9:20 am');
+  assert.equal(note(190, 5), 'Renews in 3 h 10 min, 11:30 am today');
+  assert.equal(note(190, 25), 'Renews in 3 h 10 min, 11:30 am today · Last reading 25 min ago');
+  assert.equal(note(190, -3), 'Renews in 3 h 10 min, 11:30 am today');
+  assert.deepEqual(lines(0, 125), [
+    {
+      name: '5-hour limit',
+      used: null,
+      note: 'Renewed, waiting for the next reading · Last reading 2 h 5 min ago',
+    },
+  ]);
+  assert.deepEqual(usageLines({ fiveHour: null, weekly: null }, now), []);
+});
+
+test('cards show a labelled bar for each reported limit and say so when there is no reading', () => {
+  const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const card = (usage: Worker['usage'], state: Worker['state'] = 'ready') =>
+    render(
+      h(WorkerList, {
+        view: { ...view, workers: [{ ...worker, state, usage }] },
+        busy: false,
+        adding: false,
+        change,
+        confirmDelete: noop,
+      }),
+    );
+  const weekly = { used: 47, resetsAt: at(3000), observedAt: at(0) };
+  const both = card({ fiveHour: { ...weekly, used: 100, resetsAt: at(100) }, weekly });
+  assert.match(
+    both,
+    /5-hour limit.*100% used.*<progress class="high" aria-label="Claude 2, 5-hour limit used" max="100" value="100">.*Weekly limit.*47% used.*Renews in/,
+  );
+  const one = card({ fiveHour: null, weekly });
+  assert.doesNotMatch(one, /5-hour/);
+  const over = card({ fiveHour: { ...weekly, resetsAt: at(-1) }, weekly: null });
+  assert.match(over, /Renewed, waiting for the next reading/);
+  assert.doesNotMatch(over, /47%|<progress/);
+  assert.match(card({ fiveHour: null, weekly: null }), /No usage reading yet/);
+  assert.match(card({ fiveHour: null, weekly: null }, 'offline'), /Usage cannot be read while/);
 });
 
 test('only a changed whole number in range can be saved', () => {

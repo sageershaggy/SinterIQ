@@ -2,7 +2,9 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { ask, modelFor, clearLimit, limited, log, running, totals, validJob } from '../../scripts/claude-ask.mjs';
+import {
+  ask, modelFor, clearLimit, clearUsage, limited, log, readUsage, running, totals, validJob,
+} from '../../scripts/claude-ask.mjs';
 
 /*
  * One signed-in Claude Code account for IMT's bulk company checks. It speaks the same protocol as
@@ -91,6 +93,8 @@ function finishLogin(code, attempt) {
 function checkLogin() {
   const child = spawn('claude', ['auth', 'status'], { env, stdio: 'ignore', timeout: 30_000 });
   const done = (next) => {
+    // Someone signed in with docker exec, perhaps to another account.
+    if (auth === 'signed_out' && next === 'signed_in') clearUsage();
     if (next !== auth) log('Claude account:', (auth = next));
     // Notice a new sign-in quickly. A working one is confirmed by every answer.
     setTimeout(checkLogin, auth === 'signed_in' ? 300_000 : 15_000).unref();
@@ -114,7 +118,7 @@ const server = createServer((req, res) => {
   if (!authorized(req.headers.authorization)) return send(res, 401, { error: 'unauthorized' });
   if (req.method === 'GET' && req.url === '/health')
     return send(res, 200, { healthy: true, auth, limited: limited(), slots: refusal() ? 0 : slots, max: slots, active,
-      sign_in_ends: auth === 'signed_in' ? signInEnds() : null });
+      sign_in_ends: auth === 'signed_in' ? signInEnds() : null, usage: auth === 'signed_in' ? readUsage() : null });
   if (req.method !== 'POST' || !['/imt/lease', '/imt/run', '/imt/login', '/imt/login/code'].includes(req.url))
     return send(res, 404, { error: 'not_found' });
   const chunks = [];

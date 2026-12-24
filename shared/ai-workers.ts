@@ -7,6 +7,18 @@ export interface View {
   workers: Worker[];
 }
 
+export interface UsageWindow {
+  /** Percent used, 0 to 100. */
+  used: number;
+  resetsAt: string;
+  observedAt: string;
+}
+/** Null: the worker does not report this limit, or has not yet. */
+export interface WorkerUsage {
+  fiveHour: UsageWindow | null;
+  weekly: UsageWindow | null;
+}
+
 export interface Worker {
   key: string;
   /** Changes when a worker is deleted and its number is used again. */
@@ -32,6 +44,54 @@ export interface Worker {
   sign_in_ends: string | null;
   can_sign_in: boolean;
   can_delete: boolean;
+  usage: WorkerUsage;
+}
+
+function duration(ms: number) {
+  const minutes = Math.max(1, Math.ceil(ms / 60_000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  return (
+    days
+      ? [days + ' d', hours && hours + ' h']
+      : [hours && hours + ' h', minutes % 60 && (minutes % 60) + ' min']
+  )
+    .filter(Boolean)
+    .join(' ');
+}
+
+function clock(time: number, now: number, locale?: string) {
+  const at = new Date(time);
+  const hour = at.toLocaleTimeString(locale, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hourCycle: 'h12',
+  });
+  if (at.toDateString() === new Date(now).toDateString()) return hour + ' today';
+  const day = at.toLocaleDateString(locale, { weekday: 'short', day: 'numeric', month: 'short' });
+  return day + ', ' + hour;
+}
+
+/** One line for each limit the worker reports. `used` is null once that window has renewed. */
+export function usageLines(usage: WorkerUsage, now: number, locale?: string) {
+  return (['fiveHour', 'weekly'] as const).flatMap((key) => {
+    const window = usage[key];
+    if (!window) return [];
+    const resets = Date.parse(window.resetsAt);
+    const age = now - Date.parse(window.observedAt);
+    const renewed = resets <= now;
+    return [
+      {
+        name: key === 'fiveHour' ? '5-hour limit' : 'Weekly limit',
+        used: renewed ? null : Math.round(window.used),
+        note:
+          (renewed
+            ? 'Renewed, waiting for the next reading'
+            : 'Renews in ' + duration(resets - now) + ', ' + clock(resets, now, locale)) +
+          (age > 5 * 60_000 ? ' · Last reading ' + duration(age) + ' ago' : ''),
+      },
+    ];
+  });
 }
 
 export function changedLimit(value: string, worker: Worker) {
