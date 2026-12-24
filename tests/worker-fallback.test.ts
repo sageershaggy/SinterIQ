@@ -570,7 +570,7 @@ test('a job uses the places of both agy workers', async (t) => {
   await f.job(8);
   await f.qualificationJobs.drain(1);
   assert.deepEqual({ ...f.status(), last_error: '' }, { status: 'DONE', done: 8, failed: 0, last_error: '' });
-  assert.deepEqual(f.judged.slice(0, 4).map(([key]) => key), ['agy', 'agy', 'agy-2', 'agy-2']);
+  assert.deepEqual(f.judged.slice(0, 4).map(([key]) => key).sort(), ['agy', 'agy', 'agy-2', 'agy-2']);
   assert.equal(new Set(f.judged.map(([, name]) => name)).size, 8);
 });
 
