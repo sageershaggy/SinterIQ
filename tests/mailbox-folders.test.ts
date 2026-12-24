@@ -667,10 +667,24 @@ test('emails from an address the project no longer uses stay on record but out o
     assert.deepEqual([all.total, all.counts.sent, all.counts.outbox, all.earlier], [4, 4, 1, 2]);
     assert.deepEqual(subjects(await open('outbox', '&earlier=1')), ['Old refused']);
 
+    // The mailbox filter, search, paging, queued steps and other folders agree in both views.
+    const mailbox = f.db
+      .prepare('SELECT id FROM mailboxes WHERE project_id=?')
+      .get(target.project.id) as { id: number };
+    f.db.prepare('UPDATE email_messages SET mailbox_id=?').run(mailbox.id);
+    for (let i = 0; i < 31; i++) put('Older ' + i, 'SENT', 'former@example.com', 10 + i);
+    const byMailbox = await open('sent', '&mailbox_id=' + mailbox.id);
+    assert.deepEqual([byMailbox.items.length, byMailbox.total, byMailbox.earlier], [2, 2, 2]);
+    assert.equal((await open('sent', '&earlier=1&q=older&page=2')).items.length, 1);
+    assert.equal((await open('sent', '&earlier=1&q=older')).total, 31);
+    assert.equal((await open('inbox', '&earlier=1')).counts.sent, 2);
+    const stored = () => f.db.prepare('SELECT count(*) AS n FROM email_messages').get();
+    assert.deepEqual(stored(), { n: 36 });
+
     // Without any address to compare with, nothing is hidden.
     f.db.prepare("UPDATE mailboxes SET from_email='' WHERE project_id=?").run(target.project.id);
     const none = await open('sent');
-    assert.deepEqual([none.items.length, none.earlier], [4, 0]);
+    assert.deepEqual([none.total, none.earlier], [35, 0]);
     assert.equal((await f.list(other.project.id, 'sent')).body.total, 0);
   } finally {
     f.dispose();

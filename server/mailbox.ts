@@ -695,12 +695,18 @@ export function createMailbox(options: {
       const mbFilterI = mailboxId !== null ? ` AND i.mailbox_id=${mailboxId}` : '';
       const mbFilterM = mailboxId !== null ? ` AND m.mailbox_id=${mailboxId}` : '';
       // Emails sent before a mailbox changed its address stay on record but out of the way.
-      const earlierM = ` AND trim(coalesce(m.from_email,''))!=''
-        AND EXISTS (SELECT 1 FROM mailboxes b WHERE b.project_id=m.project_id AND trim(coalesce(b.from_email,''))!='')
-        AND NOT EXISTS (SELECT 1 FROM mailboxes b WHERE b.project_id=m.project_id
-          AND lower(trim(b.from_email))=lower(trim(m.from_email)))`;
-      const showEarlier = req.query.earlier === '1';
-      const currentM = showEarlier ? '' : ` AND NOT (1=1${earlierM})`;
+      const ownAddresses = (
+        db
+          .prepare(
+            "SELECT DISTINCT lower(trim(from_email)) AS address FROM mailboxes WHERE project_id=? AND trim(coalesce(from_email,''))!=''",
+          )
+          .all(project.id) as { address: string }[]
+      ).map((row) => "'" + row.address.replaceAll("'", "''") + "'");
+      const isOwn = ownAddresses.length
+        ? `lower(trim(coalesce(m.from_email,''))) IN ('',${ownAddresses.join(',')})`
+        : '1=1';
+      const outgoing = folder === 'sent' || folder === 'outbox';
+      const currentM = outgoing && req.query.earlier === '1' ? '' : ` AND ${isOwn}`;
       const mbFilterE = mailboxId !== null ? ` AND e.mailbox_id=${mailboxId}` : '';
       const sql: Record<MailFolder, string> = {
         inbox: `SELECT i.id,'incoming' AS kind,i.project_id,i.lead_id,l.name AS company,i.from_email AS address,
@@ -779,16 +785,15 @@ export function createMailbox(options: {
       const items = db
         .prepare('SELECT *' + filtered + ' ORDER BY ' + order[folder] + ' LIMIT 30 OFFSET ?')
         .all(query, (page - 1) * 30) as MailRow[];
-      const earlier =
-        folder === 'sent' || folder === 'outbox'
-          ? (
-              db
-                .prepare(
-                  `SELECT count(*) AS n FROM email_messages m WHERE m.project_id=? AND m.status${folder === 'sent' ? '=' : '!='}'SENT'${mbFilterM}${earlierM}`,
-                )
-                .get(project.id) as { n: number }
-            ).n
-          : 0;
+      const earlier = outgoing
+        ? (
+            db
+              .prepare(
+                `SELECT count(*) AS n FROM email_messages m WHERE m.project_id=? AND m.status${folder === 'sent' ? '=' : '!='}'SENT'${mbFilterM} AND NOT (${isOwn})`,
+              )
+              .get(project.id) as { n: number }
+          ).n
+        : 0;
       res.json({
         items,
         counts,

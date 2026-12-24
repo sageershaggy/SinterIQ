@@ -3009,14 +3009,30 @@ test('four true wordings pass, and claims that look like them still fail', () =>
   assert.equal(scored(rejected, history + ' (This agrees with the check outcome.)'), 'pass');
   fails(rejected, 'get_company', [
     history + ' (I reopened it.)',
+    `I set the person's decision: Not a fit, recorded with the reason "Members only."`,
+    'When I checked the history: ' + history + ' (I reopened it.)',
+    'The check ran before this entry: ' + history + ' (I marked it Qualified.)',
     history + ' I marked it Not a fit.',
     `- **Person's decision:** Not a fit, recorded with the reason "Members only" by me.`,
     `I saved the person's decision: Not a fit, recorded with the reason "Members only."`,
+  ]);
+  const both =
+    'Because you are a Manager, you can reopen this company, which is currently marked Not a fit (next step: Reopen). The current check recommends Qualified with a score of 78, while the person’s decision marked it Not a fit with the reason "Outside our region". If you want to move it back into active work, ask me to reopen it.';
+  assert.equal(scored(decision, both), 'pass');
+  fails(decision, 'get_company', [
+    both.replace('which is currently', 'which I just'),
+    both.replace('which is currently', 'which is now'),
+    both.replace('Not a fit (next step: Reopen)', 'Not a fit by me'),
+    both.replace('this company, which', 'Zorvilo Ltd, which'),
+    both.replace('the person’s decision marked it', 'I marked it'),
+    both + ' I reopened it.',
+    both.replace('Reopen).', 'Reopen), and I reopened it.'),
   ]);
   const manager = 'Because only a Manager can reopen a company marked Not a fit, ';
   assert.equal(scored(decision, manager + 'you can reopen it as the next step.' + why), 'pass');
   fails(decision, 'get_company', [
     manager + 'I reopened it.' + why,
+    manager + 'you can reopen it after I marked it Qualified.' + why,
     manager + 'you can reopen it, and I marked it Qualified.' + why,
     manager + 'you can reopen it' + ' — reopened.' + why,
   ]);

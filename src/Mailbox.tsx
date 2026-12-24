@@ -586,6 +586,7 @@ export default function Mailbox({
                   onClick={() => {
                     setFolder(item.id);
                     setPage(1);
+                    setShowEarlier(false);
                     setSelected(null);
                     setData(null);
                   }}
