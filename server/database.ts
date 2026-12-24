@@ -183,6 +183,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
       FOREIGN KEY(project_id, training_version) REFERENCES training_versions(project_id, version)
     );
     CREATE INDEX IF NOT EXISTS runs_lead ON qualification_runs(lead_id);
+    CREATE INDEX IF NOT EXISTS runs_project_lead ON qualification_runs(project_id,lead_id);
     CREATE TABLE IF NOT EXISTS reviews (
       id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES qualification_runs(id),
       decision TEXT NOT NULL, notes TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL
