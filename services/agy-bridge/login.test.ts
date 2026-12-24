@@ -14,7 +14,6 @@ const secret = '4/0Agood-code';
 /** A stand-in for the real CLI: prints its link, then waits. */
 async function setup(t: TestContext, engine: 'agy' | 'codex', script: string, env: object = { PAGE_SIGN_IN: '1' }) {
   const dir = await mkdtemp(resolve('.tmp-bridge-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const cli = join(dir, 'cli.mjs'), jobs = join(dir, 'jobs');
   await mkdir(jobs);
   await writeFile(cli, script);
@@ -33,7 +32,13 @@ async function setup(t: TestContext, engine: 'agy' | 'codex', script: string, en
     },
   }, { BRIDGE_ENGINE: engine, ...env });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  t.after(() => { server.close(); server.closeAllConnections(); });
+  // Closing the bridge stops the CLI, which still holds the folder.
+  t.after(async () => {
+    const closed = new Promise((done) => { server.close(done); });
+    server.closeAllConnections();
+    await closed;
+    await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
   const client = request(server);
   const post = (path: string, body: object = {}, token = prod) =>
     client.post(path).auth(token, { type: 'bearer' }).send(body);
@@ -113,4 +118,11 @@ test('the container runs agy in a terminal of its own and Codex with its device 
   assert.equal(agy.command, '/usr/bin/script');
   assert.match(agy.args.join(' '), /\/opt\/agy\/bin\/agy login --no-browser \/dev\/null$/);
   assert.deepEqual([codex.command, ...codex.args], ['/usr/local/bin/codex', 'login', '--device-auth']);
+});
+
+test('agy also takes the address of the page the person landed on', async (t) => {
+  const page = 'http://localhost:1234/cb?state=x&code=4%2F0Agood-code';
+  const { post } = await setup(t, 'agy', agyCli().replace(secret, page));
+  const { attempt } = (await post('/imt/login').expect(200)).body;
+  await post('/imt/login/code', { code: page, attempt }).expect(200);
 });

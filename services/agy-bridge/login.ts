@@ -110,7 +110,7 @@ export function loginLane(
   async function finish(code: unknown, id: unknown) {
     const attempt = current;
     if (engine !== 'agy' || !attempt || attempt.id !== id || attempt.done !== undefined) return false;
-    if (typeof code !== 'string' || !/^[\w/.~+=%-]{8,2000}$/.test(code)) return false;
+    if (typeof code !== 'string' || !/^[!-~]{8,2000}$/.test(code)) return false;
     current = undefined;
     const timer = setTimeout(() => stop(attempt), codeMs);
     // What the Enter key sends in a terminal.

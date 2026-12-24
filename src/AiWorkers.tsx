@@ -675,7 +675,7 @@ export function WorkerList({
 }
 
 const providers: Record<AddKind, { site: string; account: string }> = {
-  agy: { site: 'Google', account: 'Approve access with the Google account this worker should use.' },
+  agy: { site: 'Google', account: 'Approve access with the Google account this worker should use. If no code appears, copy the full address of the page you land on.' },
   codex: { site: 'OpenAI', account: '' },
   claude: { site: 'Claude', account: 'Approve access in Claude.' },
 };
