@@ -34,6 +34,26 @@ export interface ChatEngine {
 const relay = fileURLToPath(new URL('./mcp-relay.ts', import.meta.url));
 const homeScript = fileURLToPath(new URL('./cleanup.ts', import.meta.url));
 
+export function promptOf(
+  engine: EngineName,
+  session: Pick<Session, 'system' | 'tools' | 'max_tokens'>,
+  messages: Message[],
+  final: boolean,
+) {
+  const fields = session.tools.map(
+    ({ name, parameters: { $schema: _, ...schema } }) => name + ' ' + JSON.stringify(schema),
+  );
+  return [
+    session.system,
+    // agy calls every tool through one general tool and does not show the model their fields.
+    ...(engine === 'agy' && !final && fields.length
+      ? ['Fields of each tool, as JSON Schema. Use exactly these names:\n' + fields.join('\n')]
+      : []),
+    'Answer in at most ' + session.max_tokens + ' tokens.' + (final ? ' Do not call tools.' : ''),
+    JSON.stringify(messages),
+  ].join('\n\n');
+}
+
 export function chatArgs(engine: EngineName, dir: string, model: string) {
   const selected = model === 'default' ? undefined : model;
   if (engine === 'agy')
@@ -196,9 +216,14 @@ export function parseEvents(
         if (['tool_use', 'tool_call', 'function_call'].includes(block.type) && !isRelay(block.name))
           return fail();
       }
-    const text = ['agent_response', 'text', 'message', 'answer', 'response', 'model_response'].includes(
-      step?.step_type,
-    )
+    const text = [
+      'agent_response',
+      'text',
+      'message',
+      'answer',
+      'response',
+      'model_response',
+    ].includes(step?.step_type)
       ? step.text_delta
       : e.type === 'delta'
         ? e.text
@@ -293,14 +318,7 @@ export function cliEngine(engine: EngineName): ChatEngine {
       });
     },
     send(messages, final) {
-      const prompt = [
-        session.system,
-        'Answer in at most ' +
-          session.max_tokens +
-          ' tokens.' +
-          (final ? ' Do not call tools.' : ''),
-        JSON.stringify(messages),
-      ].join('\n\n');
+      const prompt = promptOf(codex ? 'codex' : 'agy', session, messages, final);
       if (codex) child!.stdin.end(prompt);
       else
         child!.stdin.write(

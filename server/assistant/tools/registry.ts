@@ -56,16 +56,17 @@ export function runArea<Ctx, Res>(
   role: Role,
   ctx: Ctx,
   raw: unknown,
-  refuse: (error: string) => Res,
+  refuse: (error: string, expected?: object) => Res,
 ): Res {
   const parsed = call.safeParse(raw);
-  if (!parsed.success) return refuse('Invalid arguments.');
+  if (!parsed.success) return refuse('Invalid arguments.', z.toJSONSchema(call));
   const { action, args } = parsed.data;
   // Own property only, so names like "constructor" never reach an action.
-  if (!Object.hasOwn(area.actions, action)) return refuse('Unknown action.');
+  if (!Object.hasOwn(area.actions, action))
+    return refuse('Unknown action.', { action: actionsFor(area, role) });
   const chosen = area.actions[action];
   if (!chosen.roles.includes(role)) return refuse('Tool not allowed.');
   const input = chosen.input.safeParse(args ?? {});
-  if (!input.success) return refuse('Invalid arguments.');
+  if (!input.success) return refuse('Invalid arguments.', { args: z.toJSONSchema(chosen.input) });
   return chosen.run(ctx, input.data);
 }
