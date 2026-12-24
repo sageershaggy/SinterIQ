@@ -13,7 +13,7 @@ import { claudeContainersFile } from '../server/funding';
 import { saveProjectAi } from '../server/project-ai';
 import { qualificationFormat } from '../server/qualification-format';
 import { setFallbacks, setWorkerControl, workerName } from '../server/worker-controls';
-import { keptForPeople, poolOf, poolTimes, stateOf } from '../server/worker-pool';
+import { keptForPeople, poolOf, poolTimes, stateOf, waitForPlace } from '../server/worker-pool';
 import { fixture } from './unavailable-fixture';
 
 agyRetry.waitMs = 1;
@@ -397,6 +397,111 @@ test('with agy paused a job runs on the list, and one person asking still gets a
   await f.qualificationJobs.drain(1);
   assert.equal(f.status().done, 4);
   assert.ok(f.judged.every(([engine]) => engine === 'codex'));
+});
+
+test('a job that ends while it waits for a place gives the place back', async (t) => {
+  const f = await setup(t);
+  f.list('codex');
+  await f.ask();
+  // The stop comes between taking the place and asking the worker for it.
+  let asked = 0;
+  const token = jobToken(Infinity, () => ++asked < 1_000_000);
+  f.agy.refuse = 'quota_exhausted';
+  await f.ask();
+  const held = gate();
+  f.codex.hold = held.wait;
+  const first = f.ask();
+  await until(() => f.codex.active, 'codex to run');
+  const second = f.ask('qualification', token);
+  await until(() => keptForPeople(f.db, 'codex') === 2, 'the second to wait');
+  asked = 1_000_000;
+  held.open();
+  await first;
+  await assert.rejects(second, { code: 'cancelled' });
+  assert.deepEqual([...poolOf(f.db).used.values()].filter(Boolean), []);
+  assert.equal(await f.ask(), 'codex', 'its only place is free again');
+});
+
+test('while agy rests and the list is only busy, agy is left alone', async (t) => {
+  const f = await setup(t);
+  f.list('codex');
+  f.agy.refuse = 'quota_unknown';
+  assert.equal(await f.ask(), 'codex');
+  const held = gate();
+  f.codex.hold = held.wait;
+  const first = f.ask();
+  await until(() => f.codex.active, 'codex to run');
+  f.log.length = 0;
+  const second = f.ask();
+  await pause(80);
+  assert.equal(keptForPeople(f.db, 'codex'), 2, 'it waits for the fallback');
+  held.open();
+  assert.deepEqual(await Promise.all([first, second]), ['codex', 'codex']);
+  assert.ok(!f.log.some((one) => one.startsWith('agy')), 'agy was not asked again');
+});
+
+test('a job whose fallback fails never lands on a paused agy or past its limit', async (t) => {
+  const f = await setup(t, { agy: 2 });
+  f.list('codex', 'claude');
+  f.codex.fail = 'agy_failed';
+  const token = () => Object.assign(jobToken(), { engine: 'codex' as const, fallback: true });
+  await f.ask();
+  setWorkerControl(f.db, 'agy', { paused: true });
+  f.log.length = 0;
+  assert.equal(await f.ask('qualification', token()), 'claude');
+  f.list('codex');
+  await assert.rejects(f.ask('qualification', token()), { code: 'agy_failed' });
+  assert.deepEqual(f.log, ['codex', 'claude', 'codex']);
+  // A person still gets agy, and so does the job once agy takes jobs again.
+  assert.equal(await f.ask(), 'agy');
+  setWorkerControl(f.db, 'agy', { paused: false });
+  assert.equal(await f.ask('qualification', token()), 'agy');
+  assert.deepEqual([...poolOf(f.db).used.values()].filter(Boolean), []);
+});
+
+test('nobody stays for a fallback that does not answer the first look', async (t) => {
+  const f = await setup(t);
+  const slow = gate();
+  poolOf(f.db).looks.set('codex', { at: 0, ready: false, asking: slow.wait });
+  const stop = new AbortController();
+  const waiting = waitForPlace(f.db, ['codex'], stop.signal);
+  stop.abort();
+  assert.equal(await Promise.race([waiting, pause(1000).then(() => 'late')]), null);
+  slow.open();
+});
+
+test('a job that must stop ends although no worker can take a company', async (t) => {
+  const f = await setup(t, { agy: 2 });
+  f.list('codex');
+  f.onJudge(async () => {
+    // Everyone goes away while this company fails for good.
+    setWorkerControl(f.db, 'agy', { paused: true });
+    setWorkerControl(f.db, 'codex', { paused: true });
+    throw new AiUnavailable('not_allowed');
+  });
+  await f.job(4);
+  const done = f.qualificationJobs.drain(1);
+  await until(() => f.status().status === 'STOPPED', 'the job to stop');
+  await done;
+});
+
+test('with no list a lost reply fails that company, and the job goes on', async (t) => {
+  const f = await setup(t);
+  let lost = '';
+  f.onJudge(async (_engine, name) => {
+    if (lost) return;
+    lost = name;
+    f.agy.lose = true;
+    try {
+      await f.ask();
+    } finally {
+      f.agy.lose = false;
+    }
+  });
+  await f.job(4);
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual({ ...f.status(), last_error: '' }, { status: 'DONE', done: 3, failed: 1, last_error: '' });
+  assert.equal(f.judged.filter(([, name]) => name === lost).length, 1, 'nobody repeats it');
 });
 
 test('the worker of a job hands a company on, and the worker of a bulk import never does', async (t) => {

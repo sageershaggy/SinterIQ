@@ -388,7 +388,10 @@ export function Fallbacks({
   const changed = !!draft && draft.workers.join() !== saved.workers.join();
   const outdated = changed && draft.revision !== saved.revision;
   const edit = (workers: string[], message: string) => {
-    setDraft({ revision: draft && changed ? draft.revision : saved.revision, workers });
+    // Back to the saved order: nothing is being edited, so a newer order shows at once.
+    setDraft(workers.join() === saved.workers.join()
+      ? undefined
+      : { revision: draft && changed ? draft.revision : saved.revision, workers });
     setSaid(message);
   };
   function move(index: number, by: -1 | 1) {

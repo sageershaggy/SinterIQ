@@ -1006,7 +1006,7 @@ export function createQualificationJobs(deps: {
             daily.awaySince ||= Date.now();
             if (Date.now() - daily.awaySince < (deps.busyPatienceMs ?? BUSY_PATIENCE_MS))
               return 'wait' as const;
-          } else if (lost ? listed : ['agy_failed', 'timeout'].includes(code)) {
+          } else if (lost || ['agy_failed', 'timeout'].includes(code)) {
             // Everyone on the list already tried this company, and agy did twice. It goes behind the
             // others for one more go. Several failures in a row mean the workers are the problem.
             if (++daily.failures >= SYSTEMIC_LIMIT) {
@@ -1235,14 +1235,18 @@ export function createQualificationJobs(deps: {
           if (closing) return 'wait';
           // While this worker stood in line the account may have reached its limit, or a Manager may
           // have lowered the number. Everyone in line is counted, so those above it leave.
-          if (helper && ((claudeTaken.get(helper) ?? 0) > claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
+          if (!daily && helper && ((claudeTaken.get(helper) ?? 0) > claudeSlots(helper) || Date.now() < recordOf(helper).until)) return 'pause';
         }
         if (daily) {
           if (dailyOrder().length > 1) await look(db, dailyOrder());
           if (stopping || !db.open) return;
           // From here to the claim nothing waits, so two of these never take one place.
           const key = chooseForJob(db);
-          if (!key) return 'wait';
+          if (!key) {
+            // Nobody can take a company, but a job that has to stop must not wait for them.
+            const current = jobById(job.id);
+            return !current || haltReason(current) || qualificationStopReason(db, projectId) ? 'none' : 'wait';
+          }
           worker = kindOf(key);
           helper = helperOf(key);
         }
