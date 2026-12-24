@@ -2047,15 +2047,20 @@ test('blockers require review at 50 and above or when there is no evidence', () 
 });
 
 test('a domain that cannot be looked up never costs a contact its address', async () => {
-  // DNS answers what it can. A domain that fails to resolve, times out, or is not a domain at
-  // all is "unknown", never "none": research must not throw away an address a page published
+  // DNS answers what it can. A lookup that fails or times out, and a name that is not a domain at
+  // all, are "unknown", never "none": research must not throw away an address a page published
   // because a name server was having a bad minute.
-  assert.equal(await mailDomainStatus('logo.png'), 'unknown');
+  const failing = {
+    resolveMx: async () => {
+      throw Object.assign(new Error('dns'), { code: 'ESERVFAIL' });
+    },
+  } as unknown as Parameters<typeof mailDomainStatus>[2];
+  assert.equal(await mailDomainStatus('pumps.example', 50, failing), 'unknown');
   assert.equal(await mailDomainStatus(''), 'unknown');
   assert.equal(await mailDomainStatus('no-dots'), 'unknown');
   assert.equal(await mailDomainStatus('bad_underscore.example', 50), 'unknown');
   // Asked once per distinct domain, blanks dropped, and every answer accounted for.
-  const answers = await mailDomains(['Example.com', 'example.com', '', '  ']);
+  const answers = await mailDomains(['Example.com', 'example.com', '', '  '], async () => 'mx');
   assert.deepEqual([...answers.keys()], ['example.com']);
   assert.ok(['mx', 'none', 'unknown'].includes(answers.get('example.com')!));
 });
