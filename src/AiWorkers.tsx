@@ -1,12 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  addKind,
+  addKinds,
   canFallBack,
   changedLimit,
+  kindName,
   moveFallback,
   signInLink,
   signInWarning,
   skipReason,
   usageLines,
+  type AddKind,
+  type SignIn,
   type View,
   type Worker,
 } from '../shared/ai-workers';
@@ -20,27 +25,31 @@ const errorText = (error: unknown) =>
   error instanceof ApiError ? error.message : 'Could not reach IMT. Try again.';
 
 type Dialog =
-  { kind: 'delete'; worker: Worker } | { kind: 'sign-in'; worker: Worker; url?: string; attempt?: string };
+  | { kind: 'delete'; worker: Worker }
+  /** `note`: the provider has not confirmed the sign-in yet, so the link and code stay. */
+  | ({ kind: 'sign-in'; worker: Worker; note?: string } & Partial<SignIn>);
 
 type Change =
   | { kind: 'all'; paused: boolean }
   | { kind: 'pause'; worker: Worker }
   | { kind: 'limit'; worker: Worker; limit: number }
   | { kind: 'fallbacks'; revision: number; workers: string[] }
-  | { kind: 'add' }
+  | { kind: 'add'; add: AddKind }
   | { kind: 'delete'; worker: Worker }
   | { kind: 'sign-in'; worker: Worker }
-  | { kind: 'code'; worker: Worker; code: string; attempt: string };
+  | { kind: 'code'; worker: Worker; code: string; attempt: string }
+  | { kind: 'check'; worker: Worker; attempt: string };
 
 const progress = {
   all: 'Updating bulk checks…',
   pause: 'Updating worker…',
   limit: 'Saving limit…',
   fallbacks: 'Saving the order…',
-  add: 'Creating a Claude worker. This can take 30 seconds…',
+  add: 'Creating a worker. This can take 30 seconds…',
   delete: 'Requesting removal…',
   'sign-in': 'Getting a sign-in link. This can take 20 seconds…',
   code: 'Signing in. This can take 40 seconds…',
+  check: 'Checking the sign-in…',
 };
 
 // A change takes priority over a poll. Even if an aborted request finishes parsing,
@@ -50,7 +59,8 @@ export function workerRequests(ui: {
   loadError: (message: string) => void;
   busy: (message: string) => void;
   showDialog: (dialog: Dialog | null) => void;
-  showLink: (url: string, attempt: string) => void;
+  showLink: (link: SignIn) => void;
+  showNote: (message: string) => void;
   actionError: (message: string) => void;
 }) {
   let poll: AbortController | undefined;
@@ -99,22 +109,22 @@ export function workerRequests(ui: {
     async function signIn(worker: Worker) {
       ui.showDialog({ kind: 'sign-in', worker });
       ui.busy(progress['sign-in']);
-      const result = await api<{ url: string; attempt: string }>(workerPath(worker) + '/sign-in', {
+      const result = await api<SignIn>(workerPath(worker) + '/sign-in', {
         method: 'POST',
         body: json({}),
         signal,
       });
       if (signal.aborted) return;
-      const url = signInLink(result.url);
-      if (url) ui.showLink(url, result.attempt);
-      else ui.actionError('Claude did not return a valid sign-in link.');
+      const url = signInLink(result.url, addKind(worker));
+      if (url) ui.showLink({ ...result, url });
+      else ui.actionError(kindName[addKind(worker)] + ' did not return a valid sign-in link.');
     }
 
     try {
       if (command.kind === 'add') {
         const view = await api<View & { added: string }>(path, {
           method: 'POST',
-          body: json({}),
+          body: json({ kind: command.add }),
           signal,
         });
         if (signal.aborted) return false;
@@ -138,6 +148,9 @@ export function workerRequests(ui: {
           case 'code':
             view = await send('POST', { code: command.code, attempt: command.attempt }, '/sign-in/code');
             break;
+          case 'check':
+            view = await send('POST', { attempt: command.attempt }, '/sign-in/check');
+            break;
           case 'delete':
             view = await send('DELETE', { confirm: command.worker.id });
             break;
@@ -160,7 +173,9 @@ export function workerRequests(ui: {
       }
       return !signal.aborted;
     } catch (error) {
-      if (!signal.aborted) ui.actionError(errorText(error));
+      if (signal.aborted) return false;
+      if (command.kind === 'check' && error instanceof ApiError && error.status === 409) ui.showNote(error.message);
+      else ui.actionError(errorText(error));
       return false;
     } finally {
       if (action === request) {
@@ -384,6 +399,11 @@ export function Fallbacks({
   const list = draft?.workers ?? saved.workers;
   const choices = view.workers.filter((worker) => canFallBack(worker) && worker.state !== 'removing');
   const unused = choices.filter((worker) => !list.includes(worker.key));
+  const main = view.workers.filter((worker) =>
+    worker.kind === 'agy' && (worker.key === 'agy' || !list.includes(worker.key)));
+  const daily = main.length > 1
+    ? main.map((worker) => worker.name).join(', ').replace(/, ([^,]*)$/, ' and $1') + ' share the daily work. When they are full or fail'
+    : 'agy does the daily work. When agy is full or fails';
   const nameOf = (key: string) => view.workers.find((worker) => worker.key === key)?.name ?? key;
   const changed = !!draft && draft.workers.join() !== saved.workers.join();
   const outdated = changed && draft.revision !== saved.revision;
@@ -402,8 +422,8 @@ export function Fallbacks({
       <h3 id="fallbacks-title">When agy can’t answer</h3>
       <p>
         {list.length
-          ? 'agy does the daily work. When agy is full or fails, the work goes at once to the first worker below with a free place, so several can work side by side. When all are full, it waits for the first free place.'
-          : 'No fallback is chosen, so all daily work waits for agy and nothing goes to Codex or Claude.'}
+          ? daily + ', the work goes at once to the first worker below with a free place, so several can work side by side. When all are full, it waits for the first free place.'
+          : (main.length > 1 ? daily.replace(/\. .*/, '. ') : '') + 'No fallback is chosen, so all daily work waits for agy and nothing goes to Codex or Claude.'}
       </p>
       {list.length > 0 && (
         <ol>
@@ -541,7 +561,7 @@ export function Fallbacks({
       {outdated && (
         <Alert>The saved order changed while you were editing. Undo your changes to see it.</Alert>
       )}
-      {!choices.length && <p>Add a Claude worker below, or set up Codex, to have a fallback.</p>}
+      {!choices.length && <p>Add a worker below to have a fallback.</p>}
       <p>
         Codex can do all daily work, but a long video plan may run out of time there. Claude helps with
         company checks, research and Company DNA only, and is skipped for the rest. Bulk imports keep to the workers attached to them. Ask IMT chat
@@ -551,6 +571,59 @@ export function Fallbacks({
         {said}
       </span>
     </section>
+  );
+}
+
+const whatItDoes: Record<AddKind, string> = {
+  agy: 'It shares the daily work with agy as soon as it is signed in. To use it only as a fallback, add it to the list above.',
+  codex: 'It works only where you put it: on the list above, or in a bulk import.',
+  claude: 'It works only where you put it: on the list above, or in a bulk import. It does company checks, research and Company DNA.',
+};
+
+function AddWorker({
+  view,
+  busy,
+  adding,
+  change,
+}: Pick<Controls, 'busy' | 'change'> & { view: View; adding: boolean }) {
+  const [kind, setKind] = useState<AddKind>('agy');
+  const refused = view.add[kind];
+  return (
+    <div className="worker-add">
+      <h3>Add a worker</h3>
+      <div className="worker-row">
+        <ActionWithTip id="settings.worker_kind">
+          <label>
+            Kind of worker
+            <select value={kind} disabled={busy} onChange={(event) => setKind(event.target.value as AddKind)}>
+              {addKinds.map((one) => (
+                <option key={one} value={one}>
+                  {kindName[one]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </ActionWithTip>
+        <ActionWithTip id="settings.worker_add">
+          <button
+            className="button primary"
+            type="button"
+            disabled={busy || !!refused}
+            aria-describedby={refused ? 'worker-add-note' : undefined}
+            onClick={() => change({ kind: 'add', add: kind })}
+          >
+            Add worker
+          </button>
+        </ActionWithTip>
+      </div>
+      {refused && <p id="worker-add-note">{refused}</p>}
+      <p>IMT creates the worker on the server, then asks you to sign in. {whatItDoes[kind]}</p>
+      <p>
+        A second worker on the same Google, ChatGPT or Claude account, or on the same family plan,
+        shares that account’s limit. It adds places, not more usage.
+      </p>
+      {adding && <Spinner text={progress.add} />}
+    </div>
   );
 }
 
@@ -596,28 +669,16 @@ export function WorkerList({
       {view.workers.map((worker) => (
         <WorkerCard key={worker.id} worker={worker} allPaused={view.all_paused} {...controls} />
       ))}
-      <div className="worker-row worker-add">
-        <div>
-          <h3>Claude workers</h3>
-          <p>IMT creates a container on the server, then asks you to sign in to Claude.</p>
-          {adding && <Spinner text={progress.add} />}
-          {!view.can_add && <p id="worker-add-note">{view.add_note}</p>}
-        </div>
-        <ActionWithTip id="settings.worker_add">
-          <button
-            className="button primary"
-            type="button"
-            disabled={busy || !view.can_add}
-            aria-describedby={!view.can_add ? 'worker-add-note' : undefined}
-            onClick={() => change({ kind: 'add' })}
-          >
-            Add Claude worker
-          </button>
-        </ActionWithTip>
-      </div>
+      <AddWorker view={view} busy={busy} adding={adding} change={change} />
     </>
   );
 }
+
+const providers: Record<AddKind, { site: string; account: string }> = {
+  agy: { site: 'Google', account: 'Approve access with the Google account this worker should use.' },
+  codex: { site: 'OpenAI', account: '' },
+  claude: { site: 'Claude', account: 'Approve access in Claude.' },
+};
 
 export function WorkerDialog({
   dialog,
@@ -636,6 +697,8 @@ export function WorkerDialog({
 }) {
   const input = useRef<HTMLInputElement>(null);
   const { worker } = dialog;
+  const kind = addKind(worker);
+  const { site, account } = providers[kind];
   const current = view.workers.find((item) => item.id === worker.id);
   const available =
     current &&
@@ -658,6 +721,8 @@ export function WorkerDialog({
           if (busy || !available) return;
           if (dialog.kind === 'delete') {
             void change({ kind: 'delete', worker });
+          } else if (dialog.user_code && dialog.attempt && !error) {
+            void change({ kind: 'check', worker, attempt: dialog.attempt });
           } else if (dialog.url && !error && input.current) {
             const code = input.current.value.trim();
             input.current.value = '';
@@ -679,36 +744,52 @@ export function WorkerDialog({
               {dialog.url && !error ? (
                 <ActionWithTip id="settings.worker_link">
                   <a href={dialog.url} target="_blank" rel="noopener noreferrer">
-                    Open the Claude sign-in link
+                    Open the {site} sign-in link
                   </a>
                 </ActionWithTip>
               ) : (
-                'Open the Claude sign-in link.'
+                'Open the ' + site + ' sign-in link.'
               )}
             </li>
-            <li>Approve access in Claude.</li>
-            <li>
-              <ActionWithTip id="settings.worker_code">
-                <label>
-                  Paste the code here
-                  <input
-                    ref={input}
-                    type="password"
-                    autoComplete="off"
-                    required
-                    pattern=".*\S.*"
-                    onInvalid={(event) => {
-                      event.currentTarget.value = '';
-                    }}
-                    disabled={!!busy || !!error || !dialog.url}
-                  />
-                </label>
-              </ActionWithTip>
-            </li>
+            {kind === 'codex' ? (
+              <>
+                <li>
+                  Sign in with the ChatGPT account this worker should use, then type this code there.
+                  Only use a code you asked for here.
+                  <strong className="worker-code">
+                    {dialog.user_code && !error ? dialog.user_code : 'Waiting for the code…'}
+                  </strong>
+                </li>
+                <li>Come back here and select Check sign-in.</li>
+              </>
+            ) : (
+              <>
+                <li>{account}</li>
+                <li>
+                  <ActionWithTip id="settings.worker_code">
+                    <label>
+                      Paste the code here
+                      <input
+                        ref={input}
+                        type="password"
+                        autoComplete="off"
+                        required
+                        pattern=".*\S.*"
+                        onInvalid={(event) => {
+                          event.currentTarget.value = '';
+                        }}
+                        disabled={!!busy || !!error || !dialog.url}
+                      />
+                    </label>
+                  </ActionWithTip>
+                </li>
+              </>
+            )}
           </ol>
         )}
         {busy && <Spinner text={busy} />}
         {error && <Alert>{error}</Alert>}
+        {!error && !busy && dialog.kind === 'sign-in' && dialog.note && <p role="status">{dialog.note}</p>}
         <div className="form-actions">
           <ActionWithTip id="settings.worker_close">
             <button type="button" className="button secondary" onClick={dismiss}>
@@ -733,9 +814,9 @@ export function WorkerDialog({
               </button>
             </ActionWithTip>
           ) : (
-            <ActionWithTip id="settings.worker_submit">
+            <ActionWithTip id={kind === 'codex' ? 'settings.worker_check' : 'settings.worker_submit'}>
               <button type="submit" className="button primary" disabled={!!busy || !dialog.url}>
-                Sign in
+                {kind === 'codex' ? 'Check sign-in' : 'Sign in'}
               </button>
             </ActionWithTip>
           )}
@@ -757,10 +838,10 @@ export function AiWorkers() {
       loadError: setLoadError,
       busy: setBusy,
       showDialog: setDialog,
-      showLink: (url, attempt) =>
-        setDialog((current) =>
-          current?.kind === 'sign-in' ? { ...current, url, attempt } : current,
-        ),
+      showLink: (link) =>
+        setDialog((current) => (current?.kind === 'sign-in' ? { ...current, ...link } : current)),
+      showNote: (note) =>
+        setDialog((current) => (current?.kind === 'sign-in' ? { ...current, note } : current)),
       actionError: setError,
     }),
   );

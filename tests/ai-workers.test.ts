@@ -9,7 +9,10 @@ import request from 'supertest';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { workerManagerFile } from '../server/ai-workers';
 import type { WorkerUsage } from '../shared/ai-workers';
-import { claudeContainers, claudeContainersFile, claudeWorkerFile, containerUrl } from '../server/funding';
+import {
+  bridgeContainersFile, claudeContainers, claudeContainersFile, claudeWorkerFile, containerUrl, extraBridges,
+} from '../server/funding';
+import { readQuota, rememberQuota } from '../server/agy-quota';
 import { fallbackOrder, setWorkerControl, workerName } from '../server/worker-controls';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
@@ -52,9 +55,9 @@ const judgement = {
   criteria: [{ criterion: 'Manufactures pumps', outcome: 'UNKNOWN', evidence: 'No verified evidence.', source_ids: [] }],
   exclusions: [], gaps: [], next_steps: [],
 };
-type View = { fallbacks: { revision: number; workers: string[] }; all_paused: boolean; waiting: number; can_add: boolean; add_note: string; added?: string;
+type View = { fallbacks: { revision: number; workers: string[] }; all_paused: boolean; waiting: number; add: Record<'claude' | 'agy' | 'codex', string>; added?: string;
   workers: { key: string; id: string; paused: boolean; state: string; active: number; limit: number; max: number; done_today: number;
-    can_delete: boolean; sign_in_ends: string | null; usage: WorkerUsage }[] };
+    can_delete: boolean; can_sign_in: boolean; sign_in_ends: string | null; usage: WorkerUsage }[] };
 const one = (body: View, key: string) => body.workers.find((worker) => worker.key === key)!;
 
 /** An app whose bulk checks wait until they are let through. */
@@ -379,7 +382,7 @@ test('a Claude worker is added, signed in and deleted after its checks finish', 
     assert.equal(req.headers.authorization, 'Bearer ' + '2'.repeat(64));
     const n = Number(req.url!.split('/')[2]);
     if (req.method === 'GET') return [200, { workers: [...made.keys()].map((n) => ({ n, running: true })) }];
-    if (broken.includes(req.method!)) return [502, { error: 'docker_failed' }];
+    if (broken.includes(req.method!)) return [502, { error: 'fakefailed' }];
     if (req.method === 'POST') { made.set(n, JSON.parse(body).token); return [201, { n }]; }
     made.delete(n);
     return [200, { n }];
@@ -441,25 +444,27 @@ test('a Claude worker is added, signed in and deleted after its checks finish', 
   await until(() => !made.size && !claudeContainers().length, 'the container to go');
   view = (await f.api('get').expect(200)).body;
   assert.equal(one(view, 'claude-1'), undefined);
-  assert.equal(view.can_add, true);
+  assert.equal(view.add.claude, '');
 });
 
 test('without the worker manager, adding is off and says why', async (t) => {
   dataDir(t).containers();
   const f = await setup(t, 0);
   const view = (await f.api('get').expect(200)).body as View;
-  assert.equal(view.can_add, false);
-  assert.match(view.add_note, /not set up/);
+  for (const why of Object.values(view.add)) assert.match(why, /not set up/);
   await f.api('post').expect(409);
 });
 
-test('the worker manager only makes and removes its own four containers', async (t) => {
+let managers = 0;
+/** deploy/workers/server.mjs in front of a made-up Docker. */
+async function workerManager(t: TestContext) {
+  const number = ++managers;
   const socket = process.platform === 'win32'
-    ? '\\\\.\\pipe\\imt-workers-' + process.pid : path.join(os.tmpdir(), 'imt-workers-' + process.pid + '.sock');
+    ? '\\\\.\\pipe\\imt-workers-' + process.pid + '-' + number : path.join(os.tmpdir(), 'imt-workers-' + process.pid + '-' + number + '.sock');
   const calls: { method: string; url: string; body: any }[] = [];
   const existing = new Map<string, object>();
   const volumes = new Map<string, Record<string, string>>();
-  let label = 'imt-claude', failStart = false, mounts: object[] = [];
+  const fake = { label: '', failStart: false, mounts: [] as object[] };
   const docker = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req.setEncoding('utf8')) text += chunk;
@@ -472,19 +477,19 @@ test('the worker manager only makes and removes its own four containers', async 
     if (req.method === 'GET') {
       const name = url.split('/')[2];
       return existing.has(name)
-        ? reply(200, { Name: '/' + name, Mounts: mounts, State: { Running: true }, Config: { Labels: { 'com.zengineering.app': label } } })
+        ? reply(200, { Name: '/' + name, Mounts: fake.mounts, State: { Running: true }, Config: { Labels: { 'com.zengineering.app': fake.label || name.replace(/-\d$/, '') } } })
         : reply(404);
     }
     calls.push({ method: req.method!, url, body });
     if (url.startsWith('/containers/create')) existing.set(url.split('name=')[1], body);
-    if (url.endsWith('/start')) return failStart ? reply(500, { message: 'no' }) : reply(204);
+    if (url.endsWith('/start')) return fake.failStart ? reply(500, { message: 'no' }) : reply(204);
     if (url === '/volumes/create') volumes.set(body.Name, body.Labels);
     if (req.method === 'DELETE') (url.startsWith('/volumes/') ? volumes : existing).delete(url.split('/')[2].split('?')[0]);
     reply(req.method === 'DELETE' ? 204 : 201);
   });
   await new Promise<void>((done) => docker.listen(socket, done));
   t.after(() => { docker.close(); docker.closeAllConnections(); });
-  const token = 'd'.repeat(64), port = 18791;
+  const token = 'd'.repeat(64), port = 18790 + number * 10;
   const child = spawn(process.execPath, ['deploy/workers/server.mjs'],
     { env: { ...process.env, WORKER_MANAGER_TOKEN: token, DOCKER_SOCKET: socket, PORT: String(port) }, stdio: 'ignore' });
   t.after(() => child.kill());
@@ -494,9 +499,12 @@ test('the worker manager only makes and removes its own four containers', async 
     return { status: res.status, body: await res.json() };
   };
   await until(() => ask('GET', '/workers').then(() => true, () => false), 'the manager to start');
+  return { ask, calls, existing, volumes, docker: fake, bearer: { token: 'f'.repeat(64) } };
+}
 
+test('the worker manager only makes and removes its own four Claude containers', async (t) => {
+  const { ask, calls, existing, volumes, docker, bearer } = await workerManager(t);
   assert.equal((await ask('GET', '/workers', undefined, 'e'.repeat(64))).status, 401);
-  const bearer = { token: 'f'.repeat(64) };
   for (const url of ['/workers/0', '/workers/5', '/workers/1/../../containers', '/workers/1x', '/images'])
     assert.equal((await ask('POST', url, bearer)).status, 404, url);
   assert.equal((await ask('POST', '/workers/3', { token: 'x' })).status, 400);
@@ -507,40 +515,76 @@ test('the worker manager only makes and removes its own four containers', async 
   assert.equal(body.Image, 'imt-claude');
   assert.deepEqual(body.HostConfig.Binds, ['imt-claude-3-home:/home/claude']);
   assert.deepEqual([body.HostConfig.ReadonlyRootfs, body.HostConfig.CapDrop, body.HostConfig.Privileged], [true, ['ALL'], undefined]);
-  assert.deepEqual((await ask('GET', '/workers')).body, { workers: [{ n: 3, running: true }] });
+  assert.deepEqual((await ask('GET', '/workers')).body.workers, [{ n: 3, running: true }]);
   assert.equal((await ask('POST', '/workers/3', bearer)).status, 409);
 
   // Something else that took the name is left alone.
-  label = 'other';
+  docker.label = 'other';
   calls.length = 0;
   assert.equal((await ask('DELETE', '/workers/3')).status, 502);
   assert.equal(calls.length, 0);
-  label = 'imt-claude';
+  docker.label = '';
   assert.equal((await ask('DELETE', '/workers/3')).status, 200);
   assert.deepEqual(calls.map((call) => call.method + ' ' + call.url),
     ['DELETE /containers/imt-claude-3?force=true', 'DELETE /volumes/imt-claude-3-home']);
 
-  failStart = true;
+  docker.failStart = true;
   assert.equal((await ask('POST', '/workers/2', bearer)).status, 502);
   assert.equal(existing.size + volumes.size, 0, 'a failed start is cleaned up');
 
   // A sign-in kept from before is never overwritten, nor deleted unless it is ours.
-  failStart = false;
+  docker.failStart = false;
   calls.length = 0;
   volumes.set('imt-claude-4-home', {});
   assert.equal((await ask('POST', '/workers/4', bearer)).status, 409);
   assert.equal((await ask('DELETE', '/workers/4')).status, 502);
   assert.equal(calls.length, 0);
-  assert.deepEqual((await ask('GET', '/workers')).body, { workers: [{ n: 4, running: false }] });
+  assert.deepEqual((await ask('GET', '/workers')).body.workers, [{ n: 4, running: false }]);
 
   // A worker made by hand has no label on its sign-in: only the one it really uses goes with it.
   existing.set('imt-claude-4', {});
   assert.equal((await ask('DELETE', '/workers/4')).status, 200);
   assert.deepEqual([existing.has('imt-claude-4'), volumes.has('imt-claude-4-home')], [false, true]);
   existing.set('imt-claude-4', {});
-  mounts = [{ Type: 'volume', Name: 'imt-claude-4-home' }];
+  docker.mounts = [{ Type: 'volume', Name: 'imt-claude-4-home' }];
   assert.equal((await ask('DELETE', '/workers/4')).status, 200);
   assert.equal(volumes.has('imt-claude-4-home'), false);
+});
+
+test('the worker manager also makes extra agy and Codex workers, each from its own fixed template', async (t) => {
+  const { ask, calls, volumes, bearer } = await workerManager(t);
+  for (const url of ['/workers/agy/1', '/workers/agy/4', '/workers/codex/1', '/workers/claude/2', '/workers/codex/2x', '/workers/other/2'])
+    assert.equal((await ask('POST', url, bearer)).status, 404, url);
+  assert.equal(calls.length, 0, 'the first agy and Codex are out of reach');
+  for (const [kind, memory, slots] of [['agy', 1536, '4'], ['codex', 1024, '2']] as const) {
+    calls.length = 0;
+    const name = 'imt-' + kind + '-2';
+    assert.equal((await ask('POST', '/workers/' + kind + '/2', { ...bearer, image: 'evil', env: ['X=1'] })).status, 201);
+    const { body } = calls.find((call) => call.url === '/containers/create?name=' + name)!;
+    assert.equal(body.Image, 'imt-' + kind + '-imt-' + kind);
+    const env = Object.fromEntries(body.Env.map((line: string) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+    assert.match(env.AGY_BRIDGE_TOKENS, new RegExp('^production:' + bearer.token + ',sandbox:[a-f0-9]{64}$'));
+    assert.ok(!env.AGY_BRIDGE_TOKENS.endsWith(bearer.token));
+    assert.deepEqual([env.JOB_SLOTS, env.CHAT_ENABLED, env.PAGE_SIGN_IN, env.X], [slots, '0', '1', undefined]);
+    const host = body.HostConfig;
+    assert.deepEqual(host.Binds, [name + '-home:/home/' + kind, name + '-logs:/var/lib/imt-logs']);
+    assert.equal(host.NetworkMode, name + '-prod', 'a network of its own');
+    assert.deepEqual([host.Memory, host.MemorySwap], [memory * 1024 * 1024, memory * 1024 * 1024]);
+    assert.deepEqual([host.ReadonlyRootfs, host.CapDrop, host.CapAdd, host.SecurityOpt, host.Sysctls],
+      [true, ['ALL'], ['SETUID', 'SETGID'], ['no-new-privileges:true'], { 'net.ipv4.ip_forward': '0' }]);
+    assert.ok(!host.PortBindings && !host.Privileged);
+  }
+  const listed = (await ask('GET', '/workers')).body;
+  assert.deepEqual(listed, { workers: [], more: [{ kind: 'agy', n: 2, running: true }, { kind: 'codex', n: 2, running: true }], kinds: ['claude', 'agy', 'codex'] });
+  // Six in all, whatever the kind.
+  for (const url of ['/workers/1', '/workers/2', '/workers/3', '/workers/4'])
+    assert.equal((await ask('POST', url, bearer)).status, 201, url);
+  assert.deepEqual(await ask('POST', '/workers/agy/3', bearer), { status: 409, body: { error: 'full' } });
+  calls.length = 0;
+  assert.equal((await ask('DELETE', '/workers/agy/2')).status, 200);
+  assert.deepEqual(calls.map((call) => call.method + ' ' + call.url), ['DELETE /containers/imt-agy-2?force=true',
+    'DELETE /volumes/imt-agy-2-home', 'DELETE /volumes/imt-agy-2-logs']);
+  assert.ok(volumes.has('imt-codex-2-home') && !volumes.has('imt-agy-2-home'));
 });
 
 test('the container signs in through its own CLI and never logs the code', { skip: process.platform === 'win32' }, async (t) => {
@@ -624,4 +668,172 @@ test('only a Manager outside View as may set the fallback order', async (t) => {
     await f.api('put', '/fallbacks', { revision: 0, workers: ['codex'] }).expect(403);
   }
   assert.deepEqual([...fallbackOrder()], []);
+});
+
+/** A server helper and new containers that only exist here. */
+function newWorkers(t: TestContext, kinds: string[] | null = ['claude', 'agy', 'codex']) {
+  const made = new Map<string, string>();
+  const auth = new Map<string, string>();
+  const asked: string[] = [];
+  const answer = (req: IncomingMessage, body: string): Answer => {
+    asked.push(req.method + ' ' + req.url);
+    const [, , kind, n] = req.url!.split('/');
+    const name = kind + '-' + n;
+    if (req.method === 'GET') return [200, { workers: [], ...(kinds && { kinds,
+      more: [...made.keys()].map((one) => ({ kind: one.split('-')[0], n: Number(one.split('-')[1]) })) }) }];
+    if (req.method === 'POST') { made.set(name, JSON.parse(body).token); auth.set(name, 'signed_out'); return [201, { n }]; }
+    made.delete(name);
+    return [200, { n }];
+  };
+  const google = 'https://accounts.google.com/o/oauth2/auth?x=1', attempt = 'a1'.repeat(16);
+  const links = { agy: google, codex: 'https://auth.openai.com/codex/device' };
+  const state = { codex: 'waiting', userCode: 'ABCD-12345', secret: '4/0Agood-code' };
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    const name = /^http:\/\/imt-((?:agy|codex)-\d):8790\//.exec(url)?.[1];
+    if (!name) return real(url, init);
+    if (!made.has(name)) throw Error('no such container');
+    assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer ' + made.get(name));
+    const reply = (status: number, body: object) => new Response(JSON.stringify(body), { status });
+    const kind = name.split('-')[0] as 'agy' | 'codex';
+    if (url.endsWith('/health')) return reply(200, { healthy: true, auth: auth.get(name), slots: 4 });
+    if (url.endsWith('/imt/login')) return reply(200, { url: links[kind], attempt, ...(kind === 'codex' && { user_code: state.userCode }) });
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.attempt, attempt);
+    if (url.endsWith('/check')) {
+      if (state.codex === 'signed_in') auth.set(name, 'signed_in');
+      return reply(200, { state: state.codex });
+    }
+    if (body.code !== state.secret) return reply(400, { error: 'bad_code' });
+    auth.set(name, 'signed_in');
+    return reply(200, { signed_in: true });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = real; });
+  return { made, asked, answer, links, state, attempt };
+}
+
+test('an extra agy worker is added, signed in with a code, used and deleted', async (t) => {
+  const data = dataDir(t);
+  data.containers();
+  const n = newWorkers(t);
+  data.manager(await server(t, n.answer));
+  const f = await setup(t, 0);
+  let view = (await f.api('post', '', { kind: 'agy' }).expect(201)).body as View;
+  assert.equal(view.added, 'agy-2');
+  assert.deepEqual(extraBridges().map((route) => [route.worker, route.engine, route.token]), [['agy-2', 'agy', n.made.get('agy-2')]]);
+  let extra = one(view, 'agy-2');
+  assert.deepEqual([extra.state, extra.can_sign_in, extra.can_delete], ['signed_out', true, true]);
+  assert.deepEqual([one(view, 'agy').can_sign_in, one(view, 'agy').can_delete], [false, false], 'the first one stays');
+  assert.deepEqual((await f.api('post', '/agy-2/sign-in').expect(200)).body, { url: n.links.agy, attempt: n.attempt });
+  for (const link of ['https://claude.ai/x', 'https://accounts.google.com.example.org/', 'https://auth.openai.com/codex/device']) {
+    n.links.agy = link;
+    await f.api('post', '/agy-2/sign-in').expect(502);
+  }
+  const wrong = await f.api('post', '/agy-2/sign-in/code', { code: 'a-wrong-code', attempt: n.attempt }).expect(400);
+  assert.doesNotMatch(wrong.text, /a-wrong-code|Claude/);
+  view = (await f.api('post', '/agy-2/sign-in/code', { code: n.state.secret, attempt: n.attempt }).expect(200)).body;
+  extra = one(view, 'agy-2');
+  assert.deepEqual([extra.state, extra.can_sign_in], ['ready', false]);
+
+  const reading = { weekly: { remaining: 0.5, resetsAt: '2030-01-01T00:00:00.000Z' },
+    fiveHour: { remaining: 0.5, resetsAt: '2030-01-01T00:00:00.000Z' }, observedAt: new Date().toISOString() };
+  rememberQuota(f.db, reading, 'agy-2');
+  assert.deepEqual([readQuota(f.db), readQuota(f.db, 'agy-2')?.weekly.remaining], [null, 0.5], 'each has its own');
+  await f.api('put', '/fallbacks', { revision: 0, workers: ['agy-2', 'codex'] }).expect(200);
+  await f.api('delete', '/agy-2', { confirm: extra.id }).expect(200);
+  await until(() => !extraBridges().length, 'the container to go');
+  assert.ok(n.asked.includes('DELETE /workers/agy/2'));
+  assert.deepEqual([[...fallbackOrder()], readQuota(f.db, 'agy-2')], [['codex'], null]);
+  const history = JSON.stringify(f.db.prepare('SELECT * FROM audit_events').all());
+  assert.ok(!history.includes(n.state.secret) && /Signed in AI worker agy-2/.test(history));
+});
+
+test('an extra Codex worker shows a short code and is signed in once OpenAI says so', async (t) => {
+  const data = dataDir(t);
+  data.containers();
+  const n = newWorkers(t);
+  data.manager(await server(t, n.answer));
+  const f = await setup(t, 0);
+  assert.equal((await f.api('post', '', { kind: 'codex' }).expect(201)).body.added, 'codex-2');
+  assert.deepEqual((await f.api('post', '/codex-2/sign-in').expect(200)).body,
+    { url: n.links.codex, attempt: n.attempt, user_code: 'ABCD-12345' });
+  n.state.userCode = '<b>odd</b>';
+  await f.api('post', '/codex-2/sign-in').expect(502);
+  const check = () => f.api('post', '/codex-2/sign-in/check', { attempt: n.attempt });
+  assert.match((await check().expect(409)).body.error, /not confirmed/);
+  n.state.codex = 'failed';
+  assert.match((await check().expect(400)).body.error, /new link/);
+  n.state.codex = 'signed_in';
+  assert.equal(one((await check().expect(200)).body, 'codex-2').state, 'ready');
+  await f.api('post', '/codex/sign-in/check', { attempt: n.attempt }).expect(404);
+  assert.ok(!JSON.stringify(f.db.prepare('SELECT * FROM audit_events').all()).includes('ABCD'));
+});
+
+test('the page says why no more workers fit, for each kind and in all', async (t) => {
+  const data = dataDir(t);
+  data.containers(containerUrl(1), containerUrl(2), containerUrl(3));
+  const n = newWorkers(t);
+  data.manager(await server(t, n.answer));
+  const f = await setup(t, 0);
+  await f.api('post', '', { kind: 'agy' }).expect(201);
+  let view = (await f.api('post', '', { kind: 'agy' }).expect(201)).body as View;
+  assert.equal(view.added, 'agy-3');
+  assert.match(view.add.agy, /2 extra agy workers, the most/);
+  assert.equal(view.add.codex, '');
+  await f.api('post', '', { kind: 'agy' }).expect(409);
+  view = (await f.api('post', '', { kind: 'codex' }).expect(201)).body;
+  for (const why of Object.values(view.add)) assert.match(why, /6 added workers.*memory/);
+  await f.api('post', '', { kind: 'codex' }).expect(409);
+  await f.api('post', '', { kind: 'other' }).expect(400);
+});
+
+test('an older server helper still makes Claude workers and refuses the new kinds clearly', async (t) => {
+  const data = dataDir(t);
+  data.containers();
+  const n = newWorkers(t, null);
+  data.manager(await server(t, n.answer));
+  const f = await setup(t, 0);
+  assert.match((await f.api('post', '', { kind: 'agy' }).expect(409)).body.error, /helper.*updated/);
+  assert.deepEqual([extraBridges(), n.asked.filter((one) => one.startsWith('POST'))], [[], []]);
+});
+
+test('only strict entries count as extra workers', (t) => {
+  dataDir(t);
+  const token = '1'.repeat(64);
+  const url = (key: string) => 'http://imt-' + key + ':8790';
+  fs.writeFileSync(path.join(process.env.INNOVISTA_DATA_DIR!, bridgeContainersFile), JSON.stringify([
+    'x', { key: 'agy-2', url: url('codex-2'), token }, { key: 'agy-2', url: 'http://example.org:8790', token },
+    { key: 'agy', url: url('agy'), token }, { key: 'agy-4', url: url('agy-4'), token }, { key: 'claude-2', url: url('claude-2'), token },
+    { key: 'codex-2', url: url('codex-2'), token: 'short' }, { key: 'codex-3', url: url('codex-3'), token }, { key: 'codex-3', url: url('codex-3'), token },
+  ]));
+  assert.deepEqual(extraBridges().map((route) => route.worker), ['codex-3']);
+});
+
+test('an extra worker joins only the bulk import it is attached to', async (t) => {
+  dataDir(t);
+  const extra = await server(t, () => [200, { healthy: true, auth: 'signed_in', slots: 2 }]);
+  const f = await setup(t, 12);
+  fs.writeFileSync(path.join(process.env.INNOVISTA_DATA_DIR!, bridgeContainersFile),
+    JSON.stringify([{ key: 'agy-2', url: extra, token: '1'.repeat(64) }]));
+  const attach = (...keys: string[]) => f.db.prepare('UPDATE qualification_jobs SET workers_json=?')
+    .run(JSON.stringify(keys.map((key) => ({ key, limit: 9 }))));
+  attach('agy', 'codex');
+  let done = false;
+  void f.drain().then(() => { done = true; });
+  await until(() => f.held.length === 4, 'agy and Codex');
+  await pause(100);
+  assert.deepEqual(f.held.map((check) => check.key).sort(), ['agy', 'agy', 'agy', 'codex']);
+  f.db.prepare("UPDATE qualification_jobs SET last_error='Stop for the test.'").run();
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the first job');
+  f.db.prepare("UPDATE qualification_jobs SET status='RUNNING',last_error='',finished_at=NULL").run();
+  attach('agy-2');
+  done = false;
+  void f.drain().then(() => { done = true; });
+  await until(() => f.held.length === 2, 'the extra worker');
+  await pause(100);
+  assert.equal(f.held.length, 2, 'only its two places');
+  assert.deepEqual(f.qualificationJobs.workerLoad().active, { 'agy-2': 2 });
+  await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
+  assert.equal((f.status() as { status: string }).status, 'DONE');
+  assert.ok(Number(f.db.prepare("SELECT done FROM ai_worker_days WHERE worker='agy-2'").pluck().get()) > 0);
 });

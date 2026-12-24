@@ -7,7 +7,7 @@ const time = z.iso.time({ precision: -1 });
 const stop_time = time.nullish().default(null);
 const pair = z.strictObject({ service: label, country: label });
 const worker = z.strictObject({
-  key: z.enum(['agy', 'codex', 'computer', 'claude-1', 'claude-2', 'claude-3', 'claude-4']),
+  key: z.enum(['agy', 'agy-2', 'agy-3', 'codex', 'codex-2', 'codex-3', 'computer', 'claude-1', 'claude-2', 'claude-3', 'claude-4']),
   limit: id.max(12),
 });
 const criteria = z
@@ -58,7 +58,7 @@ export const bulkConfig = selection.safeExtend({
   workers: z
     .array(worker)
     .min(1)
-    .max(7)
+    .max(11)
     .refine((ws) => distinct(ws.map((w) => w.key)))
     .nullable()
     .default(null),

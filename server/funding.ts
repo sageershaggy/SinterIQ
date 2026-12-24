@@ -43,7 +43,10 @@ export function isInHouse(project: ProjectIdentity): boolean {
 }
 
 // Only the private compose service or a local test server may receive the bearer.
-export type BridgeRoute = { origin: string; token: string; engine: 'agy' | 'codex' | 'claude' };
+export type BridgeRoute = { origin: string; token: string; engine: 'agy' | 'codex' | 'claude';
+  /** An extra agy or Codex worker's own name, such as agy-2. The first ones go by their engine. */
+  worker?: string;
+};
 function readBridge(engine: 'agy' | 'codex'): BridgeRoute | null {
   const prefix = engine === 'agy' ? 'AGY' : 'CODEX';
   const raw = process.env[prefix + '_BRIDGE_URL']?.trim();
@@ -66,6 +69,45 @@ export function agyBridge() {
 export function codexBridge() {
   return readBridge('codex');
 }
+
+export const bridgeContainersFile = 'bridge-containers.json';
+/** agy and Codex workers added on the AI workers page. They are numbered from 2. */
+export const extraNumbers = [2, 3];
+/** Added containers of every kind together, Claude included. deploy/workers has the same number. */
+export const maxAddedWorkers = 6;
+export const extraUrl = (key: string) => 'http://imt-' + key + ':8790';
+/**
+ * [{"key":"agy-2","url":"http://imt-agy-2:8790","token":"64 hex characters"}] in the data folder.
+ * Only the container of that name or a local test server may receive the bearer.
+ */
+export function extraBridges(engine?: 'agy' | 'codex'): (BridgeRoute & { worker: string })[] {
+  try {
+    const file = path.join(path.resolve(process.env.INNOVISTA_DATA_DIR || 'data'), bridgeContainersFile);
+    const list: unknown = JSON.parse(readFileSync(file, 'utf8'));
+    if (!Array.isArray(list)) return [];
+    const found = new Map<string, BridgeRoute & { worker: string }>();
+    for (const entry of list) {
+      const { key, url, token } = (entry ?? {}) as Record<string, unknown>;
+      const kind = typeof key === 'string' && /^(agy|codex)-[23]$/.exec(key)?.[1] as 'agy' | 'codex' | undefined;
+      if (
+        kind && (!engine || engine === kind) && typeof key === 'string' &&
+        typeof url === 'string' && (url === extraUrl(key) || /^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(url)) &&
+        URL.canParse(url) && typeof token === 'string' && /^[a-f0-9]{64}$/.test(token)
+      )
+        found.set(key, { origin: url, token, engine: kind, worker: key });
+    }
+    return [...found.values()].sort((a, b) => a.worker.localeCompare(b.worker));
+  } catch {
+    return [];
+  }
+}
+/** Every agy and Codex worker that is set up. */
+export const bridgeWorkers = () =>
+  [agyBridge(), codexBridge(), ...extraBridges()].filter((route): route is BridgeRoute => !!route);
+export const bridgeKey = (route: BridgeRoute) => route.worker ?? route.engine;
+export const bridgeByKey = (key: string) =>
+  key === 'agy' ? agyBridge() : key === 'codex' ? codexBridge()
+    : (extraBridges().find((route) => route.worker === key) ?? null);
 
 export const claudeWorkerFile = 'claude-worker.json';
 /**

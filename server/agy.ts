@@ -12,11 +12,10 @@ import { assertUsageModel } from './ai-cost';
 import { parseJson } from './validation';
 import { serviceCall } from './service-attempt';
 import { bridgeRequest } from './agy-http';
-import { ownComputer, type BridgeRoute } from './funding';
-import { workerName } from './worker-controls';
+import { bridgeKey, type BridgeRoute } from './funding';
 import {
   canDo, dailyOrder, hold, kindOf, letGo, look, mainWorker, poolTimes, restAfter, resting, stateOf, take,
-  waitForPlace, worked, workerRoute,
+  waitForPlace, worked, workerOf, workerRoute,
 } from './worker-pool';
 import { readQuota, rememberQuota } from './agy-quota';
 import { quotaView, type AgyReserve, type AgySnapshot } from '../shared/agy-quota-view';
@@ -184,7 +183,7 @@ export async function generateAgy(
   const work: Work = { ctx, config, options, reserve, job, op };
   const token = ctx.jobToken;
   // The worker a job gave this company to. Only qualification-jobs.ts names one.
-  const own = token?.engine && (token.engine === 'claude' ? workerName(token.helper ?? ownComputer) : token.engine);
+  const own = workerOf(token);
   // A bulk import keeps to the workers attached to it. Everything else is daily work: agy, and when
   // agy is full or fails, the workers a Manager put on the fallback list. The list starts empty.
   const daily = !own || !!token?.fallback;
@@ -215,7 +214,8 @@ export async function generateAgy(
         continue;
       }
       if (others && key) restAfter(db, key, error.code);
-      if (main) agyError = error;
+      // With several agy workers, the first one's reason counts.
+      if (main) agyError ??= error;
       if (key) left.splice(left.indexOf(key), 1);
       const time = Math.min(begun + chainMs, (token?.deadline ?? Infinity) - shortTimeMs);
       if (!key || !left.length || Date.now() >= time) throw others ? nobody(agyError ?? error) : error;
@@ -252,7 +252,7 @@ const chainMs = 540_000;
 /** Says what agy said. Its limit and reset time matter more than why a fallback could not help. */
 function nobody(error: AiUnavailable) {
   return new AiUnavailable(
-    error.code, error.message + ' No fallback worker could take over.', error.resetsAt,
+    error.code, error.message + ' No other worker could take over.', error.resetsAt,
   );
 }
 
@@ -462,7 +462,7 @@ async function requestLease(
   const { db } = ctx;
   const agy = route.engine === 'agy';
   // Quota and reserve are measured for agy only; the other bridges report their own refusals.
-  if (agy) checkReserve(readQuota(db), reserve);
+  if (agy) checkReserve(readQuota(db, bridgeKey(route)), reserve);
   const sandbox = isSandboxGuidesOrigin(process.env.INNOVISTA_ORIGIN);
   options.onPhase?.('waiting');
   const ticket = await bridgeRequest(
@@ -476,9 +476,9 @@ async function requestLease(
     metadata,
   );
   if (ticket.status !== 200) {
-    const q = agy ? rememberQuota(db, ticket.body.quota) : null;
+    const q = agy ? rememberQuota(db, ticket.body.quota, bridgeKey(route)) : null;
     // A refusal without a reading still has the last known reset time.
-    throw failure(ticket.body.error, agy ? quotaView(q ?? readQuota(db), reserve).resetsAt : undefined);
+    throw failure(ticket.body.error, agy ? quotaView(q ?? readQuota(db, bridgeKey(route)), reserve).resetsAt : undefined);
   }
   const lease = ticket.body.lease;
   if (typeof lease !== 'string' || !/^[a-f0-9]{64}$/.test(lease)) throw failure('busy');
@@ -515,7 +515,7 @@ async function runRoute(
     throw error;
   }
   const { body, status } = reply;
-  const q = agy ? rememberQuota(db, body.quota) : null;
+  const q = agy ? rememberQuota(db, body.quota, bridgeKey(route)) : null;
   const model = body.model;
   const usage = usageSchema.safeParse(body.usage).data;
   const schema = job.schema;

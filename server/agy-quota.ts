@@ -14,8 +14,10 @@ const timestamp = z
 const bucket = z.object({ remaining: z.number().min(0).max(1), resetsAt: timestamp });
 const snapshot = z.object({ weekly: bucket, fiveHour: bucket, observedAt: timestamp });
 const health = new WeakMap<DB, Pick<AgyStatusData, 'auth' | 'healthy'>>();
-export function readQuota(db: DB): AgySnapshot | null {
-  const raw = db.prepare("SELECT value FROM settings WHERE key='agy_quota_state'").pluck().get();
+/** Each agy worker has an account of its own, so also a reading of its own. */
+const quotaKey = (worker: string) => 'agy_quota_state' + (worker === 'agy' ? '' : ':' + worker);
+export function readQuota(db: DB, worker = 'agy'): AgySnapshot | null {
+  const raw = db.prepare('SELECT value FROM settings WHERE key=?').pluck().get(quotaKey(worker));
   if (typeof raw !== 'string') return null;
   try {
     return snapshot.parse(JSON.parse(raw));
@@ -24,14 +26,18 @@ export function readQuota(db: DB): AgySnapshot | null {
   }
 }
 
-export function rememberQuota(db: DB, value: unknown) {
+export const forgetQuota = (db: DB, worker: string) =>
+  void db.prepare('DELETE FROM settings WHERE key=?').run(quotaKey(worker));
+
+export function rememberQuota(db: DB, value: unknown, worker = 'agy') {
   const q = snapshot.safeParse(value).data;
   if (!q || !db.open) return null;
   try {
     db.transaction(() => {
-      const current = readQuota(db);
+      const current = readQuota(db, worker);
       if (!current || q.observedAt > current.observedAt)
-        db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('agy_quota_state',?)").run(
+        db.prepare('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)').run(
+          quotaKey(worker),
           JSON.stringify(q),
         );
     }).immediate();

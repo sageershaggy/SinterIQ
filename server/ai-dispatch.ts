@@ -79,6 +79,8 @@ export interface JobToken {
   engine?: 'agy' | 'codex' | 'claude';
   /** Which Claude account, when the engine is claude. The owner's computer if left out. */
   helper?: string;
+  /** The name of that worker, such as agy-2, when it is not simply its engine. */
+  worker?: string;
   /** The job is daily work: when its worker fails, the fallback list goes on. Never in a bulk import. */
   fallback?: boolean;
   readonly cancelled: boolean;
@@ -95,6 +97,7 @@ export function jobToken(deadline = Infinity, running = () => true, parent?: Job
     signal,
     engine: parent?.engine,
     helper: parent?.helper,
+    worker: parent?.worker,
     fallback: parent?.fallback,
     get cancelled() {
       return signal.aborted;

@@ -1,32 +1,41 @@
+import type { JobToken } from './ai-dispatch';
 import type { DB } from './database';
 import {
   bridgeSlots, claudeCapacity, learnBridgeSlots, learnClaudeContainer,
 } from './bridge-slots';
 import {
-  agyBridge, claudeBridge, claudeContainers, codexBridge, ownComputer, type BridgeRoute,
+  bridgeByKey, claudeBridge, claudeContainers, extraBridges, ownComputer, type BridgeRoute,
 } from './funding';
 import {
   allowedSlots, fallbackOrder, workerControl, workerName, workerPaused,
 } from './worker-controls';
 
 /*
- * Who does daily AI work: agy, and when agy is full or fails, the workers a Manager put on the
- * fallback list, in that order. Bulk imports have their own workers and never read this list. Both
+ * Who does daily AI work: agy and any extra agy workers, and when they are full or fail, the workers
+ * a Manager put on the fallback list, in that order. Bulk imports have their own workers and never read this list. Both
  * count the places they take here, so together they stay inside each worker's limit.
  */
 export const mainWorker = 'agy';
-export const dailyOrder = () => [mainWorker, ...fallbackOrder().filter((key) => key !== mainWorker)];
+/**
+ * An extra agy worker shares the daily work with agy, unless a Manager put it on the fallback list:
+ * then it only helps in its place there.
+ */
+export function dailyOrder() {
+  const listed = fallbackOrder().filter((key) => key !== mainWorker);
+  return [mainWorker, ...extraBridges('agy').map((route) => route.worker).filter((key) => !listed.includes(key)), ...listed];
+}
+/** The worker a job gave its company to. Undefined outside a job. */
+export const workerOf = (token: JobToken | undefined) =>
+  token?.worker ?? (token?.engine === 'claude' ? workerName(token.helper ?? ownComputer) : token?.engine);
 
 export type WorkerKind = BridgeRoute['engine'];
 export const kindOf = (key: string): WorkerKind =>
   /^agy(-\d+)?$/.test(key) ? 'agy' : /^codex(-\d+)?$/.test(key) ? 'codex' : 'claude';
 const container = (key: string) => claudeContainers().find((one) => workerName(one.key) === key);
 export function workerRoute(key: string): BridgeRoute | null {
-  if (key === 'agy') return agyBridge();
-  if (key === 'codex') return codexBridge();
   // Bulk imports only: it is not offered as a fallback, because it comes and goes.
   if (key === ownComputer) return claudeBridge();
-  return container(key)?.route ?? null;
+  return bridgeByKey(key) ?? container(key)?.route ?? null;
 }
 /** The account a Claude worker's job token names. */
 export const helperOf = (key: string) => container(key)?.key;
@@ -95,6 +104,11 @@ export function restAfter(db: DB, key: string, code: string) {
   poolOf(db).rest.set(key, { until: Date.now() + ms, limited });
 }
 export const worked = (db: DB, key: string) => void poolOf(db).rest.delete(key);
+/** After a sign-in: what was known about the earlier account no longer counts. */
+export function startAfresh(db: DB, key: string) {
+  worked(db, key);
+  poolOf(db).looks.delete(key);
+}
 
 /** Asks the workers how much they can take. A recent answer is used again. */
 export async function look(db: DB, keys: readonly string[]) {

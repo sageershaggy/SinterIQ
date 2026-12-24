@@ -105,10 +105,8 @@ const view: View = {
   workers: [worker],
   all_paused: false,
   waiting: 0,
-  max_containers: 4,
   fallbacks: { revision: 0, workers: [] },
-  can_add: false,
-  add_note: '',
+  add: { agy: '', codex: '', claude: '' },
 };
 function form(data: BulkConfig, workers = view) {
   return render(

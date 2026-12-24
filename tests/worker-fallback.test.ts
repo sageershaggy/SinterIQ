@@ -9,7 +9,7 @@ import { AiUnavailable, contextOf, jobToken, type JobToken } from '../server/ai-
 import { agyRetry } from '../server/agy';
 import { meteredGenerate } from '../server/ai-cost';
 import { projectConfig } from '../server/ai-task-config';
-import { claudeContainersFile } from '../server/funding';
+import { bridgeContainersFile, claudeContainersFile } from '../server/funding';
 import { saveProjectAi } from '../server/project-ai';
 import { qualificationFormat } from '../server/qualification-format';
 import { setFallbacks, setWorkerControl, workerName } from '../server/worker-controls';
@@ -82,13 +82,16 @@ async function worker(t: TestContext, name: string, engine: keyof typeof models,
   return w;
 }
 
-async function setup(t: TestContext, slots: { agy?: number; codex?: number; claude?: number } = {}) {
+async function setup(t: TestContext, slots: { agy?: number; codex?: number; claude?: number; extra?: number } = {}) {
   const log: string[] = [];
   const agy = await worker(t, 'agy', 'agy', log, slots.agy);
   const codex = await worker(t, 'codex', 'codex', log, slots.codex);
   const claude = await worker(t, 'claude', 'claude', log, slots.claude);
+  const extra = await worker(t, 'agy-2', 'agy', log, slots.extra);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-fallback-'));
   fs.writeFileSync(path.join(dir, claudeContainersFile), JSON.stringify([{ url: claude.url, token: '1'.repeat(64) }]));
+  if (slots.extra) fs.writeFileSync(path.join(dir, bridgeContainersFile),
+    JSON.stringify([{ key: 'agy-2', url: extra.url, token: '2'.repeat(64) }]));
   const open = setInterval(() => {}, 1000);
   const judged: [string | undefined, string][] = [];
   let judge: (engine: string | undefined, name: string) => Promise<unknown> = async () => {};
@@ -98,7 +101,8 @@ async function setup(t: TestContext, slots: { agy?: number; codex?: number; clau
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       const engine = contextOf(config)?.jobToken?.engine;
       const { name } = (input as { lead: { name: string } }).lead;
-      judged.push([engine, name]);
+      const worker = contextOf(config)?.jobToken?.worker;
+      judged.push([worker?.startsWith('local') ? 'claude' : worker, name]);
       await judge(engine, name);
       return {
         decision: 'QUALIFIED', score: 100, confidence: 90, summary: 'Makes pumps.',
@@ -127,7 +131,7 @@ async function setup(t: TestContext, slots: { agy?: number; codex?: number; clau
     { source: 'agy', revision: 0, agy_reserve_weekly: 0.3, agy_reserve_5h: 0.18 },
     { id: 1, name: 'Manager', role: 'admin' });
   const claudeKey = workerName(claude.url);
-  const list = (...keys: ('codex' | 'claude')[]) =>
+  const list = (...keys: ('codex' | 'claude' | 'agy-2')[]) =>
     setFallbacks(f.db, keys.map((key) => (key === 'claude' ? claudeKey : key)));
   const ask = async (op: 'qualification' | 'writing' = 'qualification', token: JobToken = jobToken()) => {
     const config = projectConfig(f.db, f.secrets, op, 1, op, token);
@@ -150,7 +154,7 @@ async function setup(t: TestContext, slots: { agy?: number; codex?: number; clau
     { status: string; done: number; failed: number; last_error: string };
   const attempts = () => (f.db.prepare('SELECT engine,outcome FROM ai_service_attempts ORDER BY id').all() as
     { engine: string; outcome: string }[]).map((one) => one.engine + ' ' + one.outcome);
-  return { ...f, agy, codex, claude, claudeKey, log, list, ask, job, status, attempts, judged,
+  return { ...f, agy, codex, claude, extra, claudeKey, log, list, ask, job, status, attempts, judged,
     onJudge: (next: typeof judge) => { judge = next; } };
 }
 function gate() {
@@ -204,7 +208,7 @@ test('at its limit agy is not asked twice, and with nobody left its own reason i
   assert.deepEqual(f.log, ['agy refused', 'codex']);
   f.codex.fail = 'agy_failed';
   await assert.rejects(f.ask(), (e: AiUnavailable) =>
-    ['quota_exhausted', 'agy_failed'].includes(e.code) && / No fallback worker could take over\.$/.test(e.message));
+    ['quota_exhausted', 'agy_failed'].includes(e.code) && / No other worker could take over\.$/.test(e.message));
   assert.ok(!f.log.some((one) => one.startsWith('claude')));
 });
 
@@ -414,4 +418,53 @@ test('the worker of a job hands a company on, and the worker of a bulk import ne
   f.agy.fail = undefined;
   assert.equal(await f.ask('qualification', token('codex', true)), 'agy');
   assert.deepEqual(f.log, ['codex', 'agy']);
+});
+
+test('an extra agy shares the daily work with agy, before the list', async (t) => {
+  const f = await setup(t, { extra: 1 });
+  await f.ask();
+  const held = gate();
+  f.agy.hold = f.extra.hold = f.codex.hold = held.wait;
+  f.list('codex');
+  f.log.length = 0;
+  const asked = [];
+  for (let i = 0; i < 3; i++) {
+    asked.push(f.ask());
+    await until(() => f.log.length === i + 1, 'request ' + (i + 1));
+  }
+  assert.deepEqual(f.log, ['agy', 'agy-2', 'codex']);
+  held.open();
+  await Promise.all(asked);
+  // One agy at its limit says nothing about the other.
+  f.agy.refuse = 'quota_exhausted';
+  f.log.length = 0;
+  assert.equal(await f.ask(), 'agy-2');
+  assert.equal(await f.ask(), 'agy-2');
+  assert.ok(!f.log.includes('codex'));
+});
+
+test('an extra agy on the fallback list only helps in its place there', async (t) => {
+  const f = await setup(t, { extra: 1 });
+  f.list('codex', 'agy-2');
+  f.agy.fail = 'agy_failed';
+  assert.equal(await f.ask(), 'codex');
+  f.codex.fail = 'agy_failed';
+  f.log.length = 0;
+  assert.equal(await f.ask('writing'), 'agy-2');
+  assert.deepEqual(f.log, ['agy', 'agy', 'codex', 'agy-2']);
+});
+
+test('a job uses the places of both agy workers', async (t) => {
+  const f = await setup(t, { agy: 2, extra: 2 });
+  let running = 0;
+  const everyone = gate();
+  f.onJudge(async () => {
+    if (++running === 4) everyone.open();
+    await Promise.race([everyone.wait, pause(5000)]);
+  });
+  await f.job(8);
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual({ ...f.status(), last_error: '' }, { status: 'DONE', done: 8, failed: 0, last_error: '' });
+  assert.deepEqual(f.judged.slice(0, 4).map(([key]) => key), ['agy', 'agy', 'agy-2', 'agy-2']);
+  assert.equal(new Set(f.judged.map(([, name]) => name)).size, 8);
 });

@@ -1,9 +1,19 @@
+export const addKinds = ['agy', 'codex', 'claude'] as const;
+export type AddKind = (typeof addKinds)[number];
+export const kindName = { agy: 'agy', codex: 'Codex', claude: 'Claude' };
+
+/** A sign-in started from the page. Codex also shows a short code to type at OpenAI. */
+export interface SignIn {
+  url: string;
+  attempt: string;
+  user_code?: string;
+}
+
 export interface View {
   all_paused: boolean;
   waiting: number;
-  max_containers: 4;
-  can_add: boolean;
-  add_note: string;
+  /** Why a worker of this kind cannot be added now. Empty: it can. */
+  add: Record<AddKind, string>;
   workers: Worker[];
   /** Workers for daily work when agy can't answer, first choice first. Empty: agy only. */
   fallbacks: { revision: number; workers: string[] };
@@ -50,8 +60,10 @@ export interface Worker {
 }
 
 /** agy is the main worker, and the owner's computer only joins bulk imports. */
-export const canFallBack = (worker: Pick<Worker, 'kind'>) =>
-  worker.kind === 'codex' || worker.kind === 'container';
+export const canFallBack = (worker: Pick<Worker, 'key' | 'kind'>) =>
+  worker.key !== 'agy' && worker.kind !== 'computer';
+export const addKind = (worker: Pick<Worker, 'kind'>): AddKind =>
+  worker.kind === 'agy' || worker.kind === 'codex' ? worker.kind : 'claude';
 
 /** Why IMT skips this fallback worker now. Null when it can take work. */
 export function skipReason(worker: Worker | undefined, allPaused: boolean) {
@@ -130,12 +142,18 @@ export function changedLimit(value: string, worker: Worker) {
     : null;
 }
 
-export function signInLink(value: string) {
+/** The only pages a sign-in link may lead to. */
+const signInHosts = {
+  agy: ['accounts.google.com'],
+  codex: ['auth.openai.com'],
+  claude: ['claude.ai', 'claude.com', 'anthropic.com'],
+};
+export function signInLink(value: string, kind: AddKind = 'claude') {
   try {
     const url = new URL(value);
     if (
       url.protocol === 'https:' &&
-      ['claude.ai', 'claude.com', 'anthropic.com'].includes(url.hostname) &&
+      signInHosts[kind].includes(url.hostname) &&
       !url.port &&
       !url.username &&
       !url.password

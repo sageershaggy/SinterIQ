@@ -1,5 +1,5 @@
 import { bridgeRequest } from './agy-http';
-import { agyBridge, claudeBridge, claudeContainers, claudeHelper, codexBridge, ownComputer, type BridgeRoute, type ClaudeHelper } from './funding';
+import { agyBridge, bridgeByKey, claudeBridge, claudeContainers, claudeHelper, codexBridge, extraBridges, ownComputer, type BridgeRoute, type ClaudeHelper } from './funding';
 import { allowedSlots, workerName } from './worker-controls';
 
 /** The most jobs one bridge may run at once (JOB_SLOTS in services/agy-bridge). */
@@ -16,13 +16,14 @@ export function bridgeSlots(route: BridgeRoute | null) {
 }
 
 /** Bulk checks a Manager lets this bridge run at once. Other AI work is not held back. */
-export function bulkSlots(engine: 'agy' | 'codex') {
-  return allowedSlots(engine, bridgeSlots(engine === 'agy' ? agyBridge() : codexBridge()));
+export function bulkSlots(key: string) {
+  const route = bridgeByKey(key);
+  return route ? allowedSlots(key, bridgeSlots(route)) : 0;
 }
 
-/** Both bridges together, for sizing the analysis pool. */
+/** All bridges together, for sizing the analysis pool. */
 export function allBridgeSlots() {
-  return [agyBridge(), codexBridge()].reduce((n, b) => n + ((b && peak.get(b.origin)) || 1), 0);
+  return [agyBridge(), codexBridge(), ...extraBridges()].reduce((n, b) => n + ((b && peak.get(b.origin)) || 1), 0);
 }
 
 /**

@@ -34,8 +34,7 @@
 }
 
 .ai-workers .worker-overview,
-.ai-workers .worker-controls,
-.ai-workers .worker-add {
+.ai-workers .worker-controls {
   justify-content: space-between;
   gap: 16px;
 }
@@ -149,8 +148,30 @@
   font-size: var(--fs-12);
 }
 
-.worker-add > div {
-  flex: 1 1 18rem;
+.worker-add .worker-row {
+  align-items: end;
+  margin-top: 12px;
+}
+
+.worker-add label {
+  gap: 4px;
+  font-size: var(--fs-13);
+}
+
+.worker-add select {
+  min-width: 12rem;
+}
+
+.worker-code {
+  display: block;
+  width: fit-content;
+  margin-top: 8px;
+  padding: 8px 16px;
+  background: var(--panel-2);
+  border-radius: var(--r-control);
+  font-size: var(--fs-22);
+  letter-spacing: 0.08em;
+  user-select: all;
 }
 
 .worker-steps {

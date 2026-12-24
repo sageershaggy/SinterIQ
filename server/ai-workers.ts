@@ -3,16 +3,20 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { canFallBack, type UsageWindow, type View, type Worker, type WorkerUsage } from '../shared/ai-workers';
+import {
+  addKinds, canFallBack, kindName, signInLink as pageLink, type AddKind, type UsageWindow, type View, type Worker,
+  type WorkerUsage,
+} from '../shared/ai-workers';
+import { forgetQuota } from './agy-quota';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { learnClaudeSlots, maxBridgeSlots, maxContainerSlots } from './bridge-slots';
 import { audit, type DB } from './database';
 import {
-  agyBridge, claudeBridge, claudeContainers, claudeContainersFile, codexBridge, containerUrl,
-  maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
+  agyBridge, bridgeContainersFile, claudeBridge, claudeContainers, claudeContainersFile, codexBridge,
+  containerUrl, extraBridges, extraNumbers, extraUrl, maxAddedWorkers, maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
 } from './funding';
 import { HttpError } from './validation';
-import { atLimit, look } from './worker-pool';
+import { atLimit, look, startAfresh } from './worker-pool';
 import {
   allPaused, dropFallback, fallbackOrder, fallbackRevision, forgetWorker, installWorkerDays, loadWorkerControls, pauseAll, removingWorkers,
   setFallbacks, setWorkerControl, workerControl, workerDay, workerLimit, workerName, workerPaused,
@@ -20,7 +24,7 @@ import {
 
 /*
  * The "AI workers" page: what does company checks, how much each does at once, who takes over
- * daily work when agy can't, and adding or deleting Claude containers. Containers are made by deploy/workers, never by this app.
+ * daily work when agy can't, and adding or deleting workers. Containers are made by deploy/workers, never by this app.
  */
 type Load = () => { active: Record<string, number>; waiting: number; resting: (key: string) => boolean };
 type Reply = { status: number; body: Record<string, unknown> };
@@ -92,8 +96,8 @@ function agyUsage(value: unknown) {
 }
 
 /** The file is replaced in one step: a running job reads it at any moment. */
-function saveContainers(change: (list: { url?: unknown }[]) => object[]) {
-  const file = dataFile(claudeContainersFile);
+function saveContainers(name: string, change: (list: { url?: unknown }[]) => object[]) {
+  const file = dataFile(name);
   let list: { url?: unknown }[] = [];
   try {
     const saved = JSON.parse(readFileSync(file, 'utf8'));
@@ -112,12 +116,35 @@ function saveContainers(change: (list: { url?: unknown }[]) => object[]) {
   }
 }
 
-const linkHosts = ['claude.ai', 'claude.com', 'anthropic.com'];
-function signInLink(value: unknown) {
+/** Claude's own sites may use any of their subdomains. Google's and OpenAI's page has one address. */
+function signInLink(value: unknown, kind: AddKind) {
   if (typeof value !== 'string' || value.length > 4000 || !URL.canParse(value)) return null;
+  if (kind !== 'claude') return pageLink(value, kind);
   const url = new URL(value);
   return url.protocol === 'https:' && !url.username && !url.port &&
-    linkHosts.some((host) => url.hostname === host || url.hostname.endsWith('.' + host)) ? url.href : null;
+    ['claude.ai', 'claude.com', 'anthropic.com'].some((host) => url.hostname === host || url.hostname.endsWith('.' + host))
+    ? url.href : null;
+}
+
+/** Where a worker made on the page is kept and answers, and how deploy/workers calls it. */
+function place(key: string) {
+  const [, kind, digit] = /^(claude|agy|codex)-(\d)$/.exec(key) as unknown as [string, AddKind, string];
+  return kind === 'claude'
+    ? { kind, file: claudeContainersFile, url: containerUrl(Number(digit)), path: '/workers/' + digit, entry: {} }
+    : { kind, file: bridgeContainersFile, url: extraUrl(key), path: '/workers/' + kind + '/' + digit, entry: { key } };
+}
+const numbers = (kind: AddKind) =>
+  kind === 'claude' ? Array.from({ length: maxClaudeContainers }, (_, i) => i + 1) : extraNumbers;
+/** Why no more of this kind fit. Every worker keeps memory for itself, so the server allows six. */
+function addNote(kind: AddKind) {
+  const claude = claudeContainers().length, extra = extraBridges();
+  if (!manager()) return 'Adding workers is not set up on this server yet.';
+  const most = numbers(kind).length;
+  const have = kind === 'claude' ? claude : extra.filter((route) => route.engine === kind).length;
+  if (claude + extra.length >= maxAddedWorkers)
+    return 'You have ' + maxAddedWorkers + ' added workers in all. The server has no memory to spare for more.';
+  return have < most ? ''
+    : 'You have ' + most + (kind === 'claude' ? ' Claude workers' : ' extra ' + kindName[kind] + ' workers') + ', the most this server allows.';
 }
 
 const allBody = z.object({ paused: z.boolean() }).strict();
@@ -129,6 +156,8 @@ const fallbackBody = z.object({
   revision: z.number().int().min(0),
   workers: z.array(z.string().max(40)).max(12),
 }).strict();
+const addBody = z.object({ kind: z.enum(addKinds).default('claude') }).strict();
+const checkBody = z.object({ attempt: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
 const codeBody = z.object({ code: z.string().trim().min(8).max(2000), attempt: z.string().regex(/^[a-f0-9]{32}$/) }).strict();
 
 export function installAiWorkers(
@@ -138,14 +167,16 @@ export function installAiWorkers(
   installWorkerDays(db);
   loadWorkerControls(db);
 
+  /** A worker with a container of its own, made on this page or by hand. Not the first agy and Codex. */
   const container = (key: string) =>
-    claudeContainers().find((helper) => workerName(helper.key) === key) ?? null;
+    claudeContainers().find((helper) => workerName(helper.key) === key)?.route ??
+    extraBridges().find((route) => route.worker === key) ?? null;
   /** Tells a worker from an earlier one with the same number, without showing its token. */
   const idOf = (key: string) => {
-    const token = container(key)?.route.token;
+    const token = container(key)?.token;
     return token ? key + '-' + createHash('sha256').update(token).digest('hex').slice(0, 12) : key;
   };
-  const numberOf = (key: string) => Number(/^claude-([1-4])$/.exec(key)?.[1]) || 0;
+  const made = (key: string) => /^(claude-[1-4]|(agy|codex)-[23])$/.test(key);
 
   async function workers(): Promise<Worker[]> {
     const managed = !!manager();
@@ -164,17 +195,20 @@ export function installAiWorkers(
         key, id: idOf(key), name, kind, state, paused: !!workerControl(key).paused, active: running, limit: workerLimit(key, max), max,
         done_today: today.get(key)?.done ?? 0, failed_today: today.get(key)?.failed ?? 0,
         sign_in_ends: typeof ends === 'string' ? ends : null,
-        can_sign_in: kind === 'container' && problem !== 'offline' && !workerControl(key).removing,
-        can_delete: kind === 'container' && managed && numberOf(key) > 0 && !workerControl(key).removing,
+        // agy and Codex workers take one sign-in. Another account is another worker.
+        can_sign_in: !!container(key) && (kind === 'container' ? problem !== 'offline' : problem === 'signed_out') &&
+          !workerControl(key).removing,
+        can_delete: !!container(key) && managed && made(key) && !workerControl(key).removing,
         usage: usageOf(usage),
       };
     };
-    const bridge = async (key: 'agy' | 'codex', name: string, route: BridgeRoute | null) => {
+    const bridge = async (key: string, name: string, route: BridgeRoute | null) => {
       if (!route) return [];
       const now = await health(route);
-      return [describe(key, name, key, whole(now?.slots, 1, maxBridgeSlots, 1),
-        !now ? 'offline' : now.auth === 'signed_out' ? 'signed_out' : atLimit(db, key) ? 'limited' : null,
-        key === 'agy' ? agyUsage(now?.quota) : now?.usage)];
+      return [describe(key, name, route.engine as 'agy' | 'codex', whole(now?.slots, 1, maxBridgeSlots, 1),
+        // An added worker can be signed in here, so it says so unless it surely is.
+        !now ? 'offline' : (route.worker ? now.auth !== 'signed_in' : now.auth === 'signed_out') ? 'signed_out' : atLimit(db, key) ? 'limited' : null,
+        route.engine === 'agy' ? agyUsage(now?.quota) : now?.usage)];
     };
     const claude = claudeContainers().map(async ({ key, route }) => {
       const now = await health(route), name = workerName(key);
@@ -189,18 +223,17 @@ export function installAiWorkers(
         computer?.workers ?? maxClaudeWorkers, !computer ? 'offline' : resting(ownComputer) ? 'limited' : null, now?.usage)]),
       bridge('agy', 'agy', agyBridge()),
       bridge('codex', 'Codex', codexBridge()),
+      ...extraBridges().map((route) =>
+        bridge(route.worker, kindName[route.engine as 'agy' | 'codex'] + ' ' + route.worker.slice(-1), route)),
     ]);
     return found.flat();
   }
 
   async function view(): Promise<View> {
     const list = await workers();
-    const add_note = !manager() ? 'Adding workers is not set up on this server yet.'
-      : claudeContainers().length >= maxClaudeContainers
-        ? 'You have ' + maxClaudeContainers + ' Claude workers, the most this server allows.' : '';
     return {
-      all_paused: allPaused(), waiting: load().waiting, max_containers: maxClaudeContainers,
-      can_add: !add_note, add_note, workers: list,
+      all_paused: allPaused(), waiting: load().waiting, workers: list,
+      add: { agy: addNote('agy'), codex: addNote('codex'), claude: addNote('claude') },
       fallbacks: { revision: fallbackRevision(), workers: [...fallbackOrder()] },
     };
   }
@@ -216,11 +249,14 @@ export function installAiWorkers(
       for (const key of removingWorkers()) {
         if (active[key]) continue;
         const helper = manager();
-        const done = helper && (await call(helper, 'DELETE', '/workers/' + numberOf(key), 90_000));
+        const done = helper && (await call(helper, 'DELETE', place(key).path, 90_000));
         if (!db.open) return;
         if (done?.status === 200) {
-          saveContainers((list) => list.filter((entry) => entry?.url !== containerUrl(numberOf(key))));
+          const { file, url } = place(key);
+          saveContainers(file, (list) => list.filter((entry) => entry?.url !== url));
           forgetWorker(db, key);
+          forgetQuota(db, key);
+          startAfresh(db, key);
           failures.delete(key);
           audit(db, null, 'IMT', 'ai_worker.deleted', 'Deleted AI worker ' + key + '.');
         } else if ((failures.get(key) ?? 0) >= 4) {
@@ -247,10 +283,10 @@ export function installAiWorkers(
     return worker;
   };
   const signedIn = (key: string) => {
-    const helper = container(key);
-    if (!helper) throw new HttpError(404, 'Only a Claude worker on the server can be signed in here.');
+    const route = container(key);
+    if (!route) throw new HttpError(404, 'Only a worker that was added here can be signed in here.');
     if (workerControl(key).removing) throw new HttpError(409, 'This AI worker is being deleted.');
-    return helper.route;
+    return route;
   };
   const note = (req: Request, action: string, detail: string) =>
     audit(db, null, req.user.name, 'ai_worker.' + action, detail, req.user.id);
@@ -281,7 +317,7 @@ export function installAiWorkers(
     if (new Set(keys).size !== keys.length) throw new HttpError(400, 'Choose each worker only once.');
     const chosen = keys.map((key) => list.find((worker) => worker.key === key && canFallBack(worker)));
     if (!chosen.every((worker) => !!worker && !workerControl(worker.key).removing))
-      throw new HttpError(400, 'Choose Codex or a Claude worker that is still on this page.');
+      throw new HttpError(400, 'Choose a worker that is still on this page and is not the first agy.');
     setFallbacks(db, keys);
     note(req, 'fallbacks', keys.length
       ? "Order when agy can't answer: " + chosen.map((worker) => worker!.name).join(', ') + '.'
@@ -308,64 +344,99 @@ export function installAiWorkers(
 
   let adding = false;
   app.post('/api/ai-workers', limit, async (req, res) => {
-    const helper = manager();
-    if (!helper) throw new HttpError(409, 'Adding workers is not set up on this server yet.');
+    const { kind } = addBody.parse(req.body ?? {});
+    const helper = manager(), refused = addNote(kind);
+    if (!helper || refused) throw new HttpError(409, refused);
     if (adding) throw new HttpError(409, 'A worker is already being added. Wait for it to finish.');
     adding = true;
     try {
-      const made = await call(helper, 'GET', '/workers', 10_000);
-      if (made?.status !== 200 || !Array.isArray(made.body.workers))
+      const listed = await call(helper, 'GET', '/workers', 10_000);
+      const { workers: claude, more, kinds } = listed?.body ?? {};
+      if (listed?.status !== 200 || !Array.isArray(claude))
         throw new HttpError(502, 'The server could not list its workers. Try again in a minute.');
+      // A helper from before this feature only knows Claude.
+      if (kind !== 'claude' && !(Array.isArray(kinds) && kinds.includes(kind) && Array.isArray(more)))
+        throw new HttpError(409, 'The server helper has to be updated before it can add ' + kindName[kind] + ' workers.');
       const used = new Set([
-        ...(made.body.workers as { n?: unknown }[]).map((one) => Number(one?.n)),
-        ...claudeContainers().map(({ key }) => numberOf(workerName(key))),
+        ...(claude as { n?: unknown }[]).map((one) => 'claude-' + one?.n),
+        ...(Array.isArray(more) ? more : []).map((one) => one?.kind + '-' + one?.n),
+        ...claudeContainers().map((one) => workerName(one.key)),
+        ...extraBridges().map((route) => route.worker),
       ]);
-      const n = Array.from({ length: maxClaudeContainers }, (_, i) => i + 1).find((i) => !used.has(i));
-      if (!n || claudeContainers().length >= maxClaudeContainers)
-        throw new HttpError(409, 'You have the most Claude workers this server allows.');
+      const key = numbers(kind).map((n) => kind + '-' + n).find((name) => !used.has(name));
+      if (!key) throw new HttpError(409, 'You have the most ' + kindName[kind] + ' workers this server allows.');
       recheckAdminWrite(db, req);
-      const token = randomBytes(32).toString('hex'), key = 'claude-' + n, url = containerUrl(n);
+      const token = randomBytes(32).toString('hex'), { file, url, path: to, entry } = place(key);
       // Listed first: if IMT stops halfway, the page still shows the worker and can delete it.
       forgetWorker(db, key);
-      saveContainers((list) => [...list.filter((entry) => entry?.url !== url), { url, token }]);
-      const created = await call(helper, 'POST', '/workers/' + n, 90_000, { token });
+      forgetQuota(db, key);
+      startAfresh(db, key);
+      saveContainers(file, (list) => [...list.filter((one) => one?.url !== url), { ...entry, url, token }]);
+      const created = await call(helper, 'POST', to, 90_000, { token });
       if (created?.status !== 201) {
         // Without a clear answer the container may exist. It stays listed unless it is surely gone.
-        const gone = created?.status === 409 ||
-          (await call(helper, 'DELETE', '/workers/' + n, 90_000))?.status === 200;
-        if (gone) saveContainers((list) => list.filter((entry) => entry?.url !== url));
+        const gone = created?.status === 409 || (await call(helper, 'DELETE', to, 90_000))?.status === 200;
+        if (gone) saveContainers(file, (list) => list.filter((one) => one?.url !== url));
         throw new HttpError(502, 'The server could not create the worker. Try again in a minute.');
       }
       note(req, 'added', 'Added AI worker ' + key + '.');
-      const route: BridgeRoute = { origin: url, token, engine: 'claude' };
-      for (let tries = 0; tries < 20 && !(await health(route)); tries++)
+      const route: BridgeRoute = { origin: url, token, engine: kind };
+      // It answers first and finds out a moment later that nobody is signed in.
+      for (let tries = 0; tries < 30; tries++) {
+        const now = await health(route);
+        if (now && now.auth !== 'unknown') break;
         await new Promise((resolve) => { setTimeout(resolve, Math.min(500, pollMs)); });
+      }
       res.status(201).json({ ...(await view()), added: key });
     } finally {
       adding = false;
     }
   });
 
+  const kindOf = (route: BridgeRoute) => kindName[route.engine];
+  const signedInNow = async (req: Request, key: string) => {
+    note(req, 'signed_in', 'Signed in AI worker ' + key + '.');
+    startAfresh(db, key);
+    if (key.startsWith('claude') || key.startsWith('local')) await learnClaudeSlots();
+    return view();
+  };
   app.post('/api/ai-workers/:key/sign-in', limit, async (req, res) => {
-    const reply = await call(signedIn(String(req.params.key)), 'POST', '/imt/login', 20_000, {});
-    const url = reply?.status === 200 ? signInLink(reply.body.url) : null;
-    const attempt = reply?.body.attempt;
-    if (!url || typeof attempt !== 'string') throw new HttpError(502, 'Claude did not give a sign-in link. Try again in a minute.');
+    const route = signedIn(String(req.params.key));
+    const reply = await call(route, 'POST', '/imt/login', 25_000, {});
+    if (reply?.status === 409) throw new HttpError(409, 'This worker is already signed in.');
+    const url = reply?.status === 200 ? signInLink(reply.body.url, route.engine) : null;
+    const { attempt, user_code } = reply?.body ?? {};
+    const code = typeof user_code === 'string' && /^[A-Z0-9]{4}-[A-Z0-9]{4,6}$/.test(user_code) ? user_code : undefined;
+    if (!url || typeof attempt !== 'string' || (route.engine === 'codex' && !code))
+      throw new HttpError(502, kindOf(route) + ' did not give a sign-in link. Try again in a minute.');
     recheckAdminWrite(db, req);
-    res.json({ url, attempt });
+    res.json({ url, attempt, ...(route.engine === 'codex' && { user_code: code }) });
+  });
+  /** Codex takes no code back: the person types one at OpenAI, and the worker hears of it there. */
+  app.post('/api/ai-workers/:key/sign-in/check', async (req, res) => {
+    const key = String(req.params.key);
+    const { attempt } = checkBody.parse(req.body);
+    const route = signedIn(key);
+    if (route.engine !== 'codex') throw new HttpError(404, 'This worker is signed in with a code.');
+    const reply = await call(route, 'POST', '/imt/login/check', 40_000, { attempt });
+    if (!reply) throw new HttpError(502, 'The worker did not answer. Try again in a minute.');
+    if (reply.body.state === 'waiting')
+      throw new HttpError(409, 'OpenAI has not confirmed the sign-in yet. Finish the steps there, then check again.');
+    if (reply.status !== 200 || reply.body.state !== 'signed_in')
+      throw new HttpError(400, 'The sign-in did not work or took too long. Get a new link and try again.');
+    res.json(await signedInNow(req, key));
   });
   app.post('/api/ai-workers/:key/sign-in/code', limit, async (req, res) => {
     const key = String(req.params.key);
     // Never repeat the code back, not even in a validation message.
     const parsed = codeBody.safeParse(req.body);
-    if (!parsed.success) throw new HttpError(400, 'Paste the whole code from the Claude page.');
-    const reply = await call(signedIn(key), 'POST', '/imt/login/code', 40_000, parsed.data);
+    if (!parsed.success) throw new HttpError(400, 'Paste the whole code from the sign-in page.');
+    const route = signedIn(key);
+    const reply = await call(route, 'POST', '/imt/login/code', 90_000, parsed.data);
     if (!reply) throw new HttpError(502, 'The worker did not answer. Get a new link and try again.');
     if (reply.status !== 200)
-      throw new HttpError(400, 'Claude did not accept this code. Get a new link and try again.');
-    note(req, 'signed_in', 'Signed in AI worker ' + key + '.');
-    await learnClaudeSlots();
-    res.json(await view());
+      throw new HttpError(400, kindOf(route) + ' did not accept this code. Get a new link and try again.');
+    res.json(await signedInNow(req, key));
   });
   app.delete('/api/ai-workers/:key', async (req, res) => {
     const key = String(req.params.key);

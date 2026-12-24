@@ -11,7 +11,7 @@ import {
 } from '../shared/ai-service-log';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { bridgeRequest } from './agy-http';
-import { agyBridge, codexBridge, type BridgeRoute } from './funding';
+import { agyBridge, codexBridge, extraBridges, type BridgeRoute } from './funding';
 import type { DB } from './database';
 import { installAttempts } from './service-attempt';
 
@@ -147,14 +147,15 @@ export function installServiceLog(app: Express, db: DB) {
     if (!range.success) return res.status(400).json({ error: 'Invalid time range.' });
     const hours = { '1h': 1, '24h': 24, '7d': 168 }[range.data];
     const since = new Date(Date.now() - hours * 3600000).toISOString();
-    const [agy, codex] = await Promise.all([
+    const [agy, codex, ...extra] = await Promise.all([
       readBridge(agyBridge(), since),
       readBridge(codexBridge(), since),
+      ...extraBridges().map((route) => readBridge(route, since)),
     ]);
     recheckAdminWrite(db, req);
     res.json({
       bridges: { agy: agy.status, codex: codex.status },
-      entries: merge(db, since, [...agy.entries, ...codex.entries]),
+      entries: merge(db, since, [agy, codex, ...extra].flatMap(({ entries }) => entries)),
     } satisfies ServicePage);
   });
 }

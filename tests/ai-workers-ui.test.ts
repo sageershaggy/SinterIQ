@@ -46,9 +46,7 @@ const worker: Worker = {
 const view: View = {
   all_paused: false,
   waiting: 42,
-  can_add: true,
-  add_note: '',
-  max_containers: 4,
+  add: { agy: '', codex: '', claude: '' },
   fallbacks: { revision: 0, workers: [] },
   workers: [worker],
 };
@@ -111,8 +109,7 @@ test('cards sum active checks, show limits and results, and respect capabilities
   const html = list({
     ...view,
     workers: [worker, second],
-    can_add: false,
-    add_note: 'No space left.',
+    add: { agy: 'No space left.', codex: '', claude: 'Not this one.' },
   });
   assert.match(html, /Waiting for bulk checks<\/dt><dd>42/);
   assert.match(html, /Being checked now<\/dt><dd>7/);
@@ -126,7 +123,11 @@ test('cards sum active checks, show limits and results, and respect capabilities
     /Companies at a time.*type="number".*min="1" max="12".*value="8".*disabled="">Save/,
   );
   assert.match(html, /Codex.*Finishing.*Resume/);
-  assert.match(html, /No space left\..*disabled=""[^>]*>Add Claude worker/);
+  assert.match(html, /Add a worker.*Kind of worker<select.*<option value="agy" selected="">agy<.*<option value="codex">Codex<.*<option value="claude">Claude</);
+  assert.match(html, /disabled="" aria-describedby="worker-add-note">Add worker.*No space left\./);
+  assert.doesNotMatch(html, /Not this one/, 'only the note of the chosen kind');
+  assert.match(html, /same Google, ChatGPT or Claude account.*adds places, not more usage/);
+  assert.doesNotMatch(list(view), /disabled=""[^>]*>Add worker/);
   assert.equal(html.match(/>Sign in( again)?</g)?.length, 1);
   assert.equal(html.match(/>Delete</g)?.length, 1);
   for (const action of [
@@ -136,6 +137,7 @@ test('cards sum active checks, show limits and results, and respect capabilities
     'worker_save',
     'worker_limit',
     'worker_add',
+    'worker_kind',
     'worker_sign_in',
     'worker_delete',
   ]) {
@@ -214,6 +216,14 @@ test('sign-in warnings start seven days before the end, including the boundary',
   assert.equal(signInWarning('2026-01-01T00:00:00Z', now), 'Expired');
 });
 
+test('each kind of worker accepts only its own provider as a sign-in link', () => {
+  const google = 'https://accounts.google.com/o/oauth2/auth?x=1', openai = 'https://auth.openai.com/codex/device';
+  assert.equal(signInLink(google, 'agy'), google);
+  assert.equal(signInLink(openai, 'codex'), openai);
+  assert.deepEqual([signInLink(google, 'codex'), signInLink(openai, 'agy'), signInLink(google), signInLink('https://claude.ai/x', 'agy')], [null, null, null, null]);
+  assert.equal(signInLink('https://accounts.google.com.example.org/', 'agy'), null);
+});
+
 test('only exact Claude HTTPS hosts are accepted without credentials or custom ports', () => {
   for (const host of ['claude.ai', 'claude.com', 'anthropic.com']) {
     const url = 'https://' + host + '/login?state=abc';
@@ -288,6 +298,10 @@ test('the fallback section starts empty, shows the order and says who is skipped
   assert.match(html, /disabled=""[^>]*>Add fallback/, 'everyone is on the list');
   for (const action of ['worker', 'up', 'down', 'remove', 'add'])
     assert.ok(html.includes('data-action-help="settings.fallback_' + action + '"'), action);
+  const second: Worker = { ...agy, key: 'agy-2', id: 'agy-2-abc', name: 'agy 2' };
+  assert.match(show([agy, second, codex], ['codex']), /agy and agy 2 share the daily work\. When they are full or fail/);
+  const listed = show([agy, second, codex], ['codex', 'agy-2']);
+  assert.match(listed, /agy does the daily work.*Fallback 2<select.*value="agy-2" selected=""/);
   assert.match(show([{ ...codex, state: 'signed_out' }], ['codex']), /Signed out\. Skipped for now/);
   assert.match(show([codex], ['codex'], true), /Paused\. Skipped for now/);
   assert.match(show([], ['codex']), /No longer on this server\. Skipped for now/);
@@ -300,7 +314,7 @@ test('the fallback section starts empty, shows the order and says who is skipped
 });
 
 function client() {
-  const results = { views: [] as View[], loadError: '', error: '', busy: '', link: '', dialog: '' };
+  const results = { views: [] as View[], loadError: '', error: '', busy: '', link: '', dialog: '', userCode: '', note: '' };
   const requests = workerRequests({
     show: (v) => results.views.push(v),
     loadError: (value) => {
@@ -312,8 +326,12 @@ function client() {
     showDialog: (value) => {
       results.dialog = value?.worker.key ?? '';
     },
-    showLink: (value) => {
-      results.link = value;
+    showLink: ({ url, user_code }) => {
+      results.link = url;
+      results.userCode = user_code ?? '';
+    },
+    showNote: (value) => {
+      results.note = value;
     },
     actionError: (value) => {
       results.error = value;
@@ -321,6 +339,58 @@ function client() {
   });
   return { ...requests, results };
 }
+
+const extraAgy: Worker = { ...worker, key: 'agy-2', id: 'agy-2-abc', name: 'agy 2', kind: 'agy', state: 'signed_out' };
+const extraCodex: Worker = { ...extraAgy, key: 'codex-2', id: 'codex-2-abc', name: 'Codex 2', kind: 'codex' };
+
+test('agy signs in at Google with a code to paste, Codex at OpenAI with a code to type there', () => {
+  const props = { view: { ...view, workers: [extraAgy, extraCodex] }, busy: '', error: '', change, close: noop };
+  const agy = render(h(WorkerDialog, { ...props,
+    dialog: { kind: 'sign-in', worker: extraAgy, url: 'https://accounts.google.com/x', attempt: 'one' } }));
+  assert.match(agy, /Open the Google sign-in link.*Google account.*Paste the code here.*type="password"/);
+  assert.doesNotMatch(agy, /Claude/);
+  const codex = { kind: 'sign-in' as const, worker: extraCodex, url: 'https://auth.openai.com/codex/device', attempt: 'one', user_code: 'ABCD-12345' };
+  const html = render(h(WorkerDialog, { ...props, dialog: codex }));
+  assert.match(html, /Open the OpenAI sign-in link.*ABCD-12345.*Check sign-in/);
+  assert.equal(html.match(/<li>/g)?.length, 3);
+  assert.doesNotMatch(html, /<input|Claude/);
+  const waiting = render(h(WorkerDialog, { ...props, dialog: { ...codex, note: 'Not confirmed yet.' } }));
+  assert.match(waiting, /ABCD-12345.*Not confirmed yet\..*Check sign-in/, 'the link and code stay');
+  assert.match(render(h(WorkerDialog, { ...props, dialog: codex, error: 'Too late.' })), /Too late\..*Get a new link/);
+});
+
+test('adding a Codex worker shows its code, and an early check keeps it', async (t) => {
+  const { change, results } = client();
+  const calls: unknown[] = [];
+  const url = 'https://auth.openai.com/codex/device';
+  const after = { ...view, workers: [extraCodex] };
+  const replies = [
+    Response.json({ ...after, added: 'codex-2' }, { status: 201 }),
+    Response.json({ url, attempt: 'one', user_code: 'ABCD-12345' }),
+    Response.json({ error: 'Not confirmed yet.' }, { status: 409 }),
+    Response.json({ error: 'It took too long.' }, { status: 400 }),
+    Response.json(after),
+  ];
+  t.mock.method(globalThis, 'fetch', async (path: string, options: RequestInit) => {
+    calls.push([options.method, path, JSON.parse(String(options.body))]);
+    return replies.shift();
+  });
+  await change({ kind: 'add', add: 'codex' });
+  assert.deepEqual([results.link, results.userCode], [url, 'ABCD-12345']);
+  const check = () => change({ kind: 'check', worker: extraCodex, attempt: 'one' });
+  assert.equal(await check(), false);
+  assert.deepEqual([results.note, results.error], ['Not confirmed yet.', '']);
+  assert.equal(await check(), false);
+  assert.equal(results.error, 'It took too long.');
+  assert.equal(await check(), true);
+  assert.equal(results.dialog, '');
+  const one = '/api/ai-workers/codex-2';
+  assert.deepEqual(calls.slice(0, 3), [
+    ['POST', '/api/ai-workers', { kind: 'codex' }],
+    ['POST', one + '/sign-in', {}],
+    ['POST', one + '/sign-in/check', { attempt: 'one' }],
+  ]);
+});
 
 test('writes use the fixed routes, add starts sign-in, and a rejected code can be retried', async (t) => {
   const { change, results } = client();
@@ -346,7 +416,7 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
   await change({ kind: 'pause', worker });
   await change({ kind: 'limit', worker, limit: 3 });
   await change({ kind: 'fallbacks', revision: 2, workers: ['codex', 'claude-2'] });
-  const adding = change({ kind: 'add' });
+  const adding = change({ kind: 'add', add: 'claude' });
   assert.match(results.busy, /30 seconds/);
   await adding;
   assert.equal(results.dialog, worker.key);
@@ -366,7 +436,7 @@ test('writes use the fixed routes, add starts sign-in, and a rejected code can b
     ['PUT', one, { paused: true }],
     ['PUT', one, { limit: 3 }],
     ['PUT', base + '/fallbacks', { revision: 2, workers: ['codex', 'claude-2'] }],
-    ['POST', base, {}],
+    ['POST', base, { kind: 'claude' }],
     ['POST', one + '/sign-in', {}],
     ['POST', one + '/sign-in/code', { code: 'example', attempt: 'one' }],
     ['POST', one + '/sign-in', {}],

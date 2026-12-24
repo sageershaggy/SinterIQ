@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { BulkWorker } from '../shared/bulk-import';
 import { bulkBlock, bulkHeld } from './bulk-import-schema';
 import {
-  agyBridge, claudeContainers, codexBridge, containerUrl, maxClaudeContainers, ownComputer, type BridgeRoute,
+  agyBridge, bridgeKey, bridgeWorkers, claudeContainers, containerUrl, maxClaudeContainers, ownComputer, type BridgeRoute,
 } from './funding';
 import { projectForWork } from './lead-query';
 import { canRunAgain } from './agy';
@@ -11,7 +11,7 @@ import {
 } from './bridge-slots';
 import { countResult, workerName } from './worker-controls';
 import {
-  chooseForJob, dailyOrder, helperOf, keptForPeople, kindOf, look, poolOf, someoneCanWork,
+  chooseForJob, dailyOrder, helperOf, keptForPeople, kindOf, look, poolOf, someoneCanWork, workerOf,
 } from './worker-pool';
 import { ProviderBusy } from './provider-retry';
 import {
@@ -130,7 +130,8 @@ interface JobRow {
   updated_at: string;
   finished_at: string | null;
 }
-type Worker = BridgeRoute['engine'] | 'serial';
+/** 'serial', 'claude' for any Claude account, or an agy or Codex worker by name. */
+type Worker = string;
 /**
  * How a job outside bulk import is doing. Its workers are agy and the fallback list. When they were
  * first out of reach with no finished check since (0 while they serve), and failures in a row.
@@ -261,11 +262,9 @@ function shortReason(error: unknown) {
   if (error instanceof HttpError && error.status < 500) return message.slice(0, 200);
   return 'The analysis could not be completed; nothing was saved for this lead.';
 }
-const workerOf = (token: JobToken) =>
-  token.engine === 'claude' ? workerName(token.helper ?? ownComputer) : token.engine!;
 /** Worker names of a bridge's slots. The first is the plain name earlier versions used. */
-const laneNames = (engine: 'agy' | 'codex') =>
-  Array.from({ length: maxBridgeSlots }, (_, i) => (i ? engine + ':' + (i + 1) : engine));
+const laneNames = (key: string) =>
+  Array.from({ length: maxBridgeSlots }, (_, i) => (i ? key + ':' + (i + 1) : key));
 const unfinishedNote = ' The companies left were not checked. Start the check again to finish them.';
 const plural = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many);
 
@@ -935,7 +934,7 @@ export function createQualificationJobs(deps: {
       if (ctx.fingerprint !== job.route_fingerprint) throw new AiUnavailable('settings_changed');
       const succeeded = () =>
         db.prepare(`UPDATE qualification_jobs SET worker_failures=json_remove(worker_failures,?)
-          WHERE project_id=? AND id=?`).run('$.' + workerOf(token), job.project_id, job.id);
+          WHERE project_id=? AND id=?`).run('$.' + workerOf(token)!, job.project_id, job.id);
       const qualify = () =>
         withDispatch(ctx, async () => {
           if (job.task === 'dna') {
@@ -969,14 +968,14 @@ export function createQualificationJobs(deps: {
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
       );
       if (token.engine === 'claude') computer.failures = computer.busySince = 0;
-      if (token.engine) countResult(db, workerOf(token), 'done');
+      if (token.engine) countResult(db, workerOf(token)!, 'done');
       if (daily) daily.awaySince = daily.failures = 0;
     } catch (error) {
       if (!db.open || token.cancelled || !token.running()) return;
       token.cancel();
       // Being full, signed out or at a limit is not a failed company.
       if (token.engine && !(error instanceof AiUnavailable && !['agy_failed', 'timeout'].includes(error.code)))
-        countResult(db, workerOf(token), 'failed');
+        countResult(db, workerOf(token)!, 'failed');
       const current = jobById(job.id)!;
       const halt = haltReason(current);
       if (job.bulk_run_id && token.engine) {
@@ -986,7 +985,7 @@ export function createQualificationJobs(deps: {
           stopAfterClaims(current, halt || (error as Error).message);
           return;
         }
-        return bulkFailure.immediate(current, item, workerOf(token), error);
+        return bulkFailure.immediate(current, item, workerOf(token)!, error);
       }
       if (daily && !halt) {
         const listed = dailyOrder().length > 1;
@@ -1112,7 +1111,7 @@ export function createQualificationJobs(deps: {
     if (current.provider_reset_at && current.provider_reset_at > Date.now()) return 'wait';
     // The bridge's slots are shared by every project's job. Take the first free name.
     let name: string | undefined = worker;
-    if (worker === 'agy' || worker === 'codex') {
+    if (worker !== 'serial' && worker !== 'claude') {
       const taken = new Set(db.prepare(`SELECT worker FROM qualification_job_items
         WHERE worker NOT IN ('serial','claude')`).pluck().all());
       // Count them: after a Manager lowers the number, checks above it finish first.
@@ -1182,8 +1181,8 @@ export function createQualificationJobs(deps: {
     // Only the workers this job may use are asked anything: outside bulk import, agy and the list.
     const daily = parallel && !job.bulk_run_id ? { awaySince: 0, failures: 0 } : undefined;
     const usable = (route: BridgeRoute | null) =>
-      parallel && !daily && route && selectedLimit(job, route.engine) > 0 ? [route] : [];
-    const bridges = [...usable(agyBridge()), ...usable(codexBridge())].filter(
+      parallel && !daily && route && selectedLimit(job, bridgeKey(route)) > 0 ? [route] : [];
+    const bridges = bridgeWorkers().flatMap(usable).filter(
       (route, i, all) => all.findIndex((other) => other.origin === route.origin) === i,
     );
     // Claude accounts may connect, drop out or be added during a job, so each is looked at until the end.
@@ -1210,8 +1209,8 @@ export function createQualificationJobs(deps: {
         ? Array.from({
             length: Math.min(job.total, dailyOrder().reduce((n, key) =>
               n + (kindOf(key) === 'claude' ? maxContainerSlots : maxBridgeSlots), 0)),
-          }, () => 'agy' as const)
-        : Array.from({ length: maxBridgeSlots }, () => bridges.map((route) => route.engine)).flat()
+          }, () => 'agy')
+        : Array.from({ length: maxBridgeSlots }, () => bridges.map(bridgeKey)).flat()
       : ['serial'];
     const localClaude = new Map<string, number>();
     const room = (key: string, current: JobRow) =>
@@ -1243,8 +1242,8 @@ export function createQualificationJobs(deps: {
           // From here to the claim nothing waits, so two of these never take one place.
           const key = chooseForJob(db);
           if (!key) return 'wait';
-          worker = kindOf(key);
           helper = helperOf(key);
+          worker = helper ? 'claude' : key;
         }
         const item = claim.immediate(job, worker, helper ? workerName(helper) : worker);
         if (!item) return 'none';
@@ -1266,7 +1265,10 @@ export function createQualificationJobs(deps: {
               )
               .get(projectId, job.id, item.id, item.lead_id, item.claim_id),
         );
-        if (worker !== 'serial') token.engine = worker;
+        if (worker !== 'serial') {
+          token.engine = kindOf(worker);
+          token.worker = helper ? workerName(helper) : worker;
+        }
         token.helper = helper;
         token.fallback = !!daily;
         active.set(item, token);

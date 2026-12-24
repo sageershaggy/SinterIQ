@@ -1145,14 +1145,14 @@ export const pageHelp = {
   'settings:ai-workers': {
     title: 'AI workers',
     short: 'Manage the workers that check companies in bulk.',
-    what: 'IMT shows how many companies are waiting and how many each worker is checking. agy does the daily AI work. Codex and Claude help with it only when you put them on the fallback list, and with a bulk import only when you attach them to it. A pause stops new checks of many companies and skips a paused fallback. A check of one company still runs on agy. Checks in progress finish first.',
+    what: 'IMT shows how many companies are waiting and how many each worker is checking. agy and any agy worker you add do the daily AI work. Codex and Claude help with it only when you put them on the fallback list, and with a bulk import only when you attach them to it. A pause stops new checks of many companies and skips a paused fallback. A check of one company still runs on agy. Checks in progress finish first.',
     how: [
       'Compare the number waiting with the number being checked. The counts refresh every five seconds.',
-      'Under When agy can’t answer, choose who takes daily work when agy is full or fails, in order, and select Save order. Leave it empty to use agy only.',
+      'Under When agy can’t answer, choose who takes daily work when agy is full or fails, in order, and select Save order. Leave it empty to use agy only. An added agy worker on this list helps only in its place there.',
       'See how much of its 5-hour and weekly limits each worker has used and when they renew. A worker shows only the limits it reports.',
       'Pause or resume one worker, or use Pause all and Resume all for the whole team.',
       'Change Companies at a time and select Save to set how many companies one worker can check together.',
-      'To add a Claude worker, open its sign-in link, approve access and paste the code back into IMT. IMT warns you when a sign-in ends within seven days.',
+      'To add a worker, choose agy, Codex or Claude, open its sign-in link and follow the steps. Use another account for more usage: workers on one account share its limit.',
     ],
     guide: guide('Bulk AI qualification guard rails', 'bulk-ai-qualification-guard-rails'),
   },
