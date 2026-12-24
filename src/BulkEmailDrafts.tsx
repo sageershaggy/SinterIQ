@@ -99,7 +99,8 @@ export function BulkEmailDrafts({
     let alive = true;
     api<{
       templates: Array<{ id: string | number; name: string; category: string; custom?: boolean }>;
-      merge_fields: string[]; dna_questions?: Record<string, string>;
+      merge_fields: string[];
+      dna_questions?: Record<string, string>;
     }>(`/projects/${projectId}/email/templates?composer=1`)
       .then((res) => {
         if (!alive) return;
@@ -469,6 +470,10 @@ export function BulkEmailDrafts({
                           },
                         }
                       : null) ||
+                    (!/<img\b/i.test(active.html) &&
+                    !emailText(parseEmailHtml(active.html || '', { projectId })).trim()
+                      ? { reason: 'Write the message first.' }
+                      : null) ||
                     (activeRewriteFields.length > 0
                       ? {
                           reason: `Click Fix and humanize for ${activeRewriteList} before sending.`,
@@ -540,7 +545,9 @@ export function BulkEmailDrafts({
                                   value={active.contact_id ?? ''}
                                   disabled={readOnly || Boolean(active.sent)}
                                   onChange={(e) => {
-                                    const picked = active.contacts.find((c) => c.id === Number(e.target.value));
+                                    const picked = active.contacts.find(
+                                      (c) => c.id === Number(e.target.value),
+                                    );
                                     updateItem(active.lead_id, {
                                       to: picked?.email ?? '',
                                       contact_id: picked?.id,
@@ -577,7 +584,8 @@ export function BulkEmailDrafts({
                             key={active.lead_id}
                             projectId={projectId}
                             value={active.html}
-                            mergeFields={mergeFields} dnaQuestions={dnaQuestions}
+                            mergeFields={mergeFields}
+                            dnaQuestions={dnaQuestions}
                             readOnly={readOnly || Boolean(active.sent)}
                             readOnlyTip={readOnlyTip}
                             label="Email body (supports fallbacks like {{contact_first_name|there}})"
@@ -662,9 +670,7 @@ export function BulkEmailDrafts({
                               <button
                                 type="button"
                                 className="button primary"
-                                disabled={
-                                  readOnly || Boolean(active.sent) || Boolean(sendLock)
-                                }
+                                disabled={readOnly || Boolean(active.sent) || Boolean(sendLock)}
                                 title={
                                   readOnly
                                     ? readOnlyTip

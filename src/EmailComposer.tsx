@@ -1352,7 +1352,7 @@ export function EmailComposer({
             tip: 'Remove attached files from this first email.',
             onClick: () => setAttachments([]),
           }
-        : guardError.code === 'MAIL_DOMAIN'
+        : guardError.code === 'MAIL_DOMAIN' && previews.length < 2
           ? {
               label: 'Change recipient',
               tip: 'Move focus to the To field to choose a working email address.',
@@ -1501,6 +1501,7 @@ export function EmailComposer({
         }
       : null) ||
     guardLock ||
+    (warnings.includes('The message is empty.') ? { reason: 'Write the message first.' } : null) ||
     (!preview
       ? {
           reason: 'Check the message and wait for a preview before sending.',
@@ -1529,7 +1530,7 @@ export function EmailComposer({
           },
         }
       : null) ||
-    (shown?.recipient_saved === false && !doc.reply_to_message_id && doc.to.trim()
+    (shown?.recipient_saved === false && doc.to.trim()
       ? {
           reason: `Save ${doc.to.trim()} as a contact on this company to use Send later.`,
           fix: {

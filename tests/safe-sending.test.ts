@@ -231,7 +231,9 @@ async function createFixture(options?: {
 test('Point 1a: unfilledPlaceholders catches long bracket choices up to 120 chars and stray/half-deleted merge braces while keeping legitimate syntax', () => {
   // Choices in brackets > 40 chars up to 120 chars, [industry], [specific observation, e.g., ...]
   assert.deepEqual(
-    unfilledPlaceholders('We help with [customer support / lead qualification / internal ops] for teams.'),
+    unfilledPlaceholders(
+      'We help with [customer support / lead qualification / internal ops] for teams.',
+    ),
     ['[customer support / lead qualification / internal ops]'],
   );
   assert.deepEqual(unfilledPlaceholders('Teams in [industry] use this.'), ['[industry]']);
@@ -251,9 +253,18 @@ test('Point 1a: unfilledPlaceholders catches long bracket choices up to 120 char
     unfilledPlaceholders('Hi {{contact_name}, quick note.').length > 0,
     'Expected Hi {{contact_name}, to be caught',
   );
-  assert.ok(unfilledPlaceholders('Question for {{company}').length > 0, 'Expected {{company} to be caught');
-  assert.ok(unfilledPlaceholders('Hello {contact_name}} team').length > 0, 'Expected {contact_name}} to be caught');
-  assert.ok(unfilledPlaceholders('Hello {{contact_name, ').length > 0, 'Expected {{contact_name to be caught');
+  assert.ok(
+    unfilledPlaceholders('Question for {{company}').length > 0,
+    'Expected {{company} to be caught',
+  );
+  assert.ok(
+    unfilledPlaceholders('Hello {contact_name}} team').length > 0,
+    'Expected {contact_name}} to be caught',
+  );
+  assert.ok(
+    unfilledPlaceholders('Hello {{contact_name, ').length > 0,
+    'Expected {{contact_name to be caught',
+  );
 
   // Legitimate text BEFORE merging (allowMergeTags: true default)
   assert.deepEqual(
@@ -271,7 +282,9 @@ test('Point 1a: unfilledPlaceholders catches long bracket choices up to 120 char
     [],
   );
   assert.deepEqual(
-    unfilledPlaceholders('Your API endpoint /orders/{id} returns {id} and {"id": 42} or { id: 42 }.'),
+    unfilledPlaceholders(
+      'Your API endpoint /orders/{id} returns {id} and {"id": 42} or { id: 42 }.',
+    ),
     [],
   );
   assert.deepEqual(
@@ -312,7 +325,8 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
     const badPreviewMergedChoice = await fx.admin('post', emailUrl, {
       to: lead.contact_email,
       subject: 'Short valve note',
-      preview_text: 'Helping with {{contact_role|[customer support / lead qualification / internal ops]}}',
+      preview_text:
+        'Helping with {{contact_role|[customer support / lead qualification / internal ops]}}',
       html: '<p>Hi Clara, quick question about your industrial valve range.</p>',
     });
     assert.equal(badPreviewMergedChoice.status, 400, badPreviewMergedChoice.text);
@@ -348,7 +362,8 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
       ],
       scheduled_for: 'next',
       subject: 'Short valve note',
-      preview_text: 'Note for {{contact_role|[customer support / lead qualification / internal ops]}}',
+      preview_text:
+        'Note for {{contact_role|[customer support / lead qualification / internal ops]}}',
       html: '<p>Hello {{contact_first_name|there}}, quick question about {{company}}.</p>',
     });
     assert.equal(multiBadForSecond.status, 400, multiBadForSecond.text);
@@ -409,7 +424,7 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
     assert.equal(badVariantBFunnel.status, 400, badVariantBFunnel.text);
 
     // Sequence where Variant B fallback reveals unfilled choice AFTER merging for a lead without contact_role
-    const postMergeAbFunnel = await fx.admin('post', `${fx.base}/funnels`, {
+    const sequence = (role: string) => ({
       name: 'Post-merge A/B Sequence',
       audience: 'Valve makers',
       skip_weekends: false,
@@ -419,11 +434,18 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
           subject: 'Hello {{company}}',
           html: '<p>Hello {{contact_first_name|there}}, quick question about {{company}}.</p>',
           subject_b: 'Hello {{company}}',
-          html_b:
-            '<p>Hello, do you oversee {{contact_role|[customer support / lead qualification / internal ops]}}?</p>',
+          html_b: `<p>Hello, do you oversee ${role}?</p>`,
         } satisfies FunnelStep,
       ],
     });
+    const prompt = '{{contact_role|[customer support / lead qualification / internal ops]}}';
+    const refusedSequence = await fx.admin('post', `${fx.base}/funnels`, sequence(prompt));
+    assert.equal(refusedSequence.status, 400, refusedSequence.text);
+    const postMergeAbFunnel = await fx.admin(
+      'post',
+      `${fx.base}/funnels`,
+      sequence('{{contact_role|your team}}'),
+    );
     assert.equal(postMergeAbFunnel.status, 201, postMergeAbFunnel.text);
     const funnel = postMergeAbFunnel.body as Funnel;
     await fx
@@ -432,6 +454,11 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
         revision: funnel.revision,
       })
       .expect(200);
+
+    // One saved before this rule existed is still checked for each person.
+    fx.db
+      .prepare('UPDATE funnels SET steps_json=? WHERE id=?')
+      .run(JSON.stringify(sequence(prompt).steps), funnel.id);
 
     // Enrolling contact c2 (who has blank role -> Variant B merges to [customer support / ...]) is refused!
     const enrollBadB = await fx.admin('post', `${fx.base}/funnels/${funnel.id}/enrollments`, {
@@ -532,19 +559,40 @@ test('Point 2: template with unfilled text saves as draft, but approving or savi
 test('Point 5: mustRewrite excludes city, country and industry while keeping isWorded intact for AI drafting and template extraction, and check-fields without_ai fills fields without calling AI', async () => {
   const { isWorded } = mergeFieldModule;
   const mustRewrite = (mergeFieldModule as Record<string, unknown>).mustRewrite as
-    | ((field: string) => boolean)
-    | undefined;
-  assert.equal(typeof mustRewrite, 'function', 'Expected mustRewrite export in shared/merge-fields.ts');
+    ((field: string) => boolean) | undefined;
+  assert.equal(
+    typeof mustRewrite,
+    'function',
+    'Expected mustRewrite export in shared/merge-fields.ts',
+  );
 
   // isWorded stays true for city, country, industry AND team/AI note fields
-  for (const f of ['city', 'country', 'industry', 'why_qualified', 'opportunity', 'site_health_issue', 'signal_title', 'dna_stack']) {
+  for (const f of [
+    'city',
+    'country',
+    'industry',
+    'why_qualified',
+    'opportunity',
+    'site_health_issue',
+    'signal_title',
+    'dna_stack',
+  ]) {
     assert.equal(isWorded(f), true, `isWorded('${f}') must stay true`);
   }
   // mustRewrite is false for city, country, industry, and true for note/phrase fields + DNA fields
   for (const f of ['city', 'country', 'industry', 'company', 'contact_first_name']) {
     assert.equal(mustRewrite!(f), false, `mustRewrite('${f}') must be false`);
   }
-  for (const f of ['why_qualified', 'best_service', 'service_reason', 'opportunity', 'site_health_issue', 'signal_title', 'signal_quote', 'dna_stack']) {
+  for (const f of [
+    'why_qualified',
+    'best_service',
+    'service_reason',
+    'opportunity',
+    'site_health_issue',
+    'signal_title',
+    'signal_quote',
+    'dna_stack',
+  ]) {
     assert.equal(mustRewrite!(f), true, `mustRewrite('${f}') must be true`);
   }
 
@@ -568,7 +616,11 @@ test('Point 5: mustRewrite excludes city, country and industry while keeping isW
     },
   });
   try {
-    const lead = await fx.addQualifiedLead({ city: 'Munich', country: 'Germany', industry: 'Industrial Valves' });
+    const lead = await fx.addQualifiedLead({
+      city: 'Munich',
+      country: 'Germany',
+      industry: 'Industrial Valves',
+    });
     const url = `${fx.base}/leads/${lead.id}/email`;
 
     // Verify draft-ai still excludes city/country/industry from merge_fields (because isWorded is unchanged)
@@ -613,7 +665,10 @@ test('Point 5: mustRewrite excludes city, country and industry while keeping isW
     assert.equal(aiWritingCalls, beforeCalls, 'without_ai must not invoke AI provider');
     assert.equal(filled.body.subject, 'Note on Industrial Valves');
     assert.equal(filled.body.preview_text, 'For Munich');
-    assert.match(filled.body.html, /Hello \{\{contact_first_name\|there\}\}, Manufactures industrial valves/);
+    assert.match(
+      filled.body.html,
+      /Hello \{\{contact_first_name\|there\}\}, Manufactures industrial valves/,
+    );
 
     // Missing-field checks are kept when without_ai is true
     const missingDna = await fx.admin('post', `${url}/check-fields`, {
@@ -691,9 +746,7 @@ test('Point 6: subject_max_length migrates safely (default 70, 20..200), replace
     const baseBody = { name, website, description };
 
     // BDA gets 403
-    await bda
-      .call('put', fx.base, { ...baseBody, revision, subject_max_length: 45 })
-      .expect(403);
+    await bda.call('put', fx.base, { ...baseBody, revision, subject_max_length: 45 }).expect(403);
 
     // Out-of-range values (<20, >200, float) rejected with 400
     for (const bad of [19, 201, 55.5]) {
@@ -722,7 +775,9 @@ test('Point 6: subject_max_length migrates safely (default 70, 20..200), replace
     });
     const htmlWarn = checkHtml(htmlRendered, 'A'.repeat(35), 32);
     assert.ok(
-      htmlWarn.some((w) => w.includes('35') && w.includes('32') && w.includes('You can still send')),
+      htmlWarn.some(
+        (w) => w.includes('35') && w.includes('32') && w.includes('You can still send'),
+      ),
       `Expected checkHtml warning with 35, 32 and "You can still send", got: ${JSON.stringify(htmlWarn)}`,
     );
 
@@ -740,7 +795,9 @@ test('Point 6: subject_max_length migrates safely (default 70, 20..200), replace
       32,
     );
     assert.ok(
-      blockWarn.some((w) => w.includes('35') && w.includes('32') && w.includes('You can still send')),
+      blockWarn.some(
+        (w) => w.includes('35') && w.includes('32') && w.includes('You can still send'),
+      ),
       `Expected checkBlocks warning with 35, 32 and "You can still send", got: ${JSON.stringify(blockWarn)}`,
     );
 
@@ -804,5 +861,37 @@ test('Point 6: subject_max_length migrates safely (default 70, 20..200), replace
     );
   } finally {
     fx.dispose();
+  }
+});
+
+test('Unfilled text: stray pairs, prompts in braces, code and long emails', () => {
+  const read = (text: string) => unfilledPlaceholders(text, { allowMergeTags: true });
+  for (const text of [
+    'Hi {Northwind,\nQuick note (2 min): we help pump teams.\nBest, sender_name}',
+    'Hi {Northwind, best sender_name}',
+    'Hi {contact_first_name|there}, hello',
+    'We help with {customer support / lead qualification / internal ops}.',
+    'We noticed {specific observation about your recent pump depot expansion}.',
+    'Bonjour {Prénom}',
+    'Hi ${first_name}',
+    'Hi {{contact_first_name|[First Name]}}',
+    '{{INSERT_OBSERVATION}}',
+    '[specific observation, e.g., ' + 'visitors leave before they book '.repeat(4) + 'page]',
+  ])
+    assert.ok(read(text).length, 'should be caught: ' + text);
+  for (const text of [
+    '{"event":"pump.alert","payload":{"id":42}}',
+    'query {\n pump {\n id\n }\n}',
+    'if (a) { return b; }',
+    'p { color: red; margin: 0 }',
+    'We cut downtime [across your Berlin, Hamburg and Munich depots].',
+    '[mailto:christopher.vandenberg@kestrel-logistics.example]',
+    'GET /orders/{id} costs ${amount}',
+  ])
+    assert.deepEqual(read(text), [], 'should pass: ' + text);
+  for (const part of ['Hello {{company}} team! ', 'https://kestrel.example/p/1 ', '{', '{Acme} ']) {
+    const started = performance.now();
+    read(part.repeat(200_000).slice(0, 200_000));
+    assert.ok(performance.now() - started < 3000, 'too slow on ' + part);
   }
 });
