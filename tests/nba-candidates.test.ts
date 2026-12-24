@@ -29,6 +29,18 @@ test('qualified company with contact and no outreach offers add-to-sequence and 
   assert.doesNotMatch(JSON.stringify(list), /private@example\.org/);
 });
 
+test('review: a mailbox that is not for sales is no reason to suggest an email', async (t) => {
+  const candidatesFor = await candidates();
+  const f = nbaFixture(t);
+  f.lead(6, 'QUALIFIED');
+  const ids = () =>
+    candidatesFor(f.db, f.project(), f.viewer(2), { type: 'company', id: 6 }, at, 'UTC').map((c) => c.id);
+  f.db.exec("UPDATE leads SET contact_email='',company_email='hr@example.org' WHERE id=6");
+  assert.ok(!ids().some((id) => ['draft', 'sequence'].includes(id)), ids().join());
+  f.db.exec("UPDATE leads SET company_email='info@example.org' WHERE id=6");
+  assert.ok(ids().includes('draft'), ids().join());
+});
+
 test('both suggestion surfaces respect holds and opt-outs for drafts and follow-ups', async (t) => {
   const candidatesFor = await candidates();
   const f = nbaFixture(t);

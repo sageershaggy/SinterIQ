@@ -235,7 +235,7 @@ export function currentQualificationContext(db: DB, lead: Lead): CurrentQualific
 
 /**
  * The saved contact who owns an address, when the company's own record names someone else beside
- * it. Two people sharing a mailbox say nothing about who reads it, so the record stands.
+ * it, or nobody. Two people sharing a mailbox say nothing about who reads it, so the record stands.
  */
 export function addressOwner(
   db: DB,
@@ -243,7 +243,7 @@ export function addressOwner(
 ): { contact_name: string; contact_role: string } {
   const own = { contact_name: lead.contact_name, contact_role: lead.contact_role };
   const address = (lead.contact_email ?? '').trim().toLowerCase();
-  if (!address || !lead.contact_name?.trim()) return own;
+  if (!address) return own;
   const rows = db
     .prepare(
       `SELECT name,role FROM lead_contacts
@@ -251,8 +251,8 @@ export function addressOwner(
     )
     .all(lead.project_id, lead.id, address) as Array<{ name: string; role: string }>;
   if (rows.length !== 1) return own;
-  if (samePerson(rows[0].name, lead.contact_name) || emailFitsName(address, lead.contact_name))
-    return own;
+  const name = lead.contact_name?.trim();
+  if (name && (samePerson(rows[0].name, name) || emailFitsName(address, name))) return own;
   return { contact_name: rows[0].name, contact_role: rows[0].role };
 }
 

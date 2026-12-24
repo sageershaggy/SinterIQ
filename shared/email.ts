@@ -107,6 +107,22 @@ export interface NextAddress {
   contact_id: number | null;
   name: string;
   source_label: string;
+  /** With a null contact_id: the sequences as they apply to this address. */
+  campaigns?: CampaignOption[];
+}
+
+/**
+ * The bounce the composer explains: the chosen recipient's, or when nobody could be chosen, the
+ * main contact's or else the first saved one, so an empty To says what happened to it.
+ */
+export function bounceToShow(
+  offer: { to: string; bounced?: BounceNotice | null; bounces?: BounceNotice[] } | null,
+  recipients: string[],
+  reply: boolean,
+): BounceNotice | null {
+  const chosen = offer?.bounces?.find((bounce) => recipients.includes(bounce.recipient));
+  if (chosen || !offer || reply || offer.to || recipients.some(Boolean)) return chosen ?? null;
+  return offer.bounced ?? offer.bounces?.[0] ?? null;
 }
 
 /**

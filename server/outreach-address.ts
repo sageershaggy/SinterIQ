@@ -129,13 +129,28 @@ export function outreachAddresses(
   );
   if (lead.contact_email?.trim()) {
     const owner = addressOwner(db, lead);
+    const recorded = currentOrigin(
+      db,
+      lead.project_id,
+      lead.id,
+      'contact_email',
+      lead.contact_email,
+    );
+    // Copied from an imported contact without a record of it: nobody typed it here.
+    const copied =
+      !recorded &&
+      rows.some(
+        (row, index) =>
+          key(row.email) === key(lead.contact_email) &&
+          people[index].source_label === sourceLabels.import,
+      );
     people.push(
       build({
         email: lead.contact_email,
         contact_id: null,
         name: owner.contact_name ?? '',
         role: owner.contact_role ?? '',
-        source: leadSource(db, lead, 'contact_email'),
+        source: copied ? 'import' : leadSource(db, lead, 'contact_email'),
       }),
     );
   }
@@ -189,15 +204,20 @@ export function outreachAddresses(
   return { usable, target, reason };
 }
 
-/** The same ranking without the addresses whose domain accepts no mail. For work that can wait for DNS. */
-export async function reachableAddresses(db: DB, lead: Lead, mailDomain: MailDomainCheck) {
-  const all = outreachAddresses(db, lead);
+/**
+ * The domains of a company's saved addresses that accept no mail, for work that can wait for DNS.
+ * The company can change during the wait, so read it again before ranking without these.
+ */
+export async function deadDomains(
+  db: DB,
+  lead: Lead,
+  mailDomain: MailDomainCheck,
+): Promise<Set<string>> {
   const domains = await mailDomains(
-    all.usable.map((item) => emailDomain(item.email)),
+    outreachAddresses(db, lead).usable.map((item) => emailDomain(item.email)),
     mailDomain,
   );
-  const dead = new Set([...domains].filter(([, status]) => status === 'none').map(([name]) => name));
-  return dead.size ? outreachAddresses(db, lead, dead) : all;
+  return new Set([...domains].filter(([, status]) => status === 'none').map(([name]) => name));
 }
 
 /** The company as the chosen address receives it, so its merge fields never name anyone else. */

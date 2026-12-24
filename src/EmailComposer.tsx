@@ -26,7 +26,7 @@ import { stepChannelLabels, stepTitle, suggestCampaign } from '../shared/funnels
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import type { LeadContact } from '../shared/research';
-import { composerMessage, startingMessage } from '../shared/email';
+import { bounceToShow, composerMessage, startingMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import {
@@ -331,7 +331,15 @@ export function EmailComposer({
   const [previewId, setPreviewId] = useState<number>();
   const previewIndex = Math.max(0, people.findIndex((person) => person.id === previewId));
   const previewPerson = people[previewIndex];
-  const contactCampaigns = useContactCampaigns(base, people, offer?.campaigns ?? []);
+  // The offer judged the draft's address. One chosen after a bounce brings its own answer.
+  const replacement = offer?.next_addresses?.find(
+    (address) => address.campaigns && address.email.toLowerCase() === doc.to.trim().toLowerCase(),
+  );
+  const contactCampaigns = useContactCampaigns(
+    base,
+    people,
+    replacement?.campaigns ?? offer?.campaigns ?? [],
+  );
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [scheduleDate, setScheduleDate] = useState('');
   const [scheduleTime, setScheduleTime] = useState('09:00');
@@ -937,8 +945,7 @@ export function EmailComposer({
   const recipientKeys = [doc.to, ...people.map((person) => person.email)].map((email) =>
     email.trim().toLowerCase(),
   );
-  const bouncedHere =
-    offer?.bounces?.find((bounce) => recipientKeys.includes(bounce.recipient)) ?? null;
+  const bouncedHere = bounceToShow(offer, recipientKeys, !!doc.reply_to_message_id);
   const blocked = campaign?.blocked || '';
   const size = attachments.reduce((sum, file) => sum + file.size, 0);
   useEffect(() => {
@@ -1138,7 +1145,7 @@ export function EmailComposer({
       onChoose={replaceBounced}
     />
   );
-  const toNote = !doc.reply_to_message_id && !!offer.to_note && doc.to === offer.to && (
+  const toNote = !bouncedHere && !doc.reply_to_message_id && !!offer.to_note && doc.to === offer.to && (
     <p className="fine-print" role="status" style={{ gridColumn: '1 / -1' }}>
       {offer.to_note}
     </p>
@@ -1165,7 +1172,7 @@ export function EmailComposer({
         />
         <CampaignPicker
           campaigns={contactCampaigns}
-          suggested={people.length ? suggestCampaign(lead, contactCampaigns) : offer.suggested}
+          suggested={people.length || replacement ? suggestCampaign(lead, contactCampaigns) : offer.suggested}
           selected={campaignId}
           score={lead.stale ? null : lead.score}
           readOnly={readOnly}

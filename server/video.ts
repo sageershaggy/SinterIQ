@@ -235,7 +235,10 @@ export function prefill(db: DB, lead: Lead, user: User, key?: string): VideoPref
   return { video_id: row.id, ...videoReply(db, lead, user, url, row.brand_id) };
 }
 
-/** The main contact when the introduction went there, otherwise the saved address it did go to. */
+/**
+ * The main contact when the introduction went there, otherwise the saved address it did go to.
+ * One that bounced or opted out since then cannot get the video.
+ */
 function introducedAddress(db: DB, lead: Lead) {
   return (
     (db
@@ -246,6 +249,7 @@ function introducedAddress(db: DB, lead: Lead) {
           lower(trim(m.to_email)) IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))
           OR EXISTS (SELECT 1 FROM lead_contacts c WHERE c.project_id=m.project_id
             AND c.lead_id=m.lead_id AND lower(trim(c.email))=lower(trim(m.to_email))))
+          AND NOT EXISTS (SELECT 1 FROM email_suppressions s WHERE s.recipient=lower(trim(m.to_email)))
         ORDER BY lower(trim(m.to_email))=lower(trim(l.contact_email)) DESC, m.id DESC LIMIT 1`,
       )
       .pluck()

@@ -68,7 +68,7 @@ import type { createOutreach, OutgoingFile } from './outreach';
 import { savedDraft } from './workspace';
 import { mailDomains, noMailMessage, type MailDomainCheck } from './mail-domain';
 import { nextAddresses } from './next-address';
-import { outreachAddresses, reachableAddresses, targetContactId } from './outreach-address';
+import { deadDomains, outreachAddresses, targetContactId } from './outreach-address';
 import { emailDomain } from '../shared/contact-check';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import {
@@ -448,8 +448,14 @@ export function installCompose(
    * pre-select, and whether this address has bounced.
    */
   app.get(lead('/draft'), async (req, res) => {
-    const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
-    assertStageOpen(db, project.id, lead.id);
+    const open = () => {
+      const found = scope(req.params.projectId, req.params.leadId, req.user);
+      assertStageOpen(db, found.project.id, found.lead.id);
+      return found;
+    };
+    const dead = await deadDomains(db, open().lead, options.mailDomain);
+    // Read again: the contact may have been erased, or the company locked, during that wait.
+    const { project, lead } = open();
     const qual = currentQualificationContext(db, lead);
     const signal = latestAcceptedSignal(db, project.id, lead.id);
     const saved = savedDraft(db, project.id, lead.id, req.user.id);
@@ -492,7 +498,7 @@ export function installCompose(
         throw err;
       }
     }
-    const addresses = await reachableAddresses(db, lead, options.mailDomain);
+    const addresses = outreachAddresses(db, lead, dead);
     const { target } = addresses;
     const bounced = nextAddresses(db, lead, document?.to ?? '', addresses.usable);
     // Without a default nobody is named, whoever the main contact is.
@@ -540,6 +546,12 @@ export function installCompose(
           (row) => row.recipient === lead.contact_email?.trim().toLowerCase(),
         ) ?? null,
       ...bounced,
+      // The company's own record has no contact to check sequences for, so the answer comes along.
+      next_addresses: bounced.next_addresses.map((address) =>
+        address.contact_id === null
+          ? { ...address, campaigns: funnels.campaignOptions(project, lead, address.email).campaigns }
+          : address,
+      ),
       files: fileMeta(db, project.id, document?.attachment_ids || []),
     });
   });
@@ -864,8 +876,12 @@ export function installCompose(
 
   /** Renders the body for the desktop/mobile preview, and returns the pre-send checks. */
   app.post(lead('/preview'), async (req, res) => {
-    const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
-    assertStageOpen(db, project.id, lead.id);
+    const open = () => {
+      const found = scope(req.params.projectId, req.params.leadId, req.user);
+      assertStageOpen(db, found.project.id, found.lead.id);
+      return found;
+    };
+    open();
     const input = z
       .object({
         to: text(320).optional(),
@@ -881,6 +897,17 @@ export function installCompose(
       })
       .strict()
       .parse(req.body);
+    const choose = () => {
+      const { project, lead } = open();
+      const to = input.to ?? outreachAddresses(db, lead).target?.email ?? '';
+      return { project, lead, selected: messageRecipients(db, lead, { ...input, to }) };
+    };
+    const domains = await mailDomains(
+      choose().selected.map((recipient) => emailDomain(recipient.contact_email)),
+      options.mailDomain,
+    );
+    // Read again: the contact may have been erased, or the company locked, during that wait.
+    const { project, lead, selected } = choose();
     const reply = input.reply_to_message_id
       ? incomingForReply(project.id, lead.id, input.reply_to_message_id) : null;
     const { config } = tryPickMailboxForPreview(db, secrets, {
@@ -892,12 +919,6 @@ export function installCompose(
       pinnedMailboxId: reply?.mailbox_id ?? undefined,
       nowMs: clock(),
     });
-    const to = input.to ?? outreachAddresses(db, lead).target?.email ?? '';
-    const selected = messageRecipients(db, lead, { ...input, to });
-    const domains = await mailDomains(
-      selected.map((recipient) => emailDomain(recipient.contact_email)),
-      options.mailDomain,
-    );
     const firstEmail = isFirstEmail(db, project.id, lead.id);
     const signature = messageSignature(db, project.id, lead.id, config);
     // Render the whole selection from the same details used for approval.
@@ -1415,8 +1436,13 @@ export function installCompose(
 
     for (const leadId of uniqueIds) {
       let leadRow: Lead;
+      let dead = new Set<string>();
       try {
         leadRow = getLead(db, project, leadId);
+        if (stageOpen(currentStage(db, project.id, leadRow.id)) && !leadRow.potential_partner) {
+          dead = await deadDomains(db, leadRow, options.mailDomain);
+          leadRow = getLead(db, project, leadId);
+        }
       } catch {
         continue;
       }
@@ -1438,30 +1464,40 @@ export function installCompose(
         });
         continue;
       }
-      const contacts = db
-        .prepare(
-          "SELECT id,name,role,email FROM lead_contacts WHERE project_id=? AND lead_id=? AND trim(email)<>'' ORDER BY id",
-        )
-        .all(project.id, leadRow.id) as Array<{
-        id: number;
-        name: string;
-        role: string;
-        email: string;
-      }>;
-      const { target, reason: noTarget } = await reachableAddresses(
-        db,
-        leadRow,
-        options.mailDomain,
-      );
-      const defaultTo = target?.email ?? '';
-      // A company without any address is already marked "Needs email".
-      const anyAddress = !!(
-        leadRow.contact_email?.trim() ||
-        leadRow.company_email?.trim() ||
-        contacts.length
-      );
-      const toWarning = anyAddress ? noTarget : '';
-      const defaultContact = target ? targetContactId(leadRow, target) : null;
+      /** Whom the draft is for. Read again after the AI: a contact may have been erased meanwhile. */
+      const recipients = (lead: Lead) => {
+        const contacts = db
+          .prepare(
+            "SELECT id,name,role,email FROM lead_contacts WHERE project_id=? AND lead_id=? AND trim(email)<>'' ORDER BY id",
+          )
+          .all(project.id, lead.id) as Array<{
+          id: number;
+          name: string;
+          role: string;
+          email: string;
+        }>;
+        const { target, reason } = outreachAddresses(db, lead, dead);
+        // A company without any address is already marked "Needs email".
+        const anyAddress = !!(
+          lead.contact_email?.trim() ||
+          lead.company_email?.trim() ||
+          contacts.length
+        );
+        return {
+          contacts,
+          defaultTo: target?.email ?? '',
+          toWarning: anyAddress ? reason : '',
+          defaultContact: target ? targetContactId(lead, target) : null,
+        };
+      };
+      let { contacts, defaultTo, toWarning, defaultContact } = recipients(leadRow);
+      const readAgain = () => {
+        ({ contacts, defaultTo } = { contacts: [], defaultTo: '' });
+        const fresh = getLead(db, project, leadId) as Lead & { archived_at?: string | null };
+        assertStageOpen(db, project.id, fresh.id);
+        if (fresh.archived_at) throw new HttpError(409, 'Lead is archived.');
+        ({ contacts, defaultTo, toWarning, defaultContact } = recipients(fresh));
+      };
 
       if ((leadRow as Lead & { archived_at?: string | null }).archived_at) {
         drafts.push({
@@ -1551,7 +1587,7 @@ export function installCompose(
           ),
           { op: 'writing' },
         );
-        assertStageOpen(db, project.id, leadRow.id);
+        readAgain();
         const parsed = suggestionSchema.safeParse(raw);
         if (!parsed.success) {
           drafts.push({
@@ -1661,6 +1697,11 @@ export function installCompose(
         });
       } catch (err) {
         if (err instanceof AiUnavailable) throw err;
+        try {
+          readAgain();
+        } catch {
+          // The company can no longer be emailed, so the answer names no one.
+        }
         drafts.push({
           lead_id: leadRow.id,
           lead_name: leadRow.name,

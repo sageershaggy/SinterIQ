@@ -1,5 +1,6 @@
 import type { BounceNotice, NextAddress } from '../shared/email';
 import type { Lead } from '../shared/types';
+import { notForSales } from './contact-owner';
 import type { DB } from './database';
 import type { OutreachAddress } from './outreach-address';
 
@@ -8,7 +9,8 @@ const key = (email: string) => email.trim().toLowerCase();
 /**
  * What the composer needs after a bounce: which of this company's addresses bounced, and the
  * other saved ones that can still be mailed, best first. It only suggests. Nothing here sends,
- * enrolls or changes a contact, and an address that is not saved on the company is never named.
+ * enrolls or changes a contact, and an address that is not saved on the company, or is not for
+ * sales email (hr@, noreply@), is never named.
  */
 export function nextAddresses(
   db: DB,
@@ -30,7 +32,10 @@ export function nextAddresses(
   if (!bounces.length) return { bounces, next_addresses: [] };
 
   const next_addresses = usable
-    .filter((item) => !bounces.some((row) => row.recipient === key(item.email)))
+    .filter(
+      (item) =>
+        !notForSales.test(item.email) && !bounces.some((row) => row.recipient === key(item.email)),
+    )
     .map(({ email, contact_id, name, source_label }) => ({
       email,
       contact_id,

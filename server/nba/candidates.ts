@@ -10,6 +10,7 @@ import {
 import { calendarDayInWorkingHours } from '../../shared/sales';
 import type { Lead, Project, User } from '../../shared/types';
 import { countCallbacks } from '../calls';
+import { notForSales } from '../contact-owner';
 import { readContactPlan } from '../contact-rhythm';
 import type { DB } from '../database';
 import { isFirstEmail } from '../first-email-guards';
@@ -27,7 +28,7 @@ function canEmail(db: DB, projectId: number, lead: Lead, enrollmentId?: number |
           .pluck()
           .get(projectId, lead.id, enrollmentId)
       : // Without a default recipient the composer still opens, and says why To is empty.
-        outreachAddresses(db, lead).usable[0]?.email;
+        outreachAddresses(db, lead).usable.find((item) => !notForSales.test(item.email))?.email;
     if (typeof address !== 'string') return false;
     assertCanContact(db, recipientKey(address));
     return true;

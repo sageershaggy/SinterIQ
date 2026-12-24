@@ -9,6 +9,7 @@ import {
   type MailDomain,
   type MailResolver,
 } from '../server/mail-domain';
+import { bounceToShow } from '../shared/email';
 
 const hooks = registerHooks({
   load(url, context, next) {
@@ -114,6 +115,25 @@ test('the composer names the bounced address and offers the saved ones', () => {
   assert.match(none, /href="#projects\/1\/leads\/2\/profile"/);
   // A reply goes to the person who wrote.
   assert.doesNotMatch(show({ options, reply: true }), /Use this address|No other saved/);
+});
+
+test('review: an empty To still says that the address bounced, once', () => {
+  const bounce = (recipient: string) => ({ recipient, source: 'DSN' as const, created_at: '2026-12-01' });
+  const offer = {
+    to: '',
+    bounced: bounce('main@pumps.example'),
+    bounces: [bounce('buyer@pumps.example'), bounce('main@pumps.example')],
+  };
+  const shown = (to: string[], source: typeof offer | null = offer, reply = false) =>
+    bounceToShow(source, to, reply)?.recipient;
+  assert.equal(shown(['']), 'main@pumps.example');
+  assert.equal(shown([''], { ...offer, bounced: null as never }), 'buyer@pumps.example');
+  assert.equal(shown(['buyer@pumps.example']), 'buyer@pumps.example');
+  assert.equal(shown(['other@pumps.example']), undefined);
+  assert.equal(shown(['', 'other@pumps.example']), undefined);
+  assert.equal(shown([''], offer, true), undefined);
+  assert.equal(shown([''], { ...offer, to: 'other@pumps.example' }), undefined);
+  assert.equal(shown([''], null), undefined);
 });
 
 test('the email checks name the domain problem, and say nothing when there is none', () => {
