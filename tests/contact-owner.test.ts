@@ -11,6 +11,7 @@ import {
   samePerson,
   siteCompanyEmail,
 } from '../server/contact-owner';
+import { recordFieldChanges } from '../server/field-history';
 import { repair, rightName, undoRepair } from '../scripts/repair-contacts';
 
 const site = { website: 'https://harbourpumps.co.uk', country: 'Germany' };
@@ -34,6 +35,9 @@ test('names are compared as people, not as spellings', () => {
   assert.ok(!keepsMainContact(lead, 'Mr Tomas Lind'));
   assert.ok(!keepsMainContact({ ...lead, contact_email: '' }, 'Jana Weber'));
   assert.ok(keepsMainContact({ ...lead, contact_email: '', contact_phone: '+49 1' }, 'Jana Weber'));
+  // A first name alone gets a surname only when the address agrees.
+  assert.ok(keepsMainContact({ ...lead, contact_name: 'Jana', contact_email: 'j.smith@harbourpumps.co.uk' }, 'Jana Weber'));
+  assert.ok(!keepsMainContact({ ...lead, contact_name: 'Jana', contact_email: 'jana@harbourpumps.co.uk' }, 'Jana Weber'));
 });
 
 test('the company email is its own general mailbox, never a job, legal or outside address', () => {
@@ -43,6 +47,7 @@ test('the company email is its own general mailbox, never a job, legal or outsid
   assert.equal(find('Site by hello@webstudio.co.uk'), undefined);
   assert.equal(find('Write to harbourpumps@gmail.com'), 'harbourpumps@gmail.com');
   assert.equal(find('info@harbourpumps.co.uk', 'https://directory.co.uk/harbour'), undefined);
+  assert.equal(find('Jana: jana@harbourpumps.co.uk'), 'jana@harbourpumps.co.uk');
   assert.ok(generalMailbox('Info@harbourpumps.co.uk'));
   assert.ok(!generalMailbox('infante@harbourpumps.co.uk'));
 });
@@ -111,7 +116,7 @@ test('the repair corrects saved companies once, leaves the rest, and can be undo
   assert.equal(all(), before, 'counting changes nothing');
 
   const undo: Parameters<typeof undoRepair>[1] = [];
-  assert.deepEqual(repair(db, { apply: true, record: (u) => undo.push(u) }), { ...expected, people_listed: 2 });
+  assert.deepEqual(repair(db, { apply: true, record: (u) => undo.push(...u) }), { ...expected, people_listed: 2 });
   const read = (id: number) =>
     db.prepare('SELECT contact_name,contact_role,company_email,revision FROM leads WHERE id=?').get(id);
   assert.deepEqual(read(a), { contact_name: 'Tomas Lind', contact_role: 'Engineer', company_email: 'info@harbourpumps.co.uk', revision: 1 });
@@ -122,4 +127,25 @@ test('the repair corrects saved companies once, leaves the rest, and can be undo
   assert.deepEqual([again.owner_restored, again.company_email, again.people_listed], [0, 0, 0]);
   assert.equal(undoRepair(db, undo), 2);
   assert.equal(all(), before);
+
+  // A batch that fails is not in the undo file.
+  undo.length = 0;
+  db.exec(`CREATE TRIGGER stop BEFORE UPDATE OF contact_name ON leads WHEN OLD.id=${b}
+    BEGIN SELECT RAISE(ABORT,'stop'); END`);
+  assert.throws(() => repair(db, { apply: true, record: (u) => undo.push(...u) }), /stop/);
+  db.exec('DROP TRIGGER stop');
+  assert.deepEqual([undo.length, all()], [0, before]);
+
+  // A person who saves the same address themselves keeps it.
+  repair(db, { apply: true, record: (u) => undo.push(...u) });
+  const change = (from: string, to: string) => {
+    db.prepare('UPDATE leads SET company_email=? WHERE id=?').run(to, a);
+    recordFieldChanges(db, {
+      projectId: project, leadId: a, before: { company_email: from }, after: { company_email: to }, origin: 'person', actor: 'Admin',
+    });
+  };
+  change('info@harbourpumps.co.uk', 'desk@harbourpumps.co.uk');
+  change('desk@harbourpumps.co.uk', 'info@harbourpumps.co.uk');
+  undoRepair(db, undo);
+  assert.deepEqual(read(a), { contact_name: 'Nadia Brandt', contact_role: 'CEO', company_email: 'info@harbourpumps.co.uk', revision: 1 });
 });

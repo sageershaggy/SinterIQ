@@ -31,7 +31,10 @@ export function samePerson(a: string, b: string) {
 
 /** Whether an address is written like this person's name. */
 export function emailFitsName(email: string, name: string) {
-  const local = email.split('@')[0].toLowerCase().replace(/[^a-z]/g, '');
+  const local = email
+    .split('@')[0]
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
   const parts = words(name);
   if (!local || !parts.length) return false;
   const first = parts[0],
@@ -56,7 +59,11 @@ export function keepsMainContact(
   found: string,
 ) {
   if (!found || !(lead.contact_email?.trim() || lead.contact_phone?.trim())) return false;
-  if (lead.contact_name?.trim()) return !samePerson(lead.contact_name, found);
+  const name = lead.contact_name?.trim() ?? '';
+  // "Jana" may be any Jana: her address must agree before she gets a surname.
+  if (name && (words(name).length > 1 || !lead.contact_email?.trim()))
+    return !samePerson(name, found);
+  if (name && !samePerson(name, found)) return true;
   return !emailFitsName(lead.contact_email ?? '', found);
 }
 
@@ -141,11 +148,12 @@ export function saveSiteCompanyEmail(
   // This address is already on the record as a person's.
   if (
     !generalMailbox(found.value) &&
-    db
-      .prepare(
-        'SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=?',
-      )
-      .get(projectId, leadId, found.value)
+    (found.value === lead.contact_email?.trim().toLowerCase() ||
+      db
+        .prepare(
+          'SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=?',
+        )
+        .get(projectId, leadId, found.value))
   )
     return false;
   // Like the name a qualification saves, this leaves the revision alone: the checked facts stand.
