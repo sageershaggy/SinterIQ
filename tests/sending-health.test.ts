@@ -1186,3 +1186,17 @@ test('20. The Manager can change both numbers, and the count cannot exceed the e
     f.dispose();
   }
 });
+
+test('21. Bounces of mail that was not outreach, such as system mail, do not pause a mailbox', async () => {
+  const { f, sent, bounce, row } = await recentFixture();
+  try {
+    sent(1);
+    sent(2);
+    bounce(1);
+    bounce(2);
+    for (let i = 50; i < 55; i++) bounce(i); // no outreach delivery to these addresses
+    assert.equal(row().paused_at, null);
+  } finally {
+    f.dispose();
+  }
+});

@@ -2,7 +2,7 @@ import type { Lead } from '../shared/types';
 import type { DB } from './database';
 import { HttpError } from './validation';
 import { addressOwner, mergeContext } from './email-blocks';
-import { generalMailbox } from '../shared/contact-rank';
+import { sharedMailbox } from './contact-owner';
 import { isDnaField } from '../shared/merge-fields';
 
 type Contact = { id: number; name: string; role: string };
@@ -53,7 +53,7 @@ export function emailRecipient(
   contactId?: number | null,
 ) {
   const address = to.trim().toLowerCase();
-  const general = generalMailbox(address);
+  const general = sharedMailbox(address);
   if (contactId == null && address && address === lead.contact_email.trim().toLowerCase()) {
     return {
       saved: true,

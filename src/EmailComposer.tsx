@@ -1138,8 +1138,8 @@ export function EmailComposer({
       onChoose={replaceBounced}
     />
   );
-  const toNote = !doc.reply_to_message_id && !people.length && !!offer.to_note && doc.to === offer.to && (
-    <p className="fine-print" role="status">
+  const toNote = !doc.reply_to_message_id && !!offer.to_note && doc.to === offer.to && (
+    <p className="fine-print" role="status" style={{ gridColumn: '1 / -1' }}>
       {offer.to_note}
     </p>
   );

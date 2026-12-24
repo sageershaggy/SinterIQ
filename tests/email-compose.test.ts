@@ -16,7 +16,8 @@ import type { MailDomain } from '../server/mail-domain';
 import { emailTemplates } from '../server/email-templates';
 import { blocksToHtml, htmlToText, sanitizeEmailHtml } from '../shared/email-html';
 import { suggestCampaign } from '../shared/funnels';
-import { defaultRecipients, generalMailbox, isDecisionMaker } from '../shared/contact-rank';
+import { defaultRecipients, isDecisionMaker } from '../shared/contact-rank';
+import { sharedMailbox } from '../server/contact-owner';
 import { recordFieldChanges } from '../server/field-history';
 import { defaultSendLaterSlot } from '../shared/send-later';
 import type { LeadContact } from '../shared/research';
@@ -1955,9 +1956,9 @@ test('a sequence starts with the best saved address, and one already running kee
 
 test('ranks and mailbox kinds', () => {
   for (const email of ['info@a.example', 'sales.uae@a.example', 'infouae@a.example', 'hr@a.example'])
-    assert.ok(generalMailbox(email), email);
+    assert.ok(sharedMailbox(email), email);
   for (const email of ['hiba@a.example', 'hind@a.example', 'mailin@a.example', 'salesh@a.example'])
-    assert.ok(!generalMailbox(email), email);
+    assert.ok(!sharedMailbox(email), email);
   assert.ok(isDecisionMaker({ role: 'Clerk', buying_role: 'Decision maker' }));
   assert.ok(isDecisionMaker({ role: 'General Manager' }));
   assert.ok(!isDecisionMaker({ role: 'Director', buying_role: 'Gatekeeper' }));

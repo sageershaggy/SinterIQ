@@ -22,19 +22,6 @@ export function seniority(person: Pick<LeadContact, 'role' | 'buying_role'> & { 
   return { rank: 3, reason: person.buying_role || person.role || 'Other' };
 }
 
-/** A shared mailbox such as info@, which no single person owns. */
-export const generalMailbox = (email: string) =>
-  neverForSales(email) ||
-  // A country may follow the word, but only after a separator for the short ones: hiba@ is a person.
-  /^(?:(?:info|contact|sales|office)[a-z]{2,3}|(?:info|contact|contactus|kontakt|hello|hi|enquir(?:y|ies)|inquir(?:y|ies)|sales|verkauf|office|admin|mail|email|team|support|service|customerservice|customercare|reception|general|marketing|business)(?:[._-][a-z]{2,3})?)\d*@/i.test(
-    email.trim(),
-  );
-/** Mailboxes that must not receive a sales email unless a person decides so. */
-export const neverForSales = (email: string) =>
-  /^(?:no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|unsubscribe|abuse|webmaster|privacy|gdpr|dpo|dataprotection|legal|compliance|hr|jobs?|careers?|cv|recruit\w*|hiring|talent|press|media|invoices?|accounts?|accounting|billing|finance|payments?|complaints?|security)(?:[._-][a-z]{2,3})?@/i.test(
-    email.trim(),
-  );
-
 /** A buying role someone set decides. Otherwise the title does: director level and up. */
 export function isDecisionMaker(person: {
   role: string;

@@ -1,7 +1,5 @@
 import {
-  generalMailbox,
   isDecisionMaker,
-  neverForSales,
   outreachRank,
   seniority,
   type OutreachRank,
@@ -9,6 +7,7 @@ import {
 import { emailDomain } from '../shared/contact-check';
 import { parseContactFieldSources, type ContactSourceKind } from '../shared/research';
 import type { Lead } from '../shared/types';
+import { notForSales, sharedMailbox } from './contact-owner';
 import type { DB } from './database';
 import { addressOwner } from './email-blocks';
 import { currentOrigin } from './field-history';
@@ -103,7 +102,7 @@ export function outreachAddresses(
     source: Source;
     company?: boolean;
   }) => {
-    const general = !!person.company || generalMailbox(person.email);
+    const general = !!person.company || sharedMailbox(person.email);
     return {
       email: person.email.trim(),
       contact_id: person.contact_id,
@@ -111,7 +110,7 @@ export function outreachAddresses(
       role: general ? '' : person.role,
       rank: outreachRank({
         general,
-        excluded: neverForSales(person.email),
+        excluded: notForSales.test(person.email.trim()),
         named: !!person.name.trim(),
         confirmed: person.source !== 'import' && person.source !== 'unknown',
         decisionMaker: isDecisionMaker(person),

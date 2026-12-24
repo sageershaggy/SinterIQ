@@ -212,6 +212,8 @@ export const actionHelp = {
   'mailbox.save_defaults': 'Save the shared booking link and proof for every mailbox in this project.',
   'mailbox.sync': 'Check connected inboxes now for fresh incoming replies.',
   'mailbox.edit': 'Edit this mailbox’s server credentials, brand, owner, or incoming sync settings.',
+  'mailbox.recent_bounces': 'Pause a mailbox when this many of its latest emails bounced, however few it has sent. Resume starts the count again.',
+  'mailbox.recent_window': 'How many of a mailbox’s latest emails are checked for bounces.',
   'mailbox.pause': 'Pause outbound sending from this mailbox until a Manager resumes it.',
   'mailbox.resume': 'Resume outbound sending from this paused mailbox.',
   'mailbox.toggle_active': 'Switch this mailbox on or off for outbound sending.',

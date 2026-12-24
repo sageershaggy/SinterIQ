@@ -53,7 +53,7 @@ const shortGeneral =
 export const generalMailbox = (email: string) =>
   longGeneral.test(email.trim()) || shortGeneral.test(email.trim());
 // Mailboxes that must not receive a sales email.
-const notForSales =
+export const notForSales =
   /^(?:no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|unsubscribe|abuse|webmaster|privacy|gdpr|dpo|dataprotection|legal|compliance|hr|jobs?|careers?|cv|recruit\w*|hiring|talent|press|media|invoices?|accounts?|accounting|billing|finance|payments?|complaints?|security)(?:[._-][a-z]{2,3})?@/i;
 
 /** The main contact's email or phone belongs to someone other than the person just named. */
@@ -245,3 +245,7 @@ export function saveSiteCompanyEmail(
   });
   return true;
 }
+
+/** Read by whoever is on duty, so an email there greets the team and never one person. */
+export const sharedMailbox = (email: string) =>
+  generalMailbox(email) || notForSales.test(email.trim());

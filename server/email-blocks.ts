@@ -8,7 +8,7 @@ import { getProjectMailSettings } from './email';
 import { unfilledPlaceholders } from '../shared/first-email-guards';
 import { meetingLine } from './intro-video-sender';
 import { greeting, outwardText, shortCompanyName } from './outward-text';
-import { generalMailbox } from '../shared/contact-rank';
+import { emailFitsName, samePerson, sharedMailbox } from './contact-owner';
 import { isDnaField } from '../shared/merge-fields';
 import { dnaFieldValues } from './dna-fields';
 
@@ -251,9 +251,8 @@ export function addressOwner(
     )
     .all(lead.project_id, lead.id, address) as Array<{ name: string; role: string }>;
   if (rows.length !== 1) return own;
-  const words = (name: string) => name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const known = new Set(words(lead.contact_name));
-  if (words(rows[0].name).some((word) => known.has(word))) return own;
+  if (samePerson(rows[0].name, lead.contact_name) || emailFitsName(address, lead.contact_name))
+    return own;
   return { contact_name: rows[0].name, contact_role: rows[0].role };
 }
 
@@ -272,7 +271,7 @@ export function mergeContext(
 ): MergeContext {
   const address = (recipient.contact_email ?? '').trim().toLowerCase();
   const team =
-    generalMailbox(address) ||
+    sharedMailbox(address) ||
     (!!address &&
       !recipient.contact_name.trim() &&
       address === lead.company_email?.trim().toLowerCase())

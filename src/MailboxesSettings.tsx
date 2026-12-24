@@ -1,5 +1,5 @@
 import { ProjectChip } from './ProjectBadge';
-import { TipButton } from './ui/InfoTip';
+import { InfoTip, TipButton } from './ui/InfoTip';
 import { useCallback, useEffect, useId, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   AlertTriangle,
@@ -479,8 +479,12 @@ function SendingRulesCard({
                 }
               />
             </label>
+          </div>
+          <div className="form-grid sending-bounce-grid">
             <label>
-              Also pause after this many bounces
+              <span>
+                Also pause after this many bounces <InfoTip id="mailbox.recent_bounces" />
+              </span>
               <input
                 type="number"
                 min={BOUNCE_RECENT_LIMIT_MIN}
@@ -498,7 +502,9 @@ function SendingRulesCard({
               />
             </label>
             <label>
-              Out of the last emails sent
+              <span>
+                Out of the last emails sent <InfoTip id="mailbox.recent_window" />
+              </span>
               <input
                 type="number"
                 min={BOUNCE_RECENT_WINDOW_MIN}
