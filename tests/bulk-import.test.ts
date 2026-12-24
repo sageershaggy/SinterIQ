@@ -643,6 +643,69 @@ test('a local schedule date survives a zone change and manual starts are indepen
   assert.equal((await f.history()).length, 3);
 });
 
+test('a non-stop import waits its turn, repeats after each run and obeys a stop', async (t) => {
+  const f = await setup(t);
+  f.file('one', [line(1)]);
+  const first = await f.run(await f.save());
+  await f.post('/runs/' + first + '/pause').expect(200);
+  const id = await f.save({ schedule: { kind: 'nonstop' } });
+  const next = () => f.db.prepare('SELECT next_at FROM bulk_imports WHERE id=?').pluck().get(id);
+  const mine = async () => (await f.history()).filter((r) => r.import_id === id);
+  const open = async () => (await mine()).filter((r) => r.finished_at === null);
+  const settle = async () => {
+    for (let i = 0; i < 12; i++) {
+      await f.tick();
+      await f.qualificationJobs.drain(1);
+    }
+  };
+  await f.tick(3);
+  assert.deepEqual(
+    (await mine()).map((r) => r.status),
+    ['queued'],
+  );
+  await f.post('/runs/' + first + '/stop').expect(200);
+
+  // The first run imports a company, so the second starts at once. It finds nothing new and waits.
+  await settle();
+  let runs = await mine();
+  assert.deepEqual(
+    runs.map((r) => [r.status, r.imported]),
+    [
+      ['finished', 0],
+      ['finished', 1],
+    ],
+  );
+  assert.equal(next(), runs[0].finished_at! + 3600_000);
+
+  // Long after that hour the run still starts. It is never recorded as missed.
+  f.advance(3 * 3600_000);
+  await f.tick();
+  assert.equal((await open()).length, 1);
+  assert.equal(next(), null);
+  await f.post('/runs/' + (await open())[0].id + '/stop').expect(200);
+  f.advance(3 * 3600_000);
+  await f.tick(2);
+  runs = await mine();
+  assert.equal(runs.length, 3, 'a stop by a person ends the cycle');
+  assert.ok(runs.every((r) => r.status !== 'missed'));
+
+  // Run now starts the cycle again, and a fault only delays it.
+  const again = await f.run(id);
+  await f.tick();
+  f.db.prepare("UPDATE bulk_import_runs SET status='checking' WHERE id=?").run(again);
+  f.db.prepare(
+    `UPDATE qualification_jobs SET status='STOPPED',last_error='Training changed.',bulk_run_id=?
+     WHERE id=(SELECT max(id) FROM qualification_jobs)`,
+  ).run(again);
+  await f.tick();
+  assert.equal((await mine())[0].reason, 'Training changed.');
+  assert.equal(next(), (await mine())[0].finished_at! + 15 * 60_000);
+
+  const parse = (stop_time: string | null) =>
+    bulkSave.safeParse({ ...input, schedule: { kind: 'nonstop', stop_time } }).success;
+  assert.deepEqual([parse(null), parse('09:00')], [true, false]);
+});
+
 test('a one-off that ran today refuses a new time today, but keeps other edits', async (t) => {
   const f = await setup(t);
   const schedule = { kind: 'once' as const, date: date.slice(0, 10), time: '09:00' };

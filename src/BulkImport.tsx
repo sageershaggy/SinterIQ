@@ -210,6 +210,7 @@ export function bulkRequests(ui: {
             return;
           }
         }
+        if (config.schedule.kind === 'nonstop') result = 'Import saved and queued.';
         if (!signal.aborted) ui.edit(null);
       } else if (command.kind === 'delete') {
         await api(root + '/' + command.item.id, {
@@ -783,7 +784,8 @@ function When({ config, patch, zone }: Step & { zone: string }) {
   const s = config.schedule;
   const stop_time = s.stop_time;
   function choose(kind: string) {
-    const time = s.kind === 'now' ? '09:00' : s.time;
+    const time = 'time' in s ? s.time : '09:00';
+    if (kind === 'nonstop') patch({ schedule: { kind, stop_time: null } });
     if (kind === 'now') patch({ schedule: { kind, stop_time } });
     if (kind === 'once') patch({ schedule: { kind, date: '', time, stop_time } });
     if (kind === 'weekdays') patch({ schedule: { kind, days: [], time, stop_time } });
@@ -800,6 +802,7 @@ function When({ config, patch, zone }: Step & { zone: string }) {
               <option value="now">Now</option>
               <option value="once">Once</option>
               <option value="weekdays">On chosen weekdays</option>
+              <option value="nonstop">Non-stop, one run after another</option>
             </select>
           </label>
         </ActionWithTip>
@@ -816,7 +819,7 @@ function When({ config, patch, zone }: Step & { zone: string }) {
             </label>
           </ActionWithTip>
         )}
-        {s.kind !== 'now' && (
+        {'time' in s && (
           <ActionWithTip id="bulk.time">
             <label>
               Start time
@@ -829,16 +832,18 @@ function When({ config, patch, zone }: Step & { zone: string }) {
             </label>
           </ActionWithTip>
         )}
-        <ActionWithTip id="bulk.stop_time">
-          <label>
-            Stop time (optional)
-            <input
-              type="time"
-              value={s.stop_time ?? ''}
-              onChange={(e) => patch({ schedule: { ...s, stop_time: e.target.value || null } })}
-            />
-          </label>
-        </ActionWithTip>
+        {s.kind !== 'nonstop' && (
+          <ActionWithTip id="bulk.stop_time">
+            <label>
+              Stop time (optional)
+              <input
+                type="time"
+                value={s.stop_time ?? ''}
+                onChange={(e) => patch({ schedule: { ...s, stop_time: e.target.value || null } })}
+              />
+            </label>
+          </ActionWithTip>
+        )}
       </div>
       {s.kind === 'weekdays' && (
         <fieldset>
@@ -858,6 +863,9 @@ function When({ config, patch, zone }: Step & { zone: string }) {
             ))}
           </div>
         </fieldset>
+      )}
+      {s.kind === 'nonstop' && (
+        <p>The next run starts when one ends. Stop the current run to end the cycle.</p>
       )}
       {stop_time && <p>Companies not checked by then wait for the next run.</p>}
     </>
@@ -1060,7 +1068,7 @@ export function ImportForm({
     (config.afterwards !== 'unassigned' && !config.afterwards.length
       ? 'Choose someone to share the companies with.'
       : '');
-  const now = config.schedule.kind === 'now';
+  const now = config.schedule.kind === 'now' || config.schedule.kind === 'nonstop';
   const valid = result?.data && !issue && bulkConfig.safeParse(config).success;
   return (
     <form
@@ -1355,7 +1363,12 @@ export function ImportLists({
                 {project(item.project_id)}
               </p>
               <p>
-                {item.next_at === null
+                {item.schedule.kind === 'nonstop'
+                  ? item.next_at !== null ||
+                    board.runs.some((r) => r.import_id === item.id && r.finished_at === null)
+                    ? 'Non-stop, one run after another'
+                    : 'Non-stop, now stopped. Choose Run now to start it again'
+                  : item.next_at === null
                   ? 'Runs when you start it'
                   : 'Next start ' + stamp(item.next_at)}
               </p>

@@ -71,6 +71,8 @@ export const bulkConfig = selection.safeExtend({
       time,
       stop_time,
     }),
+    // One run after another until a Manager stops it.
+    z.strictObject({ kind: z.literal('nonstop'), stop_time: z.null().default(null) }),
   ]),
   /** Companies whose AI score reaches this also get a DNA check. Null leaves DNA to people. */
   dna: z.strictObject({ from_score: z.int().min(0).max(100) }).nullable().default(null),
@@ -120,6 +122,7 @@ export type BulkPreviewResponse = {
 };
 // Times in responses are epoch milliseconds. Schedule times are local HH:mm,
 // weekdays are ISO 1 (Monday) to 7 (Sunday). "now" starts via POST /:id/run.
+// "nonstop" queues its first run when saved and the next one when a run ends.
 export type BulkImport = BulkConfig & {
   id: number;
   revision: number;

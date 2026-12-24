@@ -68,6 +68,8 @@ type Search = {
 const root = '/api/bulk-imports';
 const minute = 60000;
 const hour = 60 * minute;
+// Wait before a non-stop import tries again after a fault, or after finding nothing new.
+const retryAfter = { fault: 15 * minute, empty: hour };
 const stamp = (at: number) => new Date(at).toISOString();
 const savedView = ({ id, owner_id, revision, config, next_at, zone }: Saved): BulkImport => ({
   dna: null,
@@ -408,7 +410,7 @@ export function installBulkImports(
       at,
       zone(),
       schedule.stop_time,
-      scheduled && schedule.kind !== 'now' ? schedule.time : undefined,
+      scheduled && 'time' in schedule ? schedule.time : undefined,
     );
     const missed =
       stop !== null && stop <= clock()
@@ -455,6 +457,23 @@ export function installBulkImports(
       .all(clock(), tz.raw) as Saved[];
     for (const s of rows) {
       const { schedule }: BulkConfig = JSON.parse(s.config);
+      if (schedule.kind === 'nonstop') {
+        // One open run at a time. The end of that run sets the next start.
+        const open = db
+          .prepare(
+            'SELECT 1 FROM bulk_import_runs WHERE project_id=? AND import_id=? AND finished_at IS NULL',
+          )
+          .get(s.project_id, s.id);
+        const due = s.next_at !== null && s.next_at <= clock();
+        if (due && !open) enqueue(s, clock(), 'IMT', true);
+        db.prepare('UPDATE bulk_imports SET next_at=?,zone=? WHERE project_id=? AND id=?').run(
+          due ? null : s.next_at,
+          tz.raw,
+          s.project_id,
+          s.id,
+        );
+        continue;
+      }
       let last = s.last_date;
       let next = s.next_at;
       if (s.zone !== tz.raw && next !== null)
@@ -486,6 +505,21 @@ export function installBulkImports(
       status,
       r.project_id,
       r.id,
+    );
+  }
+  // A non-stop import queues again when its run ends, unless a person stopped it.
+  function again(r: Run, reason: string | null) {
+    const s = db
+      .prepare('SELECT config FROM bulk_imports WHERE project_id=? AND id=? AND deleted=0')
+      .get(r.project_id, r.import_id) as Pick<Saved, 'config'> | undefined;
+    if (!s || (JSON.parse(s.config) as BulkConfig).schedule.kind !== 'nonstop') return;
+    const halted = reason?.startsWith('Stopped by ') || bulkBlock(db, r.project_id, r.owner_id);
+    const { imported, carried } = progress(db, r, clock());
+    const wait = reason ? retryAfter.fault : imported + carried ? 0 : retryAfter.empty;
+    db.prepare('UPDATE bulk_imports SET next_at=? WHERE project_id=? AND id=?').run(
+      halted ? null : clock() + wait,
+      r.project_id,
+      r.import_id,
     );
   }
   function end(r: Run, reason: string | null, timed = false, actor = 'IMT') {
@@ -528,6 +562,7 @@ export function installBulkImports(
     ) {
       snapshot(readRun(r.id));
       event(r, status, reason ?? '', actor);
+      again(readRun(r.id), reason);
     }
   }
 

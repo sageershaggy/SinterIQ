@@ -673,3 +673,28 @@ test('the DNA setting starts at 50 for a new import and stays off for an older o
   assert.match(lists({ ...dna, failed: 2, running: false }, 9000), /DNA done +4.*DNA failed +2/);
   assert.doesNotMatch(lists(undefined), /DNA/);
 });
+
+test('a non-stop import says whether it is still repeating', () => {
+  const item = { ...saved, next_at: null, schedule: { kind: 'nonstop' as const, stop_time: null } };
+  const list = (finished_at: number | null) =>
+    render(
+      h(ImportLists, {
+        board: {
+          saved: [item],
+          next_cursor: null,
+          runs: [{ ...run, import_id: item.id, finished_at }],
+        },
+        more: noop,
+        projects: [project],
+        zone: 'Asia/Dubai',
+        ready: true,
+        editing: false,
+        edit: noop,
+        busy: false,
+        confirm: noop,
+        change: noop,
+      }),
+    );
+  assert.match(list(null), /Non-stop, one run after another/);
+  assert.match(list(9999), /Non-stop, now stopped/);
+});
