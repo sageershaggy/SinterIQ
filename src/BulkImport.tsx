@@ -782,7 +782,7 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
             reset. Daily work can still use it.
           </p>
           {percent >= 1 && percent <= 90 && view && (
-            <ul>
+            <ul className="bulk-outlook">
               {view.workers
                 .filter((w) => (workers ? workers.some((one) => one.key === w.key) : w.key === 'agy'))
                 .map((w) => (
