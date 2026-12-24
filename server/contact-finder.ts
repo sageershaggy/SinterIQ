@@ -1,6 +1,7 @@
 import { checkEmail, emailDomain } from '../shared/contact-check';
 import { extractContacts, type FoundValue } from '../shared/contact-extract';
 import type { Lead } from '../shared/types';
+import { contactsErased } from './contact-owner';
 import { readSite, loadFreshStoredPages, type CrawledPage } from './crawl';
 import { audit, type DB } from './database';
 import { createGuardedCompanyFetch, type GuardedCompanyFetchOptions } from './dna-sources';
@@ -311,6 +312,10 @@ export function createContactFinder(db: DB, clock: () => number, transport: Tran
         try {
           const reading = await result(task);
           if (!db.open) return;
+          // Erased people do not come back, nor an address that may be theirs. The rest is the company's.
+          if (contactsErased(db, task.lead_id))
+            for (const field of ['company_email', 'contact_name', 'contact_role', 'contact_email'] as const)
+              delete reading.found[field];
           // A write-back failure can retry the saved reading without hitting the site again.
           db.prepare(
             `UPDATE contact_find_tasks SET reason=?,pages_read=?,found_json=?

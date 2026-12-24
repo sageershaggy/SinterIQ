@@ -1769,6 +1769,80 @@ test('a contact is kept only with a sentence from the company site that names th
   }
 });
 
+test('review: research never brings an erased contact back, and says why', async () => {
+  const home = 'https://harbor-valves.example.com';
+  const sentence =
+    'Our purchasing manager Maria Keller (m.keller@harbor-valves.example.com, +49 40 1234 5678) handles all supplier enquiries.';
+  let whileReading: null | (() => Promise<unknown>) = null;
+  const f = fixture(
+    {
+      extract: async () => {
+        await whileReading?.();
+        const from = { evidence: sentence, page_url: home };
+        return {
+          fields: [
+            { field: 'city', value: 'Hamburg', evidence: 'Harbor Valves manufactures process valves in Hamburg.', page_url: home },
+            { field: 'contact_name', value: 'Maria Keller', ...from },
+            { field: 'contact_email', value: 'm.keller@harbor-valves.example.com', ...from },
+          ],
+          contacts: [
+            { name: 'Maria Keller', role: 'Purchasing Manager', email: 'm.keller@harbor-valves.example.com', phone: '', ...from },
+          ],
+          notes: [],
+        };
+      },
+    },
+    {
+      'https://example.org': trainingSite,
+      [home]: 'Harbor Valves manufactures process valves in Hamburg. ' + sentence,
+    },
+  );
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const maria = { contact_name: 'Maria Keller', contact_email: 'm.keller@harbor-valves.example.com' };
+    const check = (id: number, city: string) => {
+      const row = f.db.prepare('SELECT city,contact_name,contact_email FROM leads WHERE id=?').get(id);
+      assert.deepEqual(row, { city, contact_name: '', contact_email: '' });
+      for (const table of ['lead_contacts', 'lead_research_citations', 'lead_research_runs', 'research_log_passes'])
+        assert.doesNotMatch(
+          JSON.stringify(f.db.prepare(`SELECT * FROM ${table} WHERE lead_id=?`).all(id)),
+          /Keller|keller/,
+          table,
+        );
+    };
+
+    // Asked for by a person.
+    const manual = await addLead(f, project.id, { name: 'Harbor Valves', website: home, ...maria });
+    assert.equal((await f.del(manual.base + '/contact')).status, 200);
+    const research = await f.post(manual.base + '/research');
+    assert.equal(research.status, 200, research.text);
+    assert.match(research.body.notes[0], /^No contacts were looked for: someone erased the contacts/);
+    assert.doesNotMatch(research.text, /Keller|keller/);
+    check(manual.lead.id, 'Hamburg');
+    f.db.prepare("UPDATE leads SET website='',website_key='' WHERE id=?").run(manual.lead.id);
+
+    // Before a check.
+    const checked = await addLead(f, project.id, { name: 'Harbor Valves Two', website: home, ...maria });
+    assert.equal((await f.del(checked.base + '/contact')).status, 200);
+    const verdict = await f.post(checked.base + '/qualify');
+    assert.equal(verdict.status, 200, verdict.text);
+    assert.equal(f.db.prepare('SELECT count(*) FROM lead_contacts').pluck().get(), 0);
+    check(checked.lead.id, 'Hamburg');
+    f.db.prepare("UPDATE leads SET website='',website_key='' WHERE id=?").run(checked.lead.id);
+
+    // Erased while the pages were being read.
+    const racing = await addLead(f, project.id, { name: 'Harbor Valves Three', website: home });
+    whileReading = () => f.del(racing.base + '/contact');
+    const raced = await f.post(racing.base + '/research');
+    assert.equal(raced.status, 200, raced.text);
+    assert.doesNotMatch(raced.text, /Keller|keller/);
+    check(racing.lead.id, 'Hamburg');
+  } finally {
+    f.dispose();
+  }
+});
+
 test('contacts are erasable one by one or all at once, stay in their project, and go with the lead', async () => {
   const home = 'https://erasable.example.com';
   const text =
@@ -1818,13 +1892,21 @@ test('contacts are erasable one by one or all at once, stay in their project, an
     // All at once.
     assert.equal((await f.del(base + '/contacts')).status, 200);
     assert.deepEqual((await f.get(base + '/contacts')).body, []);
-    // Deleting the lead takes its people and its research log with it.
+    // Research does not bring them back.
     assert.equal((await f.post(base + '/research')).status, 200);
+    assert.deepEqual((await f.get(base + '/contacts')).body, []);
+    // Deleting the lead takes its people and its research log with it.
+    f.db
+      .prepare(
+        `INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,email,source_url,evidence,created_at,created_by)
+        VALUES(?,?,'Added Later','addedlater','','other','','','','2026-12-01','QA')`,
+      )
+      .run(project.id, lead.id);
     const count = (table: string) =>
       (f.db.prepare('SELECT count(*) n FROM ' + table + ' WHERE lead_id=?').get(lead.id) as {
         n: number;
       }).n;
-    assert.equal(count('lead_contacts'), 2);
+    assert.equal(count('lead_contacts'), 1);
     assert.ok(count('lead_research_runs') > 0);
     assert.equal((await f.del(base)).status, 200);
     assert.equal(count('lead_contacts'), 0);
