@@ -1477,7 +1477,7 @@ export function createQualificationJobs(deps: {
     if (
       job.bulk_run_id &&
       (after.worker_retry !== job.worker_retry ||
-        (parallel && !available(after, 'agy') && !available(after, 'codex')))
+        (parallel && !bridges.some((route) => available(after, bridgeKey(route)))))
     )
       return 'wait';
     return wait || held(after) ? 'wait' : 'next';

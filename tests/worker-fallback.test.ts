@@ -597,3 +597,34 @@ test('a job never lands on an extra agy that is paused or at its limit', async (
   await assert.rejects(f.ask('qualification',
     Object.assign(jobToken(), { engine: 'agy' as const, worker: 'agy-2', fallback: true })), { code: 'agy_failed' });
 });
+
+test('an extra agy that is not surely signed in gets no work', async (t) => {
+  const f = await setup(t, { extra: 1 });
+  f.list('codex');
+  f.extra.health = { auth: 'unknown' };
+  const held = gate();
+  f.agy.hold = held.wait;
+  const first = f.ask();
+  await until(() => f.agy.active, 'agy to run');
+  assert.equal(await f.ask(), 'codex');
+  held.open();
+  await first;
+  assert.deepEqual(f.log.filter((one) => one.startsWith('agy-2')), []);
+});
+
+test('an extra agy that fails leaves agy its second try and its own reason', async (t) => {
+  const f = await setup(t, { extra: 1 });
+  await f.ask();
+  const held = gate();
+  f.agy.hold = held.wait;
+  const first = f.ask();
+  await until(() => f.agy.active, 'agy to run');
+  f.extra.refuse = 'quota_exhausted';
+  f.agy.fail = 'agy_failed';
+  f.log.length = 0;
+  const second = assert.rejects(f.ask(), { code: 'agy_failed' });
+  await until(() => f.agy.line.length, 'the second to wait for agy');
+  held.open();
+  await Promise.all([first, second]);
+  assert.deepEqual(f.log.filter((one) => one !== 'agy full'), ['agy-2 refused', 'agy', 'agy']);
+});

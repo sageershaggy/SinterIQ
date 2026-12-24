@@ -43,7 +43,9 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
       route,
     );
     if (status !== 200) return false;
-    ready = body.healthy !== false && body.auth !== 'signed_out';
+    // An added worker starts signed out, so it has to say that it is signed in.
+    ready = body.healthy !== false &&
+      (route.worker ? body.auth === 'signed_in' : body.auth !== 'signed_out');
     const slots = Number.isInteger(body.slots) ? Number(body.slots) : 1;
     const count = Math.min(Math.max(slots, 1), maxBridgeSlots);
     known.set(route.origin, count);

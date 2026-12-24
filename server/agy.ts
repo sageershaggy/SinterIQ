@@ -210,13 +210,15 @@ export async function generateAgy(
       const main = !!key && kindOf(key) === 'agy';
       // A lost reply, a cancel and a refusal of the request itself end it here.
       if (!canRunAgain(error) || token?.signal.aborted) throw error;
-      if (main && !agyTries++ && worthRetrying(error, ctx, started)) {
+      // agy's second try is its own: another agy worker does not use it up.
+      if (main && (key === mainWorker || !others) && worthRetrying(error, ctx, started) && !agyTries++) {
         await pause(ctx);
         continue;
       }
       if (others && key) restAfter(db, key, error.code);
-      // With several agy workers, the first one's reason counts.
-      if (main) agyError ??= error;
+      // agy's own reason counts most, then that of another agy worker.
+      if (key === mainWorker) agyError = error;
+      else if (main) agyError ??= error;
       if (key) lastError = error;
       if (key) left.splice(left.indexOf(key), 1);
       const time = Math.min(begun + chainMs, (token?.deadline ?? Infinity) - shortTimeMs);
