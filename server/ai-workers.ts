@@ -207,7 +207,7 @@ export function installAiWorkers(
       const now = await health(route);
       return [describe(key, name, route.engine as 'agy' | 'codex', whole(now?.slots, 1, maxBridgeSlots, 1),
         // An added worker can be signed in here, so it says so unless it surely is.
-        !now ? 'offline' : (route.worker ? now.auth !== 'signed_in' : now.auth === 'signed_out') ? 'signed_out' : atLimit(db, key) ? 'limited' : null,
+        !now || now.healthy === false ? 'offline' : (route.worker ? now.auth !== 'signed_in' : now.auth === 'signed_out') ? 'signed_out' : atLimit(db, key) ? 'limited' : null,
         route.engine === 'agy' ? agyUsage(now?.quota) : now?.usage)];
     };
     const claude = claudeContainers().map(async ({ key, route }) => {
@@ -400,8 +400,11 @@ export function installAiWorkers(
   const signedInNow = async (req: Request, key: string) => {
     note(req, 'signed_in', 'Signed in AI worker ' + key + '.');
     startAfresh(db, key);
+    forgetQuota(db, key);
     if (key.startsWith('claude') || key.startsWith('local')) await learnClaudeSlots();
-    return view();
+    const body = await view();
+    recheckAdminWrite(db, req);
+    return body;
   };
   app.post('/api/ai-workers/:key/sign-in', limit, async (req, res) => {
     const route = signedIn(String(req.params.key));
@@ -416,12 +419,13 @@ export function installAiWorkers(
     res.json({ url, attempt, ...(route.engine === 'codex' && { user_code: code }) });
   });
   /** Codex takes no code back: the person types one at OpenAI, and the worker hears of it there. */
-  app.post('/api/ai-workers/:key/sign-in/check', async (req, res) => {
+  app.post('/api/ai-workers/:key/sign-in/check', limit, async (req, res) => {
     const key = String(req.params.key);
     const { attempt } = checkBody.parse(req.body);
     const route = signedIn(key);
     if (route.engine !== 'codex') throw new HttpError(404, 'This worker is signed in with a code.');
     const reply = await call(route, 'POST', '/imt/login/check', 40_000, { attempt });
+    recheckAdminWrite(db, req);
     if (!reply) throw new HttpError(502, 'The worker did not answer. Try again in a minute.');
     if (reply.body.state === 'waiting')
       throw new HttpError(409, 'OpenAI has not confirmed the sign-in yet. Finish the steps there, then check again.');
@@ -435,7 +439,9 @@ export function installAiWorkers(
     const parsed = codeBody.safeParse(req.body);
     if (!parsed.success) throw new HttpError(400, 'Paste the whole code from the sign-in page.');
     const route = signedIn(key);
+    if (route.engine === 'codex') throw new HttpError(404, 'This worker is not signed in with a code.');
     const reply = await call(route, 'POST', '/imt/login/code', 90_000, parsed.data);
+    recheckAdminWrite(db, req);
     if (!reply) throw new HttpError(502, 'The worker did not answer. Get a new link and try again.');
     if (reply.status !== 200)
       throw new HttpError(400, kindOf(route) + ' did not accept this code. Get a new link and try again.');

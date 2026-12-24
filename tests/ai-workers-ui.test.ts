@@ -356,6 +356,9 @@ test('agy signs in at Google with a code to paste, Codex at OpenAI with a code t
   assert.doesNotMatch(html, /<input|Claude/);
   const waiting = render(h(WorkerDialog, { ...props, dialog: { ...codex, note: 'Not confirmed yet.' } }));
   assert.match(waiting, /ABCD-12345.*Not confirmed yet\..*Check sign-in/, 'the link and code stay');
+  // The worker may hear of the sign-in before the person comes back. It still has to be checked here.
+  const known = { ...view, workers: [{ ...extraCodex, state: 'ready' as const, can_sign_in: false }] };
+  assert.match(render(h(WorkerDialog, { ...props, view: known, dialog: codex })), /ABCD-12345.*Check sign-in/);
   assert.match(render(h(WorkerDialog, { ...props, dialog: codex, error: 'Too late.' })), /Too late\..*Get a new link/);
 });
 

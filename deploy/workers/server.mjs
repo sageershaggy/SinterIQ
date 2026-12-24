@@ -142,7 +142,14 @@ async function remove(worker) {
   if (found) await must(docker('DELETE', `/containers/${name(worker)}?force=true`), [404]);
   else if (other) throw Error(other.volume + ' was not made here, so it is left alone');
   for (const { volume, ours } of kept)
-    if (ours) await must(docker('DELETE', '/volumes/' + volume), [404]);
+    if (ours) {
+      // Docker may need a moment to let go of it. Later, a volume without a label is no longer known as ours.
+      for (let tries = 0; tries < 5; tries++) {
+        if ((await docker('DELETE', '/volumes/' + volume)).status !== 409) break;
+        await new Promise((resolve) => { setTimeout(resolve, 500); });
+      }
+      if (await findVolume(worker, volume)) throw Error(volume + ' could not be removed');
+    }
 }
 
 /** Claude keeps its short address, so an app from before the other kinds still works. */

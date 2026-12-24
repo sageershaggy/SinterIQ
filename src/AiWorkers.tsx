@@ -706,7 +706,10 @@ export function WorkerDialog({
   const available =
     current &&
     current.state !== 'removing' &&
-    (dialog.kind === 'delete' ? current.can_delete : current.can_sign_in);
+    (dialog.kind === 'delete'
+      ? current.can_delete
+      : // The worker may hear of the sign-in first. The person still has to check it here.
+        current.can_sign_in || (!!dialog.user_code && current.state !== 'offline'));
   function dismiss() {
     if (input.current) input.current.value = '';
     close();

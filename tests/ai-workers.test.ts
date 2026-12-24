@@ -465,7 +465,7 @@ async function workerManager(t: TestContext) {
   const calls: { method: string; url: string; body: any }[] = [];
   const existing = new Map<string, object>();
   const volumes = new Map<string, Record<string, string>>();
-  const fake = { label: '', failStart: false, mounts: [] as object[] };
+  const fake = { label: '', failStart: false, mounts: [] as object[], volumeBusy: 0 };
   const docker = createServer(async (req, res) => {
     let text = '';
     for await (const chunk of req.setEncoding('utf8')) text += chunk;
@@ -485,6 +485,7 @@ async function workerManager(t: TestContext) {
     if (url.startsWith('/containers/create')) existing.set(url.split('name=')[1], body);
     if (url.endsWith('/start')) return fake.failStart ? reply(500, { message: 'no' }) : reply(204);
     if (url === '/volumes/create') volumes.set(body.Name, body.Labels);
+    if (req.method === 'DELETE' && url.startsWith('/volumes/') && fake.volumeBusy-- > 0) return reply(409, { message: 'in use' });
     if (req.method === 'DELETE') (url.startsWith('/volumes/') ? volumes : existing).delete(url.split('/')[2].split('?')[0]);
     reply(req.method === 'DELETE' ? 204 : 201);
   });
@@ -553,7 +554,7 @@ test('the worker manager only makes and removes its own four Claude containers',
 });
 
 test('the worker manager also makes extra agy and Codex workers, each from its own fixed template', async (t) => {
-  const { ask, calls, volumes, bearer } = await workerManager(t);
+  const { ask, calls, volumes, docker, bearer } = await workerManager(t);
   for (const url of ['/workers/agy/1', '/workers/agy/4', '/workers/codex/1', '/workers/claude/2', '/workers/codex/2x', '/workers/other/2'])
     assert.equal((await ask('POST', url, bearer)).status, 404, url);
   assert.equal(calls.length, 0, 'the first agy and Codex are out of reach');
@@ -577,6 +578,14 @@ test('the worker manager also makes extra agy and Codex workers, each from its o
   }
   const listed = (await ask('GET', '/workers')).body;
   assert.deepEqual(listed, { workers: [], more: [{ kind: 'agy', n: 2, running: true }, { kind: 'codex', n: 2, running: true }], kinds: ['claude', 'agy', 'codex'] });
+  // A volume may stay in use for a moment after its container is gone. By the next try a volume
+  // without our label would no longer be known as ours.
+  docker.mounts = [{ Type: 'volume', Name: 'imt-codex-2-home' }];
+  docker.volumeBusy = 1;
+  assert.equal((await ask('DELETE', '/workers/codex/2')).status, 200);
+  assert.ok(!volumes.has('imt-codex-2-home'));
+  docker.mounts = [];
+  assert.equal((await ask('POST', '/workers/codex/2', bearer)).status, 201);
   // Six in all, whatever the kind.
   for (const url of ['/workers/1', '/workers/2', '/workers/3', '/workers/4'])
     assert.equal((await ask('POST', url, bearer)).status, 201, url);
@@ -688,7 +697,7 @@ function newWorkers(t: TestContext, kinds: string[] | null = ['claude', 'agy', '
   };
   const google = 'https://accounts.google.com/o/oauth2/auth?x=1', attempt = 'a1'.repeat(16);
   const links = { agy: google, codex: 'https://auth.openai.com/codex/device' };
-  const state = { codex: 'waiting', userCode: 'ABCD-12345', secret: '4/0Agood-code' };
+  const state = { codex: 'waiting', userCode: 'ABCD-12345', secret: '4/0Agood-code', healthy: true, meanwhile: () => {} };
   const real = globalThis.fetch;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     const name = /^http:\/\/imt-((?:agy|codex)-\d):8790\//.exec(url)?.[1];
@@ -697,10 +706,11 @@ function newWorkers(t: TestContext, kinds: string[] | null = ['claude', 'agy', '
     assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer ' + made.get(name));
     const reply = (status: number, body: object) => new Response(JSON.stringify(body), { status });
     const kind = name.split('-')[0] as 'agy' | 'codex';
-    if (url.endsWith('/health')) return reply(200, { healthy: true, auth: auth.get(name), slots: 4 });
+    if (url.endsWith('/health')) return reply(200, { healthy: state.healthy, auth: auth.get(name), slots: 4 });
     if (url.endsWith('/imt/login')) return reply(200, { url: links[kind], attempt, ...(kind === 'codex' && { user_code: state.userCode }) });
     const body = JSON.parse(String(init.body));
     assert.equal(body.attempt, attempt);
+    state.meanwhile();
     if (url.endsWith('/check')) {
       if (state.codex === 'signed_in') auth.set(name, 'signed_in');
       return reply(200, { state: state.codex });
@@ -732,12 +742,16 @@ test('an extra agy worker is added, signed in with a code, used and deleted', as
   }
   const wrong = await f.api('post', '/agy-2/sign-in/code', { code: 'a-wrong-code', attempt: n.attempt }).expect(400);
   assert.doesNotMatch(wrong.text, /a-wrong-code|Claude/);
-  view = (await f.api('post', '/agy-2/sign-in/code', { code: n.state.secret, attempt: n.attempt }).expect(200)).body;
-  extra = one(view, 'agy-2');
-  assert.deepEqual([extra.state, extra.can_sign_in], ['ready', false]);
-
   const reading = { weekly: { remaining: 0.5, resetsAt: '2030-01-01T00:00:00.000Z' },
     fiveHour: { remaining: 0.5, resetsAt: '2030-01-01T00:00:00.000Z' }, observedAt: new Date().toISOString() };
+  // What the earlier account had left says nothing about this one.
+  rememberQuota(f.db, reading, 'agy-2');
+  view = (await f.api('post', '/agy-2/sign-in/code', { code: n.state.secret, attempt: n.attempt }).expect(200)).body;
+  extra = one(view, 'agy-2');
+  assert.deepEqual([extra.state, extra.can_sign_in, readQuota(f.db, 'agy-2')], ['ready', false, null]);
+  n.state.healthy = false;
+  assert.equal(one((await f.api('get').expect(200)).body, 'agy-2').state, 'offline', 'it takes no work');
+  n.state.healthy = true;
   rememberQuota(f.db, reading, 'agy-2');
   assert.deepEqual([readQuota(f.db), readQuota(f.db, 'agy-2')?.weekly.remaining], [null, 0.5], 'each has its own');
   await f.api('put', '/fallbacks', { revision: 0, workers: ['agy-2', 'codex'] }).expect(200);
@@ -765,7 +779,17 @@ test('an extra Codex worker shows a short code and is signed in once OpenAI says
   n.state.codex = 'failed';
   assert.match((await check().expect(400)).body.error, /new link/);
   n.state.codex = 'signed_in';
-  assert.equal(one((await check().expect(200)).body, 'codex-2').state, 'ready');
+  // Somebody who is no Manager any more by the time the worker answers changes and sees nothing.
+  const signedIn = () => f.db.prepare("SELECT count(*) FROM audit_events WHERE action='ai_worker.signed_in'").pluck().get();
+  n.state.meanwhile = () => f.db.prepare("UPDATE accounts SET role='sales' WHERE id=1").run();
+  assert.equal((await check().expect(403)).body.workers, undefined);
+  n.state.meanwhile = () => {};
+  f.db.prepare("UPDATE accounts SET role='admin' WHERE id=1").run();
+  assert.equal(signedIn(), 0);
+  const checked = await check().expect(200);
+  assert.equal(one(checked.body, 'codex-2').state, 'ready');
+  assert.match(checked.headers['ratelimit-policy'], /500/, 'counted like the other sign-in steps');
+  await f.api('post', '/codex-2/sign-in/code', { code: 'some-code', attempt: n.attempt }).expect(404);
   await f.api('post', '/codex/sign-in/check', { attempt: n.attempt }).expect(404);
   assert.ok(!JSON.stringify(f.db.prepare('SELECT * FROM audit_events').all()).includes('ABCD'));
 });
