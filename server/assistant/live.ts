@@ -1,5 +1,5 @@
-// Live Assistant chat on the subscription engines (agy first, then Codex) for in-house projects
-// whose AI source is agy. Implements the app side of
+// Live Assistant chat on a subscription engine (agy, or Codex until agy has passed the chat test)
+// for in-house projects whose AI source is agy. Implements the app side of
 // docs/superpowers/specs/2026-12-21-assistant-chat-bridge-protocol.md.
 import { randomUUID } from 'node:crypto';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
@@ -153,7 +153,7 @@ export interface LiveTransportOptions {
 
 /**
  * One live chat session per Assistant turn. `send` has the shape of the metered converse used by
- * the pass loop: the first call opens the session (agy, then Codex on any open refusal) and sends
+ * the pass loop: the first call opens the session on the tested engine and sends
  * step 1 with the conversation; later calls send only the tool results for the previous
  * tool_calls. A call without tools is the final pass. There is no engine switch after step 1.
  */
@@ -197,7 +197,7 @@ export function liveTransport(options: LiveTransportOptions) {
       let reserveBody: { reserve: AgyReserve } | undefined;
       if (engine === 'agy') {
         // The same quota reserve the agy job route keeps (server/agy.ts runRoute): a reserved or
-        // exhausted agy is an open refusal, so the turn falls through to Codex.
+        // exhausted agy is an open refusal, and the turn ends.
         const reserve = agyReserve();
         try {
           checkReserve(readQuota(db), reserve);
@@ -240,7 +240,7 @@ export function liveTransport(options: LiveTransportOptions) {
         );
         if (request.signal?.aborted) throw new AiFailure('cancelled');
         if (error instanceof AiFailure && error.kind === 'timeout') throw error;
-        // Nothing was sent to a model yet, so the next engine may take the turn.
+        // Nothing was sent to a model.
         continue;
       }
       const id = body.session;

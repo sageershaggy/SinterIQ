@@ -75,23 +75,19 @@ export function engineKey(engine: LiveEngine, model: string) {
 }
 const enginePattern = /^(agy|codex)-chat:([A-Za-z0-9][A-Za-z0-9._-]{0,110}):(\d{1,9})$/;
 /**
- * Engines live chat may use, in order (agy first, then Codex): only an engine whose key for the
- * current testVersion is listed and whose bridge is configured. The first listed model is used.
+ * The engine live chat may use: agy as soon as an agy key for the current testVersion is listed,
+ * and Codex only until then. Its bridge must be configured. The first listed model is used.
  */
 export function testedEngines(): Array<{ engine: LiveEngine; model: string; route: BridgeRoute }> {
-  const engines: Array<{ engine: LiveEngine; model: string; route: BridgeRoute }> = [];
   for (const engine of ['agy', 'codex'] as const) {
-    const route = engine === 'agy' ? agyBridge() : codexBridge();
-    if (!route) continue;
     for (const entry of testedEntries()) {
       const match = enginePattern.exec(entry);
-      if (match && match[1] === engine && Number(match[3]) === testVersion) {
-        engines.push({ engine, model: match[2], route });
-        break;
-      }
+      if (!match || match[1] !== engine || Number(match[3]) !== testVersion) continue;
+      const route = engine === 'agy' ? agyBridge() : codexBridge();
+      return route ? [{ engine, model: match[2], route }] : [];
     }
   }
-  return engines;
+  return [];
 }
 
 export function assistantBudgetProject(db: DB, id: number) {

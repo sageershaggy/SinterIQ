@@ -8,7 +8,7 @@ import request from 'supertest';
 import type { AiConfig } from '../server/ai';
 import { createApp } from '../server/app';
 import { reserve } from '../server/assistant/budget';
-import { assistantReady, configKey, engineKey, readAssistantSettings } from '../server/assistant/settings';
+import { assistantReady, configKey, engineKey, readAssistantSettings, testedEngines } from '../server/assistant/settings';
 
 const config: AiConfig = {
   provider: 'openai_compatible',
@@ -67,6 +67,31 @@ test('version 12 invalidates version 11 chat approvals', () => {
   assert.notEqual(configKey(config), key(11));
   assert.equal(configKey(config), key(12));
   assert.equal(engineKey('codex', 'test'), 'codex-chat:test:12');
+});
+
+test('chat runs on agy alone once agy has passed, and on Codex only until then', (t) => {
+  const env = {
+    AGY_BRIDGE_URL: 'http://127.0.0.1:9', AGY_BRIDGE_TOKEN: 'a'.repeat(64),
+    CODEX_BRIDGE_URL: 'http://127.0.0.1:10', CODEX_BRIDGE_TOKEN: 'b'.repeat(64),
+  };
+  const keys = [...Object.keys(env), 'IMT_ASSISTANT_TESTED'];
+  const before = keys.map((key) => process.env[key]);
+  t.after(() => keys.forEach((key, i) => {
+    if (before[i] === undefined) delete process.env[key];
+    else process.env[key] = before[i];
+  }));
+  Object.assign(process.env, env);
+  const tested = (...list: string[]) => {
+    process.env.IMT_ASSISTANT_TESTED = list.join(',');
+    return testedEngines().map(({ engine, model }) => engine + ' ' + model);
+  };
+  const codex = engineKey('codex', 'gpt-5'), agy = engineKey('agy', 'gemini-4-neon');
+  assert.deepEqual(tested(codex), ['codex gpt-5']);
+  assert.deepEqual(tested(codex, 'agy-chat:gemini-4-neon:11'), ['codex gpt-5'], 'an old agy pass does not count');
+  assert.deepEqual(tested(codex, agy), ['agy gemini-4-neon']);
+  assert.deepEqual(tested(), []);
+  delete process.env.AGY_BRIDGE_URL;
+  assert.deepEqual(tested(codex, agy), [], 'no way back to Codex when agy is not set up');
 });
 
 test('locks are checked in order and only a tested configuration with both switches is ready', async (t) => {
