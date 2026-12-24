@@ -2265,4 +2265,12 @@ test("a check never puts the name it found on another person's email", async (t)
   set.run('', '', '', lead.id);
   await f.qualify(p, lead);
   assert.equal((read() as Lead).contact_name, 'Nadia Brandt');
+
+  // Once contacts were erased, a new check brings no name back.
+  set.run('', '', '', lead.id);
+  f.db.prepare("UPDATE leads SET contacts_erased_at='2026-12-24T00:00:00.000Z' WHERE id=?").run(lead.id);
+  f.db.prepare('DELETE FROM lead_contacts WHERE lead_id=?').run(lead.id);
+  await f.qualify(p, lead);
+  assert.equal((read() as Lead).contact_name, '');
+  assert.equal(people().length, 0);
 });

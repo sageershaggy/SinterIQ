@@ -3342,7 +3342,10 @@ export function createApp(options: {
         // Nor may the name it found land on somebody else's email or phone: that person is listed
         // as another contact instead.
         const named = qualified.outreach;
-        const keepContact = keepsMainContact(currentLead, named.contact_name);
+        const erased = !!db.prepare('SELECT contacts_erased_at FROM leads WHERE id=? AND project_id=?')
+          .pluck().get(lead.id, project.id);
+        // Once a person's details were erased, a check does not bring a name back.
+        const keepContact = erased || keepsMainContact(currentLead, named.contact_name);
         if (keepContact)
           saveNamedPerson(db, {
             projectId: project.id,

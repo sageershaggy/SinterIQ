@@ -9,6 +9,7 @@ import {
   generalMailbox,
   keepsMainContact,
   samePerson,
+  eraseCompanyEmail,
   siteCompanyEmail,
 } from '../server/contact-owner';
 import { recordFieldChanges } from '../server/field-history';
@@ -47,7 +48,9 @@ test('the company email is its own general mailbox, never a job, legal or outsid
   assert.equal(find('Site by hello@webstudio.co.uk'), undefined);
   assert.equal(find('Write to harbourpumps@gmail.com'), 'harbourpumps@gmail.com');
   assert.equal(find('info@harbourpumps.co.uk', 'https://directory.co.uk/harbour'), undefined);
-  assert.equal(find('Jana: jana@harbourpumps.co.uk'), 'jana@harbourpumps.co.uk');
+  assert.equal(find('Jana: jana@harbourpumps.co.uk'), undefined, 'a person is not the company');
+  assert.equal(find('Escriba a contacto@harbourpumps.co.uk'), 'contacto@harbourpumps.co.uk');
+  assert.equal(find('Jana: jana.weber@gmail.com'), undefined);
   assert.ok(generalMailbox('Info@harbourpumps.co.uk'));
   assert.ok(!generalMailbox('infante@harbourpumps.co.uk'));
 });
@@ -148,4 +151,14 @@ test('the repair corrects saved companies once, leaves the rest, and can be undo
   change('desk@harbourpumps.co.uk', 'info@harbourpumps.co.uk');
   undoRepair(db, undo);
   assert.deepEqual(read(a), { contact_name: 'Nadia Brandt', contact_role: 'CEO', company_email: 'info@harbourpumps.co.uk', revision: 1 });
+
+  // Erasing a person clears their address as the company's too, but not a general mailbox.
+  const erase = (value: string, email: string) => {
+    db.prepare('UPDATE leads SET company_email=? WHERE id=?').run(value, a);
+    eraseCompanyEmail(db, { projectId: project, leadId: a, emails: [email], actor: 'Admin' });
+    return (read(a) as { company_email: string }).company_email;
+  };
+  assert.equal(erase('Jana@harbourpumps.co.uk', 'jana@harbourpumps.co.uk'), '');
+  assert.equal(erase('jana@harbourpumps.co.uk', 'tomas@harbourpumps.co.uk'), 'jana@harbourpumps.co.uk');
+  assert.equal(erase('info@harbourpumps.co.uk', 'info@harbourpumps.co.uk'), 'info@harbourpumps.co.uk');
 });

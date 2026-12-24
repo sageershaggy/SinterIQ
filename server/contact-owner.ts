@@ -46,7 +46,7 @@ export function emailFitsName(email: string, name: string) {
 }
 
 export const generalMailbox = (email: string) =>
-  /^(?:info|contact|contactus|hello|hi|enquir(?:y|ies)|inquir(?:y|ies)|sales|office|admin|mail|email|team|support|service|customerservice|customercare|reception|general|marketing|business)(?:[._-]?[a-z]{2,3})?\d*@/i.test(
+  /^(?:info|contact|contactus|hello|hi|enquir(?:y|ies)|inquir(?:y|ies)|sales|office|admin|mail|email|team|support|service|customerservice|customercare|reception|general|marketing|business|commercial|connect|welcome|ask|help|helpdesk|services|customerservices|clientservices?|care|contacto|contato|contatti|kontakt|geral|hola|ola|post|biuro|ventas|vendas|vertrieb|comercial|bonjour|accueil|commerciale|atencionalcliente|servicioalcliente|kundeservice|kundenservice)(?:[._-]?[a-z]{2,3})?\d*@/i.test(
     email.trim(),
   );
 // Mailboxes that must not receive a sales email.
@@ -124,11 +124,46 @@ export function siteCompanyEmail(
       !notForSales.test(email.value) &&
       leadSchema.shape.company_email.safeParse(email.value).success,
   );
-  const ownDomain = found.filter((email) => checkEmail(email.value, lead.website).ownDomain);
-  const shared = found.filter((email) => isSharedMailDomain(emailDomain(email.value)));
-  // A web designer's or a partner's address on the page is never taken for the company's.
-  const best = ownDomain.find((email) => generalMailbox(email.value)) ?? ownDomain[0] ?? shared[0];
+  // A web designer's or a partner's address on the page is never taken for the company's, and nor is
+  // one that may be a person's: erasing that person would leave it behind.
+  const label = site.split('.')[0].replace(/[^a-z0-9]/g, '');
+  const best =
+    found.find(
+      (email) => checkEmail(email.value, lead.website).ownDomain && generalMailbox(email.value),
+    ) ??
+    found.find((email) => {
+      const local = email.value.split('@')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+      return (
+        isSharedMailDomain(emailDomain(email.value)) && label.length > 3 && local.includes(label)
+      );
+    });
   return best ? { value: best.value.trim().toLowerCase(), page: best.page } : null;
+}
+
+/** An erased person's address must not stay behind as the company's. A general mailbox may. */
+export function eraseCompanyEmail(
+  db: DB,
+  erased: { projectId: number; leadId: number; emails: string[]; actor: string },
+) {
+  const current = db
+    .prepare('SELECT company_email FROM leads WHERE project_id=? AND id=?')
+    .pluck()
+    .get(erased.projectId, erased.leadId) as string | undefined;
+  const value = current?.trim().toLowerCase();
+  if (!value || generalMailbox(value)) return;
+  if (!erased.emails.some((email) => email.trim().toLowerCase() === value)) return;
+  db.prepare("UPDATE leads SET company_email='' WHERE project_id=? AND id=?").run(
+    erased.projectId,
+    erased.leadId,
+  );
+  recordFieldChanges(db, {
+    projectId: erased.projectId,
+    leadId: erased.leadId,
+    before: { company_email: current! },
+    after: { company_email: '' },
+    origin: 'person',
+    actor: erased.actor,
+  });
 }
 
 /** Fills an empty company email from the website. Never replaces, and never undoes a person's edit. */

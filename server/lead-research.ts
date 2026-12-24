@@ -44,6 +44,7 @@ import {
   type ResearchProfile,
   type ResearchRunSummary,
 } from '../shared/research';
+import { eraseCompanyEmail } from './contact-owner';
 import { recordExtensionCapture } from './extension-usage';
 import { hasWhatsAppConsentsForContact } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
@@ -1176,6 +1177,7 @@ export function createLeadResearch(deps: {
           lead.id,
         );
         eraseScheduledContact(db, project.id, lead.id, existing.email, contactId);
+        eraseCompanyEmail(db, { projectId: project.id, leadId: lead.id, emails: [existing.email], actor: req.user.name });
         stopContactSequences(db, project.id, lead.id, [contactId]);
         db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=? AND project_id=?').run(now(), lead.id, project.id);
         audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
@@ -1207,6 +1209,7 @@ export function createLeadResearch(deps: {
           .prepare('DELETE FROM lead_contacts WHERE project_id=? AND lead_id=?')
           .run(project.id, lead.id);
         for (const row of rows) eraseScheduledContact(db, project.id, lead.id, row.email, row.id);
+        eraseCompanyEmail(db, { projectId: project.id, leadId: lead.id, emails: rows.map((row) => row.email), actor: req.user.name });
         stopContactSequences(db, project.id, lead.id, ids);
         db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=? AND project_id=?').run(now(), lead.id, project.id);
         audit(
