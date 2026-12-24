@@ -34,6 +34,7 @@ import {
   runCodex,
   type CodexUsage,
 } from './codex.ts';
+import { loginLane, type LoginCommand } from './login.ts';
 import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input } from './input.ts';
 import { Queue, type Caller } from './queue.ts';
 import {
@@ -56,6 +57,7 @@ interface Dependencies {
   spawn?: typeof runCodex;
   cleanHome?: () => Promise<void>;
   chatEngine?: () => ChatEngine;
+  login?: LoginCommand;
   initial?: Status;
   floor?: number;
   maxInputBytes?: number;
@@ -226,6 +228,25 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     } finally {
       using--;
     }
+  }
+
+  // Only containers made from the AI workers page. The first ones are signed in by the operator.
+  const login = env.PAGE_SIGN_IN === '1' ? loginLane(engine, deps.jobs, withHome, deps.login) : null;
+  async function signIn(action: string, body: Record<string, unknown>): Promise<[number, object]> {
+    if (action === 'check') {
+      const state = login!.check(body.attempt);
+      if (state !== 'finished') return [200, { state }];
+      await refresh();
+      return [200, { state: status.auth === 'signed_in' ? 'signed_in' : 'failed' }];
+    }
+    if (action === 'code') {
+      if (await login!.finish(body.code, body.attempt)) await refresh();
+      return status.auth === 'signed_in' ? [200, { signed_in: true }] : [400, { error: 'bad_code' }];
+    }
+    // Work may be running on the present sign-in. Another account means another worker.
+    if (status.auth === 'signed_in') return [409, { error: 'signed_in' }];
+    const link = await login!.start();
+    return link ? [200, link] : [502, { error: 'no_link' }];
   }
 
   const execute = (job: Job, signal: AbortSignal, metrics: CliMetrics) =>
@@ -496,6 +517,18 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       }
       return;
     }
+    const step = /^\/imt\/login(?:\/(code|check))?$/.exec(req.url ?? '');
+    if (req.method === 'POST' && step && login && caller === 'production') {
+      try {
+        const [code, answer] = await signIn(step[1] ?? 'start', await readBody(req, 4096));
+        log.outcome = code === 200 ? 'ok' : log.outcome;
+        send(code, answer);
+      } catch {
+        req.resume();
+        send(400, { error: 'bad_request' });
+      }
+      return;
+    }
     if (req.method !== 'POST' || (req.url !== '/imt/lease' && req.url !== '/imt/run'))
       return sendError('not_found');
     const controller = new AbortController();
@@ -650,6 +683,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     const timer = setInterval(probe, 60_000).unref();
     server.once('close', () => {
       chat.close();
+      login?.close();
       clearInterval(timer);
       for (const { timer } of leases.values()) clearTimeout(timer);
     });

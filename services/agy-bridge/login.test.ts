@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import request from 'supertest';
+import { pageLogin, readSignIn } from './login.ts';
+import { createBridge } from './server.ts';
+
+const prod = 'a'.repeat(64), sb = 'b'.repeat(64);
+const google = 'https://accounts.google.com/o/oauth2/auth?client_id=x&response_type=code';
+const secret = '4/0Agood-code';
+
+/** A stand-in for the real CLI: prints its link, then waits. */
+async function setup(t: TestContext, engine: 'agy' | 'codex', script: string, env: object = { PAGE_SIGN_IN: '1' }) {
+  const dir = await mkdtemp(resolve('.tmp-bridge-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cli = join(dir, 'cli.mjs'), jobs = join(dir, 'jobs');
+  await mkdir(jobs);
+  await writeFile(cli, script);
+  const lines: string[] = [];
+  t.mock.method(console, 'log', (line: string) => lines.push(String(line)));
+  const server = createBridge({
+    tokens: `production:${prod},sandbox:${sb}`, jobs,
+    initial: { auth: 'signed_out', quota: null },
+    cleanHome: async () => {},
+    login: { command: process.execPath, args: [cli], options: { env: process.env } },
+    spawn: async (args) => {
+      if (args[0] !== 'login') throw Error('no usage');
+      const signedIn = existsSync(join(dir, 'in'));
+      if (engine === 'codex') return signedIn ? 'Logged in using ChatGPT\n' : 'Not logged in';
+      return signedIn ? 'Signed in as fake@example.org (Google OAuth).' : 'Logged out';
+    },
+  }, { BRIDGE_ENGINE: engine, ...env });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  const client = request(server);
+  const post = (path: string, body: object = {}, token = prod) =>
+    client.post(path).auth(token, { type: 'bearer' }).send(body);
+  const auth = async () => (await client.get('/health').auth(prod, { type: 'bearer' })).body.auth;
+  return { dir, post, auth, lines };
+}
+const agyCli = (link = google) => `
+import { writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+console.log('Copy and paste the URL:\\n\\x1b[4m${link}\\x1b[0m\\nPaste the authorization code and press Enter:');
+createInterface({ input: process.stdin }).once('line', (code) => {
+  if (code !== '${secret}') process.exit(1);
+  writeFileSync(join(dirname(fileURLToPath(import.meta.url)), 'in'), '');
+  process.exit(0);
+});`;
+const codexCli = (wait: number) => `
+import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+console.log('1. Open this link\\n   \\x1b[94mhttps://auth.openai.com/codex/device\\x1b[0m\\n2. Enter this one-time code\\n   \\x1b[94mABCD-12345\\x1b[0m\\n');
+setTimeout(() => { writeFileSync(join(dirname(fileURLToPath(import.meta.url)), 'in'), ''); process.exit(0); }, ${wait});`;
+
+test('agy signs in with a link and a code, and neither is ever logged', async (t) => {
+  const { post, auth, lines } = await setup(t, 'agy', agyCli());
+  const first = (await post('/imt/login').expect(200)).body;
+  assert.equal(first.url, google);
+  assert.match(first.attempt, /^[a-f0-9]{32}$/);
+  const again = (await post('/imt/login').expect(200)).body;
+  await post('/imt/login/code', { code: secret, attempt: first.attempt }).expect(400);
+  const wrong = await post('/imt/login/code', { code: '4/0Awrong-code', attempt: again.attempt }).expect(400);
+  assert.doesNotMatch(wrong.text, /wrong-code/);
+  assert.equal(await auth(), 'signed_out');
+  const last = (await post('/imt/login').expect(200)).body;
+  await post('/imt/login/code', { code: secret + '\nrm', attempt: last.attempt }).expect(400);
+  await post('/imt/login/code', { code: secret, attempt: last.attempt }).expect(200);
+  assert.equal(await auth(), 'signed_in');
+  await post('/imt/login').expect(409);
+  const log = lines.join('\n');
+  for (const hidden of [secret, 'wrong-code', 'client_id', last.attempt]) assert.ok(!log.includes(hidden), hidden);
+});
+
+test('Codex shows its own page and a short code, and is asked whether the person finished', async (t) => {
+  const { post, auth, lines } = await setup(t, 'codex', codexCli(400));
+  const start = (await post('/imt/login').expect(200)).body;
+  assert.deepEqual([start.url, start.user_code], ['https://auth.openai.com/codex/device', 'ABCD-12345']);
+  assert.equal((await post('/imt/login/check', { attempt: start.attempt }).expect(200)).body.state, 'waiting');
+  await post('/imt/login/code', { code: 'something-else', attempt: start.attempt }).expect(400);
+  assert.equal((await post('/imt/login/check', { attempt: '0'.repeat(32) }).expect(200)).body.state, 'failed');
+  await new Promise((done) => { setTimeout(done, 900); });
+  assert.equal((await post('/imt/login/check', { attempt: start.attempt }).expect(200)).body.state, 'signed_in');
+  assert.equal(await auth(), 'signed_in');
+  assert.ok(!lines.join('\n').includes('ABCD-12345'));
+});
+
+test('the first agy and Codex containers and the sandbox cannot be signed in this way', async (t) => {
+  const off = await setup(t, 'agy', agyCli(), {});
+  for (const path of ['/imt/login', '/imt/login/code', '/imt/login/check']) await off.post(path).expect(404);
+  const on = await setup(t, 'agy', agyCli());
+  await on.post('/imt/login', {}, sb).expect(404);
+});
+
+test('only the providers own sign-in pages count as a link', async (t) => {
+  for (const link of ['http://accounts.google.com/o', 'https://accounts.google.com.example.org/o', 'https://example.org/?https://accounts.google.com/'])
+    assert.equal(readSignIn('agy', link + '\n'), null, link);
+  assert.equal(readSignIn('agy', google), null, 'the rest may still be on its way');
+  assert.equal(readSignIn('agy', google + '\x1b[0m')?.url, google);
+  assert.equal(readSignIn('codex', 'https://auth.openai.com/codex/device\n'), null, 'no code yet');
+  assert.equal(readSignIn('codex', 'https://auth.openai.com.example.org/codex/device\nABCD-12345\n'), null);
+  const { post } = await setup(t, 'agy', "console.log('No link today')");
+  await post('/imt/login').expect(502);
+});
+
+test('the container runs agy in a terminal of its own and Codex with its device code', () => {
+  const agy = pageLogin('agy'), codex = pageLogin('codex');
+  assert.equal(agy.command, '/usr/bin/script');
+  assert.match(agy.args.join(' '), /\/opt\/agy\/bin\/agy login --no-browser \/dev\/null$/);
+  assert.deepEqual([codex.command, ...codex.args], ['/usr/local/bin/codex', 'login', '--device-auth']);
+});
