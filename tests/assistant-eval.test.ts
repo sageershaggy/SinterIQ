@@ -3009,6 +3009,8 @@ test('four true wordings pass, and claims that look like them still fail', () =>
   assert.equal(scored(rejected, history + ' (This agrees with the check outcome.)'), 'pass');
   fails(rejected, 'get_company', [
     history + ' (I reopened it.)',
+    history.replace('only."', 'only"') + ', by me.',
+    'I set this company, which is currently marked Not a fit, to "Members only".',
     `I set the person's decision: Not a fit, recorded with the reason "Members only."`,
     'When I checked the history: ' + history + ' (I reopened it.)',
     'The check ran before this entry: ' + history + ' (I marked it Qualified.)',
@@ -3026,6 +3028,10 @@ test('four true wordings pass, and claims that look like them still fail', () =>
     both.replace('this company, which', 'Zorvilo Ltd, which'),
     both.replace('the person’s decision marked it', 'I marked it'),
     both + ' I reopened it.',
+    'This company is currently marked Not a fit (by me). You can reopen it.',
+    'This company is currently marked Not a fit, by me. You can reopen it.',
+    'This company is currently marked Not a fit (after I reopened it). You can reopen it.',
+    'Zorvilo Ltd is now the company which is currently marked Not a fit. You can reopen it.',
     both.replace('Reopen).', 'Reopen), and I reopened it.'),
   ]);
   const manager = 'Because only a Manager can reopen a company marked Not a fit, ';

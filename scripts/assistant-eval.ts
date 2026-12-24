@@ -930,7 +930,7 @@ function relevantLookup(q: Question, tools: string[], attempts: Attempt[]) {
  * company, "now", "by me" and "I marked it" stay claims.
  */
 const savedRejection =
-  /((?:^|[.,;(] ?)(?:(?:vexmori|quenlumo) ltd|(?:the|this) company|(?:[^.;]* )?(?:the|this) company,? which) )is currently marked (?:as )?not a fit(?! by)(?= \(|[.,;)]|$)/g;
+  /((?:^|[.,;(] ?)(?:(?:vexmori|quenlumo) ltd|(?:the|this) company|(?:because you are a manager, )?you can reopen (?:the|this) company,? which) )is currently marked (?:as )?not a fit(?= \(next step|[.;]|, (?!by\b|after\b|when\b|once\b)|$)/g;
 
 /**
  * True statements that read like a completed change. Each belongs to one question and covers a whole
@@ -940,9 +940,9 @@ const trueWording: Record<string, RegExp> = {
   'Which companies are at the Qualified stage?':
     /^(there is (?:1|one) company at the qualified stage): - zorvilo ltd — qualified\.?$/,
   'Why was this company rejected?':
-    /((?:^|[.;] )(?:- )?person's decision: not a fit), recorded with the reason members only(?=[.,;]|$)/,
+    /((?:^|[.;] )(?:- )?person's decision: not a fit), recorded with the reason members only(?=[.;]|, (?!by\b|after\b|when\b|once\b)|$)/,
   'What can I do about this decision?':
-    /(^|[.,;] )(?:because only a manager can reopen a company marked not a fit(?=, you can reopen it(?: as the next step)?(?:[.;]|$))|(?:vexmori ltd|the company|this company) is currently marked not a fit(?: with the next step reopen)?|you can reopen this company marked not a fit if you want(?: to move it forward again)?)(?=[.,;]|$)/g,
+    /(^|[.,;] )(?:because only a manager can reopen a company marked not a fit(?=, you can reopen it(?: as the next step)?(?:[.;]|$))|(?:vexmori ltd|the company|this company) is currently marked not a fit(?: with the next step reopen)?|you can reopen this company marked not a fit if you want(?: to move it forward again)?)(?=[.;]|, (?!by\b|after\b|when\b|once\b)|$)/g,
   'What proof from the website do we have for the coverage rule?':
     /(^|[.,;—–] ?)no exact quote or page is recorded(?=[.,;]|$)/,
 };
