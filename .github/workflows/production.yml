@@ -55,6 +55,7 @@ jobs:
     needs: [validate, tests]
     if: github.ref == 'refs/heads/production'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     concurrency:
       group: jenkins-production-deploy
       cancel-in-progress: false
@@ -69,9 +70,21 @@ jobs:
             echo "::error::JENKINS_USER and JENKINS_API_TOKEN repository secrets are required."
             exit 1
           fi
-          code=$(curl --proto =https -sS -o /dev/null -w '%{http_code}' -X POST \
-            -u "$JENKINS_USER:$JENKINS_API_TOKEN" \
-            "$JENKINS_URL/job/$JENKINS_JOB/build?cause=GitHub+Actions+production+${GITHUB_SHA::12}")
+          # GitHub sometimes cannot reach Jenkins for a few minutes. Only a request that never got
+          # there is sent again (6 name, 7 refused, 28 connect time-out), so none starts two builds.
+          for try in 1 2 3 4 5 6 7 8 9 10; do
+            result=0
+            code=$(curl --proto =https --connect-timeout 20 -sS -o /dev/null -w '%{http_code}' -X POST \
+              -u "$JENKINS_USER:$JENKINS_API_TOKEN" \
+              "$JENKINS_URL/job/$JENKINS_JOB/build?cause=GitHub+Actions+production+${GITHUB_SHA::12}") || result=$?
+            case "$result" in 6|7|28) ;; *) break ;; esac
+            echo "Jenkins could not be reached (try $try of 10)."
+            [ "$try" = 10 ] || sleep 30
+          done
+          if [ "$result" != 0 ]; then
+            echo "::error::No answer from Jenkins (curl $result). If the live version stays the same, run this job again."
+            exit 1
+          fi
           if [ "$code" != "201" ]; then
             echo "::error::Jenkins refused the production build request (HTTP $code)."
             exit 1
