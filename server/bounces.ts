@@ -1,4 +1,5 @@
 import { audit, now, type DB } from './database';
+import { BOUNCE_RECENT_META_KEY } from './mailbox-schema';
 import { readSendingPolicy, type SendingPolicy } from './sending-policy';
 import { notifyLead } from './workspace';
 import type { MailboxBouncePublic } from '../shared/mailbox';
@@ -156,9 +157,55 @@ export function mailboxBounceRate(
 }
 
 /**
- * Evaluates a mailbox's bounce rate and automatically pauses it if it exceeds the workspace's
- * threshold over its rolling window with at least the minimum sample. Idempotent: calling again
- * on an already-paused mailbox does not rewrite `paused_at` or write another audit row.
+ * How many of a mailbox's most recent emails bounced, counted from its last Resume. It follows the
+ * emails, not the reports: a late report about an email no longer among the most recent ones does
+ * not count. Each person counts once, and an address refused at send time counts as sent, as in
+ * `mailboxBounceRate`. Bounces from before this rule went live are left out.
+ */
+export function recentBounces(
+  db: DB,
+  mailboxId: number,
+  policy: Pick<SendingPolicy, 'bounce_recent_window'>,
+  healthResetAt: string,
+): { sent: number; bounced: number } {
+  const parsedReset = healthResetAt ? Date.parse(healthResetAt) : NaN;
+  const resetMs = Number.isFinite(parsedReset) ? parsedReset : 0;
+  const liveFrom =
+    (db.prepare('SELECT value FROM meta WHERE key=?').pluck().get(BOUNCE_RECENT_META_KEY) as
+      | string
+      | undefined) || '';
+  const resetIso = new Date(resetMs).toISOString();
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS sent, COUNT(DISTINCT CASE WHEN EXISTS (
+          SELECT 1 FROM email_bounces b
+          WHERE b.recipient=recent.recipient AND b.mailbox_id=? AND b.created_at>=?
+        ) THEN recent.recipient END) AS bounced
+       FROM (
+         SELECT d.recipient FROM email_deliveries d
+         WHERE d.mailbox_id=? AND d.started_at>=? AND (
+           d.status IN ('SENT','UNKNOWN') OR (d.status='BLOCKED' AND EXISTS (
+             SELECT 1 FROM email_bounces b
+             WHERE b.recipient=d.recipient AND b.mailbox_id=d.mailbox_id AND b.source='SMTP'
+           ))
+         )
+         ORDER BY d.started_at DESC, d.id DESC LIMIT ?
+       ) recent`,
+    )
+    .get(
+      mailboxId,
+      liveFrom > resetIso ? liveFrom : resetIso,
+      mailboxId,
+      resetMs,
+      policy.bounce_recent_window,
+    ) as { sent: number; bounced: number };
+}
+
+/**
+ * Pauses a mailbox when either bounce rule is met: its rate over the rolling window is above the
+ * workspace's threshold with at least the minimum sample, or too many of its most recent emails
+ * bounced, however few it has sent. Idempotent: calling again on an already-paused mailbox does
+ * not rewrite `paused_at` or write another audit row.
  */
 export function evaluateMailboxHealth(
   db: DB,
@@ -182,24 +229,35 @@ export function evaluateMailboxHealth(
 
   const policy = readSendingPolicy(db);
   const stats = mailboxBounceRate(db, mailboxId, nowMs, policy, row.health_reset_at);
-  if (!stats.enough_sample || stats.sent <= 0) return { paused: false };
-
+  let reason: 'BOUNCE_RATE' | 'BOUNCE_RECENT';
+  let detail: string;
   // Strictly above bounce_pause_percent (exact scaled integer comparison to avoid float drift).
-  if (stats.bounced * 10_000 <= Math.round(policy.bounce_pause_percent * 100) * stats.sent) {
-    return { paused: false };
+  if (
+    stats.enough_sample &&
+    stats.sent > 0 &&
+    stats.bounced * 10_000 > Math.round(policy.bounce_pause_percent * 100) * stats.sent
+  ) {
+    const pct = ((stats.bounced / stats.sent) * 100).toFixed(1);
+    const bounceWord = stats.bounced === 1 ? 'bounce' : 'bounces';
+    const dayWord = policy.bounce_window_days === 1 ? 'day' : 'days';
+    reason = 'BOUNCE_RATE';
+    detail = `${stats.bounced} ${bounceWord} in ${stats.sent} emails (${pct}%) over the last ${policy.bounce_window_days} ${dayWord}`;
+  } else {
+    const recent = recentBounces(db, mailboxId, policy, row.health_reset_at);
+    if (recent.bounced < policy.bounce_recent_limit) return { paused: false };
+    reason = 'BOUNCE_RECENT';
+    detail =
+      recent.sent === 1
+        ? 'The last email bounced'
+        : `${recent.bounced} of the last ${recent.sent} emails bounced`;
   }
-
-  const pct = ((stats.bounced / stats.sent) * 100).toFixed(1);
-  const bounceWord = stats.bounced === 1 ? 'bounce' : 'bounces';
-  const dayWord = policy.bounce_window_days === 1 ? 'day' : 'days';
-  const detail = `${stats.bounced} ${bounceWord} in ${stats.sent} emails (${pct}%) over the last ${policy.bounce_window_days} ${dayWord}`;
   const when = new Date(nowMs).toISOString();
   const updated = db
     .prepare(
-      `UPDATE mailboxes SET paused_at=?, pause_reason='BOUNCE_RATE', pause_detail=?
+      `UPDATE mailboxes SET paused_at=?, pause_reason=?, pause_detail=?
        WHERE id=? AND paused_at IS NULL`,
     )
-    .run(when, detail, mailboxId);
+    .run(when, reason, detail, mailboxId);
   if (updated.changes > 0) {
     audit(
       db,
