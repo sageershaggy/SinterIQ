@@ -615,10 +615,12 @@ test('an extra agy that is not surely signed in gets no work', async (t) => {
 test('an extra agy that fails leaves agy its second try and its own reason', async (t) => {
   const f = await setup(t, { extra: 1 });
   await f.ask();
+  f.log.length = 0;
   const held = gate();
   f.agy.hold = held.wait;
   const first = f.ask();
-  await until(() => f.agy.active, 'agy to run');
+  // Not only its place: a run that has started no longer sees the failure set below.
+  await until(() => f.log.includes('agy'), 'agy to run');
   f.extra.refuse = 'quota_exhausted';
   f.agy.fail = 'agy_failed';
   f.log.length = 0;
