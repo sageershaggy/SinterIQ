@@ -42,6 +42,7 @@ const worker: Worker = {
   can_sign_in: true,
   can_delete: true,
   usage: { fiveHour: null, weekly: null },
+  weekly_pace: null,
 };
 const view: View = {
   all_paused: false,

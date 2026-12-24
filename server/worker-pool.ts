@@ -1,7 +1,7 @@
 import type { JobToken } from './ai-dispatch';
 import type { DB } from './database';
 import {
-  bridgeSlots, claudeCapacity, learnBridgeSlots, learnClaudeContainer,
+  bridgeSlots, claudeCapacity, learnBridgeSlots, learnClaudeContainer, weeklySeen,
 } from './bridge-slots';
 import {
   bridgeByKey, claudeBridge, claudeContainers, extraBridges, ownComputer, type BridgeRoute,
@@ -9,6 +9,7 @@ import {
 import {
   allowedSlots, fallbackOrder, workerControl, workerName, workerPaused,
 } from './worker-controls';
+import { forgetWeekly } from './weekly-keep';
 
 /*
  * Who does daily AI work: agy and any extra agy workers, and when they are full or fail, the workers
@@ -108,6 +109,8 @@ export const worked = (db: DB, key: string) => void poolOf(db).rest.delete(key);
 export function startAfresh(db: DB, key: string) {
   worked(db, key);
   poolOf(db).looks.delete(key);
+  weeklySeen.delete(key);
+  forgetWeekly(db, key);
 }
 
 /** Asks the workers how much they can take. A recent answer is used again. */

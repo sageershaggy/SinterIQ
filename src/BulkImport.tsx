@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { View, Worker } from '../shared/ai-workers';
+import { defaultKeepWeekly, weeklyOutlook } from '../shared/weekly-keep';
 import {
   bulkPreview,
   bulkConfig,
@@ -42,7 +43,7 @@ type Command =
 
 export function bulkDraft(project_id: number, saved?: Saved): Draft {
   if (saved) {
-    const { name, criteria, total, split, workers, schedule, dna, afterwards } = saved;
+    const { name, criteria, total, split, workers, keep_weekly, schedule, dna, afterwards } = saved;
     return {
       saved,
       config: {
@@ -52,6 +53,7 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
         total,
         split,
         workers,
+        keep_weekly,
         schedule,
         dna,
         afterwards,
@@ -74,6 +76,7 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
       total: LIBRARY_DEFAULT_TARGET,
       split: 'even',
       workers: null,
+      keep_weekly: { percent: defaultKeepWeekly },
       schedule: { kind: 'now', stop_time: null },
       dna: { from_score: defaultDnaScore },
       afterwards: 'unassigned',
@@ -657,7 +660,8 @@ function workerState(worker: Worker, view: View) {
 }
 
 function Workers({ config, patch, view }: Step & { view?: View }) {
-  const { workers } = config;
+  const { workers, keep_weekly: keep } = config;
+  const percent = keep?.percent ?? NaN;
   return (
     <>
       <h4>Workers</h4>
@@ -742,6 +746,52 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
                 {w.key} is no longer there. Clear this choice.
               </label>
             ))}
+        </>
+      )}
+      <div className="bulk-fields">
+        <ActionWithTip id="bulk.keep_weekly">
+          <label className="bulk-choice">
+            <input
+              type="checkbox"
+              checked={!!keep}
+              onChange={() => patch({ keep_weekly: keep ? null : { percent: defaultKeepWeekly } })}
+            />
+            Keep part of each worker’s weekly limit
+          </label>
+        </ActionWithTip>
+        {keep && (
+          <ActionWithTip id="bulk.keep_percent">
+            <label>
+              Percent to keep (1 to 90)
+              <input
+                type="number"
+                required
+                min={1}
+                max={90}
+                value={Number.isNaN(keep.percent) ? '' : keep.percent}
+                onChange={(e) => patch({ keep_weekly: { percent: e.target.valueAsNumber } })}
+              />
+            </label>
+          </ActionWithTip>
+        )}
+      </div>
+      {keep && (
+        <>
+          <p>
+            A worker stops here when only this much is left and it would run out before its weekly
+            reset. Daily work can still use it.
+          </p>
+          {percent >= 1 && percent <= 90 && view && (
+            <ul>
+              {view.workers
+                .filter((w) => (workers ? workers.some((one) => one.key === w.key) : w.key === 'agy'))
+                .map((w) => (
+                  <li key={w.id}>
+                    {w.name}: {weeklyOutlook(w, percent, Date.now())}
+                  </li>
+                ))}
+            </ul>
+          )}
         </>
       )}
     </>
@@ -1157,6 +1207,9 @@ function workspaceClock(zone: string) {
   return (at: number) => formatter.format(at + offset);
 }
 
+const workerLabel = (key: string) =>
+  key.startsWith('agy') ? key.replace('-', ' ') : label(key.replace('-', ' '));
+
 type Controls = {
   busy: boolean;
   change: (command: Command) => void;
@@ -1273,6 +1326,12 @@ function RunRow({
         </p>
       )}
       {run.reason && <p role="status">{run.reason}</p>}
+      {!!run.kept_back?.length && (
+        <p>
+          Keeping part of the weekly limit:{' '}
+          {run.kept_back.map((w) => workerLabel(w.key) + ' (back about ' + stamp(w.until) + ')').join(', ')}
+        </p>
+      )}
       {ended && (
         <details>
           <summary>
@@ -1324,7 +1383,13 @@ export function ImportLists({
   const running = (item: Saved) =>
     runs.some((r) => r.import_id === item.id && r.finished_at === null);
   const row = (run: BulkRun) => (
-    <RunRow key={run.id} run={run} project={project(run.project_id)} stamp={stamp} {...controls} />
+    <RunRow
+      key={run.id}
+      run={run}
+      project={project(run.project_id)}
+      stamp={stamp}
+      {...controls}
+    />
   );
   return (
     <>

@@ -15,6 +15,7 @@ import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { saveProjectAi } from '../server/project-ai';
 import { claudeWorkerFile } from '../server/funding';
 import { setWorkerControl } from '../server/worker-controls';
+import { weeklySeen } from '../server/bridge-slots';
 
 const path = '/api/bulk-imports';
 const input: BulkCreateRequest = {
@@ -92,6 +93,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
   const calls: string[] = [];
   const dnaCalls: string[] = [];
   let dnaBroken = false;
+  let called: (() => void) | undefined;
   const f = await fixture(t, {
     clock: () => at,
     workerPollMs: 10,
@@ -112,6 +114,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
       }
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       calls.push(contextOf(config)?.jobToken?.engine ?? 'none');
+      called?.();
       const scripted = script.shift();
       if (scripted) throw scripted;
       if (failure) throw failure;
@@ -229,6 +232,15 @@ async function setup(t: TestContext, solo = false, partner = false) {
       dnaBroken = v;
     },
     peak: () => peak,
+    onCall: (next: typeof called) => {
+      called = next;
+    },
+    edit: async (id: number, data: Partial<BulkCreateRequest>, revision = 1) =>
+      admin
+        .put(path + '/' + id)
+        .set(auth)
+        .send({ ...input, request_id: crypto.randomUUID(), revision, ...data })
+        .expect(200),
     fail: (error?: AiUnavailable) => {
       failure = error;
     },
@@ -1052,4 +1064,85 @@ test('DNA checks left at the stop time wait for the next run, and a training edi
   f.db.exec('UPDATE projects SET revision=revision+1 WHERE id=1');
   await f.qualificationJobs.drain(1);
   assert.equal(dnaLeads(f.db).length, 2);
+});
+
+const reading = (at: number, used: number, resets: number) =>
+  ({ used, resetsAt: new Date(resets).toISOString(), observedAt: new Date(at).toISOString() });
+const hour = 3_600_000;
+const now = Date.parse(date);
+const seen = (t: TestContext, key: string, used: number, observed = now) => {
+  t.after(() => weeklySeen.delete(key));
+  weeklySeen.set(key, reading(observed, used, now + 90 * hour));
+};
+const files = (n: number) => Array.from({ length: n }, (_, i) => line(i + 1));
+
+test('an import leaves a held worker alone and the other one does every company', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 85);
+  f.file('one', files(6));
+  await f.run(await f.save({
+    total: 6, workers: [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }], keep_weekly: { percent: 20 },
+  }));
+  await f.tick(5);
+  await f.qualificationJobs.drain(1);
+  const [open] = await f.history();
+  assert.deepEqual(open.kept_back?.map((w) => w.key), ['agy']);
+  assert.deepEqual(new Set(f.calls), new Set(['codex']));
+  assert.equal(f.calls.length, 6);
+  await f.tick();
+  const [run] = await f.history();
+  assert.deepEqual([run.status, run.checked, run.failed], ['finished', 6, 0]);
+});
+
+test('without the option the same worker is used, also by an import saved before it', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 99);
+  f.file('one', files(2));
+  const id = await f.save({ total: 2, workers: [{ key: 'agy', limit: 1 }] });
+  assert.equal((await f.admin.get(path)).body[0].keep_weekly, null);
+  await f.run(id);
+  f.db.exec("UPDATE bulk_import_runs SET config=json_remove(config,'$.keep_weekly')");
+  await f.tick(5);
+  await f.qualificationJobs.drain(1);
+  assert.deepEqual(f.calls, ['agy', 'agy']);
+});
+
+test('when all are held the run waits, says why, and goes on after an edit or a new week', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 85);
+  f.file('one', files(3));
+  const id = await f.save({ total: 3, workers: null, keep_weekly: { percent: 20 } });
+  await f.run(id);
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  await f.tick();
+  const [waiting] = await f.history();
+  assert.match(waiting.reason!, /keeping the last 20% of its week/);
+  assert.deepEqual([waiting.status, waiting.failed, waiting.checked], ['checking', 0, 0]);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.db.prepare('SELECT DISTINCT attempts FROM qualification_job_items').pluck().all(), [0]);
+  // An old reading lets one company through, and what it reports counts again.
+  f.advance(3 * hour);
+  f.onCall(() => seen(t, 'agy', 86, now + 3 * hour));
+  await f.qualificationJobs.drain(1);
+  assert.equal(f.calls.length, 1);
+  f.onCall(undefined);
+  // A Manager lowers the percent while the run is open.
+  await f.edit(id, { keep_weekly: { percent: 5 } });
+  await f.qualificationJobs.drain(1);
+  assert.equal(f.calls.length, 3);
+  await f.tick();
+  const [run] = await f.history();
+  assert.deepEqual([run.status, run.checked, run.failed, run.kept_back], ['finished', 3, 0, undefined]);
+});
+
+test('an edit gives an open run its workers and weekly setting, and nothing else', async (t) => {
+  const f = await setup(t);
+  f.file('one', files(1));
+  const id = await f.save({ total: 1 });
+  await f.run(id);
+  await f.edit(id, { total: 9, workers: [{ key: 'codex', limit: 1 }], keep_weekly: { percent: 30 } });
+  const config = JSON.parse(f.db.prepare('SELECT config FROM bulk_import_runs').pluck().get() as string);
+  assert.deepEqual([config.total, config.workers, config.keep_weekly],
+    [1, [{ key: 'codex', limit: 1 }], { percent: 30 }]);
 });

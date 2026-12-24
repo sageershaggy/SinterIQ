@@ -100,6 +100,7 @@ const worker: Worker = {
   can_sign_in: false,
   can_delete: false,
   usage: { fiveHour: null, weekly: null },
+  weekly_pace: null,
 };
 const view: View = {
   workers: [worker],
@@ -697,4 +698,38 @@ test('a non-stop import says whether it is still repeating', () => {
   assert.match(list(null), /Non-stop, one run after another/);
   assert.match(list(9999), /Non-stop, now stopped/);
   assert.match(list(9999, 99999), /Non-stop, next run /);
+});
+
+test('the weekly limit is kept at 20% in a new import, off in an older one, and shown on the run', () => {
+  assert.deepEqual(bulkDraft(3).config.keep_weekly, { percent: 20 });
+  assert.equal(bulkDraft(3, { ...saved, keep_weekly: null }).config.keep_weekly, null);
+  const later = new Date(Date.now() + 80 * 3_600_000).toISOString();
+  const usage = {
+    fiveHour: null,
+    weekly: { used: 89, resetsAt: later, observedAt: new Date().toISOString() },
+  };
+  const low = { ...view, workers: [{ ...worker, usage, weekly_pace: 1 }] };
+  const on = form({ ...config, workers: null, keep_weekly: { percent: 20 } }, low);
+  assert.match(on, /Percent to keep/);
+  assert.match(on, /Worker one: 11% of its week left\. It would pause now\./);
+  assert.doesNotMatch(form({ ...config, keep_weekly: null }, low), /Percent to keep|of its week left/);
+  const html = render(
+    h(ImportLists, {
+      board: {
+        runs: [{ ...run, kept_back: [{ key: 'claude-2', until: 3_600_000 }] }],
+        saved: [],
+        next_cursor: null,
+      },
+      more: noop,
+      projects: [project],
+      zone: 'UTC',
+      ready: true,
+      editing: false,
+      edit: noop,
+      busy: false,
+      confirm: noop,
+      change: noop,
+    }),
+  );
+  assert.match(html, /Claude 2 \(back about 1 Jan 1970, 01:00\)/);
 });

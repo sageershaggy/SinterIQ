@@ -57,6 +57,8 @@ export interface Worker {
   can_sign_in: boolean;
   can_delete: boolean;
   usage: WorkerUsage;
+  /** Percent of the weekly limit used in an hour. Null: not known yet. */
+  weekly_pace: number | null;
 }
 
 /** agy is the main worker, and the owner's computer only joins bulk imports. */
