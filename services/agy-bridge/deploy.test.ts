@@ -32,15 +32,16 @@ docker() {
     info) ;;
     ps)
       if [ "$2" = -aq ]; then return 0; fi
+      if [ "$extra" = yes ]; then printf '%s\n' 'imt-codex-2|codex'; fi
       printf '%s\n' 'imt-agy|agy' 'imt-codex|codex' 'imt-production-app|app' 'imt-sandbox-app|app' \
         'budai-app|app' 'db|postgres' 'imt-other-app|app' ;;
     network)
       if [ "$3" != --format ]; then return 0; fi
       case "$4" in
         *Containers*)
-          case "$5" in imt-codex-*) echo imt-codex ;; imt-agy-*) echo imt-agy ;; esac
+          case "$5" in imt-codex-2-prod) echo imt-codex-2 ;; imt-codex-*) echo imt-codex ;; imt-agy-*) echo imt-agy ;; esac
           case "$5" in *-prod) echo imt-production-app ;; *-sb) echo imt-sandbox-app ;; esac
-          if [ "$broken:$5" = yes:imt-codex-sb ]; then echo db; fi ;;
+          if [ "$broken:$5" = yes:imt-codex-sb ] || [ "$broken:$5" = yes:imt-codex-2-prod ]; then echo db; fi ;;
         *Gateway*) echo 10.0.0.1 ;;
         *) return 1 ;;
       esac ;;
@@ -51,7 +52,7 @@ docker() {
         *NetworkMode*) echo bridge ;;
         *ReadonlyRootfs*) if [ "$broken:$4" = yes:imt-codex ]; then echo false; else echo true; fi ;;
         *Mounts*)
-          case "$4" in imt-codex) echo volume:imt-codex-home:/home/codex ;; imt-agy) echo volume:imt-agy-home:/home/agy ;; esac
+          case "$4" in imt-codex) echo volume:imt-codex-home:/home/codex ;; imt-agy) echo volume:imt-agy-home:/home/agy ;; imt-codex-2) echo volume:imt-codex-2-home:/home/codex ;; esac
           echo "volume:$4-logs:/var/lib/imt-logs"
           echo tmpfs::/tmp
           if [ "$broken:$4" = yes:imt-codex ]; then echo bind::/data; fi ;;
@@ -60,8 +61,9 @@ docker() {
         *Gateway*) echo 10.0.0.1 ;;
         *Networks*)
           case "$4" in
+            imt-codex-2) echo imt-codex-2-prod ;;
             imt-codex|imt-agy) printf '%s\n' "$4-prod" "$4-sb" ;;
-            imt-production-app) printf '%s\n' imt-agy-prod imt-codex-prod ;;
+            imt-production-app) printf '%s\n' imt-agy-prod imt-codex-prod imt-codex-2-prod ;;
             imt-sandbox-app) printf '%s\n' imt-agy-sb imt-codex-sb ;;
             *) echo separate ;;
           esac
@@ -74,7 +76,7 @@ docker() {
       if [ "$2" = -u ]; then
         if [ "$broken:$4" = yes:imt-codex ]; then echo 1; else echo 0; fi
       elif [ "$2" = -i ]; then
-        if [ "$3" = -u ]; then [ "imt-$4" = "$5" ] || return 1; shift 2; fi
+        if [ "$3" = -u ]; then case "$5" in "imt-$4"|"imt-$4-2") ;; *) return 1 ;; esac; shift 2; fi
         while IFS= read -r spec; do echo "$3 $spec"; done
       else return 1; fi ;;
     *) return 1 ;;
@@ -87,9 +89,9 @@ test(
   checkout,
   async () => {
     const script = await readFile('deploy/agy/check-isolation.sh', 'utf8');
-    const verify = (broken: string) =>
+    const verify = (broken: string, extra = 'no') =>
       spawnSync('sh', ['-s', '--', '--budai-app', 'budai-app', '--db', 'db'], {
-        input: 'broken=' + broken + '\n' + dockerFixture + script,
+        input: 'broken=' + broken + '\nextra=' + extra + '\n' + dockerFixture + script,
         encoding: 'utf8',
       });
     const valid = verify('no');
@@ -113,6 +115,15 @@ test(
     }
     assert(valid.stdout.includes('imt-sandbox-app forbid_dns:imt-production-app'));
     assert(valid.stdout.includes('imt-production-app forbid_dns:imt-sandbox-app'));
+    assert(!valid.stdout.includes('imt-codex-2'));
+    // A worker added on the AI workers page is found and checked by itself. The sandbox may not reach it.
+    const added = verify('no', 'yes');
+    assert.equal(added.status, 0, added.stderr);
+    for (const target of ['budai-app', 'db', 'imt-other-app', 'imt-sandbox-app'])
+      assert(added.stdout.includes(`imt-codex-2 forbid_dns:${target}`), target);
+    assert(added.stdout.includes('imt-production-app allow_http401:imt-production-app->imt-codex-2|imt-codex-2|8790|/health'));
+    assert(!added.stdout.includes('imt-sandbox-app->imt-codex-2'));
+    assert(verify('yes', 'yes').stderr.includes('imt-codex-2-prod unexpected members'));
     const invalid = verify('yes');
     assert.equal(invalid.status, 1);
     for (const violation of [
@@ -185,4 +196,13 @@ test('classic builder includes only the three agy deployment inputs', checkout, 
     '!deploy/agy/imt-worker.md',
     '!deploy/agy/locked.json',
   ]);
+});
+
+test('the production app joins the network of every worker the manager can add', checkout, async () => {
+  const compose = await readFile('docker-compose.production.yml', 'utf8');
+  const joined = compose.match(/^    networks: \[(imt-production_net.+)\]/m)![1].split(', ');
+  for (const key of ['agy-2', 'agy-3', 'codex-2', 'codex-3']) {
+    assert(joined.includes(`imt-${key}-prod`), key);
+    assert.match(compose, new RegExp(`^  imt-${key}-prod:\\r?\\n    name: imt-${key}-prod\\r?\\n    external: true`, 'm'));
+  }
 });

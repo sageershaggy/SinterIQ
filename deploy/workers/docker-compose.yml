@@ -1,4 +1,4 @@
-# Creates and removes IMT's Claude workers from the "AI workers" page. See deploy/workers/README.md.
+# Creates and removes IMT's added workers from the "AI workers" page. See deploy/workers/README.md.
 name: imt-workers
 services:
   imt-workers:
@@ -18,6 +18,9 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       WORKER_MANAGER_TOKEN: ${WORKER_MANAGER_TOKEN:?Set the token}
+      # For added Codex workers. Use the same values as deploy/codex.
+      CODEX_MODEL: ${CODEX_MODEL:-}
+      CODEX_TASK_MODELS: ${CODEX_TASK_MODELS:-}
     # The socket is as powerful as root on the server. Only this small program gets it, and only the
     # app can reach it, over a network with no way out.
     volumes: ["/var/run/docker.sock:/var/run/docker.sock"]

@@ -93,9 +93,9 @@ services:
     ports:
       # Bound to localhost ONLY — the host nginx proxies the public domain here.
       - "127.0.0.1:${APP_PORT:-8112}:3000"
-    # imt-agy-prod, imt-codex-prod, imt-claude-prod, imt-workers-prod and imt-video-prod are external and must exist on the host before this compose file is deployed
+    # imt-agy-prod, imt-codex-prod, imt-claude-prod, imt-workers-prod, imt-video-prod and the four for added workers (imt-agy-2-prod, imt-agy-3-prod, imt-codex-2-prod, imt-codex-3-prod) are external and must exist on the host before this compose file is deployed
     # (see deploy/agy/DEPLOY.md, deploy/claude/README.md, deploy/workers/README.md and deploy/video/README.md).
-    networks: [imt-production_net, imt-agy-prod, imt-codex-prod, imt-claude-prod, imt-workers-prod, imt-video-prod]
+    networks: [imt-production_net, imt-agy-prod, imt-codex-prod, imt-claude-prod, imt-workers-prod, imt-video-prod, imt-agy-2-prod, imt-agy-3-prod, imt-codex-2-prod, imt-codex-3-prod]
     logging: *default-logging
     restart: unless-stopped
 
@@ -119,6 +119,19 @@ networks:
     external: true
   imt-video-prod:
     name: imt-video-prod
+    external: true
+  # One each for the workers added on the AI workers page (see deploy/workers/README.md).
+  imt-agy-2-prod:
+    name: imt-agy-2-prod
+    external: true
+  imt-agy-3-prod:
+    name: imt-agy-3-prod
+    external: true
+  imt-codex-2-prod:
+    name: imt-codex-2-prod
+    external: true
+  imt-codex-3-prod:
+    name: imt-codex-3-prod
     external: true
 
 volumes:

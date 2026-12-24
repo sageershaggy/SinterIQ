@@ -20,6 +20,9 @@
 #        found = FAIL.
 #      - Inspection errors fail closed (no error suppression). An empty port-binding list is
 #        reported as a pass only when the inspection itself succeeded.
+#      - Every running worker added on the AI workers page (imt-agy-2, imt-codex-2 and so on) is
+#        found by itself and held to the same rules, and shares a network with the production
+#        app only.
 #   4. Allowed bridge connectivity works (app -> each bridge /health returns HTTP 401
 #      without a token).
 #
@@ -1014,8 +1017,10 @@ probe_forbidden_targets() {
     # An unattached production app is also forbidden during the sandbox rollout.
     allowed_prod=""
     if [ "$prod_attached_to_bridge" -eq 1 ]; then allowed_prod="$PROD_CTR"; fi
+    allowed_sb=""
+    if [ -n "$SB_NET" ]; then allowed_sb="$SB_CTR"; fi
     running_others=$(printf '%s\n' "$ps_raw" \
-      | awk -F'|' -v b="$BRIDGE_CTR" -v p="$allowed_prod" -v s="$SB_CTR" '$1 != b && $1 != p && $1 != s { print $0 }')
+      | awk -F'|' -v b="$BRIDGE_CTR" -v p="$allowed_prod" -v s="$allowed_sb" '$1 != b && $1 != p && $1 != s { print $0 }')
   fi
 
   explicit_budai_expected=$(count_nonempty_lines "$EXPLICIT_BUDAI_APPS")
@@ -1257,7 +1262,9 @@ check_bridge() {
   BRIDGE_CTR="$1"
   bridge_user="$2"
   PROD_NET="$3"
+  # Empty for a worker added on the AI workers page: the sandbox may not reach it.
   SB_NET="$4"
+  volume_prefix="${5:-imt-$bridge_user}"
 
   bridge_gateways=""
   if ! bridge_gateways=$(container_gateways "$BRIDGE_CTR"); then
@@ -1293,8 +1300,8 @@ check_bridge() {
   if ! raw_mounts=$(docker inspect --format '{{range .Mounts}}{{.Type}}:{{.Name}}:{{.Destination}}{{println}}{{end}}{{range $path,$opts := .HostConfig.Tmpfs}}tmpfs::{{$path}}{{println}}{{end}}' "$BRIDGE_CTR"); then
     fail "failed to inspect mounts of $BRIDGE_CTR"
   else
-    home_mount="volume:imt-$bridge_user-home:/home/$bridge_user"
-    log_mount="volume:imt-$bridge_user-logs:/var/lib/imt-logs"
+    home_mount="volume:$volume_prefix-home:/home/$bridge_user"
+    log_mount="volume:$volume_prefix-logs:/var/lib/imt-logs"
     expected=$(printf '%s\n%s\n' "$home_mount" "$log_mount" | sort -u)
     mounts=$(printf '%s\n' "$raw_mounts" | sed '/^$/d' | sort -u)
     if [ "$mounts" = "$expected" ] || [ "$mounts" = "$(printf '%s\n%s\n' "$expected" 'tmpfs::/tmp' | sort -u)" ]; then
@@ -1307,13 +1314,13 @@ check_bridge() {
   if ! ip_fwd=$(docker exec -u "$bridge_user" "$BRIDGE_CTR" env -i PATH=/usr/local/bin:/usr/bin:/bin cat /proc/sys/net/ipv4/ip_forward); then
     fail "failed to inspect net.ipv4.ip_forward inside $BRIDGE_CTR"
   elif [ "$ip_fwd" = "0" ]; then
-    pass "$BRIDGE_CTR has net.ipv4.ip_forward=0 (cannot route between $SB_NET and $PROD_NET)"
+    pass "$BRIDGE_CTR has net.ipv4.ip_forward=0 (cannot route between ${SB_NET:-other networks} and $PROD_NET)"
   else
     fail "$BRIDGE_CTR ip_forward is '$ip_fwd' (expected 0)"
   fi
 
   bridge_nets=""
-  expected_bridge_nets=$(printf '%s\n%s\n' "$PROD_NET" "$SB_NET" | sort -u)
+  expected_bridge_nets=$(printf '%s\n%s\n' "$PROD_NET" "$SB_NET" | sed '/^$/d' | sort -u)
   if ! bridge_nets=$(container_networks "$BRIDGE_CTR"); then
     fail "failed to inspect networks of $BRIDGE_CTR"
   elif [ "$bridge_nets" = "$expected_bridge_nets" ]; then
@@ -1323,7 +1330,9 @@ check_bridge() {
   fi
 
   expected_sb_members=$(printf '%s\n%s\n' "$BRIDGE_CTR" "$SB_CTR" | sort -u)
-  if ! sb_members=$(network_members_all "$SB_NET"); then
+  if [ -z "$SB_NET" ]; then
+    :
+  elif ! sb_members=$(network_members_all "$SB_NET"); then
     fail "failed to inspect members of network $SB_NET"
   elif [ "$sb_members" = "$expected_sb_members" ]; then
     pass "$SB_NET members are strictly: $(printf '%s\n' "$sb_members" | join_lines)"
@@ -1344,7 +1353,9 @@ check_bridge() {
     fail "$PROD_NET unexpected members (phase=$PHASE): got [$(printf '%s\n' "$prod_members" | join_lines)]"
   fi
 
-  sb_specs=$(append_var_line "$sb_specs" "allow_http401:${SB_CTR}->${BRIDGE_CTR}|${BRIDGE_CTR}|${BRIDGE_PORT}|/health")
+  if [ -n "$SB_NET" ]; then
+    sb_specs=$(append_var_line "$sb_specs" "allow_http401:${SB_CTR}->${BRIDGE_CTR}|${BRIDGE_CTR}|${BRIDGE_PORT}|/health")
+  fi
   if [ "$PHASE" = "production" ] || [ "$prod_attached_to_bridge" -eq 1 ]; then
     prod_specs=$(append_var_line "$prod_specs" "allow_http401:${PROD_CTR}->${BRIDGE_CTR}|${BRIDGE_CTR}|${BRIDGE_PORT}|/health")
   fi
@@ -1353,6 +1364,15 @@ check_bridge() {
 
 check_bridge "$AGY_CTR" agy "$AGY_PROD_NET" "$AGY_SB_NET"
 check_bridge "$CODEX_CTR" codex "$CODEX_PROD_NET" "$CODEX_SB_NET"
+# Workers added on the AI workers page (deploy/workers) have a network each, shared only with the app.
+if ! added_workers=$(docker ps --format '{{.Names}}|{{.Image}}'); then
+  fail "failed to list running containers via docker ps"
+  added_workers=""
+fi
+for added in $(printf '%s\n' "$added_workers" | sed -n 's/^\(imt-\(agy\|codex\)-[23]\)|.*/\1/p'); do
+  added_kind="${added#imt-}"
+  check_bridge "$added" "${added_kind%-*}" "$added-prod" "" "$added"
+done
 run_probes "$SB_CTR" "" "$sb_specs"
 run_probes "$PROD_CTR" "" "$prod_specs"
 
