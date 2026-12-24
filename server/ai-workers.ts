@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { View, Worker } from '../shared/ai-workers';
+import type { UsageWindow, View, Worker, WorkerUsage } from '../shared/ai-workers';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { learnClaudeSlots, maxBridgeSlots, maxContainerSlots } from './bridge-slots';
 import { audit, type DB } from './database';
@@ -59,6 +59,36 @@ const health = async (route: BridgeRoute | null) => {
 };
 const whole = (value: unknown, least: number, most: number, otherwise: number) =>
   Number.isInteger(value) ? Math.min(Math.max(Number(value), least), most) : otherwise;
+
+const month = 31 * 86_400_000;
+function usageWindow(value: unknown): UsageWindow | null {
+  const { used, resetsAt, observedAt } = (value ?? {}) as Record<string, unknown>;
+  const now = Date.now();
+  const near = (at: unknown) => {
+    const time = typeof at === 'string' && at.length <= 64 ? Date.parse(at) : NaN;
+    return Math.abs(time - now) <= month ? time : null;
+  };
+  const resets = near(resetsAt), observed = near(observedAt);
+  if (typeof used !== 'number' || !Number.isFinite(used) || resets === null || observed === null) return null;
+  return {
+    used: Math.min(100, Math.max(0, used)),
+    resetsAt: new Date(resets).toISOString(), observedAt: new Date(Math.min(observed, now)).toISOString(),
+  };
+}
+/** What a worker says about its limits. Anything unusable counts as not reported. */
+function usageOf(value: unknown): WorkerUsage {
+  const { fiveHour, weekly } = (value ?? {}) as Record<string, unknown>;
+  return { fiveHour: usageWindow(fiveHour), weekly: usageWindow(weekly) };
+}
+/** agy reports what is left. This page shows what is used. */
+function agyUsage(value: unknown) {
+  const { fiveHour, weekly, observedAt } = (value ?? {}) as Record<string, unknown>;
+  const [five, week] = [fiveHour, weekly].map((window) => {
+    const { remaining, resetsAt } = (window ?? {}) as Record<string, unknown>;
+    return { used: typeof remaining === 'number' ? (1 - remaining) * 100 : null, resetsAt, observedAt };
+  });
+  return { fiveHour: five, weekly: week };
+}
 
 /** The file is replaced in one step: a running job reads it at any moment. */
 function saveContainers(change: (list: { url?: unknown }[]) => object[]) {
@@ -118,7 +148,8 @@ export function installAiWorkers(
     const today = new Map((db.prepare('SELECT worker,done,failed FROM ai_worker_days WHERE day=?')
       .all(workerDay(db)) as { worker: string; done: number; failed: number }[]).map((row) => [row.worker, row]));
     const describe = (
-      key: string, name: string, kind: Worker['kind'], max: number, problem: Worker['state'] | null, ends: unknown = null,
+      key: string, name: string, kind: Worker['kind'], max: number, problem: Worker['state'] | null,
+      usage: unknown, ends: unknown = null,
     ): Worker => {
       const paused = workerPaused(key), running = active[key] ?? 0;
       const state: Worker['state'] = workerControl(key).removing ? 'removing'
@@ -130,24 +161,26 @@ export function installAiWorkers(
         sign_in_ends: typeof ends === 'string' ? ends : null,
         can_sign_in: kind === 'container' && problem !== 'offline' && !workerControl(key).removing,
         can_delete: kind === 'container' && managed && numberOf(key) > 0 && !workerControl(key).removing,
+        usage: usageOf(usage),
       };
     };
     const bridge = async (key: 'agy' | 'codex', name: string, route: BridgeRoute | null) => {
       if (!route) return [];
       const now = await health(route);
-      return [describe(key, name, key, whole(now?.slots, 1, maxBridgeSlots, 1), now ? null : 'offline')];
+      return [describe(key, name, key, whole(now?.slots, 1, maxBridgeSlots, 1), now ? null : 'offline',
+        key === 'agy' ? agyUsage(now?.quota) : now?.usage)];
     };
     const claude = claudeContainers().map(async ({ key, route }) => {
       const now = await health(route), name = workerName(key);
       const problem = !now ? 'offline' : now.auth !== 'signed_in' ? 'signed_out' : now.limited ? 'limited' : null;
       return describe(name, 'Claude ' + name.replace('claude-', ''), 'container',
-        whole(now?.max ?? (now?.slots || null), 1, maxContainerSlots, 8), problem, now?.sign_in_ends);
+        whole(now?.max ?? (now?.slots || null), 1, maxContainerSlots, 8), problem, now?.usage, now?.sign_in_ends);
     });
     const computer = claudeBridge();
     const found = await Promise.all([
       ...claude.map(async (one) => [await one]),
-      Promise.resolve([describe(ownComputer, 'Claude on the owner’s computer', 'computer',
-        computer?.workers ?? maxClaudeWorkers, !computer ? 'offline' : resting(ownComputer) ? 'limited' : null)]),
+      health(computer).then((now) => [describe(ownComputer, 'Claude on the owner’s computer', 'computer',
+        computer?.workers ?? maxClaudeWorkers, !computer ? 'offline' : resting(ownComputer) ? 'limited' : null, now?.usage)]),
       bridge('agy', 'agy', agyBridge()),
       bridge('codex', 'Codex', codexBridge()),
     ]);

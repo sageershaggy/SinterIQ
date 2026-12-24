@@ -281,6 +281,12 @@ test('the relay passes one leased job to the computer, checks its token and clea
   assert.equal(job.lease, undefined);
   child.stdin.write(JSON.stringify({ id: job.id, data: { a: '\u2029' }, usage: { input: 1 }, model: 'claude-x' }) + '\n');
   assert.deepEqual(await (await reply).json(), { data: { a: '\u2029' }, usage: { input: 1 }, model: 'claude-x' });
+  const health = async () => (await fetch(bridge.origin + '/health', { headers: { Authorization: 'Bearer ' + bridge.token } })).json();
+  assert.deepEqual(await health(), { healthy: true, usage: null }, 'tokens of an answer are not limits');
+  const usage = { fiveHour: null, weekly: { used: 12, resetsAt: '2030-01-01T00:00:00.000Z', observedAt: '2029-12-30T00:00:00.000Z' } };
+  child.stdin.write(JSON.stringify({ usage }) + '\n');
+  for (let i = 0; i < 100 && !(await health()).usage; i++) await pause(20);
+  assert.deepEqual((await health()).usage, usage);
   child.stdin.end();
   await new Promise((resolve) => child.once('exit', resolve));
   assert.equal(fs.existsSync(worker.file), false);

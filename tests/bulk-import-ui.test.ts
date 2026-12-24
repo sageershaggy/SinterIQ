@@ -99,6 +99,7 @@ const worker: Worker = {
   sign_in_ends: null,
   can_sign_in: false,
   can_delete: false,
+  usage: { fiveHour: null, weekly: null },
 };
 const view: View = {
   workers: [worker],

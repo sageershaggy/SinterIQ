@@ -94,6 +94,55 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
   return { data, usage: counts };
 }
 
+type Window = { used: number; resetsAt: string; observedAt: string };
+/** Percent used of each ChatGPT limit, for the AI workers page. Never used to admit work. */
+export type CodexUsage = { fiveHour: Window | null; weekly: Window | null };
+
+export const rateLimitArgs = ['app-server'];
+export const rateLimitRequest =
+  [
+    { id: 1, method: 'initialize', params: { clientInfo: { name: 'imt', version: '1' } } },
+    { method: 'initialized' },
+    { id: 2, method: 'account/rateLimits/read' },
+  ]
+    .map((message) => JSON.stringify(message))
+    .join('\n') + '\n';
+
+function rateLimitReply(output: string) {
+  // The last piece may still be arriving.
+  for (const line of output.split('\n').slice(0, -1)) {
+    try {
+      const message = JSON.parse(line);
+      if (message?.id === 2) return message;
+    } catch {
+      // Not a protocol message.
+    }
+  }
+}
+export const rateLimitsAnswered = (output: string) => !!rateLimitReply(output);
+
+/** The reply also names the account and its credits. Only the two windows leave this function. */
+export function parseRateLimits(output: string, now = Date.now()): CodexUsage {
+  const limits = rateLimitReply(output)?.result?.rateLimits;
+  if (!limits || typeof limits !== 'object') throw Error('Missing Codex limits');
+  const usage: CodexUsage = { fiveHour: null, weekly: null };
+  for (const window of [limits.primary, limits.secondary]) {
+    const { usedPercent, windowDurationMins: minutes, resetsAt } = window ?? {};
+    // Either may come first, and a length may be rounded down by a minute.
+    const key =
+      Math.abs(minutes - 300) <= 5 ? 'fiveHour' : Math.abs(minutes - 10_080) <= 5 ? 'weekly' : null;
+    if (!key || !Number.isFinite(usedPercent) || usedPercent < 0) continue;
+    // Later than any real date: 1 January 2100.
+    if (!(resetsAt > 0 && resetsAt < 4_102_444_800)) continue;
+    usage[key] = {
+      used: Math.min(100, usedPercent),
+      resetsAt: new Date(resetsAt * 1000).toISOString(),
+      observedAt: new Date(now).toISOString(),
+    };
+  }
+  return usage;
+}
+
 export async function runCodex(
   args: string[],
   cwd: string,
@@ -103,6 +152,7 @@ export async function runCodex(
   metrics?: CliMetrics,
 ): Promise<string> {
   const login = args[0] === 'login';
+  const limits = args[0] === rateLimitArgs[0];
   // Login status can be written to stderr. Only stdout is JSONL for exec.
   const { code, output } = await runCli(
     '/usr/local/bin/codex',
@@ -114,7 +164,9 @@ export async function runCodex(
     stdin,
     login,
     metrics,
+    limits ? rateLimitsAnswered : undefined,
   );
+  if (limits) return output;
   return codexOutput(login, code, output);
 }
 

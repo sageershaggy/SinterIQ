@@ -5,7 +5,14 @@ import { test, type TestContext } from 'node:test';
 import request from 'supertest';
 import { cleanCodexHome } from './cleanup.ts';
 import { runCli } from './cli.ts';
-import { codexOptions, codexOutput, parseCodexOutput } from './codex.ts';
+import {
+  codexOptions,
+  codexOutput,
+  parseCodexOutput,
+  parseRateLimits,
+  rateLimitRequest,
+  rateLimitsAnswered,
+} from './codex.ts';
 import { buildInput } from './input.ts';
 import { createBridge } from './server.ts';
 
@@ -45,6 +52,7 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
     login: 'Logged in using ChatGPT\n',
     exit: 0,
     run: async (_dir: string, _stdin?: string) => success('answer'),
+    limits: async (_ms: number, _stdin?: string): Promise<string> => '',
   };
   const server = createBridge(
     {
@@ -56,6 +64,7 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
         calls.push(args);
         if (args[0] === 'login') return fake.login;
         if (args[0] === 'usage') return '{}';
+        if (args[0] === 'app-server') return fake.limits(ms, stdin);
         assert.equal(ms, 180_000);
         assert(signal && !signal.aborted);
         return codexOutput(false, fake.exit, await fake.run(dir, stdin));
@@ -350,4 +359,122 @@ test('invalid CODEX_TASK_MODELS refuses to start and an empty CODEX_MODEL means 
       /CODEX_TASK_MODELS/,
     );
   assert.doesNotThrow(() => createBridge(deps, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: '' }));
+});
+
+const reset = 1_900_000_000;
+const limitsReply = (rateLimits: unknown) =>
+  '{"id":1,"result":{}}\n{"method":"configWarning"}\n' +
+  JSON.stringify({ id: 2, result: { accountId: 'private-account', credits: 5, rateLimits } }) +
+  '\n';
+const weekWindow = { usedPercent: 91, windowDurationMins: 10_080, resetsAt: reset };
+
+test('Codex limits are told apart by their length and carry nothing else', () => {
+  const now = Date.parse('2030-01-01T00:00:00Z');
+  const seen = { observedAt: '2030-01-01T00:00:00.000Z', resetsAt: new Date(reset * 1000).toISOString() };
+  const five = { usedPercent: 140, windowDurationMins: 299, resetsAt: reset };
+  assert.deepEqual(parseRateLimits(limitsReply({ primary: weekWindow, secondary: null }), now), {
+    fiveHour: null,
+    weekly: { used: 91, ...seen },
+  });
+  assert.deepEqual(parseRateLimits(limitsReply({ primary: five, secondary: weekWindow }), now), {
+    fiveHour: { used: 100, ...seen },
+    weekly: { used: 91, ...seen },
+  });
+  for (const bad of [
+    { ...weekWindow, usedPercent: '91' },
+    { ...weekWindow, usedPercent: -1 },
+    { ...weekWindow, resetsAt: 1e300 },
+    { ...weekWindow, resetsAt: null },
+    { ...weekWindow, windowDurationMins: 60 },
+    7,
+  ])
+    assert.deepEqual(parseRateLimits(limitsReply({ primary: bad }), now), {
+      fiveHour: null,
+      weekly: null,
+    });
+  for (const output of ['', 'x', '{"id":2,"error":{"message":"no"}}\n', '{"id":2}\n'])
+    assert.throws(() => parseRateLimits(output, now));
+});
+
+test('health shows Codex limits, read at most every two minutes and after the answer', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const b = await setup(t);
+  const reads = () => b.calls.filter((c) => c[0] === 'app-server').length;
+  let answered = false;
+  b.fake.limits = async (ms, stdin) => {
+    assert(ms <= 10_000);
+    assert.equal(stdin, rateLimitRequest);
+    assert(answered, 'the answer never waits for the reading');
+    return limitsReply({ primary: weekWindow, secondary: null });
+  };
+  const work = async () => {
+    answered = false;
+    const { lease } = (await b.lease().expect(200)).body;
+    b.fake.run = async () => {
+      answered = true;
+      return success('answer');
+    };
+    const { body } = await b.run(lease).expect(200);
+    assert.equal(body.quota, null);
+    while ((await b.health()).body.busy);
+  };
+  await work();
+  const { body } = await b.health();
+  assert.equal(body.quota, null);
+  assert.deepEqual([body.usage.weekly.used, body.usage.fiveHour], [91, null]);
+  assert.doesNotMatch(JSON.stringify(body), /private-account|credits/);
+  await work();
+  assert.equal(reads(), 1);
+  t.mock.timers.tick(120_000);
+  await work();
+  assert.equal(reads(), 2);
+  const { usage } = (await b.health()).body;
+  assert.equal(Date.parse(usage.weekly.observedAt) - Date.parse(body.usage.weekly.observedAt), 120_000);
+
+  // A failed reading keeps the last one, stops nothing and is not tried again soon.
+  t.mock.timers.tick(120_000);
+  b.fake.limits = async () => {
+    throw Error('no answer');
+  };
+  await work();
+  assert.equal(reads(), 3);
+  assert.deepEqual((await b.health()).body.usage, usage);
+  assert.equal((await b.health()).body.healthy, true);
+  t.mock.timers.tick(120_000);
+  await work();
+  assert.equal(reads(), 3);
+
+  // Signed out: the reading may belong to another account.
+  b.fake.login = 'Not logged in';
+  await b.run((await b.lease()).body.lease);
+  while ((await b.health()).body.busy);
+  assert.equal((await b.health()).body.usage, null);
+});
+
+test('used-up Codex limits do not refuse work by themselves', async (t) => {
+  const b = await setup(t);
+  b.fake.limits = async () => limitsReply({ primary: { ...weekWindow, usedPercent: 100 } });
+  for (let i = 0; i < 2; i++) {
+    await b.run((await b.lease().expect(200)).body.lease).expect(200);
+    while ((await b.health()).body.busy);
+  }
+  assert.equal((await b.health()).body.usage.weekly.used, 100);
+});
+
+test('the CLI is kept open until the limits arrive, then ends', async (t) => {
+  const dir = await folder(t);
+  // Like codex app-server, it leaves without answering when its input closes early.
+  const stub = `process.stdin.once('end', () => process.exit());
+    process.stdin.once('data', () => setTimeout(() => console.log('{"id":2,"result":{}}'), 100));`;
+  const started = Date.now();
+  const run = (script: string, ms: number) =>
+    runCli(process.execPath, { env: codexOptions.env }, ['-e', script], dir, ms, undefined,
+      rateLimitRequest, false, undefined, rateLimitsAnswered);
+  const { output } = await run(stub, 10_000);
+  assert.equal(output.trim(), '{"id":2,"result":{}}');
+  assert(Date.now() - started < 9000);
+  // One that answers but stays is ended at the deadline and its answer is kept.
+  const stays = `setInterval(() => {}, 1000); console.log('{"id":2,"result":{}}')`;
+  assert.equal((await run(stays, 1500)).output.trim(), '{"id":2,"result":{}}');
+  await assert.rejects(run('setInterval(() => {}, 1000)', 500));
 });

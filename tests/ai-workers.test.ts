@@ -8,7 +8,8 @@ import path from 'node:path';
 import request from 'supertest';
 import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { workerManagerFile } from '../server/ai-workers';
-import { claudeContainers, claudeContainersFile, containerUrl } from '../server/funding';
+import type { WorkerUsage } from '../shared/ai-workers';
+import { claudeContainers, claudeContainersFile, claudeWorkerFile, containerUrl } from '../server/funding';
 import { setWorkerControl } from '../server/worker-controls';
 import { saveProjectAi } from '../server/project-ai';
 import { fixture } from './unavailable-fixture';
@@ -53,11 +54,13 @@ const judgement = {
 };
 type View = { all_paused: boolean; waiting: number; can_add: boolean; add_note: string; added?: string;
   workers: { key: string; id: string; paused: boolean; state: string; active: number; limit: number; max: number; done_today: number;
-    can_delete: boolean; sign_in_ends: string | null }[] };
+    can_delete: boolean; sign_in_ends: string | null; usage: WorkerUsage }[] };
 const one = (body: View, key: string) => body.workers.find((worker) => worker.key === key)!;
 
 /** An app whose bulk checks wait until they are let through. */
-async function setup(t: TestContext, count: number, codex: boolean | 'same' = true) {
+async function setup(
+  t: TestContext, count: number, codex: boolean | 'same' = true, health: { agy?: object; codex?: object } = {},
+) {
   const open = setInterval(() => {}, 1000);
   t.after(() => clearInterval(open));
   const held: { key: string; release: () => void; refuse: () => void }[] = [];
@@ -72,11 +75,11 @@ async function setup(t: TestContext, count: number, codex: boolean | 'same' = tr
     },
   });
   const uid = f.db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get();
-  const agy = await server(t, () => [200, { slots: 3 }]);
+  const agy = await server(t, () => [200, { slots: 3, ...health.agy }]);
   const env = {
     IMT_FUNDING_MODE: 'strict', IMT_INHOUSE_PROJECTS: uid, IMT_AGY_PROJECTS: uid,
     AGY_BRIDGE_URL: agy, AGY_BRIDGE_TOKEN: 'a'.repeat(64),
-    ...(codex && { CODEX_BRIDGE_URL: codex === 'same' ? agy : await server(t, () => [200, { slots: 1 }]), CODEX_BRIDGE_TOKEN: 'b'.repeat(64) }),
+    ...(codex && { CODEX_BRIDGE_URL: codex === 'same' ? agy : await server(t, () => [200, { slots: 1, ...health.codex }]), CODEX_BRIDGE_TOKEN: 'b'.repeat(64) }),
   };
   Object.assign(process.env, env);
   t.after(() => { for (const key of Object.keys(env)) delete process.env[key]; });
@@ -300,6 +303,48 @@ test('a claim that could not be given back is taken again', async (t) => {
   void f.drain().then(() => { done = true; });
   await until(() => { for (const check of f.held.splice(0)) check.release(); return done; }, 'the job');
   assert.deepEqual(f.status(), { status: 'DONE', done: 2, failed: 0 });
+});
+
+test('each worker shows its own limits as percent used, checked before they reach the browser', async (t) => {
+  const data = dataDir(t);
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const observedAt = at(-1), resetsAt = at(3), nextWeek = at(100);
+  let usage: unknown;
+  const claude = await server(t, () => [200, { auth: 'signed_in', slots: 2, max: 2, usage }]);
+  data.containers(claude);
+  const computer = await server(t, () => [200, { healthy: true, usage: { weekly: { used: 8, resetsAt: nextWeek, observedAt } } }]);
+  const connect = (url: string) => fs.writeFileSync(path.join(process.env.INNOVISTA_DATA_DIR!, claudeWorkerFile),
+    JSON.stringify({ port: Number(new URL(url).port), token: '3'.repeat(64), workers: 1 }));
+  connect(computer);
+  const f = await setup(t, 0, true, {
+    agy: { quota: { weekly: { remaining: 0.75, resetsAt: nextWeek }, fiveHour: { remaining: 0, resetsAt }, observedAt } },
+    codex: { quota: null, usage: { fiveHour: null, weekly: { used: 91, resetsAt: nextWeek, observedAt, accountId: 'private' } } },
+  });
+  const key = 'local-' + new URL(claude).port;
+  const read = async (name: string) => one((await f.api('get').expect(200)).body, name).usage;
+  assert.deepEqual(await read('agy'), {
+    fiveHour: { used: 100, resetsAt, observedAt }, weekly: { used: 25, resetsAt: nextWeek, observedAt } });
+  assert.deepEqual(await read('codex'), { fiveHour: null, weekly: { used: 91, resetsAt: nextWeek, observedAt } });
+  assert.deepEqual(await read('computer'), { fiveHour: null, weekly: { used: 8, resetsAt: nextWeek, observedAt } });
+
+  const none = { fiveHour: null, weekly: null };
+  assert.deepEqual(await read(key), none, 'an older container reports nothing');
+  const good = { used: 40, resetsAt, observedAt };
+  for (const bad of [5, 'x', [], { fiveHour: 7, weekly: 'x' }, ...[
+    { used: '40' }, { used: null }, { resetsAt: 'soon' }, { resetsAt: 5 }, { resetsAt: '9999-01-01T00:00:00Z' },
+    { observedAt: undefined }, { observedAt: '1970-01-01T00:00:00Z' },
+  ].map((wrong) => ({ fiveHour: { ...good, ...wrong } }))]) {
+    usage = bad;
+    assert.deepEqual(await read(key), none, JSON.stringify(bad));
+  }
+  usage = { fiveHour: { ...good, used: 250 }, weekly: { ...good, used: -3, observedAt: at(2) } };
+  const kept = await read(key);
+  assert.deepEqual([kept.fiveHour?.used, kept.weekly?.used], [100, 0]);
+  assert.ok(Date.parse(kept.weekly!.observedAt) <= Date.now(), 'a fast clock cannot make a reading from the future');
+  // A relay from before this feature has no such page.
+  connect(await server(t, () => [404, { error: 'not_found' }]));
+  assert.deepEqual(await read('computer'), none);
+  assert.equal(one((await f.api('get').expect(200)).body, 'computer').state, 'ready');
 });
 
 test('unusable entries in the container list never hide a worker', (t) => {

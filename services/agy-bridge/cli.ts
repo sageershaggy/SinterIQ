@@ -43,6 +43,8 @@ export function runCli(
   stdin?: string,
   captureStderr = false,
   metrics?: CliMetrics,
+  /** For a CLI that serves until its input closes: true once the output holds what was asked. */
+  answered?: (output: string) => boolean,
 ): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
@@ -60,13 +62,21 @@ export function runCli(
     }
     const abort = () => kill(Error('Client closed'));
     signal?.addEventListener('abort', abort, { once: true });
-    const timeout = setTimeout(() => kill(new CliTimeout()), timeoutMs);
     let output = '';
+    let complete = false;
+    const timeout = setTimeout(() => {
+      if (complete) killGroup(child, childOptions);
+      else kill(new CliTimeout());
+    }, timeoutMs);
     function collect(chunk: string) {
       if (failure) return;
       if (metrics) metrics.first_output_ms ??= Date.now() - Date.parse(metrics.started_at);
       output += chunk;
       if (output.length > 16 * 1024 * 1024) kill(Error('Response too large'));
+      if (!complete && answered?.(output)) {
+        complete = true;
+        child.stdin?.end();
+      }
     }
     child.stdout!.setEncoding('utf8').on('data', collect);
     child.stderr?.setEncoding('utf8').on('data', collect);
@@ -75,7 +85,8 @@ export function runCli(
       child.stdin.on('error', (error: NodeJS.ErrnoException) => {
         if (error.code !== 'EPIPE') kill(error);
       });
-      child.stdin.end(stdin);
+      if (answered) child.stdin.write(stdin!);
+      else child.stdin.end(stdin);
     }
     child.once('error', (error) => {
       failure = error;

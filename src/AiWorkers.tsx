@@ -3,6 +3,7 @@ import {
   changedLimit,
   signInLink,
   signInWarning,
+  usageLines,
   type View,
   type Worker,
 } from '../shared/ai-workers';
@@ -180,6 +181,50 @@ function SignInEnd({ ends }: { ends: string | null }) {
   );
 }
 
+function WorkerUsage({ worker }: { worker: Worker }) {
+  // The countdown moves on by itself. New readings come with the page's own refresh.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(timer);
+  }, []);
+  const lines = usageLines(worker.usage, now);
+  if (!lines.length)
+    return (
+      <p>
+        {worker.state === 'offline'
+          ? 'Usage cannot be read while this worker is offline.'
+          : worker.state === 'signed_out'
+            ? 'Usage cannot be read until someone signs in.'
+            : 'No usage reading yet.' +
+              (worker.kind === 'container' || worker.kind === 'computer'
+                ? ' It appears after the next company this worker checks.'
+                : ' IMT asks again by itself.')}
+      </p>
+    );
+  return (
+    <div className="worker-usage">
+      {lines.map(({ name, used, note }) => (
+        <div key={name}>
+          <div className="worker-row">
+            <span>{name}</span>
+            {used !== null && <b>{used}% used</b>}
+          </div>
+          {used !== null && (
+            <progress
+              className={used >= 80 ? 'high' : undefined}
+              aria-label={worker.name + ', ' + name + ' used'}
+              max={100}
+              value={used}
+            />
+          )}
+          <p>{note}</p>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 type Controls = {
   busy: boolean;
   change: ReturnType<typeof workerRequests>['change'];
@@ -224,6 +269,7 @@ function WorkerCard({
           </dd>
         </div>
       </dl>
+      <WorkerUsage worker={worker} />
       {!removing && (
         <div className="worker-row worker-controls">
           <form
