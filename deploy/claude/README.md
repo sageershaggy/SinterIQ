@@ -19,6 +19,12 @@ Each runs `JOB_SLOTS` companies at once (8 by default, 12 at most).
 kept in the container's own volume, so it survives restarts and rebuilds. A running bulk job starts
 using the account within about a minute.
 
+## Usage
+
+`GET /health` also gives `usage`: percent used and renewal time of the 5-hour and weekly limits, as
+Claude last printed them beside an answer. No question is asked for it, so it is empty after a restart
+or a new sign-in until the next company is checked. IMT shows it on the AI workers page.
+
 ## Pause or remove
 
 `docker stop imt-claude-1` pauses one. Its companies go to the other helpers. Remove the data file

@@ -1148,6 +1148,7 @@ export const pageHelp = {
     what: 'IMT shows how many companies are waiting and how many each worker is checking. Pausing only affects bulk checks. Checks in progress finish first.',
     how: [
       'Compare the number waiting with the number being checked. The counts refresh every five seconds.',
+      'See how much of its 5-hour and weekly limits each worker has used and when they renew. A worker shows only the limits it reports.',
       'Pause or resume one worker, or use Pause all and Resume all for the whole team.',
       'Change Companies at a time and select Save to set how many companies one worker can check together.',
       'To add a Claude worker, open its sign-in link, approve access and paste the code back into IMT.',

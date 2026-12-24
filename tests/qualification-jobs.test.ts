@@ -57,6 +57,7 @@ function model() {
     calls: [] as string[],
     research: 0,
     partial: false,
+    names: undefined as { contact_name: string; contact_role: string } | undefined,
     onResearch: undefined as (() => Promise<unknown>) | undefined,
     inputs: [] as unknown[],
     active: 0,
@@ -126,9 +127,9 @@ function model() {
           gaps: [],
           next_steps: ['Confirm the pump applications.'],
           outreach: {
-            contact_name: '',
-            contact_role: '',
-            contact_source_ids: [],
+            contact_name: ai.names?.contact_name ?? '',
+            contact_role: ai.names?.contact_role ?? '',
+            contact_source_ids: ai.names ? ['E2'] : [],
             why_qualified: bearing ? '' : 'Builds pumps in house.',
             call_script: bearing ? '' : 'Ask which pump lines use third-party bearings.',
           },
@@ -169,6 +170,7 @@ async function fixture(options: { provider?: boolean; poolDeadlineMs?: number } 
       content:
         (url.includes('bearings') ? 'The company manufactures bearings. ' : '') +
         'The company designs and manufactures industrial pumps with its own engineering team. ' +
+        (url.includes('harbourpumps') ? 'Write to info@harbourpumps.co.uk or call us. ' : '') +
         url,
       truncated: false,
       links: [],
@@ -2231,4 +2233,36 @@ test('a quick decision made under the old floor no longer reads as likely qualif
   assert.ok(lead.id);
   assert.equal(verdict(60), 'UNSURE');
   assert.equal(verdict(70), 'LIKELY_QUALIFIED');
+});
+
+test("a check never puts the name it found on another person's email", async (t) => {
+  const f = await fixture();
+  t.after(() => f.dispose());
+  const p = await f.project();
+  const lead = await f.lead(p, 'Harbour Pumps');
+  f.db.prepare("UPDATE leads SET website='https://harbourpumps.co.uk',website_key='harbourpumps.co.uk' WHERE id=?").run(lead.id);
+  const set = f.db.prepare('UPDATE leads SET contact_name=?,contact_role=?,contact_email=? WHERE id=?');
+  const read = () => f.db.prepare('SELECT contact_name,contact_role,contact_email,company_email FROM leads WHERE id=?').get(lead.id);
+  const people = () => f.db.prepare('SELECT name,role,email,source_kind FROM lead_contacts WHERE lead_id=? ORDER BY id').all(lead.id);
+  f.ai.names = { contact_name: 'Nadia Brandt', contact_role: 'CEO' };
+
+  set.run('Tomas Lind', 'Inspection Engineer', 'tomas@harbourpumps.co.uk', lead.id);
+  await f.qualify(p, lead);
+  assert.deepEqual(read(), {
+    contact_name: 'Tomas Lind', contact_role: 'Inspection Engineer',
+    contact_email: 'tomas@harbourpumps.co.uk', company_email: 'info@harbourpumps.co.uk',
+  });
+  assert.deepEqual(people(), [{ name: 'Nadia Brandt', role: 'CEO', email: '', source_kind: 'website' }]);
+
+  // Checked again: still one entry. The same person gets the newer role.
+  await f.qualify(p, lead);
+  assert.equal(people().length, 1);
+  set.run('Nadia Brandt', 'Manager', 'nadia@harbourpumps.co.uk', lead.id);
+  await f.qualify(p, lead);
+  assert.equal((read() as Lead).contact_role, 'CEO');
+
+  // With no address or phone on the record, the name found is the main contact, as before.
+  set.run('', '', '', lead.id);
+  await f.qualify(p, lead);
+  assert.equal((read() as Lead).contact_name, 'Nadia Brandt');
 });

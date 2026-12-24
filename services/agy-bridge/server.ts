@@ -28,7 +28,11 @@ import {
   codexPrompt,
   codexSecrets,
   parseCodexOutput,
+  parseRateLimits,
+  rateLimitArgs,
+  rateLimitRequest,
   runCodex,
+  type CodexUsage,
 } from './codex.ts';
 import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input } from './input.ts';
 import { Queue, type Caller } from './queue.ts';
@@ -167,6 +171,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     quota: codex ? null : (deps.initial?.quota ?? null),
   };
   let quotaBlockedUntil = 0;
+  let codexUsage: CodexUsage | null = null;
+  let nextUsage = 0;
   let healthy = true;
   const requests: Record<string, { health: number; lease: number; run: number }> = {};
   let refreshFailed = false;
@@ -310,6 +316,11 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       } catch {
         status.auth = 'signed_out';
       }
+      if (status.auth === 'signed_out') {
+        // The next sign-in may be another account.
+        codexUsage = null;
+        nextUsage = 0;
+      }
       await clean();
       return;
     }
@@ -325,6 +336,26 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     status.auth = auth;
     refreshFailed = !quota;
     if (quota || auth === 'signed_out') status.quota = quota;
+    await clean();
+  }
+
+  /**
+   * Reads the ChatGPT limits for the AI workers page. It asks no model and never decides whether
+   * work is admitted. Runs under a slot, after the answer went out, for 10 seconds at most.
+   */
+  async function readCodexUsage() {
+    if (!codex || !healthy || status.auth !== 'signed_in' || Date.now() < nextUsage) return;
+    // After a failure it waits longer, so a broken reading costs the jobs next to nothing.
+    nextUsage = Date.now() + 10 * 60_000;
+    try {
+      const output = await withHome(() =>
+        spawn(rateLimitArgs, deps.jobs, 10_000, undefined, rateLimitRequest),
+      );
+      codexUsage = parseRateLimits(output);
+      nextUsage = Date.now() + 2 * 60_000;
+    } catch {
+      // The page shows how old the last reading is.
+    }
     await clean();
   }
 
@@ -440,6 +471,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (req.method === 'GET' && req.url === '/health') {
       return send(200, {
         ...status,
+        ...(codex && { usage: status.auth === 'signed_in' ? codexUsage : null }),
         busy: queue.busy,
         slots,
         active: queue.active,
@@ -595,6 +627,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       send(200, { ...safe, ms, quota: status.quota });
       // Keep the slot through the probes so the next lease sees the latest quota.
       await refresh();
+      await readCodexUsage();
     } catch {
       sendError('agy_failed');
     } finally {
@@ -607,6 +640,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     queue.active++;
     try {
       await refresh(true);
+      await readCodexUsage();
     } finally {
       releaseSlot();
     }

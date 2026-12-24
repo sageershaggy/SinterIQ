@@ -21,6 +21,8 @@ const status: Record<string, number> = {
 const leases = new Map<string, NodeJS.Timeout>();
 const waiting = new Map<string, ServerResponse>();
 let heard = Date.now();
+/** The limits of the computer's account, for the AI workers page. The app checks the values. */
+let usage: unknown = null;
 
 const send = (res: ServerResponse, code: number, body: unknown) => {
   if (res.writableEnded) return;
@@ -32,6 +34,7 @@ const authorized = (value = '') => {
 };
 const server = createServer((req, res) => {
   if (!authorized(req.headers.authorization)) return send(res, 401, { error: 'unauthorized' });
+  if (req.method === 'GET' && req.url === '/health') return send(res, 200, { healthy: true, usage });
   if (req.method !== 'POST' || !['/imt/lease', '/imt/run'].includes(req.url ?? ''))
     return send(res, 404, { error: 'not_found' });
   const chunks: Buffer[] = [];
@@ -73,7 +76,10 @@ const server = createServer((req, res) => {
 
 onLines(process.stdin, (answer) => {
   heard = Date.now();
-  if (typeof answer.id !== 'string') return;
+  if (typeof answer.id !== 'string') {
+    if (answer.usage) ({ usage } = answer);
+    return;
+  }
   const res = waiting.get(answer.id);
   if (!res) return;
   waiting.delete(answer.id);

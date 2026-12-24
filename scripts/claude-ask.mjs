@@ -17,8 +17,32 @@ export const running = new Map();
 export const totals = { ok: 0, failed: 0, input: 0, output: 0, ms: 0 };
 let quotaUntil = 0;
 export const limited = () => Date.now() < quotaUntil;
+
+/*
+ * How much of its limits the account has used, as Claude last printed it beside an answer. Only
+ * shown on the AI workers page: it never decides whether a question is asked.
+ */
+let account = 0;
+let usage = { fiveHour: null, weekly: null };
+export const readUsage = () => (usage.fiveHour || usage.weekly ? usage : null);
+/** Answers that the earlier account is still giving do not count for the next one. */
+export const clearUsage = () => { account++; usage = { fiveHour: null, weekly: null }; };
 /** Another account signed in: the old one's limit does not apply to it. */
-export const clearLimit = () => { quotaUntil = 0; };
+export const clearLimit = () => { quotaUntil = 0; clearUsage(); };
+
+/** Claude may print only one of the two. The other keeps its last reading. */
+function rememberUsage(info) {
+  for (const [name, key] of [['five_hour', 'fiveHour'], ['seven_day', 'weekly']]) {
+    const { utilization, resetsAt } = info?.unifiedWindows?.[name] ?? {};
+    // Later than any real date: 1 January 2100.
+    if (!Number.isFinite(utilization) || utilization < 0 || !(resetsAt > 0 && resetsAt < 4_102_444_800)) continue;
+    usage = { ...usage, [key]: {
+      used: Math.min(100, utilization * 100),
+      resetsAt: new Date(resetsAt * 1000).toISOString(),
+      observedAt: new Date().toISOString(),
+    } };
+  }
+}
 export const log = (...parts) => console.log(new Date().toISOString().slice(11, 19), ...parts);
 // The CLI never sees the token that opens the container.
 const { CLAUDE_BRIDGE_TOKEN: _token, ...env } = process.env;
@@ -48,13 +72,29 @@ export function ask(job, model) {
     writeFileSync(system, job.system);
     const started = Date.now();
     const child = spawn('claude', [
-      '-p', '--model', model, '--system-prompt-file', system, '--output-format', 'json', '--tools', '',
+      '-p', '--model', model, '--system-prompt-file', system, '--output-format', 'stream-json', '--verbose', '--tools', '',
       '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands',
     ], { cwd: empty, env, windowsHide: true });
     running.set(job.id, child);
-    let out = '', timedOut = false;
+    let rest = '', reply, timedOut = false;
+    const asked = account;
+    // One JSON object per line. The last result is the answer.
+    const read = (line) => {
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (event?.type === 'result') reply = event;
+      else if (event?.type === 'rate_limit_event' && asked === account) rememberUsage(event.rate_limit_info);
+    };
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, 180_000);
-    child.stdout.setEncoding('utf8').on('data', (chunk) => (out += chunk));
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      const lines = (rest + chunk).split('\n');
+      rest = lines.pop();
+      lines.forEach(read);
+    });
     child.stderr.resume();
     child.stdin.on('error', () => {});
     child.stdin.end(prompt);
@@ -64,8 +104,9 @@ export function ask(job, model) {
       running.delete(job.id);
       rmSync(system, { force: true });
       if (timedOut) return resolve({ error: 'timeout' });
+      read(rest);
       try {
-        const reply = JSON.parse(out), text = String(reply.result ?? '');
+        const text = String(reply.result ?? '');
         if (reply.is_error) {
           if (/limit|quota|429/i.test(text)) {
             quotaUntil = Date.now() + 10 * 60_000;
