@@ -7,6 +7,8 @@ interface MergeFieldInfo {
   label: string;
   from: string;
   worded?: true;
+  /** Holds an internal note or phrase that rarely fits a sentence without rewriting. */
+  rewrite?: true;
 }
 export const mergeFieldInfo: Record<string, MergeFieldInfo> = {
   greeting: {
@@ -31,46 +33,55 @@ export const mergeFieldInfo: Record<string, MergeFieldInfo> = {
     label: 'Latest signal, such as a job post',
     from: 'The newest accepted signal for this company',
     worded: true,
+    rewrite: true,
   },
   signal_source: {
     label: 'Where the signal was found',
     from: 'The newest accepted signal for this company',
     worded: true,
+    rewrite: true,
   },
   signal_date: {
     label: 'Date of the signal',
     from: 'The newest accepted signal for this company',
     worded: true,
+    rewrite: true,
   },
   signal_quote: {
     label: 'Words quoted from the signal',
     from: 'The newest accepted signal for this company',
     worded: true,
+    rewrite: true,
   },
   why_qualified: {
     label: 'Why this company is a good fit',
     from: 'The latest AI qualification. It was written for your team, so read it before sending',
     worded: true,
+    rewrite: true,
   },
   best_service: {
     label: 'The service that fits best',
     from: 'The latest AI qualification',
     worded: true,
+    rewrite: true,
   },
   service_reason: {
     label: 'Why that service fits them',
     from: 'The latest AI qualification. It was written for your team, so read it before sending',
     worded: true,
+    rewrite: true,
   },
   opportunity: {
     label: 'What we could improve for them',
     from: 'The latest AI qualification. It was written for your team, so read it before sending',
     worded: true,
+    rewrite: true,
   },
   site_health_issue: {
     label: 'First problem found on their home page',
     from: 'IMT’s check of their home page during AI qualification. Open their website to confirm it',
     worded: true,
+    rewrite: true,
   },
   meeting_line: {
     label: 'How we can meet, by their country',
@@ -83,6 +94,8 @@ export const dnaField = (key: string) => 'dna_' + key.toLowerCase();
 export const isDnaField = (field: string) => /^dna_[a-z0-9_]{1,36}$/.test(field);
 export const isWorded = (field: string) =>
   isDnaField(field) || mergeFieldInfo[field]?.worded === true;
+export const mustRewrite = (field: string) =>
+  isDnaField(field) || mergeFieldInfo[field]?.rewrite === true;
 /** What a field is and where its value comes from. `questions` names this project's DNA fields. */
 export const describeField = (
   field: string,
@@ -93,5 +106,6 @@ export const describeField = (
         label: 'DNA: ' + (questions[field] ?? field.slice(4).replace(/_/g, ' ')),
         from: 'The latest DNA check. It was written for your team, so AI rewords it before you send',
         worded: true,
+        rewrite: true,
       }
     : mergeFieldInfo[field];

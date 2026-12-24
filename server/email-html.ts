@@ -18,7 +18,10 @@ import {
   type MergeContext,
 } from './email-blocks';
 import type { OutgoingFile } from './outreach';
-import { unfilledPlaceholdersInNodes } from '../shared/first-email-guards';
+import {
+  defaultSubjectMaxLength,
+  unfilledPlaceholdersInNodes,
+} from '../shared/first-email-guards';
 
 export { unfilledPlaceholdersInNodes };
 
@@ -183,7 +186,12 @@ export function renderHtmlEmail(
 }
 
 /** Pre-send advice for a rich-text email; unresolved merge fields also block delivery. */
-export function checkHtml(rendered: RenderedHtmlEmail, subject: string) {
+export function checkHtml(
+  rendered: RenderedHtmlEmail,
+  subject: string,
+  subjectMaxLength = defaultSubjectMaxLength,
+  previewText = '',
+) {
   const warnings: string[] = [];
   if (rendered.missingMergeFields.length)
     warnings.push(
@@ -194,7 +202,11 @@ export function checkHtml(rendered: RenderedHtmlEmail, subject: string) {
         ' — fill these fields or edit the message before sending.',
     );
   const placeholders = [
-    ...new Set([...unfilledPlaceholders(subject), ...unfilledPlaceholdersInNodes(rendered.nodes)]),
+    ...new Set([
+      ...unfilledPlaceholders(subject, { allowMergeTags: false }),
+      ...(previewText ? unfilledPlaceholders(previewText, { allowMergeTags: false }) : []),
+      ...unfilledPlaceholdersInNodes(rendered.nodes, { allowMergeTags: false }),
+    ]),
   ];
   if (placeholders.length)
     warnings.push('Placeholder left in the message: ' + placeholders.join(', '));
@@ -224,9 +236,13 @@ export function checkHtml(rendered: RenderedHtmlEmail, subject: string) {
       .trim()
   )
     warnings.push(images ? 'There is no text, only images.' : 'The message is empty.');
-  if (subject.length > 70)
+  if (subject.length > subjectMaxLength)
     warnings.push(
-      'The subject is ' + subject.length + ' characters; most inboxes cut off near 70.',
+      'The subject is ' +
+        subject.length +
+        ' characters (aim for ' +
+        subjectMaxLength +
+        ' or fewer). You can still send.',
     );
   if (/\b(guarantee[d]?|risk[- ]free|act now|limited time|100% free)\b/i.test(rendered.text))
     warnings.push('The wording contains claim language that commonly trips spam filters.');

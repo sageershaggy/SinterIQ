@@ -820,7 +820,11 @@ test('composer explains disabled sends, fills To from unlocked contacts and dist
   await flushAsync();
   const nodes = (tag: string) => findAll(mounted.getTree(), (n) => n.tag === tag);
   const button = (name: string) => nodes('button').find((n) => textContent(n) === name)!;
-  const reason = () => nodes('p').find((n) => n.props.role === 'status');
+  const reason = () =>
+    findAll(
+      mounted.getTree(),
+      (n) => String(n.props.className || '').includes('inline-notice') && n.props.role === 'status',
+    )[0];
   assert.equal(button('Send email').props.disabled, true);
   assert.match(textContent(reason()!), /recipient email/);
   const picker = nodes('select').find((n) => textContent(n).includes('Choose a contact'))!;

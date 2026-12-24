@@ -441,6 +441,7 @@ test('project rules apply to preview, the checklist and actual first delivery', 
     }
     const rules = {
       first_email_max_words: 120,
+      subject_max_length: 70,
       first_email_allow_links: true,
       first_email_plain_text: false,
     };

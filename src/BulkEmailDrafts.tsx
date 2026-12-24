@@ -1,10 +1,11 @@
-import { mergeFieldsIn } from '../shared/email-html';
-import { isWorded } from '../shared/merge-fields';
-import { TipButton } from './ui/InfoTip';
+import { emailText, mergeFieldsIn, parseEmailHtml } from '../shared/email-html';
+import { placeholderProblems } from '../shared/first-email-guards';
+import { mustRewrite } from '../shared/merge-fields';
+import { TipButton, TipLink } from './ui/InfoTip';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import { VoiceWarnings } from './VoiceWarnings';
-import { useEffect, useState } from 'react';
-import { Check, Mail, Send, SkipForward, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, Mail, Send, SkipForward, Sparkles, TriangleAlert } from 'lucide-react';
 import type { EmailDraftDocument } from '../shared/email';
 import { api, json } from './api';
 import { leadLink } from './navigation';
@@ -55,8 +56,8 @@ const angles = [
   { value: 'follow_up', label: 'Follow-up note' },
 ] as const;
 
-const hasWordedFields = (item: { subject: string; html: string }) =>
-  mergeFieldsIn(item.subject, item.html).some(isWorded);
+const rewriteFieldsFor = (item: { subject: string; html: string }) =>
+  mergeFieldsIn(item.subject, item.html).filter(mustRewrite);
 
 export function BulkEmailDrafts({
   projectId,
@@ -74,6 +75,9 @@ export function BulkEmailDrafts({
   const [mergeFields, setMergeFields] = useState<string[]>([]);
   const [dnaQuestions, setDnaQuestions] = useState<Record<string, string>>({});
   const [checking, setChecking] = useState(false);
+  const [filling, setFilling] = useState(false);
+  const recipientInputRef = useRef<HTMLInputElement>(null);
+  const subjectInputRef = useRef<HTMLInputElement>(null);
   const [templateId, setTemplateId] = useState('');
   const [angle, setAngle] = useState<'intro' | 'follow_up' | 'meeting' | 'weak_website'>('intro');
   const [instruction, setInstruction] = useState('');
@@ -164,13 +168,17 @@ export function BulkEmailDrafts({
   }
 
   /** Puts the checked wording in the editor below, where it is read before sending. */
-  async function checkFields(item: BatchDraftItem) {
-    setChecking(true);
+  async function checkFields(item: BatchDraftItem, withoutAi = false) {
+    if (withoutAi) setFilling(true);
+    else setChecking(true);
     updateItem(item.lead_id, { send_error: '' });
     try {
       const checked = await api<{ subject: string; html: string; warning: string }>(
         `/projects/${projectId}/leads/${item.lead_id}/email/check-fields`,
-        { method: 'POST', body: json({ subject: item.subject, html: item.html }) },
+        {
+          method: 'POST',
+          body: json({ subject: item.subject, html: item.html, without_ai: withoutAi }),
+        },
       );
       updateItem(item.lead_id, {
         subject: checked.subject,
@@ -180,7 +188,8 @@ export function BulkEmailDrafts({
     } catch (e) {
       updateItem(item.lead_id, { send_error: (e as Error).message });
     } finally {
-      setChecking(false);
+      if (withoutAi) setFilling(false);
+      else setChecking(false);
     }
   }
   async function saveDraft(item: BatchDraftItem) {
@@ -411,6 +420,67 @@ export function BulkEmailDrafts({
                 (() => {
                   const activeMessage = active.send_error || active.reason || active.error;
                   const activeLocked = isGateMessage(activeMessage);
+                  const activeRewriteFields = rewriteFieldsFor(active);
+                  const activeRewriteList = activeRewriteFields
+                    .map((f) => '{{' + f + '}}')
+                    .join(', ');
+                  const activePlaceholder = placeholderProblems(
+                    {
+                      subject: active.subject,
+                      text: emailText(parseEmailHtml(active.html || '', { projectId })),
+                      html: active.html || '',
+                    },
+                    { allowMergeTags: true },
+                  )[0];
+                  const sendLock: {
+                    reason: string;
+                    fix?: { label: string; tip: string; href?: string; onClick?: () => void };
+                  } | null =
+                    (sending ? { reason: 'Sending email…' } : null) ||
+                    (checking || filling ? { reason: 'Checking merge fields…' } : null) ||
+                    (!mailbox?.configured
+                      ? {
+                          reason: 'Connect or resume a mailbox for this project first.',
+                          fix: {
+                            label: 'Open mailboxes',
+                            tip: 'Open project mailboxes to connect or resume a sender.',
+                            href: '#projects/' + projectId + '/mailbox',
+                            onClick: onClose,
+                          },
+                        }
+                      : null) ||
+                    (!active.to.trim()
+                      ? {
+                          reason: `Choose or enter a recipient email for ${active.lead_name}.`,
+                          fix: {
+                            label: 'Go to recipient',
+                            tip: 'Move focus to the recipient email field.',
+                            onClick: () => recipientInputRef.current?.focus(),
+                          },
+                        }
+                      : null) ||
+                    (!active.subject.trim()
+                      ? {
+                          reason: 'Add a subject.',
+                          fix: {
+                            label: 'Go to subject',
+                            tip: 'Move focus to the subject field.',
+                            onClick: () => subjectInputRef.current?.focus(),
+                          },
+                        }
+                      : null) ||
+                    (activeRewriteFields.length > 0
+                      ? {
+                          reason: `Click Fix and humanize for ${activeRewriteList} before sending.`,
+                          fix: {
+                            label: 'Fix and humanize',
+                            tip: 'Fill in these fields and smooth the wording for review.',
+                            onClick: () => void checkFields(active),
+                          },
+                        }
+                      : null) ||
+                    (activePlaceholder ? { reason: activePlaceholder.message } : null);
+                  const sendLockText = sendLock ? 'Cannot send yet: ' + sendLock.reason : '';
                   return (
                     <div className="bulk-drafts-editor">
                       <div className="bulk-drafts-editor-head">
@@ -449,6 +519,7 @@ export function BulkEmailDrafts({
                             <label>
                               Recipient email
                               <input
+                                ref={recipientInputRef}
                                 type="email"
                                 value={active.to}
                                 disabled={readOnly || Boolean(active.sent)}
@@ -492,6 +563,7 @@ export function BulkEmailDrafts({
                           <label>
                             Subject
                             <input
+                              ref={subjectInputRef}
                               type="text"
                               value={active.subject}
                               disabled={readOnly || Boolean(active.sent)}
@@ -513,13 +585,42 @@ export function BulkEmailDrafts({
                             onError={(msg) => updateItem(active.lead_id, { send_error: msg })}
                           />
 
+                          {!readOnly && !active.sent && sendLock && (
+                            <div className="inline-notice" role="status">
+                              <TriangleAlert size={17} aria-hidden="true" />
+                              <span>
+                                <strong>Cannot send yet:</strong> {sendLock.reason}
+                              </span>
+                              {sendLock.fix &&
+                                (sendLock.fix.href ? (
+                                  <TipLink
+                                    tip={sendLock.fix.tip}
+                                    className="text-button"
+                                    href={sendLock.fix.href}
+                                    onClick={sendLock.fix.onClick}
+                                  >
+                                    {sendLock.fix.label}
+                                  </TipLink>
+                                ) : (
+                                  <TipButton
+                                    tip={sendLock.fix.tip}
+                                    type="button"
+                                    className="text-button"
+                                    onClick={sendLock.fix.onClick}
+                                  >
+                                    {sendLock.fix.label}
+                                  </TipButton>
+                                ))}
+                            </div>
+                          )}
+
                           <div className="form-actions">
                             {!active.sent && (
                               <ActionWithTip id="company.email_check_fields">
                                 <button
                                   type="button"
                                   className="button secondary"
-                                  disabled={readOnly || checking || !active.html}
+                                  disabled={readOnly || checking || filling || !active.html}
                                   title={readOnly ? readOnlyTip : undefined}
                                   onClick={() => void checkFields(active)}
                                 >
@@ -531,25 +632,44 @@ export function BulkEmailDrafts({
                                 </button>
                               </ActionWithTip>
                             )}
-                            <ActionWithTip id="company.email_send">
+                            {!active.sent && activeRewriteFields.length > 0 && (
+                              <ActionWithTip id="company.email_fill_fields">
+                                <button
+                                  type="button"
+                                  className="button secondary"
+                                  disabled={readOnly || filling || checking || !active.html}
+                                  title={readOnly ? readOnlyTip : undefined}
+                                  onClick={() => void checkFields(active, true)}
+                                >
+                                  {filling ? (
+                                    <Spinner text="Filling fields…" />
+                                  ) : (
+                                    'Fill the fields without AI'
+                                  )}
+                                </button>
+                              </ActionWithTip>
+                            )}
+                            <ActionWithTip
+                              id="company.email_send"
+                              reason={
+                                readOnly
+                                  ? readOnlyTip
+                                  : !active.sent && sendLockText
+                                    ? sendLockText
+                                    : undefined
+                              }
+                            >
                               <button
                                 type="button"
                                 className="button primary"
                                 disabled={
-                                  readOnly ||
-                                  sending ||
-                                  Boolean(active.sent) ||
-                                  !mailbox?.configured ||
-                                  !active.to.trim() ||
-                                  !active.subject.trim() ||
-                                  checking ||
-                                  hasWordedFields(active)
+                                  readOnly || Boolean(active.sent) || Boolean(sendLock)
                                 }
                                 title={
                                   readOnly
                                     ? readOnlyTip
-                                    : hasWordedFields(active)
-                                      ? 'Click Fix and humanize before sending.'
+                                    : !active.sent && sendLockText
+                                      ? sendLockText
                                       : undefined
                                 }
                                 onClick={() => void sendDraft(active)}

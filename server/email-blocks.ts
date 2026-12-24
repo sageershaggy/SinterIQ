@@ -373,7 +373,7 @@ export function unfilledPlaceholdersInBlocks(
         break;
     }
   }
-  return unfilledPlaceholders(parts.join('\n'));
+  return unfilledPlaceholders(parts.join('\n'), { allowMergeTags: !context });
 }
 
 const PANEL = 560;
@@ -657,7 +657,13 @@ export function emailDocument(
  * Pre-send checks, mirroring the concept's "claims, links, alt text, merge fields".
  * Content advice is advisory; unresolved merge fields also block delivery server-side.
  */
-export function checkBlocks(blocks: EmailBlock[], rendered: RenderedEmail, subject: string) {
+export function checkBlocks(
+  blocks: EmailBlock[],
+  rendered: RenderedEmail,
+  subject: string,
+  subjectMaxLength = 70,
+  previewText = '',
+) {
   const warnings: string[] = [];
   if (rendered.missingMergeFields.length)
     warnings.push(
@@ -668,7 +674,11 @@ export function checkBlocks(blocks: EmailBlock[], rendered: RenderedEmail, subje
         ' — fill these fields or edit the template before sending.',
     );
   const placeholders = [
-    ...new Set([...unfilledPlaceholders(subject), ...rendered.placeholders]),
+    ...new Set([
+      ...unfilledPlaceholders(subject, { allowMergeTags: false }),
+      ...(previewText ? unfilledPlaceholders(previewText, { allowMergeTags: false }) : []),
+      ...rendered.placeholders,
+    ]),
   ];
   if (placeholders.length)
     warnings.push('Placeholder left in the message: ' + placeholders.join(', '));
@@ -676,9 +686,13 @@ export function checkBlocks(blocks: EmailBlock[], rendered: RenderedEmail, subje
     warnings.push('An image has no alt text, so it is unreadable when images are blocked.');
   if (!blocks.some((block) => block.type === 'text'))
     warnings.push('There is no body text, only headings or media.');
-  if (subject.length > 70)
+  if (subject.length > subjectMaxLength)
     warnings.push(
-      'The subject is ' + subject.length + ' characters; most inboxes cut off near 70.',
+      'The subject is ' +
+        subject.length +
+        ' characters (aim for ' +
+        subjectMaxLength +
+        ' or fewer). You can still send.',
     );
   if (/\b(guarantee[d]?|risk[- ]free|act now|limited time|100% free)\b/i.test(rendered.text))
     warnings.push('The wording contains claim language that commonly trips spam filters.');

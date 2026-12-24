@@ -1564,6 +1564,7 @@ export function createApp(options: {
     const input = projectSchema
       .extend({
         first_email_max_words: z.number().int().min(20).max(500).optional(),
+        subject_max_length: z.number().int().min(20).max(200).optional(),
         first_email_allow_links: z.boolean().optional(),
         first_email_plain_text: z.boolean().optional(),
         track_email_opens: z.boolean().optional(),
@@ -1572,6 +1573,7 @@ export function createApp(options: {
       .parse(body);
     const editsEmailRules =
       input.first_email_max_words !== undefined ||
+      input.subject_max_length !== undefined ||
       input.first_email_allow_links !== undefined ||
       input.first_email_plain_text !== undefined;
     if (req.user.role !== 'admin' && editsEmailRules)
@@ -1596,7 +1598,7 @@ export function createApp(options: {
       weakSite === project.weak_site_opportunity;
     db.prepare(
       `UPDATE projects SET name=?,description=?,website=?,weak_site_opportunity=?,
-       first_email_max_words=?,first_email_allow_links=?,first_email_plain_text=?,
+       first_email_max_words=?,subject_max_length=?,first_email_allow_links=?,first_email_plain_text=?,
        track_email_opens=?,track_email_clicks=?,
        trained_revision=CASE WHEN ? AND trained_revision=revision THEN revision+1 ELSE trained_revision END,
        revision=revision+1,updated_at=? WHERE id=?`,
@@ -1606,6 +1608,7 @@ export function createApp(options: {
       input.website,
       Number(weakSite),
       input.first_email_max_words ?? project.first_email_max_words,
+      input.subject_max_length ?? project.subject_max_length,
       Number(input.first_email_allow_links ?? project.first_email_allow_links),
       Number(input.first_email_plain_text ?? project.first_email_plain_text),
       Number(input.track_email_opens ?? project.track_email_opens),

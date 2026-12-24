@@ -15,7 +15,7 @@ import { pickMailbox } from './mailbox-pick';
 import { applyMerge, mergeContext, unfilledPlaceholders } from './email-blocks';
 import { emailRecipient } from './email-recipient';
 import { renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
-import { countImagesInNodes, firstEmailProblems, isFirstEmail } from './first-email-guards';
+import { countImagesInNodes, findPlaceholders, firstEmailProblems, isFirstEmail } from './first-email-guards';
 import { imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
 import { outreachAddresses, targetContactId } from './outreach-address';
@@ -346,9 +346,18 @@ export function createSendLater(options: {
       throw new HttpError(400, 'Fill missing subject fields: ' + mergedSubject.missing.join(', '));
     }
     const subject = mergedSubject.merged;
-    const subjectPlaceholders = unfilledPlaceholders(subject);
-    const previewPlaceholders = params.previewText
-      ? unfilledPlaceholders(applyMerge(params.previewText, context).merged)
+    const mergedPreview = params.previewText
+      ? applyMerge(params.previewText, context)
+      : { merged: '', missing: [] as string[] };
+    if (mergedPreview.missing.length) {
+      throw new HttpError(
+        400,
+        'Fill missing preview text fields: ' + mergedPreview.missing.join(', '),
+      );
+    }
+    const subjectPlaceholders = findPlaceholders(subject);
+    const previewPlaceholders = mergedPreview.merged
+      ? findPlaceholders(mergedPreview.merged)
       : [];
 
     const plan = params.funnelId
@@ -393,7 +402,7 @@ export function createSendLater(options: {
             ...new Set([
               ...subjectPlaceholders,
               ...previewPlaceholders,
-              ...unfilledPlaceholdersInNodes(rendered.nodes),
+              ...unfilledPlaceholdersInNodes(rendered.nodes, { allowMergeTags: false }),
             ]),
           ];
           if (placeholders.length) {
@@ -433,7 +442,7 @@ export function createSendLater(options: {
             ...new Set([
               ...subjectPlaceholders,
               ...previewPlaceholders,
-              ...unfilledPlaceholders(body.merged),
+              ...findPlaceholders(body.merged),
             ]),
           ];
           if (placeholders.length) {
@@ -462,6 +471,7 @@ export function createSendLater(options: {
       const guardError = firstEmailProblems(
         {
           subject,
+          previewText: mergedPreview.merged,
           text: built.bodyText,
           html: built.bodyHtml,
           attachments: params.attachmentIds.length,

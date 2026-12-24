@@ -449,9 +449,36 @@
   color: var(--ink);
   font-size: 13px;
 }
+.checks-box .checks-section {
+  margin-top: 8px;
+}
+.checks-box .checks-section + .checks-section {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--warning-border);
+}
+.checks-box .checks-section-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--warn-ink);
+}
+.checks-box .checks-section.is-blocking .checks-section-title {
+  color: var(--email-guard-ink);
+}
+.checks-box .checks-section ul {
+  margin-top: 4px;
+}
 .checks-box li.compose-guard-item {
   color: var(--email-guard-ink);
   font-weight: 600;
+}
+.compose-lock-notice {
+  margin-bottom: 0;
+}
+.compose-lock-notice .text-button {
+  font-size: 12px;
+  white-space: nowrap;
 }
 .compose-guard-block {
   display: inline-flex;

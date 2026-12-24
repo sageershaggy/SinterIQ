@@ -2,10 +2,11 @@ import type { DB } from './database';
 import type { FirstEmailRules } from '../shared/first-email-guards';
 
 export function firstEmailRules(db: DB, projectId: number): FirstEmailRules {
-  const row = db.prepare(`SELECT first_email_max_words, first_email_allow_links,
+  const row = db.prepare(`SELECT first_email_max_words, subject_max_length, first_email_allow_links,
     first_email_plain_text FROM projects WHERE id=?`).get(projectId) as Record<string, number>;
   return {
     first_email_max_words: row.first_email_max_words,
+    subject_max_length: row.subject_max_length,
     first_email_allow_links: Boolean(row.first_email_allow_links),
     first_email_plain_text: Boolean(row.first_email_plain_text),
   };
@@ -14,6 +15,7 @@ export function firstEmailRules(db: DB, projectId: number): FirstEmailRules {
 export {
   countImagesInNodes,
   countWords,
+  defaultSubjectMaxLength,
   findPlaceholders,
   firstEmailMaxWords,
   firstEmailProblems,
