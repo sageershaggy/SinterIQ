@@ -689,8 +689,18 @@ test('a non-stop import waits its turn, repeats after each run and obeys a stop'
   assert.equal(runs.length, 3, 'a stop by a person ends the cycle');
   assert.ok(runs.every((r) => r.status !== 'missed'));
 
-  // Run now starts the cycle again, and a fault only delays it.
-  const again = await f.run(id);
+  // Saving an edit does not start it again. Run now does, once at a time.
+  await f.admin
+    .put(path + '/' + id)
+    .set(f.auth)
+    .send({ ...input, request_id: crypto.randomUUID(), revision: 1, schedule: { kind: 'nonstop' } })
+    .expect(200);
+  await f.tick(2);
+  assert.equal((await mine()).length, 3);
+  const again = await f.run(id, 2);
+  await f.post('/' + id + '/run', { revision: 2, request_id: crypto.randomUUID() }).expect(409);
+
+  // A fault only delays it.
   await f.tick();
   f.db.prepare("UPDATE bulk_import_runs SET status='checking' WHERE id=?").run(again);
   f.db.prepare(
@@ -700,6 +710,15 @@ test('a non-stop import waits its turn, repeats after each run and obeys a stop'
   await f.tick();
   assert.equal((await mine())[0].reason, 'Training changed.');
   assert.equal(next(), (await mine())[0].finished_at! + 15 * 60_000);
+
+  // A project that is archived during the wait ends the cycle without another run.
+  const before = (await mine()).length;
+  f.db.exec("UPDATE projects SET archived_at='2026-12-20' WHERE id=1");
+  f.advance(3600_000);
+  await f.tick();
+  assert.equal(next(), null);
+  f.db.exec('UPDATE projects SET archived_at=NULL WHERE id=1');
+  assert.equal((await mine()).length, before);
 
   const parse = (stop_time: string | null) =>
     bulkSave.safeParse({ ...input, schedule: { kind: 'nonstop', stop_time } }).success;

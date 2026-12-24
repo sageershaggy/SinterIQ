@@ -676,11 +676,11 @@ test('the DNA setting starts at 50 for a new import and stays off for an older o
 
 test('a non-stop import says whether it is still repeating', () => {
   const item = { ...saved, next_at: null, schedule: { kind: 'nonstop' as const, stop_time: null } };
-  const list = (finished_at: number | null) =>
+  const list = (finished_at: number | null, next_at: number | null = null) =>
     render(
       h(ImportLists, {
         board: {
-          saved: [item],
+          saved: [{ ...item, next_at }],
           next_cursor: null,
           runs: [{ ...run, import_id: item.id, finished_at }],
         },
@@ -697,4 +697,5 @@ test('a non-stop import says whether it is still repeating', () => {
     );
   assert.match(list(null), /Non-stop, one run after another/);
   assert.match(list(9999), /Non-stop, now stopped/);
+  assert.match(list(9999, 99999), /Non-stop, next run /);
 });

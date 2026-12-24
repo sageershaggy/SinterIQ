@@ -487,7 +487,7 @@ export const actionHelp = {
   'bulk.resume': 'Let this run continue when workers are available.',
   'bulk.stop': 'Review what stays before ending this run. A non-stop import also stops repeating.',
   'bulk.close': 'Go back without making a change.',
-  'bulk.confirm_stop': 'End only this run and keep the companies already imported.',
+  'bulk.confirm_stop': 'End this run and keep the companies already imported. A non-stop import stops repeating.',
   'bulk.confirm_delete': 'Remove the saved import and its schedule while keeping past results.',
   'bulk.more': 'Show the next 20 runs in the history.',
   'bulk.pairs': 'Show the next 20 service and country pairs.',

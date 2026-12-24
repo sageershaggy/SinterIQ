@@ -82,6 +82,10 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
 }
 
 // Polls can replace the lists but never the open draft or its edit revision.
+/** Saving starts a non-stop import only when it is new or was on another schedule. */
+const startsNonstop = (config: BulkConfig, saved?: Saved | null) =>
+  config.schedule.kind === 'nonstop' && saved?.schedule.kind !== 'nonstop';
+
 export function bulkRequests(ui: {
   show: (board: Board) => void;
   loadError: (text: string) => void;
@@ -210,7 +214,7 @@ export function bulkRequests(ui: {
             return;
           }
         }
-        if (config.schedule.kind === 'nonstop') result = 'Import saved and queued.';
+        if (startsNonstop(config, saved)) result = 'Import saved and queued.';
         if (!signal.aborted) ui.edit(null);
       } else if (command.kind === 'delete') {
         await api(root + '/' + command.item.id, {
@@ -1068,7 +1072,7 @@ export function ImportForm({
     (config.afterwards !== 'unassigned' && !config.afterwards.length
       ? 'Choose someone to share the companies with.'
       : '');
-  const now = config.schedule.kind === 'now' || config.schedule.kind === 'nonstop';
+  const now = config.schedule.kind === 'now' || startsNonstop(config, saved);
   const valid = result?.data && !issue && bulkConfig.safeParse(config).success;
   return (
     <form
@@ -1316,6 +1320,8 @@ export function ImportLists({
   const current = runs.filter((r) => r.finished_at === null && r.status !== 'queued');
   const queued = runs.filter((r) => r.status === 'queued').reverse();
   const history = runs.filter((r) => r.finished_at !== null);
+  const running = (item: Saved) =>
+    runs.some((r) => r.import_id === item.id && r.finished_at === null);
   const row = (run: BulkRun) => (
     <RunRow key={run.id} run={run} project={project(run.project_id)} stamp={stamp} {...controls} />
   );
@@ -1364,9 +1370,10 @@ export function ImportLists({
               </p>
               <p>
                 {item.schedule.kind === 'nonstop'
-                  ? item.next_at !== null ||
-                    board.runs.some((r) => r.import_id === item.id && r.finished_at === null)
+                  ? running(item)
                     ? 'Non-stop, one run after another'
+                    : item.next_at !== null
+                    ? 'Non-stop, next run ' + stamp(item.next_at)
                     : 'Non-stop, now stopped. Choose Run now to start it again'
                   : item.next_at === null
                   ? 'Runs when you start it'
@@ -1378,7 +1385,7 @@ export function ImportLists({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={busy || !ready}
+                  disabled={busy || !ready || (item.schedule.kind === 'nonstop' && running(item))}
                   onClick={() => change({ kind: 'run', item })}
                 >
                   Run now
@@ -1446,7 +1453,7 @@ export function ConfirmImport({
     >
       <p>
         {stop
-          ? 'Only this run stops. Imported companies, completed checks, the saved import and its schedule stay in IMT.'
+          ? 'Only this run stops. A non-stop import also stops repeating until you choose Run now. Imported companies, completed checks, the saved import and its schedule stay in IMT.'
           : 'This removes the saved import and its schedule. Imported companies, checks and run history stay in IMT.'}
       </p>
       {error && <Alert>{error}</Alert>}
