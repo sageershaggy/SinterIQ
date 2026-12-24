@@ -1132,8 +1132,8 @@ export const pageHelp = {
   },
   'settings:ai-service-log': {
     title: 'AI service log',
-    short: 'Find delays and failures in agy and Codex requests.',
-    what: 'Each row shows one engine attempt. IMT keeps the latest 5,000 attempts even when a service log is unavailable. A handover shows why agy stopped and how Codex finished. Prompts and replies stay out of this log.',
+    short: 'Find delays and failures in AI requests.',
+    what: 'Each row shows one engine attempt. IMT keeps the latest 5,000 attempts even when a service log is unavailable. Daily work runs on agy, which tries once more after a passing problem, so one job can show two attempts. Codex appears for bulk imports that use it. Older rows can show a handover from agy to Codex. Prompts and replies stay out of this log.',
     how: [
       'Choose a time range, engine, task or outcome to narrow the list.',
       'Compare the median with p90, the time within which 90% of attempts finished. Failures include timeouts and cancellations.',
@@ -1145,7 +1145,7 @@ export const pageHelp = {
   'settings:ai-workers': {
     title: 'AI workers',
     short: 'Manage the workers that check companies in bulk.',
-    what: 'IMT shows how many companies are waiting and how many each worker is checking. Pausing only affects bulk checks. Checks in progress finish first.',
+    what: 'IMT shows how many companies are waiting and how many each worker is checking. agy does all daily AI work. Codex and Claude only check companies for a bulk import you attached them to. A pause stops new bulk checks. Pausing agy also holds a check of several companies, but not a check of one company. Checks in progress finish first.',
     how: [
       'Compare the number waiting with the number being checked. The counts refresh every five seconds.',
       'See how much of its 5-hour and weekly limits each worker has used and when they renew. A worker shows only the limits it reports.',
@@ -1163,7 +1163,7 @@ export const pageHelp = {
     how: [
       'Choose New bulk import, name it and pick a project, services and countries.',
       'Set the total and split. Check the preview for any shortfall before you save.',
-      'Choose workers, a DNA check for companies that score well, a start time and who gets the companies.',
+      'Keep agy only or choose the workers for this import, a DNA check for companies that score well, a start time and who gets the companies.',
       'Use Save and start to run now, or Save for a schedule. Run now adds a run without changing the schedule.',
       'Pause, resume or stop a run at the top. Handled elsewhere counts companies checked outside the run, archived or removed.',
       'History shows final counts and any shortfall. Choose Show more for 20 older runs.',

@@ -304,7 +304,7 @@ export function workerIssue(chosen: BulkConfig['workers'], view?: View) {
   for (const { key, limit } of chosen) {
     const worker = view.workers.find((w) => w.key === key);
     if (!worker || worker.state === 'removing')
-      return 'Remove the missing worker or choose all available workers.';
+      return 'Remove the missing worker or choose agy only.';
     if (!Number.isInteger(limit) || limit < 1 || limit > worker.limit)
       return 'Choose 1 to ' + worker.limit + ' companies at a time for ' + worker.name + '.';
   }
@@ -660,16 +660,17 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
         <label>
           Who checks the companies
           <select
-            value={workers ? 'chosen' : 'all'}
-            onChange={(e) => patch({ workers: e.target.value === 'all' ? null : [] })}
+            value={workers ? 'chosen' : 'agy'}
+            onChange={(e) => patch({ workers: e.target.value === 'agy' ? null : [] })}
           >
-            <option value="all">All available workers</option>
+            <option value="agy">agy only</option>
             <option value="chosen">Choose workers</option>
           </select>
         </label>
       </ActionWithTip>
       <p>
-        Each number is a ceiling for this run. Lower limits and pauses in AI workers always apply.
+        Codex and Claude check companies only when you choose them here. Each number is a ceiling for
+        this run. Lower limits and pauses in AI workers always apply.
       </p>
       {view?.all_paused && (
         <p>All workers are paused. Resume them in AI workers to continue checks.</p>

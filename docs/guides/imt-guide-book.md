@@ -523,13 +523,13 @@ As a Manager, open **Settings → Email and outreach → Company videos** and ch
 
 Use this page when AI work on the in-house **agy** and **Codex** services is slow or failing. Projects that use their own API key don't appear here. It lists each request with the service used (**agy** or **Codex**), the time taken and the result, and totals the failures and timeouts. Open a time to see where it was spent. The log starts on 22 December 2026 and never shows company details or prompts.
 
-In a bulk qualification job on these services, IMT tries agy first. Once agy fails on a company and Codex completes it, the rest of that job goes straight to Codex. The next job tries agy first again.
+All daily AI work on these projects runs on **agy** only: checks, company DNA, research, drafts, training, videos and next best action. After a passing problem IMT asks agy once more, so one job can show two attempts. If agy still cannot do it, IMT says why and gives the reset time when it knows it. A check of several companies then stops and keeps the companies that are left. Start it again to finish them. **Codex** and Claude only check companies for a bulk import you attached them to. Rows from before 24 December 2026 can still show a handover from agy to Codex.
 
 #### Bulk import
 
 Managers outside **View as** can open **Settings → AI → Bulk import** and choose **New bulk import**. Name the import and choose a project, services and countries from the library. Countries with the most companies left for the ticked services come first, with the number beside each. **Select all** ticks every service, or every country with companies left, and after a search only the matches. **Clear** unticks them. Split up to 20,000 companies evenly over the pairs that have library files or set whole percentages for up to 40 service and country pairs. The preview gives an upper limit. IMT skips duplicates and keeps your filters even if the library runs short.
 
-Choose workers and a start time in the workspace time zone. Limits and pauses in **AI workers** still apply. At the stop time, unchecked companies wait for the next run of this import. Leave companies unassigned or share them between project members.
+Under **Who checks the companies**, keep **agy only** or pick **Choose workers** and tick agy, Codex or Claude. Codex and Claude work only when you tick them. Imports saved earlier with **All available workers** now use agy only until you choose workers. Set a start time in the workspace time zone. Limits and pauses in **AI workers** still apply. Pausing agy there also holds a check of several companies. At the stop time, unchecked companies wait for the next run of this import. Leave companies unassigned or share them between project members.
 
 Choose **Save and start** to run now or **Save** to schedule it. **Run now** adds a run without changing the schedule. Runs for the same project wait in line. Pause, resume or stop a run at the top of the page. Schedules run at most once per local date. If the stop time has passed, IMT records a missed run. If another Manager changed the import, check the refreshed settings before starting again.
 
