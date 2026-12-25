@@ -100,7 +100,7 @@ async function setup(
           return fake.login;
         }
         if (args[0] === 'usage') return fake.usage;
-        assert.equal(ms, 180000);
+        assert.equal(ms, args.includes('gemini-pro-orchestrator-neon') ? 720_000 : 180_000);
         return fake.run(cwd, signal!, stdin);
       },
     },
@@ -900,7 +900,7 @@ test('under constant load the bridge drains, cleans the home folder and goes on'
   replies.push((await begin()).reply);
   await started(3);
   assert.equal(cleans, before, 'never idle, so not cleaned yet');
-  t.mock.timers.tick(10 * 60_000);
+  t.mock.timers.tick(30 * 60_000);
   b.fake.usage = JSON.stringify(usage());
   open[1].end();
   const next = b.lease().then((r) => r);
@@ -911,6 +911,38 @@ test('under constant load the bridge drains, cleans the home folder and goes on'
   assert.equal((await next).status, 200);
   assert(cleans > before);
   await Promise.all(replies);
+});
+
+test('planning a video does not hold back the other jobs for a clean-up', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const b = await setup(t, { slots: 3 });
+  const { open, started, begin } = held(b);
+  let cleans = 0;
+  b.fake.clean = async () => {
+    cleans++;
+  };
+  const replies = [(await begin()).reply, (await begin()).reply];
+  await started(2);
+  t.mock.timers.tick(30 * 60_000);
+  b.fake.usage = JSON.stringify(usage());
+  // A video that is let in but has not begun counts too.
+  const { lease } = (await b.lease({ op: 'video' }).expect(200)).body;
+  const before = cleans;
+  open[0].end();
+  replies.push((await begin()).reply);
+  await started(3);
+  replies.push(b.run(lease, { op: 'video' }).then((r) => r));
+  open[1].end();
+  replies.push((await begin()).reply);
+  assert.equal(cleans, before);
+  // Once the video has ended, the clean-up takes its turn.
+  for (let i = 0; i < 50 && cleans === before; i++) {
+    for (const run of open) run.end();
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  assert(cleans > before);
+  assert.equal((await b.lease()).status, 200);
+  for (const reply of await Promise.all(replies)) assert.equal(reply.status, 200);
 });
 
 test('a paused queue grants nothing until it resumes', async () => {

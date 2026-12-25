@@ -323,6 +323,8 @@ const priorIds = `SELECT g.lead_id FROM bulk_import_runs b
  CROSS JOIN lead_library_ledger g ON g.project_id=j.project_id AND g.job_id=j.id
  WHERE b.project_id=@project AND b.import_id=@saved AND b.status='stopped' AND b.id<@run`;
 
+/** At the end of a batch most workers wait for its last companies, so a small one wastes their time. */
+const batchSize = 2000;
 type Batch = 'prior' | 'carry' | 'checking';
 function pending(db: DB, r: Run, phase: 'count'): number;
 function pending(db: DB, r: Run, phase: Batch): number[];
@@ -346,7 +348,7 @@ function pending(db: DB, r: Run, phase: Batch | 'count') {
       .get(args) as number;
   return db
     .prepare(
-      `SELECT DISTINCT l.id ${waiting} ORDER BY l.id ${phase === 'prior' ? '' : 'LIMIT 500'}`,
+      `SELECT DISTINCT l.id ${waiting} ORDER BY l.id ${phase === 'prior' ? '' : 'LIMIT ' + batchSize}`,
     )
     .pluck()
     .all(args) as number[];
@@ -370,7 +372,7 @@ function pendingDna(db: DB, r: Run, from: number, phase?: 'count') {
  WHERE i.lead_id=l.id AND i.project_id=@project AND q.task='dna' AND i.status<>'PENDING')`;
   const args = { project: r.project_id, run: r.id, saved: r.import_id, carry: r.carry_ids, from };
   const query = db.prepare(
-    phase ? 'SELECT count(*) ' + waiting : `SELECT l.id ${waiting} ORDER BY l.score DESC,l.id LIMIT 500`,
+    phase ? 'SELECT count(*) ' + waiting : `SELECT l.id ${waiting} ORDER BY l.score DESC,l.id LIMIT ${batchSize}`,
   );
   return phase ? (query.pluck().get(args) as number) : (query.pluck().all(args) as number[]);
 }

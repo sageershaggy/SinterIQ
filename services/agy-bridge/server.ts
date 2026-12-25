@@ -81,8 +81,10 @@ interface Job {
 
 /** Each agy run needs about 150 MB, each Codex run about 235 MB. deploy/agy and deploy/codex size the containers for this. */
 const maxSlots = (codex: boolean) => (codex ? 8 : 50);
-/** How long a home folder may stay uncleaned under constant load. */
-const drainAfterMs = 10 * 60_000;
+/** How long a home folder may stay uncleaned under constant load. Each drain costs every slot about a minute. */
+const drainAfterMs = 30 * 60_000;
+/** While a video is planned a drain would hold every slot for up to 12 minutes, so it waits for the video first. */
+const drainAtLatestMs = 60 * 60_000;
 
 const errors = {
   bad_request: 400,
@@ -187,6 +189,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   // The home rewrite is skipped while a chat or another job runs. It catches up when chat is
   // idle, when a job ends with nothing beside it, or at the latest through a drain.
   let dirtySince: number | undefined;
+  let videos = 0;
   let refreshing: Promise<void> | undefined;
   let nextRefresh: Promise<void> | undefined;
 
@@ -428,7 +431,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
    * the running ones end and it is cleaned.
    */
   function releaseSlot() {
-    if (dirtySince && Date.now() - dirtySince >= drainAfterMs && !chat.active) queue.pause();
+    const video = videos > 0 || [...leases.values()].some((lease) => lease.op === 'video');
+    if (dirtySince && Date.now() - dirtySince >= (video ? drainAtLatestMs : drainAfterMs) && !chat.active)
+      queue.pause();
     queue.release();
     if (queue.paused && (!queue.active || !dirtySince)) void finishDrain();
   }
@@ -618,6 +623,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     // Consume before the first await. Only this request can own the slot now.
     if (!granted || !job || !leases.delete(granted.id)) return sendError('busy', 409);
     clearTimeout(granted.timer);
+    if (granted.op === 'video') videos++;
     try {
       const refreshNeeded = status.quota && stale(status.quota);
       if (refreshNeeded) await refresh(true);
@@ -667,6 +673,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     } catch {
       sendError('agy_failed');
     } finally {
+      if (granted.op === 'video') videos--;
       releaseSlot();
     }
   });

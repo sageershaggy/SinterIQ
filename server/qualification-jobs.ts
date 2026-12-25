@@ -560,7 +560,8 @@ export function createQualificationJobs(deps: {
         .get(project.id, run, user.id)
     )
       throw new HttpError(409, 'This bulk import is no longer active.');
-    return createJob(project, user, startSchema.parse({ scope: 'ids', lead_ids: ids }), undefined, {
+    // The import chose these itself. The 500 limit is for what a person selects on a page.
+    return createJob(project, user, { scope: 'ids', lead_ids: ids, include_qualified: false }, undefined, {
       run,
       workers,
       task,
@@ -653,7 +654,7 @@ export function createQualificationJobs(deps: {
         jobId,
       );
       if (bulk) {
-        // Worker rests and streaks span the 500-company batches of one import.
+        // Worker rests and streaks span the batches of one import.
         const prior = db.prepare(`SELECT worker_retry,worker_failures FROM qualification_jobs
           WHERE project_id=? AND bulk_run_id=? ORDER BY id DESC LIMIT 1`)
           .get(project.id, bulk.run) as JobRow | undefined;
@@ -932,7 +933,10 @@ export function createQualificationJobs(deps: {
     const rest = unavailable || streak.length >= 5;
     failures[key] = rest ? [] : streak;
     const retry = JSON.parse(job.worker_retry);
-    if (rest) retry[key] = clock() + 600_000;
+    // A full worker, or one that restarts after an update, is back within a minute or two.
+    const code = error instanceof AiUnavailable ? error.code : '';
+    // Another company of the same worker may already have given it a longer rest.
+    if (rest) retry[key] = Math.max(retry[key] ?? 0, clock() + (code === 'busy' ? 60_000 : code === 'unreachable' ? 120_000 : 600_000));
     db.prepare('UPDATE qualification_jobs SET worker_retry=?,worker_failures=? WHERE project_id=? AND id=?')
       .run(JSON.stringify(retry), JSON.stringify(failures), job.project_id, job.id);
     return rest ? 'pause' as const : undefined;

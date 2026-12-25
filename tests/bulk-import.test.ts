@@ -551,40 +551,40 @@ test('restart from queued, interrupted Find, Ready, Adding, Checking and committ
   assert.equal(f.calls.length, 2);
 });
 
-test('a 20,000 request uses a 5,000 search and checks only ledger companies in batches of 500', async (t) => {
+test('a 20,000 request uses a 5,000 search and checks only ledger companies in batches of 2,000', async (t) => {
   const f = await setup(t);
   f.file('one', [line(1)]);
   await f.run(await f.save({ total: 20000 }));
   await f.tick(3);
   const { db } = f;
   assert.equal(db.prepare('SELECT target FROM lead_library_jobs').pluck().get(), 5000);
-  // Stand in for the remaining committed rows without crawling 500 fixture sites.
+  // Stand in for the remaining committed rows without crawling 2,000 fixture sites.
   const insert = db.prepare('INSERT INTO lead_library_ledger VALUES(1,?,?,1,?)');
   db.transaction(() => {
-    for (let i = 2; i <= 501; i++)
+    for (let i = 2; i <= 2001; i++)
       insert.run('C' + i, f.lead('Fictional ' + i, 'invented' + i + '.example.org'), date);
-    db.exec('UPDATE lead_library_jobs SET added=501,fresh=501');
+    db.exec('UPDATE lead_library_jobs SET added=2001,fresh=2001');
   })();
   f.lead('Other firm', 'outside.example.org');
   await f.tick(3);
-  assert.deepEqual(db.prepare('SELECT total FROM qualification_jobs').pluck().all(), [500]);
+  assert.deepEqual(db.prepare('SELECT total FROM qualification_jobs').pluck().all(), [2000]);
   db.exec(
-    "UPDATE qualification_job_items SET status='DONE',decision='NEEDS_REVIEW'; UPDATE qualification_jobs SET status='DONE',done=500",
+    "UPDATE qualification_job_items SET status='DONE',decision='NEEDS_REVIEW'; UPDATE qualification_jobs SET status='DONE',done=2000",
   );
   await f.tick();
   assert.deepEqual(
     db.prepare('SELECT total FROM qualification_jobs ORDER BY id').pluck().all(),
-    [500, 1],
+    [2000, 1],
   );
   assert.equal(
     db.prepare('SELECT count(DISTINCT lead_id) FROM qualification_job_items').pluck().get(),
-    501,
+    2001,
   );
   await f.qualificationJobs.drain(1);
   await f.tick();
   const [result] = await f.history();
-  assert.equal(result.checked, 501);
-  assert.equal(result.pairs[0].missing, 19499);
+  assert.equal(result.checked, 2001);
+  assert.equal(result.pairs[0].missing, 17999);
   assert.equal(result.waiting, 0);
 });
 
@@ -624,11 +624,14 @@ test('worker availability, bounded company retries and a five-company rest are i
   await f.tick(5);
   const attempts = () =>
     f.db.prepare('SELECT attempts FROM qualification_job_items ORDER BY id').pluck().all();
-  for (const code of ['busy', 'quota_exhausted', 'unreachable', 'signed_out'] as const) {
+  // A full or restarting worker is soon back. One at its limit or signed out is not.
+  for (const [code, rest] of [['busy', 60_000], ['quota_exhausted', 600_000], ['unreachable', 120_000], ['signed_out', 600_000]] as const) {
     f.fail(new AiUnavailable(code));
     assert.equal(await f.qualificationJobs.runNext(1), 'wait');
     assert.deepEqual(attempts(), [0, 0, 0, 0, 0, 0]);
-    f.advance(600_000);
+    const until = JSON.parse(f.db.prepare('SELECT worker_retry FROM qualification_jobs ORDER BY id DESC LIMIT 1').pluck().get() as string);
+    assert.equal(until.agy, f.now() + rest);
+    f.advance(rest);
   }
   f.fail(new AiUnavailable('timeout'));
   await f.qualificationJobs.drain(1);
