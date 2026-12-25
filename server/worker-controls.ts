@@ -79,7 +79,7 @@ export function dropFallback(db: DB, worker: string) {
 }
 
 /** Checks a worker starts with until a Manager sets a number. It never exceeds what it reports. */
-const usual: Record<string, number> = { agy: 20 };
+const usual: Record<string, number> = { agy: 20, codex: 20 };
 export const workerLimit = (worker: string, reported: number) =>
   Math.min(workerControl(worker).limit ?? usual[worker] ?? 8, reported);
 /** Paused by itself, or with all the others. */

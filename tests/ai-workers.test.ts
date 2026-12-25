@@ -989,7 +989,7 @@ test('the main agy starts at 20 of up to 50, comes first, and the owner’s comp
   const f = await setup(t, 0, true, { agy: { slots: 50 }, codex: { slots: 50 } });
   const { body } = await f.api('get').expect(200);
   assert.deepEqual(body.workers.map((worker: { kind: string }) => worker.kind), ['agy', 'codex', 'container']);
-  assert.deepEqual([one(body, 'agy').limit, one(body, 'agy').max, one(body, 'codex').max], [20, 50, 8]);
+  assert.deepEqual([one(body, 'agy').limit, one(body, 'agy').max, one(body, 'codex').limit, one(body, 'codex').max], [20, 50, 20, 50]);
   await f.api('put', '/agy').send({ limit: 50 }).expect(200);
   await f.api('put', '/agy').send({ limit: 51 }).expect(400);
   await f.api('put', '/computer').send({ paused: false }).expect(404);
