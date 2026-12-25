@@ -13,7 +13,7 @@ export interface Watched {
   finished: number;
 }
 type Restart = 'restarted' | 'working' | 'failed';
-interface Seen { finished: number; since: number; restarted?: number; told?: boolean }
+interface Seen { finished: number; since: number; told?: boolean }
 
 /**
  * Finds a worker that could work, but finishes nothing, and starts it again. A worker that is still on a
@@ -27,14 +27,15 @@ export function createWorkerWatch(deps: {
 }) {
   const clock = deps.clock ?? Date.now;
   const seen = new Map<string, Seen>();
+  /** Kept while a worker has nothing to do, so one that keeps getting stuck is reported. */
+  const restarted = new Map<string, number>();
   return async function tick() {
     const list = await deps.look(), now = clock();
     for (const key of seen.keys()) if (!list.some((worker) => worker.key === key)) seen.delete(key);
     for (const { key, name, expected, finished } of list) {
       const last = seen.get(key);
       if (!last || finished !== last.finished) {
-        // The time of the last restart stays, so a worker that keeps getting stuck is reported.
-        seen.set(key, { finished, since: now, restarted: last?.restarted });
+        seen.set(key, { finished, since: now });
         continue;
       }
       if (!expected) {
@@ -42,11 +43,12 @@ export function createWorkerWatch(deps: {
         continue;
       }
       if (now - last.since < stuckAfter || last.told) continue;
-      const again = last.restarted !== undefined && now - last.restarted < restartEvery;
+      const again = now - (restarted.get(key) ?? -Infinity) < restartEvery;
       const result = again ? 'failed' : await deps.restart(key);
       if (result === 'working') continue;
       if (result === 'restarted') {
-        Object.assign(last, { since: now, restarted: now });
+        last.since = now;
+        restarted.set(key, now);
         deps.tell(key, 'restarted', name + ' stopped finishing companies, so IMT restarted it.');
       } else {
         last.told = true;

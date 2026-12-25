@@ -66,7 +66,14 @@ export function nearReserve(q: Snapshot, r: Reserve) {
  * so ten cannot pass it. In the last two percent they go one at a time.
  */
 export function jobsNear(q: Snapshot, r: Reserve) {
-  return margin(q, r) > 0.02 + Number.EPSILON ? 10 : 1;
+  const now = Date.now();
+  // A limit that has renewed since the reading holds nobody back. The other one still counts.
+  const left = Math.min(
+    ...(['weekly', 'fiveHour'] as const).map((key) =>
+      Date.parse(q[key].resetsAt) <= now ? Infinity : q[key].remaining - r[key],
+    ),
+  );
+  return left > 0.05 + Number.EPSILON ? Infinity : left > 0.02 + Number.EPSILON ? 10 : 1;
 }
 
 export function needsRefresh(q: Snapshot, r: Reserve) {

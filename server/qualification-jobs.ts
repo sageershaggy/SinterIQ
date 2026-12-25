@@ -1789,13 +1789,20 @@ export function createQualificationJobs(deps: {
     return { active, waiting, resting: (key: string) => Date.now() < recordOf(key).until };
   }
 
-  /** The workers a running import has companies for and may use now, with the import's project. */
+  /** The workers a running import has companies for and may use now, with the projects of those imports. */
   function bulkWorkers() {
-    const found = new Map<string, number>();
+    const found = new Map<string, number[]>();
+    const { active } = workerLoad();
     for (const job of db.prepare(`SELECT * FROM qualification_jobs j WHERE status='RUNNING' AND bulk_run_id IS NOT NULL
-      AND EXISTS (SELECT 1 FROM qualification_job_items WHERE job_id=j.id AND status='PENDING')`).all() as JobRow[])
+      AND EXISTS (SELECT 1 FROM qualification_job_items WHERE job_id=j.id AND status='PENDING')`).all() as JobRow[]) {
+      if (held(job)) continue;
+      const free = !!db.prepare(`SELECT 1 FROM qualification_job_items
+        WHERE job_id=? AND status='PENDING' AND claim_id IS NULL LIMIT 1`).get(job.id);
       for (const { key } of attached(job) ?? [{ key: 'agy' }])
-        if (selectedLimit(job, key) > 0 && weekLeft(job, key, 0)) found.set(key, job.project_id);
+        // A company another worker has is not work for this one.
+        if ((free || active[key]) && selectedLimit(job, key) > 0 && weekLeft(job, key, 0))
+          found.set(key, [...(found.get(key) ?? []), job.project_id]);
+    }
     return found;
   }
 

@@ -1255,7 +1255,10 @@ test('the watcher expects work only from attached workers that may use their wee
   const id = await f.save({ total: 4, workers: [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }], keep_weekly: { workers: { agy: 0, codex: 40 } } });
   await f.run(id);
   await f.tick(5);
-  assert.deepEqual([...f.qualificationJobs.bulkWorkers()], [['agy', 1]]);
+  assert.deepEqual([...f.qualificationJobs.bulkWorkers()], [['agy', [1]]]);
+  await f.post('/runs/1/pause').expect(200);
+  assert.equal(f.qualificationJobs.bulkWorkers().size, 0, 'a paused import wants nothing');
+  await f.post('/runs/1/resume').expect(200);
   await finish(f);
   assert.equal(f.qualificationJobs.bulkWorkers().size, 0);
 });

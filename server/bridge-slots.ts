@@ -4,8 +4,8 @@ import type { UsageWindow } from '../shared/ai-workers';
 import { allowedSlots, workerName } from './worker-controls';
 import { agyUsage, usageOf } from './worker-usage';
 
-/** The most jobs this bridge may run at once (JOB_SLOTS in services/agy-bridge). Only the first agy is sized for more. */
-export const maxBridgeSlots = (key: string) => (key === 'agy' ? 50 : 8);
+/** The most jobs this bridge may run at once (JOB_SLOTS in services/agy-bridge). Only the first agy and Codex are sized for more. */
+export const maxBridgeSlots = (key: string) => (key === 'agy' || key === 'codex' ? 50 : 8);
 
 /** What each bridge last reported, by address, so another bridge never inherits a count. */
 const known = new Map<string, number>();

@@ -125,7 +125,7 @@ const server = createServer((req, res) => {
   if (req.url === '/imt/restart') {
     // IMT asks this when nothing has finished here for a long time. Docker starts the worker again.
     req.resume();
-    if ([...started.values()].some((at) => Date.now() - at < 10 * 60_000)) return send(res, 409, { error: 'busy' });
+    if (leases.size || [...started.values()].some((at) => Date.now() - at < 10 * 60_000)) return send(res, 409, { error: 'busy' });
     res.once('finish', () => process.exit(1));
     return send(res, 200, { restarting: true });
   }

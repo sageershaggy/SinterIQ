@@ -8,7 +8,7 @@ import { AgyTimeout, agyArgs, agyMessage, parseAgyOutput, runTimeout } from './a
 import { cleanAgyHome } from './cleanup.ts';
 import { buildInput, schemaGuard, TooLarge, validateInput } from './input.ts';
 import { freeMemory, Queue } from './queue.ts';
-import { parseUsage } from './quota.ts';
+import { jobsNear, parseUsage } from './quota.ts';
 import { createBridge } from './server.ts';
 
 const prod = 'ab'.repeat(32);
@@ -809,7 +809,7 @@ test('JOB_SLOTS defaults to one, is bounded and is reported by /health', async (
   for (const bad of ['0', '51', '-1', '1.5', 'many'])
     assert.throws(() => bridge(bad), /Invalid JOB_SLOTS/, bad);
   for (const good of ['', ' 2 ', '50']) bridge(good);
-  assert.throws(() => createBridge({ tokens, jobs: '.' }, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: 'gpt-test', JOB_SLOTS: '9' }), /Invalid JOB_SLOTS/);
+  assert.throws(() => createBridge({ tokens, jobs: '.' }, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: 'gpt-test', JOB_SLOTS: '51' }), /Invalid JOB_SLOTS/);
 });
 
 test('several jobs run at once, each with its own lease and folder', async (t) => {
@@ -1073,12 +1073,29 @@ test('the bridge ends itself for a restart only when no job is within its time l
   await started(1);
   await restart().expect(409);
   assert.equal(b.restarts(), 0);
+  assert.equal(b.restarts(), 0);
   const now = Date.now();
   t.mock.method(Date, 'now', () => now + 7 * 60_000);
   await restart().expect(200);
   assert.equal(b.restarts(), 1);
   open[0].end();
   await first.reply;
+});
+
+test('a limit that has renewed does not lift the care for the other one', async (t) => {
+  const q = parseUsage(usage(0.2001, 0.9), Date.now())!;
+  const reserve = { weekly: 0.2, fiveHour: 0.15 };
+  q.fiveHour.resetsAt = new Date(Date.now() - 1000).toISOString();
+  assert.equal(jobsNear(q, reserve), 1);
+  q.weekly.resetsAt = q.fiveHour.resetsAt;
+  assert.equal(jobsNear(q, reserve), Infinity);
+});
+
+test('the bridge refuses a restart while a lease waits for its run', async (t) => {
+  const b = await setup(t);
+  await b.lease();
+  await b.client.post('/imt/restart').auth(prod, { type: 'bearer' }).send({}).expect(409);
+  assert.equal(b.restarts(), 0);
 });
 
 test('close to the reserve jobs go one at a time, each on the quota the last one left', async (t) => {
@@ -1104,7 +1121,7 @@ test('close to the reserve jobs go one at a time, each on the quota the last one
 });
 
 test('jobs that arrive together close to the reserve share one status probe but not the go-ahead', async (t) => {
-  const b = await setup(t, { slots: 3, weekly: 0.21 });
+  const b = await setup(t, { slots: 3, weekly: 0.8, age: 61_000 });
   b.fake.usage = JSON.stringify(usage(0.21));
   let probed!: () => void;
   const gate = new Promise<void>((done) => {

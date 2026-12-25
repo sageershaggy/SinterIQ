@@ -40,7 +40,6 @@ import { freeMemory, Queue, type Caller } from './queue.ts';
 import {
   fallbackAllowed,
   jobsNear,
-  nearReserve,
   needsRefresh,
   parseUsage,
   refusal,
@@ -82,8 +81,8 @@ interface Job {
   schema?: unknown;
 }
 
-/** Each agy run needs about 150 MB, each Codex run about 235 MB. deploy/agy and deploy/codex size the containers for this. */
-const maxSlots = (codex: boolean) => (codex ? 8 : 50);
+/** Each agy run needs about 150 MB, each Codex run about 70 MB. deploy/agy and deploy/codex size the containers for this. */
+const maxSlots = 50;
 /** How long a home folder may stay uncleaned under constant load. Each drain costs every slot about a minute. */
 const drainAfterMs = 30 * 60_000;
 /** While a video is planned a drain would hold every slot for up to 12 minutes, so it waits for the video first. */
@@ -172,7 +171,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || !Number.isSafeInteger(bodyLimit))
     throw Error('Invalid AGY_MAX_INPUT_BYTES');
   const slots = Number(env.JOB_SLOTS?.trim() || 1);
-  if (!Number.isInteger(slots) || slots < 1 || slots > maxSlots(codex)) throw Error('Invalid JOB_SLOTS');
+  if (!Number.isInteger(slots) || slots < 1 || slots > maxSlots) throw Error('Invalid JOB_SLOTS');
   const logs = requestLog(engine, deps.logDir);
   const queue = new Queue(slots, deps.freeMemory ?? freeMemory);
   const status: Status = {
@@ -423,16 +422,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     return blocked(reserve);
   }
 
-  const near = (q: Snapshot, reserve: Reserve) =>
-    nearReserve(q, reserve) && [q.weekly, q.fiveHour].every((b) => Date.parse(b.resetsAt) > Date.now());
-
-  /** Close to the reserve fewer jobs run at once, so each is admitted on what the others left. */
-  function crowded(reserve: Reserve) {
-    const close = !!status.quota && near(status.quota, reserve);
-    const most = close ? Math.min(slots, jobsNear(status.quota!, reserve)) : slots;
-    queue.limitTo(most);
-    return close && queue.active > most;
-  }
+  /** Close to its reserve a caller runs fewer jobs at once, so each is admitted on what the others left. */
+  const mostFor = (reserve: Reserve) => (status.quota ? jobsNear(status.quota, reserve) : Infinity);
 
   /**
    * Gives a slot back. Under constant load some job is always using the home folder, which keeps
@@ -539,7 +530,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       req.resume();
       const now = Date.now();
       // Past its time limit, and the probes after it, a job is not running but stuck.
-      if (chat.active || [...running].some(({ op, at }) => now - at < timeoutFor(op) + 180_000))
+      if (chat.active || leases.size || [...running].some(({ op, at }) => now - at < timeoutFor(op) + 180_000))
         return send(409, { error: 'busy' });
       log.outcome = 'ok';
       res.once('finish', deps.restart ?? (() => process.exit(1)));
@@ -605,12 +596,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (reserve) {
       const error = immediateRefusal(reserve);
       if (error) return sendError(error);
-      // Another caller's reserve, or a limit that has renewed since, must not hold this one back.
-      const q = status.quota;
-      if (q && !near(q, reserve)) queue.limitTo(slots);
-      const waiting = Date.now();
+      const waiting = Date.now(), kept = reserve;
       for (let waited: number | undefined; ; waited = Date.now() - waiting) {
-        const acquired = await queue.acquire(caller, signal, bulk, waited);
+        const acquired = await queue.acquire(caller, signal, bulk, waited, () => mostFor(kept));
         log.queue_ms = Date.now() - waiting;
         if (!acquired) return sendError('busy');
         let lease: Lease | undefined;
@@ -620,7 +608,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
           if (denied) return sendError(denied);
           if (signal.aborted) return;
           // Give the slot back and queue again until the other jobs have ended.
-          if (crowded(reserve)) continue;
+          if (queue.active > mostFor(reserve)) continue;
           const expires = Date.now() + 20_000;
           const issued: Lease = {
             caller,

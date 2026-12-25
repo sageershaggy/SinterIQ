@@ -6,10 +6,10 @@ const minute = 60_000;
 function setup(answers: ('restarted' | 'working' | 'failed')[] = []) {
   let now = 0;
   const worker: Watched = { key: 'agy', name: 'Main', expected: true, finished: 5 };
-  const restarts: number[] = [], told: string[] = [];
+  const restarts: number[] = [], told: string[] = [], f = { gone: false };
   const tick = createWorkerWatch({
     clock: () => now,
-    look: async () => [{ ...worker }],
+    look: async () => (f.gone ? [] : [{ ...worker }]),
     restart: async () => (restarts.push(now / minute), answers.shift() ?? 'restarted'),
     tell: (_key, event) => told.push(event),
   });
@@ -19,7 +19,7 @@ function setup(answers: ('restarted' | 'working' | 'failed')[] = []) {
       now += minute;
     }
   };
-  return { worker, restarts, told, pass };
+  return Object.assign(f, { worker, restarts, told, pass });
 }
 
 test('a worker that finishes nothing for fifteen minutes is restarted once, then a person is told', async () => {
@@ -29,6 +29,16 @@ test('a worker that finishes nothing for fifteen minutes is restarted once, then
   await f.pass(1);
   assert.deepEqual([f.restarts, f.told], [[15], ['restarted']]);
   await f.pass(60);
+  assert.deepEqual([f.restarts, f.told], [[15], ['restarted', 'still_stuck']]);
+});
+
+test('a pause in the work does not allow another restart so soon', async () => {
+  const f = setup();
+  await f.pass(16);
+  f.gone = true;
+  await f.pass(5);
+  f.gone = false;
+  await f.pass(40);
   assert.deepEqual([f.restarts, f.told], [[15], ['restarted', 'still_stuck']]);
 });
 

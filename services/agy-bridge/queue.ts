@@ -37,19 +37,22 @@ const growMs = 20_000;
 /** These run whatever the memory says, so work never stands still. */
 const always = 4;
 
+interface Waiting {
+  most: () => number;
+  start: () => void;
+}
+
 // A slot covers the status check, lease, run and cleanup. Waiting requests hold
 // only an operation and reserve. Production takes priority over sandbox, and in each a
 // person's check goes before a bulk job's. FIFO within each tier.
 export class Queue {
   // For each kind of request, those that gave a slot back come before those still waiting.
-  private waiting = [0, 1, 2, 3, 4, 5, 6, 7].map(() => new Set<() => void>());
+  private waiting = [0, 1, 2, 3, 4, 5, 6, 7].map(() => new Set<Waiting>());
   /** Slots in use. */
   active = 0;
   /** No slot is granted while the bridge waits for running jobs to end. */
   paused = false;
   readonly slots: number;
-  /** Slots that may be granted now, at most `slots`. */
-  private limit: number;
 
   private free: () => number;
   /** When the latest runs started. Their memory does not show yet. */
@@ -57,12 +60,11 @@ export class Queue {
 
   constructor(slots = 1, free: () => number = () => Infinity) {
     this.slots = slots;
-    this.limit = slots;
     this.free = free;
   }
 
-  private open() {
-    if (this.paused || this.active >= this.limit) return false;
+  private open(most: number) {
+    if (this.paused || this.active >= Math.min(this.slots, most)) return false;
     if (this.active < always) return true;
     const since = Date.now() - growMs;
     this.started = this.started.filter((at) => at > since);
@@ -80,9 +82,14 @@ export class Queue {
     return this.waiting.reduce((n, tier) => n + tier.size, 0);
   }
 
-  /** `waited`: the time already spent, for a request that had a slot and gave it back. */
-  acquire(caller: Caller, signal: AbortSignal, bulk = false, waited?: number): Promise<boolean> {
-    if (this.open()) {
+  /**
+   * `waited`: the time already spent, for a request that had a slot and gave it back.
+   * `most`: the slots that may be in use, this one included, for this request to start.
+   */
+  acquire(
+    caller: Caller, signal: AbortSignal, bulk = false, waited?: number, most: () => number = () => Infinity,
+  ): Promise<boolean> {
+    if (this.open(most())) {
       this.start();
       return Promise.resolve(true);
     }
@@ -98,7 +105,7 @@ export class Queue {
         signal.removeEventListener('abort', cancel);
         resolve(granted);
       };
-      const grant = () => finish(true);
+      const grant = { most, start: () => finish(true) };
       const cancel = () => finish(false);
       const timer = setTimeout(
         cancel,
@@ -114,10 +121,6 @@ export class Queue {
     this.grant();
   }
 
-  limitTo(limit: number) {
-    this.limit = limit;
-    this.grant();
-  }
   pause() {
     this.paused = true;
   }
@@ -127,14 +130,12 @@ export class Queue {
   }
 
   private grant() {
-    while (this.open()) {
-      const next = this.waiting
-        .find((tier) => tier.size)
-        ?.values()
-        .next().value;
+    // The first in line whose own limit allows it. One that has to wait does not hold up the others.
+    for (;;) {
+      const next = this.waiting.flatMap((tier) => [...tier]).find(({ most }) => this.open(most()));
       if (!next) return;
       this.start();
-      next();
+      next.start();
     }
   }
 }

@@ -155,8 +155,8 @@ export function installAiWorkers(
   app: Express,
   { db, load, limit, pollMs = 3000, bulkWorkers, watch = false }: {
     db: DB; load: Load; limit: RequestHandler; pollMs?: number;
-    /** Workers a running import may use now, with its project. */
-    bulkWorkers?: () => Map<string, number>;
+    /** Workers the running imports may use now, with the projects of those imports. */
+    bulkWorkers?: () => Map<string, number[]>;
     watch?: boolean;
   },
 ) {
@@ -298,13 +298,13 @@ export function installAiWorkers(
   const projects = new Map<string, number>();
   const checkStuck = createWorkerWatch({
     look: async () => {
-      const wanted = bulkWorkers?.() ?? new Map<string, number>();
+      const wanted = bulkWorkers?.() ?? new Map<string, number[]>();
       if (!wanted.size) return [];
-      for (const [key, project] of wanted) projects.set(key, project);
+      for (const [key, [project]] of wanted) projects.set(key, project);
       return (await workers()).filter(({ kind }) => kind !== 'computer').map((worker) => ({
         key: worker.key, name: worker.name, finished: worker.done_today + worker.failed_today,
-        expected: (worker.state === 'ready' || worker.state === 'working') && wanted.has(worker.key) &&
-          spare(worker.key, wanted.get(worker.key)!),
+        expected: (worker.state === 'ready' || worker.state === 'working') &&
+          !!wanted.get(worker.key)?.some((project) => spare(worker.key, project)),
       }));
     },
     restart: async (key) => {
