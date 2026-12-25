@@ -675,7 +675,9 @@ export function sensitivePath(url: URL): boolean {
 export function safePage(path: string): string {
   try {
     const url = new URL(path, 'https://site.invalid');
-    return sensitivePath(url) || /\d(?:\D{0,2}\d){6}/.test(decodeURIComponent(url.pathname)) ? '/' : url.pathname;
+    const where = decodeURIComponent(url.pathname).normalize('NFKC');
+    const plain = /^\/(?!\/)[a-z0-9_./-]{0,180}$/i.test(where) && where.replace(/\D/g, '').length < 7;
+    return plain && !sensitivePath(url) ? where : '/';
   } catch {
     return '/';
   }

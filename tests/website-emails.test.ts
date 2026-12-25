@@ -10,6 +10,7 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import { websiteKey } from '../server/database';
 import { saveSiteCompanyEmail } from '../server/contact-owner';
+import { safePage } from '../server/enrich';
 import { recordFieldChanges } from '../server/field-history';
 import { saveSiteDetails, siteDetails } from '../server/website-details';
 import { emailRecipient } from '../server/email-recipient';
@@ -317,6 +318,9 @@ test('a blank company email is filled with the general mailbox a website protect
   f.save(own, hidden('info@' + host));
   assert.equal(fill(own), false);
   assert.equal(f.lead(own).company_email, 'desk@' + host);
+  const commented = f.add();
+  f.save(commented, `<!-- {"email":"sales@${host}"} -->`);
+  assert.equal(fill(commented), false);
 });
 
 test('the website fills blanks, never over a saved value or one a person emptied', async (t) => {
@@ -377,6 +381,32 @@ test('the website fills blanks, never over a saved value or one a person emptied
   };
   const listed = f.add({ name: 'Brightwater Tools', country, ...saved });
   assert.deepEqual(run(listed), []);
+  // The number of a saved person never becomes the company's, and leaves with them if it did.
+  const direct = f.add({ country, contact_status: 'NEEDS_AI' } as Partial<Lead>);
+  const jo = f.contact(direct, 'Jo Finch', 'jo.finch@' + host);
+  const phoneOf = f.db.prepare('UPDATE lead_contacts SET phone=? WHERE id=?');
+  phoneOf.run('0113 496 0000', jo);
+  assert.deepEqual(run(direct), ['company_linkedin', 'address']);
+  phoneOf.run('', jo);
+  assert.deepEqual(run(direct), ['company_phone']);
+  assert.equal((f.lead(direct) as Lead & { contact_status: string }).contact_status, '');
+  phoneOf.run('0113 496 0000', jo);
+  await f.admin.delete(`/api/projects/1/leads/${direct}/contacts/${jo}`).set(f.auth).expect(200);
+  assert.equal(f.lead(direct).company_phone, '');
+
+  // Another website: what the wrong one filled goes, and the right one may fill it.
+  const wrong = f.add({ country });
+  run(wrong);
+  const site = 'https://marlow-studio.co.uk/';
+  await f.admin
+    .put('/api/projects/1/leads/' + wrong)
+    .set(f.auth)
+    .send({ ...form, name: 'Marlow', website: site, revision: f.lead(wrong).revision, shown })
+    .expect(200);
+  assert.equal(f.lead(wrong).company_linkedin, '');
+  const call = '<a href="tel:+44 20 7946 0222">Call</a>';
+  assert.deepEqual(saveSiteDetails(f.db, 1, wrong, [{ url: site, html: call }]), ['company_phone']);
+
   const erased = f.add({ name: 'Kestrel Widgets Ltd', country });
   f.db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=?').run(at, erased);
   assert.deepEqual(run(erased), []);
@@ -400,9 +430,16 @@ test('only what the site itself links and declares counts, and no page makes it 
   const linkedin = (link: string) => read(`<a href="${link}">in</a>`).company_linkedin?.value;
   assert.ok(linkedin('//www.linkedin.com/company/kestrel-widgets'));
   assert.equal(linkedin('https://www.linkedin.com/company/partner'), undefined);
+  for (const inert of [
+    '<script>const a=\'' + tel('+442079460111') + '\';</script>',
+    '<textarea>' + tel('+442079460111') + '</textarea>',
+    `<div data-template='${tel('+442079460111')}'></div>`,
+    tel('03012345678;phone-context=+49'),
+  ])
+    assert.deepEqual(read(inert), {}, inert);
   assert.deepEqual(read('<!-- ' + tel('+44 20 7946 0111') + ' -->'), {});
   const partner = (own: string) =>
-    `<script type="application/ld+json">{"@type":"Organization","name":"Partner","url":"${own}",
+    `<script type="application/ld+json">{"@type":"Organization","@id":"https://${host}/#supplier","name":"Partner","url":"${own}",
       "address":{"streetAddress":"1 Quay","addressLocality":"Hull"}}</script>`;
   assert.equal(read(partner('https://partner-firm.co.uk')).address, undefined);
   assert.equal(read('<!-- İ -->' + partner('https://' + host + '/')).address?.value, '1 Quay, Hull');
@@ -417,6 +454,8 @@ test('only what the site itself links and declares counts, and no page makes it 
     `<script type="application/ld+json">{"@type":"${'Bank'.repeat(50_000)}!","address":"${'<'.repeat(50_000)}"}</script>`,
     `<script type="application/ld+json">{"@type":"Bank","name":"Kestrel","address":"${'<'.repeat(200_000)}"}</script>`,
     '<!--'.repeat(60_000),
+    '<a x="'.repeat(60_000),
+    '<script>' + 'aB'.repeat(900_000) + '</script>',
     `<a href="https://www.linkedin.com/company/${'.'.repeat(1950)}x">in</a>`.repeat(900),
     `<a href="https://www.linkedin.com/company/a${'/'.repeat(400)}x">in</a>`.repeat(3000),
   ])
@@ -437,4 +476,7 @@ test('a contact in a page address never reaches the history, and only a saveable
   assert.equal(f.lead(id).company_email, 'sales@' + host);
   const paths = f.db.prepare('SELECT source_url FROM lead_field_history WHERE lead_id=?').pluck().all(id);
   assert.deepEqual(paths, ['/']);
+  for (const path of ['/contact/020%20-%207946%20-%200111', '/contact/０２０７９４６０１１１', '/%zz', '//x'])
+    assert.equal(safePage(path), '/', path);
+  assert.equal(safePage('/contact-us/'), '/contact-us/');
 });

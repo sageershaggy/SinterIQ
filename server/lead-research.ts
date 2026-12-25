@@ -1,5 +1,6 @@
 import { providerPrivacy } from './email-projection';
 import { eraseScheduledContact } from './send-later-schema';
+import { eraseSitePhone } from './website-details';
 import { eraseWebsiteEmails, websiteEmails } from './website-emails';
 import { meteredGenerate } from './ai-cost';
 import type { Express } from 'express';
@@ -1201,11 +1202,12 @@ export function createLeadResearch(deps: {
     function erasePeople(
       projectId: number,
       leadId: number,
-      people: { id: number; name: string; email: string }[],
+      people: { id: number; name: string; email: string; phone: string }[],
       actor: string,
     ) {
       // First, so the address no longer counts as the company's when its mail is erased.
       const company = eraseCompanyEmail(db, { projectId, leadId, people, actor });
+      eraseSitePhone(db, projectId, leadId, people.map(({ phone }) => phone), actor);
       for (const { id, email } of people) {
         eraseScheduledContact(db, projectId, leadId, email, id);
         if (company) eraseScheduledContact(db, projectId, leadId, company, id);

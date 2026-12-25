@@ -1,5 +1,5 @@
 import { checkEmail, emailDomain, siteDomain } from '../shared/contact-check';
-import { extractContacts } from '../shared/contact-extract';
+import { extractContacts, withoutComments } from '../shared/contact-extract';
 import type { WebsiteEmail } from '../shared/research';
 import type { Lead } from '../shared/types';
 import zlib from 'node:zlib';
@@ -30,7 +30,8 @@ export function installWebsiteEmailsSchema(db: DB) {
 }
 
 /** Addresses a page shows its readers but keeps out of its text: Cloudflare's and JSON-LD's. */
-function hiddenEmails(html: string) {
+function hiddenEmails(page: string) {
+  const html = withoutComments(page);
   const found: string[] = [];
   for (const [, hex] of html.matchAll(
     /(?:data-cfemail=["']?|\/cdn-cgi\/l\/email-protection#)([0-9a-f]{12,400})/gi,

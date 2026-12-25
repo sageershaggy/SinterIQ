@@ -440,7 +440,7 @@ function safeDecodeURIComponent(value: string): string {
  * Linear-time removal of HTML comments, <script> blocks and <style> blocks.
  * Replaces removed regions with a space so neighbouring tokens never glue together.
  */
-export function stripIgnoredBlocks(html: string): string {
+function stripIgnoredBlocks(html: string): string {
   const lower = html.toLowerCase();
   const len = html.length;
   const out: string[] = [];
@@ -1352,4 +1352,17 @@ export function extractContacts(
   } catch {
     return empty;
   }
+}
+
+/** The page without what a visitor never sees. One pass, whatever the page holds. */
+export function withoutComments(html: string) {
+  const out: string[] = [];
+  let from = 0;
+  for (let at = html.indexOf('<!--'); at >= 0; at = html.indexOf('<!--', from)) {
+    out.push(html.slice(from, at));
+    const end = html.indexOf('-->', at + 4);
+    if (end < 0) return out.join(' ');
+    from = end + 3;
+  }
+  return out.join(' ') + html.slice(from);
 }

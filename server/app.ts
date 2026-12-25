@@ -2844,12 +2844,12 @@ export function createApp(options: {
       }
       // The website may have filled a blank while the form was open, without moving the revision.
       // A field the person left as it was shown keeps it.
-      for (const field of companyContactFields)
-        if (
+      const untouched = companyContactFields.filter(
+        (field) =>
           typeof shown?.[field] === 'string' &&
-          String(body[field] ?? '').trim() === String(shown[field]).trim()
-        )
-          input[field] = lead[field] ?? '';
+          String(body[field] ?? '').trim() === String(shown[field]).trim(),
+      );
+      for (const field of untouched) input[field] = lead[field] ?? '';
       if (input.website) checkedUrl(input.website);
       const duplicate = db
         .prepare(
@@ -2867,6 +2867,15 @@ export function createApp(options: {
       for (const field of privateContactFields) {
         if (!Object.hasOwn(body, field) || (locked && !input[field])) input[field] = lead[field];
       }
+      // What a website filled unseen goes with it when that website turns out to be the wrong one.
+      const sameSite = websiteKey(input.website) === websiteKey(lead.website);
+      const gone = untouched.filter(
+        (field) =>
+          !sameSite &&
+          !String(shown?.[field]).trim() &&
+          currentOrigin(db, project.id, lead.id, field, lead[field] ?? '') === 'website',
+      );
+      for (const field of gone) input[field] = '';
       /*
        * A lead someone already decided keeps its decision when its details are corrected. The
        * revision still moves, so a second session editing the same lead is caught; what follows it
@@ -2912,7 +2921,8 @@ export function createApp(options: {
       recordFieldChanges(db, {
         projectId: project.id,
         leadId: lead.id,
-        before: lead,
+        // Emptied with the wrong website, not by the person, so the right one may fill it.
+        before: { ...lead, ...Object.fromEntries(gone.map((field) => [field, ''])) },
         // End derived-name provenance on rename without copying a potentially personal name.
         after: {
           ...input,

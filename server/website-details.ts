@@ -1,11 +1,12 @@
 import { siteDomain } from '../shared/contact-check';
-import { countryCallingCode, extractContacts } from '../shared/contact-extract';
+import { countryCallingCode, extractContacts, withoutComments } from '../shared/contact-extract';
 import type { Lead } from '../shared/types';
 import { saveSiteCompanyEmail } from './contact-owner';
 import type { DB } from './database';
 import { safePage } from './enrich';
-import { recordFieldChanges } from './field-history';
+import { currentOrigin, recordFieldChanges } from './field-history';
 import { leadSchema } from './validation';
+import { resolveContactSearch } from './contact-resolution';
 import { websitePages } from './website-emails';
 
 /**
@@ -31,35 +32,32 @@ const key = (value: string) =>
     .normalize('NFKD')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '');
-// Length stays the same, unlike toLowerCase, so positions fit the page itself.
-const asciiLower = (html: string) => html.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-
-/** The page without what a visitor never sees. One pass, whatever the page holds. */
-function withoutComments(html: string) {
-  const out: string[] = [];
-  let from = 0;
-  for (let at = html.indexOf('<!--'); at >= 0; at = html.indexOf('<!--', from)) {
-    out.push(html.slice(from, at));
-    const end = html.indexOf('-->', at + 4);
-    if (end < 0) return out.join(' ');
-    from = end + 3;
-  }
-  return out.join(' ') + html.slice(from);
-}
-
-/** The addresses behind a page's real links, read attribute by attribute. */
+/** The addresses behind a page's real links. One pass that knows quotes, scripts and comments. */
 function links(html: string): string[] {
   const found: string[] = [];
-  const attribute = /\s*([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?/y;
-  for (const { index } of html.matchAll(/<a\s/gi)) {
-    const tag = html.slice(index + 2, index + 3000);
-    attribute.lastIndex = 0;
-    for (let count = 0; count < 40; count++) {
-      const one = attribute.exec(tag);
-      if (!one) break;
-      if (one[1].toLowerCase() !== 'href') continue;
-      found.push((one[2] ?? one[3] ?? one[4] ?? '').trim());
-      break;
+  const attribute = /\s*([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+)))?|\s*\//y;
+  for (let at = html.indexOf('<'); at >= 0; at = html.indexOf('<', at)) {
+    const name = /^[a-z][a-z0-9]*/i.exec(html.slice(at + 1, at + 20))?.[0].toLowerCase();
+    if (!name) {
+      at++;
+      continue;
+    }
+    attribute.lastIndex = at + 1 + name.length;
+    let href: string | undefined;
+    let end = attribute.lastIndex;
+    for (let one = attribute.exec(html); one; one = attribute.exec(html)) {
+      end = attribute.lastIndex;
+      if (one[1]?.toLowerCase() === 'href') href ??= (one[2] ?? one[3] ?? one[4] ?? '').trim();
+    }
+    if (name === 'a' && href) found.push(href);
+    at = end;
+    if (/^(?:script|style|textarea|template|noscript|title)$/.test(name)) {
+      // What these hold is not a link on the page.
+      const close = new RegExp('</' + name, 'gi');
+      close.lastIndex = end;
+      const closed = close.exec(html);
+      if (!closed) break;
+      at = closed.index + 2;
     }
   }
   return found;
@@ -67,7 +65,7 @@ function links(html: string): string[] {
 
 const organisation =
   /(?:Organization|Corporation|Business|Company|Hotel|Store|School|University|Clinic|Hospital|Restaurant|Agency)$/;
-type Declared = { name?: unknown; address?: unknown; url?: unknown; '@id'?: unknown };
+type Declared = { name?: unknown; address?: unknown; url?: unknown };
 
 /** The organisations a page declares in its structured data. */
 function declared(html: string): Declared[] {
@@ -81,28 +79,29 @@ function declared(html: string): Declared[] {
       found.push(node);
     else if (Array.isArray(node['@graph'])) walk(node['@graph'], depth + 1);
   };
-  const lower = asciiLower(html);
-  for (let at = lower.indexOf('<script'); at >= 0; ) {
-    const open = lower.indexOf('>', at);
-    const end = open < 0 ? -1 : lower.indexOf('</script', open);
-    if (end < 0) break;
-    if (lower.slice(at, Math.min(open, at + 600)).includes('application/ld+json'))
+  const opening = /<script\b/gi;
+  const closing = /<\/script/gi;
+  for (let tag = opening.exec(html); tag; tag = opening.exec(html)) {
+    const open = html.indexOf('>', tag.index);
+    closing.lastIndex = open;
+    const close = open < 0 ? null : closing.exec(html);
+    if (!close) break;
+    if (/application\/ld\+json/i.test(html.slice(tag.index, Math.min(open, tag.index + 600))))
       try {
-        walk(JSON.parse(html.slice(open + 1, end)), 0);
+        walk(JSON.parse(html.slice(open + 1, close.index)), 0);
       } catch {
         // Many sites publish broken data. It says nothing then.
       }
-    at = lower.indexOf('<script', end);
+    opening.lastIndex = close.index;
   }
   return found;
 }
 
 /** The company's own entry, not a partner's or a customer's the page describes as well. */
 function isOwn(item: Declared, lead: Pick<Lead, 'name' | 'website'>) {
-  const link = [item.url, item['@id']].find(
-    (url) => typeof url === 'string' && /^https?:/i.test(url),
-  );
-  if (link) return siteDomain(String(link)) === siteDomain(lead.website);
+  // An "@id" only says which page describes it: a supplier's entry carries the site's own too.
+  const { url } = item;
+  if (typeof url === 'string' && /^https?:/i.test(url)) return siteDomain(url) === siteDomain(lead.website);
   return typeof item.name === 'string' && !!key(lead.name) && key(plain(item.name)) === key(lead.name);
 }
 
@@ -155,7 +154,7 @@ function namesCompany(profile: string, lead: Pick<Lead, 'name' | 'website'>) {
   const site = key(siteDomain(lead.website).split('.')[0]);
   const name = key(lead.name);
   return [site, name].some(
-    (own) => own.length >= 4 && slug.length >= 4 && (slug.startsWith(own) || own.startsWith(slug)),
+    (own) => own.length >= 4 && slug.startsWith(own),
   );
 }
 function decodeSafe(value: string) {
@@ -179,7 +178,9 @@ export function siteDetails(
     visible.map(({ url, html }) => ({
       url,
       html: links(html)
-        .filter((link) => link.length < 500 && /^(?:tel:|(?:https?:)?\/\/[^/]*linkedin\.)/i.test(link))
+        // A number with its own context belongs to another numbering plan.
+        .filter((link) => link.length < 500 && !/;phone-context=/i.test(link))
+        .filter((link) => /^(?:tel:|(?:https?:)?\/\/[^/]*linkedin\.)/i.test(link))
         .map((link) => `<a href="${link.replace(/"/g, '')}">x</a>`)
         .join('\n'),
     })),
@@ -202,6 +203,36 @@ export function siteDetails(
   return details;
 }
 
+const lastDigits = (phone: string) => phone.replace(/\D/g, '').slice(-9);
+
+/** A saved person's own number, which would stay behind when that person is erased. */
+function ofPerson(db: DB, lead: Lead, phone: string) {
+  const people = db
+    .prepare('SELECT phone FROM lead_contacts WHERE project_id=? AND lead_id=?')
+    .pluck()
+    .all(lead.project_id, lead.id) as string[];
+  return [lead.contact_phone, ...people].some((one) => one && lastDigits(one) === lastDigits(phone));
+}
+
+/** Erasing a person takes their number off the company as well, when the website brought it. */
+export function eraseSitePhone(db: DB, projectId: number, leadId: number, phones: string[], actor: string) {
+  const phone = db
+    .prepare('SELECT company_phone FROM leads WHERE project_id=? AND id=?')
+    .pluck()
+    .get(projectId, leadId) as string | undefined;
+  if (!phone || !phones.some((one) => one && lastDigits(one) === lastDigits(phone))) return;
+  if (currentOrigin(db, projectId, leadId, 'company_phone', phone) !== 'website') return;
+  db.prepare("UPDATE leads SET company_phone='' WHERE project_id=? AND id=?").run(projectId, leadId);
+  recordFieldChanges(db, {
+    projectId,
+    leadId,
+    before: { company_phone: phone },
+    after: { company_phone: '' },
+    origin: 'person',
+    actor,
+  });
+}
+
 /**
  * Fills the blanks. Never one a person emptied, and none once the contacts were erased. The
  * revision stays: the checked facts stand.
@@ -213,7 +244,8 @@ export function saveSiteDetails(db: DB, projectId: number, leadId: number, pages
       .get(projectId, leadId) as (Lead & { contacts_erased_at: string | null }) | undefined;
   const before = read();
   if (!before || before.contacts_erased_at) return [];
-  const found = siteDetails(pages, before);
+  const blank = !before.company_phone || !before.company_linkedin || !before.address;
+  const found = blank ? siteDetails(pages, before) : {};
   return db
     .transaction(() => {
       const lead = read();
@@ -229,7 +261,7 @@ export function saveSiteDetails(db: DB, projectId: number, leadId: number, pages
         const item = found[field];
         if (!item || lead[field]?.trim() || typed.includes(field)) continue;
         const { data: value } = leadSchema.shape[field].safeParse(item.value);
-        if (!value) continue;
+        if (!value || (field === 'company_phone' && ofPerson(db, lead, value))) continue;
         db.prepare(`UPDATE leads SET ${field}=? WHERE project_id=? AND id=?`).run(
           value,
           projectId,
@@ -247,6 +279,8 @@ export function saveSiteDetails(db: DB, projectId: number, leadId: number, pages
         saved.push(field);
       }
       if (saveSiteCompanyEmail(db, projectId, leadId, [])) saved.push('company_email');
+      const now = saved.length ? read() : undefined;
+      if (now) resolveContactSearch(db, projectId, leadId, now);
       return saved;
     })
     .immediate();
