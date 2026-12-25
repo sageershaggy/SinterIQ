@@ -376,16 +376,20 @@ test('the slot count is bounded, and an unanswered question keeps the last one',
   const origin = await healthBridge(t, () => ({ slots }));
   const route: BridgeRoute = { origin, token: 'a'.repeat(64), engine: 'agy' };
   assert.equal(bridgeSlots(route), 1);
-  for (const [reported, used] of [[3, 3], [99, 8], [0, 1], ['3', 1], [2.5, 1], [2, 2]]) {
+  for (const [reported, used] of [[3, 3], [99, 50], [0, 1], ['3', 1], [2.5, 1], [2, 2]]) {
     slots = reported;
     await learnBridgeSlots(route);
     assert.equal(bridgeSlots(route), used, String(reported));
   }
   await learnBridgeSlots(route, AbortSignal.abort());
   assert.equal(bridgeSlots(route), 2);
+  slots = 99;
+  const codex: BridgeRoute = { ...route, engine: 'codex' };
+  await learnBridgeSlots(codex);
+  assert.equal(bridgeSlots(codex), 8, 'Codex keeps the smaller maximum');
   Object.assign(process.env, { AGY_BRIDGE_URL: origin, AGY_BRIDGE_TOKEN: route.token });
   t.after(() => { delete process.env.AGY_BRIDGE_URL; delete process.env.AGY_BRIDGE_TOKEN; });
-  assert.equal(allBridgeSlots(), 9, 'eight checks may still be running on it, and one on Codex');
+  assert.equal(allBridgeSlots(), 51, 'fifty checks may still be running on it, and one on Codex');
 });
 
 for (const alone of [false, true]) test('a job of several companies runs on agy in parallel, ' + (alone ? 'with no other bridge set up' : 'and never on Codex or Claude'), async (t) => {
