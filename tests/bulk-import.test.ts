@@ -1246,6 +1246,20 @@ test('each worker keeps its own percent of the week', async (t) => {
     assert.equal(bulkSave.safeParse({ ...input, keep_weekly: { workers: wrong } }).success, false);
 });
 
+test('the watcher expects work only from attached workers that may use their week', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 70);
+  seen(t, 'codex', 85);
+  f.file('one', files(4));
+  assert.equal(f.qualificationJobs.bulkWorkers().size, 0, 'no import runs');
+  const id = await f.save({ total: 4, workers: [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }], keep_weekly: { workers: { agy: 0, codex: 40 } } });
+  await f.run(id);
+  await f.tick(5);
+  assert.deepEqual([...f.qualificationJobs.bulkWorkers()], [['agy', 1]]);
+  await finish(f);
+  assert.equal(f.qualificationJobs.bulkWorkers().size, 0);
+});
+
 test('for agy the kept part comes on top of the share the project leaves to other tools', async (t) => {
   const f = await setup(t);
   // The project leaves 30% to others, so 45% left is only 15% for IMT.
