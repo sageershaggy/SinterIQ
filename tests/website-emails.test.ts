@@ -214,6 +214,17 @@ test('erasing people removes their website addresses for good and stops what was
   assert.deepEqual([waiting(general), waiting(amys)], [1, 0]);
   assert.deepEqual(f.list(id), ['info@' + host]);
 
+  // Whose an address is follows from who it is saved for, not from a name that also fits.
+  const mixed = f.add();
+  const robert = f.contact(mixed, 'Robert Finch', 'bob@' + host);
+  f.contact(mixed, 'Bob Stone', 'stone@' + host);
+  f.contact(mixed, 'Jane Finch', 'rfinch@' + host);
+  f.save(mixed, `bob@${host} rfinch@${host}`);
+  const [bobs, janes] = [queue(mixed, 'bob@' + host), queue(mixed, 'rfinch@' + host)];
+  await f.admin.delete(`/api/projects/1/leads/${mixed}/contacts/${robert}`).set(f.auth).expect(200);
+  assert.deepEqual([waiting(bobs), waiting(janes)], [0, 1]);
+  assert.deepEqual(f.list(mixed), ['rfinch@' + host]);
+
   // Erased while the pages were being read.
   const race = f.add();
   const pages = [{

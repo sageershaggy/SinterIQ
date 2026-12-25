@@ -148,15 +148,15 @@ export const mailableWebsiteEmails = (db: DB, lead: Company) =>
 
 /**
  * Part of erasing contacts, after their own rows are gone. With `people`, general mailboxes and the
- * addresses of people still on file stay; every other address goes, because it may be theirs.
- * Without, all go. Also stops what was still due to the addresses that go, and returns them for the
+ * addresses of people still on file stay; every other address goes, because it may be theirs. A saved
+ * address says whose it is, before any name does. Without, all go. Also stops what was still due to the addresses that go, and returns them for the
  * sequences. No later check adds any (see saveWebsiteEmails).
  */
 export function eraseWebsiteEmails(
   db: DB,
   projectId: number,
   leadId: number,
-  people?: Array<{ id: number; name: string }>,
+  people?: Array<{ id: number; name: string; email: string }>,
 ): string[] {
   const found = db
     .prepare('SELECT email FROM lead_website_emails WHERE project_id=? AND lead_id=?')
@@ -168,13 +168,15 @@ export function eraseWebsiteEmails(
       UNION ALL SELECT contact_name,lower(trim(contact_email)) FROM leads WHERE project_id=@projectId AND id=@leadId`,
     )
     .all({ projectId, leadId }) as Array<{ name: string; email: string }>;
-  const erased = found.filter(
-    (email) =>
-      !people ||
-      (!sharedMailbox(email) &&
-        (people.some(({ name }) => emailFitsName(email, name)) ||
-          !others.some((other) => other.email === email || emailFitsName(email, other.name)))),
-  );
+  const goes = (email: string) => {
+    if (!people) return true;
+    if (sharedMailbox(email) || others.some((other) => other.email === email)) return false;
+    return (
+      people.some((one) => one.email.trim().toLowerCase() === email || emailFitsName(email, one.name)) ||
+      !others.some((other) => emailFitsName(email, other.name))
+    );
+  };
+  const erased = found.filter(goes);
   const remove = db.prepare(
     'DELETE FROM lead_website_emails WHERE project_id=? AND lead_id=? AND email=?',
   );
