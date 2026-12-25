@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import type { Express } from 'express';
-import { pollDelay, type AgySnapshot, type AgyStatusData } from '../shared/agy-quota-view';
+import { MIN_AGY_RESERVE } from '../shared/project-ai';
+import { pollDelay, type AgyReserve, type AgySnapshot, type AgyStatusData } from '../shared/agy-quota-view';
 import { agyBridge, agyGranted } from './funding';
 import type { DB } from './database';
 import { bridgeRequest } from './agy-http';
+import { teamHours, teamWorksBefore } from './team-hours';
 import { HttpError } from './validation';
 
 const timestamp = z
@@ -45,6 +47,21 @@ export function rememberQuota(db: DB, value: unknown, worker = 'agy') {
     // A cache write cannot invalidate an already completed, metered bridge call.
   }
   return q;
+}
+
+/**
+ * What agy keeps back right now. A limit that renews before the team works again is opened down to the
+ * smallest reserve. Without a present reading the saved reserve stays.
+ */
+export function reserveNow(db: DB, saved: AgyReserve, now = Date.now(), worker = 'agy'): AgyReserve {
+  const quota = readQuota(db, worker);
+  if (!quota) return saved;
+  const hours = teamHours(db);
+  const open = (key: 'weekly' | 'fiveHour') => {
+    const renews = Date.parse(quota[key].resetsAt);
+    return renews <= now || teamWorksBefore(renews, now, hours) ? saved[key] : Math.min(saved[key], MIN_AGY_RESERVE);
+  };
+  return { weekly: open('weekly'), fiveHour: open('fiveHour') };
 }
 
 export function startQuotaPoller(db: DB) {
@@ -91,7 +108,7 @@ export function agyProjects(db: DB, accountId?: number) {
   }[];
   return rows
     .filter(agyGranted)
-    .map(({ id, weekly, fiveHour }) => ({ id, reserve: { weekly, fiveHour } }));
+    .map(({ id, weekly, fiveHour }) => ({ id, reserve: reserveNow(db, { weekly, fiveHour }) }));
 }
 
 export function installAgyQuota(app: Express, db: DB) {

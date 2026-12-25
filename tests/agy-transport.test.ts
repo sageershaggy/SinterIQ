@@ -407,6 +407,8 @@ test('/api/agy/quota requires live membership including View as, and runJobs fal
 
 test('health poll saves only newer snapshots and local reserve blocks before lease', async (t) => {
   const { db, run, fake, calls } = await fixture(t);
+  // At work all day, so the time of the test run does not open the reserve.
+  db.exec(`INSERT INTO settings(key,value) VALUES('team_hours','{"start":0,"end":24,"zone":"UTC"}')`);
   const at = Date.now();
   const bucket = { remaining: 0.3, resetsAt: new Date(at + 3600000).toISOString() };
   const snapshot = { weekly: bucket, fiveHour: bucket, observedAt: new Date(at).toISOString() };

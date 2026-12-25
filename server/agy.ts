@@ -17,7 +17,7 @@ import {
   canDo, dailyOrder, hold, kindOf, letGo, look, mainWorker, poolTimes, restAfter, resting, restLeft, stateOf, take,
   waitForPlace, worked, workerOf, workerRoute,
 } from './worker-pool';
-import { readQuota, rememberQuota } from './agy-quota';
+import { readQuota, rememberQuota, reserveNow } from './agy-quota';
 import { quotaView, type AgyReserve, type AgySnapshot } from '../shared/agy-quota-view';
 import { isSandboxGuidesOrigin } from './guides';
 
@@ -490,6 +490,7 @@ async function requestLease(
   const { db } = ctx;
   const agy = route.engine === 'agy';
   // Quota and reserve are measured for agy only; the other bridges report their own refusals.
+  if (agy) reserve = reserveNow(db, reserve, Date.now(), bridgeKey(route));
   if (agy) checkReserve(readQuota(db, bridgeKey(route)), reserve);
   const sandbox = isSandboxGuidesOrigin(process.env.INNOVISTA_ORIGIN);
   options.onPhase?.('waiting');
@@ -526,6 +527,7 @@ async function runRoute(
 ): Promise<GenerateResult> {
   const { db } = ctx;
   const agy = route.engine === 'agy';
+  if (agy) reserve = reserveNow(db, reserve, Date.now(), bridgeKey(route));
   if (agy && !job.schema && options.agySchema) job = { ...job, schema: options.agySchema };
   const payload = JSON.stringify({ ...job, lease });
   let reply: Awaited<ReturnType<typeof bridgeRequest>>;

@@ -1062,7 +1062,9 @@ export function ProjectAiSettingsView({
                 <h3>agy quota reserve</h3>
                 <p id={reserveHintId} className="muted">
                   Pause agy calls for this project once remaining account quota drops to these
-                  shares ({MIN_RESERVE_PCT}%–{MAX_RESERVE_PCT}%).
+                  shares ({MIN_RESERVE_PCT}%–{MAX_RESERVE_PCT}%). It is kept only when the team, at work
+                  from 10 am to 8 pm India time, still works before that quota renews. At other
+                  times agy goes down to {MIN_RESERVE_PCT}%, so nothing is lost.
                 </p>
                 <div className="project-ai-provider-row">
                   <label>

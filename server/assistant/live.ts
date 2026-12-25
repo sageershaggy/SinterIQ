@@ -7,7 +7,7 @@ import type { AgyConfig } from '../ai';
 import { contextOf, guardConfig, AiUnavailable } from '../ai-dispatch';
 import { checkReserve } from '../agy';
 import { serviceCall } from '../service-attempt';
-import { readQuota } from '../agy-quota';
+import { readQuota, reserveNow } from '../agy-quota';
 import type { AgyReserve } from '../../shared/agy-quota-view';
 import { assertUsageModel, recordAiUsage } from '../ai-cost';
 import type { DB } from '../database';
@@ -183,7 +183,7 @@ export function liveTransport(options: LiveTransportOptions) {
       )
       .get(projectId) as AgyReserve | undefined;
     if (!row) throw new AiUnavailable('settings_changed');
-    return row;
+    return reserveNow(db, row);
   }
 
   async function open(

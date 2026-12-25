@@ -1,6 +1,7 @@
 import type { UsageWindow } from '../shared/ai-workers';
 import { lastsUntil } from '../shared/weekly-keep';
 import type { DB } from './database';
+import { teamHours, teamWorksBefore } from './team-hours';
 
 /*
  * How fast each worker uses its weekly limit, so a bulk import can leave the last part of it alone.
@@ -119,7 +120,8 @@ export function heldBack(
     }
     return null;
   };
-  if (left > percent) return free();
+  // Nobody works before the week renews: what is kept would be lost.
+  if (left > percent || !teamWorksBefore(state.resets, now, teamHours(db))) return free();
   const pace = state.holds[kept] ?? measured(state);
   if (lastsUntil(left, pace, now) >= state.resets) return free();
   if (remember && state.holds[kept] === undefined) {

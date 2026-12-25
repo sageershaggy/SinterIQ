@@ -505,6 +505,8 @@ for (const [name, text] of [
 
 test('agy opens with the project quota reserve; a reserved agy ends the turn without Codex', async (t) => {
   const { db, calls, paid, ask } = await fixture(t);
+  // At work all day, so the time of the test run does not open the reserve.
+  db.exec(`INSERT INTO settings(key,value) VALUES('team_hours','{"start":0,"end":24,"zone":"UTC"}')`);
   db.exec('UPDATE project_ai_settings SET agy_reserve_weekly=0.3, agy_reserve_5h=0.25 WHERE project_id=1');
   await ask().expect(200);
   assert.deepEqual(calls[0].body.reserve, { weekly: 0.3, fiveHour: 0.25 });
