@@ -12,6 +12,7 @@ const webp = (size = 20_000, width = 1200, height = 800) => {
   const b = Buffer.alloc(size, 7);
   b.write('RIFF', 0, 'latin1');
   b.write('WEBPVP8X', 8, 'latin1');
+  b[20] = 0;
   b.writeUIntLE(width - 1, 24, 3);
   b.writeUIntLE(height - 1, 27, 3);
   return b;
@@ -53,7 +54,37 @@ test('a small file that unpacks to a huge picture is refused, and odd markup sta
   assert.ok(Date.now() - started < 1500);
 });
 
-test('described photos come first, each is checked, and a failed one is skipped', async (t) => {
+test('a moving picture is refused, because it would run on its own clock', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'photos-'));
+  const { db } = openDatabase(dir);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  db.pragma('foreign_keys = OFF');
+  db.prepare("INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz) VALUES(1,1,'website',?,'x','x','x',?)").run(
+    site, zlib.gzipSync('<img src="/turning.webp" alt="A pump turning on the bench">'),
+  );
+  const moving = webp();
+  moving[20] = 2;
+  const take = (photo: Buffer) => companyPhotos(db, { id: 1, project_id: 1, website: site }, async () => photo);
+  assert.equal((await take(webp())).length, 1);
+  assert.equal((await take(moving)).length, 0);
+  // A PNG with long text before the part that says it is animated.
+  const part = (kind: string, data: Buffer) => {
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    return Buffer.concat([size, Buffer.from(kind, 'latin1'), data, Buffer.alloc(4)]);
+  };
+  const head = Buffer.from([0, 0, 4, 176, 0, 0, 3, 32, 8, 2, 0, 0, 0]);
+  const png = (...extra: Buffer[]) => Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), part('IHDR', head), part('tEXt', Buffer.alloc(14_000, 97)), ...extra, part('IDAT', Buffer.alloc(9000)), part('IEND', Buffer.alloc(0)),
+  ]);
+  assert.equal((await take(png())).length, 1);
+  assert.equal((await take(png(part('acTL', Buffer.alloc(8))))).length, 0);
+});
+
+test('only described photos are used, each is checked, and a failed one is skipped', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'photos-'));
   const { db } = openDatabase(dir);
   t.after(() => {
@@ -68,7 +99,7 @@ test('described photos come first, each is checked, and a failed one is skipped'
         "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz,superseded_at) VALUES(1,1,'website',?,'x','x',?,?,?)",
       )
       .run(url, stamp, zlib.gzipSync(html), superseded);
-  add(site, '<img src="/plain.webp"><img src="/bench.webp" alt="Hannah tests a pump on the bench"><img src="/gone.webp" alt="A pump that is no longer online">');
+  add(site, '<img src="/plain.webp"><img src="/bench.webp" alt="Hannah tests a pump on the bench"><img src="/gone.webp" alt="A pump that is no longer online"><img src="/unknown.webp">');
   add(site + 'about', '<img src="/plain.webp" alt="Two people packing a pump"><img src="/text.webp" alt="A page and not a picture"><img src="/cut.png" alt="A pump picture that broke off"><img src="/tiny.webp" alt="A very small thumbnail picture">');
   add(site + 'old', '<img src="/old.webp" alt="A pump from the old website">', stamp);
   add('https://other.example/', '<img src="/x.webp" alt="A pump of another company">');
@@ -90,6 +121,6 @@ test('described photos come first, each is checked, and a failed one is skipped'
     [['photo1', 'Two people packing a pump'], ['photo2', 'Hannah tests a pump on the bench']],
   );
   assert.ok(photos.every((p) => p.data.startsWith('data:image/webp;base64,')));
-  assert.ok(!asked.some((url) => /old|other/.test(url)));
+  assert.ok(!asked.some((url) => /old|other|unknown/.test(url)));
   assert.deepEqual(await companyPhotos(db, { id: 1, project_id: 1, website: '' }, async () => webp()), []);
 });

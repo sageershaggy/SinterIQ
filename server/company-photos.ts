@@ -59,6 +59,7 @@ export function pagePhotos(html: string, pageUrl: string): Candidate[] {
 function webpSize(b: Buffer) {
   if (b.length < 30) return null;
   const kind = b.toString('latin1', 12, 16);
+  if (kind === 'VP8X' && b[20] & 2) return null; // Animated: it would run on its own clock.
   if (kind === 'VP8X') return { width: b.readUIntLE(24, 3) + 1, height: b.readUIntLE(27, 3) + 1 };
   if (kind === 'VP8 ') return { width: b.readUInt16LE(26) & 0x3fff, height: b.readUInt16LE(28) & 0x3fff };
   if (kind !== 'VP8L') return null;
@@ -66,18 +67,30 @@ function webpSize(b: Buffer) {
   return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
 }
 
+/** An animated PNG says so in a part before its first picture data, however much text comes earlier. */
+function movingPng(b: Buffer) {
+  for (let at = 8; at + 8 <= b.length; at += 12 + b.readUInt32BE(at)) {
+    const kind = b.toString('latin1', at + 4, at + 8);
+    if (kind === 'acTL') return true;
+    if (kind === 'IDAT') return false;
+  }
+  return false;
+}
+
 /** The type of a usable photo by its first bytes, never by its name. */
 function photoType(bytes: Buffer) {
   const webp = bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
   const type = webp ? 'image/webp' : rasterKind(bytes);
   if (!type || !/^image\/(?:webp|jpeg|png)$/.test(type)) return null;
+  if (type === 'image/png' && movingPng(bytes)) return null;
   const size = webp ? webpSize(bytes) : rasterSize(bytes, type);
   if (!size || size.width < 420 || size.height < 280) return null;
   return Math.max(size.width, size.height) <= maxSide && size.width * size.height <= maxPixels ? type : null;
 }
 
 /**
- * Photos of the company's own work from its stored website pages. Described pictures come first. A site without
+ * Photos of the company's own work from its stored website pages. One without a description is left out: it can
+ * show anything, such as a private person. A site without
  * usable pictures gives an empty list, and the video is drawn instead. Descriptions are as written on the site.
  */
 export async function companyPhotos(
@@ -106,7 +119,7 @@ export async function companyPhotos(
       /* One unreadable page does not stop the others. */
     }
   }
-  const ordered = [...seen.values()].sort((a, b) => Number(b.described) - Number(a.described)).slice(0, maxTries);
+  const ordered = [...seen.values()].filter((photo) => photo.described).slice(0, maxTries);
   const loaded = await Promise.all(ordered.map((photo) => request(photo.url, 'image').catch(() => null)));
   const photos: CompanyPhoto[] = [];
   let total = 0;
@@ -119,7 +132,7 @@ export async function companyPhotos(
     total += bytes.length;
     photos.push({
       name: 'photo' + (photos.length + 1),
-      about: photo.described ? photo.about : 'No description. Use it only as a general view.',
+      about: photo.about,
       data: `data:${type};base64,` + bytes.toString('base64'),
     });
   });

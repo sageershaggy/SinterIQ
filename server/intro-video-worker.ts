@@ -19,7 +19,9 @@ import {
   renderConfig,
 } from './intro-video-render';
 import {
+  savedFacts,
   scriptInput,
+  introducedAt,
   scriptProblems,
   sentences,
   videoWriter,
@@ -104,11 +106,10 @@ export function createVideoWorker(options: VideoAI) {
         row.sender_hash,
       );
       const scenes = JSON.parse(row.script_json) as IntroScript['scenes'];
-      if (
-        displayName !== row.display_name ||
-        JSON.stringify(input.facts) !== row.facts_json
-      )
+      const facts = savedFacts(row.facts_json, input.facts);
+      if (displayName !== row.display_name || !facts)
         throw new HttpError(409, 'The company facts changed. Write a new script.');
+      input.facts = facts;
       const [wrong] = scriptProblems(
         { angle: row.angle, scenes },
         input,
@@ -153,6 +154,7 @@ export function createVideoWorker(options: VideoAI) {
         throw new HttpError(409, 'Video rules unavailable. Write again.');
       const system = storyboardPrompt + '\n\nVideo rules\n\n' + rules;
       const call = videoWriter(options, lead, user.name, true);
+      const cited = input.facts.filter((f) => scenes.some((s) => s.facts.includes(f.id)));
       const plan = {
         script: {
           scenes: script.scenes.map((s) => ({
@@ -160,11 +162,27 @@ export function createVideoWorker(options: VideoAI) {
             sentences: s.sentences.map((text, i) => ({ number: i + 1, text })),
           })),
         },
-        company: { name: input.company, facts: input.facts },
+        // Only what the reviewer saw beside the script.
+        company: { name: input.company, facts: cited },
         look,
       };
       let last: unknown,
         problems: string[] = [];
+      const noNames = 'Remove the names, email addresses and phone numbers of real people from the screens.';
+      /** Reads the contacts again each time, because one may have been added meanwhile. */
+      const named = (value: unknown) => {
+        const screen = providerScreen(providerPrivacy(db, active().lead));
+        const shown: string[] = [];
+        const scenes = (value as { scenes?: unknown } | null)?.scenes;
+        const read = (part: unknown, key = '', depth = 0) => {
+          if (typeof part === 'string') {
+            if (!/^(kind|type|layout|from|drawing|status_kind)$/.test(key)) shown.push(part);
+          } else if (part && typeof part === 'object' && depth < 12)
+            for (const [name, inner] of Object.entries(part)) read(inner, Array.isArray(part) ? key : name, depth + 1);
+        };
+        read(scenes);
+        return shown.some((text) => screen(text) !== text);
+      };
       for (let attempt = 0; attempt < 2; attempt++) {
         active();
         problem = 'Could not plan the video. Try again.';
@@ -173,24 +191,31 @@ export function createVideoWorker(options: VideoAI) {
         const fields = { ...plan, photos: photos.map((x) => ({ name: x.name, about: screen(x.about) })) };
         last = await call(system, attempt ? { ...fields, last_plan: last, problems } : fields);
         active();
+        if (named(last)) {
+          // The plan does not go back to the AI with the name in it.
+          last = null;
+          problems = [noNames];
+          continue;
+        }
         const result = storyboardProblems(
           last,
           script.scenes.map((s) => s.sentences.length),
           photos.map((x) => x.name),
         );
         const board = result.board;
-        problems = board && !result.problems.length ? pictureProblems(board, photos.map((x) => x.name)) : result.problems;
+        problems = board && !result.problems.length ? pictureProblems(board) : result.problems;
         if (!board) {
           // Avoid serializing an unbounded response into the repair request.
           if (problems.some((p) => p.includes('12 levels'))) last = null;
           continue;
         }
-        if (board.scenes[1]?.kind !== 'who') problems.push('Scene 2 must introduce us.');
+        const us = introducedAt(script.scenes);
+        if (board.scenes[us]?.kind !== 'who') problems.push('Scene ' + (us + 1) + ' must introduce us.');
         for (const scene of board.scenes)
           if (scene.kind === 'demo')
             for (const shot of scene.shots)
               for (const block of shot.blocks)
-                if (block.type === 'quote' && !input.facts.some((f) => f.quote === block.text))
+                if (block.type === 'quote' && !cited.some((f) => f.quote === block.text))
                   problems.push('Copy the exact quote from a fact or omit the quote block.');
         if (problems.length) continue;
         const job = {
@@ -209,6 +234,10 @@ export function createVideoWorker(options: VideoAI) {
         active();
         // A broken photo is taken away, so the next plan is not asked to show it.
         photos = photos.filter((x) => !problems.some((text) => text.startsWith(x.name + ' ')));
+        if (!problems.length && named(board)) {
+          last = null;
+          problems = [noNames];
+        }
         if (problems.length) continue;
         row = changeVideo(db, row, 'IMT', 'rendering', {
           state: 'RENDERING',

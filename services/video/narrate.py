@@ -47,7 +47,7 @@ for scene in script['scenes']:
         audio, _ = kokoro.create(text, voice=voice, speed=speed, lang='en-gb' if voice[0] == 'b' else 'en-us')
         audio = level(trim(audio).astype(np.float32))
         lines.append({'text': sentence, 'start': round(t, 3), 'end': round(t + len(audio) / rate, 3)})
-        parts.append(audio); t += len(audio) / rate; quiet(0.34)
+        parts.append(audio); t += len(audio) / rate; quiet(0.6 if sentence.rstrip().endswith('?') else 0.34)
     quiet(0.5)
     scenes.append({'name': scene['name'], 'start': round(start, 3), 'end': round(t, 3), 'lines': lines})
 quiet(0.55)

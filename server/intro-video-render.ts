@@ -129,14 +129,15 @@ const checkResult = z.object({
 const maximum = 40 * 1024 * 1024;
 async function post(route: 'check' | 'render', input: RenderInput, active: () => void) {
   const { url, token } = renderConfig();
-  const signal = AbortSignal.timeout((route === 'check' ? 3 : 12) * 60_000);
+  // Videos are made one after another. Waiting for the ones before it does not use up this one's time.
+  const turn = AbortSignal.timeout(40 * 60_000);
   const body = JSON.stringify(input);
   for (;;) {
     active();
     const response = await fetch(url + '/' + route, {
       method: 'POST',
       body,
-      signal,
+      signal: AbortSignal.timeout((route === 'check' ? 3 : 12) * 60_000),
       redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     });
@@ -145,7 +146,7 @@ async function post(route: 'check' | 'render', input: RenderInput, active: () =>
       await delay(
         Math.max(1, Math.min(15, Number(response.headers.get('retry-after')) || 2)) * 1000,
         undefined,
-        { signal },
+        { signal: turn },
       );
       continue;
     }

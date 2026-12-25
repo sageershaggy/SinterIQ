@@ -101,20 +101,39 @@ test('photos are used by name, and a video without enough pictures is sent back'
   const check = (names: string[][], own = photos) => {
     const { board, problems } = storyboardProblems(withPictures(...names), lines, own);
     assert.deepEqual(problems, []);
-    return pictureProblems(board!, own).join('\n');
+    return pictureProblems(board!).join('\n');
   };
   assert.equal(check([['photo1'], ['photo2', 'photo4']]), '');
-  assert.match(check([['photo1'], ['photo2']]), /at least 3 different photos.*shows 2/);
+  // Photos are never compulsory: one that does not fit the story is worse than a drawing.
+  assert.equal(check([['photo1'], ['pump']]), '');
   assert.match(check([[], ['photo1', 'photo2']]), /Scene 1 needs a picture/);
   assert.match(check([['pump'], []], []), /at least 2 different pictures[^]*2 demo scenes/);
   assert.equal(check([['photo1'], ['pump']], ['photo1']), '');
   const late = withPictures(['photo1'], []) as { drawings: object; scenes: unknown[] };
   late.scenes[2] = { kind: 'demo', shots: [
-    shot({ ...picture('photo2'), at: 3 }, notice), { ...shot(notice, picture('photo3')), at: 2 },
+    shot({ ...picture('photo2'), at: 3 }, notice), { ...shot(notice), at: 2 },
   ] };
-  assert.match(pictureProblems(storyboardProblems(late, lines, photos).board!, photos).join(), /shows 2/);
+  assert.match(pictureProblems(storyboardProblems(late, lines, photos).board!).join(), /at least 2 different pictures/);
   // A photo the company does not have is a missing drawing.
   assert.match(storyboardProblems(withPictures(['photo9']), lines, photos).problems.join(), /"photo9", which is missing/);
+});
+
+test('a record can fill in a missing value later and end approved', () => {
+  const rows = [{ label: 'Day', value: 'Missing', flag: true, changes: [{ value: 'Thursday', at: 2, flag: false }] }];
+  const record = { type: 'record', title: 'Booking', status: 'Draft', status_done: 'Approved', status_at: 3, rows };
+  valid(plan(demo(record)));
+  // A change needs its moment, and it must fall inside the scene.
+  rejects(plan(demo({ ...record, rows: [{ ...rows[0], changes: [{ value: 'Thursday' }] }] })), /changes/);
+  valid(plan(demo({ ...record, button: 'Send question', button_at: 2, next_button: 'Approve', next_at: 3 })));
+  rejects(plan(demo({ ...record, button: 'Send question', button_at: 3, next_button: 'Approve', next_at: 2 })), /later than "button_at"/);
+  rejects(plan(demo({ ...record, next_button: 'Approve', next_at: 3 })), /later than "button_at"/);
+  const chat = { type: 'chat', title: 'Customer', messages: [{ from: 'customer', text: 'A check-up on Tuesday', marks: [{ text: 'Tuesday', at: 2 }] }] };
+  valid(plan(demo(chat)));
+  rejects(plan(demo({ ...chat, messages: [{ ...chat.messages[0], marks: [{ text: 'Friday', at: 2 }] }] })), /not in that message/);
+  rejects(plan(demo({ ...record, status_at: 11 })), /every "at" must be under/);
+  rejects(plan(demo({ ...record, status_at: undefined })), /"status_done" in "Booking" without/);
+  rejects(plan(demo({ ...record, rows: [{ ...rows[0], at: 2.5 }] })), /before it is shown/);
+  rejects(plan({ kind: 'demo', shots: [shot(record), { ...shot(notice), at: 2.5 }] }), /after the next shot has begun/);
 });
 
 test('the plan and script must agree on scene count', () => {

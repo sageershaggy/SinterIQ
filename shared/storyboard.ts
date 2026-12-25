@@ -12,6 +12,8 @@ const drawing = z
   .optional();
 const place = { column: z.number().int().min(1).max(3).optional(), at };
 const status = { status: text(36).optional(), status_kind: z.enum(['good', 'warn']).optional() };
+/** One value of a record that changes while it is worked on, such as a missing number that is filled in. */
+const change = z.strictObject({ value: text(60), at: cue, flag: z.boolean().optional() });
 const press = { button: text(30).optional(), button_done: text(30).optional(), button_at: at };
 
 const block = z.discriminatedUnion('type', [
@@ -29,6 +31,7 @@ const block = z.discriminatedUnion('type', [
           drawing,
           file: text(30).optional(),
           at,
+          marks: z.array(z.strictObject({ text: text(60), at: cue })).min(1).max(5).optional(),
         }),
       )
       .min(1)
@@ -42,9 +45,23 @@ const block = z.discriminatedUnion('type', [
     title: text(40),
     drawing,
     rows: z
-      .array(z.strictObject({ label: text(28), value: text(60), at, flag: z.boolean().optional() }))
+      .array(
+        z.strictObject({
+          label: text(28),
+          value: text(60),
+          at,
+          flag: z.boolean().optional(),
+          changes: z.array(change).min(1).max(2).optional(),
+        }),
+      )
       .min(1)
       .max(7),
+    status_done: text(36).optional(),
+    status_at: at,
+    // The same button is used again, such as Send question and then Approve.
+    next_button: text(30).optional(),
+    next_done: text(30).optional(),
+    next_at: at,
   }),
   z.strictObject({
     type: z.literal('checklist'),
@@ -273,6 +290,21 @@ export function storyboardProblems(
         if (b.type === 'chat' && b.messages.some((m) => !m.text && !m.drawing && !m.file)) problems.push(`${where} has an empty message.`);
         if (b.type === 'table' && b.rows.some((r) => r.cells.length !== b.columns.length)) problems.push(`${where} has a table row with the wrong number of cells.`);
         if (b.type === 'board' && b.cards.some((c) => [c.lane, ...(c.moves ?? []).map((m) => m.lane)].some((l) => l > b.lanes.length))) problems.push(`${where} moves a card to a lane that does not exist.`);
+        if (b.type === 'chat')
+          for (const m of b.messages)
+            for (const mark of m.marks ?? [])
+              if (!m.text?.includes(mark.text)) problems.push(`${where} marks "${mark.text}", which is not in that message.`);
+        if (b.type === 'record') {
+          if ((b.next_button || b.next_at) && !(b.next_button && b.next_at && b.button && b.button_at && b.next_at > b.button_at))
+            problems.push(`${where} needs "next_button" and a "next_at" later than "button_at" in "${b.title}".`);
+          const until = scene.shots[k + 1]?.at ?? Infinity;
+          if (b.status_done && !(b.status && b.status_at)) problems.push(`${where} has "status_done" in "${b.title}" without "status" and "status_at".`);
+          const late = [...b.rows.flatMap((r) => (r.changes ?? []).map((c) => c.at)), b.status_at ?? 0, b.next_at ?? 0].some((c) => c >= until);
+          if (late) problems.push(`${where} changes "${b.title}" after the next shot has begun. Change it earlier, or show the record in the next shot.`);
+          const start = Math.max(b.at ?? 0, shot.at ?? 0);
+          if (b.rows.some((r) => (r.changes ?? []).some((c, i, all) => c.at <= (i ? all[i - 1]!.at : Math.max(r.at ?? 0, start)))))
+            problems.push(`${where} changes a row of "${b.title}" before it is shown. Each change needs a later "at" than the one before it.`);
+        }
         if (b.type === 'decision' && (b.chosen ?? 0) > b.options.length) problems.push(`${where} chooses an option that does not exist.`);
       }
     });
@@ -284,7 +316,7 @@ export function storyboardProblems(
 }
 
 /** A video of only words and boxes looks like a template, so every plan needs pictures of the company's work. */
-export function pictureProblems(board: Storyboard, photos: string[] = []) {
+export function pictureProblems(board: Storyboard) {
   const problems: string[] = [];
   const pictured = board.scenes.map((scene) => new Set(
     scene.kind !== 'demo' ? [] : scene.shots.flatMap((s, i) => {
@@ -297,8 +329,6 @@ export function pictureProblems(board: Storyboard, photos: string[] = []) {
     }),
   ));
   const shown = new Set(pictured.flatMap((names) => [...names]));
-  const used = photos.filter((name) => shown.has(name)).length, wanted = Math.min(3, photos.length);
-  if (used < wanted) problems.push(`Show at least ${wanted} different photos of theirs (${photos.join(', ')}). The plan shows ${used}.`);
   if (shown.size < 2) problems.push('Show at least 2 different pictures: their photos, or drawings of things from their business.');
   if (!pictured[0]?.size) problems.push('Scene 1 needs a picture: one of their photos, or a drawing.');
   if (pictured.filter((names) => names.size).length < 2) problems.push('Pictures must be in at least 2 demo scenes.');

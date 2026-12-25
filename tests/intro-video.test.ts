@@ -126,6 +126,17 @@ test('script problems are actionable and apply to spoken lines and citations', (
     assert.match(errors, match);
 });
 
+test('we are introduced after the demo, and a script saved in the older order still works', () => {
+  const input = { company: 'Kestrel Pumps', facts, meeting, reply };
+  const [moment, us, service, hard, call] = script.scenes;
+  assert.deepEqual(scriptProblems({ ...script, scenes: [moment, service, hard, us, call] }, input), []);
+  assert.deepEqual(scriptProblems(script, input), []);
+  assert.match(
+    scriptProblems({ ...script, scenes: [moment, service, us, hard, call] }, input).join(' '),
+    /Scene 3 must be called The hard case.*Scene 4 must be called Who we are/,
+  );
+});
+
 test('the length a Manager sets decides how many words a script may have', () => {
   const input = { company: 'Kestrel Pumps', facts, meeting, reply };
   const length = (seconds: [number, number]) => ({ ...input, length: { seconds, words: spokenRange(seconds) } });
@@ -515,20 +526,51 @@ test('a company without a saved look gets its logo, colours and own photos befor
     p,
     id,
   );
-  // The first plan leaves the photo out and is sent back.
   const withPhoto = JSON.parse(JSON.stringify(plan()).replace('"drawing":"pump"', '"drawing":"photo1"'));
-  modes.boards.push(plan(), withPhoto);
+  modes.boards.push(withPhoto);
   await admin('post', root + '/' + draft.id + '/approve', { revision: draft.revision }).expect(202);
   const ready = await done();
   assert.equal(ready.state, 'READY', ready.error);
   const plans = ai.filter((call) => call.system.startsWith('You design'));
   assert.match(JSON.stringify(plans[0].input), /photo1.*A pump tested on the bench/);
-  assert.match(JSON.stringify(plans[1].input), /at least 1 different photos/);
+  assert.equal(plans.length, 1);
   assert.doesNotMatch(JSON.stringify(plans), /base64/);
   const { company, look } = jobs.at(-1)!;
   assert.match(company.logo ?? '', /^data:image\/png/);
   assert.match(company.photos?.photo1 ?? '', /^data:image\/jpeg/);
   assert.notDeepEqual(look, videoLook(null));
+});
+
+test('a plan that shows the name of a real contact is sent back', async (t) => {
+  const { admin, db, id, root, start, modes, ai, done } = await fixture(t);
+  db.prepare("UPDATE leads SET contact_name='Hannah Weber' WHERE id=?").run(id);
+  const draft = await start();
+  const named = JSON.parse(JSON.stringify(plan()));
+  const block = named.scenes[2].shots[0].blocks[0];
+  block['title' in block ? 'title' : 'text'] = 'Ask Hannah Weber';
+  modes.boards.push(named, plan());
+  await admin('post', root + '/' + draft.id + '/approve', { revision: draft.revision }).expect(202);
+  assert.equal((await done()).state, 'READY');
+  const plans = ai.filter((call) => call.system.startsWith('You design'));
+  assert.equal(plans.length, 2);
+  assert.match(JSON.stringify(plans[1].input), /Remove the names/);
+  assert.doesNotMatch(JSON.stringify(plans[1].input), /Hannah|Weber/);
+});
+
+test('a contact added while the video is planned does not reach the screens', async (t) => {
+  const { admin, db, id, root, start, modes, ai, jobs, done } = await fixture(t);
+  const draft = await start();
+  const named = JSON.parse(JSON.stringify(plan()));
+  const block = named.scenes[2].shots[0].blocks[0];
+  block['title' in block ? 'title' : 'text'] = 'Ask Hannah Weber';
+  modes.boards.push(named, plan());
+  modes.planning = () => {
+    db.prepare("UPDATE leads SET contact_name='Hannah Weber' WHERE id=?").run(id);
+  };
+  await admin('post', root + '/' + draft.id + '/approve', { revision: draft.revision }).expect(202);
+  await done();
+  assert.ok(ai.length > 1);
+  assert.doesNotMatch(JSON.stringify(jobs), /Hannah Weber/);
 });
 
 test('a photo that cannot be shown is dropped, and names in descriptions are hidden', async (t) => {

@@ -24,17 +24,17 @@ Open with a familiar task the viewer is trying to finish.
 Describe one difficulty supported by the facts.
 Avoid criticism of the prospect or their team.
 
-### 2. Who we are
-Introduce the brand in one sentence.
-Explain how the service helps with that task.
-
-### 3. The service at work
+### 2. The service at work
 Show a single demo from the viewer's point of view.
 Describe what they do and what happens next.
 
-### 4. The hard case
+### 3. The hard case
 Show where the example needs human judgment.
 Explain how the hard case goes to a person.
+
+### 4. Who we are
+Introduce the brand in one sentence.
+Explain how the service helps with that task.
 
 ### 5. What they receive and the call
 Name the useful result the viewer takes away.

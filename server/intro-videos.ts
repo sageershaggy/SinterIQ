@@ -8,6 +8,7 @@ import { checkVideoAccess, canManageVideos, restriction, videoReply } from './vi
 import { activeVideoRules } from './video-rules';
 import { leadEffectiveBrandId, readBrandName } from './brands';
 import {
+  savedFacts,
   scriptInput,
   scriptProblems,
   scriptSchema,
@@ -224,8 +225,10 @@ export function installIntroVideos(
     );
     if (displayName !== row.display_name)
       throw new HttpError(409, 'Company name changed. Write a new script.');
-    if (row.facts_json !== JSON.stringify(input.facts))
+    const facts = savedFacts(row.facts_json, input.facts);
+    if (!facts)
       throw new HttpError(409, 'Company facts changed. Write a new script.');
+    input.facts = facts;
     const problems = scriptProblems(script, input, providerScreen(providerPrivacy(db, lead)));
     if (problems.length) return res.status(400).json({ error: problems[0], problems });
     const parsed = scriptSchema.parse(script);
@@ -258,8 +261,10 @@ export function installIntroVideos(
     );
     if (displayName !== row.display_name)
       throw new HttpError(409, 'Company name changed. Write a new script.');
-    if (row.facts_json !== JSON.stringify(input.facts))
+    const facts = savedFacts(row.facts_json, input.facts);
+    if (!facts)
       throw new HttpError(409, 'Company facts or sender details changed. Write a new script.');
+    input.facts = facts;
     const [wrong] = scriptProblems(
       { angle: row.angle, scenes: JSON.parse(row.script_json) },
       input,
