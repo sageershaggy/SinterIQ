@@ -209,6 +209,21 @@ export function eraseCompanyEmail(
   return value;
 }
 
+/** A general mailbox from the "Website addresses" list, which also reads protected addresses. */
+function listedCompanyEmail(db: DB, projectId: number, leadId: number, website: string) {
+  return (
+    db
+      .prepare(
+        `SELECT email AS value,source_url AS page FROM lead_website_emails
+        WHERE project_id=? AND lead_id=? ORDER BY id`,
+      )
+      .all(projectId, leadId) as Array<{ value: string; page: string }>
+  ).find(
+    ({ value }) =>
+      generalMailbox(value) && !notForSales.test(value) && checkEmail(value, website).ownDomain,
+  );
+}
+
 /** Fills an empty company email from the website. Never replaces, and never undoes a person's edit. */
 export function saveSiteCompanyEmail(
   db: DB,
@@ -221,7 +236,8 @@ export function saveSiteCompanyEmail(
     .get(projectId, leadId) as (Lead & { contacts_erased_at: string | null }) | undefined;
   if (!lead || lead.company_email?.trim() || lead.contacts_erased_at) return false;
   if (currentOrigin(db, projectId, leadId, companyContactFields[0], '') === 'person') return false;
-  const found = siteCompanyEmail(pages, lead);
+  const found =
+    siteCompanyEmail(pages, lead) ?? listedCompanyEmail(db, projectId, leadId, lead.website);
   if (!found) return false;
   // This address is already on the record as a person's.
   if (

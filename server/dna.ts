@@ -42,6 +42,7 @@ import {
 } from './company-brand-store';
 import type { BrandRequest } from './company-brand';
 import { saveSitePeople } from './site-people';
+import { saveStoredSiteDetails } from './website-details';
 import { saveStoredWebsiteEmails } from './website-emails';
 import { providerScreen } from './email-projection';
 import {
@@ -1029,6 +1030,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
           try {
             saveSitePeople(db, project.id, lead.id);
             saveStoredWebsiteEmails(db, project.id, lead.id);
+            saveStoredSiteDetails(db, project.id, lead.id);
           } catch {
             // More people to write to are an extra. The answers matter more.
           }

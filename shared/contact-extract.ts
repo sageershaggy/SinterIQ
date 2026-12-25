@@ -768,7 +768,7 @@ const CURRENCY_PREFIX_RE = /(?:[£$€¥₹]|(?:USD|GBP|EUR|AED|SAR|CAD|AUD|CHF|
 const US_STATE_PREFIX_RE =
   /(?:,|\s)(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)[ \t]+$/;
 
-function countryCallingCode(country: string): string {
+export function countryCallingCode(country: string): string {
   const key = (country ?? '').trim().toLowerCase().replace(/\./g, '');
   return COUNTRY_CALLING_CODES[key] ?? '';
 }

@@ -9,6 +9,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import { websiteKey } from '../server/database';
+import { saveSiteCompanyEmail } from '../server/contact-owner';
+import { recordFieldChanges } from '../server/field-history';
+import { saveSiteDetails, siteRename } from '../server/website-details';
 import { emailRecipient } from '../server/email-recipient';
 import { outreachAddresses } from '../server/outreach-address';
 import {
@@ -291,4 +294,98 @@ test('the company page lists the addresses, and hides them while the contacts ar
     renderToStaticMarkup(createElement(CompanyContactPanel, { lead: f.lead(id) })),
     /Website addresses/,
   );
+});
+
+test('a blank company email is filled with the general mailbox a website protects from robots', async (t) => {
+  const f = await fixture(t);
+  const hidden = (email: string) =>
+    '<a data-cfemail="5a' +
+    [...email].map((c) => (c.charCodeAt(0) ^ 0x5a).toString(16).padStart(2, '0')).join('') +
+    '">[email protected]</a>';
+  const fill = (id: number) => saveSiteCompanyEmail(f.db, 1, id, []);
+  const id = f.add();
+  f.save(id, hidden('jo.finch@' + host) + hidden('careers@' + host) + hidden('info@' + host));
+  assert.equal(fill(id), true);
+  assert.equal(f.lead(id).company_email, 'info@' + host);
+  assert.equal(fill(id), false);
+
+  // Never a person's, another company's or one that is not for sales. Never over a saved one.
+  const none = f.add();
+  f.save(none, hidden('jo.finch@' + host) + hidden('careers@' + host) + hidden('info@kestrel-studio.co.uk'));
+  assert.equal(fill(none), false);
+  const own = f.add({ company_email: 'desk@' + host });
+  f.save(own, hidden('info@' + host));
+  assert.equal(fill(own), false);
+  assert.equal(f.lead(own).company_email, 'desk@' + host);
+});
+
+test('the website corrects what a list brought, never what a person typed', async (t) => {
+  const f = await fixture(t);
+  const home = 'https://' + host + '/';
+  const html = `<title>Kestrel Widgets | Pumps</title>
+    <script type="application/ld+json">{"@graph":[{"@type":"Organization","name":"Kestrel Widgets",
+      "address":{"streetAddress":"4 Mill Lane","addressLocality":"Leeds","postalCode":"LS1 4AB","addressCountry":"GB"}}]}</script>
+    <a href="tel:+1 415 555 2671">US</a> <a href="tel:+44 113 496 0000">Call</a>
+    <a href="https://www.linkedin.com/company/kestrel-widgets">in</a>`;
+  const run = (id: number) => saveSiteDetails(f.db, 1, id, [{ url: home, html }]);
+  const values = (id: number) => {
+    const { name, company_phone, company_linkedin, address } = f.lead(id);
+    return [name, company_phone, company_linkedin, address];
+  };
+  const listed = f.add({
+    name: 'Brightwater Tools Ltd',
+    country: 'United Kingdom',
+    company_phone: '+44 20 7946 0999',
+    company_linkedin: 'https://www.linkedin.com/company/brightwater',
+  });
+  const revision = f.lead(listed).revision;
+  assert.deepEqual(run(listed), ['name', 'company_phone', 'company_linkedin', 'address']);
+  const found = values(listed);
+  assert.equal(found[0], 'Kestrel Widgets');
+  assert.match(found[1]!, /113 496 0000/);
+  assert.match(found[2]!, /kestrel-widgets/);
+  assert.equal(found[3], '4 Mill Lane, Leeds, LS1 4AB, GB');
+  assert.equal(f.lead(listed).revision, revision);
+  assert.equal(
+    f.db
+      .prepare("SELECT previous_value FROM lead_field_history WHERE lead_id=? AND field='name' ORDER BY id DESC")
+      .pluck()
+      .get(listed),
+    'Brightwater Tools Ltd',
+  );
+  assert.deepEqual(run(listed), []);
+
+  // The name is taken now, so a second record keeps its own. What a person typed or erased stays.
+  const typed = f.add({ name: 'Harbour Lifts', country: 'United Kingdom', company_phone: '+44 20 7946 0111' });
+  recordFieldChanges(f.db, {
+    projectId: 1,
+    leadId: typed,
+    before: { company_phone: '', address: 'Old street 1' },
+    after: { company_phone: '+44 20 7946 0111', address: '' },
+    origin: 'person',
+    actor: 'QA',
+  });
+  assert.deepEqual(run(typed), ['company_linkedin']);
+  const erased = f.add({ name: 'Kestrel Widgets Ltd', country: 'United Kingdom' });
+  f.db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=?').run(at, erased);
+  assert.deepEqual(run(erased), []);
+});
+
+test('a company is renamed only when its website plainly goes by another name', () => {
+  const name = (saved: string, stated: string, title = stated, website = 'https://' + host + '/') =>
+    siteRename([{ url: website, html: `<title>${title}</title><meta property="og:site_name" content="${stated}">` }], {
+      name: saved,
+      website,
+    });
+  assert.equal(name('Brightwater Tools', 'Kestrel Widgets'), 'Kestrel Widgets');
+  for (const [saved, stated, title] of [
+    ['Kestrel Industries Ltd', 'Kestrel Widgets'],
+    ['Brightwater Tools', 'website'],
+    ['Brightwater Tools', 'Kestrel Widgets', 'Brightwater Tools, by Kestrel Widgets'],
+    ['Brightwater Tools', 'Kestrel Widgets', 'Best casino bonus Kestrel Widgets'],
+    ['Brightwater Tools', 'Kestrel Widgets', 'Home'],
+    ['Brightwater Tools', 'Marlow Studio'],
+  ])
+    assert.equal(name(saved, stated, title), '', `${saved} / ${stated} / ${title}`);
+  assert.equal(name('University in Rijova', 'UNIRI', 'UNIRI', 'https://uniri.co.uk/'), '');
 });

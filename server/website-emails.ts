@@ -92,33 +92,31 @@ export function saveWebsiteEmails(
   }).immediate();
 }
 
-/** The same for the pages IMT keeps of this company. */
-export function saveStoredWebsiteEmails(db: DB, projectId: number, leadId: number, at = now()) {
+/** The pages IMT keeps of this company's website. */
+export function websitePages(db: DB, projectId: number, leadId: number) {
   const pages = db
     .prepare(
       `SELECT url,html_gz,text FROM dna_sources
       WHERE project_id=? AND lead_id=? AND kind='website' AND superseded_at IS NULL ORDER BY id`,
     )
     .all(projectId, leadId) as Array<{ url: string; html_gz: Buffer | null; text: string }>;
-  return saveWebsiteEmails(
-    db,
-    projectId,
-    leadId,
-    pages.map(({ url, html_gz, text }) => {
-      try {
-        if (html_gz)
-          return {
-            url,
-            html: zlib.gunzipSync(html_gz, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8'),
-          };
-      } catch {
-        // A damaged copy still has its text.
-      }
-      return { url, html: text };
-    }),
-    at,
-  );
+  return pages.map(({ url, html_gz, text }) => {
+    try {
+      if (html_gz)
+        return {
+          url,
+          html: zlib.gunzipSync(html_gz, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8'),
+        };
+    } catch {
+      // A damaged copy still has its text.
+    }
+    return { url, html: text };
+  });
 }
+
+/** The same for the pages IMT keeps of this company. */
+export const saveStoredWebsiteEmails = (db: DB, projectId: number, leadId: number, at = now()) =>
+  saveWebsiteEmails(db, projectId, leadId, websitePages(db, projectId, leadId), at);
 
 type Company = Pick<Lead, 'id' | 'project_id' | 'website'>;
 

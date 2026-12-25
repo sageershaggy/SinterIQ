@@ -17,6 +17,7 @@ import {
   AiUnavailable,
 } from './ai-dispatch';
 import { eraseScheduledContact } from './send-later-schema';
+import { saveSiteDetails } from './website-details';
 import { eraseWebsiteEmails, saveWebsiteEmails } from './website-emails';
 import express, { type ErrorRequestHandler } from 'express';
 import {
@@ -3171,12 +3172,9 @@ export function createApp(options: {
         attempted.push(...extra.attemptedUrls);
         unread = extra.unread;
         try {
-          saveWebsiteEmails(
-            db,
-            project.id,
-            leadId,
-            reading.pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content })),
-          );
+          const pages = reading.pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content }));
+          saveWebsiteEmails(db, project.id, leadId, pages);
+          saveSiteDetails(db, project.id, leadId, pages);
         } catch {
           // More addresses are an extra. The check matters more.
         }
