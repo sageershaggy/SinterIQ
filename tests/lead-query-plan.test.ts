@@ -14,6 +14,6 @@ test('no Companies filter reads all checks of a project for each company', (t) =
     const plan = db.prepare('EXPLAIN QUERY PLAN SELECT COUNT(*) FROM leads l WHERE ' + where)
       .all(...params) as { detail: string }[];
     for (const { detail } of plan)
-      assert.doesNotMatch(detail, /runs_project_created|SCAN (?:q|r)\b/, status + ': ' + detail);
+      assert.doesNotMatch(detail, /runs_project_usage|SCAN (?:q|r)\b/, status + ': ' + detail);
   }
 });

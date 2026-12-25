@@ -17,13 +17,13 @@ export function installAiUsageSchema(db: DB) {
     db.exec('ALTER TABLE qualification_runs ADD COLUMN input_tokens INTEGER');
   if (!columns.some(({ name }) => name === 'output_tokens'))
     db.exec('ALTER TABLE qualification_runs ADD COLUMN output_tokens INTEGER');
-  db.exec(
-    'CREATE INDEX IF NOT EXISTS runs_project_created ON qualification_runs(project_id, created_at)',
-  );
   addFundingColumn(db, 'qualification_runs');
-  // Holds every column the cost figures read. Without it each row's large result and evidence
+  // These hold every column the cost figures read. Without them each row's large result and evidence
   // texts are read too, which froze the app for a minute once there were 75,000 runs.
   db.exec(`CREATE INDEX IF NOT EXISTS runs_month_usage ON qualification_runs(
     substr(created_at,1,7), funding, project_id, model, input_tokens, output_tokens);
+    CREATE INDEX IF NOT EXISTS runs_project_usage ON qualification_runs(
+    project_id, created_at, input_tokens, output_tokens, funding, model);
+    DROP INDEX IF EXISTS runs_project_created;
     DROP INDEX IF EXISTS runs_month_price;`);
 }

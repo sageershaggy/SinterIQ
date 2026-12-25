@@ -2471,8 +2471,9 @@ export function createApp(options: {
       `SELECT l.*,${potentialPartnerSql} potential_partner,a.name assigned_to_name,(` +
         stageSql +
         `) stage FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to
-         WHERE l.project_id=? AND l.id IN (SELECT value FROM json_each(?))`,
+         WHERE +l.project_id=? AND l.id IN (SELECT value FROM json_each(?))`,
     );
+    // The + makes SQLite find each company by id instead of walking the whole project.
     // A large list takes a while. Other requests get their turn between small groups of companies.
     async function* companies() {
       for (let at = 0; at < ids.length; at += 50) {

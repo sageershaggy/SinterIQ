@@ -370,8 +370,9 @@ test('the cost figures never read the large qualification texts', async (t) => {
     ["SELECT model,input_tokens,output_tokens FROM qualification_runs WHERE substr(created_at,1,7)=? AND funding='workspace'", ['2026-12']],
     ['SELECT project_id,funding,model,input_tokens,output_tokens FROM qualification_runs WHERE substr(created_at,1,7)=?', ['2026-12']],
     ["SELECT DISTINCT model FROM qualification_runs WHERE model<>'' AND funding<>'agy' AND model NOT LIKE 'agy/%'", []],
+    ['SELECT COUNT(*),SUM(input_tokens),SUM(output_tokens) FROM qualification_runs WHERE project_id=? AND created_at>=?', ['1', '2026-12-01']],
   ] as [string, string[]][]) {
     const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args) as { detail: string }[];
-    assert.match(plan.map((row) => row.detail).join(' '), /COVERING INDEX runs_month_usage/);
+    assert.match(plan.map((row) => row.detail).join(' '), /COVERING INDEX runs_(month|project)_usage/);
   }
 });
