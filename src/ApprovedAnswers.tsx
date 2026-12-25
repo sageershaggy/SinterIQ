@@ -76,15 +76,12 @@ export default function ApprovedAnswers({
           revision: row?.revision,
         }),
       });
-      setRows((items) =>
-        loadedPath !== path
-          ? [result]
-          : row
-            ? items.map((r) => (r.id === row.id ? result : r))
-            : [result, ...items],
-      );
-      setLoadedPath(path);
-      setLoadError('');
+      // Without the list, the saved answer alone would look like all of them.
+      if (!loaded) setRetry((n) => n + 1);
+      else
+        setRows((items) =>
+          row ? items.map((r) => (r.id === row.id ? result : r)) : [result, ...items],
+        );
       setEdit(null);
       setStatus('');
       setSearch('');

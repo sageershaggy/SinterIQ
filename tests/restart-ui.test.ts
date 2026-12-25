@@ -1548,13 +1548,62 @@ test('Finding 9: Training document READING poll keeps polling after a failed /tr
   t.mock.timers.tick(3000);
   await flush();
   assert.equal(uploadCalls, 2);
+  assert.match(textContent(mounted.getTree()), /Could not load/);
 
   // t=6s..8s: must schedule another poll automatically and recover to DONE, calling onChange()
   t.mock.timers.tick(5000);
   await flush();
   assert.equal(uploadCalls, 3, 'must continue polling /training/uploads after a transient error');
   assert.equal(onChangeCalls, 1, 'must notify onChange once READING upload finishes');
+  assert.doesNotMatch(textContent(mounted.getTree()), /Could not load/, 'the notice goes once the list is back');
   mounted.unmount();
+});
+
+test('Page-loading review 15: an answer saved after the list failed to load brings the whole list, not only itself', async (t) => {
+  installBrowserStubs(t);
+  const origFetch = globalThis.fetch;
+  const origFormData = globalThis.FormData;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+    globalThis.FormData = origFormData;
+  });
+  globalThis.FormData = class {
+    get = () => '1';
+    *[Symbol.iterator]() {}
+  } as unknown as typeof FormData;
+  const answer = (id: number, question: string) => ({
+    id, question, answer: 'Yes.', tags: '', brand: 'Demo', brand_id: 1, owner: 'Manager',
+    status: 'APPROVED', revision: 1, created_at: '2026-12-10T00:00:00Z', updated_at: '2026-12-10T00:00:00Z',
+  });
+  let fail = true;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    const reply = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    if (input.endsWith('/brands')) return reply([]);
+    if (init?.method === 'POST') return reply(answer(2, 'Newly saved question'), 201);
+    return fail
+      ? reply({ error: 'Database restarting.' }, 500)
+      : reply([answer(2, 'Newly saved question'), answer(1, 'Older question')]);
+  }) as typeof fetch;
+  const mounted = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(ApprovedAnswers, { projectId: 1, canEdit: true })),
+  );
+  t.after(() => mounted.unmount());
+  await flush();
+  assert.match(textContent(mounted.getTree()), /Could not load/);
+  (findAll(mounted.getTree(), (n) => n.tag === 'button' && /New answer/.test(textContent([n])))[0].props.onClick as () => void)();
+  await flush();
+  fail = false;
+  (findAll(mounted.getTree(), (n) => n.tag === 'form')[0].props.onSubmit as (e: unknown) => void)({
+    preventDefault: noop,
+    currentTarget: {},
+  });
+  await flush();
+  await flush();
+  const text = textContent(mounted.getTree());
+  assert.match(text, /Newly saved question/);
+  assert.match(text, /Older question/);
+  assert.doesNotMatch(text, /Could not load/);
 });
 
 test('Finding 11: DailyShare avoids duplicate GET after Try again or save and renders 60s refresh errors', async (t) => {

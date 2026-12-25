@@ -140,6 +140,7 @@ export default function Training({
   const [busy, setBusy] = useState(''),
     [error, setError] = useState(''),
     [loadError, setLoadError] = useState(''),
+    [uploadsError, setUploadsError] = useState(''),
     [retryKey, setRetryKey] = useState(0),
     [mode, setMode] = useState<'note' | 'website' | 'template' | null>(null);
   const [preview, setPreview] = useState<Source | null>(null),
@@ -187,6 +188,7 @@ export default function Training({
       readingBefore.current = 0;
       setError('');
       setLoadError('');
+      setUploadsError('');
     }
   }, [project.id]);
   useEffect(() => {
@@ -197,11 +199,12 @@ export default function Training({
         if (!controller.signal.aborted) {
           setUploads(data);
           setUploadsProject(project.id);
+          setUploadsError('');
         }
       })
       .catch((e) => {
         if (controller.signal.aborted) return;
-        setLoadError(e.message);
+        setUploadsError(e.message);
         if (readingBefore.current > 0) {
           retryTimer = window.setTimeout(() => setUploadsKey((n) => n + 1), 3000);
         }
@@ -508,12 +511,13 @@ export default function Training({
         }
       />
       {error && <Alert>{error}</Alert>}
-      {loadError && (
+      {(loadError || uploadsError) && (
         <ListLoadError
           what="training"
-          error={loadError}
+          error={loadError || uploadsError}
           onRetry={() => {
             setLoadError('');
+            setUploadsError('');
             setRetryKey((n) => n + 1);
           }}
         />
