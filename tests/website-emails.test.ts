@@ -565,6 +565,19 @@ test('only what the site itself links and declares counts, and no page makes it 
   );
   assert.match(child.company_linkedin!.value, /brightwater-tools$/);
   assert.equal(child.address!.value, '4 Mill Lane, Hull');
+  // And a parent company whose website shows a branch, in either order.
+  const group = 'https://bw-holdings.co.uk/';
+  const own = profile('bw-holdings') + entry('BW Holdings', '4 Mill Lane').replace(pine, group);
+  const other =
+    profile('brightwater-holdings-uk') +
+    entry('Brightwater Holdings UK', '9 Dock Street').replace(pine, group);
+  for (const html of [own + other, other + own]) {
+    const parent = siteDetails([{ url: group, html }], {
+      ...{ name: 'Brightwater Holdings', website: group, country: 'United Kingdom' },
+    });
+    assert.match(parent.company_linkedin!.value, /bw-holdings$/);
+    assert.equal(parent.address!.value, '4 Mill Lane, Hull');
+  }
   assert.equal(read(partner('').replace('"Partner"', '"Kestrel Supplier"')).address, undefined);
 
   const started = performance.now();

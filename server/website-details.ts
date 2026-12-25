@@ -165,11 +165,23 @@ function ofCountry(phone: string, country: string) {
   return international || digits.startsWith('0');
 }
 
-/** "acme-widgets-ltd" for Acme Widgets or acmewidgets.com, not a supplier's page. */
-function namesCompany(profile: string, own: string) {
-  const slug = key(decodeSafe(profile.split('/company/')[1] ?? ''));
-  return own.length >= 4 && slug.startsWith(own);
+/**
+ * How well a stated name fits: the company's own name, then its website's, then a longer or
+ * shorter form. A site may also show its parent company or a branch. 0 is another company.
+ */
+function fit(stated: string, lead: Pick<Lead, 'name' | 'website'>) {
+  const name = key(lead.name);
+  const label = siteLabel(lead.website);
+  if (stated.length < 4) return 0;
+  if (stated === name) return 4;
+  if (label.length >= 4 && stated.startsWith(label)) return stated === label ? 3 : 2;
+  return name.length >= 4 && stated.startsWith(name) ? 1 : 0;
 }
+const slugOf = (profile: string) => key(decodeSafe(profile.split('/company/')[1] ?? ''));
+/** The first of the best. */
+const best = <T>(items: T[], rank: (item: T) => number) =>
+  items.reduce<T | undefined>((top, item) => (top && rank(top) >= rank(item) ? top : item), undefined);
+
 function decodeSafe(value: string) {
   try {
     return decodeURIComponent(value);
@@ -203,10 +215,10 @@ export function siteDetails(
   const details: SiteDetails = {};
   const phone = phones.find((item) => ofCountry(item.value, lead.country));
   if (phone) details.company_phone = { value: phone.value, page: phone.page };
-  // By its name first: the website may be a page of its parent company's.
-  const profile =
-    linkedin.find((item) => namesCompany(item.value, key(lead.name))) ??
-    linkedin.find((item) => namesCompany(item.value, siteLabel(lead.website)));
+  const profile = best(
+    linkedin.filter(({ value }) => fit(slugOf(value), lead)),
+    ({ value }) => fit(slugOf(value), lead),
+  );
   if (profile) details.company_linkedin = { value: profile.value, page: profile.page };
   const addresses = visible
     .flatMap(({ url, data }) => declared(data).map((item) => ({ url, item })))
@@ -214,10 +226,10 @@ export function siteDetails(
     .map(({ url, item }) => ({
       value: declaredAddress(item.address),
       page: new URL(url).pathname,
-      named: key(plain(String(item.name ?? ''))).includes(key(lead.name)),
+      rank: fit(key(plain(String(item.name ?? ''))), lead),
     }))
     .filter(({ value }) => value.length >= 12 && value.length <= 300);
-  const address = addresses.find(({ named }) => named) ?? addresses[0];
+  const address = best(addresses, ({ rank }) => rank);
   if (address) details.address = { value: address.value, page: address.page };
   return details;
 }
