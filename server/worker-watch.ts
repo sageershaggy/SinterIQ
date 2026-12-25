@@ -6,6 +6,8 @@ const restartEvery = 2 * 60 * minute;
 
 export interface Watched {
   key: string;
+  /** Another worker that gets the same key later has another id. */
+  id: string;
   name: string;
   /** A running import has companies for it, and nothing holds it back. */
   expected: boolean;
@@ -31,11 +33,11 @@ export function createWorkerWatch(deps: {
   const restarted = new Map<string, number>();
   return async function tick() {
     const list = await deps.look(), now = clock();
-    for (const key of seen.keys()) if (!list.some((worker) => worker.key === key)) seen.delete(key);
-    for (const { key, name, expected, finished } of list) {
-      const last = seen.get(key);
+    for (const id of seen.keys()) if (!list.some((worker) => worker.id === id)) seen.delete(id);
+    for (const { key, id, name, expected, finished } of list) {
+      const last = seen.get(id);
       if (!last || finished !== last.finished) {
-        seen.set(key, { finished, since: now });
+        seen.set(id, { finished, since: now });
         continue;
       }
       if (!expected) {
@@ -43,12 +45,12 @@ export function createWorkerWatch(deps: {
         continue;
       }
       if (now - last.since < stuckAfter || last.told) continue;
-      const again = now - (restarted.get(key) ?? -Infinity) < restartEvery;
+      const again = now - (restarted.get(id) ?? -Infinity) < restartEvery;
       const result = again ? 'failed' : await deps.restart(key);
       if (result === 'working') continue;
       if (result === 'restarted') {
         last.since = now;
-        restarted.set(key, now);
+        restarted.set(id, now);
         deps.tell(key, 'restarted', name + ' stopped finishing companies, so IMT restarted it.');
       } else {
         last.told = true;

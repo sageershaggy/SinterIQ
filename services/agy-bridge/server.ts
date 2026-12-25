@@ -173,7 +173,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   const slots = Number(env.JOB_SLOTS?.trim() || 1);
   if (!Number.isInteger(slots) || slots < 1 || slots > maxSlots) throw Error('Invalid JOB_SLOTS');
   const logs = requestLog(engine, deps.logDir);
-  const queue = new Queue(slots, deps.freeMemory ?? freeMemory);
+  const queue = new Queue(slots, deps.freeMemory ?? freeMemory, codex ? 80 : 170);
   const status: Status = {
     auth: deps.initial?.auth ?? 'unknown',
     quota: codex ? null : (deps.initial?.quota ?? null),
@@ -367,6 +367,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     status.auth = auth;
     refreshFailed = !quota;
     if (quota || auth === 'signed_out') status.quota = quota;
+    // More of the line may start on the new reading.
+    queue.grant();
     await clean();
   }
 

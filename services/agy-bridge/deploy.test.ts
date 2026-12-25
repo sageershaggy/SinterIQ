@@ -147,7 +147,7 @@ test('Compose caps resources and rotates bridge logs', checkout, async () => {
   assert.match(service, /^    pids_limit: 1024$/m);
   assert.match(service, /^      JOB_SLOTS: \$\{JOB_SLOTS:-50\}$/m);
   const codex = await readFile('deploy/codex/docker-compose.yml', 'utf8');
-  assert.match(codex, /^      JOB_SLOTS: \$\{JOB_SLOTS:-2\}\r?$/m);
+  assert.match(codex, /^      JOB_SLOTS: \$\{JOB_SLOTS:-50\}\r?$/m);
   assert.match(
     service,
     /^    logging:\n      driver: json-file\n      options:\n        max-size: "20m"\n        max-file: "5"$/m,

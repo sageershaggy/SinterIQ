@@ -1210,6 +1210,34 @@ test('memory for new runs is what the server can spare, or what the container ha
   assert.equal(freeMemory(() => { throw new Error('not Linux'); }), Infinity);
 });
 
+test('when the quota rises, those in line go before a newcomer', async () => {
+  const queue = new Queue(2), signal = new AbortController().signal, order: string[] = [];
+  let most = 1;
+  const ask = (name: string, bulk = false) => queue.acquire('production', signal, bulk, undefined, () => most).then(() => order.push(name));
+  await ask('first');
+  void ask('second');
+  most = 2;
+  void ask('bulk', true);
+  await new Promise((done) => setTimeout(done, 5));
+  assert.deepEqual(order, ['first', 'second']);
+  queue.release();
+  await new Promise((done) => setTimeout(done, 5));
+  assert.deepEqual(order, ['first', 'second', 'bulk']);
+});
+
+test('fifty Codex runs fit in five gigabytes, and those that waited for memory start later', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const signal = new AbortController().signal;
+  const all = new Queue(50, () => 4600, 80);
+  for (let i = 0; i < 50; i++) void all.acquire('production', signal);
+  assert.equal(all.active, 50);
+  const some = new Queue(50, () => 1700);
+  for (let i = 0; i < 15; i++) void some.acquire('production', signal);
+  assert.equal(some.active, 10);
+  t.mock.timers.tick(20_200);
+  assert.equal(some.active, 15);
+});
+
 test('a queue of fifty starts fewer while the server is short of memory, but never stands still', async () => {
   const { signal } = new AbortController();
   let free = 2500;

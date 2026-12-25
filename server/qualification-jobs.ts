@@ -1792,15 +1792,17 @@ export function createQualificationJobs(deps: {
   /** The workers a running import has companies for and may use now, with the projects of those imports. */
   function bulkWorkers() {
     const found = new Map<string, number[]>();
-    const { active } = workerLoad();
     for (const job of db.prepare(`SELECT * FROM qualification_jobs j WHERE status='RUNNING' AND bulk_run_id IS NOT NULL
       AND EXISTS (SELECT 1 FROM qualification_job_items WHERE job_id=j.id AND status='PENDING')`).all() as JobRow[]) {
       if (held(job)) continue;
       const free = !!db.prepare(`SELECT 1 FROM qualification_job_items
         WHERE job_id=? AND status='PENDING' AND claim_id IS NULL LIMIT 1`).get(job.id);
+      // With every company given out, only the workers that have one are still expected to finish something.
+      const lanes = free ? [] : (db.prepare(`SELECT DISTINCT worker FROM qualification_job_items
+        WHERE job_id=? AND status='PENDING' AND claim_id IS NOT NULL`).pluck().all(job.id) as (string | null)[])
+        .map((lane) => lane?.split(':')[0]);
       for (const { key } of attached(job) ?? [{ key: 'agy' }])
-        // A company another worker has is not work for this one.
-        if ((free || active[key]) && selectedLimit(job, key) > 0 && weekLeft(job, key, 0))
+        if ((free || lanes.includes(key)) && selectedLimit(job, key) > 0 && weekLeft(job, key, 0))
           found.set(key, [...(found.get(key) ?? []), job.project_id]);
     }
     return found;

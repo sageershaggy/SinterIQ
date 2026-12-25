@@ -31,8 +31,7 @@ export function freeMemory(read: ReadText = (file) => readFileSync(file, 'utf8')
   });
   return Math.min(server, inside);
 }
-/** What one run grows to, and how long it takes to get there. */
-const runMemory = 170;
+/** How long a run takes to grow to its full size. */
 const growMs = 20_000;
 /** These run whatever the memory says, so work never stands still. */
 const always = 4;
@@ -55,10 +54,13 @@ export class Queue {
   readonly slots: number;
 
   private free: () => number;
+  private runMemory: number;
   /** When the latest runs started. Their memory does not show yet. */
   private started: number[] = [];
 
-  constructor(slots = 1, free: () => number = () => Infinity) {
+  /** `runMemory`: the megabytes one run grows to. */
+  constructor(slots = 1, free: () => number = () => Infinity, runMemory = 170) {
+    this.runMemory = runMemory;
     this.slots = slots;
     this.free = free;
   }
@@ -68,11 +70,13 @@ export class Queue {
     if (this.active < always) return true;
     const since = Date.now() - growMs;
     this.started = this.started.filter((at) => at > since);
-    return this.free() >= (this.started.length + 1) * runMemory;
+    return this.free() >= (this.started.length + 1) * this.runMemory;
   }
   private start() {
     this.active++;
     this.started.push(Date.now());
+    // By then its memory shows, and another run may fit.
+    if (this.slots > always) setTimeout(() => this.grant(), growMs + 100).unref();
   }
 
   get busy() {
@@ -89,6 +93,8 @@ export class Queue {
   acquire(
     caller: Caller, signal: AbortSignal, bulk = false, waited?: number, most: () => number = () => Infinity,
   ): Promise<boolean> {
+    // Those already in line go first, in case something changed since they were last looked at.
+    this.grant();
     if (this.open(most())) {
       this.start();
       return Promise.resolve(true);
@@ -129,7 +135,8 @@ export class Queue {
     this.grant();
   }
 
-  private grant() {
+  /** Looks at the line again. Also for when the quota changed. */
+  grant() {
     // The first in line whose own limit allows it. One that has to wait does not hold up the others.
     for (;;) {
       const next = this.waiting.flatMap((tier) => [...tier]).find(({ most }) => this.open(most()));

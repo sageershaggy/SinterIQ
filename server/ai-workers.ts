@@ -300,12 +300,14 @@ export function installAiWorkers(
     look: async () => {
       const wanted = bulkWorkers?.() ?? new Map<string, number[]>();
       if (!wanted.size) return [];
-      for (const [key, [project]] of wanted) projects.set(key, project);
-      return (await workers()).filter(({ kind }) => kind !== 'computer').map((worker) => ({
-        key: worker.key, name: worker.name, finished: worker.done_today + worker.failed_today,
-        expected: (worker.state === 'ready' || worker.state === 'working') &&
-          !!wanted.get(worker.key)?.some((project) => spare(worker.key, project)),
-      }));
+      return (await workers()).filter(({ kind }) => kind !== 'computer').map((worker) => {
+        const project = wanted.get(worker.key)?.find((one) => spare(worker.key, one));
+        if (project) projects.set(worker.key, project);
+        return {
+          key: worker.key, id: worker.id, name: worker.name, finished: worker.done_today + worker.failed_today,
+          expected: (worker.state === 'ready' || worker.state === 'working') && !!project,
+        };
+      });
     },
     restart: async (key) => {
       const route = container(key) ?? (key === 'agy' ? agyBridge() : key === 'codex' ? codexBridge() : null);

@@ -386,7 +386,7 @@ test('the slot count is bounded, and an unanswered question keeps the last one',
   slots = 99;
   const codex: BridgeRoute = { ...route, engine: 'codex' };
   await learnBridgeSlots(codex);
-  assert.equal(bridgeSlots(codex), 8, 'Codex keeps the smaller maximum');
+  assert.equal(bridgeSlots(codex), 50, 'Codex is sized for as many');
   Object.assign(process.env, { AGY_BRIDGE_URL: origin, AGY_BRIDGE_TOKEN: route.token });
   t.after(() => { delete process.env.AGY_BRIDGE_URL; delete process.env.AGY_BRIDGE_TOKEN; });
   assert.equal(allBridgeSlots(), 51, 'fifty checks may still be running on it, and one on Codex');

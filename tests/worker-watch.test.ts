@@ -5,7 +5,7 @@ import { createWorkerWatch, type Watched } from '../server/worker-watch';
 const minute = 60_000;
 function setup(answers: ('restarted' | 'working' | 'failed')[] = []) {
   let now = 0;
-  const worker: Watched = { key: 'agy', name: 'Main', expected: true, finished: 5 };
+  const worker: Watched = { key: 'agy', id: 'agy-one', name: 'Main', expected: true, finished: 5 };
   const restarts: number[] = [], told: string[] = [], f = { gone: false };
   const tick = createWorkerWatch({
     clock: () => now,
@@ -40,6 +40,14 @@ test('a pause in the work does not allow another restart so soon', async () => {
   f.gone = false;
   await f.pass(40);
   assert.deepEqual([f.restarts, f.told], [[15], ['restarted', 'still_stuck']]);
+});
+
+test('a new worker under the same key gets its own restart', async () => {
+  const f = setup();
+  await f.pass(16);
+  f.worker.id = 'agy-two';
+  await f.pass(17);
+  assert.deepEqual([f.restarts, f.told], [[15, 31], ['restarted', 'restarted']]);
 });
 
 test('a worker that finishes something, or has a reason to wait, is left alone', async () => {
