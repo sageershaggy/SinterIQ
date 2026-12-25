@@ -2807,8 +2807,8 @@ export function createApp(options: {
   app.put('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const leadId = positiveId(req.params.leadId);
-    const { revision, ...body } = req.body;
-    updateLead(project, req.user, leadId, revision, body, 'form');
+    const { revision, shown, ...body } = req.body;
+    updateLead(project, req.user, leadId, revision, body, 'form', shown);
     res.json(getLead(db, project, leadId));
   });
 
@@ -2819,6 +2819,7 @@ export function createApp(options: {
     revision: unknown,
     body: Record<string, unknown>,
     mode: 'form' | 'company' = 'company',
+    shown: Record<string, unknown> | null = null,
   ) {
     db.transaction(() => {
       const lead = getInternalLead(db, project, leadId);
@@ -2841,6 +2842,14 @@ export function createApp(options: {
         input.contact_role = lead.contact_role;
         input.notes = lead.notes;
       }
+      // The website may have corrected a detail while the form was open, without moving the
+      // revision. A field the person left as it was shown keeps the correction.
+      for (const field of ['name', ...companyContactFields] as const)
+        if (
+          typeof shown?.[field] === 'string' &&
+          String(body[field] ?? '').trim() === String(shown[field]).trim()
+        )
+          input[field] = lead[field] ?? '';
       if (input.website) checkedUrl(input.website);
       const duplicate = db
         .prepare(
@@ -2903,16 +2912,17 @@ export function createApp(options: {
       recordFieldChanges(db, {
         projectId: project.id,
         leadId: lead.id,
-        before: lead,
-        // End derived-name provenance on rename without copying a potentially personal name.
-        after: {
-          ...input,
-          name:
-            lead.name !== input.name &&
-            currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import'
-              ? ''
-              : undefined,
+        // A new name is a person's from now on. The old one is kept only if a list or the website
+        // gave it: a typed one may be personal.
+        before: {
+          ...lead,
+          name: ['import', 'website'].includes(
+            currentOrigin(db, project.id, lead.id, 'name', lead.name) ?? '',
+          )
+            ? lead.name
+            : '(not kept)',
         },
+        after: { ...input, name: lead.name !== input.name ? '' : undefined },
         origin: 'person',
         actor: user.name,
       });
@@ -3174,7 +3184,11 @@ export function createApp(options: {
         try {
           const pages = reading.pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content }));
           saveWebsiteEmails(db, project.id, leadId, pages);
-          saveSiteDetails(db, project.id, leadId, pages);
+          if (saveSiteDetails(db, project.id, leadId, pages).includes('name')) {
+            // The rest of this check speaks of the company by its new name.
+            lead.name = getInternalLead(db, project, leadId).name;
+            evidence[0].content = JSON.stringify({ name: lead.name, ...found.recordOnly });
+          }
         } catch {
           // More addresses are an extra. The check matters more.
         }

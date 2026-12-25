@@ -138,3 +138,7 @@ export function CompanyContactInputs({ lead }: { lead?: Lead }) {
     </fieldset>
   );
 }
+
+/** What an edit form opened with, so a detail nobody touched keeps a correction made meanwhile. */
+export const shownDetails = (lead: Lead) =>
+  Object.fromEntries((['name', ...companyContactFields] as const).map((field) => [field, lead[field] ?? '']));

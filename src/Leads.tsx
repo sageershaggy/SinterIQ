@@ -77,7 +77,7 @@ import {
   type FlowAction,
 } from '../shared/flow';
 import { CompanyTabBar } from './CompanyTabsView';
-import { CompanyContactInputs } from './CompanyContact';
+import { CompanyContactInputs, shownDetails } from './CompanyContact';
 import { CompanyProfile } from './CompanyProfile';
 import { CompanyOutreach } from './CompanyOutreach';
 import { CompanyQualification } from './CompanyQualification';
@@ -1829,7 +1829,7 @@ function LeadForm({
           method: lead ? 'PUT' : 'POST',
           body: json({
             ...data,
-            ...(lead ? { revision: lead.revision } : {}),
+            ...(lead ? { revision: lead.revision, shown: shownDetails(lead) } : {}),
           }),
         }),
       );

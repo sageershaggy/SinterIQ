@@ -220,7 +220,10 @@ function listedCompanyEmail(db: DB, projectId: number, leadId: number, website: 
       .all(projectId, leadId) as Array<{ value: string; page: string }>
   ).find(
     ({ value }) =>
-      generalMailbox(value) && !notForSales.test(value) && checkEmail(value, website).ownDomain,
+      generalMailbox(value) &&
+      !notForSales.test(value) &&
+      checkEmail(value, website).ownDomain &&
+      leadSchema.shape.company_email.safeParse(value).success,
   );
 }
 
@@ -264,7 +267,8 @@ export function saveSiteCompanyEmail(
     after: { company_email: found.value },
     origin: 'website',
     actor: 'IMT',
-    sourceUrl: found.page,
+    // A page address can itself hold an email or a number.
+    sourceUrl: /@|%40|\d{5}/.test(found.page) ? '/' : found.page,
   });
   return true;
 }

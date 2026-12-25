@@ -11,7 +11,8 @@ import { createApp } from '../server/app';
 import { websiteKey } from '../server/database';
 import { saveSiteCompanyEmail } from '../server/contact-owner';
 import { recordFieldChanges } from '../server/field-history';
-import { saveSiteDetails, siteRename } from '../server/website-details';
+import { findDuplicate } from '../server/lead-import';
+import { saveSiteDetails, siteDetails, siteRename } from '../server/website-details';
 import { emailRecipient } from '../server/email-recipient';
 import { outreachAddresses } from '../server/outreach-address';
 import {
@@ -338,6 +339,9 @@ test('the website corrects what a list brought, never what a person typed', asyn
     company_phone: '+44 20 7946 0999',
     company_linkedin: 'https://www.linkedin.com/company/brightwater',
   });
+  const imported = (id: number) =>
+    recordFieldChanges(f.db, { projectId: 1, leadId: id, before: {}, after: { city: 'Leeds' }, origin: 'import', actor: 'QA' });
+  imported(listed);
   const revision = f.lead(listed).revision;
   assert.deepEqual(run(listed), ['name', 'company_phone', 'company_linkedin', 'address']);
   const found = values(listed);
@@ -355,6 +359,19 @@ test('the website corrects what a list brought, never what a person typed', asyn
   );
   assert.deepEqual(run(listed), []);
 
+  // Importing the old name again finds this company. A form that was open meanwhile undoes nothing.
+  assert.equal(findDuplicate(f.db, 1, { name: 'Brightwater Tools Ltd', website: '' })?.id, listed);
+  const put = (body: object) => f.admin.put('/api/projects/1/leads/' + listed).set(f.auth).send(body);
+  const old = { name: 'Brightwater Tools Ltd', company_phone: '+44 20 7946 0999' };
+  const blank = { city: '', industry: '', employee_count: '', contact_name: '', contact_role: '', contact_email: '', contact_phone: '' };
+  const form = { ...blank, ...old, website: home, country: 'United Kingdom', notes: 'Call in May', revision, shown: old };
+  await put(form).expect(200);
+  assert.deepEqual(values(listed).slice(0, 2), found.slice(0, 2));
+  await put({ ...form, name: 'Kestrel Group', revision: f.lead(listed).revision }).expect(200);
+  assert.deepEqual(run(listed), []);
+  assert.equal(f.lead(listed).name, 'Kestrel Group');
+  await put({ ...form, name: 'Kestrel Widgets', revision: f.lead(listed).revision }).expect(200);
+
   // The name is taken now, so a second record keeps its own. What a person typed or erased stays.
   const typed = f.add({ name: 'Harbour Lifts', country: 'United Kingdom', company_phone: '+44 20 7946 0111' });
   recordFieldChanges(f.db, {
@@ -365,7 +382,11 @@ test('the website corrects what a list brought, never what a person typed', asyn
     origin: 'person',
     actor: 'QA',
   });
+  imported(typed);
   assert.deepEqual(run(typed), ['company_linkedin']);
+  const byHand = f.add({ name: 'Harbour Lifts Two', country: 'United Kingdom' });
+  f.db.prepare("UPDATE leads SET name_key='gone' WHERE id=?").run(listed);
+  assert.ok(!run(byHand).includes('name'));
   const erased = f.add({ name: 'Kestrel Widgets Ltd', country: 'United Kingdom' });
   f.db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=?').run(at, erased);
   assert.deepEqual(run(erased), []);
@@ -387,5 +408,50 @@ test('a company is renamed only when its website plainly goes by another name', 
     ['Brightwater Tools', 'Marlow Studio'],
   ])
     assert.equal(name(saved, stated, title), '', `${saved} / ${stated} / ${title}`);
+  assert.equal(name('Brightwater Tools', 'Kestrel Widgets +44 20 7946 0111'), '');
   assert.equal(name('University in Rijova', 'UNIRI', 'UNIRI', 'https://uniri.co.uk/'), '');
+});
+
+test('only what the site itself links and declares counts, and no page makes it slow', () => {
+  const read = (html: string, country = 'United Kingdom') =>
+    siteDetails([{ url: 'https://' + host + '/', html }], { name: 'Kestrel', website: 'https://' + host, country });
+  const tel = (number: string) => `<a href="tel:${number}">Call</a>`;
+  assert.equal(read(tel('+1 416 555 0123'), 'USA').company_phone, undefined);
+  assert.ok(read(tel('+1 416 555 0123'), 'Canada').company_phone);
+  assert.ok(read(tel('+1 212 555 0123'), 'USA').company_phone);
+  assert.deepEqual(read('<div data-href="tel:+44 20 7946 0111"></div> https://www.linkedin.com/company/supplier'), {});
+  assert.deepEqual(read('<!-- ' + tel('+44 20 7946 0111') + ' -->'), {});
+  const partner = (own: string) =>
+    `<script type="application/ld+json">{"@type":"Organization","name":"Partner","url":"${own}",
+      "address":{"streetAddress":"1 Quay","addressLocality":"Hull"}}</script>`;
+  assert.equal(read(partner('https://partner-firm.co.uk')).address, undefined);
+  assert.equal(read(partner('https://' + host + '/')).address?.value, '1 Quay, Hull');
+
+  const started = performance.now();
+  for (const html of [
+    '<'.repeat(200_000),
+    '<title'.repeat(40_000),
+    '<a '.repeat(80_000),
+    '<script type="application/ld+json">'.repeat(8_000),
+    `<script type="application/ld+json">{"@type":"${'Bank'.repeat(50_000)}!","address":"${'<'.repeat(50_000)}"}</script>`,
+    `<script type="application/ld+json">{"@type":"Bank","name":"Kestrel","address":"${'<'.repeat(200_000)}"}</script>`,
+    '<meta property="og:site_name" '.repeat(10_000),
+  ])
+    read('<title>Kestrel</title>' + html);
+  assert.ok(performance.now() - started < 3000, 'took ' + Math.round(performance.now() - started) + ' ms');
+});
+
+test('a contact in a page address never reaches the history, and only a saveable email is filled in', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  f.save(id, `x@${'sub.'.repeat(1)}${host}`);
+  const long = 'info@' + ('a'.repeat(60) + '.').repeat(3) + host;
+  f.db
+    .prepare('INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at) VALUES(1,?,?,?,?)')
+    .run(id, long, 'https://' + host + '/', at);
+  f.save(id, 'sales@' + host, `https://${host}/contact/sales@${host}`);
+  assert.equal(saveSiteCompanyEmail(f.db, 1, id, []), true);
+  assert.equal(f.lead(id).company_email, 'sales@' + host);
+  const paths = f.db.prepare('SELECT source_url FROM lead_field_history WHERE lead_id=?').pluck().all(id);
+  assert.deepEqual(paths, ['/']);
 });

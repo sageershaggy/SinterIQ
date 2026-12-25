@@ -451,10 +451,11 @@ export function findDuplicate(
     .prepare(
       `SELECT DISTINCT l.id,l.name FROM lead_field_history h JOIN leads l
         ON l.project_id=h.project_id AND l.id=h.lead_id
-        WHERE h.project_id=? AND h.field='name' AND h.origin='import'
-          AND h.new_value=? COLLATE NOCASE ORDER BY h.id LIMIT 2`,
+        WHERE h.project_id=@projectId AND h.field='name' AND
+          ((h.origin='import' AND h.new_value=@name COLLATE NOCASE)
+          OR (h.origin='website' AND h.previous_value=@name COLLATE NOCASE)) ORDER BY h.id LIMIT 2`,
     )
-    .all(projectId, lead.name) as Match[];
+    .all({ projectId, name: lead.name }) as Match[];
   const matches = [...names, ...sites, ...aliases];
   if (requireUnambiguous && matches.some((match) => match.id !== matches[0].id))
     throw new HttpError(409, 'This row matches multiple companies. Review duplicates before importing.');

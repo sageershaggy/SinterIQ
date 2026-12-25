@@ -440,7 +440,7 @@ function safeDecodeURIComponent(value: string): string {
  * Linear-time removal of HTML comments, <script> blocks and <style> blocks.
  * Replaces removed regions with a space so neighbouring tokens never glue together.
  */
-function stripIgnoredBlocks(html: string): string {
+export function stripIgnoredBlocks(html: string): string {
   const lower = html.toLowerCase();
   const len = html.length;
   const out: string[] = [];

@@ -804,7 +804,9 @@ function introConflicts(db: DB, project: number, keep: number, drop: number) {
 }
 
 function previewVersion(db: DB, keep: RawLeadRow, drop: RawLeadRow) {
-  const companies = [keep, drop].map(row => [row.id, row.created_at, row.revision]);
+  // The website may correct a detail without moving the revision. The history shows it.
+  const changed = db.prepare('SELECT max(id) FROM lead_field_history WHERE project_id=? AND lead_id=?').pluck();
+  const companies = [keep, drop].map(row => [row.id, row.created_at, row.revision, changed.get(row.project_id, row.id)]);
   const videos = introConflicts(db, keep.project_id, keep.id, drop.id);
   return createHash('sha256').update(JSON.stringify([companies, videos])).digest('hex');
 }
