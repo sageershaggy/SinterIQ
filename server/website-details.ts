@@ -166,13 +166,9 @@ function ofCountry(phone: string, country: string) {
 }
 
 /** "acme-widgets-ltd" for Acme Widgets or acmewidgets.com, not a supplier's page. */
-function namesCompany(profile: string, lead: Pick<Lead, 'name' | 'website'>) {
+function namesCompany(profile: string, own: string) {
   const slug = key(decodeSafe(profile.split('/company/')[1] ?? ''));
-  const site = siteLabel(lead.website);
-  const name = key(lead.name);
-  return [site, name].some(
-    (own) => own.length >= 4 && slug.startsWith(own),
-  );
+  return own.length >= 4 && slug.startsWith(own);
 }
 function decodeSafe(value: string) {
   try {
@@ -207,17 +203,22 @@ export function siteDetails(
   const details: SiteDetails = {};
   const phone = phones.find((item) => ofCountry(item.value, lead.country));
   if (phone) details.company_phone = { value: phone.value, page: phone.page };
-  const profile = linkedin.find((item) => namesCompany(item.value, lead));
+  // By its name first: the website may be a page of its parent company's.
+  const profile =
+    linkedin.find((item) => namesCompany(item.value, key(lead.name))) ??
+    linkedin.find((item) => namesCompany(item.value, siteLabel(lead.website)));
   if (profile) details.company_linkedin = { value: profile.value, page: profile.page };
-  for (const { url, data } of visible) {
-    const address = declared(data)
-      .filter((item) => isOwn(item, lead))
-      .map((item) => declaredAddress(item.address))
-      .find((value) => value.length >= 12 && value.length <= 300);
-    if (!address) continue;
-    details.address = { value: address, page: new URL(url).pathname };
-    break;
-  }
+  const addresses = visible
+    .flatMap(({ url, data }) => declared(data).map((item) => ({ url, item })))
+    .filter(({ item }) => isOwn(item, lead))
+    .map(({ url, item }) => ({
+      value: declaredAddress(item.address),
+      page: new URL(url).pathname,
+      named: key(plain(String(item.name ?? ''))).includes(key(lead.name)),
+    }))
+    .filter(({ value }) => value.length >= 12 && value.length <= 300);
+  const address = addresses.find(({ named }) => named) ?? addresses[0];
+  if (address) details.address = { value: address.value, page: address.page };
   return details;
 }
 

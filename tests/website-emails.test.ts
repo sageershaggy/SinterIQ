@@ -264,6 +264,19 @@ test('a merge keeps both lists, unless one company had contacts erased', async (
   f.db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=?').run(at, erased);
   await merge(keep, erased);
   assert.deepEqual(f.list(keep), []);
+
+  // A number the website gave the duplicate still leaves with the person it belongs to.
+  const country = 'United Kingdom';
+  const [stays, goes] = [f.add({ country }), f.add({ country })];
+  const html = '<a href="tel:+442079460111">Call</a>';
+  saveSiteDetails(f.db, 1, goes, [{ url: 'https://' + host + '/', html }]);
+  const jo = f.contact(goes, 'Jo Finch', 'jo.finch@' + host);
+  f.db.prepare("UPDATE lead_contacts SET phone='020 7946 0111' WHERE id=?").run(jo);
+  await merge(stays, goes);
+  assert.match(f.lead(stays).company_phone!, /0111/);
+  const kept = f.db.prepare('SELECT id FROM lead_contacts WHERE lead_id=?').pluck().get(stays);
+  await f.admin.delete(`/api/projects/1/leads/${stays}/contacts/${kept}`).set(f.auth).expect(200);
+  assert.equal(f.lead(stays).company_phone, '');
 });
 
 test('the company page lists the addresses, and hides them while the contacts are locked', async (t) => {
@@ -533,6 +546,25 @@ test('only what the site itself links and declares counts, and no page makes it 
   );
   assert.match(found.company_linkedin!.value, /pine-manufacturing$/);
   assert.equal(found.address!.value, '4 Mill Lane, Hull');
+
+  // A company on its parent's website.
+  const branch = 'https://brightwater-tools.oriongroup.com/';
+  const orion = (name: string, street: string) => entry(name, street).replace(pine, branch);
+  const child = siteDetails(
+    [
+      {
+        url: branch,
+        html:
+          profile('oriongroup') +
+          profile('brightwater-tools') +
+          orion('Orion Group', '9 Dock Street') +
+          orion('Brightwater Tools', '4 Mill Lane'),
+      },
+    ],
+    { name: 'Brightwater Tools', website: branch, country: 'United Kingdom' },
+  );
+  assert.match(child.company_linkedin!.value, /brightwater-tools$/);
+  assert.equal(child.address!.value, '4 Mill Lane, Hull');
   assert.equal(read(partner('').replace('"Partner"', '"Kestrel Supplier"')).address, undefined);
 
   const started = performance.now();

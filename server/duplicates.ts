@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { parseContactFieldSources, type ContactProvenanceField, type ContactSourceKind } from '../shared/research';
 import { adminOnly } from './auth';
 import { audit, nameKey, now, websiteKey, type DB } from './database';
-import { recordFieldChanges } from './field-history';
+import { currentOrigin, recordFieldChanges } from './field-history';
 import { companyContactLabels, type CompanyContact } from '../shared/company-contact';
 import { isPrivateContactField, redactContact, stageOpen } from './contact-privacy';
 import { listData, storedListData } from './import';
@@ -947,6 +947,8 @@ export function executeMerge(
     const nextContactPhone = String(pick('contact_phone') || '');
     const nextCompanyEmail = String(pick('company_email') || '');
     const nextCompanyPhone = String(pick('company_phone') || '');
+    // Read now: the history moves to the company that stays.
+    const phoneOfDrop = currentOrigin(db, project.id, drop.id, 'company_phone', drop.company_phone ?? '');
     const nextCompanyLinkedin = String(pick('company_linkedin') || '');
     const nextAddress = String(pick('address') || '');
     const nextNotes = String(pick('notes') || '');
@@ -1575,6 +1577,20 @@ export function executeMerge(
       evidence: `Merged from duplicate company #${drop.id} (${drop.name})`,
     });
 
+    // A number the website gave stays the website's, so it still goes when its person is erased.
+    if (
+      nextCompanyPhone !== keep.company_phone &&
+      nextCompanyPhone === drop.company_phone &&
+      phoneOfDrop === 'website'
+    )
+      recordFieldChanges(db, {
+        projectId: project.id,
+        leadId: keep.id,
+        before: { company_phone: keep.company_phone },
+        after: { company_phone: nextCompanyPhone },
+        origin: 'website',
+        actor: user.name,
+      });
     const changedExtra: string[] = [...changedTracked];
     if ((keep.lane ?? '') !== (nextLane ?? '')) {
       changedExtra.push('lane');
