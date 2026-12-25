@@ -16,10 +16,17 @@ export function nextBatch(db: DB, limit: number): QueuedRecord[] {
   return db
     .transaction(() => {
       db.prepare(
-        `DELETE FROM nba_queue WHERE NOT EXISTS
-        (SELECT 1 FROM projects p WHERE p.id=nba_queue.project_id AND p.archived_at IS NULL)`,
+        `DELETE FROM nba_queue WHERE project_id IN (SELECT q.id FROM (
+          SELECT DISTINCT project_id id FROM nba_queue) q
+          WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=q.id AND p.archived_at IS NULL))`,
       ).run();
-      const rows = db
+      const [first, last] = ['MIN', 'MAX'].map((end) =>
+        db.prepare(`SELECT ${end}(project_id) FROM nba_queue`).pluck().get(),
+      );
+      // One project needs no turns, so its next records are read straight from the index.
+      const rows = first === last ? db
+        .prepare('SELECT project_id,record_type,record_id FROM nba_queue WHERE project_id=? ORDER BY queued_at, rowid LIMIT ?')
+        .all(first, limit) as QueuedRecord[] : db
         .prepare(
           `SELECT project_id,record_type,record_id FROM (
            SELECT q.*, row_number() OVER (PARTITION BY q.project_id ORDER BY queued_at, q.rowid) turn,

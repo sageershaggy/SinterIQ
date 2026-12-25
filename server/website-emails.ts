@@ -25,7 +25,8 @@ export function installWebsiteEmailsSchema(db: DB) {
       found_at TEXT NOT NULL,
       UNIQUE(lead_id, email)
     );
-    CREATE INDEX IF NOT EXISTS lead_website_emails_project ON lead_website_emails(project_id);
+    CREATE INDEX IF NOT EXISTS lead_website_emails_lead ON lead_website_emails(project_id,lead_id);
+    DROP INDEX IF EXISTS lead_website_emails_project;
   `);
 }
 

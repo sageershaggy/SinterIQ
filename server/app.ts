@@ -278,6 +278,7 @@ import {
   getProject,
   leadFilter,
   leadQuerySchema,
+  projectForWork,
   projectSelect,
   serializeLead,
   serializeProject,
@@ -3381,7 +3382,8 @@ export function createApp(options: {
         }
       }
       const committed = db.transaction(() => {
-        const current = getProject(db, project.id),
+        // Without the project's counts: they scan every company, and this runs for each one checked.
+        const current = projectForWork(db, project.id),
           currentLead = getInternalLead(db, current, lead.id);
         if (dnaVersion !== dnaEvidenceVersion(db, project.id, lead.id))
           throw new HttpError(

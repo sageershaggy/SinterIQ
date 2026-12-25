@@ -125,6 +125,8 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     db.pragma('journal_mode = WAL');
     db.pragma('foreign_keys = ON');
     db.pragma('busy_timeout = 5000');
+    // 128 MB. The default is 16 MB, far too little for a database of several gigabytes.
+    db.pragma('cache_size = -131072');
     installLimits(db, limits);
     db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

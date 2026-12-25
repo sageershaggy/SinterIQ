@@ -372,7 +372,8 @@ export function createQualificationJobs(deps: {
     return record;
   }
   const laneCount = (worker: string) =>
-    count("SELECT COUNT(*) n FROM qualification_job_items WHERE worker=? OR worker LIKE ?", worker, worker + ':%');
+    // The first condition lets SQLite read only the companies in work, never the whole history.
+    count("SELECT COUNT(*) n FROM qualification_job_items WHERE worker NOT IN ('serial','claude') AND (worker=? OR worker LIKE ?)", worker, worker + ':%');
   // Daily requests and jobs share each worker's places.
   Object.assign(poolOf(db), {
     jobs: (key: string) => {
@@ -1152,7 +1153,7 @@ export function createQualificationJobs(deps: {
       const lanes = laneNames(worker), busy = lanes.filter((lane) => taken.has(lane)).length;
       const local = job.workers_json
         ? count(
-            'SELECT COUNT(*) n FROM qualification_job_items WHERE project_id=? AND job_id=? AND (worker=? OR worker LIKE ?)',
+            'SELECT COUNT(*) n FROM qualification_job_items WHERE project_id=? AND job_id=? AND claim_id IS NOT NULL AND (worker=? OR worker LIKE ?)',
             job.project_id,
             job.id,
             worker,
@@ -1718,7 +1719,7 @@ export function createQualificationJobs(deps: {
     });
     /** The running job (or the last one) and the counts the start dialog offers. */
     app.get(base + '/current', (req, res) => {
-      const project = deps.getProject(db, positiveId(req.params.projectId), req.user);
+      const project = projectForWork(db, positiveId(req.params.projectId), req.user);
       res.json(state(project, req.viewAs ?? req.user));
     });
     const limit: RequestHandler = deps.limit || ((_req, _res, next) => next());

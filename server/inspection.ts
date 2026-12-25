@@ -113,18 +113,15 @@ function captureContent(value: unknown, discovery: boolean) {
 }
 export function pruneInspection(db: DB, nowMs = Date.now()) {
   const cutoff = new Date(nowMs - 30 * 86400000).toISOString();
-  db.prepare('DELETE FROM inspection_payloads WHERE expires<=?').run(nowMs);
-  db.prepare(
-    'DELETE FROM request_history WHERE started_at<? OR id <= (SELECT id FROM request_history ORDER BY id DESC LIMIT 1 OFFSET 50000)',
-  ).run(cutoff);
-  for (const table of ['request_operations', 'workspace_operations'])
-    db.prepare(
-      'DELETE FROM ' +
-        table +
-        ' WHERE started_at<? OR rowid <= (SELECT rowid FROM ' +
-        table +
-        ' ORDER BY rowid DESC LIMIT 1 OFFSET 50000)',
-    ).run(cutoff);
+  // One commit, and only the oldest rows above 50,000 are read, not the 50,000 that stay.
+  db.transaction(() => {
+    db.prepare('DELETE FROM inspection_payloads WHERE expires<=?').run(nowMs);
+    for (const table of ['request_history', 'request_operations', 'workspace_operations'])
+      db.prepare(
+        `DELETE FROM ${table} WHERE started_at<? OR rowid IN (SELECT rowid FROM ${table} ORDER BY rowid
+          LIMIT MAX(0,(SELECT COUNT(*) FROM ${table})-50000))`,
+      ).run(cutoff);
+  }).immediate();
 }
 export function eraseInspection(db: DB, project: number) {
   db.prepare('DELETE FROM inspection_payloads WHERE project_id=?').run(project);

@@ -1,6 +1,6 @@
 import type { Viewer } from './candidates';
 import { candidatesFor } from './candidates';
-import { getProject } from '../lead-query';
+import { projectForWork } from '../lead-query';
 import { nextBatch, recordVersion } from './queue';
 import { accessKey, rankFor, saveRanking, type NbaDeps } from './rank';
 
@@ -43,7 +43,7 @@ export async function rankRecord(deps: NbaDeps, projectId: number, leadId: numbe
   const { db, clock } = deps;
   let project;
   try {
-    project = getProject(db, projectId);
+    project = projectForWork(db, projectId);
   } catch {
     return 0;
   }
@@ -102,6 +102,8 @@ export async function nbaTick(deps: NbaDeps, batch = NBA_BATCH) {
     } catch {
       // A single record never stops the batch; it is re-queued by its next change.
     }
+    // Rules-only companies never wait for anything, so give people's requests a turn between them.
+    await new Promise((resolve) => setImmediate(resolve));
   }
   return saved;
 }
