@@ -39,6 +39,7 @@ import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input 
 import { freeMemory, Queue, type Caller } from './queue.ts';
 import {
   fallbackAllowed,
+  jobsNear,
   nearReserve,
   needsRefresh,
   parseUsage,
@@ -418,11 +419,12 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     return blocked(reserve);
   }
 
-  /** Close to the reserve, jobs go one at a time, so each is admitted on what the last one left. */
+  /** Close to the reserve fewer jobs run at once, so each is admitted on what the others left. */
   function crowded(reserve: Reserve) {
     const near = !!status.quota && nearReserve(status.quota, reserve);
-    queue.limitTo(near ? 1 : slots);
-    return near && queue.active > 1;
+    const most = near ? Math.min(slots, jobsNear(status.quota!, reserve)) : slots;
+    queue.limitTo(most);
+    return near && queue.active > most;
   }
 
   /**

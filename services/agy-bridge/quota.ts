@@ -58,6 +58,14 @@ export function nearReserve(q: Snapshot, r: Reserve) {
   return margin(q, r) <= 0.05 + Number.EPSILON;
 }
 
+/**
+ * How many jobs may run at once this close to the reserve. One job uses well under a tenth of a percent,
+ * so ten cannot pass it. In the last two percent they go one at a time.
+ */
+export function jobsNear(q: Snapshot, r: Reserve) {
+  return margin(q, r) > 0.02 + Number.EPSILON ? 10 : 1;
+}
+
 export function needsRefresh(q: Snapshot, r: Reserve) {
   return stale(q) || nearReserve(q, r);
 }

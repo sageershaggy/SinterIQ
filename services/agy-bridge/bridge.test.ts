@@ -1027,9 +1027,26 @@ test('status probes never overlap, and a failed run is judged by a probe that be
   assert.equal(probes, 2);
 });
 
-test('close to the reserve jobs go one at a time, each on the quota the last one left', async (t) => {
-  const b = await setup(t, { slots: 3, weekly: 0.23 });
+test('a few percent above the reserve ten jobs still run together', async (t) => {
+  const b = await setup(t, { slots: 12, weekly: 0.23 });
   b.fake.usage = JSON.stringify(usage(0.23));
+  const { open, started, begin } = held(b);
+  const runs = [];
+  for (let i = 0; i < 10; i++) runs.push(await begin());
+  await started(10);
+  let answered = false;
+  const next = b.lease().then((r) => ((answered = true), r));
+  await new Promise((done) => setTimeout(done, 250));
+  assert.equal(answered, false);
+  open[0].end();
+  assert.equal((await next).status, 200);
+  for (const run of open) run.end();
+  for (const run of runs) assert.equal((await run.reply).status, 200);
+});
+
+test('close to the reserve jobs go one at a time, each on the quota the last one left', async (t) => {
+  const b = await setup(t, { slots: 3, weekly: 0.21 });
+  b.fake.usage = JSON.stringify(usage(0.21));
   const { open, started, begin } = held(b);
   const first = await begin();
   await started(1);
@@ -1050,8 +1067,8 @@ test('close to the reserve jobs go one at a time, each on the quota the last one
 });
 
 test('jobs that arrive together close to the reserve share one status probe but not the go-ahead', async (t) => {
-  const b = await setup(t, { slots: 3, weekly: 0.23 });
-  b.fake.usage = JSON.stringify(usage(0.23));
+  const b = await setup(t, { slots: 3, weekly: 0.21 });
+  b.fake.usage = JSON.stringify(usage(0.21));
   let probed!: () => void;
   const gate = new Promise<void>((done) => {
     probed = done;
@@ -1075,8 +1092,8 @@ test('jobs that arrive together close to the reserve share one status probe but 
 });
 
 test('waiting close to the reserve keeps the order and ends as busy, then all slots return', async (t) => {
-  const b = await setup(t, { slots: 2, weekly: 0.23 });
-  b.fake.usage = JSON.stringify(usage(0.23));
+  const b = await setup(t, { slots: 2, weekly: 0.21 });
+  b.fake.usage = JSON.stringify(usage(0.21));
   const { open, started, begin } = held(b);
   const first = await begin();
   await started(1);
