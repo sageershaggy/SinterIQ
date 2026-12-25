@@ -7,7 +7,7 @@ const time = z.iso.time({ precision: -1 });
 const stop_time = time.nullish().default(null);
 const pair = z.strictObject({ service: label, country: label });
 const workerKey = z.enum(['agy', 'agy-2', 'agy-3', 'codex', 'codex-2', 'codex-3', 'computer', 'claude-1', 'claude-2', 'claude-3', 'claude-4', 'claude-5']);
-const worker = z.strictObject({ key: workerKey, limit: id.max(12) });
+const worker = z.strictObject({ key: workerKey, limit: id.max(50) });
 const criteria = z
   .strictObject({
     services: z.array(label).min(1).max(1000).refine(distinct),

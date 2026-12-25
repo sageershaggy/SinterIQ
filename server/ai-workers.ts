@@ -13,7 +13,7 @@ import { learnClaudeSlots, maxBridgeSlots, maxContainerSlots } from './bridge-sl
 import { audit, type DB } from './database';
 import {
   agyBridge, bridgeContainersFile, claudeBridge, claudeContainers, claudeContainersFile, codexBridge,
-  containerUrl, extraBridges, extraNumbers, extraUrl, maxAddedWorkers, maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
+  containerUrl, extraBridges, extraNumbers, extraUrl, maxAddedWorkers, maxClaudeContainers, ownComputer, type BridgeRoute,
 } from './funding';
 import { HttpError } from './validation';
 import { noteWeekly, reservedWeek, weeklyPace } from './weekly-keep';
@@ -201,26 +201,30 @@ export function installAiWorkers(
     const bridge = async (key: string, name: string, route: BridgeRoute | null) => {
       if (!route) return [];
       const now = await health(route);
-      return [describe(key, name, route.engine as 'agy' | 'codex', whole(now?.slots, 1, maxBridgeSlots, 1),
+      return [describe(key, name, route.engine as 'agy' | 'codex', whole(now?.slots, 1, maxBridgeSlots(key), 1),
         // An added worker can be signed in here, so it says so unless it surely is.
         !now || now.healthy === false ? 'offline' : (route.worker ? now.auth !== 'signed_in' : now.auth === 'signed_out') ? 'signed_out' : atLimit(db, key) ? 'limited' : null,
         route.engine === 'agy' ? agyUsage(now?.quota) : now?.usage)];
     };
-    const claude = claudeContainers().map(async ({ key, route }) => {
+    const claude = claudeContainers().sort((a, b) => a.key.localeCompare(b.key)).map(async ({ key, route }) => {
       const now = await health(route), name = workerName(key);
       const problem = !now ? 'offline' : now.auth !== 'signed_in' ? 'signed_out' : now.limited || atLimit(db, name) ? 'limited' : null;
       return describe(name, 'Claude ' + name.replace('claude-', ''), 'container',
         whole(now?.max ?? (now?.slots || null), 1, maxContainerSlots, 8), problem, now?.usage, now?.sign_in_ends);
     });
     const computer = claudeBridge();
+    const extra = (kind: 'agy' | 'codex') => extraBridges().filter((route) => route.engine === kind)
+      .sort((a, b) => a.worker.localeCompare(b.worker))
+      .map((route) => bridge(route.worker, kindName[kind] + ' ' + route.worker.slice(-1), route));
     const found = await Promise.all([
-      ...claude.map(async (one) => [await one]),
-      health(computer).then((now) => [describe(ownComputer, 'Claude on the owner’s computer', 'computer',
-        computer?.workers ?? maxClaudeWorkers, !computer ? 'offline' : resting(ownComputer) ? 'limited' : null, now?.usage)]),
       bridge('agy', 'agy', agyBridge()),
+      ...extra('agy'),
       bridge('codex', 'Codex', codexBridge()),
-      ...extraBridges().map((route) =>
-        bridge(route.worker, kindName[route.engine as 'agy' | 'codex'] + ' ' + route.worker.slice(-1), route)),
+      ...extra('codex'),
+      ...claude.map(async (one) => [await one]),
+      // Someone has to connect it by hand. Until then there is nothing to show or choose.
+      computer ? health(computer).then((now) => [describe(ownComputer, 'Claude on the owner’s computer', 'computer',
+        computer.workers, resting(ownComputer) ? 'limited' : null, now?.usage)]) : [],
     ]);
     return found.flat();
   }

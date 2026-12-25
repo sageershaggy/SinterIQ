@@ -754,3 +754,21 @@ test('unsaved worker name is kept over a refresh, Enter/form submission saves it
   assert.match(ui.text(), /Night shift \(Claude 2\)/);
   assert.equal(nameInput().props.value, 'Night shift');
 });
+
+test('workers are grouped by provider, agy first and open, and a provider without workers is not shown', () => {
+  const base: Worker = { ...worker, paused: false, state: 'ready', active: 0 };
+  const agy: Worker = { ...base, key: 'agy', id: 'agy', name: 'Main', usual_name: 'agy', kind: 'agy', limit: 20, max: 50, active: 7 };
+  const second: Worker = { ...agy, key: 'agy-2', id: 'agy-2-abc', name: 'Second', usual_name: 'agy 2', limit: 4, max: 4, active: 1 };
+  const codex: Worker = { ...base, key: 'codex', id: 'codex', name: 'Codex', usual_name: 'Codex', kind: 'codex', state: 'paused', paused: true };
+  const show = (workers: Worker[]) =>
+    render(h(WorkerList, { view: { ...view, all_paused: false, workers }, busy: false, adding: false, change, confirmDelete: () => {} }));
+  const html = show([agy, second, codex]);
+  const groups = html.match(/<details class="worker-group".*?<\/details>/g)!;
+  assert.equal(groups.length, 2, 'no Claude workers, no Claude group');
+  assert.match(groups[0], /^<details class="worker-group" open=""><summary><h3>agy<\/h3><span>2 workers<\/span><strong>Checking 8 of 24/);
+  assert.ok(groups[0].indexOf('aria-label="Main"') < groups[0].indexOf('aria-label="Second"'));
+  assert.match(groups[0], /max="50"/);
+  assert.match(groups[1], /^<details class="worker-group"><summary><h3>Codex<\/h3><span>1 worker<\/span>.*?Paused.*?Checking 0 of 0/);
+  const claude = show([agy, { ...base, state: 'signed_out' }]);
+  assert.match(claude, /<h3>Claude<\/h3><span>1 worker<\/span>.*?1 needs a look/);
+});

@@ -36,7 +36,7 @@ import {
 } from './codex.ts';
 import { loginLane, type LoginCommand } from './login.ts';
 import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input } from './input.ts';
-import { Queue, type Caller } from './queue.ts';
+import { freeMemory, Queue, type Caller } from './queue.ts';
 import {
   fallbackAllowed,
   nearReserve,
@@ -61,6 +61,8 @@ interface Dependencies {
   initial?: Status;
   floor?: number;
   maxInputBytes?: number;
+  /** Megabytes the server can still give out. */
+  freeMemory?: () => number;
 }
 interface Lease {
   id: string;
@@ -77,8 +79,8 @@ interface Job {
   schema?: unknown;
 }
 
-/** Each CLI run needs about 235 MB. deploy/agy and deploy/codex size the containers for this. */
-const maxSlots = 8;
+/** Each agy run needs about 150 MB, each Codex run about 235 MB. deploy/agy and deploy/codex size the containers for this. */
+const maxSlots = (codex: boolean) => (codex ? 8 : 50);
 /** How long a home folder may stay uncleaned under constant load. */
 const drainAfterMs = 10 * 60_000;
 
@@ -165,9 +167,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || !Number.isSafeInteger(bodyLimit))
     throw Error('Invalid AGY_MAX_INPUT_BYTES');
   const slots = Number(env.JOB_SLOTS?.trim() || 1);
-  if (!Number.isInteger(slots) || slots < 1 || slots > maxSlots) throw Error('Invalid JOB_SLOTS');
+  if (!Number.isInteger(slots) || slots < 1 || slots > maxSlots(codex)) throw Error('Invalid JOB_SLOTS');
   const logs = requestLog(engine, deps.logDir);
-  const queue = new Queue(slots);
+  const queue = new Queue(slots, deps.freeMemory ?? freeMemory);
   const status: Status = {
     auth: deps.initial?.auth ?? 'unknown',
     quota: codex ? null : (deps.initial?.quota ?? null),

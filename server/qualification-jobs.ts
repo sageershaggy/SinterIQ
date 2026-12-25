@@ -266,7 +266,7 @@ function shortReason(error: unknown) {
 }
 /** Worker names of a bridge's slots. The first is the plain name earlier versions used. */
 const laneNames = (key: string) =>
-  Array.from({ length: maxBridgeSlots }, (_, i) => (i ? key + ':' + (i + 1) : key));
+  Array.from({ length: maxBridgeSlots(key) }, (_, i) => (i ? key + ':' + (i + 1) : key));
 const unfinishedNote = ' The companies left were not checked. Start the check again to finish them.';
 const plural = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many);
 
@@ -1246,9 +1246,10 @@ export function createQualificationJobs(deps: {
       ? daily
         ? Array.from({
             length: Math.min(job.total, dailyOrder().reduce((n, key) =>
-              n + (kindOf(key) === 'claude' ? maxContainerSlots : maxBridgeSlots), 0)),
+              n + (kindOf(key) === 'claude' ? maxContainerSlots : maxBridgeSlots(key)), 0)),
           }, () => 'agy')
-        : Array.from({ length: maxBridgeSlots }, () => bridges.map(bridgeKey)).flat()
+        : // One of each in turn, so every bridge gets work from the start.
+          Array.from({ length: 50 }, (_, i) => bridges.map(bridgeKey).filter((key) => i < maxBridgeSlots(key))).flat()
       : ['serial'];
     const localClaude = new Map<string, number>();
     const room = (key: string, current: JobRow) =>

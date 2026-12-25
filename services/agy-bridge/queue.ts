@@ -1,4 +1,23 @@
+import { readFileSync } from 'node:fs';
+
 export type Caller = 'production' | 'sandbox';
+
+/** Megabytes the whole server can still give out, not only this container. */
+export function freeMemory() {
+  try {
+    const kb = /^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1];
+    return kb ? Number(kb) / 1024 : Infinity;
+  } catch {
+    return Infinity;
+  }
+}
+/** Left for IMT and everything else on the server. */
+const keepFree = 1536;
+/** What one run grows to, and how long it takes to get there. */
+const runMemory = 170;
+const growMs = 20_000;
+/** These run whatever the memory says, so work never stands still. */
+const always = 4;
 
 // A slot covers the status check, lease, run and cleanup. Waiting requests hold
 // only an operation and reserve. Production takes priority over sandbox, and in each a
@@ -14,9 +33,26 @@ export class Queue {
   /** Slots that may be granted now, at most `slots`. */
   private limit: number;
 
-  constructor(slots = 1) {
+  private free: () => number;
+  /** When the latest runs started. Their memory does not show yet. */
+  private started: number[] = [];
+
+  constructor(slots = 1, free: () => number = () => Infinity) {
     this.slots = slots;
     this.limit = slots;
+    this.free = free;
+  }
+
+  private open() {
+    if (this.paused || this.active >= this.limit) return false;
+    if (this.active < always) return true;
+    const since = Date.now() - growMs;
+    this.started = this.started.filter((at) => at > since);
+    return this.free() - (this.started.length + 1) * runMemory >= keepFree;
+  }
+  private start() {
+    this.active++;
+    this.started.push(Date.now());
   }
 
   get busy() {
@@ -28,8 +64,8 @@ export class Queue {
 
   /** `waited`: the time already spent, for a request that had a slot and gave it back. */
   acquire(caller: Caller, signal: AbortSignal, bulk = false, waited?: number): Promise<boolean> {
-    if (!this.paused && this.active < this.limit) {
-      this.active++;
+    if (this.open()) {
+      this.start();
       return Promise.resolve(true);
     }
     if (waited === undefined && this.queued >= 64) return Promise.resolve(false);
@@ -73,13 +109,13 @@ export class Queue {
   }
 
   private grant() {
-    while (!this.paused && this.active < this.limit) {
+    while (this.open()) {
       const next = this.waiting
         .find((tier) => tier.size)
         ?.values()
         .next().value;
       if (!next) return;
-      this.active++;
+      this.start();
       next();
     }
   }

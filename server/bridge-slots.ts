@@ -4,8 +4,8 @@ import type { UsageWindow } from '../shared/ai-workers';
 import { allowedSlots, workerName } from './worker-controls';
 import { agyUsage, usageOf } from './worker-usage';
 
-/** The most jobs one bridge may run at once (JOB_SLOTS in services/agy-bridge). */
-export const maxBridgeSlots = 8;
+/** The most jobs this bridge may run at once (JOB_SLOTS in services/agy-bridge). Only the first agy is sized for more. */
+export const maxBridgeSlots = (key: string) => (key === 'agy' ? 50 : 8);
 
 /** What each bridge last reported, by address, so another bridge never inherits a count. */
 const known = new Map<string, number>();
@@ -57,7 +57,7 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
       (route.worker ? body.auth === 'signed_in' : body.auth !== 'signed_out');
     see(route.worker || route.engine, route.engine === 'agy' ? agyUsage(body.quota) : body.usage);
     const slots = Number.isInteger(body.slots) ? Number(body.slots) : 1;
-    const count = Math.min(Math.max(slots, 1), maxBridgeSlots);
+    const count = Math.min(Math.max(slots, 1), maxBridgeSlots(route.worker || route.engine));
     known.set(route.origin, count);
     peak.set(route.origin, Math.max(count, peak.get(route.origin) ?? 1));
   } catch {

@@ -978,3 +978,15 @@ test('deleting a worker forgets its name, a new one with that number starts with
   assert.deepEqual([one(view, 'agy-2').name, one(view, 'agy-2').usual_name], ['agy 2', 'agy 2']);
   assert.ok(n.asked.concat(helperBodies, bridgePrompts).every((entry) => !entry.includes('Night shift')));
 });
+
+test('the main agy starts at 20 of up to 50, comes first, and the owner’s computer shows only while connected', async (t) => {
+  const data = dataDir(t);
+  data.containers(await server(t, () => [200, { auth: 'signed_in', slots: 2, max: 2 }]));
+  const f = await setup(t, 0, true, { agy: { slots: 50 }, codex: { slots: 50 } });
+  const { body } = await f.api('get').expect(200);
+  assert.deepEqual(body.workers.map((worker: { kind: string }) => worker.kind), ['agy', 'codex', 'container']);
+  assert.deepEqual([one(body, 'agy').limit, one(body, 'agy').max, one(body, 'codex').max], [20, 50, 8]);
+  await f.api('put', '/agy').send({ limit: 50 }).expect(200);
+  await f.api('put', '/agy').send({ limit: 51 }).expect(400);
+  await f.api('put', '/computer').send({ paused: false }).expect(404);
+});

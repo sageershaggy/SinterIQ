@@ -804,9 +804,10 @@ test('JOB_SLOTS defaults to one, is bounded and is reported by /health', async (
   const { body } = await b.health();
   assert.deepEqual([body.slots, body.active, body.busy], [3, 0, false]);
   const bridge = (JOB_SLOTS: string) => createBridge({ tokens, jobs: '.' }, { JOB_SLOTS });
-  for (const bad of ['0', '9', '-1', '1.5', 'many'])
+  for (const bad of ['0', '51', '-1', '1.5', 'many'])
     assert.throws(() => bridge(bad), /Invalid JOB_SLOTS/, bad);
-  for (const good of ['', ' 2 ', '8']) bridge(good);
+  for (const good of ['', ' 2 ', '50']) bridge(good);
+  assert.throws(() => createBridge({ tokens, jobs: '.' }, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: 'gpt-test', JOB_SLOTS: '9' }), /Invalid JOB_SLOTS/);
 });
 
 test('several jobs run at once, each with its own lease and folder', async (t) => {
@@ -1088,4 +1089,26 @@ test('a request that gave its slot back goes before its equals, even in a full q
   assert.deepEqual(order.slice(0, 4), ['person again', 'person', 'bulk again', 'bulk']);
   assert.equal(order.at(-1), 'sandbox again');
   assert.equal(order.length, 67);
+});
+
+test('a queue of fifty starts fewer while the server is short of memory, but never stands still', async () => {
+  const { signal } = new AbortController();
+  let free = 4000;
+  const queue = new Queue(50, () => free);
+  let granted = 0;
+  const all = Array.from({ length: 50 }, () => queue.acquire('production', signal).then((yes) => (yes && granted++, yes)));
+  await new Promise(setImmediate);
+  // 4000 MB less the 1536 that stay free, at 170 for each run that has only just started.
+  assert.equal(queue.active, 14);
+  free = 1000;
+  for (let i = 0; i < 12; i++) queue.release();
+  await new Promise(setImmediate);
+  assert.equal(queue.active, 4, 'four go on whatever the memory says');
+  free = 32_000;
+  queue.release();
+  await new Promise(setImmediate);
+  assert.equal(queue.queued, 0);
+  assert.equal(granted, 50);
+  while (queue.active) queue.release();
+  assert.ok((await Promise.all(all)).every(Boolean));
 });

@@ -11,11 +11,14 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
-    # Each of the JOB_SLOTS runs needs about 235 MB, over a base of about 85 MB, chat comes on top.
-    mem_limit: 2560m
-    memswap_limit: 2560m
-    cpus: '2.0'
-    pids_limit: 512
+    # Each of the JOB_SLOTS runs needs about 150 MB and 15 processes, over a base of about 85 MB, chat
+    # comes on top. Measured with 50 at once: 7.6 GB. The bridge starts fewer when the server runs low.
+    mem_limit: 9g
+    memswap_limit: 9g
+    cpus: '3.0'
+    # When the server is busy, IMT goes first.
+    cpu_shares: 512
+    pids_limit: 1024
     read_only: true
     sysctls: { net.ipv4.ip_forward: 0 }
     tmpfs:
@@ -24,7 +27,7 @@ services:
     cap_add: [SETUID, SETGID]
     security_opt: ["no-new-privileges:true"]
     environment:
-      JOB_SLOTS: ${JOB_SLOTS:-6}
+      JOB_SLOTS: ${JOB_SLOTS:-50}
       CHAT_ENABLED: ${CHAT_ENABLED:-1}
       CHAT_SLOTS_PRODUCTION: ${CHAT_SLOTS_PRODUCTION:-1}
       CHAT_SLOTS_SANDBOX: ${CHAT_SLOTS_SANDBOX:-1}

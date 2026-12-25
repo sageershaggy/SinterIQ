@@ -424,6 +424,60 @@ function WorkerCard({
   );
 }
 
+const openKey = 'imt-worker-groups';
+function openGroups(): Partial<Record<AddKind, boolean>> {
+  try {
+    return JSON.parse(localStorage.getItem(openKey) ?? '{}') ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** All workers of one provider. The server lists the main one first. Without workers nothing shows. */
+function WorkerGroup({
+  kind,
+  workers,
+  allPaused,
+  ...controls
+}: Controls & { kind: AddKind; workers: Worker[]; allPaused: boolean }) {
+  const [open, setOpen] = useState(() => openGroups()[kind] ?? kind === 'agy');
+  if (!workers.length) return null;
+  const on = workers.filter((worker) => !worker.paused && !allPaused);
+  const sum = (list: Worker[], field: 'active' | 'limit') => list.reduce((n, worker) => n + worker[field], 0);
+  const attention = on.filter((worker) => ['signed_out', 'offline', 'limited'].includes(worker.state)).length;
+  return (
+    <details
+      className="worker-group"
+      open={open}
+      onToggle={(event) => {
+        const now = event.currentTarget.open;
+        if (now === open) return;
+        setOpen(now);
+        try {
+          localStorage.setItem(openKey, JSON.stringify({ ...openGroups(), [kind]: now }));
+        } catch {
+          // Without storage the group opens as usual next time.
+        }
+      }}
+    >
+      <summary>
+        <h3>{kindName[kind]}</h3>
+        <span>{workers.length === 1 ? '1 worker' : workers.length + ' workers'}</span>
+        {!on.length && <Badge tone="neutral">Paused</Badge>}
+        {attention > 0 && (
+          <Badge tone="warning">{attention === 1 ? '1 needs a look' : attention + ' need a look'}</Badge>
+        )}
+        <strong>
+          Checking {sum(workers, 'active')} of {sum(on, 'limit')}
+        </strong>
+      </summary>
+      {workers.map((worker) => (
+        <WorkerCard key={worker.id} worker={worker} allPaused={allPaused} {...controls} />
+      ))}
+    </details>
+  );
+}
+
 /** The order in which other workers take daily work when agy is full or fails. */
 export function Fallbacks({
   view,
@@ -725,9 +779,17 @@ export function WorkerList({
         <p>All workers are paused. Use Resume all to pause or resume them one by one again.</p>
       )}
       <Fallbacks view={view} busy={busy} change={change} />
-      {view.workers.map((worker) => (
-        <WorkerCard key={worker.id} worker={worker} allPaused={view.all_paused} {...controls} />
-      ))}
+      <div className="worker-groups">
+        {addKinds.map((kind) => (
+          <WorkerGroup
+            key={kind}
+            kind={kind}
+            workers={view.workers.filter((worker) => addKind(worker) === kind)}
+            allPaused={view.all_paused}
+            {...controls}
+          />
+        ))}
+      </div>
       <AddWorker view={view} busy={busy} adding={adding} change={change} />
     </>
   );

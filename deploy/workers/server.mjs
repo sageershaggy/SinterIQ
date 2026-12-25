@@ -36,7 +36,7 @@ const kinds = {
     health: "fetch('http://127.0.0.1:8790/health',{headers:{Authorization:'Bearer '+process.env.CLAUDE_BRIDGE_TOKEN}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
     memory: 2560, pids: 512, tmp: 'size=256m,mode=1777', host: {},
   },
-  // Each run needs about 235 MB, over a base of about 85 MB.
+  // Kept small: the first agy container takes up to 50 at once, so more of them add little.
   agy: bridge('agy', 1536, 4, 512, ['AGY_RESERVE_FLOOR=0.05']),
   // The models come from this helper's own settings, never from a caller.
   codex: bridge('codex', 1024, 2, 256, ['CODEX_MODEL', 'CODEX_TASK_MODELS'].flatMap((key) =>
