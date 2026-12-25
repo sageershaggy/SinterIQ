@@ -724,7 +724,7 @@ test('named workers show their usual name in the import form when it differs', (
 });
 
 test('the weekly limit is kept at 20% in a new import, off in an older one, and shown on the run', () => {
-  assert.deepEqual(bulkDraft(3).config.keep_weekly, { percent: 20 });
+  assert.deepEqual(bulkDraft(3).config.keep_weekly, { workers: { agy: 20 } });
   assert.equal(bulkDraft(3, { ...saved, keep_weekly: null }).config.keep_weekly, null);
   const later = new Date(Date.now() + 80 * 3_600_000).toISOString();
   const usage = {
@@ -733,13 +733,19 @@ test('the weekly limit is kept at 20% in a new import, off in an older one, and 
   };
   const low = { ...view, workers: [{ ...worker, usage, weekly_pace: 1 }] };
   const on = form({ ...config, workers: null, keep_weekly: { percent: 20 } }, low);
-  assert.match(on, /Percent to keep/);
-  assert.match(on, /Worker one: 11% of its week left\. It would pause now\./);
-  assert.doesNotMatch(form({ ...config, keep_weekly: null }, low), /Percent to keep|of its week left/);
+  assert.match(on, /aria-label="Worker one percent of the week to keep"[^>]*value="20"/);
+  assert.match(on, /11% of its week left\. It would pause now\./);
+  assert.match(form({ ...config, workers: null, keep_weekly: null }, low), /11% of its week left\. It may use all of it\./);
+  // Each ticked worker shows its own percent.
+  const two = { ...low, workers: [...low.workers, { ...low.workers[0], key: 'claude-4', id: 'four', name: 'Night shift' }] };
+  const own = form({ ...config, workers: [{ key: 'agy', limit: 1 }, { key: 'claude-4', limit: 1 }], keep_weekly: { workers: { agy: 5, 'claude-4': 40 } } }, two);
+  assert.match(own, /aria-label="Worker one percent of the week to keep"[^>]*value="5"/);
+  assert.match(own, /aria-label="Night shift percent of the week to keep"[^>]*value="40"/);
+  assert.match(own, /It would pause at 5%\..*It would pause now\./s);
   const html = render(
     h(ImportLists, {
       board: {
-        runs: [{ ...run, kept_back: [{ key: 'claude-2', until: 3_600_000 }, { key: 'claude-4', name: 'Night shift', until: 3_600_000 }] }],
+        runs: [{ ...run, kept_back: [{ key: 'claude-2', percent: 20, until: 3_600_000 }, { key: 'claude-4', name: 'Night shift', percent: 35, until: 3_600_000 }] }],
         saved: [],
         next_cursor: null,
       },
@@ -754,5 +760,5 @@ test('the weekly limit is kept at 20% in a new import, off in an older one, and 
       change: noop,
     }),
   );
-  assert.match(html, /Claude 2 \(back about 1 Jan 1970, 01:00\), Night shift \(back about/);
+  assert.match(html, /Claude 2 \(the last 20%, back about 1 Jan 1970, 01:00\), Night shift \(the last 35%, back about/);
 });

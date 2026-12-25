@@ -542,7 +542,7 @@ IMT retries a failed company behind the others and marks it **Failed** after thr
 
 **Handled elsewhere** counts companies checked outside the run, archived or removed. **History** keeps the final counts, including potential partners separate from **Not a target**, and explains shortfalls for each pair. Choose **Show more** for 20 older runs.
 
-**Keep part of the weekly limit.** In the import's **Workers** step, tick **Keep part of each worker’s weekly limit** and set the percent. When a worker is down to that much and would run out before its weekly reset, the import stops using it and the others carry on. Daily work can still use it. For agy, the percent comes on top of the share the project's AI settings leave to other tools. You can change this during a run.
+**Keep part of the weekly limit.** Every worker you tick has its own **Keep % of its week**, from 0 to 90. When a worker is down to that much and would run out before its weekly reset, the import stops using it and the others carry on. 0 keeps nothing. Daily work can still use what is kept. For agy, the percent comes on top of the share the project's AI settings leave to other tools. You can change this during a run.
 
 ### Appearance and project branding
 

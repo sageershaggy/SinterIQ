@@ -10,6 +10,7 @@ import {
   bridgeSlots, bulkSlots, claudeConnection, claudeSlots, claudeSlotsReady, learnBridgeSlots, learnClaudeContainer, learnClaudeSlots, maxBridgeSlots, maxContainerSlots, weeklySeen,
 } from './bridge-slots';
 import { countResult, workerName } from './worker-controls';
+import { keptFor, type KeepWeekly } from '../shared/weekly-keep';
 import { heldBack, noteWeekly, reservedWeek } from './weekly-keep';
 import {
   chooseForJob, dailyOrder, helperOf, keptForPeople, kindOf, look, poolOf, someoneCanWork, workerOf,
@@ -311,18 +312,20 @@ export function createQualificationJobs(deps: {
       return key === 'serial' || (job.bulk_run_id ? key === 'agy' : dailyOrder().includes(key)) ? Infinity : 0;
     return workers.find((w) => w.key === key)?.limit ?? 0;
   };
-  /** How much of each worker's week this import leaves alone. Read again, because a Manager may change it. */
-  const keepWeekly = (job: JobRow) =>
-    job.bulk_run_id
-      ? (db.prepare("SELECT json_extract(config,'$.keep_weekly.percent') FROM bulk_import_runs WHERE project_id=? AND id=?")
-          .pluck().get(job.project_id, job.bulk_run_id) as number | null | undefined) ?? null
+  /** Percent of its week this import leaves on each worker. Read again, because a Manager may change it. */
+  const keepWeekly = (job: JobRow) => {
+    const saved = job.bulk_run_id
+      ? db.prepare("SELECT json_extract(config,'$.keep_weekly') FROM bulk_import_runs WHERE project_id=? AND id=?")
+          .pluck().get(job.project_id, job.bulk_run_id) as string | null | undefined
       : null;
+    return saved ? JSON.parse(saved) as KeepWeekly : null;
+  };
   /** `own`: places on this worker the caller already counted for itself. */
   const weekLeft = (job: JobRow, key: string, own: number) => {
     noteWeekly(db, key, weeklySeen.get(key));
     if (weeklySeen.get(key) === null) weeklySeen.delete(key);
-    const percent = keepWeekly(job);
-    if (percent === null) return true;
+    const percent = keptFor(keepWeekly(job), key);
+    if (!percent) return true;
     const hold = heldBack(db, key, percent, clock(), reservedWeek(db, job.project_id, key), true);
     if (!hold) return true;
     const helper = helperOf(key) ?? (key === ownComputer ? key : undefined);
@@ -334,8 +337,9 @@ export function createQualificationJobs(deps: {
   const weeklyAsked = new Map<string, number>();
   /** A held worker gets no checks, so its reading is asked for here, at most once a minute. */
   async function refreshWeekly(job: JobRow) {
-    if (keepWeekly(job) === null) return;
-    const keys = attached(job)?.map((w) => w.key as string) ?? ['agy'];
+    const keep = keepWeekly(job);
+    if (!keep) return;
+    const keys = (attached(job)?.map((w) => w.key as string) ?? ['agy']).filter((key) => keptFor(keep, key));
     const due = keys.filter((key) => Date.now() - (weeklyAsked.get(key) ?? 0) >= SLOT_CHECK_MS);
     for (const key of due) weeklyAsked.set(key, Date.now());
     await Promise.all([

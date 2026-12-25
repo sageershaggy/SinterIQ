@@ -1,6 +1,9 @@
 import type { Worker } from './ai-workers';
 
 export const defaultKeepWeekly = 20;
+export type KeepWeekly = { percent?: number; workers?: Record<string, number | undefined> } | null | undefined;
+/** Percent of its week an import leaves on this worker. 0: it may use everything. */
+export const keptFor = (keep: KeepWeekly, key: string) => keep?.workers?.[key] ?? keep?.percent ?? 0;
 export const lastsUntil = (left: number, pace: number, now: number) =>
   pace > 0 ? now + (left / pace) * 3_600_000 : Infinity;
 
@@ -16,6 +19,7 @@ export function weeklyOutlook(
     return 'No weekly reading yet, so it keeps working.';
   const reserved = worker.weekly_reserved[project] ?? 0;
   const left = Math.max(0, 100 - week.used - reserved);
+  if (!percent) return Math.round(100 - week.used) + '% of its week left. It may use all of it' + (reserved ? ' but the ' + reserved + '% for other tools.' : '.');
   const text =
     Math.round(100 - week.used) +
     '% of its week left' +

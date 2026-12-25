@@ -182,10 +182,9 @@
   }
 }
 
-.bulk-outlook {
+.bulk-import .bulk-outlook {
+  flex-basis: 100%;
   margin: 0;
-  padding: 0;
-  list-style: none;
   color: var(--ink-2);
   font-size: var(--fs-13);
   line-height: 1.7;
@@ -194,4 +193,17 @@
 .bulk-import .worker-usual {
   color: var(--muted);
   font-size: var(--fs-13);
+}
+
+.bulk-worker {
+  padding: 8px 0;
+}
+.bulk-worker > .bulk-choice {
+  flex-basis: 100%;
+}
+.bulk-editor .bulk-worker label:not(.bulk-choice) {
+  width: 13rem;
+}
+.bulk-editor .bulk-worker input[type='number'] {
+  max-width: 13rem;
 }

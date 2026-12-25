@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { exportAll } from '../server/workspace-export';
 import { join } from 'node:path';
 import { fixture, line, date } from './lead-library-fixture';
-import { bulkSave, type BulkCreateRequest, type BulkRun } from '../shared/bulk-import';
+import { bulkSave, type BulkCreateRequest, type BulkRun, type BulkWorker } from '../shared/bulk-import';
 import { bulkStop, localInstant, nextBulk, pairKey, splitBulk } from '../server/bulk-import-plan';
 import { parseTimeZone } from '../shared/lead-filters';
 import { createApp } from '../server/app';
@@ -1123,7 +1123,7 @@ test('when all are held the run waits, says why, and goes on after an edit or a 
   assert.equal(await f.qualificationJobs.drain(1), 'wait');
   await f.tick();
   const [waiting] = await f.history();
-  assert.match(waiting.reason!, /keeping the last 20% of its week/);
+  assert.match(waiting.reason!, /keeping part of its week/);
   assert.deepEqual([waiting.status, waiting.failed, waiting.checked], ['checking', 0, 0]);
   assert.deepEqual(f.calls, []);
   assert.deepEqual(f.db.prepare('SELECT DISTINCT attempts FROM qualification_job_items').pluck().all(), [0]);
@@ -1140,6 +1140,23 @@ test('when all are held the run waits, says why, and goes on after an edit or a 
   await f.tick();
   const [run] = await f.history();
   assert.deepEqual([run.status, run.checked, run.failed, run.kept_back], ['finished', 3, 0, undefined]);
+});
+
+test('each worker keeps its own percent of the week', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 70);
+  seen(t, 'codex', 85);
+  f.file('one', files(4));
+  const workers: BulkWorker[] = [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }];
+  const id = await f.save({ total: 4, workers, keep_weekly: { workers: { agy: 0, codex: 40 } } });
+  await f.run(id);
+  await f.tick(5);
+  await finish(f);
+  const [open] = await f.history();
+  assert.deepEqual(open.kept_back?.map((w) => [w.key, w.percent]), [['codex', 40]]);
+  assert.deepEqual(f.calls, ['agy', 'agy', 'agy', 'agy']);
+  for (const wrong of [{ agy: 91 }, { agy: -1 }, { agy: 1.5 }, { nobody: 5 }])
+    assert.equal(bulkSave.safeParse({ ...input, keep_weekly: { workers: wrong } }).success, false);
 });
 
 test('for agy the kept part comes on top of the share the project leaves to other tools', async (t) => {
@@ -1165,7 +1182,7 @@ test('after an edit the run still shows who holds up the batch in progress', asy
   await f.tick();
   const [run] = await f.history();
   assert.deepEqual(run.kept_back?.map((w) => w.key), ['agy']);
-  assert.match(run.reason!, /keeping the last 20%/);
+  assert.match(run.reason!, /keeping part of its week/);
 });
 
 test('an edit gives an open run its workers and weekly setting, and nothing else', async (t) => {

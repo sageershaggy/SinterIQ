@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { View, Worker } from '../shared/ai-workers';
-import { defaultKeepWeekly, weeklyOutlook } from '../shared/weekly-keep';
+import { defaultKeepWeekly, keptFor, weeklyOutlook } from '../shared/weekly-keep';
 import {
   bulkPreview,
   bulkConfig,
@@ -76,7 +76,7 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
       total: LIBRARY_DEFAULT_TARGET,
       split: 'even',
       workers: null,
-      keep_weekly: { percent: defaultKeepWeekly },
+      keep_weekly: { workers: { agy: defaultKeepWeekly } },
       schedule: { kind: 'now', stop_time: null },
       dna: { from_score: defaultDnaScore },
       afterwards: 'unassigned',
@@ -661,7 +661,36 @@ function workerState(worker: Worker, view: View) {
 
 function Workers({ config, patch, view }: Step & { view?: View }) {
   const { workers, keep_weekly: keep } = config;
-  const percent = keep?.percent ?? NaN;
+  // Every chosen worker has its own percent. One saved for all of them is given to each.
+  const keeping = (chosen: BulkConfig['workers'], more: Record<string, number> = {}) => ({
+    workers: Object.fromEntries(
+      (chosen?.map((w) => w.key) ?? ['agy' as const]).map((key) => [key, more[key] ?? keptFor(keep, key)]),
+    ),
+  });
+  const keepField = (key: string, shown?: View['workers'][number]) => {
+    const percent = keptFor(keep, key), name = shown?.name ?? key;
+    return (
+      <>
+        <ActionWithTip id="bulk.keep_percent">
+          <label>
+            Keep % of its week (0 to 90)
+            <input
+              type="number"
+              aria-label={name + ' percent of the week to keep'}
+              required
+              min={0}
+              max={90}
+              value={Number.isNaN(percent) ? '' : percent}
+              onChange={(e) => patch({ keep_weekly: keeping(workers, { [key]: e.target.valueAsNumber }) })}
+            />
+          </label>
+        </ActionWithTip>
+        {shown && percent >= 0 && percent <= 90 && (
+          <p className="bulk-outlook">{weeklyOutlook(shown, percent, config.project_id, Date.now())}</p>
+        )}
+      </>
+    );
+  };
   return (
     <>
       <h4>Workers</h4>
@@ -670,7 +699,10 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
           Who checks the companies
           <select
             value={workers ? 'chosen' : 'agy'}
-            onChange={(e) => patch({ workers: e.target.value === 'agy' ? null : [] })}
+            onChange={(e) => {
+              const chosen = e.target.value === 'agy' ? null : [];
+              patch({ workers: chosen, keep_weekly: keeping(chosen, { agy: defaultKeepWeekly }) });
+            }}
           >
             <option value="agy">agy only</option>
             <option value="chosen">Choose workers</option>
@@ -690,22 +722,21 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
           {view.workers.map((worker) => {
             const selected = workers.find((w) => w.key === worker.key);
             return (
-              <div className="bulk-row" key={worker.id}>
+              <div className="bulk-row bulk-worker" key={worker.id}>
                 <label className="bulk-choice">
                   <input
                     type="checkbox"
                     checked={!!selected}
                     disabled={!selected && worker.state === 'removing'}
-                    onChange={() =>
+                    onChange={() => {
+                      const chosen = selected
+                        ? workers.filter((w) => w !== selected)
+                        : [...workers, { key: worker.key as BulkWorker['key'], limit: worker.limit }];
                       patch({
-                        workers: selected
-                          ? workers.filter((w) => w !== selected)
-                          : [
-                              ...workers,
-                              { key: worker.key as BulkWorker['key'], limit: worker.limit },
-                            ],
-                      })
-                    }
+                        workers: chosen,
+                        keep_weekly: keeping(chosen, selected ? {} : { [worker.key]: defaultKeepWeekly }),
+                      });
+                    }}
                   />
                   {worker.name}
                   {worker.usual_name !== worker.name && (
@@ -738,6 +769,7 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
                     </label>
                   </ActionWithTip>
                 )}
+                {selected && keepField(worker.key, worker)}
               </div>
             );
           })}
@@ -755,53 +787,14 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
             ))}
         </>
       )}
-      <div className="bulk-fields">
-        <ActionWithTip id="bulk.keep_weekly">
-          <label className="bulk-choice">
-            <input
-              type="checkbox"
-              checked={!!keep}
-              onChange={() => patch({ keep_weekly: keep ? null : { percent: defaultKeepWeekly } })}
-            />
-            Keep part of each worker’s weekly limit
-          </label>
-        </ActionWithTip>
-        {keep && (
-          <ActionWithTip id="bulk.keep_percent">
-            <label>
-              Percent to keep (1 to 90)
-              <input
-                type="number"
-                required
-                min={1}
-                max={90}
-                value={Number.isNaN(keep.percent) ? '' : keep.percent}
-                onChange={(e) => patch({ keep_weekly: { percent: e.target.valueAsNumber } })}
-              />
-            </label>
-          </ActionWithTip>
-        )}
-      </div>
-      {keep && (
-        <>
-          <p>
-            A worker stops here when only this much is left and it would run out before its weekly
-            reset. Daily work can still use it. On agy this comes on top of the share the project’s
-            AI settings leave to other tools.
-          </p>
-          {percent >= 1 && percent <= 90 && view && (
-            <ul className="bulk-outlook">
-              {view.workers
-                .filter((w) => (workers ? workers.some((one) => one.key === w.key) : w.key === 'agy'))
-                .map((w) => (
-                  <li key={w.id}>
-                    {w.name}: {weeklyOutlook(w, percent, config.project_id, Date.now())}
-                  </li>
-                ))}
-            </ul>
-          )}
-        </>
+      {!workers && (
+        <div className="bulk-row bulk-worker">{keepField('agy', view?.workers.find((w) => w.key === 'agy'))}</div>
       )}
+      <p>
+        A worker stops here when only the percent you keep is left and it would run out before its
+        weekly reset. Daily work can still use it. On agy this comes on top of the share the project’s
+        AI settings leave to other tools.
+      </p>
     </>
   );
 }
@@ -1337,7 +1330,7 @@ function RunRow({
       {!!run.kept_back?.length && (
         <p>
           Keeping part of the weekly limit:{' '}
-          {run.kept_back.map((w) => (w.name ?? workerLabel(w.key)) + ' (back about ' + stamp(w.until) + ')').join(', ')}
+          {run.kept_back.map((w) => (w.name ?? workerLabel(w.key)) + ' (the last ' + w.percent + '%, back about ' + stamp(w.until) + ')').join(', ')}
         </p>
       )}
       {ended && (

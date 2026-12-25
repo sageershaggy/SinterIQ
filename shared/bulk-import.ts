@@ -6,10 +6,8 @@ const distinct = <T>(values: T[]) => new Set(values).size === values.length;
 const time = z.iso.time({ precision: -1 });
 const stop_time = time.nullish().default(null);
 const pair = z.strictObject({ service: label, country: label });
-const worker = z.strictObject({
-  key: z.enum(['agy', 'agy-2', 'agy-3', 'codex', 'codex-2', 'codex-3', 'computer', 'claude-1', 'claude-2', 'claude-3', 'claude-4', 'claude-5']),
-  limit: id.max(12),
-});
+const workerKey = z.enum(['agy', 'agy-2', 'agy-3', 'codex', 'codex-2', 'codex-3', 'computer', 'claude-1', 'claude-2', 'claude-3', 'claude-4', 'claude-5']);
+const worker = z.strictObject({ key: workerKey, limit: id.max(12) });
 const criteria = z
   .strictObject({
     services: z.array(label).min(1).max(1000).refine(distinct),
@@ -75,8 +73,17 @@ export const bulkConfig = selection.safeExtend({
     z.strictObject({ kind: z.literal('nonstop'), stop_time: z.null().default(null) }),
   ]),
   /** Companies whose AI score reaches this also get a DNA check. Null leaves DNA to people. */
-  /** Leave this much of each worker's weekly limit when it would run out before the reset. */
-  keep_weekly: z.strictObject({ percent: id.max(90) }).nullable().default(null),
+  /**
+   * Leave this much of a worker's weekly limit when it would run out before the reset. Each worker
+   * has its own percent, 0 for none. `percent` is for workers without one, as saved at first.
+   */
+  keep_weekly: z
+    .strictObject({
+      percent: id.max(90).optional(),
+      workers: z.partialRecord(workerKey, z.int().min(0).max(90)).optional(),
+    })
+    .nullable()
+    .default(null),
   dna: z.strictObject({ from_score: z.int().min(0).max(100) }).nullable().default(null),
   afterwards: z
     .union([z.literal('unassigned'), z.array(id).min(1).max(1000).refine(distinct)])
@@ -171,7 +178,7 @@ export type BulkRun = {
     running: boolean;
   } | null;
   /** Workers left alone now to keep part of their week, and when each is back. */
-  kept_back?: { key: BulkWorker['key']; name?: string; until: number }[];
+  kept_back?: { key: BulkWorker['key']; name?: string; percent: number; until: number }[];
   companies_per_minute: number | null;
   estimated_finish: number | null;
 };

@@ -14,6 +14,7 @@ import { calendarDayInTimeZone } from '../shared/lead-filters';
 import type { User } from '../shared/types';
 import type { BulkTask } from '../shared/qualification-jobs';
 import { bulkBlock, bulkHeld } from './bulk-import-schema';
+import { keptFor } from '../shared/weekly-keep';
 import { workerControl } from './worker-controls';
 import { heldBack, reservedWeek } from './weekly-keep';
 import { bulkStop, nextBulk, pairKey, splitBulk } from './bulk-import-plan';
@@ -205,11 +206,11 @@ function keysOf(db: DB, r: Run, config: BulkConfig) {
   return workers?.map((w) => w.key) ?? (['agy'] as const);
 }
 function keptBack(db: DB, r: Run, config: BulkConfig, now: number) {
-  const percent = config.keep_weekly?.percent;
-  if (!percent) return [];
   return keysOf(db, r, config).flatMap((key) => {
+    const percent = keptFor(config.keep_weekly, key);
+    if (!percent) return [];
     const hold = heldBack(db, key, percent, now, reservedWeek(db, r.project_id, key));
-    return hold ? [{ key, name: workerControl(key).name, until: hold.until }] : [];
+    return hold ? [{ key, name: workerControl(key).name, percent, until: hold.until }] : [];
   });
 }
 
@@ -756,9 +757,7 @@ export function installBulkImports(
         !out
           ? null
           : kept.length
-            ? 'Waiting. Each worker is resting or keeping the last ' +
-              config.keep_weekly!.percent +
-              '% of its week. The run goes on by itself.'
+            ? 'Waiting. Each worker is resting or keeping part of its week. The run goes on by itself.'
             : 'Waiting for workers to become available.',
       );
       return;
