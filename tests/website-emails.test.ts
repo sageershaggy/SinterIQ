@@ -434,19 +434,25 @@ test('the website fills blanks, never over a saved value or one a person emptied
   assert.match(f.lead(hidden).company_linkedin!, /kestrel/);
 
   // Number formats of other countries, and one a person only wrote differently.
+  const typedNumber = '+43 1 2345999';
   for (const [land, link, person, stays] of [
     ['Italy', '+390612345678', '06 12345678', false],
     ['Germany', '+4930123456', '030 123456', false],
     ['Germany', '+4949211234567', '+49 211 234567', true],
+    // Another number a person typed over it is theirs, and stays.
+    ['Austria', '+4312345678', typedNumber, true],
   ] as const) {
     const id = f.add({ country: land });
     saveSiteDetails(f.db, 1, id, [{ url: home, html: `<a href="tel:${link}">Call</a>` }]);
     assert.ok(f.lead(id).company_phone, land);
-    f.db.prepare("UPDATE leads SET company_phone=company_phone||' ' WHERE id=?").run(id);
-    recordFieldChanges(f.db, {
-      ...{ projectId: 1, leadId: id, origin: 'person', actor: 'QA' },
-      ...{ before: { company_phone: '1' }, after: { company_phone: '2' } },
-    });
+    const edit = (company_phone: string) =>
+      f.admin
+        .put('/api/projects/1/leads/' + id)
+        .set(f.auth)
+        .send({ ...form, name: land + id, website: `https://${land}-${id}.co.uk/`, country: land, company_phone, revision: f.lead(id).revision })
+        .expect(200);
+    await edit(link.replace(/^(\+\d{2})/, '$1 '));
+    if (person === typedNumber) await edit(typedNumber);
     const who = f.contact(id, 'Jo Finch', 'jo.finch@' + host);
     phoneOf.run(person, who);
     await f.admin.delete(`/api/projects/1/leads/${id}/contacts/${who}`).set(f.auth).expect(200);
@@ -508,6 +514,25 @@ test('only what the site itself links and declares counts, and no page makes it 
     }).company_linkedin!.value,
     /brightwater-tools$/,
   );
+  const pine = 'https://pine.engineering/';
+  const entry = (name: string, street: string) =>
+    `<script type="application/ld+json">{"@type":"Organization","name":"${name}","url":"${pine}",
+      "address":{"streetAddress":"${street}","addressLocality":"Hull"}}</script>`;
+  const found = siteDetails(
+    [
+      {
+        url: pine,
+        html:
+          profile('engineering-network') +
+          profile('pine-manufacturing') +
+          entry('Engineering Network', '9 Dock Street') +
+          entry('Pine Precision', '4 Mill Lane'),
+      },
+    ],
+    { name: 'Pine Manufacturing', website: pine, country: 'United Kingdom' },
+  );
+  assert.match(found.company_linkedin!.value, /pine-manufacturing$/);
+  assert.equal(found.address!.value, '4 Mill Lane, Hull');
   assert.equal(read(partner('').replace('"Partner"', '"Kestrel Supplier"')).address, undefined);
 
   const started = performance.now();

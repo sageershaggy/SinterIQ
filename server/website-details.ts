@@ -9,7 +9,7 @@ import type { Lead } from '../shared/types';
 import { saveSiteCompanyEmail } from './contact-owner';
 import { now, type DB } from './database';
 import { safePage } from './enrich';
-import { recordFieldChanges } from './field-history';
+import { currentOrigin, recordFieldChanges } from './field-history';
 import { leadSchema } from './validation';
 import { resolveContactSearch } from './contact-resolution';
 import { websitePages } from './website-emails';
@@ -98,13 +98,16 @@ function declared(data: string[]): Declared[] {
   return found;
 }
 
-/** "brightwatertools" for shop.brightwater-tools.co.uk. */
-const siteLabel = (website: string) =>
-  key(
-    siteDomain(website)
-      .split('.')
-      .reduce((longest, label) => (label.length > longest.length ? label : longest), ''),
-  );
+const builders = /^(?:odoo|wixsite|wordpress|blogspot|myshopify|weebly|squarespace|webflow|github|business)$/;
+
+/** "brightwatertools" for shop.brightwater-tools.co.uk, and "pine" for pine.engineering. */
+function siteLabel(website: string) {
+  const labels = siteDomain(website)
+    .split('.')
+    .slice(0, -1)
+    .filter((label) => label.length >= 4 && !builders.test(label));
+  return key(labels.at(-1) ?? '');
+}
 
 /** The company's own entry, not a partner's or a customer's the page describes as well. */
 function isOwn(item: Declared, lead: Pick<Lead, 'name' | 'website'>) {
@@ -219,7 +222,7 @@ export function siteDetails(
 }
 
 /** The same number however it is written: "+44 (0)20 7946 0111 x12" is "020 79460111" in Britain. */
-function sameNumber(a: string, b: string, country: string) {
+export function sameNumber(a: string, b: string, country: string) {
   const code = countryCallingCode(country);
   const [one, two] = [a, b].map((phone) => {
     const main = phone.replace(/\(0\)/, '').split(/(?:ext|x|#|;)/i)[0].trim();
@@ -248,13 +251,7 @@ export function eraseSitePhone(db: DB, projectId: number, leadId: number, phones
     .get(projectId, leadId) as Pick<Lead, 'company_phone' | 'country'> | undefined;
   const phone = lead?.company_phone;
   if (!phone || !phones.some((one) => one && sameNumber(one, phone, lead.country))) return;
-  // Also when someone only wrote the website's number differently since.
-  const found = db
-    .prepare(
-      "SELECT 1 FROM lead_field_history WHERE project_id=? AND lead_id=? AND field='company_phone' AND origin='website'",
-    )
-    .get(projectId, leadId);
-  if (!found) return;
+  if (currentOrigin(db, projectId, leadId, 'company_phone', phone) !== 'website') return;
   // The revision moves, so a form that still shows the number cannot save it again.
   db.prepare(
     `UPDATE leads SET company_phone='',updated_at=?,revision=revision+1,

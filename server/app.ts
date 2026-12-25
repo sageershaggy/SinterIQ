@@ -17,7 +17,7 @@ import {
   AiUnavailable,
 } from './ai-dispatch';
 import { eraseScheduledContact } from './send-later-schema';
-import { saveSiteDetails } from './website-details';
+import { sameNumber, saveSiteDetails } from './website-details';
 import { eraseWebsiteEmails, saveWebsiteEmails } from './website-emails';
 import express, { type ErrorRequestHandler } from 'express';
 import {
@@ -2923,7 +2923,15 @@ export function createApp(options: {
         projectId: project.id,
         leadId: lead.id,
         // Emptied with the wrong website, not by the person, so the right one may fill it.
-        before: { ...lead, ...Object.fromEntries(gone.map((field) => [field, ''])) },
+        before: {
+          ...lead,
+          ...Object.fromEntries(gone.map((field) => [field, ''])),
+          // The same number written differently is still the one the list or the website gave.
+          ...(input.company_phone &&
+          sameNumber(lead.company_phone ?? '', input.company_phone, lead.country)
+            ? { company_phone: input.company_phone }
+            : {}),
+        },
         // End derived-name provenance on rename without copying a potentially personal name.
         after: {
           ...input,
