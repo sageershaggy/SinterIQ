@@ -26,6 +26,7 @@ const {
   CatalogChoices,
   countriesLeft,
   ImportForm,
+  Workers,
   ImportLists,
   PreviewSummary,
   ConfirmImport,
@@ -761,4 +762,36 @@ test('the weekly limit is kept at 20% in a new import, off in an older one, and 
     }),
   );
   assert.match(html, /Claude 2 \(the last 20%, back about 1 Jan 1970, 01:00\), Night shift \(the last 35%, back about/);
+});
+
+test('a worker keeps its percent when it is unticked and ticked again', () => {
+  const two = { ...view, workers: [worker, { ...worker, key: 'claude-4', id: 'four', name: 'Night shift' }] };
+  let now: BulkConfig = { ...config, workers: [{ key: 'agy', limit: 1 }], keep_weekly: { percent: 35 } };
+  const inputs = () => {
+    const found: any[] = [];
+    const walk = (node: any): void => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node?.props) return;
+      if (['input', 'select'].includes(node.type)) found.push(node.props);
+      walk(node.props.children);
+    };
+    walk(Workers({ config: now, patch: (part) => (now = { ...now, ...part }), view: two }));
+    return found;
+  };
+  const press = (n: number) => inputs().filter((i) => i.type === 'checkbox')[n].onChange();
+  const kept = () => inputs().filter((i) => /to keep/.test(i['aria-label'])).map((i) => i.value);
+  assert.deepEqual(kept(), [35], 'one percent saved for all still counts');
+  inputs().find((i) => /to keep/.test(i['aria-label'])).onChange({ target: { valueAsNumber: 65 } });
+  press(0);
+  assert.equal(now.keep_weekly?.workers?.agy, 65, 'the batch in progress still uses it');
+  press(0);
+  assert.deepEqual(kept(), [65]);
+  inputs().find((i) => /to keep/.test(i['aria-label'])).onChange({ target: { valueAsNumber: NaN } });
+  press(0);
+  assert.equal(now.keep_weekly?.workers?.agy, 0, 'an empty field cannot block saving');
+  now = { ...now, keep_weekly: null };
+  press(1);
+  assert.deepEqual(kept(), [20]);
+  inputs()[0].onChange({ target: { value: 'agy' } });
+  assert.deepEqual([now.workers, kept()], [null, [20]]);
 });

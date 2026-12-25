@@ -659,16 +659,20 @@ function workerState(worker: Worker, view: View) {
   return label(worker.state);
 }
 
-function Workers({ config, patch, view }: Step & { view?: View }) {
+export function Workers({ config, patch, view }: Step & { view?: View }) {
   const { workers, keep_weekly: keep } = config;
-  // Every chosen worker has its own percent. One saved for all of them is given to each.
-  const keeping = (chosen: BulkConfig['workers'], more: Record<string, number> = {}) => ({
-    workers: Object.fromEntries(
-      (chosen?.map((w) => w.key) ?? ['agy' as const]).map((key) => [key, more[key] ?? keptFor(keep, key)]),
-    ),
+  const setKeep = (key: string, percent: number) => ({
+    ...keep,
+    workers: { ...keep?.workers, [key]: percent },
   });
+  // The percent of an unticked worker stays: the batch in progress still uses that worker, and it is
+  // there again when the worker is ticked again. An empty field would block saving, so it goes.
+  const untick = (key: string) => setKeep(key, keptFor(keep, key) || 0);
+  const tick = (key: string) =>
+    setKeep(key, keep?.workers?.[key as BulkWorker['key']] ?? keep?.percent ?? defaultKeepWeekly);
   const keepField = (key: string, shown?: View['workers'][number]) => {
-    const percent = keptFor(keep, key), name = shown?.name ?? key;
+    const percent = keptFor(keep, key),
+      name = shown?.name ?? key;
     return (
       <>
         <ActionWithTip id="bulk.keep_percent">
@@ -681,12 +685,14 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
               min={0}
               max={90}
               value={Number.isNaN(percent) ? '' : percent}
-              onChange={(e) => patch({ keep_weekly: keeping(workers, { [key]: e.target.valueAsNumber }) })}
+              onChange={(e) => patch({ keep_weekly: setKeep(key, e.target.valueAsNumber) })}
             />
           </label>
         </ActionWithTip>
         {shown && percent >= 0 && percent <= 90 && (
-          <p className="bulk-outlook">{weeklyOutlook(shown, percent, config.project_id, Date.now())}</p>
+          <p className="bulk-outlook">
+            {weeklyOutlook(shown, percent, config.project_id, Date.now())}
+          </p>
         )}
       </>
     );
@@ -700,8 +706,8 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
           <select
             value={workers ? 'chosen' : 'agy'}
             onChange={(e) => {
-              const chosen = e.target.value === 'agy' ? null : [];
-              patch({ workers: chosen, keep_weekly: keeping(chosen, { agy: defaultKeepWeekly }) });
+              if (e.target.value === 'agy') patch({ workers: null, keep_weekly: tick('agy') });
+              else patch({ workers: [], keep_weekly: untick('agy') });
             }}
           >
             <option value="agy">agy only</option>
@@ -710,8 +716,8 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
         </label>
       </ActionWithTip>
       <p>
-        Codex and Claude check companies only when you choose them here. Each number is a ceiling for
-        this run. Lower limits and pauses in AI workers always apply.
+        Codex and Claude check companies only when you choose them here. Each number is a ceiling
+        for this run. Lower limits and pauses in AI workers always apply.
       </p>
       {view?.all_paused && (
         <p>All workers are paused. Resume them in AI workers to continue checks.</p>
@@ -731,10 +737,13 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
                     onChange={() => {
                       const chosen = selected
                         ? workers.filter((w) => w !== selected)
-                        : [...workers, { key: worker.key as BulkWorker['key'], limit: worker.limit }];
+                        : [
+                            ...workers,
+                            { key: worker.key as BulkWorker['key'], limit: worker.limit },
+                          ];
                       patch({
                         workers: chosen,
-                        keep_weekly: keeping(chosen, selected ? {} : { [worker.key]: defaultKeepWeekly }),
+                        keep_weekly: selected ? untick(worker.key) : tick(worker.key),
                       });
                     }}
                   />
@@ -780,7 +789,9 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
                 <input
                   type="checkbox"
                   checked
-                  onChange={() => patch({ workers: workers.filter((v) => v !== w) })}
+                  onChange={() =>
+                    patch({ workers: workers.filter((v) => v !== w), keep_weekly: untick(w.key) })
+                  }
                 />
                 {w.key} is no longer there. Clear this choice.
               </label>
@@ -788,12 +799,17 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
         </>
       )}
       {!workers && (
-        <div className="bulk-row bulk-worker">{keepField('agy', view?.workers.find((w) => w.key === 'agy'))}</div>
+        <div className="bulk-row bulk-worker">
+          {keepField(
+            'agy',
+            view?.workers.find((w) => w.key === 'agy'),
+          )}
+        </div>
       )}
       <p>
         A worker stops here when only the percent you keep is left and it would run out before its
-        weekly reset. Daily work can still use it. On agy this comes on top of the share the project’s
-        AI settings leave to other tools.
+        weekly reset. Daily work can still use it. On agy this comes on top of the share the
+        project’s AI settings leave to other tools.
       </p>
     </>
   );
@@ -830,7 +846,9 @@ function Dna({ config: { dna }, patch }: Step) {
           </ActionWithTip>
         )}
       </div>
-      {dna && <p>Each check takes about two minutes of a worker’s time, so the run takes longer.</p>}
+      {dna && (
+        <p>Each check takes about two minutes of a worker’s time, so the run takes longer.</p>
+      )}
     </>
   );
 }
@@ -1330,7 +1348,17 @@ function RunRow({
       {!!run.kept_back?.length && (
         <p>
           Keeping part of the weekly limit:{' '}
-          {run.kept_back.map((w) => (w.name ?? workerLabel(w.key)) + ' (the last ' + w.percent + '%, back about ' + stamp(w.until) + ')').join(', ')}
+          {run.kept_back
+            .map(
+              (w) =>
+                (w.name ?? workerLabel(w.key)) +
+                ' (the last ' +
+                w.percent +
+                '%, back about ' +
+                stamp(w.until) +
+                ')',
+            )
+            .join(', ')}
         </p>
       )}
       {ended && (
@@ -1384,13 +1412,7 @@ export function ImportLists({
   const running = (item: Saved) =>
     runs.some((r) => r.import_id === item.id && r.finished_at === null);
   const row = (run: BulkRun) => (
-    <RunRow
-      key={run.id}
-      run={run}
-      project={project(run.project_id)}
-      stamp={stamp}
-      {...controls}
-    />
+    <RunRow key={run.id} run={run} project={project(run.project_id)} stamp={stamp} {...controls} />
   );
   return (
     <>
@@ -1440,11 +1462,11 @@ export function ImportLists({
                   ? running(item)
                     ? 'Non-stop, one run after another'
                     : item.next_at !== null
-                    ? 'Non-stop, next run ' + stamp(item.next_at)
-                    : 'Non-stop, now stopped. Choose Run now to start it again'
+                      ? 'Non-stop, next run ' + stamp(item.next_at)
+                      : 'Non-stop, now stopped. Choose Run now to start it again'
                   : item.next_at === null
-                  ? 'Runs when you start it'
-                  : 'Next start ' + stamp(item.next_at)}
+                    ? 'Runs when you start it'
+                    : 'Next start ' + stamp(item.next_at)}
               </p>
             </div>
             <div className="bulk-row">

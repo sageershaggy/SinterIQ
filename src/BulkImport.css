@@ -201,9 +201,6 @@
 .bulk-worker > .bulk-choice {
   flex-basis: 100%;
 }
-.bulk-editor .bulk-worker label:not(.bulk-choice) {
-  width: 13rem;
-}
-.bulk-editor .bulk-worker input[type='number'] {
-  max-width: 13rem;
+.bulk-editor .bulk-worker .ui-action-tip:has(label) {
+  width: 15rem;
 }
