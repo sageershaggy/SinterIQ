@@ -1114,13 +1114,16 @@ export function executeMerge(
       }
     }
 
-    // Before the next step, which empties this list when either company had contacts erased.
     db.prepare('UPDATE OR IGNORE lead_website_emails SET lead_id=? WHERE project_id=? AND lead_id=?').run(
       keep.id,
       project.id,
       drop.id,
     );
-    db.prepare('DELETE FROM lead_website_emails WHERE project_id=? AND lead_id=?').run(project.id, drop.id);
+    // None stay when either company had contacts erased: the person may be on the other's list.
+    db.prepare(
+      `DELETE FROM lead_website_emails WHERE project_id=@project AND (lead_id=@drop OR (lead_id=@keep
+        AND EXISTS (SELECT 1 FROM leads WHERE id IN (@keep,@drop) AND contacts_erased_at IS NOT NULL)))`,
+    ).run({ project: project.id, keep: keep.id, drop: drop.id });
     // Someone's erased contacts stay erased on the company that is kept.
     db.prepare(
       'UPDATE leads SET contacts_erased_at=coalesce(contacts_erased_at,(SELECT contacts_erased_at FROM leads WHERE id=?)) WHERE id=? AND project_id=?',

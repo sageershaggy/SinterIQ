@@ -9,6 +9,7 @@
  * Safe to run while IMT is working and to run again: one company at a time, with a short rest.
  */
 import Database from 'better-sqlite3';
+import { randomInt } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { setTimeout as rest } from 'node:timers/promises';
 import type { DB } from '../server/database';
@@ -38,7 +39,7 @@ if (mode === '--undo') {
   const found_at: string =
     apply && existsSync(undoFile)
       ? JSON.parse(readFileSync(undoFile, 'utf8')).found_at
-      : new Date().toISOString().replace('Z', '001Z');
+      : new Date().toISOString().replace('Z', String(randomInt(1e6, 1e7)) + 'Z');
   if (apply) writeFileSync(undoFile, JSON.stringify({ found_at }), { mode: 0o600 });
   const ids = db
     .prepare(

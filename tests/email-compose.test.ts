@@ -1940,6 +1940,23 @@ test('a sequence starts with the best saved address, and one already running kee
       'dana@two.example': 'Hello Dana',
     });
 
+    // A company with nothing but an address on its website is written to there, also after an
+    // unrelated person was erased.
+    const published = await f.lead('', true, 'Three Pumps');
+    f.db.prepare("UPDATE leads SET website='https://three.example/',contact_email='',contact_name='' WHERE id=?").run(published.id);
+    f.db
+      .prepare("INSERT INTO lead_website_emails(project_id,lead_id,email,found_at) SELECT project_id,id,'info@three.example','2026' FROM leads WHERE id=?")
+      .run(published.id);
+    const website = await enroll(published.id);
+    assert.equal(website.status, 201, website.text);
+    f.db.prepare("UPDATE leads SET contacts_erased_at='2099-01-01T00:00:00.000Z' WHERE id=?").run(published.id);
+    for (let i = 3; i < 6; i++) await f.worker.tick(start + i * 90_000);
+    assert.equal(
+      f.messages.find((m) => m.to === 'info@three.example')?.text.split(',')[0],
+      'Hello Three Pumps team',
+    );
+    f.db.prepare('DELETE FROM funnel_enrollments WHERE lead_id=?').run(published.id);
+
     // A new sequence for the second company goes to the person its website names.
     const second = await f.funnel({ name: 'Second', steps: greeting });
     f.db.prepare("UPDATE funnel_enrollments SET status='COMPLETED'").run();

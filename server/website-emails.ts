@@ -4,7 +4,7 @@ import type { WebsiteEmail } from '../shared/research';
 import type { Lead } from '../shared/types';
 import zlib from 'node:zlib';
 import { DNA_MAX_HTML_BYTES } from '../shared/dna';
-import { emailFitsName, generalMailbox, notForSales } from './contact-owner';
+import { emailFitsName, generalMailbox, notForSales, sharedMailbox } from './contact-owner';
 import { now, type DB } from './database';
 import { eraseScheduledContact } from './send-later-schema';
 
@@ -15,7 +15,6 @@ import { eraseScheduledContact } from './send-later-schema';
 const most = 200;
 
 export function installWebsiteEmailsSchema(db: DB) {
-  // Erased contacts stay erased: the same mark that stops checks from saving people empties this.
   db.exec(`
     CREATE TABLE IF NOT EXISTS lead_website_emails (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -27,9 +26,6 @@ export function installWebsiteEmailsSchema(db: DB) {
       UNIQUE(lead_id, email)
     );
     CREATE INDEX IF NOT EXISTS lead_website_emails_project ON lead_website_emails(project_id);
-    CREATE TRIGGER IF NOT EXISTS lead_website_emails_erased AFTER UPDATE OF contacts_erased_at ON leads
-    WHEN NEW.contacts_erased_at IS NOT NULL
-    BEGIN DELETE FROM lead_website_emails WHERE lead_id=NEW.id; END;
   `);
 }
 
@@ -44,7 +40,7 @@ function hiddenEmails(html: string) {
   }
   for (const [, email] of html.matchAll(/"email"\s*:\s*"(?:mailto:)?([^"\s]{5,254})"/gi))
     found.push(email);
-  return found.map((email) => `<p>${email.replace(/[<>&]/g, '')}</p>`).join('');
+  return found.map((email) => `<p>${email.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('');
 }
 
 /** Saves what these pages publish. Returns how many addresses are new. */
@@ -80,6 +76,8 @@ export function saveWebsiteEmails(
     SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM lead_website_emails WHERE lead_id=?)<${most}`,
   );
   return db.transaction(() => {
+    // Someone may have erased the contacts, or changed the website, while the pages were read.
+    if (read()?.website !== lead.website) return 0;
     let added = 0;
     for (const { value, page } of emails)
       added += save.run(
@@ -91,7 +89,7 @@ export function saveWebsiteEmails(
         leadId,
       ).changes;
     return added;
-  })();
+  }).immediate();
 }
 
 /** The same for the pages IMT keeps of this company. */
@@ -138,6 +136,10 @@ export function websiteEmails(db: DB, lead: Company): WebsiteEmail[] {
   }));
 }
 
+/** Whether this address, found on the company's own website of today, may get sales email. */
+export const isMailableWebsiteEmail = (db: DB, lead: Company, address: string) =>
+  mailableWebsiteEmails(db, lead).some(({ email }) => email === address.trim().toLowerCase());
+
 /** Those IMT may write to by itself when nothing better is saved, general mailboxes first. */
 export const mailableWebsiteEmails = (db: DB, lead: Company) =>
   websiteEmails(db, lead)
@@ -145,9 +147,10 @@ export const mailableWebsiteEmails = (db: DB, lead: Company) =>
     .sort((a, b) => Number(generalMailbox(b.email)) - Number(generalMailbox(a.email)));
 
 /**
- * Before the company's contacts are marked erased: stops what is still due to go to a website
- * address of the erased people, or to any of them when the company's own record is erased.
- * Returns the addresses, for the sequences.
+ * Part of erasing contacts, after their own rows are gone. With `people`, general mailboxes and the
+ * addresses of people still on file stay; every other address goes, because it may be theirs.
+ * Without, all go. Also stops what was still due to the addresses that go, and returns them for the
+ * sequences. No later check adds any (see saveWebsiteEmails).
  */
 export function eraseWebsiteEmails(
   db: DB,
@@ -159,12 +162,25 @@ export function eraseWebsiteEmails(
     .prepare('SELECT email FROM lead_website_emails WHERE project_id=? AND lead_id=?')
     .pluck()
     .all(projectId, leadId) as string[];
-  const erased: string[] = [];
-  for (const email of found) {
-    const owner = people?.find(({ name }) => !generalMailbox(email) && emailFitsName(email, name));
-    if (people && !owner) continue;
-    eraseScheduledContact(db, projectId, leadId, email, owner?.id ?? null);
-    erased.push(email);
+  const others = db
+    .prepare(
+      `SELECT name,lower(trim(email)) email FROM lead_contacts WHERE project_id=@projectId AND lead_id=@leadId
+      UNION ALL SELECT contact_name,lower(trim(contact_email)) FROM leads WHERE project_id=@projectId AND id=@leadId`,
+    )
+    .all({ projectId, leadId }) as Array<{ name: string; email: string }>;
+  const erased = found.filter(
+    (email) =>
+      !people ||
+      (!sharedMailbox(email) &&
+        (people.some(({ name }) => emailFitsName(email, name)) ||
+          !others.some((other) => other.email === email || emailFitsName(email, other.name)))),
+  );
+  const remove = db.prepare(
+    'DELETE FROM lead_website_emails WHERE project_id=? AND lead_id=? AND email=?',
+  );
+  for (const email of erased) {
+    eraseScheduledContact(db, projectId, leadId, email, people?.[0]?.id ?? null);
+    remove.run(projectId, leadId, email);
   }
   return erased;
 }

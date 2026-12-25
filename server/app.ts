@@ -3161,7 +3161,9 @@ export function createApp(options: {
       let unread = dnaCrawl?.unread ?? [];
       if (reading && !dnaCollected) {
         const extra = await discoverCompanyPages(lead.website, reading.pages, terms, limits, {
-          fetchWebsite: readCompanyPage,
+          // The reader itself, not a copy: anything else counts as a test's and skips robots.txt.
+          fetchWebsite: readWebsite,
+          includeHtml: true,
           fetchText: options.fetchText,
           robotsRequest: options.robotsRequest,
         });

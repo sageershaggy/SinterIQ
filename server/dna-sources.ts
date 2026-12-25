@@ -637,7 +637,10 @@ export async function discoverCompanyPages(
   pages: CrawledPage[],
   terms: RuleTerms,
   limits: DnaLimits,
-  options: Pick<GuardedCompanyFetchOptions, 'fetchWebsite' | 'fetchText' | 'robotsRequest'>,
+  options: Pick<
+    GuardedCompanyFetchOptions,
+    'fetchWebsite' | 'fetchText' | 'robotsRequest' | 'includeHtml'
+  >,
   guarded?: GuardedCompanyFetch,
 ) {
   const deadline = Date.now() + 20_000;

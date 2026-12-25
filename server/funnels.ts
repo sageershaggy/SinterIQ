@@ -7,6 +7,7 @@ import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import { projectConfig } from './ai-task-config';
 import { providerKit, screenDraftInput } from './email-projection';
 import { addressedToTarget, outreachAddresses, targetContactId } from './outreach-address';
+import { isMailableWebsiteEmail } from './website-emails';
 import { approvedTemplate } from './template-access';
 import type { Express, Response } from 'express';
 import { redactResult } from './assistant/redact';
@@ -778,8 +779,8 @@ export function createFunnels(options: {
     return lead;
   }
   /**
-   * The company's own address as a sequence recipient, greeted as its team. Null when `to` is the
-   * main contact's address or neither.
+   * The company's own address, or one its website publishes, as a sequence recipient, greeted as its
+   * team. Null when `to` is the main contact's address or neither.
    */
   function companyRecipient(projectId: number, leadId: number, to: string): Lead | null {
     const lead = db
@@ -789,11 +790,16 @@ export function createFunnels(options: {
     if (
       !lead ||
       !address ||
-      address !== lead.company_email?.trim().toLowerCase() ||
       address === lead.contact_email?.trim().toLowerCase()
     )
       return null;
-    return addressedToTarget(lead, { email: lead.company_email.trim(), name: '', role: '' });
+    const company = lead.company_email?.trim() ?? '';
+    if (address !== company.toLowerCase() && !isMailableWebsiteEmail(db, lead, address)) return null;
+    return addressedToTarget(lead, {
+      email: address === company.toLowerCase() ? company : address,
+      name: '',
+      role: '',
+    });
   }
   /** The lead as `to` receives it, held to the same rules. Without the company's address: the main contact. */
   function primaryLead(project: Project, leadId: number, to = ''): Lead {
@@ -2469,7 +2475,8 @@ export function createFunnels(options: {
         .prepare(
           `SELECT 1 FROM funnel_enrollments e JOIN leads l ON l.project_id=e.project_id AND l.id=e.lead_id
           WHERE e.project_id=? AND e.id=? AND l.contacts_erased_at>=e.created_at
-            AND e.recipient NOT IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))`,
+            AND e.recipient NOT IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))
+            AND NOT EXISTS (SELECT 1 FROM lead_website_emails w WHERE w.lead_id=l.id AND w.email=e.recipient)`,
         )
         .get(p.id, job.id)
     )

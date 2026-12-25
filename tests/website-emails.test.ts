@@ -88,13 +88,13 @@ test('every published address is saved once, whatever way the page writes it, an
   const before = f.lead(id);
   const html = `<a href="mailto:Info@${host}">Write</a> quotes@${host} <p>service [at] ${host}</p>
     <a class="__cf_email__" data-cfemail="${protect('projects@' + host)}">[email&#160;protected]</a>
-    <script type="application/ld+json">{"@type":"Organization","email":"mailto:hello@${host}"}</script>
+    <script type="application/ld+json">{"@type":"Organization","email":"mailto:hello@${host}","x":{"email":"r&d@${host}"}}</script>
     <p>careers@${host} agency@kestrel-studio.co.uk logo@2x.png</p>`;
-  assert.equal(f.save(id, html), 7);
+  assert.equal(f.save(id, html), 8);
   assert.equal(f.save(id, html), 0);
   assert.deepEqual(f.list(id).sort(), [
     'agency@kestrel-studio.co.uk',
-    ...['careers', 'hello', 'info', 'projects', 'quotes', 'service'].map((n) => n + '@' + host),
+    ...['careers', 'hello', 'info', 'projects', 'quotes', 'r&d', 'service'].map((n) => n + '@' + host),
   ]);
   assert.deepEqual(f.lead(id), before);
   assert.equal(f.db.prepare('SELECT count(*) FROM lead_contacts').pluck().get(), 0);
@@ -185,7 +185,7 @@ test('a company that already had a recipient keeps exactly the same one', async 
   assert.ok(gained > 100, String(gained));
 });
 
-test('erasing a contact empties the list for good and stops what was due to their website address', async (t) => {
+test('erasing people removes their website addresses for good and stops what was due to them', async (t) => {
   const f = await fixture(t);
   const queue = (id: number, email: string) =>
     f.db
@@ -196,16 +196,34 @@ test('erasing a contact empties the list for good and stops what was due to thei
       .run(id, email, at, at).lastInsertRowid;
   const waiting = (id: number | bigint) =>
     f.db.prepare("SELECT count(*) FROM scheduled_emails WHERE id=? AND status='SCHEDULED'").pluck().get(id);
-  const page = `info@${host} jo.finch@${host}`;
+  const page = `info@${host} jo.finch@${host} amy.stone@${host} kx7@${host}`;
   const id = f.add();
   const jo = f.contact(id, 'Jo Finch', 'jo@finch-widgets.co.uk');
+  const amy = f.contact(id, 'Amy Stone', 'amy@stone-widgets.co.uk');
   f.save(id, page);
   const theirs = queue(id, 'jo.finch@' + host);
   const general = queue(id, 'info@' + host);
+  const amys = queue(id, 'amy.stone@' + host);
   await f.admin.delete(`/api/projects/1/leads/${id}/contacts/${jo}`).set(f.auth).expect(200);
-  assert.deepEqual([waiting(theirs), waiting(general)], [0, 1]);
-  assert.deepEqual(f.list(id), []);
+  assert.deepEqual([waiting(theirs), waiting(general), waiting(amys)], [0, 1, 1]);
+  // An address that may be anyone's goes too. The other person's stays until they are erased.
+  assert.deepEqual(f.list(id), ['info@' + host, 'amy.stone@' + host]);
+  assert.equal(emailRecipient(f.db, f.lead(id), 'info@' + host).saved, true);
   assert.equal(f.save(id, page), 0);
+  await f.admin.delete(`/api/projects/1/leads/${id}/contacts/${amy}`).set(f.auth).expect(200);
+  assert.deepEqual([waiting(general), waiting(amys)], [1, 0]);
+  assert.deepEqual(f.list(id), ['info@' + host]);
+
+  // Erased while the pages were being read.
+  const race = f.add();
+  const pages = [{
+    url: 'https://' + host + '/',
+    get html() {
+      f.db.prepare('UPDATE leads SET contacts_erased_at=? WHERE id=?').run(at, race);
+      return page;
+    },
+  }];
+  assert.equal(saveWebsiteEmails(f.db, 1, race, pages), 0);
 
   const second = f.add({ contact_email: 'max@' + host, contact_name: 'Max Roe' });
   f.save(second, page);
@@ -253,6 +271,11 @@ test('the company page lists the addresses, and hides them while the contacts ar
   assert.match(html, /Website addresses/);
   assert.equal(html.match(/On another domain/g)?.length, 1);
   assert.equal(html.match(/Not used for sales/g)?.length, 1);
+  const locked = { ...f.lead(id), contact_locked: true } as Lead;
+  assert.doesNotMatch(
+    renderToStaticMarkup(createElement(CompanyContactPanel, { lead: locked, websiteEmails: website_emails })),
+    /Website addresses/,
+  );
   assert.doesNotMatch(
     renderToStaticMarkup(createElement(CompanyContactPanel, { lead: f.lead(id) })),
     /Website addresses/,

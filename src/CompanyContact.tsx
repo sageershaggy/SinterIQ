@@ -70,7 +70,7 @@ export function CompanyContactPanel({
             </dd>
           </div>
         ))}
-        {websiteEmails.length > 0 && (
+        {!lead.contact_locked && websiteEmails.length > 0 && (
           <div className="website-emails">
             <dt>Website addresses</dt>
             <dd>
