@@ -93,7 +93,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
   const calls: string[] = [];
   const dnaCalls: string[] = [];
   let dnaBroken = false;
-  let called: (() => void) | undefined;
+  let called: (() => void | Promise<void>) | undefined;
   const f = await fixture(t, {
     clock: () => at,
     workerPollMs: 10,
@@ -114,7 +114,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
       }
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       calls.push(contextOf(config)?.jobToken?.engine ?? 'none');
-      called?.();
+      await called?.();
       const scripted = script.shift();
       if (scripted) throw scripted;
       if (failure) throw failure;
@@ -1140,6 +1140,35 @@ test('when all are held the run waits, says why, and goes on after an edit or a 
   await f.tick();
   const [run] = await f.history();
   assert.deepEqual([run.status, run.checked, run.failed, run.kept_back], ['finished', 3, 0, undefined]);
+});
+
+test('a pause and a quick resume bring every worker back, not only those still checking', async (t) => {
+  const f = await setup(t);
+  f.file('one', files(8));
+  const run = await f.run(await f.save({ total: 8, workers: [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }] }));
+  await f.tick(5);
+  const until = async (ready: () => boolean) => {
+    for (let i = 0; i < 400 && !ready(); i++) await delay(5);
+    assert.ok(ready());
+  };
+  const claimed = () =>
+    f.db.prepare('SELECT worker FROM qualification_job_items WHERE claim_id IS NOT NULL').pluck().all();
+  // agy's first check lasts longer than the pause.
+  let open = () => {};
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  f.onCall(() => (f.calls.at(-1) === 'agy' ? gate : undefined));
+  const pass = f.qualificationJobs.drain(1);
+  await until(() => new Set(f.calls).size === 2);
+  await f.post('/runs/' + run + '/pause').expect(200);
+  await until(() => claimed().length === 1);
+  await delay(30);
+  const before = f.calls.filter((engine) => engine === 'codex').length;
+  await f.post('/runs/' + run + '/resume').expect(200);
+  open();
+  await pass;
+  await finish(f);
+  assert.ok(f.calls.filter((engine) => engine === 'codex').length > before, 'codex works again');
+  assert.equal(f.calls.length, 8);
 });
 
 test('each worker keeps its own percent of the week', async (t) => {

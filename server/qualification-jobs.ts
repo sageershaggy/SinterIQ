@@ -1288,7 +1288,11 @@ export function createQualificationJobs(deps: {
           worker = helper ? 'claude' : key;
         }
         const item = claim.immediate(job, worker, helper ? workerName(helper) : worker);
-        if (!item) return 'none';
+        if (!item) {
+          // Paused: the pass ends for all, or a quick resume would go on with only those still checking.
+          if (held(jobById(job.id) ?? job)) closing = wait = true;
+          return 'none';
+        }
         if (item === 'wait') return item;
         const account = daily && helper;
         if (account) claudeTaken.set(account, (claudeTaken.get(account) ?? 0) + 1);
@@ -1403,9 +1407,9 @@ export function createQualificationJobs(deps: {
         // A company in progress may still come back, and the bridges may be paused.
         while (!stopping && !failure && unfinished()) {
           const current = jobById(job.id);
+          if (current && held(current)) closing = true;
           if (
             !current ||
-            held(current) ||
             haltReason(current) ||
             qualificationStopReason(db, projectId)
           )
