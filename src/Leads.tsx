@@ -32,7 +32,7 @@ import type {
   ResearchOutcome,
   LeadStatusFilter,
 } from '../shared/types';
-import { api, json, label } from './api';
+import { api, ApiError, json, label } from './api';
 import {
   ActionWithTip,
   Alert,
@@ -316,7 +316,7 @@ export default function Leads({
     setStatus(defaultStatus);
     changeFacets(emptyFacets);
   };
-  const [selected, setSelected] = useState<number[]>([]),
+  const [rawSelected, setSelected] = useState<number[]>([]),
     [create, setCreate] = useState(false),
     [inquiring, setInquiring] = useState(false),
     [importing, setImporting] = useState(false),
@@ -342,7 +342,9 @@ export default function Leads({
     [assigning, setAssigning] = useState<number[] | null>(null),
     [givingLead, setGivingLead] = useState<Lead | null>(null),
     [enrolling, setEnrolling] = useState(false),
+    [enrollingIds, setEnrollingIds] = useState<number[]>([]),
     [batchDrafting, setBatchDrafting] = useState(false),
+    [batchDraftIds, setBatchDraftIds] = useState<number[]>([]),
     [matchingApollo, setMatchingApollo] = useState(false);
   const ready = project.active_version && project.revision === project.trained_revision;
   const reload = onChange;
@@ -376,12 +378,33 @@ export default function Leads({
   const shownLeads = staleListScope ? [] : leads;
   const shownTotal = staleListScope ? 0 : total;
   const shownPages = staleListScope ? 1 : pages;
+  const shownIdSet = useMemo(() => new Set(shownLeads.map((lead) => lead.id)), [shownLeads]);
+  const selected = useMemo(
+    () => rawSelected.filter((id) => shownIdSet.has(id)),
+    [rawSelected, shownIdSet],
+  );
+  const visibleSelected = selected;
+  const selectionScope = `${listScope}|${search}`;
+  const prevSelectionScope = useRef(selectionScope);
+
+  useEffect(() => {
+    if (prevSelectionScope.current !== selectionScope) {
+      prevSelectionScope.current = selectionScope;
+      setSelected([]);
+    }
+  }, [selectionScope]);
+
+  useEffect(() => {
+    setEnrolling(false);
+    setEnrollingIds([]);
+    setBatchDrafting(false);
+    setBatchDraftIds([]);
+  }, [project.id]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setLoadError('');
-    setSelected([]);
     const queryStr = buildLeadsQuery(page);
     api<{ leads: Lead[]; total: number; page: number; pages: number; summary: LeadSummary }>(
       base + '/leads?' + queryStr,
@@ -430,7 +453,7 @@ export default function Leads({
   function askToDelete(ids: number[], name?: string) {
     if (isSales || readOnly || busy || !ids.length) return;
     setDeleteError('');
-    const names = name ? [name] : leads.filter((company) => ids.includes(company.id)).map((company) => company.name);
+    const names = name ? [name] : shownLeads.filter((company) => ids.includes(company.id)).map((company) => company.name);
     if (names.length === ids.length) setConfirmDelete({ ids, names });
   }
   useEffect(() => {
@@ -464,7 +487,7 @@ export default function Leads({
    * that decision are not counted, which is why the server's own number is the one reported.
    */
   async function move(decision: 'QUALIFIED' | 'DISQUALIFIED') {
-    const ids = selected;
+    const ids = visibleSelected;
     if (!ids.length) return;
     setMoving(decision);
     setError('');
@@ -489,7 +512,7 @@ export default function Leads({
     }
   }
   async function qualifyMany() {
-    const ids = selected;
+    const ids = visibleSelected;
     if (!ids.length) return;
     setMoving('QUALIFY_MANY');
     setError('');
@@ -511,7 +534,8 @@ export default function Leads({
       if (mounted.current) setMoving('');
     }
   }
-  async function takeLeads(ids: number[], singleName?: string) {
+  async function takeLeads(rawIds: number[], singleName?: string) {
+    const ids = singleName ? rawIds : rawIds.filter((id) => shownIdSet.has(id));
     if (!ids.length) return;
     setBusy('Taking…');
     setError('');
@@ -549,7 +573,8 @@ export default function Leads({
   /** Fast decisions (Jev) for the selection: ten leads per request, about a second each. */
   async function bulkQuickDecide() {
     setError('');
-    const ids = [...selected];
+    const ids = [...visibleSelected];
+    if (!ids.length) return;
     const tally = { LIKELY_QUALIFIED: 0, UNSURE: 0, LIKELY_NOT: 0 };
     const failures: string[] = [];
     try {
@@ -809,10 +834,10 @@ export default function Leads({
                 : []),
             ]}
           />
-          {!isSales && selected.length > 0 && (
+          {!isSales && visibleSelected.length > 0 && (
             <div className="selection-bar">
               <span>
-                {selected.length} selected
+                {visibleSelected.length} selected
                 <small className="table-subtext"> · select up to 20</small>
               </span>
               <ActionWithTip id="companies.delete">
@@ -820,7 +845,7 @@ export default function Leads({
                   className="button danger"
                   disabled={readOnly || !!busy}
                   title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => askToDelete(selected)}
+                  onClick={() => askToDelete(visibleSelected)}
                 >
                   <Trash2 size={15} />
                   Delete selected
@@ -869,7 +894,7 @@ export default function Leads({
                     className="button secondary"
                     disabled={readOnly || !!busy}
                     title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => setAssigning(selected)}
+                    onClick={() => visibleSelected.length && setAssigning([...visibleSelected])}
                   >
                     <UserPlus size={15} />
                     Assign
@@ -881,7 +906,7 @@ export default function Leads({
                     className="button secondary"
                     disabled={readOnly || !!busy}
                     title={readOnly ? readOnlyTip : undefined}
-                    onClick={() => void takeLeads(selected)}
+                    onClick={() => void takeLeads(visibleSelected)}
                   >
                     <UserPlus size={15} />
                     Take selected
@@ -898,6 +923,8 @@ export default function Leads({
                       : 'Cross-match selected companies against your workspace Local Apollo Contact Database ($0 API cost)'
                   }
                   onClick={async () => {
+                    const ids = [...visibleSelected];
+                    if (!ids.length) return;
                     setMatchingApollo(true);
                     setError('');
                     try {
@@ -908,7 +935,7 @@ export default function Leads({
                         leads_erased?: number;
                       }>(base + '/leads/match-apollo', {
                         method: 'POST',
-                        body: json({ lead_ids: selected }),
+                        body: json({ lead_ids: ids }),
                       });
                       reload();
                       notify(
@@ -938,7 +965,11 @@ export default function Leads({
                       ? readOnlyTip
                       : 'Generate AI-personalized email drafts for the selected companies and review/send them in one queue'
                   }
-                  onClick={() => setBatchDrafting(true)}
+                  onClick={() => {
+                    if (!visibleSelected.length) return;
+                    setBatchDraftIds([...visibleSelected]);
+                    setBatchDrafting(true);
+                  }}
                 >
                   <Sparkles size={15} />
                   Draft emails with AI
@@ -949,7 +980,11 @@ export default function Leads({
                   className="button secondary"
                   disabled={readOnly || !!busy || !ready}
                   title={readOnly ? readOnlyTip : undefined}
-                  onClick={() => setEnrolling(true)}
+                  onClick={() => {
+                    if (!visibleSelected.length) return;
+                    setEnrollingIds([...visibleSelected]);
+                    setEnrolling(true);
+                  }}
                 >
                   <Mail size={15} />
                   Add to funnel
@@ -1097,7 +1132,8 @@ export default function Leads({
                         aria-label="Select up to 20 visible companies"
                         disabled={!!busy}
                         checked={
-                          selected.length > 0 && selected.length === Math.min(20, shownLeads.length)
+                          visibleSelected.length > 0 &&
+                          visibleSelected.length === Math.min(20, shownLeads.length)
                         }
                         onChange={(e) =>
                           setSelected(
@@ -1140,8 +1176,11 @@ export default function Leads({
                         <input
                           type="checkbox"
                           aria-label={'Select ' + lead.name}
-                          checked={selected.includes(lead.id)}
-                          disabled={!!busy || (!selected.includes(lead.id) && selected.length >= 20)}
+                          checked={visibleSelected.includes(lead.id)}
+                          disabled={
+                            !!busy ||
+                            (!visibleSelected.includes(lead.id) && visibleSelected.length >= 20)
+                          }
                           onChange={(e) =>
                             setSelected((ids) =>
                               e.target.checked
@@ -1394,7 +1433,7 @@ export default function Leads({
               ))}
             </DataTable>
           )}
-          {sameListScope && !(loadError && !shownLeads.length) && (
+          {sameListScope && !(loadError && !shownLeads.length) ? (
             <div className="table-footer">
               <span>
                 {shownTotal ? Math.min((page - 1) * 30 + 1, shownTotal) : 0}–{Math.min(page * 30, shownTotal)} of{' '}
@@ -1405,6 +1444,21 @@ export default function Leads({
               )}
               <Pager page={page} pages={shownPages} disabled={loading || !!busy} onPage={setPage} />
             </div>
+          ) : (
+            page > 1 &&
+            loadError && (
+              <div className="table-footer">
+                <button
+                  type="button"
+                  className="button secondary small"
+                  disabled={loading || !!busy}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  Previous
+                </button>
+                <span>Page {page}</span>
+              </div>
+            )
           )}
         </section>
         <div className="company-tools">
@@ -1565,13 +1619,17 @@ export default function Leads({
             </div>
           )}
         </div>
-        {enrolling && (
+        {enrolling && enrollingIds.length > 0 && (
           <EnrollmentPicker
             projectId={project.id}
-            leadIds={selected}
-            onClose={() => setEnrolling(false)}
+            leadIds={enrollingIds}
+            onClose={() => {
+              setEnrolling(false);
+              setEnrollingIds([]);
+            }}
             onSaved={(message) => {
               setEnrolling(false);
+              setEnrollingIds([]);
               reload();
               notify(message);
             }}
@@ -1638,11 +1696,14 @@ export default function Leads({
             }}
           />
         )}
-        {batchDrafting && selected.length > 0 && (
+        {batchDrafting && batchDraftIds.length > 0 && (
           <BulkEmailDrafts
             projectId={project.id}
-            leadIds={selected}
-            onClose={() => setBatchDrafting(false)}
+            leadIds={batchDraftIds}
+            onClose={() => {
+              setBatchDrafting(false);
+              setBatchDraftIds([]);
+            }}
             onSent={(message) => {
               reload();
               notify(message);
@@ -1919,6 +1980,8 @@ function LeadDetail({
   const activeTab: LeadTab = tab;
   const base = '/projects/' + project.id + '/leads/' + leadId;
   const [lead, setLead] = useState<Lead | null>(null),
+    [loadError, setLoadError] = useState(''),
+    [unavailable, setUnavailable] = useState(false),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
     [editing, setEditing] = useState(false),
@@ -1953,19 +2016,31 @@ function LeadDetail({
   const ready = project.active_version && project.revision === project.trained_revision;
   useEffect(() => {
     let cancelled = false;
+    setLoadError('');
+    setUnavailable(false);
     api<Lead>(base)
       .then((data) => {
         if (!cancelled) {
           setLead(data);
+          setLoadError('');
+          setUnavailable(false);
           // Move to a new check only. Any other refresh keeps the check the person is reading.
           const newest = data.runs?.[0]?.id ?? null;
           if (newest !== newestRun.current) setRunId(newest);
           newestRun.current = newest;
-
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (!cancelled) {
+          if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
+            setLead(null);
+            setUnavailable(true);
+            setLoadError('');
+          } else {
+            setUnavailable(false);
+            setLoadError((e as Error).message);
+          }
+        }
       });
     return () => {
       cancelled = true;
@@ -2215,6 +2290,7 @@ function LeadDetail({
         compact={activeTab === 'qualification'}
         project={project}
         lead={lead}
+        loading={!lead && !loadError && !unavailable}
         missing={lead ? missingDetails(lead).length : 0}
         ready={!!ready}
         busy={busy}
@@ -2320,6 +2396,16 @@ function LeadDetail({
       {lead && !lead.archived_at && <CompanyAudit key={'audit:' + base} base={base} stage={lead.stage || 'NEW'} admin={user.role==='admin'} changed={()=>{setRefresh(n=>n+1);onChange()}}/>}
       <div className="lead-detail">
         {error && <Alert>{error}</Alert>}
+        {loadError && lead && (
+          <ListLoadError
+            what="company"
+            error={loadError}
+            onRetry={() => {
+              setLoadError('');
+              setRefresh((n) => n + 1);
+            }}
+          />
+        )}
         {researchNext && (
           <div className="inline-notice" role="status">
             <Search size={18} />
@@ -2333,7 +2419,20 @@ function LeadDetail({
           </div>
         )}
         {!lead ? (
-          <Spinner text="Loading research…" />
+          unavailable ? (
+            <Alert>This company is not available.</Alert>
+          ) : loadError ? (
+            <ListLoadError
+              what="company"
+              error={loadError}
+              onRetry={() => {
+                setLoadError('');
+                setRefresh((n) => n + 1);
+              }}
+            />
+          ) : (
+            <Spinner text="Loading research…" />
+          )
         ) : (
           <>
             <ArchivedNotice lead={lead} />

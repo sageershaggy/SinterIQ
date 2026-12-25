@@ -238,10 +238,10 @@ export default function Pipeline({
   const shownTotal = staleTableScope ? 0 : total;
 
   useEffect(() => {
+    setTableLoadError('');
     if (mode !== 'table' || !shownColumns) return;
     let cancelled = false;
     setLoadingLeads(true);
-    setTableLoadError('');
     setError('');
     const params = new URLSearchParams([
       ['page', String(page)],
@@ -364,11 +364,13 @@ export default function Pipeline({
         title="Pipeline"
         meta={
           <>
-            <span>
-              {activeTotal == null
-                ? 'Loading companies…'
-                : activeTotal + (activeTotal === 1 ? ' company' : ' companies')}
-            </span>
+            {!(boardError && activeTotal == null) && (
+              <span>
+                {activeTotal == null
+                  ? 'Loading companies…'
+                  : activeTotal + (activeTotal === 1 ? ' company' : ' companies')}
+              </span>
+            )}
             <SavedViews
               page="pipeline"
               project={project}
@@ -713,7 +715,7 @@ export default function Pipeline({
                           }}
                         />
                       )}
-                      {loadingLeads && !sameTableScope ? (
+                      {!sameTableScope && (loadingLeads || !tableLoadError) ? (
                         <div className="pipeline-list-state">
                           <Spinner text="Loading companies…" />
                         </div>

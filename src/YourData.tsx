@@ -1,6 +1,6 @@
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { api } from './api';
+import { ApiError, api, cancelRequest, endRequest, startRequest, type ActiveRequest } from './api';
 import { Alert } from './ui';
 import './YourData.css';
 
@@ -52,6 +52,8 @@ export function YourData({ notify, readOnly }: YourDataProps) {
   const importingRef = useRef(false);
   const startingRef = useRef(false);
   const pending = items.some((row) => row.status === 'RUNNING');
+  const hasRunningRef = useRef(false);
+  hasRunningRef.current = pending;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -63,24 +65,36 @@ export function YourData({ notify, readOnly }: YourDataProps) {
   }, []);
   useEffect(() => {
     let stopped = false;
-    let timer: number;
+    let timer: number | undefined;
+    const activeReq: ActiveRequest = { current: null };
     async function load() {
+      const controller = startRequest(activeReq);
       try {
-        const list = await api<WorkspaceExport[]>('/workspace/exports');
-        if (stopped) return;
+        const list = await api<WorkspaceExport[]>('/workspace/exports', {
+          signal: controller.signal,
+        });
+        if (stopped || activeReq.current !== controller) return;
         setClock(Date.now());
         setItems(list);
         setError('');
-        if (list.some((item) => item.status === 'RUNNING')) timer = window.setTimeout(load, 3000);
+        const running = list.some((item) => item.status === 'RUNNING');
+        hasRunningRef.current = running;
+        if (running) timer = window.setTimeout(() => void load(), 3000);
       } catch (e) {
-        if (!stopped) setError((e as Error).message);
+        if (!stopped && !controller.signal.aborted && activeReq.current === controller) {
+          setError((e as Error).message);
+          if (hasRunningRef.current && (!(e instanceof ApiError) || e.status >= 500)) {
+            timer = window.setTimeout(() => void load(), 3000);
+          }
+        }
       } finally {
-        if (!stopped) setLoading(false);
+        if (endRequest(activeReq, controller) && !stopped) setLoading(false);
       }
     }
     void load();
     return () => {
       stopped = true;
+      cancelRequest(activeReq);
       window.clearTimeout(timer);
     };
   }, [revision]);

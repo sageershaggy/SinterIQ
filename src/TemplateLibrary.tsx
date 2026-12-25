@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   CheckCircle2,
@@ -24,7 +24,7 @@ import {
 } from '../shared/template-library';
 import type { Lead } from '../shared/types';
 import { pageHelp } from '../shared/page-help';
-import { api, date, json } from './api';
+import { api, cancelRequest, date, endRequest, json, startRequest } from './api';
 import {
   ActionWithTip,
   Alert,
@@ -130,16 +130,24 @@ export function TemplateLibrary({
   const loaded = loadedProject === projectId;
   const visibleTemplates = loaded ? templates : [];
   const visibleSnippets = loaded ? snippets : [];
+  const activeReq = useRef<AbortController | null>(null);
 
-  async function loadAll() {
+  const loadAll = useCallback(async () => {
+    const controller = startRequest(activeReq);
     setLoading(true);
     setLoadError('');
     try {
       const [tplRes, snipRes, leadRes] = await Promise.all([
-        api<{ templates: LibraryTemplate[]; merge_fields: string[]; dna_questions?: Record<string, string> }>(base + '/templates'),
-        api<{ snippets: EmailSnippet[] }>(base + '/snippets'),
-        api<{ leads: Lead[] }>(base + '/leads?page=1&page_size=50').catch(() => ({ leads: [] })),
+        api<{ templates: LibraryTemplate[]; merge_fields: string[]; dna_questions?: Record<string, string> }>(
+          base + '/templates',
+          { signal: controller.signal },
+        ),
+        api<{ snippets: EmailSnippet[] }>(base + '/snippets', { signal: controller.signal }),
+        api<{ leads: Lead[] }>(base + '/leads?page=1&page_size=50', {
+          signal: controller.signal,
+        }).catch(() => ({ leads: [] })),
       ]);
+      if (activeReq.current !== controller) return;
       setTemplates(tplRes.templates || []);
       setMergeFields(tplRes.merge_fields || []);
       setDnaQuestions(tplRes.dna_questions || {});
@@ -149,15 +157,17 @@ export function TemplateLibrary({
       setLoadError('');
       setError('');
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
-  }
+  }, [base, projectId]);
 
   useEffect(() => {
     void loadAll();
-  }, [projectId]);
+    return () => cancelRequest(activeReq);
+  }, [loadAll]);
 
   const filteredTemplates = useMemo(
     () =>

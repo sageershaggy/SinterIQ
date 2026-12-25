@@ -874,30 +874,24 @@ export default function App({
               })}
             </nav>
           ) : (
-            !loading && (
-              projectsError ? (
-                <div className="sidebar-empty-project">
-                  <ListLoadError what="projects" error={projectsError} onRetry={reload} />
-                </div>
-              ) : (
-                <div className="sidebar-empty-project">
-                  <p>{viewAs ? `${viewAs.name} has no assigned projects yet.` : 'No projects yet.'}</p>
-                  {effectiveUser.role === 'admin' && !readOnly && (
-                    <TipButton
-                      tip="Create a project for a new set of companies."
-                      type="button"
-                      className="sidebar-empty-cta"
-                      onClick={() => {
-                        setMenu(false);
-                        setNewProject(true);
-                      }}
-                    >
-                      <Plus size={14} aria-hidden="true" />
-                      New project
-                    </TipButton>
-                  )}
-                </div>
-              )
+            !loading && !projectsError && (
+              <div className="sidebar-empty-project">
+                <p>{viewAs ? `${viewAs.name} has no assigned projects yet.` : 'No projects yet.'}</p>
+                {effectiveUser.role === 'admin' && !readOnly && (
+                  <TipButton
+                    tip="Create a project for a new set of companies."
+                    type="button"
+                    className="sidebar-empty-cta"
+                    onClick={() => {
+                      setMenu(false);
+                      setNewProject(true);
+                    }}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    New project
+                  </TipButton>
+                )}
+              </div>
             )
           )}
         </div>
@@ -1029,6 +1023,12 @@ export default function App({
             <Spinner text="Loading projects…" />
           ) : (
             <Suspense key={archived ? 'archived' : 'active'} fallback={<Spinner text="Opening workspace…" />}>
+              {projectsError &&
+                !visibleProjects.length &&
+                view !== 'projects' &&
+                !(view === 'today' && !activeProject && !route.projectId) && (
+                  <ListLoadError what="projects" error={projectsError} onRetry={reload} />
+                )}
               {route.projectId !== null && !routeProject && onProjectView && !error && (
                 checkedRoute !== route.projectId ? <Spinner text="Opening project…" /> :
                 <Alert>
@@ -1484,10 +1484,10 @@ export default function App({
                 isProjectViewVisible('check-outcomes', effectiveUser.role) && (
                   <CheckOutcomes key={activeProject.id} projectId={activeProject.id} />
                 )}
-              {view === 'welcome' && canSetUp && (
+              {view === 'welcome' && canSetUp && !(projectsError && !visibleProjects.length) && (
                 <Onboarding setup={setup} projects={activeProjects} notify={setNotice} onRefresh={reload} />
               )}
-              {view === 'settings' && (
+              {view === 'settings' && !(projectsError && !visibleProjects.length) && (
                 <Settings
                   setup={setup.state}
                   key={viewAs?.id ?? 'self'}
@@ -2011,11 +2011,13 @@ function Activity({
       }>
     >([]),
     [loadedProject, setLoadedProject] = useState<number | null>(null),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [retryKey, setRetryKey] = useState(0);
   const loaded = loadedProject === projectId;
   const items = loaded ? rawItems : [];
   useEffect(() => {
     let cancelled = false;
+    setError('');
     api<typeof rawItems>('/projects/' + projectId + '/activity')
       .then((data) => {
         if (!cancelled) {
@@ -2030,7 +2032,7 @@ function Activity({
     return () => {
       cancelled = true;
     };
-  }, [projectId, refresh]);
+  }, [projectId, refresh, retryKey]);
   // Saving a draft three times in a row is one thing that happened, not three: in the overview
   // summary, consecutive entries with the same action, person and detail collapse into one row
   // with a count. The history page is an audit record, so there every entry keeps its own row.
@@ -2055,14 +2057,23 @@ function Activity({
         <h2>{compact ? 'Recent research activity' : 'Project activity'}</h2>
         <History size={18} />
       </div>
-      {error && <Alert>{error}</Alert>}
+      {error && (
+        <ListLoadError
+          what="activity"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
       {!loaded && !error ? (
         <Spinner text="Loading activity…" />
       ) : !items.length && !error ? (
         <Empty icon={<History />} title="A fresh research record">
           Your project activity will appear here.
         </Empty>
-      ) : (
+      ) : items.length ? (
         <div className={'activity-list' + (compact ? ' is-compact' : '')}>
           {groups.slice(0, compact ? 6 : 100).map(({ first, count }) => (
             <div className="activity-item" key={first.id}>
@@ -2081,7 +2092,7 @@ function Activity({
             </div>
           ))}
         </div>
-      )}
+      ) : null}
       {compact && onViewAll && items.length > 0 && (
         <ActionWithTip id="project.view_activity">
           <button type="button" className="text-button activity-all" onClick={onViewAll}>

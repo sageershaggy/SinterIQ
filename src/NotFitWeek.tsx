@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { NotAFitItem } from '../shared/qualify';
 import { api, date, json } from './api';
 import { leadLink } from './navigation';
-import { ActionWithTip, Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, ListLoadError, Spinner } from './ui';
 import './CheckCompany.css';
 
 /**
@@ -26,12 +26,13 @@ export function NotFitWeek({
   const [loadedProject, setLoadedProject] = useState<number | null>(null);
   const rows = loadedProject === projectId ? rawRows : null;
   const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [localRefresh, setLocalRefresh] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    setError('');
+    setLoadError('');
     api<NotAFitItem[]>('/projects/' + projectId + '/not-a-fit?days=7')
       .then((data) => {
         if (!cancelled) {
@@ -40,7 +41,7 @@ export function NotFitWeek({
         }
       })
       .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setLoadError((e as Error).message);
       });
     return () => {
       cancelled = true;
@@ -71,7 +72,17 @@ export function NotFitWeek({
         <h2 id="not-fit-week-heading">Not a fit this week</h2>
       </div>
       {error && <Alert>{error}</Alert>}
-      {!rows && !error && <Spinner text="Loading…" />}
+      {loadError && (
+        <ListLoadError
+          what="companies"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setLocalRefresh((n) => n + 1);
+          }}
+        />
+      )}
+      {!rows && !loadError && <Spinner text="Loading…" />}
       {rows && rows.length === 0 && (
         <p className="muted not-fit-week-empty">Nothing was marked not a fit this week.</p>
       )}

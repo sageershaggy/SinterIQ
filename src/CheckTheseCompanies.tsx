@@ -4,7 +4,7 @@ import type { Lead } from '../shared/types';
 import { shouldShowCameToUsChip } from '../shared/intake';
 import { api } from './api';
 import { leadLink } from './navigation';
-import { Alert, CameToUsRowMeta, Spinner } from './ui';
+import { CameToUsRowMeta, ListLoadError, Spinner } from './ui';
 import './AssignDialog.css';
 
 interface CheckQueueResponse {
@@ -29,6 +29,7 @@ export function CheckTheseCompanies({
   const data = loadedProject === projectId ? rawData : null;
   const [workingHours, setWorkingHours] = useState<WorkingHours | undefined>(undefined);
   const [error, setError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -52,7 +53,7 @@ export function CheckTheseCompanies({
     return () => {
       cancelled = true;
     };
-  }, [projectId, refresh]);
+  }, [projectId, refresh, retryKey]);
 
   const leads = data?.leads ?? [];
 
@@ -83,7 +84,16 @@ export function CheckTheseCompanies({
           </a>
         )}
       </div>
-      {error && <Alert>{error}</Alert>}
+      {error && (
+        <ListLoadError
+          what="companies"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
       {!data && !error && <Spinner text="Loading…" />}
       {data && leads.length === 0 && (
         <p className="muted no-person-empty">Nothing to check.</p>

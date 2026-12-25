@@ -14,7 +14,7 @@ import {
 import { pageHelp } from '../shared/page-help';
 import { api, safeHref } from './api';
 import { leadLink } from './navigation';
-import { Alert, Badge, Empty, PageHeader, PageHelp, Spinner, Tabs } from './ui';
+import { Badge, Empty, ListLoadError, PageHeader, PageHelp, Spinner, Tabs } from './ui';
 import { ResearchTrail } from './ResearchTrail';
 import './ResearchLog.css';
 import './WorkspaceLists.css';
@@ -197,7 +197,8 @@ export default function ResearchLog({
     [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true),
     [loadingMore, setLoadingMore] = useState(false),
-    [error, setError] = useState('');
+    [error, setError] = useState(''),
+    [retryKey, setRetryKey] = useState(0);
   const scope = `${project.id}:${kind}:${lead?.id ?? ''}`;
   const loaded = loadedScope === scope;
   const entries = loaded ? rawEntries : [];
@@ -211,6 +212,8 @@ export default function ResearchLog({
   useEffect(() => {
     const request = ++sequence.current;
     setLoading(true);
+    setLoadingMore(false);
+    setError('');
     api<ResearchLogPage>(url())
       .then((page) => {
         if (request !== sequence.current) return;
@@ -226,9 +229,9 @@ export default function ResearchLog({
         if (request === sequence.current) setLoading(false);
       });
     // url() reads only these inputs.
-  }, [project.id, kind, lead?.id, refresh]);
+  }, [project.id, kind, lead?.id, refresh, retryKey]);
   async function older() {
-    if (!next) return;
+    if (!loaded || !next) return;
     const request = sequence.current;
     setLoadingMore(true);
     try {
@@ -237,9 +240,9 @@ export default function ResearchLog({
       setEntries((current) => [...current, ...page.entries]);
       setNext(page.next_before);
     } catch (e) {
-      setError((e as Error).message);
+      if (request === sequence.current) setError((e as Error).message);
     } finally {
-      setLoadingMore(false);
+      if (request === sequence.current) setLoadingMore(false);
     }
   }
   const days: Array<{ label: string; items: ResearchLogEntry[] }> = [];
@@ -297,7 +300,16 @@ export default function ResearchLog({
                     <span className="log-hint">Select a company to see only its history.</span>
                   )}
                 </div>
-                {error && <Alert>{error}</Alert>}
+                {error && (
+                  <ListLoadError
+                    what="research log"
+                    error={error}
+                    onRetry={() => {
+                      setError('');
+                      setRetryKey((n) => n + 1);
+                    }}
+                  />
+                )}
                 {loading && !loaded ? (
                   <Spinner text="Loading the research log…" />
                 ) : !entries.length && !error && loaded ? (
@@ -366,7 +378,7 @@ export default function ResearchLog({
                         ))}
                       </section>
                     ))}
-                    {next && (
+                    {loaded && next && (
                       <button
                         className="button secondary log-older"
                         disabled={loadingMore}

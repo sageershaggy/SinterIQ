@@ -162,6 +162,14 @@ const { DnaQuestionsSettings } = await import('../src/DnaQuestionsSettings');
 const { default: Today } = await import('../src/Today');
 const { AuditLog } = await import('../src/AuditLog');
 const { AssistantQuality } = await import('../src/AssistantQuality');
+const { default: App } = await import('../src/App');
+const { ProjectScorecard, ScorecardTodayLine } = await import('../src/Scorecard');
+const { CheckCompany } = await import('../src/CheckCompany');
+const { YourData } = await import('../src/YourData');
+const { EmailReports } = await import('../src/EmailReports');
+const { CompanyDna } = await import('../src/CompanyDna');
+const { CheckOutcomes } = await import('../src/CheckOutcomes');
+const { IntakePanel } = await import('../src/IntakePanel');
 hooks.deregister();
 
 const h = RealReact.createElement;
@@ -190,7 +198,12 @@ function depsEqual(prev?: readonly unknown[], next?: readonly unknown[]): boolea
 
 function mountTree(
   renderRoot: () => RealReact.ReactNode,
-  options?: { stopAt?: (fn: Function) => boolean },
+  options?: {
+    stopAt?: (fn: Function) => boolean;
+    onMount?: (fn: Function, props: Record<string, unknown>) => void;
+    onProps?: (fn: Function, props: Record<string, unknown>) => void;
+    onUnmount?: (fn: Function) => void;
+  },
 ) {
   const instances = new Map<string, ComponentInstance>();
   let activePaths = new Set<string>();
@@ -294,6 +307,7 @@ function mountTree(
   };
 
   function cleanupInstance(inst: ComponentInstance) {
+    if (typeof inst.type === 'function') options?.onUnmount?.(inst.type);
     for (const slot of inst.hooks) {
       if (slot && typeof slot === 'object' && 'cleanup' in slot) {
         const cleanup = (slot as EffectRecord).cleanup;
@@ -316,7 +330,11 @@ function mountTree(
     if (!isElement(node)) return [];
 
     const { type, props } = node;
-    if (type === RealReact.Fragment || type === RealReact.StrictMode) {
+    if (
+      type === RealReact.Fragment ||
+      type === RealReact.StrictMode ||
+      type === RealReact.Suspense
+    ) {
       return resolveNode(props.children, `${pathKey}.f`);
     }
 
@@ -392,14 +410,26 @@ function mountTree(
     }
 
     if (typeof type === 'function') {
-      if (options?.stopAt?.(type)) return [];
+      if (options?.stopAt?.(type)) {
+        const prev = instances.get(pathKey);
+        if (!prev || prev.type !== type) {
+          if (prev) cleanupInstance(prev);
+          instances.set(pathKey, { type, hooks: [], hookIndex: 0, pendingEffects: [] });
+          options?.onMount?.(type, props);
+        }
+        options?.onProps?.(type, props);
+        activePaths.add(pathKey);
+        return [];
+      }
       activePaths.add(pathKey);
       let inst = instances.get(pathKey);
       if (!inst || inst.type !== type) {
         if (inst) cleanupInstance(inst);
         inst = { type, hooks: [], hookIndex: 0, pendingEffects: [] };
         instances.set(pathKey, inst);
+        options?.onMount?.(type, props);
       }
+      options?.onProps?.(type, props);
       inst.hookIndex = 0;
       const prevInstance = currentInstance;
       currentInstance = inst;
@@ -504,7 +534,7 @@ const flush = async () => {
   }
 };
 
-function installBrowserStubs(t: TestContext) {
+function installBrowserStubs(t: TestContext, initialHash = '') {
   const origWindow = globalThis.window;
   const origDocument = globalThis.document;
   const origLocation = globalThis.location;
@@ -522,11 +552,19 @@ function installBrowserStubs(t: TestContext) {
   const removeListener = (type: string, fn: EventListener) => {
     listeners.get(type)?.delete(fn);
   };
-  const loc = { origin: 'https://restart-ui.example.com', hash: '', pathname: '/' };
+  const loc = {
+    origin: 'https://restart-ui.example.com',
+    hash: initialHash,
+    pathname: '/',
+    replace(next: string) {
+      this.hash = next;
+    },
+  };
   (globalThis as Record<string, unknown>).location = loc;
   (globalThis as Record<string, unknown>).window = {
     location: loc,
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    matchMedia: () => ({ matches: true, addEventListener: noop, removeEventListener: noop }),
     addEventListener: addListener,
     removeEventListener: removeListener,
     scrollTo: noop,
@@ -540,6 +578,7 @@ function installBrowserStubs(t: TestContext) {
     },
   };
   (globalThis as Record<string, unknown>).document = {
+    title: '',
     hidden: false,
     visibilityState: 'visible',
     activeElement: null,
@@ -3879,4 +3918,1471 @@ test('true empty answers still show zero counts and empty-state text', async (t)
   await flush();
   assert.match(textContent(notifMount.getTree()), /No updates yet/);
   notifMount.unmount();
+});
+
+test('Page-loading review 1: Companies keeps selection and open bulk dialog ids across refresh, prunes removed rows from actions, resets dialog flags on close, and clears on scope change', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+
+  const secondLead = {
+    ...sampleLead,
+    id: 8,
+    name: 'Southwind Pumps GmbH',
+    website: 'https://southwind-pumps.example',
+  } as unknown as Lead;
+  let visibleLeads: Lead[] = [sampleLead, secondLead];
+  let failLeads = false;
+  let qualifiedPostedIds: number[] = [];
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const method = (init?.method || 'GET').toUpperCase();
+    if (url.endsWith('/leads/qualify-many') && method === 'POST') {
+      const parsed = JSON.parse(String(init?.body || '{}')) as { ids: number[] };
+      qualifiedPostedIds = parsed.ids;
+      return new Response(JSON.stringify({ qualified: parsed.ids.length, skipped: 0 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/projects/1/leads?')) {
+      if (failLeads) {
+        return new Response(JSON.stringify({ error: 'Restarting.' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          leads: visibleLeads,
+          total: visibleLeads.length,
+          page: 1,
+          pages: 1,
+          summary: {
+            total: visibleLeads.length,
+            raw: 0,
+            qualified: visibleLeads.length,
+            needs_review: 0,
+            requalify: 0,
+            not_qualified: 0,
+            potential_partners: 0,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.endsWith('/lead-facets')) {
+      return new Response(JSON.stringify({ stage: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  let bulkDialogOpen = false;
+  let bulkDialogProps = null as Record<string, unknown> | null;
+  let enrollDialogOpen = false;
+  let enrollDialogProps = null as Record<string, unknown> | null;
+  let refreshProp = 1;
+
+  const mounted = mountTree(
+    () =>
+      h(
+        ViewAsContext.Provider,
+        { value: viewAsValue() },
+        h(Leads, {
+          project: sampleProject,
+          user: sampleUser,
+          notify: noop,
+          onChange: noop,
+          onTraining: noop,
+          queue: false,
+          detailId: null,
+          detailTab: 'profile',
+          refresh: refreshProp,
+        }),
+      ),
+    {
+      stopAt: (fn) =>
+        fn.name === 'BulkEmailDrafts' ||
+        fn.name === 'EnrollmentPicker' ||
+        fn.name === 'QualificationJob' ||
+        fn.name === 'SavedViews' ||
+        fn.name === 'ProjectScorecard' ||
+        fn.name === 'DecisionInsights' ||
+        fn.name === 'ArchiveTools',
+      onMount: (fn, props) => {
+        if (fn.name === 'BulkEmailDrafts') {
+          bulkDialogOpen = true;
+          bulkDialogProps = props;
+        }
+        if (fn.name === 'EnrollmentPicker') {
+          enrollDialogOpen = true;
+          enrollDialogProps = props;
+        }
+      },
+      onProps: (fn, props) => {
+        if (fn.name === 'BulkEmailDrafts') bulkDialogProps = props;
+        if (fn.name === 'EnrollmentPicker') enrollDialogProps = props;
+      },
+      onUnmount: (fn) => {
+        if (fn.name === 'BulkEmailDrafts') bulkDialogOpen = false;
+        if (fn.name === 'EnrollmentPicker') enrollDialogOpen = false;
+      },
+    },
+  );
+  t.after(() => mounted.unmount());
+  await flush();
+
+  const tickRow = (label: string, checked: boolean) => {
+    const box = findAll(
+      mounted.getTree(),
+      (n) => n.tag === 'input' && n.props.type === 'checkbox' && n.props['aria-label'] === label,
+    )[0];
+    assert.ok(box, `checkbox ${label} exists`);
+    (box.props.onChange as (e: { target: { checked: boolean } }) => void)({
+      target: { checked },
+    });
+  };
+
+  tickRow('Select Northwind Forgings Ltd', true);
+  tickRow('Select Southwind Pumps GmbH', true);
+  assert.match(textContent(mounted.getTree()), /2 selected/);
+
+  const draftBtn = findAll(
+    mounted.getTree(),
+    (n) => n.tag === 'button' && /Draft emails with AI/.test(textContent(n.children)),
+  )[0];
+  (draftBtn.props.onClick as () => void)();
+  assert.equal(bulkDialogOpen, true);
+  assert.deepEqual(bulkDialogProps?.leadIds, [7, 8]);
+
+  // Background refresh removes company 7 from the shown list:
+  // open dialog stays mounted with [7, 8], while list selection prunes to [8]
+  visibleLeads = [secondLead];
+  refreshProp = 2;
+  mounted.rerender();
+  await flush();
+
+  assert.equal(bulkDialogOpen, true, 'BulkEmailDrafts stays mounted across refresh');
+  assert.deepEqual(bulkDialogProps?.leadIds, [7, 8], 'BulkEmailDrafts keeps original leadIds');
+  assert.match(textContent(mounted.getTree()), /1 selected/, 'remaining row stays ticked');
+
+  // Closing BulkEmailDrafts sets batchDrafting false so re-ticking does not pop it back open
+  (bulkDialogProps?.onClose as () => void)();
+  assert.equal(bulkDialogOpen, false);
+
+  // Acting from the toolbar never includes company 7 which is no longer in the list shown
+  const qualifyBtn = findAll(
+    mounted.getTree(),
+    (n) => n.tag === 'button' && textContent(n.children) === 'Qualify',
+  )[0];
+  await (qualifyBtn.props.onClick as () => Promise<void>)();
+  await flush();
+  assert.deepEqual(qualifiedPostedIds, [8]);
+  assert.equal(bulkDialogOpen, false);
+
+  // Open EnrollmentPicker, fail a refresh, verify it stays open with [8], and closes cleanly
+  tickRow('Select Southwind Pumps GmbH', true);
+  const enrollBtn = findAll(
+    mounted.getTree(),
+    (n) => n.tag === 'button' && /Add to funnel/.test(textContent(n.children)),
+  )[0];
+  (enrollBtn.props.onClick as () => void)();
+  assert.equal(enrollDialogOpen, true);
+  assert.deepEqual(enrollDialogProps?.leadIds, [8]);
+
+  failLeads = true;
+  refreshProp = 3;
+  mounted.rerender();
+  await flush();
+  assert.equal(enrollDialogOpen, true, 'EnrollmentPicker stays open across failed refresh');
+  assert.deepEqual(enrollDialogProps?.leadIds, [8]);
+  assert.match(textContent(mounted.getTree()), /1 selected/);
+
+  (enrollDialogProps?.onClose as () => void)();
+  assert.equal(enrollDialogOpen, false);
+
+  // Changing search clears selection immediately
+  failLeads = false;
+  const searchInput = findAll(
+    mounted.getTree(),
+    (n) => n.tag === 'input' && n.props['aria-label'] === 'Search companies',
+  )[0];
+  (searchInput.props.onChange as (e: { target: { value: string } }) => void)({
+    target: { value: 'turbine' },
+  });
+  t.mock.timers.tick(250);
+  await flush();
+  assert.doesNotMatch(textContent(mounted.getTree()), /\d+ selected/);
+  mounted.unmount();
+  t.mock.timers.reset();
+});
+
+test('Page-loading review 2: App shows exactly one projects error with Try again on every address when /api/projects fails and nothing is shown', async (t) => {
+  installBrowserStubs(t, '#projects/1/leads');
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let failProjects = true;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith('/api/projects')) {
+      if (failProjects) {
+        return new Response(
+          JSON.stringify({ error: 'IMT is restarting. Please wait a moment and try again.' }),
+          { status: 500, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify([sampleProject]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/onboarding')) {
+      if (failProjects) {
+        return new Response(JSON.stringify({ error: 'IMT is restarting.' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ complete: true, steps: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/users')) {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  for (const hash of ['#projects/1/leads', '#settings', '#welcome', '#projects', '#today']) {
+    window.location.hash = hash;
+    const mounted = mountTree(
+      () => h(App, { user: sampleUser, onGuideMode: noop, onLogout: async () => {} }),
+      {
+        stopAt: (fn) =>
+          fn.name === 'AnalysisIndicator' ||
+          fn.name === 'Notifications' ||
+          fn.name === 'FestiveSlot' ||
+          fn.name === 'UpdateNotice' ||
+          fn.name === 'TaskDock',
+      },
+    );
+    t.after(() => mounted.unmount());
+    await flush();
+
+    const mainEl = findAll(mounted.getTree(), (n) => n.tag === 'main')[0];
+    assert.ok(mainEl, `main exists on ${hash}`);
+    assert.match(textContent(mainEl.children), /Could not load projects\./, `error shown in <main> on ${hash}`);
+    const retryInMain = findAll(
+      mainEl.children,
+      (n) => n.tag === 'button' && textContent(n.children) === 'Try again',
+    );
+    assert.equal(retryInMain.length, 1, `exactly one Try again button in <main> on ${hash}`);
+
+    const allAlerts = findAll(mounted.getTree(), (n) => n.props.role === 'alert');
+    assert.equal(allAlerts.length, 1, `exactly one error message across the whole page on ${hash}`);
+    assert.doesNotMatch(textContent(mounted.getTree()), /No projects yet/i);
+
+    if (hash === '#today') {
+      failProjects = false;
+      (retryInMain[0].props.onClick as () => void)();
+      await flush();
+      assert.doesNotMatch(textContent(mounted.getTree()), /Could not load projects\./);
+    }
+    mounted.unmount();
+  }
+  t.mock.timers.reset();
+});
+
+test('Page-loading review 3: LeadDetail shows not available without spinner on 404 or 403, and offers Try again on other failures', async (t) => {
+  installBrowserStubs(t);
+  let detailStatus = 404;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url === '/api/projects/1/leads/7') {
+      if (detailStatus === 200) {
+        return new Response(JSON.stringify(sampleLead), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          error:
+            detailStatus === 500
+              ? 'IMT is restarting. Please wait a moment and try again.'
+              : 'Lead not found.',
+        }),
+        { status: detailStatus, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.includes('/projects/1/leads?')) {
+      return new Response(
+        JSON.stringify({
+          leads: [],
+          total: 0,
+          page: 1,
+          pages: 1,
+          summary: {
+            total: 0,
+            raw: 0,
+            qualified: 0,
+            needs_review: 0,
+            requalify: 0,
+            not_qualified: 0,
+            potential_partners: 0,
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.endsWith('/lead-facets')) {
+      return new Response(JSON.stringify({ stage: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const mountDetail = () =>
+    mountTree(
+      () =>
+        h(
+          ViewAsContext.Provider,
+          { value: viewAsValue() },
+          h(Leads, {
+            project: sampleProject,
+            user: sampleUser,
+            notify: noop,
+            onChange: noop,
+            onTraining: noop,
+            queue: false,
+            detailId: 7,
+            detailTab: 'profile',
+            refresh: 1,
+          }),
+        ),
+      {
+        stopAt: (fn) =>
+          fn.name === 'QualificationJob' ||
+          fn.name === 'SavedViews' ||
+          fn.name === 'ProjectScorecard' ||
+          fn.name === 'DecisionInsights' ||
+          fn.name === 'ArchiveTools' ||
+          fn.name === 'CompanyProfile',
+      },
+    );
+
+  for (const code of [404, 403]) {
+    detailStatus = code;
+    const mounted = mountDetail();
+    t.after(() => mounted.unmount());
+    await flush();
+    const detailNode = findAll(mounted.getTree(), (n) => n.props.className === 'lead-detail')[0];
+    const txt = textContent(detailNode.children);
+    assert.match(txt, /not available/i);
+    assert.doesNotMatch(txt, /Loading research…/);
+    assert.doesNotMatch(textContent(mounted.getTree()), /Loading company…/);
+    assert.equal(
+      findAll(detailNode.children, (n) => n.tag === 'button' && textContent(n.children) === 'Try again').length,
+      0,
+    );
+    mounted.unmount();
+  }
+
+  detailStatus = 500;
+  const mounted = mountDetail();
+  t.after(() => mounted.unmount());
+  await flush();
+  const detailNode = findAll(mounted.getTree(), (n) => n.props.className === 'lead-detail')[0];
+  assert.match(textContent(detailNode.children), /Could not load company\./);
+  assert.doesNotMatch(textContent(detailNode.children), /Loading research…/);
+  const retryBtn = findAll(
+    detailNode.children,
+    (n) => n.tag === 'button' && textContent(n.children) === 'Try again',
+  )[0];
+  assert.ok(retryBtn, 'Try again button offered on 500 failure');
+
+  detailStatus = 200;
+  (retryBtn.props.onClick as () => void)();
+  await flush();
+  assert.match(textContent(mounted.getTree()), /Northwind Forgings Ltd/);
+  mounted.unmount();
+});
+
+test('Page-loading review 4: Mailbox refreshes the open folder when clicked and keeps messages on screen', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+
+  let inboxGets = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/mailboxes')) {
+      return new Response(JSON.stringify({ items: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/mailbox?folder=inbox')) {
+      inboxGets++;
+      const items =
+        inboxGets === 1
+          ? [
+              {
+                id: 1,
+                kind: 'in',
+                company: 'Rotor GmbH',
+                address: 'a@b.com',
+                subject: 'Hi',
+                timestamp: '2026-12-10T00:00:00Z',
+                status: 'UNREAD',
+              },
+            ]
+          : [
+              {
+                id: 1,
+                kind: 'in',
+                company: 'Rotor GmbH',
+                address: 'a@b.com',
+                subject: 'Hi',
+                timestamp: '2026-12-10T00:00:00Z',
+                status: 'UNREAD',
+              },
+              {
+                id: 2,
+                kind: 'in',
+                company: 'Stator AG',
+                address: 'c@d.com',
+                subject: 'Quote',
+                timestamp: '2026-12-11T00:00:00Z',
+                status: 'UNREAD',
+              },
+            ];
+      return new Response(
+        JSON.stringify({
+          counts: { inbox: items.length, sent: 0, outbox: 0, drafts: 0 },
+          total: items.length,
+          page: 1,
+          pages: 1,
+          earlier: 0,
+          items,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const mounted = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(Mailbox, { project: sampleProject, notify: noop })),
+  );
+  t.after(() => mounted.unmount());
+  t.mock.timers.tick(200);
+  await flush();
+  assert.equal(inboxGets, 1);
+  assert.match(textContent(mounted.getTree()), /Rotor GmbH/);
+
+  const inboxFolderBtn = findAll(
+    mounted.getTree(),
+    (n) => n.tag === 'button' && /^Inbox\b/.test(textContent(n.children)),
+  )[0];
+  (inboxFolderBtn.props.onClick as () => void)();
+
+  // Immediately while refresh is pending, existing messages and counts stay visible
+  assert.match(textContent(mounted.getTree()), /Rotor GmbH/);
+  assert.doesNotMatch(textContent(mounted.getTree()), /Connect an inbox on a mailbox/);
+  assert.match(textContent(inboxFolderBtn.children), /Inbox\s+1/);
+
+  // Once the refresh timer fires, the folder fetches fresh messages
+  t.mock.timers.tick(200);
+  await flush();
+  assert.equal(inboxGets, 2);
+  assert.match(textContent(mounted.getTree()), /Rotor GmbH/);
+  assert.match(textContent(mounted.getTree()), /Stator AG/);
+  mounted.unmount();
+  t.mock.timers.reset();
+});
+
+test('Page-loading review 5: Duplicates aborts superseded filter requests via startRequest/endRequest so late answers never overwrite newer state', async (t) => {
+  installBrowserStubs(t);
+  let releaseIncludeLater: () => void = noop;
+  const pairPayload = {
+    later_count: 2,
+    pairs: [
+      {
+        reasons: ['Same website'],
+        lead_a: { id: 1, name: 'Alpha Valves GmbH', stage: 'NEW', other_projects: [] },
+        lead_b: { id: 2, name: 'Alpha Valves Ltd', stage: 'NEW', other_projects: [] },
+      },
+    ],
+  };
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('include_later=1')) {
+      await new Promise<void>((resolve) => {
+        releaseIncludeLater = resolve;
+      });
+      return new Response(JSON.stringify(pairPayload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify(pairPayload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    releaseIncludeLater();
+    globalThis.fetch = origFetch;
+  });
+
+  const mounted = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(Duplicates, { projectId: 1, userRole: 'admin' })),
+  );
+  t.after(() => mounted.unmount());
+  await flush();
+  assert.match(textContent(mounted.getTree()), /Alpha Valves GmbH/);
+
+  const toggle = () =>
+    findAll(mounted.getTree(), (n) => n.tag === 'input' && n.props.type === 'checkbox')[0];
+  (toggle().props.onChange as (e: { target: { checked: boolean } }) => void)({
+    target: { checked: true },
+  });
+  await flush();
+  (toggle().props.onChange as (e: { target: { checked: boolean } }) => void)({
+    target: { checked: false },
+  });
+  await flush();
+  assert.match(textContent(mounted.getTree()), /Alpha Valves GmbH/);
+
+  // Late completion of the superseded include_later=1 request must be ignored
+  releaseIncludeLater();
+  await flush();
+  const finalTxt = textContent(mounted.getTree());
+  assert.match(finalTxt, /Alpha Valves GmbH/);
+  assert.doesNotMatch(finalTxt, /No possible duplicates found in this project\./);
+  mounted.unmount();
+});
+
+test('Page-loading review 6: ProjectScorecard shows – whenever unloaded or failed with Try again, scopes by breakdown, and ScorecardTodayLine keeps loaded data on failed refresh', async (t) => {
+  installBrowserStubs(t);
+  let failScorecard = true;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () => {
+    if (failScorecard) {
+      return new Response(JSON.stringify({ error: 'Database restarting.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        tz: 'UTC',
+        by: 'none',
+        targets: {
+          contacts: 120,
+          reply_rate: 4,
+          positive: 10,
+          audits: 10,
+          calls_booked: 6,
+          proposals: 3,
+          wins: 1,
+          bounce_rate: 2,
+        },
+        weeks: [
+          {
+            start: '2026-12-21',
+            end: '2026-12-27',
+            total: {
+              contacts: 9,
+              emails: 9,
+              emailed: 9,
+              replied: 2,
+              reply_rate: 22,
+              positive: 2,
+              audits: 0,
+              calls_booked: 1,
+              calls_held: 1,
+              proposals: 1,
+              wins: 0,
+              bounced: 0,
+              bounce_rate: 0,
+            },
+            rows: [{ key: 'only-none-row', label: 'Whole project row', total: { contacts: 9, emails: 9, emailed: 9, replied: 2, reply_rate: 22, positive: 2, audits: 0, calls_booked: 1, calls_held: 1, proposals: 1, wins: 0, bounced: 0, bounce_rate: 0 } }],
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } },
+    );
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const scMount = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(ProjectScorecard, { projectId: 1, userRole: 'admin', initialOpen: true })),
+  );
+  t.after(() => scMount.unmount());
+  await flush();
+
+  const cellValues = () =>
+    findAll(
+      scMount.getTree(),
+      (n) => typeof n.props.className === 'string' && n.props.className.includes('sc-cell-value'),
+    ).map((n) => textContent(n.children));
+
+  assert.deepEqual(cellValues(), ['–', '–', '–', '–']);
+  assert.match(textContent(scMount.getTree()), /Could not load scorecard\./);
+  const retryBtn = findAll(
+    scMount.getTree(),
+    (n) => n.tag === 'button' && textContent(n.children) === 'Try again',
+  )[0];
+  assert.ok(retryBtn, 'Try again button rendered on scorecard failure');
+
+  failScorecard = false;
+  (retryBtn.props.onClick as () => void)();
+  await flush();
+  assert.deepEqual(cellValues(), ['9', '2', '1', '1']);
+  assert.match(textContent(scMount.getTree()), /21 Dec/);
+
+  // Switch breakdown to 'lane' while server fails: old 'none' rows do not leak and strip shows '–'
+  failScorecard = true;
+  const laneBtn = findAll(
+    scMount.getTree(),
+    (n) => n.tag === 'button' && /By lane/i.test(textContent(n.children)),
+  )[0];
+  assert.ok(laneBtn, 'By lane breakdown button exists');
+  (laneBtn.props.onClick as () => void)();
+  await flush();
+  assert.deepEqual(cellValues(), ['–', '–', '–', '–']);
+  assert.doesNotMatch(textContent(scMount.getTree()), /21 Dec/);
+  scMount.unmount();
+
+  // ScorecardTodayLine preserves loaded weekly line on transient refresh failure
+  failScorecard = false;
+  let refreshProp = 1;
+  const lineMount = mountTree(() => h(ScorecardTodayLine, { projectId: 1, refresh: refreshProp }));
+  t.after(() => lineMount.unmount());
+  await flush();
+  assert.match(textContent(lineMount.getTree()), /9 Contacted/);
+
+  failScorecard = true;
+  refreshProp = 2;
+  lineMount.rerender();
+  await flush();
+  assert.match(textContent(lineMount.getTree()), /9 Contacted/);
+  lineMount.unmount();
+});
+
+test('Page-loading review 7: Calls preserves teammate options in Assigned-to select across selection and failed load', async (t) => {
+  installBrowserStubs(t);
+  let failCalls = false;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/calls?')) {
+      if (failCalls) {
+        return new Response(JSON.stringify({ error: 'Restarting.' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ rows: [], truncated: false, people: [{ id: 5, name: 'Alice Caller' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ items: [], leads: [] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const mounted = mountTree(() =>
+    h(
+      ViewAsContext.Provider,
+      { value: viewAsValue() },
+      h(Calls, { project: sampleProject, user: sampleUser, refresh: 1, notify: noop }),
+    ),
+  );
+  t.after(() => mounted.unmount());
+  await flush();
+
+  const getAssigneeOptions = () => {
+    const sel = findAll(mounted.getTree(), (n) => n.tag === 'select')[0];
+    return findAll(sel.children, (n) => n.tag === 'option').map((o) => String(o.props.value));
+  };
+  assert.deepEqual(getAssigneeOptions(), ['me', 'all', '5']);
+
+  failCalls = true;
+  const sel = findAll(mounted.getTree(), (n) => n.tag === 'select')[0];
+  (sel.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '5' } });
+  await flush();
+
+  assert.deepEqual(getAssigneeOptions(), ['me', 'all', '5']);
+  assert.equal(findAll(mounted.getTree(), (n) => n.tag === 'select')[0].props.value, '5');
+  assert.match(textContent(mounted.getTree()), /Alice Caller/);
+  mounted.unmount();
+});
+
+test('Page-loading review 8: ResearchLog and IncomingReplies hide older-page buttons when a filter or company switch fails and offer Try again', async (t) => {
+  installBrowserStubs(t);
+  let failNext = false;
+  const thirtyReplies = Array.from({ length: 30 }, (_, i) => ({
+    id: i + 1,
+    lead_id: 7,
+    from_name: 'Buyer',
+    from_email: 'buyer@example.com',
+    subject: `Reply ${i + 1}`,
+    body: 'Hello',
+    received_at: '2026-12-10T10:00:00Z',
+  }));
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (failNext) {
+      return new Response(JSON.stringify({ error: 'Restarting.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/research-log')) {
+      return new Response(
+        JSON.stringify({
+          next_before: '2026-12-01T00:00:00Z',
+          entries: [
+            {
+              id: 'r1',
+              kind: 'research',
+              lead_id: 7,
+              lead_name: 'Alpha',
+              created_at: '2026-12-10T10:00:00Z',
+              created_by: 'Alex',
+              found: [],
+              erased: [],
+              tried: [],
+              notes: [],
+              searches: [],
+              pages_read: [],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.endsWith('/incoming')) {
+      return new Response(JSON.stringify(thirtyReplies), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  let base = '/projects/1/leads/7';
+  const mounted = mountTree(() =>
+    h(
+      ViewAsContext.Provider,
+      { value: viewAsValue() },
+      h(ResearchLog, { project: sampleProject, refresh: 1, activity: null }),
+      h(IncomingReplies, { base, onSent: noop }),
+    ),
+  );
+  t.after(() => mounted.unmount());
+  await flush();
+  assert.equal(
+    findAll(mounted.getTree(), (n) => n.tag === 'button' && textContent(n.children) === 'Show older entries').length,
+    1,
+  );
+  assert.equal(
+    findAll(mounted.getTree(), (n) => n.tag === 'button' && textContent(n.children) === 'Older replies').length,
+    1,
+  );
+
+  failNext = true;
+  base = '/projects/1/leads/8';
+  const reviewBtn = findAll(
+    mounted.getTree(),
+    (n) => n.tag === 'button' && textContent(n.children) === 'Reviews',
+  )[0];
+  (reviewBtn.props.onClick as () => void)();
+  mounted.rerender();
+  await flush();
+
+  assert.equal(
+    findAll(mounted.getTree(), (n) => n.tag === 'button' && textContent(n.children) === 'Show older entries').length,
+    0,
+  );
+  assert.equal(
+    findAll(mounted.getTree(), (n) => n.tag === 'button' && textContent(n.children) === 'Older replies').length,
+    0,
+  );
+  assert.match(textContent(mounted.getTree()), /Could not load research log\./);
+  const retryButtons = findAll(
+    mounted.getTree(),
+    (n) => n.tag === 'button' && textContent(n.children) === 'Try again',
+  );
+  assert.equal(retryButtons.length, 2);
+  mounted.unmount();
+});
+
+test('Page-loading review 9: CompanyDna and CheckCompany share one /dna/progress poller that continues after a restart and stops on unmount, and YourData keeps polling RUNNING exports', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+
+  let progressCalls = 0;
+  let exportCalls = 0;
+  let onChangedCalls = 0;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/dna')) {
+      return new Response(
+        JSON.stringify({
+          run: null,
+          missing: [],
+          source_counts: { pages: 0, website: 0, manual: 0 },
+          running_since: '2026-12-10T00:00:00Z',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.endsWith('/dna/progress')) {
+      progressCalls++;
+      if (progressCalls === 1) {
+        return new Response(JSON.stringify({ error: 'Temporary failure.' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (progressCalls === 2) {
+        return new Response(
+          JSON.stringify({
+            progress: {
+              id: 'chk-1',
+              qualify: true,
+              step: 'reading',
+              step_ms: 500,
+              waiting: false,
+              pages: { read: 2, total: 5 },
+              usual_ms: 4000,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ progress: null }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.endsWith('/workspace/exports')) {
+      exportCalls++;
+      if (exportCalls === 1) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 1,
+              status: 'RUNNING',
+              created_at: '2026-12-10T00:00:00Z',
+              ready_at: null,
+              expires_at: null,
+              bytes: null,
+              sha256: null,
+              error: null,
+              downloaded_at: null,
+            },
+          ]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (exportCalls === 2) {
+        return new Response(JSON.stringify({ error: 'Temporary failure.' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify([
+          {
+            id: 1,
+            status: 'READY',
+            created_at: '2026-12-10T00:00:00Z',
+            ready_at: '2026-12-10T00:01:00Z',
+            expires_at: '2026-12-17T00:00:00Z',
+            bytes: 2048,
+            sha256: 'abc',
+            error: null,
+            downloaded_at: null,
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  const lockedLead = { ...sampleLead, stage: 'ASSIGNED', latest_run_id: null } as unknown as Lead;
+  const mounted = mountTree(() =>
+    h(
+      ViewAsContext.Provider,
+      { value: viewAsValue() },
+      h(CompanyDna, {
+        base: '/projects/1/leads/7',
+        lead: lockedLead,
+        user: sampleUser,
+        refreshKey: 1,
+      }),
+      h(CheckCompany, {
+        projectId: 1,
+        base: '/projects/1/leads/7',
+        lead: lockedLead,
+        user: sampleUser,
+        ready: true,
+        onTraining: noop,
+        onChanged: () => {
+          onChangedCalls++;
+        },
+        onQualified: noop,
+        notify: noop,
+      }),
+      h(YourData, { notify: noop, readOnly: false }),
+    ),
+  );
+  t.after(() => mounted.unmount());
+  await flush();
+
+  // Only ONE shared /dna/progress request fired even though both CompanyDna and CheckCompany are mounted
+  assert.equal(progressCalls, 1);
+  assert.equal(exportCalls, 1);
+
+  // At t=3s: shared /dna/progress poller retries after initial 500 and discovers running check (still 1 call per tick);
+  // YourData hits 500 on poll #2
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.equal(progressCalls, 2);
+  assert.equal(exportCalls, 2);
+
+  // At t=6s: shared /dna/progress sees check finish and fires onChanged; YourData recovers to READY
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.equal(progressCalls, 3);
+  assert.equal(onChangedCalls, 1);
+  assert.equal(exportCalls, 3);
+  assert.doesNotMatch(textContent(mounted.getTree()), /Preparing…/);
+
+  // Unmount stops all pollers cleanly
+  mounted.unmount();
+  t.mock.timers.tick(30_000);
+  await flush();
+  assert.equal(progressCalls, 3);
+  assert.equal(exportCalls, 3);
+  t.mock.timers.reset();
+});
+
+test('Page-loading review 10: EmailReports, CompanyDna, CheckOutcomes, Training and DnaQuestionsSettings keep toolbars visible, show ListLoadError with Try again, and keep rows on failed refresh', async (t) => {
+  installBrowserStubs(t);
+  let failAll = true;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (failAll) {
+      return new Response(JSON.stringify({ error: 'Database unavailable.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/email-performance')) {
+      return new Response(
+        JSON.stringify({
+          opens_note: 'Approx. open tracking note.',
+          min_sample: 5,
+          overall: {
+            sent: 12,
+            human_replies: 3,
+            reply_rate: 0.25,
+            positive_replies: 2,
+            positive_rate: 0.16,
+            calls_booked: 1,
+            handoffs: 1,
+            bounces: 0,
+            bounce_rate: 0,
+            unsubscribes: 0,
+            unsubscribe_rate: 0,
+            clicks: 0,
+            tracked_clicks: 0,
+            click_rate: null,
+            opens: 0,
+            tracked_opens: 0,
+            open_rate: null,
+          },
+          by_template_revision: [],
+          by_sequence_step: [],
+          best_send_times: [],
+          top_send_times: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.endsWith('/dna')) {
+      return new Response(
+        JSON.stringify({ run: null, missing: [], source_counts: { pages: 0, website: 0, manual: 0 } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.includes('/check-outcomes')) {
+      return new Response(
+        JSON.stringify({
+          summary: {
+            checked: 0,
+            too_new: 0,
+            too_few_to_tell: false,
+            qualified_by_person: { count: 0, rate: null },
+            positive_reply: { count: 0, rate: null },
+            won: { count: 0, rate: null },
+            revenue_won: [],
+          },
+          by_score_band: [],
+          by_training_version: [],
+          by_service: [],
+          by_source: [],
+          by_month: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url === '/api/projects/1') {
+      return new Response(JSON.stringify({ sources: [], versions: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.endsWith('/training/uploads') || url.endsWith('/training/duplicates') || url.endsWith('/training/analyses')) {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.endsWith('/training/graph')) {
+      return new Response(JSON.stringify({ nodes: [], links: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/training/versions/')) {
+      return new Response(JSON.stringify({ snapshot: { sources: [], rubric: sampleProject.rubric } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/dna-questions')) {
+      return new Response(JSON.stringify({ questions: [], limit: 12 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  // Initial load failure shows toolbar + ListLoadError + Try again across EmailReports, CheckOutcomes, Training, DnaQuestionsSettings
+  const initialMount = mountTree(
+    () =>
+      h(
+        ViewAsContext.Provider,
+        { value: viewAsValue() },
+        h(EmailReports, { projectId: 1 }),
+        h(CheckOutcomes, { projectId: 1 }),
+        h(Training, { project: sampleProject, user: sampleUser, onChange: noop, onEditProject: noop, notify: noop }),
+        h(DnaQuestionsSettings, { projects: [sampleProject], notify: noop }),
+      ),
+    { stopAt: (fn) => fn.name === 'SuggestedRules' || fn.name === 'QualificationJob' },
+  );
+  t.after(() => initialMount.unmount());
+  await flush();
+
+  const initialTxt = textContent(initialMount.getTree());
+  assert.match(initialTxt, /Refresh/);
+  assert.match(initialTxt, /Could not load email performance\./);
+  assert.match(initialTxt, /Could not load check outcomes\./);
+  assert.match(initialTxt, /Could not load training\./);
+  assert.match(initialTxt, /Could not load DNA questions\./);
+  assert.doesNotMatch(initialTxt, /Add a question/);
+  assert.equal(
+    findAll(initialMount.getTree(), (n) => n.tag === 'button' && textContent(n.children) === 'Try again').length,
+    4,
+  );
+  initialMount.unmount();
+
+  // Loaded EmailReports and CompanyDna keep existing content AND display ListLoadError when a refresh fails
+  failAll = false;
+  let dnaRefresh = 1;
+  const refreshMount = mountTree(() =>
+    h(
+      ViewAsContext.Provider,
+      { value: viewAsValue() },
+      h(EmailReports, { projectId: 1 }),
+      h(CompanyDna, { base: '/projects/1/leads/7', lead: sampleLead, user: sampleUser, refreshKey: dnaRefresh }),
+    ),
+  );
+  t.after(() => refreshMount.unmount());
+  await flush();
+  assert.match(textContent(refreshMount.getTree()), /All emails/);
+  assert.match(textContent(refreshMount.getTree()), /Company DNA/);
+
+  failAll = true;
+  const erRefreshBtn = findAll(
+    refreshMount.getTree(),
+    (n) => n.tag === 'button' && /Refresh/.test(textContent(n.children)),
+  )[0];
+  (erRefreshBtn.props.onClick as () => void)();
+  dnaRefresh = 2;
+  refreshMount.rerender();
+  await flush();
+
+  const afterFailedRefresh = textContent(refreshMount.getTree());
+  assert.match(afterFailedRefresh, /All emails/, 'EmailReports keeps loaded rows on failed refresh');
+  assert.match(afterFailedRefresh, /Could not load email performance\./);
+  assert.match(afterFailedRefresh, /Company DNA/, 'CompanyDna keeps loaded view on failed refresh');
+  assert.match(afterFailedRefresh, /Could not load company DNA\./);
+  refreshMount.unmount();
+});
+
+test('Page-loading review 11: DailyShare, Inbox, IntakePanel, IntroVideos and Training clear old notices and cross-project sub-states on project, company, tab or filter changes', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+
+  let failRequests = false;
+  let holdPending = false;
+  const pendingResolvers: Array<() => void> = [];
+  const releasePending = () => {
+    while (pendingResolvers.length) pendingResolvers.pop()!();
+  };
+  t.after(releasePending);
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (holdPending) {
+      await new Promise<void>((resolve) => {
+        pendingResolvers.push(resolve);
+      });
+    }
+    if (failRequests) {
+      return new Response(JSON.stringify({ error: 'Database unavailable.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/daily-share')) {
+      return new Response(
+        JSON.stringify({
+          settings: {
+            enabled: true,
+            daily_limit: 20,
+            country: '',
+            account_ids: [],
+            percentages: [],
+            filter: null,
+          },
+          people: [],
+          ready: { qualified: 0, review: 0 },
+          today: [],
+          total: 0,
+          next: 'tomorrow',
+          time_zone: 'UTC',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.includes('/inbox?')) {
+      return new Response(
+        JSON.stringify({
+          counts: { waiting: 1, interested: 0, all: 1 },
+          target: { minutes: 120 },
+          total: 1,
+          page: 1,
+          pages: 1,
+          items: [
+            {
+              id: 1,
+              lead_id: 7,
+              company: 'Alpha Co',
+              from_name: 'Eva',
+              from_email: 'eva@a.com',
+              subject: 'Hi',
+              snippet: 'Hi',
+              received_at: '2026-12-10T00:00:00Z',
+              wait_label: '5m',
+              late: false,
+              reply_category: null,
+              ooo_return_date: null,
+              handed_off: false,
+              assigned_to: 1,
+              owner_name: 'Test Manager',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.endsWith('/incoming') || url.endsWith('/intake')) {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.endsWith('/intro-videos')) {
+      return new Response(JSON.stringify({ eligible: true, services: [], videos: [], words: 80 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url === '/api/projects/1') {
+      return new Response(JSON.stringify({ sources: [], versions: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url === '/api/projects/1/training/analyses') {
+      return new Response(
+        JSON.stringify([
+          {
+            id: 91,
+            rubric: sampleProject.rubric,
+            revision: 1,
+            created_at: '2026-12-10T00:00:00Z',
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.endsWith('/training/uploads') || url.endsWith('/training/duplicates') || url.endsWith('/training/analyses')) {
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.endsWith('/training/graph')) {
+      return new Response(JSON.stringify({ nodes: [], links: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.includes('/training/versions/')) {
+      return new Response(JSON.stringify({ snapshot: { sources: [], rubric: sampleProject.rubric } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+
+  // 1. DailyShare: Project 1 (ok) -> Project 2 (fail) -> Project 1 clears Project 2's error
+  let dsProject = 1;
+  const dsMount = mountTree(
+    () =>
+      h(
+        ViewAsContext.Provider,
+        { value: viewAsValue() },
+        h(DailyShare, { projectId: dsProject, readOnly: false }),
+      ),
+    { stopAt: (fn) => fn.name === 'CompanyFilterBuilder' },
+  );
+  t.after(() => dsMount.unmount());
+  await flush();
+  assert.doesNotMatch(textContent(dsMount.getTree()), /Could not load daily share/i);
+
+  failRequests = true;
+  dsProject = 2;
+  dsMount.rerender();
+  await flush();
+  assert.match(textContent(dsMount.getTree()), /Could not load daily share/i);
+
+  failRequests = false;
+  dsProject = 1;
+  dsMount.rerender();
+  assert.doesNotMatch(
+    textContent(dsMount.getTree()),
+    /Could not load daily share/i,
+    'Project 2 error cleared immediately on return to Project 1',
+  );
+  await flush();
+  dsMount.unmount();
+
+  // 2. Inbox: Waiting (ok) -> Interested (fail) -> Waiting (pending refresh) clears Interested's error immediately
+  const inbMount = mountTree(() =>
+    h(
+      ViewAsContext.Provider,
+      { value: viewAsValue() },
+      h(Inbox, { project: sampleProject, user: sampleUser, notify: noop, onChange: noop }),
+    ),
+  );
+  t.after(() => inbMount.unmount());
+  await flush();
+  assert.match(textContent(inbMount.getTree()), /Alpha Co/);
+
+  failRequests = true;
+  const intTab = findAll(
+    inbMount.getTree(),
+    (n) => n.tag === 'button' && /^Interested\b/.test(textContent(n.children)),
+  )[0];
+  (intTab.props.onClick as () => void)();
+  await flush();
+  assert.match(textContent(inbMount.getTree()), /Could not load replies/i);
+
+  failRequests = false;
+  holdPending = true;
+  const waitTab = findAll(
+    inbMount.getTree(),
+    (n) => n.tag === 'button' && /^Waiting\b/.test(textContent(n.children)),
+  )[0];
+  (waitTab.props.onClick as () => void)();
+  assert.match(textContent(inbMount.getTree()), /Alpha Co/);
+  assert.doesNotMatch(textContent(inbMount.getTree()), /Could not load replies/i);
+  holdPending = false;
+  releasePending();
+  await flush();
+  inbMount.unmount();
+
+  // 3. IntakePanel & IntroVideos: Company 7 fails -> switching to Company 8 (pending) clears Company 7's error
+  failRequests = true;
+  let companyBase = '/projects/1/leads/7';
+  const companyMount = mountTree(() =>
+    h(
+      ViewAsContext.Provider,
+      { value: viewAsValue() },
+      h(IntakePanel, { base: companyBase, lead: sampleLead, user: sampleUser }),
+      h(IntroVideos, {
+        base: companyBase,
+        projectId: 1,
+        leadId: 7,
+        refresh: 1,
+        notify: noop,
+        onUse: async () => {},
+      }),
+    ),
+  );
+  t.after(() => companyMount.unmount());
+  await flush();
+  assert.match(textContent(companyMount.getTree()), /Could not load intake history\./);
+  assert.match(textContent(companyMount.getTree()), /Could not load intro videos\./);
+
+  failRequests = false;
+  holdPending = true;
+  companyBase = '/projects/1/leads/8';
+  companyMount.rerender();
+  assert.doesNotMatch(textContent(companyMount.getTree()), /Could not load intake history\./);
+  assert.doesNotMatch(textContent(companyMount.getTree()), /Could not load intro videos\./);
+  holdPending = false;
+  releasePending();
+  await flush();
+  companyMount.unmount();
+
+  // 4. Training: Project 1 loads analyses -> switching to Project 2 hides Project 1 analyses and clears Project 2 error on return
+  let trainProject = sampleProject;
+  const trainMount = mountTree(
+    () =>
+      h(
+        ViewAsContext.Provider,
+        { value: viewAsValue() },
+        h(Training, {
+          project: trainProject,
+          user: sampleUser,
+          onChange: noop,
+          onEditProject: noop,
+          notify: noop,
+        }),
+      ),
+    { stopAt: (fn) => fn.name === 'SuggestedRules' || fn.name === 'QualificationJob' },
+  );
+  t.after(() => trainMount.unmount());
+  await flush();
+  assert.match(textContent(trainMount.getTree()), /Previous training analyses\s*\(\s*1\s*\)/);
+
+  failRequests = true;
+  trainProject = { ...sampleProject, id: 2, name: 'Second Project' } as unknown as Project;
+  trainMount.rerender();
+  await flush();
+  assert.doesNotMatch(
+    textContent(trainMount.getTree()),
+    /Previous training analyses/,
+    'Project 1 analyses must not leak into Project 2',
+  );
+  assert.match(textContent(trainMount.getTree()), /Could not load training\./);
+
+  failRequests = false;
+  holdPending = true;
+  trainProject = sampleProject;
+  trainMount.rerender();
+  assert.doesNotMatch(textContent(trainMount.getTree()), /Could not load training\./);
+  holdPending = false;
+  releasePending();
+  await flush();
+  trainMount.unmount();
+  t.mock.timers.reset();
 });

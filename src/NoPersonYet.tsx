@@ -6,7 +6,7 @@ import type { Lead } from '../shared/types';
 import { api } from './api';
 import { leadLink } from './navigation';
 import { AssignDialog } from './AssignDialog';
-import { ActionWithTip, Alert, CameToUsRowMeta, Spinner } from './ui';
+import { ActionWithTip, CameToUsRowMeta, ListLoadError, Spinner } from './ui';
 import './AssignDialog.css';
 
 interface NoPersonResponse {
@@ -109,7 +109,16 @@ export function NoPersonYet({
           </ActionWithTip>
         )}
       </div>
-      {error && <Alert>{error}</Alert>}
+      {error && (
+        <ListLoadError
+          what="companies"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setLocalRefresh((n) => n + 1);
+          }}
+        />
+      )}
       {!data && !error && <Spinner text="Loading…" />}
       {data && leads.length === 0 && (
         <p className="muted no-person-empty">Every company has a person.</p>

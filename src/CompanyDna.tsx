@@ -687,37 +687,49 @@ export function CompanyDna({
   }
 
   return (
-    <CompanyDnaView
-      data={data}
-      website={lead.website}
-      onEditWebsite={onEditWebsite}
-      onJumpCheck={onJumpCheck}
-      canRun={canRun}
-      running={running || Boolean(since)}
-      progress={
-        // A company check shows its own bar, so one is enough on the page.
-        check.progress &&
-        (check.progress.qualify ? (
-          <p className="muted">
-            This is part of the company check. The answers will be saved here.
-          </p>
-        ) : (
-          <CheckProgressBar progress={check.progress} />
-        ))
-      }
-      readOnly={readOnly}
-      readOnlyTip={readOnlyTip}
-      error={error}
-      onRun={() => void handleRun()}
-      onOpenSources={handleOpenSources}
-      drawerOpen={drawerOpen}
-      sources={sources}
-      sourcesLoading={sourcesLoading}
-      sourcesError={sourcesError}
-      onCloseSources={() => setDrawerOpen(false)}
-      base={base}
-      onRemoveLogo={() => void removeLogo()}
-      removingLogo={removingLogo}
-    />
+    <>
+      {loadError && (
+        <ListLoadError
+          what="company DNA"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
+      <CompanyDnaView
+        data={data}
+        website={lead.website}
+        onEditWebsite={onEditWebsite}
+        onJumpCheck={onJumpCheck}
+        canRun={canRun}
+        running={running || Boolean(since)}
+        progress={
+          // A company check shows its own bar, so one is enough on the page.
+          check.progress &&
+          (check.progress.qualify ? (
+            <p className="muted">
+              This is part of the company check. The answers will be saved here.
+            </p>
+          ) : (
+            <CheckProgressBar progress={check.progress} />
+          ))
+        }
+        readOnly={readOnly}
+        readOnlyTip={readOnlyTip}
+        error={error}
+        onRun={() => void handleRun()}
+        onOpenSources={handleOpenSources}
+        drawerOpen={drawerOpen}
+        sources={sources}
+        sourcesLoading={sourcesLoading}
+        sourcesError={sourcesError}
+        onCloseSources={() => setDrawerOpen(false)}
+        base={base}
+        onRemoveLogo={() => void removeLogo()}
+        removingLogo={removingLogo}
+      />
+    </>
   );
 }

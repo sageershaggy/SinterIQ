@@ -45,6 +45,7 @@ import {
   Empty,
   ExternalLink,
   GrowingTextarea,
+  ListLoadError,
   Modal,
   PageHeader,
   Spinner,
@@ -138,6 +139,8 @@ export default function Training({
     [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(''),
     [error, setError] = useState(''),
+    [loadError, setLoadError] = useState(''),
+    [retryKey, setRetryKey] = useState(0),
     [mode, setMode] = useState<'note' | 'website' | 'template' | null>(null);
   const [preview, setPreview] = useState<Source | null>(null),
     [remove, setRemove] = useState<Source | null>(null);
@@ -152,28 +155,53 @@ export default function Training({
     [impactError, setImpactError] = useState(''),
     [justPublished, setJustPublished] = useState<{ version: number; count: number } | null>(null),
     [requalifyScope, setRequalifyScope] = useState<QualificationJobScope | null>(null);
-  const [analyses, setAnalyses] = useState<
+  const [rawAnalyses, setAnalyses] = useState<
     Array<{ id: number; rubric: Rubric; revision: number; created_at: string }>
   >([]);
+  const analyses = loaded ? rawAnalyses : [];
   const fileRef = useRef<HTMLInputElement>(null);
   // What happened to each upload, how the published rules played out, and the published
   // version itself, for showing what a draft changes. None of these blocks the page.
-  const [uploads, setUploads] = useState<SourceUpload[]>([]),
+  const [rawUploads, setUploads] = useState<SourceUpload[]>([]),
+    [uploadsProject, setUploadsProject] = useState<number | null>(null),
     [uploadsKey, setUploadsKey] = useState(0),
-    [graph, setGraph] = useState<TrainingGraph | null>(null),
-    [published, setPublished] = useState<TrainingSnapshot | null>(null),
+    [rawGraph, setGraph] = useState<TrainingGraph | null>(null),
+    [graphProject, setGraphProject] = useState<number | null>(null),
+    [rawPublished, setPublished] = useState<TrainingSnapshot | null>(null),
+    [publishedScope, setPublishedScope] = useState(''),
     [trained, setTrained] = useState(false);
+  const uploads = uploadsProject === project.id ? rawUploads : [];
+  const graph = graphProject === project.id ? rawGraph : null;
+  const currentPublishedScope = `${project.id}:${project.active_version}`;
+  const published =
+    project.active_version && publishedScope === currentPublishedScope ? rawPublished : null;
   const graphRef = useRef<HTMLElement>(null);
   // Sources that repeat another, for the flag on each row and "Remove duplicates".
-  const [duplicates, setDuplicates] = useState<SourceDuplicate[]>([]);
+  const [rawDuplicates, setDuplicates] = useState<SourceDuplicate[]>([]);
+  const [duplicatesProject, setDuplicatesProject] = useState<number | null>(null);
+  const duplicates = duplicatesProject === project.id ? rawDuplicates : [];
+  const prevProjectId = useRef(project.id);
+  useEffect(() => {
+    if (prevProjectId.current !== project.id) {
+      prevProjectId.current = project.id;
+      readingBefore.current = 0;
+      setError('');
+      setLoadError('');
+    }
+  }, [project.id]);
   useEffect(() => {
     const controller = new AbortController();
     let retryTimer: number | undefined;
     api<SourceUpload[]>(base + '/training/uploads', { signal: controller.signal })
-      .then((data) => !controller.signal.aborted && setUploads(data))
+      .then((data) => {
+        if (!controller.signal.aborted) {
+          setUploads(data);
+          setUploadsProject(project.id);
+        }
+      })
       .catch((e) => {
         if (controller.signal.aborted) return;
-        setError(e.message);
+        setLoadError(e.message);
         if (readingBefore.current > 0) {
           retryTimer = window.setTimeout(() => setUploadsKey((n) => n + 1), 3000);
         }
@@ -182,16 +210,26 @@ export default function Training({
       controller.abort();
       window.clearTimeout(retryTimer);
     };
-  }, [project.id, project.revision, uploadsKey]);
+  }, [project.id, project.revision, uploadsKey, retryKey]);
   useEffect(() => {
     let cancelled = false;
     api<SourceDuplicate[]>(base + '/training/duplicates')
-      .then((data) => !cancelled && setDuplicates(data))
-      .catch(() => !cancelled && setDuplicates([]));
+      .then((data) => {
+        if (!cancelled) {
+          setDuplicates(data);
+          setDuplicatesProject(project.id);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDuplicates([]);
+          setDuplicatesProject(project.id);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [project.id, project.revision]);
+  }, [project.id, project.revision, retryKey]);
   // While a document is being read — here or in another tab — check again every few seconds,
   // and reload the library when a read has finished, so it shows up only once it really is read.
   const readingNow = uploads.filter((item) => item.status === 'READING').length;
@@ -205,25 +243,40 @@ export default function Training({
   }, [readingNow, uploads]);
   useEffect(() => {
     let cancelled = false;
+    const pubScope = `${project.id}:${project.active_version}`;
     api<TrainingGraph>(base + '/training/graph')
-      .then((data) => !cancelled && setGraph(data))
-      .catch((e) => !cancelled && setError(e.message));
+      .then((data) => {
+        if (!cancelled) {
+          setGraph(data);
+          setGraphProject(project.id);
+        }
+      })
+      .catch((e) => !cancelled && setLoadError(e.message));
     if (project.active_version)
       api<{ snapshot: TrainingSnapshot }>(base + '/training/versions/' + project.active_version)
-        .then((data) => !cancelled && setPublished(data.snapshot))
-        .catch((e) => !cancelled && setError(e.message));
-    else setPublished(null);
+        .then((data) => {
+          if (!cancelled) {
+            setPublished(data.snapshot);
+            setPublishedScope(pubScope);
+          }
+        })
+        .catch((e) => !cancelled && setLoadError(e.message));
+    else {
+      setPublished(null);
+      setPublishedScope('');
+    }
     return () => {
       cancelled = true;
     };
-  }, [project.id, project.active_version]);
+  }, [project.id, project.active_version, retryKey]);
   const publishedHashes = published ? new Set(published.sources.map((s) => s.sha256)) : null;
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError('');
     Promise.all([
       api<{ sources: Source[]; versions: Version[] }>(base),
-      api<typeof analyses>(base + '/training/analyses'),
+      api<typeof rawAnalyses>(base + '/training/analyses'),
     ])
       .then(([data, history]) => {
         if (!cancelled) {
@@ -236,7 +289,7 @@ export default function Training({
         }
       })
       .catch((e) => {
-        if (!cancelled) setError(e.message);
+        if (!cancelled) setLoadError(e.message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -244,7 +297,7 @@ export default function Training({
     return () => {
       cancelled = true;
     };
-  }, [project.id, project.revision, project.active_version]);
+  }, [project.id, project.revision, project.active_version, retryKey]);
   async function perform(label: string, action: () => Promise<void>) {
     setBusy(label);
     setError('');
@@ -455,6 +508,16 @@ export default function Training({
         }
       />
       {error && <Alert>{error}</Alert>}
+      {loadError && (
+        <ListLoadError
+          what="training"
+          error={loadError}
+          onRetry={() => {
+            setLoadError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
       {justPublished && isManager && ready && (
         <div className="inline-notice training-requalify-prompt" role="status">
           <CheckCircle2 size={18} />

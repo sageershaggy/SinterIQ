@@ -332,6 +332,7 @@ export function LeadHeader({
   onGiveToSales,
   compact = false,
   canExport = true,
+  loading = !lead,
   status,
   owner,
   brand,
@@ -363,6 +364,7 @@ export function LeadHeader({
   onGiveToSales?: () => void;
   compact?: boolean;
   canExport?: boolean;
+  loading?: boolean;
   status: Pick<ComponentProps<typeof LeadStatus>, 'base' | 'userRole' | 'onSaved'>;
   owner: ReactNode;
   brand: ReactNode;
@@ -408,7 +410,7 @@ export function LeadHeader({
         helpId="company"
         helpRole={status.userRole}
         object={'Company · ' + project.name}
-        title={lead?.name || 'Loading company…'}
+        title={lead?.name || (loading ? 'Loading company…' : 'Company')}
         meta={
           <>
             {lead && (

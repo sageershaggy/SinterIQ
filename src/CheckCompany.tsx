@@ -1,6 +1,6 @@
 import { needsAssignment } from '../shared/flow';
 import { TipButton } from './ui/InfoTip';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { GuidedDecision } from './GuidedDecision';
 import { Lock } from 'lucide-react';
 import { defaultQualifyThreshold } from '../shared/qualify';
@@ -9,7 +9,6 @@ import { type Lead, type Run, type User } from '../shared/types';
 import { api, json } from './api';
 import { AssignDialog } from './AssignDialog';
 import { CheckProgressBar, stoppedAt, useCheckProgress } from './CheckProgress';
-import type { CheckProgress } from '../shared/check-progress';
 import { NotFitDialog } from './NotFitDialog';
 import { ActionWithTip, Alert, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
@@ -41,38 +40,14 @@ export function CheckCompany({
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
   const [asked, setAsked] = useState(false);
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
   // A check goes on when its page is left or reloaded, so one that is already running is followed.
-  const [found, setFound] = useState(false);
-  const checking = asked || found;
-  const check = useCheckProgress(base, checking);
-  useEffect(() => {
-    let cancelled = false;
-    let timer: number | undefined;
-    let controller: AbortController | null = null;
-    const look = (following: boolean) => {
-      controller = new AbortController();
-      return api<{ progress: CheckProgress | null }>(base + '/dna/progress', {
-        signal: controller.signal,
-      })
-        .then(({ progress }) => {
-          if (cancelled) return;
-          const going = Boolean(progress?.qualify);
-          setFound(going);
-          if (going) timer = window.setTimeout(() => void look(true), 5000);
-          else if (following) onChanged();
-        })
-        // The server may be restarting. The next look will tell.
-        .catch(() => {
-          if (!cancelled && following) timer = window.setTimeout(() => void look(true), 5000);
-        });
-    };
-    void look(false);
-    return () => {
-      cancelled = true;
-      controller?.abort();
-      window.clearTimeout(timer);
-    };
-  }, [base]);
+  const check = useCheckProgress(base, asked, {
+    followQualify: !lead.archived_at,
+    onQualifyFinished: () => onChangedRef.current(),
+  });
+  const checking = asked || check.following;
   const [taking, setTaking] = useState(false);
   const [assignOpen, setAssignOpen] = useState(false);
   const [notFitOpen, setNotFitOpen] = useState(false);

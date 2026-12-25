@@ -71,9 +71,14 @@ export function IntroVideos(props: Props) {
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const activeReq = useRef<AbortController | null>(null);
+  const prevPath = useRef(path);
   const polling = view?.videos.some(inProgress) ?? false;
 
   useEffect(() => {
+    if (prevPath.current !== path) {
+      prevPath.current = path;
+      setError('');
+    }
     const controller = startRequest(activeReq);
     api<VideoList>(path, { signal: controller.signal })
       .then((result) => {

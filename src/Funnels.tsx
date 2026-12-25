@@ -280,6 +280,7 @@ export default function Funnels({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError('');
     api<{ funnels: Funnel[]; delivery_ready: boolean }>(base + (focusQuery ? '?' + focusQuery : ''))
       .then((result) => {
         if (!cancelled) {
@@ -2763,6 +2764,7 @@ function FunnelQueue({
   const rows = loaded ? rawRows : [];
   const total = loaded ? rawTotal : 0;
   const activeReq = useRef<AbortController | null>(null);
+  const prevQueueScope = useRef(queueScope);
   const [outcomeFor, setOutcomeFor] = useState<Enrollment | null>(null),
     [pauseFor, setPauseFor] = useState<Enrollment | null>(null),
     [pauseDate, setPauseDate] = useState(''),
@@ -2820,6 +2822,10 @@ function FunnelQueue({
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
+    if (prevQueueScope.current !== queueScope) {
+      prevQueueScope.current = queueScope;
+      setLoadError('');
+    }
     const controller = startRequest(activeReq);
     setLoading(true);
     api<{ enrollments: Enrollment[]; total: number }>(
@@ -2988,25 +2994,39 @@ function FunnelQueue({
       ) : (
         <p className="muted">No leads enrolled yet.</p>
       )}
-      {loaded && (
-      <div className="table-footer">
-        <span>{total} enrollments</span>
-        <button
-          className="button secondary small"
-          disabled={page === 1}
-          onClick={() => setPage((n) => n - 1)}
-        >
-          Previous
-        </button>
-        <span>Page {page}</span>
-        <button
-          className="button secondary small"
-          disabled={page * 50 >= total}
-          onClick={() => setPage((n) => n + 1)}
-        >
-          Next
-        </button>
-      </div>
+      {loaded ? (
+        <div className="table-footer">
+          <span>{total} enrollments</span>
+          <button
+            className="button secondary small"
+            disabled={page === 1}
+            onClick={() => setPage((n) => n - 1)}
+          >
+            Previous
+          </button>
+          <span>Page {page}</span>
+          <button
+            className="button secondary small"
+            disabled={page * 50 >= total}
+            onClick={() => setPage((n) => n + 1)}
+          >
+            Next
+          </button>
+        </div>
+      ) : (
+        page > 1 &&
+        loadError && (
+          <div className="table-footer">
+            <button
+              className="button secondary small"
+              disabled={loading}
+              onClick={() => setPage((n) => n - 1)}
+            >
+              Previous
+            </button>
+            <span>Page {page}</span>
+          </div>
+        )
       )}
       {pauseFor && (
         <Modal

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowDown, ArrowUp, Check, Play, Plus, Route, Search, Trash2, Edit3 } from 'lucide-react';
 import type {
   AssignRule,
@@ -18,7 +18,7 @@ import type { LeadFacetOptions } from '../shared/lead-filters';
 import type { Brand } from '../shared/brands';
 import type { Campaign, ImtLists } from '../shared/campaigns';
 import type { Assignee, Lead } from '../shared/types';
-import { api, json } from './api';
+import { api, cancelRequest, endRequest, json, startRequest } from './api';
 import { CompanyFilterBuilder } from './CompanyFilterBuilder';
 import { describeCompanyFilter, useLeadFacetOptions } from './companyFilterLabels';
 import { DailyShare } from './DailyShare';
@@ -173,20 +173,29 @@ export function AssignRules({
   const loaded = loadedProject === projectId;
   const rules = loaded ? rawRules : [];
   const [loadError, setLoadError] = useState('');
+  const activeReq = useRef<AbortController | null>(null);
 
   const loadAll = useCallback(async () => {
+    const controller = startRequest(activeReq);
     setLoading(true);
     setLoadError('');
     try {
       const [rulesRes, assigneesRes, campaignsRes, brandsRes, listsRes, leadsRes] =
         await Promise.all([
-          api<{ rules: AssignRule[] }>(`/projects/${projectId}/assignment-rules`),
-          api<Assignee[]>(`/projects/${projectId}/assignees`),
-          api<{ campaigns: Campaign[] }>(`/projects/${projectId}/campaigns`),
-          api<Brand[]>('/brands'),
-          api<ImtLists>('/settings/imt-lists'),
-          api<{ leads: Lead[] }>(`/projects/${projectId}/leads?page=1&page_size=50`),
+          api<{ rules: AssignRule[] }>(`/projects/${projectId}/assignment-rules`, {
+            signal: controller.signal,
+          }),
+          api<Assignee[]>(`/projects/${projectId}/assignees`, { signal: controller.signal }),
+          api<{ campaigns: Campaign[] }>(`/projects/${projectId}/campaigns`, {
+            signal: controller.signal,
+          }),
+          api<Brand[]>('/brands', { signal: controller.signal }),
+          api<ImtLists>('/settings/imt-lists', { signal: controller.signal }),
+          api<{ leads: Lead[] }>(`/projects/${projectId}/leads?page=1&page_size=50`, {
+            signal: controller.signal,
+          }),
         ]);
+      if (activeReq.current !== controller) return;
       setRules(rulesRes.rules);
       setAssignees(assigneesRes);
       setCampaigns(campaignsRes.campaigns);
@@ -195,14 +204,16 @@ export function AssignRules({
       setSampleLeads(leadsRes.leads.map((l) => ({ id: l.id, name: l.name })));
       setLoadedProject(projectId);
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
   }, [projectId]);
 
   useEffect(() => {
     void loadAll();
+    return () => cancelRequest(activeReq);
   }, [loadAll]);
 
   async function saveDraft(e: FormEvent) {

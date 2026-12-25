@@ -15,7 +15,7 @@ import type { ConversionAnalytics } from '../shared/analytics';
 import type { Project } from '../shared/types';
 import { api, date, label } from './api';
 import { leadLink } from './navigation';
-import { Alert, Badge, DataTable, Spinner } from './ui';
+import { Badge, DataTable, ListLoadError, Spinner } from './ui';
 import './ConversionDashboard.css';
 import './WorkspaceLists.css';
 
@@ -41,10 +41,12 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
   const data = loadedProject === project.id ? rawData : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setError('');
     api<ConversionAnalytics>('/projects/' + project.id + '/analytics/conversion')
       .then((res) => {
         if (!cancelled) {
@@ -62,7 +64,7 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
     return () => {
       cancelled = true;
     };
-  }, [project.id, refresh]);
+  }, [project.id, refresh, retryKey]);
 
   if (loading && !data) {
     return (
@@ -75,7 +77,14 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
   if (error && !data) {
     return (
       <section className="panel conv-section" aria-label="Conversion analytics">
-        <Alert>{error}</Alert>
+        <ListLoadError
+          what="conversion analytics"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
       </section>
     );
   }
@@ -101,7 +110,16 @@ export function ConversionDashboard({ project, refresh }: { project: Project; re
 
   return (
     <div className="conv-dashboard">
-      {error && <Alert>{error}</Alert>}
+      {error && (
+        <ListLoadError
+          what="conversion analytics"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
 
       {/* 1. Horizontal Conversion Funnel Strip */}
       <section className="panel conv-section" aria-label="Conversion funnel">

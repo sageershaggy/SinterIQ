@@ -99,6 +99,7 @@ export default function Inbox({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError('');
     api<InboxResponse>(`/projects/${project.id}/inbox?filter=${filter}&page=${page}${focusQuery ? '&' + focusQuery : ''}`)
       .then((result) => {
         if (cancelled) return;
@@ -328,6 +329,7 @@ export default function Inbox({
           setFilter(key as InboxFilter);
           setPage(1);
           setSelectedId(null);
+          setLoadError('');
         }}
         tabs={TABS.map(([id, label]) => ({
           id,

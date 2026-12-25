@@ -134,6 +134,7 @@ export function TodayWhatChanged({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setError('');
     api<{ changes: ProjectChangeItem[] }>(todayChangesPath(projectId, kind))
       .then((res) => {
         if (!cancelled) {

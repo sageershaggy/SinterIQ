@@ -77,8 +77,14 @@ export default function ApprovedAnswers({
         }),
       });
       setRows((items) =>
-        row ? items.map((r) => (r.id === row.id ? result : r)) : [result, ...items],
+        loadedPath !== path
+          ? [result]
+          : row
+            ? items.map((r) => (r.id === row.id ? result : r))
+            : [result, ...items],
       );
+      setLoadedPath(path);
+      setLoadError('');
       setEdit(null);
       setStatus('');
       setSearch('');

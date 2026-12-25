@@ -1,5 +1,5 @@
 import { TipButton } from './ui/InfoTip';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeftRight, Check, Clock, GitMerge, XCircle } from 'lucide-react';
 import type {
   DuplicateLeadSummary,
@@ -10,7 +10,7 @@ import type {
   MergeableField,
 } from '../shared/duplicates';
 import type { Role } from '../shared/roles';
-import { api, date, json } from './api';
+import { api, cancelRequest, date, endRequest, json, startRequest } from './api';
 import { ActionWithTip, Alert, DataTable, ListLoadError, PageHeader, Spinner } from './ui';
 import './Duplicates.css';
 import './WorkspaceLists.css';
@@ -54,24 +54,32 @@ export function Duplicates({
   const [previewLoading, setPreviewLoading] = useState(false);
   const [choices, setChoices] = useState<Partial<Record<MergeableField, 'keep' | 'drop'>>>({});
   const [merging, setMerging] = useState(false);
+  const activeReq = useRef<AbortController | null>(null);
 
   const loadPairs = useCallback(async () => {
+    const controller = startRequest(activeReq);
+    const scope = `${projectId}:${includeLater ? '1' : '0'}`;
     setLoading(true);
     setLoadError('');
     try {
       const qs = includeLater ? '?include_later=1' : '';
-      const res = await api<DuplicatesResponse>(`/projects/${projectId}/duplicates${qs}`);
+      const res = await api<DuplicatesResponse>(`/projects/${projectId}/duplicates${qs}`, {
+        signal: controller.signal,
+      });
+      if (activeReq.current !== controller) return;
       setData(res);
-      setLoadedScope(`${projectId}:${includeLater ? '1' : '0'}`);
+      setLoadedScope(scope);
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
   }, [projectId, includeLater]);
 
   useEffect(() => {
     void loadPairs();
+    return () => cancelRequest(activeReq);
   }, [loadPairs]);
 
   async function decide(pair: DuplicatePair, decision: 'DIFFERENT' | 'LATER') {
@@ -333,7 +341,7 @@ export function Duplicates({
           error={loadError}
           onRetry={() => void loadPairs()}
         />
-      ) : data.pairs.length === 0 ? (
+      ) : !loaded ? null : data.pairs.length === 0 ? (
         <div className="dup-panel dup-empty">
           <p>No possible duplicates found in this project.</p>
         </div>

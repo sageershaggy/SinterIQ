@@ -1,9 +1,9 @@
 import { TipButton } from './ui/InfoTip';
 import { ActionWithTip, Alert, Badge, DataTable, EmptyState, ListLoadError, PageHeader, PageHelp, Spinner, Tabs } from './ui';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, AlertTriangle, Inbox, RotateCcw } from 'lucide-react';
 import { pageHelp } from '../shared/page-help';
-import { api } from './api';
+import { api, cancelRequest, endRequest, startRequest } from './api';
 import {
   inquiryGroupKeys,
   inquiryGroupLabels,
@@ -39,23 +39,30 @@ export function InquiriesInbox({
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const activeReq = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    const controller = startRequest(activeReq);
     setLoading(true);
     setLoadError('');
     try {
-      const res = await api<InquiriesInboxResponse>(`/projects/${projectId}/inquiries`);
+      const res = await api<InquiriesInboxResponse>(`/projects/${projectId}/inquiries`, {
+        signal: controller.signal,
+      });
+      if (activeReq.current !== controller) return;
       setData(res);
       setLoadedProject(projectId);
     } catch (err) {
-      setLoadError((err as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setLoadError((err as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
   }, [projectId]);
 
   useEffect(() => {
     void load();
+    return () => cancelRequest(activeReq);
   }, [load]);
 
   async function runEscalationCheck() {

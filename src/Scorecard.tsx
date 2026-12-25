@@ -11,7 +11,7 @@ import {
 } from '../shared/scorecard';
 import type { Role } from '../shared/roles';
 import { api, json } from './api';
-import { ActionWithTip, Alert, FormField, Spinner } from './ui';
+import { ActionWithTip, Alert, FormField, ListLoadError, Spinner } from './ui';
 import {
   RevenueDealsDrawerView,
   ScorecardStrip,
@@ -50,10 +50,12 @@ export function ProjectScorecard({
   const [open, setOpen] = useState(initialOpen);
   const [by, setBy] = useState<ScorecardBy>('none');
   const [rawData, setData] = useState<ScorecardResponse | null>(null);
-  const [loadedProject, setLoadedProject] = useState<number | null>(null);
-  const data = loadedProject === projectId ? rawData : null;
+  const [loadedScope, setLoadedScope] = useState('');
+  const scope = `${projectId}:${by}`;
+  const data = loadedScope === scope ? rawData : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const [drawerReq, setDrawerReq] = useState<RevenueDrawerRequest | null>(null);
   const [drawerData, setDrawerData] = useState<RevenueDealsResponse | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
@@ -75,11 +77,12 @@ export function ProjectScorecard({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setError('');
     api<ScorecardResponse>(scorecardQueryUrl(projectId, by, 6))
       .then((res) => {
         if (!cancelled) {
           setData(res);
-          setLoadedProject(projectId);
+          setLoadedScope(scope);
           setError('');
         }
       })
@@ -92,7 +95,7 @@ export function ProjectScorecard({
     return () => {
       cancelled = true;
     };
-  }, [projectId, by, refresh]);
+  }, [projectId, by, refresh, retryKey, scope]);
 
   useEffect(() => {
     if (!drawerReq) return;
@@ -124,7 +127,16 @@ export function ProjectScorecard({
 
   return (
     <div className="scorecard-wrap">
-      {error && <Alert>{error}</Alert>}
+      {error && (
+        <ListLoadError
+          what="scorecard"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
       {compact ? (
         <div className="crm-line scorecard-summary">
           <span>
@@ -240,9 +252,7 @@ export function ScorecardTodayLine({
           setLoadedProject(projectId);
         }
       })
-      .catch(() => {
-        if (!cancelled) setWeek(null);
-      });
+      .catch(() => {});
     return () => {
       cancelled = true;
     };

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Check, Code2, Copy, Edit3, Globe, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { campaignStatusLabels, type Campaign, type CampaignStatus } from '../shared/campaigns';
 import type { WebsiteForm, WebsiteFormSnippet } from '../shared/website-forms';
-import { api, date, json } from './api';
+import { api, cancelRequest, date, endRequest, json, startRequest } from './api';
 import { ActionWithTip, Alert, DataTable, ListLoadError, Menu, MenuItem, PageHeader, Spinner } from './ui';
 import './WebsiteForms.css';
 import './WorkspaceLists.css';
@@ -56,27 +56,36 @@ export function WebsiteForms({
   const [snippet, setSnippet] = useState<WebsiteFormSnippet | null>(null);
   const [snippetLoading, setSnippetLoading] = useState(false);
   const [copied, setCopied] = useState<'url' | 'html' | null>(null);
+  const activeReq = useRef<AbortController | null>(null);
 
   const loadAll = useCallback(async () => {
+    const controller = startRequest(activeReq);
     setLoading(true);
     setLoadError('');
     try {
       const [formsRes, campRes] = await Promise.all([
-        api<{ forms: WebsiteForm[] }>(`/projects/${projectId}/website-forms`),
-        api<{ campaigns: Campaign[] }>(`/projects/${projectId}/campaigns`),
+        api<{ forms: WebsiteForm[] }>(`/projects/${projectId}/website-forms`, {
+          signal: controller.signal,
+        }),
+        api<{ campaigns: Campaign[] }>(`/projects/${projectId}/campaigns`, {
+          signal: controller.signal,
+        }),
       ]);
+      if (activeReq.current !== controller) return;
       setForms(formsRes.forms);
       setCampaigns(campRes.campaigns);
       setLoadedProject(projectId);
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
   }, [projectId]);
 
   useEffect(() => {
     void loadAll();
+    return () => cancelRequest(activeReq);
   }, [loadAll]);
 
   async function saveForm(e: FormEvent) {

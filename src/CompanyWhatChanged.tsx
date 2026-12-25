@@ -487,6 +487,7 @@ export function CompanyWhatChanged({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError('');
     api<LeadDnaChangesResponse>(base + '/dna/changes')
       .then((res) => {
         if (!cancelled) {

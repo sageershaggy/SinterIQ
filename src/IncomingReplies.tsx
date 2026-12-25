@@ -2,7 +2,7 @@ import { TipButton } from './ui/InfoTip';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import { useViewAs } from './ViewAs';
 import { VoiceWarnings } from './VoiceWarnings';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import { api, json } from './api';
@@ -224,10 +224,16 @@ export function IncomingReplies({
   const [analyzingId, setAnalyzingId] = useState<number | null>(null);
   const loaded = loadedBase === base;
   const messages = loaded ? rawMessages : [];
+  const prevBase = useRef(base);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError('');
+    if (prevBase.current !== base) {
+      prevBase.current = base;
+      setError('');
+    }
     api<IncomingMessage[]>(base + '/incoming')
       .then((items) => {
         if (!cancelled) {
@@ -372,23 +378,27 @@ export function IncomingReplies({
           {!readOnly && <ReplyForm base={base} message={message} onSent={onSent} />}
         </details>
       ))}
-      {more && (
+      {loaded && more && messages.length > 0 && (
         <button
           className="button secondary"
           disabled={loading}
           onClick={async () => {
+            const lastId = messages.at(-1)?.id;
+            if (lastId === undefined) return;
+            const reqBase = base;
             setLoading(true);
             setError('');
             try {
               const items = await api<IncomingMessage[]>(
-                base + '/incoming?before=' + messages.at(-1)!.id,
+                reqBase + '/incoming?before=' + lastId,
               );
+              if (prevBase.current !== reqBase) return;
               setMessages((current) => [...current, ...items]);
               setMore(items.length === 30);
             } catch (e) {
-              setError((e as Error).message);
+              if (prevBase.current === reqBase) setError((e as Error).message);
             } finally {
-              setLoading(false);
+              if (prevBase.current === reqBase) setLoading(false);
             }
           }}
         >

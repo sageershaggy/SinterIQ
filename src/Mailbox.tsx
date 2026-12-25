@@ -97,9 +97,14 @@ export default function Mailbox({
   const [messagesLoadError, setMessagesLoadError] = useState('');
   const [error, setError] = useState('');
   const activeReq = useRef<AbortController | null>(null);
+  const prevMailboxesProject = useRef(project.id);
 
   useEffect(() => {
     let cancelled = false;
+    if (prevMailboxesProject.current !== project.id) {
+      prevMailboxesProject.current = project.id;
+      setMailboxesLoadError('');
+    }
     setMailboxesLoading(true);
     Promise.all([
       api<{ items: MailboxPublic[] }>(`/projects/${project.id}/mailboxes`),
@@ -126,8 +131,13 @@ export default function Mailbox({
   const mailScope = `${base}|${folder}|${page}|${query}|${filterMailboxId ?? ''}|${showEarlier ? '1' : '0'}`;
   const sameMailScope = loadedMailScope === mailScope;
   const data = sameMailScope ? rawData : null;
+  const prevMailScope = useRef(mailScope);
 
   useEffect(() => {
+    if (prevMailScope.current !== mailScope) {
+      prevMailScope.current = mailScope;
+      setMessagesLoadError('');
+    }
     const controller = startRequest(activeReq);
     setLoading(true);
     const timer = setTimeout(() => {
@@ -627,11 +637,13 @@ export default function Mailbox({
                   aria-pressed={folder === item.id}
                   className={folder === item.id ? 'active' : ''}
                   onClick={() => {
+                    const sameOpen = folder === item.id && page === 1 && !showEarlier;
                     setFolder(item.id);
                     setPage(1);
                     setShowEarlier(false);
                     setSelected(null);
-                    setData(null);
+                    setMessagesLoadError('');
+                    if (sameOpen) setRefresh((n) => n + 1);
                   }}
                 >
                   <item.icon size={17} />
@@ -795,7 +807,7 @@ export default function Mailbox({
                         : `Emails and sequences for companies in ${project.name} will appear here.`}
                     </Empty>
                   )}
-                  {data && (
+                  {(data || (page > 1 && messagesLoadError)) && (
                     <div className="mail-pagination">
                       <button
                         className="button secondary small"
@@ -808,16 +820,18 @@ export default function Mailbox({
                         Previous
                       </button>
                       <span>Page {page}</span>
-                      <button
-                        className="button secondary small"
-                        disabled={!data || page * 30 >= data.total || loading}
-                        onClick={() => {
-                          setPage((n) => n + 1);
-                          setSelected(null);
-                        }}
-                      >
-                        Next
-                      </button>
+                      {data && (
+                        <button
+                          className="button secondary small"
+                          disabled={page * 30 >= data.total || loading}
+                          onClick={() => {
+                            setPage((n) => n + 1);
+                            setSelected(null);
+                          }}
+                        >
+                          Next
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>

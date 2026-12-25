@@ -5,7 +5,7 @@ import { fitVerdict, type Decision, type Lead, type Run, type User } from '../sh
 import { notFitReasons, type NotFitReason } from '../shared/qualify';
 import type { Stage } from '../shared/stages';
 import { api, json, label } from './api';
-import { ActionWithTip, Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, ListLoadError, Spinner } from './ui';
 import './GuidedDecision.css';
 
 function saveDecision(
@@ -380,10 +380,12 @@ export function DecisionInsights({ projectId, refresh }: { projectId: number; re
   const [rawRows, setRows] = useState<Comparison[]>([]);
   const [loadedProject, setLoadedProject] = useState<number | null>(null);
   const [error, setError] = useState('');
+  const [retryKey, setRetryKey] = useState(0);
   const loaded = loadedProject === projectId;
   const rows = loaded ? rawRows : [];
   useEffect(() => {
     let active = true;
+    setError('');
     api<Comparison[]>('/projects/' + projectId + '/decision-insights')
       .then((data) => {
         if (active) {
@@ -398,7 +400,7 @@ export function DecisionInsights({ projectId, refresh }: { projectId: number; re
     return () => {
       active = false;
     };
-  }, [projectId, refresh]);
+  }, [projectId, refresh, retryKey]);
   const total = rows.reduce((n, x) => n + x.total, 0);
   const overrides = rows.reduce((n, x) => n + (x.recommendation === x.choice ? 0 : x.total), 0);
   return (
@@ -408,11 +410,19 @@ export function DecisionInsights({ projectId, refresh }: { projectId: number; re
           ? `AI agreement · ${total - overrides} of ${total} reviewed checks`
           : 'AI agreement'}
       </summary>
-      {error ? (
-        <Alert>{error}</Alert>
-      ) : !loaded ? (
+      {error && (
+        <ListLoadError
+          what="AI agreement"
+          error={error}
+          onRetry={() => {
+            setError('');
+            setRetryKey((n) => n + 1);
+          }}
+        />
+      )}
+      {!loaded && !error ? (
         <Spinner text="Loading AI agreement…" />
-      ) : (
+      ) : loaded ? (
         <>
           <p>
             Latest recorded review per check. Agreement measures team decisions, not conversion
@@ -424,7 +434,7 @@ export function DecisionInsights({ projectId, refresh }: { projectId: number; re
             </p>
           ))}
         </>
-      )}
+      ) : null}
     </details>
   );
 }

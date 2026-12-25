@@ -93,7 +93,9 @@ export function DailyShare({ projectId, readOnly }: { projectId: number; readOnl
   const [groups, setGroups] = useState<CompanyFilterDraft>();
   const options = useLeadFacetOptions('/projects/' + projectId, 0);
   const [busy, setBusy] = useState(false);
-  const [loadError, setLoadError] = useState('');
+  const [rawLoadError, setLoadError] = useState('');
+  const [errorPath, setErrorPath] = useState('');
+  const loadError = errorPath === path ? rawLoadError : '';
   const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -101,11 +103,18 @@ export function DailyShare({ projectId, readOnly }: { projectId: number; readOnl
   const loadedRef = useRef(false);
   loadedRef.current = Boolean(data);
   const handledRetry = useRef(0);
+  const prevPath = useRef(path);
   const activeReq = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (busy) return;
     let current = true;
+    const pathChanged = prevPath.current !== path;
+    if (pathChanged) {
+      prevPath.current = path;
+      setLoadError('');
+      setErrorPath('');
+    }
     async function refresh() {
       if (activeReq.current || !current) return;
       const controller = startRequest(activeReq);
@@ -115,16 +124,18 @@ export function DailyShare({ projectId, readOnly }: { projectId: number; readOnl
           setData(latest);
           setLoadedPath(path);
           setLoadError('');
+          setErrorPath('');
         }
       } catch (e) {
         if (current && !controller.signal.aborted && activeReq.current === controller) {
           setLoadError((e as Error).message);
+          setErrorPath(path);
         }
       } finally {
         endRequest(activeReq, controller);
       }
     }
-    if (!loadedRef.current || retryKey > handledRetry.current) {
+    if (pathChanged || !loadedRef.current || retryKey > handledRetry.current) {
       handledRetry.current = retryKey;
       void refresh();
     }

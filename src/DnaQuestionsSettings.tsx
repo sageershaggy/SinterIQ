@@ -1,6 +1,6 @@
 import { ProjectChip } from './ProjectBadge';
 import { TipButton } from './ui/InfoTip';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, GripVertical, HelpCircle, Plus, Trash2 } from 'lucide-react';
 import {
   DNA_MAX_ACTIVE_QUESTIONS,
@@ -9,8 +9,8 @@ import {
   type DnaQuestion,
 } from '../shared/dna';
 import type { Project } from '../shared/types';
-import { api, json } from './api';
-import { ActionWithTip, Alert, Badge, PageHelp, Spinner } from './ui';
+import { api, cancelRequest, endRequest, json, startRequest } from './api';
+import { ActionWithTip, Alert, Badge, ListLoadError, PageHelp, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './DnaQuestionsSettings.css';
 
@@ -38,7 +38,9 @@ export function DnaQuestionsSettings({
   const [drafts, setDrafts] = useState<Record<number, QuestionDraft>>({});
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
+  const activeReq = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState('');
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const [dragOverId, setDragOverId] = useState<number | null>(null);
@@ -58,25 +60,32 @@ export function DnaQuestionsSettings({
     );
   }
 
-  async function load() {
+  const load = useCallback(async () => {
+    const controller = startRequest(activeReq);
     setLoading(true);
+    setLoadError('');
     try {
-      const data = await api<{ questions: DnaQuestion[]; limit: number }>('/dna-questions');
+      const data = await api<{ questions: DnaQuestion[]; limit: number }>('/dna-questions', {
+        signal: controller.signal,
+      });
+      if (activeReq.current !== controller) return;
       setQuestions(data.questions);
       setLimit(data.limit || DNA_MAX_ACTIVE_QUESTIONS);
       syncDrafts(data.questions);
       setLoaded(true);
-      setError('');
+      setLoadError('');
     } catch (e) {
-      setError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     void load();
-  }, []);
+    return () => cancelRequest(activeReq);
+  }, [load]);
 
   const activeWorkspaceCount = questions.filter((q) => q.active && q.project_id === null).length;
 
@@ -249,9 +258,16 @@ export function DnaQuestionsSettings({
       </p>
       <PageHelp id="settings:dna" role="admin" compact />
       {error && <Alert>{error}</Alert>}
+      {loadError && (
+        <ListLoadError
+          what="DNA questions"
+          error={loadError}
+          onRetry={() => void load()}
+        />
+      )}
       {loading && !loaded ? (
         <Spinner text="Loading DNA questions…" />
-      ) : (
+      ) : !loaded ? null : (
         <>
           <div className="dna-q-list">
             {questions.map((q, index) => {

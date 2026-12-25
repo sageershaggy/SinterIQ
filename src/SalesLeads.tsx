@@ -108,6 +108,7 @@ export default function SalesLeads({
   const [tab, setTab] = useState<SalesStep>(focus ? 'call' : initialQuery.tab ?? 'new');
   const [rawData, setData] = useState<SalesLeadsData | null>(null);
   const [loadedScope, setLoadedScope] = useState('');
+  const [loadedPeopleProject, setLoadedPeopleProject] = useState<number | null>(null);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -119,6 +120,7 @@ export default function SalesLeads({
   const salesScope = `${project.id}:${who}:${sort}:${focusQuery}`;
   const sameScope = loadedScope === salesScope;
   const data = sameScope ? rawData : null;
+  const salesPeople = loadedPeopleProject === project.id ? (rawData?.sales_people ?? []) : [];
 
   useEffect(() => {
     let cancelled = false;
@@ -129,6 +131,7 @@ export default function SalesLeads({
         if (!cancelled) {
           setData(res);
           setLoadedScope(salesScope);
+          setLoadedPeopleProject(project.id);
           setLoadError('');
           setError('');
         }
@@ -482,7 +485,7 @@ export default function SalesLeads({
               ? 'Mine'
               : who === 'none'
                 ? 'Unassigned'
-                : data?.sales_people.find((p) => String(p.id) === who)?.name}{' '}
+                : (salesPeople.find((p) => String(p.id) === who)?.name ?? 'Selected person')}{' '}
             ×
           </button>
         )}

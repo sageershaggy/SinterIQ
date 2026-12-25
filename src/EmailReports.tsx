@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import {
   weekdayLabels,
@@ -7,8 +7,8 @@ import {
   type EmailPerformanceReport,
 } from '../shared/email-reports';
 import { stepChannelLabels, type FunnelStepChannel } from '../shared/funnels';
-import { api } from './api';
-import { ActionWithTip, Alert, Badge, DataTable, EmptyState, PageHelp, Spinner } from './ui';
+import { api, cancelRequest, endRequest, startRequest } from './api';
+import { ActionWithTip, Badge, DataTable, EmptyState, ListLoadError, PageHelp, Spinner } from './ui';
 import './C4EmailTools.css';
 
 function fmtPct(rate: number | null): string {
@@ -73,26 +73,33 @@ export function EmailReports({ projectId }: { projectId: number }) {
   const report = loadedProject === projectId ? rawReport : null;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const activeReq = useRef<AbortController | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
+    const controller = startRequest(activeReq);
     setLoading(true);
+    setError('');
     try {
       const data = await api<EmailPerformanceReport>(
         `/projects/${projectId}/reports/email-performance`,
+        { signal: controller.signal },
       );
+      if (activeReq.current !== controller) return;
       setReport(data);
       setLoadedProject(projectId);
       setError('');
     } catch (e) {
-      setError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
-  }
+  }, [projectId]);
 
   useEffect(() => {
     void load();
-  }, [projectId]);
+    return () => cancelRequest(activeReq);
+  }, [load]);
 
   const cellLookup = useMemo(() => {
     const map = new Map<string, BestSendTimeCell>();
@@ -109,21 +116,35 @@ export function EmailReports({ projectId }: { projectId: number }) {
     return [...set].sort((a, b) => a - b);
   }, [report]);
 
-  if (loading && !report) return <Spinner text="Calculating email performance…" />;
-  if (error && !report) return <Alert>{error}</Alert>;
-  if (!report) return null;
-
   return (
     <div className="c4-section">
       <PageHelp id="funnels:reports" compact />
       <div className="c4-toolbar">
-        <p className="c4-note-secondary">{report.opens_note}</p>
+        <p className="c4-note-secondary">{report?.opens_note ?? ''}</p>
         <ActionWithTip id="sequences.reports_refresh">
-          <button type="button" className="button secondary small" onClick={() => void load()}>
+          <button
+            type="button"
+            className="button secondary small"
+            disabled={loading}
+            onClick={() => void load()}
+          >
             <RefreshCw size={13} /> Refresh
           </button>
         </ActionWithTip>
       </div>
+
+      {error && (
+        <ListLoadError
+          what="email performance"
+          error={error}
+          onRetry={() => void load()}
+        />
+      )}
+
+      {loading && !report ? (
+        <Spinner text="Calculating email performance…" />
+      ) : report ? (
+        <>
 
       {report.overall.sent > 0 && (
         <section className="panel" aria-label="All emails">
@@ -278,6 +299,8 @@ export function EmailReports({ projectId }: { projectId: number }) {
           </div>
         )}
       </section>
+        </>
+      ) : null}
     </div>
   );
 }

@@ -70,6 +70,7 @@ export function IntakePanel({
   const [menuOpen, setMenuOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const prevBase = useRef(base);
 
   const stage = lead.stage ?? 'NEW';
   const canToggle =
@@ -80,6 +81,11 @@ export function IntakePanel({
 
   useEffect(() => {
     let cancelled = false;
+    setLoadError('');
+    if (prevBase.current !== base) {
+      prevBase.current = base;
+      setError('');
+    }
     api<LeadIntakeRow[]>(base + '/intake')
       .then((data) => {
         if (!cancelled) {

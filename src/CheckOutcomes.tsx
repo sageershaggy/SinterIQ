@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3 } from 'lucide-react';
 import type {
   CheckOutcomeRate,
@@ -7,8 +7,8 @@ import type {
 } from '../shared/check-outcomes';
 import { pageHelp } from '../shared/page-help';
 import { formatRevenueList } from '../shared/revenue';
-import { api } from './api';
-import { Alert, PageHeader, PageHelp, Spinner, TipButton } from './ui';
+import { api, cancelRequest, endRequest, startRequest } from './api';
+import { ListLoadError, PageHeader, PageHelp, Spinner, TipButton } from './ui';
 import './CheckOutcomes.css';
 
 type BreakdownTab = 'score_band' | 'training_version' | 'service' | 'source' | 'month';
@@ -42,23 +42,31 @@ export function CheckOutcomes({ projectId }: { projectId: number }) {
   const [tab, setTab] = useState<BreakdownTab>('score_band');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const activeReq = useRef<AbortController | null>(null);
 
   const loadReport = useCallback(async () => {
+    const controller = startRequest(activeReq);
     setLoading(true);
     setError('');
     try {
-      const res = await api<CheckOutcomesReport>(`/projects/${projectId}/reports/check-outcomes`);
+      const res = await api<CheckOutcomesReport>(
+        `/projects/${projectId}/reports/check-outcomes`,
+        { signal: controller.signal },
+      );
+      if (activeReq.current !== controller) return;
       setReport(res);
       setLoadedProject(projectId);
     } catch (e) {
-      setError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
   }, [projectId]);
 
   useEffect(() => {
     void loadReport();
+    return () => cancelRequest(activeReq);
   }, [loadReport]);
 
   function currentRows(): CheckOutcomeRow[] {
@@ -83,7 +91,13 @@ export function CheckOutcomes({ projectId }: { projectId: number }) {
         meta={'See which checks, scores, services and sources turn into replies, calls and won revenue. Companies younger than 30 days count as "too new".'}
         helpId="check-outcomes" helpRole="admin" />
 
-      {error && <Alert>{error}</Alert>}
+      {error && (
+        <ListLoadError
+          what="check outcomes"
+          error={error}
+          onRetry={() => void loadReport()}
+        />
+      )}
 
       {loading && !report ? (
         <Spinner text="Loading check outcomes…" />

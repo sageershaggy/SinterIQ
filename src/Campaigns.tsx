@@ -1,5 +1,5 @@
 import { TipButton } from './ui/InfoTip';
-import { Fragment, useCallback, useEffect, useState, type CSSProperties, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import {
   ArrowLeft,
   BarChart3,
@@ -32,7 +32,7 @@ import {
 } from '../shared/campaigns';
 import { stageLabel } from '../shared/stages';
 import type { Assignee, Lead, Project, User } from '../shared/types';
-import { api, date, json } from './api';
+import { api, cancelRequest, date, endRequest, json, startRequest } from './api';
 import { leadLink } from './navigation';
 import { ActionWithTip, Alert, Badge, DataTable, Empty, ListLoadError, Modal, PageHeader, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
@@ -88,26 +88,37 @@ export default function Campaigns({
   const [confirmStart, setConfirmStart] = useState<Campaign | null>(null);
   const [statsByCampaign, setStatsByCampaign] = useState<Record<number, CampaignFormStats>>({});
   const [submissionsCampaign, setSubmissionsCampaign] = useState<Campaign | null>(null);
+  const activeReq = useRef<AbortController | null>(null);
 
   const load = useCallback(async () => {
+    const controller = startRequest(activeReq);
+    const reqScope = `${base}:${focusQuery}`;
     setLoading(true);
+    setLoadError('');
     try {
       const [campData, brandData, listData, memberData] = await Promise.all([
-        api<CampaignsResponse>(base + '/campaigns' + (focusQuery ? '?' + focusQuery : '')),
-        api<Brand[]>('/brands'),
-        api<ImtLists>('/settings/imt-lists'),
-        isAdmin ? api<Assignee[]>(base + '/assignees') : Promise.resolve<Assignee[]>([]),
+        api<CampaignsResponse>(base + '/campaigns' + (focusQuery ? '?' + focusQuery : ''), {
+          signal: controller.signal,
+        }),
+        api<Brand[]>('/brands', { signal: controller.signal }),
+        api<ImtLists>('/settings/imt-lists', { signal: controller.signal }),
+        isAdmin
+          ? api<Assignee[]>(base + '/assignees', { signal: controller.signal })
+          : Promise.resolve<Assignee[]>([]),
       ]);
       const statEntries = await Promise.all(
         campData.campaigns.map(async (c) => {
           try {
-            const stats = await api<CampaignFormStats>(`${base}/campaigns/${c.id}/form-stats`);
+            const stats = await api<CampaignFormStats>(`${base}/campaigns/${c.id}/form-stats`, {
+              signal: controller.signal,
+            });
             return [c.id, stats] as const;
           } catch {
             return null;
           }
         }),
       );
+      if (activeReq.current !== controller) return;
       const nextStats: Record<number, CampaignFormStats> = {};
       for (const entry of statEntries) {
         if (entry) nextStats[entry[0]] = entry[1];
@@ -118,17 +129,19 @@ export default function Campaigns({
       setBrands(brandData.filter((b) => !b.archived_at));
       setLists(listData);
       setAssignees(memberData.filter((m) => m.role !== 'sales'));
-      setLoadedScope(`${base}:${focusQuery}`);
+      setLoadedScope(reqScope);
       setLoadError('');
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
   }, [base, isAdmin, focusQuery]);
 
   useEffect(() => {
     void load();
+    return () => cancelRequest(activeReq);
   }, [load, refresh]);
 
   const [openedDraft, setOpenedDraft] = useState(false);
@@ -208,6 +221,7 @@ export default function Campaigns({
         <ListLoadError what="campaigns" error={loadError} onRetry={() => void load()} />
       ) : selectedCampaign ? (
         <CampaignDetail
+          key={selectedCampaign.id}
           base={base}
           projectId={project.id}
           campaign={selectedCampaign}
@@ -695,27 +709,38 @@ function CampaignDetail({
   const [candidates, setCandidates] = useState<Lead[]>([]);
   const [picked, setPicked] = useState<number[]>([]);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const activeDetailReq = useRef<AbortController | null>(null);
 
   const loadDetail = useCallback(async () => {
+    const controller = startRequest(activeDetailReq);
+    const reqKey = `${base}:${campaign.id}`;
     setLoading(true);
+    setLoadError('');
     try {
       const [pb, mem] = await Promise.all([
-        api<CampaignPayback>(`${base}/campaigns/${campaign.id}/payback`),
-        api<{ members: CampaignMember[] }>(`${base}/campaigns/${campaign.id}/members`),
+        api<CampaignPayback>(`${base}/campaigns/${campaign.id}/payback`, {
+          signal: controller.signal,
+        }),
+        api<{ members: CampaignMember[] }>(`${base}/campaigns/${campaign.id}/members`, {
+          signal: controller.signal,
+        }),
       ]);
+      if (activeDetailReq.current !== controller) return;
       setPayback(pb);
       setMembers(mem.members || []);
-      setLoadedDetailKey(`${base}:${campaign.id}`);
+      setLoadedDetailKey(reqKey);
       setLoadError('');
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (!controller.signal.aborted && activeDetailReq.current === controller)
+        setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeDetailReq, controller)) setLoading(false);
     }
   }, [base, campaign.id]);
 
   useEffect(() => {
     void loadDetail();
+    return () => cancelRequest(activeDetailReq);
   }, [loadDetail]);
 
   useEffect(() => {
@@ -950,7 +975,7 @@ function CampaignDetail({
 
         {loading && !payback ? (
           <Spinner text="Loading members…" />
-        ) : loadError && (!payback || members.length === 0) ? null : members.length === 0 ? (
+        ) : !payback || (loadError && members.length === 0) ? null : members.length === 0 ? (
           <p className="muted">No companies in this campaign yet.</p>
         ) : (
           <DataTable

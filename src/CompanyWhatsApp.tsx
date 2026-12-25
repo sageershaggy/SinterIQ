@@ -1,5 +1,5 @@
 import { TipButton } from './ui/InfoTip';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ExternalLink, MessageCircle, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { Lead, User } from '../shared/types';
 import {
@@ -12,7 +12,7 @@ import {
   type WhatsAppLeadState,
   type WhatsAppNumberStatus,
 } from '../shared/whatsapp';
-import { api, date, json } from './api';
+import { api, cancelRequest, date, endRequest, json, startRequest } from './api';
 import { ActionWithTip, Alert, ListLoadError, Modal, Spinner } from './ui';
 import { useViewAs } from './ViewAs';
 import './CompanyWhatsApp.css';
@@ -75,25 +75,33 @@ export function CompanyWhatsApp({
     'Contact asked not to be contacted on WhatsApp.',
   );
   const [confirmErase, setConfirmErase] = useState(false);
+  const activeReq = useRef<AbortController | null>(null);
 
-  async function load() {
+  const load = useCallback(async () => {
+    const controller = startRequest(activeReq);
+    setLoading(true);
+    setLoadError('');
     try {
-      const data = await api<WhatsAppLeadState>(base + '/whatsapp');
+      const data = await api<WhatsAppLeadState>(base + '/whatsapp', {
+        signal: controller.signal,
+      });
+      if (activeReq.current !== controller) return;
       setState(data);
       setLoadedBase(base);
       setLoadError('');
       setSelectedIndex((prev) => (prev < data.numbers.length ? prev : 0));
     } catch (e) {
-      setLoadError((e as Error).message);
+      if (!controller.signal.aborted && activeReq.current === controller)
+        setLoadError((e as Error).message);
     } finally {
-      setLoading(false);
+      if (endRequest(activeReq, controller)) setLoading(false);
     }
-  }
+  }, [base]);
 
   useEffect(() => {
-    setLoading(true);
     void load();
-  }, [base, lead.id, refresh]);
+    return () => cancelRequest(activeReq);
+  }, [load, lead.id, refresh]);
 
   const selected: WhatsAppNumberStatus | null = state?.numbers[selectedIndex] ?? null;
 

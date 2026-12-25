@@ -119,6 +119,7 @@ export default function Calls({
   );
   const [queue, setQueue] = useState<CallQueue | null>(null),
     [loadedQueueScope, setLoadedQueueScope] = useState<string | null>(null),
+    [loadedPeopleProject, setLoadedPeopleProject] = useState<number | null>(null),
     [rawDueTasks, setDueTasks] = useState<SequenceTask[]>([]),
     [loadedTasksScope, setLoadedTasksScope] = useState(''),
     [skippingId, setSkippingId] = useState<number | null>(null),
@@ -147,6 +148,7 @@ export default function Calls({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setLoadError('');
     api<CallQueue>(
       '/projects/' +
         project.id +
@@ -158,6 +160,7 @@ export default function Calls({
         if (!cancelled) {
           setQueue(data);
           setLoadedQueueScope(queueScope);
+          setLoadedPeopleProject(project.id);
           setLoadError('');
         }
       })
@@ -313,7 +316,7 @@ export default function Calls({
             <select value={assignee} onChange={(e) => setAssignee(e.target.value)}>
               <option value={meValue}>Me</option>
               <option value="all">Everyone</option>
-              {(shownQueue?.people || [])
+              {((loadedPeopleProject === project.id ? queue?.people : undefined) || [])
                 .filter((person) => person.id !== user.id)
                 .map((person) => (
                   <option key={person.id} value={String(person.id)}>
