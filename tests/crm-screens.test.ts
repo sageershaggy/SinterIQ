@@ -337,3 +337,41 @@ test('Monday 08:00 workspace digest is opt-out, scoped, counts and links only, d
     3,
   );
 });
+
+test('a large export lets other requests through and keeps every company in order', async (t) => {
+  const { db, admin, id: projectId } = await fixture(t);
+  const add = db.prepare(
+    `INSERT INTO leads(project_id,name,name_key,website,created_at,updated_at) VALUES(?,?,?,'',?,?)`,
+  );
+  const names = Array.from({ length: 420 }, (_, i) => 'Maple ' + String(i).padStart(3, '0'));
+  const at = '2026-12-01T00:00:00.000Z';
+  for (const name of names) add.run(projectId, name, name.toLowerCase().replace(' ', ''), at, at);
+  const url = `/projects/${projectId}/leads/export?search=Maple&sort=name_asc`;
+  for (const mode of ['', '&mode=contacts']) {
+    const finished: string[] = [];
+    const ends = (name: string) => (res: request.Response) => (finished.push(name), res);
+    const [res] = await Promise.all([
+      admin('get', url + mode).then(ends('export')),
+      ...[1, 2, 3].map(() => admin('get', '/health').then(ends('health'))),
+    ]);
+    assert.equal(res.status, 200);
+    assert.deepEqual(finished, ['health', 'health', 'health', 'export']);
+    const lines = res.text.replace(/^\uFEFF/, '').split('\r\n');
+    assert.deepEqual(
+      lines.slice(1).map((line) => line.split(',')[0].replace(/"/g, '')),
+      names,
+    );
+  }
+});
+
+test('the cost figures never read the large qualification texts', async (t) => {
+  const { db } = await fixture(t);
+  for (const [sql, args] of [
+    ["SELECT model,input_tokens,output_tokens FROM qualification_runs WHERE substr(created_at,1,7)=? AND funding='workspace'", ['2026-12']],
+    ['SELECT project_id,funding,model,input_tokens,output_tokens FROM qualification_runs WHERE substr(created_at,1,7)=?', ['2026-12']],
+    ["SELECT DISTINCT model FROM qualification_runs WHERE model<>'' AND funding<>'agy' AND model NOT LIKE 'agy/%'", []],
+  ] as [string, string[]][]) {
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + sql).all(...args) as { detail: string }[];
+    assert.match(plan.map((row) => row.detail).join(' '), /COVERING INDEX runs_month_usage/);
+  }
+});

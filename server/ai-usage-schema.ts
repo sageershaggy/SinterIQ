@@ -20,7 +20,10 @@ export function installAiUsageSchema(db: DB) {
   db.exec(
     'CREATE INDEX IF NOT EXISTS runs_project_created ON qualification_runs(project_id, created_at)',
   );
-  db.exec(
-    'CREATE INDEX IF NOT EXISTS runs_month_price ON qualification_runs(substr(created_at,1,7), model, input_tokens, output_tokens)',
-  );
+  addFundingColumn(db, 'qualification_runs');
+  // Holds every column the cost figures read. Without it each row's large result and evidence
+  // texts are read too, which froze the app for a minute once there were 75,000 runs.
+  db.exec(`CREATE INDEX IF NOT EXISTS runs_month_usage ON qualification_runs(
+    substr(created_at,1,7), funding, project_id, model, input_tokens, output_tokens);
+    DROP INDEX IF EXISTS runs_month_price;`);
 }

@@ -19,6 +19,7 @@ import {
 import { eraseScheduledContact } from './send-later-schema';
 import { sameNumber, saveSiteDetails } from './website-details';
 import { eraseWebsiteEmails, saveWebsiteEmails } from './website-emails';
+import { setImmediate } from 'node:timers/promises';
 import express, { type ErrorRequestHandler } from 'express';
 import {
   aiConfigForTask,
@@ -2436,7 +2437,7 @@ export function createApp(options: {
     ];
   }
 
-  app.get('/api/projects/:projectId/leads/export', (req, res) => {
+  app.get('/api/projects/:projectId/leads/export', async (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     // Export follows the same filter as the table, so "export what I am looking at" holds.
     // ?lead=<id> narrows it to one, which is the lead page's own Export: the same columns and
@@ -2455,16 +2456,39 @@ export function createApp(options: {
             params: [project.id, getLead(db, project, single).id],
           };
     const { where, params } = filter;
-    const rows = db
+    const ids = db
       .prepare(
-        `SELECT l.*,${potentialPartnerSql} potential_partner,a.name assigned_to_name,(` +
+        `SELECT l.id,(` +
           stageSql +
           ') stage FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to WHERE ' +
           where +
           ' ORDER BY ' +
           leadOrder(input.sort),
       )
-      .all(...params) as Lead[];
+      .pluck()
+      .all(...params) as number[];
+    const load = db.prepare(
+      `SELECT l.*,${potentialPartnerSql} potential_partner,a.name assigned_to_name,(` +
+        stageSql +
+        `) stage FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to
+         WHERE l.project_id=? AND l.id IN (SELECT value FROM json_each(?))`,
+    );
+    // A large list takes a while. Other requests get their turn between small groups of companies.
+    async function* companies() {
+      for (let at = 0; at < ids.length; at += 50) {
+        if (at) await setImmediate();
+        if (!db.open || res.destroyed) return;
+        const group = ids.slice(at, at + 50);
+        const found = new Map(
+          (load.all(project.id, JSON.stringify(group)) as Lead[]).map((row) => [row.id, row]),
+        );
+        for (const id of group) {
+          const row = found.get(id);
+          if (row) yield row;
+        }
+      }
+    }
+    let firstName = '';
     // Formulas are neutralized by the one rule the import dialog's download uses too.
     const cell = csvCell;
     const slug = (value: string) =>
@@ -2475,7 +2499,7 @@ export function createApp(options: {
         .slice(0, 60);
 
     if (exportMode === 'contacts') {
-      const contactRows: unknown[][] = [
+      const contactRows: string[] = [
         [
           'company_name',
           'company_website',
@@ -2499,9 +2523,12 @@ export function createApp(options: {
           'service_fit',
           'outreach_status',
           'why_qualified',
-        ],
+        ]
+          .map(cell)
+          .join(','),
       ];
-      for (const row of rows) {
+      for await (const row of companies()) {
+        firstName ||= row.name;
         const run = row.latest_run_id
           ? (db
               .prepare('SELECT result_json FROM qualification_runs WHERE id=? AND project_id=?')
@@ -2596,7 +2623,7 @@ export function createApp(options: {
 
         const locked = Boolean(serialized.contact_locked);
         for (const person of combined) {
-          contactRows.push([
+          const values: unknown[] = [
             titleCase(row.name),
             row.website,
             titleCase(row.industry),
@@ -2619,23 +2646,25 @@ export function createApp(options: {
             serviceFitText,
             serialized.outreach_status || 'NOT_CONTACTED',
             result?.outreach?.why_qualified || result?.summary || '',
-          ]);
+          ];
+          contactRows.push(values.map(cell).join(','));
         }
       }
-      const contactCsv = contactRows.map((r) => r.map(cell).join(',')).join('\r\n');
+      if (res.destroyed) return;
+      const contactCsv = contactRows.join('\r\n');
       res.setHeader(
         'Content-Disposition',
         'attachment; filename="innovista-' +
           (single === null
             ? input.status.toLowerCase() + '-contacts'
-            : (slug(rows[0]?.name || 'lead') || 'lead') + '-contacts') +
+            : (slug(firstName || 'lead') || 'lead') + '-contacts') +
           '.csv"',
       );
       return void res.type('text/csv').send('\uFEFF' + contactCsv);
     }
 
     const labels = getProfile(db).stage_labels;
-    const csv = [
+    const csvRows: string[] = [
       [
         'name',
         'website',
@@ -2680,8 +2709,12 @@ export function createApp(options: {
         'research_summary',
         ...companyContactFields,
         'potential_partner',
-      ] as unknown[],
-      ...rows.map((row) => {
+      ]
+        .map(cell)
+        .join(','),
+    ];
+    for await (const row of companies()) {
+        firstName ||= row.name;
         const run = row.latest_run_id
           ? (db
               .prepare(
@@ -2710,7 +2743,7 @@ export function createApp(options: {
             .prepare('SELECT outcome,notes FROM call_logs WHERE lead_id=? ORDER BY id DESC LIMIT 1')
             .get(row.id) as { outcome: string; notes: string } | undefined,
         };
-        return [
+        const values: unknown[] = [
           // Capitalised the same way the import capitalises what it stores, so a lead that was
           // already in the project before that started still exports as a reader expects.
           titleCase(row.name),
@@ -2755,16 +2788,16 @@ export function createApp(options: {
           ...companyContactFields.map((field) => serialized[field]),
           serialized.potential_partner,
         ];
-      }),
-    ]
-      .map((row) => row.map(cell).join(','))
-      .join('\r\n');
+        csvRows.push(values.map(cell).join(','));
+    }
+    if (res.destroyed) return;
+    const csv = csvRows.join('\r\n');
     res.setHeader(
       'Content-Disposition',
       'attachment; filename="innovista-' +
         (single === null
           ? input.status.toLowerCase() + '-leads'
-          : slug(rows[0]?.name || 'lead') || 'lead') +
+          : slug(firstName || 'lead') || 'lead') +
         '.csv"',
     );
     res.type('text/csv').send('\uFEFF' + csv);
