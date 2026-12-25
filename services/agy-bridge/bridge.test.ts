@@ -1044,6 +1044,24 @@ test('a few percent above the reserve ten jobs still run together', async (t) =>
   for (const run of runs) assert.equal((await run.reply).status, 200);
 });
 
+test('a caller that keeps more back does not slow one that keeps less', async (t) => {
+  const b = await setup(t, { slots: 3, weekly: 0.21 });
+  b.fake.usage = JSON.stringify(usage(0.21));
+  const { open, started, begin } = held(b);
+  const first = await begin();
+  await started(1);
+  const strict = b.lease().then((r) => r);
+  await b.queued(1);
+  const reserve = { weekly: 0.05, fiveHour: 0.05 };
+  const other = await b.lease({ reserve });
+  assert.equal(other.status, 200);
+  const run = b.run(other.body.lease).then((r) => r);
+  await started(2);
+  for (const one of open) one.end();
+  assert.deepEqual([(await first.reply).status, (await run).status], [200, 200]);
+  assert.equal((await strict).status, 200);
+});
+
 test('close to the reserve jobs go one at a time, each on the quota the last one left', async (t) => {
   const b = await setup(t, { slots: 3, weekly: 0.21 });
   b.fake.usage = JSON.stringify(usage(0.21));

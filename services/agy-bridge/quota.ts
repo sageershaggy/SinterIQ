@@ -46,8 +46,11 @@ export function refusal(q: Snapshot, r: Reserve) {
   if (q.weekly.remaining <= r.weekly || q.fiveHour.remaining <= r.fiveHour) return 'quota_reserved';
 }
 
+/** Old, or read before a limit that has renewed since. */
 export function stale(q: Snapshot) {
-  return Date.now() - Date.parse(q.observedAt) > 60_000;
+  const now = Date.now(), seen = Date.parse(q.observedAt);
+  const renewed = [q.weekly, q.fiveHour].some((b) => Date.parse(b.resetsAt) <= now && Date.parse(b.resetsAt) > seen);
+  return renewed || now - seen > 60_000;
 }
 
 function margin(q: Snapshot, r: Reserve) {

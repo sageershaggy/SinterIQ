@@ -419,12 +419,15 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     return blocked(reserve);
   }
 
+  const near = (q: Snapshot, reserve: Reserve) =>
+    nearReserve(q, reserve) && [q.weekly, q.fiveHour].every((b) => Date.parse(b.resetsAt) > Date.now());
+
   /** Close to the reserve fewer jobs run at once, so each is admitted on what the others left. */
   function crowded(reserve: Reserve) {
-    const near = !!status.quota && nearReserve(status.quota, reserve);
-    const most = near ? Math.min(slots, jobsNear(status.quota!, reserve)) : slots;
+    const close = !!status.quota && near(status.quota, reserve);
+    const most = close ? Math.min(slots, jobsNear(status.quota!, reserve)) : slots;
     queue.limitTo(most);
-    return near && queue.active > most;
+    return close && queue.active > most;
   }
 
   /**
@@ -587,6 +590,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (reserve) {
       const error = immediateRefusal(reserve);
       if (error) return sendError(error);
+      // Another caller's reserve, or a limit that has renewed since, must not hold this one back.
+      const q = status.quota;
+      if (q && !near(q, reserve)) queue.limitTo(slots);
       const waiting = Date.now();
       for (let waited: number | undefined; ; waited = Date.now() - waiting) {
         const acquired = await queue.acquire(caller, signal, bulk, waited);
