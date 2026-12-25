@@ -2842,9 +2842,9 @@ export function createApp(options: {
         input.contact_role = lead.contact_role;
         input.notes = lead.notes;
       }
-      // The website may have corrected a detail while the form was open, without moving the
-      // revision. A field the person left as it was shown keeps the correction.
-      for (const field of ['name', ...companyContactFields] as const)
+      // The website may have filled a blank while the form was open, without moving the revision.
+      // A field the person left as it was shown keeps it.
+      for (const field of companyContactFields)
         if (
           typeof shown?.[field] === 'string' &&
           String(body[field] ?? '').trim() === String(shown[field]).trim()
@@ -2912,17 +2912,16 @@ export function createApp(options: {
       recordFieldChanges(db, {
         projectId: project.id,
         leadId: lead.id,
-        // A new name is a person's from now on. The old one is kept only if a list or the website
-        // gave it: a typed one may be personal.
-        before: {
-          ...lead,
-          name: ['import', 'website'].includes(
-            currentOrigin(db, project.id, lead.id, 'name', lead.name) ?? '',
-          )
-            ? lead.name
-            : '(not kept)',
+        before: lead,
+        // End derived-name provenance on rename without copying a potentially personal name.
+        after: {
+          ...input,
+          name:
+            lead.name !== input.name &&
+            currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import'
+              ? ''
+              : undefined,
         },
-        after: { ...input, name: lead.name !== input.name ? '' : undefined },
         origin: 'person',
         actor: user.name,
       });
@@ -3184,11 +3183,7 @@ export function createApp(options: {
         try {
           const pages = reading.pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content }));
           saveWebsiteEmails(db, project.id, leadId, pages);
-          if (saveSiteDetails(db, project.id, leadId, pages).includes('name')) {
-            // The rest of this check speaks of the company by its new name.
-            lead.name = getInternalLead(db, project, leadId).name;
-            evidence[0].content = JSON.stringify({ name: lead.name, ...found.recordOnly });
-          }
+          saveSiteDetails(db, project.id, leadId, pages);
         } catch {
           // More addresses are an extra. The check matters more.
         }

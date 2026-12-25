@@ -1003,7 +1003,9 @@ interface LinkedInCandidate {
 
 function normaliseLinkedIn(raw: string): { url: string; kind: 'company' | 'in' } | null {
   if (raw.length > 2048) return null;
-  const cleaned = raw.trim().replace(/[.,;:)>\]"']+$/g, '');
+  let end = raw.length;
+  while (end && /[\s.,;:)>\]"']/.test(raw[end - 1])) end--;
+  const cleaned = raw.slice(0, end).trimStart();
   const m =
     /^(?:https?:\/\/|\/\/)?(?:[a-z0-9-]+\.)?linkedin\.com\/(company|in)\/([^/?#\s"'<>]+)/i.exec(
       cleaned,

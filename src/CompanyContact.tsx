@@ -139,6 +139,6 @@ export function CompanyContactInputs({ lead }: { lead?: Lead }) {
   );
 }
 
-/** What an edit form opened with, so a detail nobody touched keeps a correction made meanwhile. */
+/** What an edit form opened with, so a blank nobody touched keeps what the website filled meanwhile. */
 export const shownDetails = (lead: Lead) =>
-  Object.fromEntries((['name', ...companyContactFields] as const).map((field) => [field, lead[field] ?? '']));
+  Object.fromEntries(companyContactFields.map((field) => [field, lead[field] ?? '']));

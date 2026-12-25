@@ -4,7 +4,7 @@ import { extractContacts } from '../shared/contact-extract';
 import { buildContactFieldSources, classifyRole } from '../shared/research';
 import type { Evidence, Lead, Outreach } from '../shared/types';
 import { nameKey, now, type DB } from './database';
-import { isSharedMailDomain } from './enrich';
+import { isSharedMailDomain, safePage } from './enrich';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { leadSchema } from './validation';
 
@@ -267,8 +267,7 @@ export function saveSiteCompanyEmail(
     after: { company_email: found.value },
     origin: 'website',
     actor: 'IMT',
-    // A page address can itself hold an email or a number.
-    sourceUrl: /@|%40|\d{5}/.test(found.page) ? '/' : found.page,
+    sourceUrl: safePage(found.page),
   });
   return true;
 }

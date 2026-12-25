@@ -671,6 +671,16 @@ export function sensitivePath(url: URL): boolean {
   return /@|(?:\d[\s().-]?){9,}/.test(path) || scrubPublicContacts(path) !== path;
 }
 
+/** The path a detail was found on, or just the site when the path itself may hold a contact. */
+export function safePage(path: string): string {
+  try {
+    const url = new URL(path, 'https://site.invalid');
+    return sensitivePath(url) || /\d(?:\D{0,2}\d){6}/.test(decodeURIComponent(url.pathname)) ? '/' : url.pathname;
+  } catch {
+    return '/';
+  }
+}
+
 /** Only for evidence and provider copies. A page with a contact in its path keeps just the site. Keep the original URL for crawl bookkeeping. */
 export function safeWebsiteUrl(raw: string): string {
   if (!raw) return '';
