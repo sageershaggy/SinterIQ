@@ -637,6 +637,10 @@ read code
   assert.deepEqual([health.body.auth, health.body.slots, health.body.sign_in_ends], ['signed_in', 8, '2027-01-20T00:00:00.000Z']);
   assert.ok(!JSON.stringify(health.body).includes('private-value'));
   assert.ok(!output.includes('good-code') && !output.includes('oauth'));
+  assert.equal((await fetch('http://127.0.0.1:' + port + '/imt/restart', { method: 'POST' })).status, 401);
+  const ended = new Promise((resolve) => child.once('exit', resolve));
+  assert.equal((await ask('/imt/restart', {})).status, 200);
+  assert.equal(await ended, 1, 'Docker starts it again');
 });
 
 test('a Manager saves the fallback order once, with known workers, and deleting one takes it off', async (t) => {

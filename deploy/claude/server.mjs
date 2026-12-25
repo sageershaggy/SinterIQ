@@ -20,6 +20,7 @@ const maxBody = 3 * 1024 * 1024;
 const status = { quota_exhausted: 429, signed_out: 503, busy: 503, timeout: 504, agy_failed: 502 };
 const leases = new Map();
 let active = 0;
+const started = new Map();
 let auth = 'unknown';
 
 const { CLAUDE_BRIDGE_TOKEN: _token, ...env } = process.env;
@@ -119,8 +120,15 @@ const server = createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/health')
     return send(res, 200, { healthy: true, auth, limited: limited(), slots: refusal() ? 0 : slots, max: slots, active,
       sign_in_ends: auth === 'signed_in' ? signInEnds() : null, usage: auth === 'signed_in' ? readUsage() : null });
-  if (req.method !== 'POST' || !['/imt/lease', '/imt/run', '/imt/login', '/imt/login/code'].includes(req.url))
+  if (req.method !== 'POST' || !['/imt/lease', '/imt/run', '/imt/login', '/imt/login/code', '/imt/restart'].includes(req.url))
     return send(res, 404, { error: 'not_found' });
+  if (req.url === '/imt/restart') {
+    // IMT asks this when nothing has finished here for a long time. Docker starts the worker again.
+    req.resume();
+    if ([...started.values()].some((at) => Date.now() - at < 10 * 60_000)) return send(res, 409, { error: 'busy' });
+    res.once('finish', () => process.exit(1));
+    return send(res, 200, { restarting: true });
+  }
   const chunks = [];
   let size = 0;
   req.on('data', (chunk) => {
@@ -161,10 +169,12 @@ const server = createServer((req, res) => {
     const job = { id: randomBytes(8).toString('hex'), op, system, input, schema };
     if (!validJob(job)) return send(res, 400, { error: 'bad_request' });
     active++;
+    started.set(job.id, Date.now());
     // The app gave up on this company: stop asking.
     res.once('close', () => running.get(job.id)?.kill());
     const answer = await ask(job, modelFor(op, model)).catch(() => ({ error: 'agy_failed' }));
     active--;
+    started.delete(job.id);
     totals[answer.error ? 'failed' : 'ok']++;
     if (!answer.error) return send(res, 200, answer);
     log(typeof op === 'string' ? op.slice(0, 40) : 'job', answer.error);

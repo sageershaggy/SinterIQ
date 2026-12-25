@@ -16,6 +16,7 @@ export const projectNotificationKinds = [
   'dna_refresh_paused',
   'mailbox_paused',
   'daily_share_empty',
+  'worker_stuck',
 ] as const;
 export type ProjectNotificationKind = (typeof projectNotificationKinds)[number];
 

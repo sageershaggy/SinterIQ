@@ -1789,6 +1789,16 @@ export function createQualificationJobs(deps: {
     return { active, waiting, resting: (key: string) => Date.now() < recordOf(key).until };
   }
 
+  /** The workers a running import has companies for and may use now, with the import's project. */
+  function bulkWorkers() {
+    const found = new Map<string, number>();
+    for (const job of db.prepare(`SELECT * FROM qualification_jobs j WHERE status='RUNNING' AND bulk_run_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM qualification_job_items WHERE job_id=j.id AND status='PENDING')`).all() as JobRow[])
+      for (const { key } of attached(job) ?? [{ key: 'agy' }])
+        if (selectedLimit(job, key) > 0 && weekLeft(job, key, 0)) found.set(key, job.project_id);
+    return found;
+  }
+
   function stopBulk(project: number, run: number, reason: string, drain: boolean) {
     const job = runningJob(project);
     if (!job || job.bulk_run_id !== run) return;
@@ -1810,5 +1820,6 @@ export function createQualificationJobs(deps: {
     resume,
     idle,
     workerLoad,
+    bulkWorkers,
   };
 }

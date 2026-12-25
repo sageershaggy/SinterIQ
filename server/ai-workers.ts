@@ -7,7 +7,7 @@ import {
   addKinds, badWorkerName, bothNames, canFallBack, cleanWorkerName, kindName, signInLink as pageLink, type AddKind,
   type View, type Worker,
 } from '../shared/ai-workers';
-import { agyProjects, forgetQuota } from './agy-quota';
+import { agyProjects, forgetQuota, readQuota, reserveNow } from './agy-quota';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { learnClaudeSlots, maxBridgeSlots, maxContainerSlots } from './bridge-slots';
 import { audit, type DB } from './database';
@@ -15,10 +15,12 @@ import {
   agyBridge, bridgeContainersFile, claudeBridge, claudeContainers, claudeContainersFile, codexBridge,
   containerUrl, extraBridges, extraNumbers, extraUrl, maxAddedWorkers, maxClaudeContainers, ownComputer, type BridgeRoute,
 } from './funding';
+import { notifyProjectAccount } from './notifications';
 import { HttpError } from './validation';
 import { noteWeekly, reservedWeek, weeklyPace } from './weekly-keep';
 import { atLimit, look, startAfresh, workerRoute } from './worker-pool';
 import { agyUsage, usageOf } from './worker-usage';
+import { createWorkerWatch } from './worker-watch';
 import {
   allPaused, dropFallback, fallbackOrder, fallbackRevision, forgetWorker, installWorkerDays, loadWorkerControls, pauseAll, removingWorkers,
   setFallbacks, setWorkerControl, workerControl, workerDay, workerLimit, workerName, workerPaused,
@@ -151,7 +153,12 @@ const codeBody = z.object({ code: z.string().trim().min(8).max(2000), attempt: z
 
 export function installAiWorkers(
   app: Express,
-  { db, load, limit, pollMs = 3000 }: { db: DB; load: Load; limit: RequestHandler; pollMs?: number },
+  { db, load, limit, pollMs = 3000, bulkWorkers, watch = false }: {
+    db: DB; load: Load; limit: RequestHandler; pollMs?: number;
+    /** Workers a running import may use now, with its project. */
+    bulkWorkers?: () => Map<string, number>;
+    watch?: boolean;
+  },
 ) {
   installWorkerDays(db);
   loadWorkerControls(db);
@@ -276,6 +283,54 @@ export function installAiWorkers(
     if (!db.open) return clearInterval(timer);
     if (removingWorkers().length) void finishRemovals();
   }, pollMs).unref();
+
+  /** What agy keeps back for daily work and other tools is not the import's to take. */
+  const spare = (key: string, project: number) => {
+    const quota = /^agy/.test(key) ? readQuota(db, key) : null;
+    const saved = quota && (db.prepare(
+      'SELECT agy_reserve_weekly weekly,agy_reserve_5h fiveHour FROM project_ai_settings WHERE project_id=?',
+    ).get(project) as { weekly: number; fiveHour: number } | undefined);
+    if (!quota || !saved) return true;
+    const kept = reserveNow(db, saved, Date.now(), key);
+    // Close to what is kept, few companies run and the last ones are refused.
+    return quota.weekly.remaining > kept.weekly + 0.01 && quota.fiveHour.remaining > kept.fiveHour + 0.01;
+  };
+  const projects = new Map<string, number>();
+  const checkStuck = createWorkerWatch({
+    look: async () => {
+      const wanted = bulkWorkers?.() ?? new Map<string, number>();
+      if (!wanted.size) return [];
+      for (const [key, project] of wanted) projects.set(key, project);
+      return (await workers()).filter(({ kind }) => kind !== 'computer').map((worker) => ({
+        key: worker.key, name: worker.name, finished: worker.done_today + worker.failed_today,
+        expected: (worker.state === 'ready' || worker.state === 'working') && wanted.has(worker.key) &&
+          spare(worker.key, wanted.get(worker.key)!),
+      }));
+    },
+    restart: async (key) => {
+      const route = container(key) ?? (key === 'agy' ? agyBridge() : key === 'codex' ? codexBridge() : null);
+      const reply = route && (await call(route, 'POST', '/imt/restart', 10_000, {}));
+      return reply?.status === 200 ? 'restarted' : reply?.status === 409 ? 'working' : 'failed';
+    },
+    tell: (key, event, text) => {
+      if (!db.open) return;
+      const project = projects.get(key)!;
+      audit(db, null, 'IMT', 'ai_worker.' + event, text);
+      for (const id of db.prepare("SELECT id FROM accounts WHERE role='admin' AND active=1").pluck().all() as number[])
+        notifyProjectAccount(db, project, id, 'worker_stuck', text);
+    },
+  });
+  if (watch) {
+    let looking = false;
+    const guard = setInterval(() => {
+      if (!db.open) return clearInterval(guard);
+      if (looking) return;
+      looking = true;
+      checkStuck()
+        .catch((error) => db.open && console.error('[ai-workers] Watching failed:', (error as Error)?.name))
+        .finally(() => { looking = false; });
+    }, 60_000).unref();
+  }
 
   const known = async (key: string) => {
     const worker = (await workers()).find((one) => one.key === key);

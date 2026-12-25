@@ -72,6 +72,7 @@ async function setup(
   const jobs = await folder(t);
   const calls: string[][] = [];
   const probeTimeouts: number[] = [];
+  let restarts = 0;
   const fake = {
     login: 'Signed in as fake@example.org (Google OAuth).',
     beforeLogin: async () => {},
@@ -91,6 +92,7 @@ async function setup(
         auth: 'signed_in',
         quota: parseUsage(usage(opts.weekly, opts.fiveHour), Date.now() - (opts.age ?? 0)),
       },
+      restart: () => void restarts++,
       cleanHome: () => fake.clean(),
       spawn: async (args, cwd, ms, signal, stdin) => {
         calls.push(args);
@@ -122,7 +124,7 @@ async function setup(
     for (let i = 0; i < 50; i++) if ((await health()).body.queued === n) return;
     assert.fail('queue length did not reach ' + n);
   }
-  return { jobs, fake, calls, probeTimeouts, client, health, post, lease, run, queued };
+  return { jobs, fake, calls, probeTimeouts, client, health, post, lease, run, queued, restarts: () => restarts };
 }
 
 test('logs isolate callers, persist across restart and never save input, output or exceptions', async (t) => {
@@ -1060,6 +1062,23 @@ test('a caller that keeps more back does not slow one that keeps less', async (t
   for (const one of open) one.end();
   assert.deepEqual([(await first.reply).status, (await run).status], [200, 200]);
   assert.equal((await strict).status, 200);
+});
+
+test('the bridge ends itself for a restart only when no job is within its time limit', async (t) => {
+  const b = await setup(t);
+  const { open, started, begin } = held(b);
+  const restart = (token = prod) => b.client.post('/imt/restart').auth(token, { type: 'bearer' }).send({});
+  await restart(sb).expect(404);
+  const first = await begin();
+  await started(1);
+  await restart().expect(409);
+  assert.equal(b.restarts(), 0);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 7 * 60_000);
+  await restart().expect(200);
+  assert.equal(b.restarts(), 1);
+  open[0].end();
+  await first.reply;
 });
 
 test('close to the reserve jobs go one at a time, each on the quota the last one left', async (t) => {

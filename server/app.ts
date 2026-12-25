@@ -3644,7 +3644,7 @@ export function createApp(options: {
   });
   qualificationJobs.install(app);
   const bulkImports = installBulkImports(app, db, clock, library, qualificationJobs, options.runJobs !== false);
-  installAiWorkers(app, { db, load: qualificationJobs.workerLoad, limit: expensiveLimit, pollMs: options.workerPollMs });
+  installAiWorkers(app, { db, load: qualificationJobs.workerLoad, bulkWorkers: qualificationJobs.bulkWorkers, watch: options.runJobs !== false, limit: expensiveLimit, pollMs: options.workerPollMs });
   const googlePlacesSearch: GooglePlacesSearchFn = tracePlaces(
     options.googlePlacesSearch ?? searchGooglePlaces,
   );

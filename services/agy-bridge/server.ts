@@ -58,6 +58,8 @@ interface Dependencies {
   spawn?: typeof runCodex;
   cleanHome?: () => Promise<void>;
   chatEngine?: () => ChatEngine;
+  /** Ends the process. Docker starts it again. */
+  restart?: () => void;
   login?: LoginCommand;
   initial?: Status;
   floor?: number;
@@ -191,6 +193,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   // idle, when a job ends with nothing beside it, or at the latest through a drain.
   let dirtySince: number | undefined;
   let videos = 0;
+  /** Jobs that got their lease accepted, until their slot is free again. */
+  const running = new Set<{ op: string; at: number }>();
   let refreshing: Promise<void> | undefined;
   let nextRefresh: Promise<void> | undefined;
 
@@ -530,6 +534,17 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       }
       return;
     }
+    // IMT asks this when nothing has finished here for a long time. Docker starts the bridge again.
+    if (req.method === 'POST' && req.url === '/imt/restart' && caller === 'production') {
+      req.resume();
+      const now = Date.now();
+      // Past its time limit, and the probes after it, a job is not running but stuck.
+      if (chat.active || [...running].some(({ op, at }) => now - at < timeoutFor(op) + 180_000))
+        return send(409, { error: 'busy' });
+      log.outcome = 'ok';
+      res.once('finish', deps.restart ?? (() => process.exit(1)));
+      return send(200, { restarting: true });
+    }
     const step = /^\/imt\/login(?:\/(code|check))?$/.exec(req.url ?? '');
     if (req.method === 'POST' && step && login && caller === 'production') {
       try {
@@ -632,6 +647,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (!granted || !job || !leases.delete(granted.id)) return sendError('busy', 409);
     clearTimeout(granted.timer);
     if (granted.op === 'video') videos++;
+    const mine = { op: granted.op, at: Date.now() };
+    running.add(mine);
     try {
       const refreshNeeded = status.quota && stale(status.quota);
       if (refreshNeeded) await refresh(true);
@@ -682,6 +699,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       sendError('agy_failed');
     } finally {
       if (granted.op === 'video') videos--;
+      running.delete(mine);
       releaseSlot();
     }
   });

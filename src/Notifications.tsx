@@ -37,6 +37,7 @@ function href(item: NotificationItem) {
     return leadLink(item.project_id, item.lead_id, target.tab, false, target.section);
   }
   if (item.kind === 'qualification_budget') return '#settings?section=ai-cost';
+  if (item.kind === 'worker_stuck') return '#settings?section=ai-workers';
   if (item.kind === 'daily_share_empty') return `#projects/${item.project_id}/assign-rules`;
   const view = item.kind.startsWith('training')
     ? 'training'
