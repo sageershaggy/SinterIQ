@@ -236,8 +236,9 @@ export default function ResearchLog({
     if (!loaded || !next) return;
     const request = sequence.current;
     setLoadingMore(true);
+    // A notice about the newest entries stays: only those older ones are asked for here.
+    if (olderFailed) setError('');
     setOlderFailed(false);
-    setError('');
     try {
       const page = await api<ResearchLogPage>(url(next));
       if (request !== sequence.current) return;

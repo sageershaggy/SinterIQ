@@ -130,8 +130,7 @@ function acquirePoller(base: string): SharedProgressPoller {
         if (
           poller.activeReq.current === controller &&
           err instanceof ApiError &&
-          err.status >= 400 &&
-          err.status < 500
+          (err.status === 401 || err.status === 403 || err.status === 404)
         ) {
           // Refused or gone: there is nothing left to follow.
           const wasFollowing = poller.followingQualify;

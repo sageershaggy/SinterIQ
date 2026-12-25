@@ -274,11 +274,17 @@ export default function Training({
       cancelled = true;
     };
   }, [project.id, project.active_version, retryKey]);
-  // Not with the library below: loading that again must not replace rules someone is typing.
-  useEffect(() => {
+  // The rules in the editor belong to this state of the project. Loading the same state again, or
+  // failing to load a new one, must not replace rules someone is typing.
+  const rulesScope = `${project.id}:${project.revision}:${project.active_version}`;
+  const editorScope = useRef(rulesScope);
+  function startRules() {
+    if (editorScope.current === rulesScope) return;
+    editorScope.current = rulesScope;
     setEditor(edit(project.rubric));
     setDirty(false);
-  }, [project.id, project.revision, project.active_version]);
+  }
+  useEffect(startRules, [project.id]);
   const publishedHashes = published ? new Set(published.sources.map((s) => s.sha256)) : null;
   useEffect(() => {
     let cancelled = false;
@@ -294,6 +300,7 @@ export default function Training({
           setVersions(data.versions);
           setAnalyses(history);
           setLoadedProject(project.id);
+          startRules();
         }
       })
       .catch((e) => {

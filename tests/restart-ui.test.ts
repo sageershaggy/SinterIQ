@@ -5471,7 +5471,9 @@ test('Last review 2 and 11: Try again on Training keeps the rules being typed, a
   installBrowserStubs(t);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let graphDown = true;
+  let libraryDown = false;
   serve(t, (path) => {
+    if (libraryDown && path.endsWith('/analyses')) return 500;
     if (path.endsWith('/training/graph')) return graphDown ? 500 : { nodes: [], links: [] };
     if (/uploads|duplicates|analyses/.test(path)) return [];
     return { sources: [], versions: [] };
@@ -5481,11 +5483,12 @@ test('Last review 2 and 11: Try again on Training keeps the rules being typed, a
     active_version: 0,
     rubric: { summary: 'Saved summary', criteria: [], exclusions: [], questions: [], required_criteria: [], categories: [] },
   } as unknown as Project;
+  let shown = project;
   const graphs: unknown[] = [];
   const mounted = mountTree(
     () =>
       h(ViewAsContext.Provider, { value: viewAsValue() },
-        h(Training, { project, user: sampleUser, onChange: noop, onEditProject: noop, notify: noop })),
+        h(Training, { project: shown, user: sampleUser, onChange: noop, onEditProject: noop, notify: noop })),
     {
       stopAt: (fn) => ['SuggestedRules', 'QualificationJob', 'TrainingGraphView'].includes(fn.name),
       onMount: (fn) => fn.name === 'TrainingGraphView' && graphs.push(1),
@@ -5504,6 +5507,17 @@ test('Last review 2 and 11: Try again on Training keeps the rules being typed, a
   await press(mounted.getTree(), /Try again/);
   assert.equal(field()?.props.value, 'Typed but not saved');
   assert.doesNotMatch(textContent(mounted.getTree()), /Could not load/);
+  // Someone else changed the project, and the new state does not load.
+  libraryDown = true;
+  shown = { ...project, revision: project.revision + 1 };
+  mounted.rerender();
+  await flush();
+  assert.equal(field()?.props.value, 'Typed but not saved');
+  // Another project never shows these rules.
+  shown = { ...project, id: 2, rubric: { ...project.rubric, summary: 'Saved summary' } };
+  mounted.rerender();
+  await flush();
+  assert.equal(field()?.props.value, 'Saved summary');
   mounted.unmount();
 });
 
@@ -5606,15 +5620,17 @@ test('Last review 12: a data export that just started is followed even when the 
 test('Last review 14: Try again after older research entries failed asks for the same page and keeps the rest', async (t) => {
   installBrowserStubs(t);
   let olderDown = true;
+  let newestDown = false;
+  let refresh = 0;
   const entry = (id: number, notes: string) => ({
     id, kind: 'review', lead_id: 7, lead_name: 'Sample Pumps', created_at: '2026-12-10T10:00:00Z', created_by: 'Manager', decision: 'QUALIFIED', notes,
   });
   const asked = serve(t, (path) =>
     path.includes('before=')
       ? olderDown ? 500 : { entries: [entry(1, 'Older note')], next_before: null }
-      : { entries: [entry(2, 'Newer note')], next_before: 'c1' });
+      : newestDown ? 500 : { entries: [entry(2, 'Newer note')], next_before: 'c1' });
   const mounted = mountTree(() =>
-    h(ViewAsContext.Provider, { value: viewAsValue() }, h(ResearchLog, { project: sampleProject, user: sampleUser, refresh: 0 } as never)));
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(ResearchLog, { project: sampleProject, user: sampleUser, refresh } as never)));
   t.after(() => mounted.unmount());
   await flush();
   await press(mounted.getTree(), /older/i);
@@ -5625,6 +5641,16 @@ test('Last review 14: Try again after older research entries failed asks for the
   assert.deepEqual(asked.slice(before).map((a) => a.includes('before=c1')), [true]);
   assert.match(textContent(mounted.getTree()), /Newer note.*Older note/);
   assert.doesNotMatch(textContent(mounted.getTree()), /Could not load/);
+  refresh = 1;
+  mounted.rerender();
+  await flush();
+  newestDown = true;
+  refresh = 2;
+  mounted.rerender();
+  await flush();
+  assert.match(textContent(mounted.getTree()), /Could not load/);
+  await press(mounted.getTree(), /older/i);
+  assert.match(textContent(mounted.getTree()), /Could not load/, 'the newest entries are still missing');
   mounted.unmount();
 });
 
@@ -5633,8 +5659,9 @@ test('Last review 6: a check that is refused or gone is no longer followed', asy
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
   const { useCheckProgress } = await import('../src/CheckProgress');
   let gone = false;
+  let busy = false;
   const asked = serve(t, () =>
-    gone ? 404 : { progress: { step: 'reading', step_ms: 0, qualify: true, started_at: '2026-12-10T10:00:00Z' } });
+    busy ? 429 : gone ? 404 : { progress: { step: 'reading', step_ms: 0, qualify: true, started_at: '2026-12-10T10:00:00Z' } });
   let following = false;
   let finished = 0;
   function Follow() {
@@ -5644,6 +5671,11 @@ test('Last review 6: a check that is refused or gone is no longer followed', asy
   const mounted = mountTree(() => h(Follow));
   await flush();
   assert.equal(following, true);
+  busy = true;
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.deepEqual([following, finished], [true, 0], 'a busy server is asked again');
+  busy = false;
   gone = true;
   t.mock.timers.tick(3000);
   await flush();
