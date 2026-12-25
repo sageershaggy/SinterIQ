@@ -395,6 +395,11 @@ export async function runAdd(
     }
   } catch (error) {
     if (!db.open) return;
+    if (!(error instanceof LibraryError))
+      console.error(
+        '[lead library] Import failed: ' +
+          ((error as { code?: string })?.code ?? (error as Error)?.name ?? 'unknown'),
+      );
     finishAdd(
       db,
       projectId,

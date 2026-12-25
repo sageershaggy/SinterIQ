@@ -312,6 +312,9 @@ function progress(db: DB, r: Run, now: number): BulkRun {
 const importedIds = `SELECT g.lead_id FROM lead_library_jobs j
  CROSS JOIN lead_library_ledger g ON g.project_id=j.project_id AND g.job_id=j.id
  WHERE j.project_id=@project AND j.bulk_run_id=@run`;
+/** The database was busy for a moment. The run stays open and the next tick tries again. */
+const busy = (error: unknown) =>
+  String((error as { code?: unknown } | null)?.code).startsWith('SQLITE_BUSY');
 const searchTries = 3;
 const searchWait = 60_000;
 const carryIds = 'SELECT value AS lead_id FROM json_each(@carry)';
@@ -642,7 +645,15 @@ export function installBulkImports(
           () => !bulkHeld(db, p, r.id, clock()) && !bulkBlock(db, p, user.id),
         );
     }
-    if (latest?.status === 'FINDING') return;
+    if (latest?.status === 'FINDING') {
+      // No work is active for this run here, so this search ended without saving its result.
+      const at = stamp(clock());
+      db.prepare(
+        `UPDATE lead_library_jobs SET status='FAILED',last_error=?,updated_at=?,finished_at=?
+     WHERE project_id=? AND id=? AND status='FINDING'`,
+      ).run('The Lead Library search failed. Try again.', at, at, p, latest.id);
+      return;
+    }
     const pairs = pairProgress(db, r);
     if (latest && !failed && latest.fresh < latest.target) {
       const pair = pairs[latest.bulk_pair];
@@ -835,8 +846,9 @@ export function installBulkImports(
         active.set(id, new AbortController());
         tasks.push(
           work()
-            .catch(() => {
-              if (db.open) db.transaction(() => end(r, 'Bulk import failed.')).immediate();
+            .catch((error) => {
+              if (busy(error)) console.error('[bulk import] Database busy. Trying again.');
+              else if (db.open) db.transaction(() => end(r, 'Bulk import failed.')).immediate();
             })
             .finally(() => {
               active.delete(id);
@@ -844,6 +856,10 @@ export function installBulkImports(
             }),
         );
       } catch (error) {
+        if (busy(error)) {
+          console.error('[bulk import] Database busy. Trying again.');
+          continue;
+        }
         db.transaction(() =>
           end(r, error instanceof HttpError ? error.message : 'Bulk import could not continue.'),
         ).immediate();

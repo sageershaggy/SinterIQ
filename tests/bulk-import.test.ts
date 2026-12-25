@@ -462,6 +462,20 @@ test('a failed search is tried again a minute later, and three in a row stop the
   assert.equal(stopped.waiting, 2);
 });
 
+test('a search that could not save its result is tried again', async (t) => {
+  const f = await setup(t);
+  f.file('one', [line(1)]);
+  await f.run(await f.save({ total: 1 }));
+  await f.tick(2);
+  f.db.exec("UPDATE lead_library_jobs SET status='FINDING',finished_at=NULL");
+  await f.tick(2);
+  assert.equal((await f.history())[0].status, 'importing');
+  f.advance(60000);
+  await f.tick(2);
+  assert.equal((await f.history())[0].imported, 1);
+  assert.equal(f.db.prepare('SELECT count(*) FROM lead_library_jobs').pluck().get(), 2);
+});
+
 test('only the chosen computer works, within its run limit, and shares evenly afterwards', async (t) => {
   const f = await setup(t);
   writeFileSync(
