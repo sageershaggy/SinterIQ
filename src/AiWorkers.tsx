@@ -4,6 +4,7 @@ import {
   addKinds,
   canFallBack,
   changedLimit,
+  changedName,
   kindName,
   moveFallback,
   signInLink,
@@ -32,6 +33,7 @@ type Dialog =
 type Change =
   | { kind: 'all'; paused: boolean }
   | { kind: 'pause'; worker: Worker }
+  | { kind: 'name'; worker: Worker; name: string }
   | { kind: 'limit'; worker: Worker; limit: number }
   | { kind: 'fallbacks'; revision: number; workers: string[] }
   | { kind: 'add'; add: AddKind }
@@ -43,6 +45,7 @@ type Change =
 const progress = {
   all: 'Updating bulk checks…',
   pause: 'Updating worker…',
+  name: 'Saving name…',
   limit: 'Saving limit…',
   fallbacks: 'Saving the order…',
   add: 'Creating a worker. This can take 30 seconds…',
@@ -153,6 +156,9 @@ export function workerRequests(ui: {
             break;
           case 'delete':
             view = await send('DELETE', { confirm: command.worker.id });
+            break;
+          case 'name':
+            view = await send('PUT', { name: command.name, id: command.worker.id });
             break;
           case 'limit':
             view = await send('PUT', { limit: command.limit });
@@ -266,6 +272,10 @@ function WorkerCard({
   change,
   confirmDelete,
 }: Controls & { worker: Worker; allPaused: boolean }) {
+  const [nameDraft, setNameDraft] = useState<string>();
+  const savedName = worker.name === worker.usual_name ? '' : worker.name;
+  const nameValue = nameDraft ?? savedName;
+  const nextName = changedName(nameValue, worker);
   const [draft, setDraft] = useState<string>();
   const value = draft ?? String(worker.limit);
   const limit = changedLimit(value, worker);
@@ -273,7 +283,15 @@ function WorkerCard({
   return (
     <article className="worker-card" aria-label={worker.name}>
       <div className="worker-row">
-        <h3>{worker.name}</h3>
+        <h3>
+          {worker.name}
+          {worker.usual_name !== worker.name && (
+            <>
+              {' '}
+              <small className="worker-usual">({worker.usual_name})</small>
+            </>
+          )}
+        </h3>
         <Badge tone={tones[worker.state]}>
           {worker.state === 'limited' ? 'At its limit' : label(worker.state)}
         </Badge>
@@ -300,6 +318,37 @@ function WorkerCard({
       <WorkerUsage worker={worker} />
       {!removing && (
         <div className="worker-row worker-controls">
+          <form
+            className="worker-row"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (!busy && nextName !== null && (await change({ kind: 'name', worker, name: nextName })))
+                setNameDraft(undefined);
+            }}
+          >
+            <ActionWithTip id="settings.worker_name">
+              <label>
+                Name
+                <input
+                  type="text"
+                  maxLength={40}
+                  placeholder={worker.usual_name}
+                  value={nameValue}
+                  readOnly={busy}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={() => {
+                    if (nameValue === savedName) setNameDraft(undefined);
+                  }}
+                />
+                <small>Only your team sees it</small>
+              </label>
+            </ActionWithTip>
+            <ActionWithTip id="settings.worker_name_save">
+              <button className="button secondary" type="submit" disabled={busy || nextName === null}>
+                Save
+              </button>
+            </ActionWithTip>
+          </form>
           <form
             className="worker-row"
             onSubmit={async (event) => {
@@ -401,10 +450,15 @@ export function Fallbacks({
   const unused = choices.filter((worker) => !list.includes(worker.key));
   const main = view.workers.filter((worker) =>
     worker.kind === 'agy' && (worker.key === 'agy' || !list.includes(worker.key)));
-  const daily = main.length > 1
-    ? main.map((worker) => worker.name).join(', ').replace(/, ([^,]*)$/, ' and $1') + ' share the daily work. When they are full or fail'
-    : 'agy does the daily work. When agy is full or fails';
+  const firstAgy = view.workers.find((worker) => worker.key === 'agy')?.name ?? 'agy';
+  const names = main.map((worker) => worker.name);
+  const shared = names.slice(0, -1).join(', ') + ' and ' + names.at(-1) + ' share the daily work. ';
+  const daily = names.length > 1
+    ? shared + 'When they are full or fail'
+    : firstAgy + ' does the daily work. When ' + firstAgy + ' is full or fails';
   const nameOf = (key: string) => view.workers.find((worker) => worker.key === key)?.name ?? key;
+  const optionLabel = (one: Worker) =>
+    one.usual_name !== one.name ? one.name + ' (' + one.usual_name + ')' : one.name;
   const changed = !!draft && draft.workers.join() !== saved.workers.join();
   const outdated = changed && draft.revision !== saved.revision;
   const edit = (workers: string[], message: string) => {
@@ -426,7 +480,7 @@ export function Fallbacks({
       <p>
         {list.length
           ? daily + ', the work goes at once to the first worker below with a free place, so several can work side by side. When all are full, it waits for the first free place.'
-          : (main.length > 1 ? daily.replace(/\. .*/, '. ') : '') + 'No fallback is chosen, so all daily work waits for agy and nothing goes to Codex or Claude.'}
+          : (names.length > 1 ? shared : '') + 'No fallback is chosen, so all daily work waits for ' + (names.length > 1 ? 'one of them' : firstAgy) + ' and nothing goes to Codex or Claude.'}
       </p>
       {list.length > 0 && (
         <ol>
@@ -454,11 +508,13 @@ export function Fallbacks({
                       {(worker ? choices.filter((one) => one.key === key || !list.includes(one.key)) : unused).map(
                         (one) => (
                           <option key={one.key} value={one.key}>
-                            {one.name}
+                            {optionLabel(one)}
                           </option>
                         ),
                       )}
-                      {!choices.some((one) => one.key === key) && <option value={key}>{nameOf(key)}</option>}
+                      {!choices.some((one) => one.key === key) && (
+                        <option value={key}>{worker ? optionLabel(worker) : nameOf(key)}</option>
+                      )}
                     </select>
                   </label>
                 </ActionWithTip>
@@ -703,6 +759,7 @@ export function WorkerDialog({
   const kind = addKind(worker);
   const { site, account } = providers[kind];
   const current = view.workers.find((item) => item.id === worker.id);
+  const shown = current ?? worker;
   const available =
     current &&
     current.state !== 'removing' &&
@@ -716,7 +773,7 @@ export function WorkerDialog({
   }
   return (
     <Modal
-      title={dialog.kind === 'delete' ? 'Delete ' + worker.name + '?' : 'Sign in to ' + worker.name}
+      title={dialog.kind === 'delete' ? 'Delete ' + shown.name + '?' : 'Sign in to ' + shown.name}
       onClose={dismiss}
     >
       <form

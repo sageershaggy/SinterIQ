@@ -4,10 +4,10 @@ import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import { z } from 'zod';
 import {
-  addKinds, canFallBack, kindName, signInLink as pageLink, type AddKind, type UsageWindow, type View, type Worker,
-  type WorkerUsage,
+  addKinds, badWorkerName, bothNames, canFallBack, cleanWorkerName, kindName, signInLink as pageLink, type AddKind,
+  type View, type Worker,
 } from '../shared/ai-workers';
-import { forgetQuota } from './agy-quota';
+import { agyProjects, forgetQuota } from './agy-quota';
 import { adminOnly, recheckAdminWrite } from './auth';
 import { learnClaudeSlots, maxBridgeSlots, maxContainerSlots } from './bridge-slots';
 import { audit, type DB } from './database';
@@ -16,7 +16,9 @@ import {
   containerUrl, extraBridges, extraNumbers, extraUrl, maxAddedWorkers, maxClaudeContainers, maxClaudeWorkers, ownComputer, type BridgeRoute,
 } from './funding';
 import { HttpError } from './validation';
+import { noteWeekly, reservedWeek, weeklyPace } from './weekly-keep';
 import { atLimit, look, startAfresh, workerRoute } from './worker-pool';
+import { agyUsage, usageOf } from './worker-usage';
 import {
   allPaused, dropFallback, fallbackOrder, fallbackRevision, forgetWorker, installWorkerDays, loadWorkerControls, pauseAll, removingWorkers,
   setFallbacks, setWorkerControl, workerControl, workerDay, workerLimit, workerName, workerPaused,
@@ -64,36 +66,6 @@ const health = async (route: BridgeRoute | null) => {
 };
 const whole = (value: unknown, least: number, most: number, otherwise: number) =>
   Number.isInteger(value) ? Math.min(Math.max(Number(value), least), most) : otherwise;
-
-const month = 31 * 86_400_000;
-function usageWindow(value: unknown): UsageWindow | null {
-  const { used, resetsAt, observedAt } = (value ?? {}) as Record<string, unknown>;
-  const now = Date.now();
-  const near = (at: unknown) => {
-    const time = typeof at === 'string' && at.length <= 64 ? Date.parse(at) : NaN;
-    return Math.abs(time - now) <= month ? time : null;
-  };
-  const resets = near(resetsAt), observed = near(observedAt);
-  if (typeof used !== 'number' || !Number.isFinite(used) || resets === null || observed === null) return null;
-  return {
-    used: Math.min(100, Math.max(0, used)),
-    resetsAt: new Date(resets).toISOString(), observedAt: new Date(Math.min(observed, now)).toISOString(),
-  };
-}
-/** What a worker says about its limits. Anything unusable counts as not reported. */
-function usageOf(value: unknown): WorkerUsage {
-  const { fiveHour, weekly } = (value ?? {}) as Record<string, unknown>;
-  return { fiveHour: usageWindow(fiveHour), weekly: usageWindow(weekly) };
-}
-/** agy reports what is left. This page shows what is used. */
-function agyUsage(value: unknown) {
-  const { fiveHour, weekly, observedAt } = (value ?? {}) as Record<string, unknown>;
-  const [five, week] = [fiveHour, weekly].map((window) => {
-    const { remaining, resetsAt } = (window ?? {}) as Record<string, unknown>;
-    return { used: typeof remaining === 'number' ? (1 - remaining) * 100 : null, resetsAt, observedAt };
-  });
-  return { fiveHour: five, weekly: week };
-}
 
 /** The file is replaced in one step: a running job reads it at any moment. */
 function saveContainers(name: string, change: (list: { url?: unknown }[]) => object[]) {
@@ -147,11 +119,28 @@ function addNote(kind: AddKind) {
     : 'You have ' + most + (kind === 'claude' ? ' Claude workers' : ' extra ' + kindName[kind] + ' workers') + ', the most this server allows.';
 }
 
+/** The worker for the audit trail, with the Manager's name for it. */
+function called(key: string) {
+  const { name } = workerControl(key);
+  return name ? key + ' (' + name + ')' : key;
+}
+
 const allBody = z.object({ paused: z.boolean() }).strict();
+const workerNameField = z
+  .string()
+  .refine((value) => !badWorkerName(value), 'Use plain text without control characters.')
+  .transform(cleanWorkerName)
+  .pipe(z.string().max(40));
 const changeBody = z.object({
   paused: z.boolean().optional(),
   limit: z.number().int().min(1).optional(),
-}).strict().refine((body) => body.paused !== undefined || body.limit !== undefined, 'Nothing to change.');
+  name: workerNameField.optional(),
+  // The worker the page showed. A number can be used again for another one.
+  id: z.string().max(200).optional(),
+}).strict().refine(
+  (body) => body.paused !== undefined || body.limit !== undefined || body.name !== undefined,
+  'Nothing to change.',
+);
 const fallbackBody = z.object({
   revision: z.number().int().min(0),
   workers: z.array(z.string().max(40)).max(12),
@@ -176,7 +165,7 @@ export function installAiWorkers(
     const token = container(key)?.token;
     return token ? key + '-' + createHash('sha256').update(token).digest('hex').slice(0, 12) : key;
   };
-  const made = (key: string) => /^(claude-[1-4]|(agy|codex)-[23])$/.test(key);
+  const made = (key: string) => /^(claude-[1-5]|(agy|codex)-[23])$/.test(key);
 
   async function workers(): Promise<Worker[]> {
     const managed = !!manager();
@@ -184,22 +173,29 @@ export function installAiWorkers(
     const today = new Map((db.prepare('SELECT worker,done,failed FROM ai_worker_days WHERE day=?')
       .all(workerDay(db)) as { worker: string; done: number; failed: number }[]).map((row) => [row.worker, row]));
     const describe = (
-      key: string, name: string, kind: Worker['kind'], max: number, problem: Worker['state'] | null,
+      key: string, usual_name: string, kind: Worker['kind'], max: number, problem: Worker['state'] | null,
       usage: unknown, ends: unknown = null,
     ): Worker => {
+      const control = workerControl(key);
+      const name = control.name || usual_name;
+      const seen = usageOf(usage);
+      // The owner's computer is only asked here, so a job could not refresh its reading.
+      if (seen.weekly && kind !== 'computer') noteWeekly(db, key, seen.weekly);
       const paused = workerPaused(key), running = active[key] ?? 0;
-      const state: Worker['state'] = workerControl(key).removing ? 'removing'
+      const state: Worker['state'] = control.removing ? 'removing'
         : paused ? (running ? 'finishing' : 'paused')
           : problem ?? (running ? 'working' : 'ready');
       return {
-        key, id: idOf(key), name, kind, state, paused: !!workerControl(key).paused, active: running, limit: workerLimit(key, max), max,
+        key, id: idOf(key), name, usual_name, kind, state, paused: !!control.paused, active: running, limit: workerLimit(key, max), max,
         done_today: today.get(key)?.done ?? 0, failed_today: today.get(key)?.failed ?? 0,
         sign_in_ends: typeof ends === 'string' ? ends : null,
         // agy and Codex workers take one sign-in. Another account is another worker.
         can_sign_in: !!container(key) && (kind === 'container' ? problem !== 'offline' : problem === 'signed_out') &&
-          !workerControl(key).removing,
-        can_delete: !!container(key) && managed && made(key) && !workerControl(key).removing,
-        usage: usageOf(usage),
+          !control.removing,
+        can_delete: !!container(key) && managed && made(key) && !control.removing,
+        usage: seen, weekly_pace: weeklyPace(db, key, Date.now()),
+        weekly_reserved: kind === 'agy'
+          ? Object.fromEntries(agyProjects(db).map(({ id }) => [id, reservedWeek(db, id, key)])) : {},
       };
     };
     const bridge = async (key: string, name: string, route: BridgeRoute | null) => {
@@ -252,13 +248,14 @@ export function installAiWorkers(
         const done = helper && (await call(helper, 'DELETE', place(key).path, 90_000));
         if (!db.open) return;
         if (done?.status === 200) {
+          const gone = called(key);
           const { file, url } = place(key);
           saveContainers(file, (list) => list.filter((entry) => entry?.url !== url));
           forgetWorker(db, key);
           forgetQuota(db, key);
           startAfresh(db, key);
           failures.delete(key);
-          audit(db, null, 'IMT', 'ai_worker.deleted', 'Deleted AI worker ' + key + '.');
+          audit(db, null, 'IMT', 'ai_worker.deleted', 'Deleted AI worker ' + gone + '.');
         } else if ((failures.get(key) ?? 0) >= 4) {
           // Leave it paused, so a Manager can see it and try again.
           setWorkerControl(db, key, { removing: false });
@@ -323,7 +320,7 @@ export function installAiWorkers(
       throw new HttpError(400, 'Choose a worker that is still on this page and is not the first agy.');
     setFallbacks(db, keys);
     note(req, 'fallbacks', keys.length
-      ? "Order when agy can't answer: " + chosen.map((worker) => worker!.name).join(', ') + '.'
+      ? "Order when agy can't answer: " + chosen.map((worker) => bothNames(worker!)).join(', ') + '.'
       : 'Removed all fallback workers. Daily work runs on agy only.');
     // Learns their places now, so the first request does not wait for it.
     void look(db, keys);
@@ -331,14 +328,40 @@ export function installAiWorkers(
   });
   app.put('/api/ai-workers/:key', async (req, res) => {
     const change = changeBody.parse(req.body);
-    const worker = await known(req.params.key);
+    const list = await workers();
+    const worker = list.find((one) => one.key === req.params.key);
+    if (!worker) throw new HttpError(404, 'This AI worker no longer exists.');
+    if (worker.state === 'removing') throw new HttpError(409, 'This AI worker is being deleted.');
     if (change.limit && change.limit > worker.max)
       throw new HttpError(400, worker.name + ' can check at most ' + worker.max + ' companies at a time.');
+    const nextName =
+      change.name === undefined ? undefined : change.name === worker.usual_name ? '' : change.name;
+    if (nextName) {
+      const wanted = nextName.toLowerCase();
+      if (
+        list.some(
+          (other) =>
+            other.key !== worker.key &&
+            // The live name: another Manager may have saved one while the workers were asked.
+            [workerControl(other.key).name, other.usual_name].some((name) => name?.toLowerCase() === wanted),
+        ) ||
+        // Kept for a worker that may be added later.
+        (wanted !== worker.usual_name.toLowerCase() && /^(agy|codex|claude)( \d+)?$/.test(wanted))
+      )
+        throw new HttpError(409, 'Another AI worker already uses that name.');
+    }
     recheckAdminWrite(db, req);
     if (workerControl(worker.key).removing) throw new HttpError(409, 'This AI worker is being deleted.');
-    setWorkerControl(db, worker.key, change);
+    if (change.id !== undefined && (change.id !== worker.id || change.id !== idOf(worker.key)))
+      throw new HttpError(409, 'This is a different worker now. Refresh the page and look again.');
+    setWorkerControl(db, worker.key, {
+      ...(change.paused !== undefined && { paused: change.paused }),
+      ...(change.limit !== undefined && { limit: change.limit }),
+      ...(nextName !== undefined && { name: nextName }),
+    });
     note(req, 'changed', [
-      worker.name + ':',
+      bothNames(worker) + ':',
+      nextName === undefined ? '' : 'named ' + (nextName || worker.usual_name) + '.',
       change.paused === undefined ? '' : change.paused ? 'paused.' : 'resumed.',
       change.limit ? change.limit + ' companies at a time.' : '',
     ].filter(Boolean).join(' '));
@@ -398,7 +421,7 @@ export function installAiWorkers(
 
   const kindOf = (route: BridgeRoute) => kindName[route.engine];
   const signedInNow = async (req: Request, key: string) => {
-    note(req, 'signed_in', 'Signed in AI worker ' + key + '.');
+    note(req, 'signed_in', 'Signed in AI worker ' + called(key) + '.');
     startAfresh(db, key);
     forgetQuota(db, key);
     if (key.startsWith('claude') || key.startsWith('local')) await learnClaudeSlots();
@@ -457,7 +480,7 @@ export function installAiWorkers(
     recheckAdminWrite(db, req);
     setWorkerControl(db, key, { paused: true, removing: true });
     dropFallback(db, key);
-    note(req, 'deleting', 'Asked to delete ' + worker.name + '.');
+    note(req, 'deleting', 'Asked to delete ' + bothNames(worker) + '.');
     void finishRemovals();
     res.json(await view());
   });

@@ -6,7 +6,7 @@ token, and can only create or remove these containers with their volumes, from t
 
 | Kind   | Containers                     | Memory | At a time | Network                 |
 | ------ | ------------------------------ | ------ | --------- | ----------------------- |
-| Claude | `imt-claude-1` to `-4`         | 2560m  | 12        | `imt-claude-prod`       |
+| Claude | `imt-claude-1` to `-5`         | 2560m  | 12        | `imt-claude-prod`       |
 | agy    | `imt-agy-2`, `imt-agy-3`       | 1536m  | 4         | `imt-agy-<n>-prod`      |
 | Codex  | `imt-codex-2`, `imt-codex-3`   | 1024m  | 2         | `imt-codex-<n>-prod`    |
 

@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { exportAll } from '../server/workspace-export';
 import { join } from 'node:path';
 import { fixture, line, date } from './lead-library-fixture';
-import { bulkSave, type BulkCreateRequest, type BulkRun } from '../shared/bulk-import';
+import { bulkSave, type BulkCreateRequest, type BulkRun, type BulkWorker } from '../shared/bulk-import';
 import { bulkStop, localInstant, nextBulk, pairKey, splitBulk } from '../server/bulk-import-plan';
 import { parseTimeZone } from '../shared/lead-filters';
 import { createApp } from '../server/app';
@@ -15,6 +15,7 @@ import { AiUnavailable, contextOf } from '../server/ai-dispatch';
 import { saveProjectAi } from '../server/project-ai';
 import { claudeWorkerFile } from '../server/funding';
 import { setWorkerControl } from '../server/worker-controls';
+import { weeklySeen } from '../server/bridge-slots';
 
 const path = '/api/bulk-imports';
 const input: BulkCreateRequest = {
@@ -60,7 +61,7 @@ test('stable largest remainders, all pairs, strict shares and workers', () => {
     { split: [split[0], split[0], ...split.slice(2)] },
     { split: split.map((p) => ({ ...p, percent: 12.5 })) },
     { total: 20001 },
-    { workers: [{ key: 'claude-5', limit: 1 }] },
+    { workers: [{ key: 'claude-6', limit: 1 }] },
     { workers: [...input.workers!, ...input.workers!] },
     { confirmation_token: 'no' },
   ])
@@ -92,6 +93,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
   const calls: string[] = [];
   const dnaCalls: string[] = [];
   let dnaBroken = false;
+  let called: (() => void | Promise<void>) | undefined;
   const f = await fixture(t, {
     clock: () => at,
     workerPollMs: 10,
@@ -112,6 +114,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
       }
       if (!options?.qualificationFormat) return { fields: [], notes: [] };
       calls.push(contextOf(config)?.jobToken?.engine ?? 'none');
+      await called?.();
       const scripted = script.shift();
       if (scripted) throw scripted;
       if (failure) throw failure;
@@ -229,6 +232,15 @@ async function setup(t: TestContext, solo = false, partner = false) {
       dnaBroken = v;
     },
     peak: () => peak,
+    onCall: (next: typeof called) => {
+      called = next;
+    },
+    edit: async (id: number, data: Partial<BulkCreateRequest>, revision = 1) =>
+      admin
+        .put(path + '/' + id)
+        .set(auth)
+        .send({ ...input, request_id: crypto.randomUUID(), revision, ...data })
+        .expect(200),
     fail: (error?: AiUnavailable) => {
       failure = error;
     },
@@ -1052,4 +1064,163 @@ test('DNA checks left at the stop time wait for the next run, and a training edi
   f.db.exec('UPDATE projects SET revision=revision+1 WHERE id=1');
   await f.qualificationJobs.drain(1);
   assert.equal(dnaLeads(f.db).length, 2);
+});
+
+const reading = (at: number, used: number, resets: number) =>
+  ({ used, resetsAt: new Date(resets).toISOString(), observedAt: new Date(at).toISOString() });
+const hour = 3_600_000;
+const now = Date.parse(date);
+const seen = (t: TestContext, key: string, used: number, observed = now) => {
+  t.after(() => weeklySeen.delete(key));
+  weeklySeen.set(key, reading(observed, used, now + 90 * hour));
+};
+// A pass may end while the only free worker is between two companies. The server then starts another.
+async function finish(f: { qualificationJobs: { drain(id: number): Promise<string> } }) {
+  for (let pass = 0; pass < 40; pass++)
+    if ((await f.qualificationJobs.drain(1)) !== 'wait') return;
+  assert.fail('The batch did not finish.');
+}
+const files = (n: number) => Array.from({ length: n }, (_, i) => line(i + 1));
+
+test('an import leaves a held worker alone and the other one does every company', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 85);
+  f.file('one', files(6));
+  await f.run(await f.save({
+    total: 6, workers: [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }], keep_weekly: { percent: 20 },
+  }));
+  await f.tick(5);
+  await finish(f);
+  const [open] = await f.history();
+  assert.deepEqual(open.kept_back?.map((w) => w.key), ['agy']);
+  assert.deepEqual(new Set(f.calls), new Set(['codex']));
+  assert.equal(f.calls.length, 6);
+  await f.tick();
+  const [run] = await f.history();
+  assert.deepEqual([run.status, run.checked, run.failed], ['finished', 6, 0]);
+});
+
+test('without the option the same worker is used, also by an import saved before it', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 99);
+  f.file('one', files(2));
+  const id = await f.save({ total: 2, workers: [{ key: 'agy', limit: 1 }] });
+  assert.equal((await f.admin.get(path)).body[0].keep_weekly, null);
+  await f.run(id);
+  f.db.exec("UPDATE bulk_import_runs SET config=json_remove(config,'$.keep_weekly')");
+  await f.tick(5);
+  await finish(f);
+  assert.deepEqual(f.calls, ['agy', 'agy']);
+});
+
+test('when all are held the run waits, says why, and goes on after an edit or a new week', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 85);
+  f.file('one', files(3));
+  const id = await f.save({ total: 3, workers: null, keep_weekly: { percent: 20 } });
+  await f.run(id);
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  await f.tick();
+  const [waiting] = await f.history();
+  assert.match(waiting.reason!, /keeping part of its week/);
+  assert.deepEqual([waiting.status, waiting.failed, waiting.checked], ['checking', 0, 0]);
+  assert.deepEqual(f.calls, []);
+  assert.deepEqual(f.db.prepare('SELECT DISTINCT attempts FROM qualification_job_items').pluck().all(), [0]);
+  // An old reading lets one company through, and what it reports counts again.
+  f.advance(3 * hour);
+  f.onCall(() => seen(t, 'agy', 86, now + 3 * hour));
+  await f.qualificationJobs.drain(1);
+  assert.equal(f.calls.length, 1);
+  f.onCall(undefined);
+  // A Manager turns it off while the run is open.
+  await f.edit(id, { keep_weekly: null });
+  await finish(f);
+  assert.equal(f.calls.length, 3);
+  await f.tick();
+  const [run] = await f.history();
+  assert.deepEqual([run.status, run.checked, run.failed, run.kept_back], ['finished', 3, 0, undefined]);
+});
+
+test('a pause and a quick resume bring every worker back, not only those still checking', async (t) => {
+  const f = await setup(t);
+  f.file('one', files(8));
+  const run = await f.run(await f.save({ total: 8, workers: [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }] }));
+  await f.tick(5);
+  const until = async (ready: () => boolean) => {
+    for (let i = 0; i < 400 && !ready(); i++) await delay(5);
+    assert.ok(ready());
+  };
+  const claimed = () =>
+    f.db.prepare('SELECT worker FROM qualification_job_items WHERE claim_id IS NOT NULL').pluck().all();
+  // agy's first check lasts longer than the pause.
+  let open = () => {};
+  const gate = new Promise<void>((resolve) => { open = resolve; });
+  f.onCall(() => (f.calls.at(-1) === 'agy' ? gate : undefined));
+  const pass = f.qualificationJobs.drain(1);
+  await until(() => new Set(f.calls).size === 2);
+  await f.post('/runs/' + run + '/pause').expect(200);
+  await until(() => claimed().length === 1);
+  await delay(30);
+  const before = f.calls.filter((engine) => engine === 'codex').length;
+  await f.post('/runs/' + run + '/resume').expect(200);
+  open();
+  await pass;
+  await finish(f);
+  assert.ok(f.calls.filter((engine) => engine === 'codex').length > before, 'codex works again');
+  assert.equal(f.calls.length, 8);
+});
+
+test('each worker keeps its own percent of the week', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 70);
+  seen(t, 'codex', 85);
+  f.file('one', files(4));
+  const workers: BulkWorker[] = [{ key: 'agy', limit: 1 }, { key: 'codex', limit: 1 }];
+  const id = await f.save({ total: 4, workers, keep_weekly: { workers: { agy: 0, codex: 40 } } });
+  await f.run(id);
+  await f.tick(5);
+  await finish(f);
+  const [open] = await f.history();
+  assert.deepEqual(open.kept_back?.map((w) => [w.key, w.percent]), [['codex', 40]]);
+  assert.deepEqual(f.calls, ['agy', 'agy', 'agy', 'agy']);
+  for (const wrong of [{ agy: 91 }, { agy: -1 }, { agy: 1.5 }, { nobody: 5 }])
+    assert.equal(bulkSave.safeParse({ ...input, keep_weekly: { workers: wrong } }).success, false);
+});
+
+test('for agy the kept part comes on top of the share the project leaves to other tools', async (t) => {
+  const f = await setup(t);
+  // The project leaves 30% to others, so 45% left is only 15% for IMT.
+  seen(t, 'agy', 55);
+  f.file('one', files(1));
+  await f.run(await f.save({ total: 1, workers: null, keep_weekly: { percent: 20 } }));
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  assert.deepEqual(f.calls, []);
+});
+
+test('after an edit the run still shows who holds up the batch in progress', async (t) => {
+  const f = await setup(t);
+  seen(t, 'agy', 85);
+  f.file('one', files(1));
+  const id = await f.save({ total: 1, workers: null, keep_weekly: { percent: 20 } });
+  await f.run(id);
+  await f.tick(5);
+  assert.equal(await f.qualificationJobs.drain(1), 'wait');
+  await f.edit(id, { workers: [{ key: 'codex', limit: 1 }], keep_weekly: { percent: 20 } });
+  await f.tick();
+  const [run] = await f.history();
+  assert.deepEqual(run.kept_back?.map((w) => w.key), ['agy']);
+  assert.match(run.reason!, /keeping part of its week/);
+});
+
+test('an edit gives an open run its workers and weekly setting, and nothing else', async (t) => {
+  const f = await setup(t);
+  f.file('one', files(1));
+  const id = await f.save({ total: 1 });
+  await f.run(id);
+  await f.edit(id, { total: 9, workers: [{ key: 'codex', limit: 1 }], keep_weekly: { percent: 30 } });
+  const config = JSON.parse(f.db.prepare('SELECT config FROM bulk_import_runs').pluck().get() as string);
+  assert.deepEqual([config.total, config.workers, config.keep_weekly],
+    [1, [{ key: 'codex', limit: 1 }], { percent: 30 }]);
 });

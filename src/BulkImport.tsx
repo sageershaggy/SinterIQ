@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { View, Worker } from '../shared/ai-workers';
+import { defaultKeepWeekly, keptFor, weeklyOutlook } from '../shared/weekly-keep';
 import {
   bulkPreview,
   bulkConfig,
@@ -42,7 +43,7 @@ type Command =
 
 export function bulkDraft(project_id: number, saved?: Saved): Draft {
   if (saved) {
-    const { name, criteria, total, split, workers, schedule, dna, afterwards } = saved;
+    const { name, criteria, total, split, workers, keep_weekly, schedule, dna, afterwards } = saved;
     return {
       saved,
       config: {
@@ -52,6 +53,7 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
         total,
         split,
         workers,
+        keep_weekly,
         schedule,
         dna,
         afterwards,
@@ -74,6 +76,7 @@ export function bulkDraft(project_id: number, saved?: Saved): Draft {
       total: LIBRARY_DEFAULT_TARGET,
       split: 'even',
       workers: null,
+      keep_weekly: { workers: { agy: defaultKeepWeekly } },
       schedule: { kind: 'now', stop_time: null },
       dna: { from_score: defaultDnaScore },
       afterwards: 'unassigned',
@@ -656,8 +659,44 @@ function workerState(worker: Worker, view: View) {
   return label(worker.state);
 }
 
-function Workers({ config, patch, view }: Step & { view?: View }) {
-  const { workers } = config;
+export function Workers({ config, patch, view }: Step & { view?: View }) {
+  const { workers, keep_weekly: keep } = config;
+  const setKeep = (key: string, percent: number) => ({
+    ...keep,
+    workers: { ...keep?.workers, [key]: percent },
+  });
+  // The percent of an unticked worker stays: the batch in progress still uses that worker, and it is
+  // there again when the worker is ticked again. An empty field would block saving, so it goes.
+  const untick = (key: string) => setKeep(key, keptFor(keep, key) || 0);
+  const tick = (key: string) =>
+    setKeep(key, keep?.workers?.[key as BulkWorker['key']] ?? keep?.percent ?? defaultKeepWeekly);
+  const keepField = (key: string, shown?: View['workers'][number]) => {
+    const percent = keptFor(keep, key),
+      name = shown?.name ?? key;
+    return (
+      <>
+        <ActionWithTip id="bulk.keep_percent">
+          <label>
+            Keep % of its week (0 to 90)
+            <input
+              type="number"
+              aria-label={name + ' percent of the week to keep'}
+              required
+              min={0}
+              max={90}
+              value={Number.isNaN(percent) ? '' : percent}
+              onChange={(e) => patch({ keep_weekly: setKeep(key, e.target.valueAsNumber) })}
+            />
+          </label>
+        </ActionWithTip>
+        {shown && percent >= 0 && percent <= 90 && (
+          <p className="bulk-outlook">
+            {weeklyOutlook(shown, percent, config.project_id, Date.now())}
+          </p>
+        )}
+      </>
+    );
+  };
   return (
     <>
       <h4>Workers</h4>
@@ -666,7 +705,10 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
           Who checks the companies
           <select
             value={workers ? 'chosen' : 'agy'}
-            onChange={(e) => patch({ workers: e.target.value === 'agy' ? null : [] })}
+            onChange={(e) => {
+              if (e.target.value === 'agy') patch({ workers: null, keep_weekly: tick('agy') });
+              else patch({ workers: [], keep_weekly: untick('agy') });
+            }}
           >
             <option value="agy">agy only</option>
             <option value="chosen">Choose workers</option>
@@ -674,8 +716,8 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
         </label>
       </ActionWithTip>
       <p>
-        Codex and Claude check companies only when you choose them here. Each number is a ceiling for
-        this run. Lower limits and pauses in AI workers always apply.
+        Codex and Claude check companies only when you choose them here. Each number is a ceiling
+        for this run. Lower limits and pauses in AI workers always apply.
       </p>
       {view?.all_paused && (
         <p>All workers are paused. Resume them in AI workers to continue checks.</p>
@@ -686,24 +728,33 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
           {view.workers.map((worker) => {
             const selected = workers.find((w) => w.key === worker.key);
             return (
-              <div className="bulk-row" key={worker.id}>
+              <div className="bulk-row bulk-worker" key={worker.id}>
                 <label className="bulk-choice">
                   <input
                     type="checkbox"
                     checked={!!selected}
                     disabled={!selected && worker.state === 'removing'}
-                    onChange={() =>
+                    onChange={() => {
+                      const chosen = selected
+                        ? workers.filter((w) => w !== selected)
+                        : [
+                            ...workers,
+                            { key: worker.key as BulkWorker['key'], limit: worker.limit },
+                          ];
                       patch({
-                        workers: selected
-                          ? workers.filter((w) => w !== selected)
-                          : [
-                              ...workers,
-                              { key: worker.key as BulkWorker['key'], limit: worker.limit },
-                            ],
-                      })
-                    }
+                        workers: chosen,
+                        keep_weekly: selected ? untick(worker.key) : tick(worker.key),
+                      });
+                    }}
                   />
-                  {worker.name} · {workerState(worker, view)}
+                  {worker.name}
+                  {worker.usual_name !== worker.name && (
+                    <>
+                      {' '}
+                      <small className="worker-usual">({worker.usual_name})</small>
+                    </>
+                  )}{' '}
+                  · {workerState(worker, view)}
                 </label>
                 {selected && (
                   <ActionWithTip id="bulk.limit">
@@ -727,6 +778,7 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
                     </label>
                   </ActionWithTip>
                 )}
+                {selected && keepField(worker.key, worker)}
               </div>
             );
           })}
@@ -737,13 +789,28 @@ function Workers({ config, patch, view }: Step & { view?: View }) {
                 <input
                   type="checkbox"
                   checked
-                  onChange={() => patch({ workers: workers.filter((v) => v !== w) })}
+                  onChange={() =>
+                    patch({ workers: workers.filter((v) => v !== w), keep_weekly: untick(w.key) })
+                  }
                 />
                 {w.key} is no longer there. Clear this choice.
               </label>
             ))}
         </>
       )}
+      {!workers && (
+        <div className="bulk-row bulk-worker">
+          {keepField(
+            'agy',
+            view?.workers.find((w) => w.key === 'agy'),
+          )}
+        </div>
+      )}
+      <p>
+        A worker stops here when only the percent you keep is left and it would run out before its
+        weekly reset. Daily work can still use it. On agy this comes on top of the share the
+        project’s AI settings leave to other tools.
+      </p>
     </>
   );
 }
@@ -779,7 +846,9 @@ function Dna({ config: { dna }, patch }: Step) {
           </ActionWithTip>
         )}
       </div>
-      {dna && <p>Each check takes about two minutes of a worker’s time, so the run takes longer.</p>}
+      {dna && (
+        <p>Each check takes about two minutes of a worker’s time, so the run takes longer.</p>
+      )}
     </>
   );
 }
@@ -1157,6 +1226,9 @@ function workspaceClock(zone: string) {
   return (at: number) => formatter.format(at + offset);
 }
 
+const workerLabel = (key: string) =>
+  key.startsWith('agy') ? key.replace('-', ' ') : label(key.replace('-', ' '));
+
 type Controls = {
   busy: boolean;
   change: (command: Command) => void;
@@ -1273,6 +1345,22 @@ function RunRow({
         </p>
       )}
       {run.reason && <p role="status">{run.reason}</p>}
+      {!!run.kept_back?.length && (
+        <p>
+          Keeping part of the weekly limit:{' '}
+          {run.kept_back
+            .map(
+              (w) =>
+                (w.name ?? workerLabel(w.key)) +
+                ' (the last ' +
+                w.percent +
+                '%, back about ' +
+                stamp(w.until) +
+                ')',
+            )
+            .join(', ')}
+        </p>
+      )}
       {ended && (
         <details>
           <summary>
@@ -1374,11 +1462,11 @@ export function ImportLists({
                   ? running(item)
                     ? 'Non-stop, one run after another'
                     : item.next_at !== null
-                    ? 'Non-stop, next run ' + stamp(item.next_at)
-                    : 'Non-stop, now stopped. Choose Run now to start it again'
+                      ? 'Non-stop, next run ' + stamp(item.next_at)
+                      : 'Non-stop, now stopped. Choose Run now to start it again'
                   : item.next_at === null
-                  ? 'Runs when you start it'
-                  : 'Next start ' + stamp(item.next_at)}
+                    ? 'Runs when you start it'
+                    : 'Next start ' + stamp(item.next_at)}
               </p>
             </div>
             <div className="bulk-row">

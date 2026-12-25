@@ -14,6 +14,9 @@ import { calendarDayInTimeZone } from '../shared/lead-filters';
 import type { User } from '../shared/types';
 import type { BulkTask } from '../shared/qualification-jobs';
 import { bulkBlock, bulkHeld } from './bulk-import-schema';
+import { keptFor } from '../shared/weekly-keep';
+import { workerControl } from './worker-controls';
+import { heldBack, reservedWeek } from './weekly-keep';
 import { bulkStop, nextBulk, pairKey, splitBulk } from './bulk-import-plan';
 import {
   bulkAction,
@@ -73,6 +76,7 @@ const retryAfter = { fault: 15 * minute, empty: hour };
 const stamp = (at: number) => new Date(at).toISOString();
 const savedView = ({ id, owner_id, revision, config, next_at, zone }: Saved): BulkImport => ({
   dna: null,
+  keep_weekly: null,
   ...JSON.parse(config),
   id,
   owner_id,
@@ -189,6 +193,27 @@ function pairProgress(db: DB, r: Run): BulkPairProgress[] {
   return pairs;
 }
 
+/** Who checks now. A batch keeps the workers it started with, also after an edit. */
+function keysOf(db: DB, r: Run, config: BulkConfig) {
+  const batch = db
+    .prepare(
+      "SELECT workers_json FROM qualification_jobs WHERE project_id=? AND bulk_run_id=? AND status='RUNNING'",
+    )
+    .get(r.project_id, r.id) as { workers_json: string | null } | undefined;
+  const workers: BulkConfig['workers'] = batch
+    ? JSON.parse(batch.workers_json ?? 'null')
+    : config.workers;
+  return workers?.map((w) => w.key) ?? (['agy'] as const);
+}
+function keptBack(db: DB, r: Run, config: BulkConfig, now: number) {
+  return keysOf(db, r, config).flatMap((key) => {
+    const percent = keptFor(config.keep_weekly, key);
+    if (!percent) return [];
+    const hold = heldBack(db, key, percent, now, reservedWeek(db, r.project_id, key));
+    return hold ? [{ key, name: workerControl(key).name, percent, until: hold.until }] : [];
+  });
+}
+
 function progress(db: DB, r: Run, now: number): BulkRun {
   const {
     id,
@@ -202,7 +227,8 @@ function progress(db: DB, r: Run, now: number): BulkRun {
     stop_at,
     finished_at,
   } = r;
-  const { name, dna: chosen }: BulkConfig = JSON.parse(r.config);
+  const config: BulkConfig = JSON.parse(r.config);
+  const { name, dna: chosen } = config;
   const pairs = pairProgress(db, r);
   const imported = pairs.reduce((n, p) => n + p.imported, 0);
   const carried = JSON.parse(r.carry_ids).length;
@@ -271,6 +297,8 @@ function progress(db: DB, r: Run, now: number): BulkRun {
         running: !!dna.running,
       },
     }),
+    ...(finished_at === null && started_at !== null && config.keep_weekly &&
+      { kept_back: keptBack(db, r, config, now) }),
     companies_per_minute: speed,
     estimated_finish: finish(),
   };
@@ -722,10 +750,15 @@ export function installBulkImports(
       { status: string; last_error: string; worker_retry: string; task: BulkTask } | undefined;
     if (last?.status === 'RUNNING') {
       const retry = JSON.parse(last.worker_retry);
-      const keys = config.workers?.map((w) => w.key) ?? ['agy'];
+      const kept = keptBack(db, r, config, clock()).map((w) => w.key);
+      const out = keysOf(db, r, config).every((k) => retry[k] > clock() || kept.includes(k));
       note(
         r,
-        keys.every((k) => retry[k] > clock()) ? 'Waiting for workers to become available.' : null,
+        !out
+          ? null
+          : kept.length
+            ? 'Waiting. Each worker is resting or keeping part of its week. The run goes on by itself.'
+            : 'Waiting for workers to become available.',
       );
       return;
     }
@@ -931,6 +964,12 @@ export function installBulkImports(
           )
           .run(...params).lastInsertRowid,
       );
+    // The run in progress follows: the weekly setting at once, the workers from its next batch.
+    if (previous)
+      db.prepare(
+        `UPDATE bulk_import_runs SET config=json_set(config,'$.workers',json(?),'$.keep_weekly',json(?))
+     WHERE project_id=? AND import_id=? AND finished_at IS NULL`,
+      ).run(JSON.stringify(config.workers), JSON.stringify(config.keep_weekly), p.id, id);
     audit(
       db,
       p.id,

@@ -36,6 +36,7 @@ export interface Worker {
   /** Changes when a worker is deleted and its number is used again. */
   id: string;
   name: string;
+  usual_name: string;
   kind: 'agy' | 'codex' | 'computer' | 'container';
   state:
     | 'working'
@@ -57,6 +58,10 @@ export interface Worker {
   can_sign_in: boolean;
   can_delete: boolean;
   usage: WorkerUsage;
+  /** Percent of the weekly limit used in an hour. Null: not known yet. */
+  weekly_pace: number | null;
+  /** Percent of the week each project leaves to other tools on this account. Empty: none. */
+  weekly_reserved: Record<number, number>;
 }
 
 /** agy is the main worker, and the owner's computer only joins bulk imports. */
@@ -140,6 +145,22 @@ export function changedLimit(value: string, worker: Worker) {
   return Number.isInteger(limit) && limit >= 1 && limit <= worker.max && limit !== worker.limit
     ? limit
     : null;
+}
+
+export const badWorkerName = (value: string) =>
+  /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\p{Cs}]/u.test(value) ||
+  // Something must show: a lone zero-width space would leave the worker without a name.
+  (!!value.trim() && !/[\p{L}\p{N}\p{P}\p{S}]/u.test(value));
+export const cleanWorkerName = (value: string) => value.normalize('NFC').trim().replace(/\s+/g, ' ');
+/** For the audit trail and wherever both help: "Claude 4 (Night shift)". */
+export const bothNames = (worker: Pick<Worker, 'name' | 'usual_name'>) =>
+  worker.usual_name + (worker.name === worker.usual_name ? '' : ' (' + worker.name + ')');
+export function changedName(value: string, worker: Pick<Worker, 'name' | 'usual_name'>) {
+  if (badWorkerName(value)) return null;
+  const name = cleanWorkerName(value);
+  if (name.length > 40) return null;
+  const next = name === worker.usual_name ? '' : name;
+  return (next || worker.usual_name) !== worker.name ? next : null;
 }
 
 /** The only pages a sign-in link may lead to. */

@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
-import { createElement as h } from 'react';
+import { fileURLToPath } from 'node:url';
+import * as RealReact from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import {
   changedLimit,
+  changedName,
   moveFallback,
   signInLink,
   signInWarning,
@@ -16,20 +18,72 @@ import {
 } from '../shared/ai-workers';
 import { visibleSettingsGroups } from '../shared/settings-sections';
 
+type HookHost = {
+  useState<T>(init?: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void];
+  useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  useLayoutEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  useRef<T>(init?: T): { current: T };
+  useMemo<T>(fn: () => T): T;
+  useCallback<T>(fn: T): T;
+  useId(): string;
+  useContext<T>(ctx: RealReact.Context<T>): T;
+};
+const reactBridge: {
+  RealReact: typeof RealReact;
+  defaults: WeakMap<object, unknown>;
+  host: HookHost | null;
+} = { RealReact, defaults: new WeakMap(), host: null };
+(globalThis as Record<string, unknown>).__imtAiWorkersUiBridge__ = reactBridge;
+
 const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    const from = context.parentURL?.startsWith('file://')
+      ? fileURLToPath(context.parentURL).replace(/\\/g, '/')
+      : '';
+    if (specifier === 'react' && from.includes('/src/'))
+      return { url: 'ai-workers-test:react', shortCircuit: true };
+    return next(specifier, context);
+  },
   load(url, context, next) {
     if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+    if (url === 'ai-workers-test:react')
+      return {
+        format: 'module',
+        shortCircuit: true,
+        source: `
+const B = globalThis.__imtAiWorkersUiBridge__;
+const R = B.RealReact;
+export const {
+  Fragment, StrictMode, Suspense, Component, PureComponent, Children,
+  createElement, cloneElement, isValidElement, createRef, forwardRef, memo, lazy, startTransition,
+} = R;
+export const createContext = (def) => { const c = R.createContext(def); B.defaults.set(c, def); return c; };
+export const useContext = (c) => (B.host ? B.host.useContext(c) : R.useContext(c));
+export const useMemo = (fn, d) => (B.host ? B.host.useMemo(fn) : R.useMemo(fn, d));
+export const useCallback = (fn, d) => (B.host ? B.host.useCallback(fn) : R.useCallback(fn, d));
+export const useId = () => (B.host ? B.host.useId() : R.useId());
+export const useState = (init) => (B.host ? B.host.useState(init) : R.useState(init));
+export const useEffect = (fn, d) => (B.host ? B.host.useEffect(fn, d) : R.useEffect(fn, d));
+export const useLayoutEffect = (fn, d) => (B.host ? B.host.useLayoutEffect(fn, d) : R.useLayoutEffect(fn, d));
+export const useRef = (init) => (B.host ? B.host.useRef(init) : R.useRef(init));
+export default {
+  ...R, createContext, useContext, useMemo, useCallback, useId, useState, useEffect, useLayoutEffect, useRef,
+};
+`,
+      };
     return next(url, context);
   },
 });
-const { Fallbacks, WorkerList, WorkerDialog, workerRequests } = await import('../src/AiWorkers');
+const { AiWorkers, Fallbacks, WorkerList, WorkerDialog, workerRequests } = await import('../src/AiWorkers');
 const { default: Settings } = await import('../src/Settings');
 hooks.deregister();
+const h = RealReact.createElement;
 
 const worker: Worker = {
   key: 'claude-2',
   id: 'claude-2-abc',
   name: 'Claude 2',
+  usual_name: 'Claude 2',
   kind: 'container',
   state: 'working',
   paused: false,
@@ -42,6 +96,8 @@ const worker: Worker = {
   can_sign_in: true,
   can_delete: true,
   usage: { fiveHour: null, weekly: null },
+  weekly_pace: null,
+  weekly_reserved: {},
 };
 const view: View = {
   all_paused: false,
@@ -88,6 +144,7 @@ test('cards sum active checks, show limits and results, and respect capabilities
     key: 'codex',
     id: 'codex',
     name: 'Codex',
+    usual_name: 'Codex',
     kind: 'codex',
     active: 2,
     paused: true,
@@ -273,9 +330,9 @@ test('sign-in has three steps and a fresh link after failure, deletion explains 
 });
 
 test('the fallback section starts empty, shows the order and says who is skipped and why', () => {
-  const codex: Worker = { ...worker, key: 'codex', id: 'codex', name: 'Codex', kind: 'codex', state: 'ready' };
-  const computer: Worker = { ...worker, key: 'computer', id: 'computer', name: 'Owner computer', kind: 'computer' };
-  const agy: Worker = { ...worker, key: 'agy', id: 'agy', name: 'agy', kind: 'agy' };
+  const codex: Worker = { ...worker, key: 'codex', id: 'codex', name: 'Codex', usual_name: 'Codex', kind: 'codex', state: 'ready' };
+  const computer: Worker = { ...worker, key: 'computer', id: 'computer', name: 'Owner computer', usual_name: 'Owner computer', kind: 'computer' };
+  const agy: Worker = { ...worker, key: 'agy', id: 'agy', name: 'agy', usual_name: 'agy', kind: 'agy' };
   const show = (workers: Worker[], order: string[], all_paused = false) =>
     render(
       h(Fallbacks, {
@@ -298,7 +355,7 @@ test('the fallback section starts empty, shows the order and says who is skipped
   assert.match(html, /disabled=""[^>]*>Add fallback/, 'everyone is on the list');
   for (const action of ['worker', 'up', 'down', 'remove', 'add'])
     assert.ok(html.includes('data-action-help="settings.fallback_' + action + '"'), action);
-  const second: Worker = { ...agy, key: 'agy-2', id: 'agy-2-abc', name: 'agy 2' };
+  const second: Worker = { ...agy, key: 'agy-2', id: 'agy-2-abc', name: 'agy 2', usual_name: 'agy 2' };
   assert.match(show([agy, second, codex], ['codex']), /agy and agy 2 share the daily work\. When they are full or fail/);
   const listed = show([agy, second, codex], ['codex', 'agy-2']);
   assert.match(listed, /agy does the daily work.*Fallback 2<select.*value="agy-2" selected=""/);
@@ -340,8 +397,8 @@ function client() {
   return { ...requests, results };
 }
 
-const extraAgy: Worker = { ...worker, key: 'agy-2', id: 'agy-2-abc', name: 'agy 2', kind: 'agy', state: 'signed_out' };
-const extraCodex: Worker = { ...extraAgy, key: 'codex-2', id: 'codex-2-abc', name: 'Codex 2', kind: 'codex' };
+const extraAgy: Worker = { ...worker, key: 'agy-2', id: 'agy-2-abc', name: 'agy 2', usual_name: 'agy 2', kind: 'agy', state: 'signed_out' };
+const extraCodex: Worker = { ...extraAgy, key: 'codex-2', id: 'codex-2-abc', name: 'Codex 2', usual_name: 'Codex 2', kind: 'codex' };
 
 test('agy signs in at Google with a code to paste, Codex at OpenAI with a code to type there', () => {
   const props = { view: { ...view, workers: [extraAgy, extraCodex] }, busy: '', error: '', change, close: noop };
@@ -497,4 +554,203 @@ test('visible polling skips busy ticks, ignores stale replies and keeps the last
   page.dispatchEvent(new Event('visibilitychange'));
   t.mock.timers.tick(5000);
   assert.equal(calls.length, 5);
+});
+
+test('a custom worker name appears on the card, fallback select, dialogs and aria labels, with usual name when it differs', () => {
+  const named: Worker = { ...worker, key: 'claude-4', id: 'claude-4-abc', name: 'Night shift', usual_name: 'Claude 4' };
+  const agy: Worker = { ...worker, key: 'agy', id: 'agy', name: 'Day shift', usual_name: 'agy', kind: 'agy', can_delete: false, can_sign_in: false };
+  const codex: Worker = { ...worker, key: 'codex', id: 'codex', name: 'Codex', usual_name: 'Codex', kind: 'codex', can_delete: false, can_sign_in: false };
+  assert.equal(changedName('', codex), null);
+  assert.equal(changedName('   ', codex), null);
+  assert.equal(changedName('Codex', codex), null);
+  assert.equal(changedName('  Night   shift  ', codex), 'Night shift');
+  assert.equal(changedName('a'.repeat(40), codex), 'a'.repeat(40));
+  assert.equal(changedName('a'.repeat(41), codex), null);
+  assert.equal(changedName('Night\nshift', codex), null);
+  assert.equal(changedName('Night\u202Eshift', codex), null);
+  assert.equal(changedName('Night shift', named), null);
+  assert.equal(changedName('', named), '');
+  assert.equal(changedName('   ', named), '');
+  assert.equal(changedName('Claude 4', named), '');
+
+  const data: View = {
+    ...view,
+    workers: [agy, codex, named],
+    fallbacks: { revision: 1, workers: ['claude-4', 'codex'] },
+  };
+  const html = render(
+    h(WorkerList, {
+      view: data,
+      busy: false,
+      adding: false,
+      change,
+      confirmDelete: noop,
+    }),
+  );
+  assert.match(html, /<article class="worker-card" aria-label="Night shift"><div class="worker-row"><h3>Night shift <small class="worker-usual">\(Claude 4\)<\/small><\/h3>/);
+  assert.doesNotMatch(html, /Codex <small[^>]*>\(Codex\)/);
+  assert.match(html, /data-action-help="settings\.worker_name"/);
+  assert.match(html, /Name<input type="text"[^>]*placeholder="Claude 4" value="Night shift"/);
+  assert.match(html, /Name<input type="text"[^>]*placeholder="Codex" value=""/);
+  assert.match(html, /<option value="claude-4" selected="">Night shift \(Claude 4\)<\/option>/);
+  assert.match(html, /<option value="codex">Codex<\/option>/);
+  assert.match(html, /aria-label="Move Night shift down"/);
+  assert.match(html, /aria-label="Remove Night shift from the list"/);
+  assert.match(html, /Day shift does the daily work\. When Day shift is full or fails/);
+
+  const deleteHtml = render(
+    h(WorkerDialog, { view: data, busy: '', error: '', change, close: noop, dialog: { kind: 'delete', worker: named } }),
+  );
+  assert.match(deleteHtml, /Delete Night shift\?/);
+  const signInHtml = render(
+    h(WorkerDialog, { view: data, busy: '', error: '', change, close: noop, dialog: { kind: 'sign-in', worker: named, url: 'https://claude.ai/start' } }),
+  );
+  assert.match(signInHtml, /Sign in to Night shift/);
+});
+
+type VNode = { tag: unknown; props: Record<string, any>; children: (VNode | string)[] };
+function mountAiWorkers() {
+  const states = new Map<string, unknown[]>();
+  const effects = new Map<string, { deps?: readonly unknown[]; clean?: () => void }[]>();
+  let pending: (() => void)[] = [];
+  let tree: VNode[] = [];
+  function walk(node: unknown, path: string): (VNode | string)[] {
+    if (node === null || node === undefined || typeof node === 'boolean') return [];
+    if (typeof node === 'string' || typeof node === 'number') return [String(node)];
+    if (Array.isArray(node)) return node.flatMap((child, i) => walk(child, path + '.' + i));
+    const el = node as { type: any; props: Record<string, any>; key?: string | null };
+    if (el.type === RealReact.Fragment || typeof el.type === 'symbol')
+      return walk(el.props?.children, path);
+    if (typeof el.type === 'object' && el.type !== null) {
+      if (typeof el.type.render === 'function')
+        return walk(el.type.render(el.props, null), path + '/fwd');
+      return walk(el.props?.children, path);
+    }
+    const id = path + '/' + (el.key ?? (typeof el.type === 'function' ? el.type.name : String(el.type)));
+    if (typeof el.type === 'function') {
+      const hooks = states.get(id) ?? [];
+      states.set(id, hooks);
+      const effs = effects.get(id) ?? [];
+      effects.set(id, effs);
+      let sIdx = 0;
+      let eIdx = 0;
+      let ids = 0;
+      const prev = reactBridge.host;
+      const scheduleEffect = (fn: () => void | (() => void), deps?: readonly unknown[]) => {
+        const i = eIdx++;
+        const old = effs[i];
+        const same = old && deps && old.deps && deps.length === old.deps.length && deps.every((d, k) => Object.is(d, old.deps![k]));
+        if (!same) {
+          pending.push(() => {
+            old?.clean?.();
+            const clean = fn();
+            effs[i] = { deps, clean: typeof clean === 'function' ? clean : undefined };
+          });
+        }
+      };
+      reactBridge.host = {
+        useState<T>(init?: T | (() => T)) {
+          const i = sIdx++;
+          if (!(i in hooks)) hooks[i] = typeof init === 'function' ? (init as () => T)() : init;
+          const set = (next: T | ((p: T) => T)) => {
+            const cur = hooks[i] as T;
+            const val = typeof next === 'function' ? (next as (p: T) => T)(cur) : next;
+            if (!Object.is(cur, val)) {
+              hooks[i] = val;
+              rerender();
+            }
+          };
+          return [hooks[i] as T, set];
+        },
+        useRef<T>(init?: T) {
+          const i = sIdx++;
+          if (!(i in hooks)) hooks[i] = { current: init };
+          return hooks[i] as { current: T };
+        },
+        useEffect: scheduleEffect,
+        useLayoutEffect: scheduleEffect,
+        useMemo: (fn) => fn(),
+        useCallback: (fn) => fn,
+        useId: () => id + ':' + ids++,
+        useContext: (ctx) => reactBridge.defaults.get(ctx) as any,
+      };
+      try {
+        return walk((el.type as (p: unknown) => unknown)(el.props), id);
+      } finally {
+        reactBridge.host = prev;
+      }
+    }
+    return [{ tag: el.type, props: el.props ?? {}, children: walk(el.props?.children, id) }];
+  }
+  function rerender() {
+    pending = [];
+    tree = walk(h(AiWorkers), 'root') as VNode[];
+    const run = pending;
+    pending = [];
+    for (const fn of run) fn();
+  }
+  rerender();
+  const findAll = (pred: (n: VNode) => boolean, nodes: (VNode | string)[] = tree): VNode[] =>
+    nodes.flatMap((n) => (typeof n === 'string' ? [] : [...(pred(n) ? [n] : []), ...findAll(pred, n.children)]));
+  const textOf = (nodes: (VNode | string)[] = tree): string =>
+    nodes.map((n) => (typeof n === 'string' ? n : textOf(n.children))).join('');
+  return {
+    findAll,
+    text: () => textOf(),
+    unmount() {
+      for (const list of effects.values()) for (const item of list) item?.clean?.();
+    },
+  };
+}
+
+test('unsaved worker name is kept over a refresh, Enter/form submission saves it, and duplicate errors show on the page', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  Object.defineProperty(globalThis, 'document', { value: page, configurable: true });
+  const calls: { method: string; url: string; body: unknown }[] = [];
+  const named: Worker = { ...worker, name: 'Night shift' };
+  const replies = [
+    Response.json(view),
+    Response.json({ ...view, waiting: 99, workers: [{ ...worker, active: 7 }] }),
+    Response.json({ error: 'Another AI worker already uses that name.' }, { status: 409 }),
+    Response.json({ ...view, waiting: 99, workers: [named] }),
+  ];
+  t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit = {}) => {
+    calls.push({ method: options.method ?? 'GET', url, body: options.body ? JSON.parse(String(options.body)) : null });
+    return replies.shift()!;
+  });
+
+  const ui = mountAiWorkers();
+  t.after(() => {
+    ui.unmount();
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+
+  await settle();
+  assert.match(ui.text(), /Waiting for bulk checks42/);
+
+  const nameInput = () => ui.findAll((n) => n.tag === 'input' && n.props.type === 'text')[0];
+  nameInput().props.onChange({ target: { value: '  Night   shift  ' } });
+  assert.equal(nameInput().props.value, '  Night   shift  ');
+
+  // Auto-refresh updates live counts without wiping the unsaved name draft.
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.match(ui.text(), /Waiting for bulk checks99/);
+  assert.equal(nameInput().props.value, '  Night   shift  ');
+
+  const nameForm = () => ui.findAll((n) => n.tag === 'form')[0];
+  let prevented = false;
+  await nameForm().props.onSubmit({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.match(ui.text(), /Another AI worker already uses that name\./);
+  assert.equal(nameInput().props.value, '  Night   shift  ');
+
+  await nameForm().props.onSubmit({ preventDefault: noop });
+  assert.deepEqual(calls.slice(-2), [
+    { method: 'PUT', url: '/api/ai-workers/claude-2', body: { name: 'Night shift', id: 'claude-2-abc' } },
+    { method: 'PUT', url: '/api/ai-workers/claude-2', body: { name: 'Night shift', id: 'claude-2-abc' } },
+  ]);
+  assert.match(ui.text(), /Night shift \(Claude 2\)/);
+  assert.equal(nameInput().props.value, 'Night shift');
 });

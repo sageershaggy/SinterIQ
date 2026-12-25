@@ -26,6 +26,7 @@ const {
   CatalogChoices,
   countriesLeft,
   ImportForm,
+  Workers,
   ImportLists,
   PreviewSummary,
   ConfirmImport,
@@ -88,6 +89,7 @@ const worker: Worker = {
   key: 'agy',
   id: 'one',
   name: 'Worker one',
+  usual_name: 'Worker one',
   kind: 'agy',
   limit: 3,
   max: 12,
@@ -100,6 +102,8 @@ const worker: Worker = {
   can_sign_in: false,
   can_delete: false,
   usage: { fiveHour: null, weekly: null },
+  weekly_pace: null,
+  weekly_reserved: {},
 };
 const view: View = {
   workers: [worker],
@@ -309,13 +313,16 @@ function client(t: TestContext, hidden = true) {
   const state = {
     draft: bulkDraft(3, saved) as ReturnType<typeof bulkDraft> | null,
     error: '',
+    notice: '',
     boards: [] as BulkImport[][],
     runs: [] as BulkRun[],
   };
   const requests = bulkRequests({
     busy: noop,
     close: noop,
-    notice: noop,
+    notice: (n) => {
+      state.notice = n;
+    },
     loadError: noop,
     edit: (d) => {
       state.draft = d;
@@ -697,4 +704,94 @@ test('a non-stop import says whether it is still repeating', () => {
   assert.match(list(null), /Non-stop, one run after another/);
   assert.match(list(9999), /Non-stop, now stopped/);
   assert.match(list(9999, 99999), /Non-stop, next run /);
+});
+
+test('named workers show their usual name in the import form when it differs', () => {
+  const named: Worker = {
+    ...worker,
+    key: 'claude-4',
+    id: 'claude-4-abc',
+    name: 'Night shift',
+    usual_name: 'Claude 4',
+    kind: 'container',
+  };
+  const chosen: BulkConfig = { ...config, workers: [{ key: 'claude-4', limit: 3 }] };
+  const both = { ...view, workers: [worker, named] };
+  const html = form(chosen, both);
+  assert.match(html, /Night shift <small[^>]*>\(Claude 4\)<\/small> · Ready/);
+  assert.doesNotMatch(html, /Worker one <small[^>]*>\(Worker one\)/);
+  assert.match(html, /aria-label="Night shift companies at a time"/);
+  assert.match(workerIssue([{ key: 'claude-4', limit: 99 }], both), /for Night shift\./);
+});
+
+test('the weekly limit is kept at 20% in a new import, off in an older one, and shown on the run', () => {
+  assert.deepEqual(bulkDraft(3).config.keep_weekly, { workers: { agy: 20 } });
+  assert.equal(bulkDraft(3, { ...saved, keep_weekly: null }).config.keep_weekly, null);
+  const later = new Date(Date.now() + 80 * 3_600_000).toISOString();
+  const usage = {
+    fiveHour: null,
+    weekly: { used: 89, resetsAt: later, observedAt: new Date().toISOString() },
+  };
+  const low = { ...view, workers: [{ ...worker, usage, weekly_pace: 1 }] };
+  const on = form({ ...config, workers: null, keep_weekly: { percent: 20 } }, low);
+  assert.match(on, /aria-label="Worker one percent of the week to keep"[^>]*value="20"/);
+  assert.match(on, /11% of its week left\. It would pause now\./);
+  assert.match(form({ ...config, workers: null, keep_weekly: null }, low), /11% of its week left\. It may use all of it\./);
+  // Each ticked worker shows its own percent.
+  const two = { ...low, workers: [...low.workers, { ...low.workers[0], key: 'claude-4', id: 'four', name: 'Night shift' }] };
+  const own = form({ ...config, workers: [{ key: 'agy', limit: 1 }, { key: 'claude-4', limit: 1 }], keep_weekly: { workers: { agy: 5, 'claude-4': 40 } } }, two);
+  assert.match(own, /aria-label="Worker one percent of the week to keep"[^>]*value="5"/);
+  assert.match(own, /aria-label="Night shift percent of the week to keep"[^>]*value="40"/);
+  assert.match(own, /It would pause at 5%\..*It would pause now\./s);
+  const html = render(
+    h(ImportLists, {
+      board: {
+        runs: [{ ...run, kept_back: [{ key: 'claude-2', percent: 20, until: 3_600_000 }, { key: 'claude-4', name: 'Night shift', percent: 35, until: 3_600_000 }] }],
+        saved: [],
+        next_cursor: null,
+      },
+      more: noop,
+      projects: [project],
+      zone: 'UTC',
+      ready: true,
+      editing: false,
+      edit: noop,
+      busy: false,
+      confirm: noop,
+      change: noop,
+    }),
+  );
+  assert.match(html, /Claude 2 \(the last 20%, back about 1 Jan 1970, 01:00\), Night shift \(the last 35%, back about/);
+});
+
+test('a worker keeps its percent when it is unticked and ticked again', () => {
+  const two = { ...view, workers: [worker, { ...worker, key: 'claude-4', id: 'four', name: 'Night shift' }] };
+  let now: BulkConfig = { ...config, workers: [{ key: 'agy', limit: 1 }], keep_weekly: { percent: 35 } };
+  const inputs = () => {
+    const found: any[] = [];
+    const walk = (node: any): void => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (!node?.props) return;
+      if (['input', 'select'].includes(node.type)) found.push(node.props);
+      walk(node.props.children);
+    };
+    walk(Workers({ config: now, patch: (part) => (now = { ...now, ...part }), view: two }));
+    return found;
+  };
+  const press = (n: number) => inputs().filter((i) => i.type === 'checkbox')[n].onChange();
+  const kept = () => inputs().filter((i) => /to keep/.test(i['aria-label'])).map((i) => i.value);
+  assert.deepEqual(kept(), [35], 'one percent saved for all still counts');
+  inputs().find((i) => /to keep/.test(i['aria-label'])).onChange({ target: { valueAsNumber: 65 } });
+  press(0);
+  assert.equal(now.keep_weekly?.workers?.agy, 65, 'the batch in progress still uses it');
+  press(0);
+  assert.deepEqual(kept(), [65]);
+  inputs().find((i) => /to keep/.test(i['aria-label'])).onChange({ target: { valueAsNumber: NaN } });
+  press(0);
+  assert.equal(now.keep_weekly?.workers?.agy, 0, 'an empty field cannot block saving');
+  now = { ...now, keep_weekly: null };
+  press(1);
+  assert.deepEqual(kept(), [20]);
+  inputs()[0].onChange({ target: { value: 'agy' } });
+  assert.deepEqual([now.workers, kept()], [null, [20]]);
 });
