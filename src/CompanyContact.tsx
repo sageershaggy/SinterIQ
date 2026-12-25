@@ -1,6 +1,8 @@
 import { companyContactFields, companyContactLabels } from '../shared/company-contact';
 import type { FieldChange, TrackedField } from '../shared/field-history';
+import type { WebsiteEmail } from '../shared/research';
 import type { Lead } from '../shared/types';
+import { ExternalLink } from './ui';
 
 const statusLabel = {
   FINDING: 'Finding contact',
@@ -36,10 +38,12 @@ export function ContactSource({
 export function CompanyContactPanel({
   lead,
   history,
+  websiteEmails = [],
   onEdit,
 }: {
   lead: Lead;
   history?: FieldChange[];
+  websiteEmails?: WebsiteEmail[];
   onEdit?: () => void;
 }) {
   return (
@@ -66,6 +70,23 @@ export function CompanyContactPanel({
             </dd>
           </div>
         ))}
+        {websiteEmails.length > 0 && (
+          <div className="website-emails">
+            <dt>Website addresses</dt>
+            <dd>
+              <ul>
+                {websiteEmails.map((item) => (
+                  <li key={item.email}>
+                    {item.email}
+                    {!item.own_domain && <small className="muted">On another domain</small>}
+                    {!item.for_sales && <small className="muted">Not used for sales</small>}
+                    {item.source_url && <ExternalLink url={item.source_url}>Page</ExternalLink>}
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        )}
         {lead.contact_status && (
           <div>
             <dt>Contact search</dt>

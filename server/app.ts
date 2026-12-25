@@ -17,6 +17,7 @@ import {
   AiUnavailable,
 } from './ai-dispatch';
 import { eraseScheduledContact } from './send-later-schema';
+import { eraseWebsiteEmails, saveWebsiteEmails } from './website-emails';
 import express, { type ErrorRequestHandler } from 'express';
 import {
   aiConfigForTask,
@@ -517,6 +518,9 @@ export function createApp(options: {
   const callAi = guardGeneration(db, tracedAi);
   const decide = traceDecisions(options.createDecision || createDecision);
   const readWebsite = options.fetchWebsite || fetchWebsite;
+  /** With the page itself: an address is often only in a link. */
+  const readCompanyPage: typeof fetchWebsite = (url, how) =>
+    readWebsite(url, { ...how, includeHtml: true });
   const readDocument = options.extractDocument || extractDocument;
   const deliver = traceSend(options.sendMail || sendMail);
   const app = express();
@@ -1093,7 +1097,7 @@ export function createApp(options: {
     db,
     getProject,
     generate: callAi,
-    fetchPage: readWebsite,
+    fetchPage: readCompanyPage,
     search: (ctx) => researchSearch(db, secrets, searchWeb, tavilySearch, ctx),
   });
   leadResearch.install(app);
@@ -3120,9 +3124,9 @@ export function createApp(options: {
       const readForQualification = async (url: string) => {
         // The DNA crawler already applied robots and site limits. Never retry a rejected page.
         if (dnaCollected) throw new HttpError(422, 'No stored website evidence.');
-        if (!project.weak_site_opportunity || url !== lead.website) return readWebsite(url);
+        if (!project.weak_site_opportunity || url !== lead.website) return readCompanyPage(url);
         try {
-          return await readWebsite(url, { measureHealth: true });
+          return await readCompanyPage(url, { measureHealth: true });
         } catch (error) {
           oversizedHome = error instanceof HttpError && error.status === 413;
           throw error;
@@ -3157,13 +3161,23 @@ export function createApp(options: {
       let unread = dnaCrawl?.unread ?? [];
       if (reading && !dnaCollected) {
         const extra = await discoverCompanyPages(lead.website, reading.pages, terms, limits, {
-          fetchWebsite: readWebsite,
+          fetchWebsite: readCompanyPage,
           fetchText: options.fetchText,
           robotsRequest: options.robotsRequest,
         });
         reading.pages.push(...extra.pages);
         attempted.push(...extra.attemptedUrls);
         unread = extra.unread;
+        try {
+          saveWebsiteEmails(
+            db,
+            project.id,
+            leadId,
+            reading.pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content })),
+          );
+        } catch {
+          // More addresses are an extra. The check matters more.
+        }
       }
       for (const { page } of reading?.pages ?? [])
         if (!evidence.some((item) => item.content === page.content))
@@ -4184,6 +4198,7 @@ export function createApp(options: {
       eraseScheduledContact(db, project.id, lead.id, erasedEmail);
       // The company's own address is cleared below too, so nothing may stay queued for it.
       if (erasedCompany.trim()) eraseScheduledContact(db, project.id, lead.id, erasedCompany);
+      const published = eraseWebsiteEmails(db, project.id, lead.id);
       // The same person may also be in the contact list.
       const listed = db
         .prepare(
@@ -4201,7 +4216,7 @@ export function createApp(options: {
           company_email='',company_phone='',company_linkedin='',address='',contact_status='',
           contacts_erased_at=?,revision=revision+1,updated_at=? WHERE id=? AND project_id=?`,
       ).run(stamp, stamp, lead.id, project.id);
-      stopContactSequences(db, project.id, lead.id, listed, [erasedEmail, erasedCompany]);
+      stopContactSequences(db, project.id, lead.id, listed, [erasedEmail, erasedCompany, ...published]);
       eraseInspection(db, project.id);
       // The stored citation usually contains the personal detail itself, so removing the
       // contact removes its provenance rows too rather than leaving the quote behind.

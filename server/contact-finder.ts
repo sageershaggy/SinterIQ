@@ -9,6 +9,7 @@ import { isSharedMailDomain, notACompanySite } from './enrich';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { fetchWebsite, publicRequest } from './network';
 import { personEmail } from './site-people';
+import { saveWebsiteEmails } from './website-emails';
 import { HttpError, leadSchema } from './validation';
 
 const hour = 3_600_000;
@@ -100,7 +101,11 @@ function extract(task: Task, pages: CrawledPage[]): Result {
   return { found, pages: pages.length, reason: '' };
 }
 
-async function read(task: Task, transport: Transport): Promise<Result> {
+async function read(
+  task: Task,
+  transport: Transport,
+  onPages: (pages: CrawledPage[]) => void,
+): Promise<Result> {
   if (!task.website_key) return miss(unreachable);
   let robotsOffline = false;
   const request =
@@ -132,6 +137,7 @@ async function read(task: Task, transport: Transport): Promise<Result> {
     contactOnly: true,
     isAllowed: guarded.isAllowed,
   });
+  onPages(reading.pages);
   return extract(task, reading.pages);
 }
 
@@ -255,9 +261,24 @@ export function createContactFinder(db: DB, clock: () => number, transport: Tran
       },
       5,
     );
-    if (stored[0]?.category === 'home') return extract(task, stored);
+    const keep = (pages: CrawledPage[]) => {
+      try {
+        saveWebsiteEmails(
+          db,
+          task.project_id,
+          task.lead_id,
+          pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content })),
+        );
+      } catch {
+        // More addresses are an extra. The contact search matters more.
+      }
+    };
+    if (stored[0]?.category === 'home') {
+      keep(stored);
+      return extract(task, stored);
+    }
     try {
-      return await read(task, transport);
+      return await read(task, transport, keep);
     } catch (error) {
       if (error instanceof HttpError) return miss(unreachable);
       throw error;

@@ -77,6 +77,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   lead_comments: 'id,project_id,lead_id,author_id,author,body,created_at,updated_at',
   lead_contacts:
     'id,project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by,profile_url,source_kind,buying_role,field_sources_json',
+  lead_website_emails: 'id,project_id,lead_id,email,source_url,found_at',
   lead_feedback:
     'id,project_id,lead_id,run_id,verdict,expected_decision,notes,applied_version,created_by,created_at',
   lead_field_history:

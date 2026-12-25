@@ -1,5 +1,6 @@
 import { providerPrivacy } from './email-projection';
 import { eraseScheduledContact } from './send-later-schema';
+import { eraseWebsiteEmails, websiteEmails } from './website-emails';
 import { meteredGenerate } from './ai-cost';
 import type { Express } from 'express';
 import { z } from 'zod';
@@ -858,6 +859,7 @@ export function createLeadResearch(deps: {
       const profile: ResearchProfile = {
         citations: visibleCitations,
         contacts: contactsOf(project, lead.id),
+        website_emails: locked ? [] : websiteEmails(db, lead),
         runs: runs(project.id, lead.id),
         roles_sought: rolesSought([training.summary, ...training.criteria]),
         // Who set each company detail, and the imported value research replaced.
@@ -1208,7 +1210,8 @@ export function createLeadResearch(deps: {
         eraseScheduledContact(db, projectId, leadId, email, id);
         if (company) eraseScheduledContact(db, projectId, leadId, company, id);
       }
-      stopContactSequences(db, projectId, leadId, people.map(({ id }) => id), [company]);
+      const published = eraseWebsiteEmails(db, projectId, leadId, people);
+      stopContactSequences(db, projectId, leadId, people.map(({ id }) => id), [company, ...published]);
       // A finished website search still holds the names it found. One still running skips them.
       db.prepare(
         `DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=? AND found_json<>'{}'

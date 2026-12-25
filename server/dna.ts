@@ -42,6 +42,7 @@ import {
 } from './company-brand-store';
 import type { BrandRequest } from './company-brand';
 import { saveSitePeople } from './site-people';
+import { saveStoredWebsiteEmails } from './website-emails';
 import { providerScreen } from './email-projection';
 import {
   DNA_MAX_ANSWER_LEN,
@@ -1027,6 +1028,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
           const offline = deps.fetchWebsite && deps.fetchWebsite !== fetchWebsite;
           try {
             saveSitePeople(db, project.id, lead.id);
+            saveStoredWebsiteEmails(db, project.id, lead.id);
           } catch {
             // More people to write to are an extra. The answers matter more.
           }

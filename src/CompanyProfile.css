@@ -39,6 +39,22 @@
   overflow-wrap: anywhere;
 }
 
+.website-emails {
+  grid-column: 1 / -1;
+}
+.website-emails ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.website-emails li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding-block: 3px;
+}
+
 .company-profile-facts {
   display: flex;
   flex-direction: column;

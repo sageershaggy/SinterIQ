@@ -81,8 +81,13 @@ export function emailRecipient(
     !!db
       .prepare('SELECT 1 FROM leads WHERE project_id=? AND id=? AND lower(trim(company_email))=?')
       .get(lead.project_id, lead.id, address);
+  const published =
+    !!address &&
+    !!db
+      .prepare('SELECT 1 FROM lead_website_emails WHERE project_id=? AND lead_id=? AND email=?')
+      .get(lead.project_id, lead.id, address);
   return {
-    saved: matches.length > 0 || companyAddress,
+    saved: matches.length > 0 || companyAddress || published,
     contact_id: contact?.id ?? null,
     contact_name: general ? '' : (contact?.name ?? ''),
     contact_role: general ? '' : (contact?.role ?? ''),

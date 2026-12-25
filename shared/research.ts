@@ -294,9 +294,19 @@ export interface ResearchRunSummary {
   person_record?: boolean;
 }
 /** Everything the lead page shows about where a lead's details came from. */
+/** An address the company publishes on its own website. */
+export interface WebsiteEmail {
+  email: string;
+  source_url: string;
+  own_domain: boolean;
+  /** False for mailboxes such as careers@ or invoices@. */
+  for_sales: boolean;
+}
 export interface ResearchProfile {
   citations: FieldCitation[];
   contacts: LeadContact[];
+  /** Empty while the company's contacts are locked. */
+  website_emails?: WebsiteEmail[];
   runs: ResearchRunSummary[];
   roles_sought: { categories: RoleCategory[]; phrases: string[] };
   /**

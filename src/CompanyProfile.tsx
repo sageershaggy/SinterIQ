@@ -127,7 +127,12 @@ export function CompanyProfile({
       <div className="company-profile-main" data-profile-section="contacts">
         {error && !(!profile && loadError) && <Alert>{error}</Alert>}
 
-        <CompanyContactPanel lead={lead} history={profile?.history} onEdit={writable ? onEditDetails : undefined} />
+        <CompanyContactPanel
+          lead={lead}
+          history={profile?.history}
+          websiteEmails={profile?.website_emails}
+          onEdit={writable ? onEditDetails : undefined}
+        />
         {afterContact}
         {!lead.archived_at && !project.archived_at && (
           <NextAction

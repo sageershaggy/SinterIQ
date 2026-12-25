@@ -14,6 +14,7 @@ import { currentOrigin } from './field-history';
 import { mailDomains, type MailDomainCheck } from './mail-domain';
 import { assertCanContact, recipientKey } from './outreach';
 import { HttpError } from './validation';
+import { mailableWebsiteEmails } from './website-emails';
 
 const key = (email: string) => email.trim().toLowerCase();
 
@@ -71,6 +72,8 @@ function leadSource(db: DB, lead: Lead, field: 'contact_email' | 'company_email'
  * The one ranking of a company's saved addresses (see outreachRank). New drafts, sequences, the
  * assistant and the suggestions after a bounce all read it, so they never disagree. An address
  * that bounced, opted out or reached its email limit is not in it, nor one at a `dead` domain.
+ * Addresses that are only on the company's website follow those that could be chosen, so they are
+ * written to when nothing saved can be.
  */
 export function outreachAddresses(
   db: DB,
@@ -172,17 +175,18 @@ export function outreachAddresses(
 
   const main = key(lead.contact_email ?? '');
   const seen = new Set<string>();
-  const usable = people
-    .filter(({ email }) => {
-      if (dead.has(emailDomain(email))) return false;
-      try {
-        assertCanContact(db, recipientKey(email));
-        return true;
-      } catch (error) {
-        if (error instanceof HttpError) return false;
-        throw error;
-      }
-    })
+  const canMail = ({ email }: { email: string }) => {
+    if (dead.has(emailDomain(email))) return false;
+    try {
+      assertCanContact(db, recipientKey(email));
+      return true;
+    } catch (error) {
+      if (error instanceof HttpError) return false;
+      throw error;
+    }
+  };
+  const saved = people
+    .filter(canMail)
     .sort(
       (a, b) =>
         a.rank - b.rank ||
@@ -193,6 +197,17 @@ export function outreachAddresses(
         Number(!a.contact_id) - Number(!b.contact_id),
     )
     .filter(({ email }) => !seen.has(key(email)) && !!seen.add(key(email)));
+  const known = new Set(people.map(({ email }) => key(email)));
+  const published = mailableWebsiteEmails(db, lead)
+    .filter(({ email }) => !known.has(email) && canMail({ email }))
+    .map(({ email }) =>
+      build({ email, contact_id: null, name: '', role: '', source: 'website' }),
+    );
+  const usable = [
+    ...saved.filter(({ rank }) => rank < 5),
+    ...published,
+    ...saved.filter(({ rank }) => rank >= 5),
+  ];
   const target = usable[0]?.rank < 5 ? usable[0] : null;
   const reason = target
     ? ''
