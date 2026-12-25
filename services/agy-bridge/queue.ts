@@ -2,17 +2,35 @@ import { readFileSync } from 'node:fs';
 
 export type Caller = 'production' | 'sandbox';
 
-/** Megabytes the whole server can still give out, not only this container. */
-export function freeMemory() {
-  try {
-    const kb = /^MemAvailable:\s+(\d+)/m.exec(readFileSync('/proc/meminfo', 'utf8'))?.[1];
-    return kb ? Number(kb) / 1024 : Infinity;
-  } catch {
-    return Infinity;
-  }
-}
+const mb = 1024 * 1024;
 /** Left for IMT and everything else on the server. */
 const keepFree = 1536;
+/** Left inside this container, for the bridge itself and runs that grow larger than most. */
+const keepInside = 512;
+type ReadText = (file: string) => string;
+
+/** Megabytes new runs may use: what the server can spare, or what this container has left when that is less. */
+export function freeMemory(read: ReadText = (file) => readFileSync(file, 'utf8')) {
+  const from = (measure: () => number) => {
+    try {
+      const value = measure();
+      return Number.isFinite(value) ? value : Infinity;
+    } catch {
+      return Infinity;
+    }
+  };
+  const server = from(
+    () => Number(/^MemAvailable:\s+(\d+)/m.exec(read('/proc/meminfo'))?.[1]) / 1024 - keepFree,
+  );
+  const inside = from(() => {
+    const folder = '/sys/fs/cgroup/';
+    // File cache the kernel can drop at once is not really in use. Without a limit this says "max".
+    const cache = Number(/^inactive_file (\d+)/m.exec(read(folder + 'memory.stat'))?.[1] ?? 0);
+    const used = Number(read(folder + 'memory.current')) - cache;
+    return (Number(read(folder + 'memory.max')) - used) / mb - keepInside;
+  });
+  return Math.min(server, inside);
+}
 /** What one run grows to, and how long it takes to get there. */
 const runMemory = 170;
 const growMs = 20_000;
@@ -48,7 +66,7 @@ export class Queue {
     if (this.active < always) return true;
     const since = Date.now() - growMs;
     this.started = this.started.filter((at) => at > since);
-    return this.free() - (this.started.length + 1) * runMemory >= keepFree;
+    return this.free() >= (this.started.length + 1) * runMemory;
   }
   private start() {
     this.active++;

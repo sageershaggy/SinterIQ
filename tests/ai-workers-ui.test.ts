@@ -768,7 +768,7 @@ test('workers are grouped by provider, agy first and open, and a provider withou
   assert.match(groups[0], /^<details class="worker-group" open=""><summary><h3>agy<\/h3><span>2 workers<\/span><strong>Checking 8 of 24/);
   assert.ok(groups[0].indexOf('aria-label="Main"') < groups[0].indexOf('aria-label="Second"'));
   assert.match(groups[0], /max="50"/);
-  assert.match(groups[1], /^<details class="worker-group"><summary><h3>Codex<\/h3><span>1 worker<\/span>.*?Paused.*?Checking 0 of 0/);
+  assert.match(groups[1], /^<details class="worker-group"><summary><h3>Codex<\/h3><span>1 worker<\/span>.*?Paused.*?Checking 0</);
   const claude = show([agy, { ...base, state: 'signed_out' }]);
   assert.match(claude, /<h3>Claude<\/h3><span>1 worker<\/span>.*?1 needs a look/);
 });

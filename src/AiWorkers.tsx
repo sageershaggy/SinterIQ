@@ -441,6 +441,12 @@ function WorkerGroup({
   ...controls
 }: Controls & { kind: AddKind; workers: Worker[]; allPaused: boolean }) {
   const [open, setOpen] = useState(() => openGroups()[kind] ?? kind === 'agy');
+  // A worker that was just added is shown, not left inside a closed group.
+  const [known, setKnown] = useState(workers.length);
+  if (workers.length !== known) {
+    setKnown(workers.length);
+    if (workers.length > known) setOpen(true);
+  }
   if (!workers.length) return null;
   const on = workers.filter((worker) => !worker.paused && !allPaused);
   const sum = (list: Worker[], field: 'active' | 'limit') => list.reduce((n, worker) => n + worker[field], 0);
@@ -468,7 +474,7 @@ function WorkerGroup({
           <Badge tone="warning">{attention === 1 ? '1 needs a look' : attention + ' need a look'}</Badge>
         )}
         <strong>
-          Checking {sum(workers, 'active')} of {sum(on, 'limit')}
+          Checking {sum(workers, 'active')}{on.length > 0 && ' of ' + sum(on, 'limit')}
         </strong>
       </summary>
       {workers.map((worker) => (

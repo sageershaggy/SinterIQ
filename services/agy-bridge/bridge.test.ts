@@ -7,7 +7,7 @@ import { qualificationFormat } from '../../server/qualification-format.ts';
 import { AgyTimeout, agyArgs, agyMessage, parseAgyOutput, runTimeout } from './agy.ts';
 import { cleanAgyHome } from './cleanup.ts';
 import { buildInput, schemaGuard, TooLarge, validateInput } from './input.ts';
-import { Queue } from './queue.ts';
+import { freeMemory, Queue } from './queue.ts';
 import { parseUsage } from './quota.ts';
 import { createBridge } from './server.ts';
 
@@ -1091,16 +1091,32 @@ test('a request that gave its slot back goes before its equals, even in a full q
   assert.equal(order.length, 67);
 });
 
+test('memory for new runs is what the server can spare, or what the container has left when that is less', () => {
+  const files = (available: number, max: string, current: number, cache: number) => (file: string) => {
+    if (file === '/proc/meminfo') return 'MemTotal: 1 kB\nMemAvailable:   ' + available * 1024 + ' kB\n';
+    if (file.endsWith('memory.max')) return max + '\n';
+    if (file.endsWith('memory.current')) return current * 1024 * 1024 + '\n';
+    if (file.endsWith('memory.stat')) return 'anon 1\ninactive_file ' + cache * 1024 * 1024 + '\n';
+    throw new Error('unexpected ' + file);
+  };
+  const nine = String(9216 * 1024 * 1024);
+  assert.equal(freeMemory(files(10_000, nine, 1000, 0)), 7704, 'the container is the tighter one');
+  assert.equal(freeMemory(files(3000, nine, 1000, 0)), 1464, 'the server is the tighter one');
+  assert.equal(freeMemory(files(10_000, nine, 9000, 2000)), 1704, 'file cache does not count as used');
+  assert.equal(freeMemory(files(10_000, 'max', 9000, 0)), 8464, 'no container limit');
+  assert.equal(freeMemory(() => { throw new Error('not Linux'); }), Infinity);
+});
+
 test('a queue of fifty starts fewer while the server is short of memory, but never stands still', async () => {
   const { signal } = new AbortController();
-  let free = 4000;
+  let free = 2500;
   const queue = new Queue(50, () => free);
   let granted = 0;
   const all = Array.from({ length: 50 }, () => queue.acquire('production', signal).then((yes) => (yes && granted++, yes)));
   await new Promise(setImmediate);
-  // 4000 MB less the 1536 that stay free, at 170 for each run that has only just started.
+  // 170 MB for each run that has only just started.
   assert.equal(queue.active, 14);
-  free = 1000;
+  free = -500;
   for (let i = 0; i < 12; i++) queue.release();
   await new Promise(setImmediate);
   assert.equal(queue.active, 4, 'four go on whatever the memory says');
