@@ -61,7 +61,7 @@ test('stable largest remainders, all pairs, strict shares and workers', () => {
     { split: [split[0], split[0], ...split.slice(2)] },
     { split: split.map((p) => ({ ...p, percent: 12.5 })) },
     { total: 20001 },
-    { workers: [{ key: 'claude-5', limit: 1 }] },
+    { workers: [{ key: 'claude-6', limit: 1 }] },
     { workers: [...input.workers!, ...input.workers!] },
     { confirmation_token: 'no' },
   ])
