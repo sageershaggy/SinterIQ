@@ -440,7 +440,9 @@ function safeDecodeURIComponent(value: string): string {
  * Linear-time removal of HTML comments, <script> blocks and <style> blocks.
  * Replaces removed regions with a space so neighbouring tokens never glue together.
  */
-function stripIgnoredBlocks(html: string): string {
+function stripIgnoredBlocks(page: string): string {
+  // The one letter that grows in lower case, which would shift every position after it.
+  const html = page.replace(/\u0130/g, 'I');
   const lower = html.toLowerCase();
   const len = html.length;
   const out: string[] = [];

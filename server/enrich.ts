@@ -671,13 +671,13 @@ export function sensitivePath(url: URL): boolean {
   return /@|(?:\d[\s().-]?){9,}/.test(path) || scrubPublicContacts(path) !== path;
 }
 
-/** The path a detail was found on, or just the site when the path itself may hold a contact. */
+/** The path a detail was found on when it is a general page. Any other may name a person. */
 export function safePage(path: string): string {
   try {
-    const url = new URL(path, 'https://site.invalid');
-    const where = decodeURIComponent(url.pathname).normalize('NFKC');
-    const plain = /^\/(?!\/)[a-z0-9_./-]{0,180}$/i.test(where) && where.replace(/\D/g, '').length < 7;
-    return plain && !sensitivePath(url) ? where : '/';
+    const { pathname } = new URL(path, 'https://site.invalid');
+    const general =
+      /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:(?:contacts?|contact-?us|about|about-?us|impressum|imprint|kontakt|contacto|locations?|offices?|support)(?:\.(?:html?|php|aspx?))?\/?)?$/i;
+    return general.test(pathname) ? pathname : '/';
   } catch {
     return '/';
   }

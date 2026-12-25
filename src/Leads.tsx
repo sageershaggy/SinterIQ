@@ -1820,6 +1820,7 @@ function LeadForm({
     [busy, setBusy] = useState(false);
   // The page may refresh the company behind this form. The inputs keep what they opened with.
   const [shown] = useState(() => (lead ? shownDetails(lead) : null));
+  const [revision] = useState(lead?.revision);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError('');
@@ -1831,7 +1832,7 @@ function LeadForm({
           method: lead ? 'PUT' : 'POST',
           body: json({
             ...data,
-            ...(lead ? { revision: lead.revision, shown } : {}),
+            ...(lead ? { revision, shown } : {}),
           }),
         }),
       );
