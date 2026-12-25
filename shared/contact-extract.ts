@@ -397,7 +397,7 @@ function urlPath(raw: string): string {
   }
 }
 
-function decodeHtmlEntities(input: string): string {
+export function decodeHtmlEntities(input: string): string {
   if (!input.includes('&')) return input;
   return input.replace(/&(?:#(\d{1,7})|#x([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]{1,15}));/g, (full, dec, hex, name) => {
     if (dec) {

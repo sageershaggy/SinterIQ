@@ -412,13 +412,46 @@ test('the website fills blanks, never over a saved value or one a person emptied
   assert.equal(f.lead(wrong).company_linkedin, '');
   // Hidden details the form knew of are not blank ones: they stay.
   const hidden = f.add({ country });
+  const unseen = { company_phone: null, company_linkedin: null, address: null, company_email: null };
   run(hidden);
   await f.admin
     .put('/api/projects/1/leads/' + hidden)
     .set(f.auth)
-    .send({ ...form, name: 'Hidden', website: 'https://marlow-two.co.uk/', revision: f.lead(hidden).revision, shown: {} })
+    .send({ ...form, name: 'Hidden', website: 'https://marlow-two.co.uk/', revision: f.lead(hidden).revision, shown: unseen })
     .expect(200);
   assert.match(f.lead(hidden).company_linkedin!, /kestrel/);
+  // Also when the company was qualified while the form was open.
+  f.db
+    .prepare(
+      "INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at) VALUES(1,?,'ASSIGNED','QUALIFIED','QA',?)",
+    )
+    .run(hidden, at);
+  await f.admin
+    .put('/api/projects/1/leads/' + hidden)
+    .set(f.auth)
+    .send({ ...form, name: 'Hidden', website: 'https://marlow-two.co.uk/', notes: 'x', revision: f.lead(hidden).revision, shown: unseen })
+    .expect(200);
+  assert.match(f.lead(hidden).company_linkedin!, /kestrel/);
+
+  // Number formats of other countries, and one a person only wrote differently.
+  for (const [land, link, person, stays] of [
+    ['Italy', '+390612345678', '06 12345678', false],
+    ['Germany', '+4930123456', '030 123456', false],
+    ['Germany', '+4949211234567', '+49 211 234567', true],
+  ] as const) {
+    const id = f.add({ country: land });
+    saveSiteDetails(f.db, 1, id, [{ url: home, html: `<a href="tel:${link}">Call</a>` }]);
+    assert.ok(f.lead(id).company_phone, land);
+    f.db.prepare("UPDATE leads SET company_phone=company_phone||' ' WHERE id=?").run(id);
+    recordFieldChanges(f.db, {
+      ...{ projectId: 1, leadId: id, origin: 'person', actor: 'QA' },
+      ...{ before: { company_phone: '1' }, after: { company_phone: '2' } },
+    });
+    const who = f.contact(id, 'Jo Finch', 'jo.finch@' + host);
+    phoneOf.run(person, who);
+    await f.admin.delete(`/api/projects/1/leads/${id}/contacts/${who}`).set(f.auth).expect(200);
+    assert.equal(!!f.lead(id).company_phone, stays, land + person);
+  }
   const call = '<a href="tel:+44 20 7946 0222">Call</a>';
   assert.deepEqual(saveSiteDetails(f.db, 1, wrong, [{ url: site, html: call }]), ['company_phone']);
 
@@ -463,7 +496,18 @@ test('only what the site itself links and declares counts, and no page makes it 
       "address":{"streetAddress":"1 Quay","addressLocality":"Hull"}}</script>`;
   assert.equal(read(partner('https://partner-firm.co.uk')).address, undefined);
   assert.equal(read(partner('https://' + host + '/partners/dockside')).address, undefined);
-  assert.equal(read('<!-- İ -->' + partner('https://' + host + '/')).address?.value, '1 Quay, Hull');
+  const ownEntry = (name: string) => partner('https://' + host + '/').replace('"Partner"', `"${name}"`);
+  assert.equal(read(ownEntry('Dockside')).address, undefined);
+  assert.equal(read('<!-- İ -->' + ownEntry('Kestrel Widgets Ltd')).address?.value, '1 Quay, Hull');
+  assert.match(read(tel('&#43;442079460111') + tel('+442079460222')).company_phone!.value, /0111/);
+  const shop = 'https://shop.brightwater-tools.co.uk/';
+  const profile = (slug: string) => `<a href="https://www.linkedin.com/company/${slug}">in</a>`;
+  assert.match(
+    siteDetails([{ url: shop, html: profile('shopfront-studio') + profile('brightwater-tools') }], {
+      ...{ name: 'BT', website: shop, country: 'United Kingdom' },
+    }).company_linkedin!.value,
+    /brightwater-tools$/,
+  );
   assert.equal(read(partner('').replace('"Partner"', '"Kestrel Supplier"')).address, undefined);
 
   const started = performance.now();
@@ -478,6 +522,7 @@ test('only what the site itself links and declares counts, and no page makes it 
     '<a x="'.repeat(60_000),
     tel('+44 20 7946 0111').repeat(51_000),
     '<template>'.repeat(60_000),
+    Array.from({ length: 51_000 }, (_, i) => tel('+44 20 79' + (100000 + i))).join(''),
     '<script>' + 'aB'.repeat(900_000) + '</script>',
     `<a href="https://www.linkedin.com/company/${'.'.repeat(1950)}x">in</a>`.repeat(900),
     `<a href="https://www.linkedin.com/company/a${'/'.repeat(400)}x">in</a>`.repeat(3000),

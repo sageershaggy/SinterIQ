@@ -1,10 +1,15 @@
 import { siteDomain } from '../shared/contact-check';
-import { countryCallingCode, extractContacts, withoutComments } from '../shared/contact-extract';
+import {
+  countryCallingCode,
+  decodeHtmlEntities,
+  extractContacts,
+  withoutComments,
+} from '../shared/contact-extract';
 import type { Lead } from '../shared/types';
 import { saveSiteCompanyEmail } from './contact-owner';
 import { now, type DB } from './database';
 import { safePage } from './enrich';
-import { currentOrigin, recordFieldChanges } from './field-history';
+import { recordFieldChanges } from './field-history';
 import { leadSchema } from './validation';
 import { resolveContactSearch } from './contact-resolution';
 import { websitePages } from './website-emails';
@@ -51,7 +56,7 @@ function readPage(html: string) {
       const field = one[1]?.toLowerCase();
       if (field === 'href' || field === 'type') found[field] ??= (one[2] ?? one[3] ?? one[4] ?? '').trim();
     }
-    if (name === 'a' && found.href) links.add(found.href);
+    if (name === 'a' && found.href) links.add(decodeHtmlEntities(found.href).trim());
     at = end;
     if (!/^(?:script|style|textarea|template|noscript|title)$/.test(name)) continue;
     // What these hold is not a link on the page. Only a template can hold another of its kind.
@@ -93,13 +98,25 @@ function declared(data: string[]): Declared[] {
   return found;
 }
 
+/** "brightwatertools" for shop.brightwater-tools.co.uk. */
+const siteLabel = (website: string) =>
+  key(
+    siteDomain(website)
+      .split('.')
+      .reduce((longest, label) => (label.length > longest.length ? label : longest), ''),
+  );
+
 /** The company's own entry, not a partner's or a customer's the page describes as well. */
 function isOwn(item: Declared, lead: Pick<Lead, 'name' | 'website'>) {
   // Its home page, because a site describes its partners on pages of its own.
+  const own = [key(lead.name), siteLabel(lead.website)].filter((one) => one.length >= 4);
+  const name = typeof item.name === 'string' ? key(plain(item.name)) : '';
+  if (name && !own.some((one) => name.includes(one) || (name.length >= 4 && one.includes(name))))
+    return false;
   const { url } = item;
   if (typeof url === 'string' && /^https?:/i.test(url))
     return siteDomain(url) === siteDomain(lead.website) && /^https?:\/\/[^/?#]+\/?$/i.test(url.trim());
-  return typeof item.name === 'string' && !!key(lead.name) && key(plain(item.name)) === key(lead.name);
+  return !!name && name === key(lead.name);
 }
 
 function declaredAddress(address: unknown): string {
@@ -148,7 +165,7 @@ function ofCountry(phone: string, country: string) {
 /** "acme-widgets-ltd" for Acme Widgets or acmewidgets.com, not a supplier's page. */
 function namesCompany(profile: string, lead: Pick<Lead, 'name' | 'website'>) {
   const slug = key(decodeSafe(profile.split('/company/')[1] ?? ''));
-  const site = key(siteDomain(lead.website).split('.')[0]);
+  const site = siteLabel(lead.website);
   const name = key(lead.name);
   return [site, name].some(
     (own) => own.length >= 4 && slug.startsWith(own),
@@ -176,8 +193,9 @@ export function siteDetails(
       url,
       html: links
         // A number with its own context belongs to another numbering plan.
-        .filter((link) => link.length < 500 && !/^tel:.*(?:context|&)/i.test(link))
+        .filter((link) => link.length < 500 && !/^tel:.*context/i.test(link))
         .filter((link) => /^(?:tel:|(?:https?:)?\/\/[^/]*linkedin\.)/i.test(link))
+        .slice(0, 200)
         .map((link) => `<a href="${link.replace(/"/g, '')}">x</a>`)
         .join('\n'),
     })),
@@ -204,13 +222,14 @@ export function siteDetails(
 function sameNumber(a: string, b: string, country: string) {
   const code = countryCallingCode(country);
   const [one, two] = [a, b].map((phone) => {
-    const main = phone.replace(/\(0\)/, '').split(/(?:ext|x|#|;)/i)[0];
-    const digits = main.replace(/\D/g, '').replace(/^00/, '+');
-    if (main.trim().startsWith('+') || digits.startsWith('+')) return digits.replace('+', '');
-    if (code === '1') return digits.length === 10 ? '1' + digits : digits;
-    return digits.startsWith('0') && code ? code + digits.slice(1) : digits;
+    const main = phone.replace(/\(0\)/, '').split(/(?:ext|x|#|;)/i)[0].trim();
+    const digits = main.replace(/\D/g, '');
+    if (main.startsWith('+')) return [digits];
+    if (digits.startsWith('00')) return [digits.slice(2)];
+    // Most countries drop the first zero after their code. Italy keeps it.
+    return [digits, code + digits, code + digits.replace(/^0/, '')];
   });
-  return !!one && (one === two || (!!code && (one === code + two || two === code + one)));
+  return one.some((number) => number.length >= 6 && two.includes(number));
 }
 
 /** A saved person's own number, which would stay behind when that person is erased. */
@@ -229,7 +248,13 @@ export function eraseSitePhone(db: DB, projectId: number, leadId: number, phones
     .get(projectId, leadId) as Pick<Lead, 'company_phone' | 'country'> | undefined;
   const phone = lead?.company_phone;
   if (!phone || !phones.some((one) => one && sameNumber(one, phone, lead.country))) return;
-  if (currentOrigin(db, projectId, leadId, 'company_phone', phone) !== 'website') return;
+  // Also when someone only wrote the website's number differently since.
+  const found = db
+    .prepare(
+      "SELECT 1 FROM lead_field_history WHERE project_id=? AND lead_id=? AND field='company_phone' AND origin='website'",
+    )
+    .get(projectId, leadId);
+  if (!found) return;
   // The revision moves, so a form that still shows the number cannot save it again.
   db.prepare(
     `UPDATE leads SET company_phone='',updated_at=?,revision=revision+1,

@@ -2846,8 +2846,9 @@ export function createApp(options: {
       // A field the person left as it was shown keeps it.
       const untouched = companyContactFields.filter(
         (field) =>
-          typeof shown?.[field] === 'string' &&
-          String(body[field] ?? '').trim() === String(shown[field]).trim(),
+          // Null is one the form kept hidden, so its empty box says nothing.
+          (shown?.[field] === null || typeof shown?.[field] === 'string') &&
+          String(body[field] ?? '').trim() === String(shown[field] ?? '').trim(),
       );
       for (const field of untouched) input[field] = lead[field] ?? '';
       if (input.website) checkedUrl(input.website);
@@ -2872,7 +2873,7 @@ export function createApp(options: {
       const gone = untouched.filter(
         (field) =>
           !sameSite &&
-          !String(shown?.[field]).trim() &&
+          shown?.[field]?.toString().trim() === '' &&
           currentOrigin(db, project.id, lead.id, field, lead[field] ?? '') === 'website',
       );
       for (const field of gone) input[field] = '';

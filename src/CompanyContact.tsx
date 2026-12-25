@@ -142,8 +142,9 @@ export function CompanyContactInputs({ lead }: { lead?: Lead }) {
 /** What an edit form opened with, so a blank nobody touched keeps what the website filled meanwhile. */
 export const shownDetails = (lead: Lead) =>
   Object.fromEntries(
-    companyContactFields
+    companyContactFields.map((field) => [
+      field,
       // A hidden one is not blank.
-      .filter((field) => !(lead.contact_locked && lead[`has_${field}`]))
-      .map((field) => [field, lead[field] ?? '']),
+      lead.contact_locked && lead[`has_${field}`] ? null : (lead[field] ?? ''),
+    ]),
   );
