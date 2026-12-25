@@ -247,6 +247,7 @@ async function setup(t: TestContext, solo = false, partner = false) {
     refuse: (v: boolean) => {
       refuse = v;
     },
+    now: () => at,
     advance: (ms: number) => {
       at += ms;
     },
@@ -346,6 +347,8 @@ test('per-project FIFO, pause and stop, stale edits and retirement, library busy
   await f.tick(2);
   await f.post('/runs/' + id + '/stop').expect(200);
   assert.equal(f.db.prepare('SELECT count(*) FROM leads').pluck().get(), 1);
+  // Its unchecked company would go to the next run first; this one has nothing left to hand on.
+  f.db.exec("UPDATE leads SET archived_at='2026-12-20T00:00:00.000Z'");
   await f.tick();
   assert.equal((await f.history())[0].status, 'importing');
   f.db.exec('DELETE FROM lead_library_config');
@@ -419,6 +422,44 @@ test('stop time takes no new work and the next run checks the backlog before fin
   await f.tick(5);
   assert.equal((await f.history())[0].checked, 2);
   assert.equal(f.db.prepare('SELECT count(*) FROM leads').pluck().get(), 2);
+});
+
+test('a failed search is tried again a minute later, and three in a row stop the run and hand on its companies', async (t) => {
+  const f = await setup(t);
+  f.file('one', [line(1), line(2)]);
+  const id = await f.save();
+  await f.run(id);
+  await f.tick(2);
+  const breakSearch = () =>
+    f.db
+      .prepare(
+        `UPDATE lead_library_jobs SET status='FAILED',last_error='Broken.',finished_at=?
+         WHERE id=(SELECT max(id) FROM lead_library_jobs)`,
+      )
+      .run(new Date(f.now()).toISOString());
+  const searches = () => f.db.prepare('SELECT count(*) FROM lead_library_jobs').pluck().get();
+  breakSearch();
+  await f.tick();
+  assert.equal(searches(), 1);
+  assert.match((await f.history())[0].reason!, /Trying again/);
+  f.advance(60000);
+  await f.tick(3);
+  assert.equal((await f.history())[0].imported, 2);
+  assert.equal(searches(), 2);
+  f.db.exec("UPDATE bulk_import_runs SET status='importing',pairs=json_remove(pairs,'$[0].reason')");
+  for (let i = 0; i < 3; i++) {
+    if (i) f.advance(60000);
+    if (i) await f.tick();
+    breakSearch();
+  }
+  await f.tick();
+  const stopped = (await f.history())[0];
+  assert.equal(stopped.status, 'stopped');
+  assert.equal(stopped.reason, 'Broken.');
+  await f.run(id);
+  await f.tick(2);
+  assert.equal((await f.history())[0].carried, stopped.waiting);
+  assert.equal(stopped.waiting, 2);
 });
 
 test('only the chosen computer works, within its run limit, and shares evenly afterwards', async (t) => {

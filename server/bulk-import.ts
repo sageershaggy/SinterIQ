@@ -67,6 +67,7 @@ type Search = {
   fresh: number;
   added: number;
   last_error: string;
+  finished_at: string | null;
 };
 const root = '/api/bulk-imports';
 const minute = 60000;
@@ -311,11 +312,13 @@ function progress(db: DB, r: Run, now: number): BulkRun {
 const importedIds = `SELECT g.lead_id FROM lead_library_jobs j
  CROSS JOIN lead_library_ledger g ON g.project_id=j.project_id AND g.job_id=j.id
  WHERE j.project_id=@project AND j.bulk_run_id=@run`;
+const searchTries = 3;
+const searchWait = 60_000;
 const carryIds = 'SELECT value AS lead_id FROM json_each(@carry)';
 const priorIds = `SELECT g.lead_id FROM bulk_import_runs b
  CROSS JOIN lead_library_jobs j ON j.project_id=b.project_id AND j.bulk_run_id=b.id
  CROSS JOIN lead_library_ledger g ON g.project_id=j.project_id AND g.job_id=j.id
- WHERE b.project_id=@project AND b.import_id=@saved AND b.timed_out=1 AND b.id<@run`;
+ WHERE b.project_id=@project AND b.import_id=@saved AND b.status='stopped' AND b.id<@run`;
 
 type Batch = 'prior' | 'carry' | 'checking';
 function pending(db: DB, r: Run, phase: 'count'): number;
@@ -603,13 +606,28 @@ export function installBulkImports(
     const p = r.project_id;
     const latest = db
       .prepare(
-        `SELECT id,status,bulk_pair,target,fresh,added,last_error FROM lead_library_jobs
+        `SELECT id,status,bulk_pair,target,fresh,added,last_error,finished_at FROM lead_library_jobs
    WHERE project_id=? AND bulk_run_id=? AND status<>'CANCELLED' ORDER BY id DESC LIMIT 1`,
       )
       .get(p, r.id) as Search | undefined;
-    if (latest?.status === 'FAILED') {
-      end(r, latest.last_error || 'Lead Library import failed.');
-      return;
+    const failed = latest?.status === 'FAILED';
+    if (failed) {
+      // One bad moment (a busy database, a dropped download) must not end a long run.
+      const recent = db
+        .prepare(
+          `SELECT status FROM lead_library_jobs
+     WHERE project_id=? AND bulk_run_id=? AND status<>'CANCELLED' ORDER BY id DESC LIMIT ?`,
+        )
+        .pluck()
+        .all(p, r.id, searchTries) as string[];
+      if (recent.length === searchTries && recent.every((status) => status === 'FAILED')) {
+        end(r, latest.last_error || 'Lead Library import failed.');
+        return;
+      }
+      if (clock() < Date.parse(latest.finished_at ?? '') + searchWait) {
+        note(r, 'The Lead Library import failed. Trying again in a minute.');
+        return;
+      }
     }
     if (latest && (latest.status === 'READY' || latest.status === 'ADDING')) {
       if (latest.status === 'READY') claimAdd(db, p, latest.id, false, clock());
@@ -626,7 +644,7 @@ export function installBulkImports(
     }
     if (latest?.status === 'FINDING') return;
     const pairs = pairProgress(db, r);
-    if (latest && latest.fresh < latest.target) {
+    if (latest && !failed && latest.fresh < latest.target) {
       const pair = pairs[latest.bulk_pair];
       pair.reason = 'No more matching companies after filters, duplicates and overlaps.';
     }

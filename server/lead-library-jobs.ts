@@ -273,10 +273,13 @@ export function reserveSearch(
       return runFind(db, drive, clock, signal, id, project, starter, filters, countries).catch(
         (error) => {
           if (!db.open) return;
-          const message =
-            error instanceof LibraryError
-              ? error.message
-              : 'The Lead Library search failed. Try again.';
+          const known = error instanceof LibraryError;
+          if (!known && !signal.aborted)
+            console.error(
+              '[lead library] Search failed: ' +
+                (error?.code ?? error?.cause?.code ?? error?.name ?? 'unknown'),
+            );
+          const message = known ? error.message : 'The Lead Library search failed. Try again.';
           const end = new Date(clock()).toISOString();
           db.prepare(
             `UPDATE lead_library_jobs SET status='FAILED',last_error=?,updated_at=?,finished_at=?
