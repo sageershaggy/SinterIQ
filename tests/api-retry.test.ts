@@ -632,12 +632,13 @@ test('api.ts (a) & (b): network error or cut-off/unreadable 200 body on save/sen
     },
   );
 
-  // (b3) 204 write and empty 200 non-HTML write are NOT treated as cut-off
+  // (b3) 204 says it is done; an empty 200 proves nothing
   installFetch(t, () => new Response(null, { status: 204 }));
   assert.equal(await api('/projects/1/leads/2', { method: 'DELETE' }), undefined);
 
   installFetch(t, () => new Response('', { status: 200 }));
-  assert.deepEqual(await api('/projects/1/assistant/actions/a1/confirm', { method: 'POST', body: '{}' }), {
-    error: 'The server returned an unreadable response.',
-  });
+  await assert.rejects(
+    api('/projects/1/leads/2/incoming/3/reply', { method: 'POST', body: '{}' }),
+    /cannot tell whether this was saved or sent/,
+  );
 });

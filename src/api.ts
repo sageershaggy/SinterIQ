@@ -451,7 +451,8 @@ export async function api<T>(url: string, options: ApiOptions = {}): Promise<T> 
         response.status,
       );
     }
-    if (isWrite && (body.isHtml || (!body.hasJson && response.status !== 204 && !body.isEmpty))) {
+    // An empty answer does not prove that anything was saved or sent.
+    if (isWrite && !body.hasJson && response.status !== 204) {
       throw new ApiError(AMBIGUOUS_WRITE_MESSAGE, response.status);
     }
     if (method !== 'GET' && method !== 'HEAD' && typeof window !== 'undefined') {

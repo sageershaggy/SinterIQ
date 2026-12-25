@@ -709,6 +709,8 @@ function CampaignDetail({
   const [candidates, setCandidates] = useState<Lead[]>([]);
   const [picked, setPicked] = useState<number[]>([]);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
+  const [candidatesError, setCandidatesError] = useState('');
+  const [candidatesRetry, setCandidatesRetry] = useState(0);
   const activeDetailReq = useRef<AbortController | null>(null);
 
   const loadDetail = useCallback(async () => {
@@ -747,6 +749,7 @@ function CampaignDetail({
     if (!addingOpen) return;
     let active = true;
     setLoadingCandidates(true);
+    setCandidatesError('');
     const timer = setTimeout(() => {
       setLoadingCandidates(true);
       api<{ leads: Lead[] }>(
@@ -755,8 +758,10 @@ function CampaignDetail({
         .then((res) => {
           if (active) setCandidates(res.leads || []);
         })
-        .catch(() => {
-          if (active) setCandidates([]);
+        .catch((e) => {
+          if (!active) return;
+          setCandidates([]);
+          setCandidatesError((e as Error).message);
         })
         .finally(() => {
           if (active) setLoadingCandidates(false);
@@ -766,7 +771,7 @@ function CampaignDetail({
       active = false;
       clearTimeout(timer);
     };
-  }, [addingOpen, search, base]);
+  }, [addingOpen, search, base, candidatesRetry]);
 
   async function addSelectedMembers() {
     if (!picked.length || !canEditMembers) return;
@@ -1062,6 +1067,12 @@ function CampaignDetail({
             />
             {loadingCandidates ? (
               <Spinner text="Loading companies…" />
+            ) : candidatesError ? (
+              <ListLoadError
+                what="companies"
+                error={candidatesError}
+                onRetry={() => setCandidatesRetry((n) => n + 1)}
+              />
             ) : (
               <div className="campaign-member-picker">
                 {candidates.map((l) => {

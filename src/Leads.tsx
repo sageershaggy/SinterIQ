@@ -391,6 +391,7 @@ export default function Leads({
     if (prevSelectionScope.current !== selectionScope) {
       prevSelectionScope.current = selectionScope;
       setSelected([]);
+      setError('');
     }
   }, [selectionScope]);
 
@@ -423,7 +424,6 @@ export default function Leads({
           if (data.page !== page) setPage(data.page);
           setLoadedListScope(`${viewAs?.id ?? ''}:${base}/leads?${buildLeadsQuery(data.page)}`);
           setLoadError('');
-          setError('');
         }
       })
       .catch((e) => {

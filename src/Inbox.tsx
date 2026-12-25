@@ -329,7 +329,9 @@ export default function Inbox({
           setFilter(key as InboxFilter);
           setPage(1);
           setSelectedId(null);
-          setLoadError('');
+          if (key === filter && page === 1) {
+            if (loadError) setRefresh((n) => n + 1);
+          } else setLoadError('');
         }}
         tabs={TABS.map(([id, label]) => ({
           id,

@@ -379,6 +379,9 @@ export default function App({
   const focus = focusedList(view, route.query);
   const [listVisit, setListVisit] = useState(0);
   const [projectsError, setProjectsError] = useState('');
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  // A screen that is already open stays through a failed refresh, with what was typed in it.
+  const projectsMissing = Boolean(projectsError) && !visibleProjects.length && !projectsLoaded;
   const listKey = `${activeProject?.id}-${effectiveUser.id}-${route.query}-${listVisit}`;
   const assistant = useAssistantOpen(user.id, assistantContext, user.role, !!viewAs);
   const reload = () => setRefresh((value) => value + 1);
@@ -441,7 +444,8 @@ export default function App({
     return () => window.removeEventListener('hashchange', sync);
   }, [effectiveUser.role]);
   useEffect(() => {
-    if (loading) return;
+    // Without the list, the project chosen last must not be forgotten.
+    if (loading || (projectsError && !visibleProjects.length)) return;
     const fallback =
       selected !== null && selected !== route.projectId
         ? selected
@@ -458,14 +462,17 @@ export default function App({
         setRoute(readRoute(nextHash));
       }
     }
-  }, [loading, visibleProjects, route.projectId, selected, user.id, viewAs, view, effectiveUser.role]);
+  }, [loading, projectsError, visibleProjects, route.projectId, selected, user.id, viewAs, view, effectiveUser.role]);
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [view, selected, route.leadId]);
   useEffect(() => {
     let cancelled = false;
     let sessionRequest = 0;
+    let projectsRequest = 0;
     const load = (focus?: FocusEvent) => {
+      const asked = ++projectsRequest;
+      const current = () => !cancelled && asked === projectsRequest;
       api<Project[]>('/projects')
         .then(async (items) => {
           const id = route.projectId;
@@ -483,21 +490,22 @@ export default function App({
             const archivedItems = await api<Project[]>('/projects?archived_only=1');
             items.push(...archivedItems);
           }
-          if (!cancelled) {
+          if (current()) {
             setProjects(items);
+            setProjectsLoaded(true);
             setCheckedRoute(id);
             setProjectsError('');
             setError('');
           }
         })
         .catch((e) => {
-          if (!cancelled) {
+          if (current()) {
             setProjectsError(e.message);
             setError(e.message);
           }
         })
         .finally(() => {
-          if (!cancelled) setLoading(false);
+          if (current()) setLoading(false);
         });
       if (focus || viewAs) {
         const request = ++sessionRequest;
@@ -1484,10 +1492,10 @@ export default function App({
                 isProjectViewVisible('check-outcomes', effectiveUser.role) && (
                   <CheckOutcomes key={activeProject.id} projectId={activeProject.id} />
                 )}
-              {view === 'welcome' && canSetUp && !(projectsError && !visibleProjects.length) && (
+              {view === 'welcome' && canSetUp && !projectsMissing && (
                 <Onboarding setup={setup} projects={activeProjects} notify={setNotice} onRefresh={reload} />
               )}
-              {view === 'settings' && !(projectsError && !visibleProjects.length) && (
+              {view === 'settings' && !projectsMissing && (
                 <Settings
                   setup={setup.state}
                   key={viewAs?.id ?? 'self'}

@@ -141,6 +141,7 @@ export default function Training({
     [error, setError] = useState(''),
     [loadError, setLoadError] = useState(''),
     [uploadsError, setUploadsError] = useState(''),
+    [graphError, setGraphError] = useState(''),
     [retryKey, setRetryKey] = useState(0),
     [mode, setMode] = useState<'note' | 'website' | 'template' | null>(null);
   const [preview, setPreview] = useState<Source | null>(null),
@@ -247,6 +248,7 @@ export default function Training({
   useEffect(() => {
     let cancelled = false;
     const pubScope = `${project.id}:${project.active_version}`;
+    setGraphError('');
     api<TrainingGraph>(base + '/training/graph')
       .then((data) => {
         if (!cancelled) {
@@ -254,7 +256,7 @@ export default function Training({
           setGraphProject(project.id);
         }
       })
-      .catch((e) => !cancelled && setLoadError(e.message));
+      .catch((e) => !cancelled && setGraphError(e.message));
     if (project.active_version)
       api<{ snapshot: TrainingSnapshot }>(base + '/training/versions/' + project.active_version)
         .then((data) => {
@@ -263,7 +265,7 @@ export default function Training({
             setPublishedScope(pubScope);
           }
         })
-        .catch((e) => !cancelled && setLoadError(e.message));
+        .catch((e) => !cancelled && setGraphError(e.message));
     else {
       setPublished(null);
       setPublishedScope('');
@@ -272,6 +274,11 @@ export default function Training({
       cancelled = true;
     };
   }, [project.id, project.active_version, retryKey]);
+  // Not with the library below: loading that again must not replace rules someone is typing.
+  useEffect(() => {
+    setEditor(edit(project.rubric));
+    setDirty(false);
+  }, [project.id, project.revision, project.active_version]);
   const publishedHashes = published ? new Set(published.sources.map((s) => s.sha256)) : null;
   useEffect(() => {
     let cancelled = false;
@@ -287,8 +294,6 @@ export default function Training({
           setVersions(data.versions);
           setAnalyses(history);
           setLoadedProject(project.id);
-          setEditor(edit(project.rubric));
-          setDirty(false);
         }
       })
       .catch((e) => {
@@ -511,10 +516,10 @@ export default function Training({
         }
       />
       {error && <Alert>{error}</Alert>}
-      {(loadError || uploadsError) && (
+      {(loadError || uploadsError || graphError) && (
         <ListLoadError
           what="training"
-          error={loadError || uploadsError}
+          error={loadError || uploadsError || graphError}
           onRetry={() => {
             setLoadError('');
             setUploadsError('');
@@ -1175,15 +1180,19 @@ export default function Training({
             ? 'Your sources, the draft rules in the editor, and how the leads qualified on the published version came out on each rule.'
             : 'Your sources, the rules, and how the leads qualified on the published version came out on each rule.'}
         </p>
-        <TrainingGraphView
-          sources={sources}
-          graph={graph}
-          draft={{
-            summary: editor.summary,
-            criteria: lines(editor.criteria),
-            exclusions: lines(editor.exclusions),
-          }}
-        />
+        {loaded && graph ? (
+          <TrainingGraphView
+            sources={sources}
+            graph={graph}
+            draft={{
+              summary: editor.summary,
+              criteria: lines(editor.criteria),
+              exclusions: lines(editor.exclusions),
+            }}
+          />
+        ) : (
+          !loadError && !graphError && <Spinner text="Loading the graph…" />
+        )}
       </section>
       {mode === 'template' && (
         <CriteriaTemplatePicker

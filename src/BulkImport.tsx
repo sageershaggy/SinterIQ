@@ -128,10 +128,13 @@ export function bulkRequests(ui: {
       ui.show(board);
       ui.loadError('');
     } catch (error) {
-      if (!signal.aborted)
+      if (!signal.aborted) {
         ui.loadError(
           message(error) + (older ? ' Choose Show more to retry.' : ' Retrying in five seconds.'),
         );
+        // The other read may still be waiting to try again. The next look asks for both.
+        request.abort();
+      }
     } finally {
       if (poll === request) poll = undefined;
     }

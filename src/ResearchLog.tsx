@@ -198,6 +198,7 @@ export default function ResearchLog({
   const [loading, setLoading] = useState(true),
     [loadingMore, setLoadingMore] = useState(false),
     [error, setError] = useState(''),
+    [olderFailed, setOlderFailed] = useState(false),
     [retryKey, setRetryKey] = useState(0);
   const scope = `${project.id}:${kind}:${lead?.id ?? ''}`;
   const loaded = loadedScope === scope;
@@ -213,6 +214,7 @@ export default function ResearchLog({
     const request = ++sequence.current;
     setLoading(true);
     setLoadingMore(false);
+    setOlderFailed(false);
     setError('');
     api<ResearchLogPage>(url())
       .then((page) => {
@@ -234,13 +236,18 @@ export default function ResearchLog({
     if (!loaded || !next) return;
     const request = sequence.current;
     setLoadingMore(true);
+    setOlderFailed(false);
+    setError('');
     try {
       const page = await api<ResearchLogPage>(url(next));
       if (request !== sequence.current) return;
       setEntries((current) => [...current, ...page.entries]);
       setNext(page.next_before);
     } catch (e) {
-      if (request === sequence.current) setError((e as Error).message);
+      if (request === sequence.current) {
+        setOlderFailed(true);
+        setError((e as Error).message);
+      }
     } finally {
       if (request === sequence.current) setLoadingMore(false);
     }
@@ -305,6 +312,7 @@ export default function ResearchLog({
                     what="research log"
                     error={error}
                     onRetry={() => {
+                      if (olderFailed) return void older();
                       setError('');
                       setRetryKey((n) => n + 1);
                     }}

@@ -104,6 +104,10 @@ export function OutboxPanel({
     return () => cancelRequest(activeReq);
   }, [projectId, status]);
 
+  // The tab may change while an email is being cancelled.
+  const reload = useRef(() => load(status));
+  reload.current = () => load(status);
+
   function openEdit(item: ScheduledEmailItem) {
     const offsetHours = item.recipient_zone || recipientZone(item.lead_country);
     const local = recipientLocalParts(item.scheduled_for, offsetHours);
@@ -178,7 +182,7 @@ export function OutboxPanel({
           ? 'Cancelled and restored to draft'
           : 'Cancelled. Your existing draft is unchanged.',
       );
-      await load(status);
+      await reload.current();
     } catch (err) {
       setError((err as Error).message);
     } finally {

@@ -133,8 +133,15 @@ function acquirePoller(base: string): SharedProgressPoller {
           err.status >= 400 &&
           err.status < 500
         ) {
+          // Refused or gone: there is nothing left to follow.
+          const wasFollowing = poller.followingQualify;
           poller.probedOnce = true;
+          poller.followingQualify = false;
           poller.sync();
+          notify();
+          if (wasFollowing)
+            for (const sub of [...poller.subscribers])
+              if (sub.followQualify && !sub.active) sub.onQualifyFinished?.();
         }
       })
       .finally(() => {

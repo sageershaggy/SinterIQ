@@ -32,12 +32,15 @@ export default function ApprovedAnswers({
     setLoadError('');
     Promise.all([
       api<LibraryAnswer[]>(path, { signal: c.signal }),
-      canEdit ? api<Brand[]>('/brands', { signal: c.signal }) : Promise.resolve([]),
+      // Kept even when the answers fail: a new answer needs a brand.
+      canEdit &&
+        api<Brand[]>('/brands', { signal: c.signal }).then((list) => {
+          if (!c.signal.aborted) setBrands(list);
+        }),
     ])
-      .then(([items, list]) => {
+      .then(([items]) => {
         if (!c.signal.aborted) {
           setRows(items);
-          setBrands(list);
           setLoadedPath(path);
           setLoadError('');
         }

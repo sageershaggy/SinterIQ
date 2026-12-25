@@ -53,7 +53,6 @@ export function YourData({ notify, readOnly }: YourDataProps) {
   const startingRef = useRef(false);
   const pending = items.some((row) => row.status === 'RUNNING');
   const hasRunningRef = useRef(false);
-  hasRunningRef.current = pending;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -83,7 +82,7 @@ export function YourData({ notify, readOnly }: YourDataProps) {
       } catch (e) {
         if (!stopped && !controller.signal.aborted && activeReq.current === controller) {
           setError((e as Error).message);
-          if (hasRunningRef.current && (!(e instanceof ApiError) || e.status >= 500)) {
+          if (hasRunningRef.current && (!(e instanceof ApiError) || e.status < 400 || e.status >= 500)) {
             timer = window.setTimeout(() => void load(), 3000);
           }
         }
@@ -106,6 +105,7 @@ export function YourData({ notify, readOnly }: YourDataProps) {
     try {
       await api<StartExportResponse>('/workspace/export', { method: 'POST' });
       if (!mountedRef.current) return;
+      hasRunningRef.current = true;
       notify('Your data export has started. This page updates automatically.');
       setLoading(true);
       refresh((n) => n + 1);

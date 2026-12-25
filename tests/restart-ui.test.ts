@@ -85,7 +85,7 @@ export const isValidElement = R.isValidElement;
 export const createRef = R.createRef;
 export const forwardRef = R.forwardRef;
 export const memo = R.memo;
-export const lazy = R.lazy;
+export const lazy = (load) => String(load).includes('/Settings') ? function Settings() { return null; } : R.lazy(load);
 export const startTransition = R.startTransition;
 export const createContext = (defaultValue) => {
   const ctx = R.createContext(defaultValue);
@@ -5434,4 +5434,309 @@ test('Page-loading review 11: DailyShare, Inbox, IntakePanel, IntroVideos and Tr
   await flush();
   trainMount.unmount();
   t.mock.timers.reset();
+});
+
+/** Answers each request from the first route that matches; a number is an error with that status. */
+function serve(t: TestContext, answer: (path: string, method: string) => unknown) {
+  const origFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = origFetch;
+  });
+  const asked: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const path = String(input instanceof Request ? input.url : input).replace(/^\/api/, '');
+    asked.push((init?.method ?? 'GET') + ' ' + path);
+    const body = await answer(path, init?.method ?? 'GET');
+    return typeof body === 'number'
+      ? new Response(JSON.stringify({ error: 'Try later.' }), { status: body, headers: { 'Content-Type': 'application/json' } })
+      : new Response(JSON.stringify(body ?? {}), { headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  return asked;
+}
+const buttons = (tree: VirtualChild[], text: RegExp) =>
+  findAll(tree, (n) => n.tag === 'button' && text.test(textContent(n.children)));
+const press = async (tree: VirtualChild[], text: RegExp) => {
+  const [found] = buttons(tree, text);
+  assert.ok(found, 'button ' + text);
+  (found.props.onClick as (e: unknown) => void)({ preventDefault: noop, stopPropagation: noop });
+  await flush();
+};
+const appParts = ['AnalysisIndicator', 'Notifications', 'FestiveSlot', 'UpdateNotice', 'TaskDock'];
+const mountApp = () =>
+  mountTree(() => h(App, { user: sampleUser, onGuideMode: noop, onLogout: async () => {} }), {
+    stopAt: (fn) => [...appParts, 'Settings', 'Leads', 'Today', 'SalesLeads'].includes(fn.name),
+  });
+
+test('Last review 2 and 11: Try again on Training keeps the rules being typed, and a graph that did not load claims nothing', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let graphDown = true;
+  serve(t, (path) => {
+    if (path.endsWith('/training/graph')) return graphDown ? 500 : { nodes: [], links: [] };
+    if (/uploads|duplicates|analyses/.test(path)) return [];
+    return { sources: [], versions: [] };
+  });
+  const project = {
+    ...sampleProject,
+    active_version: 0,
+    rubric: { summary: 'Saved summary', criteria: [], exclusions: [], questions: [], required_criteria: [], categories: [] },
+  } as unknown as Project;
+  const graphs: unknown[] = [];
+  const mounted = mountTree(
+    () =>
+      h(ViewAsContext.Provider, { value: viewAsValue() },
+        h(Training, { project, user: sampleUser, onChange: noop, onEditProject: noop, notify: noop })),
+    {
+      stopAt: (fn) => ['SuggestedRules', 'QualificationJob', 'TrainingGraphView'].includes(fn.name),
+      onMount: (fn) => fn.name === 'TrainingGraphView' && graphs.push(1),
+    },
+  );
+  t.after(() => mounted.unmount());
+  await flush();
+  assert.equal(graphs.length, 0);
+  assert.match(textContent(mounted.getTree()), /Could not load/);
+  const field = () =>
+    findAll(mounted.getTree(), (n) => ['Saved summary', 'Typed but not saved'].includes(String(n.props.value)))[0];
+  assert.ok(field(), 'the rules can be edited');
+  (field().props.onChange as (e: unknown) => void)({ target: { value: 'Typed but not saved' }, currentTarget: { value: 'Typed but not saved' } });
+  await flush();
+  graphDown = false;
+  await press(mounted.getTree(), /Try again/);
+  assert.equal(field()?.props.value, 'Typed but not saved');
+  assert.doesNotMatch(textContent(mounted.getTree()), /Could not load/);
+  mounted.unmount();
+});
+
+test('Last review 3: Settings stays open when a later refresh of the projects fails', async (t) => {
+  installBrowserStubs(t, '#settings');
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let down = false;
+  serve(t, (path) => (path.startsWith('/projects') ? (down ? 500 : []) : path.includes('/users') ? [] : { complete: true, steps: [] }));
+  let gone = 0;
+  let opened = 0;
+  const mounted = mountTree(() => h(App, { user: sampleUser, onGuideMode: noop, onLogout: async () => {} }), {
+    stopAt: (fn) => [...appParts, 'Settings'].includes(fn.name),
+    onMount: (fn) => fn.name === 'Settings' && opened++,
+    onUnmount: (fn) => fn.name === 'Settings' && gone++,
+  });
+  t.after(() => mounted.unmount());
+  for (let i = 0; i < 5; i++) await flush();
+  assert.equal(opened, 1);
+  down = true;
+  window.dispatchEvent(new Event('focus'));
+  await flush();
+  assert.match(textContent(mounted.getTree()), /Could not load projects/);
+  assert.equal(gone, 0, 'what was typed in Settings is still there');
+  mounted.unmount();
+});
+
+test('Last review 4 and 5: an older projects answer changes nothing, and a failed load keeps the project chosen last', async (t) => {
+  installBrowserStubs(t, '#projects');
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const kept: string[] = [];
+  const store = window.localStorage as unknown as { setItem: (k: string, v: string) => void; removeItem: (k: string) => void };
+  store.setItem = (k, v) => void (/project/i.test(k) && kept.push(v));
+  store.removeItem = (k) => void (/project/i.test(k) && kept.push('removed'));
+  const waiting: ((value: unknown) => void)[] = [];
+  serve(t, (path) =>
+    path.startsWith('/projects') && !path.includes('/projects/')
+      ? new Promise((resolve) => waiting.push(resolve))
+      : path.includes('/users') ? [] : { complete: true, steps: [] });
+  const mounted = mountApp();
+  t.after(() => mounted.unmount());
+  await flush();
+  window.dispatchEvent(new Event('focus'));
+  await flush();
+  const asked = waiting.length;
+  assert.ok(asked >= 2);
+  waiting[asked - 1]([sampleProject]);
+  await flush();
+  waiting[0](500);
+  await flush();
+  assert.doesNotMatch(textContent(mounted.getTree()), /Could not load projects/);
+  mounted.unmount();
+
+  kept.length = 0;
+  waiting.length = 0;
+  const second = mountApp();
+  t.after(() => second.unmount());
+  await flush();
+  waiting.forEach((resolve) => resolve(500));
+  await flush();
+  assert.match(textContent(second.getTree()), /Could not load projects/);
+  assert.deepEqual(kept, [], 'the last project is not forgotten');
+  second.unmount();
+});
+
+test('Last review 9: clicking the open Inbox tab after a failed load asks again and never says there are no replies', async (t) => {
+  installBrowserStubs(t);
+  const asked = serve(t, () => 500);
+  const mounted = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(Inbox, { project: sampleProject, user: sampleUser, notify: noop } as never)));
+  t.after(() => mounted.unmount());
+  await flush();
+  const inboxAsks = () => asked.filter((a) => a.includes('/inbox?')).length;
+  assert.equal(inboxAsks(), 1);
+  const tab = findAll(mounted.getTree(), (n) => n.props.role === 'tab' && n.props['aria-selected'] === true)[0];
+  (tab.props.onClick as (e: unknown) => void)({ preventDefault: noop });
+  await flush();
+  assert.equal(inboxAsks(), 2);
+  assert.match(textContent(mounted.getTree()), /Could not load/);
+  assert.doesNotMatch(textContent(mounted.getTree()), /No replies/);
+  mounted.unmount();
+});
+
+test('Last review 12: a data export that just started is followed even when the first look fails', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let looks = 0;
+  serve(t, (_path, method) => (method === 'POST' ? { id: 1, status: 'RUNNING' } : ++looks === 2 ? 500 : []));
+  const mounted = mountTree(() => h(YourData, { notify: noop, readOnly: false }));
+  t.after(() => mounted.unmount());
+  await flush();
+  await press(mounted.getTree(), /Download all my data/);
+  await flush();
+  assert.equal(looks, 2);
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.equal(looks, 3);
+  mounted.unmount();
+});
+
+test('Last review 14: Try again after older research entries failed asks for the same page and keeps the rest', async (t) => {
+  installBrowserStubs(t);
+  let olderDown = true;
+  const entry = (id: number, notes: string) => ({
+    id, kind: 'review', lead_id: 7, lead_name: 'Sample Pumps', created_at: '2026-12-10T10:00:00Z', created_by: 'Manager', decision: 'QUALIFIED', notes,
+  });
+  const asked = serve(t, (path) =>
+    path.includes('before=')
+      ? olderDown ? 500 : { entries: [entry(1, 'Older note')], next_before: null }
+      : { entries: [entry(2, 'Newer note')], next_before: 'c1' });
+  const mounted = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(ResearchLog, { project: sampleProject, user: sampleUser, refresh: 0 } as never)));
+  t.after(() => mounted.unmount());
+  await flush();
+  await press(mounted.getTree(), /older/i);
+  assert.match(textContent(mounted.getTree()), /Could not load/);
+  const before = asked.length;
+  olderDown = false;
+  await press(mounted.getTree(), /Try again/);
+  assert.deepEqual(asked.slice(before).map((a) => a.includes('before=c1')), [true]);
+  assert.match(textContent(mounted.getTree()), /Newer note.*Older note/);
+  assert.doesNotMatch(textContent(mounted.getTree()), /Could not load/);
+  mounted.unmount();
+});
+
+test('Last review 6: a check that is refused or gone is no longer followed', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
+  const { useCheckProgress } = await import('../src/CheckProgress');
+  let gone = false;
+  const asked = serve(t, () =>
+    gone ? 404 : { progress: { step: 'reading', step_ms: 0, qualify: true, started_at: '2026-12-10T10:00:00Z' } });
+  let following = false;
+  let finished = 0;
+  function Follow() {
+    following = useCheckProgress('/projects/1/leads/7', false, { followQualify: true, onQualifyFinished: () => finished++ }).following;
+    return null;
+  }
+  const mounted = mountTree(() => h(Follow));
+  await flush();
+  assert.equal(following, true);
+  gone = true;
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.deepEqual([following, finished], [false, 1]);
+  const before = asked.length;
+  t.mock.timers.tick(9000);
+  await flush();
+  assert.equal(asked.length, before);
+  mounted.unmount();
+});
+
+test('Last review 7: the list loading again does not wipe the warning that an action may have gone through', async (t) => {
+  installBrowserStubs(t);
+  let refresh = 1;
+  serve(t, (path) => {
+    if (path.includes('/quick-decisions')) return 503;
+    if (path.includes('/leads?')) return { leads: [sampleLead], total: 1, page: 1, pages: 1, summary: { total: 1, qualified: 1 } };
+    return path.endsWith('/lead-facets') ? { stage: [] } : [];
+  });
+  const mounted = mountTree(
+    () =>
+      h(ViewAsContext.Provider, { value: viewAsValue() },
+        h(Leads, {
+          project: { ...sampleProject, active_version: 1, revision: 1, trained_revision: 1 }, user: sampleUser, notify: noop,
+          onChange: () => refresh++, onTraining: noop, queue: false, detailId: null, detailTab: 'profile', refresh,
+        } as never)),
+    { stopAt: (fn) => ['QualificationJob', 'SavedViews', 'ProjectScorecard', 'DecisionInsights', 'ArchiveTools'].includes(fn.name) },
+  );
+  await flush();
+  const box = findAll(mounted.getTree(), (n) => String(n.props['aria-label']).startsWith('Select ' + sampleLead.name))[0];
+  (box.props.onChange as (e: unknown) => void)({ target: { checked: true } });
+  await flush();
+  await press(mounted.getTree(), /Fast decision \(Jev\)/);
+  await flush();
+  assert.equal(refresh, 2);
+  mounted.rerender();
+  await flush();
+  assert.match(textContent(mounted.getTree()), /Try later\./);
+  mounted.unmount();
+});
+
+test('Last review 10: cancelling an email and opening another Outbox tab loads that tab', async (t) => {
+  installBrowserStubs(t);
+  let done: (value: unknown) => void = noop;
+  const asked = serve(t, (path, method) =>
+    method === 'POST'
+      ? new Promise((resolve) => { done = resolve; })
+      : {
+          counts: { SCHEDULED: 1, SENDING: 0, BLOCKED: 0, SENT: 1, CANCELLED: 0 },
+          items: [{
+            id: 1, lead_id: 7, lead_name: 'Outbox Valve Co', lead_country: 'Germany', recipient_zone: 'Europe/Berlin',
+            to_email: 'buyer@valve.example', subject: 'Hello', html: '<p>Hi</p>', scheduled_for: '2026-12-12T09:00:00Z',
+            status: path.includes('SCHEDULED') ? 'SCHEDULED' : 'SENT', created_by: 'Test Manager', revision: 1,
+          }],
+        });
+  const mounted = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(OutboxPanel, { projectId: 1, notify: noop })));
+  await flush();
+  await press(mounted.getTree(), /Cancel to draft/);
+  await press(mounted.getTree(), /^Sent/);
+  done({ restored: true });
+  await flush();
+  assert.match(asked.at(-1)!, /status=SENT/);
+  assert.match(textContent(mounted.getTree()), /Outbox Valve Co/);
+  mounted.unmount();
+});
+
+test('Last review 15: a failed search for companies to add says so instead of finding none', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let down = true;
+  serve(t, (path) => {
+    if (path.endsWith('/campaigns'))
+      return { campaigns: [{ id: 21, project_id: 1, name: 'Hannover Messe', campaign_type: 'EVENT', channel: 'Event', brand_id: 1, brand_name: 'Brand A', service: 'CNC', lane: 'Outbound', status: 'ACTIVE', member_count: 0 }], recent_leads: [] };
+    if (path.endsWith('/members')) return { members: [] };
+    if (path.endsWith('/payback'))
+      return { campaign_id: 21, cost: { amount: null, currency: 'AED' }, companies: 0, qualified: 0, replies: 0, wins: 0, first_touch_wins: 0, revenue_won: { first_touch: [], even_split: [] } };
+    if (path.includes('/leads?')) return down ? 500 : { leads: [] };
+    return path.includes('/settings') ? { lanes: [], channels: [], consent_default: '' } : [];
+  });
+  const mounted = mountTree(() =>
+    h(ViewAsContext.Provider, { value: viewAsValue() }, h(Campaigns, { project: sampleProject, user: sampleUser, refresh: 1, notify: noop })));
+  await flush();
+  await press(mounted.getTree(), /^Hannover Messe/);
+  await press(mounted.getTree(), /Add companies/);
+  t.mock.timers.tick(200);
+  await flush();
+  assert.match(textContent(mounted.getTree()), /Could not load companies/);
+  assert.doesNotMatch(textContent(mounted.getTree()), /No matching companies/);
+  down = false;
+  await press(mounted.getTree(), /Try again/);
+  t.mock.timers.tick(200);
+  await flush();
+  assert.match(textContent(mounted.getTree()), /No matching companies/);
+  mounted.unmount();
 });
