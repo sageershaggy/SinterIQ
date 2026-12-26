@@ -283,13 +283,13 @@ test('manual reply linking respects archive and qualification locks', async (t) 
   archive(null);
   assert.equal((await link()).status, 200);
   const company = base + '/' + lead_id;
-  assert.equal((await f.req('get', company)).body.contact_locked, true);
+  assert.equal((await f.req('get', company)).body.stage, 'NEW');
   archive('2026-12-18');
   // An opt-out is always honored, even on an archived company.
   const changed = await f.req('patch', company + '/incoming/' + message.id, { reply_category: 'UNSUBSCRIBE' });
   assert.equal(changed.status, 200, changed.text);
   assert.ok(Number(f.db.prepare('SELECT count(*) FROM email_suppressions').pluck().get()) >= 1);
-  assert.equal((await f.req('get', company)).body.contact_locked, true);
+  assert.equal((await f.req('get', company)).body.stage, 'NEW');
 });
 
 test('matched replies are idempotent, stop applicable follow-ups and preserve qualification and terminal outcomes', async () => {

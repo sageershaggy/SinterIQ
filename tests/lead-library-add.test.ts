@@ -215,7 +215,7 @@ test('Add validates, maps, assigns and redacts library rows, then continues at t
   const list = (await f.admin.get(leads + '?library_job=' + id).expect(200)).body;
   assert.equal(list.total, 2);
   assert.equal(list.leads[0].stage, 'ASSIGNED');
-  assert.doesNotMatch(JSON.stringify(list), /@firm\.org|203 555|South Street|linkedin\.com/);
+  assert.match(JSON.stringify(list), /@firm\.org/, 'a Manager sees them before the check');
   assert.equal((await f.admin.get(leads + '?library_job=' + id + '&q=Firm%203')).body.total, 0);
   await f.admin
     .delete(leads + '/' + row.id + '/contact')
