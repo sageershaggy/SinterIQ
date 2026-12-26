@@ -3,19 +3,21 @@ import type { EmailDraftDocument } from '../shared/email';
 import { emailText, hasContent, maxEmailHtml, parseEmailHtml, sanitizeEmailHtml } from '../shared/email-html';
 import type { Lead, Project, User } from '../shared/types';
 import { meteredGenerate } from './ai-cost';
-import { AiUnavailable, jobToken } from './ai-dispatch';
+import { canRunAgain } from './agy';
+import { fundingOf, jobToken } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import type { Generate } from './ai';
 import { enforceVoiceKitOnEmail, readBrandVoiceKit, verifiedFactsForLead, voiceKitSystemRule } from './brand-voice';
 import { leadEffectiveBrandId } from './brands';
-import { now, websiteKey, type DB, type Secrets } from './database';
+import { hash, now, websiteKey, type DB, type Secrets } from './database';
+import { publishedRubric } from './discovery';
 import { companyTone, getLatestDnaRun, quoteMatchesSource } from './dna';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
 import { recordGeneration } from './draft-review';
 import { getProjectMailSettings } from './email';
 import { currentQualificationContext } from './email-blocks';
 import { providerKit, providerPrivacy, providerScreen, screenDraftInput } from './email-projection';
-import { countWords, firstEmailMaxWords, firstEmailRules, isFirstEmail, unfilledPlaceholders } from './first-email-guards';
+import { countWords, firstEmailMaxWords, firstEmailProblems, firstEmailRules, isFirstEmail } from './first-email-guards';
 import { canReach, getLead, projectForWork } from './lead-query';
 import type { MailDomainCheck } from './mail-domain';
 import { deadDomains, outreachAddresses, targetContactId } from './outreach-address';
@@ -114,9 +116,14 @@ export function firstEmailAnswerProblems(
     problems.push(`The subject must have 1 to ${limits.subject} characters.`);
   if (countWords(spoken) >= limits.words) problems.push(`The email must be under ${limits.words} words.`);
   if ((spoken.match(/\?/g) ?? []).length !== 1) problems.push('The email must ask exactly one question.');
-  if (/https?:|www\.|<(?:a|img)\b/i.test(answer.html)) problems.push('The email must have no link or image.');
+  // The same check as at sending, always with its strict rules: plain text and no link.
+  const shared = firstEmailProblems(
+    { subject: answer.subject, text: body, html: answer.html, attachments: 0, inline_images: 0, designed: false },
+    { allowMergeTags: true },
+  );
+  problems.push(...shared.filter((p) => p.severity === 'error' || p.code === 'LINKS').map((p) => p.message));
   const fields = [...all.matchAll(/\{\{\s*([a-z0-9_]+)/gi)].map((m) => m[1]);
-  if (fields.some((f) => !['contact_first_name', 'company'].includes(f)) || unfilledPlaceholders(all).length)
+  if (fields.some((f) => !['contact_first_name', 'company'].includes(f)))
     problems.push('Use no placeholder except {{contact_first_name|there}} and {{company}}.');
   const known = new Set(numbers([fact.quote, input.proof, input.company, service ?? ''].join(' ')));
   if (numbers(all).some((n) => !known.has(n))) problems.push('Every number must come from the quote of the chosen fact.');
@@ -165,6 +172,8 @@ export function createFirstEmailWriter(options: {
   /** Everything that must still be true, before the AI is asked and again before the draft is saved. */
   function ready(job: Job) {
     const project = projectForWork(db, job.project_id) as Project;
+    if (db.prepare('SELECT 1 FROM projects WHERE id=? AND archived_at IS NOT NULL').get(project.id))
+      throw new NoDraft('The project is archived.');
     const lead = getLead(db, project, job.lead_id) as Lead & { archived_at?: string | null };
     if (lead.archived_at || lead.outreach_hold || lead.potential_partner || currentStage(db, project.id, lead.id) !== 'QUALIFIED')
       throw new NoDraft('The company is no longer ready for a first email.');
@@ -172,6 +181,15 @@ export function createFirstEmailWriter(options: {
     // One person writes to a company, so anyone's draft is enough.
     if (db.prepare('SELECT 1 FROM email_drafts WHERE project_id=? AND lead_id=?').get(project.id, lead.id))
       throw new NoDraft('Someone had already started an email to this company.');
+    if (
+      db
+        .prepare(
+          `SELECT 1 FROM scheduled_emails WHERE project_id=@p AND lead_id=@l AND status<>'CANCELLED'
+           UNION ALL SELECT 1 FROM funnel_enrollments WHERE project_id=@p AND lead_id=@l AND status='QUEUED'`,
+        )
+        .get({ p: project.id, l: lead.id })
+    )
+      throw new NoDraft('An email to this company is already scheduled.');
     const user = db
       .prepare('SELECT id,role,name,username FROM accounts WHERE id=? AND active=1 AND removed_at IS NULL')
       .get(lead.assigned_to ?? job.requested_by) as User | undefined;
@@ -188,7 +206,7 @@ export function createFirstEmailWriter(options: {
     const facts = firstEmailFacts(db, lead);
     if (!facts.length) throw new NoDraft('Company DNA has no fact with a quote from their own pages.');
     const qual = currentQualificationContext(db, lead);
-    const categories = project.rubric?.categories ?? [];
+    const categories = publishedRubric(db, project)?.categories ?? [];
     const best = categories.filter((c) => c.name === qual.best_service);
     const services = best.length ? best : categories;
     if (!services.length) throw new NoDraft('This project has no services to offer yet.');
@@ -223,6 +241,9 @@ export function createFirstEmailWriter(options: {
     let problems: string[] = [];
     while (job.calls < maxCalls) {
       const config = projectConfig(db, secrets, 'writing', project.id, 'writing', jobToken());
+      // A customer's own key is never spent without someone asking.
+      if (fundingOf(config) === 'project')
+        throw new NoDraft('This project uses its own AI key, so ask for a draft yourself.');
       const count = db.prepare('UPDATE first_email_jobs SET calls=? WHERE project_id=? AND lead_id=?');
       count.run(++job.calls, job.project_id, job.lead_id);
       let raw: unknown;
@@ -232,7 +253,7 @@ export function createFirstEmailWriter(options: {
         });
       } catch (error) {
         // A call that never reached the AI is not one of the two.
-        if (isProviderLimit(error) || (error instanceof AiUnavailable && !['timeout', 'agy_failed'].includes(error.code)))
+        if (isProviderLimit(error) || (canRunAgain(error) && !['timeout', 'agy_failed'].includes(error.code)))
           count.run(--job.calls, job.project_id, job.lead_id);
         throw error;
       }
@@ -284,8 +305,8 @@ export function createFirstEmailWriter(options: {
         ).run(project.id, lead.id, user.id, JSON.stringify(document), now(), JSON.stringify(enforced.flags));
         set(job, 'READY');
         db.prepare(
-          'UPDATE first_email_jobs SET account_id=?,question_key=?,source_id=? WHERE project_id=? AND lead_id=?',
-        ).run(user.id, fact.question_key, fact.source_id, project.id, lead.id);
+          'UPDATE first_email_jobs SET account_id=?,question_key=?,source_id=?,quote_hash=? WHERE project_id=? AND lead_id=?',
+        ).run(user.id, fact.question_key, fact.source_id, hash(fact.quote), project.id, lead.id);
         notifyLead(db, project.id, lead.id, 'email', `A first email to ${lead.name} is ready for you to read.`, user.id);
       })();
       return 'ready' as const;
@@ -314,7 +335,9 @@ export function createFirstEmailWriter(options: {
       } catch (error) {
         if (!db.open) return;
         if (error instanceof NoDraft) set(job, 'NONE', { reason: error.message });
-        else if (!old && job.calls < maxCalls) set(job, 'WAITING', { next: clock() + 15 * minute });
+        // An answer that may still arrive is never asked for twice.
+        else if ((isProviderLimit(error) || canRunAgain(error)) && !old && job.calls < maxCalls)
+          set(job, 'WAITING', { next: clock() + 15 * minute });
         else set(job, 'NONE', { reason: 'The AI was not available.' });
       }
     } finally {
@@ -337,14 +360,19 @@ export function createFirstEmailWriter(options: {
 /** For the company's email page: the quote behind the caller's draft, or why there is none. */
 export function firstEmailNote(db: DB, lead: Lead, accountId: number) {
   const job = db
-    .prepare('SELECT state,reason,account_id,question_key,source_id FROM first_email_jobs WHERE project_id=? AND lead_id=?')
+    .prepare('SELECT state,reason,account_id,question_key,source_id,quote_hash FROM first_email_jobs WHERE project_id=? AND lead_id=?')
     .get(lead.project_id, lead.id) as
-    | { state: string; reason: string; account_id: number | null; question_key: string; source_id: number | null }
+    | { state: string; reason: string; account_id: number | null; question_key: string; source_id: number | null; quote_hash: string }
     | undefined;
   if (job?.state === 'NONE') return { reason: job.reason };
   if (job?.state !== 'READY' || job.account_id !== accountId) return null;
+  // Another AI version of the email may rest on something else.
+  const replaced = db
+    .prepare("SELECT 1 FROM email_ai_origins WHERE project_id=? AND lead_id=? AND account_id=? AND source<>'first-email'")
+    .get(lead.project_id, lead.id, accountId);
+  if (replaced) return null;
   const fact = firstEmailFacts(db, lead).find(
-    (f) => f.question_key === job.question_key && f.source_id === job.source_id,
+    (f) => f.question_key === job.question_key && f.source_id === job.source_id && hash(f.quote) === job.quote_hash,
   );
   return fact ? { quote: fact.quote, url: fact.url } : null;
 }

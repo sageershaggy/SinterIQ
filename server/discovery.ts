@@ -161,7 +161,7 @@ function assertPublicWebsite(url: string) {
   }
 }
 
-function publishedRubric(db: DB, project: Project) {
+export function publishedRubric(db: DB, project: Project) {
   if (!project.active_version) return;
   const raw = db
     .prepare('SELECT snapshot_json FROM training_versions WHERE project_id=? AND version=?')

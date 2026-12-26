@@ -14,6 +14,7 @@ export function installFirstEmailSchema(db: DB) {
       reason TEXT NOT NULL DEFAULT '',
       question_key TEXT NOT NULL DEFAULT '',
       source_id INTEGER,
+      quote_hash TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY(project_id,lead_id)
@@ -21,7 +22,7 @@ export function installFirstEmailSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS first_email_jobs_waiting ON first_email_jobs(state,next_at);`);
 }
 
-/** Runs in the transaction that marks the company Qualified. A customer's own AI key is never used unasked. */
+/** Runs in the transaction that marks the company Qualified. */
 export function queueFirstEmail(db: DB, projectId: number, leadId: number, accountId: number) {
   const project = db.prepare('SELECT ai_uid FROM projects WHERE id=?').get(projectId) as
     | { ai_uid: string }

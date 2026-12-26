@@ -345,6 +345,7 @@ export function moveStage(
     'lead.stage_changed',
     lead.name + ': ' + stageLabels[current] + ' → ' + stageLabels[to],
   );
+  if (to === 'QUALIFIED') queueFirstEmail(db, projectId, leadId, user.id);
   return { from: current, to };
 }
 

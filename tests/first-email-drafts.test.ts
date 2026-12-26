@@ -6,7 +6,7 @@ import test, { type TestContext } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import { AiUnavailable } from '../server/ai-dispatch';
-import { markQualified } from '../server/stages';
+import { markQualified, moveStage } from '../server/stages';
 
 const quote = 'We opened a second pump workshop in Leeds in 2026.';
 const good = {
@@ -22,15 +22,15 @@ async function fixture(t: TestContext) {
     answers: [] as unknown[],
     inputs: [] as Array<Record<string, unknown>>,
     during: null as null | (() => void),
-    now: Date.parse('2026-12-26T10:00:00Z'),
+    ahead: 0,
   };
   const app = createApp({
     dataDir: dir,
     origin: 'https://research.example.com',
     runJobs: false,
-    clock: () => state.now,
+    clock: () => Date.now() + state.ahead,
     mailDomain: async () => 'mx',
-    generate: async (_config, system, input) => {
+    generate: async (_config: unknown, system: string, input: unknown) => {
       assert.match(system, /prepare a first cold email/);
       state.inputs.push(input as Record<string, unknown>);
       state.during?.();
@@ -59,7 +59,7 @@ async function fixture(t: TestContext) {
   assert.equal(created.status, 201, created.text);
   const p = created.body.id as number;
   const { db } = app;
-  const at = new Date(state.now).toISOString();
+  const at = new Date().toISOString();
   const rubric = { ...created.body.rubric, categories: [{ name: 'Website design', description: 'Sites' }, { name: 'SEO', description: 'Search' }] };
   db.prepare('UPDATE projects SET rubric_json=?,active_version=1,trained_revision=revision WHERE id=?').run(JSON.stringify(rubric), p);
   db.prepare(
@@ -67,7 +67,7 @@ async function fixture(t: TestContext) {
   ).run(p, JSON.stringify({ rubric }), at);
   let n = 0;
   /** A company with Company DNA that a person has just marked Qualified. */
-  const company = (options: { dna?: boolean; email?: string; via?: string } = {}) => {
+  const company = (options: { dna?: boolean; email?: string; via?: string; mark?: boolean } = {}) => {
     const id = 500 + ++n;
     const site = `https://pumps${id}.example`;
     db.prepare(
@@ -84,7 +84,7 @@ async function fixture(t: TestContext) {
       'UPDATE leads SET latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?',
     ).run(run, id);
     if (options.dna !== false) dna(id, site);
-    db.transaction(() => markQualified(db, { projectId: p, leadId: id, user: { id: 1, name: 'Mina Manager' } }))();
+    if (options.mark !== false) db.transaction(() => markQualified(db, { projectId: p, leadId: id, user: { id: 1, name: 'Mina Manager' } }))();
     return id;
   };
   const dna = (id: number, site: string) => {
@@ -112,7 +112,7 @@ async function fixture(t: TestContext) {
       | undefined;
   const open = (id: number) =>
     agent.get(`/api/projects/${p}/leads/${id}/email/draft`).set('Host', 'research.example.com').set('X-Requested-With', 'Innovista');
-  return { db, state, company, dna, job, draft, open, tick: app.firstEmails.tick };
+  return { p, db, state, company, dna, job, draft, open, tick: app.firstEmails.tick };
 }
 
 test('a company a person marks Qualified gets one draft to read, with the quote behind it', async (t) => {
@@ -168,16 +168,16 @@ test('it waits for Company DNA and for the AI, without spending a call', async (
   f.dna(id, `https://pumps${id}.example`);
   await f.tick();
   assert.equal(f.state.inputs.length, 0, 'not before its time');
-  f.state.now += 31 * 60_000;
+  f.state.ahead += 31 * 60_000;
   f.state.answers = [new AiUnavailable('quota_exhausted'), good];
   await f.tick();
   assert.deepEqual([f.job(id).state, f.job(id).calls], ['WAITING', 0]);
-  f.state.now += 16 * 60_000;
+  f.state.ahead += 16 * 60_000;
   await f.tick();
   assert.equal(f.job(id).state, 'READY', JSON.stringify(f.job(id)));
 
   const never = f.company({ dna: false });
-  f.state.now += 4 * 24 * 60 * 60_000;
+  f.state.ahead += 4 * 24 * 60 * 60_000;
   await f.tick();
   assert.match(f.job(never).reason, /three days/);
 });
@@ -217,4 +217,41 @@ test('an email someone began meanwhile, or a company that is no longer Qualified
   await f.tick();
   assert.equal(JSON.parse(f.draft(unconfirmed)!.document_json).to, '', 'a person chooses an unconfirmed address');
   assert.equal(f.state.inputs.length, 3, 'the AI is not asked when nobody can be written to');
+});
+
+test('Pipeline counts too, while a scheduled email, an archived project or a lost answer ends it', async (t) => {
+  const f = await fixture(t);
+  const piped = f.company({ mark: false });
+  f.db.prepare("UPDATE leads SET status='QUALIFIED' WHERE id=?").run(piped);
+  f.db.transaction(() =>
+    moveStage(f.db, { projectId: f.p, leadId: piped, to: 'QUALIFIED', from: 'NEW', user: { id: 1, name: 'Mina Manager', role: 'admin' } } as never),
+  )();
+  f.state.answers = [{ ...good, html: good.html.replace('second pump', '<strong>second</strong> pump') }, good];
+  await f.tick();
+  assert.equal(f.job(piped).state, 'READY', JSON.stringify(f.job(piped)));
+  assert.match(JSON.stringify(f.state.inputs.at(-1)!.problems), /plain text/);
+  // Another AI version was written since, so the quote no longer explains the email.
+  f.db.prepare("UPDATE email_ai_origins SET source='improve' WHERE lead_id=?").run(piped);
+  assert.equal((await f.open(piped)).body.first_email, null);
+
+  const lost = f.company();
+  f.state.answers = [new AiUnavailable('cancelled'), good];
+  await f.tick();
+  assert.equal(f.job(lost).state, 'NONE');
+
+  const asked = f.state.inputs.length;
+  const planned = f.company();
+  f.db.pragma('foreign_keys = OFF');
+  const columns = f.db.prepare("SELECT name,type FROM pragma_table_info('scheduled_emails') WHERE \"notnull\"=1 AND dflt_value IS NULL AND pk=0").all() as { name: string; type: string }[];
+  const value = (c: { name: string; type: string }) =>
+    c.name === 'project_id' ? f.p : c.name === 'lead_id' ? planned : c.type === 'INTEGER' ? 1 : 'x';
+  f.db.prepare(`INSERT INTO scheduled_emails(${columns.map((c) => c.name)}) VALUES(${columns.map(() => '?')})`).run(...columns.map(value));
+  await f.tick();
+  assert.match(f.job(planned).reason, /already scheduled/);
+
+  const shelved = f.company();
+  f.db.prepare("UPDATE projects SET archived_at='2026-12-26' WHERE id=?").run(f.p);
+  await f.tick();
+  assert.match(f.job(shelved).reason, /archived/);
+  assert.equal(f.state.inputs.length, asked);
 });
