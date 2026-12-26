@@ -81,10 +81,11 @@ function takenByProject(db: DB, projectId: number) {
       `SELECT json_extract(j.filters_json,'$.service') service,
         CASE json_array_length(j.filters_json,'$.countries')
           WHEN 1 THEN json_extract(j.filters_json,'$.countries[0]')
-          ELSE lower(replace(replace(replace(COALESCE(l.country,''),' ',''),'-',''),'_','')) END country,
+          -- Read the company only when its search does not already name the country.
+          ELSE COALESCE((SELECT lower(replace(replace(replace(l.country,' ',''),'-',''),'_',''))
+            FROM leads l WHERE l.id=g.lead_id),'') END country,
         count(*) count
       FROM lead_library_ledger g JOIN lead_library_jobs j ON j.id=g.job_id
-      LEFT JOIN leads l ON l.id=g.lead_id
       WHERE g.project_id=? GROUP BY 1,2`,
     )
     .all(projectId) as NonNullable<LibraryCatalog['taken']>;
