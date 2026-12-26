@@ -617,16 +617,13 @@ export function leadSummary(
   project: Project,
   scope: { where: string; params: Param[] },
 ): LeadSummary {
-  // Each group has the same qualification state. Count in leads_summary_groups
-  // order, then evaluate the project-dependent CASE just once per group.
   const rows = db
     .prepare(
-      `SELECT state,SUM(n) n FROM (
-         SELECT ${qualificationStateSql(project)} state,COUNT(*) n
-         FROM leads l INDEXED BY leads_summary_groups WHERE ${scope.where}
-         GROUP BY l.training_version,l.status,l.score,l.reviewed,l.latest_run_id IS NULL,
-           l.qualified_revision IS l.revision,l.partner_run_id IS NOT NULL AND l.partner_run_id IS l.latest_run_id
-       ) GROUP BY state`,
+      'SELECT ' +
+        qualificationStateSql(project) +
+        ' state,COUNT(*) n FROM leads l WHERE ' +
+        scope.where +
+        ' GROUP BY state',
     )
     .all(...scope.params) as Array<{ state: QualificationState; n: number }>;
   const count = (state: QualificationState) => rows.find((row) => row.state === state)?.n ?? 0;

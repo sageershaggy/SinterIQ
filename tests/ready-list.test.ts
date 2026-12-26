@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { dirname } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { openDatabase } from '../server/database';
+import Database from 'better-sqlite3';
+import { openDatabase, type DB } from '../server/database';
 import { addressProof, assertCanContact } from '../server/send-gate';
 import { assertExportCoverage } from '../server/workspace-export';
 import { facetParams, parseFacetParams } from '../shared/lead-filters';
@@ -24,6 +25,12 @@ const filter = {
   ],
 };
 
+async function waitForChecks(db: DB) {
+  const pending = db.prepare('SELECT 1 FROM confirmed_address_queue LIMIT 1');
+  for (let n = 0; n < 1000 && pending.get(); n++) await delay(10);
+  assert.equal(pending.get(), undefined);
+}
+
 async function companies(t: TestContext, count: number) {
   const f = await fixture(t);
   const { db, admin } = f;
@@ -38,6 +45,7 @@ async function companies(t: TestContext, count: number) {
       SELECT i,1,'Firm '||i,'firm'||i,'UK','https://firm.test','info@firm.test','2026-12-22',
         '2026-12-22','QUALIFIED',90,i,1,1 FROM seq;`);
   const list = async (query: Record<string, string>) => {
+    await waitForChecks(db);
     const { body } = await admin
       .get(base + '/leads')
       .query(query)
@@ -198,22 +206,75 @@ test('released Assigned and New companies are eligible once, unless contact, a h
   assert.deepEqual((await admin.get(share).expect(200)).body.ready, { qualified: 0, review: 0 });
 });
 
-test('existing proof is indexed in background batches and live changes take effect during backfill', async (t) => {
+test('upgrade replaces legacy triggers and checks existing proof alongside live changes', async (t) => {
   const { db } = await companies(t, 205);
   const dir = dirname(db.name);
   db.exec(`INSERT INTO address_confirmations SELECT 1,id,'info@firm.test','today',1,'Phone' FROM leads;
-    DELETE FROM confirmed_address_leads; DELETE FROM meta WHERE key='confirmed_addresses_v1'`);
+    DELETE FROM confirmed_address_queue;
+    DELETE FROM meta WHERE key='confirmed_addresses_v2';
+    INSERT INTO meta VALUES ('confirmed_addresses_v1','done');
+    INSERT INTO confirmed_address_leads VALUES (1,205);
+    DROP TRIGGER confirmed_site_change;
+    CREATE TRIGGER confirmed_site_change AFTER UPDATE OF website ON leads
+      BEGIN SELECT imt_site(NEW.website), imt_sales_email(NEW.contact_email); END;`);
   db.close();
   const next = openDatabase(dir).db;
   try {
     assertExportCoverage(next);
+    assert.equal(
+      next
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE sql LIKE '%imt_site(%' OR sql LIKE '%imt_sales_email(%'",
+        )
+        .get(),
+      undefined,
+    );
     const count = next
       .prepare('SELECT count(*) FROM confirmed_address_leads WHERE project_id=1')
       .pluck();
     assert.equal(count.get(), 0);
     next.exec('DELETE FROM address_confirmations WHERE project_id=1 AND lead_id=205');
-    for (let n = 0; n < 100 && count.get() !== 204; n++) await delay(10);
+    await waitForChecks(next);
     assert.equal(count.get(), 204);
+  } finally {
+    next.close();
+  }
+});
+
+test('plain SQLite writes during rollback invalidate once per company and catch up on restart', async (t) => {
+  const { db } = await companies(t, 2);
+  const file = db.name;
+  const matches = 'SELECT lead_id FROM confirmed_address_leads WHERE project_id=1 ORDER BY lead_id';
+  db.exec(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
+    SELECT 1,id,'info@firm.test',website,'today' FROM leads WHERE project_id=1`);
+  await waitForChecks(db);
+  assert.deepEqual(db.prepare(matches).pluck().all(), [1, 2]);
+  db.close();
+
+  const plain = new Database(file);
+  try {
+    plain.exec(`INSERT INTO email_messages(project_id,lead_id,to_email,subject,body,status,created_by,created_at)
+      VALUES (1,1,'Info@Firm.test','','','SENT','BDA','today')`);
+    assert.deepEqual(plain.prepare(matches).all(), []);
+    plain.exec(`
+      INSERT INTO email_deliveries(project_id,lead_id,recipient,delivery_key,status,started_at)
+        VALUES (1,1,'info@firm.test','one','SENT',1);
+      UPDATE leads SET website='https://new.test' WHERE project_id=1 AND id=1;
+      INSERT INTO website_moves VALUES (1,1,'https://firm.test','https://new.test','','',0);
+      UPDATE lead_website_emails SET source_url='https://elsewhere.test' WHERE project_id=1 AND lead_id=2;
+      UPDATE email_deliveries SET status='UNKNOWN' WHERE project_id=1 AND delivery_key='one';
+      UPDATE email_messages SET status='SENT' WHERE project_id=1 AND lead_id=1;
+    `);
+    assert.equal(plain.prepare('SELECT count(*) FROM confirmed_address_queue').pluck().get(), 2);
+    assert.deepEqual(plain.prepare(matches).all(), []);
+  } finally {
+    plain.close();
+  }
+  const next = openDatabase(dirname(file)).db;
+  try {
+    await waitForChecks(next);
+    assert.deepEqual(next.prepare(matches).pluck().all(), [1]);
+    assert.deepEqual(next.pragma('foreign_key_check'), []);
   } finally {
     next.close();
   }

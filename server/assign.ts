@@ -42,8 +42,7 @@ export function applyAssignment(
   const targetAccount = accountId !== null ? assertAssignee(db, project, accountId) : null;
   const found = db
     .prepare(
-      // Look up the selected rowids, even when SQLite estimates a tiny project.
-      'SELECT id,name,assigned_to FROM leads NOT INDEXED WHERE project_id=? AND id IN (SELECT value FROM json_each(?))',
+      'SELECT id,name,assigned_to FROM leads WHERE project_id=? AND id IN (SELECT value FROM json_each(?))',
     )
     .all(project.id, JSON.stringify(ids)) as Array<{ id: number; name: string; assigned_to: number | null }>;
   if (opts?.requireAll && found.length !== ids.length)
