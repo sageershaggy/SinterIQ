@@ -3032,9 +3032,9 @@ export function createFunnels(options: {
       } catch (error) {
         if (error instanceof DailyCapReachedError || error instanceof DeliveryHold) {
           db.prepare(
-            `UPDATE funnel_enrollments SET status='QUEUED',updated_at=?
+            `UPDATE funnel_enrollments SET status='QUEUED',next_send_at=max(next_send_at,?),updated_at=?
             WHERE id=? AND project_id=? AND status='SENDING'`,
-          ).run(now(), job.id, job.project_id);
+          ).run((error instanceof DeliveryHold && error.resumeAt) || 0, now(), job.id, job.project_id);
           return;
         }
         if (error instanceof SequenceStop) {

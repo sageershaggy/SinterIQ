@@ -7,6 +7,7 @@ import { audit, hash, now, type DB } from './database';
 import { clearMatchingDraft, snapshot } from './draft-review';
 import { assertAddress, type SmtpConfig } from './email';
 import { assertStageOpen, stageOpen } from './gate';
+import { DeliveryHold } from './outreach';
 import { advanceStage } from './stages';
 import { HttpError } from './validation';
 import { currentWebsiteEmails } from './website-emails';
@@ -67,13 +68,8 @@ export const approvalReason = 'Review and approve this exact message and recipie
 
 // Called under the immediate reservation lock. The recipient ledger survives project deletion.
 export function checkOnce(db: DB, projectId: number, recipient: string, message: Message, time: number) {
-  const digest = hash(
-    JSON.stringify([
-      message.subject,
-      message.text,
-      message.html.split('<!--outreach-signature-->', 1)[0],
-    ]),
-  );
+  // The wording decides. Each screen wraps the same words in different HTML.
+  const digest = hash(JSON.stringify([message.subject.trim(), message.text.replace(/\s+/g, ' ').trim()]));
   const prior = `SELECT d.project_id,d.started_at,d.status,m.created_by FROM email_deliveries d
     LEFT JOIN email_messages m ON m.project_id=d.project_id AND m.lead_id=d.lead_id AND m.id=d.message_id
     WHERE d.recipient=? AND d.reply_to_message_id IS NULL AND d.status IN ('SENDING','SENT','UNKNOWN')`;
@@ -102,21 +98,26 @@ export function checkOnce(db: DB, projectId: number, recipient: string, message:
     // A permanent suppression or exhausted limit must not sound like a temporary wait.
     assertCanContact(db, recipient);
     // The limit is for the whole workspace, but who wrote and when stays inside its project.
-    if (row.project_id !== projectId)
-      throw new HttpError(
-        409,
-        same
-          ? 'This person already received this message. It cannot be sent twice.'
-          : 'This person was emailed recently. Wait 24 hours between outreach emails.',
+    const other = row.project_id !== projectId;
+    // Another message only has to wait: a sequence or scheduled email moves to the first free time.
+    if (!same && row.status !== 'UNKNOWN')
+      throw new DeliveryHold(
+        other
+          ? 'This person was emailed recently. Wait 24 hours between outreach emails.'
+          : priorAttempt(row, 'an email') +
+            (row.status === 'SENDING'
+              ? 'Delivery is still in progress.'
+              : 'Wait 24 hours between outreach emails.'),
+        new Date(row.started_at).getTime() + 86_400_000,
       );
+    if (other)
+      throw new HttpError(409, 'This person already received this message. It cannot be sent twice.');
     const reason =
       row.status === 'UNKNOWN'
         ? 'Delivery is uncertain. Ask a Manager to check it.'
         : row.status === 'SENDING'
           ? 'Delivery is still in progress.'
-          : same
-            ? 'This message cannot be sent twice.'
-            : 'Wait 24 hours between outreach emails.';
+          : 'This message cannot be sent twice.';
     throw new HttpError(409, priorAttempt(row, same ? 'this message' : 'an email') + reason);
   }
   return digest;
@@ -140,6 +141,22 @@ export function copiedReplySubject(subject: string, original: string | null) {
         .trim() &&
     !/\{\{|\}\}|\[\[|\]\]/.test(subject)
   );
+}
+
+/** The reply form copies the subject the other side wrote, which may hold a mark like [EXTERNAL]. */
+export function isCopiedSubject(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  replyId: number | null | undefined,
+  subject: string,
+) {
+  if (!replyId) return false;
+  const original = db
+    .prepare('SELECT subject FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=?')
+    .pluck()
+    .get(projectId, leadId, replyId) as string | undefined;
+  return copiedReplySubject(subject, original ?? null);
 }
 
 type GateInput = Message & {
@@ -258,7 +275,7 @@ export function messageProblem(
 ) {
   const problem =
     placeholderProblems({
-      subject,
+      subject: copiedSubject ? '' : subject,
       text: authored,
       html: null,
       previewText,

@@ -327,6 +327,17 @@ test('only a verified, copied reply subject may keep a numbered tag, never a mer
   assert.deepEqual(preview.body.guard_problems, []);
   await bda('post', mail, { ...tagged, reviewed: preview.body.reviewed }).expect(201);
   assert.equal(fx.sent[0].subject, tagged.subject);
+  // Marks with words in them are common too, and the reply form cannot change the subject.
+  const marked = db.prepare(
+    `INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,
+      from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,mailbox_id,created_at)
+     VALUES ('test','a',2,'<second@example.org>','[]',?,'Alex','outreach@example.com','[EXTERNAL] Pumps [Ticket ABC]','More','today',?,?,?,'today')`,
+  ).run(doc.to, p, id, fx.mailboxId).lastInsertRowid;
+  const answer = { ...reply, reply_to_message_id: Number(marked), subject: 'Re: [EXTERNAL] Pumps [Ticket ABC]' };
+  const shown = await bda('post', mail + '/preview', answer).expect(200);
+  assert.deepEqual(shown.body.guard_problems, []);
+  await bda('post', mail, { ...answer, reviewed: shown.body.reviewed }).expect(201);
+  assert.equal(fx.sent[1].subject, answer.subject);
 });
 
 test('old draft recipient, batch review and a last-moment change in proof', async (t) => {

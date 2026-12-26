@@ -1,4 +1,4 @@
-import { addressReason, approvalReason, installSendGate, sendGate, deliveryApproval } from './send-gate';
+import { addressReason, approvalReason, installSendGate, isCopiedSubject, sendGate, deliveryApproval } from './send-gate';
 import { companyTone, getLatestDnaRun } from './dna';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
 import { workspaceFooter } from './workspace-profile-schema';
@@ -658,7 +658,8 @@ export function installCompose(
         400,
         'Fill missing preview text fields: ' + mergedPreview.missing.join(', '),
       );
-    const subjectPlaceholders = findPlaceholders(subject);
+    const copied = isCopiedSubject(db, project.id, lead.id, input.reply_to_message_id, subject);
+    const subjectPlaceholders = copied ? [] : findPlaceholders(subject);
     const previewPlaceholders = mergedPreview.merged
       ? findPlaceholders(mergedPreview.merged)
       : [];
@@ -797,7 +798,7 @@ export function installCompose(
             })();
     if (isFirstEmail(db, project.id, lead.id)) {
       const guardError = firstEmailProblems({
-        subject,
+        subject: copied ? '' : subject,
         previewText: mergedPreview.merged,
         text: built.bodyText,
         html: built.bodyHtml,
@@ -1005,6 +1006,9 @@ export function installCompose(
         contact_role: context.contact_role,
         contact_email: context.contact_email,
       };
+      const checkedSubject = isCopiedSubject(db, project.id, lead.id, input.reply_to_message_id, subject.merged)
+        ? ''
+        : subject.merged;
       const guardsFor = (
         bodyText: string,
         bodyHtml: string | null,
@@ -1013,7 +1017,7 @@ export function installCompose(
       ) => {
         const list = firstEmail
           ? firstEmailProblems({
-              subject: subject.merged,
+              subject: checkedSubject,
               previewText: mergedPreviewText,
               text: bodyText,
               html: bodyHtml,
@@ -1022,7 +1026,7 @@ export function installCompose(
               designed,
             }, { rules: project })
           : placeholderProblems({
-              subject: subject.merged,
+              subject: checkedSubject,
               text: bodyText,
               html: bodyHtml,
               previewText: mergedPreviewText,

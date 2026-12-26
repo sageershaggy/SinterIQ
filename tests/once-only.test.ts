@@ -47,6 +47,72 @@ test('copy mailbox full after acceptance, new keys, and a genuine day-four follo
   );
 });
 
+test('the same words count as the same message on every screen and in every layout', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { send, doc } = await company(fx, 'Layout');
+  await send({ html: undefined, body: 'Could we talk about the pump order?' }).expect(201);
+  fx.setNow(fx.getNow() + 3 * day);
+  assert.match((await send().expect(409)).body.error, /cannot be sent twice/);
+  await send({ html: '<p><b>Could we talk</b> about   the pump order?</p>' }).expect(409);
+  assert.equal(fx.sent.filter((m) => m.to === doc.to).length, 1);
+});
+
+test('a scheduled email and a follow-up due within 24 hours wait and then go', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db, admin, proj } = fx;
+  db.prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?').run(proj.id);
+  for (const route of ['scheduled', 'sequence']) {
+    const { id, send, doc, mail } = await company(fx, 'Wait ' + route);
+    const slot = defaultSendLaterSlot(fx.getNow(), 'Germany');
+    if (route === 'scheduled')
+      await fx.bda('post', mail + '/schedule', { ...doc, scheduled_for: slot.iso }).expect(201);
+    else {
+      db.prepare(
+        "UPDATE leads SET status='QUALIFIED',latest_run_id=1,training_version=1,qualified_revision=revision WHERE project_id=? AND id=?",
+      ).run(proj.id, id);
+      const steps = [{ delay_days: 0, subject: 'Sequence opener', body: 'May we discuss the pumps you use?' }];
+      const f = db
+        .prepare(
+          "INSERT INTO funnels(project_id,name,steps_json,status,created_at,created_by) VALUES(?,'Waiting',?,'ACTIVE',?,'Manager')",
+        )
+        .run(proj.id, JSON.stringify(steps), slot.iso).lastInsertRowid;
+      await admin('post', `/projects/${proj.id}/funnels/${f}/enrollments`, { lead_ids: [id] }).expect(201);
+      await approveSteps(db, admin);
+      db.prepare('UPDATE funnel_enrollments SET next_send_at=? WHERE project_id=? AND lead_id=?').run(
+        slot.scheduled_for, proj.id, id,
+      );
+    }
+    // Another message reaches the same person first.
+    fx.setNow(slot.scheduled_for);
+    db.prepare(
+      "INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at) VALUES(?,?,0,?,'SENT',?)",
+    ).run('earlier:' + route, proj.id, doc.to, fx.getNow() - 3_600_000);
+    const tick = () => (route === 'scheduled' ? fx.sendLater.tick() : fx.funnels.tick());
+    const mine = () => fx.sent.filter((m) => m.to === doc.to).length;
+    const state = () =>
+      db
+        .prepare(
+          route === 'scheduled'
+            ? 'SELECT status,scheduled_for due FROM scheduled_emails WHERE lead_id=?'
+            : 'SELECT status,next_send_at due FROM funnel_enrollments WHERE lead_id=?',
+        )
+        .get(id) as { status: string; due: number };
+    await tick();
+    assert.equal(mine(), 0, route);
+    assert.equal(state().status, route === 'scheduled' ? 'SCHEDULED' : 'QUEUED');
+    assert.equal(state().due, slot.scheduled_for - 3_600_000 + day);
+    // The first working time after the wait.
+    for (let hour = 0; hour < 120 && !mine(); hour++) {
+      fx.setNow(fx.getNow() + 3_600_000);
+      await tick();
+    }
+    assert.equal(mine(), 1, route + ' ' + JSON.stringify(state()));
+    assert.ok(fx.getNow() >= slot.scheduled_for - 3_600_000 + day);
+  }
+});
+
 test('an earlier email from another project blocks, without saying who sent it or when', async (t) => {
   const fx = await createFixture();
   t.after(fx.dispose);

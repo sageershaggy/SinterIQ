@@ -1,4 +1,4 @@
-import { deliveryApproval, requireSendGate, approvalReason } from './send-gate';
+import { deliveryApproval, isCopiedSubject, requireSendGate, approvalReason } from './send-gate';
 import { projectForWork } from './lead-query';
 import { messageSignature } from './signature';
 import { contactDeliverySlot, recipients, messageRecipients } from './contact-mail';
@@ -368,7 +368,8 @@ export function createSendLater(options: {
         'Fill missing preview text fields: ' + mergedPreview.missing.join(', '),
       );
     }
-    const subjectPlaceholders = findPlaceholders(subject);
+    const copied = isCopiedSubject(db, params.project.id, params.lead.id, params.replyToMessageId, subject);
+    const subjectPlaceholders = copied ? [] : findPlaceholders(subject);
     const previewPlaceholders = mergedPreview.merged ? findPlaceholders(mergedPreview.merged) : [];
 
     const plan = params.funnelId
@@ -482,7 +483,7 @@ export function createSendLater(options: {
     if (first) {
       const guardError = firstEmailProblems(
         {
-          subject,
+          subject: copied ? '' : subject,
           previewText: mergedPreview.merged,
           text: built.bodyText,
           html: built.bodyHtml,

@@ -1,4 +1,3 @@
-import { Worker } from 'node:worker_threads';
 import type { Lead } from '../shared/types';
 import { notForSales } from './contact-owner';
 import type { DB } from './database';
@@ -159,16 +158,10 @@ export function addressBatch(db: DB) {
   return db.transaction(() => {
     const until = performance.now() + 4;
     const rows = pending.all() as Company[];
-    // Take the write lock only after checking proof. A concurrent change
-    // causes SQLITE_BUSY_SNAPSHOT and a fresh read on the next pass.
-    const checked = [];
     for (const lead of rows) {
-      checked.push({ lead, confirmed: usable(lead) });
-      if (performance.now() >= until) break;
-    }
-    for (const { lead, confirmed } of checked) {
-      if (confirmed) add.run(lead.project_id, lead.id);
+      if (usable(lead)) add.run(lead.project_id, lead.id);
       done.run(lead.project_id, lead.id);
+      if (performance.now() >= until) break;
     }
     return rows.length > 0;
   });
@@ -177,40 +170,24 @@ export function addressBatch(db: DB) {
 export function installConfirmedAddresses(db: DB) {
   db.transaction(installQueue).immediate(db);
   const queued = db.prepare('SELECT 1 FROM confirmed_address_queue LIMIT 1');
-  // A WAL checkpoint at COMMIT can take much longer than the checks themselves.
-  // Keep it off the request thread. Only wake one worker, and only for real work.
-  let worker: Worker | undefined;
-  let running = false;
-  let retryAt = 0;
+  let batch: ReturnType<typeof addressBatch> | undefined;
+  // On the app's own connection, a few milliseconds at a time. A second writer would make
+  // unrelated transactions that read before they write fail, and lose their finished work.
   function tick() {
-    if (!db.open) {
-      worker?.postMessage('stop');
-      return;
-    }
-    if (!running && Date.now() >= retryAt && queued.get()) {
-      if (!worker) {
-        worker = new Worker(new URL('./confirmed-address-worker.mjs', import.meta.url), {
-          workerData: db.name,
-          execArgv: [],
-        });
-        worker.on('message', () => {
-          running = false;
-        });
-        // Wait before starting it again: a lasting fault must not start a process every tick.
-        worker.on('error', (error) => {
-          retryAt = Date.now() + 60_000;
-          console.error('Confirmed address worker failed. Next try in a minute.', error.message);
-        });
-        worker.on('exit', () => {
-          worker = undefined;
-          running = false;
-        });
-        worker.unref();
+    if (!db.open) return;
+    let wait = 250;
+    try {
+      if (queued.get()) {
+        batch ??= addressBatch(db);
+        batch.immediate();
+        wait = 50;
       }
-      running = true;
-      worker.postMessage('drain');
+    } catch (error) {
+      wait = (error as { code?: string }).code?.startsWith('SQLITE_BUSY') ? 1000 : 60_000;
+      if (wait === 60_000)
+        console.error('Confirmed address check failed. Next try in a minute.', (error as Error).message);
     }
-    setTimeout(tick, 100).unref();
+    setTimeout(tick, wait).unref();
   }
   setImmediate(tick).unref();
 }

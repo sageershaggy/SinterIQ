@@ -448,6 +448,10 @@ export function facetWhere(
       where += ` AND ${values.includes('yes') ? '' : 'NOT '}EXISTS (
         SELECT 1 FROM ${table} f WHERE f.project_id=l.project_id AND f.lead_id=l.id LIMIT 1)`;
   }
+  // Still waiting for its check is not yet a No.
+  if (input.confirmed_address.length === 1 && input.confirmed_address[0] === 'no')
+    where += ` AND NOT EXISTS (
+        SELECT 1 FROM confirmed_address_queue q WHERE q.project_id=l.project_id AND q.lead_id=l.id)`;
   if (input.contact_email.length) {
     const email = input.contact_email.filter((v) => v === 'missing' || v === 'present');
     where += anyOf([
