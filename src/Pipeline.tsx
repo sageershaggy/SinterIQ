@@ -237,14 +237,18 @@ export default function Pipeline({
   const boardLoading = boardResult?.request !== boardRequest && !moving;
   const boardLocked = moving || boardLoading || !!boardError;
   const controller = useRef<AbortController | null>(null);
+  const latestBoard = useRef(boardRequest);
+  latestBoard.current = boardRequest;
   function discardBoard(error: unknown) {
-    if (!discardSeenOnError(viewer + ':', error)) return false;
+    if (!discardSeenOnError(viewer + ':', error)) return;
+    // An older answer still on its way must not bring the board back.
+    controller.current?.abort();
+    setBoardResult({ request: latestBoard.current, error: (error as Error).message });
     setColumns(null);
     setTableResult(undefined);
     setPending(undefined);
     setMenu(null);
     setDrag(null);
-    return true;
   }
   useEffect(() => {
     if (moving) return;
@@ -280,8 +284,7 @@ export default function Pipeline({
     const signal = controller.current!.signal;
     const url = boardUrl + '&stage=' + column.stage + '&offset=' + column.cards.length;
     const result = await api<{ columns: BoardColumn[] }>(url, { signal }).catch((error) => {
-      if (!signal.aborted && discardBoard(error))
-        setBoardResult({ request: boardRequest, error: error.message });
+      if (!signal.aborted) discardBoard(error);
       throw error;
     });
     if (signal.aborted) return;
@@ -349,7 +352,7 @@ export default function Pipeline({
       .catch((err) => {
         if (cancelled) return;
         // A refusal covers the whole project, so the board goes too.
-        if (discardBoard(err)) setBoardResult({ request: boardRequest, error: err.message });
+        discardBoard(err);
         setTableResult({ request: tableRequest, error: err.message });
       });
     return () => {

@@ -5988,7 +5988,7 @@ test('Pipeline moves all visible deals once, ignores a late column page and rest
   assert.match(textContent(page.getTree()), /Try later/);
 });
 
-test('Today and Inbox keep matching rows read-only after a failed refresh and isolate projects', async (t) => {
+test('Today keeps matching rows read-only after a failed refresh, Inbox starts empty, and both isolate projects', async (t) => {
   installBrowserStubs(t);
   let project = { ...sampleProject, id: 803 };
   let down = false;
@@ -6021,12 +6021,11 @@ test('Today and Inbox keep matching rows read-only after a failed refresh and is
   for (const phase of ['refresh', 'failed']) {
     if (phase === 'failed') await flush();
     const tree = page.getTree();
-    assert.match(textContent(tree), /Unassigned workshop.*Reply workshop/);
-    assert.doesNotMatch(textContent(tree), /Private conversation/);
+    assert.match(textContent(tree), /Unassigned workshop/);
+    assert.doesNotMatch(textContent(tree), /Reply workshop|Private conversation/);
     assert.match(textContent(tree), phase === 'refresh' ? /Refreshing…/ : /Try again/);
-    for (const action of [/^Assign$/, /^Assign all/, /Mark as handled/])
+    for (const action of [/^Assign$/, /^Assign all/])
       assert.equal(buttons(tree, action)[0].props.disabled, true);
-    assert.equal(findAll(tree, (n) => n.props.className === 'inbox-reply-box')[0].props.disabled, true);
   }
   project = { ...project, id: 804 };
   page.rerender();
@@ -6112,7 +6111,7 @@ test('Inbox and tasks forget refused answers even on a retry or return visit', a
     status = passing;
     const back = open();
     await flush();
-    assert.match(textContent(back.getTree()), /Private reply.*Private task/, String(passing));
+    assert.match(textContent(back.getTree()), /Private task/, String(passing));
     back.unmount();
   }
   for (const refusal of [404, 403, 401]) {
@@ -6123,9 +6122,9 @@ test('Inbox and tasks forget refused answers even on a retry or return visit', a
     first.unmount();
     status = refusal;
     const back = open();
-    assert.match(textContent(back.getTree()), /Private reply.*Private task/);
-    // Messages can name addresses and numbers in their text, so they are never kept.
-    assert.doesNotMatch(textContent(back.getTree()), /sender@example.org|Private conversation|Ring 5551234/);
+    assert.match(textContent(back.getTree()), /Private task/);
+    // Messages can name addresses and numbers in their text, so the Inbox is never kept.
+    assert.doesNotMatch(textContent(back.getTree()), /sender@example.org|Private reply|Private conversation|Ring 5551234/);
     await flush();
     assert.doesNotMatch(textContent(back.getTree()), /Private/, String(refusal));
     await press(back.getTree(), /Try again/);
@@ -6199,36 +6198,100 @@ test('Companies and Sales show contact channels only after a successful refresh'
   assert.doesNotMatch(textContent(back.getTree()), /Northwind|Sales Turbine/);
 });
 
-test('Inbox reads a thread only after the list confirms it is still theirs', async (t) => {
+test('Inbox keeps nothing between visits, and hides an open list once refused', async (t) => {
   installBrowserStubs(t);
   forgetSeen();
   t.after(forgetSeen);
-  let down = false;
-  const asked = serve(t, (path) => {
+  let status = 0;
+  serve(t, (path) => {
+    if (status) return status;
     if (path.endsWith('/incoming')) return [{ id: 8, body: 'New message' }];
-    if (path.includes('/inbox?')) return down ? 500 : {
+    if (path.includes('/inbox?')) return {
       counts: { waiting: 1, all: 1, interested: 0 }, target: { minutes: 60 }, total: 1,
-      items: [{ id: 8, lead_id: 7, company: 'Reply workshop', handled_at: null }],
+      items: [{ id: 8, lead_id: 7, company: 'Reply workshop', subject: 'Call 5551234', handled_at: null }],
     };
     return [];
   });
   const open = () => mountTree(() => h(Inbox, { project: sampleProject, user: sampleUser, notify: noop, onChange: noop }));
   const first = open();
   await flush();
-  assert.match(textContent(first.getTree()), /New message/);
+  await flush();
+  assert.match(textContent(first.getTree()), /Reply workshop.*New message/);
+  status = 500;
+  await press(first.getTree(), /^Refresh$/);
+  await flush();
+  assert.match(textContent(first.getTree()), /Reply workshop.*New message/, 'a busy server is not a refusal');
   first.unmount();
-  down = true;
-  asked.length = 0;
   const back = open();
-  t.after(() => back.unmount());
+  assert.doesNotMatch(textContent(back.getTree()), /Reply workshop|New message|5551234/);
+  status = 0;
   await flush();
-  assert.match(textContent(back.getTree()), /Reply workshop/);
-  assert.doesNotMatch(textContent(back.getTree()), /New message|No messages/);
-  assert.ok(!asked.some((path) => path.endsWith('/incoming')));
-  down = false;
-  await press(back.getTree(), /Try again/);
+  back.unmount();
+  const again = open();
+  t.after(() => again.unmount());
   await flush();
-  assert.match(textContent(back.getTree()), /New message/);
+  await flush();
+  assert.match(textContent(again.getTree()), /Reply workshop/);
+  status = 404;
+  await press(again.getTree(), /^Refresh$/);
+  await flush();
+  assert.doesNotMatch(textContent(again.getTree()), /Reply workshop|New message|5551234/);
+});
+
+test('Pipeline ignores an older board answer after the table is refused, and offers a retry', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  const project = { ...sampleProject, id: 808 };
+  const board = { columns: [{ stage: 'QUALIFIED', cards: [{ ...sampleLead, move: sampleLead }], count: 1, totals: [] }] };
+  let boards: unknown = board;
+  let table: unknown = 404;
+  const asked = serve(t, (path) => {
+    if (path.includes('/leads?')) return table;
+    if (path.includes('pipeline-board')) return boards;
+    return {};
+  });
+  const open = () => mountTree(() => h(Pipeline, { project, user: sampleUser, refresh: 1 }), {
+    stopAt: (fn) => ['ProjectScorecard', 'PipelineSummary', 'SavedViews'].includes(fn.name),
+  });
+  const first = open();
+  await flush();
+  first.unmount();
+  let answerBoard!: (value: unknown) => void;
+  boards = new Promise((resolve) => { answerBoard = resolve; });
+  const late = open();
+  await press(late.getTree(), /^Table$/);
+  await flush();
+  assert.ok(buttons(late.getTree(), /Try again/).length, 'the refusal is shown');
+  asked.length = 0;
+  answerBoard(board);
+  await flush();
+  assert.ok(!asked.some((path) => path.includes('/leads?')), 'the board did not come back and ask for its table');
+  await press(late.getTree(), /^Kanban$/);
+  assert.doesNotMatch(textContent(late.getTree()), /Northwind/);
+  late.unmount();
+  const seen = open();
+  assert.doesNotMatch(textContent(seen.getTree()), /Northwind/, 'the late answer was not kept');
+  seen.unmount();
+
+  boards = board;
+  const before = open();
+  await flush();
+  before.unmount();
+  boards = 500;
+  let answerTable!: (value: unknown) => void;
+  table = new Promise((resolve) => { answerTable = resolve; });
+  const page = open();
+  t.after(() => page.unmount());
+  await flush();
+  await press(page.getTree(), /^Table$/);
+  boards = board;
+  await press(page.getTree(), /Try again/);
+  await flush();
+  answerTable(404);
+  await flush();
+  assert.doesNotMatch(textContent(page.getTree()), /Northwind|Loading stages/);
+  assert.ok(buttons(page.getTree(), /Try again/).length);
 });
 
 test('Pipeline forgets the board when the table is refused, and never keeps or guesses a moved card', async (t) => {

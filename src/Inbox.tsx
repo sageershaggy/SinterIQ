@@ -1,6 +1,6 @@
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useMemo, useState } from 'react';
-import { lastSeen, projectScope, rememberSeen, withoutChannels } from './lastSeen';
+import { projectScope } from './lastSeen';
 import { ArrowUpRight, Check, Mail, RefreshCw } from 'lucide-react';
 import type { InboxFilter, InboxItem, InboxResponse } from '../shared/inbox';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
@@ -57,38 +57,31 @@ function CategoryChip({
   return <span className={'reply-badge reply-badge--' + category.toLowerCase()}>{text}</span>;
 }
 
-/** `paused` waits before asking. Only the list is kept: messages can hold contact details in their text. */
-function useInboxData<T extends InboxResponse | IncomingMessage[]>(viewer: string, url: string, refresh: number, paused = false) {
+// Replies are not kept between visits: their text can hold contact details, and they may have
+// gone to someone else since. An open list stays through a failed refresh unless it is refused.
+function useInboxData<T>(viewer: string, url: string, refresh: number) {
   const key = viewer + ':' + url;
   const request = useMemo(() => ({ key, refresh }), [key, refresh]);
-  const [answer, setAnswer] = useState<{ request: typeof request; data?: T; error?: string }>();
+  const [answer, setAnswer] = useState<{ request: typeof request; from?: string; data?: T; error?: string }>();
   useEffect(() => {
-    if (!url || paused) return;
+    if (!url) return;
     let cancelled = false;
     api<T>(url)
       .then((data) => {
-        if (cancelled) return;
-        if (!Array.isArray(data))
-          rememberSeen(key, { ...data, items: data.items.map((item) => ({ ...withoutChannels(item), snippet: '' })) });
-        setAnswer({ request, data });
+        if (!cancelled) setAnswer({ request, from: key, data });
       })
       .catch((e) => {
         if (cancelled) return;
         const refused = discardSeenOnError(viewer + ':', e);
-        setAnswer((prev) => ({
-          request,
-          data: !refused && prev?.request.key === key ? prev.data : undefined,
-          error: e.message,
-        }));
+        setAnswer((prev) => ({ ...(!refused && prev), request, error: e.message }));
       });
     return () => {
       cancelled = true;
     };
-  }, [request, key, url, viewer, paused]);
-  const kept = url ? lastSeen<T>(key) : undefined;
+  }, [request, key, url, viewer]);
   return {
-    data: (answer?.request.key === key ? answer.data : undefined) ?? kept,
-    loading: !!url && !paused && answer?.request !== request,
+    data: answer?.from === key ? answer.data : undefined,
+    loading: !!url && answer?.request !== request,
     error: answer?.request === request ? answer.error : undefined,
   };
 }
@@ -133,10 +126,8 @@ export default function Inbox({
     if (data) setSelectedId(selected?.id ?? null);
   }, [data, selected?.id]);
   const threadUrl = selected ? `/projects/${project.id}/leads/${selected.lead_id}/incoming` : '';
-  // The list says whose replies these are. A thread is only read once it has answered.
-  const { data: thread, loading: threadAsking, error: threadError } =
-    useInboxData<IncomingMessage[]>(viewer, threadUrl, refresh, loading || !!loadError);
-  const threadLoading = loading || threadAsking;
+  const { data: thread, loading: threadLoading, error: threadError } =
+    useInboxData<IncomingMessage[]>(viewer, threadUrl, refresh);
   const visibleThread = thread ?? [];
   const rowsLocked = readOnly || loading || !!loadError || threadLoading || !!threadError;
   const selectedFullMessage = selected
@@ -425,7 +416,7 @@ export default function Inbox({
                         <RefreshLine active={threadLoading && !!thread} />
                         {threadLoading && !thread ? (
                           <Skeleton shape="lines" text="Loading thread…" />
-                        ) : (threadError || loadError) && visibleThread.length === 0 ? null : visibleThread.length === 0 ? (
+                        ) : threadError && visibleThread.length === 0 ? null : visibleThread.length === 0 ? (
                           <p className="muted">No messages found on this company.</p>
                         ) : (
                           visibleThread.map((msg) => (
