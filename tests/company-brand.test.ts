@@ -228,6 +228,23 @@ test('hostile pages, styles and images stay fast', async () => {
   }
 });
 
+test('a picture that stops the drawing library costs only that logo', async () => {
+  const logo = (extra: string) =>
+    Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><path d="M9 9h90v60z" fill="#176358"/>${extra}</svg>`);
+  // Both lie wholly outside the canvas, which ends the process that draws them.
+  const faded = logo('<g opacity=".5"><rect x="500" width="20" height="20"/><rect x="530" width="20" height="20"/></g>');
+  const clipped = logo('<clipPath id="c"><rect x="500" width="50" height="50"/></clipPath><g clip-path="url(#c)"><rect x="500" width="20" height="20"/></g>');
+  const drawn = await Promise.all([faded, logo(''), clipped, logo('')].map(renderLogo));
+  assert.deepEqual(drawn.map((image) => image?.width ?? null), [null, 400, null, 400]);
+  assert.deepEqual(drawn[1], drawn[3]);
+  const { brand } = await collectBrand(
+    '<header><img class="logo" src="/bad.svg"><img class="logo" src="/good.svg"></header>',
+    'https://acme.example/',
+    async (url) => (url.endsWith('bad.svg') ? faded : url.endsWith('good.svg') ? logo('') : null),
+  );
+  assert.equal(brand.logo?.source_url, 'https://acme.example/good.svg');
+});
+
 test('renderLogo sanitizes hostile SVG, rejects DOCTYPE/ENTITY, and re-encodes images', async () => {
   // SVG with script, foreignObject, @import, external href/xlink:href/url() + valid local gradient #g
   const hostileSvg = Buffer.from(`
