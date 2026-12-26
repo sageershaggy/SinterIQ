@@ -31,6 +31,8 @@ const noFacets: LeadFacetInput = {
   creator: [],
   lead_status: [],
   contact_email: [],
+  confirmed_address: [],
+  company_dna: [],
   channel: [],
   inactive: [],
   pushed: [],

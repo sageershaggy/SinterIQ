@@ -751,7 +751,7 @@ test('daily share is off by default, Manager only, validated, confirmed and read
   assert.equal(ledger().length, 0);
 });
 
-test('daily share uses current Companies verdict, score and id order, New stage, country and project', async t => {
+test('daily share uses current Companies verdict, score and id order, New or released Assigned stage, country and project', async t => {
   const { add, db, id, admin, url, otherProjectId, save, ledger } = await dailyFixture(t);
   const low = add(68); // older Qualified now counts as Needs review
   const review = add(99, 'NEEDS_REVIEW');
@@ -773,7 +773,8 @@ test('daily share uses current Companies verdict, score and id order, New stage,
   }
   db.prepare(`INSERT INTO lead_status_events
     (project_id,lead_id,from_status,to_status,created_by,created_at)
-    VALUES (?,?,'NEW','ASSIGNED','IMT','2026-12-22')`).run(id, add(100));
+    VALUES (?,?,'NEW','QUALIFIED','IMT','2026-12-22'),(?,?,'NEW','ASSIGNED','IMT','2026-12-22')`)
+    .run(id, add(100), id, best);
   db.prepare('UPDATE projects SET revision=revision+1 WHERE id=?').run(id);
   assert.deepEqual((await save(1, 'germany')).ready, { qualified: 0, review: 0 });
   db.prepare('UPDATE projects SET trained_revision=revision WHERE id=?').run(id);

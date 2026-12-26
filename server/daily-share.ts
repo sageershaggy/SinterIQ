@@ -15,7 +15,7 @@ import { assertFilterLinks, storedFilterSql } from './company-filter';
 import { splitDay } from './daily-share-split';
 import { audit, type DB } from './database';
 import { joinedQualificationStateSql } from './lead-filters';
-import { getProject, projectForWork } from './lead-query';
+import { projectForWork } from './lead-query';
 import { notifyProjectAccount } from './notifications';
 import { resolveScorecardTimeZone } from './scorecard';
 import { stageSql } from './stages';
@@ -87,12 +87,22 @@ const readySql = (filter: string) => `
     AND l.status IN ('QUALIFIED','NEEDS_REVIEW')
     AND (@country='' OR trim(l.country)=@country COLLATE NOCASE)
     AND ${filter}
-    AND ${stageSql}='NEW'
+    AND l.outreach_status='NOT_CONTACTED'
+    AND ${stageSql} IN ('NEW','ASSIGNED')
+    AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.project_id=l.project_id
+                    AND d.lead_id=l.id AND d.status IN ('SENT','SENDING','UNKNOWN'))
+    AND NOT EXISTS (SELECT 1 FROM email_messages m WHERE m.project_id=l.project_id
+                    AND m.lead_id=l.id AND m.status='SENT')
+    AND NOT EXISTS (SELECT 1 FROM scheduled_emails s WHERE s.project_id=l.project_id
+                    AND s.lead_id=l.id AND s.status IN ('SCHEDULED','SENDING','SENT'))
+    AND NOT EXISTS (SELECT 1 FROM call_logs c WHERE c.project_id=l.project_id AND c.lead_id=l.id)
+    AND NOT EXISTS (SELECT 1 FROM incoming_messages r WHERE r.project_id=l.project_id AND r.lead_id=l.id)
+    AND NOT EXISTS (SELECT 1 FROM outreach_events e WHERE e.project_id=l.project_id AND e.lead_id=l.id)
     -- Assigning changes the company, which would throw away a check already in progress.
     AND l.id NOT IN (SELECT value FROM json_each(@checking))
     AND NOT EXISTS (SELECT 1 FROM qualification_job_items i
-                    JOIN qualification_jobs j ON j.id=i.job_id AND j.status='RUNNING'
-                    WHERE i.lead_id=l.id AND i.status='PENDING')
+                    JOIN qualification_jobs j ON j.id=i.job_id AND j.project_id=i.project_id AND j.status='RUNNING'
+                    WHERE i.project_id=l.project_id AND i.lead_id=l.id AND i.status='PENDING')
     -- Leave explicitly shared imports for their selected recipients until the run ends.
     AND l.id NOT IN (SELECT c.value FROM bulk_import_runs r, json_each(r.carry_ids) c
                      WHERE r.project_id=@id AND r.finished_at IS NULL AND json_type(r.config,'$.afterwards')='array')
@@ -117,14 +127,14 @@ function readyFrom(db: DB, id: number, settings: DailyShareSettings, ms: number)
   };
 }
 
-function status(db: DB, id: number, clock: () => number, archived: boolean): DailyShareStatus {
+function status(db: DB, id: number, clock: () => number, checking: Checking, archived: boolean): DailyShareStatus {
   const ms = clock();
   const { day, zone, started } = workspaceDay(db, ms);
   const { settings, people, today, total } = readShare(db, id, day);
   const { from, params } = readyFrom(db, id, settings, ms);
   const ready = db.prepare(`SELECT COUNT(*) FILTER (WHERE verdict='QUALIFIED') qualified,
     COUNT(*) FILTER (WHERE verdict='NEEDS_REVIEW') review ${from}`)
-    .get(...params, { id, country: settings.country, checking: '[]' }) as DailyShareStatus['ready'];
+    .get(...params, { id, country: settings.country, checking: JSON.stringify(checking()) }) as DailyShareStatus['ready'];
   let next: DailyShareStatus['next'] = started ? 'top_up' : 'today';
   if (total >= settings.daily_limit) next = 'tomorrow';
   if (!settings.enabled) next = 'off';
@@ -186,7 +196,7 @@ function handOut(
   }
 
   const actor = manager ?? automatic;
-  const target = getProject(db, id, actor);
+  const target = projectForWork(db, id, actor);
   const record = db.prepare(`INSERT INTO daily_share_assignments
     (project_id,day,lead_id,account_id) VALUES (?,?,?,?)`);
   for (const [account, leads] of groups) {
@@ -230,15 +240,15 @@ function checkPercentages(percentages: DailySharePercent[], ids: number[]) {
 export function installDailyShare(app: Express, db: DB, clock: () => number, checking: Checking) {
   const path = '/api/projects/:projectId/assignment-rules/daily-share';
   app.get(path, adminOnly, (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
-    res.json(status(db, project.id, clock, Boolean(project.archived_at)));
+    const project = projectForWork(db, positiveId(req.params.projectId), req.user);
+    res.json(status(db, project.id, clock, checking, Boolean(project.archived_at)));
   });
   app.put(path, adminOnly, (req, res) => {
     const id = positiveId(req.params.projectId);
     const input = settingsSchema.parse(req.body);
     const ids = [...new Set(input.account_ids)];
     db.transaction(() => {
-      const project = getProject(db, id, req.user);
+      const project = projectForWork(db, id, req.user);
       if (project.archived_at) throw new HttpError(409, 'Restore this project first.');
       const valid = new Set(listBdaPeople(db, id).map(p => p.id));
       if ((input.enabled && !ids.length) || ids.some(account => !valid.has(account)))
@@ -262,12 +272,12 @@ export function installDailyShare(app: Express, db: DB, clock: () => number, che
       audit(db, id, req.user.name, 'daily_share.saved',
         `Daily share ${input.enabled ? 'on' : 'off'}, ${input.daily_limit} per day, ${ids.length} BDAs, ${percentages.length ? 'split by percentage' : 'even split'}, ${input.country ? 'one country' : 'all countries'}${filter ? ', filtered' : ''}.`);
     }).immediate();
-    res.json(status(db, id, clock, false));
+    res.json(status(db, id, clock, checking, false));
   });
   app.post(path + '/run', adminOnly, (req, res) => {
     const id = positiveId(req.params.projectId);
     const { up_to } = z.object({ confirm: z.literal(true), up_to: z.number().int().min(0).max(1000) }).strict().parse(req.body);
     const assigned = db.transaction(() => handOut(db, id, clock, checking, req.user, up_to)).immediate();
-    res.json({ assigned, ...status(db, id, clock, false) });
+    res.json({ assigned, ...status(db, id, clock, checking, false) });
   });
 }

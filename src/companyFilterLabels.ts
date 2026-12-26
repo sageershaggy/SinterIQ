@@ -79,7 +79,13 @@ export const assigneeWords: Option[] = [
 ];
 // Next step and research status are no longer offered in the bar, but a list can still carry
 // them (the server accepts them), so their chips keep their proper names.
+const yesNo: Option[] = [
+  { value: 'yes', label: 'Yes' },
+  { value: 'no', label: 'No' },
+];
 export const fixed = {
+  confirmed_address: yesNo,
+  company_dna: yesNo,
   qualification: qualificationFilters.map((value) => ({
     value,
     label: qualificationLabels[value],
@@ -132,6 +138,8 @@ export const facetTitles: Record<ListFacet, string> = {
   creator: 'Added by',
   lead_status: 'Stage',
   contact_email: 'Contact details',
+  confirmed_address: 'Confirmed address',
+  company_dna: 'Company DNA',
   channel: 'Channel',
   inactive: 'No activity for',
   pushed: 'Close date',

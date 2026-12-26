@@ -2076,7 +2076,7 @@ export function createApp(options: {
   });
 
   app.get('/api/projects/:projectId/leads', (req, res) => {
-    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const project = projectForWork(db, positiveId(req.params.projectId), req.user);
     const input = leadQuerySchema
       .extend({
         page: z.coerce.number().int().min(1).max(100000).default(1),

@@ -353,6 +353,8 @@ export function LeadFilterBar({
             </div>
           );
         })}
+        {select('confirmed_address', 'Any', fixed.confirmed_address)}
+        {select('company_dna', 'Any', fixed.company_dna)}
       </div>
       <CompanyFilterBuilder value={groups} onChange={setGroups} options={options} />
       {error && <Alert>{error}</Alert>}
