@@ -30,6 +30,31 @@
 .check-progress > p {
   margin: 0;
 }
+.progress-steps {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.progress-steps li {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  gap: 7px;
+}
+.progress-steps svg {
+  margin-top: 2px;
+}
+.progress-steps [aria-current] {
+  font-weight: 600;
+  color: var(--ink);
+}
+.progress-steps [aria-current] svg {
+  color: var(--brand);
+}
 .check-progress-bar {
   height: 8px;
   overflow: hidden;

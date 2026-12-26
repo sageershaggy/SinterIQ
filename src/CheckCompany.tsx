@@ -89,6 +89,7 @@ export function CheckCompany({
       onTraining();
       return;
     }
+    check.last.current = null;
     setAsked(true);
     setError('');
     try {

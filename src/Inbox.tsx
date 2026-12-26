@@ -1,5 +1,6 @@
 import { TipButton } from './ui/InfoTip';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { lastSeen, rememberSeen } from './lastSeen';
 import { ArrowUpRight, Check, Mail, RefreshCw } from 'lucide-react';
 import type { InboxFilter, InboxItem, InboxResponse } from '../shared/inbox';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
@@ -9,7 +10,7 @@ import { api, json } from './api';
 import { GiveToSalesDialog, type HandoffOrigin } from './GiveToSales';
 import { ReplyForm } from './IncomingReplies';
 import { leadLink } from './navigation';
-import { ActionWithTip, Alert, Badge, ListLoadError, PageHeader, PageHelp, Spinner, Tabs } from './ui';
+import { ActionWithTip, Alert, Badge, ListLoadError, PageHeader, PageHelp, RefreshLine, Skeleton, Tabs } from './ui';
 import { useViewAs } from './ViewAs';
 import './EmailTab.css';
 import './Inbox.css';
@@ -56,6 +57,39 @@ function CategoryChip({
   return <span className={'reply-badge reply-badge--' + category.toLowerCase()}>{text}</span>;
 }
 
+function useInboxData<T>(viewer: string, url: string, refresh: number) {
+  const scope = useMemo(() => ({ key: viewer + ':' + url }), [viewer, url]);
+  const kept = useMemo(() => url ? lastSeen<T>(scope.key) : undefined, [scope, url]);
+  const request = useMemo(() => ({ scope, refresh }), [scope, refresh]);
+  const [answer, setAnswer] = useState<{ request: typeof request; data?: T; error?: string }>();
+  useEffect(() => {
+    if (!url) return;
+    let cancelled = false;
+    api<T>(url)
+      .then((data) => {
+        if (cancelled) return;
+        rememberSeen(scope.key, data);
+        setAnswer({ request, data });
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        setAnswer((prev) => ({
+          request,
+          data: prev?.request.scope === scope ? prev.data : undefined,
+          error: e.message,
+        }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [request, scope, url]);
+  return {
+    data: answer?.request.scope === scope ? answer.data ?? kept : kept,
+    loading: !!url && answer?.request !== request,
+    error: answer?.request === request ? answer.error : undefined,
+  };
+}
+
 export default function Inbox({
   focusQuery = '',
   project,
@@ -69,24 +103,15 @@ export default function Inbox({
   notify: (message: string) => void;
   onChange: () => void;
 }) {
-  const { readOnly, readOnlyTip } = useViewAs();
+  const { viewAs, readOnly, readOnlyTip } = useViewAs();
   const writeTip = readOnly ? readOnlyTip : undefined;
   const isManager = user.role === 'admin';
   const [filter, setFilter] = useState<InboxFilter>('waiting');
   const [page, setPage] = useState(1);
-  const [data, setData] = useState<InboxResponse | null>(null);
-  const [loadedProject, setLoadedProject] = useState<number | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
 
-  const [thread, setThread] = useState<IncomingMessage[]>([]);
-  const [loadedThreadScope, setLoadedThreadScope] = useState('');
-  const [threadLoading, setThreadLoading] = useState(false);
-  const [threadError, setThreadError] = useState('');
-  const [loadError, setLoadError] = useState('');
-  const [loadedListScope, setLoadedListScope] = useState('');
   const [triageBusy, setTriageBusy] = useState(false);
 
   const [handoffState, setHandoffState] = useState<{
@@ -95,71 +120,20 @@ export default function Inbox({
     company: string;
   } | null>(null);
 
-  const listScope = `${project.id}:${filter}:${page}:${focusQuery}`;
+  const viewer = `${user.id}:${viewAs?.id ?? ''}`;
+  const listUrl = `/projects/${project.id}/inbox?filter=${filter}&page=${page}${focusQuery ? '&' + focusQuery : ''}`;
+  const { data, loading, error: loadError } = useInboxData<InboxResponse>(viewer, listUrl, refresh);
+  const items = data?.items ?? [];
+  const selected = items.find((item) => item.id === selectedId) ?? items[0] ?? null;
+  // Keep reading the same reply when a newer one arrives at the top of the list.
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setLoadError('');
-    api<InboxResponse>(`/projects/${project.id}/inbox?filter=${filter}&page=${page}${focusQuery ? '&' + focusQuery : ''}`)
-      .then((result) => {
-        if (cancelled) return;
-        setData(result);
-        setLoadedProject(project.id);
-        setLoadedListScope(listScope);
-        setLoadError('');
-        setSelectedId((prev) => {
-          if (prev !== null && result.items.some((item) => item.id === prev)) return prev;
-          return result.items[0]?.id ?? null;
-        });
-      })
-      .catch((e) => {
-        if (!cancelled) setLoadError((e as Error).message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project.id, filter, page, refresh, focusQuery, listScope]);
-
-  const sameListScope = loadedListScope === listScope;
-  const items = sameListScope ? (data?.items ?? []) : [];
-  const selected: InboxItem | null =
-    items.find((item) => item.id === selectedId) ?? items[0] ?? null;
-  const selectedLeadId = selected?.lead_id ?? null;
-  const threadScope = selectedLeadId === null ? '' : `${project.id}:${selectedLeadId}`;
-
-  useEffect(() => {
-    if (selectedLeadId === null) {
-      setThread([]);
-      setLoadedThreadScope('');
-      setThreadError('');
-      setThreadLoading(false);
-      return;
-    }
-    let cancelled = false;
-    setThreadLoading(true);
-    setThreadError('');
-    api<IncomingMessage[]>(`/projects/${project.id}/leads/${selectedLeadId}/incoming`)
-      .then((messages) => {
-        if (!cancelled) {
-          setThread(messages);
-          setLoadedThreadScope(threadScope);
-        }
-      })
-      .catch((e) => {
-        if (!cancelled) setThreadError((e as Error).message);
-      })
-      .finally(() => {
-        if (!cancelled) setThreadLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project.id, selectedLeadId, refresh, threadScope]);
-
-  const visibleThread = threadScope !== '' && loadedThreadScope === threadScope ? thread : [];
+    if (data) setSelectedId(selected?.id ?? null);
+  }, [data, selected?.id]);
+  const threadUrl = selected ? `/projects/${project.id}/leads/${selected.lead_id}/incoming` : '';
+  const { data: thread, loading: threadLoading, error: threadError } =
+    useInboxData<IncomingMessage[]>(viewer, threadUrl, refresh);
+  const visibleThread = thread ?? [];
+  const rowsLocked = readOnly || loading || !!loadError || threadLoading || !!threadError;
   const selectedFullMessage = selected
     ? (visibleThread.find((m) => m.id === selected.id) ?? null)
     : null;
@@ -239,10 +213,9 @@ export default function Inbox({
     }
   }
 
-  const projectData = loadedProject === project.id ? data : null;
-  const counts = projectData?.counts ?? { waiting: 0, interested: 0, all: 0 };
-  const targetMinutes = projectData?.target.minutes ?? 120;
-  const totalPages = Math.max(1, Math.ceil(((sameListScope ? data?.total : 0) ?? 0) / PAGE_SIZE));
+  const counts = data?.counts ?? { waiting: 0, interested: 0, all: 0 };
+  const targetMinutes = data?.target.minutes ?? 120;
+  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
   const ownedItems = isManager ? items.filter((item) => item.assigned_to !== null) : items;
   const unownedItems = isManager ? items.filter((item) => item.assigned_to === null) : [];
@@ -290,7 +263,7 @@ export default function Inbox({
         title={
           <>
             Inbox{' '}
-            {projectData && (
+            {data && (
               <Badge tone={counts.waiting ? 'warning' : 'neutral'}>{counts.waiting} waiting</Badge>
             )}
           </>
@@ -315,10 +288,7 @@ export default function Inbox({
         <ListLoadError
           what="replies"
           error={loadError}
-          onRetry={() => {
-            setLoadError('');
-            setRefresh((n) => n + 1);
-          }}
+          onRetry={() => setRefresh((n) => n + 1)}
         />
       )}
 
@@ -331,11 +301,11 @@ export default function Inbox({
           setSelectedId(null);
           if (key === filter && page === 1) {
             if (loadError) setRefresh((n) => n + 1);
-          } else setLoadError('');
+          }
         }}
         tabs={TABS.map(([id, label]) => ({
           id,
-          label: projectData ? label + ' (' + counts[id] + ')' : label,
+          label: data ? label + ' (' + counts[id] + ')' : label,
           hint: pageHelp[`inbox:${id}`].short,
           content:
             id === filter ? (
@@ -343,24 +313,22 @@ export default function Inbox({
                 <PageHelp id={`inbox:${id}`} role={user.role} compact />
                 <div className="inbox-layout">
                 <section className="inbox-list-panel" aria-label="Replies list">
+                  <RefreshLine active={loading && !!data} />
                   {isManager && items.length > 0 && (
                     <div className="inbox-list-head">
                       <span>Company &amp; Owner</span>
                       <span>Wait</span>
                     </div>
                   )}
-                  {loading && !sameListScope ? (
+                  {loading && !data ? (
                     <div className="inbox-empty-pane">
-                      <Spinner text="Loading replies…" />
+                      <Skeleton text="Loading replies…" />
                     </div>
                   ) : loadError && items.length === 0 ? (
                     <ListLoadError
                       what="replies"
                       error={loadError}
-                      onRetry={() => {
-                        setLoadError('');
-                        setRefresh((n) => n + 1);
-                      }}
+                      onRetry={() => setRefresh((n) => n + 1)}
                     />
                   ) : items.length === 0 ? (
                     <div className="inbox-empty-pane">
@@ -408,7 +376,7 @@ export default function Inbox({
                 <section className="inbox-reading-pane" aria-label="Reply thread">
                   {!selected ? (
                     <div className="inbox-empty-pane">
-                      {loadError || (loading && !sameListScope)
+                      {loadError || (loading && !data)
                         ? null
                         : filter === 'waiting'
                           ? 'No replies waiting.'
@@ -449,8 +417,9 @@ export default function Inbox({
                       )}
 
                       <div className="inbox-thread-list">
-                        {threadLoading && visibleThread.length === 0 ? (
-                          <Spinner text="Loading thread…" />
+                        <RefreshLine active={threadLoading && !!thread} />
+                        {threadLoading && !thread ? (
+                          <Skeleton shape="lines" text="Loading thread…" />
                         ) : threadError && visibleThread.length === 0 ? null : visibleThread.length === 0 ? (
                           <p className="muted">No messages found on this company.</p>
                         ) : (
@@ -482,9 +451,9 @@ export default function Inbox({
                       </div>
 
                       {!selected.is_delivery_report && (
-                        <div className="inbox-reply-box">
+                        <fieldset className="inbox-reply-box" disabled={rowsLocked}>
                           <ReplyForm
-                            key={selected.id}
+                            key={threadUrl + ':' + selected.id}
                             base={`/projects/${project.id}/leads/${selected.lead_id}`}
                             message={{
                               id: selected.id,
@@ -499,7 +468,7 @@ export default function Inbox({
                               onChange();
                             }}
                           />
-                        </div>
+                        </fieldset>
                       )}
                     </>
                   )}
@@ -507,7 +476,7 @@ export default function Inbox({
 
                 <aside className="inbox-triage-pane" aria-label="Reply actions">
                   {!selected ? (
-                    loadError || (loading && !sameListScope) ? null : (
+                    loadError || (loading && !data) ? null : (
                       <p className="muted">Select a reply to classify it or mark it handled.</p>
                     )
                   ) : (
@@ -550,7 +519,7 @@ export default function Inbox({
                                   (selected.reply_category === 'INTERESTED' ? ' is-active' : '')
                                 }
                                 title={writeTip}
-                                disabled={readOnly || triageBusy}
+                                disabled={rowsLocked || triageBusy}
                                 onClick={() => void classify(selected, 'INTERESTED')}
                               >
                                 <span>Interested</span>
@@ -567,7 +536,7 @@ export default function Inbox({
                                 (selected.reply_category === 'QUESTION' ? ' is-active' : '')
                               }
                               title={writeTip}
-                              disabled={readOnly || triageBusy}
+                              disabled={rowsLocked || triageBusy}
                               onClick={() => void classify(selected, 'QUESTION')}
                             >
                               <span>Question</span>
@@ -583,7 +552,7 @@ export default function Inbox({
                                 (selected.reply_category === 'NOT_NOW' ? ' is-active' : '')
                               }
                               title={writeTip}
-                              disabled={readOnly || triageBusy}
+                              disabled={rowsLocked || triageBusy}
                               onClick={() => void classify(selected, 'NOT_NOW')}
                             >
                               <span>Not now</span>
@@ -599,7 +568,7 @@ export default function Inbox({
                                 (selected.reply_category === 'NOT_INTERESTED' ? ' is-active' : '')
                               }
                               title={writeTip}
-                              disabled={readOnly || triageBusy}
+                              disabled={rowsLocked || triageBusy}
                               onClick={() => void classify(selected, 'NOT_INTERESTED')}
                             >
                               <span>Not interested</span>
@@ -615,7 +584,7 @@ export default function Inbox({
                                 (selected.reply_category === 'UNSUBSCRIBE' ? ' is-active' : '')
                               }
                               title={writeTip}
-                              disabled={readOnly || triageBusy}
+                              disabled={rowsLocked || triageBusy}
                               onClick={() => void classify(selected, 'UNSUBSCRIBE')}
                             >
                               <span>Unsubscribe</span>
@@ -629,7 +598,7 @@ export default function Inbox({
                                 type="button"
                                 className="inbox-triage-btn"
                                 title={writeTip}
-                                disabled={readOnly || triageBusy}
+                                disabled={rowsLocked || triageBusy}
                                 onClick={() => void removeAutoBlock(selected)}
                               >
                                 <span>Remove this block</span>
@@ -644,7 +613,7 @@ export default function Inbox({
                               type="button"
                               className="inbox-triage-btn"
                               title={writeTip}
-                              disabled={readOnly || triageBusy || selected.handled_at !== null}
+                              disabled={rowsLocked || triageBusy || selected.handled_at !== null}
                               onClick={() => void markHandled(selected)}
                             >
                               <span>

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, Circle, CircleX } from 'lucide-react';
 import {
+  checkLabels,
   checkPercent,
+  checkSteps,
   checkStepLabel,
   checkStepNumber,
   checkTiming,
@@ -237,23 +240,67 @@ export function useCheckProgress(
 
 /** "Stopped at …" in front of the reason, when the check had begun. */
 export function stoppedAt(last: CheckProgress | null, message: string) {
-  return last ? 'Stopped at "' + checkStepLabel(last) + '". ' + message : message;
+  return last ? 'Stopped at "' + checkLabels[last.step] + '". ' + message : message;
+}
+
+/** A queue can have completed steps without another step running yet. */
+export function ProgressSteps({
+  labels,
+  completed,
+  current,
+  stopped,
+  detail,
+}: {
+  labels: readonly string[];
+  completed: number;
+  current?: number;
+  stopped?: number;
+  detail?: string;
+}) {
+  return (
+    <ol className="progress-steps" aria-label="Steps">
+      {labels.map((label, i) => {
+        const done = i < completed;
+        const Icon = done ? Check : i === stopped ? CircleX : i === current ? ArrowRight : Circle;
+        return (
+          <li key={label} aria-current={i === current ? 'step' : undefined}>
+            <Icon size={15} aria-hidden="true" />
+            <span>
+              {done && <span className="visually-hidden">Done. </span>}
+              {done && i === current && <strong>Retrying </strong>}
+              {i === stopped && <strong>Stopped at </strong>}
+              {label}
+              {i === current && detail && <span className="check-progress-time"> · {detail}</span>}
+            </span>
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 export function CheckProgressBar({ progress }: { progress: CheckProgress }) {
-  const furthest = useRef({ id: progress.id, percent: 0 });
-  if (furthest.current.id !== progress.id) furthest.current = { id: progress.id, percent: 0 };
-  // A second engine starting over must not move the bar back.
+  const furthest = useRef({ id: progress.id, percent: 0, step: 0 });
+  if (furthest.current.id !== progress.id)
+    furthest.current = { id: progress.id, percent: 0, step: 0 };
+  // A second engine starting over must not move the bar back or undo completed steps.
   const percent = Math.max(furthest.current.percent, checkPercent(progress));
-  furthest.current.percent = percent;
+  const step = Math.max(furthest.current.step, checkSteps.indexOf(progress.step));
+  furthest.current = { id: progress.id, percent, step };
+  const steps = progress.qualify ? checkSteps : checkSteps.slice(0, 3);
   const label = checkStepLabel(progress);
+  const timing = checkTiming(progress);
+  const reading = progress.step === 'reading';
   return (
     <div className="check-progress">
       <div className="check-progress-line">
-        <span role="status">
+        <span>
           <strong>{label}</strong> <small>{checkStepNumber(progress)}</small>
         </span>
-        <span className="check-progress-time">{checkTiming(progress)}</span>
+        <span className="visually-hidden" role="status">
+          {checkStepNumber(progress)}. {checkLabels[progress.step]}
+        </span>
+        {!reading && <span className="check-progress-time">{timing}</span>}
       </div>
       <div
         className="check-progress-bar"
@@ -266,6 +313,12 @@ export function CheckProgressBar({ progress }: { progress: CheckProgress }) {
       >
         <i style={{ width: percent + '%' }} />
       </div>
+      <ProgressSteps
+        labels={steps.map((s) => checkLabels[s])}
+        completed={step}
+        current={checkSteps.indexOf(progress.step)}
+        detail={reading ? timing : undefined}
+      />
       <p>You can leave this page. The result will be saved here.</p>
     </div>
   );

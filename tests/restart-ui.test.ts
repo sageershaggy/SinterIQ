@@ -5882,3 +5882,183 @@ test('Last review 15: a failed search for companies to add says so instead of fi
   assert.match(textContent(mounted.getTree()), /No matching companies/);
   mounted.unmount();
 });
+
+test('My tasks locks kept rows and rolls a failed tick and its counts back before reloading', async (t) => {
+  installBrowserStubs(t);
+  const project = { ...sampleProject, id: 801 };
+  const task = { id: 3, project_id: project.id, owner_id: 1, title: 'Check dimensions', done_at: null };
+  const list = { tasks: [task], counts: { open: 1 }, tz: 'UTC' };
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  let finish!: (status: number) => void;
+  const save = new Promise<number>((resolve) => { finish = resolve; });
+  let reads = 0;
+  serve(t, async (_, method) => {
+    if (method === 'POST') return save;
+    if (++reads === 2) await hold;
+    return list;
+  });
+  const mount = () => mountTree(() =>
+    h(MyTasks, { project, currentUserId: 1, readOnly: false, refresh: 1 }));
+  const first = mount();
+  await flush();
+  first.unmount();
+  const page = mount();
+  const box = () => findAll(page.getTree(), (n) => n.props.type === 'checkbox')[0].props;
+  assert.match(textContent(page.getTree()), /Refreshing…/);
+  assert.equal(box().disabled, true);
+  assert.equal(buttons(page.getTree(), /Delete/)[0].props.disabled, true);
+  release();
+  await flush();
+  assert.equal(box().disabled, false);
+  (box().onChange as Function)({ currentTarget: {} });
+  assert.equal(box().checked, true);
+  assert.match(textContent(page.getTree()), /0 open/);
+  window.dispatchEvent(new Event('imt-tasks'));
+  await flush();
+  assert.equal(box().checked, true);
+  finish(409);
+  await flush();
+  assert.equal(reads, 3);
+  assert.equal(box().checked, false);
+  assert.match(textContent(page.getTree()), /1 open/);
+  assert.match(textContent(page.getTree()), /Try later/);
+  page.unmount();
+});
+
+test('Pipeline moves all visible deals once, ignores a late column page and restores a refused move', async (t) => {
+  installBrowserStubs(t);
+  const project = { ...sampleProject, id: 802 };
+  const cards = [1, 2].map((deal_id) => ({
+    ...sampleLead, deal_id, move: { status: 'QUALIFIED', assigned_to: 1 },
+  }));
+  const source = { stage: 'QUALIFIED', cards, count: 3, companies: 2, totals: [] };
+  const target = { stage: 'CONTACTED', cards: [], count: 0, totals: [] };
+  let finish!: (status: number) => void;
+  const save = new Promise<number>((resolve) => { finish = resolve; });
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  const asked = serve(t, async (path, method) => {
+    if (method === 'PUT') return save;
+    if (path.includes('offset=')) {
+      await hold;
+      return { columns: [{ ...source, cards: [{ ...sampleLead, id: 8, name: 'Late page' }] }] };
+    }
+    if (path.includes('pipeline-board')) return { columns: [source, target], today: '2026-12-01' };
+    return {};
+  });
+  const page = mountTree(() => h(Pipeline, { project, user: sampleUser, refresh: 1 }), {
+    stopAt: (fn) => ['ProjectScorecard', 'PipelineSummary', 'SavedViews'].includes(fn.name),
+  });
+  t.after(() => page.unmount());
+  await flush();
+  const column = (name: string) =>
+    findAll(page.getTree(), (n) => n.tag === 'section' && n.props['aria-label'] === name)[0];
+  const articles = () => findAll(page.getTree(), (n) => n.tag === 'article');
+  await press(page.getTree(), /Load more/);
+  (articles()[0].props.onDragStart as Function)({ dataTransfer: { setData: noop } });
+  (column('Contacted').props.onDrop as Function)({ preventDefault: noop });
+  assert.match(textContent(column('Contacted')), /Contacted 2 Northwind/);
+  assert.match(textContent(column('Qualified')), /Qualified 1/);
+  assert.ok(articles().every((card) => !card.props.draggable));
+  release();
+  await flush();
+  assert.doesNotMatch(textContent(page.getTree()), /Late page/);
+  assert.match(textContent(column('Contacted')), /Contacted 2 Northwind/);
+  finish(409);
+  await flush();
+  assert.equal(asked.filter((path) => path.startsWith('PUT')).length, 1);
+  assert.match(textContent(column('Qualified')), /Qualified 3 Northwind/);
+  assert.match(textContent(page.getTree()), /Try later/);
+});
+
+test('Today and Inbox keep matching rows read-only after a failed refresh and isolate projects', async (t) => {
+  installBrowserStubs(t);
+  let project = { ...sampleProject, id: 803 };
+  let down = false;
+  serve(t, (path) => {
+    if (down) return 500;
+    if (path.includes('/today?')) return {
+      kind: 'manager', person: sampleUser, strip: {}, bda: [], sales: [],
+      no_person: { total: 1, rows: [{ lead_id: 7, name: 'Unassigned workshop' }] },
+    };
+    if (path.includes('/inbox?')) return {
+      counts: { waiting: 1, all: 1, interested: 0 }, target: { minutes: 60 }, total: 1,
+      items: [{ id: 8, lead_id: 7, company: 'Reply workshop', handled_at: null }],
+    };
+    if (path.endsWith('/incoming')) return [{ id: 8, body: 'Private conversation' }];
+    return [];
+  });
+  const mount = () => mountTree(() =>
+    h(RealReact.Fragment, null,
+      h(Today, { project, user: sampleUser, refresh: 1, notify: noop, onChange: noop }),
+      h(Inbox, { project, user: sampleUser, notify: noop, onChange: noop }),
+    ), {
+      stopAt: (fn) => ['NextAction', 'AuditWeek', 'TodayWhatChanged', 'FestiveSlot'].includes(fn.name),
+    });
+  const first = mount();
+  await flush();
+  first.unmount();
+  down = true;
+  const page = mount();
+  t.after(() => page.unmount());
+  for (const phase of ['refresh', 'failed']) {
+    if (phase === 'failed') await flush();
+    const tree = page.getTree();
+    assert.match(textContent(tree), /Unassigned workshop.*Reply workshop.*Private conversation/);
+    assert.match(textContent(tree), phase === 'refresh' ? /Refreshing…/ : /Could not load thread/);
+    for (const action of [/^Assign$/, /^Assign all/, /Mark as handled/])
+      assert.equal(buttons(tree, action)[0].props.disabled, true);
+    assert.equal(findAll(tree, (n) => n.props.className === 'inbox-reply-box')[0].props.disabled, true);
+  }
+  project = { ...project, id: 804 };
+  page.rerender();
+  assert.doesNotMatch(textContent(page.getTree()), /workshop|Private conversation/);
+});
+
+test('Pipeline asks before moving backwards and keeps table pages separate on retry', async (t) => {
+  installBrowserStubs(t);
+  const project = { ...sampleProject, id: 805 };
+  let down = false;
+  const asked = serve(t, (path, method) => {
+    if (method === 'PUT') return 409;
+    if (path.includes('pipeline-board')) return {
+      columns: [
+        { stage: 'QUALIFIED', cards: [], count: 0, totals: [] },
+        { stage: 'CONTACTED', cards: [{ ...sampleLead, move: sampleLead }], count: 1, totals: [] },
+      ],
+    };
+    if (path.includes('/leads?')) {
+      if (down) return 500;
+      const page = Number(new URL(path, 'https://test.example').searchParams.get('page'));
+      return { leads: [{ ...sampleLead, name: 'Company on page ' + page }], page, pages: 2, total: 51 };
+    }
+    return {};
+  });
+  const page = mountTree(() => h(Pipeline, { project, user: sampleUser, refresh: 1 }), {
+    stopAt: (fn) => ['ProjectScorecard', 'PipelineSummary', 'SavedViews'].includes(fn.name),
+  });
+  await flush();
+  const column = (name: string) =>
+    findAll(page.getTree(), (n) => n.tag === 'section' && n.props['aria-label'] === name)[0];
+  const card = findAll(page.getTree(), (n) => n.tag === 'article')[0];
+  (card.props.onDragStart as Function)({ dataTransfer: { setData: noop } });
+  (column('Qualified').props.onDrop as Function)({ preventDefault: noop });
+  assert.equal(asked.some((path) => path.startsWith('PUT')), false);
+  assert.match(textContent(column('Contacted')), /Northwind/);
+  const form = findAll(page.getTree(), (n) => n.tag === 'form')[0];
+  (form.props.onSubmit as Function)({ preventDefault: noop });
+  assert.match(textContent(column('Qualified')), /Northwind/);
+  await flush();
+  await press(page.getTree(), /^Table$/);
+  assert.match(textContent(page.getTree()), /Company on page 1/);
+  await press(page.getTree(), /^Next$/);
+  assert.match(textContent(page.getTree()), /Company on page 2/);
+  down = true;
+  await press(page.getTree(), /^Previous$/);
+  const text = textContent(page.getTree());
+  assert.match(text, /Could not load companies/);
+  assert.match(text, /Company on page 1/);
+  assert.doesNotMatch(text, /Company on page 2/);
+  page.unmount();
+});

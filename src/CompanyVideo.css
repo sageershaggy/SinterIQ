@@ -33,3 +33,6 @@
 .video-preview {
   white-space: pre-wrap;
 }
+.intro-service .progress-steps {
+  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+}

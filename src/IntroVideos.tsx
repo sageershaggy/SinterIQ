@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Clapperboard } from 'lucide-react';
 import { api, cancelRequest, endRequest, json, safeHref, startRequest } from './api';
 import { leadLink } from './navigation';
-import { ActionWithTip, Alert, Badge, ListLoadError, Modal, PageHelp, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, ListLoadError, Modal, PageHelp, Skeleton, Spinner } from './ui';
+import { ProgressSteps } from './CheckProgress';
 import { useViewAs } from './viewAsContext';
 import './CompanyVideo.css';
 import './IntroVideos.css';
@@ -60,6 +61,33 @@ const status: Record<IntroVideo['state'], string> = {
 };
 export const inProgress = ({ state }: IntroVideo) =>
   state === 'WRITING' || state === 'QUEUED' || state === 'PLANNING' || state === 'RENDERING';
+
+const steps = [status.WRITING, 'Your approval', status.PLANNING, status.RENDERING, status.READY];
+const stepNow: Partial<Record<IntroVideo['state'], number>> = { WRITING: 0, PLANNING: 2, RENDERING: 3 };
+export interface VideoSteps {
+  id: number;
+  completed: number;
+  current?: number;
+  stopped?: number;
+}
+/** Only what the server says, or what this page saw it say before. Undefined when there is nothing to show. */
+export function videoSteps(
+  { id, state }: Pick<IntroVideo, 'id' | 'state'>,
+  seen?: VideoSteps,
+): VideoSteps | undefined {
+  const before = seen?.id === id ? seen : undefined;
+  if (state === 'FAILED') {
+    const stopped = before?.stopped ?? before?.current;
+    return before && stopped !== undefined
+      ? { id, completed: Math.min(before.completed, stopped), stopped }
+      : undefined;
+  }
+  if (state === 'WRITING') return { id, completed: 0, current: 0 };
+  if (state === 'SCRIPT' || state === 'READY') return;
+  // A repair goes back to the screens. What was done stays done.
+  const again = before?.stopped === undefined ? (before?.completed ?? 0) : 0;
+  return { id, completed: Math.max(2, again), current: stepNow[state] };
+}
 export const spokenWords = (scenes: Scene[]) =>
   scenes.reduce((count, scene) => count + (scene.voice.match(/\S+/g)?.length ?? 0), 0);
 
@@ -166,7 +194,7 @@ export function IntroVideos(props: Props) {
       ) : (
         error && <Alert>{error}</Alert>
       )}
-      {!view && !error && <Spinner text="Loading services…" />}
+      {!view && !error && <Skeleton shape="lines" text="Loading services…" rows={3} />}
       {view?.eligible && view.services.length === 0 && (
         <p className="muted">This brand has no services yet. Ask a Manager to add one in Brands.</p>
       )}
@@ -283,6 +311,11 @@ export function ServiceVideo({
     setPending(action && { action, id: video?.id, revision: video?.revision });
   }
   const disabled = readOnly || !!busy;
+  const seenSteps = useRef<VideoSteps>(undefined);
+  const progress = video && !video.other ? videoSteps(video, seenSteps.current) : undefined;
+  useEffect(() => {
+    seenSteps.current = progress;
+  });
   const root = base + '/intro-videos';
   const item = root + '/' + video?.id;
   const url =
@@ -382,6 +415,7 @@ export function ServiceVideo({
         </span>
       </div>
       {service.reason && <blockquote>“{service.reason}”</blockquote>}
+      {progress && <ProgressSteps labels={steps} {...progress} />}
       {!video && !draft && (
         <div>
           <ActionWithTip id="video.write">
