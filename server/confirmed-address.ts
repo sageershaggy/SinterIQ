@@ -4,7 +4,7 @@ import type { DB } from './database';
 import { assertAddress } from './email';
 import { addressProof, assertCanContact } from './send-gate';
 import { HttpError } from './validation';
-import { currentWebsiteEmails } from './website-emails';
+import { currentWebsiteEmails, mailableWebsiteEmails } from './website-emails';
 
 // Before any upgrade writes, retire the first version's connection-specific triggers.
 // If startup is interrupted the empty index remains conservative until the first fill.
@@ -128,6 +128,13 @@ export function addressBatch(db: DB) {
   const manual = db
     .prepare('SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=?')
     .pluck();
+  const saved = db
+    .prepare(
+      `SELECT lower(trim(email)) FROM lead_contacts WHERE project_id=@project_id AND lead_id=@id
+      UNION SELECT lower(trim(contact_email)) FROM leads WHERE project_id=@project_id AND id=@id
+      UNION SELECT lower(trim(company_email)) FROM leads WHERE project_id=@project_id AND id=@id`,
+    )
+    .pluck();
   const bounced = db.prepare('SELECT 1 FROM email_bounces WHERE recipient=?');
   const add = db.prepare(
     'INSERT OR IGNORE INTO confirmed_address_leads(project_id,lead_id) VALUES (?,?)',
@@ -138,7 +145,12 @@ export function addressBatch(db: DB) {
     const site = currentWebsiteEmails(reader, lead);
     const proof = addressProof(reader, lead, site);
     const candidates = manual.all(lead.project_id, lead.id) as string[];
-    for (const row of site) candidates.push(row.email);
+    // A site may show its web agency's address. Like the composer, use such an address only
+    // when it is also saved for this company.
+    const own = new Set(mailableWebsiteEmails(reader, lead, site));
+    const kept = new Set(own.size < site.length ? (saved.all(lead) as string[]) : []);
+    for (const row of site)
+      if (own.has(row) || kept.has(row.email.trim().toLowerCase())) candidates.push(row.email);
     return candidates.some((raw) => {
       const email = raw.trim().toLowerCase();
       // The reverse lookup in the triggers uses SQLite lower(trim(email)).

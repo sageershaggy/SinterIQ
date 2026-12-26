@@ -63,6 +63,7 @@ test('proof is project and site specific, while recipient blocks and the limit f
       (1,1,'Info@Firm.test','https://www.firm.test/contact','today'),
       (1,2,'hr@firm.test','https://firm.test','today'),
       (1,3,'info@firm.test','https://elsewhere.test','today'),
+      (1,3,'hello@agency.test','https://firm.test','today'),
       (1,4,'invalid','https://firm.test','today'),
       (2,5,'info@firm.test','https://firm.test','today');
     INSERT INTO address_confirmations VALUES
