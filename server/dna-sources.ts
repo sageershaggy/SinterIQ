@@ -1510,14 +1510,21 @@ export function matchLeadForDnaUrl(
   const targetKey = normalizeProfileKey(parsed.href);
   if (!targetKey) return null;
 
+  // SQLite narrows it down first: a project can hold 100,000 companies. The longest plain piece of
+  // the address, because an accent may be written as a letter or as %C3%A9.
+  const [host, ...segments] = targetKey.split('/');
+  const piece = segments
+    .flatMap((segment) => segment.split(/(?:%[0-9a-f]{2})+/))
+    .reduce((longest, part) => (part.length > longest.length ? part : longest), '');
   const leads = db
     .prepare(
       `SELECT id, name, website, assigned_to, notes, list_data
        FROM leads
        WHERE project_id = ?
+         AND instr(lower(website || ' ' || notes || ' ' || list_data), ?) > 0
        ORDER BY CASE WHEN archived_at IS NULL THEN 0 ELSE 1 END, id ASC`,
     )
-    .all(projectId) as Array<{
+    .all(projectId, piece || host) as Array<{
     id: number;
     name: string;
     website: string;
@@ -1548,10 +1555,10 @@ export function matchLeadForDnaUrl(
     .all(projectId) as Array<{ lead_id: number; url: string }>;
   for (const s of existingSources) {
     if (normalizeProfileKey(s.url) === targetKey) {
-      const lead = leads.find((l) => l.id === s.lead_id);
-      if (lead) {
-        return { id: lead.id, name: lead.name, website: lead.website, assigned_to: lead.assigned_to };
-      }
+      const lead = db
+        .prepare('SELECT id, name, website, assigned_to FROM leads WHERE project_id = ? AND id = ?')
+        .get(projectId, s.lead_id) as ReturnType<typeof matchLeadForDnaUrl> | undefined;
+      if (lead) return lead;
     }
   }
 

@@ -69,6 +69,9 @@ export function installDnaSchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS dna_sources_lead
       ON dna_sources(project_id, lead_id, superseded_at);
+    -- The extension asks for these across a whole project. Reading every stored page froze IMT.
+    CREATE INDEX IF NOT EXISTS dna_sources_captures
+      ON dna_sources(project_id, lead_id, url) WHERE kind='capture' AND superseded_at IS NULL;
 
     CREATE TABLE IF NOT EXISTS dna_questions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
