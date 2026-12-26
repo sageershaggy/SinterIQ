@@ -345,3 +345,19 @@ test('a visit to their website is not an offer of website design', () => {
   assert.deepEqual(check('a new design for your website'), []);
   assert.deepEqual(check('a visit to your website'), ['Offer the chosen service by name.']);
 });
+
+test('the email is judged as its reader gets it, and offers only a service the AI was given', () => {
+  const fact = { id: 'F1', question_key: 'growth', source_id: 1, quote, url: '' };
+  const check = (answer: object, offered?: string[], company = 'Pump Company') =>
+    firstEmailAnswerProblems(
+      { ...good, ...answer },
+      { facts: [fact], services: ['Website design', 'SEO'], offered, proof: '', company },
+      { words: 80, subject: 70 },
+    );
+  assert.match(check({}, ['SEO'])[0], /copied from services/);
+  const named = { html: good.html.replace('growing firms', 'firms like {{company}}') };
+  assert.deepEqual(check(named), []);
+  assert.match(check(named, undefined, 'Very '.repeat(60) + 'Long')[0], /under 80 words/);
+  const hidden = { html: '<p>Hi {{contact_first_name|second workshop Leeds}},</p><p>We do website design. Would a note help?</p>' };
+  assert.ok(check(hidden).includes('Say plainly what the chosen fact is.'));
+});

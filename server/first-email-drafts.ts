@@ -130,17 +130,19 @@ const numbers = (value: string) => value.match(/\d+(?:[.,]\d+)*/g) ?? [];
 
 export function firstEmailAnswerProblems(
   answer: Answer,
-  input: { facts: FirstEmailFact[]; services: string[]; proof: string; company: string },
+  input: { facts: FirstEmailFact[]; services: string[]; offered?: string[]; proof: string; company: string },
   limits: { words: number; subject: number },
 ): string[] {
   const fact = input.facts.find((f) => f.id === answer.fact_id);
   if (!fact) return ['fact_id must be one of the supplied facts.'];
   const problems: string[] = [];
-  const service = input.services.find((s) => s.toLowerCase() === answer.service.toLowerCase());
+  const service = (input.offered ?? input.services).find((s) => s.toLowerCase() === answer.service.toLowerCase());
   if (!service) problems.push('service must be copied from services.');
   const body = emailText(parseEmailHtml(answer.html));
   const all = answer.subject + '\n' + body;
-  const spoken = body.replace(/\{\{[^{}]*\}\}/g, 'there');
+  // Counted as the reader gets it. A placeholder's own words prove nothing about the email.
+  const spoken = body.replace(/\{\{\s*company[^{}]*\}\}/gi, () => input.company).replace(/\{\{[^{}]*\}\}/g, 'there');
+  const written = body.replace(/\{\{[^{}]*\}\}/g, ' ');
   if (!answer.subject || answer.subject.length > limits.subject)
     problems.push(`The subject must have 1 to ${limits.subject} characters.`);
   if (countWords(spoken) >= limits.words) problems.push(`The email must be under ${limits.words} words.`);
@@ -156,14 +158,14 @@ export function firstEmailAnswerProblems(
     problems.push('Use no placeholder except {{contact_first_name|there}} and {{company}}.');
   const known = new Set(numbers([fact.quote, input.proof, input.company, service ?? ''].join(' ')));
   if (numbers(all).some((n) => !known.has(n))) problems.push('Every number must come from the quote of the chosen fact.');
-  const words = stems(body);
+  const words = stems(written);
   const common = stems([input.company, service ?? '', 'your company business website that this with from have they their'].join(' '));
   const shared5 = [...stems(fact.quote)].filter((w) => !common.has(w) && words.has(w));
   if (shared5.length < 2) problems.push('Say plainly what the chosen fact is.');
   // Its name, or all the words of it in one sentence ("a new design for your website").
   const parts = [...stems(service ?? '')];
   const offered = (text: string) => parts.length > 1 && parts.every((w) => stems(text).has(w));
-  if (service && !names(body, service) && !body.split(/[.?!\n]+/).some(offered))
+  if (service && !names(written, service) && !written.split(/[.?!\n]+/).some(offered))
     problems.push('Offer the chosen service by name.');
   if (
     service &&
@@ -257,7 +259,8 @@ export function createFirstEmailWriter(options: {
       words: Math.min(firstEmailMaxWords, rules.first_email_max_words),
       subject: rules.subject_max_length,
     };
-    const proof = (getProjectMailSettings(db, project.id)?.outreach_proof || '').trim();
+    const proofNow = () => (getProjectMailSettings(db, project.id)?.outreach_proof || '').trim();
+    const proof = proofNow();
     const kitOf = (of: Lead) => readBrandVoiceKit(db, leadEffectiveBrandId(db, of));
     const kit = kitOf(lead);
     const tone = companyTone(db, lead);
@@ -282,11 +285,11 @@ export function createFirstEmailWriter(options: {
     });
     const allServices = categories.map((c) => c.name);
     const basis = (of: { project: Project; lead: Lead }) =>
-      JSON.stringify([publishedRubric(db, of.project)?.categories ?? [], kitOf(of.lead)]);
+      JSON.stringify([publishedRubric(db, of.project)?.categories ?? [], kitOf(of.lead), proofNow()]);
     const before = basis({ project, lead });
     const sameBasis = (current: { project: Project; lead: Lead }) => {
       if (basis(current) !== before)
-        throw new NoDraft('The services or the brand voice changed while the email was being written.');
+        throw new NoDraft('The services, the brand voice or the proof line changed while the email was being written.');
     };
     let problems: string[] = [];
     while (job.calls < maxCalls) {
@@ -324,7 +327,7 @@ export function createFirstEmailWriter(options: {
       if (parsed.data.fact_id === null) throw new NoDraft('Nothing in Company DNA gives a good reason to write yet.');
       const html = sanitizeEmailHtml(parsed.data.html, { projectId: project.id });
       const answer = { ...parsed.data, subject: parsed.data.subject.replace(/\s+/g, ' '), html };
-      const checkInput = { facts, services: allServices, proof, company: lead.name };
+      const checkInput = { facts, services: allServices, offered: services.map((c) => c.name), proof, company: lead.name };
       problems = firstEmailAnswerProblems({ ...answer, html: parsed.data.html }, checkInput, limits);
       if (problems.length) continue;
       const enforced = enforceVoiceKitOnEmail({

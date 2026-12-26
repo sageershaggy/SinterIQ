@@ -234,7 +234,7 @@ export function outreachAddresses(
 
 /** For exports: the address IMT itself would write to and where it came from, or why there is none. */
 export function bestEmailColumns(db: DB, lead: Lead, locked: boolean): [string, string] {
-  if (locked) return ['', 'Hidden until the company is Qualified'];
+  if (locked) return ['', 'Shown once the company is Qualified'];
   const { target, usable } = outreachAddresses(db, lead);
   if (target) return [target.email, target.source_label];
   return ['', usable.length ? 'No confirmed address, choose one yourself' : 'No usable address'];

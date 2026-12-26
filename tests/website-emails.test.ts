@@ -666,6 +666,6 @@ test('an address on the website goes before an unconfirmed one, in the export to
     assert.equal(best.get('Birch'), `dana@${host} | Found on the company’s website`);
     assert.equal(best.get('Cedar'), `sam@${host} | Typed by a person`);
     assert.equal(best.get('Dogwood'), ' | No usable address');
-    assert.equal(best.get('Elm'), ' | Hidden until the company is Qualified');
+    assert.equal(best.get('Elm'), ' | Shown once the company is Qualified');
   }
 });
