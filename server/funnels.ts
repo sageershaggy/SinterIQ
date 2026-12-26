@@ -1,6 +1,8 @@
 import { deliveryApproval, sendGate, addressReason, approvalReason } from './send-gate';
 import { humanVoice } from './human-voice';
 import { messageSignature } from './signature';
+import { projectForWork } from './lead-query';
+import { workspaceFooter } from './workspace-profile-schema';
 import { contactLimit } from '../shared/contact-rank';
 import { nextContactSlot, nextWorkingSlot, recipientZone } from '../shared/send-later';
 import { contactDeliverySlot } from './contact-mail';
@@ -61,6 +63,7 @@ import {
   inboxHealthySql,
   assertCanContact,
   outreachEventLead,
+  outreachFooterText,
   recipientKey,
   suppressRecipient,
   type createOutreach,
@@ -1611,7 +1614,7 @@ export function createFunnels(options: {
     }
     // Resolve membership before role checks so inaccessible projects always return 404.
     app.use(base, (req, _res, next) => {
-      getProject(db, positiveId(req.params.projectId), req.user);
+      projectForWork(db, positiveId(req.params.projectId), req.user);
       next();
     });
     app.post(base + '/generate', adminOnly, async (req, res) => {
@@ -2034,7 +2037,7 @@ export function createFunnels(options: {
 
     // Re-render on approval. A changed merge value, variant or recipient needs another read.
     app.post(base + '/:funnelId/enrollments/:enrollmentId/approve', async (req, res) => {
-      const p = getProject(db, positiveId(req.params.projectId), req.user);
+      const p = projectForWork(db, positiveId(req.params.projectId), req.user);
       const job = db
         .prepare('SELECT * FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND id=?')
         .get(p.id, positiveId(req.params.funnelId), positiveId(req.params.enrollmentId)) as
@@ -2052,18 +2055,28 @@ export function createFunnels(options: {
       const { built, sendTo, html, config } = await renderJob(job, clock(), verify);
       verify();
       const message = { to: sendTo, subject: built.subject, html, text: built.body };
+      const first = isFirstEmail(db, p.id, job.lead_id);
       const reason = sendGate(db, {
         ...message,
         config,
         projectId: p.id,
         leadId: job.lead_id,
-        first: isFirstEmail(db, p.id, job.lead_id),
+        first,
       });
       if (reason === addressReason && !input.approval) return void res.json({ reason, to: sendTo });
       if (reason) throw new HttpError(409, reason);
       const approval = deliveryApproval(db, message, config);
-      if (!input.approval)
-        return void res.json({ approval, to: sendTo, subject: built.subject, text: built.body });
+      if (!input.approval) {
+        // The recipient's private unsubscribe token is issued only at delivery.
+        const footer = outreachFooterText(
+          config,
+          first,
+          workspaceFooter(db, config.signature || ''),
+          config.from_email,
+          publicOrigin + '/unsubscribe/…',
+        );
+        return void res.json({ approval, to: sendTo, subject: built.subject, text: built.body + footer });
+      }
       if (approval !== input.approval) throw new HttpError(409, approvalReason);
       if (
         !db
@@ -2484,7 +2497,7 @@ export function createFunnels(options: {
         409,
         'The person who started this sequence can no longer send outreach.',
       );
-    const p = getProject(db, job.project_id, account);
+    const p = projectForWork(db, job.project_id, account);
     const f = getFunnel(p.id, job.funnel_id);
     const current = db
       .prepare('SELECT status, paused_at, paused_until FROM funnel_enrollments WHERE id=? AND project_id=?')
@@ -2591,7 +2604,7 @@ export function createFunnels(options: {
     if (step.attach_company_image) {
       const { image } = await createCompanyImage(
         db,
-        getProject(db, job.project_id, account),
+        projectForWork(db, job.project_id, account),
         lead,
         account,
       );

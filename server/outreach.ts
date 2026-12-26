@@ -387,6 +387,25 @@ export function assertOutreachAllowed(db: DB, projectId: number, leadId: number)
     throw new DeliveryHold('New check disagrees. Review before more outreach.');
 }
 
+export function outreachFooterText(
+  config: SmtpConfig,
+  shortSignature: boolean,
+  workspaceLines: string[],
+  sender: string,
+  unsubscribeUrl: string,
+) {
+  const signature = config.signatureDesign
+    ? signatureText(config.signatureDesign, shortSignature)
+    : config.signature;
+  return (
+    '\n\n' +
+    (signature ? signature + '\n' : '') +
+    workspaceLines.map((line) => line + '\n').join('') +
+    config.from_name + ' <' + sender + '>\n' +
+    (unsubscribeUrl ? 'Unsubscribe: ' + unsubscribeUrl : 'Reply with "unsubscribe" to stop further emails.')
+  );
+}
+
 export function createOutreach(
   db: DB,
   deliver: Send,
@@ -460,6 +479,7 @@ export function createOutreach(
     inReplyTo?: string;
     replyId?: number | null;
     approval?: string | null;
+    shortSignature?: boolean;
     files?: OutgoingFile[];
     nowMs?: number;
     /**
@@ -562,7 +582,7 @@ export function createOutreach(
         subject,
         approval: options.approval ?? null,
         reservedKey,
-        first: reservedKey ? shortSignature : isFirstEmail(db, options.projectId, options.leadId),
+        first: shortSignature,
       });
       const mailboxRow = db
         .prepare(
@@ -622,15 +642,14 @@ export function createOutreach(
             409,
             'This message already has a delivery attempt. Check its history.',
           );
+        // Decide once, before the reservation itself counts as a prior delivery.
+        const first = isFirstEmail(db, options.projectId, options.leadId);
+        shortSignature = first || !!options.shortSignature;
         const mailboxRow = verifyDelivery();
         // Not a bounce and not a suppression: DNS can be repaired, and the next try asks again.
         if (domain === 'none') throw new HttpError(409, noMailMessage(recipient));
-        // Determine the format before this reservation counts as a delivery.
-        const rules = isFirstEmail(db, options.projectId, options.leadId)
-          ? firstEmailRules(db, options.projectId)
-          : undefined;
+        const rules = first ? firstEmailRules(db, options.projectId) : undefined;
         plainTextOnly = rules?.first_email_plain_text ?? false;
-        shortSignature = Boolean(rules);
         workspaceLines = workspaceFooter(db, options.config.signature || '');
         if (workspaceLines.length) {
           const text = workspaceLines.join('\n');
@@ -733,18 +752,7 @@ export function createOutreach(
     const sender = assertAddress(options.config.from_email, 'Sender');
     const replyTo = assertAddress(options.config.reply_to || sender, 'Reply-to');
     const design = options.config.signatureDesign;
-    const signature = design ? signatureText(design, shortSignature) : options.config.signature;
-    const footer =
-      '\n\n' +
-      (signature ? signature + '\n' : '') +
-      workspaceLines.map((line) => line + '\n').join('') +
-      options.config.from_name +
-      ' <' +
-      sender +
-      '>\n' +
-      (unsubscribeUrl
-        ? 'Unsubscribe: ' + unsubscribeUrl
-        : 'Reply with "unsubscribe" to stop further emails.');
+    const footer = outreachFooterText(options.config, shortSignature, workspaceLines, sender, unsubscribeUrl);
     const footerHtml =
       '<p style="font:12px sans-serif;color:#59644f;padding:16px">' +
       workspaceLines.map((line) => escapeHtml(line) + '<br>').join('') +

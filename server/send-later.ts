@@ -133,6 +133,7 @@ interface ScheduledRow {
   sent_message_id: number | null;
   approval_hash: string | null;
   delivery_approval: string | null;
+  short_signature: number | null;
   ai_origin: number;
   ai_approved_at: string | null;
   ai_approved_by_id: number | null;
@@ -310,6 +311,7 @@ export function createSendLater(options: {
     followups?: string[];
     nowMs: number;
     metadataOnly?: boolean;
+    shortSignature?: number | null;
     firstSendMs?: number;
     scheduledId?: number;
   }) {
@@ -345,6 +347,10 @@ export function createSendLater(options: {
       nowMs: params.nowMs,
     });
     const config = picked.config;
+    // A sibling can send first. Keep the approved format, but render the live signature.
+    const first = isFirstEmail(db, params.project.id, params.lead.id);
+    const shortSignature = first || params.shortSignature === 1;
+    const signature = messageSignature(db, params.project.id, params.lead.id, config, shortSignature);
     const sender = config.from_name || params.actor.name;
     const context = mergeContext(db, params.lead, sender, params.recipient);
 
@@ -391,7 +397,7 @@ export function createSendLater(options: {
             context,
             fromName: config.from_name,
             fromEmail: config.from_email,
-            ...messageSignature(db, params.project.id, params.lead.id, config),
+            ...signature,
             previewText: params.previewText,
             includeFooter: false,
             images: 'cid',
@@ -462,7 +468,7 @@ export function createSendLater(options: {
               previewText: mergedPreview.merged,
               fromName: config.from_name,
               fromEmail: config.from_email,
-              ...messageSignature(db, params.project.id, params.lead.id, config),
+              ...signature,
               leadName: params.lead.name,
               includeFooter: false,
             }),
@@ -473,7 +479,7 @@ export function createSendLater(options: {
           };
         })();
 
-    if (isFirstEmail(db, params.project.id, params.lead.id)) {
+    if (first) {
       const guardError = firstEmailProblems(
         {
           subject,
@@ -518,10 +524,12 @@ export function createSendLater(options: {
       projectId: params.project.id,
       leadId: params.lead.id,
       config,
-      first: isFirstEmail(db, params.project.id, params.lead.id),
+      first: shortSignature,
     });
     return {
       approval: deliveryApproval(db, finalMessage, config),
+      shortSignature,
+      signature: signature.signature,
       previewText: mergedPreview.merged,
       to,
       subject,
@@ -711,6 +719,7 @@ export function createSendLater(options: {
         lead,
         actor: account,
         to: row.to_email,
+        shortSignature: row.short_signature,
         recipient,
         subject: row.subject,
         previewText: row.preview_text,
@@ -733,6 +742,7 @@ export function createSendLater(options: {
       const msgId = await outreach.send({
         replyId: row.reply_to_message_id,
         approval: row.delivery_approval,
+        shortSignature: prepared.shortSignature,
         deliveryKey: `scheduled:${row.id}`,
         contactId: recipient.contact_id,
         templateId: row.template_id,
@@ -875,7 +885,7 @@ export function createSendLater(options: {
   function senderDetails(prepared: ReturnType<typeof buildAndValidateMessage>) {
     const { config, mailbox_id } = prepared.picked;
     const from = config.from_name + ' <' + config.from_email + '>';
-    const footer = [config.signature, ...workspaceFooter(db, config.signature || ''), from]
+    const footer = [prepared.signature, ...workspaceFooter(db, config.signature || ''), from]
       .filter(Boolean)
       .join('\n');
     const brand = readBrandName(db, prepared.brandId);
@@ -1031,8 +1041,8 @@ export function createSendLater(options: {
               html, body, attachment_ids_json, funnel_id, followups_json,
               template_id, template_revision, reply_to_message_id, lead_revision, brand_id,
               scheduled_for, recipient_tz_label, recipient_zone, status, blocked_reason,
-              ai_origin, ai_approved_at, ai_approved_by_id, approval_hash,delivery_approval,assistant_sender_hash,created_at, updated_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?,?,?)`,
+              ai_origin, ai_approved_at, ai_approved_by_id, approval_hash,delivery_approval,short_signature,assistant_sender_hash,created_at, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?,?,?,?)`,
               )
               .run(
                 recipient.contact_id,
@@ -1061,6 +1071,7 @@ export function createSendLater(options: {
                 aiApprovedBy,
                 aiOrigin ? snapshot(message, recipient) : null,
                 prepared.approval,
+                Number(prepared.shortSignature),
                 confirmedSender ?? null,
                 stamp,
                 stamp,
@@ -1227,6 +1238,7 @@ export function createSendLater(options: {
         const { project, lead, account, recipient } = verifySender(row, cache);
         const prepared = buildAndValidateMessage({
           metadataOnly: true,
+          shortSignature: row.short_signature,
           project,
           lead,
           actor: account,
@@ -1416,6 +1428,7 @@ export function createSendLater(options: {
         lead,
         actor: account,
         to: nextTo,
+        shortSignature: existing.short_signature,
         recipient,
         subject: nextSubject,
         previewText: nextPreview,
@@ -1444,18 +1457,19 @@ export function createSendLater(options: {
       }
       if (
         (input.reviewed && input.reviewed !== prepared.approval) ||
-        (!changedContent && existing.delivery_approval !== prepared.approval)
+        (!input.reviewed && !changedContent && existing.delivery_approval !== prepared.approval)
       )
         throw new HttpError(409, approvalReason);
       const edited = db
         .prepare(
           `UPDATE scheduled_emails
-         SET revision=revision+1,delivery_approval=?,recipient_zone=?,to_email=?,contact_id=?, subject=?, preview_text=?, html=?, body=?, attachment_ids_json=?,
+         SET revision=revision+1,delivery_approval=?,short_signature=?,recipient_zone=?,to_email=?,contact_id=?, subject=?, preview_text=?, html=?, body=?, attachment_ids_json=?,
              funnel_id=?, followups_json=?, original_scheduled_for=NULL, scheduled_for=?, recipient_tz_label=?, updated_at=?
          WHERE id=? AND project_id=? AND status='SCHEDULED' AND revision=?`,
         )
         .run(
           prepared.approval,
+          Number(prepared.shortSignature),
           timeCheck.zone,
           nextTo,
           nextDoc.contact_id,

@@ -73,21 +73,30 @@ export function saveWebsiteEmails(
   if (!emails.length) return 0;
   const save = db.prepare(
     `INSERT OR IGNORE INTO lead_website_emails (project_id,lead_id,email,source_url,found_at)
-    SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM lead_website_emails WHERE lead_id=?)<${most}`,
+    VALUES (?,?,?,?,?)`,
+  );
+  const refresh = db.prepare(
+    'UPDATE lead_website_emails SET source_url=?,found_at=? WHERE project_id=? AND lead_id=? AND email=?',
   );
   return db.transaction(() => {
     // Someone may have erased the contacts, or changed the website, while the pages were read.
     if (read()?.website !== lead.website) return 0;
+    const existing = new Map(
+      extractedEmails(db, { project_id: projectId, id: leadId, website: lead.website })
+        .map((row) => [row.email, row.source_url]),
+    );
     let added = 0;
-    for (const { value, page } of emails)
-      added += save.run(
-        projectId,
-        leadId,
-        value.toLowerCase(),
-        new URL(page, lead.website).href.slice(0, 2000),
-        at,
-        leadId,
-      ).changes;
+    for (const { value, page } of emails) {
+      const email = value.toLowerCase();
+      const source = new URL(page, lead.website).href.slice(0, 2000);
+      const previous = existing.get(email);
+      if (previous !== undefined) {
+        if (siteDomain(previous) !== site) refresh.run(source, at, projectId, leadId, email);
+      } else if (existing.size < most) {
+        added += save.run(projectId, leadId, email, source, at).changes;
+      } else continue;
+      existing.set(email, source);
+    }
     return added;
   }).immediate();
 }
@@ -199,19 +208,32 @@ export function eraseWebsiteEmails(
       UNION ALL SELECT '',lower(trim(company_email)) FROM leads WHERE project_id=@projectId AND id=@leadId`,
     )
     .all({ projectId, leadId }) as Array<{ name: string; email: string }>;
+  const stillSaved = (email: string) => others.some((other) => other.email === email);
+  const belongsToDeletedPerson = (email: string) =>
+    people?.some(
+      (one) =>
+        one.email.trim().toLowerCase() === email ||
+        (!sharedMailbox(email) && emailFitsName(email, one.name)),
+    );
   const goes = (email: string) => {
     if (!people) return true;
-    if (sharedMailbox(email) || others.some((other) => other.email === email)) return false;
-    return (
-      people.some((one) => one.email.trim().toLowerCase() === email || emailFitsName(email, one.name)) ||
-      !others.some((other) => emailFitsName(email, other.name))
-    );
+    if (sharedMailbox(email) || stillSaved(email)) return false;
+    return belongsToDeletedPerson(email) || !others.some((other) => emailFitsName(email, other.name));
   };
-  // A changed or unsaved address may still have a note. Keep proof for other saved people.
-  const keep = people
-    ? [...others.map((row) => row.email).filter(Boolean), ...found.filter((email) => !goes(email))]
+  // Typed addresses can have evidence without ever appearing in the website or contact lists.
+  const evidence = people
+    ? (db
+        .prepare(
+          `SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=?
+           UNION SELECT recipient FROM email_deliveries
+           WHERE project_id=? AND lead_id=? AND resolution_note IS NOT NULL`,
+        )
+        .pluck()
+        .all(projectId, leadId, projectId, leadId) as string[])
     : [];
-  const retained = JSON.stringify(keep);
+  const retained = JSON.stringify(
+    evidence.filter((email) => stillSaved(email) || !belongsToDeletedPerson(email)),
+  );
   db.prepare(
     `DELETE FROM address_confirmations WHERE project_id=? AND lead_id=?
     AND email NOT IN (SELECT value FROM json_each(?))`,

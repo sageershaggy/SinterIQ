@@ -5,10 +5,23 @@ import { addressProof, approvalReason } from '../server/send-gate';
 import { recordGeneration } from '../server/draft-review';
 import { eraseWebsiteEmails } from '../server/website-emails';
 import { defaultSendLaterSlot } from '../shared/send-later';
+import { groupReviews } from '../shared/email';
 import { getLead, getProject } from '../server/lead-query';
 import { outreachAddresses } from '../server/outreach-address';
 import { createApp } from '../server/app';
 import type { User } from '../shared/types';
+
+test('group scheduling needs each current recipient preview approved separately', () => {
+  const people = [{ id: 1 }, { id: 2 }, { id: 3 }];
+  const previews = ['a', 'b', 'c'].map((reviewed) => ({ reviewed }));
+  const approved = { 1: 'a', 2: 'b', 3: 'c' };
+  assert.equal(groupReviews(people, previews, { 1: 'a' }), null);
+  assert.equal(groupReviews(people, previews.slice(0, 2), approved), null);
+  assert.deepEqual(groupReviews(people, previews, approved), ['a', 'b', 'c']);
+  previews[1].reviewed = 'updated';
+  assert.equal(groupReviews(people, previews, approved), null);
+  assert.deepEqual(groupReviews(people, previews, { ...approved, 2: 'updated' }), ['a', 'updated', 'c']);
+});
 
 test('the upgraded database reopens with approvals and pending mail intact', async (t) => {
   const fx = await createFixture();
@@ -290,6 +303,32 @@ test('verified replies are one per incoming message, with suppression and uncert
   assert.equal(fx.sent.length, 2);
 });
 
+test('only a verified, copied reply subject may keep a numbered tag, never a merge leftover', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db, bda } = fx;
+  const { p, id, mail, doc } = await company(fx, 'Tagged replies');
+  const incoming = db.prepare(
+    `INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,
+      from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,mailbox_id,created_at)
+     VALUES ('test','a',1,'<order@example.org>','[]',?,'Alex','outreach@example.com',?,'Details','today',?,?,?,'today')`,
+  ).run(doc.to, 'Order {{merge}}', p, id, fx.mailboxId).lastInsertRowid;
+  const reply = { to: doc.to, reply_to_message_id: Number(incoming), body: 'Thanks for the details.' };
+  const unfinished = { ...reply, subject: 'Re: Order {{merge}}' };
+  const invalid = await bda('post', mail + '/preview', unfinished).expect(200);
+  assert.ok(invalid.body.guard_problems.some((item: { severity: string }) => item.severity === 'error'));
+  await bda('post', mail, { ...unfinished, reviewed: invalid.body.reviewed }).expect(400);
+  db.prepare("UPDATE incoming_messages SET subject='Order [12345]' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(p, id, incoming);
+  const tagged = { ...reply, subject: 'Re: Order [12345]' };
+  await bda('post', mail, { ...tagged, subject: 'Re: Order [999]' }).expect(409);
+  await bda('post', mail, { ...tagged, body: 'See the order details [12345]' }).expect(409);
+  const preview = await bda('post', mail + '/preview', tagged).expect(200);
+  assert.deepEqual(preview.body.guard_problems, []);
+  await bda('post', mail, { ...tagged, reviewed: preview.body.reviewed }).expect(201);
+  assert.equal(fx.sent[0].subject, tagged.subject);
+});
+
 test('old draft recipient, batch review and a last-moment change in proof', async (t) => {
   const fx = await createFixture();
   t.after(fx.dispose);
@@ -332,6 +371,8 @@ test('send later, contact groups, assistant and sequences check live rules and e
   const slot = defaultSendLaterSlot(fx.getNow(), 'Germany');
   const expected = new Map<number, RegExp>();
   const sequences: number[] = [];
+  let sequencePreview = '';
+  db.prepare("UPDATE workspace_profile SET footer_note='Registry 456' WHERE id=1").run();
   for (const route of ['schedule', 'group', 'assistant', 'sequence']) {
     for (const rule of ['score', 'market', 'address', 'unknown', 'approval', 'footer', 'pass']) {
       const c = await company(fx, route + ' ' + rule);
@@ -360,8 +401,17 @@ test('send later, contact groups, assistant and sequences check live rules and e
           .pluck()
           .get(p, id) as number;
         const review = path + '/' + eid + '/approve';
+        const trace = rule === 'pass' ? t.mock.method(db, 'prepare') : undefined;
         const preview = await admin('post', review, {}).expect(200);
         await admin('post', review, { approval: preview.body.approval }).expect(200);
+        if (trace) {
+          const sql = trace.mock.calls.map((call) => String(call.arguments[0]));
+          trace.mock.restore();
+          assert.doesNotMatch(sql.join('\n'), /preserved_lead_count|qualified_count/i);
+          sequencePreview = preview.body.text;
+          assert.match(sequencePreview, /Could we talk about pumps\?\n\nBest\n/);
+          assert.match(sequencePreview, /Registry 456\nOutreach Team <outreach@example.com>\nUnsubscribe:/);
+        }
         db.prepare('UPDATE funnel_enrollments SET next_send_at=? WHERE project_id=? AND id=?').run(
           slot.scheduled_for,
           p,
@@ -442,13 +492,13 @@ test('send later, contact groups, assistant and sequences check live rules and e
   db.prepare("UPDATE workspace_profile SET footer_note='[name]' WHERE id=1").run();
   fx.setNow(slot.scheduled_for + 60000);
   await fx.sendLater.tick();
-  db.prepare("UPDATE workspace_profile SET footer_note='' WHERE id=1").run();
+  db.prepare("UPDATE workspace_profile SET footer_note='Registry 456' WHERE id=1").run();
   for (const id of sequences) {
     fx.setNow(fx.getNow() + 61000);
     if (expected.get(id)?.source === 'Fill in')
       db.prepare("UPDATE workspace_profile SET footer_note='[name]' WHERE id=1").run();
     await fx.funnels.tick(fx.getNow());
-    db.prepare("UPDATE workspace_profile SET footer_note='' WHERE id=1").run();
+    db.prepare("UPDATE workspace_profile SET footer_note='Registry 456' WHERE id=1").run();
   }
   for (const [id, reason] of expected) {
     const row = db
@@ -460,6 +510,8 @@ test('send later, contact groups, assistant and sequences check live rules and e
     assert.match(row.reason, reason);
   }
   assert.equal(fx.sent.length, 4);
+  const delivered = fx.sent[3];
+  assert.equal(sequencePreview, delivered.text.replace(/\/unsubscribe\/[^\s]+$/, '/unsubscribe/…'));
 });
 
 test('review binds plain and rich content, preheader, signature and workspace footer', async (t) => {
@@ -573,6 +625,31 @@ test('personalized schedules and Manager edits use the original sender review, g
   assert.equal((await bda('post', mail, doc).expect(409)).body.error, approvalReason);
 });
 
+test('Outbox accepts fresh approval after upgrade or a signature change without rewriting the body', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db, bda } = fx;
+  const { p, doc, mail } = await company(fx, 'Fresh approval');
+  const slot = defaultSendLaterSlot(fx.getNow(), 'Germany');
+  const queued = await bda('post', mail + '/schedule', { ...doc, scheduled_for: slot.iso }).expect(201);
+  const path = '/projects/' + p + '/outbox/' + queued.body.id;
+  db.prepare('UPDATE scheduled_emails SET delivery_approval=NULL WHERE project_id=? AND id=?')
+    .run(p, queued.body.id);
+  await bda('put', path, {}).expect(409);
+  const legacy = await bda('put', path, { preview_only: true }).expect(200);
+  await bda('put', path, { reviewed: legacy.body.reviewed }).expect(200);
+  db.prepare("UPDATE mailboxes SET signature='New signature' WHERE project_id=? AND id=?")
+    .run(p, fx.mailboxId);
+  await bda('put', path, { reviewed: legacy.body.reviewed }).expect(409);
+  await bda('put', path, {}).expect(409);
+  const fresh = await bda('put', path, { preview_only: true }).expect(200);
+  assert.match(fresh.body.text, /New signature/);
+  await bda('put', path, { reviewed: fresh.body.reviewed }).expect(200);
+  fx.setNow(slot.scheduled_for);
+  await fx.sendLater.tick();
+  assert.match(fx.sent[0].text, /New signature/);
+});
+
 test('site moves, exception resets and partial erasure preserve only retained address proof', async (t) => {
   const fx = await createFixture();
   t.after(fx.dispose);
@@ -632,6 +709,36 @@ test('site moves, exception resets and partial erasure preserve only retained ad
       .all(p, id),
     ['team@new.de'],
   );
+});
+
+test('partial erasure preserves unrelated typed evidence and full erasure removes it', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db } = fx;
+  const { p, id, load, base } = await company(fx, 'Typed address');
+  const person = await fx.bda('post', base + '/contacts', {
+    name: 'Jo Finch', role: 'Director', email: 'jo@customer.example',
+  }).expect(201);
+  const typed = 'procurement@customer.example';
+  const gone = 'jo.finch@customer.example';
+  for (const email of [typed, gone]) {
+    confirmAddress(db, p, id, email);
+    db.prepare(
+      `INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at,resolved_at,resolution_note)
+       VALUES(hex(randomblob(8)),?,?,?,'SENT',1,'today','Receipt')`,
+    ).run(p, id, email);
+  }
+  const note = (email: string) => db.prepare(
+    'SELECT resolution_note FROM email_deliveries WHERE project_id=? AND lead_id=? AND recipient=?',
+  ).pluck().get(p, id, email);
+  await fx.bda('delete', base + '/contacts/' + person.body.contact.id).expect(200);
+  assert.equal(addressProof(db, load())(typed), 'person');
+  assert.equal(note(typed), 'Receipt');
+  assert.equal(addressProof(db, load())(gone), null);
+  assert.equal(note(gone), null);
+  eraseWebsiteEmails(db, p, id);
+  assert.equal(addressProof(db, load())(typed), null);
+  assert.equal(note(typed), null);
 });
 
 test('Outbox list caches sender access and checks files without reading contents or project counts', async (t) => {

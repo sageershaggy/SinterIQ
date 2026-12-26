@@ -42,10 +42,10 @@ export function saveDesign(db: DB, projectId: number, id: number, design: Signat
   ).run(design ? JSON.stringify({ ...design, logo: prefix }) : null, buffer, projectId, id);
 }
 
-export function messageSignature(db: DB, project: number, lead: number, config: SmtpConfig) {
+export function messageSignature(db: DB, project: number, lead: number, config: SmtpConfig, short?: boolean) {
   const { signature, signatureDesign } = config;
   // Even when a project allows formatting, first mail cannot carry a logo attachment.
-  if (signatureDesign && isFirstEmail(db, project, lead))
+  if (signatureDesign && (short ?? isFirstEmail(db, project, lead)))
     return { signature: signatureText(signatureDesign, true), signatureDesign: null };
   return { signature, signatureDesign };
 }

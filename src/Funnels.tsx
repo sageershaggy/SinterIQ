@@ -2774,32 +2774,30 @@ function FunnelQueue({
     [tick, setTick] = useState(0);
 
   const [unconfirmed, setUnconfirmed] = useState<{ id: number; email: string }>();
-  async function approveStep(row: Enrollment) {
+  type StepPreview = { approval: string; to: string; subject: string; text: string };
+  const [review, setReview] = useState<StepPreview & { row: Enrollment; scope: string }>();
+  async function approveStep(row: Enrollment, approval?: string) {
     if (readOnly) return;
     const path =
       '/projects/' + projectId + '/funnels/' + funnel.id + '/enrollments/' + row.id + '/approve';
     setError('');
     try {
       setUnconfirmed(undefined);
-      const preview = await api<{
-        approval: string;
-        to: string;
-        subject: string;
-        text: string;
-        reason?: string;
-      }>(path, { method: 'POST', body: json({}) });
-      if (preview.reason) {
+      if (approval) {
+        setReview(undefined);
+        await api(path, { method: 'POST', body: json({ approval }) });
+        setTick((n) => n + 1);
+        return;
+      }
+      const preview = await api<StepPreview | { reason: string; to: string }>(path, {
+        method: 'POST',
+        body: json({}),
+      });
+      if ('reason' in preview) {
         setUnconfirmed({ id: row.id, email: preview.to });
         return setError(preview.reason);
       }
-      if (
-        !window.confirm(
-          'Approve this email to ' + preview.to + '?\n\n' + preview.subject + '\n\n' + preview.text,
-        )
-      )
-        return;
-      await api(path, { method: 'POST', body: json({ approval: preview.approval }) });
-      setTick((n) => n + 1);
+      setReview({ ...preview, row, scope: queueScope });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -3077,6 +3075,27 @@ function FunnelQueue({
             <span>Page {page}</span>
           </div>
         )
+      )}
+      {!readOnly && review?.scope === queueScope && (
+        <Modal title="Review sequence email" onClose={() => setReview(undefined)} wide>
+          <div className="form-stack" style={{ overflowWrap: 'anywhere' }}>
+            <p>To {review.to}</p>
+            <strong>{review.subject}</strong>
+            <p style={{ whiteSpace: 'pre-wrap' }}>{review.text}</p>
+            <div className="form-actions">
+              <button type="button" className="button secondary" onClick={() => setReview(undefined)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => void approveStep(review.row, review.approval)}
+              >
+                Approve email
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
       {pauseFor && (
         <Modal

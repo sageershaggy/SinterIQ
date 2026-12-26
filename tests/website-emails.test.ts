@@ -16,6 +16,7 @@ import { saveSiteDetails, siteDetails } from '../server/website-details';
 import { emailRecipient } from '../server/email-recipient';
 import { outreachAddresses } from '../server/outreach-address';
 import {
+  currentWebsiteEmails,
   saveStoredWebsiteEmails,
   saveWebsiteEmails,
   websiteEmails,
@@ -111,6 +112,22 @@ test('every published address is saved once, whatever way the page writes it, an
     f.save(big, Array.from({ length: 260 }, (_, n) => `<p>desk${n}@${host}</p>`).join('')),
     200,
   );
+});
+
+test('rediscovery on a new site refreshes proof even at the address limit', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  const email = 'desk0@' + host;
+  assert.equal(f.save(id, Array.from({ length: 200 }, (_, n) => `<p>desk${n}@${host}</p>`).join('')), 200);
+  const url = 'https://kestrel-elsewhere.co.uk/team';
+  f.db.prepare('UPDATE leads SET website=? WHERE project_id=1 AND id=?').run(url, id);
+  assert.deepEqual(currentWebsiteEmails(f.db, f.lead(id)), []);
+  assert.equal(saveWebsiteEmails(f.db, 1, id, [{ url, html: email }], at), 0);
+  assert.deepEqual(currentWebsiteEmails(f.db, f.lead(id)), [{ email, source_url: url }]);
+  assert.equal(f.db.prepare(
+    'SELECT found_at FROM lead_website_emails WHERE project_id=1 AND lead_id=? AND email=?',
+  ).pluck().get(id, email), at);
+  assert.equal(f.list(id).length, 200);
 });
 
 test('the pages IMT already keeps are read as well', async (t) => {

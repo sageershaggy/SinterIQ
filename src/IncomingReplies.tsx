@@ -5,7 +5,7 @@ import { useViewAs } from './ViewAs';
 import { VoiceWarnings } from './VoiceWarnings';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Reply, RefreshCw, Send, Sparkles } from 'lucide-react';
-import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
+import { replySubject, type IncomingMessage, type ReplyCategory } from '../shared/mailbox';
 import { api, json } from './api';
 import { ActionWithTip, Alert, Badge, EmptyState, FormField, ListLoadError, Spinner } from './ui';
 import './EmailTab.css';
@@ -78,7 +78,7 @@ export function ReplyForm({
 
   const reply = {
     to: message.from_email,
-    subject: ('Re: ' + (message.subject || 'Your message').replace(/^re:\s*/i, '')).slice(0, 200),
+    subject: replySubject(message.subject),
     body,
     reply_to_message_id: message.id,
   };

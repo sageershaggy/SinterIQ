@@ -1,5 +1,16 @@
 import type { FitBand, FunnelStepChannel } from './funnels';
 
+/** Only submit a group when every recipient approved in the preview still matches. */
+export function groupReviews(
+  people: { id: number }[],
+  previews: { reviewed?: string }[],
+  approved: Record<number, string>,
+) {
+  if (previews.length !== people.length) return null;
+  const reviews = people.map(({ id }) => approved[id]);
+  return reviews.every((hash, i) => hash && hash === previews[i].reviewed) ? reviews : null;
+}
+
 /** An uploaded attachment or inline image. The bytes stay on the server. */
 export interface EmailFile {
   id: number;

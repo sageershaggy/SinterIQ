@@ -28,7 +28,7 @@ import { stepChannelLabels, stepTitle, suggestCampaign } from '../shared/funnels
 import { scheduleNextSend } from '../shared/schedule';
 import type { EmailTemplate, Lead } from '../shared/types';
 import type { LeadContact } from '../shared/research';
-import { bounceToShow, composerMessage, startingMessage } from '../shared/email';
+import { bounceToShow, composerMessage, groupReviews, startingMessage } from '../shared/email';
 import type { Brand } from '../shared/brands';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import {
@@ -51,7 +51,7 @@ import type {
   EmailFile,
   NextAddress,
 } from '../shared/email';
-import { api, json, label } from './api';
+import { api, ApiError, json, label } from './api';
 import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { RichEmailEditor } from './RichEmailEditor';
@@ -398,6 +398,11 @@ export function EmailComposer({
   const [previewError, setPreviewError] = useState('');
   const previews = previewResult ? [previewResult, ...(previewResult.other_previews ?? [])] : [];
   const shown = previews[previewIndex];
+  const [loadedPreview, setLoadedPreview] = useState<PersonPreview>();
+  const [approved, setApproved] = useState<Record<number, string>>({});
+  const group = people.length > 1;
+  const reviewed = group ? groupReviews(people, previews, approved) : shown?.reviewed && [shown.reviewed];
+  const approvedShown = group && !!shown?.reviewed && approved[previewPerson.id] === shown.reviewed;
   const preview = shown?.html ?? '';
   const seenRecipient = previewResult?.recipient_details;
   const warnings = shown?.warnings ?? [];
@@ -496,6 +501,7 @@ export function EmailComposer({
     let cancelled = false;
     setStage('loading');
     setPeople([]);
+    setApproved({});
     setTickAll(false);
     Promise.all([
       api<{
@@ -697,7 +703,16 @@ export function EmailComposer({
     const timer = setTimeout(() => {
       api<PreviewResponse>(base + '/email/preview', { method: 'POST', body: previewRequest })
         .then((result) => {
-          if (!cancelled) setPreviewResult(result);
+          if (cancelled) return;
+          setPreviewResult(result);
+          const current = [result, ...(result.other_previews ?? [])];
+          setApproved((prior) => {
+            const retained: Record<number, string> = {};
+            people.forEach(({ id }, i) => {
+              if (prior[id] && prior[id] === current[i]?.reviewed) retained[id] = prior[id];
+            });
+            return retained;
+          });
         })
         .catch((e) => {
           if (!cancelled) setPreviewError((e as Error).message);
@@ -819,7 +834,7 @@ export function EmailComposer({
   }
   const scheduleRequest = useRef<string | null>(null);
   async function scheduleSend(next = false) {
-    if (scheduling || readOnly || preserveDraft || !offer) return;
+    if (scheduling || readOnly || preserveDraft || !offer || laterLock || !reviewed) return;
     setScheduling(true);
     setSendError('');
     try {
@@ -836,7 +851,7 @@ export function EmailComposer({
         method: 'POST',
         body: json({
           ...outgoingMessage,
-          reviewed: previews.map((p) => p.reviewed),
+          reviewed,
           request_id: (scheduleRequest.current ??= crypto.randomUUID()),
           draft_revision: revision.current || undefined,
           scheduled_for: next ? 'next' : new Date(utcMs).toISOString(),
@@ -854,6 +869,8 @@ export function EmailComposer({
       setLeadScheduled((items) => [created, ...items]);
       onSent();
     } catch (e) {
+      // A contact or signature may have changed since the last preview.
+      if (group && e instanceof ApiError && e.status === 409) setPreviewRound((n) => n + 1);
       setSendError((e as Error).message);
     } finally {
       setScheduling(false);
@@ -1532,6 +1549,9 @@ export function EmailComposer({
   const sendOnlyLock: SendLock | null = sending ? { reason: 'Sending email…' } : null;
   const laterOnlyLock: SendLock | null =
     (scheduling ? { reason: 'Scheduling email…' } : null) ||
+    (group && !reviewed
+      ? { reason: 'Preview and approve the current email for each recipient before queuing.' }
+      : null) ||
     (aiUnapproved
       ? {
           reason:
@@ -2147,20 +2167,28 @@ export function EmailComposer({
               </button>
             </div>
           </div>
-          {people.length > 1 && (
-            <label>
-              Preview for
-              <select
-                value={previewPerson.id}
-                onChange={(e) => setPreviewId(Number(e.target.value))}
+          {group && (
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={!previewIndex}
+                onClick={() => setPreviewId(people[previewIndex - 1].id)}
               >
-                {people.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.email}
-                  </option>
-                ))}
-              </select>
-            </label>
+                Previous
+              </button>
+              <span aria-live="polite">
+                {previewIndex + 1} of {people.length} · {previewPerson.email}
+              </span>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={previewIndex === people.length - 1}
+                onClick={() => setPreviewId(people[previewIndex + 1].id)}
+              >
+                Next
+              </button>
+            </div>
           )}
           {missing.length > 0 && (
             <Alert>
@@ -2226,8 +2254,28 @@ export function EmailComposer({
           )}
           <div className={'preview-frame ' + device}>
             {/* Sandboxed with no allow-scripts: the preview renders, it never executes. */}
-            <iframe title="Email preview" sandbox="" srcDoc={preview} />
+            <iframe
+              key={group ? shown?.reviewed : undefined}
+              title="Email preview"
+              sandbox=""
+              srcDoc={preview}
+              onLoad={() => setLoadedPreview(shown)}
+            />
           </div>
+          {group && !readOnly && (
+            <button
+              type="button"
+              className="button secondary"
+              disabled={!!sharedLock || loadedPreview !== shown || approvedShown}
+              onClick={() => {
+                const hash = shown?.reviewed;
+                if (hash && loadedPreview === shown)
+                  setApproved((prior) => ({ ...prior, [previewPerson.id]: hash }));
+              }}
+            >
+              {approvedShown ? 'Approved' : 'Approve email'} for {previewPerson.email}
+            </button>
+          )}
         </div>
       </div>
       {campaign && (
@@ -2594,7 +2642,7 @@ export function EmailComposer({
                 <button
                   type="submit"
                   className="button primary"
-                  disabled={scheduling || !scheduleDate || !scheduleTime}
+                  disabled={!!laterLock || !scheduleDate || !scheduleTime}
                 >
                   {scheduling ? 'Scheduling…' : 'Schedule email'}
                 </button>

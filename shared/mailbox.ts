@@ -1,5 +1,8 @@
 import type { MailboxWarmup } from './sending-policy';
 
+export const replySubject = (subject: string) =>
+  ('Re: ' + (subject || 'Your message').replace(/^re:\s*/i, '')).slice(0, 200);
+
 export interface IncomingSettings {
   /** A mailbox belongs to one project and one brand. */
   project_id: number;

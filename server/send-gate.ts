@@ -12,6 +12,7 @@ import { HttpError } from './validation';
 import { currentWebsiteEmails } from './website-emails';
 import { workspaceFooter } from './workspace-profile-schema';
 import { signatureText } from '../shared/signature';
+import { replySubject } from '../shared/mailbox';
 import { authorText, placeholderProblems } from '../shared/first-email-guards';
 import { safeLink, parseEmailHtml } from '../shared/email-html';
 import type { Lead, User } from '../shared/types';
@@ -94,15 +95,17 @@ export function sendGate(db: DB, input: GateInput): string {
       .get(projectId, leadId)
   )
     return 'A Manager must resolve the uncertain delivery on the company page before sending.';
+  let copiedSubject = false;
   if (replyId) {
-    if (
-      !db
-        .prepare(
-          'SELECT 1 FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=? AND lower(trim(from_email))=?',
-        )
-        .get(projectId, leadId, replyId, recipient)
-    )
-      return 'Send this reply to the original sender.';
+    const incoming = db
+      .prepare(
+        'SELECT subject FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=? AND lower(trim(from_email))=?',
+      )
+      .get(projectId, leadId, replyId, recipient) as { subject: string } | undefined;
+    if (!incoming) return 'Send this reply to the original sender.';
+    copiedSubject =
+      subject === replySubject(incoming.subject).replace(/[\r\n]+/g, ' ').trim() &&
+      !/\{\{|\}\}|\[\[|\]\]/.test(subject);
     if (
       db
         .prepare(
@@ -163,7 +166,8 @@ export function sendGate(db: DB, input: GateInput): string {
       previewText: input.previewText,
     })[0] ?? placeholderProblems({ subject: '', text: footer, html: null })[0];
   if (problem) return problem.message;
-  const prose = [subject, input.previewText, authored, footer]
+  // Keep the placeholder checks above. The extra bracket rule is for authored prose.
+  const prose = [copiedSubject ? '' : subject, input.previewText, authored, footer]
     .join('\n')
     .replace(
       /\[(https?:\/\/[^\s<>{}]+)\]|<((?:https?:\/\/|mailto:)[^\s<>{}]+)>|https?:\/\/[^\s<>{}]+/gi,

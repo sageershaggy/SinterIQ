@@ -1,8 +1,13 @@
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { defaultSendLaterSlot, validateSendLaterTime } from '../shared/send-later';
 import { createFixture, previewMessage } from './send-gate-fixture';
+import { mergeContext } from '../server/email-blocks';
+import { renderHtmlEmail } from '../server/email-html';
+import { embedSignatureLogo } from '../server/signature';
+import { blankSignature } from '../shared/signature';
+import { defaultSendLaterSlot, validateSendLaterTime } from '../shared/send-later';
+
 test('defaultSendLaterSlot picks next working day 09:00 in recipient timezone and skips weekends', () => {
   // Friday 2026-12-18 11:00 UTC; Germany is UTC+1 -> next working day is Monday 2026-12-21 09:00 UTC+1 = 08:00 UTC.
   const friUtc = Date.parse('2026-12-18T11:00:00.000Z');
@@ -1153,6 +1158,61 @@ test('individual sends to different saved people respect the same company gap', 
   assert.deepEqual(fx.sent.map((mail) => mail.to), [doc.to, lead.contact_email]);
 });
 
+test('scheduled contacts keep their approved short signature and reject a changed signature', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const project = '/projects/' + fx.proj.id;
+  const mailbox = project + '/mailboxes/' + fx.mailboxId;
+  const design = { ...blankSignature, name: 'Alex', website: 'https://pumps.example' };
+  const revision = (await fx.admin('get', project + '/mailboxes')).body.items[0].revision;
+  const saved = await fx.admin('put', mailbox, { revision, signature_design: design }).expect(200);
+  const { email, path, doc } = await pickedRecipient(fx, 'Group Pumps', 'nadia@pumps.example');
+  const contacts = [{ id: doc.contact_id, email: doc.to }];
+  for (const name of ['Ben', 'Carl']) {
+    const address = name.toLowerCase() + '@pumps.example';
+    const person = await fx.bda('post', path + '/contacts', {
+      name, role: 'Director', email: address,
+    }).expect(201);
+    await fx.bda('post', path + '/send-gate', {
+      action: 'address', email: address, note: 'Confirmed by phone.',
+    }).expect(200);
+    contacts.push({ id: person.body.contact.id, email: address });
+  }
+  const group = { ...doc, contact_id: undefined, contacts };
+  const reviewed = await previewMessage(fx.bda, email, group);
+  await fx.bda('post', email + '/schedule', {
+    ...group, reviewed: reviewed.slice(0, 1), scheduled_for: 'next',
+  }).expect(409);
+  const queued = await fx.bda('post', email + '/schedule', {
+    ...group, reviewed, scheduled_for: 'next',
+  }).expect(201);
+  const first = queued.body.scheduled_for;
+  fx.setNow(first);
+  await fx.sendLater.tick();
+  const outbox = project + '/outbox';
+  const pending = (await fx.bda('get', outbox).expect(200)).body.items;
+  assert.equal(pending.length, 2);
+  assert.ok(!pending[0].blocked_reason, pending[0].blocked_reason);
+  const edit = await fx.bda('put', outbox + '/' + pending[0].id, { preview_only: true }).expect(200);
+  assert.match(edit.body.text, /Alex/);
+  assert.doesNotMatch(edit.body.text, /https:\/\/pumps\.example/);
+  fx.setNow(first + 7200000);
+  await fx.sendLater.tick();
+  assert.deepEqual(fx.sent.map((message) => message.to), [doc.to, contacts[1].email]);
+  for (const message of fx.sent) {
+    assert.match(message.text, /Alex/);
+    assert.doesNotMatch(message.text + message.html, /https:\/\/pumps\.example/);
+  }
+  await fx.admin('put', mailbox, {
+    revision: saved.body.revision, signature_design: { ...design, name: 'Morgan' },
+  }).expect(200);
+  fx.setNow(first + 14400000);
+  await fx.sendLater.tick();
+  assert.equal(fx.sent.length, 2);
+  const blocked = await fx.bda('get', outbox + '?status=BLOCKED').expect(200);
+  assert.match(blocked.body.items[0].blocked_reason, /approve/);
+});
+
 test('signature designer restricts editing and embeds validated logos only in follow-ups', async (t) => {
   const fx = await createFixture();
   t.after(() => fx.dispose());
@@ -1166,7 +1226,7 @@ test('signature designer restricts editing and embeds validated logos only in fo
     phone: '+49 123',
     website: 'https://pumps.example',
     links: [{ label: 'Book <now>', url: 'https://pumps.example/meet' }],
-    layout: 'side',
+    layout: 'side' as const,
     logo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P4////fwAJ+wP9tE6ukQAAAABJRU5ErkJggg==',
   };
   const input = { revision, signature_design: design, from_name: 'Pump Team' };
@@ -1220,12 +1280,34 @@ test('signature designer restricts editing and embeds validated logos only in fo
     subject: 'Quick question',
     html: '<p>May we arrange a short call?</p>',
   };
-  // Escaping markup is still required in previews, but bracketed signatures cannot leave.
-  const refused=await fx.bda('post',mail,msg).expect(409);
-  assert.match(refused.body.error,/bracket|Fill in/);
-  const clean=await fx.admin('put',path,{...input,revision:saved.body.revision,signature_design:{
-    ...design,name:'Alex',links:[{...design.links[0],label:'Book now'}],
-  }}).expect(200);
+  const hostile = await fx.bda('post', mail + '/preview', msg).expect(200);
+  assert.match(hostile.body.html, /A &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.doesNotMatch(hostile.body.html, /<script>/);
+  // Exercise the full delivery renderer directly. The gate refuses this signature.
+  const rendered = renderHtmlEmail(msg.html, {
+    projectId: fx.proj.id,
+    context: mergeContext(fx.db, lead, input.from_name),
+    fromName: input.from_name,
+    fromEmail: 'outreach@example.com',
+    signature: saved.body.signature,
+    signatureDesign: design,
+    previewText: '',
+    includeFooter: false,
+    images: 'cid',
+    loadImages: () => new Map(),
+  });
+  const outgoing = embedSignatureLogo(rendered.html, design);
+  assert.match(outgoing.html, /A &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(outgoing.html, /Book &lt;now&gt;/);
+  assert.match(outgoing.html, /cid:signature-logo@innovista/);
+  assert.doesNotMatch(outgoing.html, /<script>|data:image/);
+  const refused = await fx.bda('post', mail, msg).expect(409);
+  assert.match(refused.body.error, /bracket|Fill in/);
+  const clean = await fx.admin('put', path, {
+    ...input,
+    revision: saved.body.revision,
+    signature_design: { ...design, name: 'Alex', links: [{ ...design.links[0], label: 'Book now' }] },
+  }).expect(200);
   const first = await fx.bda('post', mail, msg);
   assert.equal(first.status, 201, first.text);
   assert.match(fx.sent[0].text, /Director\nPumps & Co/);

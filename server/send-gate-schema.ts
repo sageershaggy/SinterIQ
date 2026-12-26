@@ -14,7 +14,7 @@ export function installSendGateSchema(db: DB) {
       'resolved_by INTEGER',
       'resolution_note TEXT',
     ],
-    scheduled_emails: ['delivery_approval TEXT'],
+    scheduled_emails: ['delivery_approval TEXT', 'short_signature INTEGER'],
     funnel_enrollments: [
       'delivery_approval TEXT',
       'approved_step INTEGER',
