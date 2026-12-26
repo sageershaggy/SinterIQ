@@ -568,7 +568,7 @@ test('Point 3 & 4 UI: EmailComposer shows "Cannot send yet: <reason>" notice wit
     if (url.endsWith('/email/preview'))
       return {
         status: 200,
-        body: {
+        body: { reviewed: 'current',
           html: '<p>Hello Clara, your role is Director.</p>',
           subject: saved.subject,
           preview_line: '',
@@ -676,7 +676,7 @@ test('Point 3 & 4 UI: EmailComposer shows "Cannot send yet: <reason>" notice wit
     if (url.endsWith('/email/preview'))
       return {
         status: 200,
-        body: {
+        body: { reviewed: 'current',
           html: '<p>Hello Clara, quick question about Munich in Germany and Valves.</p>',
           subject: singleSaved.subject,
           preview_line: '',
@@ -793,7 +793,7 @@ test('Point 5 UI: EmailComposer names the fields requiring rewrite, and after Ig
     if (url.endsWith('/email/preview'))
       return {
         status: 200,
-        body: {
+        body: { reviewed: 'current',
           html: '<p>Preview</p>',
           subject: 'Note for Kestrel Valve Works',
           preview_line: '',

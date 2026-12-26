@@ -802,7 +802,7 @@ test('composer explains disabled sends, fills To from unlocked contacts and dist
       { id: 2, name: 'No address', email: '' },
       { id: 3, name: 'Hidden', email: 'hidden@example.com', locked: true },
     ] };
-    if (url.endsWith('/email/preview')) return { status: 200, body: { html: saved.html } };
+    if (url.endsWith('/email/preview')) return { status: 200, body: { html: saved.html, reviewed: 'current' } };
     if (method === 'PUT') return { status: 200, body: { revision: 2, ai_unapproved: true } };
     if (url.endsWith('/email/draft')) return { status: 200, body: {
       saved: { revision: 1, document: saved }, files: [], campaigns: [], ai_unapproved: true,
@@ -887,7 +887,7 @@ test('choosing another address after a bounce fills in To and sends nothing', as
     if (url.endsWith('/contacts')) return { status: 200, body: [
       { id: 7, name: 'Buyer', email: 'buyer@pumps.example' },
     ] };
-    if (url.endsWith('/email/preview')) return { status: 200, body: { html: saved.html } };
+    if (url.endsWith('/email/preview')) return { status: 200, body: { html: saved.html, reviewed: 'current' } };
     if (method === 'PUT') return { status: 200, body: { revision: 2 } };
     if (url.endsWith('/email/draft')) return { status: 200, body: {
       saved: { revision: 1, document: saved }, files: [], campaigns: [],

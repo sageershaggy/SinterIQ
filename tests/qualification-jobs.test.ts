@@ -1784,6 +1784,7 @@ test('only a Manager can mark required criteria and publishing freezes those rul
   f.db.prepare("INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause,reason) VALUES(?,?,'NEW','QUALIFIED','Test',?,'person','')")
     .run(p.id, old.id, new Date().toISOString());
   f.db.exec(`DELETE FROM meta WHERE key='outreach_holds_v1';
+    DROP INDEX daily_share_candidates;
     ALTER TABLE leads DROP COLUMN outreach_hold;
     ALTER TABLE qualification_jobs DROP COLUMN provider_reset_at`);
   await f.restart();

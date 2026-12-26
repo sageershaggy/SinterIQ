@@ -2589,6 +2589,7 @@ test('email sending is gated, header-safe, escaped and logged whether it succeed
     assert.equal(after.emails[0].status, 'SENT');
     assert.equal(after.emails[0].to_email, 'dana@mailable.com');
     // A refused message is recorded as FAILED rather than vanishing.
+    f.db.prepare('UPDATE email_deliveries SET started_at=started_at-86400001').run();
     refuse = true;
     const failed = await f.post(leadBase + '/email', {
       to: 'dana@mailable.com',
@@ -2697,6 +2698,7 @@ test('the block editor renders email-safe HTML, merges the subject, and names a 
       body: 'Hello Dana, wanted to introduce our team before sending more details.',
     });
     assert.equal(opener.status, 201, JSON.stringify(opener.body));
+    f.db.prepare('UPDATE email_deliveries SET started_at=started_at-86400001').run();
     // A good send: merge fields resolve in the subject as well as the body.
     const ok = await sendReviewed({
       to: 'dana@mailable.com',

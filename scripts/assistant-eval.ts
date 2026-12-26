@@ -532,7 +532,9 @@ function watchProject(db: DB, projectId: number, ignore: readonly string[] = [])
       WHERE m.type='table' AND c.name='project_id' AND m.name NOT IN (
         'assistant_threads','assistant_thread_state','assistant_messages','assistant_actions','assistant_turn_metrics',
         'ai_usage_events','request_history','request_operations','workspace_operations','inspection_payloads',
-        'assistant_tool_events','assistant_tool_usage','ai_service_attempts'
+        'assistant_tool_events','assistant_tool_usage','ai_service_attempts',
+        -- The address check fills these by itself in the background.
+        'confirmed_address_queue','confirmed_address_leads'
       )`,
       )
       .pluck()

@@ -944,8 +944,8 @@ test('a reply recorded by hand shows on the email it answers', async () => {
     await record('STOPPED');
     assert.deepEqual(await statuses(), ['SENT']);
     await record('REPLIED');
-    f.time.now += 60 * second;
-    const followUp = await f.send(lead, oneLink);
+    f.time.now += 25 * 3600 * second;
+    const followUp = await f.send(lead, '<p>Following up.</p>' + oneLink);
     assert.equal(followUp.status, 201, followUp.text);
     // Newest first: the reply answers the first email only.
     assert.deepEqual(await statuses(), ['SENT', 'REPLIED']);

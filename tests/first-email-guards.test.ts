@@ -525,7 +525,8 @@ test('4. composer refuses a 100-word first email with no DB rows, and sends the 
     assert.equal(first.status, 201, first.text);
     assert.equal(f.messages.length, 1);
 
-    // Now the same 100-word email sends as a second email
+    // A day later the same 100-word email sends as a second email
+    f.db.prepare('UPDATE email_deliveries SET started_at=started_at-86400001').run();
     const second = await f.req('post', url, {
       to: lead.contact_email,
       subject: 'Follow-up note',

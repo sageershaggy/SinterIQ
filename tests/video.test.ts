@@ -241,6 +241,9 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   const lowScore = await sales('post', base + '/email', salesReply).expect(409);
   assert.match(lowScore.body.error, /score/);
   db.prepare('UPDATE leads SET score=85 WHERE project_id=? AND id=?').run(project, id);
+  // The introduction went out just now; the video has to wait a day.
+  assert.match((await sales('post', base + '/email', salesReply).expect(409)).body.error, /24 hours/);
+  db.prepare('UPDATE email_deliveries SET started_at=started_at-86400001').run();
   const accepted = await sales('post', base + '/email', salesReply);
   assert.equal(accepted.status, 201, accepted.text);
   assert.equal(await usage(), 1);
@@ -325,6 +328,7 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
     (project_id,lead_id,from_status,to_status,created_by,created_at,cause,reason)
     VALUES (?,?,'AUDIT_SENT','REPLIED','Manager',?,'person','Second review')`).run(project, id, stamp);
   const liveAudit = async () => (await admin('get', base + '/audit').expect(200)).body.audit;
+  db.prepare('UPDATE email_deliveries SET started_at=started_at-86400001').run();
   delivery = 'unknown';
   await admin('post', base + '/email', next).expect(502);
   assert.equal(await usage(), 1);
