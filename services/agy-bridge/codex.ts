@@ -58,7 +58,7 @@ export class CodexFailure extends Error {
 export function parseCodexOutput(stdout: string, requireSchema: boolean) {
   let text: unknown;
   let usage;
-  let failure: CodexFailure | undefined;
+  let failure: CodexFailure | undefined, failed = false;
   for (const line of stdout.split('\n')) {
     if (!line.trim()) continue;
     if (usage) throw Error('Unexpected event after Codex completion');
@@ -69,6 +69,7 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
       // So this counts only when no answer follows. The most specific reason is kept.
       const next = new CodexFailure(typeof message === 'string' ? message : '');
       if (!failure || next.code !== 'agy_failed') failure = next;
+      failed ||= event.type === 'turn.failed';
     }
     if (event.type === 'item.completed' && event.item?.type === 'agent_message')
       text = event.item.text;
@@ -79,7 +80,7 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
         throw Error('Missing Codex usage');
     }
   }
-  if (!usage && failure) throw failure;
+  if (failure && (failed || !usage)) throw failure;
   if (!usage) throw Error('Missing Codex completion');
   if (typeof text !== 'string' || !text.trim()) throw Error('Missing Codex answer');
   const counts = {

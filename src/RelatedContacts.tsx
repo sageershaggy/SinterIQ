@@ -113,6 +113,9 @@ export function RelatedContacts({
             onSubmit={async (e) => {
               e.preventDefault();
               const values = Object.fromEntries(new FormData(e.currentTarget));
+              // Left as they were: somebody else may have changed them meanwhile.
+              for (const field of ['email', 'phone'] as const)
+                if (selected && values[field] === selected[field]) delete values[field];
               setError('');
               setBusy(true);
               try {

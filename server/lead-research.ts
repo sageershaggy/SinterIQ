@@ -856,7 +856,8 @@ export function createLeadResearch(deps: {
       const locked = !stageOpen(currentStage(db, project.id, lead.id)) && !sees;
       const rawCitations = citations(project.id, lead);
       const visibleCitations = locked
-        ? rawCitations.filter((item) => !isPrivateContactField(item.field))
+        ? // The sentence that names a person often holds their address too.
+          rawCitations.filter((item) => !item.field.startsWith('contact_') && !isPrivateContactField(item.field))
         : rawCitations;
       const profile: ResearchProfile = {
         citations: visibleCitations,

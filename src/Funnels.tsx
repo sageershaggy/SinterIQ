@@ -99,7 +99,7 @@ import { RichEmailEditor } from './RichEmailEditor';
 import { FirstEmailChecklist } from './FirstEmailChecklist';
 import { attachmentAccept, formatSize, uploadEmailFile } from './emailFiles';
 import { ActionWithTip, Alert, Badge, Empty, ListLoadError, Modal, PageHeader, PageHelp, Spinner, Tabs } from './ui';
-import { GateLock, isGateMessage, lockMessageFor } from './GateLock';
+import { GateLock, isGateMessage, isLeadLocked, lockMessageFor } from './GateLock';
 import { TemplateLibrary } from './TemplateLibrary';
 import { OutboxPanel } from './OutboxPanel';
 import { EmailReports } from './EmailReports';
@@ -2594,7 +2594,7 @@ export function EnrollmentPicker({
                         checked={chosen.includes(lead.id)}
                         disabled={
                           lead.stale ||
-                          lead.contact_locked ||
+                          isLeadLocked(lead) ||
                           (chosen.length >= 100 && !chosen.includes(lead.id))
                         }
                         onChange={(e) => {
@@ -2610,7 +2610,7 @@ export function EnrollmentPicker({
                       <span>
                         <strong>{lead.name}</strong>
                         <small>
-                          {lead.contact_locked
+                          {isLeadLocked(lead)
                             ? lockMessageFor(lead)
                             : lead.stale
                               ? 'Needs requalification'

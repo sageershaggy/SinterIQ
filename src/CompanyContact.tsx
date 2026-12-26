@@ -142,6 +142,7 @@ export function CompanyContactInputs({ lead }: { lead?: Lead }) {
 /** What an edit form opened with, so a blank nobody touched keeps what the website filled meanwhile. */
 export const shownDetails = (lead: Lead) => ({
   contacts_visible: !lead.contact_locked,
+  ...(lead.contact_locked ? {} : { contact_email: lead.contact_email, contact_phone: lead.contact_phone }),
   ...Object.fromEntries(
     companyContactFields.map((field) => [
       field,

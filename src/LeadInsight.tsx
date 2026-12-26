@@ -812,6 +812,10 @@ export function LeadHeader({
   );
 }
 
+/** Opens the email or phone app, once the company may be contacted. Until then it is only text. */
+const ContactLink = ({ href, children }: { href?: string; children: ReactNode }) =>
+  href ? <a href={href}>{children}</a> : <span>{children}</span>;
+
 /**
  * The people the company's own website names. Each can be erased, and each shows the sentence
  * it came from; the roles the training asks for come first.
@@ -848,6 +852,7 @@ export function ContactsCard({
           .map((category) => roleCategoryLabels[category].toLowerCase()),
       ]
     : [];
+  const emailLocked = isLeadLocked(lead);
   return (
     <section className="company-card contacts-card" aria-labelledby="lead-contacts-title">
       <div className="section-title">
@@ -883,17 +888,17 @@ export function ContactsCard({
             ) : (
               <>
                 {lead.contact_email && (
-                  <a href={'mailto:' + lead.contact_email}>
+                  <ContactLink href={emailLocked ? undefined : 'mailto:' + lead.contact_email}>
                     <Mail size={13} />
                     {lead.contact_email}
-                  </a>
+                  </ContactLink>
                 )}
                 {lead.contact_email && <ContactSource history={profile?.history} field="contact_email" />}
                 {lead.contact_phone && (
-                  <a href={'tel:' + lead.contact_phone.replace(/[^\d+]/g, '')}>
+                  <ContactLink href={emailLocked ? undefined : 'tel:' + lead.contact_phone.replace(/[^\d+]/g, '')}>
                     <Phone size={13} />
                     {lead.contact_phone}
-                  </a>
+                  </ContactLink>
                 )}
               </>
             )}
@@ -926,16 +931,16 @@ export function ContactsCard({
                 ) : (
                   <>
                     {contact.email && (
-                      <a href={'mailto:' + contact.email}>
+                      <ContactLink href={emailLocked ? undefined : 'mailto:' + contact.email}>
                         <Mail size={13} />
                         {contact.email}
-                      </a>
+                      </ContactLink>
                     )}
                     {contact.phone && (
-                      <a href={'tel:' + contact.phone.replace(/[^\d+]/g, '')}>
+                      <ContactLink href={emailLocked ? undefined : 'tel:' + contact.phone.replace(/[^\d+]/g, '')}>
                         <Phone size={13} />
                         {contact.phone}
-                      </a>
+                      </ContactLink>
                     )}
                   </>
                 )}

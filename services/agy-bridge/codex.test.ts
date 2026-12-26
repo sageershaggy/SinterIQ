@@ -249,6 +249,7 @@ test('Codex rejects bad output and maps only recognized errors', async (t) => {
       parseCodexOutput(JSON.stringify({ type: 'error', message }) + '\n' + success('done'), false).text,
       'done',
     );
+    assert.throws(() => parseCodexOutput(JSON.stringify({ type: 'turn.failed', error: { message } }) + '\n' + success('done'), false), { code });
     assert.throws(() => parseCodexOutput(JSON.stringify({ type: 'error', message }), false), {
       code,
     });

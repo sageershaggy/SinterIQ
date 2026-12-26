@@ -2886,6 +2886,9 @@ export function createApp(options: {
           String(body[field] ?? '').trim() === String(shown[field] ?? '').trim(),
       );
       for (const field of untouched) input[field] = lead[field] ?? '';
+      for (const field of ['contact_email', 'contact_phone'] as const)
+        if (typeof shown?.[field] === 'string' && String(body[field] ?? '').trim() === shown[field].trim())
+          input[field] = lead[field];
       if (input.website) checkedUrl(input.website);
       const duplicate = db
         .prepare(

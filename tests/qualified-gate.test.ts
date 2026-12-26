@@ -830,7 +830,9 @@ test('a Manager sees the contacts of a company nobody may contact yet, and can e
     assert.equal(read(), 'early@company-9.co.uk', 'a tab from before the change had empty boxes');
     await save(f.bda, { contacts_visible: true });
     assert.equal(read(), 'early@company-9.co.uk');
-    await save(f.admin, { contacts_visible: true });
+    await save(f.admin, { contacts_visible: true, contact_email: '', contact_phone: '' });
+    assert.equal(read(), 'early@company-9.co.uk', 'filled while the form was open');
+    await save(f.admin, { contacts_visible: true, contact_email: 'early@company-9.co.uk' });
     assert.equal(read(), '');
   } finally {
     f.dispose();
@@ -1331,9 +1333,9 @@ test('21. router walk: only the company list and record show a Manager locked co
       .run(
         f.project.id,
         lead.id,
-        'contact_email',
-        primaryEmail,
-        `Email ${primaryEmail} for sales.`,
+        'contact_name',
+        'Secret Contact',
+        `Secret Contact, CEO, ${contactEmail}.`,
         'https://company-1.example/contact',
         'website',
         ts,
