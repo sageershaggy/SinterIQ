@@ -1,4 +1,5 @@
 import { audit, now, type DB } from './database';
+import { queueFirstEmail } from './first-email-queue';
 import { HttpError } from './validation';
 import {
   defaultStage,
@@ -159,6 +160,7 @@ export function markQualified(
     options.user.name,
     now(),
   );
+  queueFirstEmail(db, options.projectId, options.leadId, options.user.id);
   return true;
 }
 

@@ -68,6 +68,7 @@ import type { createFunnels } from './funnels';
 import type { createOutreach, OutgoingFile } from './outreach';
 import { savedDraft } from './workspace';
 import { mailDomains, noMailMessage, type MailDomainCheck } from './mail-domain';
+import { firstEmailNote } from './first-email-drafts';
 import { nextAddresses } from './next-address';
 import { deadDomains, outreachAddresses, targetContactId } from './outreach-address';
 import { emailDomain } from '../shared/contact-check';
@@ -534,6 +535,7 @@ export function installCompose(
       services: (project.rubric?.categories ?? []).map((category) => category.name),
       best_service: qual.best_service,
       saved,
+      first_email: isFirstEmail(db, project.id, lead.id) ? firstEmailNote(db, lead, req.user.id) : null,
       ai_unapproved: saved.ai_unapproved,
       ai_approved_at: saved.ai_approved_at,
       blocked_reason: document?.blocked_reason || '',

@@ -70,6 +70,7 @@ import { installDnaSchema } from './dna-schema';
 import { installWebsiteEmailsSchema } from './website-emails';
 import { installCompanyBrandSchema } from './company-brand-store';
 import { installDnaRefreshSchema } from './dna-refresh-schema';
+import { installFirstEmailSchema } from './first-email-queue';
 import { installScorecardSchema } from './scorecard-schema';
 import { installSavedViewsSchema } from './saved-views-schema';
 import { installTasksSchema } from './tasks-schema';
@@ -322,6 +323,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installCompanyBrandSchema(db);
     installDnaRefreshSchema(db);
     installStageSchema(db, dataDir);
+    installFirstEmailSchema(db);
     installScorecardSchema(db);
     installTasksSchema(db);
     installSavedViewsSchema(db);

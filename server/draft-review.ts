@@ -97,7 +97,7 @@ export function recordGeneration(
   projectId: number,
   leadId: number,
   userId: number,
-  source: 'draft-ai' | 'improve' | 'batch' | 'suggest-reply' | 'assistant',
+  source: 'draft-ai' | 'improve' | 'batch' | 'first-email' | 'suggest-reply' | 'assistant',
   doc: Pick<Message, 'html' | 'body'>,
   flags: VoiceKitFlags,
 ) {

@@ -1,0 +1,220 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+import request from 'supertest';
+import { createApp } from '../server/app';
+import { AiUnavailable } from '../server/ai-dispatch';
+import { markQualified } from '../server/stages';
+
+const quote = 'We opened a second pump workshop in Leeds in 2026.';
+const good = {
+  fact_id: 'F1',
+  service: 'Website design',
+  subject: 'Your second Leeds workshop',
+  html: '<p>Hi {{contact_first_name|there}},</p><p>I read that you opened a second pump workshop in Leeds in 2026.</p><p>New customers there may look for you online first. We help with website design for growing firms.</p><p>Would a short note with two ideas be useful?</p>',
+};
+
+async function fixture(t: TestContext) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-first-email-'));
+  const state = {
+    answers: [] as unknown[],
+    inputs: [] as Array<Record<string, unknown>>,
+    during: null as null | (() => void),
+    now: Date.parse('2026-12-26T10:00:00Z'),
+  };
+  const app = createApp({
+    dataDir: dir,
+    origin: 'https://research.example.com',
+    runJobs: false,
+    clock: () => state.now,
+    mailDomain: async () => 'mx',
+    generate: async (_config, system, input) => {
+      assert.match(system, /prepare a first cold email/);
+      state.inputs.push(input as Record<string, unknown>);
+      state.during?.();
+      const next = state.answers.shift();
+      if (next instanceof Error) throw next;
+      return next;
+    },
+  } as never);
+  t.after(() => {
+    app.db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const agent = request.agent(app.app);
+  const setup = await agent
+    .post('/api/auth/setup')
+    .set('Host', 'research.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .send({ name: 'Mina Manager', username: 'mina', password: 'Disposable-first-email-2026' });
+  assert.equal(setup.status, 201, setup.text);
+  const created = await agent
+    .post('/api/projects')
+    .set('Host', 'research.example.com')
+    .set('X-Requested-With', 'Innovista')
+    .set('X-CSRF-Token', setup.body.csrf_token)
+    .send({ name: 'First emails', website: 'https://example.org' });
+  assert.equal(created.status, 201, created.text);
+  const p = created.body.id as number;
+  const { db } = app;
+  const at = new Date(state.now).toISOString();
+  const rubric = { ...created.body.rubric, categories: [{ name: 'Website design', description: 'Sites' }, { name: 'SEO', description: 'Search' }] };
+  db.prepare('UPDATE projects SET rubric_json=?,active_version=1,trained_revision=revision WHERE id=?').run(JSON.stringify(rubric), p);
+  db.prepare(
+    "INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by) VALUES(?,1,1,?,?,'mina')",
+  ).run(p, JSON.stringify({ rubric }), at);
+  let n = 0;
+  /** A company with Company DNA that a person has just marked Qualified. */
+  const company = (options: { dna?: boolean; email?: string; via?: string } = {}) => {
+    const id = 500 + ++n;
+    const site = `https://pumps${id}.example`;
+    db.prepare(
+      `INSERT INTO leads(id,project_id,name,name_key,website,website_key,contact_email,contact_name,assigned_to,created_via,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,?,'Dana Prakash',1,?,?,?)`,
+    ).run(id, p, 'Pump Company ' + id, 'pump company ' + id, site, `pumps${id}.example`, options.email ?? `dana@pumps${id}.example`, options.via ?? 'manual', at, at);
+    const run = db
+      .prepare(
+        `INSERT INTO qualification_runs(lead_revision,project_id,lead_id,training_version,result_json,evidence_json,provider,model,created_by,created_at)
+         VALUES(1,?,?,1,'{}','[]','test','test','mina',?)`,
+      )
+      .run(p, id, at).lastInsertRowid;
+    db.prepare(
+      'UPDATE leads SET latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?',
+    ).run(run, id);
+    if (options.dna !== false) dna(id, site);
+    db.transaction(() => markQualified(db, { projectId: p, leadId: id, user: { id: 1, name: 'Mina Manager' } }))();
+    return id;
+  };
+  const dna = (id: number, site: string) => {
+    const source = db
+      .prepare(
+        `INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+         VALUES(?,?,'website',?,?,'h',?)`,
+      )
+      .run(p, id, site + '/news', 'News. ' + quote + ' Call Dana Prakash.', at).lastInsertRowid;
+    const run = db
+      .prepare(
+        `INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
+         VALUES(?,?,?,'[]','test','test','mina',?)`,
+      )
+      .run(p, id, JSON.stringify([source]), at).lastInsertRowid;
+    db.prepare(
+      `INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json) VALUES(?,1,'growth','They grew in Leeds.',1,?)`,
+    ).run(run, JSON.stringify([{ source_id: Number(source), quote }]));
+  };
+  const job = (id: number) =>
+    db.prepare('SELECT state,reason,calls FROM first_email_jobs WHERE lead_id=?').get(id) as { state: string; reason: string; calls: number };
+  const draft = (id: number) =>
+    db.prepare('SELECT account_id,document_json,ai_unapproved FROM email_drafts WHERE lead_id=?').get(id) as
+      | { account_id: number; document_json: string; ai_unapproved: number }
+      | undefined;
+  const open = (id: number) =>
+    agent.get(`/api/projects/${p}/leads/${id}/email/draft`).set('Host', 'research.example.com').set('X-Requested-With', 'Innovista');
+  return { db, state, company, dna, job, draft, open, tick: app.firstEmails.tick };
+}
+
+test('a company a person marks Qualified gets one draft to read, with the quote behind it', async (t) => {
+  const f = await fixture(t);
+  const id = f.company();
+  f.state.answers = [good];
+  await f.tick();
+  assert.equal(f.job(id).state, 'READY', JSON.stringify(f.job(id)));
+  const saved = f.draft(id)!;
+  assert.equal(saved.account_id, 1);
+  assert.equal(saved.ai_unapproved, 1);
+  assert.equal(JSON.parse(saved.document_json).to, `dana@pumps${id}.example`);
+  assert.equal(f.db.prepare('SELECT count(*) FROM email_deliveries').pluck().get(), 0, 'nothing is sent');
+  assert.doesNotMatch(JSON.stringify(f.state.inputs), /Dana|dana@/, 'no contact detail reaches the AI');
+  const shown = await f.open(id);
+  assert.equal(shown.status, 200, shown.text);
+  assert.equal(shown.body.first_email.quote, quote);
+  assert.equal(shown.body.saved.document.subject, good.subject);
+  assert.match(
+    f.db.prepare("SELECT title FROM notifications WHERE kind='email'").pluck().get() as string,
+    /ready for you to read/,
+  );
+  await f.tick();
+  assert.equal(f.state.inputs.length, 1, 'one call');
+});
+
+test('no good fact, or two answers that break the rules, means no draft and a reason', async (t) => {
+  const f = await fixture(t);
+  const none = f.company();
+  f.state.answers = [{ fact_id: null }];
+  await f.tick();
+  assert.equal(f.draft(none), undefined);
+  assert.match((await f.open(none)).body.first_email.reason, /good reason to write/);
+
+  const bad = f.company();
+  f.state.answers = [
+    { ...good, html: good.html.replace('2026', '2019') },
+    { ...good, html: good.html + '<p>We also do SEO. Interested?</p>' },
+    good,
+  ];
+  await f.tick();
+  assert.deepEqual([f.job(bad).state, f.job(bad).calls], ['NONE', 2]);
+  assert.equal(f.draft(bad), undefined);
+  assert.match(JSON.stringify(f.state.inputs.at(-1)!.problems), /number/);
+  assert.equal(f.state.answers.length, 1, 'never a third call');
+});
+
+test('it waits for Company DNA and for the AI, without spending a call', async (t) => {
+  const f = await fixture(t);
+  const id = f.company({ dna: false });
+  await f.tick();
+  assert.deepEqual([f.job(id).state, f.state.inputs.length], ['WAITING', 0]);
+  f.dna(id, `https://pumps${id}.example`);
+  await f.tick();
+  assert.equal(f.state.inputs.length, 0, 'not before its time');
+  f.state.now += 31 * 60_000;
+  f.state.answers = [new AiUnavailable('quota_exhausted'), good];
+  await f.tick();
+  assert.deepEqual([f.job(id).state, f.job(id).calls], ['WAITING', 0]);
+  f.state.now += 16 * 60_000;
+  await f.tick();
+  assert.equal(f.job(id).state, 'READY', JSON.stringify(f.job(id)));
+
+  const never = f.company({ dna: false });
+  f.state.now += 4 * 24 * 60 * 60_000;
+  await f.tick();
+  assert.match(f.job(never).reason, /three days/);
+});
+
+test('an email someone began meanwhile, or a company that is no longer Qualified, is left alone', async (t) => {
+  const f = await fixture(t);
+  const own = f.company();
+  f.state.answers = [good];
+  f.state.during = () =>
+    f.db
+      .prepare(
+        "INSERT INTO email_drafts(project_id,lead_id,account_id,revision,document_json,updated_at) SELECT project_id,id,1,1,'{\"subject\":\"Mine\"}','x' FROM leads WHERE id=?",
+      )
+      .run(own);
+  await f.tick();
+  assert.equal(JSON.parse(f.draft(own)!.document_json).subject, 'Mine');
+  assert.equal(f.job(own).state, 'NONE');
+
+  const moved = f.company();
+  f.state.answers = [good];
+  f.state.during = () =>
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) SELECT project_id,id,'QUALIFIED','NOT_A_FIT',1,'x','x','person','' FROM leads WHERE id=?",
+      )
+      .run(moved);
+  await f.tick();
+  assert.equal(f.draft(moved), undefined);
+
+  f.state.during = null;
+  const noAddress = f.company({ email: '' });
+  await f.tick();
+  assert.match(f.job(noAddress).reason, /address/);
+
+  f.state.answers = [good];
+  const unconfirmed = f.company({ via: 'import' });
+  await f.tick();
+  assert.equal(JSON.parse(f.draft(unconfirmed)!.document_json).to, '', 'a person chooses an unconfirmed address');
+  assert.equal(f.state.inputs.length, 3, 'the AI is not asked when nobody can be written to');
+});

@@ -94,6 +94,7 @@ import type { ReadInbox } from './imap';
 import { installWorkspace, notifyLead, notifyLeadAssignment } from './workspace';
 import { installNotifications, notifyProject } from './notifications';
 import { installResearchLog, recordResearchPass } from './research-log';
+import { createFirstEmailWriter } from './first-email-drafts';
 import { installCompose } from './compose';
 import { installTemplateLibrary } from './template-library';
 import { createSendLater } from './send-later';
@@ -4673,7 +4674,9 @@ export function createApp(options: {
   });
   qualificationJobs.resume();
   void introVideos.resume().catch(() => undefined);
+  const firstEmails = createFirstEmailWriter({ db, secrets, generate: callAi, mailDomain, clock });
   if (options.runJobs !== false) {
+    firstEmails.start();
     // Also pick up a job that was queued by a maintenance script. resume() joins a running loop.
     const jobTimer = setInterval(() => {
       if (db.open) {
@@ -4759,6 +4762,7 @@ export function createApp(options: {
     mailbox,
     qualificationJobs,
     introVideos,
+    firstEmails,
     bulkImports,
     contactFinder,
     signalPulls,
