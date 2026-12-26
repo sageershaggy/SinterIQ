@@ -164,6 +164,8 @@ export const exportedTables: Readonly<Record<string, string>> = {
 };
 
 export const omittedTables: Readonly<Record<string, string>> = {
+  confirmed_address_queue: 'Companies awaiting an address check',
+  confirmed_address_leads: 'Derived index of companies with usable address proof',
   contact_find_tasks: 'Private website contact candidates and internal search progress',
   contact_find_sites: 'Internal domain cooldown and hourly crawl accounting',
   bulk_imports: 'Private Manager schedules and worker settings',

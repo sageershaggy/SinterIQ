@@ -93,6 +93,7 @@ import { installTemplateLibrarySchema } from './template-library-schema';
 import { installSendLaterSchema } from './send-later-schema';
 import { installNbaSchema } from './nba/schema';
 import { installSequencePauseSchema } from './sequence-pause-schema';
+import { installConfirmedAddresses, removeLegacyAddressTriggers } from './confirmed-address';
 
 export const now = () => new Date().toISOString();
 export const hash = (value: string | Buffer) =>
@@ -129,6 +130,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     db.pragma('busy_timeout = 5000');
     // 128 MB. The default is 16 MB, far too little for a database of several gigabytes.
     db.pragma('cache_size = -131072');
+    removeLegacyAddressTriggers(db);
     installLimits(db, limits);
     db.exec(`
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -370,6 +372,13 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
       WHERE partner_run_id IS NOT NULL AND archived_at IS NULL`);
     // Last, so imports and backfills above do not queue every company for ranking.
     installNbaSchema(db);
+    installConfirmedAddresses(db);
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS daily_share_candidates ON leads(project_id,score DESC,id,country)
+        WHERE archived_at IS NULL AND assigned_to IS NULL AND outreach_hold IS NULL
+          AND outreach_status='NOT_CONTACTED' AND status IN ('QUALIFIED','NEEDS_REVIEW');
+      CREATE INDEX IF NOT EXISTS sent_messages_lead ON email_messages(project_id,lead_id) WHERE status='SENT';
+    `);
     return { db, secrets };
   } catch (error) {
     if (db.open) db.close();

@@ -163,6 +163,7 @@ export const leadStatusLabels = stageLabels;
 
 /** Stored contact information is independent of outreach status. */
 export const emailPresence = ['present', 'missing', 'any_channel', 'no_channel', 'find_contact', 'check_queue'] as const;
+export const yesNo = ['yes', 'no'] as const;
 export const inactiveDays = ['7', '14', '30'] as const;
 export const overdueFilters = ['calls'] as const;
 /** Email status: the outreach status the mail and funnel code maintains. */
@@ -263,6 +264,8 @@ export interface LeadFacets {
   creator: string[];
   lead_status: LeadStatusValue[];
   contact_email: (typeof emailPresence)[number][];
+  confirmed_address: (typeof yesNo)[number][];
+  company_dna: (typeof yesNo)[number][];
   channel: string[];
   inactive: (typeof inactiveDays)[number][];
   pushed: 'yes'[];
@@ -298,6 +301,8 @@ export const emptyFacets: LeadFacets = {
   creator: [],
   lead_status: [],
   contact_email: [],
+  confirmed_address: [],
+  company_dna: [],
   channel: [],
   inactive: [],
   pushed: [],
@@ -326,6 +331,8 @@ export const listFacets = [
   'creator',
   'lead_status',
   'contact_email',
+  'confirmed_address',
+  'company_dna',
   'channel',
   'inactive',
   'pushed',
@@ -584,6 +591,8 @@ export function parseFacetParams(query: string): LeadFacets {
       return out;
     })(),
     contact_email: pickKnown(params, 'contact_email', emailPresence),
+    confirmed_address: pickKnown(params, 'confirmed_address', yesNo),
+    company_dna: pickKnown(params, 'company_dna', yesNo),
     channel: pickUnique(params, 'channel'),
     inactive: pickKnown(params, 'inactive', inactiveDays),
     pushed: pickKnown(params, 'pushed', ['yes']),

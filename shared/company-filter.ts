@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   callStatuses,
   emailPresence,
+  yesNo,
   emailStatuses,
   fitScoreValues,
   inactiveDays,
@@ -38,6 +39,8 @@ export const companyFilterListFields = [
   'creator',
   'lead_status',
   'contact_email',
+  'confirmed_address',
+  'company_dna',
   'channel',
   'inactive',
   'overdue',
@@ -60,7 +63,9 @@ export const companyFilterFields: readonly CompanyFilterField[] = [
   ...companyFilterDateFields,
 ];
 /** Yes-or-no facts and "for at least N days", where "is not" would only confuse. */
-export const fieldsWithoutNot: readonly CompanyFilterField[] = ['inactive', 'overdue', 'came_to_us'];
+export const fieldsWithoutNot: readonly CompanyFilterField[] = [
+  'inactive', 'overdue', 'came_to_us', 'confirmed_address', 'company_dna',
+];
 /** Campaign and brand accept this for companies that have none. */
 export const NOT_SET = 'none';
 export const addedPresets = ['TODAY', '7D', '30D'] as const;
@@ -103,6 +108,8 @@ const listValues: Record<CompanyFilterListField, z.ZodType<string>> = {
   creator: z.string().regex(new RegExp(`^(none|me|campaign|${id})$`), 'Unknown person.'),
   lead_status: z.enum(stages),
   contact_email: z.enum(emailPresence),
+  confirmed_address: z.enum(yesNo),
+  company_dna: z.enum(yesNo),
   channel: words(120).min(1),
   inactive: z.enum(inactiveDays),
   overdue: z.enum(overdueFilters),

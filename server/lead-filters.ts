@@ -23,6 +23,7 @@ import {
   dayStartIsoInTimeZone,
   calendarDayInTimeZone,
   emailPresence,
+  yesNo,
   inactiveDays,
   overdueFilters,
   emailStatuses,
@@ -97,6 +98,8 @@ export const leadFacetShape = {
   creator: many(z.string().regex(/^(none|me|campaign|[1-9]\d{0,9})$/, 'Unknown creator.')),
   lead_status: many(stageFilterSchema),
   contact_email: many(z.enum(emailPresence)),
+  confirmed_address: many(z.enum(yesNo)),
+  company_dna: many(z.enum(yesNo)),
   channel: many(requiredText(120)),
   inactive: many(z.enum(inactiveDays)),
   pushed: many(z.literal('yes')),
@@ -432,6 +435,18 @@ export function facetWhere(
     const channels = [...input.channel];
     if (channels.some((value) => value.toLowerCase() === 'linkedin')) channels.push('LinkedIn ad');
     where += oneOf(acquisitionChannel, channels);
+  }
+  // LIMIT keeps SQLite from moving the positive checks after the more expensive
+  // stage and activity checks when this facet is part of the daily share.
+  for (const [values, table] of [
+    [input.confirmed_address, 'confirmed_address_leads'],
+    [input.company_dna, 'dna_runs'],
+  ] as const) {
+    if (!values.length) continue;
+    if (values.includes('yes') && values.includes('no')) where += ' AND 1';
+    else
+      where += ` AND ${values.includes('yes') ? '' : 'NOT '}EXISTS (
+        SELECT 1 FROM ${table} f WHERE f.project_id=l.project_id AND f.lead_id=l.id LIMIT 1)`;
   }
   if (input.contact_email.length) {
     const email = input.contact_email.filter((v) => v === 'missing' || v === 'present');
