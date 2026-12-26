@@ -535,7 +535,7 @@ export function installCompose(
       services: (project.rubric?.categories ?? []).map((category) => category.name),
       best_service: qual.best_service,
       saved,
-      first_email: isFirstEmail(db, project.id, lead.id) ? firstEmailNote(db, lead, req.user.id) : null,
+      first_email: isFirstEmail(db, project.id, lead.id) ? firstEmailNote(db, lead, req.user.id, document?.html) : null,
       ai_unapproved: saved.ai_unapproved,
       ai_approved_at: saved.ai_approved_at,
       blocked_reason: document?.blocked_reason || '',

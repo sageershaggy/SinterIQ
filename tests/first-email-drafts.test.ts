@@ -6,6 +6,7 @@ import test, { type TestContext } from 'node:test';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import { AiUnavailable } from '../server/ai-dispatch';
+import { factsForWriter, firstEmailAnswerProblems, firstEmailFacts, createFirstEmailWriter } from '../server/first-email-drafts';
 import { markQualified, moveStage } from '../server/stages';
 
 const quote = 'We opened a second pump workshop in Leeds in 2026.';
@@ -231,7 +232,8 @@ test('Pipeline counts too, while a scheduled email, an archived project or a los
   assert.equal(f.job(piped).state, 'READY', JSON.stringify(f.job(piped)));
   assert.match(JSON.stringify(f.state.inputs.at(-1)!.problems), /plain text/);
   // Another AI version was written since, so the quote no longer explains the email.
-  f.db.prepare("UPDATE email_ai_origins SET source='improve' WHERE lead_id=?").run(piped);
+  assert.equal((await f.open(piped)).body.first_email.quote, quote);
+  f.db.prepare("UPDATE email_drafts SET document_json=json_set(document_json,'$.html','<p>Other words.</p>') WHERE lead_id=?").run(piped);
   assert.equal((await f.open(piped)).body.first_email, null);
 
   const lost = f.company();
@@ -254,4 +256,43 @@ test('Pipeline counts too, while a scheduled email, an archived project or a los
   await f.tick();
   assert.match(f.job(shelved).reason, /archived/);
   assert.equal(f.state.inputs.length, asked);
+});
+
+test('an answer that rests on a private note stays private, and a restart never asks twice', async (t) => {
+  const f = await fixture(t);
+  const id = f.company();
+  const lead = f.db.prepare('SELECT * FROM leads WHERE id=?').get(id) as never;
+  assert.equal(firstEmailFacts(f.db, lead).length, 1);
+  const note = f.db
+    .prepare("INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'note','internal:lead-notes','They owe us money.','n','x')")
+    .run(f.p, id).lastInsertRowid;
+  f.db.prepare("UPDATE dna_answers SET evidence_json=json_insert(evidence_json,'$[#]',json(?))").run(JSON.stringify({ source_id: Number(note), quote: 'They owe us money.' }));
+  assert.deepEqual(firstEmailFacts(f.db, lead), []);
+
+  f.db.prepare("UPDATE first_email_jobs SET state='WRITING',calls=1,asking=1 WHERE lead_id=?").run(id);
+  const other = f.company({ dna: false });
+  f.db.prepare("UPDATE first_email_jobs SET state='WRITING' WHERE lead_id=?").run(other);
+  createFirstEmailWriter({ db: f.db } as never);
+  assert.deepEqual([f.job(id).state, f.job(other).state], ['NONE', 'WAITING']);
+
+  // A company nobody may write to any more does not cost a second call.
+  const gone = f.company();
+  f.state.answers = [{ ...good, subject: '' }, good];
+  f.state.during = () => f.db.prepare('UPDATE leads SET archived_at=? WHERE id=?').run('x', gone);
+  f.db.prepare("UPDATE first_email_jobs SET next_at='9' WHERE lead_id=?").run(other);
+  await f.tick();
+  assert.deepEqual([f.job(gone).state, f.job(gone).calls], ['NONE', 1]);
+});
+
+test('the email must state its fact and offer its service', () => {
+  const fact = { id: 'F1', question_key: 'growth', source_id: 1, fact: 'They grew in Leeds.', quote, url: '' };
+  const check = (answer: object, services: string[]) =>
+    firstEmailAnswerProblems({ ...good, ...answer }, { facts: [fact], services, proof: '', company: 'Pump Company' }, { words: 80, subject: 70 });
+  assert.deepEqual(check({}, ['Website design', 'SEO']), []);
+  assert.equal(check({ subject: 'Quick question', html: '<p>Would you like to chat?</p>' }, ['Website design']).length, 2);
+  const seo = { service: 'SEO', html: good.html.replace('website design', 'SEO and a tidy email list') };
+  assert.deepEqual(check(seo, ['SEO', 'AI']), [], 'email does not name AI');
+  assert.equal(check({ ...seo, html: seo.html.replace('tidy', 'tidy AI') }, ['SEO', 'AI']).length, 1);
+  const many = Array.from({ length: 9 }, (_, i) => ({ ...fact, id: 'F' + i, fact: 'x'.repeat(400) }));
+  assert.ok(factsForWriter(many).length <= 3);
 });

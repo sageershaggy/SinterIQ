@@ -22,6 +22,7 @@ import { canReach, getLead, projectForWork } from './lead-query';
 import type { MailDomainCheck } from './mail-domain';
 import { deadDomains, outreachAddresses, targetContactId } from './outreach-address';
 import { isProviderLimit } from './provider-retry';
+import { ownKeyReason } from './first-email-queue';
 import { currentStage } from './stages';
 import { notifyLead } from './workspace';
 
@@ -49,8 +50,11 @@ export function firstEmailFacts(db: DB, lead: Lead): FirstEmailFact[] {
      AND kind IN ('website','capture','signal') AND superseded_at IS NULL`,
   );
   const facts: FirstEmailFact[] = [];
+  const publicKinds = ['website', 'capture', 'signal'];
   for (const answer of getLatestDnaRun(db, lead.project_id, lead.id)?.answers ?? []) {
     if (!answer.found || answer.question_key === 'tone') continue;
+    // An answer that also rests on a team note or a call may repeat what is in it.
+    if (!answer.evidence.every((e) => publicKinds.includes(e.kind))) continue;
     for (const e of answer.evidence) {
       const page = source.get(lead.project_id, lead.id, e.source_id) as
         | { text: string; url: string; kind: string }
@@ -69,6 +73,20 @@ export function firstEmailFacts(db: DB, lead: Lead): FirstEmailFact[] {
     }
   }
   return facts;
+}
+
+/** The most useful facts first, within the share of Company DNA an email writer may see. */
+export function factsForWriter(facts: FirstEmailFact[]) {
+  const useful = (f: FirstEmailFact) => Number(/need|opportun|pain|growth|news|recent|service|product|priorit/i.test(f.question_key));
+  let left = 1500;
+  return [...facts]
+    .sort((a, b) => useful(b) - useful(a))
+    .filter((f) => {
+      const size = f.fact.length + f.quote.length;
+      if (size > left) return false;
+      left -= size;
+      return true;
+    });
 }
 
 const answerSchema = z.object({
@@ -96,6 +114,12 @@ const prompt = (words: number, subject: number) =>
     'If problems is supplied, your last answer broke those rules: fix every one.',
     voiceKitSystemRule,
   ].join(' ');
+
+/** The words of a text that carry meaning, cut short so that open, opens and opened agree. */
+const stems = (value: string) =>
+  new Set((value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 3 || /\d/.test(w)).map((w) => w.slice(0, 5)));
+const names = (text: string, service: string) =>
+  new RegExp('(?<![\\p{L}\\p{N}])' + service.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'iu').test(text);
 
 const numbers = (value: string) => value.match(/\d+(?:[.,]\d+)*/g) ?? [];
 
@@ -127,11 +151,16 @@ export function firstEmailAnswerProblems(
     problems.push('Use no placeholder except {{contact_first_name|there}} and {{company}}.');
   const known = new Set(numbers([fact.quote, input.proof, input.company, service ?? ''].join(' ')));
   if (numbers(all).some((n) => !known.has(n))) problems.push('Every number must come from the quote of the chosen fact.');
-  const lower = all.toLowerCase();
+  const words = stems(body);
+  const common = stems([input.company, service ?? '', 'your company business website that this with from have they their'].join(' '));
+  const shared5 = [...stems(fact.fact + ' ' + fact.quote)].filter((w) => !common.has(w) && words.has(w));
+  if (shared5.length < 2) problems.push('Say plainly what the chosen fact is.');
+  if (service && !names(all, service) && ![...stems(service)].some((w) => words.has(w)))
+    problems.push('Offer the chosen service by name.');
   if (
     service &&
     input.services.some(
-      (s) => s !== service && !service.toLowerCase().includes(s.toLowerCase()) && lower.includes(s.toLowerCase()),
+      (s) => s !== service && !names(service, s) && names(all, s),
     )
   )
     problems.push('Name only the chosen service.');
@@ -159,12 +188,16 @@ export function createFirstEmailWriter(options: {
   const { db, secrets } = options;
   const clock = options.clock ?? Date.now;
   const stamp = (ms = clock()) => new Date(ms).toISOString();
-  db.prepare("UPDATE first_email_jobs SET state='WAITING' WHERE state='WRITING'").run();
+  db.prepare(
+    `UPDATE first_email_jobs SET state=CASE asking WHEN 1 THEN 'NONE' ELSE 'WAITING' END,
+       reason=CASE asking WHEN 1 THEN 'IMT restarted while it was being written.' ELSE '' END,asking=0
+     WHERE state='WRITING'`,
+  ).run();
 
   const set = (job: Job, state: string, values: { reason?: string; next?: number } = {}) =>
     db
       .prepare(
-        `UPDATE first_email_jobs SET state=?,reason=?,next_at=?,updated_at=?
+        `UPDATE first_email_jobs SET state=?,reason=?,next_at=?,updated_at=?,asking=0
          WHERE project_id=? AND lead_id=? AND state='WRITING'`,
       )
       .run(state, values.reason ?? '', stamp(values.next), stamp(), job.project_id, job.lead_id);
@@ -193,7 +226,7 @@ export function createFirstEmailWriter(options: {
     const user = db
       .prepare('SELECT id,role,name,username FROM accounts WHERE id=? AND active=1 AND removed_at IS NULL')
       .get(lead.assigned_to ?? job.requested_by) as User | undefined;
-    if (!user || !canReach(db, user, project.id)) throw new NoDraft('Nobody who can send it has this company.');
+    if (!user || user.role === 'sales' || !canReach(db, user, project.id)) throw new NoDraft('Nobody who can send it has this company.');
     return { project, lead, user };
   }
 
@@ -203,7 +236,7 @@ export function createFirstEmailWriter(options: {
     const { project, lead, user } = ready(job);
     if (!outreachAddresses(db, lead, dead).usable.length) throw new NoDraft(noAddress);
     if (!getLatestDnaRun(db, project.id, lead.id)) return 'wait' as const;
-    const facts = firstEmailFacts(db, lead);
+    const facts = factsForWriter(firstEmailFacts(db, lead));
     if (!facts.length) throw new NoDraft('Company DNA has no fact with a quote from their own pages.');
     const qual = currentQualificationContext(db, lead);
     const categories = publishedRubric(db, project)?.categories ?? [];
@@ -237,15 +270,22 @@ export function createFirstEmailWriter(options: {
       leadId: lead.id,
       actor: 'IMT',
     });
-    const names = categories.map((c) => c.name);
+    const allServices = categories.map((c) => c.name);
     let problems: string[] = [];
     while (job.calls < maxCalls) {
       const config = projectConfig(db, secrets, 'writing', project.id, 'writing', jobToken());
       // A customer's own key is never spent without someone asking.
       if (fundingOf(config) === 'project')
-        throw new NoDraft('This project uses its own AI key, so ask for a draft yourself.');
-      const count = db.prepare('UPDATE first_email_jobs SET calls=? WHERE project_id=? AND lead_id=?');
-      count.run(++job.calls, job.project_id, job.lead_id);
+        throw new NoDraft(ownKeyReason);
+      if (problems.length) {
+        // Much can change while the AI answers, so the second request is checked like the first.
+        const again = ready(job);
+        const left = firstEmailFacts(db, again.lead);
+        if (again.user.id !== user.id || again.lead.name !== lead.name || !facts.every((f) => left.some((x) => x.source_id === f.source_id && x.quote === f.quote)))
+          throw new NoDraft('The company changed while its email was being written.');
+      }
+      const count = db.prepare('UPDATE first_email_jobs SET calls=?,asking=? WHERE project_id=? AND lead_id=?');
+      count.run(++job.calls, 1, job.project_id, job.lead_id);
       let raw: unknown;
       try {
         raw = await call(config, prompt(limits.words, limits.subject), problems.length ? { ...input, problems } : input, {
@@ -254,9 +294,10 @@ export function createFirstEmailWriter(options: {
       } catch (error) {
         // A call that never reached the AI is not one of the two.
         if (isProviderLimit(error) || (canRunAgain(error) && !['timeout', 'agy_failed'].includes(error.code)))
-          count.run(--job.calls, job.project_id, job.lead_id);
+          count.run(--job.calls, 0, job.project_id, job.lead_id);
         throw error;
       }
+      count.run(job.calls, 0, job.project_id, job.lead_id);
       const parsed = answerSchema.safeParse(raw);
       if (!parsed.success) {
         problems = ['Return the JSON exactly as described.'];
@@ -265,7 +306,7 @@ export function createFirstEmailWriter(options: {
       if (parsed.data.fact_id === null) throw new NoDraft('Nothing in Company DNA gives a good reason to write yet.');
       const html = sanitizeEmailHtml(parsed.data.html, { projectId: project.id });
       const answer = { ...parsed.data, subject: parsed.data.subject.replace(/\s+/g, ' '), html };
-      const checkInput = { facts, services: names, proof, company: lead.name };
+      const checkInput = { facts, services: allServices, proof, company: lead.name };
       problems = firstEmailAnswerProblems({ ...answer, html: parsed.data.html }, checkInput, limits);
       if (problems.length) continue;
       const enforced = enforceVoiceKitOnEmail({
@@ -305,8 +346,8 @@ export function createFirstEmailWriter(options: {
         ).run(project.id, lead.id, user.id, JSON.stringify(document), now(), JSON.stringify(enforced.flags));
         set(job, 'READY');
         db.prepare(
-          'UPDATE first_email_jobs SET account_id=?,question_key=?,source_id=?,quote_hash=? WHERE project_id=? AND lead_id=?',
-        ).run(user.id, fact.question_key, fact.source_id, hash(fact.quote), project.id, lead.id);
+          'UPDATE first_email_jobs SET account_id=?,question_key=?,source_id=?,quote_hash=?,text_hash=? WHERE project_id=? AND lead_id=?',
+        ).run(user.id, fact.question_key, fact.source_id, hash(fact.quote), textHash(enforced.html), project.id, lead.id);
         notifyLead(db, project.id, lead.id, 'email', `A first email to ${lead.name} is ready for you to read.`, user.id);
       })();
       return 'ready' as const;
@@ -357,20 +398,19 @@ export function createFirstEmailWriter(options: {
   };
 }
 
-/** For the company's email page: the quote behind the caller's draft, or why there is none. */
-export function firstEmailNote(db: DB, lead: Lead, accountId: number) {
+const textHash = (html: string) => hash(emailText(parseEmailHtml(html)).replace(/\s+/g, ' ').trim());
+
+/** For the company's email page: the quote behind the caller's saved draft, or why there is none. */
+export function firstEmailNote(db: DB, lead: Lead, accountId: number, html = '') {
   const job = db
-    .prepare('SELECT state,reason,account_id,question_key,source_id,quote_hash FROM first_email_jobs WHERE project_id=? AND lead_id=?')
+    .prepare('SELECT state,reason,account_id,question_key,source_id,quote_hash,text_hash FROM first_email_jobs WHERE project_id=? AND lead_id=?')
     .get(lead.project_id, lead.id) as
-    | { state: string; reason: string; account_id: number | null; question_key: string; source_id: number | null; quote_hash: string }
+    | { state: string; reason: string; account_id: number | null; question_key: string; source_id: number | null; quote_hash: string; text_hash: string }
     | undefined;
   if (job?.state === 'NONE') return { reason: job.reason };
   if (job?.state !== 'READY' || job.account_id !== accountId) return null;
-  // Another AI version of the email may rest on something else.
-  const replaced = db
-    .prepare("SELECT 1 FROM email_ai_origins WHERE project_id=? AND lead_id=? AND account_id=? AND source<>'first-email'")
-    .get(lead.project_id, lead.id, accountId);
-  if (replaced) return null;
+  // Once the words change, the email may rest on something else.
+  if (textHash(html) !== job.text_hash) return null;
   const fact = firstEmailFacts(db, lead).find(
     (f) => f.question_key === job.question_key && f.source_id === job.source_id && hash(f.quote) === job.quote_hash,
   );
