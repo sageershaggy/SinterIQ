@@ -1511,10 +1511,10 @@ export function matchLeadForDnaUrl(
   if (!targetKey) return null;
 
   // SQLite narrows it down first: a project can hold 100,000 companies. The longest plain piece of
-  // the address, because an accent may be written as a letter or as %C3%A9.
+  // the page's own name, because an accent may be written as a letter or as %C3%A9.
   const [host, ...segments] = targetKey.split('/');
-  const piece = segments
-    .flatMap((segment) => segment.split(/(?:%[0-9a-f]{2})+/))
+  const piece = (segments.at(-1) ?? '')
+    .split(/(?:%[0-9a-f]{2})+/)
     .reduce((longest, part) => (part.length > longest.length ? part : longest), '');
   const leads = db
     .prepare(

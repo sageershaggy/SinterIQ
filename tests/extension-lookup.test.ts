@@ -9,18 +9,21 @@ import { matchLeadForDnaUrl } from '../server/dna-sources';
 /** Every statement the lookup prepares, so its reading can be checked. */
 function watch(db: DB) {
   const statements: string[] = [];
+  const pieces: unknown[] = [];
   const watched = new Proxy(db, {
     get(target, name) {
       if (name === 'prepare')
         return (sql: string) => {
           statements.push(sql);
-          return target.prepare(sql);
+          const statement = target.prepare(sql);
+          if (!sql.includes('instr(')) return statement;
+          return { all: (...values: unknown[]) => (pieces.push(values.at(-1)), statement.all(...values)) };
         };
       const value = Reflect.get(target, name) as unknown;
       return typeof value === 'function' ? value.bind(target) : value;
     },
   });
-  return { watched, statements };
+  return { watched, statements, pieces };
 }
 
 test('the extension finds a company by its profile page without reading every company or stored page', () => {
@@ -47,12 +50,14 @@ test('the extension finds a company by its profile page without reading every co
        VALUES (901,9005,'capture','https://www.instagram.com/only.captured/','x','h',?)`,
     ).run(at);
 
-    const { watched, statements } = watch(db);
+    const { watched, statements, pieces } = watch(db);
     const find = (url: string) => matchLeadForDnaUrl(watched, 901, url)?.id ?? null;
     assert.equal(find('https://instagram.com/acme.pumps'), 9002, 'an active company comes first');
     assert.equal(find('https://www.linkedin.com/company/caf%c3%a9-north/'), 9003);
     assert.equal(find('https://www.linkedin.com/company/café-north/'), 9003);
     assert.equal(find('https://facebook.com/valve-house/'), 9004);
+    assert.equal(find('https://www.linkedin.com/company/abc'), null);
+    assert.equal(pieces.at(-1), 'abc', 'never a word that every LinkedIn page has');
     assert.equal(find('https://www.instagram.com/only.captured'), 9005);
     assert.equal(find('https://www.instagram.com/nobody'), null);
     assert.equal(find('https://www.instagram.com/acme'), null, 'part of a name is not a match');
