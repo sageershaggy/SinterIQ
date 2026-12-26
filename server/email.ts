@@ -428,7 +428,7 @@ export type Send = (
     attachments?: MailAttachment[];
     beforeSend?: () => void;
   },
-) => Promise<void>;
+) => Promise<void | { copyRefused: true }>;
 export function mailOptions(config: SmtpConfig, message: Parameters<Send>[1]): SendMailOptions {
   return {
     from: { name: config.from_name || config.from_email, address: config.from_email },
@@ -475,7 +475,6 @@ export const sendMail: Send = async (config, message) => {
   });
   try {
     const result = await transport.sendMail(mailOptions(config, message));
-    // Partial acceptance must not look like a confirmed send with its required copy.
     const accepted = result.accepted.map((address) => String(address).toLowerCase());
     if (!accepted.includes(message.to.toLowerCase())) {
       const rejected = permanentRejection(
@@ -483,13 +482,13 @@ export const sendMail: Send = async (config, message) => {
         message.to,
       );
       if (rejected) throw rejected;
+      throw new Error('The recipient was not accepted.');
     }
-    if (
-      ![message.to, ...(message.bcc ? [message.bcc] : [])].every((address) =>
-        accepted.includes(address.toLowerCase()),
-      )
-    )
-      throw new Error('A recipient was not accepted.');
+    // The email is on its way. Calling it failed would make people send it again.
+    if (message.bcc && !accepted.includes(message.bcc.toLowerCase())) {
+      console.error('[mail] The copy address was refused.');
+      return { copyRefused: true };
+    }
   } catch (error) {
     if (error instanceof RecipientRejected) throw error;
     // Every recipient refused at RCPT TO: the transport says which, and with what reply code.

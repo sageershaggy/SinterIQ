@@ -783,6 +783,7 @@ export function createOutreach(
       cid,
     }));
     let tracked: TrackedMessage | undefined;
+    let copyRefused = false;
     try {
       const outgoing = embedSignatureLogo(html, shortSignature ? null : design, attachments);
       // Last step before the mail server: only the HTML that leaves carries counting addresses.
@@ -796,7 +797,7 @@ export function createOutreach(
           nowMs: clock(),
           sequence: options.sequenceOpens,
         });
-      await deliver(options.config, {
+      const sent = await deliver(options.config, {
         to: recipient,
         subject,
         text: options.text + footer,
@@ -831,6 +832,7 @@ export function createOutreach(
               throw new HttpError(409, 'That image is outdated or was made for another company.');
         },
       });
+      copyRefused = !!sent?.copyRefused;
       tracked?.accepted(clock());
     } catch (error) {
       if (error instanceof HttpError && error.status < 500) {
@@ -877,7 +879,15 @@ export function createOutreach(
     }
     return db.transaction(() => {
       const id = log('SENT');
-      notifyLead(db, options.projectId, options.leadId, 'email', 'Email sent: ' + options.subject);
+      notifyLead(
+        db,
+        options.projectId,
+        options.leadId,
+        'email',
+        'Email sent: ' +
+          options.subject +
+          (copyRefused ? ' (the copy to ' + options.config.copy_to + ' was refused)' : ''),
+      );
       db.prepare("UPDATE email_deliveries SET status='SENT',message_id=? WHERE id=?").run(
         id,
         deliveryId,

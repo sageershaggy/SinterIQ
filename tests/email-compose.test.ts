@@ -546,6 +546,34 @@ test('a permanent SMTP rejection bounces the address, stops its sequence and sup
   }
 });
 
+test('a refused copy still counts as a sent email, and the team is told', async () => {
+  const f = await fixture(async (_config, message) => {
+    message.beforeSend?.();
+    return { copyRefused: true };
+  });
+  try {
+    await f.mailbox();
+    const lead = await f.lead('buyer@pumps.example');
+    const sent = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+      to: lead.contact_email,
+      subject: 'A question about pumps',
+      body: 'Would a short call next week suit you?',
+    });
+    assert.ok(sent.status < 300, sent.text);
+    const row = f.db
+      .prepare('SELECT status,error FROM email_deliveries WHERE lead_id=?')
+      .get(lead.id) as { status: string; error: string };
+    assert.deepEqual({ ...row }, { status: 'SENT', error: '' });
+    assert.ok(
+      f.db
+        .prepare("SELECT 1 FROM notifications WHERE lead_id=? AND title LIKE '%the copy to owner@example.com was refused%'")
+        .get(lead.id),
+    );
+  } finally {
+    f.dispose();
+  }
+});
+
 test('the transport reports a 5xx RCPT refusal as a rejected recipient, never with the server text', async (t) => {
   let result: unknown = {};
   let failure: unknown = null;
@@ -598,6 +626,18 @@ test('the transport reports a 5xx RCPT refusal as a rejected recipient, never wi
     assert.ok(!error.message.includes('secret-detail'));
     return true;
   });
+  // The recipient took it, the copy address did not (a full mailbox): it was sent.
+  result = {
+    accepted: ['gone@pumps.example'],
+    rejected: ['owner@example.com'],
+    rejectedErrors: [{ ...refusal, recipient: 'owner@example.com' }],
+  };
+  assert.deepEqual(await sendMail(config, message), { copyRefused: true });
+  result = { accepted: ['gone@pumps.example', 'owner@example.com'], rejected: [] };
+  assert.equal(await sendMail(config, message), undefined);
+  // Neither confirmed nor refused for good: not a confirmed send.
+  result = { accepted: ['owner@example.com'], rejected: ['gone@pumps.example'] };
+  await assert.rejects(sendMail(config, message));
   // Every recipient refused: nodemailer throws instead.
   failure = Object.assign(new Error("Can't send mail - all recipients were rejected"), {
     code: 'EENVELOPE',
