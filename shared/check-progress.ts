@@ -53,7 +53,7 @@ export function checkPercent(p: CheckProgress) {
 
 const isAiStep = (step: CheckStep) => step === 'answering' || step === 'scoring';
 
-const labels: Record<CheckStep, string> = {
+export const checkLabels: Record<CheckStep, string> = {
   reading: 'Reading the website and saved notes',
   answering: 'AI is answering the questions',
   saving: 'Checking the quotes and saving',
@@ -64,7 +64,7 @@ const labels: Record<CheckStep, string> = {
 export function checkStepLabel(p: CheckProgress) {
   // A free slot is usually given at once. Only a real wait is worth a word.
   if (p.waiting && p.step_ms > 2000) return 'Waiting for a free AI slot';
-  return labels[p.step];
+  return checkLabels[p.step];
 }
 
 export function checkStepNumber(p: CheckProgress) {

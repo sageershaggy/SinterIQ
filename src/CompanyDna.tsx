@@ -14,7 +14,9 @@ import {
 import type { Lead, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
 import { api, json, safeHref } from './api';
-import { ActionWithTip, Alert, Drawer, ListLoadError, Spinner } from './ui';
+import { ActionWithTip, Alert, Drawer, ListLoadError, RefreshLine, Skeleton, Spinner } from './ui';
+import { lastSeen, rememberSeen } from './lastSeen';
+import { useViewAs } from './viewAsContext';
 import { CompanyBrand } from './CompanyBrand';
 import { CheckProgressBar, stoppedAt, useCheckProgress } from './CheckProgress';
 
@@ -214,6 +216,7 @@ export interface CompanyDnaViewProps {
   onEditWebsite?: () => void;
   onJumpCheck?: () => void;
   canRun: boolean;
+  stale?: boolean;
   running?: boolean;
   /** The bar shown while a check runs. */
   progress?: ReactNode;
@@ -243,6 +246,7 @@ export function CompanyDnaView({
   onEditWebsite,
   onJumpCheck,
   canRun,
+  stale = false,
   running = false,
   progress,
   readOnly = false,
@@ -303,7 +307,7 @@ export function CompanyDnaView({
               tip="Set the website used for company research."
               type="button"
               className="text-button"
-              disabled={running}
+              disabled={stale || running}
               onClick={onEditWebsite}
             >
               {website ? 'Edit website' : 'Add website'}
@@ -334,7 +338,7 @@ export function CompanyDnaView({
                 <button
                   type="button"
                   className="button primary"
-                  disabled={readOnly || running}
+                  disabled={stale || readOnly || running}
                   title={readOnly ? readOnlyTip : undefined}
                   onClick={onRun}
                 >
@@ -385,7 +389,7 @@ export function CompanyDnaView({
             <button
               type="button"
               className="button secondary small dna-run-again"
-              disabled={readOnly || running}
+              disabled={stale || readOnly || running}
               title={readOnly ? readOnlyTip : undefined}
               onClick={onRun}
             >
@@ -412,7 +416,7 @@ export function CompanyDnaView({
           base={base}
           brand={data.brand}
           onRemoveLogo={canRun ? onRemoveLogo : undefined}
-          busy={removingLogo || running}
+          busy={stale || removingLogo || running}
           readOnlyTip={readOnly ? readOnlyTip : undefined}
         />
       )}
@@ -474,18 +478,7 @@ export function CompanyDnaView({
   );
 }
 
-export function CompanyDna({
-  base,
-  lead,
-  onEditWebsite,
-  onJumpCheck,
-  user,
-  readOnly = false,
-  readOnlyTip = VIEW_AS_READ_ONLY_TIP,
-  refreshKey = 0,
-  onChanged,
-  notify,
-}: {
+interface CompanyDnaProps {
   base: string;
   lead: Pick<Lead, 'id' | 'name' | 'assigned_to' | 'website'>;
   onEditWebsite?: () => void;
@@ -496,11 +489,29 @@ export function CompanyDna({
   refreshKey?: number;
   onChanged?: () => void;
   notify?: (text: string) => void;
-}) {
+}
+
+export function CompanyDna(props: CompanyDnaProps) {
+  const { realUser, viewAs } = useViewAs();
+  const scope = [realUser.id, viewAs?.id, props.user.id, props.base + '/dna'].join(':');
+  return <DnaPanel key={scope} {...props} scope={scope} />;
+}
+
+function DnaPanel({
+  scope,
+  base,
+  lead,
+  onEditWebsite,
+  onJumpCheck,
+  user,
+  readOnly = false,
+  readOnlyTip = VIEW_AS_READ_ONLY_TIP,
+  refreshKey = 0,
+  onChanged,
+  notify,
+}: CompanyDnaProps & { scope: string }) {
   const canRun = canRunDna(user, lead);
-  const [rawData, setData] = useState<LeadDnaResponse | null>(null);
-  const [loadedBase, setLoadedBase] = useState('');
-  const data = loadedBase === base ? rawData : null;
+  const [data, setData] = useState(() => lastSeen<LeadDnaResponse>(scope));
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [removingLogo, setRemovingLogo] = useState(false);
@@ -512,11 +523,7 @@ export function CompanyDna({
   const [sourcesLoading, setSourcesLoading] = useState(false);
   const [sourcesError, setSourcesError] = useState('');
 
-  useEffect(() => {
-    setDrawerOpen(false);
-    setSources(null);
-    setSourcesError('');
-  }, [base]);
+  const stale = loading || !!loadError;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -526,7 +533,7 @@ export function CompanyDna({
       .then((res) => {
         if (!controller.signal.aborted) {
           setData(res);
-          setLoadedBase(base);
+          rememberSeen(scope, res);
         }
       })
       .catch((e) => {
@@ -538,10 +545,10 @@ export function CompanyDna({
     return () => {
       controller.abort();
     };
-  }, [base, refreshKey, retryKey]);
+  }, [scope, base, refreshKey, retryKey]);
 
   // The check goes on when this page is left or reloaded, so follow it to its end.
-  const since = data?.running_since ?? null;
+  const since = stale ? null : data?.running_since ?? null;
   const check = useCheckProgress(base, running || Boolean(since));
   useEffect(() => {
     if (!since || running) return;
@@ -557,6 +564,7 @@ export function CompanyDna({
           if (cancelled) return;
           const state = dnaCheckState(since, fresh);
           if (state === 'running') return;
+          rememberSeen(scope, fresh);
           setData(fresh);
           setSources(null);
           if (state === 'lost') setError(stoppedAt(check.last.current, lostCheck));
@@ -576,7 +584,7 @@ export function CompanyDna({
       controller?.abort();
       window.clearInterval(timer);
     };
-  }, [base, since, running]);
+  }, [scope, base, since, running]);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -606,7 +614,8 @@ export function CompanyDna({
   }
 
   async function handleRun() {
-    if (readOnly || !canRun || running || since) return;
+    if (stale || readOnly || !canRun || running || since) return;
+    check.last.current = null;
     setRunning(true);
     setError('');
     try {
@@ -645,7 +654,7 @@ export function CompanyDna({
   }
 
   async function removeLogo() {
-    if (readOnly || !canRun || removingLogo) return;
+    if (stale || readOnly || !canRun || removingLogo) return;
     setRemovingLogo(true);
     setError('');
     try {
@@ -666,7 +675,7 @@ export function CompanyDna({
   if (loading && !data) {
     return (
       <div className="company-dna">
-        <Spinner text="Loading company DNA…" />
+        <Skeleton shape="lines" text="Loading company DNA…" />
       </div>
     );
   }
@@ -688,6 +697,7 @@ export function CompanyDna({
 
   return (
     <>
+      <RefreshLine active={loading} />
       {loadError && (
         <ListLoadError
           what="company DNA"
@@ -704,6 +714,7 @@ export function CompanyDna({
         onEditWebsite={onEditWebsite}
         onJumpCheck={onJumpCheck}
         canRun={canRun}
+        stale={stale}
         running={running || Boolean(since)}
         progress={
           // A company check shows its own bar, so one is enough on the page.

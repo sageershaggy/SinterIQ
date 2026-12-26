@@ -3,7 +3,17 @@ import { useEffect, useState } from 'react';
 import { Video } from 'lucide-react';
 import type { CompanyVideoResponse, CompanyVideoRecord, VideoPrefill } from '../shared/video';
 import { api, date, json } from './api';
-import { ActionWithTip, Alert, Badge, Modal, PageHelp } from './ui';
+import {
+  ActionWithTip,
+  Alert,
+  Badge,
+  ListLoadError,
+  Modal,
+  PageHelp,
+  RefreshLine,
+  Skeleton,
+} from './ui';
+import { lastSeen, rememberSeen } from './lastSeen';
 import { useViewAs } from './ViewAs';
 import { videoLength } from '../shared/intro-video-limits';
 import { CompanyBrand } from './CompanyBrand';
@@ -12,16 +22,7 @@ import { VideoEmailComposer } from './EmailComposer';
 import { IntroVideos } from './IntroVideos';
 import './CompanyVideo.css';
 
-export function CompanyVideo({
-  base,
-  projectId,
-  leadId,
-  refresh,
-  isSales,
-  notify,
-  onChanged,
-  locked,
-}: {
+interface CompanyVideoProps {
   locked?: boolean;
   base: string;
   projectId: number;
@@ -30,9 +31,31 @@ export function CompanyVideo({
   isSales: boolean;
   notify: (text: string) => void;
   onChanged: () => void;
-}) {
+}
+
+export function CompanyVideo(props: CompanyVideoProps) {
+  const { realUser, viewAs } = useViewAs();
+  const scope = [realUser.id, viewAs?.id, props.base + '/video'].join(':');
+  return <VideoPanel key={scope} {...props} scope={scope} />;
+}
+
+function VideoPanel({
+  scope,
+  base,
+  projectId,
+  leadId,
+  refresh,
+  isSales,
+  notify,
+  onChanged,
+  locked,
+}: CompanyVideoProps & { scope: string }) {
   const { readOnly } = useViewAs();
-  const [data, setData] = useState<CompanyVideoResponse>();
+  const cached = () => lastSeen<CompanyVideoResponse>(scope);
+  const [data, setData] = useState(cached);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const stale = loading || !!loadError;
   const [editor, setEditor] = useState<CompanyVideoRecord>();
   const [editedUrl, setUrl] = useState<string>();
   const [message, setMessage] = useState<VideoPrefill>();
@@ -43,20 +66,24 @@ export function CompanyVideo({
   const video = data?.video;
   const url = editedUrl ?? video?.video_url ?? '';
   useEffect(() => {
-    let active = true;
-    api<CompanyVideoResponse>(path)
+    const controller = new AbortController();
+    setLoading(true);
+    setLoadError('');
+    api<CompanyVideoResponse>(path, { signal: controller.signal })
       .then((value) => {
-        if (active) {
+        if (!controller.signal.aborted) {
+          rememberSeen(scope, value);
           setData(value);
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (!controller.signal.aborted) setLoadError(e.message);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [path, refresh, revision]);
+    return () => controller.abort();
+  }, [scope, path, refresh, revision]);
   async function run(action: () => Promise<void>) {
     if (busy) return;
     setError('');
@@ -79,8 +106,11 @@ export function CompanyVideo({
     setEditor(payload ? undefined : result.video);
     if (payload) notify(kind === 'script' ? 'Video script saved.' : 'Video link saved.');
   }
-  if (!data) return error ? <Alert>{error}</Alert> : null;
-  const disabled = readOnly || busy || !data.eligible || video?.pending;
+  const failure = loadError && (
+    <ListLoadError what="company video" error={loadError} onRetry={() => reload((n) => n + 1)} />
+  );
+  if (!data) return failure || <Skeleton shape="lines" text="Loading company video…" rows={4} />;
+  const disabled = stale || readOnly || busy || !data.eligible || video?.pending;
   const sent = video?.status === 'SENT';
   const intro = video && video.status !== 'SCRIPT' && !video.video_url;
   const replyCard = (
@@ -125,6 +155,7 @@ export function CompanyVideo({
                 tip="Open the script for this company video."
                 type="button"
                 className="button secondary"
+                disabled={stale}
                 onClick={() => setEditor(video)}
               >
                 {sent ? 'View script' : 'Edit script'}
@@ -304,6 +335,8 @@ export function CompanyVideo({
 
   return (
     <>
+      <RefreshLine active={loading} />
+      {failure}
       {data.can_manage && (
         <IntroVideos
           base={base}
