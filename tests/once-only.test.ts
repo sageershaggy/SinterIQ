@@ -47,6 +47,36 @@ test('copy mailbox full after acceptance, new keys, and a genuine day-four follo
   );
 });
 
+test('an earlier email from another project blocks, without saying who sent it or when', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { send, doc } = await company(fx, 'Shared person');
+  const other = fx.db
+    .prepare("INSERT INTO projects(name,created_at,updated_at) VALUES('Other','today','today')")
+    .run().lastInsertRowid;
+  const lead = fx.db
+    .prepare("INSERT INTO leads(project_id,name,name_key,created_at,updated_at) VALUES(?,'X','x','today','today')")
+    .run(other).lastInsertRowid;
+  const message = fx.db
+    .prepare(
+      "INSERT INTO email_messages(project_id,lead_id,to_email,subject,body,status,created_by,created_at) VALUES(?,?,?,'Hi','Hi','SENT','Hidden Sender',?)",
+    )
+    .run(other, lead, doc.to, new Date(fx.getNow() - 3_600_000).toISOString()).lastInsertRowid;
+  const refused = async () => (await send().expect(409)).body.error as string;
+  // First as older history without a delivery record, then with one.
+  assert.equal(await refused(), 'This person was emailed recently. Wait 24 hours between outreach emails.');
+  fx.db
+    .prepare(
+      "INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,message_id,started_at) VALUES('other',?,?,?,'SENT',?,?)",
+    )
+    .run(other, lead, doc.to, message, fx.getNow() - 3_600_000);
+  assert.equal(await refused(), 'This person was emailed recently. Wait 24 hours between outreach emails.');
+  // An unconfirmed address is refused by the gate and says nothing about earlier emails.
+  fx.db.prepare('DELETE FROM address_confirmations').run();
+  assert.doesNotMatch(await refused(), /emailed recently|Hidden Sender/);
+  assert.equal(fx.sent.length, 0);
+});
+
 test('lost acceptance and Manager confirmation clear only the original, unchanged draft', async (t) => {
   const fx = await createFixture();
   t.after(fx.dispose);

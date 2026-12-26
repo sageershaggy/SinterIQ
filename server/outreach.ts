@@ -638,9 +638,6 @@ export function createOutreach(
     const domain = await mailDomain(emailDomain(recipient));
     try {
       const reservation = db.transaction(() => {
-        const digest = mailKind === 'outreach'
-          ? checkOnce(db, recipient, { ...options, subject }, sendNowMs)
-          : null;
         if (db.prepare('SELECT 1 FROM email_deliveries WHERE delivery_key=?').get(key))
           throw new HttpError(
             409,
@@ -650,6 +647,10 @@ export function createOutreach(
         const first = isFirstEmail(db, options.projectId, options.leadId);
         shortSignature = first || !!options.shortSignature;
         const mailboxRow = verifyDelivery();
+        // After the gate, so its answer cannot be used to ask about any address.
+        const digest = mailKind === 'outreach'
+          ? checkOnce(db, options.projectId, recipient, { ...options, subject }, sendNowMs)
+          : null;
         // Not a bounce and not a suppression: DNS can be repaired, and the next try asks again.
         if (domain === 'none') throw new HttpError(409, noMailMessage(recipient));
         const rules = first ? firstEmailRules(db, options.projectId) : undefined;

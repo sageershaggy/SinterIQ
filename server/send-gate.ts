@@ -66,7 +66,7 @@ export const addressReason = 'Confirm this address before sending. Record how yo
 export const approvalReason = 'Review and approve this exact message and recipient before sending.';
 
 // Called under the immediate reservation lock. The recipient ledger survives project deletion.
-export function checkOnce(db: DB, recipient: string, message: Message, time: number) {
+export function checkOnce(db: DB, projectId: number, recipient: string, message: Message, time: number) {
   const digest = hash(
     JSON.stringify([
       message.subject,
@@ -74,7 +74,7 @@ export function checkOnce(db: DB, recipient: string, message: Message, time: num
       message.html.split('<!--outreach-signature-->', 1)[0],
     ]),
   );
-  const prior = `SELECT d.started_at,d.status,m.created_by FROM email_deliveries d
+  const prior = `SELECT d.project_id,d.started_at,d.status,m.created_by FROM email_deliveries d
     LEFT JOIN email_messages m ON m.project_id=d.project_id AND m.lead_id=d.lead_id AND m.id=d.message_id
     WHERE d.recipient=? AND d.reply_to_message_id IS NULL AND d.status IN ('SENDING','SENT','UNKNOWN')`;
   const same =
@@ -91,15 +91,24 @@ export function checkOnce(db: DB, recipient: string, message: Message, time: num
     // Pre-ledger sent history still counts toward the recipient limit.
     db
       .prepare(
-        `SELECT created_at started_at,status,created_by FROM email_messages m
+        `SELECT project_id,created_at started_at,status,created_by FROM email_messages m
       WHERE lower(trim(to_email))=? AND status='SENT' AND kind='outreach' AND created_at>?
       AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id) LIMIT 1`,
       )
       .get(recipient, new Date(since).toISOString())) as
-    { started_at: number | string; status: string; created_by: string | null } | undefined;
+    | { project_id: number; started_at: number | string; status: string; created_by: string | null }
+    | undefined;
   if (row) {
     // A permanent suppression or exhausted limit must not sound like a temporary wait.
     assertCanContact(db, recipient);
+    // The limit is for the whole workspace, but who wrote and when stays inside its project.
+    if (row.project_id !== projectId)
+      throw new HttpError(
+        409,
+        same
+          ? 'This person already received this message. It cannot be sent twice.'
+          : 'This person was emailed recently. Wait 24 hours between outreach emails.',
+      );
     const reason =
       row.status === 'UNKNOWN'
         ? 'Delivery is uncertain. Ask a Manager to check it.'
