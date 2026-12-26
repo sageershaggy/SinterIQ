@@ -1148,10 +1148,11 @@ test('SMTP verifies primary and copy acceptance, pins the host and passes unsubs
     unsubscribeUrl: 'https://research.example.com/unsubscribe/test',
   };
   await assert.rejects(sendMail(config, message), /mail server rejected/);
+  // Only the copy was refused: the email itself is on its way.
   accepted = [message.to];
-  await assert.rejects(sendMail(config, message), /mail server rejected/);
+  assert.deepEqual(await sendMail(config, message), { copyRefused: true });
   accepted = [message.to, message.bcc];
-  await sendMail(config, message);
+  assert.equal(await sendMail(config, message), undefined);
   assert.equal(closed, 3);
   assert.equal(transportOptions.host, '8.8.8.8');
   assert.deepEqual(transportOptions.tls, { servername: '8.8.8.8', rejectUnauthorized: true });
