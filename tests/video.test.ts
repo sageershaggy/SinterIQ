@@ -23,6 +23,7 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
     dataDir,
     origin: 'https://video.example.com',
     runJobs: false,
+    mailDomain: async () => 'unknown',
     generate: async (config, system, input, options) => {
       prompts.push(system + JSON.stringify(input));
       if (config.model === fixtureModel) {
@@ -193,6 +194,9 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
     copy_to: 'copy@imt.example',
     signature: 'IMT',
   }).expect(200);
+  await admin('post', base + '/send-gate', {
+    action: 'address', email, note: 'Confirmed on the introductory call.',
+  }).expect(200);
   await admin('post', base + '/email', {
     to: email,
     subject: 'Hello there',
@@ -232,6 +236,11 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   assert.equal(refused.status, 'READY');
   assert.equal(refused.pending, false);
   db.prepare('DELETE FROM email_suppressions WHERE recipient=?').run(email);
+  // A prepared video without a matched incoming message is still outreach.
+  db.prepare('UPDATE leads SET score=65 WHERE project_id=? AND id=?').run(project, id);
+  const lowScore = await sales('post', base + '/email', salesReply).expect(409);
+  assert.match(lowScore.body.error, /score/);
+  db.prepare('UPDATE leads SET score=85 WHERE project_id=? AND id=?').run(project, id);
   const accepted = await sales('post', base + '/email', salesReply);
   assert.equal(accepted.status, 201, accepted.text);
   assert.equal(await usage(), 1);

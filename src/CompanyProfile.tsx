@@ -1,3 +1,4 @@
+import { CompanySendChecks } from './SendGate';
 import { CompanyContactPanel } from './CompanyContact';
 import { RelatedContacts } from './RelatedContacts';
 import { useEffect, useState, type RefObject } from 'react';
@@ -198,6 +199,16 @@ export function CompanyProfile({
           />
         </div>
         <div ref={checkPanelRef} data-profile-section="check">
+          {writable && (
+            <CompanySendChecks
+              key={base}
+              lead={lead}
+              base={base}
+              manager={user.role === 'admin'}
+              market={!!project.market_countries?.length}
+              refresh={onChanged}
+            />
+          )}
           <CheckCompany
             projectId={project.id}
             base={base}

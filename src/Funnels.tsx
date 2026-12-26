@@ -1,3 +1,4 @@
+import { ConfirmAddress } from './SendGate';
 import { ContactPicker } from './ContactPicker';
 import type { LeadContact } from '../shared/research';
 import { TipButton } from './ui/InfoTip';
@@ -2772,6 +2773,38 @@ function FunnelQueue({
     [pauseBusy, setPauseBusy] = useState(false),
     [tick, setTick] = useState(0);
 
+  const [unconfirmed, setUnconfirmed] = useState<{ id: number; email: string }>();
+  async function approveStep(row: Enrollment) {
+    if (readOnly) return;
+    const path =
+      '/projects/' + projectId + '/funnels/' + funnel.id + '/enrollments/' + row.id + '/approve';
+    setError('');
+    try {
+      setUnconfirmed(undefined);
+      const preview = await api<{
+        approval: string;
+        to: string;
+        subject: string;
+        text: string;
+        reason?: string;
+      }>(path, { method: 'POST', body: json({}) });
+      if (preview.reason) {
+        setUnconfirmed({ id: row.id, email: preview.to });
+        return setError(preview.reason);
+      }
+      if (
+        !window.confirm(
+          'Approve this email to ' + preview.to + '?\n\n' + preview.subject + '\n\n' + preview.text,
+        )
+      )
+        return;
+      await api(path, { method: 'POST', body: json({ approval: preview.approval }) });
+      setTick((n) => n + 1);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
   async function pauseEnrollment(e: React.FormEvent) {
     e.preventDefault();
     if (!pauseFor || readOnly) return;
@@ -2944,6 +2977,23 @@ function FunnelQueue({
                   </td>
                   <td>
                     <div className="c4-row-actions">
+                      {!readOnly && unconfirmed?.id === row.id && (
+                        <ConfirmAddress
+                          base={'/projects/' + projectId + '/leads/' + row.lead_id}
+                          email={unconfirmed.email}
+                          refresh={() => void approveStep(row)}
+                        />
+                      )}
+                      {row.status === 'QUEUED' && !row.paused && !isNonEmailStep(funnel.steps[row.next_step]) && (
+                        <button
+                          type="button"
+                          className="button secondary small"
+                          disabled={readOnly || funnel.status !== 'ACTIVE'}
+                          onClick={() => void approveStep(row)}
+                        >
+                          {row.approved_step === row.next_step ? 'Approved' : 'Review and approve email'}
+                        </button>
+                      )}
                       {row.status === 'QUEUED' &&
                         (row.paused ? (
                           <ActionWithTip id="sequences.resume_company">

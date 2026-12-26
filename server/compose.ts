@@ -1,3 +1,4 @@
+import { addressReason, installSendGate, sendGate, deliveryApproval } from './send-gate';
 import { companyTone, getLatestDnaRun } from './dna';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
 import { messageSignature } from './signature';
@@ -5,7 +6,7 @@ import { contactDeliverySlot, messageRecipients, recipients } from './contact-ma
 import { AiUnavailable } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { providerPrivacy, providerKit, providerScreen, screenDraftInput } from './email-projection';
-import { endGeneration, recipientDetails, recordGeneration } from './draft-review';
+import { endGeneration, recipientDetails, recordGeneration, snapshot } from './draft-review';
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
@@ -97,6 +98,7 @@ import type { Lead, Project, User } from '../shared/types';
  */
 const sendSchema = z
   .object({
+    reviewed: z.string().length(64).optional(),
     video_id: z.number().int().positive().optional(),
     reply_to_message_id: z.number().int().positive().optional(),
     to: requiredText(200),
@@ -429,6 +431,7 @@ export function installCompose(
     const project = getProject(db, positiveId(projectId), user);
     return { project, lead: getLead(db, project, positiveId(leadId)) };
   };
+  installSendGate(app,db,scope);
   const lead = (path: string) => '/api/projects/:projectId/leads/:leadId/email' + path;
 
   /** Starter templates for the editor, grouped the way the picker shows them. */
@@ -816,10 +819,27 @@ export function installCompose(
         contentType: file.content_type,
       })),
     ];
+    if (
+      input.reviewed &&
+      input.reviewed !==
+        snapshot({
+          to,
+          subject,
+          preview_text: mergedPreview.merged,
+          html: built.bodyHtml ?? '',
+          body: built.bodyText,
+          reply_to_message_id: input.reply_to_message_id,
+        })
+    )
+      throw new HttpError(409, 'The preview changed. Review this message again.');
     video?.start(built.bodyHtml);
     const id = await outreach
       .send({
         deliveryKey: video?.key,
+        replyId: input.reply_to_message_id,
+        approval: deliveryApproval(db, {
+          to, subject, text: built.text, html: built.html, replyId: input.reply_to_message_id,
+        }, config),
         contactId: recipient.contact_id,
         projectId: project.id,
         leadId: lead.id,
@@ -993,6 +1013,23 @@ export function installCompose(
               html: bodyHtml,
               previewText: mergedPreviewText,
             });
+        const reason = sendGate(db, {
+          projectId: project.id,
+          leadId: lead.id,
+          to: address,
+          subject: subject.merged,
+          text: bodyText + '\n' + mergedPreviewText,
+          html: bodyHtml ?? '',
+          config,
+          first: firstEmail,
+          replyId: input.reply_to_message_id,
+        });
+        if (reason && !list.some((item) => item.message === reason))
+          list.unshift({
+            code: reason === addressReason ? 'ADDRESS' : 'SEND_GATE',
+            severity: 'error',
+            message: reason,
+          });
         if (domains.get(emailDomain(address)) === 'none')
           list.unshift({
             code: 'MAIL_DOMAIN',
@@ -1043,6 +1080,13 @@ export function installCompose(
           recipient_has_sent,
           word_count: countWords(bodyText),
           first_email_rules,
+          reviewed: snapshot({
+            to: address,
+            subject: subject.merged,
+            preview_text: mergedPreviewText,
+            html: bodyHtml,
+            reply_to_message_id: input.reply_to_message_id,
+          }),
           guard_problems: guardsFor(bodyText, bodyHtml, countImagesInNodes(rendered.nodes), false),
         };
       }

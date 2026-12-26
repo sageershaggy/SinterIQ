@@ -1150,6 +1150,7 @@ const missingRecord = methods([
   'GET /email/files/:fileId',
   'PATCH,PUT /funnels/:funnelId',
   'GET,POST /funnels/:funnelId/enrollments',
+  'POST /funnels/:funnelId/enrollments/:enrollmentId/approve',
   'POST /funnels/:funnelId/enrollments/:enrollmentId/pause',
   'POST /funnels/:funnelId/enrollments/:enrollmentId/resume',
   'POST /funnels/:funnelId/preview',
@@ -1257,6 +1258,7 @@ const prerequisite = methods([
   'POST /training/duplicates/remove',
 ]);
 const invalidInput = methods([
+  'POST /leads/:leadId/send-gate',
   'POST /api/bulk-imports',
   'POST /api/bulk-imports/preview',
   'PUT /api/bulk-imports/:id',

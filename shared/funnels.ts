@@ -258,6 +258,7 @@ export function funnelCompleted(
 }
 export type OutreachOutcome = 'REPLIED' | 'INTERESTED' | 'CONVERTED' | 'STOPPED' | 'UNSUBSCRIBED';
 export interface Enrollment {
+  approved_step?: number | null;
   id: number;
   funnel_id: number;
   lead_id: number;

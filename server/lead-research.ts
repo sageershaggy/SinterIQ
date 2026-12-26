@@ -808,8 +808,7 @@ export function createLeadResearch(deps: {
         !!target?.contact_id &&
         !!address &&
         address.rank !== 2 &&
-        address.rank < 5 &&
-        (address.rank < 4 || target.rank === 4),
+        address.confirmed && address.rank < 4,
       note: address && address.rank >= 4 ? address.source_label : '',
     };
   }

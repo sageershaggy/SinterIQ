@@ -89,7 +89,8 @@ export function QualifySettings({ notify }: { notify: (message: string) => void 
               onChange={(e) => setValue(e.target.value)}
             />
             <small>
-              This team target guides human decisions. AI recommends Qualified from 70
+              Outreach requires this score unless a Manager makes a company exception.
+              You can still qualify a company below it. AI recommends Qualified from 70
               when required criteria are met and there are no blockers.
             </small>
           </label>

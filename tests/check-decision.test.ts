@@ -264,10 +264,10 @@ async function createFixture(options?: {
 // 1. Threshold setting
 // ---------------------------------------------------------------------------
 
-test('1. threshold: GET defaults to 60; Manager PUT updates & audits; invalid values 400; BDA/Sales PUT 403', async () => {
+test('1. threshold: GET defaults to 70; Manager PUT updates & audits; invalid values 400; BDA/Sales PUT 403', async () => {
   const f = await createFixture();
   try {
-    // Any signed-in account can read the threshold; default is 60 when absent.
+    // Any signed-in account can read the threshold; default is 70 when absent.
     for (const [label, caller] of [
       ['Manager', f.admin],
       ['BDA', f.bda.call],
@@ -275,7 +275,7 @@ test('1. threshold: GET defaults to 60; Manager PUT updates & audits; invalid va
     ] as const) {
       const got = await caller('get', '/settings/qualification');
       assert.equal(got.status, 200, `${label}: ${got.text}`);
-      assert.deepEqual(got.body, { qualify_threshold: 60 });
+      assert.deepEqual(got.body, { qualify_threshold: 70 });
     }
 
     // Manager updates to 65.
@@ -393,7 +393,7 @@ test('2. owning BDA checks company then marks QUALIFIED; stage & status move; sc
       .prepare("SELECT actor,detail FROM audit_events WHERE action='lead.checked' ORDER BY id DESC LIMIT 1")
       .get() as { actor: string; detail: string };
     assert.equal(auditRow.actor, 'BDA One');
-    assert.equal(auditRow.detail, 'Owner Pass Co: Qualified (score 80, threshold 60)');
+    assert.equal(auditRow.detail, 'Owner Pass Co: Qualified (score 80, threshold 70)');
   } finally {
     f.dispose();
   }
@@ -509,7 +509,7 @@ test('4. score below threshold allows QUALIFIED ("Qualify anyway") and audit not
       .prepare("SELECT detail FROM audit_events WHERE action='lead.checked' ORDER BY id DESC LIMIT 1")
       .get() as { detail: string };
     assert.match(auditRow.detail, /below the threshold/);
-    assert.equal(auditRow.detail, 'Low Score Co: Qualified below the threshold (score 40, threshold 60)');
+    assert.equal(auditRow.detail, 'Low Score Co: Qualified below the threshold (score 40, threshold 70)');
   } finally {
     f.dispose();
   }

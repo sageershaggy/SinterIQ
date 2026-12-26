@@ -1,3 +1,4 @@
+import { addressProof } from './send-gate';
 import {
   isDecisionMaker,
   outreachRank,
@@ -26,7 +27,6 @@ const sourceLabels: Record<ContactSourceKind | 'unknown', string> = {
   unknown: 'Source not recorded, unconfirmed',
 };
 type Source = keyof typeof sourceLabels;
-const unconfirmed: ReadonlySet<Source> = new Set<Source>(['import', 'unknown']);
 
 export interface OutreachAddress {
   email: string;
@@ -36,7 +36,7 @@ export interface OutreachAddress {
   name: string;
   role: string;
   rank: OutreachRank;
-  /** The company's website shows it or a person supplied it. */
+  /** The company's website shows it or a person documented confirmation. */
   confirmed: boolean;
   source_label: string;
 }
@@ -98,6 +98,7 @@ export function outreachAddresses(
     source_kind: ContactSourceKind;
     field_sources_json: string;
   }>;
+  const proof = addressProof(db, lead);
   const site = mailableWebsiteEmails(db, lead);
   const onSite = new Set(site.map(({ email }) => key(email)));
   const build = (person: {
@@ -111,8 +112,8 @@ export function outreachAddresses(
     company?: boolean;
   }) => {
     const general = !!person.company || sharedMailbox(person.email);
-    const source =
-      unconfirmed.has(person.source) && onSite.has(key(person.email)) ? 'website' : person.source;
+    const evidence = proof(person.email);
+    const confirmed = !!evidence;
     return {
       email: person.email.trim(),
       contact_id: person.contact_id,
@@ -122,11 +123,18 @@ export function outreachAddresses(
         general,
         excluded: notForSales.test(person.email.trim()),
         named: !!person.name.trim(),
-        confirmed: !unconfirmed.has(source),
+        confirmed,
         decisionMaker: isDecisionMaker(person),
       }),
-      confirmed: !unconfirmed.has(source),
-      source_label: sourceLabels[source],
+      confirmed,
+      source_label:
+        evidence === 'person'
+          ? 'Confirmed by a person'
+          : evidence === 'website'
+            ? sourceLabels.website
+            : person.source === 'website'
+              ? sourceLabels.unknown
+              : sourceLabels[person.source],
     };
   };
   const people = rows.map((row) =>
@@ -221,11 +229,11 @@ export function outreachAddresses(
     ...[...website, ...published].sort((a, b) => a.rank - b.rank),
     ...rest.filter((item) => !website.includes(item)),
   ];
-  const target = usable[0]?.rank < 5 ? usable[0] : null;
+  const target = usable.find((item) => item.confirmed && item.rank < 5) ?? null;
   const reason = target
     ? ''
     : usable.length
-      ? 'No recipient was chosen: the saved addresses are unconfirmed or are not for sales email. Choose one yourself, or add a confirmed address.'
+      ? 'No recipient was chosen: the saved addresses are unconfirmed or are not for sales email. Confirm an address before sending.'
       : people.length
         ? 'No recipient was chosen: the saved addresses bounced, opted out, reached the email limit or cannot receive email. Add another address.'
         : 'No email address is saved for this company. Add a contact, or type an address in To.';

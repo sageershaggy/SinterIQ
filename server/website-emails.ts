@@ -45,6 +45,31 @@ function hiddenEmails(page: string) {
   return found.map((email) => `<p>${email.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('');
 }
 
+/** Current saved pages only. A capture or an old extraction is not proof. */
+export function publishedAddresses(db: DB, lead: Company & { country: string }) {
+  return new Set(
+    ownPageEmails(websitePages(db, lead.project_id, lead.id), lead).map(({ value }) =>
+      value.trim().toLowerCase(),
+    ),
+  );
+}
+
+function ownPageEmails(
+  pages: Array<{ url: string; html: string }>,
+  lead: Pick<Lead, 'country' | 'website'>,
+) {
+  const site = siteDomain(lead.website);
+  if (!site) return [];
+  const own = pages.filter((page) => siteDomain(page.url) === site);
+  return extractContacts(
+    own.flatMap((page) => {
+      const html = hiddenEmails(page.html);
+      return html ? [page, { url: page.url, html }] : [page];
+    }),
+    lead,
+  ).emails;
+}
+
 /** Saves what these pages publish. Returns how many addresses are new. */
 export function saveWebsiteEmails(
   db: DB,
@@ -63,15 +88,7 @@ export function saveWebsiteEmails(
   const lead = read();
   const site = siteDomain(lead?.website ?? '');
   if (!lead || !site) return 0;
-  const own = pages.filter((page) => siteDomain(page.url) === site);
-  // Own domain first, so the limit never drops those.
-  const { emails } = extractContacts(
-    own.flatMap((page) => {
-      const html = hiddenEmails(page.html);
-      return html ? [page, { url: page.url, html }] : [page];
-    }),
-    lead,
-  );
+  const emails = ownPageEmails(pages, lead);
   if (!emails.length) return 0;
   const save = db.prepare(
     `INSERT OR IGNORE INTO lead_website_emails (project_id,lead_id,email,source_url,found_at)
@@ -176,6 +193,17 @@ export function eraseWebsiteEmails(
       !others.some((other) => emailFitsName(email, other.name))
     );
   };
+  // A changed or unsaved address may still have a note. Keep proof for other saved people.
+  const keep = people ? others.map((row) => row.email).filter(Boolean) : [];
+  const retained = JSON.stringify(keep);
+  db.prepare(
+    `DELETE FROM address_confirmations WHERE project_id=? AND lead_id=?
+    AND email NOT IN (SELECT value FROM json_each(?))`,
+  ).run(projectId, leadId, retained);
+  db.prepare(
+    `UPDATE email_deliveries SET resolution_note=NULL WHERE project_id=? AND lead_id=?
+    AND resolved_at IS NOT NULL AND recipient NOT IN (SELECT value FROM json_each(?))`,
+  ).run(projectId, leadId, retained);
   const erased = found.filter(goes);
   const remove = db.prepare(
     'DELETE FROM lead_website_emails WHERE project_id=? AND lead_id=? AND email=?',

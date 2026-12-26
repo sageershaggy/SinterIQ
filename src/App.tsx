@@ -1769,7 +1769,7 @@ function ProjectForm({
     if (busy || archiving || brandingBusy || aiBusy) return;
     const form = new FormData(e.currentTarget);
     const { weak_site_opportunity, first_email_max_words, subject_max_length, first_email_allow_links,
-      first_email_plain_text, track_email_opens, track_email_clicks, ...data } = Object.fromEntries(form);
+      first_email_plain_text, market_countries, track_email_opens, track_email_clicks, ...data } = Object.fromEntries(form);
     setBusy(true);
     setError('');
     try {
@@ -1785,6 +1785,7 @@ function ProjectForm({
             subject_max_length: Number(subject_max_length),
             first_email_allow_links: first_email_allow_links === 'on',
             first_email_plain_text: first_email_plain_text === 'on',
+            market_countries: String(market_countries ?? '').split(',').map((s) => s.trim()).filter(Boolean),
             track_email_opens: track_email_opens === 'on',
             track_email_clicks: track_email_clicks === 'on',
           } : {}),
@@ -1868,6 +1869,9 @@ function ProjectForm({
         {project && canEditProjectRules && (
           <fieldset className="form-stack">
             <legend>Email tracking</legend>
+            <label>Outreach markets (countries separated by commas, blank for all)
+              <input name="market_countries" defaultValue={project.market_countries?.join(', ')} />
+            </label>
             <label className="checkbox-label">
               <input type="checkbox" name="track_email_opens"
                 defaultChecked={project.track_email_opens} />

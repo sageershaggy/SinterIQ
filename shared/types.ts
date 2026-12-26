@@ -114,6 +114,7 @@ export interface CriteriaTemplate {
 }
 export interface Project extends FirstEmailRules {
   /** Count opens of mail outside a sequence. A sequence keeps its own choice. */
+  market_countries?: string[];
   track_email_opens: boolean;
   track_email_clicks: boolean;
   uses_agy?: boolean;
@@ -323,8 +324,10 @@ export interface Lead extends CompanyContact, Partial<CompanyContactFlags> {
   brand_fixed_at?: string | null;
   /** Server-computed brand in use, suggestion and per-brand scores (shared/brands.ts). */
   brand?: import('./brands').LeadBrandInfo;
-  /** Workspace qualifying score threshold (settings.qualify_threshold, default 60). */
+  /** Workspace qualifying score threshold (settings.qualify_threshold, default 70). */
   qualify_threshold?: number;
+  country_checked_at?: string | null;
+  market_score_exception?: number;
   outreach_hold?: 'NEEDS_REVIEW' | 'NOT_A_TARGET' | null;
   potential_partner?: boolean;
   /**

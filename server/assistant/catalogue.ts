@@ -194,6 +194,8 @@ export const catalogue: readonly Entry[] = [
   ...area('pipeline', [
     ['GET', project + '/analytics/conversion', research, 'project', 'summary', 'read'],
     ['GET', project + '/decision-insights', manager, 'project', 'summary', 'read'],
+    ['GET', lead + '/send-gate', research, 'assigned', 'never', 'read', 'forbidden'],
+    ['POST', lead + '/send-gate', research, 'assigned', 'never', 'write', 'forbidden'],
     ['POST', lead + '/check-decision', research, 'assigned', 'never', 'write'],
     ['GET', lead + '/handoff', all, 'project', 'never', 'read'],
     ['POST', lead + '/handoff', research, 'assigned', 'summary', 'write', 'propose_handoff'],
@@ -284,6 +286,7 @@ export const catalogue: readonly Entry[] = [
     ['PATCH', project + '/funnels/:funnelId', manager, 'project', 'never', 'write'],
     ['GET', project + '/funnels/:funnelId/enrollments', research, 'qualified-contact', 'summary', 'read'],
     ['POST', project + '/funnels/:funnelId/enrollments', research, 'qualified-contact', 'summary', 'write', 'propose_sequence'],
+    ['POST', project + '/funnels/:funnelId/enrollments/:enrollmentId/approve', research, 'qualified-contact', 'never', 'write', 'forbidden'],
     ['POST', project + '/funnels/:funnelId/enrollments/:enrollmentId/pause', research, 'project', 'summary', 'write', 'propose_sequence_pause'],
     ['POST', project + '/funnels/:funnelId/enrollments/:enrollmentId/resume', research, 'project', 'summary', 'write', 'propose_sequence_resume'],
     ['POST', project + '/funnels/:funnelId/preview', research, 'qualified-contact', 'never', 'read'],

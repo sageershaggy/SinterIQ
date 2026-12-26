@@ -1,3 +1,4 @@
+import { installSendGateSchema } from './send-gate-schema';
 import { canonicalHostname } from '../shared/public-url';
 import { cleanKey } from '../shared/ai-providers';
 import { parseLimits, installLimits } from './limits';
@@ -344,6 +345,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installTemplateLibrarySchema(db);
     installSendLaterSchema(db);
     installSequencePauseSchema(db);
+    installSendGateSchema(db);
     runStageMigration(db, dataDir);
     backfillOutreachHolds(db);
     applyCameToUsBackfill(db);

@@ -1,0 +1,329 @@
+import type { Express } from 'express';
+import { z } from 'zod';
+import { sameCountry } from './country-proof.mjs';
+import { getQualifyThreshold } from './check-decision';
+import { audit, now, type DB } from './database';
+import { snapshot } from './draft-review';
+import { assertAddress, type SmtpConfig } from './email';
+import { assertStageOpen } from './gate';
+import { advanceStage } from './stages';
+import { HttpError } from './validation';
+import { publishedAddresses } from './website-emails';
+import { workspaceFooter } from './workspace-profile-schema';
+import { signatureText } from '../shared/signature';
+import { placeholderProblems } from '../shared/first-email-guards';
+import { emailText, parseEmailHtml } from '../shared/email-html';
+import type { Lead, User } from '../shared/types';
+
+type Company = Pick<Lead, 'project_id' | 'id' | 'website' | 'country'>;
+export function addressProof(db: DB, lead: Company) {
+  const manual = new Set(
+    db
+      .prepare('SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .all(lead.project_id, lead.id),
+  );
+  let site: Set<string> | undefined;
+  return (address: string) => {
+    const key = address.trim().toLowerCase();
+    if (manual.has(key)) return 'person';
+    site ??= publishedAddresses(db, lead);
+    return site.has(key) ? 'website' : null;
+  };
+}
+
+type Message = { to: string; subject: string; text: string; html: string; replyId?: number | null };
+export function deliveryApproval(db: DB, message: Message, config: SmtpConfig) {
+  return snapshot({
+    to: message.to,
+    subject: message.subject,
+    body: JSON.stringify([
+      message.text,
+      message.html,
+      config.from_name,
+      config.from_email,
+      workspaceFooter(db, config.signature || ''),
+    ]),
+    reply_to_message_id: message.replyId,
+  });
+}
+
+export const addressReason = 'Confirm this address before sending. Record how you confirmed it.';
+export const approvalReason = 'Review and approve this exact message and recipient before sending.';
+
+type GateInput = Message & {
+  projectId: number;
+  leadId: number;
+  config: SmtpConfig;
+  first: boolean;
+  approval?: string | null;
+  reservedKey?: string | null;
+};
+
+// An omitted approval is only for a preview. The delivery caller always supplies one.
+export function sendGate(db: DB, input: GateInput): string {
+  const { projectId, leadId, subject, text, html, config, replyId, reservedKey = null } = input;
+  const recipient = input.to.trim().toLowerCase();
+  const lead = db
+    .prepare(
+      `SELECT l.project_id,l.id,l.country,l.website,l.score,l.country_checked_at,l.market_score_exception,p.market_countries
+    FROM leads l JOIN projects p ON p.id=l.project_id WHERE l.project_id=? AND l.id=?`,
+    )
+    .get(projectId, leadId) as Company & {
+    score: number | null;
+    country_checked_at: string | null;
+    market_score_exception: number;
+    market_countries: string;
+  };
+  if (!lead) return 'Company unavailable.';
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM email_deliveries WHERE project_id=? AND lead_id=? AND status='UNKNOWN' LIMIT 1",
+      )
+      .get(projectId, leadId)
+  )
+    return 'A Manager must resolve the uncertain delivery on the company page before sending.';
+  if (replyId) {
+    if (
+      !db
+        .prepare(
+          'SELECT 1 FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=? AND lower(trim(from_email))=?',
+        )
+        .get(projectId, leadId, replyId, recipient)
+    )
+      return 'Send this reply to the original sender.';
+    if (
+      db
+        .prepare(
+          `SELECT 1 FROM email_deliveries WHERE project_id=? AND reply_to_message_id=?
+      AND delivery_key IS NOT ? AND status IN ('SENT','UNKNOWN','SENDING') LIMIT 1`,
+        )
+        .get(projectId, replyId, reservedKey)
+    )
+      return 'This incoming message already has an answer.';
+  }
+  if (recipient) {
+    try {
+      assertCanContact(db, recipient, reservedKey, !!replyId);
+    } catch (error) {
+      if (error instanceof HttpError) return error.message;
+      throw error;
+    }
+  }
+  if (!replyId) {
+    if (!lead.market_score_exception) {
+      const markets = JSON.parse(lead.market_countries) as string[];
+      if (markets.length) {
+        if (!lead.country || !markets.some((m) => sameCountry(m, lead.country)))
+          return 'The saved country must be in the outreach markets for this project.';
+        if (!lead.country_checked_at)
+          return 'Tick Country checked on the company page before sending.';
+      }
+      const threshold = getQualifyThreshold(db);
+      if (lead.score === null || !Number.isFinite(lead.score) || lead.score < threshold)
+        return 'Outreach needs a fit score of at least ' + threshold + '.';
+    }
+    if (recipient && !addressProof(db, lead)(recipient)) return addressReason;
+  }
+  const signature = config.signatureDesign
+    ? signatureText(config.signatureDesign, input.first)
+    : config.signature;
+  const footer = [signature, ...workspaceFooter(db, config.signature || ''), config.from_name].join(
+    '\n',
+  );
+  const problem =
+    placeholderProblems({ subject, text, html })[0] ??
+    placeholderProblems({ subject: '', text: footer, html: null })[0];
+  if (problem) return problem.message;
+  // Ignore markup and the brackets emailText adds around an image description.
+  const visible = emailText(
+    parseEmailHtml(html.replace(/<img\b[^>]*>/gi, '').replace(/<(\/?)blockquote\b/gi, '<$1div'), {
+      projectId,
+    }),
+  );
+  const plain = (/<blockquote\b/i.test(html) ? text.replace(/^>+ /gm, '') : text).replace(
+    /\[([^\]\n]+)\]/g,
+    (match, alt) => (html.includes('alt="' + alt + '"') ? alt : match),
+  );
+  if (/[\[\]{}<>]/.test([subject, plain, visible, footer].join('\n')))
+    return 'Remove leftover brackets before sending.';
+  if (input.approval !== undefined && input.approval !== deliveryApproval(db, input, config))
+    return approvalReason;
+  return '';
+}
+
+export function requireSendGate(db: DB, input: GateInput) {
+  const reason = sendGate(db, input);
+  if (reason) throw new HttpError(409, reason);
+}
+
+const note = z.string().trim().min(1).max(1000);
+const update = z.discriminatedUnion('action', [
+  z
+    .object({ action: z.literal('country'), country: z.string().min(1), checked: z.boolean() })
+    .strict(),
+  z.object({ action: z.literal('address'), email: z.string().trim().max(320), note }).strict(),
+  z.object({ action: z.literal('exception'), enabled: z.boolean(), note }).strict(),
+  z
+    .object({
+      action: z.literal('resolve'),
+      id: z.number().int().positive(),
+      sent: z.boolean(),
+      note,
+    })
+    .strict(),
+]);
+
+export function installSendGate(
+  app: Express,
+  db: DB,
+  scope: (project: unknown, lead: unknown, user: User) => { lead: Lead },
+) {
+  const path = '/api/projects/:projectId/leads/:leadId/send-gate';
+  app.get(path, (req, res) => {
+    const { lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    const pending =
+      req.user.role === 'admin'
+        ? db
+            .prepare(
+              "SELECT id,started_at FROM email_deliveries WHERE project_id=? AND lead_id=? AND status='UNKNOWN' ORDER BY id",
+            )
+            .all(lead.project_id, lead.id)
+        : [];
+    res.json({ pending });
+  });
+  app.post(path, (req, res) => {
+    const { lead } = scope(req.params.projectId, req.params.leadId, req.user);
+    if (lead.archived_at) throw new HttpError(409, 'Restore the company first.');
+    const input = update.parse(req.body);
+    const { id, project_id: p } = lead;
+    const { id: actor, name, role } = req.user;
+    if ((input.action === 'exception' || input.action === 'resolve') && role !== 'admin')
+      throw new HttpError(403, 'Only Managers can do this.');
+    db.transaction(() => {
+      const stamp = now();
+      let detail = 'Company #' + id;
+      switch (input.action) {
+        case 'country':
+          if (
+            !db
+              .prepare(
+                'UPDATE leads SET country_checked_at=?,country_checked_by=? WHERE project_id=? AND id=? AND country=?',
+              )
+              .run(input.checked ? stamp : null, input.checked ? actor : null, p, id, input.country)
+              .changes
+          )
+            throw new HttpError(409, 'The country changed. Refresh this company.');
+          detail += input.checked ? ' checked' : ' unchecked';
+          break;
+        case 'address': {
+          assertStageOpen(db, p, id);
+          const email = assertAddress(input.email, 'Recipient').toLowerCase();
+          db.prepare(
+            'INSERT OR REPLACE INTO address_confirmations(project_id,lead_id,email,confirmed_by,confirmed_at,note) VALUES (?,?,?,?,?,?)',
+          ).run(p, id, email, actor, stamp, input.note);
+          break;
+        }
+        case 'exception':
+          db.prepare('UPDATE leads SET market_score_exception=? WHERE project_id=? AND id=?').run(
+            Number(input.enabled),
+            p,
+            id,
+          );
+          detail +=
+            (input.enabled ? ' allowed' : ' revoked') +
+            ' market and score exception. ' +
+            input.note;
+          break;
+        case 'resolve': {
+          const row = db
+            .prepare(
+              `UPDATE email_deliveries SET status=?,resolved_at=?,resolved_by=?,resolution_note=?,error=''
+            WHERE project_id=? AND lead_id=? AND id=? AND status='UNKNOWN' RETURNING message_id,delivery_key,reply_to_message_id`,
+            )
+            .get(input.sent ? 'SENT' : 'FAILED', stamp, actor, input.note, p, id, input.id) as
+            | {
+                message_id: number | null;
+                delivery_key: string;
+                reply_to_message_id: number | null;
+              }
+            | undefined;
+          if (!row) throw new HttpError(409, 'That delivery is no longer uncertain.');
+          db.prepare(
+            'UPDATE email_messages SET status=?,error=? WHERE project_id=? AND lead_id=? AND id=?',
+          ).run(
+            input.sent ? 'SENT' : 'FAILED',
+            input.sent ? '' : 'Confirmed not sent.',
+            p,
+            id,
+            row.message_id,
+          );
+          // Settle a held Outbox row without restarting the worker or its sequence.
+          if (row.delivery_key.startsWith('scheduled:')) {
+            db.prepare(
+              `UPDATE scheduled_emails SET status=?,sent_message_id=?,blocked_reason=?,updated_at=?
+              WHERE project_id=? AND lead_id=? AND id=? AND status IN ('SENDING','BLOCKED')`,
+            ).run(
+              input.sent ? 'SENT' : 'BLOCKED',
+              input.sent ? row.message_id : null,
+              input.sent ? '' : 'Confirmed not sent. Restore the draft to try again.',
+              stamp,
+              p,
+              id,
+              Number(row.delivery_key.slice(10)),
+            );
+          }
+          if (input.sent) {
+            if (row.reply_to_message_id)
+              db.prepare(
+                'UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?) WHERE project_id=? AND lead_id=? AND id=?',
+              ).run(stamp, p, id, row.reply_to_message_id);
+            db.prepare(
+              "UPDATE leads SET outreach_status='CONTACTED' WHERE project_id=? AND id=? AND outreach_status='NOT_CONTACTED'",
+            ).run(p, id);
+            advanceStage(db, { projectId: p, leadId: id, to: 'CONTACTED' });
+          }
+          detail +=
+            ' delivery #' + input.id + (input.sent ? ' confirmed sent' : ' confirmed not sent');
+          break;
+        }
+      }
+      audit(db, p, name, 'send_gate.' + input.action, detail, actor);
+    }).immediate();
+    res.json({ ok: true });
+  });
+}
+
+export function remainingSends(db: DB, recipient: string, excludeKey: string | null = null) {
+  // Old messages predate the ledger. Exclude those already linked to a delivery.
+  const { count } = db
+    .prepare(
+      `SELECT
+    (SELECT COUNT(*) FROM email_deliveries WHERE recipient=? AND reply_to_message_id IS NULL AND delivery_key IS NOT ? AND status IN ('SENDING','SENT','UNKNOWN')) +
+    (SELECT COUNT(*) FROM email_messages m WHERE lower(trim(m.to_email))=? AND m.status='SENT'
+      AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id)) AS count`,
+    )
+    .get(recipient, excludeKey, recipient) as { count: number };
+  return Math.max(0, 3 - count);
+}
+
+export function assertCanContact(
+  db: DB,
+  recipient: string,
+  excludeKey: string | null = null,
+  verifiedReply = false,
+) {
+  const suppressed = db
+    .prepare('SELECT reason FROM email_suppressions WHERE recipient=?')
+    .get(recipient) as { reason: string } | undefined;
+  if (suppressed)
+    throw new HttpError(
+      409,
+      /^Email bounced/.test(suppressed.reason)
+        ? 'Email to this address bounced. No further email can be sent to it.'
+        : 'This recipient has opted out. No further email can be sent.',
+    );
+  if (!verifiedReply && !remainingSends(db, recipient, excludeKey))
+    throw new HttpError(409, 'The three-email limit for this recipient has been reached.');
+}

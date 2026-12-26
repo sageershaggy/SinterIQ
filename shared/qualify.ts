@@ -1,4 +1,5 @@
-export const defaultQualifyThreshold = 60;
+import { qualifiedFloor } from './types';
+export const defaultQualifyThreshold = qualifiedFloor;
 
 export const notFitReasons = [
   'Wrong use case',

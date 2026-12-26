@@ -1,3 +1,4 @@
+import { ConfirmAddress } from './SendGate';
 import { emailText, mergeFieldsIn, parseEmailHtml } from '../shared/email-html';
 import { placeholderProblems } from '../shared/first-email-guards';
 import { mustRewrite } from '../shared/merge-fields';
@@ -123,7 +124,54 @@ export function BulkEmailDrafts({
     };
   }, [projectId]);
 
+  const [round, refresh] = useState(0);
+  const [guard, setGuard] = useState<{
+    key: string;
+    message?: string;
+    code?: string;
+    reviewed?: string;
+  }>();
   const active = items?.find((d) => d.lead_id === activeId) ?? items?.[0] ?? null;
+  const previewBase = '/projects/' + projectId + '/leads/' + active?.lead_id;
+  const previewBody =
+    active &&
+    json({
+      to: active.to,
+      contact_id: active.contact_id,
+      subject: active.subject,
+      html: active.html,
+      reply_to_message_id: active.reply_to_message_id,
+    });
+  const previewKey = previewBase + round + previewBody;
+  const check = !!(previewBody && active?.to.trim() && !active.sent && !readOnly);
+  useEffect(() => {
+    if (!check || !previewBody) return;
+    let live = true;
+    const handle = setTimeout(() => {
+      api<{
+        reviewed: string;
+        guard_problems: Array<{ code: string; message: string; severity: string }>;
+      }>(previewBase + '/email/preview', { method: 'POST', body: previewBody })
+        .then((data) => {
+          if (live)
+            setGuard({
+              key: previewKey,
+              reviewed: data.reviewed,
+              ...data.guard_problems.find((p) => p.severity === 'error'),
+            });
+        })
+        .catch((e) => {
+          if (live) setGuard({ key: previewKey, message: e.message });
+        });
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(handle);
+    };
+  }, [previewKey, previewBody, previewBase, check]);
+  const guardReason = check
+    ? guard?.key === previewKey ? guard.message : 'Checking this message...'
+    : undefined;
 
   function updateItem(leadId: number, patch: Partial<BatchDraftItem>) {
     setItems((prev) =>
@@ -247,6 +295,7 @@ export function BulkEmailDrafts({
           contact_id: item.contact_id,
           subject: item.subject.trim(),
           html: item.html,
+          reviewed:guard?.reviewed,
           clear_draft: true,
         }),
       });
@@ -484,7 +533,8 @@ export function BulkEmailDrafts({
                           },
                         }
                       : null) ||
-                    (activePlaceholder ? { reason: activePlaceholder.message } : null);
+                    (activePlaceholder ? { reason: activePlaceholder.message } : null) ||
+                    (guardReason ? {reason:guardReason} : null);
                   const sendLockText = sendLock ? 'Cannot send yet: ' + sendLock.reason : '';
                   return (
                     <div className="bulk-drafts-editor">
@@ -599,6 +649,8 @@ export function BulkEmailDrafts({
                               <span>
                                 <strong>Cannot send yet:</strong> {sendLock.reason}
                               </span>
+                              {guard?.key === previewKey && guard.code === 'ADDRESS' &&
+                                <ConfirmAddress base={previewBase} email={active.to} refresh={() => refresh((r) => r + 1)} />}
                               {sendLock.fix &&
                                 (sendLock.fix.href ? (
                                   <TipLink

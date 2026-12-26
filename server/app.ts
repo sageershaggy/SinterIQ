@@ -1583,11 +1583,13 @@ export function createApp(options: {
         subject_max_length: z.number().int().min(20).max(200).optional(),
         first_email_allow_links: z.boolean().optional(),
         first_email_plain_text: z.boolean().optional(),
+        market_countries: z.array(z.string().trim().min(1).max(120)).max(250).optional(),
         track_email_opens: z.boolean().optional(),
         track_email_clicks: z.boolean().optional(),
       })
       .parse(body);
     const editsEmailRules =
+      input.market_countries !== undefined ||
       input.first_email_max_words !== undefined ||
       input.subject_max_length !== undefined ||
       input.first_email_allow_links !== undefined ||
@@ -1615,7 +1617,7 @@ export function createApp(options: {
     db.prepare(
       `UPDATE projects SET name=?,description=?,website=?,weak_site_opportunity=?,
        first_email_max_words=?,subject_max_length=?,first_email_allow_links=?,first_email_plain_text=?,
-       track_email_opens=?,track_email_clicks=?,
+       market_countries=?,track_email_opens=?,track_email_clicks=?,
        trained_revision=CASE WHEN ? AND trained_revision=revision THEN revision+1 ELSE trained_revision END,
        revision=revision+1,updated_at=? WHERE id=?`,
     ).run(
@@ -1627,6 +1629,7 @@ export function createApp(options: {
       input.subject_max_length ?? project.subject_max_length,
       Number(input.first_email_allow_links ?? project.first_email_allow_links),
       Number(input.first_email_plain_text ?? project.first_email_plain_text),
+      JSON.stringify(input.market_countries ?? project.market_countries ?? []),
       Number(input.track_email_opens ?? project.track_email_opens),
       Number(input.track_email_clicks ?? project.track_email_clicks),
       Number(emailOnly),
@@ -4180,7 +4183,7 @@ export function createApp(options: {
           AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id)`,
         ).run(project.id, lead.id);
         db.prepare(
-          'UPDATE email_deliveries SET message_id=NULL WHERE project_id=? AND lead_id=?',
+          'UPDATE email_deliveries SET message_id=NULL,resolution_note=NULL,resolved_by=NULL,resolved_at=NULL WHERE project_id=? AND lead_id=?',
         ).run(project.id, lead.id);
         db.prepare('DELETE FROM funnel_enrollments WHERE project_id=? AND lead_id=?').run(
           project.id,

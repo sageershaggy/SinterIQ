@@ -1,3 +1,4 @@
+import { ConfirmAddress } from './SendGate';
 import { ContactPicker, useContactCampaigns } from './ContactPicker';
 import { InfoTip, TipButton, TipLink } from './ui/InfoTip';
 import { leadLink } from './navigation';
@@ -213,6 +214,7 @@ interface Doc {
   html: string;
 }
 interface PersonPreview {
+  reviewed?: string;
   html: string;
   warnings: string[];
   missing_merge_fields: string[];
@@ -825,6 +827,7 @@ export function EmailComposer({
         method: 'POST',
         body: json({
           ...outgoingMessage,
+          reviewed: previews.map((p) => p.reviewed),
           request_id: (scheduleRequest.current ??= crypto.randomUUID()),
           draft_revision: revision.current || undefined,
           scheduled_for: next ? 'next' : new Date(utcMs).toISOString(),
@@ -1030,6 +1033,7 @@ export function EmailComposer({
         method: 'POST',
         body: json({
           ...outgoingMessage,
+          reviewed: previewResult?.reviewed,
           ...(campaign ? { funnel_id: campaign.id, followups: followupIso } : {}),
         }),
       });
@@ -1908,6 +1912,16 @@ export function EmailComposer({
               problems={guardProblems}
               missingMergeFields={missing}
             />
+          )}
+          {!readOnly && previews.map((item, i) =>
+            item.guard_problems?.some((p) => p.code === 'ADDRESS') && (
+              <ConfirmAddress
+                key={i}
+                base={base}
+                email={people[i]?.email || doc.to}
+                refresh={() => setPreviewRound((r) => r + 1)}
+              />
+            ),
           )}
           <CompanyImage
             key={base}

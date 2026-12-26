@@ -1,3 +1,4 @@
+import { defaultQualifyThreshold } from '../shared/qualify';
 import { settingsPatchSchema, validateDnaSettings } from './dna-refresh';
 import { z } from 'zod';
 import type { DB } from './database';
@@ -70,7 +71,7 @@ export const workspaceSettings: SettingDef[] = [
     true,
     '4.3',
   ),
-  setting('qualify_threshold', 'Qualifying score', 'Targets', bounded(1), 60, '1.6'),
+  setting('qualify_threshold', 'Qualifying score', 'Targets', bounded(1), defaultQualifyThreshold, '1.6'),
   setting(
     'today_interested_target',
     'Interested companies per day',

@@ -2,7 +2,7 @@ import { parseEmailHtml, type EmailNode, type EmailTag } from './email-html';
 import { isDnaField, mergeFieldInfo } from './merge-fields';
 
 export type FirstEmailProblemCode =
-  'PLAIN_TEXT' | 'LINKS' | 'TOO_LONG' | 'PLACEHOLDER' | 'ATTACHMENT' | 'MAIL_DOMAIN';
+  'PLAIN_TEXT' | 'LINKS' | 'TOO_LONG' | 'PLACEHOLDER' | 'ATTACHMENT' | 'MAIL_DOMAIN' | 'SEND_GATE' | 'ADDRESS';
 
 export interface FirstEmailProblem {
   code: FirstEmailProblemCode;

@@ -31,7 +31,7 @@ export function runRecommendation(db: DB, projectId: number, leadId: number, run
 }
 const THRESHOLD_KEY = 'qualify_threshold';
 
-/** Reads the workspace qualifying score threshold (1..100, default 60 when absent). */
+/** Reads the workspace qualifying score threshold (1..100, default 70 when absent). */
 export function getQualifyThreshold(db: DB): number {
   const row = db.prepare('SELECT value FROM settings WHERE key=?').get(THRESHOLD_KEY) as
     { value: string } | undefined;

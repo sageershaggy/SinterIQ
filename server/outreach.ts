@@ -1,3 +1,5 @@
+import { requireSendGate } from './send-gate';
+export { assertCanContact, remainingSends } from './send-gate';
 import { embedSignatureLogo } from './signature';
 import { trackMessage, type TrackedMessage } from './email-tracking';
 import { signatureText } from '../shared/signature';
@@ -45,19 +47,6 @@ const escapeHtml = (value: string) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
   );
 export const recipientKey = (value: string) => assertAddress(value, 'Recipient').toLowerCase();
-
-export function remainingSends(db: DB, recipient: string, excludeKey: string | null = null) {
-  // Old messages predate the ledger. Exclude those already linked to a delivery.
-  const { count } = db
-    .prepare(
-      `SELECT
-    (SELECT COUNT(*) FROM email_deliveries WHERE recipient=? AND delivery_key IS NOT ? AND status IN ('SENDING','SENT','UNKNOWN')) +
-    (SELECT COUNT(*) FROM email_messages m WHERE lower(trim(m.to_email))=? AND m.status='SENT'
-      AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id)) AS count`,
-    )
-    .get(recipient, excludeKey, recipient) as { count: number };
-  return Math.max(0, 3 - count);
-}
 
 export type SuppressionSource = 'auto_reply' | 'person' | 'bounce' | 'import' | 'link';
 
@@ -377,21 +366,6 @@ export function applyReplyUnsubscribe(
   });
 }
 
-export function assertCanContact(db: DB, recipient: string, excludeKey: string | null = null) {
-  const suppressed = db
-    .prepare('SELECT reason FROM email_suppressions WHERE recipient=?')
-    .get(recipient) as { reason: string } | undefined;
-  if (suppressed)
-    throw new HttpError(
-      409,
-      /^Email bounced/.test(suppressed.reason)
-        ? 'Email to this address bounced. No further email can be sent to it.'
-        : 'This recipient has opted out. No further email can be sent.',
-    );
-  if (!remainingSends(db, recipient, excludeKey))
-    throw new HttpError(409, 'The three-email limit for this recipient has been reached.');
-}
-
 // Workers skip the whole project before claiming a slot. Check again at transport.
 export const inboxHealthySql = (project: 's.project_id' | 'e.project_id' | '?') =>
   `NOT EXISTS (SELECT 1 FROM mailboxes m WHERE m.project_id=${project}
@@ -484,6 +458,8 @@ export function createOutreach(
     recipientZone?: string;
     beforeSend?: () => void;
     inReplyTo?: string;
+    replyId?: number | null;
+    approval?: string | null;
     files?: OutgoingFile[];
     nowMs?: number;
     /**
@@ -577,8 +553,17 @@ export function createOutreach(
         throw new DeliveryHold(
           'An inbox in this project is failing. Wait for inbox sync to recover.',
         );
-      assertCanContact(db, recipient, reservedKey);
+
       assertOutreachAllowed(db, options.projectId, options.leadId);
+      if ((mailKind === 'reply') !== !!options.replyId)
+        throw new HttpError(409, 'Select the original incoming message.');
+      requireSendGate(db, {
+        ...options,
+        subject,
+        approval: options.approval ?? null,
+        reservedKey,
+        first: reservedKey ? shortSignature : isFirstEmail(db, options.projectId, options.leadId),
+      });
       const mailboxRow = db
         .prepare(
           `SELECT id, revision, brand_id, owner_id, active, daily_cap, warmup_started_on,
@@ -699,9 +684,9 @@ export function createOutreach(
           db
             .prepare(
               `INSERT INTO email_deliveries
-          (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id,contact_id) VALUES (?,?,?,?,'SENDING',?,?,?)`,
+          (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id,contact_id,reply_to_message_id) VALUES (?,?,?,?,'SENDING',?,?,?,?)`,
             )
-            .run(key, options.projectId, options.leadId, recipient, sendNowMs, mailboxRow.id, options.contactId ?? null)
+            .run(key, options.projectId, options.leadId, recipient, sendNowMs, mailboxRow.id, options.contactId ?? null, options.replyId ?? null)
             .lastInsertRowid,
         );
         const messageId = log(
@@ -904,35 +889,9 @@ export function createOutreach(
       advanceStage(db, { projectId: options.projectId, leadId: options.leadId, to: 'CONTACTED' });
       if (mailKind === 'reply') {
         const handledAt = new Date(sendNowMs).toISOString();
-        let maxIncomingId: number | null = null;
-        if (options.inReplyTo) {
-          const matched = db
-            .prepare(
-              `SELECT id FROM incoming_messages
-               WHERE project_id=? AND lead_id=? AND lower(trim(from_email))=?
-                 AND (internet_message_id=? OR instr(internet_message_id, ?)>0)
-               ORDER BY id DESC LIMIT 1`,
-            )
-            .get(
-              options.projectId,
-              options.leadId,
-              recipient,
-              options.inReplyTo,
-              options.inReplyTo,
-            ) as { id: number } | undefined;
-          if (matched) maxIncomingId = matched.id;
-        }
-        if (maxIncomingId !== null) {
-          db.prepare(
-            `UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?)
-             WHERE project_id=? AND lead_id=? AND lower(trim(from_email))=? AND id<=?`,
-          ).run(handledAt, options.projectId, options.leadId, recipient, maxIncomingId);
-        } else {
-          db.prepare(
-            `UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?)
-             WHERE project_id=? AND lead_id=? AND lower(trim(from_email))=?`,
-          ).run(handledAt, options.projectId, options.leadId, recipient);
-        }
+        db.prepare(`UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?)
+          WHERE project_id=? AND lead_id=? AND id=? AND lower(trim(from_email))=?`)
+          .run(handledAt, options.projectId, options.leadId, options.replyId, recipient);
       }
       audit(
         db,

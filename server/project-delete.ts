@@ -255,7 +255,7 @@ export function installProjectDeletion(
       // Preserve workspace cap consumption, without retaining project details.
       db.prepare("UPDATE api_usage_events SET project_id=NULL,actor='',detail='' WHERE project_id=?").run(id);
       db.prepare(
-        'UPDATE email_deliveries SET message_id=NULL,mailbox_id=NULL,lead_id=0,project_id=0 WHERE project_id=?',
+        'UPDATE email_deliveries SET message_id=NULL,mailbox_id=NULL,reply_to_message_id=NULL,resolution_note=NULL,resolved_by=NULL,resolved_at=NULL,lead_id=0,project_id=0 WHERE project_id=?',
       ).run(id);
       db.prepare(
         'UPDATE email_bounces SET project_id=NULL,lead_id=NULL,mailbox_id=NULL WHERE project_id=? OR mailbox_id IN (SELECT id FROM mailboxes WHERE project_id=?)',

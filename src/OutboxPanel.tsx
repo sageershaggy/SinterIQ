@@ -1,3 +1,4 @@
+import { ConfirmAddress } from './SendGate';
 import { useEffect, useRef, useState } from 'react';
 import { CalendarClock, Pencil, RefreshCw, XCircle } from 'lucide-react';
 import {
@@ -270,6 +271,8 @@ export function OutboxPanel({
                 <td data-label="Recipient">{item.to_email}</td>
                 <td data-label="Subject">
                   {item.contact_locked ? 'Contact locked' : item.subject}
+                  {!readOnly && item.blocked_reason?.startsWith('Confirm this address') &&
+                    <ConfirmAddress base={base + '/leads/' + item.lead_id} email={item.to_email} refresh={() => void load()} />}
                   {item.blocked_reason && (
                     <span className="c4-blocked-reason">{item.blocked_reason}</span>
                   )}

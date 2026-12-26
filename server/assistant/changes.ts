@@ -579,7 +579,7 @@ export function planChange(ctx: ChangeContext, r: Command, ids: number[]): Chang
         requireState(!['UNSUBSCRIBED', 'BOUNCED', 'STOPPED'].includes(lead.outreach_status ?? ''));
         // Without a default recipient the composer opens empty and says why.
         if (r.mode === 'reply' || !outreachAddresses(db, lead).target)
-          assertCanContact(db, recipientKey(lead.contact_email));
+          assertCanContact(db, recipientKey(lead.contact_email), null, r.mode === 'reply');
         if (r.mode === 'reply') {
           const msg = latestReply(db, pid, id);
           requireState(

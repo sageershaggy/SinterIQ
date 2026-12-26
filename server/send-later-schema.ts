@@ -131,7 +131,7 @@ export function eraseScheduledContact(
   if (!address && contactId === null) return;
   db.prepare(
     `UPDATE scheduled_emails SET to_email='',contact_id=NULL,subject='',preview_text='',body='',html='',
-  attachment_ids_json='[]',blocked_reason='',revision=revision+1,
+  attachment_ids_json='[]',blocked_reason='',delivery_approval=NULL,approval_hash=NULL,revision=revision+1,
   status=CASE WHEN status='SCHEDULED' THEN 'CANCELLED' ELSE status END
   WHERE project_id=? AND lead_id=? AND (contact_id=? OR (NOT EXISTS (SELECT 1 FROM lead_contacts c WHERE c.project_id=scheduled_emails.project_id
     AND c.lead_id=scheduled_emails.lead_id AND c.id=scheduled_emails.contact_id)

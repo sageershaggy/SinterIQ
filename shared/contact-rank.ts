@@ -40,7 +40,7 @@ export function isDecisionMaker(person: {
  * How good an address is for a first contact, best first: 1 a decision-maker's confirmed address,
  * 2 the company's general mailbox, 3 another person's confirmed address, 4 a decision-maker's
  * unconfirmed address, 5 anyone else, who is never chosen automatically. Confirmed means the
- * company's website shows it or a person typed it, not that a list held it.
+ * company's saved page shows it or a person recorded how they confirmed it.
  */
 export type OutreachRank = 1 | 2 | 3 | 4 | 5;
 export function outreachRank(address: {
@@ -51,7 +51,7 @@ export function outreachRank(address: {
   decisionMaker: boolean;
 }): OutreachRank {
   if (address.excluded) return 5;
-  if (address.general) return 2;
+  if (address.general) return address.confirmed ? 2 : 5;
   const decides = address.named && address.decisionMaker;
   if (address.confirmed) return decides ? 1 : 3;
   return decides ? 4 : 5;

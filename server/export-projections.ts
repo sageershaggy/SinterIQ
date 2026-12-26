@@ -52,7 +52,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,lead_id,kind,url,title,page_kind,text,content_hash,http_status,fetched_at,captured_by_id,superseded_at,accepted_for_host',
   duplicate_decisions: 'project_id,lead_a_id,lead_b_id,decision,decided_by_id,decided_by,decided_at',
   email_bounces: 'id,recipient,project_id,lead_id,source,status_code,created_at,mailbox_id',
-  email_deliveries: 'id,project_id,lead_id,recipient,status,message_id,started_at,error,mailbox_id',
+  email_deliveries: 'id,project_id,lead_id,recipient,status,message_id,started_at,error,mailbox_id,reply_to_message_id,resolved_at,resolved_by,resolution_note',
   email_drafts: 'project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at',
   email_files:
     'id,project_id,kind,filename,content_type,size,sha256,width,height,account_id,created_by,created_at,generated',
@@ -66,7 +66,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,template_id,revision,name,brand_id,purpose,service,subject,preview_text,html,blocks_json,status,availability,saved_by_id,saved_by,saved_at,ai_prompt',
   extension_capture_events: 'id,account_id,project_id,signal_id,lead_id,outcome,created_at',
   funnel_enrollments:
-    'id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause,contact_id,variant,mailbox_id,paused_at,paused_until,paused_by,pause_reason,first_message_id,as_default',
+    'id,project_id,funnel_id,lead_id,recipient,lead_revision,training_version,account_id,created_by,status,next_step,next_send_at,reason,created_at,updated_at,schedule_json,stop_cause,contact_id,variant,mailbox_id,paused_at,paused_until,paused_by,pause_reason,first_message_id,as_default,approved_step,approved_at,approved_by',
   funnels:
     'id,project_id,name,audience,steps_json,status,revision,created_at,created_by,stop_on_reply,skip_weekends,fit_band,updated_at,track_opens',
   import_screen_verdicts: 'project_id,training_version,row_hash,verdict,reason,rule,created_at',
@@ -78,6 +78,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   lead_comments: 'id,project_id,lead_id,author_id,author,body,created_at,updated_at',
   lead_contacts:
     'id,project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by,profile_url,source_kind,buying_role,field_sources_json',
+  address_confirmations: 'project_id,lead_id,email,confirmed_at,confirmed_by,note',
   lead_website_emails: 'id,project_id,lead_id,email,source_url,found_at',
   lead_feedback:
     'id,project_id,lead_id,run_id,verdict,expected_decision,notes,applied_version,created_by,created_at',
@@ -100,7 +101,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,lead_id,brand_id,script_json,script_facts_hash,script_source,rules_id,rules_version,video_url,video_host,status,created_by,created_at,updated_at,sent_message_id,sent_at,superseded_at',
   video_rules: 'id,project_id,version,title,body,source,created_by,created_at',
   leads:
-    'id,project_id,name,name_key,website,website_key,country,industry,notes,revision,status,score,confidence,latest_run_id,training_version,qualified_revision,reviewed,outreach_hold,legacy_id,created_at,updated_at,contact_name,contact_role,city,employee_count,contact_email,contact_phone,company_email,company_phone,company_linkedin,address,contact_status,assigned_to,assigned_at,outreach_status,archived_at,archived_reason,archived_by,service_fit,brand_id,brand_fixed_at,list_data,created_by,created_via,campaign_id,lane,channel,intake_channel,intake_detail,came_to_us_at,contacts_erased_at,sales_next_step,sales_next_step_at,utm_source,utm_medium,utm_campaign,utm_content,utm_term',
+    'id,project_id,name,name_key,website,website_key,country,country_checked_at,country_checked_by,market_score_exception,industry,notes,revision,status,score,confidence,latest_run_id,training_version,qualified_revision,reviewed,outreach_hold,legacy_id,created_at,updated_at,contact_name,contact_role,city,employee_count,contact_email,contact_phone,company_email,company_phone,company_linkedin,address,contact_status,assigned_to,assigned_at,outreach_status,archived_at,archived_reason,archived_by,service_fit,brand_id,brand_fixed_at,list_data,created_by,created_via,campaign_id,lane,channel,intake_channel,intake_detail,came_to_us_at,contacts_erased_at,sales_next_step,sales_next_step_at,utm_source,utm_medium,utm_campaign,utm_content,utm_term',
   mailboxes:
     'id,project_id,brand_id,owner_id,active,from_name,from_email,reply_to,copy_to,signature,imap_enabled,imap_enabled_by,imap_last_sync,imap_last_error,daily_cap,warmup_started_on,dkim_selector,spf_status,dkim_status,dmarc_status,dmarc_policy,dns_checked_at,paused_at,pause_reason,pause_detail,health_reset_at,revision,created_at,created_by',
   notifications: 'id,account_id,project_id,lead_id,kind,title,created_at,read_at',
@@ -111,7 +112,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   project_notifications: 'id,account_id,project_id,kind,title,created_at,read_at',
   project_revenue_targets: 'project_id,month,currency,monthly_target,updated_by,updated_at',
   projects:
-    'id,name,description,website,revision,trained_revision,active_version,rubric_json,created_at,updated_at,weak_site_opportunity,first_email_max_words,subject_max_length,first_email_allow_links,first_email_plain_text,track_email_opens,track_email_clicks,archived_at,archived_by',
+    'id,name,description,website,revision,trained_revision,active_version,rubric_json,created_at,updated_at,weak_site_opportunity,first_email_max_words,subject_max_length,first_email_allow_links,first_email_plain_text,market_countries,track_email_opens,track_email_clicks,archived_at,archived_by',
   qualification_job_items: 'id,job_id,project_id,lead_id,status,decision,error,updated_at,attempts',
   qualification_jobs:
     'id,project_id,status,scope,task,training_version,training_revision,total,done,failed,skipped,failure_streak,current_lead_id,stop_requested_by,last_error,provider_reset_at,codex_since,created_by_id,created_by,created_at,updated_at,finished_at',

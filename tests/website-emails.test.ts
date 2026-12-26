@@ -65,6 +65,13 @@ async function fixture(t: TestContext) {
   const target = (id: number) => outreachAddresses(db, lead(id)).target?.email ?? null;
   const save = (id: number, html: string, url = 'https://' + host + '/contact') =>
     saveWebsiteEmails(db, 1, id, [{ url, html }]);
+  const publish = (id: number, html: string, url = 'https://' + host + '/contact') => {
+    db.prepare(
+      `INSERT INTO dna_sources(project_id,lead_id,kind,url,html_gz,text,content_hash,fetched_at)
+      VALUES(1,?,'website',?,?,'Contact','hash',?)`,
+    ).run(id, url, gzipSync(html), at);
+    return save(id, html, url);
+  };
   const contact = (id: number, name: string, email: string, kind = 'manual') =>
     Number(
       db
@@ -78,7 +85,7 @@ async function fixture(t: TestContext) {
     db
       .prepare("INSERT INTO email_suppressions(recipient,reason,created_at) VALUES(?,'Email bounced',?)")
       .run(email, at);
-  return { db, admin, auth, add, lead, list, target, save, contact, block };
+  return { db, admin, auth, add, lead, list, target, save, publish, contact, block };
 }
 
 const protect = (email: string) => {
@@ -130,7 +137,7 @@ test('a website address is written to only when nothing saved can be, general ma
   const f = await fixture(t);
   const page = `quotes@${host} careers@${host} info@${host} agency@kestrel-studio.co.uk`;
   const empty = f.add();
-  f.save(empty, page);
+  f.publish(empty, page);
   assert.equal(f.target(empty), 'info@' + host);
   assert.equal(emailRecipient(f.db, f.lead(empty), 'info@' + host).saved, true);
   assert.equal(emailRecipient(f.db, f.lead(empty), 'info@' + host).contact_name, '');
@@ -143,7 +150,7 @@ test('a website address is written to only when nothing saved can be, general ma
   const imported = f.add({ website: 'https://merlin-widgets.co.uk/' });
   f.contact(imported, 'Ann Poe', 'ann@merlin-widgets.co.uk', 'import');
   assert.equal(f.target(imported), null);
-  f.save(imported, 'office@merlin-widgets.co.uk', 'https://merlin-widgets.co.uk/');
+  f.publish(imported, 'office@merlin-widgets.co.uk', 'https://merlin-widgets.co.uk/');
   assert.equal(f.target(imported), 'office@merlin-widgets.co.uk');
   // The company moved to another website: the old address is shown, not used.
   f.db.prepare("UPDATE leads SET website='https://heron-widgets.co.uk/' WHERE id=?").run(imported);
@@ -151,7 +158,7 @@ test('a website address is written to only when nothing saved can be, general ma
   assert.equal(websiteEmails(f.db, f.lead(imported))[0].own_domain, false);
 });
 
-test('a company that already had a recipient keeps exactly the same one', async (t) => {
+test('saved pages fill missing recipients without displacing a confirmed decision maker', async (t) => {
   const f = await fixture(t);
   let seed = 7;
   const pick = <T,>(items: T[]) => items[(seed = (seed * 48271) % 2147483647) % items.length];
@@ -169,6 +176,19 @@ test('a company that already had a recipient keeps exactly the same one', async 
       if (pick([true, false]))
         f.contact(id, 'Sam Ode', 'sam@' + site, pick(['manual', 'website', 'import']));
       if (pick([true, false, false])) f.block(pick(['lee@', 'sam@', 'office@', 'info@']) + site);
+      if (n % 5 === 0) {
+        f.contact(id, 'Senior Buyer', 'director@' + site);
+        f.db
+          .prepare(
+            "UPDATE lead_contacts SET role='Director',buying_role='Decision maker' WHERE project_id=1 AND lead_id=? AND name='Senior Buyer'",
+          )
+          .run(id);
+        f.db
+          .prepare(
+            "INSERT INTO address_confirmations(project_id,lead_id,email,confirmed_at,confirmed_by,note) VALUES(1,?,?,?,1,'By phone')",
+          )
+          .run(id, 'director@' + site, at);
+      }
       ids.push(id);
     }
   })();
@@ -178,7 +198,7 @@ test('a company that already had a recipient keeps exactly the same one', async 
     ids.forEach((id) => {
       const { website } = f.lead(id);
       const site = new URL(website).hostname;
-      f.save(id, `info@${site} sales@${site} sam@${site} hr@${site}`, website);
+      f.publish(id, `info@${site} sales@${site} sam@${site} hr@${site}`, website);
     }),
   )();
   ids.forEach((id, index) => {
@@ -632,29 +652,29 @@ test('an address on the website goes before an unconfirmed one, in the export to
       )
       .run(id, at);
   const old = listed('Alder');
-  assert.equal(f.target(old), 'dana@' + host, 'nothing better is known');
-  f.save(old, 'hello@' + host);
+  assert.equal(f.target(old),null,'An imported decision maker still needs confirmation.');
+  f.publish(old, 'hello@' + host);
   assert.equal(f.target(old), 'hello@' + host);
   // The same person's address on their own website is confirmed.
   const shown = listed('Birch');
-  f.save(shown, 'hello@' + host + ' dana@' + host);
+  f.publish(shown, 'hello@' + host + ' dana@' + host);
   const both = outreachAddresses(f.db, f.lead(shown)).target!;
   assert.deepEqual([both.email, both.rank, both.confirmed], ['dana@' + host, 1, true]);
   // Also when that address is a saved contact's, and the unconfirmed one is a general mailbox.
   const buyer = f.add({ created_via: 'import', contact_email: 'info@' + host } as Partial<Lead>);
   f.contact(buyer, 'Lee Moss', 'lee@' + host, 'import');
-  assert.equal(f.target(buyer), 'info@' + host);
-  f.save(buyer, 'lee@' + host);
+  assert.equal(f.target(buyer), null);
+  f.publish(buyer, 'lee@' + host);
   assert.equal(f.target(buyer), 'lee@' + host);
   assert.equal(outreachAddresses(f.db, f.lead(buyer)).target!.name, 'Lee Moss');
-  // What a person typed still goes first.
+  // Typing an address alone cannot take priority over a published address.
   const typed = f.add({ name: 'Cedar', name_key: 'cedar', created_via: 'manual', contact_name: 'Sam Reed', contact_role: 'Director', contact_email: 'sam@' + host } as Partial<Lead>);
-  f.save(typed, 'hello@' + host);
-  assert.equal(f.target(typed), 'sam@' + host);
+  f.publish(typed, 'hello@' + host);
+  assert.equal(f.target(typed), 'hello@' + host);
   const none = f.add({ name: 'Dogwood', name_key: 'dogwood' } as Partial<Lead>);
   [old, shown, typed, none].forEach(qualify);
   const hidden = listed('Elm');
-  f.save(hidden, 'hello@' + host);
+  f.publish(hidden, 'hello@' + host);
 
   for (const mode of ['', '&mode=contacts']) {
     const { text, status } = await f.admin.get('/api/projects/1/leads/export?sort=name_asc' + mode);
@@ -664,7 +684,7 @@ test('an address on the website goes before an unconfirmed one, in the export to
     const best = new Map(lines.map((line) => [line[0], line.slice(column, column + 2).join(' | ')]));
     assert.equal(best.get('Alder'), `hello@${host} | Found on the company’s website`);
     assert.equal(best.get('Birch'), `dana@${host} | Found on the company’s website`);
-    assert.equal(best.get('Cedar'), `sam@${host} | Typed by a person`);
+    assert.equal(best.get('Cedar'),best.get('Alder'));
     assert.equal(best.get('Dogwood'), ' | No usable address');
     assert.equal(best.get('Elm'), ' | Shown once the company is Qualified');
   }

@@ -1,3 +1,4 @@
+import { deliveryApproval, requireSendGate, approvalReason } from './send-gate';
 import { messageSignature } from './signature';
 import { contactDeliverySlot, recipients, messageRecipients } from './contact-mail';
 import { endGeneration, checkApproval, generatedFlags, recipientDetails, snapshot } from './draft-review';
@@ -19,7 +20,7 @@ import { countImagesInNodes, findPlaceholders, firstEmailProblems, isFirstEmail 
 import { imageLoader, loadFiles } from './email-files';
 import { messageIds } from './imap';
 import { outreachAddresses, targetContactId } from './outreach-address';
-import { assertOutreachAllowed, DeliveryHold, inboxHealthySql, assertCanContact, recipientKey, type createOutreach, type OutgoingFile } from './outreach';
+import { assertOutreachAllowed, DeliveryHold, inboxHealthySql, recipientKey, type createOutreach, type OutgoingFile } from './outreach';
 import type { createFunnels } from './funnels';
 import { notifyLead, savedDraft } from './workspace';
 import { calendarDay, HttpError, positiveId, requiredText, text } from './validation';
@@ -51,6 +52,7 @@ const scheduleSchema = z
   .object({
     to: requiredText(200),
     contacts: recipients.optional(),
+    reviewed: z.array(z.string().length(64)).max(3).optional(),
     contact_id: z.number().int().positive().optional(),
     subject: requiredText(200).min(3),
     preview_text: text(200).default(''),
@@ -127,6 +129,7 @@ interface ScheduledRow {
   blocked_reason: string;
   sent_message_id: number | null;
   approval_hash: string | null;
+  delivery_approval: string | null;
   ai_origin: number;
   ai_approved_at: string | null;
   ai_approved_by_id: number | null;
@@ -356,9 +359,7 @@ export function createSendLater(options: {
       );
     }
     const subjectPlaceholders = findPlaceholders(subject);
-    const previewPlaceholders = mergedPreview.merged
-      ? findPlaceholders(mergedPreview.merged)
-      : [];
+    const previewPlaceholders = mergedPreview.merged ? findPlaceholders(mergedPreview.merged) : [];
 
     const plan = params.funnelId
       ? funnels.planCampaign(
@@ -499,7 +500,30 @@ export function createSendLater(options: {
       })),
     ];
 
+    const finalMessage = {
+      to,
+      subject,
+      text: built.text,
+      html: built.html,
+      replyId: params.replyToMessageId,
+    };
+    requireSendGate(db, {
+      ...finalMessage,
+      projectId: params.project.id,
+      leadId: params.lead.id,
+      config,
+      first: isFirstEmail(db, params.project.id, params.lead.id),
+    });
     return {
+      approval: deliveryApproval(db, finalMessage, config),
+      reviewed: snapshot({
+        to,
+        subject,
+        preview_text: mergedPreview.merged,
+        html: built.bodyHtml ?? '',
+        body: built.bodyText,
+        reply_to_message_id: params.replyToMessageId,
+      }),
       to,
       subject,
       inReplyTo,
@@ -672,10 +696,7 @@ export function createSendLater(options: {
         if (slot > now) throw new DeliveryHold('Outside recipient working hours.', slot);
       };
       checkHours();
-      // Gate 4: suppression & 3-email workspace limit.
-      assertCanContact(db, recipientKey(row.to_email));
-
-      // Gate 5: mailbox healthy + daily limit + merge fields + placeholders + first-email guards.
+      // Rebuild and check the current message before reserving a delivery.
       const attachmentIds = parseJsonArray<number>(row.attachment_ids_json);
       const followups = parseJsonArray<string>(row.followups_json);
       const prepared = buildAndValidateMessage({
@@ -703,6 +724,8 @@ export function createSendLater(options: {
       )
         throw new HttpError(409, 'The confirmed sender changed. Review the message again.');
       const msgId = await outreach.send({
+        replyId: row.reply_to_message_id,
+        approval: row.delivery_approval,
         deliveryKey: `scheduled:${row.id}`,
         contactId: recipient.contact_id,
         templateId: row.template_id,
@@ -953,7 +976,9 @@ export function createSendLater(options: {
           ? stamp
           : checkApproval(db, project.id, lead.id, user.id, document, selected);
         let firstId = 0;
-        for (const recipient of selected) {
+        if (input.reviewed && input.reviewed.length !== selected.length)
+          throw new HttpError(409, approvalReason);
+        for (const [index,recipient] of selected.entries()) {
           if (firstId) scheduledForMs = nextContactSlot(scheduledForMs, zone);
           const timeCheck = firstId
             ? validateSendLaterTime(scheduledForMs, nowMs, lead.country)
@@ -961,7 +986,7 @@ export function createSendLater(options: {
           if (!timeCheck.ok) throw new HttpError(400, timeCheck.error);
           // Pre-check recipient suppression / 3-email cap and all email guards now.
           const to = assertAddress(recipient.contact_email, 'The recipient address');
-          assertCanContact(db, recipientKey(to));
+          requireSavedRecipient(recipient);
           const prepared = buildAndValidateMessage({
             project,
             lead,
@@ -980,12 +1005,13 @@ export function createSendLater(options: {
             nowMs,
           });
 
+          if (input.reviewed && input.reviewed[index] !== prepared.reviewed)
+            throw new HttpError(409, approvalReason);
           if (confirmedSender && senderDetails(prepared).senderHash !== confirmedSender)
             throw new HttpError(409, 'The sender changed. Review the email again.');
 
           // At delivery each row must still match its own portion of the approved draft.
           const message = { ...document, contacts: undefined, contact_id: recipient.contact_id, to };
-          requireSavedRecipient(recipient);
           const aiOrigin = Boolean(aiApprovedAt);
           const aiApprovedBy = aiOrigin ? user.id : null;
           const insertedId = Number(
@@ -996,8 +1022,8 @@ export function createSendLater(options: {
               html, body, attachment_ids_json, funnel_id, followups_json,
               template_id, template_revision, reply_to_message_id, lead_revision, brand_id,
               scheduled_for, recipient_tz_label, recipient_zone, status, blocked_reason,
-              ai_origin, ai_approved_at, ai_approved_by_id, approval_hash,assistant_sender_hash,created_at, updated_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?,?)`,
+              ai_origin, ai_approved_at, ai_approved_by_id, approval_hash,delivery_approval,assistant_sender_hash,created_at, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'SCHEDULED','',?,?,?,?,?,?,?,?)`,
               )
               .run(
                 recipient.contact_id,
@@ -1025,6 +1051,7 @@ export function createSendLater(options: {
                 aiApprovedAt,
                 aiApprovedBy,
                 aiOrigin ? snapshot(message, recipient) : null,
+                prepared.approval,
                 confirmedSender ?? null,
                 stamp,
                 stamp,
@@ -1184,6 +1211,35 @@ export function createSendLater(options: {
       res.status(201).json(scheduleEmail(project, lead, req.user, req.body));
     });
 
+    function outboxItem(row: ScheduledRow) {
+      const item = serializeScheduled(db, row);
+      if (item.contact_locked || row.status !== 'SCHEDULED') return item;
+      try {
+        const { project, lead, account, recipient } = verifySender(row);
+        const prepared = buildAndValidateMessage({
+          project,
+          lead,
+          actor: account,
+          to: row.to_email,
+          recipient,
+          subject: row.subject,
+          previewText: row.preview_text,
+          html: row.html,
+          body: row.body,
+          attachmentIds: parseJsonArray<number>(row.attachment_ids_json),
+          replyToMessageId: row.reply_to_message_id,
+          nowMs: clock(),
+        });
+        if (prepared.approval !== row.delivery_approval) item.blocked_reason = approvalReason;
+      } catch (error) {
+        item.blocked_reason =
+          error instanceof HttpError
+            ? error.message
+            : 'Review this scheduled email before sending.';
+      }
+      return item;
+    }
+
     /** Project Outbox: list scheduled, blocked, sent, or cancelled emails. */
     app.get('/api/projects/:projectId/outbox', (req, res) => {
       if (req.user.role === 'sales') {
@@ -1248,7 +1304,7 @@ export function createSendLater(options: {
 
       res.json({
         items: rows.map((row) => ({
-          ...serializeScheduled(db, row),
+          ...outboxItem(row),
           can_restore: !!row.to_email && row.account_id === req.user.id,
         })),
         counts,
@@ -1333,8 +1389,7 @@ export function createSendLater(options: {
           'Cancel to draft and approve the changed AI message before scheduling.',
         );
       requireSavedRecipient(recipient);
-      assertCanContact(db, recipientKey(nextTo));
-      buildAndValidateMessage({
+      const prepared = buildAndValidateMessage({
         project,
         lead,
         actor: req.user,
@@ -1354,14 +1409,17 @@ export function createSendLater(options: {
       });
 
       const stamp = new Date(nowMs).toISOString();
+      if (!changedContent && existing.delivery_approval !== prepared.approval)
+        throw new HttpError(409, approvalReason);
       const edited = db
         .prepare(
           `UPDATE scheduled_emails
-         SET revision=revision+1,recipient_zone=?,to_email=?,contact_id=?, subject=?, preview_text=?, html=?, body=?, attachment_ids_json=?,
+         SET revision=revision+1,delivery_approval=?,recipient_zone=?,to_email=?,contact_id=?, subject=?, preview_text=?, html=?, body=?, attachment_ids_json=?,
              funnel_id=?, followups_json=?, original_scheduled_for=NULL, scheduled_for=?, recipient_tz_label=?, updated_at=?
          WHERE id=? AND project_id=? AND status='SCHEDULED' AND revision=?`,
         )
         .run(
+          prepared.approval,
           timeCheck.zone,
           nextTo,
           nextDoc.contact_id,

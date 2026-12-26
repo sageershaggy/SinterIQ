@@ -1,3 +1,4 @@
+import { deliveryApproval, sendGate, addressReason, approvalReason } from './send-gate';
 import { humanVoice } from './human-voice';
 import { messageSignature } from './signature';
 import { contactLimit } from '../shared/contact-rank';
@@ -343,6 +344,7 @@ type StoredFunnel = Omit<Funnel, 'steps' | 'stop_on_reply' | 'skip_weekends' | '
   track_opens: number;
 };
 interface Job {
+  delivery_approval: string | null;
   id: number;
   project_id: number;
   funnel_id: number;
@@ -565,7 +567,7 @@ export function listProjectFunnels(
 }
 
 export function serializeEnrollment(row: unknown) {
-  const { lead_stage, ...enrollment } = row as Record<string, unknown> & { lead_stage: Stage };
+  const { lead_stage, delivery_approval, ...enrollment } = row as Record<string, unknown> & { lead_stage: Stage };
   const contact_locked = !lead_stage || !stageOpen(lead_stage);
   return { ...enrollment, recipient: contact_locked ? '' : enrollment.recipient, contact_locked };
 }
@@ -2030,6 +2032,50 @@ export function createFunnels(options: {
       });
     });
 
+    // Re-render on approval. A changed merge value, variant or recipient needs another read.
+    app.post(base + '/:funnelId/enrollments/:enrollmentId/approve', async (req, res) => {
+      const p = getProject(db, positiveId(req.params.projectId), req.user);
+      const job = db
+        .prepare('SELECT * FROM funnel_enrollments WHERE project_id=? AND funnel_id=? AND id=?')
+        .get(p.id, positiveId(req.params.funnelId), positiveId(req.params.enrollmentId)) as
+        Job | undefined;
+      if (!job) throw new HttpError(404, 'Enrollment not found in this sequence.');
+      if (req.user.role !== 'admin' && job.account_id !== req.user.id)
+        throw new HttpError(403, 'Only the enroller or a Manager can approve this message.');
+      const input = z
+        .object({ approval: z.string().length(64).optional() })
+        .strict()
+        .parse(req.body);
+      const verify = () => verifyJob(job, 'QUEUED');
+      const step = verify().f.steps[job.next_step];
+      if (!step || isNonEmailStep(step)) throw new HttpError(409, 'This step is not an email.');
+      const { built, sendTo, html, config } = await renderJob(job, clock(), verify);
+      verify();
+      const message = { to: sendTo, subject: built.subject, html, text: built.body };
+      const reason = sendGate(db, {
+        ...message,
+        config,
+        projectId: p.id,
+        leadId: job.lead_id,
+        first: isFirstEmail(db, p.id, job.lead_id),
+      });
+      if (reason === addressReason && !input.approval) return void res.json({ reason, to: sendTo });
+      if (reason) throw new HttpError(409, reason);
+      const approval = deliveryApproval(db, message, config);
+      if (!input.approval)
+        return void res.json({ approval, to: sendTo, subject: built.subject, text: built.body });
+      if (approval !== input.approval) throw new HttpError(409, approvalReason);
+      if (
+        !db
+          .prepare(
+            "UPDATE funnel_enrollments SET delivery_approval=?,approved_step=next_step,approved_at=?,approved_by=? WHERE project_id=? AND id=? AND next_step=? AND status='QUEUED'",
+          )
+          .run(approval, now(), req.user.id, p.id, job.id, job.next_step).changes
+      )
+        throw new HttpError(409, approvalReason);
+      res.json({ ok: true });
+    });
+
     /** Pause one company's sequence until a date (or indefinitely) without affecting other companies. */
     app.post(base + '/:funnelId/enrollments/:enrollmentId/pause', (req, res) => {
       const p = getProject(db, positiveId(req.params.projectId), req.user);
@@ -2524,6 +2570,59 @@ export function createFunnels(options: {
     if (recipientKey(lead.contact_email) !== job.recipient) throw changed();
     return { account, f, lead };
   }
+  async function renderJob(job: Job, time: number, verify: () => ReturnType<typeof verifyJob>) {
+    const { account, f, lead } = verify();
+    const picked = pickMailbox(db, secrets, {
+      projectId: job.project_id,
+      brandId: leadEffectiveBrandId(db, lead),
+      accountId: account.id,
+      accountRole: account.role,
+      kind: 'outreach',
+      pinnedMailboxId: job.mailbox_id ?? undefined,
+      nowMs: time,
+    });
+    const config = picked.config;
+    if (!publicOrigin.startsWith('https://') || !config.copy_to)
+      throw new HttpError(409, 'Public origin or copy address is missing.');
+    const rawStep = f.steps[job.next_step];
+    if (!rawStep) throw new HttpError(409, 'The sequence is complete.');
+    const step = stepForVariant(rawStep, job.variant === 'B' ? 'B' : 'A');
+    let sendStep = step;
+    if (step.attach_company_image) {
+      const { image } = await createCompanyImage(
+        db,
+        getProject(db, job.project_id, account),
+        lead,
+        account,
+      );
+      verify();
+      if (!step.html?.includes('{{company_image}}'))
+        throw new HttpError(409, 'The image placeholder is missing.');
+      sendStep = {
+        ...step,
+        html: step.html.replace(
+          '{{company_image}}',
+          `<img src="${image.url}" alt="${image.facts.headline}" width="560">`,
+        ),
+      };
+    }
+    const built = compose(sendStep, lead, config, config.from_name);
+    if (step.attach_company_image && !built.inlineCount)
+      throw new HttpError(409, 'The company image could not be attached.');
+    const sendTo = stepRecipient(built, job.recipient);
+    const html =
+      built.html ||
+      renderEmail({
+        body: built.body,
+        fromName: config.from_name,
+        fromEmail: config.from_email,
+        ...messageSignature(db, lead.project_id, lead.id, config),
+        leadName: lead.name,
+        includeFooter: false,
+      });
+    return { account, f, lead, step, built, sendTo, html, config, picked };
+  }
+
   function processDueNonEmailSteps(time: number) {
     const dueSteps = db
       .prepare(
@@ -2734,6 +2833,7 @@ export function createFunnels(options: {
             AND NOT EXISTS (SELECT 1 FROM leads held WHERE held.project_id=e.project_id AND held.id=e.lead_id AND held.outreach_hold IS NOT NULL)
             AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id=e.project_id AND p.archived_at IS NOT NULL)
             AND COALESCE(json_extract(f.steps_json, '$[' || e.next_step || '].channel'), 'email')='email'
+            AND e.approved_step=e.next_step AND e.delivery_approval IS NOT NULL
             AND ${inboxHealthySql('e.project_id')}
             AND EXISTS (SELECT 1 FROM mailboxes m WHERE m.project_id=e.project_id AND m.active=1
               AND m.smtp_host<>'' AND m.from_email<>'' AND m.smtp_password<>''
@@ -2756,6 +2856,7 @@ export function createFunnels(options: {
           WHERE f.status='ACTIVE' AND e.status='QUEUED' AND e.paused_at IS NULL AND e.next_send_at<=?
             AND NOT EXISTS (SELECT 1 FROM leads held WHERE held.project_id=e.project_id AND held.id=e.lead_id AND held.outreach_hold IS NOT NULL)
             AND COALESCE(json_extract(f.steps_json, '$[' || e.next_step || '].channel'), 'email')='email'
+            AND e.approved_step=e.next_step AND e.delivery_approval IS NOT NULL
             AND e.project_id IN (${ready.map(() => '?').join(',')})
           ORDER BY e.next_send_at,e.id LIMIT 200`,
           )
@@ -2826,32 +2927,11 @@ export function createFunnels(options: {
       if (!job) return;
       try {
         const verify = () => verifyJob(job, 'SENDING');
-        const { account, f, lead } = verify();
-        const picked = pickMailbox(db, secrets, {
-          projectId: job.project_id,
-          brandId: leadEffectiveBrandId(db, lead),
-          accountId: account.id,
-          accountRole: account.role,
-          kind: 'outreach',
-          pinnedMailboxId: job.mailbox_id ?? undefined,
-          nowMs: time,
-        });
-        const config = picked.config;
-        if (!publicOrigin.startsWith('https://') || !config.copy_to)
-          throw new HttpError(409, 'Public origin or copy address is missing.');
-        const rawStep = f.steps[job.next_step];
-        if (!rawStep) throw new HttpError(409, 'The sequence is complete.');
-        const step = stepForVariant(rawStep, job.variant === 'B' ? 'B' : 'A');
-        let sendStep=step;
-        if(step.attach_company_image){
-          const {image}=await createCompanyImage(db,getProject(db,job.project_id,account),lead,account);
-          verify();
-          if(!step.html?.includes('{{company_image}}')) throw new HttpError(409,'The image placeholder is missing.');
-          sendStep={...step,html:step.html.replace('{{company_image}}',`<img src="${image.url}" alt="${image.facts.headline}" width="560">`)};
-        }
-        const built = compose(sendStep, lead, config, config.from_name);
-        if(step.attach_company_image && !built.inlineCount) throw new HttpError(409,'The company image could not be attached.');
-        const sendTo = stepRecipient(built, job.recipient);
+        const { account, f, lead, step, built, sendTo, html, config, picked } = await renderJob(
+          job,
+          time,
+          verify,
+        );
         // A contact's sequence mails that person and nobody else (checked at enrollment too).
         if (job.contact_id !== null && sendTo !== job.recipient)
           throw new SequenceStop(
@@ -2874,18 +2954,9 @@ export function createFunnels(options: {
           }, { rules: firstEmailRules(db, job.project_id) }).find((problem) => problem.severity === 'error');
           if (guardError) throw new HttpError(400, guardError.message);
         }
-        const html =
-          built.html ||
-          renderEmail({
-            body: built.body,
-            fromName: config.from_name,
-            fromEmail: config.from_email,
-            ...messageSignature(db, lead.project_id, lead.id, config),
-            leadName: lead.name,
-            includeFooter: false,
-          });
         const deliveryKey = 'funnel:' + job.id + ':' + job.next_step;
         await outreach.send({
+          approval: job.delivery_approval,
           projectId: job.project_id,
           leadId: job.lead_id,
           contactId: job.contact_id,
