@@ -45,10 +45,11 @@ export const exportedTables: Readonly<Record<string, string>> = {
     'id,project_id,key,question,guidance,built_in,position,active,created_by,created_at,updated_at',
   dna_refresh_runs:
     'id,project_id,lead_id,trigger,band,status,skip_reason,pages_read,pages_changed,input_tokens,output_tokens,reserved_tokens,material,requalify_suggested,started_at,finished_at,created_by',
+  website_moves: 'project_id,lead_id,previous,website,source_url,evidence,kept',
   dna_runs:
-    'id,project_id,lead_id,source_ids_json,questions_json,provider,model,input_tokens,output_tokens,created_by,created_at',
+    'id,project_id,lead_id,source_ids_json,questions_json,website_issue,provider,model,input_tokens,output_tokens,created_by,created_at',
   dna_sources:
-    'id,project_id,lead_id,kind,url,title,page_kind,text,content_hash,http_status,fetched_at,captured_by_id,superseded_at',
+    'id,project_id,lead_id,kind,url,title,page_kind,text,content_hash,http_status,fetched_at,captured_by_id,superseded_at,accepted_for_host',
   duplicate_decisions: 'project_id,lead_a_id,lead_b_id,decision,decided_by_id,decided_by,decided_at',
   email_bounces: 'id,recipient,project_id,lead_id,source,status_code,created_at,mailbox_id',
   email_deliveries: 'id,project_id,lead_id,recipient,status,message_id,started_at,error,mailbox_id',

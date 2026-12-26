@@ -197,6 +197,8 @@ export interface ReuseStoredPagesOptions {
   db: DB;
   projectId: number;
   leadId: number;
+  /** Reuse pages from a landing verified for this saved host. */
+  companySite?: boolean;
   /** Reuse stored website pages fetched within this many days (default 7). */
   maxAgeDays?: number;
   /** Measure website health from stored gzipped HTML on the home page when available. */
@@ -218,7 +220,7 @@ export function loadFreshStoredPages(
   const cutoff = new Date((opts.nowMs ?? Date.now()) - maxAgeDays * 86_400_000).toISOString();
   const rows = opts.db
     .prepare(
-      `SELECT url, title, page_kind, html_gz, text, http_status
+      `SELECT url, title, page_kind, html_gz, text, http_status, accepted_for_host
        FROM dna_sources
        WHERE project_id = ? AND lead_id = ? AND kind = 'website'
          AND superseded_at IS NULL AND fetched_at >= ?
@@ -231,8 +233,11 @@ export function loadFreshStoredPages(
     html_gz: Buffer | null;
     text: string;
     http_status: number | null;
+    accepted_for_host: string;
   }>;
-  const matching = rows.filter((row) => hostOf(row.url) === site && row.text.trim().length > 0);
+  const matching = rows.filter((row) =>
+    (site === hostOf(row.url) || (opts.companySite && row.accepted_for_host === site)) &&
+    row.text.trim().length > 0);
   if (!matching.length) return [];
 
   const startKey = pageKey(startUrl);
@@ -456,6 +461,8 @@ export async function readSite(
       return reading;
     }
   } else home = start;
+  // A refreshed home may have moved. Previously loaded subpages must not cross sites.
+  if (reading.pages.some(item => hostOf(item.page.url) !== hostOf(home.url))) reading.pages = [];
   const storedUrls = reading.pages[0]?.storedUrls;
   reading.pages.unshift({ page: home, category: 'home', storedUrls });
   const site = hostOf(home.url);

@@ -466,6 +466,29 @@ export function CompanyDetailsCard({
   const replacedByRun = (latest?.result.conflicts ?? []).filter((item) => item.applied);
   const researchedFirst = latest?.result.research;
 
+  const move = profile?.website_move;
+  const [dismissed, setDismissed] = useState('');
+  const moveKey = JSON.stringify([base, lead.website, move?.website]);
+
+  async function resolveMove(choice: 'use' | 'keep') {
+    if (!move) return;
+    setApplying(true);
+    setError('');
+    try {
+      await api(base + '/website-move', {
+        method: 'POST',
+        body: json({ choice, website: move.website, revision: lead.revision }),
+      });
+      setDismissed(moveKey);
+      notify?.(choice === 'use' ? 'Website saved. Run the check again.' : 'Kept the current website.');
+      onChanged?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setApplying(false);
+    }
+  }
+
   async function applyConflict(conflict: DetailConflict) {
     if (!latest) return;
     setApplying(true);
@@ -520,6 +543,27 @@ export function CompanyDetailsCard({
           <CompanyFact
             lead={lead}
             fields={['website']}
+            conflicts={move && dismissed !== moveKey && (
+              <div className="fact-conflict">
+                <p><span>The website moved to <strong>{move.website}</strong>. Use it?</span></p>
+                {move.duplicate && (
+                  <p className="fact-conflict-why">This website already belongs to {move.duplicate}.</p>
+                )}
+                {!isSales && (['use', 'keep'] as const).map(choice => (
+                  <ActionWithTip key={choice} id={choice === 'use' ? 'company.use_moved_website' : 'company.keep_website'}>
+                    <button
+                      type="button"
+                      className="button small secondary"
+                      disabled={readOnly || applying || research.busy || research.running}
+                      title={readOnly ? readOnlyTip : undefined}
+                      onClick={() => void resolveMove(choice)}
+                    >
+                      {choice === 'use' ? 'Use it' : 'Keep the current one'}
+                    </button>
+                  </ActionWithTip>
+                ))}
+              </div>
+            )}
             citations={citations}
             history={history}
             empty="Not found yet"

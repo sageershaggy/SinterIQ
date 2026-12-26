@@ -148,6 +148,7 @@ export const catalogue: readonly Entry[] = [
     ['PUT', lead + '/video/script', all, 'project', 'never', 'write'],
     ['GET', lead + '/whatsapp', all, 'qualified-contact', 'never', 'read'],
     ['DELETE', lead + '/whatsapp', manager, 'qualified-contact', 'never', 'delete'],
+    ['POST', lead + '/website-move', research, 'project', 'never', 'write'],
     ['POST', lead + '/whatsapp/draft', all, 'qualified-contact', 'never', 'read'],
     ['POST', lead + '/whatsapp/link', all, 'qualified-contact', 'never', 'write'],
     ['POST', lead + '/whatsapp/opt-in', all, 'qualified-contact', 'never', 'write'],

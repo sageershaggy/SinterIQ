@@ -168,6 +168,9 @@ export function buildDna(
   const latestCitationFor = (field: string, value: string) =>
     citations.find((item) => item.field === field && item.value.trim() === value.trim());
 
+  // Website history explains redirect decisions. Only the citation can supply a page quote.
+  const historyQuote = (row: FieldChange) => row.field === 'website' ? undefined : row.evidence;
+
   const provenanceFor = (field: TrackedField, value: string, fallbackUrl = '') => {
     const row = latestHistoryFor(field);
     const citation = latestCitationFor(field, value);
@@ -177,7 +180,7 @@ export function buildDna(
           source_label: 'Verified by research',
           source_url: row.source_url || citation?.source_url || fallbackUrl,
           date: row.changed_at,
-          quote: row.evidence || citation?.evidence || undefined,
+          quote: historyQuote(row) || citation?.evidence || undefined,
         };
       }
       if (row.origin === 'person') {
@@ -477,7 +480,7 @@ export function buildDna(
               : 'Updated by team',
         source_url: row.source_url || '',
         date: row.changed_at,
-        quote: row.evidence || undefined,
+        quote: historyQuote(row) || undefined,
       });
     }
   }

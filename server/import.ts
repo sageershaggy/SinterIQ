@@ -1,3 +1,4 @@
+import { companyDomain } from './company-domain';
 import { parse } from 'csv-parse/sync';
 import yauzl from 'yauzl';
 import { HttpError } from './validation';
@@ -617,13 +618,7 @@ export function importCompanyName(name: unknown, email: unknown) {
   if (!fromEmail)
     return { reason: 'No company name. This row has no Company Name / Name column value.' };
 
-  // Handle common two-part country suffixes and ignore mail subdomains.
-  const labels = fromEmail.domain.split('.');
-  const countrySuffix =
-    labels.length > 2 &&
-    labels.at(-1)?.length === 2 &&
-    /^(ac|co|com|edu|gov|net|org)$/.test(labels.at(-2) ?? '');
-  const label = labels[labels.length - (countrySuffix ? 3 : 2)];
+  const label = companyDomain(fromEmail.domain).split('.')[0];
   return { name: titleCase(label.replace(/-+/g, ' ')), derived_name: true as const };
 }
 

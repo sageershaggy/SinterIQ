@@ -125,7 +125,9 @@ import {
 } from './qualification-limits';
 import { createQualificationJobs } from './qualification-jobs';
 import { fetchWebsite, checkedUrl } from './network';
-import { siteHealth } from './site-health';
+import { sameCompanyDomain } from './company-domain';
+import { installWebsiteMoves, latestReviewId, sameLeadVersion } from './website-moves';
+import { siteHealth, siteHealthByteLimit } from './site-health';
 import { crawlLimit, pagesRead, readSite } from './crawl';
 import { budgetWebsiteText, ruleTerms } from './rule-search';
 import { webSearch, type WebSearch } from './web-search';
@@ -287,6 +289,8 @@ import { createLeadResearch } from './lead-research';
 import { installDnaRoutes, type LeadDnaExecutionResult } from './dna';
 import {
   addDnaCaptures,
+  companyLanding,
+  createGuardedCompanyFetch,
   discoverCompanyPages,
   dnaEvidenceVersion,
   getDnaLimits,
@@ -1100,12 +1104,15 @@ export function createApp(options: {
     db,
     getProject,
     generate: callAi,
-    fetchPage: readCompanyPage,
+    fetchPage: readWebsite,
+    fetchText: options.fetchText,
+    robotsRequest: options.robotsRequest,
     search: (ctx) => researchSearch(db, secrets, searchWeb, tavilySearch, ctx),
   });
   leadResearch.install(app);
   // "Use website value" for a detail the latest qualification found stated differently.
   installDetailConflicts(app, { db, getProject });
+  installWebsiteMoves(app, db);
   const trainingLibrary = createTrainingLibrary({ db, getProject });
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
@@ -3075,7 +3082,7 @@ export function createApp(options: {
       config: GenerationConfig,
       usage: ReturnType<typeof qualificationUsage>,
     ) {
-      const dnaVersion = dnaEvidenceVersion(db, project.id, before.id);
+      let dnaVersion = dnaEvidenceVersion(db, project.id, before.id);
       const { tokens, generate: meteredGenerate } = usage;
       /*
        * Research before judging: a blank field is a reason to look, never evidence that the fact
@@ -3096,29 +3103,52 @@ export function createApp(options: {
        */
       // Only this pass's own write may change the starting version. A second review
       // can have the same status and timestamp, so also track the append-only review ID.
-      const latestReview = db
-        .prepare(
-          `SELECT MAX(r.id) FROM reviews r JOIN qualification_runs q ON q.id=r.run_id
-         WHERE q.project_id=? AND q.lead_id=? AND q.id=?`,
-        )
-        .pluck();
-      const reviewId = () => latestReview.get(project.id, before.id, before.latest_run_id);
-      const initialReview = reviewId();
+      const initialReview = latestReviewId(db, before);
       function assertVersion(current: Lead, expected = before) {
         requireActiveProject(db, project.id);
         if (
-          current.revision !== expected.revision ||
-          current.latest_run_id !== expected.latest_run_id ||
-          current.updated_at !== expected.updated_at ||
-          Boolean(current.reviewed) !== expected.reviewed ||
-          current.status !== expected.status ||
-          reviewId() !== initialReview
+          !sameLeadVersion(current, expected) ||
+          latestReviewId(db, current) !== initialReview
         )
           throw new HttpError(
             409,
             'Training, lead data or a review changed during analysis. Retry against the latest version.',
           );
       }
+      // Research may read the homepage first. Both passes use one policy cache and
+      // only the website write made by this reader may advance the expected version.
+      let checking = before;
+      let guarded: ReturnType<typeof createGuardedCompanyFetch> | undefined;
+      let oversizedHome = false;
+      const readForQualification = async (url: string) => {
+        if (dnaCollected) throw new HttpError(422, 'No stored website evidence.');
+        if (!checking.website) return readCompanyPage(url);
+        const expected = checking;
+        guarded ??= createGuardedCompanyFetch(expected.website, {
+          skipSavedHostRobots: true,
+          fetchWebsite: readWebsite,
+          fetchText: options.fetchText,
+          robotsRequest: options.robotsRequest,
+          includeHtml: true,
+          measureHealth: project.weak_site_opportunity,
+          maxBytes: project.weak_site_opportunity ? siteHealthByteLimit : 1_000_000,
+          landing: companyLanding(db, expected, actor, () => {
+            // A transient home failure can leave the retry to the second pass.
+            Object.assign(checking, getInternalLead(db, project, expected.id));
+            dnaVersion = dnaEvidenceVersion(db, project.id, expected.id);
+          }, () => {
+            assertVersion(getInternalLead(db, project, expected.id), checking);
+            if (dnaVersion !== dnaEvidenceVersion(db, project.id, expected.id))
+              throw new HttpError(409, 'Company DNA changed during this check.');
+          }),
+        });
+        try {
+          return await (await guarded).fetchPage(url);
+        } catch (error) {
+          if (url === expected.website && error instanceof HttpError && error.status === 413) oversizedHome = true;
+          throw error;
+        }
+      };
       const stageKey = 'lead:' + before.id;
       markStage(stageKey, 'research');
       const progress = checkProgress(db);
@@ -3134,6 +3164,7 @@ export function createApp(options: {
             generate: meteredGenerate,
             dnaCollected,
             beforeWrite: assertVersion,
+            fetchPage: readForQualification,
           }),
           ranOut: false,
         }),
@@ -3153,6 +3184,31 @@ export function createApp(options: {
           ? { ...before, revision: before.revision + 1, reviewed: false, updated_at: appliedAt }
           : before,
       );
+      checking = lead;
+      // The company's own site: the home page and up to seven about, services, products,
+      // industries, careers, news, case-study and contact pages (server/crawl.ts). The pages the
+      // research pass just read are used as they are rather than fetched a second time.
+      markStage(stageKey, researched.ranOut ? 'website read (research ran out)' : 'website read');
+      const terms = ruleTerms(snapshot.rubric.criteria);
+      const limits = getDnaLimits(db);
+      const reading = !lead.website
+        ? null
+        : pages.length &&
+            !pages[0].storedUrls &&
+            sameCompanyDomain(websiteKey(pages[0].page.url), websiteKey(lead.website))
+          ? { pages, failures: pages[0].failedUrls ?? [], notes: [] }
+          : await readSite(lead.website, readForQualification, {
+              limit: crawlLimit,
+              reuseStored: {
+                companySite: true,
+                db,
+                projectId: project.id,
+                leadId: lead.id,
+                measureHealth: project.weak_site_opportunity,
+                terms,
+                limit: Math.min(crawlLimit + 4, limits.pageLimit - 1),
+              },
+            });
       const found = leadResearch.qualificationContext(
         project,
         lead,
@@ -3185,41 +3241,6 @@ export function createApp(options: {
           captured_at: now(),
           content: listed.map(([label, value]) => label + ': ' + value).join('\n'),
         });
-      // The company's own site: the home page and up to seven about, services, products,
-      // industries, careers, news, case-study and contact pages (server/crawl.ts). The pages the
-      // research pass just read are used as they are rather than fetched a second time.
-      markStage(stageKey, researched.ranOut ? 'website read (research ran out)' : 'website read');
-      let oversizedHome = false;
-      const readForQualification = async (url: string) => {
-        // The DNA crawler already applied robots and site limits. Never retry a rejected page.
-        if (dnaCollected) throw new HttpError(422, 'No stored website evidence.');
-        if (!project.weak_site_opportunity || url !== lead.website) return readCompanyPage(url);
-        try {
-          return await readCompanyPage(url, { measureHealth: true });
-        } catch (error) {
-          oversizedHome = error instanceof HttpError && error.status === 413;
-          throw error;
-        }
-      };
-      const terms = ruleTerms(snapshot.rubric.criteria);
-      const limits = getDnaLimits(db);
-      const reading = !lead.website
-        ? null
-        : pages.length &&
-            !pages[0].storedUrls &&
-            websiteKey(pages[0].page.url) === websiteKey(lead.website)
-          ? { pages, failures: pages[0].failedUrls ?? [], notes: [] }
-          : await readSite(lead.website, readForQualification, {
-              limit: crawlLimit,
-              reuseStored: {
-                db,
-                projectId: project.id,
-                leadId: lead.id,
-                measureHealth: project.weak_site_opportunity,
-                terms,
-                limit: Math.min(crawlLimit + 4, limits.pageLimit - 1),
-              },
-            });
       const fetchFailures = [
         ...new Set([...(dnaCrawl?.failedUrls ?? []), ...(reading?.failures ?? [])]),
       ];
@@ -3229,7 +3250,7 @@ export function createApp(options: {
       ];
       let unread = dnaCrawl?.unread ?? [];
       if (reading && !dnaCollected) {
-        const extra = await discoverCompanyPages(lead.website, reading.pages, terms, limits, {
+        const extra = await discoverCompanyPages(reading.pages[0]?.page.url ?? lead.website, reading.pages, terms, limits, {
           // The reader itself, not a copy: anything else counts as a test's and skips robots.txt.
           fetchWebsite: readWebsite,
           includeHtml: true,

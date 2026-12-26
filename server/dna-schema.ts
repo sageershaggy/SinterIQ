@@ -43,6 +43,14 @@ export const BUILT_IN_DNA_QUESTIONS = [
 
 export function installDnaSchema(db: DB) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS website_moves (
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      previous TEXT NOT NULL, website TEXT NOT NULL, source_url TEXT NOT NULL,
+      evidence TEXT NOT NULL, kept INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(project_id, lead_id, previous, website)
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS website_move_pending ON website_moves(project_id,lead_id) WHERE kept=0;
     CREATE TABLE IF NOT EXISTS dna_sources (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER NOT NULL REFERENCES projects(id),
@@ -128,6 +136,18 @@ export function installDnaSchema(db: DB) {
         AND EXISTS (SELECT 1 FROM json_each(evidence_json) WHERE json_extract(value,'$.source_id')=OLD.id);
     END;
   `);
+
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('dna_runs') WHERE name='website_issue'").get())
+    db.exec("ALTER TABLE dna_runs ADD COLUMN website_issue TEXT NOT NULL DEFAULT ''");
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('dna_sources') WHERE name='accepted_for_host'").get())
+    db.exec("ALTER TABLE dna_sources ADD COLUMN accepted_for_host TEXT NOT NULL DEFAULT ''");
+  // An edit ends redirect approval even if the old address is later restored.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS dna_website_changed AFTER UPDATE OF website ON leads
+    WHEN NEW.website IS NOT OLD.website BEGIN
+      UPDATE dna_sources SET accepted_for_host=''
+      WHERE project_id=OLD.project_id AND lead_id=OLD.id
+        AND kind='website' AND accepted_for_host<>'';
+    END;`);
 
   db.transaction(() => {
     if (

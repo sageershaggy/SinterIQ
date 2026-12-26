@@ -260,6 +260,7 @@ const aiAnswerSchema = z.object({
 });
 
 interface SourceRow {
+  accepted_for_host: string;
   id: number;
   kind: DnaSourceKind;
   url: string;
@@ -360,6 +361,7 @@ function hydrateRun(
     id: number;
     project_id: number;
     lead_id: number;
+    website_issue: string;
     source_ids_json: string;
     questions_json: string;
     provider: string;
@@ -480,6 +482,7 @@ function hydrateRun(
     output_tokens: runRow.output_tokens,
     created_by: runRow.created_by,
     created_at: runRow.created_at,
+    website_issue: runRow.website_issue || undefined,
     source_count: sourceIds.length,
     evidence_counts: sourceIds.reduce(
       (counts, id) => {
@@ -498,7 +501,7 @@ function hydrateRun(
 export function getLatestDnaRun(db: DB, projectId: number, leadId: number): DnaRunView | null {
   const row = db
     .prepare(
-      `SELECT id, project_id, lead_id, source_ids_json, questions_json, provider, model, input_tokens, output_tokens, created_by, created_at
+      `SELECT id, project_id, lead_id, source_ids_json, questions_json, website_issue, provider, model, input_tokens, output_tokens, created_by, created_at
        FROM dna_runs
        WHERE project_id = ? AND lead_id = ?
        ORDER BY id DESC LIMIT 1`,
@@ -564,6 +567,7 @@ export function companyTone(db: DB, lead: Lead): string {
 }
 
 export interface RunDnaOptions {
+  websiteIssue?: string;
   generate: Generate;
   config: GenerationConfig;
 }
@@ -589,13 +593,19 @@ export async function runDna(
   const limits = getDnaLimits(db);
   const questions = activeQuestionsForProject(db, projectId);
   reconcileDnaNotes(db, projectId, leadId);
-  const currentSources = db
+  type SourceSite = Pick<SourceRow, 'kind' | 'url' | 'accepted_for_host'>;
+  const eligibleFor = (site: string) => (s: SourceSite) =>
+    s.kind !== 'website' || (!options.websiteIssue && !!site &&
+      (site === websiteKey(s.url) || site === s.accepted_for_host));
+  const usableSource = eligibleFor(websiteKey(lead.website));
+  const currentSources = (db
     .prepare(
-      `SELECT id, kind, url, title, page_kind, text, content_hash, fetched_at
+      `SELECT id, kind, url, title, page_kind, text, content_hash, fetched_at, accepted_for_host
        FROM dna_sources
-       WHERE project_id = ? AND lead_id = ? AND superseded_at IS NULL`,
+       WHERE project_id = ? AND lead_id = ? AND superseded_at IS NULL
+         AND (? = 0 OR kind <> 'website')`,
     )
-    .all(projectId, leadId) as SourceRow[];
+    .all(projectId, leadId, options.websiteIssue ? 1 : 0) as SourceRow[]).filter(usableSource);
 
   // Previous run context for "What changed recently"
   const prevRunRow = db
@@ -629,14 +639,14 @@ export async function runDna(
       found: number;
     }>;
     // A missing or replaced note invalidates even uncited summaries of that run.
+    // Keep comparisons across new versions of a page, never across different companies' sites.
     const retained = db
       .prepare(
-        `SELECT count(*) FROM dna_sources WHERE project_id=? AND lead_id=?
+        `SELECT kind,url,accepted_for_host FROM dna_sources WHERE project_id=? AND lead_id=?
           AND (kind <> 'note' OR superseded_at IS NULL) AND id IN (SELECT value FROM json_each(?))`,
       )
-      .pluck()
-      .get(projectId, leadId, JSON.stringify([...prevSourceIds]));
-    if (prevSourceIds.size && retained === prevSourceIds.size)
+      .all(projectId, leadId, JSON.stringify([...prevSourceIds])) as SourceSite[];
+    if (prevSourceIds.size && retained.length === prevSourceIds.size && retained.every(usableSource))
       prevAnswers = rows.map((r) => ({
         key: r.question_key,
         answer: scrubContactDetails(r.answer, redact),
@@ -826,22 +836,32 @@ export async function runDna(
 
   const runId = db.transaction(() => {
     reconcileDnaNotes(db, projectId, leadId);
+    const current = db.prepare('SELECT website FROM leads WHERE project_id=? AND id=?')
+      .get(projectId, leadId) as { website: string } | undefined;
+    const stillUsable = eligibleFor(websiteKey(current?.website ?? ''));
     const active = db.prepare(
-      'SELECT 1 FROM dna_sources WHERE project_id=? AND lead_id=? AND id=? AND superseded_at IS NULL',
+      'SELECT kind,url,accepted_for_host FROM dna_sources WHERE project_id=? AND lead_id=? AND id=? AND superseded_at IS NULL',
     );
-    if (selectedSources.some((s) => s.kind === 'note' && !active.get(projectId, leadId, s.id)))
-      throw new HttpError(409, 'A note was removed during this check. Run it again.');
+    for (const source of selectedSources) {
+      if (source.kind !== 'note' && source.kind !== 'website') continue;
+      const row = active.get(projectId, leadId, source.id) as SourceSite | undefined;
+      if (row?.kind === source.kind && stillUsable(row)) continue;
+      if (source.kind === 'note')
+        throw new HttpError(409, 'A note was removed during this check. Run it again.');
+      throw new HttpError(409, 'Website evidence changed during this check. Run it again.');
+    }
     const inserted = db
       .prepare(
         `INSERT INTO dna_runs
-          (project_id, lead_id, source_ids_json, questions_json, provider, model, input_tokens, output_tokens, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (project_id, lead_id, source_ids_json, questions_json, website_issue, provider, model, input_tokens, output_tokens, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         projectId,
         leadId,
         sourceIdsJson,
         questionsJson,
+        selectedSources.some(source => source.kind === 'website') ? '' : options.websiteIssue ?? '',
         options.config.provider,
         actualModel(options.config),
         inputTokens,
@@ -877,10 +897,10 @@ export async function runDna(
 
   const savedRow = db
     .prepare(
-      `SELECT id, project_id, lead_id, source_ids_json, questions_json, provider, model, input_tokens, output_tokens, created_by, created_at
-       FROM dna_runs WHERE id = ?`,
+      `SELECT id, project_id, lead_id, source_ids_json, questions_json, website_issue, provider, model, input_tokens, output_tokens, created_by, created_at
+       FROM dna_runs WHERE id = ? AND project_id=? AND lead_id=?`,
     )
-    .get(runId) as Parameters<typeof hydrateRun>[1];
+    .get(runId,projectId,leadId) as Parameters<typeof hydrateRun>[1];
   return hydrateRun(db, savedRow);
 }
 
@@ -999,6 +1019,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
             reserveCompanyCheck(db, user);
           }
           const collectOpts: CollectSourcesOptions = {
+            actor: user.name,
             keepVerdict,
             fetchWebsite: deps.fetchWebsite,
             fetchText: deps.fetchText,
@@ -1035,7 +1056,7 @@ export function createDnaRunner(deps: DnaRouteDeps) {
             // More people to write to are an extra. The answers matter more.
           }
           const [run] = await Promise.all([
-            runDna(db, project.id, lead.id, user, { generate: deps.generate, config }),
+            runDna(db, project.id, lead.id, user, { generate: deps.generate, config, websiteIssue: collected.websiteIssue }),
             refreshCompanyBrand(
               db,
               project.id,

@@ -612,6 +612,7 @@ test('2. Crawl stays on site, refuses private IPs, stops at page limit and 2 MB 
       location: 'https://evil-other.example/news',
       body: '',
     },
+    'evil-other.example/robots.txt': { status: 200, contentType: 'text/plain', body: '' },
     'evil-other.example/news': htmlPage(
       'Evil News',
       'Off-site redirect target that must never be stored in company DNA sources for Guard Co.',
@@ -700,9 +701,13 @@ test('2. Crawl stays on site, refuses private IPs, stops at page limit and 2 MB 
     await collectSources(ws.db, project.id, lead.id, {
       fetchWebsite: site.fetchWebsite, fetchText: site.fetchText,
     });
+    // Only the saved URL may probe a new public host, after checking that host's policy.
     assert.deepEqual(site.requests.slice(before), [
       'https://guard.example/robots.txt', 'https://guard.example/' + path,
-    ], 'blocked redirect ' + i + ' must never be requested');
+      ...(path === 'away' ? ['https://evil-other.example/robots.txt', 'https://evil-other.example/news'] : []),
+    ], 'redirect guard ' + i);
+    assert.equal(ws.db.prepare("SELECT 1 FROM dna_sources WHERE project_id=? AND lead_id=? AND url LIKE 'https://evil-other.example/%'")
+      .get(project.id, lead.id), undefined);
   }
 
   // Direct private-address websites on leads are refused before any fetch.

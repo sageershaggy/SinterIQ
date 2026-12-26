@@ -1,3 +1,4 @@
+import { acceptLanding, latestReviewId, websiteIssues } from './website-moves';
 import { AiUnavailable } from './ai-dispatch';
 import { isProviderLimit } from './provider-retry';
 import zlib from 'node:zlib';
@@ -14,6 +15,7 @@ import { upsertSnapshots } from './dna-snapshots';
 import { storedListData } from './import';
 import {
   namePhrase,
+  parkedLanding,
   pageNamesCompany,
   safeWebsiteUrl,
   sameSite,
@@ -221,6 +223,7 @@ export function pruneSupersededDnaSources(
 }
 
 interface UpsertSourceInput {
+  acceptedForHost?: string;
   projectId: number;
   leadId: number;
   kind: DnaSourceKind;
@@ -263,11 +266,11 @@ function upsertDnaSource(
   if (existing && existing.content_hash === contentHash) {
     // Revalidating identical content renews the crawl cache without invalidating a verdict.
     if (input.kind === 'website') {
-      db.prepare(`UPDATE dna_sources SET fetched_at=?, html_gz=?, title=?, page_kind=?, http_status=?
+      db.prepare(`UPDATE dna_sources SET fetched_at=?, html_gz=?, title=?, page_kind=?, http_status=?, accepted_for_host=?
         WHERE project_id=? AND lead_id=? AND id=? AND fetched_at <= ?`).run(
         input.fetchedAt, input.htmlGz ?? null, input.title.trim().slice(0, 500),
         (input.pageKind || '').trim().slice(0, 80), input.httpStatus ?? null,
-        input.projectId, input.leadId, existing.id, input.fetchedAt,
+        input.acceptedForHost ?? '', input.projectId, input.leadId, existing.id, input.fetchedAt,
       );
     } else {
       // Refresh titles on older, unredacted captures and replies even when the body matches.
@@ -288,8 +291,8 @@ function upsertDnaSource(
   const res = db
     .prepare(
       `INSERT INTO dna_sources
-        (project_id, lead_id, kind, url, title, page_kind, html_gz, text, content_hash, http_status, fetched_at, captured_by_id, superseded_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        (project_id, lead_id, kind, url, title, page_kind, html_gz, text, content_hash, http_status, fetched_at, captured_by_id, accepted_for_host)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.projectId,
@@ -304,6 +307,7 @@ function upsertDnaSource(
       input.httpStatus ?? null,
       input.fetchedAt,
       input.capturedById ?? null,
+      input.acceptedForHost ?? '',
     );
 
   // The previous run is immutable. Use the existing stale gate for lists,
@@ -460,34 +464,44 @@ export async function fetchRobotsPolicy(
     return () => false;
   }
   if (!fetchText && skipNetwork) return () => true;
-  try {
-    let body = '';
-    if (fetchText) {
-      body = await fetchText(robotsUrl);
-    } else {
-      const res = await requestFn(robotsUrl, {
-        deadline,
-        timeout: 5_000,
-        maxBytes: 512 * 1024,
-        allowUrl: (target) => {
-          try {
-            checkedUrl(target.href);
-          } catch {
-            return false;
-          }
-          return sameCompanyHost(robotsOrigin, target);
-        },
-      });
-      if (res.status >= 500 || res.status === 429) return () => false;
-      if (res.status >= 200 && res.status < 300) body = res.text;
+  deadline ??= Date.now() + 5_000;
+  for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
+    try {
+      let body = '';
+      if (fetchText) {
+        body = await fetchText(robotsUrl);
+      } else {
+        const res = await requestFn(robotsUrl, {
+          deadline,
+          timeout: Math.max(1, Math.min(5000, Math.ceil((deadline - Date.now()) / (2 - attempt)))),
+          maxBytes: 512 * 1024,
+          allowUrl: (target) => {
+            try {
+              checkedUrl(target.href);
+            } catch {
+              return false;
+            }
+            return sameCompanyHost(robotsOrigin, target);
+          },
+        });
+        if (res.status >= 500 || res.status === 429) continue;
+        if (res.status >= 200 && res.status < 300) body = res.text;
+      }
+      if (Date.now() >= deadline) break;
+      return body ? parseRobotsTxt(body) : () => true;
+    } catch (error) {
+      if (error instanceof HttpError && error.status < 500 && error.status !== 429) break;
     }
-    return body ? parseRobotsTxt(body) : () => true;
-  } catch {
-    return () => false;
   }
+  return () => false;
 }
 
 export interface GuardedCompanyFetchOptions {
+  /** Only checks of a saved homepage can authorize changing sites. */
+  landing?: (page: WebsitePage) => string | undefined;
+  /** Ordinary research and qualification historically read the saved host directly. */
+  skipSavedHostRobots?: boolean;
+  measureHealth?: boolean;
   deadline?: number;
   allowTarget?: (target: URL) => boolean;
   fetchWebsite?: typeof fetchWebsite;
@@ -503,6 +517,7 @@ export interface GuardedCompanyFetchOptions {
 
 export interface GuardedCompanyFetch {
   startUrl: URL;
+  readonly websiteIssue?: string;
   isAllowed: (url: string) => boolean;
   allowUrl: (target: URL, deadline?: number) => Promise<boolean>;
   fetchPage: (targetUrl: string, deadline?: number, allowRedirect?: (target: URL) => boolean) => Promise<WebsitePage>;
@@ -512,8 +527,8 @@ export interface GuardedCompanyFetch {
  * Shared DNA 1.13 safe company-site retriever:
  * - Enforces public HTTP(S) URLs (no private/loopback/metadata hosts, no profile sites).
  * - Loads robots.txt via fetchText or guarded publicRequest (even when fetchText is undefined).
- * - Passes a pre-DNS allowUrl guard into fetchWebsite -> publicRequest so cross-host,
- *   profile-site, and robots-disallowed redirects are blocked on every hop before DNS.
+ * - Every hop checks the address. DNA, discovery and new hosts also require robots permission.
+ *   Only a saved homepage with a landing decision may probe another host.
  * - Re-verifies the final URL and HTML byte cap after fetch (defense in depth for custom stubs).
  */
 export async function createGuardedCompanyFetch(
@@ -529,6 +544,7 @@ export async function createGuardedCompanyFetch(
   type Policy = (url: string) => boolean;
   const policies = new Map<string, Policy | Promise<Policy>>();
   function policyFor(target: URL, deadline?: number) {
+    if (options.skipSavedHostRobots && target.hostname === start.hostname) return () => true;
     const known = policies.get(target.origin);
     if (known) return known;
     const pending = fetchRobotsPolicy(
@@ -546,13 +562,16 @@ export async function createGuardedCompanyFetch(
     const policy = policies.get(new URL(url).origin);
     return typeof policy === 'function' ? policy(url) : true;
   };
-  const allowUrl = async (target: URL, deadline = options.deadline) => {
+  let site = start;
+  let websiteIssue: string | undefined;
+  const allowUrl = async (target: URL, deadline = options.deadline, landing = false) => {
     try {
       checkedUrl(target.href);
     } catch {
       return false;
     }
-    if (!sameCompanyHost(start, target) || (options.allowTarget && !options.allowTarget(target))) return false;
+    if (isProfileSiteUrl(target.href) || (!landing && !sameCompanyHost(site, target)) ||
+      (options.allowTarget && !options.allowTarget(target))) return false;
     if (deadline !== undefined && Date.now() >= deadline) throw new Error('Deadline reached');
     const policy = await policyFor(target, deadline);
     if (deadline !== undefined && Date.now() >= deadline) throw new Error('Deadline reached');
@@ -567,10 +586,15 @@ export async function createGuardedCompanyFetch(
   ): Promise<WebsitePage> => {
     const cleanTarget = targetUrl.trim();
     const checked = checkedUrl(cleanTarget);
+    const landing = !!options.landing && checked.href === start.href && site === start;
+    if (landing && websiteIssue) throw new HttpError(422, websiteIssue);
     const allowed = async (target: URL) => {
       if (!readablePath(target)) return false;
-      const ok = await allowUrl(target, deadline);
-      if (!ok && deadline !== undefined && !isAllowed(target.href)) throw new RobotsRefusal();
+      const ok = await allowUrl(target, deadline, landing);
+      if (!ok && !isAllowed(target.href)) {
+        if (landing) websiteIssue = websiteIssues.robots;
+        if (deadline !== undefined) throw new RobotsRefusal();
+      }
       return ok;
     };
     if (!(await allowed(checked))) {
@@ -586,6 +610,10 @@ export async function createGuardedCompanyFetch(
         : {}),
       ...(options.includeHtml ? { includeHtml: true } : {}),
       ...(options.allowShortPage ? { allowShortPage: true } : {}),
+      onShortPage: text => {
+        if (landing) websiteIssue = parkedLanding(text) ? websiteIssues.refuse : websiteIssues.short;
+      },
+      ...(landing && options.measureHealth ? { measureHealth: true } : {}),
       allowUrl: target => (!allowRedirect || allowRedirect(target)) && allowed(target),
     });
     // Re-check final URL after any redirects (also guards custom test fetch stubs).
@@ -596,10 +624,16 @@ export async function createGuardedCompanyFetch(
     if (page.html && Buffer.byteLength(page.html, 'utf8') > maxBytes) {
       throw new HttpError(413, 'The remote response is too large.');
     }
+    if (landing) {
+      websiteIssue = options.landing!(page);
+      if (websiteIssue) throw new HttpError(422, websiteIssue);
+      site = finalChecked;
+    }
     return page;
   };
 
   return {
+    get websiteIssue() { return websiteIssue; },
     startUrl: start,
     isAllowed,
     allowUrl,
@@ -607,7 +641,22 @@ export async function createGuardedCompanyFetch(
   };
 }
 
+/** The landing page is the sole cross-host probe. All linked pages stay on the accepted site. */
+export function companyLanding(db: DB, lead: Lead, actor: string, onMoved: (website: string) => void,
+  beforeMove?: () => void) {
+  const initialReview = latestReviewId(db, lead);
+  return (page: WebsitePage) => {
+    if (!page.content.trim()) return websiteIssues.short;
+    // A custom reader can return a page below fetchWebsite's readable minimum.
+    if (page.content.trim().length < 80 && parkedLanding(page.content)) return websiteIssues.refuse;
+    const result = acceptLanding(db, lead, initialReview, page, actor, beforeMove);
+    if (result === 'moved') onMoved(new URL(page.url).origin);
+    else if (result !== 'same') return websiteIssues[result];
+  };
+}
+
 export interface CollectSourcesOptions {
+  actor?: string;
   terms?: RuleTerms;
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
@@ -621,6 +670,7 @@ export interface CollectSourcesOptions {
 }
 
 export interface CollectSourcesResult {
+  websiteIssue?: string;
   unread: UnreadLink[];
   attemptedUrls: string[];
   failedUrls: string[];
@@ -737,22 +787,25 @@ export async function collectSources(
   let unread: UnreadLink[] = [];
   let reused = 0;
   const rawWebsite = lead.website.trim();
+  let expectedWebsite = lead.website;
+  let websiteIssue: string | undefined;
 
   if (rawWebsite) {
     if (isDnaExampleWebsite(rawWebsite)) {
       notes.push('Example website skipped. Use the company website for website evidence.');
     } else if (isProfileSiteUrl(rawWebsite)) {
-      notes.push('Profile site URL on record was not fetched.');
+      notes.push('Profile site URL on record was not fetched. Enter the company website.');
     } else {
       let validStart: URL | null = null;
       try {
         validStart = checkedUrl(rawWebsite);
       } catch {
-        notes.push('Website URL on record is not a public HTTP(S) address and was not fetched.');
+        notes.push('Enter a public HTTP or HTTPS website and run DNA again.');
       }
 
       if (validStart) {
         const guarded = await createGuardedCompanyFetch(validStart.href, {
+          landing: companyLanding(db,lead,options.actor ?? 'IMT',website => { expectedWebsite = website; }),
           fetchWebsite: options.fetchWebsite,
           fetchText: options.fetchText,
           robotsRequest: options.robotsRequest,
@@ -764,11 +817,12 @@ export async function collectSources(
         const reading = await readSite(validStart.href, guarded.fetchPage, {
           limit: options.terms ? Math.min(crawlCategories.length, limits.pageLimit - 1) : limits.pageLimit - 1,
           reuseStored: options.terms
-            ? { db, projectId, leadId, terms: options.terms, limit: Math.min(crawlLimit + 4, limits.pageLimit - 1) }
+            ? { db, projectId, leadId, companySite: true, terms: options.terms, limit: Math.min(crawlLimit + 4, limits.pageLimit - 1) }
             : undefined,
           isAllowed: guarded.isAllowed,
           onPages: options.onPages,
         });
+        websiteIssue = guarded.websiteIssue ?? (!guarded.isAllowed(validStart.href) ? websiteIssues.robots : undefined);
         notes.push(...reading.notes);
         attemptedUrls.push(validStart.href, ...(reading.pages[0]?.attemptedUrls ?? []));
         failedUrls.push(...reading.failures);
@@ -779,7 +833,12 @@ export async function collectSources(
           else crawledPages.push(item);
         }
         if (options.terms) {
-          const extra = await discoverCompanyPages(validStart.href, reading.pages, options.terms, limits, options, guarded);
+          // A cached home never went through guarded.fetchPage. Start discovery on
+          // its accepted host, loading that origin's policy only if a link is tried.
+          const home = reading.pages[0]?.page.url ?? validStart.href;
+          const cachedRedirect = stored.has(home) && !sameCompanyHost(validStart, new URL(home));
+          const extra = await discoverCompanyPages(home, reading.pages, options.terms, limits, options,
+            cachedRedirect ? undefined : guarded);
           crawledPages.push(...extra.pages);
           attemptedUrls.push(...extra.attemptedUrls);
           unread = extra.unread;
@@ -791,6 +850,12 @@ export async function collectSources(
   // The company can be edited while the website is being fetched.
   const refreshed = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(projectId,leadId) as Lead | undefined;
   if (!refreshed) throw new HttpError(404, 'Lead not found in this project.');
+  if (refreshed.website !== expectedWebsite) {
+    crawledPages.length = 0;
+    reused = 0;
+    unread = [];
+    websiteIssue = websiteIssues.changed;
+  }
   lead = refreshed;
   const redact = contactRedactListForLead(db, projectId, lead);
 
@@ -803,6 +868,7 @@ export async function collectSources(
   db.transaction(() => {
     reconcileDnaNotes(db, projectId, leadId);
     // 1. Store website pages (raw HTML gzip + clean text) and refresh baseline sentence snapshots.
+    const savedHost = websiteKey(expectedWebsite);
     const snapshotPages: CrawledPage[] = [];
     for (const { page, category } of crawledPages) {
       let htmlGz: Buffer | null = null;
@@ -823,6 +889,7 @@ export async function collectSources(
         projectId,
         leadId,
         kind: 'website',
+        acceptedForHost: savedHost,
         url: page.url,
         title: scrubContactDetails(page.title?.trim() || fallbackTitle, redact),
         pageKind: category,
@@ -841,6 +908,29 @@ export async function collectSources(
       }
     }
     if (snapshotPages.length) {
+      // Retire the previous landing in the same transaction as its replacement. Both the
+      // crawl cache and DNA can otherwise use the old pages under the unchanged saved host.
+      const home = snapshotPages.find((item) => item.category === 'home');
+      if (home) {
+        const landing = websiteKey(home.page.url);
+        const active = db
+          .prepare(
+            `SELECT id,url,accepted_for_host FROM dna_sources WHERE project_id=? AND lead_id=?
+             AND kind='website' AND superseded_at IS NULL`,
+          )
+          .all(projectId, leadId) as { id: number; url: string; accepted_for_host: string }[];
+        const retire = db.prepare(
+          `UPDATE dna_sources SET superseded_at=?,accepted_for_host=''
+           WHERE project_id=? AND lead_id=? AND id=?`,
+        );
+        for (const row of active) {
+          const host = websiteKey(row.url);
+          if (host === landing || (host !== savedHost && row.accepted_for_host !== savedHost)) continue;
+          retire.run(stamp, projectId, leadId, row.id);
+          superseded++;
+        }
+        if (superseded) pruneSupersededDnaSources(db, { projectId, leadId });
+      }
       upsertSnapshots(db, projectId, leadId, snapshotPages, stamp);
     }
 
@@ -1090,6 +1180,8 @@ export async function collectSources(
     unread,
     attemptedUrls,
     failedUrls,
+    websiteIssue: websitePagesStored + reused ? undefined : websiteIssue ??
+      (rawWebsite ? notes[0] ?? websiteIssues.unreachable : 'No website is saved. Add the company website and run DNA again.'),
     website_pages: websitePagesStored + reused,
     internal_sources: internalSourcesStored,
     inserted,
