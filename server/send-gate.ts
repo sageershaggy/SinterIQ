@@ -70,7 +70,7 @@ export const approvalReason = 'Review and approve this exact message and recipie
 export function checkOnce(db: DB, projectId: number, recipient: string, message: Message, time: number) {
   // The wording decides. Screens wrap the same words differently, and a heading turns to capitals.
   const wording = (subject: string, text: string) =>
-    JSON.stringify([subject, text].map((part) => part.replace(/\s+/g, ' ').trim().toLowerCase()));
+    JSON.stringify([subject, text].map((part) => part.replace(/\s+/g, ' ').trim().toUpperCase().toLowerCase()));
   const words = wording(message.subject, message.text);
   const digest = hash(words);
   const prior = `SELECT d.project_id,d.started_at,d.status,m.created_by,m.subject,m.body FROM email_deliveries d
