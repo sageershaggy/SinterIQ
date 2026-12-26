@@ -6021,8 +6021,9 @@ test('Today and Inbox keep matching rows read-only after a failed refresh and is
   for (const phase of ['refresh', 'failed']) {
     if (phase === 'failed') await flush();
     const tree = page.getTree();
-    assert.match(textContent(tree), /Unassigned workshop.*Reply workshop.*Private conversation/);
-    assert.match(textContent(tree), phase === 'refresh' ? /Refreshing…/ : /Could not load thread/);
+    assert.match(textContent(tree), /Unassigned workshop.*Reply workshop/);
+    assert.doesNotMatch(textContent(tree), /Private conversation/);
+    assert.match(textContent(tree), phase === 'refresh' ? /Refreshing…/ : /Try again/);
     for (const action of [/^Assign$/, /^Assign all/, /Mark as handled/])
       assert.equal(buttons(tree, action)[0].props.disabled, true);
     assert.equal(findAll(tree, (n) => n.props.className === 'inbox-reply-box')[0].props.disabled, true);
