@@ -7,6 +7,7 @@ export function Skeleton({
   /** What is loading, for screen readers. */
   text: string;
   rows?: number;
+  /** Rows of a list, the columns of a board, or lines of text. */
   shape?: 'rows' | 'cards' | 'lines';
 }) {
   return (
@@ -16,6 +17,7 @@ export function Skeleton({
         <div className="skeleton-item" aria-hidden="true" key={i}>
           <i />
           <i />
+          {shape !== 'lines' && <i />}
           {shape !== 'lines' && <i />}
         </div>
       ))}
