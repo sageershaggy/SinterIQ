@@ -1,6 +1,6 @@
-import { resolve } from 'node:path';
 import { decodeHTML } from 'entities';
 import { brandColours } from './brand-colours';
+import { drawSvg } from './svg-draw';
 
 const maxRaster = 1024 * 1024;
 const maxSvg = 300 * 1024;
@@ -207,24 +207,9 @@ export async function renderLogo(bytes: Buffer): Promise<RenderedLogo | null> {
     if (!svg) return null;
   }
   try {
-    const { Resvg } = await import('@resvg/resvg-js');
-    const options = {
-      font: {
-        fontFiles: [resolve('server/assets/fonts/Inter_700Bold.ttf')],
-        loadSystemFonts: false,
-        defaultFontFamily: 'Inter',
-      },
-      logLevel: 'off' as const,
-    };
-    const { width, height } = new Resvg(svg, options);
-    if (!(width > 0 && height > 0) || width > 20_000 || height > 20_000) return null;
     // Small vector logos are drawn larger. Raster logos are never enlarged.
-    const scale = Math.min(type ? 1 : 4, box.width / width, box.height / height);
-    const image = new Resvg(svg, {
-      ...options,
-      fitTo: { mode: 'width', value: Math.max(1, Math.floor(width * scale)) },
-    }).render();
-    if (image.width > box.width || image.height > box.height) return null;
+    const image = await drawSvg(svg, ['Inter_700Bold.ttf'], { box, enlarge: type ? 1 : 4 });
+    if (!image) return null;
     const pixels = image.pixels;
     const counts = new Map<number, number>();
     let seen = 0;
@@ -243,7 +228,7 @@ export async function renderLogo(bytes: Buffer): Promise<RenderedLogo | null> {
     }
     // Nothing visible, or one flat block: a placeholder rather than a logo.
     if (seen < 20 || (counts.size === 1 && seen === pixels.length / 4)) return null;
-    const png = Buffer.from(image.asPng());
+    const png = Buffer.from(image.png);
     if (png.length > maxPng) return null;
     const colours = [...counts]
       .filter(([, count]) => count > seen / 100)

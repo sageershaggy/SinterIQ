@@ -1,5 +1,4 @@
 ﻿import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
 import type { DB } from './database';
 import type { Lead, Project } from '../shared/types';
 import { buildDna } from './company-dna';
@@ -9,6 +8,7 @@ import { assertStageOpen } from './gate';
 import { HttpError } from './validation';
 import { imageSize } from './email-files';
 import { companyLogo } from './company-brand-store';
+import { drawSvg } from './svg-draw';
 
 const hash = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 const clean = (s: string, n: number) =>
@@ -120,20 +120,9 @@ export function buildSvg(f: Facts, logo?: Logo | null) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="630"><rect width="1120" height="630" fill="#f7f8f5"/><rect width="1120" height="14" fill="${ink}"/><rect x="60" y="120" width="1000" height="2" fill="#d6dcd9"/>${label(f.brand_name, 60, 83, 32, 60, 480, true)}${theirs}${label(f.headline, 60, 219, 47, 90, 680, true)}${lines.map((line, i) => label(line, 60, 300 + i * 44, 32, 38, 680)).join('')}${motif}<rect x="0" y="508" width="1120" height="122" fill="#152336"/>${label(f.offer_name, 60, 580, 34, 60, 590, true, '#ffffff')}${label(f.weak_source + '  ' + f.weak_date, 694, 578, 22, 72, 370, false, '#dee6eb')}</svg>`;
 }
 export async function renderPng(svg: string) {
-  try {
-    const { Resvg } = await import('@resvg/resvg-js');
-    const fontFiles = ['400Regular', '700Bold'].map((n) =>
-      resolve('server/assets/fonts/Inter_' + n + '.ttf'),
-    );
-    return new Resvg(svg, {
-      font: { fontFiles, loadSystemFonts: false, defaultFontFamily: 'Inter' },
-      fitTo: { mode: 'width', value: 1120 },
-    })
-      .render()
-      .asPng();
-  } catch {
-    throw new HttpError(503, 'Image rendering is unavailable on this server.');
-  }
+  const image = await drawSvg(svg, ['Inter_400Regular.ttf', 'Inter_700Bold.ttf'], { width: 1120 });
+  if (!image) throw new HttpError(503, 'Image rendering is unavailable on this server.');
+  return Buffer.from(image.png);
 }
 type ImageRow = {
   id: number;
