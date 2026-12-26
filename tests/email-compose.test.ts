@@ -565,9 +565,10 @@ test('a refused copy still counts as a sent email, and the team is told', async 
       .get(lead.id) as { status: string; error: string };
     assert.deepEqual({ ...row }, { status: 'SENT', error: '' });
     const { title } = f.db
-      .prepare("SELECT title FROM notifications WHERE lead_id=? AND title LIKE 'Email sent:%'")
+      .prepare("SELECT title FROM notifications WHERE lead_id=? AND title LIKE 'Email sent%'")
       .get(lead.id) as { title: string };
-    assert.match(title, /the copy address refused its copy/);
+    // First, so a long subject cannot cut it off.
+    assert.match(title, /^Email sent, but the copy address refused its copy: A question/);
     assert.doesNotMatch(title, /owner@example\.com/);
   } finally {
     f.dispose();
