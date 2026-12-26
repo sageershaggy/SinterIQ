@@ -22,8 +22,8 @@ import {
 import { pageHelp } from '../shared/page-help';
 import { stageLabels, stages, type Stage } from '../shared/stages';
 import type { Lead, Project, User } from '../shared/types';
-import { api, json } from './api';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { api, discardSeenOnError, json } from './api';
+import { lastSeen, projectScope, rememberSeen, withoutChannels } from './lastSeen';
 import { leadLink, leadsFilterLink } from './navigation';
 import { ProjectScorecard } from './Scorecard';
 import {
@@ -87,6 +87,8 @@ function moveCompany(columns: BoardColumn[], id: number, from: Stage, to: Stage)
     const change = column.stage === from ? -1 : 1;
     return {
       ...column,
+      // Only a fresh board knows the forecast after a stage change.
+      totals: [],
       count: column.count + change * moved.length,
       companies: (column.companies ?? column.count) + change,
       cards:
@@ -115,7 +117,7 @@ export default function Pipeline({
   const [version, reload] = useState(0);
   const refresh = parentRefresh + version;
   const { readOnly, viewAs } = useViewAs();
-  const viewer = `${user.id}:${viewAs?.id ?? ''}`;
+  const viewer = projectScope(project, 'pipeline') + `${user.id}:${viewAs?.id ?? ''}`;
   const [shown, setShown] = useState(viewColumns.pipeline);
   const [filters, setFilters] = useState<LeadFacets>(() => {
     const { inactive, assignee, lead_status, sort } = parseFacetParams(query);
@@ -215,7 +217,7 @@ export default function Pipeline({
     '/pipeline-board?' +
     new URLSearchParams([['details', '1'], ...facetParams(filters)]);
   const boardKey = viewer + ':' + boardUrl;
-  const keptBoard = useMemo(() => lastSeen<BoardResponse>(boardKey), [boardKey]);
+  const keptBoard = lastSeen<BoardResponse>(boardKey);
   const [columns, setColumns] = useState<BoardColumn[] | null>(null);
   const [today, setToday] = useState('');
   const [loadedBoardKey, setLoadedBoardKey] = useState(boardKey);
@@ -230,6 +232,15 @@ export default function Pipeline({
   const boardLoading = boardResult?.request !== boardRequest && !moving;
   const boardLocked = moving || boardLoading || !!boardError;
   const controller = useRef<AbortController | null>(null);
+  function discardBoard(error: unknown) {
+    if (!discardSeenOnError(viewer + ':', error)) return false;
+    setColumns(null);
+    setTableResult(undefined);
+    setPending(undefined);
+    setMenu(null);
+    setDrag(null);
+    return true;
+  }
   useEffect(() => {
     if (moving) return;
     const request = new AbortController();
@@ -247,7 +258,9 @@ export default function Pipeline({
         );
       })
       .catch((err) => {
-        if (!request.signal.aborted) setBoardResult({ request: boardRequest, error: err.message });
+        if (request.signal.aborted) return;
+        discardBoard(err);
+        setBoardResult({ request: boardRequest, error: err.message });
       });
     return () => request.abort();
   }, [boardRequest, boardKey, boardUrl, moving]);
@@ -261,7 +274,11 @@ export default function Pipeline({
     if (boardLocked) return;
     const signal = controller.current!.signal;
     const url = boardUrl + '&stage=' + column.stage + '&offset=' + column.cards.length;
-    const result = await api<{ columns: BoardColumn[] }>(url, { signal });
+    const result = await api<{ columns: BoardColumn[] }>(url, { signal }).catch((error) => {
+      if (!signal.aborted && discardBoard(error))
+        setBoardResult({ request: boardRequest, error: error.message });
+      throw error;
+    });
     if (signal.aborted) return;
     const next = result.columns[0];
     setColumns(
@@ -307,8 +324,9 @@ export default function Pipeline({
   }>();
   const tableLoadError = tableResult?.request === tableRequest ? tableResult.error : undefined;
   const loadingLeads = tableEnabled && tableResult?.request !== tableRequest;
-  const keptTable = useMemo(() => lastSeen<LeadsListResponse>(tableKey), [tableKey, mode]);
-  const table = tableResult?.request.tableKey === tableKey ? tableResult.data ?? keptTable : keptTable;
+  const table = tableResult?.request === tableRequest && tableResult.data
+    ? tableResult.data
+    : lastSeen<LeadsListResponse>(tableKey);
   const shownLeads = table?.leads ?? [];
   const shownTotal = table?.total ?? 0;
 
@@ -318,17 +336,15 @@ export default function Pipeline({
     api<LeadsListResponse>(tableUrl)
       .then((res) => {
         if (cancelled) return;
-        if (res.page === page) rememberSeen(tableKey, res);
+        if (res.page === page)
+          rememberSeen(tableKey, { ...res, leads: res.leads.map(withoutChannels) });
         setTableResult({ request: tableRequest, data: res });
         setPage(res.page);
       })
       .catch((err) => {
         if (cancelled) return;
-        setTableResult((prev) => ({
-          request: tableRequest,
-          data: prev?.request.tableKey === tableKey ? prev.data : undefined,
-          error: err.message,
-        }));
+        discardSeenOnError(tableKey, err);
+        setTableResult({ request: tableRequest, error: err.message });
       });
     return () => {
       cancelled = true;

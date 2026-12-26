@@ -2,7 +2,7 @@ import { isLeadLocked } from './GateLock';
 import { ContactSearchStatus } from './CompanyContact';
 import { TipButton } from './ui/InfoTip';
 import { RecordLayout, RefreshLine, Skeleton } from './ui';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { lastSeen, projectScope, rememberSeen, withoutChannels } from './lastSeen';
 import { RecordActivity, RecordTasks, useRecordActivity } from './RecordActivity';
 import { DealCard } from './DealFields';
 import { CompanyAudit } from './Audits';
@@ -34,7 +34,7 @@ import type {
   ResearchOutcome,
   LeadStatusFilter,
 } from '../shared/types';
-import { api, ApiError, json, label } from './api';
+import { api, ApiError, discardSeenOnError, json, label } from './api';
 import {
   ActionWithTip,
   Alert,
@@ -374,15 +374,16 @@ export default function Leads({
     for (const [key, value] of facetParams(serverFacets)) params.append(key, value);
     return params.toString();
   };
-  const viewer = `${user.id}:${user.role}:${viewAs?.id ?? 'self'}`;
+  const viewer = projectScope(project, 'leads') + `${user.id}:${user.role}:${viewAs?.id ?? 'self'}`;
   const listUrl = base + '/leads?' + buildLeadsQuery(page);
   const listScope = viewer + ':' + listUrl;
-  const kept = useMemo(() => lastSeen<CompanyPage>(listScope), [listScope]);
+  const kept = lastSeen<CompanyPage>(listScope);
   const live = loadedListScope === listScope || (loadedListScope === null && !loading && leads.length > 0);
   const sameListScope = live || !!kept;
   const rowsLocked = !live || loading || !!loadError;
   const actionsDisabled = readOnly || rowsLocked || !!busy;
-  const shownLeads = live ? leads : kept?.leads ?? [];
+  // These rows carry changes just made here. The kept copy would briefly undo them.
+  const shownLeads = !live ? kept?.leads ?? [] : loading || loadError ? leads.map(withoutChannels) : leads;
   const shownTotal = live ? total : kept?.total ?? 0;
   const shownPages = live ? pages : kept?.pages ?? 1;
   const shownIdSet = useMemo(() => new Set(shownLeads.map((lead) => lead.id)), [shownLeads]);
@@ -418,7 +419,7 @@ export default function Leads({
       .then((data) => {
         if (!cancelled) {
           const answeredScope = viewer + ':' + base + '/leads?' + buildLeadsQuery(data.page);
-          rememberSeen(answeredScope, data);
+          rememberSeen(answeredScope, { ...data, leads: data.leads.map(withoutChannels) });
           setLeads(data.leads);
           // Rows ticked while the old list was still showing may not be in the new one.
           const shownIds = new Set(data.leads.map((lead) => lead.id));
@@ -433,7 +434,13 @@ export default function Leads({
         }
       })
       .catch((e) => {
-        if (!cancelled) setLoadError(e.message);
+        if (cancelled) return;
+        if (discardSeenOnError(viewer + ':', e)) {
+          setLoadedListScope('');
+          setLeads([]);
+          setSummary(null);
+        }
+        setLoadError(e.message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -1408,7 +1415,7 @@ export default function Leads({
                                     {[lead.contact_email, lead.contact_phone].filter(Boolean).join(' · ')}
                                   </small>
                                 )}
-                                {lead.contact_locked && (
+                                {!rowsLocked && lead.contact_locked && (
                                   <details className="company-lock">
                                     <summary>Contact locked</summary>
                                     <ContactLockedInfo

@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 import type { CheckProgress } from '../shared/check-progress';
-import { forgetSeen, rememberSeen } from '../src/lastSeen';
+import { forgetSeen, projectScope, rememberSeen } from '../src/lastSeen';
 import type { IntroVideo, VideoSteps } from '../src/IntroVideos';
 
 const hooks = registerHooks({
@@ -65,10 +65,12 @@ test('a video shows only the steps the server reported', () => {
   assert.equal(at('SCRIPT'), undefined);
   assert.equal(at('READY'), undefined);
   assert.deepEqual(at('QUEUED'), { id: 1, completed: 2, current: undefined }, 'no step has begun');
-  const making = at('RENDERING');
-  assert.deepEqual(making, { id: 1, completed: 2, current: 3 });
-  assert.deepEqual(at('FAILED', making), { id: 1, completed: 2, stopped: 3 });
-  assert.deepEqual(at('FAILED', at('FAILED', making)), { id: 1, completed: 2, stopped: 3 }, 'still known');
+  const making = at('RENDERING', at('PLANNING'));
+  assert.deepEqual(making, at('RENDERING'), 'the server already validated the plan');
+  assert.deepEqual(at('PLANNING', making), { id: 1, completed: 3, current: 2 }, 'repair');
+  assert.deepEqual(making, { id: 1, completed: 3, current: 3 });
+  assert.deepEqual(at('FAILED', making), { id: 1, completed: 3, stopped: 3 });
+  assert.deepEqual(at('FAILED', at('FAILED', making)), { id: 1, completed: 3, stopped: 3 }, 'still known');
   assert.equal(at('FAILED'), undefined, 'where it stopped is not known');
   assert.equal(at('FAILED', making, 2), undefined, 'another video');
   assert.equal(at('FAILED', at('QUEUED')), undefined, 'no step was seen running');
@@ -77,14 +79,15 @@ test('a video shows only the steps the server reported', () => {
 test('first visits use lines and only matching saved answers appear with writes disabled', (t) => {
   t.after(forgetSeen);
   const base = '/projects/3/leads/8';
+  const project = { id: 3, created_at: '2026-12-24T00:00:00Z' };
   const user = { id: 7, name: 'Alex', username: 'alex', role: 'admin' as const };
   const lead = { id: 8, name: 'Sample', assigned_to: 7, website: '' };
-  const dna = () => render(h(CompanyDna, { base, user, lead }));
+  const dna = () => render(h(CompanyDna, { project, base, user, lead }));
   const video = () =>
     render(
       h(CompanyVideo, {
         base,
-        projectId: 3,
+        project,
         leadId: 8,
         refresh: 0,
         isSales: false,
@@ -93,12 +96,12 @@ test('first visits use lines and only matching saved answers appear with writes 
       }),
     );
   const answer = { run: null, missing: [], source_counts: { pages: 0, notes: 0 } };
-  rememberSeen('0:2:7:' + base + '/dna', answer);
-  rememberSeen('0::/projects/4/leads/8/video', { eligible: true, video: null, hosts: [] });
+  rememberSeen(projectScope(project, 'dna') + '0:2:7:' + base + '/dna', answer);
+  rememberSeen(projectScope({ ...project, created_at: 'earlier' }, 'video') + '0::' + base + '/video', { eligible: true, video: null, hosts: [] });
   assert.match(dna(), /skeleton-lines/);
   assert.match(video(), /skeleton-lines/);
-  rememberSeen('0::7:' + base + '/dna', answer);
-  rememberSeen('0::' + base + '/video', { eligible: true, video: null, hosts: [] });
+  rememberSeen(projectScope(project, 'dna') + '0::7:' + base + '/dna', answer);
+  rememberSeen(projectScope(project, 'video') + '0::' + base + '/video', { eligible: true, video: null, hosts: [] });
   assert.match(dna(), /refresh-line.*<button[^>]*disabled=""[^>]*>Run the DNA check/s);
   assert.match(video(), /refresh-line.*<button[^>]*disabled=""[^>]*>Draft video script/s);
 });

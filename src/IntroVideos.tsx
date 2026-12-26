@@ -86,7 +86,7 @@ export function videoSteps(
   if (state === 'SCRIPT' || state === 'READY') return;
   // A repair goes back to the screens. What was done stays done.
   const again = before?.stopped === undefined ? (before?.completed ?? 0) : 0;
-  return { id, completed: Math.max(2, again), current: stepNow[state] };
+  return { id, completed: Math.max(state === 'RENDERING' ? 3 : 2, again), current: stepNow[state] };
 }
 export const spokenWords = (scenes: Scene[]) =>
   scenes.reduce((count, scene) => count + (scene.voice.match(/\S+/g)?.length ?? 0), 0);

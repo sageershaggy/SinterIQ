@@ -29,9 +29,9 @@ import {
 import type { ImtLists } from '../shared/campaigns';
 import { stageLabel, type Stage } from '../shared/stages';
 import type { Assignee, Project, User } from '../shared/types';
-import { api, ApiError, json } from './api';
+import { api, ApiError, discardSeenOnError, json } from './api';
 import { ActionWithTip, Alert, Badge, Empty, ListLoadError, PageHeader, RefreshLine, Skeleton, Spinner } from './ui';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { forgetSeenScope, lastSeen, projectScope, rememberSeen } from './lastSeen';
 import { useViewAs } from './ViewAs';
 import { TipButton } from './ui/InfoTip';
 import './AssignDialog.css';
@@ -43,7 +43,7 @@ type ActiveJob = { project_id: number; job: LibraryJob };
 export function watchLibraryJob(
   target: { project: number; id: number } | null,
   receive: (current: ActiveJob | null) => void,
-  report: (message: string) => void,
+  report: (message: string, error?: unknown) => void,
 ) {
   const controller = new AbortController();
   const { signal } = controller;
@@ -69,10 +69,11 @@ export function watchLibraryJob(
         err.status < 400 ||
         [408, 429].includes(err.status);
       if (transient) {
-        report('Could not check Lead Library progress. Retrying…');
+        // Only restoration can show a kept preview. A running job needs its ID for the retry.
+        report('Could not check Lead Library progress. Retrying…', target ? undefined : err);
         timer = setTimeout(tick, Math.min(30000, LIBRARY_POLL_MS * 2 ** ++failures));
       } else {
-        report(err.message);
+        report(err.message, err);
       }
       return;
     }
@@ -287,12 +288,12 @@ function safeStageLabel(stage: string): string {
 
 export function LeadLibrary(props: LeadLibraryProps) {
   const { viewAs } = useViewAs();
-  const scope = `${props.user.id}:${props.user.role}:${viewAs?.id ?? 'self'}:${props.project.id}`;
-  return <LibrarySearch key={scope} scope={scope} {...props} />;
+  const viewer = `${props.user.id}:${props.user.role}:${viewAs?.id ?? 'self'}:`;
+  return <LibrarySearch key={projectScope(props.project, 'library') + viewer} viewer={viewer} {...props} />;
 }
 
 function LibrarySearch({
-  scope,
+  viewer,
   project,
   projects,
   user,
@@ -303,11 +304,12 @@ function LibrarySearch({
   initialJob = null,
   initialImtLists,
   initialAssignees,
-}: LeadLibraryProps & { scope: string }) {
+}: LeadLibraryProps & { viewer: string }) {
   const isSales = user.role === 'sales';
   const isManager = user.role === 'admin';
-  const catalogKey = scope + ':/lead-library/catalog';
-  const activeKey = scope + ':/lead-library/jobs/active';
+  const catalogKey = projectScope(project, 'library-catalog') + viewer;
+  const previewKey = (owner: Project) => projectScope(owner, 'library-preview') + viewer;
+  const activeKey = previewKey(project);
   const activeProjects = useMemo(
     () => (projects ?? [project]).filter((p) => !p.archived_at),
     [projects, project],
@@ -327,13 +329,36 @@ function LibrarySearch({
 
   const [form, setForm] = useState<LeadLibraryFormState>(() => defaultLibraryForm(catalog));
   const [countrySearch, setCountrySearch] = useState('');
-  const [currentJob, setJob] = useState<LibraryJob | null>(initialJob);
+  const [currentJob, setCurrentJob] = useState<LibraryJob | null>(initialJob);
   const [jobProjectId, setJobProjectId] = useState<number>(initialProjectId);
   const [restoring, setRestoring] = useState(!isSales && !initialJob);
   const [progressError, setProgressError] = useState('');
   const [progressRetry, setProgressRetry] = useState(0);
-  const [keptJob] = useState(() => lastSeen<LibraryJob>(activeKey));
-  const job = restoring ? keptJob : currentJob;
+  const job = restoring ? lastSeen<LibraryJob>(activeKey) : currentJob;
+
+  // The active-job endpoint can restore another project's import here.
+  function forgetPreview(ownerProjectId: number) {
+    forgetSeenScope(activeKey);
+    if (ownerProjectId === project.id) return;
+    const owner = activeProjects.find((p) => p.id === ownerProjectId);
+    if (owner) forgetSeenScope(previewKey(owner));
+  }
+
+  function setJob(next: LibraryJob | null, ownerProjectId = jobProjectId) {
+    if (next?.status !== 'READY') forgetPreview(ownerProjectId);
+    else if (ownerProjectId === project.id) rememberSeen(activeKey, next);
+    else forgetSeenScope(activeKey);
+    setJobProjectId(ownerProjectId);
+    setCurrentJob(next);
+  }
+
+  function discardJob(error: unknown) {
+    if (discardSeenOnError(activeKey, error)) {
+      if (jobProjectId !== project.id) forgetPreview(jobProjectId);
+      setCurrentJob(null);
+    }
+  }
+
   const readOnly = pageReadOnly || (job ? restoring : loading || !!catalogError);
   const resultIncludeOverlaps = job?.include_overlaps ?? false;
   const [overlapExceptions, setOverlapExceptions] = useState<string[]>([]);
@@ -383,6 +408,7 @@ function LibrarySearch({
       })
       .catch((err) => {
         if (!cancelled) {
+          if (discardSeenOnError(catalogKey, err)) setCatalog(undefined);
           setCatalogError(err instanceof Error ? err.message : 'Could not load the Lead Library catalog.');
         }
       })
@@ -434,17 +460,10 @@ function LibrarySearch({
     return watchLibraryJob(
       pollJobId ? { project: jobProjectId, id: pollJobId } : null,
       (current) => {
-        // Active imports can belong to another project. Only keep this project's preview.
-        if (current?.project_id === project.id && current.job.status === 'READY') {
-          rememberSeen(activeKey, current.job);
-        } else if (keptJob) {
-          rememberSeen(activeKey, null);
-        }
+        setJob(current?.job ?? null, current?.project_id);
         setRestoring(false);
         if (!current) return;
-        const { project_id, job: next } = current;
-        setJobProjectId(project_id);
-        setJob(next);
+        const next = current.job;
         if (next.status === 'READY') setOverlapExceptions([]);
         if (next.status === 'DONE') {
           onChangeRef.current?.();
@@ -454,9 +473,12 @@ function LibrarySearch({
           setCatalogRetry((n) => n + 1);
         }
       },
-      setProgressError,
+      (message, error) => {
+        if (error) discardJob(error);
+        setProgressError(message);
+      },
     );
-  }, [isSales, restoring, jobProjectId, pollJobId, pollStatus, activeKey, project.id, keptJob, progressRetry]);
+  }, [isSales, restoring, jobProjectId, pollJobId, pollStatus, activeKey, project.id, progressRetry]);
 
   if (isSales) {
     return (
@@ -578,6 +600,7 @@ function LibrarySearch({
       setJob(updated);
       setOverlapExceptions(exceptions);
     } catch (err) {
+      discardJob(err);
       setError(err instanceof Error ? err.message : 'Could not update the selection.');
     } finally {
       setBusy(false);
@@ -607,8 +630,7 @@ function LibrarySearch({
           body: json(body),
         },
       );
-      setJobProjectId(targetProjectId);
-      setJob(started);
+      setJob(started, targetProjectId);
       setOverlapExceptions([]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start the Lead Library search.');
@@ -628,6 +650,7 @@ function LibrarySearch({
       );
       setJob(updated);
     } catch (err) {
+      discardJob(err);
       setError(err instanceof Error ? err.message : 'Could not cancel this search.');
     } finally {
       setBusy(false);
@@ -644,17 +667,14 @@ function LibrarySearch({
         `/projects/${jobProjectId}/lead-library/jobs/${job.id}/add`,
         { method: 'POST', body: json(payload) },
       );
-      setJob((prev) =>
-        prev
-          ? {
-              ...prev,
-              ...(updated && typeof updated === 'object' ? updated : {}),
-              status: updated?.status ?? 'ADDING',
-              include_overlaps: resultIncludeOverlaps,
-            }
-          : prev,
-      );
+      setJob({
+        ...job,
+        ...updated,
+        status: updated?.status ?? 'ADDING',
+        include_overlaps: resultIncludeOverlaps,
+      });
     } catch (err) {
+      discardJob(err);
       setError(err instanceof Error ? err.message : 'Could not add these companies.');
     } finally {
       setBusy(false);
@@ -701,6 +721,7 @@ function LibrarySearch({
       {progressError && (
         <ListLoadError what="Lead Library progress" error={progressError} onRetry={() => {
           setProgressError('');
+          if (!currentJob) setRestoring(true);
           setProgressRetry((n) => n + 1);
         }} />
       )}

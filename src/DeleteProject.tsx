@@ -3,6 +3,7 @@ import { DatabaseBackup, ShieldCheck, Trash2 } from 'lucide-react';
 import type { Project } from '../shared/types';
 import type { ProjectDeletionResult, ProjectDeletionSummary } from '../shared/project-deletion';
 import { api, json } from './api';
+import { forgetProjectSeen } from './lastSeen';
 import { ActionWithTip, Alert, Modal, Spinner } from './ui';
 import './DeleteProject.css';
 
@@ -48,12 +49,12 @@ export function DeleteProjectDialog({
     setBusy(true);
     setError('');
     try {
-      onDeleted(
-        await api<ProjectDeletionResult>('/projects/' + project.id, {
-          method: 'DELETE',
-          body: json({ confirm_name: typed }),
-        }),
-      );
+      const result = await api<ProjectDeletionResult>('/projects/' + project.id, {
+        method: 'DELETE',
+        body: json({ confirm_name: typed }),
+      });
+      forgetProjectSeen(project.id);
+      onDeleted(result);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);

@@ -183,6 +183,7 @@ export function CompanyProfile({
         </RelatedContacts>
         <div data-profile-section="dna">
           <CompanyDna
+            project={project}
             key={'dna:' + base}
             onEditWebsite={onEditDetails}
             onJumpCheck={onJumpCheck}

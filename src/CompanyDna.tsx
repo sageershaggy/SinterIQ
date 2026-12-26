@@ -11,11 +11,11 @@ import {
   type DnaSourceSummary,
   type LeadDnaResponse,
 } from '../shared/dna';
-import type { Lead, User } from '../shared/types';
+import type { Lead, Project, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
-import { api, json, safeHref } from './api';
+import { api, discardSeenOnError, json, safeHref } from './api';
 import { ActionWithTip, Alert, Drawer, ListLoadError, RefreshLine, Skeleton, Spinner } from './ui';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { lastSeen, projectScope, rememberSeen } from './lastSeen';
 import { useViewAs } from './viewAsContext';
 import { CompanyBrand } from './CompanyBrand';
 import { CheckProgressBar, stoppedAt, useCheckProgress } from './CheckProgress';
@@ -479,6 +479,7 @@ export function CompanyDnaView({
 }
 
 interface CompanyDnaProps {
+  project: Pick<Project, 'id' | 'created_at'>;
   base: string;
   lead: Pick<Lead, 'id' | 'name' | 'assigned_to' | 'website'>;
   onEditWebsite?: () => void;
@@ -493,7 +494,7 @@ interface CompanyDnaProps {
 
 export function CompanyDna(props: CompanyDnaProps) {
   const { realUser, viewAs } = useViewAs();
-  const scope = [realUser.id, viewAs?.id, props.user.id, props.base + '/dna'].join(':');
+  const scope = projectScope(props.project, 'dna') + [realUser.id, viewAs?.id, props.user.id, props.base + '/dna'].join(':');
   return <DnaPanel key={scope} {...props} scope={scope} />;
 }
 
@@ -525,6 +526,15 @@ function DnaPanel({
 
   const stale = loading || !!loadError;
 
+  function discardDna(error: unknown) {
+    if (!discardSeenOnError(scope, error)) return false;
+    setData(undefined);
+    setSources(null);
+    setDrawerOpen(false);
+    setLoadError((error as Error).message);
+    return true;
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -537,7 +547,7 @@ function DnaPanel({
         }
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setLoadError((e as Error).message);
+        if (!controller.signal.aborted && !discardDna(e)) setLoadError((e as Error).message);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -573,8 +583,9 @@ function DnaPanel({
             onChanged?.();
           }
         })
-        // The server may be restarting. The next look will tell.
-        .catch(() => undefined)
+        .catch((e) => {
+          if (!cancelled) discardDna(e);
+        })
         .finally(() => {
           inFlight = false;
         });
@@ -644,7 +655,10 @@ function DnaPanel({
       onChanged?.();
     } catch (e) {
       // The connection can end before the check does. Ask what became of it before calling it failed.
-      const fresh = await api<LeadDnaResponse>(base + '/dna').catch(() => null);
+      const fresh = await api<LeadDnaResponse>(base + '/dna').catch((error) => {
+        discardDna(error);
+        return null;
+      });
       if (fresh) setData(fresh);
       if (!fresh || !(fresh.running_since || (fresh.run?.id ?? 0) > (data?.run?.id ?? 0)))
         setError(stoppedAt(check.last.current, (e as Error).message));

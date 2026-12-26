@@ -2,7 +2,7 @@ import { providerBusyMessage } from '../shared/provider-busy';
 import type { ThemeId } from '../shared/appearance';
 import type { GuideMode } from '../shared/guides';
 import type { User } from '../shared/types';
-import { forgetSeen } from './lastSeen';
+import { forgetSeen, forgetSeenScope } from './lastSeen';
 import {
   isViewAsAllowedWrite,
   VIEW_AS_READ_ONLY_ERROR,
@@ -36,6 +36,14 @@ export class ApiError extends Error {
     super(message);
   }
 }
+// Only a refusal clears what was seen, also in the mounted view. A lost connection, a busy
+// server or a rejected action leaves the read-only preview in place.
+export function discardSeenOnError(scope: string, error: unknown) {
+  if (!(error instanceof ApiError) || ![401, 403, 404].includes(error.status)) return false;
+  forgetSeenScope(scope);
+  return true;
+}
+
 export class StreamError extends Error {
   constructor(
     message: string,

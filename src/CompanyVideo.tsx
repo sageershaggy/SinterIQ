@@ -1,8 +1,9 @@
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useState } from 'react';
 import { Video } from 'lucide-react';
+import type { Project } from '../shared/types';
 import type { CompanyVideoResponse, CompanyVideoRecord, VideoPrefill } from '../shared/video';
-import { api, date, json } from './api';
+import { api, discardSeenOnError, date, json } from './api';
 import {
   ActionWithTip,
   Alert,
@@ -13,7 +14,7 @@ import {
   RefreshLine,
   Skeleton,
 } from './ui';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { lastSeen, projectScope, rememberSeen } from './lastSeen';
 import { useViewAs } from './ViewAs';
 import { videoLength } from '../shared/intro-video-limits';
 import { CompanyBrand } from './CompanyBrand';
@@ -25,7 +26,7 @@ import './CompanyVideo.css';
 interface CompanyVideoProps {
   locked?: boolean;
   base: string;
-  projectId: number;
+  project: Pick<Project, 'id' | 'created_at'>;
   leadId: number;
   refresh: number;
   isSales: boolean;
@@ -35,14 +36,14 @@ interface CompanyVideoProps {
 
 export function CompanyVideo(props: CompanyVideoProps) {
   const { realUser, viewAs } = useViewAs();
-  const scope = [realUser.id, viewAs?.id, props.base + '/video'].join(':');
+  const scope = projectScope(props.project, 'video') + [realUser.id, viewAs?.id, props.base + '/video'].join(':');
   return <VideoPanel key={scope} {...props} scope={scope} />;
 }
 
 function VideoPanel({
   scope,
   base,
-  projectId,
+  project,
   leadId,
   refresh,
   isSales,
@@ -77,7 +78,14 @@ function VideoPanel({
         }
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setLoadError(e.message);
+        if (controller.signal.aborted) return;
+        if (discardSeenOnError(scope, e)) {
+          setData(undefined);
+          setEditor(undefined);
+          setMessage(undefined);
+          setUrl(undefined);
+        }
+        setLoadError(e.message);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -340,7 +348,7 @@ function VideoPanel({
       {data.can_manage && (
         <IntroVideos
           base={base}
-          projectId={projectId}
+          projectId={project.id}
           leadId={leadId}
           refresh={refresh}
           notify={notify}

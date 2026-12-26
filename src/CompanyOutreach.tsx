@@ -343,7 +343,7 @@ export function CompanyOutreach({
           <CompanyVideo
             key={base}
             base={base}
-            projectId={project.id}
+            project={project}
             leadId={lead.id}
             refresh={refresh}
             isSales={isSales}

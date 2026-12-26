@@ -29,9 +29,9 @@ import type {
 } from '../shared/today';
 import type { Lead, Project, User } from '../shared/types';
 
-import { api, date, json } from './api';
+import { api, discardSeenOnError, date, json } from './api';
 import { AssignDialog } from './AssignDialog';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { lastSeen, projectScope, rememberSeen, withoutChannels } from './lastSeen';
 import { GiveToSalesDialog } from './GiveToSales';
 import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
@@ -263,14 +263,14 @@ export default function Today({
   const viewerTz = useMemo(() => browserTimeZone(), []);
   const personParam = viewAs ? `&person=${viewAs.id}` : '';
   const url = `/projects/${project.id}/today?tz=${encodeURIComponent(viewerTz.raw)}${personParam}`;
-  const todayScope = `${user.id}:${viewAs?.id ?? ''}:${url}`;
+  const todayScope = projectScope(project, 'today') + `${user.id}:${viewAs?.id ?? ''}:${url}`;
   const [data, setData] = useState<TodayData | null>(null);
   const [loadedScope, setLoadedScope] = useState(todayScope);
-  const kept = useMemo(() => lastSeen<TodayData>(todayScope), [todayScope]);
-  const view = loadedScope === todayScope ? data ?? kept : kept;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
-  const rowsLocked = readOnly || loading || !!loadError || loadedScope !== todayScope;
+  const stale = loading || !!loadError || loadedScope !== todayScope;
+  const view = stale ? lastSeen<TodayData>(todayScope) : data;
+  const rowsLocked = readOnly || stale;
   const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
 
@@ -299,14 +299,26 @@ export default function Today({
     api<TodayData>(url)
       .then((res) => {
         if (!cancelled) {
-          rememberSeen(todayScope, res);
+          rememberSeen(todayScope, res.kind === 'sales' ? {
+            ...res,
+            new_leads: res.new_leads.map(withoutChannels),
+            calls_today: res.calls_today.map(withoutChannels),
+            to_schedule: res.to_schedule.map(withoutChannels),
+            offers_waiting: res.offers_waiting.map(withoutChannels),
+          } : res);
           setData(res);
           setLoadedScope(todayScope);
           setLoadError('');
         }
       })
       .catch((e) => {
-        if (!cancelled) setLoadError((e as Error).message);
+        if (cancelled) return;
+        if (discardSeenOnError(todayScope, e)) {
+          setData(null);
+          setSalesDialog(null);
+          setHandoffLead(null);
+        }
+        setLoadError((e as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

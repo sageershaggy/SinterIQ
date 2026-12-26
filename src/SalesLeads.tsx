@@ -2,7 +2,7 @@ import { suggestionFilter, suggestionFilters } from '../shared/assistant';
 import { SavedViews, StageAge } from './SavedViews';
 import { viewColumns } from '../shared/saved-views';
 import { PageHeader, RefreshLine, Skeleton } from './ui';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { lastSeen, projectScope, rememberSeen, withoutChannels } from './lastSeen';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Briefcase } from 'lucide-react';
 import type { Brand } from '../shared/brands';
@@ -21,7 +21,7 @@ import {
 } from '../shared/sales';
 import type { Project, User } from '../shared/types';
 import { initials } from './AccountMenu';
-import { api, json } from './api';
+import { api, discardSeenOnError, json } from './api';
 import { leadLink } from './navigation';
 import {
   CallResultDialog,
@@ -118,14 +118,13 @@ export default function SalesLeads({
   const [busyKey, setBusyKey] = useState('');
   const [dialog, setDialog] = useState<DialogState>(null);
 
-  const viewer = `${user.id}:${user.role}:${viewAs?.id ?? 'self'}`;
+  const viewer = projectScope(project, 'sales') + `${user.id}:${user.role}:${viewAs?.id ?? 'self'}`;
   const peopleScope = viewer + ':' + project.id;
   const salesUrl = `/projects/${project.id}/sales?who=${who}&sort=${sort}${focusQuery ? '&' + focusQuery : ''}`;
   const salesScope = viewer + ':' + salesUrl;
-  const kept = useMemo(() => lastSeen<SalesLeadsData>(salesScope), [salesScope]);
   const sameScope = loadedScope === salesScope;
-  const data = sameScope ? rawData : kept;
   const rowsLocked = !sameScope || loading || !!loadError;
+  const data = rowsLocked ? lastSeen<SalesLeadsData>(salesScope) : rawData;
   const salesPeople = data?.sales_people ?? (loadedPeopleScope === peopleScope ? rawData?.sales_people : null) ?? [];
 
   useEffect(() => {
@@ -141,7 +140,7 @@ export default function SalesLeads({
     api<SalesLeadsData>(salesUrl)
       .then((res) => {
         if (!cancelled) {
-          rememberSeen(salesScope, res);
+          rememberSeen(salesScope, { ...res, rows: res.rows.map(withoutChannels) });
           setData(res);
           setLoadedScope(salesScope);
           setLoadedPeopleScope(peopleScope);
@@ -149,7 +148,13 @@ export default function SalesLeads({
         }
       })
       .catch((e) => {
-        if (!cancelled) setLoadError((e as Error).message);
+        if (cancelled) return;
+        if (discardSeenOnError(viewer + ':', e)) {
+          setData(null);
+          setDialog(null);
+          setLoadedScope('');
+        }
+        setLoadError((e as Error).message);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

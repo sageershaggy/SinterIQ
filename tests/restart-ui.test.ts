@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as RealReact from 'react';
 import type { Lead, Project, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
-import { forgetSeen } from '../src/lastSeen';
+import { forgetSeen, lastSeen, projectScope, rememberSeen, withoutChannels } from '../src/lastSeen';
 
 type ReactElementLike = {
   type: unknown;
@@ -170,6 +170,8 @@ const { CheckCompany } = await import('../src/CheckCompany');
 const { YourData } = await import('../src/YourData');
 const { EmailReports } = await import('../src/EmailReports');
 const { CompanyDna } = await import('../src/CompanyDna');
+const { CompanyVideo } = await import('../src/CompanyVideo');
+const { DeleteProjectDialog } = await import('../src/DeleteProject');
 const { CheckOutcomes } = await import('../src/CheckOutcomes');
 const { IntakePanel } = await import('../src/IntakePanel');
 hooks.deregister();
@@ -2748,12 +2750,13 @@ test('Companies previews a direct Take, rolls it back and locks kept rows until 
   const user = { ...sampleUser, role: 'researcher' as const, name: 'Test BDA' };
   const lead = { ...sampleLead, assigned_to: null, assigned_to_name: null };
   let fail = false;
+  let refresh = 1;
   let finishTake!: (response: Response) => void;
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     if (url.endsWith('/assignment')) return new Promise<Response>((resolve) => { finishTake = resolve; });
     if (url.endsWith('/lead-facets')) return Response.json({ stage: [], assignee: [] });
     if (!url.includes('/leads?')) return Response.json([]);
-    if (fail) return Response.json({ error: 'Refresh failed.' }, { status: 409 });
+    if (fail) return Response.json({ error: 'Refresh failed.' }, { status: 500 });
     return Response.json({ leads: [lead], total: 1, page: 1, pages: 1, summary: { total: 1 } });
   });
   // The row menu normally renders its contents into a portal.
@@ -2766,8 +2769,8 @@ test('Companies previews a direct Take, rolls it back and locks kept rows until 
   }
   const open = () => mountTree(
     () => h(Leads, {
-      project: sampleProject, user, queue: false, initialQuery: 'assignee=none', refresh: 1,
-      notify: noop, onChange: noop, onTraining: noop, detailId: null, detailTab: 'profile',
+      project: sampleProject, user, queue: false, initialQuery: 'assignee=none', refresh,
+      notify: noop, onChange: () => { refresh++; }, onTraining: noop, detailId: null, detailTab: 'profile',
     }),
     {
       stopAt: (fn) => ['SavedViews', 'QualificationJob', 'ArchiveTools', 'ProjectScorecard'].includes(fn.name),
@@ -2784,9 +2787,18 @@ test('Companies previews a direct Take, rolls it back and locks kept rows until 
   await flush();
   assert.equal(owner(), 'Unassigned');
   assert.match(textContent(first.getTree()), /Already taken/);
+  // Once saved, the company stays taken on screen even before the list is read again.
+  fail = true;
+  take();
+  finishTake(Response.json({}));
+  await flush();
+  first.rerender();
+  assert.equal(owner(), user.name);
+  await flush();
+  assert.match(textContent(first.getTree()), /Refresh failed/);
+  assert.equal(owner(), user.name);
   first.unmount();
 
-  fail = true;
   const back = open();
   t.after(() => back.unmount());
   const locked = () => findAll(back.getTree(), (n) => n.props['aria-label'] === 'Actions for ' + lead.name)[0].props.disabled;
@@ -2842,6 +2854,9 @@ test('Sales and Library restore matching rows read-only and never reuse them for
   await flush();
   assert.deepEqual(controls(), [false, false]);
   back.unmount();
+  const reused = open({ ...sampleProject, created_at: '2026-12-24T00:00:00Z' });
+  assert.doesNotMatch(textContent(reused.getTree()), /Sales Turbine|Library Pumps/);
+  reused.unmount();
   const other = open({ ...sampleProject, id: 2 });
   assert.doesNotMatch(textContent(other.getTree()), /Sales Turbine|Library Pumps/);
   assert.equal(findAll(other.getTree(), (n) => n.props.className === 'skeleton skeleton-rows').length, 2);
@@ -5040,6 +5055,7 @@ test('Page-loading review 9: CompanyDna and CheckCompany share one /dna/progress
       ViewAsContext.Provider,
       { value: viewAsValue() },
       h(CompanyDna, {
+        project: sampleProject,
         base: '/projects/1/leads/7',
         lead: lockedLead,
         user: sampleUser,
@@ -5239,7 +5255,7 @@ test('Page-loading review 10: EmailReports, CompanyDna, CheckOutcomes, Training 
       ViewAsContext.Provider,
       { value: viewAsValue() },
       h(EmailReports, { projectId: 1 }),
-      h(CompanyDna, { base: '/projects/1/leads/7', lead: sampleLead, user: sampleUser, refreshKey: dnaRefresh }),
+      h(CompanyDna, { project: sampleProject, base: '/projects/1/leads/7', lead: sampleLead, user: sampleUser, refreshKey: dnaRefresh }),
     ),
   );
   t.after(() => refreshMount.unmount());
@@ -6061,4 +6077,317 @@ test('Pipeline asks before moving backwards and keeps table pages separate on re
   assert.match(text, /Company on page 1/);
   assert.doesNotMatch(text, /Company on page 2/);
   page.unmount();
+});
+
+test('Inbox and tasks forget refused answers even on a retry or return visit', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  const project = sampleProject;
+  let status = 0;
+  serve(t, (path) => {
+    if (status) return status;
+    if (path.includes('/my-tasks?')) return {
+      tasks: [{ id: 3, project_id: 1, owner_id: 1, title: 'Private task', done_at: null }],
+      counts: { open: 1 }, tz: 'UTC',
+    };
+    if (path.includes('/inbox?')) return {
+      counts: { waiting: 1, all: 1, interested: 0 }, target: { minutes: 60 }, total: 1,
+      items: [{ id: 8, lead_id: 7, company: 'Private reply', handled_at: null }],
+    };
+    if (path.endsWith('/incoming')) return [{ id: 8, body: 'Private conversation', from_email: 'sender@example.org' }];
+    return [];
+  });
+  const open = () => mountTree(() => h(RealReact.Fragment, null,
+    h(Inbox, { project, user: sampleUser, notify: noop, onChange: noop }),
+    h(MyTasks, { project, currentUserId: 1, readOnly: false, refresh: 1 }),
+  ));
+  // Being busy or out of date is not a refusal, so what was seen stays.
+  for (const passing of [409, 429, 500]) {
+    status = 0;
+    const first = open();
+    await flush();
+    first.unmount();
+    status = passing;
+    const back = open();
+    await flush();
+    assert.match(textContent(back.getTree()), /Private reply.*Private task/, String(passing));
+    back.unmount();
+  }
+  for (const refusal of [404, 403, 401]) {
+    status = 0;
+    const first = open();
+    await flush();
+    assert.match(textContent(first.getTree()), /Private reply.*Private conversation.*Private task/);
+    first.unmount();
+    status = refusal;
+    const back = open();
+    assert.match(textContent(back.getTree()), /Private reply.*Private conversation.*Private task/);
+    assert.doesNotMatch(textContent(back.getTree()), /sender@example.org/);
+    await flush();
+    assert.doesNotMatch(textContent(back.getTree()), /Private/, String(refusal));
+    await press(back.getTree(), /Try again/);
+    assert.doesNotMatch(textContent(back.getTree()), /Private/);
+    back.unmount();
+    const again = open();
+    assert.doesNotMatch(textContent(again.getTree()), /Private/);
+    again.unmount();
+  }
+});
+
+test('Companies and Sales show contact channels only after a successful refresh', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  const lead = {
+    ...sampleLead, contact_name: 'Pat', contact_email: 'pat@example.org', contact_phone: '5551234',
+    company_email: 'office@example.org', company_phone: '5559876', contact_locked: false,
+  };
+  let status = 0;
+  let refresh = 1;
+  serve(t, (path) => {
+    if (path.includes('/leads?')) return status || { leads: [lead], total: 1, pages: 1, page: 1, summary: { total: 1 } };
+    if (path.includes('/sales?')) return status || {
+      counts: { new: 1 }, sales_people: [], open_count: 1,
+      rows: [{ lead_id: 7, name: 'Sales Turbine', step: 'new', owner: null, waiting_minutes: 5, contact_phone: '5554321' }],
+    };
+    if (path.endsWith('/lead-facets')) return { stage: [], assignee: [] };
+    return [];
+  });
+  const open = () => mountTree(() => h(RealReact.Fragment, null,
+    h(Leads, {
+      project: sampleProject, user: sampleUser, queue: false, refresh,
+      notify: noop, onChange: noop, onTraining: noop, detailId: null, detailTab: 'profile',
+    }),
+    h(SalesLeads, { project: sampleProject, user: sampleUser, refresh, onChange: noop, notify: noop }),
+  ), { stopAt: (fn) => ['SavedViews', 'QualificationJob', 'ArchiveTools', 'ProjectScorecard'].includes(fn.name) });
+  const first = open();
+  await flush();
+  assert.match(textContent(first.getTree()), /pat@example.org.*5551234.*5554321/);
+  assert.deepEqual(withoutChannels(lead), {
+    ...lead, company_email: '', company_phone: '', contact_email: '', contact_phone: '',
+  });
+  assert.equal(lead.company_phone, '5559876');
+  first.unmount();
+  status = 500;
+  const back = open();
+  t.after(() => back.unmount());
+  function checkKept() {
+    assert.match(textContent(back.getTree()), /Northwind.*Sales Turbine/);
+    assert.doesNotMatch(textContent(back.getTree()), /@example.org|555\d+|Contact locked/);
+    assert.equal(findAll(back.getTree(), (n) => /^(mailto|tel):/.test(String(n.props.href))).length, 0);
+  }
+  checkKept();
+  await flush();
+  checkKept();
+  status = 0;
+  refresh++;
+  back.rerender();
+  await flush();
+  assert.match(textContent(back.getTree()), /pat@example.org.*5551234.*5554321/);
+  status = 500;
+  refresh++;
+  back.rerender();
+  await flush();
+  checkKept();
+  status = 403;
+  refresh++;
+  back.rerender();
+  await flush();
+  assert.doesNotMatch(textContent(back.getTree()), /Northwind|Sales Turbine/);
+});
+
+test('Pipeline hides both moved totals through a failed refresh and keeps other totals', async (t) => {
+  installBrowserStubs(t);
+  const project = { ...sampleProject, id: 806 };
+  const total = (currency: string) => [{ currency, amount: 100, weighted: 70 }];
+  let saved = false;
+  serve(t, (path, method) => {
+    if (method === 'PUT') {
+      saved = true;
+      return {};
+    }
+    if (path.includes('pipeline-board')) return saved ? 500 : {
+      columns: [
+        { stage: 'QUALIFIED', cards: [{ ...sampleLead, move: sampleLead }], count: 1, totals: total('USD') },
+        { stage: 'CONTACTED', cards: [], count: 0, totals: total('EUR') },
+        { stage: 'REPLIED', cards: [], count: 0, totals: total('GBP') },
+      ],
+    };
+    return {};
+  });
+  const page = mountTree(() => h(Pipeline, { project, user: sampleUser, refresh: 1 }), {
+    stopAt: (fn) => ['ProjectScorecard', 'PipelineSummary', 'SavedViews'].includes(fn.name),
+  });
+  t.after(() => page.unmount());
+  await flush();
+  assert.match(textContent(page.getTree()), /USD 100.*EUR 100.*GBP 100/);
+  const card = findAll(page.getTree(), (n) => n.tag === 'article')[0];
+  (card.props.onDragStart as Function)({ dataTransfer: { setData: noop } });
+  const target = findAll(page.getTree(), (n) => n.tag === 'section' && n.props['aria-label'] === 'Contacted')[0];
+  (target.props.onDrop as Function)({ preventDefault: noop });
+  for (const phase of ['saving', 'failed']) {
+    if (phase === 'failed') await flush();
+    assert.doesNotMatch(textContent(page.getTree()), /USD 100|EUR 100/);
+    assert.match(textContent(page.getTree()), /Contacted 1 Northwind.*GBP 100/);
+  }
+  assert.match(textContent(page.getTree()), /Try later/);
+});
+
+test('Lead Library drops a READY preview immediately on add, completion, cancellation or failure', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  const project = sampleProject;
+  const ready = {
+    id: 4, status: 'READY', eligible: 2, fresh: 2, already_in_project: 0, ambiguous: 0,
+    in_other_projects: 0, blocked_contacts: 0, overlaps: 0, preview: [{ name: 'Library Pumps' }],
+  };
+  let next = '';
+  serve(t, (path) => {
+    if (path.endsWith('/catalog')) return { services: [] };
+    if (path.endsWith('/jobs/active')) return { project_id: project.id, job: ready };
+    if (path.endsWith('/add') || path.endsWith('/cancel')) return { ...ready, status: next, added: 2 };
+    return [];
+  });
+  const other = { ...project, id: 2 };
+  const projects = [project, other];
+  const open = (current = project) => mountTree(() => h(LeadLibrary, { project: current, projects, user: sampleUser }));
+  for (next of ['CANCELLED', 'ADDING', 'DONE', 'FAILED']) {
+    const page = open();
+    await flush();
+    assert.match(textContent(page.getTree()), /Library Pumps/);
+    await press(page.getTree(), next === 'CANCELLED' ? /^Cancel$/ : /Add 2 companies/);
+    page.unmount();
+    const back = open();
+    assert.doesNotMatch(textContent(back.getTree()), /Library Pumps/, next);
+    back.unmount();
+  }
+  // The active-job endpoint can also restore that search from another project.
+  const first = open();
+  await flush();
+  first.unmount();
+  const elsewhere = open(other);
+  await flush();
+  next = 'CANCELLED';
+  await press(elsewhere.getTree(), /^Cancel$/);
+  elsewhere.unmount();
+  const original = open();
+  assert.doesNotMatch(textContent(original.getTree()), /Library Pumps/);
+  original.unmount();
+});
+
+test('only a successful project deletion forgets all its views and leaves other projects alone', async (t) => {
+  installBrowserStubs(t);
+  t.after(forgetSeen);
+  const project = sampleProject;
+  const keys = ['inbox', 'tasks'].map((view) => projectScope(project, view) + 'page');
+  const other = projectScope({ ...project, id: 10 }, 'tasks') + 'page';
+  for (const key of [...keys, other]) rememberSeen(key, 'kept');
+  let blocked = true;
+  let deleted = false;
+  serve(t, (_, method) => method === 'DELETE' ? (blocked ? 409 : {}) : {});
+  const page = mountTree(() => h(DeleteProjectDialog, {
+    project, onClose: noop, onDeleted: () => { deleted = true; },
+  }));
+  await flush();
+  const input = findAll(page.getTree(), (n) => n.tag === 'input')[0];
+  (input.props.onChange as Function)({ target: { value: project.name } });
+  const submit = () => (findAll(page.getTree(), (n) => n.tag === 'form')[0].props.onSubmit as Function)({ preventDefault: noop });
+  await submit();
+  assert.equal(deleted, false);
+  for (const key of keys) assert.equal(lastSeen(key), 'kept');
+  blocked = false;
+  await submit();
+  assert.equal(deleted, true);
+  for (const key of keys) assert.equal(lastSeen(key), undefined);
+  assert.equal(lastSeen(other), 'kept');
+  page.unmount();
+});
+
+test('Today, Pipeline, Library and company panels remove refused previews from the page and memory', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  const project = sampleProject;
+  const user = sampleUser;
+  const base = '/projects/1/leads/7';
+  let refused = false;
+  serve(t, (path) => {
+    if (refused) return 404;
+    if (path.includes('/today?')) return {
+      kind: 'sales', person: user, calls_today: [], to_schedule: [], offers_waiting: [],
+      new_leads: [{ lead_id: 7, name: 'Day Pumps', contact_phone: '5557654', step: 'new', owner: null }],
+    };
+    if (path.includes('pipeline-board')) return {
+      columns: [{ stage: 'QUALIFIED', cards: [sampleLead], count: 1, totals: [] }],
+    };
+    if (path.endsWith('/catalog')) return { services: [] };
+    if (path.endsWith('/jobs/active')) return {
+      project_id: 1, job: {
+        id: 1, status: 'READY', eligible: 1, fresh: 1, already_in_project: 0, ambiguous: 0,
+        in_other_projects: 0, blocked_contacts: 0, overlaps: 0, preview: [{ name: 'Library Pumps' }],
+      },
+    };
+    if (path.endsWith('/dna')) return { run: null, missing: [], source_counts: { pages: 0, notes: 0 } };
+    if (path.endsWith('/video')) return { video: null, reason: 'Video details', hosts: [] };
+    return [];
+  });
+  const open = () => mountTree(() => h(RealReact.Fragment, null,
+    h(Today, { project, user, refresh: 1, notify: noop, onChange: noop }),
+    h(Pipeline, { project, user, refresh: 1 }),
+    h(LeadLibrary, { project, user }),
+    h(CompanyDna, { project, base, user, lead: sampleLead }),
+    h(CompanyVideo, { project, base, leadId: 7, refresh: 1, isSales: false, notify: noop, onChanged: noop }),
+  ), { stopAt: (fn) => [
+    'NextAction', 'AuditWeek', 'TodayWhatChanged', 'FestiveSlot', 'ProjectScorecard', 'PipelineSummary', 'SavedViews',
+  ].includes(fn.name) });
+  const first = open();
+  await flush();
+  assert.match(textContent(first.getTree()), /Day Pumps.*5557654/);
+  first.unmount();
+  refused = true;
+  const back = open();
+  assert.match(textContent(back.getTree()), /Day Pumps.*Northwind.*Library Pumps.*Run the DNA check.*Video details/);
+  assert.doesNotMatch(textContent(back.getTree()), /5557654/);
+  await flush();
+  const privateData = /Day Pumps|Northwind|Library Pumps|Run the DNA check|Video details/;
+  assert.doesNotMatch(textContent(back.getTree()), privateData);
+  back.unmount();
+  const again = open();
+  assert.doesNotMatch(textContent(again.getTree()), privateData);
+  again.unmount();
+});
+
+test('a rate-limited Library poll resumes the search and clears its new preview on cancellation', async (t) => {
+  installBrowserStubs(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  forgetSeen();
+  t.after(forgetSeen);
+  let polls = 0;
+  const job = { id: 7, files_read: 0, scanned: 0, matched: 0, added: 0 };
+  serve(t, (path) => {
+    if (path.endsWith('/catalog')) return { services: [] };
+    if (path.endsWith('/jobs/active')) return { project_id: 1, job: { ...job, status: 'FINDING' } };
+    if (path.endsWith('/jobs/7')) return ++polls === 1 ? 429 : {
+      ...job, status: 'READY', eligible: 1, fresh: 1, already_in_project: 0, ambiguous: 0,
+      in_other_projects: 0, blocked_contacts: 0, overlaps: 0, preview: [{ name: 'Found Pumps' }],
+    };
+    if (path.endsWith('/cancel')) return { ...job, status: 'CANCELLED' };
+    return [];
+  });
+  const open = () => mountTree(() => h(LeadLibrary, { project: sampleProject, user: sampleUser }));
+  const page = open();
+  await flush();
+  for (const wait of [2000, 4000]) {
+    t.mock.timers.tick(wait);
+    await flush();
+  }
+  assert.equal(polls, 2);
+  assert.match(textContent(page.getTree()), /Found Pumps/);
+  await press(page.getTree(), /^Cancel$/);
+  page.unmount();
+  const back = open();
+  assert.doesNotMatch(textContent(back.getTree()), /Found Pumps/);
+  back.unmount();
 });

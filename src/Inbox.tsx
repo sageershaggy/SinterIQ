@@ -1,12 +1,12 @@
 import { TipButton } from './ui/InfoTip';
 import { useEffect, useMemo, useState } from 'react';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { lastSeen, projectScope, rememberSeen, withoutChannels } from './lastSeen';
 import { ArrowUpRight, Check, Mail, RefreshCw } from 'lucide-react';
 import type { InboxFilter, InboxItem, InboxResponse } from '../shared/inbox';
 import type { IncomingMessage, ReplyCategory } from '../shared/mailbox';
 import type { Lead, Project, User } from '../shared/types';
 import { pageHelp } from '../shared/page-help';
-import { api, json } from './api';
+import { api, discardSeenOnError, json } from './api';
 import { GiveToSalesDialog, type HandoffOrigin } from './GiveToSales';
 import { ReplyForm } from './IncomingReplies';
 import { leadLink } from './navigation';
@@ -57,10 +57,9 @@ function CategoryChip({
   return <span className={'reply-badge reply-badge--' + category.toLowerCase()}>{text}</span>;
 }
 
-function useInboxData<T>(viewer: string, url: string, refresh: number) {
-  const scope = useMemo(() => ({ key: viewer + ':' + url }), [viewer, url]);
-  const kept = useMemo(() => url ? lastSeen<T>(scope.key) : undefined, [scope, url]);
-  const request = useMemo(() => ({ scope, refresh }), [scope, refresh]);
+function useInboxData<T extends InboxResponse | IncomingMessage[]>(viewer: string, url: string, refresh: number) {
+  const key = viewer + ':' + url;
+  const request = useMemo(() => ({ key, refresh }), [key, refresh]);
   const [answer, setAnswer] = useState<{ request: typeof request; data?: T; error?: string }>();
   useEffect(() => {
     if (!url) return;
@@ -68,23 +67,23 @@ function useInboxData<T>(viewer: string, url: string, refresh: number) {
     api<T>(url)
       .then((data) => {
         if (cancelled) return;
-        rememberSeen(scope.key, data);
+        rememberSeen(key, Array.isArray(data)
+          ? data.map(withoutChannels)
+          : { ...data, items: data.items.map(withoutChannels) });
         setAnswer({ request, data });
       })
       .catch((e) => {
         if (cancelled) return;
-        setAnswer((prev) => ({
-          request,
-          data: prev?.request.scope === scope ? prev.data : undefined,
-          error: e.message,
-        }));
+        discardSeenOnError(viewer + ':', e);
+        setAnswer({ request, error: e.message });
       });
     return () => {
       cancelled = true;
     };
-  }, [request, scope, url]);
+  }, [request, key, url, viewer]);
+  const kept = url ? lastSeen<T>(key) : undefined;
   return {
-    data: answer?.request.scope === scope ? answer.data ?? kept : kept,
+    data: answer?.request === request ? answer.data ?? kept : kept,
     loading: !!url && answer?.request !== request,
     error: answer?.request === request ? answer.error : undefined,
   };
@@ -120,7 +119,7 @@ export default function Inbox({
     company: string;
   } | null>(null);
 
-  const viewer = `${user.id}:${viewAs?.id ?? ''}`;
+  const viewer = projectScope(project, 'inbox') + `${user.id}:${viewAs?.id ?? ''}`;
   const listUrl = `/projects/${project.id}/inbox?filter=${filter}&page=${page}${focusQuery ? '&' + focusQuery : ''}`;
   const { data, loading, error: loadError } = useInboxData<InboxResponse>(viewer, listUrl, refresh);
   const items = data?.items ?? [];
@@ -393,8 +392,8 @@ export default function Inbox({
                             </span>
                           </h2>
                           <div className="inbox-reading-sub">
-                            {selected.subject} · {selected.from_name || selected.from_email} (
-                            {selected.from_email})
+                            {selected.subject} · {selected.from_name || selected.from_email}
+                            {selected.from_email && ` (${selected.from_email})`}
                             {isManager && ` · Owner: ${selected.owner_name || 'No owner'}`}
                           </div>
                         </div>
@@ -433,7 +432,7 @@ export default function Inbox({
                               <div className="inbox-thread-msg-head">
                                 <strong>
                                   {msg.from_name || msg.from_email}
-                                  {msg.from_name ? ` (${msg.from_email})` : ''}
+                                  {msg.from_name && msg.from_email ? ` (${msg.from_email})` : ''}
                                 </strong>
                                 <span className="muted">
                                   {new Date(msg.received_at).toLocaleString()}

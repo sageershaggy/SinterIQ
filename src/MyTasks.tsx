@@ -5,9 +5,9 @@ import type { TaskItem, TaskListResponse } from '../shared/tasks';
 import type { Account, Project, Lead } from '../shared/types';
 import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../shared/lead-filters';
 import { ActionWithTip, Alert, Badge, PageHeader, RefreshLine, Skeleton, EmptyState, ListLoadError } from './ui';
-import { lastSeen, rememberSeen } from './lastSeen';
+import { lastSeen, projectScope, rememberSeen } from './lastSeen';
 import { leadLink } from './navigation';
-import { api, json } from './api';
+import { api, discardSeenOnError, json } from './api';
 
 export interface TaskOwnerOption {
   id: number;
@@ -405,16 +405,16 @@ export function MyTasks({
     '/my-tasks?filter=all' +
     (focusQuery ? '&' + focusQuery : '') +
     (effectiveOwner ? '&owner_id=' + encodeURIComponent(effectiveOwner) : '');
-  const key = `${currentUserId ?? ''}:${owner ?? ''}:${url}`;
-  const scope = useMemo(() => ({ key, kept: lastSeen<TaskListResponse>(key) }), [key]);
+  const scope = projectScope(project, 'tasks');
+  const key = scope + `${currentUserId ?? ''}:${owner ?? ''}:${url}`;
   const request = useMemo(
-    () => ({ scope, version, refresh, retry, busy }),
-    [scope, version, refresh, retry, busy],
+    () => ({ key, version, refresh, retry, busy }),
+    [key, version, refresh, retry, busy],
   );
   const [answer, setAnswer] = useState<{ request: typeof request; data?: TaskListResponse; error?: string }>();
   const [pending, setPending] = useState<TaskItem>();
   const controller = useRef<AbortController | null>(null);
-  const data = answer?.request.scope === scope ? answer.data : scope.kept;
+  const data = answer?.request.key === key ? answer.data : lastSeen<TaskListResponse>(key);
   const loadError = answer?.request === request ? answer.error : undefined;
   const loading = answer?.request !== request && !busy;
   const open = (data?.counts.open ?? 0) + (pending ? (pending.done_at ? 1 : -1) : 0);
@@ -431,10 +431,11 @@ export function MyTasks({
       })
       .catch((e) => {
         if (current.signal.aborted) return;
+        const discard = discardSeenOnError(scope, e);
         setAnswer((prev) => ({
           request,
           error: e.message,
-          data: prev?.request.scope === scope ? prev.data : scope.kept,
+          data: discard ? undefined : prev?.request.key === key ? prev.data : lastSeen<TaskListResponse>(key),
         }));
       });
     return () => current.abort();
