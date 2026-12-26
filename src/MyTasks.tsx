@@ -1,10 +1,11 @@
 import { TipButton } from './ui/InfoTip';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { ListChecks, Trash2, X } from 'lucide-react';
 import type { TaskItem, TaskListResponse } from '../shared/tasks';
 import type { Account, Project, Lead } from '../shared/types';
 import { calendarDayInTimeZone, parseTimeZone, UTC_TIME_ZONE } from '../shared/lead-filters';
-import { ActionWithTip, Alert, Badge, PageHeader, Spinner, EmptyState, ListLoadError } from './ui';
+import { ActionWithTip, Alert, Badge, PageHeader, RefreshLine, Skeleton, EmptyState, ListLoadError } from './ui';
+import { lastSeen, rememberSeen } from './lastSeen';
 import { leadLink } from './navigation';
 import { api, json } from './api';
 
@@ -225,6 +226,8 @@ export function TaskGroups({
   canModify,
   currentUserId,
   filter = 'Open',
+  pendingId,
+  refreshing = false,
   disabled = false,
 }: {
   tasks: TaskItem[];
@@ -235,6 +238,8 @@ export function TaskGroups({
   canModify?: (v: TaskItem) => boolean;
   currentUserId?: number;
   filter?: string;
+  pendingId?: number;
+  refreshing?: boolean;
   disabled?: boolean;
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
@@ -266,18 +271,20 @@ export function TaskGroups({
       rows.length > 0 && (
         <section key={groups[i]} className="task-group">
           <h3>
-            {groups[i]} <Badge tone={i === 0 ? 'negative' : 'neutral'}>{rows.length}</Badge>
+            {groups[i]} <Badge tone={i === 0 ? 'negative' : 'neutral'}>
+              {rows.filter((t) => t.id !== pendingId).length}
+            </Badge>
           </h3>
           {rows.map((t) => {
             const modifiable = !disabled && (canModify ? canModify(t) : true);
-            const checkboxDisabled = !modifiable || (!!t.done_at && !onReopen);
+            const checkboxDisabled = refreshing || !modifiable || (!!t.done_at && !onReopen);
             const confirming = confirmDeleteId === t.id && modifiable;
             return (
               <div className="task-row" key={t.id}>
                 <input
                   aria-label={(t.done_at ? 'Reopen ' : 'Complete ') + t.title}
                   type="checkbox"
-                  checked={!!t.done_at}
+                  checked={t.id === pendingId ? !t.done_at : !!t.done_at}
                   disabled={checkboxDisabled}
                   onChange={(event) => (t.done_at ? onReopen?.(t) : onComplete(t, event.currentTarget))}
                 />
@@ -301,6 +308,7 @@ export function TaskGroups({
                           tip="Delete this task from the list."
                           type="button"
                           className="text-button danger"
+                          disabled={refreshing}
                           aria-label={'Confirm delete ' + t.title}
                           onClick={() => {
                             setConfirmDeleteId(null);
@@ -322,6 +330,7 @@ export function TaskGroups({
                         <button
                           type="button"
                           className="text-button danger"
+                          disabled={refreshing}
                           aria-label={'Delete ' + t.title}
                           onClick={() => setConfirmDeleteId(t.id)}
                         >
@@ -357,10 +366,7 @@ export function MyTasks({
   refresh,
   docked = false,
 }: Props & { docked?: boolean }) {
-  const [rawData, set] = useState<TaskListResponse>(),
-    [loadedScope, setLoadedScope] = useState(''),
-    [error, setError] = useState(''),
-    [loadError, setLoadError] = useState(''),
+  const [error, setError] = useState(''),
     [retry, setRetry] = useState(0),
     [filter, setFilter] = useState('Open'),
     [ownerFilter, setOwnerFilter] = useState(''),
@@ -393,42 +399,81 @@ export function MyTasks({
   }, [canManageTeam, project.id]);
 
   const effectiveOwner = owner ? String(owner) : ownerFilter;
-  const scope = `${project.id}:${effectiveOwner}:${focusQuery}`;
-  const data = loadedScope === scope ? rawData : undefined;
+  const url =
+    '/projects/' +
+    project.id +
+    '/my-tasks?filter=all' +
+    (focusQuery ? '&' + focusQuery : '') +
+    (effectiveOwner ? '&owner_id=' + encodeURIComponent(effectiveOwner) : '');
+  const key = `${currentUserId ?? ''}:${owner ?? ''}:${url}`;
+  const scope = useMemo(() => ({ key, kept: lastSeen<TaskListResponse>(key) }), [key]);
+  const request = useMemo(
+    () => ({ scope, version, refresh, retry, busy }),
+    [scope, version, refresh, retry, busy],
+  );
+  const [answer, setAnswer] = useState<{ request: typeof request; data?: TaskListResponse; error?: string }>();
+  const [pending, setPending] = useState<TaskItem>();
+  const controller = useRef<AbortController | null>(null);
+  const data = answer?.request.scope === scope ? answer.data : scope.kept;
+  const loadError = answer?.request === request ? answer.error : undefined;
+  const loading = answer?.request !== request && !busy;
+  const open = (data?.counts.open ?? 0) + (pending ? (pending.done_at ? 1 : -1) : 0);
 
   useEffect(() => {
-    let live = true;
-    setLoadError('');
-    api<TaskListResponse>(
-      '/projects/' +
-        project.id +
-        '/my-tasks?filter=all' +
-        (focusQuery ? '&' + focusQuery : '') +
-        (effectiveOwner ? '&owner_id=' + encodeURIComponent(effectiveOwner) : ''),
-    )
-      .then((d) => {
-        if (live) {
-          set(d);
-          setLoadedScope(scope);
-          setLoadError('');
-          setError('');
-        }
+    if (busy) return;
+    const current = new AbortController();
+    controller.current = current;
+    api<TaskListResponse>(url, { signal: current.signal })
+      .then((result) => {
+        if (current.signal.aborted) return;
+        rememberSeen(key, result);
+        setAnswer({ request, data: result });
       })
       .catch((e) => {
-        if (live) {
-          setLoadError(e.message);
-        }
+        if (current.signal.aborted) return;
+        setAnswer((prev) => ({
+          request,
+          error: e.message,
+          data: prev?.request.scope === scope ? prev.data : scope.kept,
+        }));
       });
-    return () => {
-      live = false;
-    };
-  }, [project.id, effectiveOwner, version, refresh, focusQuery, retry, scope]);
+    return () => current.abort();
+  }, [request, url, key, scope, busy]);
+
+  async function toggleTask(task: TaskItem, checkbox?: HTMLInputElement) {
+    if (!data || busy || loading || loadError || locked || controller.current?.signal.aborted) return;
+    controller.current?.abort();
+    setBusy(true);
+    setPending(task);
+    setError('');
+    try {
+      if (task.done_at) await reopenTask(task);
+      else await completeTask(task, checkbox);
+      // Keep the checkbox mounted until completion is acknowledged. Then regroup
+      // immediately, even if the following list refresh is slow or fails.
+      const done_at = task.done_at ? null : new Date().toISOString();
+      setAnswer({
+        request,
+        data: {
+          ...data,
+          counts: { ...data.counts, open: data.counts.open + (done_at ? -1 : 1) },
+          tasks: data.tasks.map((row) => row.id === task.id ? { ...row, done_at } : row),
+        },
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPending(undefined);
+      setBusy(false);
+    }
+  }
   const locked = readOnly || !!project.archived_at;
   const actions = (
     <div className="crm-line">
       {!docked && canManageTeam && !focusQuery && (
         <select
           aria-label="Filter by teammate"
+          disabled={busy}
           value={ownerFilter}
           onChange={(e) => setOwnerFilter(e.target.value)}
         >
@@ -476,7 +521,7 @@ export function MyTasks({
           title="My tasks"
           icon={<ListChecks />}
           actions={actions}
-          meta={data && !loadError ? data.counts.open + ' open · ' + data.tz : undefined}
+          meta={data && !loadError ? open + ' open · ' + data.tz : undefined}
           helpId="tasks"
           helpRole={isManager ? 'admin' : undefined}
         />
@@ -499,43 +544,25 @@ export function MyTasks({
           what="tasks"
           error={loadError}
           onRetry={() => {
-            setLoadError('');
             setRetry((n) => n + 1);
           }}
         />
       )}
+      <RefreshLine active={loading && !!data} />
       {data && !(loadError && data.tasks.length === 0) ? (
         <TaskGroups
           tasks={data.tasks}
           tz={data.tz}
-          disabled={locked || busy}
+          disabled={locked}
+          refreshing={loading || busy || !!loadError}
+          pendingId={pending?.id}
           currentUserId={currentUserId}
           canModify={(t) =>
             isManager || currentUserId === undefined || t.owner_id === currentUserId
           }
           filter={filter}
-          onComplete={async (t, checkbox) => {
-            setBusy(true);
-            setError('');
-            try {
-              await completeTask(t, checkbox);
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
-          onReopen={async (t) => {
-            setBusy(true);
-            setError('');
-            try {
-              await reopenTask(t);
-            } catch (e) {
-              setError((e as Error).message);
-            } finally {
-              setBusy(false);
-            }
-          }}
+          onComplete={toggleTask}
+          onReopen={toggleTask}
           onDelete={async (t) => {
             setBusy(true);
             setError('');
@@ -549,7 +576,7 @@ export function MyTasks({
           }}
         />
       ) : (
-        !loadError && !error && <Spinner />
+        !loadError && <Skeleton text="Loading…" />
       )}
     </div>
   );

@@ -31,6 +31,7 @@ import type { Lead, Project, User } from '../shared/types';
 
 import { api, date, json } from './api';
 import { AssignDialog } from './AssignDialog';
+import { lastSeen, rememberSeen } from './lastSeen';
 import { GiveToSalesDialog } from './GiveToSales';
 import { InquiryDialog } from './InquiryDialog';
 import { LeadDiscovery } from './LeadDiscovery';
@@ -58,6 +59,8 @@ import {
   Menu,
   MenuItem,
   PageHeader,
+  RefreshLine,
+  Skeleton,
   Spinner,
 } from './ui';
 import { TodayWhatChanged } from './TodayWhatChanged';
@@ -258,12 +261,16 @@ export default function Today({
 }) {
   const { viewAs, readOnly, readOnlyTip } = useViewAs();
   const viewerTz = useMemo(() => browserTimeZone(), []);
+  const personParam = viewAs ? `&person=${viewAs.id}` : '';
+  const url = `/projects/${project.id}/today?tz=${encodeURIComponent(viewerTz.raw)}${personParam}`;
+  const todayScope = `${user.id}:${viewAs?.id ?? ''}:${url}`;
   const [data, setData] = useState<TodayData | null>(null);
-  const [loadedScope, setLoadedScope] = useState<string | null>(null);
-  const todayScope = `${project.id}:${viewAs?.id ?? ''}`;
-  const view = loadedScope !== null && loadedScope !== todayScope ? null : data;
+  const [loadedScope, setLoadedScope] = useState(todayScope);
+  const kept = useMemo(() => lastSeen<TodayData>(todayScope), [todayScope]);
+  const view = loadedScope === todayScope ? data ?? kept : kept;
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const rowsLocked = readOnly || loading || !!loadError || loadedScope !== todayScope;
   const [retryKey, setRetryKey] = useState(0);
   const [error, setError] = useState('');
 
@@ -288,14 +295,13 @@ export default function Today({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    const personParam = viewAs ? `&person=${viewAs.id}` : '';
-    api<TodayData>(
-      `/projects/${project.id}/today?tz=${encodeURIComponent(viewerTz.raw)}${personParam}`,
-    )
+    setLoadError('');
+    api<TodayData>(url)
       .then((res) => {
         if (!cancelled) {
+          rememberSeen(todayScope, res);
           setData(res);
-          setLoadedScope(`${project.id}:${viewAs?.id ?? ''}`);
+          setLoadedScope(todayScope);
           setLoadError('');
         }
       })
@@ -308,7 +314,7 @@ export default function Today({
     return () => {
       cancelled = true;
     };
-  }, [project.id, viewerTz.raw, refresh, viewAs?.id, retryKey]);
+  }, [todayScope, url, refresh, retryKey]);
 
   useEffect(() => {
     if (view?.kind !== 'sales') return;
@@ -471,6 +477,7 @@ export default function Today({
         }
       />
 
+      <RefreshLine active={!!view && loading} />
       {!project.archived_at && (
         <NextAction
           projectId={project.id}
@@ -543,12 +550,13 @@ export default function Today({
       )}
 
       {loading && !view ? (
-        <Spinner text="Loading today…" />
+        <Skeleton text="Loading today…" />
       ) : view?.kind === 'manager' ? (
         <ManagerView
           project={project}
           data={view}
           tz={viewerTz.raw}
+          rowsLocked={rowsLocked}
           onAssign={(ids, leadName) => setAssigning({ ids, leadName })}
         />
       ) : view?.kind === 'bda' ? (
@@ -557,8 +565,8 @@ export default function Today({
           data={view}
           tz={viewerTz.raw}
           viewAsId={viewAs?.id ?? null}
-          readOnly={readOnly}
-          readOnlyTip={readOnlyTip}
+          readOnly={rowsLocked}
+          readOnlyTip={readOnly ? readOnlyTip : ''}
           loadingHandoffId={loadingHandoffId}
           onGiveToSales={(row) => void openGiveToSales(row)}
         />
@@ -568,8 +576,8 @@ export default function Today({
           user={user}
           data={view}
           viewAsId={viewAs?.id ?? null}
-          readOnly={readOnly}
-          readOnlyTip={readOnlyTip}
+          readOnly={rowsLocked}
+          readOnlyTip={readOnly ? readOnlyTip : ''}
           busyKey={busyKey}
           onTake={(row) => void takeSalesLead(row)}
           onDialog={setSalesDialog}
@@ -671,11 +679,13 @@ function ManagerView({
   project,
   data,
   tz,
+  rowsLocked,
   onAssign,
 }: {
   project: Project;
   data: ManagerToday;
   tz: string;
+  rowsLocked: boolean;
   onAssign: (ids: number[], leadName?: string) => void;
 }) {
   const { readOnly, readOnlyTip } = useViewAs();
@@ -719,7 +729,7 @@ function ManagerView({
                 <button
                   type="button"
                   className="button primary small"
-                  disabled={readOnly}
+                  disabled={rowsLocked}
                   title={readOnly ? readOnlyTip : undefined}
                   onClick={() => onAssign(data.no_person.rows.map((r) => r.lead_id))}
                 >
@@ -750,7 +760,7 @@ function ManagerView({
                     <button
                       type="button"
                       className="button small secondary"
-                      disabled={readOnly}
+                      disabled={rowsLocked}
                       title={readOnly ? readOnlyTip : undefined}
                       onClick={() => onAssign([row.lead_id], row.name)}
                     >

@@ -23,6 +23,7 @@ import { pageHelp } from '../shared/page-help';
 import { stageLabels, stages, type Stage } from '../shared/stages';
 import type { Lead, Project, User } from '../shared/types';
 import { api, json } from './api';
+import { lastSeen, rememberSeen } from './lastSeen';
 import { leadLink, leadsFilterLink } from './navigation';
 import { ProjectScorecard } from './Scorecard';
 import {
@@ -38,7 +39,8 @@ import {
   Menu,
   PageHeader,
   PageHelp,
-  Spinner,
+  RefreshLine,
+  Skeleton,
   Tabs,
 } from './ui';
 import { Pager, LeadFilterChips } from './LeadFilters';
@@ -67,6 +69,34 @@ interface LeadsListResponse {
   pages: number;
 }
 
+interface BoardResponse {
+  columns: BoardColumn[];
+  today: string;
+}
+
+// A company changes stage as a unit, even when it has several open deals.
+function moveCompany(columns: BoardColumn[], id: number, from: Stage, to: Stage) {
+  const entered_at = new Date().toISOString();
+  const moved = columns
+    .find((c) => c.stage === from)!
+    .cards
+    .filter((card) => card.id === id)
+    .map((card) => ({ ...card, entered_at, stalled: false }));
+  return columns.map((column) => {
+    if (column.stage !== from && column.stage !== to) return column;
+    const change = column.stage === from ? -1 : 1;
+    return {
+      ...column,
+      count: column.count + change * moved.length,
+      companies: (column.companies ?? column.count) + change,
+      cards:
+        change < 0
+          ? column.cards.filter((card) => card.id !== id)
+          : [...moved, ...column.cards],
+    };
+  });
+}
+
 export default function Pipeline({
   project,
   user,
@@ -80,12 +110,12 @@ export default function Pipeline({
 }) {
   const [mode, setMode] = useState('kanban');
   const [page, setPage] = useState(1);
-  const [pages, setPages] = useState(1);
   const [facets, setFacets] = useState<LeadFacetOptions | null>(null);
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
   const [version, reload] = useState(0);
   const refresh = parentRefresh + version;
-  const { readOnly } = useViewAs();
+  const { readOnly, viewAs } = useViewAs();
+  const viewer = `${user.id}:${viewAs?.id ?? ''}`;
   const [shown, setShown] = useState(viewColumns.pipeline);
   const [filters, setFilters] = useState<LeadFacets>(() => {
     const { inactive, assignee, lead_status, sort } = parseFacetParams(query);
@@ -102,7 +132,6 @@ export default function Pipeline({
     setSelectedStage(null);
     setPage(1);
   };
-  const [today, setToday] = useState('');
   type Move = { card: BoardCard; from: Stage; allowed: Stage[] };
   const [drag, setDrag] = useState<Move | null>(null),
     [menu, setMenu] = useState<Move | null>(null);
@@ -113,7 +142,19 @@ export default function Pipeline({
   const changed = async (move: Move, to: Stage, confirmed = false) => {
     setDrag(null);
     setMenu(null);
-    if (readOnly || project.archived_at || moving || !move.allowed.includes(to)) return;
+    if (readOnly || project.archived_at || boardLocked || controller.current?.signal.aborted) return;
+    const current = shownColumns
+      ?.find((c) => c.stage === move.from)
+      ?.cards.find((card) => cardKey(card) === cardKey(move.card));
+    if (
+      !shownColumns ||
+      !current?.move ||
+      !visibleStages.includes(to) ||
+      !boardMoves(current.move, move.from, user.role).includes(to)
+    ) {
+      setPending(undefined);
+      return;
+    }
     if (!confirmed && (isBackwardMove(move.from, to) || to === 'NOT_A_FIT')) {
       setReason('');
       setPending({ move, to });
@@ -121,7 +162,10 @@ export default function Pipeline({
     }
     if (to === 'NOT_A_FIT' && !reason.trim()) return;
     setPending(undefined);
+    // Invalidate in-flight column pages before applying the local move.
+    controller.current?.abort();
     setMoving(true);
+    setColumns(moveCompany(shownColumns, move.card.id, move.from, to));
     setMoveError('');
     try {
       await api('/projects/' + project.id + '/leads/' + move.card.id + '/pipeline-status', {
@@ -133,18 +177,13 @@ export default function Pipeline({
         }),
       });
     } catch (e) {
+      setColumns(shownColumns);
       setMoveError((e as Error).message);
     } finally {
       setMoving(false);
       reload((n) => n + 1);
     }
   };
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loadedTableScope, setLoadedTableScope] = useState<string | null>(null);
-
-  const [loadingLeads, setLoadingLeads] = useState(true);
-  const [error, setError] = useState('');
   const [facetError, setFacetError] = useState('');
 
   const scorecardInitialOpen = useMemo(
@@ -175,33 +214,43 @@ export default function Pipeline({
     project.id +
     '/pipeline-board?' +
     new URLSearchParams([['details', '1'], ...facetParams(filters)]);
+  const boardKey = viewer + ':' + boardUrl;
+  const keptBoard = useMemo(() => lastSeen<BoardResponse>(boardKey), [boardKey]);
   const [columns, setColumns] = useState<BoardColumn[] | null>(null);
-  const [loadedBoardUrl, setLoadedBoardUrl] = useState<string | null>(null);
-  const shownColumns = loadedBoardUrl !== null && loadedBoardUrl !== boardUrl ? null : columns;
-  const [boardError, setBoardError] = useState('');
+  const [today, setToday] = useState('');
+  const [loadedBoardKey, setLoadedBoardKey] = useState(boardKey);
+  const shownColumns = (loadedBoardKey === boardKey ? columns : null) ?? keptBoard?.columns;
   const [retryBoard, setRetryBoard] = useState(0);
-  const [tableLoadError, setTableLoadError] = useState('');
-  const [retryTable, setRetryTable] = useState(0);
+  const boardRequest = useMemo(
+    () => ({ boardKey, refresh, retryBoard, moving }),
+    [boardKey, refresh, retryBoard, moving],
+  );
+  const [boardResult, setBoardResult] = useState<{ request: typeof boardRequest; error?: string }>();
+  const boardError = boardResult?.request === boardRequest ? boardResult.error : undefined;
+  const boardLoading = boardResult?.request !== boardRequest && !moving;
+  const boardLocked = moving || boardLoading || !!boardError;
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
+    if (moving) return;
     const request = new AbortController();
     controller.current = request;
-    setBoardError('');
-    api<{ columns: BoardColumn[]; today: string }>(boardUrl, { signal: request.signal })
+    api<BoardResponse>(boardUrl, { signal: request.signal })
       .then((result) => {
         if (request.signal.aborted) return;
+        rememberSeen(boardKey, result);
         setToday(result.today);
         setColumns(result.columns);
-        setLoadedBoardUrl(boardUrl);
+        setLoadedBoardKey(boardKey);
+        setBoardResult({ request: boardRequest });
         setSelectedStage((current) =>
           result.columns.some((c) => c.stage === current) ? current : null,
         );
       })
       .catch((err) => {
-        if (!request.signal.aborted) setBoardError(err.message);
+        if (!request.signal.aborted) setBoardResult({ request: boardRequest, error: err.message });
       });
     return () => request.abort();
-  }, [boardUrl, refresh, retryBoard]);
+  }, [boardRequest, boardKey, boardUrl, moving]);
 
   const visibleStages = useMemo(
     () => PIPELINE_STAGES.filter((stage) => shownColumns?.some((c) => c.stage === stage)),
@@ -209,6 +258,7 @@ export default function Pipeline({
   );
   const allStages = visibleStages.length === stages.length ? [] : visibleStages;
   async function loadMore(column: BoardColumn) {
+    if (boardLocked) return;
     const signal = controller.current!.signal;
     const url = boardUrl + '&stage=' + column.stage + '&offset=' + column.cards.length;
     const result = await api<{ columns: BoardColumn[] }>(url, { signal });
@@ -230,53 +280,60 @@ export default function Pipeline({
     );
   }
 
-  const tableScope = `${boardUrl}|${selectedStage ?? ''}|${page}`;
-  const staleTableScope = loadedTableScope !== null && loadedTableScope !== tableScope;
-  const sameTableScope =
-    loadedTableScope === tableScope || (!staleTableScope && !loadingLeads && leads.length > 0);
-  const shownLeads = staleTableScope ? [] : leads;
-  const shownTotal = staleTableScope ? 0 : total;
+  const params = new URLSearchParams([
+    ['page', String(page)],
+    ['page_size', '50'],
+    ...facetParams({
+      ...filters,
+      lead_status: selectedStage
+        ? [selectedStage]
+        : filters.lead_status.length
+          ? filters.lead_status
+          : allStages,
+    }),
+  ]);
+  const tableUrl = `/projects/${project.id}/leads?${params.toString()}`;
+  const tableKey = boardKey + '|' + tableUrl;
+  const [retryTable, setRetryTable] = useState(0);
+  const tableEnabled = mode === 'table' && !!shownColumns && !moving;
+  const tableRequest = useMemo(
+    () => ({ tableKey, refresh, retryTable, tableEnabled }),
+    [tableKey, refresh, retryTable, tableEnabled],
+  );
+  const [tableResult, setTableResult] = useState<{
+    request: typeof tableRequest;
+    data?: LeadsListResponse;
+    error?: string;
+  }>();
+  const tableLoadError = tableResult?.request === tableRequest ? tableResult.error : undefined;
+  const loadingLeads = tableEnabled && tableResult?.request !== tableRequest;
+  const keptTable = useMemo(() => lastSeen<LeadsListResponse>(tableKey), [tableKey, mode]);
+  const table = tableResult?.request.tableKey === tableKey ? tableResult.data ?? keptTable : keptTable;
+  const shownLeads = table?.leads ?? [];
+  const shownTotal = table?.total ?? 0;
 
   useEffect(() => {
-    setTableLoadError('');
-    if (mode !== 'table' || !shownColumns) return;
+    if (!tableEnabled) return;
     let cancelled = false;
-    setLoadingLeads(true);
-    setError('');
-    const params = new URLSearchParams([
-      ['page', String(page)],
-      ['page_size', '50'],
-      ...facetParams({
-        ...filters,
-        lead_status: selectedStage
-          ? [selectedStage]
-          : filters.lead_status.length
-            ? filters.lead_status
-            : allStages,
-      }),
-    ]);
-    api<LeadsListResponse>(`/projects/${project.id}/leads?${params.toString()}`)
+    api<LeadsListResponse>(tableUrl)
       .then((res) => {
-        if (!cancelled) {
-          setLeads(res.leads);
-          setTotal(res.total);
-          setPages(res.pages);
-          setPage(res.page);
-          setLoadedTableScope(`${boardUrl}|${selectedStage ?? ''}|${res.page}`);
-          setTableLoadError('');
-          setError('');
-        }
+        if (cancelled) return;
+        if (res.page === page) rememberSeen(tableKey, res);
+        setTableResult({ request: tableRequest, data: res });
+        setPage(res.page);
       })
       .catch((err) => {
-        if (!cancelled) setTableLoadError((err as Error).message);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingLeads(false);
+        if (cancelled) return;
+        setTableResult((prev) => ({
+          request: tableRequest,
+          data: prev?.request.tableKey === tableKey ? prev.data : undefined,
+          error: err.message,
+        }));
       });
     return () => {
       cancelled = true;
     };
-  }, [project.id, selectedStage, filters, refresh, mode, page, shownColumns, retryTable]);
+  }, [tableRequest, tableEnabled, tableKey, tableUrl, page]);
 
   const activeTotal = shownColumns?.reduce(
     (sum, c) => sum + (mode === 'table' ? (c.companies ?? c.count) : c.count),
@@ -473,6 +530,7 @@ export default function Pipeline({
                 tip="Select the next stage for this company."
                 key={s}
                 className="button secondary"
+                disabled={boardLocked}
                 onClick={() => void changed(menu, s)}
               >
                 {stageLabels[s]}
@@ -506,7 +564,7 @@ export default function Pipeline({
             <ActionWithTip id="pipeline.move_confirm">
               <button
                 className="button primary"
-                disabled={pending.to === 'NOT_A_FIT' && !reason.trim()}
+                disabled={boardLocked || (pending.to === 'NOT_A_FIT' && !reason.trim())}
               >
                 Move company
               </button>
@@ -515,7 +573,6 @@ export default function Pipeline({
         </Modal>
       )}
       {mode === 'table' && boardAlerts}
-      {mode === 'table' && error && <Alert>{error}</Alert>}
 
       <Tabs
         renderHeader={renderHeader}
@@ -541,13 +598,13 @@ export default function Pipeline({
                     what="pipeline"
                     error={boardError}
                     onRetry={() => {
-                      setBoardError('');
                       setRetryBoard((n) => n + 1);
                     }}
                   />
                 )}
+                <RefreshLine active={!!shownColumns && boardLoading} />
                 {!shownColumns ? (
-                  !boardError && <Spinner text="Loading stages…" />
+                  !boardError && <Skeleton shape="cards" text="Loading stages…" />
                 ) : !(boardError && visibleStages.length === 0) ? (
                   <Kanban
                     columns={visibleStages.map((stage) => {
@@ -556,7 +613,7 @@ export default function Pipeline({
                         id: stage,
                         label: stageLabels[stage],
                         count: column.count,
-                        canDrop: drag?.allowed.includes(stage),
+                        canDrop: !boardLocked && drag?.allowed.includes(stage),
                         drop: () => {
                           if (drag) void changed(drag, stage);
                         },
@@ -577,10 +634,11 @@ export default function Pipeline({
                         children: (
                           <ColumnCards
                             column={column}
-                            today={today}
+                            today={loadedBoardKey === boardKey && columns ? today : keptBoard?.today ?? ''}
+                            locked={boardLocked}
                             actions={(card) => {
                               const allowed =
-                                card.move && !readOnly && !project.archived_at && !moving
+                                card.move && !readOnly && !project.archived_at
                                   ? boardMoves(card.move, stage, user.role).filter((s) =>
                                       visibleStages.includes(s),
                                     )
@@ -623,13 +681,13 @@ export default function Pipeline({
                     what="pipeline"
                     error={boardError}
                     onRetry={() => {
-                      setBoardError('');
                       setRetryBoard((n) => n + 1);
                     }}
                   />
                 )}
+                <RefreshLine active={!!shownColumns && boardLoading} />
                 {!shownColumns ? (
-                  !boardError && <Spinner text="Loading stages…" />
+                  !boardError && <Skeleton text="Loading stages…" />
                 ) : !(boardError && visibleStages.length === 0) ? (
                   <>
                     <section className="panel pipeline-stages-panel" aria-label="Pipeline stages">
@@ -692,7 +750,7 @@ export default function Pipeline({
                               ? `${stageLabels[selectedStage]} companies`
                               : 'All pipeline companies'}
                           </h2>
-                          {sameTableScope && !(tableLoadError && shownLeads.length === 0) && (
+                          {table && !(tableLoadError && shownLeads.length === 0) && (
                             <p className="muted">
                               Showing {shownLeads.length} of {shownTotal}{' '}
                               {shownTotal === 1 ? 'company' : 'companies'}
@@ -710,21 +768,20 @@ export default function Pipeline({
                           what="companies"
                           error={tableLoadError}
                           onRetry={() => {
-                            setTableLoadError('');
                             setRetryTable((n) => n + 1);
                           }}
                         />
                       )}
-                      {!sameTableScope && (loadingLeads || !tableLoadError) ? (
+                      <RefreshLine active={!!table && loadingLeads && !boardLoading} />
+                      {!table && !tableLoadError ? (
                         <div className="pipeline-list-state">
-                          <Spinner text="Loading companies…" />
+                          <Skeleton text="Loading companies…" />
                         </div>
                       ) : tableLoadError && shownLeads.length === 0 ? (
                         <ListLoadError
                           what="companies"
                           error={tableLoadError}
                           onRetry={() => {
-                            setTableLoadError('');
                             setRetryTable((n) => n + 1);
                           }}
                         />
@@ -801,7 +858,7 @@ export default function Pipeline({
                           </DataTable>
                           <Pager
                             page={page}
-                            pages={pages}
+                            pages={table?.pages ?? 1}
                             disabled={loadingLeads}
                             onPage={setPage}
                           />
@@ -947,6 +1004,7 @@ function cardKey(card: BoardCard) {
 }
 
 function ColumnCards({
+  locked,
   today,
   actions,
   projectId,
@@ -956,6 +1014,7 @@ function ColumnCards({
 }: {
   projectId: number;
   column: BoardColumn;
+  locked: boolean;
   today: string;
   actions: (card: BoardCard) => MoveActions | undefined;
   onStage: (stage: Stage) => void;
@@ -981,6 +1040,7 @@ function ColumnCards({
           projectId={projectId}
           lead={card}
           today={today}
+          locked={locked}
           actions={actions(card)}
           linkRef={index === focusIndex ? firstNew : undefined}
         />
@@ -1000,7 +1060,8 @@ function ColumnCards({
             type="button"
             className="button secondary small"
             aria-label={'Load more in ' + stageLabels[stage]}
-            aria-disabled={loading}
+            disabled={locked}
+            aria-disabled={loading || locked}
             onClick={async (e) => {
               if (loading) return;
               const trigger = e.currentTarget;
@@ -1025,6 +1086,7 @@ function ColumnCards({
 }
 
 function CompanyCard({
+  locked,
   today,
   actions,
   projectId,
@@ -1032,6 +1094,7 @@ function CompanyCard({
   linkRef,
 }: {
   projectId: number;
+  locked: boolean;
   lead: BoardCard;
   today: string;
   actions?: MoveActions;
@@ -1042,9 +1105,9 @@ function CompanyCard({
   return (
     <article
       className="pipeline-card"
-      draggable={!!actions}
+      draggable={!!actions && !locked}
       onDragStart={(e) => {
-        if (!actions) {
+        if (!actions || locked) {
           e.preventDefault();
           return;
         }
@@ -1061,7 +1124,7 @@ function CompanyCard({
       <Menu label={'Actions for ' + lead.name + (lead.deal_name ? ' · ' + lead.deal_name : '')}>
         <a href={href}>Open</a>
         {actions && (
-          <TipButton tip="Choose a new stage for this company." onClick={actions.menu}>
+          <TipButton tip="Choose a new stage for this company." disabled={locked} onClick={actions.menu}>
             {lead.deal_id ? 'Move company…' : 'Move to…'}
           </TipButton>
         )}
