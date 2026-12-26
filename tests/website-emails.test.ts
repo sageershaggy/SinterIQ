@@ -183,7 +183,9 @@ test('a company that already had a recipient keeps exactly the same one', async 
   )();
   ids.forEach((id, index) => {
     const after = outreachAddresses(f.db, f.lead(id));
-    if (before[index].target) assert.deepEqual(after.target, before[index].target);
+    // Only an address nobody confirmed gives way to one on the website.
+    if (before[index].target?.confirmed) assert.deepEqual(after.target, before[index].target);
+    else if (before[index].target) assert.equal(after.target?.confirmed, true);
     else if (after.target) gained++;
   });
   assert.ok(gained > 100, String(gained));
@@ -617,4 +619,46 @@ test('a contact in a page address never reaches the history, and only a saveable
   for (const path of ['/contact/020%20-%207946%20-%200111', '/contact/０２０７９４６０１１１', '/%zz', '//x', '/team/jane-finch', '/contact-jane'])
     assert.equal(safePage(path), '/', path);
   assert.equal(safePage('/contact-us/'), '/contact-us/');
+});
+
+test('an address on the website goes before an unconfirmed one, in the export too', async (t) => {
+  const f = await fixture(t);
+  const listed = (name: string) =>
+    f.add({ name, name_key: name.toLowerCase(), created_via: 'import', contact_name: 'Dana Prakash', contact_role: 'Managing Director', contact_email: 'dana@' + host } as Partial<Lead>);
+  const qualify = (id: number) =>
+    f.db
+      .prepare(
+        "INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES(1,?,'ASSIGNED','QUALIFIED',1,'x',?,'person','')",
+      )
+      .run(id, at);
+  const old = listed('Alder');
+  assert.equal(f.target(old), 'dana@' + host, 'nothing better is known');
+  f.save(old, 'hello@' + host);
+  assert.equal(f.target(old), 'hello@' + host);
+  // The same person's address on their own website is confirmed.
+  const shown = listed('Birch');
+  f.save(shown, 'hello@' + host + ' dana@' + host);
+  const both = outreachAddresses(f.db, f.lead(shown)).target!;
+  assert.deepEqual([both.email, both.rank, both.confirmed], ['dana@' + host, 1, true]);
+  // What a person typed still goes first.
+  const typed = f.add({ name: 'Cedar', name_key: 'cedar', created_via: 'manual', contact_name: 'Sam Reed', contact_role: 'Director', contact_email: 'sam@' + host } as Partial<Lead>);
+  f.save(typed, 'hello@' + host);
+  assert.equal(f.target(typed), 'sam@' + host);
+  const none = f.add({ name: 'Dogwood', name_key: 'dogwood' } as Partial<Lead>);
+  [old, shown, typed, none].forEach(qualify);
+  const hidden = listed('Elm');
+  f.save(hidden, 'hello@' + host);
+
+  for (const mode of ['', '&mode=contacts']) {
+    const { text, status } = await f.admin.get('/api/projects/1/leads/export?sort=name_asc' + mode);
+    assert.equal(status, 200, text);
+    const [head, ...lines] = text.replace(/^\uFEFF/, '').split('\r\n').map((line) => line.replace(/^"|"$/g, '').split(/"?,"?/));
+    const column = head.indexOf('best_email');
+    const best = new Map(lines.map((line) => [line[0], line.slice(column, column + 2).join(' | ')]));
+    assert.equal(best.get('Alder'), `hello@${host} | Found on the company’s website`);
+    assert.equal(best.get('Birch'), `dana@${host} | Found on the company’s website`);
+    assert.equal(best.get('Cedar'), `sam@${host} | Typed by a person`);
+    assert.equal(best.get('Dogwood'), ' | No usable address');
+    assert.equal(best.get('Elm'), ' | Hidden until the company is Qualified');
+  }
 });

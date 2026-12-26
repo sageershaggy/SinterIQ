@@ -297,3 +297,48 @@ test('the email must state its fact and offer its service', () => {
   const many = Array.from({ length: 9 }, (_, i) => ({ ...fact, id: 'F' + i, quote: 'x'.repeat(500) }));
   assert.ok(factsForWriter(many).length <= 3);
 });
+
+test('marking a company Qualified again asks for no more than two answers in all', async (t) => {
+  const f = await fixture(t);
+  const again = (id: number) => {
+    f.db.prepare("INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) SELECT project_id,id,'QUALIFIED','ASSIGNED',1,'x','x','person','' FROM leads WHERE id=?").run(id);
+    f.db.transaction(() => markQualified(f.db, { projectId: f.p, leadId: id, user: { id: 1, name: 'Mina Manager' } }))();
+  };
+  const spent = f.company();
+  f.state.answers = [{ ...good, subject: '' }, { ...good, subject: '' }];
+  await f.tick();
+  again(spent);
+  assert.deepEqual([f.job(spent).state, f.job(spent).calls], ['NONE', 2]);
+  const lost = f.company();
+  f.db.prepare("UPDATE first_email_jobs SET state='WRITING',calls=1,asking=1 WHERE lead_id=?").run(lost);
+  createFirstEmailWriter({ db: f.db } as never);
+  again(lost);
+  assert.equal(f.job(lost).state, 'NONE', 'its answer may still arrive');
+  const once = f.company();
+  f.state.answers = [{ fact_id: null }];
+  await f.tick();
+  again(once);
+  assert.deepEqual([f.job(once).state, f.job(once).calls], ['WAITING', 1]);
+  f.db.prepare("UPDATE first_email_jobs SET state='NONE' WHERE lead_id=?").run(once);
+
+  // A service taken out of Training while the AI writes is never offered.
+  const dropped = f.company();
+  f.state.answers = [good];
+  f.state.during = () =>
+    f.db.prepare("UPDATE training_versions SET snapshot_json=json_remove(snapshot_json,'$.rubric.categories[0]') WHERE project_id=?").run(f.p);
+  await f.tick();
+  assert.equal(f.draft(dropped), undefined);
+  assert.match(f.job(dropped).reason, /services/);
+});
+
+test('a visit to their website is not an offer of website design', () => {
+  const fact = { id: 'F1', question_key: 'growth', source_id: 1, quote, url: '' };
+  const check = (offer: string) =>
+    firstEmailAnswerProblems(
+      { quote_in_english: '', ...good, html: good.html.replace(/website design/i, offer) },
+      { facts: [fact], services: ['Website design'], proof: '', company: 'Pump Company' },
+      { words: 80, subject: 70 },
+    );
+  assert.deepEqual(check('a new design for your website'), []);
+  assert.deepEqual(check('a visit to your website'), ['Offer the chosen service by name.']);
+});

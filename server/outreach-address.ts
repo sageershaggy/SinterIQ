@@ -26,6 +26,7 @@ const sourceLabels: Record<ContactSourceKind | 'unknown', string> = {
   unknown: 'Source not recorded, unconfirmed',
 };
 type Source = keyof typeof sourceLabels;
+const unconfirmed: ReadonlySet<Source> = new Set<Source>(['import', 'unknown']);
 
 export interface OutreachAddress {
   email: string;
@@ -35,6 +36,8 @@ export interface OutreachAddress {
   name: string;
   role: string;
   rank: OutreachRank;
+  /** The company's website shows it or a person supplied it. */
+  confirmed: boolean;
   source_label: string;
 }
 export interface OutreachAddresses {
@@ -72,8 +75,8 @@ function leadSource(db: DB, lead: Lead, field: 'contact_email' | 'company_email'
  * The one ranking of a company's saved addresses (see outreachRank). New drafts, sequences, the
  * assistant and the suggestions after a bounce all read it, so they never disagree. An address
  * that bounced, opted out or reached its email limit is not in it, nor one at a `dead` domain.
- * Addresses that are only on the company's website follow those that could be chosen, so they are
- * written to when nothing saved can be.
+ * An address the company's website shows is confirmed, wherever else it came from. Addresses that
+ * are only on the website go before the first unconfirmed one.
  */
 export function outreachAddresses(
   db: DB,
@@ -95,6 +98,8 @@ export function outreachAddresses(
     source_kind: ContactSourceKind;
     field_sources_json: string;
   }>;
+  const site = mailableWebsiteEmails(db, lead);
+  const onSite = new Set(site.map(({ email }) => key(email)));
   const build = (person: {
     email: string;
     contact_id: number | null;
@@ -106,6 +111,8 @@ export function outreachAddresses(
     company?: boolean;
   }) => {
     const general = !!person.company || sharedMailbox(person.email);
+    const source =
+      unconfirmed.has(person.source) && onSite.has(key(person.email)) ? 'website' : person.source;
     return {
       email: person.email.trim(),
       contact_id: person.contact_id,
@@ -115,10 +122,11 @@ export function outreachAddresses(
         general,
         excluded: notForSales.test(person.email.trim()),
         named: !!person.name.trim(),
-        confirmed: person.source !== 'import' && person.source !== 'unknown',
+        confirmed: !unconfirmed.has(source),
         decisionMaker: isDecisionMaker(person),
       }),
-      source_label: sourceLabels[person.source],
+      confirmed: !unconfirmed.has(source),
+      source_label: sourceLabels[source],
     };
   };
   const people = rows.map((row) =>
@@ -145,7 +153,7 @@ export function outreachAddresses(
       rows.some(
         (row, index) =>
           key(row.email) === key(lead.contact_email) &&
-          people[index].source_label === sourceLabels.import,
+          parseContactFieldSources(row.field_sources_json, { email: row.email }, row.source_kind).email === 'import',
       );
     people.push(
       build({
@@ -198,16 +206,15 @@ export function outreachAddresses(
     )
     .filter(({ email }) => !seen.has(key(email)) && !!seen.add(key(email)));
   const known = new Set(people.map(({ email }) => key(email)));
-  const published = mailableWebsiteEmails(db, lead)
+  const published = site
     .filter(({ email }) => !known.has(email) && canMail({ email }))
     .map(({ email }) =>
       build({ email, contact_id: null, name: '', role: '', source: 'website' }),
     );
-  const usable = [
-    ...saved.filter(({ rank }) => rank < 5),
-    ...published,
-    ...saved.filter(({ rank }) => rank >= 5),
-  ];
+  // The saved order stays as it is. The website's own go in just before the first unconfirmed one.
+  const first = saved.findIndex(({ rank, confirmed }) => rank >= 5 || !confirmed);
+  const at = first < 0 ? saved.length : first;
+  const usable = [...saved.slice(0, at), ...published, ...saved.slice(at)];
   const target = usable[0]?.rank < 5 ? usable[0] : null;
   const reason = target
     ? ''
@@ -217,6 +224,14 @@ export function outreachAddresses(
         ? 'No recipient was chosen: the saved addresses bounced, opted out, reached the email limit or cannot receive email. Add another address.'
         : 'No email address is saved for this company. Add a contact, or type an address in To.';
   return { usable, target, reason };
+}
+
+/** For exports: the address IMT itself would write to and where it came from, or why there is none. */
+export function bestEmailColumns(db: DB, lead: Lead, locked: boolean): [string, string] {
+  if (locked) return ['', 'Hidden until the company is Qualified'];
+  const { target, usable } = outreachAddresses(db, lead);
+  if (target) return [target.email, target.source_label];
+  return ['', usable.length ? 'No confirmed address, choose one yourself' : 'No usable address'];
 }
 
 /**

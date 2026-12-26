@@ -1,6 +1,8 @@
 import { now, type DB } from './database';
 import { isInHouse } from './funding';
 
+/** In a company's whole life, however often it is marked Qualified. */
+export const maxFirstEmailCalls = 2;
 export const ownKeyReason = 'This project uses its own AI key, so ask for a draft yourself.';
 
 /** One row per company: the first email IMT writes once a person marks it Qualified. */
@@ -39,7 +41,7 @@ export function queueFirstEmail(db: DB, projectId: number, leadId: number, accou
     `INSERT INTO first_email_jobs(project_id,lead_id,state,reason,requested_by,next_at,created_at,updated_at)
      VALUES(?,?,?,?,?,?,?,?)
      ON CONFLICT(project_id,lead_id) DO UPDATE SET state=excluded.state,requested_by=excluded.requested_by,
-       calls=0,asking=0,reason=excluded.reason,next_at=excluded.next_at,created_at=excluded.created_at,updated_at=excluded.updated_at
-     WHERE first_email_jobs.state='NONE'`,
+       asking=0,reason=excluded.reason,next_at=excluded.next_at,created_at=excluded.created_at,updated_at=excluded.updated_at
+     WHERE first_email_jobs.state='NONE' AND first_email_jobs.calls<${maxFirstEmailCalls}`,
   ).run(projectId, leadId, own ? 'WAITING' : 'NONE', own ? '' : ownKeyReason, accountId, at, at, at);
 }

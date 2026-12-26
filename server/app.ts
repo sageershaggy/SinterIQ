@@ -94,6 +94,7 @@ import type { ReadInbox } from './imap';
 import { installWorkspace, notifyLead, notifyLeadAssignment } from './workspace';
 import { installNotifications, notifyProject } from './notifications';
 import { installResearchLog, recordResearchPass } from './research-log';
+import { bestEmailColumns } from './outreach-address';
 import { createFirstEmailWriter } from './first-email-drafts';
 import { installCompose } from './compose';
 import { installTemplateLibrary } from './template-library';
@@ -2513,6 +2514,8 @@ export function createApp(options: {
         [
           'company_name',
           'company_website',
+          'best_email',
+          'best_email_source',
           'industry',
           'city',
           'country',
@@ -2632,10 +2635,12 @@ export function createApp(options: {
         }
 
         const locked = Boolean(serialized.contact_locked);
+        const best = bestEmailColumns(db, row, locked);
         for (const person of combined) {
           const values: unknown[] = [
             titleCase(row.name),
             row.website,
+            ...best,
             titleCase(row.industry),
             titleCase(row.city),
             titleCase(row.country),
@@ -2678,6 +2683,9 @@ export function createApp(options: {
       [
         'name',
         'website',
+        // Where IMT itself would write: their website before a bought list, never one that bounced.
+        'best_email',
+        'best_email_source',
         'contact_name',
         'contact_role',
         'contact_email',
@@ -2758,6 +2766,7 @@ export function createApp(options: {
           // already in the project before that started still exports as a reader expects.
           titleCase(row.name),
           row.website,
+          ...bestEmailColumns(db, row, Boolean(serialized.contact_locked)),
           titleCase(row.contact_name),
           titleCase(row.contact_role),
           serialized.contact_email,
