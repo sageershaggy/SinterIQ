@@ -96,11 +96,12 @@ const readySql = (filter: string) => `
     -- Leave explicitly shared imports for their selected recipients until the run ends.
     AND l.id NOT IN (SELECT c.value FROM bulk_import_runs r, json_each(r.carry_ids) c
                      WHERE r.project_id=@id AND r.finished_at IS NULL AND json_type(r.config,'$.afterwards')='array')
-    AND NOT EXISTS (SELECT 1 FROM lead_library_ledger g
-                    JOIN lead_library_jobs j ON j.project_id=g.project_id AND j.id=g.job_id
-                    JOIN bulk_import_runs r ON r.project_id=j.project_id AND r.id=j.bulk_run_id
-                    WHERE g.project_id=l.project_id AND g.lead_id=l.id AND r.finished_at IS NULL
-                      AND json_type(r.config,'$.afterwards')='array')
+    -- Start from the open runs. Looking each company up in the ledger stopped the app for 40 seconds.
+    AND l.id NOT IN (SELECT g.lead_id FROM bulk_import_runs r
+                     CROSS JOIN lead_library_jobs j ON j.project_id=r.project_id AND j.bulk_run_id=r.id
+                     CROSS JOIN lead_library_ledger g ON g.project_id=j.project_id AND g.job_id=j.id
+                     WHERE r.project_id=@id AND r.finished_at IS NULL AND g.lead_id IS NOT NULL
+                       AND json_type(r.config,'$.afterwards')='array')
     AND NOT EXISTS (SELECT 1 FROM daily_share_assignments d
                     WHERE d.project_id=l.project_id AND d.lead_id=l.id)
 `;
