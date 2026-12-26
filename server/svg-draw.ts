@@ -51,7 +51,7 @@ function draw(svg: string, fonts: string[], size: Size) {
     };
     const message = (reply: { image?: DrawnSvg }) => finish(reply.image ?? null, false);
     const failed = () => finish(null, true);
-    const timer = setTimeout(failed, 15_000);
+    const timer = setTimeout(failed, 5_000);
     worker.on('message', message);
     worker.on('exit', failed);
     worker.on('error', failed);
