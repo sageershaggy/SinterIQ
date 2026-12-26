@@ -11,6 +11,8 @@ services:
     memswap_limit: 3g
     # Leaves half of the server for the app and the lead checks.
     cpus: '2.0'
+    # Somebody waits for a video, so it goes before the lead checks when the server is full.
+    cpu_shares: 4096
     pids_limit: 512
     read_only: true
     # The narrator loads its speech library from a temporary copy. Only this small folder may run code.

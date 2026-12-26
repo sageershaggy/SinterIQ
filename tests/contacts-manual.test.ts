@@ -253,7 +253,7 @@ test('1. Manual contacts: add with buying role, per-field provenance, marked "Ad
   }
 });
 
-test('2. Duplicate submissions: manual POST must NEVER fill blank fields of a website-researched contact; PATCH records mixed per-field provenance and preserves hidden locked fields', async () => {
+test('2. Duplicate submissions: manual POST must NEVER fill blank fields of a website-researched contact; PATCH records mixed per-field provenance and an older form keeps them on a locked company', async () => {
   const f = await createFixture();
   try {
     const lead = f.seedLead('QUALIFIED');
@@ -360,9 +360,9 @@ test('2. Duplicate submissions: manual POST must NEVER fill blank fields of a we
         ).lastInsertRowid,
     );
     const lockedGet = (await f.bda.call('get', `/projects/${f.p1.id}/leads/${lockedLead.id}/contacts`)).body as LeadContact[];
-    assert.equal(lockedGet[0].email, '');
-    assert.equal(lockedGet[0].phone, '');
-    assert.equal(lockedGet[0].locked, true);
+    assert.equal(lockedGet[0].email, 'hidden@acme.example.com', 'a BDA sees it');
+    assert.equal(lockedGet[0].phone, '+971 55 999 8888');
+    assert.ok(!lockedGet[0].locked);
 
     const lockedPatch = await f.bda.call('patch', `/projects/${f.p1.id}/leads/${lockedLead.id}/contacts/${lockedContactId}`, {
       buying_role: 'Decision maker',

@@ -1976,7 +1976,7 @@ test('34. Creator facet puts campaign lead under "Campaign form", not "Before tr
   }
 });
 
-test('35. Gate cross-check: Sales and BDA on a New campaign lead get redacted contacts and 409 "Check and qualify this company first."', async () => {
+test('35. Gate cross-check: on a New campaign lead a BDA sees the contacts, Sales do not, and both get 409 "Check and qualify this company first."', async () => {
   const fx = await createFixture({ withTeam: true });
   try {
     assert.equal(
@@ -1994,13 +1994,12 @@ test('35. Gate cross-check: Sales and BDA on a New campaign lead get redacted co
       .prepare('SELECT id FROM leads WHERE project_id=? AND name=?')
       .get(fx.projectId, 'Gated Campaign Co') as { id: number };
 
-    // Both BDA and Sales see contact_locked with blanked email and phone
-    for (const caller of [fx.bda.call, fx.sales.call]) {
+    for (const [caller, sees] of [[fx.bda.call, true], [fx.sales.call, false]] as const) {
       const detail = await caller('get', `/projects/${fx.projectId}/leads/${lead.id}`);
       assert.equal(detail.status, 200, detail.text);
-      assert.equal(detail.body.contact_locked, true);
-      assert.equal(detail.body.contact_email, '');
-      assert.equal(detail.body.contact_phone, '');
+      assert.equal(detail.body.contact_locked, !sees);
+      assert.equal(detail.body.contact_email, sees ? 'secret@gated.example' : '');
+      assert.equal(detail.body.contact_phone, sees ? '+971 50 555 0100' : '');
       assert.equal(detail.body.has_contact_email, true);
       assert.equal(detail.body.has_contact_phone, true);
 

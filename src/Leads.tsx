@@ -1406,6 +1406,11 @@ export default function Leads({
                                 <small className="table-subtext">
                                   {lead.contact_role || 'Role not published'}
                                 </small>
+                                {!lead.contact_locked && (lead.contact_email || lead.contact_phone) && (
+                                  <small className="table-subtext">
+                                    {[lead.contact_email, lead.contact_phone].filter(Boolean).join(' · ')}
+                                  </small>
+                                )}
                                 {lead.contact_locked && (
                                   <details className="company-lock">
                                     <summary>Contact locked</summary>

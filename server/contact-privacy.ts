@@ -26,9 +26,9 @@ export function isPrivateContactField(field: string) {
   return privateContactFields.some((key) => key === field);
 }
 
-/** Managers see contact details before a company is qualified. While they view as someone else, they see what that person sees. */
+/** Managers and BDAs see contact details before a company is qualified, Sales do not. While a Manager views as someone else, they see what that person sees. */
 export const seesHiddenContacts = (req: { user: { role: string }; viewAs?: { role: string } | null }) =>
-  (req.viewAs ?? req.user).role === 'admin';
+  ['admin', 'researcher'].includes((req.viewAs ?? req.user).role);
 
 /** A company as this viewer may see it. Sending and calling still wait until it is qualified. */
 export function leadForViewer<T extends { contact_locked?: boolean }>(

@@ -1,5 +1,8 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { Storyboard } from '../shared/storyboard';
@@ -127,6 +130,37 @@ const checkResult = z.object({
   seconds: z.number().nonnegative().optional(),
 });
 const maximum = 40 * 1024 * 1024;
+/** The answer comes when the whole video is made. fetch gives up on any answer after five minutes, node:http waits as long as the signal allows. */
+export function slowPost(url: string, body: string, token: string, signal: AbortSignal) {
+  return new Promise<Response>((resolve, reject) => {
+    const req = (new URL(url).protocol === 'https:' ? https : http).request(
+      url,
+      {
+        method: 'POST',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          Authorization: 'Bearer ' + token,
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        // The answers this service gives. Response itself throws on some of the others.
+        if (![200, 400, 401, 404, 409, 413, 429, 500].includes(status)) {
+          res.destroy();
+          return reject(new Error('Unexpected answer.'));
+        }
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(res.headers))
+          if (typeof value === 'string') headers.set(name, value);
+        resolve(new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers }));
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+}
 async function post(route: 'check' | 'render', input: RenderInput, active: () => void) {
   const { url, token } = renderConfig();
   // Videos are made one after another. Waiting for the ones before it does not use up this one's time.
@@ -134,13 +168,12 @@ async function post(route: 'check' | 'render', input: RenderInput, active: () =>
   const body = JSON.stringify(input);
   for (;;) {
     active();
-    const response = await fetch(url + '/' + route, {
-      method: 'POST',
+    const response = await slowPost(
+      url + '/' + route,
       body,
-      signal: AbortSignal.timeout((route === 'check' ? 3 : 12) * 60_000),
-      redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-    });
+      token,
+      AbortSignal.timeout((route === 'check' ? 3 : 12) * 60_000),
+    );
     if (response.status === 429) {
       await response.body?.cancel();
       await delay(
