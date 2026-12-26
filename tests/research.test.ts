@@ -1519,9 +1519,8 @@ test('upgrading legacy list addresses keeps them out of locked leads and qualifi
     assert.deepEqual(read(lead.id), { address: '14 South Street', list_data });
     assert.deepEqual(read(other.lead.id), { address: 'Edited office', list_data: '{}' });
     const locked = await f.get(base);
-    assert.equal(locked.body.contact_locked, true);
     assert.equal(locked.body.has_address, true);
-    assert.doesNotMatch(locked.text, /14 South Street/);
+    assert.equal(locked.body.address, '14 South Street', 'a Manager sees it');
     const qualified = await f.post(base + '/qualify');
     assert.equal(qualified.status, 200, qualified.text);
     const input = JSON.stringify(f.calls.qualify[0]);

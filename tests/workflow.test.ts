@@ -2223,12 +2223,12 @@ test('imports read CSV, TSV, JSON and XLSX, and report unusable rows instead of 
     assert.equal(csv.body.invalid, 1);
     assert.equal(csv.body.problems[0].row, 3);
     assert.match(csv.body.problems[0].reason, /No company name/);
-    // Export headings map onto the lead record, including the contact (revealed once qualified).
+    // Export headings map onto the lead record, including the contact.
     const listed = await f.agent.get('/api' + base + '/leads?search=Alpha');
     const lead = listed.body.leads[0];
     assert.equal(lead.contact_name, 'Ada Lovelace');
     assert.equal(lead.contact_role, 'Head of Engineering');
-    assert.equal(lead.contact_locked, true);
+    assert.equal(lead.contact_locked, false, 'a Manager sees it before the check');
     assert.equal(lead.has_contact_email, true);
     f.db
       .prepare(

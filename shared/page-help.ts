@@ -830,7 +830,7 @@ export const pageHelp = {
     short: 'Company DNA facts, contacts, check status, brand, deals, and where the company came from.',
     what: 'Profile brings together company research, contacts, brand, deals and where the company came from. DNA answers can draw on company notes and team comments.',
     how: [
-      'Review contacts and buying roles. Email addresses and phone numbers stay hidden until qualification.',
+      'Review contacts and buying roles. Managers always see email addresses and phone numbers. Everyone else sees them after qualification.',
       'Website contacts show the page where each detail was found. If the search failed, Contact search explains why.',
       'Check the sources behind DNA answers and review website changes.',
       'A Manager or the owning BDA can choose the brand from Companies, the checklist or Profile even before the check. The first email attempt fixes it.',

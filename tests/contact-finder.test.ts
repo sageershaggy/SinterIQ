@@ -160,9 +160,9 @@ test('queued and recovered website reads fill both contacts, retain safe paths a
   assert.equal(lead.contact_role, 'Managing Director');
   assert.equal(lead.contact_email, 'claire.bennett@' + host);
   const detail = (await f.admin.get(url).expect(200)).body;
-  assert.equal(detail.contact_locked, true);
-  for (const key of ['company_email', 'company_phone', 'company_linkedin', 'contact_email'])
-    assert.equal(detail[key], '');
+  // This is a Manager, who sees them before the check too.
+  assert.equal(detail.contact_locked, false);
+  assert.equal(detail.contact_email, lead.contact_email);
   assert.equal((await f.admin.get(root + '?contact_email=find_contact')).body.total, 0);
   assert.equal((await f.admin.get(root + '?contact_email=any_channel')).body.total, 1);
   const { history } = (await f.admin.get(url + '/research-profile').expect(200)).body;
@@ -172,7 +172,7 @@ test('queued and recovered website reads fill both contacts, retain safe paths a
     assert.equal(row.source_url, row.field.startsWith('company_') ? '/contact' : '/team');
     assert.equal(row.previous_value + row.new_value + row.evidence, '');
   }
-  const panel = renderToStaticMarkup(createElement(CompanyContactPanel, { lead: detail, history }));
+  const panel = renderToStaticMarkup(createElement(CompanyContactPanel, { lead: { ...detail, contact_locked: true }, history }));
   assert.match(panel, /Contact found on the website: \/contact/);
   assert.doesNotMatch(panel, /@|442079460123/);
   const events = f.db.prepare("SELECT detail FROM audit_events WHERE action='contact.find'").all();

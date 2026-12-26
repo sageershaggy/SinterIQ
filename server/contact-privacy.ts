@@ -1,3 +1,4 @@
+import type { DB } from './database';
 import { companyContactFields, type CompanyContact } from '../shared/company-contact';
 import { lockedStages, type Stage } from '../shared/stages';
 
@@ -23,6 +24,21 @@ export const contactCitationSql = `(field LIKE 'contact_%' OR field IN ('${compa
 
 export function isPrivateContactField(field: string) {
   return privateContactFields.some((key) => key === field);
+}
+
+/** Managers see contact details before a company is qualified. While they view as someone else, they see what that person sees. */
+export const seesHiddenContacts = (req: { user: { role: string }; viewAs?: { role: string } | null }) =>
+  (req.viewAs ?? req.user).role === 'admin';
+
+/** A company as this viewer may see it. Sending and calling still wait until it is qualified. */
+export function leadForViewer<T extends { contact_locked?: boolean }>(
+  db: DB,
+  req: Parameters<typeof seesHiddenContacts>[0],
+  lead: T & { id: number },
+): T {
+  if (!lead.contact_locked || !seesHiddenContacts(req)) return lead;
+  const row = db.prepare(`SELECT ${privateContactFields.join(',')} FROM leads WHERE id=?`).get(lead.id) as object;
+  return { ...lead, ...row, contact_locked: false };
 }
 
 /** Keep presence flags for the UI, even when the stage hides both sets of contact details. */

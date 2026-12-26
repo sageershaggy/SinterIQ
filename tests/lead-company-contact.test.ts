@@ -69,6 +69,11 @@ function privateResponse(text: string) {
   for (const secret of Object.values(company)) assert.ok(!text.includes(secret), secret);
 }
 
+function shown(lead: Lead) {
+  assert.equal(lead.contact_locked, false);
+  for (const key of companyContactFields) assert.equal(lead[key], company[key], key);
+}
+
 function locked(lead: Lead, present = true) {
   assert.equal(lead.contact_locked, true);
   for (const key of companyContactFields) {
@@ -108,13 +113,17 @@ test('locked company details stay private across edits, lists, campaign, history
   );
   for (const route of ['/leads', '/leads?search=Orchid', '/no-person-yet', camp + '/leads', url]) {
     const res = await call('get', route).expect(200);
-    privateResponse(res.text);
-    locked(res.body.leads?.[0] ?? res.body);
+    // This Manager sees them in the company list and on the company. Nowhere else.
+    if (route.startsWith('/leads')) shown(res.body.leads?.[0] ?? res.body);
+    else {
+      privateResponse(res.text);
+      locked(res.body.leads?.[0] ?? res.body);
+    }
   }
   const edit = await call('put', url)
     .send({ name, revision: created.body.revision, ...blank })
     .expect(200);
-  locked(edit.body);
+  shown(edit.body);
   const raw = stored(id);
   for (const key of companyContactFields) assert.equal(raw[key], company[key]);
   const cite = db.prepare(
@@ -149,7 +158,7 @@ test('locked company details stay private across edits, lists, campaign, history
     })),
   );
   privateResponse(JSON.stringify(history()));
-  privateResponse((await call('get', url + '/research-profile').expect(200)).text);
+  assert.match((await call('get', url + '/research-profile').expect(200)).text, new RegExp(company.company_email));
   const csv = async (mode: string) => {
     const result = await call('get', '/leads/export?lead=' + id + mode).expect(200);
     return parse<Record<string, string>>(result.text, { bom: true, columns: true })[0];
@@ -182,7 +191,7 @@ test('locked company details stay private across edits, lists, campaign, history
       address: 'New confidential address',
     })
     .expect(200);
-  locked(replaced.body);
+  assert.equal(replaced.body.address, 'New confidential address');
   assert.equal(stored(id).address, 'New confidential address');
   assert.equal(history().length, 5);
   locked((await call('delete', url + '/contact').expect(200)).body, false);
@@ -428,7 +437,7 @@ test('merge masks both sides and keeps, fills or explicitly selects company deta
     .expect(200);
   privateResponse(merged.text);
   for (const key of companyContactFields) assert.equal(stored(keep.id)[key], company[key]);
-  locked((await call('get', '/leads/' + keep.id).expect(200)).body);
+  shown((await call('get', '/leads/' + keep.id).expect(200)).body);
 });
 
 test('fresh and upgraded lead columns default empty, survive reopen and appear in the workspace ZIP', (t) => {

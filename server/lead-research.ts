@@ -6,7 +6,7 @@ import { meteredGenerate } from './ai-cost';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
-import { isPrivateContactField, stageOpen } from './contact-privacy';
+import { isPrivateContactField, seesHiddenContacts, stageOpen } from './contact-privacy';
 import { currentStage } from './stages';
 import { provesCompanyLocation, sameCountry } from './country-proof.mjs';
 import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
@@ -792,11 +792,11 @@ export function createLeadResearch(deps: {
     };
   }
 
-  function contactsOf(project: Project, leadId: number): LeadContact[] {
+  function contactsOf(project: Project, leadId: number, sees = false): LeadContact[] {
     const training = trainingFor(project);
     const sought = rolesSought([training.summary, ...training.criteria]);
-    const locked = !stageOpen(currentStage(db, project.id, leadId));
-    const outreach = locked ? null : outreachAddresses(db, readLead(project.id, leadId));
+    const closed = !stageOpen(currentStage(db, project.id, leadId)), locked = closed && !sees;
+    const outreach = closed ? null : outreachAddresses(db, readLead(project.id, leadId));
     return (
       db
         .prepare(
@@ -852,14 +852,15 @@ export function createLeadResearch(deps: {
     app.get('/api/projects/:projectId/leads/:leadId/research-profile', (req, res) => {
       const { project, lead } = scope(req);
       const training = trainingFor(project);
-      const locked = !stageOpen(currentStage(db, project.id, lead.id));
+      const sees = seesHiddenContacts(req);
+      const locked = !stageOpen(currentStage(db, project.id, lead.id)) && !sees;
       const rawCitations = citations(project.id, lead);
       const visibleCitations = locked
         ? rawCitations.filter((item) => !isPrivateContactField(item.field))
         : rawCitations;
       const profile: ResearchProfile = {
         citations: visibleCitations,
-        contacts: contactsOf(project, lead.id),
+        contacts: contactsOf(project, lead.id, sees),
         website_emails: locked ? [] : websiteEmails(db, lead),
         runs: runs(project.id, lead.id),
         roles_sought: rolesSought([training.summary, ...training.criteria]),
@@ -874,7 +875,7 @@ export function createLeadResearch(deps: {
      */
     app.get('/api/projects/:projectId/leads/:leadId/contacts', (req, res) => {
       const { project, lead } = scope(req);
-      res.json(contactsOf(project, lead.id));
+      res.json(contactsOf(project, lead.id, seesHiddenContacts(req)));
     });
     /**
      * Adds a decision-maker contact directly to a lead (manual entry or Chrome Extension capture).
@@ -901,6 +902,8 @@ export function createLeadResearch(deps: {
         phone: z.string().trim().max(60).optional(),
         profile_url: z.string().trim().max(500).optional(),
         source_url: z.string().trim().max(2000).optional(),
+        /** The form showed the saved email and phone, so an emptied box means remove. */
+        contacts_visible: z.boolean().optional(),
       })
       .strict();
     const safeContactHttp = (raw: string, fieldName: string) => {
@@ -1051,7 +1054,7 @@ export function createLeadResearch(deps: {
           lead.name + ' (' + sourceKind + ')',
         );
       })();
-      const list = contactsOf(project, lead.id);
+      const list = contactsOf(project, lead.id, seesHiddenContacts(req));
       const saved = list.find((c) => nameKey(c.name) === key) ?? null;
       res.status(duplicate ? 200 : 201).json({ contact: saved, duplicate, contacts: list });
     });
@@ -1073,7 +1076,8 @@ export function createLeadResearch(deps: {
       const nextSourceUrl =
         input.source_url !== undefined ? safeContactHttp(input.source_url, 'Source URL') : undefined;
 
-      const locked = !stageOpen(currentStage(db, project.id, lead.id));
+      const locked = !stageOpen(currentStage(db, project.id, lead.id)) &&
+        !(input.contacts_visible && seesHiddenContacts(req));
 
       db.transaction(() => {
         const existing = db
@@ -1194,7 +1198,7 @@ export function createLeadResearch(deps: {
         audit(db, project.id, req.user.name, 'lead.contact_updated', lead.name);
       })();
 
-      const list = contactsOf(project, lead.id);
+      const list = contactsOf(project, lead.id, seesHiddenContacts(req));
       const updated = list.find((c) => c.id === contactId) ?? null;
       res.json({ contact: updated, contacts: list });
     });
@@ -1255,7 +1259,7 @@ export function createLeadResearch(deps: {
         erasePeople(project.id, lead.id, [existing], req.user.name);
         audit(db, project.id, req.user.name, 'lead.contact_removed', lead.name);
       })();
-      const remaining = contactsOf(project, lead.id);
+      const remaining = contactsOf(project, lead.id, seesHiddenContacts(req));
       if (hadWhatsApp) {
         res.setHeader('X-WhatsApp-Notice', WHATSAPP_REMAINS_NOTICE);
         res.json({ contacts: remaining, whatsapp_notice: WHATSAPP_REMAINS_NOTICE });

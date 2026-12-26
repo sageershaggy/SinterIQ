@@ -47,9 +47,9 @@ export class CodexFailure extends Error {
 
   constructor(message: string) {
     super('Codex failed');
-    this.code = /usage limit|rate limit|429|quota/i.test(message)
+    this.code = /usage limit|rate limit|\b429\b|quota/i.test(message)
       ? 'quota_exhausted'
-      : /login|unauthorized|401|not logged in/i.test(message)
+      : /login|unauthorized|\b401\b|not logged in/i.test(message)
         ? 'signed_out'
         : 'agy_failed';
   }
@@ -65,9 +65,10 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
     const event = JSON.parse(line);
     if (event.type === 'error' || event.type === 'turn.failed') {
       const message = event.error?.message ?? event.message ?? event.error;
-      // An early connection error can precede a more specific turn.failed.
-      failure = new CodexFailure(typeof message === 'string' ? message : '');
-      if (failure.code !== 'agy_failed') throw failure;
+      // Codex also reports each dropped connection here, then connects again and finishes the answer.
+      // So this counts only when no answer follows. The most specific reason is kept.
+      const next = new CodexFailure(typeof message === 'string' ? message : '');
+      if (!failure || next.code !== 'agy_failed') failure = next;
     }
     if (event.type === 'item.completed' && event.item?.type === 'agent_message')
       text = event.item.text;
@@ -78,7 +79,7 @@ export function parseCodexOutput(stdout: string, requireSchema: boolean) {
         throw Error('Missing Codex usage');
     }
   }
-  if (failure) throw failure;
+  if (!usage && failure) throw failure;
   if (!usage) throw Error('Missing Codex completion');
   if (typeof text !== 'string' || !text.trim()) throw Error('Missing Codex answer');
   const counts = {

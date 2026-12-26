@@ -206,7 +206,7 @@ import { installOpportunityProjections } from './opportunities';
 import { installDealFields } from './deal-fields';
 import { installTasks } from './tasks';
 import { installCallInvite } from './ics';
-import { contactCitationSql, privateContactFields, stageOpen } from './contact-privacy';
+import { contactCitationSql, leadForViewer, privateContactFields, seesHiddenContacts, stageOpen } from './contact-privacy';
 import { companyContactFields, companyContactLabels } from '../shared/company-contact';
 import { settledStages, type Stage } from '../shared/stages';
 import {
@@ -2123,7 +2123,7 @@ export function createApp(options: {
     const retrainingChanged = retrainingChangedByLead(db, project.id, rows);
     res.json({
       leads: rows.map((row) =>
-        serializeLead(
+        leadForViewer(db, req, serializeLead(
           row,
           project,
           activeBrands,
@@ -2131,7 +2131,7 @@ export function createApp(options: {
           brandContexts.get(row.id),
           latestIntakes.get(row.id) ?? null,
           retrainingChanged.has(row.id),
-        ),
+        )),
       ),
       total: count,
       came_to_us,
@@ -2806,7 +2806,7 @@ export function createApp(options: {
   });
   app.get('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
-    const lead = getLead(db, project, positiveId(req.params.leadId));
+    const lead = leadForViewer(db, req, getLead(db, project, positiveId(req.params.leadId)));
     const { runs, campaigns, ...history } = companyActivityRows(
       db,
       project,
@@ -2844,7 +2844,7 @@ export function createApp(options: {
     const leadId = positiveId(req.params.leadId);
     const { revision, shown, ...body } = req.body;
     updateLead(project, req.user, leadId, revision, body, 'form', shown);
-    res.json(getLead(db, project, leadId));
+    res.json(leadForViewer(db, req, getLead(db, project, leadId)));
   });
 
   function updateLead(
@@ -2899,7 +2899,9 @@ export function createApp(options: {
         );
       // Older forms omit company contacts. A locked form posts blanks for hidden fields.
       // Keep the effective values in input so an unrelated edit creates no contact history.
-      const locked = !stageOpen(currentStage(db, project.id, lead.id));
+      // An emptied box counts only from someone the form showed the value to.
+      const locked = !stageOpen(currentStage(db, project.id, lead.id)) &&
+        !(shown?.contacts_visible === true && seesHiddenContacts({ user }));
       for (const field of privateContactFields) {
         if (!Object.hasOwn(body, field) || (locked && !input[field])) input[field] = lead[field];
       }

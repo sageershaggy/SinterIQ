@@ -279,13 +279,13 @@ test('a merge keeps both lists, unless one company had contacts erased', async (
   assert.equal(f.lead(stays).company_phone, '');
 });
 
-test('the company page lists the addresses, and hides them while the contacts are locked', async (t) => {
+test('the company page lists the addresses, to a Manager before the check too', async (t) => {
   const f = await fixture(t);
   const id = f.add();
   f.save(id, `info@${host} careers@${host} agency@kestrel-studio.co.uk`);
   const profile = async () =>
     (await f.admin.get(`/api/projects/1/leads/${id}/research-profile`).expect(200)).body;
-  assert.deepEqual((await profile()).website_emails, []);
+  assert.equal((await profile()).website_emails.length, 3);
   f.db
     .prepare(
       "INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at) VALUES(1,?,'NEW','QUALIFIED','QA',?)",

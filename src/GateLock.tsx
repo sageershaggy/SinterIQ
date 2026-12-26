@@ -16,8 +16,9 @@ export function isLeadLocked(
   lead: Pick<Lead, 'stage' | 'pipeline_status' | 'contact_locked'> | null | undefined,
 ): boolean {
   if (!lead) return false;
-  if (lead.contact_locked !== undefined) return Boolean(lead.contact_locked);
-  const stage = lead.stage || lead.pipeline_status || defaultStage;
+  // A Manager may see the contact details of a company nobody may contact yet, so the stage decides.
+  const stage = lead.stage || lead.pipeline_status;
+  if (!stage) return lead.contact_locked ?? true;
   return lockedStages.includes(stage);
 }
 

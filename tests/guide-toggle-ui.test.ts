@@ -775,10 +775,11 @@ test('current Qualified check offers the existing decision only to a Manager or 
     renderToStaticMarkup(h(ContactUnlock, { ...props, lead: { ...lead, ...patch }, user, readOnly }));
   assert.match(render({}, bdaUser), /Check says Qualified. Mark qualified to unlock contacts./);
   assert.match(render({ stage: 'NEW', assigned_to: null }, adminUser), /company.decision_qualify/);
+  assert.match(render({ contact_locked: false }, adminUser), /<button/, 'a Manager sees the contacts and still decides');
   for (const html of [render({}, salesUser), render({ assigned_to: 3 }), render({ stage: 'NEW' }), render({}, adminUser, true)]) {
     assert.doesNotMatch(html, /<button/);
   }
-  for (const patch of [{ stale: true }, { latest_run_id: 5 }, { contact_locked: false }, { stage: 'QUALIFIED' as const }]) {
+  for (const patch of [{ stale: true }, { latest_run_id: 5 }, { stage: 'QUALIFIED' as const }]) {
     assert.equal(render(patch), '');
   }
   const mounted = mountTree(() => h(ContactUnlock, props));

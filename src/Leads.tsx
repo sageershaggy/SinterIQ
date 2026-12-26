@@ -1,3 +1,4 @@
+import { isLeadLocked } from './GateLock';
 import { ContactSearchStatus } from './CompanyContact';
 import { TipButton } from './ui/InfoTip';
 import { RecordLayout } from './ui';
@@ -2009,7 +2010,7 @@ function LeadDetail({
   } | null>(null);
   const [focusReplyId, setFocusReplyId] = useState<number | null>(null);
   const [focusCallId, setFocusCallId] = useState<number | null>(null);
-  const activity = useRecordActivity(base, refresh + pageRefresh, !lead || !!lead.contact_locked);
+  const activity = useRecordActivity(base, refresh + pageRefresh, !lead || isLeadLocked(lead));
   const canGive = lead ? canGiveToSales(lead, user) : false;
   const [researching, setResearching] = useState(false),
     [research, setResearch] = useState<ResearchOutcome | null>(null),
@@ -2507,7 +2508,7 @@ function LeadDetail({
                   {...activity}
                   locked={crmLocked}
                   onEmail={() =>
-                    isSales || lead.contact_locked
+                    isSales || isLeadLocked(lead)
                       ? setTab('outreach', 'email')
                       : openEmailComposer()
                   }

@@ -244,6 +244,11 @@ test('Codex rejects bad output and maps only recognized errors', async (t) => {
   assert.throws(() => codexOutput(false, 1, success('partial')));
   for (const message of ['quota', 'Rate limit', '429', 'login', 'not logged in']) {
     const code = /login|logged/.test(message) ? 'signed_out' : 'quota_exhausted';
+    // A dropped connection that Codex recovered from is not a failure.
+    assert.equal(
+      parseCodexOutput(JSON.stringify({ type: 'error', message }) + '\n' + success('done'), false).text,
+      'done',
+    );
     assert.throws(() => parseCodexOutput(JSON.stringify({ type: 'error', message }), false), {
       code,
     });

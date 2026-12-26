@@ -1,3 +1,4 @@
+import { seesHiddenContacts } from '../server/contact-privacy';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -796,6 +797,46 @@ test('11. POST .../calls and POST .../call-status refuse NEW, ASSIGNED and NOT_A
   }
 });
 
+test('a Manager sees the contacts of a company nobody may contact yet, and can empty them', async () => {
+  const f = await createFixture();
+  try {
+    const lead = await f.seedLead('ASSIGNED', { assignedTo: f.bdaId, email: 'early@company-9.co.uk', phone: '+44 20 7946 0911' });
+    const path = `/projects/${f.project.id}/leads/${lead.id}`;
+    const person = await f.admin('post', path + '/contacts', { name: 'Early Person', email: 'person@company-9.co.uk' });
+    assert.equal(person.status, 201, person.text);
+    const email = (list: LeadContact[]) => list.find((one) => one.name === 'Early Person')!.email;
+    for (const [caller, sees] of [[f.admin, true], [f.bda, false]] as const) {
+      const list = (await caller('get', `/projects/${f.project.id}/leads`)).body.leads as Lead[];
+      assert.equal(list.find((one) => one.id === lead.id)!.contact_email, sees ? 'early@company-9.co.uk' : '');
+      assert.equal(email((await caller('get', path + '/contacts')).body), sees ? 'person@company-9.co.uk' : '');
+      assert.equal(email((await caller('get', path + '/research-profile')).body.contacts), sees ? 'person@company-9.co.uk' : '');
+      // Seeing is not contacting.
+      assert.equal((await caller('get', path + '/email/draft')).status, 409);
+      assert.equal((await caller('post', path + '/calls', { outcome: 'CONNECTED', notes: 'Spoke.' })).status, 409);
+      assert.ok(!(await caller('get', `/projects/${f.project.id}/leads/export`)).text.includes('early@company-9.co.uk'));
+    }
+    assert.equal(seesHiddenContacts({ user: { role: 'admin' }, viewAs: { role: 'researcher' } }), false);
+    const read = () => f.db.prepare('SELECT contact_email FROM leads WHERE id=?').pluck().get(lead.id);
+    const save = async (caller: typeof f.admin, shown: object) => {
+      const { revision, name, website, country, city, industry, employee_count, contact_name, contact_role } =
+        (await caller('get', path)).body as Lead;
+      const res = await caller('put', path, {
+        revision, name, website, country, city, industry, employee_count, contact_name, contact_role,
+        contact_email: '', contact_phone: '', notes: '', shown,
+      });
+      assert.equal(res.status, 200, res.text);
+    };
+    await save(f.admin, {});
+    assert.equal(read(), 'early@company-9.co.uk', 'a tab from before the change had empty boxes');
+    await save(f.bda, { contacts_visible: true });
+    assert.equal(read(), 'early@company-9.co.uk');
+    await save(f.admin, { contacts_visible: true });
+    assert.equal(read(), '');
+  } finally {
+    f.dispose();
+  }
+});
+
 test('12. logging a call on a QUALIFIED lead succeeds (201) and moves stage to CONTACTED', async () => {
   const f = await createFixture();
   try {
@@ -823,17 +864,19 @@ test('12. logging a call on a QUALIFIED lead succeeds (201) and moves stage to C
 // Reveal / Redaction (Tests 13-20)
 // ---------------------------------------------------------------------------
 
-test('13. GET .../leads/:id redacts email and phone for an ASSIGNED lead for both BDA and Manager', async () => {
+test('13. GET .../leads/:id hides email and phone of an ASSIGNED lead from the BDA and shows them to a Manager', async () => {
   const f = await createFixture();
   try {
     const lead = await f.seedLead('ASSIGNED', { assignedTo: f.bdaId });
-    for (const caller of [f.bda, f.admin]) {
+    const saved = f.db.prepare('SELECT contact_email,contact_phone FROM leads WHERE id=?')
+      .get(lead.id) as Pick<Lead, 'contact_email' | 'contact_phone'>;
+    for (const [caller, sees] of [[f.bda, false], [f.admin, true]] as const) {
       const res = await caller('get', `/projects/${f.project.id}/leads/${lead.id}`);
       assert.equal(res.status, 200, res.text);
       const body = res.body as Lead;
-      assert.equal(body.contact_email, '');
-      assert.equal(body.contact_phone, '');
-      assert.equal(body.contact_locked, true);
+      assert.equal(body.contact_email, sees ? saved.contact_email : '');
+      assert.equal(body.contact_phone, sees ? saved.contact_phone : '');
+      assert.equal(body.contact_locked, !sees);
       assert.equal(body.has_contact_email, true);
       assert.equal(body.has_contact_phone, true);
       assert.equal(body.contact_name, lead.contact_name);
@@ -1231,7 +1274,7 @@ test('20. AI qualification keeps contact hidden until a person marks the company
 // No bypass (Test 21)
 // ---------------------------------------------------------------------------
 
-test('21. router walk: no GET route under /api/projects/:projectId returns locked contact details', async () => {
+test('21. router walk: only the company list and record show a Manager locked contact details, and no route shows a BDA any', async () => {
   const f = await createFixture();
   try {
     const primaryEmail = 'locked-router-primary@secret-gate.example';
@@ -1251,6 +1294,9 @@ test('21. router walk: no GET route under /api/projects/:projectId returns locke
     f.db.prepare(
       'UPDATE leads SET company_email=?,company_phone=?,company_linkedin=?,address=? WHERE project_id=? AND id=?',
     ).run(...companyDetails, f.project.id, lead.id);
+    companyDetails.push('website@secret-gate.example');
+    f.db.prepare('INSERT INTO lead_website_emails(project_id,lead_id,email,found_at) VALUES(?,?,?,?)')
+      .run(f.project.id, lead.id, 'website@secret-gate.example', new Date().toISOString());
     const contactId = Number(
       f.db
         .prepare(
@@ -1361,8 +1407,17 @@ test('21. router walk: no GET route under /api/projects/:projectId returns locke
       }
     }
 
-    for (const url of urlsToCheck) {
-      const res = await f.admin('get', url);
+    const record = `/projects/${f.project.id}/leads`;
+    const forManagers = [record, `${record}/${lead.id}`, `${record}/${lead.id}/contacts`, `${record}/${lead.id}/research-profile`];
+    for (const url of forManagers) {
+      assert.ok(urlsToCheck.includes(url), url);
+      assert.match((await f.admin('get', url)).text, /@secret-gate\.example/, url);
+    }
+    for (const [caller, url] of [
+      ...urlsToCheck.filter((url) => !forManagers.includes(url)).map((url) => [f.admin, url] as const),
+      ...urlsToCheck.map((url) => [f.bda, url] as const),
+    ]) {
+      const res = await caller('get', url);
       const rawBody =
         typeof res.text === 'string'
           ? res.text

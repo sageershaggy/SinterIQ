@@ -1,3 +1,4 @@
+import { isLeadLocked } from './GateLock';
 import { TipButton } from './ui/InfoTip';
 import { useRef, useEffect, useState, type FormEvent } from 'react';
 import { Sparkles, WandSparkles } from 'lucide-react';
@@ -49,7 +50,7 @@ export function ContactUnlock({
   const stage = lead.stage || lead.pipeline_status;
   const run = lead.runs?.find((item) => item.id === lead.latest_run_id);
   if (
-    !lead.contact_locked ||
+    !isLeadLocked(lead) ||
     lead.archived_at ||
     lead.stale ||
     (stage !== 'NEW' && stage !== 'ASSIGNED') ||

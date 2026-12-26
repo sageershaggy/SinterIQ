@@ -120,7 +120,11 @@ export function RelatedContacts({
                   base + '/contacts' + (selected ? '/' + selected.id : ''),
                   {
                     method: selected ? 'PATCH' : 'POST',
-                    body: json({ ...values, buying_role: values.buying_role || null }),
+                    body: json({
+                      ...values,
+                      buying_role: values.buying_role || null,
+                      ...(selected && !restricted ? { contacts_visible: true } : {}),
+                    }),
                   },
                 );
                 setEditor(undefined);

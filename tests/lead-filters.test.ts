@@ -924,7 +924,7 @@ test('current partners have their own count, export and access checks, with no s
   assert.equal(first.score, 0);
   assert.equal(first.potential_partner, true);
   assert.equal(first.next_step, 'NONE');
-  assert.equal(first.contact_locked, true);
+  assert.equal(first.contact_locked, false, 'shown to a Manager');
 
   // Simulate an upgrade with the historical check and no cached marker.
   f.db.prepare('UPDATE leads SET partner_run_id=NULL WHERE project_id=? AND id=?').run(project.id, id);
