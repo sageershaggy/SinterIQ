@@ -1,3 +1,4 @@
+import { approvedDelivery, readyForMail } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -598,8 +599,13 @@ test('6. race: reserving the last slot then calling outreach.send again for the 
       nowMs,
     });
 
+    readyForMail(f.db, f.project.id, lead1.id);
+    readyForMail(f.db, f.project.id, lead2.id);
+    const approved = (mail: Parameters<typeof f.outreach.send>[0]) =>
+      f.outreach.send(approvedDelivery(f.db, mail));
+
     // First send reserves the 10th (last) slot and pauses during SMTP delivery
-    const firstSend = f.outreach.send({
+    const firstSend = approved({
       projectId: f.project.id,
       leadId: lead1.id,
       actor: 'Manager QA',
@@ -617,7 +623,7 @@ test('6. race: reserving the last slot then calling outreach.send again for the 
     // Second concurrent outreach.send for the SAME mailbox must be refused with 409
     await assert.rejects(
       () =>
-        f.outreach.send({
+        approved({
           projectId: f.project.id,
           leadId: lead2.id,
           actor: 'Manager QA',
@@ -636,7 +642,12 @@ test('6. race: reserving the last slot then calling outreach.send again for the 
 
     // Reply on the same full mailbox is NOT refused by the cap
     const lead3 = await f.addLead(f.project.id, 'Reply Co', 'three@race.example');
-    const replyId = await f.outreach.send({
+    const incoming = f.db.prepare(`INSERT INTO incoming_messages
+      (project_id,lead_id,account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,created_at)
+      VALUES(?,?,'test','1',1,'<reply@race.example>','[]','three@race.example','Buyer','race@sender.example','Inquiry','Details?',?,?)`)
+      .run(f.project.id, lead3.id, new Date(nowMs).toISOString(), new Date(nowMs).toISOString());
+    const replyId = await approved({
+      replyId: Number(incoming.lastInsertRowid),
       projectId: f.project.id,
       leadId: lead3.id,
       actor: 'Manager QA',

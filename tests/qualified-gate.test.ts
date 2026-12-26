@@ -1,3 +1,4 @@
+import { approvedDelivery, confirmAddress, approveSteps } from './send-gate-fixture';
 import { seesHiddenContacts } from '../server/contact-privacy';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -335,6 +336,7 @@ async function createFixture(options?: {
     const shouldQualify =
       opts?.qualifyRow ?? (stage === 'QUALIFIED' || stage === 'CONTACTED' || stage === 'REPLIED');
     if (shouldQualify) makeQualificationCurrent(id);
+    if (shouldQualify) confirmAddress(instance.db, project.id, id);
     setStageDirect(id, stage);
     return { id, name, contact_email, contact_phone, contact_name, contact_role, stage };
   }
@@ -651,6 +653,7 @@ test('8. enrolling a QUALIFIED lead then moving it back to ASSIGNED makes funnel
     );
     assert.equal(enrolled.status, 201, enrolled.text);
 
+    await approveSteps(f.db, f.admin);
     // Move back to ASSIGNED by hand (task 1.2 allows a person to move back).
     const movedBack = await f.bda(
       'put',
@@ -718,7 +721,7 @@ test('10. race: moving the stage back in beforeSend refuses outreach.send and se
     let moved = false;
     await assert.rejects(
       () =>
-        directOutreach.send({
+        directOutreach.send(approvedDelivery(f.db, {
           projectId: f.project.id,
           leadId: lead.id,
           actor: 'BDA Gate',
@@ -733,7 +736,7 @@ test('10. race: moving the stage back in beforeSend refuses outreach.send and se
               f.setStageDirect(lead.id, 'ASSIGNED', 'QUALIFIED');
             }
           },
-        }),
+        })),
       (err: unknown) => {
         const e = err as { status?: number; message?: string };
         assert.equal(e.status, 409);
@@ -1466,6 +1469,7 @@ test('22. check-decision QUALIFIED opens assertStageOpen for sending; NOT_A_FIT 
     );
     assert.equal(qualified.status, 200, qualified.text);
 
+    confirmAddress(f.db, f.project.id, passLead.id);
     // Sending now passes assertStageOpen (201).
     const sent = await f.bda('post', `/projects/${f.project.id}/leads/${passLead.id}/email`, {
       to: passLead.contact_email,

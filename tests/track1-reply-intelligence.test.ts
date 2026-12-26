@@ -1,3 +1,4 @@
+import { confirmAddress, approveSteps } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -374,11 +375,13 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
       200,
     );
 
+    for (const id of [lead1Id, lead2Id]) confirmAddress(f.instance.db, f.project.id, id);
     const enrolled = await f.req('post', `/projects/${f.project.id}/funnels/${funnel.id}/enrollments`, {
       lead_ids: [lead1Id, lead2Id],
     });
     assert.equal(enrolled.status, 201, enrolled.text);
 
+    await approveSteps(f.instance.db, f.req);
     // Deliver step 0 for both leads (use MAX(next_send_at) so test is weekend-safe)
     const maxNext = (
       f.instance.db
@@ -545,6 +548,7 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
       })
     ).body as Lead;
 
+    confirmAddress(f.instance.db, f.project.id, l1.id);
     // Send an email to l1 and receive a warm reply
     const sent = await f.req('post', `/projects/${f.project.id}/leads/${l1.id}/email`, {
       to: 'lukas-private@gamma-robotics.example',

@@ -308,11 +308,8 @@ export function findPlaceholders(value: string, options?: { allowMergeTags?: boo
 
 const blockTags = new Set<EmailTag>(['p', 'h2', 'h3', 'ul', 'ol', 'li', 'blockquote']);
 
-/** Checks parsed text nodes and image descriptions only, never raw HTML markup. */
-export function unfilledPlaceholdersInNodes(
-  nodes: EmailNode[],
-  options?: { allowMergeTags?: boolean },
-): string[] {
+/** Merged author text, before adding quote markers, link targets or image brackets. */
+export function authorText(nodes: EmailNode[]): string {
   const chunks: string[] = [];
   const inlineText = (list: EmailNode[]): string =>
     list
@@ -341,7 +338,14 @@ export function unfilledPlaceholdersInNodes(
     flush();
   };
   walk(nodes);
-  return unfilledPlaceholders(chunks.join('\n'), options);
+  return chunks.join('\n');
+}
+
+export function unfilledPlaceholdersInNodes(
+  nodes: EmailNode[],
+  options?: { allowMergeTags?: boolean },
+): string[] {
+  return unfilledPlaceholders(authorText(nodes), options);
 }
 
 /** Counts every <img> element in a parsed email body tree. */

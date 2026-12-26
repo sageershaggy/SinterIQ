@@ -1,3 +1,4 @@
+import { approveSteps, confirmAddress, previewMessage, reviewedWorker } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -52,6 +53,7 @@ async function fixture(
   origin = 'https://research.example.com',
   transport?: Send,
   reader?: ReadInbox,
+  clock?: () => number,
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'innovista-funnels-'));
   const messages: Parameters<Send>[1][] = [];
@@ -60,6 +62,7 @@ async function fixture(
   const options: Parameters<typeof createApp>[0] = {
     dataDir: dir,
     origin,
+    clock,
     readInbox: reader,
     sendMail:
       transport ||
@@ -168,7 +171,7 @@ async function fixture(
       return instance.app;
     },
     get worker() {
-      return instance.funnels;
+      return reviewedWorker(instance.db, req, instance.funnels);
     },
     get csrf() {
       return csrf;
@@ -223,6 +226,7 @@ async function fixture(
         decision: 'QUALIFIED',
       });
       assert.equal(marked.status, 200, marked.text);
+      confirmAddress(instance.db, target.id, created.body.id);
       return (await req('get', `${leads}/${created.body.id}`)).body as Lead;
     },
     async funnel(messages = steps, target = project) {
@@ -1009,6 +1013,7 @@ test('new routes enforce project access, role, CSRF and revocation of the enroll
       201,
     );
     await f.status(funnel, 'ACTIVE');
+    await approveSteps(f.db, f.req);
     await f.req('put', `/users/${user.id}/projects`, { project_ids: [] });
     await f.worker.tick(Date.now() + 100);
     assert.equal(f.messages.length, 0);
@@ -1035,11 +1040,12 @@ test('recipient limits survive deleting history and new enrollments never reuse 
     assert.ok((await f.queue(funnel))[0].id > enrollmentId);
     await f.worker.tick(time + 60_000);
     assert.equal(f.messages.length, 2);
-    const body = {
+    const message = {
       to: first.contact_email,
       subject: 'Third and final',
       body: 'We would like to close our introduction with {{company}}.',
     };
+    const body = { ...message, reviewed: (await previewMessage(f.req, `${f.base}/leads/${second.id}/email`, message))[0] };
     assert.equal((await f.req('post', `${f.base}/leads/${second.id}/email`, body)).status, 201);
     assert.ok(!f.messages[2].text.includes('{{company}}'));
     assert.equal((await f.req('post', `${f.base}/leads/${second.id}/email`, body)).status, 409);
@@ -1092,6 +1098,7 @@ test('local drafts cannot activate and changed training blocks already queued ma
     const funnel = await f.funnel();
     await f.enroll(funnel, lead);
     await f.status(funnel, 'ACTIVE');
+    await approveSteps(f.db, f.req);
     const source = await f.req('post', f.base + '/sources', {
       revision: f.project.revision,
       title: 'New requirements',
@@ -1374,6 +1381,7 @@ test('funnel step To is checked at enrollment and used as the delivery recipient
     ]);
     assert.equal((await f.enroll(blocked, lead)).status, 409);
 
+    confirmAddress(f.db, f.project.id, lead.id, 'ops@pumps.example');
     const funnel = await f.funnel([
       { ...steps[0], to: 'ops@pumps.example' },
     ]);
@@ -2097,6 +2105,7 @@ test('funnels refuse unfilled placeholders on save and block delivery when one r
     const active = await f.status(funnel, 'ACTIVE');
     assert.equal(active.status, 200, active.text);
 
+    await approveSteps(f.db, f.req);
     // Simulate a pre-existing stored step that still carries an unfilled {company} placeholder.
     f.db
       .prepare('UPDATE funnels SET steps_json=? WHERE id=? AND project_id=?')
@@ -2161,7 +2170,8 @@ test('a funnel send fixes the lead brand and refuses later brand changes with 40
 });
 
 test('worker skips mailboxes at daily cap, leaves capped jobs QUEUED untouched, and sends after midnight', async () => {
-  const f = await fixture();
+  let time = Date.now();
+  const f = await fixture(undefined, undefined, undefined, () => time);
   try {
     const brands = (await f.req('get', '/brands')).body as Array<{ id: number; name: string }>;
     const mbARes = await f.req('post', `${f.base}/mailboxes`, {
@@ -2225,6 +2235,7 @@ test('worker skips mailboxes at daily cap, leaves capped jobs QUEUED untouched, 
       seedDelivery.run(`cap-b:${i}`, f.project.id, lead1.id, `b${i}@example.test`, day1 - 10_000, mbB.id);
     }
 
+    time = day1;
     // First tick runs the first job on mailbox B (the only one with room).
     await f.worker.tick(day1);
     assert.equal(f.messages.length, 1);
@@ -2244,9 +2255,13 @@ test('worker skips mailboxes at daily cap, leaves capped jobs QUEUED untouched, 
       .map((e) => ({ id: e.id, next_send_at: e.next_send_at }));
     assert.deepEqual(duringCap, beforeCap);
 
+    // A new available sender after midnight requires a fresh review for each waiting job.
+    time = day2;
+    await approveSteps(f.db, f.req, true);
     // Advance past Dubai midnight: both remaining jobs send.
     await f.worker.tick(day2);
     assert.equal(f.messages.length, 2);
+    await approveSteps(f.db, f.req, true);
     await f.worker.tick(day2 + 60_000);
     assert.equal(f.messages.length, 3);
     assert.ok((await f.queue(funnel)).every((e) => e.status === 'COMPLETED'));

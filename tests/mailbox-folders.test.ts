@@ -1,3 +1,4 @@
+import { readyForMail } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -95,6 +96,7 @@ async function fixture() {
         contact_email: `${suffix}-${index}@example.net`,
       });
       assert.equal(added.status, 201, added.text);
+      readyForMail(instance.db, project.id, added.body.id);
       instance.db
         .prepare(
           "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Folder QA',?,'person','')",

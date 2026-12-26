@@ -1,3 +1,4 @@
+import type { VideoAudit } from './video';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { sameCountry } from './country-proof.mjs';
@@ -5,18 +6,22 @@ import { getQualifyThreshold } from './check-decision';
 import { audit, now, type DB } from './database';
 import { snapshot } from './draft-review';
 import { assertAddress, type SmtpConfig } from './email';
-import { assertStageOpen } from './gate';
+import { assertStageOpen, stageOpen } from './gate';
 import { advanceStage } from './stages';
 import { HttpError } from './validation';
-import { publishedAddresses } from './website-emails';
+import { currentWebsiteEmails } from './website-emails';
 import { workspaceFooter } from './workspace-profile-schema';
 import { signatureText } from '../shared/signature';
-import { placeholderProblems } from '../shared/first-email-guards';
-import { emailText, parseEmailHtml } from '../shared/email-html';
+import { authorText, placeholderProblems } from '../shared/first-email-guards';
+import { safeLink, parseEmailHtml } from '../shared/email-html';
 import type { Lead, User } from '../shared/types';
 
 type Company = Pick<Lead, 'project_id' | 'id' | 'website' | 'country'>;
-export function addressProof(db: DB, lead: Company) {
+export function addressProof(
+  db: DB,
+  lead: Company,
+  rows?: ReturnType<typeof currentWebsiteEmails>,
+) {
   const manual = new Set(
     db
       .prepare('SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=?')
@@ -27,7 +32,9 @@ export function addressProof(db: DB, lead: Company) {
   return (address: string) => {
     const key = address.trim().toLowerCase();
     if (manual.has(key)) return 'person';
-    site ??= publishedAddresses(db, lead);
+    site ??= new Set(
+      (rows ?? currentWebsiteEmails(db, lead)).map(({ email }) => email.trim().toLowerCase()),
+    );
     return site.has(key) ? 'website' : null;
   };
 }
@@ -40,6 +47,8 @@ export function deliveryApproval(db: DB, message: Message, config: SmtpConfig) {
     body: JSON.stringify([
       message.text,
       message.html,
+      // Legacy plain messages have no rendered signature in their HTML.
+      ...(!message.html ? [config.signature, config.signatureDesign] : []),
       config.from_name,
       config.from_email,
       workspaceFooter(db, config.signature || ''),
@@ -56,6 +65,7 @@ type GateInput = Message & {
   leadId: number;
   config: SmtpConfig;
   first: boolean;
+  previewText?: string;
   approval?: string | null;
   reservedKey?: string | null;
 };
@@ -132,21 +142,43 @@ export function sendGate(db: DB, input: GateInput): string {
   const footer = [signature, ...workspaceFooter(db, config.signature || ''), config.from_name].join(
     '\n',
   );
+  // CID images have already passed the project's upload checks. Give the parser an
+  // allowed source so it retains their decoded alt text too.
+  const authored = html
+    ? authorText(
+        parseEmailHtml(
+          html.replace(
+            /src="cid:file-(\d+)@innovista"/g,
+            'src="/api/projects/' + projectId + '/email/files/$1"',
+          ),
+          { projectId },
+        ),
+      )
+    : text;
   const problem =
-    placeholderProblems({ subject, text, html })[0] ??
-    placeholderProblems({ subject: '', text: footer, html: null })[0];
+    placeholderProblems({
+      subject,
+      text: authored,
+      html: null,
+      previewText: input.previewText,
+    })[0] ?? placeholderProblems({ subject: '', text: footer, html: null })[0];
   if (problem) return problem.message;
-  // Ignore markup and the brackets emailText adds around an image description.
-  const visible = emailText(
-    parseEmailHtml(html.replace(/<img\b[^>]*>/gi, '').replace(/<(\/?)blockquote\b/gi, '<$1div'), {
-      projectId,
-    }),
-  );
-  const plain = (/<blockquote\b/i.test(html) ? text.replace(/^>+ /gm, '') : text).replace(
-    /\[([^\]\n]+)\]/g,
-    (match, alt) => (html.includes('alt="' + alt + '"') ? alt : match),
-  );
-  if (/[\[\]{}<>]/.test([subject, plain, visible, footer].join('\n')))
+  const prose = [subject, input.previewText, authored, footer]
+    .join('\n')
+    .replace(
+      /\[(https?:\/\/[^\s<>{}]+)\]|<((?:https?:\/\/|mailto:)[^\s<>{}]+)>|https?:\/\/[^\s<>{}]+/gi,
+      (match, square, angle) => {
+        const url = safeLink(square ?? angle ?? match);
+        // Ignore balanced URL syntax such as ?tags[]=x, never a stray bracket.
+        if (!url) return match;
+        return url.replace(/\[[^\[\]]*\]/g, '');
+      },
+    );
+  // A displayed address and paired formatting in an escaped company name are literal.
+  const checked = prose
+    .replace(/<[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>/g, '')
+    .replace(/<(b|i|em|strong)>([^<>]*)<\/\1>/gi, '$2');
+  if (/[\[\]{}]|<\s*\p{L}[^<>\n]*>/u.test(checked))
     return 'Remove leftover brackets before sending.';
   if (input.approval !== undefined && input.approval !== deliveryApproval(db, input, config))
     return approvalReason;
@@ -179,6 +211,7 @@ export function installSendGate(
   app: Express,
   db: DB,
   scope: (project: unknown, lead: unknown, user: User) => { lead: Lead },
+  videoAudit: VideoAudit,
 ) {
   const path = '/api/projects/:projectId/leads/:leadId/send-gate';
   app.get(path, (req, res) => {
@@ -187,9 +220,15 @@ export function installSendGate(
       req.user.role === 'admin'
         ? db
             .prepare(
-              "SELECT id,started_at FROM email_deliveries WHERE project_id=? AND lead_id=? AND status='UNKNOWN' ORDER BY id",
+              `SELECT d.id,d.started_at,CASE WHEN ? THEN d.recipient ELSE '' END recipient,m.subject FROM email_deliveries d
+              LEFT JOIN email_messages m ON m.project_id=d.project_id AND m.lead_id=d.lead_id AND m.id=d.message_id
+              WHERE d.project_id=? AND d.lead_id=? AND d.status='UNKNOWN' ORDER BY d.id`,
             )
-            .all(lead.project_id, lead.id)
+            .all(
+              Number(stageOpen(lead.stage ?? 'NEW') && !lead.potential_partner),
+              lead.project_id,
+              lead.id,
+            )
         : [];
     res.json({ pending });
   });
@@ -259,6 +298,31 @@ export function installSendGate(
             id,
             row.message_id,
           );
+          if (row.delivery_key.startsWith('video:')) {
+            const video = db
+              .prepare(
+                `SELECT v.id,a.id reservation FROM lead_videos v LEFT JOIN lead_audits a
+              ON a.project_id=v.project_id AND a.lead_id=v.lead_id AND a.video_id=v.id
+              AND a.status='RESERVED' AND a.voided_at IS NULL
+              WHERE v.project_id=? AND v.lead_id=? AND v.delivery_key=?`,
+              )
+              .get(p, id, row.delivery_key) as
+              { id: number; reservation: number | null } | undefined;
+            if (video && input.sent) {
+              if (!row.message_id) throw new HttpError(409, 'Video message unavailable.');
+              db.prepare(
+                `UPDATE lead_videos SET status='SENT',sent_at=?,sent_message_id=?,updated_at=?,delivery_key=NULL
+                WHERE project_id=? AND lead_id=? AND id=?`,
+              ).run(stamp, row.message_id, stamp, p, id, video.id);
+              if (video.reservation) videoAudit.finish(video.reservation, row.message_id, p, id);
+              audit(db, p, name, 'video.sent', 'Video sent for company #' + id, actor);
+            } else if (video) {
+              db.prepare(
+                'UPDATE lead_videos SET delivery_key=NULL WHERE project_id=? AND lead_id=? AND id=?',
+              ).run(p, id, video.id);
+              if (video.reservation) videoAudit.release(video.reservation, p, id);
+            }
+          }
           // Settle a held Outbox row without restarting the worker or its sequence.
           if (row.delivery_key.startsWith('scheduled:')) {
             db.prepare(

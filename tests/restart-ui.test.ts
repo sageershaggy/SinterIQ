@@ -673,6 +673,7 @@ test('CompanyProfile Contacts, Deals and Tasks show Could not load with Try agai
   const origFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/send-gate')) return Response.json({ pending: [] });
     if (!healthy && (url.endsWith('/research-profile') || url.endsWith('/tasks') || url.endsWith('/deal-fields'))) {
       return new Response(JSON.stringify({ error: 'Temporary failure.' }), {
         status: 500,
@@ -3660,6 +3661,7 @@ test('true empty answers still show zero counts and empty-state text', async (t)
   const origFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.endsWith('/send-gate')) return Response.json({ pending: [] });
     if (url.includes('/lead-facets')) {
       return new Response(
         JSON.stringify({

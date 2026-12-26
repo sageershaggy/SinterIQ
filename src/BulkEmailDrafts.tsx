@@ -130,6 +130,8 @@ export function BulkEmailDrafts({
     message?: string;
     code?: string;
     reviewed?: string;
+    subject?: string;
+    text?: string;
   }>();
   const active = items?.find((d) => d.lead_id === activeId) ?? items?.[0] ?? null;
   const previewBase = '/projects/' + projectId + '/leads/' + active?.lead_id;
@@ -150,6 +152,8 @@ export function BulkEmailDrafts({
     const handle = setTimeout(() => {
       api<{
         reviewed: string;
+        subject: string;
+        text: string;
         guard_problems: Array<{ code: string; message: string; severity: string }>;
       }>(previewBase + '/email/preview', { method: 'POST', body: previewBody })
         .then((data) => {
@@ -157,6 +161,8 @@ export function BulkEmailDrafts({
             setGuard({
               key: previewKey,
               reviewed: data.reviewed,
+              subject: data.subject,
+              text: data.text,
               ...data.guard_problems.find((p) => p.severity === 'error'),
             });
         })
@@ -282,6 +288,10 @@ export function BulkEmailDrafts({
       updateItem(item.lead_id, { send_error: 'Enter or select a recipient email address first.' });
       return;
     }
+    if (!guard?.reviewed || guard.key !== previewKey) {
+      updateItem(item.lead_id, { send_error: 'Wait for the current preview before sending.' });
+      return;
+    }
     setSending(true);
     setError('');
     try {
@@ -295,7 +305,7 @@ export function BulkEmailDrafts({
           contact_id: item.contact_id,
           subject: item.subject.trim(),
           html: item.html,
-          reviewed:guard?.reviewed,
+          reviewed: guard.reviewed,
           clear_draft: true,
         }),
       });
@@ -643,6 +653,13 @@ export function BulkEmailDrafts({
                             onError={(msg) => updateItem(active.lead_id, { send_error: msg })}
                           />
 
+                          {check && guard?.key === previewKey && guard.reviewed && (
+                            <details open>
+                              <summary>Preview for {active.to}</summary>
+                              <strong>{guard.subject}</strong>
+                              <p style={{ whiteSpace: 'pre-wrap' }}>{guard.text}</p>
+                            </details>
+                          )}
                           {!readOnly && !active.sent && sendLock && (
                             <div className="inline-notice" role="status">
                               <TriangleAlert size={17} aria-hidden="true" />

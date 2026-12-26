@@ -1,12 +1,13 @@
-import { addressReason, installSendGate, sendGate, deliveryApproval } from './send-gate';
+import { addressReason, approvalReason, installSendGate, sendGate, deliveryApproval } from './send-gate';
 import { companyTone, getLatestDnaRun } from './dna';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
+import { workspaceFooter } from './workspace-profile-schema';
 import { messageSignature } from './signature';
 import { contactDeliverySlot, messageRecipients, recipients } from './contact-mail';
 import { AiUnavailable } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { providerPrivacy, providerKit, providerScreen, screenDraftInput } from './email-projection';
-import { endGeneration, recipientDetails, recordGeneration, snapshot } from './draft-review';
+import { endGeneration, recipientDetails, recordGeneration, needsPreview } from './draft-review';
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
@@ -431,7 +432,7 @@ export function installCompose(
     const project = getProject(db, positiveId(projectId), user);
     return { project, lead: getLead(db, project, positiveId(leadId)) };
   };
-  installSendGate(app,db,scope);
+  installSendGate(app, db, scope, options.videoAudit);
   const lead = (path: string) => '/api/projects/:projectId/leads/:leadId/email' + path;
 
   /** Starter templates for the editor, grouped the way the picker shows them. */
@@ -640,6 +641,8 @@ export function installCompose(
     const config = picked.config;
     const sender = config.from_name || req.user.name;
     const recipient = emailRecipient(db, lead, to, input.contact_id);
+    if ((!video?.exact || input.preview_text) && !input.reviewed && needsPreview(db, project.id, lead.id, req.user.id, input))
+      throw new HttpError(409, approvalReason);
     const context = mergeContext(db, lead, sender, recipient);
     // The subject carries merge fields too. A template subject is the most visible place
     // an unresolved {{company}} would surface, so it is merged like the body.
@@ -778,6 +781,7 @@ export function installCompose(
               return {
                 html: renderEmail({
                   body: body.merged,
+                  previewText: mergedPreview.merged,
                   fromName: config.from_name,
                   fromEmail: config.from_email,
                   ...messageSignature(db, project.id, lead.id, config),
@@ -819,27 +823,25 @@ export function installCompose(
         contentType: file.content_type,
       })),
     ];
-    if (
-      input.reviewed &&
-      input.reviewed !==
-        snapshot({
-          to,
-          subject,
-          preview_text: mergedPreview.merged,
-          html: built.bodyHtml ?? '',
-          body: built.bodyText,
-          reply_to_message_id: input.reply_to_message_id,
-        })
-    )
+    const approval = deliveryApproval(
+      db,
+      {
+        to,
+        subject,
+        text: built.text,
+        html: built.html,
+        replyId: input.reply_to_message_id,
+      },
+      config,
+    );
+    if (input.reviewed && input.reviewed !== approval)
       throw new HttpError(409, 'The preview changed. Review this message again.');
     video?.start(built.bodyHtml);
     const id = await outreach
       .send({
         deliveryKey: video?.key,
         replyId: input.reply_to_message_id,
-        approval: deliveryApproval(db, {
-          to, subject, text: built.text, html: built.html, replyId: input.reply_to_message_id,
-        }, config),
+        approval,
         contactId: recipient.contact_id,
         projectId: project.id,
         leadId: lead.id,
@@ -961,6 +963,18 @@ export function installCompose(
     const firstEmail = isFirstEmail(db, project.id, lead.id);
     const signature = messageSignature(db, project.id, lead.id, config);
     // Render the whole selection from the same details used for approval.
+    const footer = workspaceFooter(db, config.signature || '');
+    const withFooter = <T extends { text: string; html: string }>(preview: T) => {
+      if (!footer.length) return preview;
+      return {
+        ...preview,
+        html: preview.html.replace(
+          '</body>',
+          () => '<p>' + footer.map(escapeHtml).join('<br>') + '</p></body>',
+        ),
+        text: [preview.text, ...footer].join('\n'),
+      };
+    };
     const [first, ...others] = selected.map((recipient) => {
       const context = mergeContext(db, lead, config.from_name || req.user.name, recipient);
       const subject = applyMerge(input.subject.replace(/[\r\n]+/g, ' ').trim(), context);
@@ -1018,7 +1032,8 @@ export function installCompose(
           leadId: lead.id,
           to: address,
           subject: subject.merged,
-          text: bodyText + '\n' + mergedPreviewText,
+          text: bodyText,
+          previewText: mergedPreviewText,
           html: bodyHtml ?? '',
           config,
           first: firstEmail,
@@ -1045,13 +1060,32 @@ export function installCompose(
         ...signature,
         previewText: input.preview_text,
       };
+      const review = ({ text, html }: { text: string; html: string }) =>
+        deliveryApproval(
+          db,
+          {
+            to: address,
+            subject: subject.merged,
+            text,
+            html,
+            replyId: input.reply_to_message_id,
+          },
+          config,
+        );
       if (input.html !== undefined) {
-        const rendered = renderHtmlEmail(input.html, {
-          ...frame,
-          projectId: project.id,
-          images: 'data',
-          loadImages: imageLoader(db, project.id),
-        });
+        const images = imageLoader(db, project.id);
+        const stored = images(
+          fileIds(parseEmailHtml(input.html, { projectId: project.id }), project.id),
+        );
+        const render = (preview: boolean) =>
+          renderHtmlEmail(input.html!, {
+            ...frame,
+            projectId: project.id,
+            images: preview ? 'data' : 'cid',
+            includeFooter: preview,
+            loadImages: () => stored,
+          });
+        const rendered = render(true);
         const bodyText = emailText(rendered.nodes);
         const bodyHtml = serializeEmailHtml(rendered.nodes);
         const missing_merge_fields = [
@@ -1080,13 +1114,7 @@ export function installCompose(
           recipient_has_sent,
           word_count: countWords(bodyText),
           first_email_rules,
-          reviewed: snapshot({
-            to: address,
-            subject: subject.merged,
-            preview_text: mergedPreviewText,
-            html: bodyHtml,
-            reply_to_message_id: input.reply_to_message_id,
-          }),
+          reviewed: review(render(false)),
           guard_problems: guardsFor(bodyText, bodyHtml, countImagesInNodes(rendered.nodes), false),
         };
       }
@@ -1128,8 +1156,13 @@ export function installCompose(
           preview_line: mergedPreviewText,
           recipient_values,
           recipient_saved: recipient.saved,
+          reviewed: review({
+            text: body.merged,
+            html: renderEmail({ ...frame, previewText: mergedPreviewText, body: body.merged, leadName: lead.name, includeFooter: false }),
+          }),
           html: renderEmail({
             body: body.merged,
+            previewText: mergedPreviewText,
             fromName: frame.fromName,
             fromEmail: frame.fromEmail,
             signature: frame.signature,
@@ -1190,12 +1223,13 @@ export function installCompose(
         recipient_has_sent,
         word_count: countWords(rendered.bodyText),
         first_email_rules,
-        guard_problems: guardsFor(rendered.bodyText, null, 0, true),
+        reviewed: review(renderBlocks(blocks, { ...frame, includeFooter: false })),
+        guard_problems: guardsFor(rendered.bodyText, rendered.html, 0, true),
       };
     });
     res.json({
-      ...first,
-      ...(others.length ? { other_previews: others } : {}),
+      ...withFooter(first),
+      ...(others.length ? { other_previews: others.map(withFooter) } : {}),
       recipient_details: recipientDetails(selected),
     });
   });

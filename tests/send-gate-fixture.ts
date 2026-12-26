@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import request from 'supertest';
+import { deliveryApproval } from '../server/send-gate';
 import { createApp } from '../server/app';
 import type { Generate } from '../server/ai';
 import type { Send } from '../server/email';
@@ -176,4 +177,101 @@ export async function createFixture(initialNowMs = Date.parse('2026-12-16T08:00:
       fs.rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+type DB = import('../server/database').DB;
+
+type Delivery = Parameters<
+  ReturnType<typeof import('../server/outreach').createOutreach>['send']
+>[0];
+
+/** For tests which call the final transport directly, outside the composer. */
+export function approvedDelivery(db: DB, message: Delivery) {
+  return { ...message, approval: deliveryApproval(db, message, message.config) };
+}
+
+/** Seed the same evidence as the Manager's phone confirmation on a disposable company. */
+export function confirmAddress(db: DB, project: number, lead: number, email?: string) {
+  db.prepare(
+    `INSERT OR IGNORE INTO address_confirmations(project_id,lead_id,email,confirmed_at,confirmed_by,note)
+    SELECT project_id,id,lower(trim(coalesce(?,contact_email))),?,1,'Confirmed by phone'
+    FROM leads WHERE project_id=? AND id=? AND trim(coalesce(?,contact_email))<>''`,
+  ).run(email ?? null, new Date().toISOString(), project, lead, email ?? null);
+}
+
+export function readyForMail(db: DB, project: number, lead: number, email?: string) {
+  db.prepare('UPDATE leads SET score=coalesce(score,85) WHERE project_id=? AND id=?').run(
+    project,
+    lead,
+  );
+  confirmAddress(db, project, lead, email);
+}
+
+type Post = (method: 'post', path: string, body: object) => PromiseLike<request.Response>;
+
+/** Review the current email of each eligible enrollment. Paused, blocked and
+ * non-email steps have no preview. The real worker still evaluates them. */
+export async function approveSteps(db: DB, post: Post, renew = false) {
+  const queued = db
+    .prepare(
+      `SELECT id,project_id,funnel_id FROM funnel_enrollments
+    WHERE status='QUEUED' AND (? OR approved_step IS NOT next_step OR delivery_approval IS NULL)
+    AND EXISTS (SELECT 1 FROM funnels f WHERE f.id=funnel_enrollments.funnel_id AND f.project_id=funnel_enrollments.project_id
+      AND f.status='ACTIVE' AND json_extract(f.steps_json,'$[' || next_step || ']') IS NOT NULL
+      AND coalesce(json_extract(f.steps_json,'$[' || next_step || '].channel'),'email')='email')`,
+    )
+    .all(Number(renew)) as { id: number; project_id: number; funnel_id: number }[];
+  for (const row of queued) {
+    const url =
+      '/projects/' +
+      row.project_id +
+      '/funnels/' +
+      row.funnel_id +
+      '/enrollments/' +
+      row.id +
+      '/approve';
+    const preview = await post('post', url, {});
+    if (!preview.body.approval) continue;
+    const approved = await post('post', url, { approval: preview.body.approval });
+    assert.equal(approved.status, 200, approved.text);
+  }
+}
+
+export function reviewedWorker<T extends { tick: (time?: number) => Promise<void> }>(
+  db: DB,
+  post: Post,
+  worker: T,
+) {
+  return {
+    ...worker,
+    async tick(time?: number) {
+      await approveSteps(db, post);
+      await worker.tick(time);
+      await approveSteps(db, post);
+    },
+  };
+}
+
+export async function previewMessage(post: Post, path: string, document: object) {
+  const input = Object.fromEntries(
+    Object.entries(document).filter(([key]) =>
+      [
+        'to',
+        'contact_id',
+        'contacts',
+        'reply_to_message_id',
+        'subject',
+        'preview_text',
+        'html',
+        'body',
+        'blocks',
+        'attachment_ids',
+      ].includes(key),
+    ),
+  );
+  const preview = await post('post', path + '/preview', input);
+  assert.equal(preview.status, 200, preview.text);
+  const { reviewed, other_previews = [] } = preview.body;
+  assert.ok(reviewed);
+  return [reviewed, ...other_previews.map((other: { reviewed: string }) => other.reviewed)];
 }

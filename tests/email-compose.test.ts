@@ -1,3 +1,4 @@
+import { readyForMail, reviewedWorker, confirmAddress, previewMessage } from './send-gate-fixture';
 import { AiUnavailable } from '../server/ai-dispatch';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -218,7 +219,7 @@ async function fixture(
     get db() {
       return instance.db;
     },
-    worker: instance.funnels,
+    worker: reviewedWorker(instance.db, req, instance.funnels),
     async mailbox() {
       const saved = await req('put', `${base}/mailbox/email`, {
         host: '8.8.8.8',
@@ -258,6 +259,7 @@ async function fixture(
           "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'QA Administrator',?,'person','')",
         )
         .run(project.id, added.body.id, new Date().toISOString());
+      readyForMail(instance.db, project.id, added.body.id);
       return (await req('get', `${base}/leads/${added.body.id}`)).body as Lead;
     },
     async funnel(body: Partial<Funnel> & { steps?: FunnelStep[] } = {}) {
@@ -388,18 +390,24 @@ test('attachments are allowlisted by type and size, kept per project and sent as
     );
 
     // First email is plain text with no attachments; attachments are allowed from the second email on.
-    const opener = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+    const openerDoc = {
       to: lead.contact_email,
       subject: 'Quick note for {{company}}',
       html: '<p>Hi Dana, quick plain-text introduction before sending the brief.</p>',
+    };
+    const opener = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+      ...openerDoc, reviewed: (await previewMessage(f.req, `${f.base}/leads/${lead.id}/email`, openerDoc))[0],
     });
     assert.equal(opener.status, 201, opener.text);
 
-    const sent = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+    const sentDoc = {
       to: lead.contact_email,
       subject: 'The brief you asked for',
       html: '<p>Here is the brief for {{company}}.</p>',
       attachment_ids: [brief.body.id],
+    };
+    const sent = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+      ...sentDoc, reviewed: (await previewMessage(f.req, `${f.base}/leads/${lead.id}/email`, sentDoc))[0],
     });
     assert.equal(sent.status, 201, sent.text);
     const message = f.messages[1];
@@ -449,10 +457,13 @@ test('a rich-text email is sanitized, merged as text and rendered Outlook-safe, 
       ' <a href="javascript:alert(1)">bad link</a> <a href="https://example.com/book">Book a call</a></p>' +
       `<p><img src="${src}" alt="Pump diagram"></p><ul><li>Point one</li></ul>`;
     // First email is plain text; send a short opener so the second email exercises rich HTML + inline images.
-    const opener = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+    const openerDoc = {
       to: lead.contact_email,
       subject: 'Hello {{company}}',
       html: '<p>Hi {{contact_first_name}}, quick introduction before sending our diagram.</p>',
+    };
+    const opener = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+      ...openerDoc, reviewed: (await previewMessage(f.req, `${f.base}/leads/${lead.id}/email`, openerDoc))[0],
     });
     assert.equal(opener.status, 201, opener.text);
     const preview = await f.req('post', `${f.base}/leads/${lead.id}/email/preview`, {
@@ -462,10 +473,13 @@ test('a rich-text email is sanitized, merged as text and rendered Outlook-safe, 
     assert.equal(preview.status, 200, preview.text);
     assert.match(preview.body.html, /data:image\/png;base64,/);
     assert.deepEqual(preview.body.missing_merge_fields, []);
-    const sent = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+    const sentDoc = {
       to: lead.contact_email,
       subject: 'For {{company}}',
       html,
+    };
+    const sent = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+      ...sentDoc, reviewed: (await previewMessage(f.req, `${f.base}/leads/${lead.id}/email`, sentDoc))[0],
     });
     assert.equal(sent.status, 201, sent.text);
     const message = f.messages[1];
@@ -484,10 +498,13 @@ test('a rich-text email is sanitized, merged as text and rendered Outlook-safe, 
     assert.match(message.text, /Book a call \(https:\/\/example.com\/book\)/);
     assert.match(message.text, /- Point one/);
     // A merge field that cannot be filled blocks the send.
-    const missing = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+    const missingDoc = {
       to: lead.contact_email,
       subject: 'Hello',
       html: '<p>Hello {{contact_role}}</p>',
+    };
+    const missing = await f.req('post', `${f.base}/leads/${lead.id}/email`, {
+      ...missingDoc, reviewed: (await previewMessage(f.req, `${f.base}/leads/${lead.id}/email`, missingDoc))[0],
     });
     assert.equal(missing.status, 400);
     assert.match(missing.body.error, /contact_role/);
@@ -926,7 +943,7 @@ test('sending the first email starts the chosen campaign with its follow-ups at 
       new Date(Date.now() + 2 * day).toISOString(),
       new Date(Date.now() + 5 * day).toISOString(),
     ];
-    const message = {
+    const opener = {
       to: lead.contact_email,
       subject: 'A question for {{company}}',
       html: '<p>Hello {{contact_first_name}}, a question about your pumps.</p>',
@@ -934,6 +951,7 @@ test('sending the first email starts the chosen campaign with its follow-ups at 
       followups,
       clear_draft: true,
     };
+    const message = { ...opener, reviewed: (await previewMessage(f.req, url, opener))[0] };
     const hold = f.db.prepare('UPDATE leads SET outreach_hold=? WHERE project_id=? AND id=?');
     hold.run('NEEDS_REVIEW', f.project.id, lead.id);
     const held = await f.req('post', url, { ...message, funnel_id: null, followups: [] });
@@ -1425,20 +1443,26 @@ test('composer refuses unfilled placeholders in plain text, HTML, blocks and sub
     assert.equal(f.messages.length, 0);
 
     // 4. {{company}} that resolves -> sent (201); unresolved -> existing 400 about missing fields.
-    const resolved = await f.req('post', url, {
+    const resolvedDoc = {
       to: lead.contact_email,
       subject: 'Idea for {{company}}',
       body: 'Hello team at {{company}}, we noticed your pump manufacturing line.',
+    };
+    const resolved = await f.req('post', url, {
+      ...resolvedDoc, reviewed: (await previewMessage(f.req, url, resolvedDoc))[0],
     });
     assert.equal(resolved.status, 201, resolved.text);
     assert.equal(f.messages.length, 1);
 
     const blankLead = await f.lead('empty@pumps.example');
     f.db.prepare("UPDATE leads SET name='' WHERE id=?").run(blankLead.id);
-    const unresolved = await f.req('post', `${f.base}/leads/${blankLead.id}/email`, {
+    const unresolvedDoc = {
       to: blankLead.contact_email,
       subject: 'Idea for your team',
       body: 'Hello team at {{company}}, we noticed your pump manufacturing line.',
+    };
+    const unresolved = await f.req('post', `${f.base}/leads/${blankLead.id}/email`, {
+      ...unresolvedDoc, reviewed: (await previewMessage(f.req, `${f.base}/leads/${blankLead.id}/email`, unresolvedDoc))[0],
     });
     assert.equal(unresolved.status, 400, unresolved.text);
     assert.match(unresolved.body.error, /Fill missing message fields: company/);
@@ -1489,8 +1513,11 @@ test('first-email guards block links, formatting, attachments and 80+ words on c
     const brief = (await f.upload('brief.pdf', pdf())).body;
     const url = `${f.base}/leads/${lead.id}/email`;
 
+    const send = async (doc: object) => f.req('post', url, {
+      ...doc, reviewed: (await previewMessage(f.req, url, doc))[0],
+    });
     // Campaign start with a link on first email -> 400, no enrollment, no delivery
-    const withLink = await f.req('post', url, {
+    const withLink = await send({
       to: lead.contact_email,
       subject: 'Question for {{company}}',
       html: '<p>See <a href="https://example.com">our site</a> for pump bearings.</p>',
@@ -1509,7 +1536,7 @@ test('first-email guards block links, formatting, attachments and 80+ words on c
     assert.equal(f.messages.length, 0);
 
     // One-off first email with an attachment -> 400
-    const withAttachment = await f.req('post', url, {
+    const withAttachment = await send({
       to: lead.contact_email,
       subject: 'Question for {{company}}',
       html: '<p>Short plain note about {{company}}.</p>',
@@ -1519,7 +1546,7 @@ test('first-email guards block links, formatting, attachments and 80+ words on c
     assert.equal(withAttachment.body.error, 'A first email has no attachments or images.');
 
     // One-off first email with bold formatting -> 400
-    const withFormatting = await f.req('post', url, {
+    const withFormatting = await send({
       to: lead.contact_email,
       subject: 'Question for {{company}}',
       html: '<p>Short <strong>bold</strong> note about {{company}}.</p>',
@@ -1528,7 +1555,7 @@ test('first-email guards block links, formatting, attachments and 80+ words on c
     assert.equal(withFormatting.body.error, 'A first email is plain text. Remove the formatting.');
 
     // Plain short first email starting the campaign -> 201
-    const clean = await f.req('post', url, {
+    const clean = await send({
       to: lead.contact_email,
       subject: 'Question for {{company}}',
       html: '<p>Hi {{contact_first_name|there}}, quick question about {{company}}.</p>',
@@ -1543,7 +1570,7 @@ test('first-email guards block links, formatting, attachments and 80+ words on c
     assert.equal((await f.queue(funnel)).length, 1);
 
     // Second email to the same lead may include formatting, links and attachments
-    const second = await f.req('post', url, {
+    const second = await send({
       to: lead.contact_email,
       subject: 'More details for {{company}}',
       html: '<p>Sharing <strong>our guide</strong>: <a href="https://example.com">specs</a>.</p>',
@@ -1678,10 +1705,13 @@ test('after a bounce the draft offers the other usable addresses, best source fi
     add('Listed Owner', 'Owner', 'owner@pumps.example', 'import');
     const buyer = add('Web Buyer', 'Buyer', 'buyer@pumps.example', 'website');
     add('Typed Director', 'Director', 'director@pumps.example', 'manual');
+    siteAddress(f, lead.id, 'buyer@pumps.example');
+    confirmAddress(f.db, f.project.id, lead.id, 'director@pumps.example');
     add('Opted Out', 'Owner', 'out@pumps.example', 'website');
     add('Closed Domain', 'Owner', 'owner@closed.example', 'website');
     add('Same Mailbox', 'Buyer', 'GONE@pumps.example', 'website');
     f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    confirmAddress(f.db, f.project.id, lead.id, 'info@pumps.example');
     f.db
       .prepare(
         "INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES ('out@pumps.example','Asked to stop','2026-12-01','person')",
@@ -1744,8 +1774,9 @@ const savePerson = (
   role: string,
   email: string,
   kind: 'import' | 'website' | 'manual',
-) =>
-  Number(
+) => {
+  if (kind === 'website' && email) siteAddress(f, leadId, email);
+  return Number(
     f.db
       .prepare(
         `INSERT INTO lead_contacts (project_id,lead_id,name,name_key,role,role_category,email,source_url,source_kind,evidence,created_at,created_by)
@@ -1753,11 +1784,18 @@ const savePerson = (
       )
       .run(f.project.id, leadId, name, name.toLowerCase(), role, email, kind).lastInsertRowid,
   );
+};
+function siteAddress(f: Awaited<ReturnType<typeof fixture>>, leadId: number, email: string) {
+  f.db.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
+    SELECT project_id,id,?,website,'2026-12-01' FROM leads WHERE project_id=? AND id=?`)
+    .run(email, f.project.id, leadId);
+}
 /** A company from a list, whose main contact is whoever the list named. */
 const imported = (f: Awaited<ReturnType<typeof fixture>>, leadId: number, role = '') => {
   f.db
     .prepare("UPDATE leads SET created_via='import',contact_role=? WHERE id=?")
     .run(role, leadId);
+  f.db.prepare('DELETE FROM address_confirmations WHERE project_id=? AND lead_id=?').run(f.project.id, leadId);
   f.db.prepare("UPDATE lead_field_history SET origin='import' WHERE lead_id=?").run(leadId);
 };
 
@@ -1787,14 +1825,19 @@ test('a new draft goes to the best saved address and greets whoever owns it', as
 
     // 3. A decision-maker from a list.
     savePerson(f, lead.id, 'Listed Owner', 'Owner', 'owner@pumps.example', 'import');
+    assert.equal((await draft()).to, '', 'An imported owner still needs confirmation');
+    confirmAddress(f.db, f.project.id, lead.id, 'owner@pumps.example');
     offer = await draft();
     assert.deepEqual([offer.to, offer.to_note], ['owner@pumps.example', '']);
     assert.equal(offer.merge_values.contact_first_name, 'Listed');
     people = await contacts();
     assert.deepEqual(defaultRecipients(people).map((c) => c.email), ['owner@pumps.example']);
 
+    f.db.prepare('DELETE FROM address_confirmations WHERE project_id=? AND lead_id=? AND email=?')
+      .run(f.project.id, lead.id, 'owner@pumps.example');
     // 2. The company's own mailbox, greeted as the team.
     f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    confirmAddress(f.db, f.project.id, lead.id, 'info@pumps.example');
     offer = await draft();
     assert.equal(offer.to, 'info@pumps.example');
     assert.equal(offer.merge_values.greeting, 'Hello Harbour Pumps team');
@@ -1817,6 +1860,7 @@ test('a new draft goes to the best saved address and greets whoever owns it', as
           "INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES (?,'Stop','2026-12-01','person')",
         )
         .run(recipient);
+    confirmAddress(f.db, f.project.id, lead.id, 'owner@pumps.example');
     assert.equal((await draft()).to, 'owner@pumps.example');
   } finally {
     f.dispose();
@@ -1840,6 +1884,8 @@ test('an email address a person types on an imported company ranks as typed', as
       actor: 'QA',
     });
     f.db.prepare("UPDATE leads SET contact_email='typed@pumps.example' WHERE id=?").run(lead.id);
+    assert.equal((await f.req('get', url + '/email/draft')).body.to, '');
+    confirmAddress(f.db, f.project.id, lead.id, 'typed@pumps.example');
     assert.equal((await f.req('get', url + '/email/draft')).body.to, 'typed@pumps.example');
     // Who and when, never the address.
     assert.doesNotMatch(
@@ -1869,6 +1915,7 @@ test('a saved draft keeps the address a person chose, whatever ranks above it', 
     });
     assert.equal(saved.status, 200, saved.text);
     f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    confirmAddress(f.db, f.project.id, lead.id, 'info@pumps.example');
     savePerson(f, lead.id, 'Web Owner', 'Owner', 'owner@pumps.example', 'website');
     const offer = (await f.req('get', url)).body;
     assert.equal(offer.saved.document.to, 'clerk@pumps.example');
@@ -1899,7 +1946,9 @@ test('previews and sends greet the owner of the address, the team, or nobody', a
     assert.equal(await greeted('sales@pumps.example'), 'Hello Harbour Pumps team,');
     assert.equal(await greeted('someone@pumps.example'), 'Hello,');
 
-    const sent = await f.req('post', url, { to: 'desk@pumps.example', subject: 'Pumps', html });
+    confirmAddress(f.db, f.project.id, lead.id, 'desk@pumps.example');
+    const message = { to: 'desk@pumps.example', subject: 'Pumps', html };
+    const sent = await f.req('post', url, { ...message, reviewed: (await previewMessage(f.req, url, message))[0] });
     assert.equal(sent.status, 201, sent.text);
     assert.match(f.messages[0].text, /^Hello Harbour Pumps team,/);
   } finally {
@@ -1913,12 +1962,16 @@ test('Send later accepts the company’s own address, and erasing the contact ca
     await f.mailbox();
     const lead = await f.lead('staff@pumps.example');
     f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
+    confirmAddress(f.db, f.project.id, lead.id, 'info@pumps.example');
     const url = `${f.base}/leads/${lead.id}`;
-    const queued = await f.req('post', url + '/email/schedule', {
+    const doc = {
       to: 'info@pumps.example',
       subject: 'Pumps',
       body: 'Hello {{contact_first_name}}, could we talk about pumps?',
       scheduled_for: defaultSendLaterSlot(Date.now(), lead.country).scheduled_for,
+    };
+    const queued = await f.req('post', url + '/email/schedule', {
+      ...doc, reviewed: await previewMessage(f.req, url + '/email', doc),
     });
     assert.equal(queued.status, 201, queued.text);
     const row = () =>
@@ -1958,6 +2011,7 @@ test('a sequence starts with the best saved address, and one already running kee
     f.db
       .prepare("UPDATE leads SET company_email='info@one.example',outreach_status='BOUNCED' WHERE id=?")
       .run(listed.id);
+    confirmAddress(f.db, f.project.id, listed.id, 'info@one.example');
     const joined = await enroll(listed.id);
     assert.equal(joined.status, 201, joined.text);
 
@@ -1986,7 +2040,7 @@ test('a sequence starts with the best saved address, and one already running kee
     const published = await f.lead('', true, 'Three Pumps');
     f.db.prepare("UPDATE leads SET website='https://three.example/',contact_email='',contact_name='' WHERE id=?").run(published.id);
     f.db
-      .prepare("INSERT INTO lead_website_emails(project_id,lead_id,email,found_at) SELECT project_id,id,'info@three.example','2026' FROM leads WHERE id=?")
+      .prepare("INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at) SELECT project_id,id,'info@three.example',website,'2026' FROM leads WHERE id=?")
       .run(published.id);
     const website = await enroll(published.id);
     assert.equal(website.status, 201, website.text);
@@ -2051,6 +2105,7 @@ test('review: the company address chosen after a bounce can start a sequence', a
     f.db
       .prepare("UPDATE leads SET company_email='info@pumps.example',outreach_status='BOUNCED' WHERE id=?")
       .run(lead.id);
+    confirmAddress(f.db, f.project.id, lead.id, 'info@pumps.example');
     const url = `${f.base}/leads/${lead.id}/email`;
     const saved = await f.req('put', url + '/draft', {
       revision: 0,
@@ -2115,6 +2170,7 @@ test('review: a company never joins the same sequence twice, whoever is its best
       origin: 'person',
       actor: 'QA',
     });
+    confirmAddress(f.db, f.project.id, lead.id, 'tom@pumps.example');
     assert.equal((await f.req('get', `${f.base}/leads/${lead.id}/email/draft`)).body.to, 'tom@pumps.example');
     assert.deepEqual((await enroll(funnel)).body, { enrolled: 0, skipped: 1 });
     assert.equal((await enroll(other)).status, 409);
@@ -2259,6 +2315,7 @@ test('review: erasing a person also clears mail and sequences to the company add
     f.db.prepare("UPDATE leads SET company_email='jane@pumps.example' WHERE id=?").run(lead.id);
     const jane = savePerson(f, lead.id, 'Jane Doe', '', '', 'website');
     const url = `${f.base}/leads/${lead.id}`;
+    confirmAddress(f.db, f.project.id, lead.id, 'jane@pumps.example');
     const message = { to: 'jane@pumps.example', subject: 'Pumps' };
     const draft = await f.req('put', url + '/email/draft', {
       ...message,
@@ -2308,6 +2365,7 @@ test('review: a person erased while a sequence checks their domain leaves no add
     const alice = savePerson(f, person.id, 'Alice Buyer', 'Buyer', 'alice@one.example', 'website');
     const company = await f.lead('staff@two.example');
     f.db.prepare("UPDATE leads SET company_email='jane@two.example',outreach_status='BOUNCED' WHERE id=?").run(company.id);
+    confirmAddress(f.db, f.project.id, company.id, 'jane@two.example');
     stopMail(f, 'staff@two.example');
     const jane = savePerson(f, company.id, 'Jane Doe', '', '', 'website');
     let time = Date.now() + 100;

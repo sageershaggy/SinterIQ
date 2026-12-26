@@ -1,3 +1,4 @@
+import { confirmAddress, approveSteps } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -152,6 +153,7 @@ async function createFixture(options?: { nowMs?: number; sendMail?: Send }) {
     assert.equal(res.status, 201, res.text);
     const lead = res.body as Lead;
     if (qualified) qualifyLeadDirect(instance.db, projectId, lead.id);
+    if (qualified) confirmAddress(instance.db, projectId, lead.id);
     return lead;
   }
 
@@ -441,6 +443,7 @@ test('4. funnel message sent by worker is credited to enrolling account, not Man
     f.db
       .prepare('UPDATE funnel_enrollments SET next_send_at=? WHERE funnel_id=?')
       .run(WEDNESDAY_NOON_DUBAI - 1000, funnelId);
+    await approveSteps(f.db, f.admin);
     await f.funnels.tick(WEDNESDAY_NOON_DUBAI);
     assert.equal(f.sentMessages.length, 1);
 

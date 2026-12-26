@@ -1,3 +1,4 @@
+import { readyForMail, reviewedWorker, previewMessage } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -216,6 +217,7 @@ async function fixture(options?: {
       assert.equal(assigned.status, 200, assigned.text);
     }
     if (opts?.qualified !== false) {
+      readyForMail(db, pid, lead.id);
       const stamp = new Date().toISOString();
       const resultJson = JSON.stringify({
         verdict: 'QUALIFIED',
@@ -290,7 +292,7 @@ async function fixture(options?: {
   return {
     app,
     db,
-    funnels,
+    funnels: reviewedWorker(db, admin.req, funnels),
     messages,
     configs,
     admin,
@@ -1065,13 +1067,14 @@ test('11. composer hand-send accepts 3 followups, rejects 4, checks 12-hour spac
       { activate: true },
     );
     const url = `${f.base}/leads/${lead.id}/email`;
-    const baseMsg = {
+    const message = {
       to: lead.contact_email,
       subject: 'Hello {{company}}',
       html: '<p>Hello {{contact_first_name}}, quick note about your pumps.</p>',
       funnel_id: funnel.id,
     };
 
+    const baseMsg = { ...message, reviewed: (await previewMessage(f.admin.req, url, message))[0] };
     // 4 followups rejected by schema (400)
     const fourFollowups = await f.admin.req('post', url, {
       ...baseMsg,

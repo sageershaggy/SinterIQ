@@ -1,3 +1,4 @@
+import { confirmAddress } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -226,6 +227,7 @@ async function createFixture(options?: { dataDir?: string; origin?: string }) {
       ...extra,
     });
     assert.equal(res.status, 201, res.text);
+    confirmAddress(instance.db, projectId, res.body.id);
     return res.body as Lead;
   }
 

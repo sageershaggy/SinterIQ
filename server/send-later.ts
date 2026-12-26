@@ -1,7 +1,8 @@
 import { deliveryApproval, requireSendGate, approvalReason } from './send-gate';
+import { projectForWork } from './lead-query';
 import { messageSignature } from './signature';
 import { contactDeliverySlot, recipients, messageRecipients } from './contact-mail';
-import { endGeneration, checkApproval, generatedFlags, recipientDetails, snapshot } from './draft-review';
+import { endGeneration, needsPreview, checkApproval, generatedFlags, recipientDetails, snapshot } from './draft-review';
 import { approvedTemplate } from './template-access';
 import { submission } from './submissions';
 import type { Express } from 'express';
@@ -76,6 +77,8 @@ const scheduleSchema = z
 
 const editScheduledSchema = z
   .object({
+    reviewed: z.string().length(64).optional(),
+    preview_only: z.boolean().optional(),
     revision: z.number().int().positive().optional(),
     to: requiredText(200).optional(),
     contact_id: z.number().int().positive().optional(),
@@ -306,6 +309,7 @@ export function createSendLater(options: {
     funnelId?: number | null;
     followups?: string[];
     nowMs: number;
+    metadataOnly?: boolean;
     firstSendMs?: number;
     scheduledId?: number;
   }) {
@@ -391,7 +395,7 @@ export function createSendLater(options: {
             previewText: params.previewText,
             includeFooter: false,
             images: 'cid',
-            loadImages: imageLoader(db, params.project.id),
+            loadImages: imageLoader(db, params.project.id, params.metadataOnly),
           });
           if (rendered.missingMergeFields.length) {
             throw new HttpError(
@@ -455,6 +459,7 @@ export function createSendLater(options: {
           return {
             html: renderEmail({
               body: body.merged,
+              previewText: mergedPreview.merged,
               fromName: config.from_name,
               fromEmail: config.from_email,
               ...messageSignature(db, params.project.id, params.lead.id, config),
@@ -489,6 +494,7 @@ export function createSendLater(options: {
       params.project.id,
       params.attachmentIds,
       inline.map((file) => file.fileId),
+      params.metadataOnly,
     );
     const files: OutgoingFile[] = [
       ...inline,
@@ -516,14 +522,7 @@ export function createSendLater(options: {
     });
     return {
       approval: deliveryApproval(db, finalMessage, config),
-      reviewed: snapshot({
-        to,
-        subject,
-        preview_text: mergedPreview.merged,
-        html: built.bodyHtml ?? '',
-        body: built.bodyText,
-        reply_to_message_id: params.replyToMessageId,
-      }),
+      previewText: mergedPreview.merged,
       to,
       subject,
       inReplyTo,
@@ -608,7 +607,8 @@ export function createSendLater(options: {
     ).run(messageId, stamp, row.id, row.project_id);
   }
 
-  function verifySender(row: ScheduledRow) {
+  type Sender = { account: User; project: Project };
+  function senderFor(row: ScheduledRow): Sender {
     const account = db
       .prepare(
         'SELECT id,username,name,role FROM accounts WHERE id=? AND active=1 AND removed_at IS NULL',
@@ -623,7 +623,7 @@ export function createSendLater(options: {
 
     let project: Project;
     try {
-      project = getProject(db, row.project_id, account);
+      project = projectForWork(db, row.project_id, account);
     } catch {
       throw new HttpError(409, 'The sender no longer has access to this project.');
     }
@@ -631,6 +631,13 @@ export function createSendLater(options: {
       throw new HttpError(409, 'This project is archived.');
     }
 
+    return { account, project };
+  }
+
+  function verifySender(row: ScheduledRow, cache?: Map<number, Sender>) {
+    const sender = cache?.get(row.account_id) ?? senderFor(row);
+    cache?.set(row.account_id, sender);
+    const { project, account } = sender;
     let lead: Lead;
     try {
       lead = getLead(db, project, row.lead_id);
@@ -972,6 +979,8 @@ export function createSendLater(options: {
           html: sanitizedHtml,
           template_revision: resolvedTemplateRevision,
         };
+        if (!confirmedSender && !input.reviewed && needsPreview(db, project.id, lead.id, user.id, document))
+          throw new HttpError(409, approvalReason);
         const aiApprovedAt = confirmedSender
           ? stamp
           : checkApproval(db, project.id, lead.id, user.id, document, selected);
@@ -1005,7 +1014,7 @@ export function createSendLater(options: {
             nowMs,
           });
 
-          if (input.reviewed && input.reviewed[index] !== prepared.reviewed)
+          if (input.reviewed && input.reviewed[index] !== prepared.approval)
             throw new HttpError(409, approvalReason);
           if (confirmedSender && senderDetails(prepared).senderHash !== confirmedSender)
             throw new HttpError(409, 'The sender changed. Review the email again.');
@@ -1211,12 +1220,13 @@ export function createSendLater(options: {
       res.status(201).json(scheduleEmail(project, lead, req.user, req.body));
     });
 
-    function outboxItem(row: ScheduledRow) {
+    function outboxItem(row: ScheduledRow, cache: Map<number, Sender>) {
       const item = serializeScheduled(db, row);
       if (item.contact_locked || row.status !== 'SCHEDULED') return item;
       try {
-        const { project, lead, account, recipient } = verifySender(row);
+        const { project, lead, account, recipient } = verifySender(row, cache);
         const prepared = buildAndValidateMessage({
+          metadataOnly: true,
           project,
           lead,
           actor: account,
@@ -1245,7 +1255,7 @@ export function createSendLater(options: {
       if (req.user.role === 'sales') {
         throw new HttpError(403, 'Sales cannot view the outreach Outbox.');
       }
-      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const project = projectForWork(db, positiveId(req.params.projectId), req.user);
       const rawStatus =
         typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : 'SCHEDULED';
       const leadId =
@@ -1302,9 +1312,10 @@ export function createSendLater(options: {
       };
       for (const c of countRows) counts[c.status] = c.n;
 
+      const senders = new Map<number, Sender>();
       res.json({
         items: rows.map((row) => ({
-          ...outboxItem(row),
+          ...outboxItem(row, senders),
           can_restore: !!row.to_email && row.account_id === req.user.id,
         })),
         counts,
@@ -1316,7 +1327,7 @@ export function createSendLater(options: {
       if (req.user.role === 'sales') {
         throw new HttpError(403, 'Sales cannot edit scheduled emails.');
       }
-      const project = getProject(db, positiveId(req.params.projectId), req.user);
+      const project = projectForWork(db, positiveId(req.params.projectId), req.user);
       const id = positiveId(req.params.id);
       const existing = db
         .prepare('SELECT * FROM scheduled_emails WHERE id=? AND project_id=?')
@@ -1378,6 +1389,17 @@ export function createSendLater(options: {
         followups: nextFollowups,
       };
       const changedContent = snapshot(nextDoc) !== snapshot(original);
+      const { account } = senderFor(existing);
+      approvedTemplate(db, project.id, account, existing);
+      if (
+        changedContent &&
+        !input.preview_only &&
+        !input.reviewed &&
+        (needsPreview(db, project.id, lead.id, account.id, nextDoc) ||
+          (account.id !== req.user.id &&
+            needsPreview(db, project.id, lead.id, req.user.id, nextDoc)))
+      )
+        throw new HttpError(409, approvalReason);
       if (
         changedContent &&
         (existing.ai_origin ||
@@ -1392,7 +1414,7 @@ export function createSendLater(options: {
       const prepared = buildAndValidateMessage({
         project,
         lead,
-        actor: req.user,
+        actor: account,
         to: nextTo,
         recipient,
         subject: nextSubject,
@@ -1409,7 +1431,21 @@ export function createSendLater(options: {
       });
 
       const stamp = new Date(nowMs).toISOString();
-      if (!changedContent && existing.delivery_approval !== prepared.approval)
+      if (input.preview_only) {
+        res.json({
+          reviewed: prepared.approval,
+          to: nextTo,
+          subject: prepared.subject,
+          text: [prepared.previewText, prepared.built.text, senderDetails(prepared).footer]
+            .filter(Boolean)
+            .join('\n\n'),
+        });
+        return;
+      }
+      if (
+        (input.reviewed && input.reviewed !== prepared.approval) ||
+        (!changedContent && existing.delivery_approval !== prepared.approval)
+      )
         throw new HttpError(409, approvalReason);
       const edited = db
         .prepare(

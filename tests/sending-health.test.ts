@@ -1,3 +1,4 @@
+import { approvedDelivery, readyForMail } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -515,6 +516,7 @@ test('8. An SMTP-refused send counts in both the denominator and the numerator',
       f.insertDelivery(mb.id, 'SENT', nowMs - (1 + (i % 5)) * 86_400_000 - i * 1000, `s-${i}`);
 
     const lead1 = await f.addLead(f.project.id, 'Bad Addr 1', 'bad1@target.example');
+    readyForMail(f.db, f.project.id, lead1.id);
     const picked = pickMailbox(f.db, f.secrets, {
       projectId: f.project.id,
       brandId: f.brands[0].id,
@@ -525,7 +527,7 @@ test('8. An SMTP-refused send counts in both the denominator and the numerator',
     });
     await assert.rejects(
       () =>
-        f.outreach.send({
+        f.outreach.send(approvedDelivery(f.db, {
           projectId: f.project.id,
           leadId: lead1.id,
           actor: 'Manager QA',
@@ -535,7 +537,7 @@ test('8. An SMTP-refused send counts in both the denominator and the numerator',
           text: 'Hello Bad Addr 1',
           html: '<p>Hello Bad Addr 1</p>',
           nowMs,
-        }),
+        })),
       (err: unknown) => err instanceof RecipientRejected,
     );
 
@@ -548,9 +550,10 @@ test('8. An SMTP-refused send counts in both the denominator and the numerator',
 
     // A second SMTP-refused send: 49 SENT + 2 SMTP refused = 51 denominator, 2/51 = 3.9% > 2% -> auto-paused!
     const lead2 = await f.addLead(f.project.id, 'Bad Addr 2', 'bad2@target.example');
+    readyForMail(f.db, f.project.id, lead2.id);
     await assert.rejects(
       () =>
-        f.outreach.send({
+        f.outreach.send(approvedDelivery(f.db, {
           projectId: f.project.id,
           leadId: lead2.id,
           actor: 'Manager QA',
@@ -560,7 +563,7 @@ test('8. An SMTP-refused send counts in both the denominator and the numerator',
           text: 'Hello Bad Addr 2',
           html: '<p>Hello Bad Addr 2</p>',
           nowMs: nowMs + 1000,
-        }),
+        })),
       (err: unknown) => err instanceof RecipientRejected,
     );
 

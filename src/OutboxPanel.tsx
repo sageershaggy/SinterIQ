@@ -109,9 +109,20 @@ export function OutboxPanel({
   const reload = useRef(() => load(status));
   reload.current = () => load(status);
 
+  const [review, setReview] = useState<{
+    key: string;
+    reviewed: string;
+    to: string;
+    subject: string;
+    text: string;
+  }>();
+  const editKey = json([editing?.id, editSubject, editHtml]);
+  const preview = review?.key === editKey ? review : undefined;
+
   function openEdit(item: ScheduledEmailItem) {
     const offsetHours = item.recipient_zone || recipientZone(item.lead_country);
     const local = recipientLocalParts(item.scheduled_for, offsetHours);
+    setReview(undefined);
     setEditing(item);
     setEditSubject(item.subject);
     setEditHtml(item.html);
@@ -131,13 +142,24 @@ export function OutboxPanel({
     setBusy('edit-' + editing.id);
     setError('');
     try {
-      const updated = await api<ScheduledEmailItem>(`${base}/outbox/${editing.id}`, {
+      const url = `${base}/outbox/${editing.id}`;
+      const changes = {
+        revision: editing.revision,
+        ...(!editing.ai_origin && editSubject !== editing.subject && { subject: editSubject }),
+        ...(!editing.ai_origin && editHtml !== editing.html && { html: editHtml }),
+        scheduled_for: new Date(utcMs).toISOString(),
+      };
+      if (!preview) {
+        const result = await api<Omit<NonNullable<typeof review>, 'key'>>(url, {
+          method: 'PUT',
+          body: json({ ...changes, preview_only: true }),
+        });
+        setReview({ ...result, key: editKey });
+        return;
+      }
+      const updated = await api<ScheduledEmailItem>(url, {
         method: 'PUT',
-        body: json({
-          revision: editing.revision,
-          ...(editing.ai_origin ? {} : { subject: editSubject, html: editHtml }),
-          scheduled_for: new Date(utcMs).toISOString(),
-        }),
+        body: json({ ...changes, reviewed: preview.reviewed }),
       });
       setItems((list) => list.map((it) => (it.id === updated.id ? updated : it)));
       setEditing(null);
@@ -389,6 +411,10 @@ export function OutboxPanel({
                 />
               </>
             )}
+            {preview && <div style={{ whiteSpace: 'pre-wrap' }}>
+              <strong>{preview.to} - {preview.subject}</strong>
+              <p>{preview.text}</p>
+            </div>}
             <div className="form-actions">
               <button
                 type="button"
@@ -400,7 +426,7 @@ export function OutboxPanel({
               </button>
               <ActionWithTip id="sequences.outbox_edit">
                 <button type="submit" className="button primary" disabled={Boolean(busy)}>
-                  {busy ? 'Saving…' : 'Save changes'}
+                  {busy ? 'Saving…' : preview ? 'Approve and save' : 'Review changes'}
                 </button>
               </ActionWithTip>
             </div>

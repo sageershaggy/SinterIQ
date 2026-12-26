@@ -287,14 +287,11 @@ export function videoDelivery(
     id = input.video_id,
     key = 'video:' + crypto.randomUUID();
   let reservation: number | null = null;
+  let exact = false;
   const verify = (fresh: Lead, account: User) => {
     const expected = prefill(db, fresh, account, key);
-    if (
-      account.role === 'sales' &&
-      (input.to !== expected.to ||
-        input.subject !== expected.subject ||
-        input.html !== expected.html)
-    )
+    exact = input.to === expected.to && input.subject === expected.subject && input.html === expected.html;
+    if (account.role === 'sales' && !exact)
       throw new HttpError(403, 'Sales can only send the prepared video reply.');
     if (expected.video_id !== id || expected.to !== input.to.toLowerCase())
       throw new HttpError(409, 'Use the current video and company email.');
@@ -302,6 +299,7 @@ export function videoDelivery(
   verify(lead, user);
   return {
     key,
+    exact,
     verify,
     start(bodyHtml: string | null) {
       const stored = current(db, lead)!.video_url;

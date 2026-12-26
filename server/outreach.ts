@@ -890,7 +890,7 @@ export function createOutreach(
       if (mailKind === 'reply') {
         const handledAt = new Date(sendNowMs).toISOString();
         db.prepare(`UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?)
-          WHERE project_id=? AND lead_id=? AND id=? AND lower(trim(from_email))=?`)
+          WHERE project_id=? AND lead_id=? AND id<=? AND lower(trim(from_email))=?`)
           .run(handledAt, options.projectId, options.leadId, options.replyId, recipient);
       }
       audit(

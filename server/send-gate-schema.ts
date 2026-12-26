@@ -29,8 +29,14 @@ export function installSendGateSchema(db: DB) {
         db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + definition);
   }
   db.exec(`
-    CREATE TRIGGER IF NOT EXISTS clear_country_check AFTER UPDATE OF country ON leads
-      WHEN NEW.country IS NOT OLD.country
+    DROP TRIGGER IF EXISTS clear_country_check;
+    CREATE TRIGGER IF NOT EXISTS clear_market_exception AFTER UPDATE OF name,website,country ON leads
+      WHEN NEW.name IS NOT OLD.name OR NEW.website IS NOT OLD.website OR NEW.country IS NOT OLD.country
+      BEGIN
+        UPDATE leads SET market_score_exception=0 WHERE project_id=NEW.project_id AND id=NEW.id;
+      END;
+    CREATE TRIGGER IF NOT EXISTS clear_site_country_check AFTER UPDATE OF country,website ON leads
+      WHEN NEW.country IS NOT OLD.country OR NEW.website IS NOT OLD.website
       BEGIN
         UPDATE leads SET country_checked_by=NULL,country_checked_at=NULL
         WHERE project_id=NEW.project_id AND id=NEW.id;

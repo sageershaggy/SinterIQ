@@ -3,6 +3,37 @@ import type { Lead } from '../shared/types';
 import { api, json } from './api';
 import { Alert } from './ui';
 
+// Small reply editors have no separate composer preview panel.
+export function useReplyReview(base: string, message: object) {
+  const body = json(message);
+  const key = base + body;
+  type Review = {
+    reviewed: string;
+    subject: string;
+    text: string;
+    guard_problems: { severity: string; message: string }[];
+  };
+  const [result, setResult] = useState<Review & { key: string }>();
+  const current = result?.key === key ? result : undefined;
+  async function review() {
+    const preview = await api<Review>(base + '/email/preview', { method: 'POST', body });
+    const problem = preview.guard_problems.find((item) => item.severity === 'error');
+    if (problem) throw new Error(problem.message);
+    setResult({ ...preview, key });
+  }
+  return {
+    review,
+    reset: () => setResult(undefined),
+    reviewed: current?.reviewed,
+    preview: current && (
+      <div>
+        <strong>{current.subject}</strong>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{current.text}</p>
+      </div>
+    ),
+  };
+}
+
 export function ConfirmAddress({
   base,
   email,
@@ -52,7 +83,9 @@ export function CompanySendChecks({
   market: boolean;
   refresh: () => void;
 }) {
-  const [pending, setPending] = useState<{ id: number; started_at: number }[]>([]);
+  const [pending, setPending] = useState<
+    { id: number; started_at: number; recipient: string; subject: string | null }[]
+  >([]);
   const [error, setError] = useState('');
   const [round, setRound] = useState(0);
   useEffect(() => {
@@ -114,7 +147,8 @@ export function CompanySendChecks({
       {manager &&
         pending.map((item) => (
           <div key={item.id}>
-            Uncertain delivery #{item.id} on {new Date(item.started_at).toLocaleString()}
+            Uncertain delivery #{item.id} to {item.recipient || 'locked recipient'} (
+            {item.subject || 'Subject unavailable'}) on {new Date(item.started_at).toLocaleString()}
             {[true, false].map((sent) => (
               <button
                 type="button"

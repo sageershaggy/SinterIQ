@@ -124,6 +124,32 @@ export function generatedFlags(
     .get(projectId, leadId, userId, bodyHash, bodyHash) as string | undefined;
   return raw ? (JSON.parse(raw) as VoiceKitFlags) : null;
 }
+/** A hand send can approve only text the author has already seen verbatim. */
+export function needsPreview(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  userId: number,
+  doc: Message & { blocks?: unknown[] },
+) {
+  return !!(
+    [
+      doc.subject,
+      doc.preview_text,
+      doc.body,
+      decodeEntities(doc.html ?? ''),
+      JSON.stringify(doc.blocks),
+    ].some((part) => part?.includes('{{')) ||
+    db
+      .prepare(
+        `SELECT 1 FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?
+      AND (ai_unapproved=1 OR ai_approved_at IS NOT NULL)`,
+      )
+      .get(projectId, leadId, userId) ||
+    generatedFlags(db, projectId, leadId, userId, doc)
+  );
+}
+
 export function checkApproval(
   db: DB,
   projectId: number,

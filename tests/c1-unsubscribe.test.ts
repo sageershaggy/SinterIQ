@@ -1,3 +1,4 @@
+import { confirmAddress } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -211,6 +212,7 @@ async function createFixture() {
     createdAtOverride?: string,
     caller: typeof bda = bda,
   ) {
+    confirmAddress(instance.db, lead.project_id, lead.id, to);
     const res = await caller('post', `/projects/${lead.project_id}/leads/${lead.id}/email`, {
       to,
       subject: 'Quick note',

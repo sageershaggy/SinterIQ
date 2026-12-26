@@ -1,3 +1,4 @@
+import { confirmAddress, reviewedWorker } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -147,11 +148,13 @@ async function createFixture(before?: () => void) {
          VALUES (?,?,'NEW','QUALIFIED',NULL,'Manager',?,'person','')`,
       )
       .run(proj.id, lead.id, stamp);
+    confirmAddress(instance.db, proj.id, lead.id);
     return { ...lead, contact_email: email };
   }
 
   return {
     ...instance,
+    funnels: reviewedWorker(instance.db, admin, instance.funnels),
     dir,
     admin,
     bda,

@@ -1,3 +1,4 @@
+import { readyForMail } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -66,6 +67,7 @@ const smtpConfig = {
 
 /** The qualified gate (task 1.3) refuses sends before Qualified; these tests are about brands. */
 function markStageQualified(db: import('../server/database').DB, projectId: number, leadId: number) {
+  readyForMail(db, projectId, leadId);
   db.prepare(
     `INSERT INTO lead_status_events
       (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason)

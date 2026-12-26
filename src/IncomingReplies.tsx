@@ -1,3 +1,4 @@
+import { useReplyReview } from './SendGate';
 import { TipButton } from './ui/InfoTip';
 import type { VoiceKitFlags } from '../shared/brand-voice';
 import { useViewAs } from './ViewAs';
@@ -75,27 +76,32 @@ export function ReplyForm({
     }
   }
 
+  const reply = {
+    to: message.from_email,
+    subject: ('Re: ' + (message.subject || 'Your message').replace(/^re:\s*/i, '')).slice(0, 200),
+    body,
+    reply_to_message_id: message.id,
+  };
+  const review = useReplyReview(base, reply);
   async function send(event: FormEvent) {
     event.preventDefault();
     if (readOnly) return;
     setBusy(true);
     setError('');
     try {
+      if (!review.reviewed) return await review.review();
       await api(base + '/email', {
         method: 'POST',
-        body: json({
-          to: message.from_email,
-          subject: ('Re: ' + message.subject.replace(/^re:\s*/i, '')).slice(0, 200),
-          body,
-          reply_to_message_id: message.id,
-        }),
+        body: json({ ...reply, reviewed: review.reviewed }),
       });
+      review.reset();
       setSent(true);
       if (!defaultOpen) setOpened(false);
       setBody('');
       setAiNotes('');
       onSent();
     } catch (e) {
+      review.reset();
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -153,6 +159,7 @@ export function ReplyForm({
               onChange={(e) => setBody(e.target.value)}
             />
           </FormField>
+          {review.preview}
           <VoiceWarnings flags={flags} />
           {aiNotes && <p className="reply-ai-note">AI draft note: {aiNotes}</p>}
           <p className="muted">
@@ -186,13 +193,13 @@ export function ReplyForm({
               </button>
             )}
             <TipButton
-              tip="Send your response to this message."
+              tip={review.reviewed ? 'Send your response to this message.' : 'Review the final reply and signature.'}
               className="button primary"
               title={writeTip}
               disabled={readOnly || busy || drafting || body.trim().length < 20}
             >
               <Send size={15} />
-              {busy ? 'Sending…' : 'Send reply'}
+              {busy ? 'Working…' : review.reviewed ? 'Send reply' : 'Review reply'}
             </TipButton>
           </div>
         </form>

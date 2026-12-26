@@ -322,6 +322,7 @@ const escapeHtml = (value: string) =>
  * escaped: the body is author-supplied, the lead fields are not trusted at all.
  */
 export function renderEmail(options: {
+  previewText?: string;
   body: string;
   fromName: string;
   fromEmail: string;
@@ -361,6 +362,7 @@ export function renderEmail(options: {
   return (
     '<!doctype html><html><body style="margin:0;padding:0;background:#f6f7f3;">' +
     '<div style="max-width:600px;margin:0 auto;padding:28px 24px;background:#ffffff;font-family:-apple-system,Segoe UI,Arial,sans-serif;">' +
+    (options.previewText ? '<div style="display:none">' + escapeHtml(options.previewText) + '</div>' : '') +
     paragraphs +
     signature +
     (options.includeFooter === false ? '<!--outreach-footer-->' : footer) +

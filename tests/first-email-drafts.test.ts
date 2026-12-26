@@ -1,3 +1,4 @@
+import { confirmAddress } from './send-gate-fixture';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -84,6 +85,7 @@ async function fixture(t: TestContext) {
     db.prepare(
       'UPDATE leads SET latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?',
     ).run(run, id);
+    if (options.via !== 'import') confirmAddress(db, p, id);
     if (options.dna !== false) dna(id, site);
     if (options.mark !== false) db.transaction(() => markQualified(db, { projectId: p, leadId: id, user: { id: 1, name: 'Mina Manager' } }))();
     return id;

@@ -319,10 +319,33 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   );
   await admin('put', v + '/link', { url: 'https://loom.com/new' }).expect(200);
   const next = (await admin('get', v + '/prefill').expect(200)).body;
+  // This next video needs its own audit reservation.
+  await admin('post', base + '/audit/void', {}).expect(200);
+  db.prepare(`INSERT INTO lead_status_events
+    (project_id,lead_id,from_status,to_status,created_by,created_at,cause,reason)
+    VALUES (?,?,'AUDIT_SENT','REPLIED','Manager',?,'person','Second review')`).run(project, id, stamp);
+  const liveAudit = async () => (await admin('get', base + '/audit').expect(200)).body.audit;
   delivery = 'unknown';
   await admin('post', base + '/email', next).expect(502);
   assert.equal(await usage(), 1);
   await admin('post', base + '/email', next).expect(409);
+  for (const sent of [false, true]) {
+    assert.equal((await liveAudit()).status, 'RESERVED');
+    const [held] = (await admin('get', base + '/send-gate').expect(200)).body.pending;
+    assert.equal(held.recipient, email);
+    assert.equal(held.subject, next.subject);
+    assert.ok(held.started_at > 0);
+    assert.deepEqual((await bda('get', base + '/send-gate').expect(200)).body.pending, []);
+    await admin('post', base + '/send-gate', {
+      action: 'resolve', id: held.id, sent, note: 'Checked the provider log',
+    }).expect(200);
+    const resolved = (await admin('get', v)).body.video;
+    assert.equal(resolved.pending, false);
+    assert.equal(resolved.status, sent ? 'SENT' : 'READY');
+    assert.equal((await liveAudit())?.status ?? null, sent ? 'SENT' : null);
+    assert.equal(await usage(), sent ? 1 : 0);
+    if (!sent) await admin('post', base + '/email', next).expect(502);
+  }
   await admin('delete', base).expect(200);
   await admin('delete', p, { confirm_name: 'Video test' }).expect(200);
   assert.deepEqual(db.pragma('foreign_key_check'), []);

@@ -1,3 +1,4 @@
+import { readyForMail } from './send-gate-fixture';
 import { blankSignature } from '../shared/signature';
 import { saveDesign } from '../server/signature';
 import assert from 'node:assert/strict';
@@ -31,6 +32,8 @@ async function setup(t: TestContext, enabled = true) {
     .expect(200);
   f.db.exec("UPDATE leads SET brand_id=1,created_via='manual' WHERE project_id=1");
   if (enabled) await toggle(true).expect(200);
+  readyForMail(f.db, 1, 1);
+  readyForMail(f.db, 1, 2, 'two@example.org');
   const propose = async (user = 1, args = {}, text = 'Send an email to company 1') => {
     const res = await f.send(text, [[call(tool, { subject, body, ...args })]], user).expect(200);
     assert.doesNotMatch(
@@ -254,4 +257,18 @@ test('a new signature logo after confirm stops the email', async (t) => {
   f.db.prepare('UPDATE mailboxes SET signature=? WHERE id=?').run(signature, id);
   await f.sendLater.tick(Date.parse(at) + 720000);
   assert.deepEqual(f.sent, []);
+});
+
+test('a website-only address can be read and confirmed on the send card', async (t) => {
+  const f = await setup(t);
+  f.db.exec(`
+    UPDATE leads SET contact_email='',website='https://kestrel-pumps.de' WHERE project_id=1 AND id=1;
+    INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
+    VALUES(1,1,'sales@kestrel-pumps.de','https://kestrel-pumps.de/team','${at}');
+  `);
+  const card = await f.propose();
+  assert.equal(card.change.rows[0].mail.to, 'sales@kestrel-pumps.de');
+  assert.equal(card.change.request.subject, subject);
+  await f.settle(card.id, 1).expect(200);
+  assert.deepEqual(f.status(), ['SCHEDULED']);
 });

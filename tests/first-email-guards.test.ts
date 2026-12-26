@@ -1,3 +1,4 @@
+import { confirmAddress, reviewedWorker, previewMessage } from './send-gate-fixture';
 import { websiteKey } from '../server/database';
 import { test } from 'node:test';
 import { registerHooks } from 'node:module';
@@ -163,7 +164,7 @@ async function fixture(options?: {
     req,
     db: instance.db,
     app: instance.app,
-    worker: instance.funnels,
+    worker: reviewedWorker(instance.db, req, instance.funnels),
     messages,
     generateCalls,
     inbox,
@@ -196,6 +197,7 @@ async function fixture(options?: {
         decision: 'QUALIFIED',
       });
       assert.equal(marked.status, 200, marked.text);
+      confirmAddress(instance.db, project.id, added.body.id);
       return (await req('get', `${base}/leads/${added.body.id}`)).body as Lead;
     },
     async funnel(steps: FunnelStep[], extra: Record<string, unknown> = {}) {
@@ -569,6 +571,13 @@ test('linked replies obey first-email rules until the first outbound delivery', 
     const first = await f.req('post', url, { ...linked, body: 'Thanks for asking about this.' });
     assert.equal(first.status, 201, first.text);
     assert.equal(f.messages[0].plainTextOnly, true);
+    assert.equal((await f.req('post', url, linked)).status, 409, 'An incoming message can only be answered once');
+    linked.reply_to_message_id = Number(f.db.prepare(
+      `INSERT INTO incoming_messages
+        (project_id,lead_id,account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,attachment_count,notice,created_at)
+       SELECT project_id,lead_id,account_key,uid_validity,2,'<in-2@pumps.example>',references_json,from_email,from_name,to_email,subject,body,received_at,attachment_count,notice,created_at
+       FROM incoming_messages WHERE project_id=? AND lead_id=? AND id=?`,
+    ).run(f.project.id, lead.id, incomingId).lastInsertRowid);
     assert.equal((await f.req('post', url, linked)).status, 201);
     assert.equal(f.messages[1].plainTextOnly, false);
 
@@ -959,11 +968,13 @@ test('10. draftFor omits booking link when first:true, keeps it when first:false
     assert.match(f.generateCalls[0].system, /under 80 words, plain, no link/i);
 
     // After a first email is sent, GET /draft includes the booking link again
-    const sent = await f.req('post', `${f.base}/leads/${dbLead.id}/email`, {
+    const message = {
       to: dbLead.contact_email,
       subject: 'Quick note',
       html: '<p>Hi Dana, quick question about your pumps.</p>',
-    });
+    };
+    const url = `${f.base}/leads/${dbLead.id}/email`;
+    const sent = await f.req('post', url, { ...message, reviewed: (await previewMessage(f.req, url, message))[0] });
     assert.equal(sent.status, 201, sent.text);
     const secondDraft = await f.req('get', `${f.base}/leads/${dbLead.id}/email/draft`);
     assert.equal(secondDraft.status, 200, secondDraft.text);

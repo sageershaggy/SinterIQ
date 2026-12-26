@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createFixture } from './send-gate-fixture';
+import { confirmAddress, createFixture, previewMessage } from './send-gate-fixture';
+import { addressProof, approvalReason } from '../server/send-gate';
+import { recordGeneration } from '../server/draft-review';
+import { eraseWebsiteEmails } from '../server/website-emails';
 import { defaultSendLaterSlot } from '../shared/send-later';
 import { getLead, getProject } from '../server/lead-query';
 import { outreachAddresses } from '../server/outreach-address';
@@ -128,24 +131,19 @@ test('market aliases, country check reset, score defaults, Manager-only decision
   );
   await refuse(/Confirm this address/);
   const page = db.prepare(
-    "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'website',?,?,?,?)",
+    'INSERT OR REPLACE INTO lead_website_emails(project_id,lead_id,email,source_url,found_at) VALUES(?,?,?,?,?)',
   );
   // The extractor intentionally drops reserved .example addresses.
   const published = 'alex@company-pumps.de';
   db.prepare('UPDATE leads SET contact_email=? WHERE project_id=? AND id=?').run(published, p, id);
   for (const site of ['other.example', 'company.example']) {
-    page.run(p, id, 'https://' + site, 'Write to ' + published, site, new Date().toISOString());
+    page.run(p, id, published, 'https://' + site, new Date().toISOString());
     assert.equal(
       outreachAddresses(db, load()).target?.email,
       site === 'other.example' ? undefined : published,
     );
   }
   db.prepare('UPDATE leads SET contact_email=? WHERE project_id=? AND id=?').run(doc.to, p, id);
-  db.prepare('UPDATE dna_sources SET superseded_at=? WHERE project_id=? AND lead_id=?').run(
-    new Date().toISOString(),
-    p,
-    id,
-  );
   await refuse(/Confirm this address/);
   const proof = { action: 'address', email: lead.contact_email, note: 'Confirmed by phone' };
   await bda('post', gate, { ...proof, note: '  ' }).expect(400);
@@ -462,4 +460,218 @@ test('send later, contact groups, assistant and sequences check live rules and e
     assert.match(row.reason, reason);
   }
   assert.equal(fx.sent.length, 4);
+});
+
+test('review binds plain and rich content, preheader, signature and workspace footer', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db, bda } = fx;
+  const { p, mail, doc } = await company(fx, 'Review');
+  const plain = {
+    to: doc.to,
+    subject: doc.subject,
+    body: 'A short question for {{company}}.',
+    preview_text: 'For {{company}}',
+  };
+  for (const message of [
+    plain,
+    { ...doc, subject: '{{company}}' },
+    { ...doc, preview_text: '{{company}}' },
+    { ...doc, html: '<p>Hello {{company}}</p>' },
+  ]) {
+    assert.equal((await bda('post', mail, message).expect(409)).body.error, approvalReason);
+  }
+  const [reviewed] = await previewMessage(bda, mail, plain);
+  await bda('post', mail, { ...plain, reviewed, body: 'Changed message for {{company}}.' }).expect(
+    409,
+  );
+  await bda('post', mail, { ...plain, reviewed, preview_text: 'Different' }).expect(409);
+  db.prepare("UPDATE workspace_profile SET footer_note='New office address' WHERE id=1").run();
+  await bda('post', mail, { ...plain, reviewed }).expect(409);
+  db.prepare("UPDATE workspace_profile SET footer_note='' WHERE id=1").run();
+  await bda('post', mail, { ...plain, reviewed }).expect(201);
+  const rich = { ...doc, html: '<p>Could we discuss <strong>{{company}}</strong>?</p>' };
+  const [prior] = await previewMessage(bda, mail, rich);
+  db.prepare("UPDATE mailboxes SET signature='Best wishes' WHERE project_id=? AND id=?").run(
+    p,
+    fx.mailboxId,
+  );
+  await bda('post', mail, { ...rich, reviewed: prior }).expect(409);
+  await bda('post', mail, { ...rich, reviewed: (await previewMessage(bda, mail, rich))[0] }).expect(
+    201,
+  );
+  const image = db
+    .prepare(
+      `INSERT INTO email_files(project_id,kind,filename,content_type,size,sha256,data,width,height,account_id,created_by,created_at)
+    VALUES(?,'image','pump.png','image/png',3,'hash',x'010203',24,24,?,'QA','today')`,
+    )
+    .run(p, fx.bdaId).lastInsertRowid;
+  const html =
+    '<blockquote><blockquote>Original</blockquote></blockquote>' +
+    '<p><a href="https://example.org/?tags[]=x">Our plans</a> for &gt; 20 staff. &lt;3</p>' +
+    '<p>[https://example.org/page] &lt;https://example.org/next&gt;</p>' +
+    '<img src="/api/projects/' +
+    p +
+    '/email/files/' +
+    image +
+    '" alt="R&amp;D">';
+  const preview = (await bda('post', mail + '/preview', { ...doc, html }).expect(200)).body;
+  assert.deepEqual(preview.guard_problems, []);
+  const invalid = await bda('post', mail, { ...doc, html: html.replace('R&amp;D', '[missing]') });
+  assert.match(invalid.body.error, /bracket|placeholder|Fill in/);
+  await bda('post', mail, { ...doc, html, reviewed: preview.reviewed }).expect(201);
+  assert.equal(fx.sent.length, 3);
+  assert.match(fx.sent[2].html, /cid:file-/);
+});
+
+test('personalized schedules and Manager edits use the original sender review, generated copy requires review', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { admin, bda, db } = fx;
+  const { p, id, base, mail, doc } = await company(fx, 'Manager edit');
+  const slot = defaultSendLaterSlot(fx.getNow(), 'Germany');
+  const person = await admin('post', base + '/contacts', {
+    name: 'Alex Weber',
+    role: 'Director',
+    email: doc.to,
+  }).expect(201);
+  const scheduled = { ...doc, subject: 'Hello {{company}}', scheduled_for: slot.iso };
+  for (const contacts of [undefined, [{ id: person.body.contact.id, email: doc.to }]]) {
+    const res = await bda('post', mail + '/schedule', { ...scheduled, contacts }).expect(409);
+    assert.equal(res.body.error, approvalReason);
+  }
+  await admin('post', '/projects/' + p + '/mailboxes', {
+    brand_id: fx.brand1.id,
+    owner_id: fx.adminId,
+    host: '8.8.8.8',
+    port: 587,
+    secure: false,
+    username: 'manager@example.com',
+    password: 'fixture-password',
+    from_name: 'Manager Mail',
+    from_email: 'manager@example.com',
+    copy_to: 'copy@example.com',
+    signature: 'Manager signature',
+  }).expect(201);
+  const queued = await bda('post', mail + '/schedule', {
+    ...scheduled,
+    reviewed: await previewMessage(bda, mail, scheduled),
+  }).expect(201);
+  const path = '/projects/' + p + '/outbox/' + queued.body.id;
+  const edit = { subject: 'Follow up from {{sender_name}}' };
+  assert.equal((await admin('put', path, edit).expect(409)).body.error, approvalReason);
+  const { body: preview } = await admin('put', path, { ...edit, preview_only: true }).expect(200);
+  assert.equal(preview.subject, 'Follow up from Outreach Team');
+  await admin('put', path, { ...edit, reviewed: preview.reviewed }).expect(200);
+  fx.setNow(slot.scheduled_for);
+  await fx.sendLater.tick();
+  assert.equal(fx.sent[0].subject, preview.subject);
+  recordGeneration(db, p, id, fx.bdaId, 'improve', doc, {
+    removed_banned_phrases: [],
+    flagged_numbers: [],
+  });
+  assert.equal((await bda('post', mail, doc).expect(409)).body.error, approvalReason);
+});
+
+test('site moves, exception resets and partial erasure preserve only retained address proof', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db } = fx;
+  const { p, id, load, gate, doc, unconfirm } = await company(fx, 'Identity');
+  unconfirm();
+  db.prepare(
+    `INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by,source_kind)
+    VALUES(?,?,'Alex','alex','Director','management',?,'','https://new.de','Team','today','QA','website')`,
+  ).run(p, id, doc.to);
+  db.prepare(
+    "UPDATE leads SET website='https://new.de',company_email='team@new.de' WHERE project_id=? AND id=?",
+  ).run(p, id);
+  assert.equal(outreachAddresses(db, load()).target, null);
+  db.prepare(
+    "INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at) VALUES(?,?,?,'https://old.de/contact','today')",
+  ).run(p, id, doc.to);
+  assert.equal(addressProof(db, load())(doc.to), null);
+  db.prepare(
+    "INSERT INTO website_moves(project_id,lead_id,previous,website,source_url,evidence) VALUES(?,?,'https://old.de','https://new.de','https://old.de','Moved')",
+  ).run(p, id);
+  assert.equal(addressProof(db, load())(doc.to), 'website');
+  db.prepare('UPDATE website_moves SET kept=1 WHERE project_id=? AND lead_id=?').run(p, id);
+  assert.equal(addressProof(db, load())(doc.to), null);
+  for (const field of ['name', 'website', 'country']) {
+    await fx
+      .admin('post', gate, { action: 'exception', enabled: true, note: 'Sponsor' })
+      .expect(200);
+    await fx
+      .bda('post', gate, { action: 'country', country: 'Germany', checked: true })
+      .expect(200);
+    db.prepare('UPDATE leads SET ' + field + '=? WHERE project_id=? AND id=?').run(
+      'Changed',
+      p,
+      id,
+    );
+    assert.equal(Boolean(load().market_score_exception), false);
+    assert.equal(Boolean(load().country_checked_at), field === 'name');
+  }
+  for (const address of ['team@new.de', 'gone@new.de']) {
+    confirmAddress(db, p, id, address);
+    db.prepare(
+      `INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at,resolved_at,resolution_note)
+      VALUES(hex(randomblob(8)),?,?,?,'SENT',1,'today','Receipt')`,
+    ).run(p, id, address);
+  }
+  eraseWebsiteEmails(db, p, id, [{ id: 42, name: 'Gone', email: 'gone@new.de' }]);
+  const proof = addressProof(db, load());
+  assert.equal(proof('team@new.de'), 'person');
+  assert.equal(proof('gone@new.de'), null);
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT recipient FROM email_deliveries WHERE project_id=? AND lead_id=? AND resolution_note IS NOT NULL',
+      )
+      .pluck()
+      .all(p, id),
+    ['team@new.de'],
+  );
+});
+
+test('Outbox list caches sender access and checks files without reading contents or project counts', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db, bda, admin } = fx;
+  const p = fx.proj.id;
+  const slot = defaultSendLaterSlot(fx.getNow(), 'Germany');
+  const file = db
+    .prepare(
+      `INSERT INTO email_files(project_id,kind,filename,content_type,size,sha256,data,width,height,account_id,created_by,created_at)
+    VALUES(?,'image','pump.png','image/png',3,'hash',x'010203',24,24,?,'QA','today')`,
+    )
+    .run(p, fx.bdaId).lastInsertRowid;
+  for (const name of ['Outbox One', 'Outbox Two']) {
+    const { mail, doc } = await company(fx, name);
+    await bda('post', mail, doc).expect(201);
+    const followup = {
+      ...doc,
+      html: '<p>Details</p><img src="/api/projects/' + p + '/email/files/' + file + '" alt="Pump">',
+    };
+    await bda('post', mail + '/schedule', {
+      ...followup,
+      reviewed: await previewMessage(bda, mail, followup),
+      scheduled_for: slot.iso,
+    }).expect(201);
+  }
+  const trace = t.mock.method(db, 'prepare');
+  const list = await admin('get', '/projects/' + p + '/outbox').expect(200);
+  const sql = trace.mock.calls.map((call) => String(call.arguments[0]));
+  trace.mock.restore();
+  assert.equal(list.body.items.length, 2);
+  for (const item of list.body.items) assert.ok(!item.blocked_reason, item.blocked_reason);
+  assert.equal(
+    sql.filter((query) => query.includes('SELECT id,username,name,role FROM accounts')).length,
+    1,
+  );
+  assert.doesNotMatch(sql.join('\n'), /preserved_lead_count|html_gz|FROM dna_sources/i);
+  const files = sql.filter((query) => query.includes('FROM email_files'));
+  assert.ok(files.length);
+  for (const query of files)
+    assert.doesNotMatch(query.replace("x'' AS data", ''), /\bdata\b|SELECT \*/i);
 });

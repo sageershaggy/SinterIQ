@@ -1,3 +1,4 @@
+import { approveSteps, confirmAddress, reviewedWorker, previewMessage } from './send-gate-fixture';
 import { nextContactSlot, nextWorkingSlot, recipientZone } from '../shared/send-later';
 import { rankedContacts, seniority } from '../shared/contact-rank';
 import type { LeadContact } from '../shared/research';
@@ -189,7 +190,7 @@ async function fixture() {
       return instance.sendLater;
     },
     get worker() {
-      return instance.funnels;
+      return reviewedWorker(instance.db, req, instance.funnels);
     },
     get sendLater() {
       return instance.sendLater;
@@ -208,6 +209,7 @@ async function fixture() {
         ...extra,
       });
       assert.equal(added.status, 201, added.text);
+      confirmAddress(instance.db, added.body.project_id, added.body.id);
       if (target === base) {
         const qualified = await req('post', `${target}/leads/${added.body.id}/qualify`, {});
         assert.equal(qualified.status, 200, qualified.text);
@@ -221,6 +223,7 @@ async function fixture() {
     },
     /** A person as research stores one: quoted from the company's own site. */
     contact(lead: Lead, name: string, role: string, email = '') {
+      confirmAddress(instance.db, lead.project_id, lead.id, email);
       return Number(
         instance.db
           .prepare(
@@ -340,10 +343,14 @@ for (const later of [false, true]) {
     await f.activate(funnel);
     const url = `${f.base}/leads/${lead.id}`;
     const due = defaultSendLaterSlot(Date.now(), 'Germany').scheduled_for;
-    await f.req('post', url + (later ? '/email/schedule' : '/email'), {
+    const message = {
       to: lead.contact_email, contact_id: contact, funnel_id: funnel.id,
       subject: 'Hello {{contact_first_name}}', body: 'Could we speak about your pumps?',
       ...(later ? { scheduled_for: due } : {}),
+    };
+    const hashes = await previewMessage(f.req, url + '/email', message);
+    await f.req('post', url + (later ? '/email/schedule' : '/email'), { ...message,
+      reviewed: later ? hashes : hashes[0],
     }).expect(201);
     if (later) await f.sendLater.tick(due);
     assert.equal(f.messages[0].subject, 'Hello Nadia');
@@ -598,6 +605,7 @@ test('erasing a contact stops their sequence, and delivery never falls back to t
     // The person disappears without their sequence being stopped (the backstop): delivery
     // checks the contact row itself, stops, and mails nobody in their place.
     assert.equal((await f.add(funnel, lead, cy)).status, 201);
+    await approveSteps(f.db, f.req);
     f.db.prepare('DELETE FROM lead_contacts WHERE id=?').run(cy);
     await f.worker.tick(Date.now() + 2 * 60_000);
     assert.equal(f.row(lead.id, cy).status, 'STOPPED');
@@ -954,13 +962,16 @@ test('a scheduled composer batch reserves sequence places and hands off individu
     });
     assert.equal(preview.body.to, contacts[0].email);
     assert.match(preview.body.body, /Hello Amy/);
-    const scheduled = await f.req('post', f.base + '/leads/' + lead.id + '/email/schedule', {
+    const message = {
       contacts,
       to: contacts[0].email,
       subject: 'For {{contact_name}}',
       body: 'Hello {{contact_name}}, may we send some information?',
       funnel_id: funnel.id,
       scheduled_for: 'next',
+    };
+    const scheduled = await f.req('post', f.base + '/leads/' + lead.id + '/email/schedule', { ...message,
+      reviewed: await previewMessage(f.req, f.base + '/leads/' + lead.id + '/email', message),
     });
     assert.equal(scheduled.status, 201, scheduled.text);
     const fourth = f.contact(lead, 'Dan', 'Manager', 'dan@pumps.example');

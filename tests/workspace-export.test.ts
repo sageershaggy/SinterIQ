@@ -1,3 +1,4 @@
+import { approvedDelivery, readyForMail } from './send-gate-fixture';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -350,8 +351,9 @@ test('two installations isolate suppression and validate uploads atomically', as
       },
       'https://app.example',
     );
+    readyForMail(db, projectId, leadId);
     const send = () =>
-      transport.send({
+      transport.send(approvedDelivery(db, {
         projectId,
         leadId,
         to: address,
@@ -375,7 +377,7 @@ test('two installations isolate suppression and validate uploads atomically', as
           reply_to: '',
           signature: '',
         },
-      });
+      }));
     if (item === a) await assert.rejects(send, /opted out/);
     else await send();
     assert.equal(sent, item === a ? 0 : 1);

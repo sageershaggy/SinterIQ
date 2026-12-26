@@ -15,7 +15,7 @@ import { currentOrigin } from './field-history';
 import { mailDomains, type MailDomainCheck } from './mail-domain';
 import { assertCanContact, recipientKey } from './outreach';
 import { HttpError } from './validation';
-import { mailableWebsiteEmails } from './website-emails';
+import { currentWebsiteEmails, mailableWebsiteEmails } from './website-emails';
 
 const key = (email: string) => email.trim().toLowerCase();
 
@@ -98,8 +98,9 @@ export function outreachAddresses(
     source_kind: ContactSourceKind;
     field_sources_json: string;
   }>;
-  const proof = addressProof(db, lead);
-  const site = mailableWebsiteEmails(db, lead);
+  const rowsOnSite = currentWebsiteEmails(db, lead);
+  const proof = addressProof(db, lead, rowsOnSite);
+  const site = mailableWebsiteEmails(db, lead, rowsOnSite);
   const onSite = new Set(site.map(({ email }) => key(email)));
   const build = (person: {
     email: string;

@@ -1,3 +1,5 @@
+import { deliveryApproval } from '../server/send-gate';
+import { readyForMail } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -139,6 +141,7 @@ async function fixture(origin = 'https://imt.example.com') {
       db.prepare(
         "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'QA',?,'person','')",
       ).run(created.id, lead.body.id, new Date(time.now).toISOString());
+      readyForMail(db, created.id, lead.body.id);
       return { id: lead.body.id as number, email };
     },
     send(lead: { id: number; email: string }, html = twoLinks) {
@@ -267,7 +270,7 @@ test('a one-off email counts opens and clicks, while IMT keeps showing the origi
     );
     const after = (await f.req('get', `${f.base}/leads/${lead.id}`)).body;
     assert.equal(after.stage, 'CONTACTED');
-    assert.equal(after.score, null);
+    assert.equal(after.score, 85);
   } finally {
     f.dispose();
   }
@@ -536,27 +539,30 @@ const sequenceMail = (
   to: { id: number; email: string },
   enrollmentId: number,
   enabled: boolean,
-) => ({
-  projectId: f.project.id,
-  leadId: to.id,
-  actor: 'QA',
-  config: {
-    project_id: f.project.id,
-    mailbox_id: mailbox,
-    configured: true,
-    from_email: 'team@example.com',
-    from_name: 'Example Team',
-    reply_to: '',
-    copy_to: '',
-    signature: '',
-  } as unknown as Parameters<Send>[0],
-  to: to.email,
-  subject: 'Hello',
-  text: 'Hello',
-  html: '<html><body>' + oneLink + '</body></html>',
-  deliveryKey: `funnel:${enrollmentId}:0`,
-  sequenceOpens: { enabled, enrollmentId, step: 0 },
-});
+) => {
+  const message = {
+    projectId: f.project.id,
+    leadId: to.id,
+    actor: 'QA',
+    config: {
+      project_id: f.project.id,
+      mailbox_id: mailbox,
+      configured: true,
+      from_email: 'team@example.com',
+      from_name: 'Example Team',
+      reply_to: '',
+      copy_to: '',
+      signature: '',
+    } as unknown as Parameters<Send>[0],
+    to: to.email,
+    subject: 'Hello',
+    text: 'Hello',
+    html: '<html><body>' + oneLink + '</body></html>',
+    deliveryKey: `funnel:${enrollmentId}:0`,
+    sequenceOpens: { enabled, enrollmentId, step: 0 },
+  };
+  return { ...message, approval: deliveryApproval(f.db, message, message.config) };
+};
 
 test('one status per email: the best signal wins and lands on the email it answers', async () => {
   const f = await fixture();

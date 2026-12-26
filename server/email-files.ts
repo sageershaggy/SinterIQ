@@ -148,6 +148,7 @@ export function loadFiles(
   projectId: number,
   attachmentIds: number[],
   inlineIds: number[] = [],
+  metadataOnly = false,
 ) {
   const all = [...new Set([...attachmentIds, ...inlineIds])];
   if (attachmentIds.length > fileLimits.perMessageCount)
@@ -158,7 +159,7 @@ export function loadFiles(
   const rows = all.length
     ? (db
         .prepare(
-          `SELECT ${publicColumns},data FROM email_files WHERE project_id=? AND id IN (${all.map(() => '?').join(',')})`,
+          `SELECT ${publicColumns},${metadataOnly ? "x'' AS data" : 'data'} FROM email_files WHERE project_id=? AND id IN (${all.map(() => '?').join(',')})`,
         )
         .all(projectId, ...all) as FileRow[])
     : [];
@@ -185,13 +186,13 @@ export function loadFiles(
 }
 
 /** Reads a project's stored images for rendering. An id from another project is not found. */
-export function imageLoader(db: DB, projectId: number) {
+export function imageLoader(db: DB, projectId: number, metadataOnly = false) {
   return (ids: number[]) => {
     const unique = [...new Set(ids)].slice(0, 50);
     const rows = unique.length
       ? (db
           .prepare(
-            `SELECT id,filename,content_type,data,width FROM email_files
+            `SELECT id,filename,content_type,${metadataOnly ? "x'' AS data" : 'data'},width FROM email_files
             WHERE project_id=? AND content_type LIKE 'image/%' AND id IN (${unique.map(() => '?').join(',')})`,
           )
           .all(projectId, ...unique) as Array<{

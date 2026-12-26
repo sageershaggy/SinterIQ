@@ -1,3 +1,4 @@
+import { confirmAddress, approveSteps } from './send-gate-fixture';
 import { confirmedBatch } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -199,6 +200,7 @@ async function createFixture(options?: {
     });
     assert.equal(created.status, 201, created.text);
     const leadId = created.body.id as number;
+    confirmAddress(instance.db, projectId, leadId);
     const qual = await admin('post', `/projects/${projectId}/leads/${leadId}/qualify`, {});
     assert.equal(qual.status, 200, qual.text);
     const decided = await admin('post', `/projects/${projectId}/leads/decision`, {
@@ -589,6 +591,7 @@ test('7. Background workers (funnel tick, IMAP polling, qualification jobs, camp
       lead_ids: [lead.id],
     });
     assert.equal(enrolled.status, 201, enrolled.text);
+    await approveSteps(f.db, f.admin);
 
     // Archive the project before the tick runs.
     assert.equal((await f.admin('post', `/projects/${project.id}/archive`, {})).status, 200);

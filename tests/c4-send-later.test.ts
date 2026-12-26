@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { defaultSendLaterSlot, validateSendLaterTime } from '../shared/send-later';
-import { createFixture } from './send-gate-fixture';
+import { createFixture, previewMessage } from './send-gate-fixture';
 test('defaultSendLaterSlot picks next working day 09:00 in recipient timezone and skips weekends', () => {
   // Friday 2026-12-18 11:00 UTC; Germany is UTC+1 -> next working day is Monday 2026-12-21 09:00 UTC+1 = 08:00 UTC.
   const friUtc = Date.parse('2026-12-18T11:00:00.000Z');
@@ -89,11 +89,13 @@ test('send later: schedule, edit, reschedule, cancel, send on tick, AI draft app
     );
     assert.equal(badTime.status, 400, badTime.text);
 
+    const previewPath = `/projects/${fx.proj.id}/leads/${lead.id}/email`;
     // Schedule succeeds once approved!
     const scheduled = await fx.bda(
       'post',
       `/projects/${fx.proj.id}/leads/${lead.id}/email/schedule`,
       {
+        reviewed: await previewMessage(fx.bda, previewPath, draftCheck.body.saved.document),
         to: lead.contact_email,
         subject: 'Quick note for {{company}}',
         html: '<p>Hello {{contact_first_name|there}}, quick question for {{company}}.</p>',
@@ -158,7 +160,10 @@ test('send later: schedule, edit, reschedule, cancel, send on tick, AI draft app
     const slot2 = defaultSendLaterSlot(fx.getNow(), 'Germany');
     const s2 = await fx.bda('post', `/projects/${fx.proj.id}/leads/${lead2.id}/email/schedule`, {
       to: lead2.contact_email,
-      subject: 'Question for {{company}}',
+      reviewed: await previewMessage(fx.bda, `/projects/${fx.proj.id}/leads/${lead2.id}/email`, {
+          to: lead2.contact_email, subject: 'Question for {{company}}', html: '<p>Hello {{company}}, short question.</p>',
+        }),
+        subject: 'Question for {{company}}',
       html: '<p>Hello {{company}}, short question.</p>',
       scheduled_for: slot2.iso,
     });
@@ -268,7 +273,10 @@ test('send later re-checks every gate at send time and turns blocked sends into 
         `/projects/${fx.proj.id}/leads/${lead.id}/email/schedule`,
         {
           to: lead.contact_email,
-          subject: 'Check gates for {{company}}',
+          reviewed: await previewMessage(fx.bda, `/projects/${fx.proj.id}/leads/${lead.id}/email`, {
+          to: lead.contact_email, subject: 'Check gates for {{company}}', html: '<p>Hello {{company}}, brief question.</p>',
+        }),
+        subject: 'Check gates for {{company}}',
           html: '<p>Hello {{company}}, brief question.</p>',
           scheduled_for: slot.iso,
           clear_draft: true,
@@ -357,14 +365,21 @@ test('review: changed contact merge values require fresh AI approval through tra
   await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
   await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
   await approve(fx, email, 1, 200);
-  const schedule = () =>
-    fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due, clear_draft: true });
+  const schedule = async (status: number) =>
+    fx
+      .bda('post', email + '/schedule', {
+        ...doc,
+        reviewed: await previewMessage(fx.bda, email, doc),
+        scheduled_for: due,
+        clear_draft: true,
+      })
+      .expect(status);
   fx.db.prepare("UPDATE lead_contacts SET role='Manager' WHERE project_id=? AND lead_id=? AND id=?")
     .run(fx.proj.id, lead.id, doc.contact_id);
-  await schedule().expect(409);
+  await schedule(409);
   assert.equal((await fx.bda('get', email + '/draft')).body.ai_unapproved, true);
   await approve(fx, email, 1, 200);
-  await schedule().expect(201);
+  await schedule(201);
   fx.db.prepare("UPDATE lead_contacts SET name='Anna' WHERE project_id=? AND lead_id=? AND id=?")
     .run(fx.proj.id, lead.id, doc.contact_id);
   await fx.sendLater.tick(due);
@@ -372,7 +387,7 @@ test('review: changed contact merge values require fresh AI approval through tra
   const draft = (await fx.bda('get', email + '/draft').expect(200)).body.saved;
   assert.equal(draft.ai_unapproved, true);
   await approve(fx, email, draft.revision, 200);
-  await schedule().expect(201);
+  await schedule(201);
   fx.hooks.before = async () => {
     fx.db.prepare("UPDATE lead_contacts SET role='Buyer' WHERE project_id=? AND lead_id=? AND id=?")
       .run(fx.proj.id, lead.id, doc.contact_id);
@@ -402,7 +417,7 @@ test('review: single and bulk contact erasure scrub drafts and schedules after a
   for (const bulk of [false, true]) {
     const { email, doc, lead, path } = await pickedRecipient(fx, 'Erase ' + bulk, bulk + '@erase.example');
     await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
-    await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due }).expect(201);
+    await fx.bda('post', email + '/schedule', { ...doc, reviewed: await previewMessage(fx.bda, email, doc), scheduled_for: due }).expect(201);
     fx.db.prepare('UPDATE lead_contacts SET email=? WHERE project_id=? AND lead_id=? AND id=?')
       .run(bulk ? '' : 'new@erase.example', fx.proj.id, lead.id, doc.contact_id);
     await fx.admin('delete', path + '/contacts' + (bulk ? '' : '/' + doc.contact_id)).expect(200);
@@ -452,16 +467,16 @@ test('picked contact fills preview and immediate send, including a restored draf
   assert.match(typed.body.text, /Hello Nadia/);
   const message = composerMessage(restored, [], false);
   assert.equal(message.contact_id, doc.contact_id);
-  await fx.bda('post', email, message).expect(201);
+  await fx.bda('post', email, { ...message, reviewed: preview.body.reviewed }).expect(201);
   assert.equal(fx.sent[0].subject, 'Question for Nadia Haddad');
   assert.match(fx.sent[0].text, /Hello Nadia, are you the Director/);
   const unknown = { ...doc, contact_id: undefined, to: 'new@picker.example' };
   const fallback = await fx.bda('post', email + '/preview', unknown).expect(200);
   assert.match(fallback.body.text, /Hello there, are you the right person/);
   assert.doesNotMatch(fallback.body.html, /Alex|Nadia/);
-  await fx.bda('post',email,unknown).expect(409);
+  await fx.bda('post',email,{ ...unknown, reviewed: fallback.body.reviewed }).expect(409);
   await fx.bda('post',email.replace(/\/email$/, '/send-gate'),{action:'address',email:unknown.to,note:'Confirmed by phone.'}).expect(200);
-  await fx.bda('post', email, unknown).expect(201);
+  await fx.bda('post', email, { ...unknown, reviewed: fallback.body.reviewed }).expect(201);
   assert.equal(fx.sent[1].subject, 'Question for the team');
   assert.match(fx.sent[1].text, /Hello there/);
   const missing = await fx
@@ -509,7 +524,7 @@ test('Outbox keeps the picked person across edits and rechecks their address on 
       .prepare(`UPDATE leads SET contact_email=? WHERE project_id=? AND id=?`)
       .run(doc.to, fx.proj.id, lead.id);
     const scheduled = await fx
-      .bda('post', email + '/schedule', { ...doc, scheduled_for: due })
+      .bda('post', email + '/schedule', { ...doc, reviewed: await previewMessage(fx.bda, email, doc), scheduled_for: due })
       .expect(201);
     const id = scheduled.body.id;
     await fx.bda('put', `/projects/${fx.proj.id}/outbox/${id}`, { to: doc.to }).expect(200);
@@ -659,7 +674,7 @@ test('4 · forged flags and changed AI snapshots cannot schedule', async (t) => 
   const generated = await fx.bda('post', email + '/draft-ai', { angle: 'intro' });
   assert.equal(generated.status, 200, generated.text);
   const message = { ...doc, subject: generated.body.subject, html: generated.body.html };
-  const payload = { ...message, scheduled_for: due, ai_approved: true, ai_origin: true };
+  const payload = { ...message, reviewed: await previewMessage(fx.bda, email, message), scheduled_for: due, ai_approved: true, ai_origin: true };
   await fx.bda('post', email + '/schedule', payload).expect(409);
   await fx.bda('put', email + '/draft', { revision: 0, ...message }).expect(200);
   await approve(fx, email, 2, 409);
@@ -1032,6 +1047,7 @@ test('contact batches are atomic, personal, staggered and recheck each address',
   await fx.bda('post', base, { ...data, contacts: contacts.slice(0, 2) }).expect(409);
   const batch = {
     ...data,
+    reviewed: await previewMessage(fx.bda, email, data),
     clear_draft: true,
     draft_revision: saved.body.revision,
     request_id: randomUUID(),
@@ -1096,16 +1112,22 @@ test('group approval covers later recipients and batch review leaves the group i
   }).expect(200);
   assert.equal(review.body.drafts[0].status, 'skipped');
   assert.deepEqual((await fx.bda('get', email + '/draft')).body.saved.document.contacts, contacts);
-  const schedule = () => fx.bda('post', email + '/schedule', {
-    ...draft, scheduled_for: 'next', clear_draft: true,
-  });
+  const schedule = async (status: number) =>
+    fx
+      .bda('post', email + '/schedule', {
+        ...draft,
+        reviewed: await previewMessage(fx.bda, email, draft),
+        scheduled_for: 'next',
+        clear_draft: true,
+      })
+      .expect(status);
   await approve(fx, email, 1, 200);
   fx.db.prepare("UPDATE lead_contacts SET role='Owner' WHERE project_id=? AND lead_id=? AND id=?")
     .run(fx.proj.id, lead.id, second.id);
-  await schedule().expect(409);
+  await schedule(409);
   assert.equal((await fx.bda('get', email + '/draft')).body.ai_unapproved, true);
   await approve(fx, email, 1, 200);
-  const first = (await schedule().expect(201)).body.scheduled_for;
+  const first = (await schedule(201)).body.scheduled_for;
   await fx.sendLater.tick(first);
   assert.equal(fx.sent[0].to, doc.to);
   fx.db.prepare("UPDATE lead_contacts SET name='Another person' WHERE project_id=? AND lead_id=? AND id=?")
@@ -1122,11 +1144,12 @@ test('individual sends to different saved people respect the same company gap', 
   t.after(fx.dispose);
   const { email, doc, lead } = await pickedRecipient(fx, 'Gap Works', 'nadia@gap.example');
   const primary = { ...doc, contact_id: undefined, to: lead.contact_email };
-  await fx.bda('post', email, doc).expect(201);
-  const early = await fx.bda('post', email, primary).expect(409);
+  await fx.bda('post', email, { ...doc, reviewed: (await previewMessage(fx.bda, email, doc))[0] }).expect(201);
+  const reviewed = (await previewMessage(fx.bda, email, primary))[0];
+  const early = await fx.bda('post', email, { ...primary, reviewed }).expect(409);
   assert.match(early.body.error, /two working hours/);
   fx.setNow(fx.getNow() + 7200000);
-  await fx.bda('post', email, primary).expect(201);
+  await fx.bda('post', email, { ...primary, reviewed }).expect(201);
   assert.deepEqual(fx.sent.map((mail) => mail.to), [doc.to, lead.contact_email]);
 });
 
@@ -1212,7 +1235,7 @@ test('signature designer restricts editing and embeds validated logos only in fo
   const preview = await fx.bda('post', mail + '/preview', msg);
   assert.match(preview.body.html, /data:image\/png/);
   assert.doesNotMatch(preview.body.html, /<script>/);
-  const second = await fx.bda('post', mail, msg);
+  const second = await fx.bda('post', mail, { ...msg, reviewed: preview.body.reviewed });
   assert.equal(second.status, 201, second.text);
   const m = fx.sent[1];
   assert.match(m.text, /https:\/\/pumps.example\/meet/);
@@ -1236,7 +1259,7 @@ test('review: erasing one person keeps mail addressed to a colleague at the same
   const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
   const { email, doc, lead, path } = await pickedRecipient(fx, 'Shared Works', 'sales@shared.example');
   await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
-  await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due }).expect(201);
+  await fx.bda('post', email + '/schedule', { ...doc, reviewed: await previewMessage(fx.bda, email, doc), scheduled_for: due }).expect(201);
   const other = Number(
     fx.db
       .prepare(
@@ -1296,7 +1319,7 @@ test('review: erasing a contact also removes mail that names a contact record th
   const due = defaultSendLaterSlot(fx.getNow(), 'Germany').scheduled_for;
   const { email, doc, lead, path } = await pickedRecipient(fx, 'Merged Works', 'nadia@merged.example');
   await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
-  await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due }).expect(201);
+  await fx.bda('post', email + '/schedule', { ...doc, reviewed: await previewMessage(fx.bda, email, doc), scheduled_for: due }).expect(201);
   // As an earlier company merge left it: the person survives under another record.
   const survivor = doc.contact_id + 1000;
   fx.db.prepare('UPDATE lead_contacts SET id=? WHERE project_id=? AND lead_id=? AND id=?')
@@ -1381,7 +1404,7 @@ test('release: an outreach hold stops an email to several people and one confirm
   const held = () => fx.db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(fx.proj.id, lead.id) as never;
   const user = fx.db.prepare("SELECT id,username,name,role FROM accounts WHERE role='admin' LIMIT 1").get() as never;
   hold.run('NEEDS_REVIEW', fx.proj.id, lead.id);
-  await fx.bda('post', email + '/schedule', several).expect(409);
+  await fx.bda('post', email + '/schedule', { ...several, reviewed: await previewMessage(fx.bda, email, several) }).expect(409);
   assert.throws(
     () => fx.sendLater.previewEmail(project, held(), user, { subject: 'Hello', body: 'Could we speak?' }),
     { status: 409 },
@@ -1392,7 +1415,7 @@ test('release: an outreach hold stops an email to several people and one confirm
   );
   assert.equal(rows(), 0);
   hold.run(null, fx.proj.id, lead.id);
-  await fx.bda('post', email + '/schedule', several).expect(201);
+  await fx.bda('post', email + '/schedule', { ...several, reviewed: await previewMessage(fx.bda, email, several) }).expect(201);
   assert.equal(rows(), 1);
 });
 
@@ -1417,7 +1440,7 @@ test('review: approved AI mail stops when the qualification reasons it quotes ch
   await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
   await fx.bda('put', email + '/draft', { revision: 0, ...doc }).expect(200);
   await approve(fx, email, 1, 200);
-  await fx.bda('post', email + '/schedule', { ...doc, scheduled_for: due, clear_draft: true }).expect(201);
+  await fx.bda('post', email + '/schedule', { ...doc, reviewed: await previewMessage(fx.bda, email, doc), scheduled_for: due, clear_draft: true }).expect(201);
   reasons('You closed your main plant.');
   await fx.sendLater.tick(due);
   assert.equal(fx.sent.length, 0);

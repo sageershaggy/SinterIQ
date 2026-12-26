@@ -1,3 +1,4 @@
+import { previewMessage, readyForMail } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -239,10 +240,12 @@ test('export coverage and project deletion cover every new C4 table and column c
         })
       ).body;
       await call('post', `/projects/${p.id}/campaigns/${camp.id}/members`, { lead_ids: [lead.id] });
-      const sched = await call('post', `/projects/${p.id}/leads/${lead.id}/email/schedule`, {
-        to: lead.contact_email,
-        subject: 'Hi {{company}}',
-        html: '<p>Hello {{company}}, quick note.</p>',
+      readyForMail(instance.db, p.id, lead.id, email);
+      const path = `/projects/${p.id}/leads/${lead.id}/email`;
+      const doc = { to: lead.contact_email, subject: 'Hi {{company}}', html: '<p>Hello {{company}}, quick note.</p>' };
+      const sched = await call('post', path + '/schedule', {
+        ...doc,
+        reviewed: await previewMessage(call, path, doc),
         scheduled_for: '2027-01-11T09:00:00.000Z',
       });
       assert.equal(sched.status, 201, sched.text);

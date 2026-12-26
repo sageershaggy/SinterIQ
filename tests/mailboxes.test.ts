@@ -1,3 +1,4 @@
+import { readyForMail, approveSteps } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -168,6 +169,7 @@ async function createFixture(options?: {
     assert.equal(res.status, 201, res.text);
     const lead = res.body as Lead;
     if (qualified) qualifyLeadDirect(instance.db, projectId, lead.id);
+    if (qualified) readyForMail(instance.db, projectId, lead.id);
     return lead;
   }
 
@@ -916,6 +918,7 @@ test('8. mailbox with imap_enabled=1 and imap_last_error is not picked, and funn
       200,
     );
 
+    await approveSteps(f.db, f.admin);
     // Trigger IMAP failure on the only mailbox
     const syncFail = await f.admin('post', `/projects/${f.project.id}/mailboxes/${mb.id}/sync`);
     assert.equal(syncFail.status, 502, syncFail.text);

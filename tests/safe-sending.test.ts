@@ -1,3 +1,4 @@
+import { confirmAddress, previewMessage } from './send-gate-fixture';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -210,6 +211,7 @@ async function createFixture(options?: {
         ...extra,
       });
       assert.equal(added.status, 201, added.text);
+      confirmAddress(instance.db, project.id, added.body.id);
       const q = await admin('post', `${base}/leads/${added.body.id}/qualify`, {});
       assert.equal(q.status, 200, q.text);
       const dec = await admin('post', `${base}/leads/decision`, {
@@ -314,28 +316,37 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
     const emailUrl = `${fx.base}/leads/${lead.id}/email`;
 
     // 1. One-off: unfilled text in preview_text (including unresolved merge field or fallback with brackets)
-    const badPreviewUnresolved = await fx.admin('post', emailUrl, {
+    const badPreviewUnresolvedDoc = {
       to: lead.contact_email,
       subject: 'Short valve note',
       preview_text: 'For {{contact_role}} at {{company}}',
       html: '<p>Hi Clara, quick question about your industrial valve range.</p>',
+    };
+    const badPreviewUnresolved = await fx.admin('post', emailUrl, {
+      ...badPreviewUnresolvedDoc, reviewed: ( await previewMessage(fx.admin, emailUrl, badPreviewUnresolvedDoc) )[0],
     });
     assert.equal(badPreviewUnresolved.status, 400, badPreviewUnresolved.text);
 
-    const badPreviewMergedChoice = await fx.admin('post', emailUrl, {
+    const badPreviewMergedChoiceDoc = {
       to: lead.contact_email,
       subject: 'Short valve note',
       preview_text:
         'Helping with {{contact_role|[customer support / lead qualification / internal ops]}}',
       html: '<p>Hi Clara, quick question about your industrial valve range.</p>',
+    };
+    const badPreviewMergedChoice = await fx.admin('post', emailUrl, {
+      ...badPreviewMergedChoiceDoc, reviewed: ( await previewMessage(fx.admin, emailUrl, badPreviewMergedChoiceDoc) )[0],
     });
     assert.equal(badPreviewMergedChoice.status, 400, badPreviewMergedChoice.text);
 
     // Half-deleted merge field in subject or body on one-off
-    const badHalfBrace = await fx.admin('post', emailUrl, {
+    const badHalfBraceDoc = {
       to: lead.contact_email,
       subject: 'Hi {{contact_name}, quick note',
       html: '<p>Quick question about your industrial valve range.</p>',
+    };
+    const badHalfBrace = await fx.admin('post', emailUrl, {
+      ...badHalfBraceDoc, reviewed: ( await previewMessage(fx.admin, emailUrl, badHalfBraceDoc) )[0],
     });
     assert.equal(badHalfBrace.status, 400, badHalfBrace.text);
     assert.equal(fx.sent.length, 0);
@@ -354,7 +365,9 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
     });
     assert.equal(c2.status, 201, c2.text);
 
-    const multiBadForSecond = await fx.admin('post', `${emailUrl}/schedule`, {
+    confirmAddress(fx.db, fx.project.id, lead.id, 'clara@kestrelvalves1.example');
+    confirmAddress(fx.db, fx.project.id, lead.id, 'lukas@kestrelvalves1.example');
+    const multiBadForSecondDoc = {
       to: 'clara@kestrelvalves1.example',
       contacts: [
         { id: c1.body.contact.id, email: 'clara@kestrelvalves1.example' },
@@ -365,6 +378,9 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
       preview_text:
         'Note for {{contact_role|[customer support / lead qualification / internal ops]}}',
       html: '<p>Hello {{contact_first_name|there}}, quick question about {{company}}.</p>',
+    };
+    const multiBadForSecond = await fx.admin('post', `${emailUrl}/schedule`, {
+      ...multiBadForSecondDoc, reviewed: await previewMessage(fx.admin, emailUrl, multiBadForSecondDoc),
     });
     assert.equal(multiBadForSecond.status, 400, multiBadForSecond.text);
     assert.equal(
@@ -383,13 +399,16 @@ test('Point 1b: subject, preview text and body are checked AFTER merging on one-
     });
     assert.equal(schedBadBody.status, 400, schedBadBody.text);
 
-    const schedOk = await fx.admin('post', `${emailUrl}/schedule`, {
+    const schedOkDoc = {
       to: 'clara@kestrelvalves1.example',
       contact_id: c1.body.contact.id,
       scheduled_for: schedTime,
       subject: 'Short valve note',
       preview_text: 'Quick summary',
       html: '<p>Hello {{contact_first_name|there}}, quick question about {{company}}.</p>',
+    };
+    const schedOk = await fx.admin('post', `${emailUrl}/schedule`, {
+      ...schedOkDoc, reviewed: await previewMessage(fx.admin, emailUrl, schedOkDoc),
     });
     assert.equal(schedOk.status, 201, schedOk.text);
 
@@ -822,10 +841,13 @@ test('Point 6: subject_max_length migrates safely (default 70, 20..200), replace
     }
 
     // Sending with that long subject is NEVER blocked!
-    const sentRes = await fx.admin('post', emailUrl, {
+    const sentResDoc = {
       to: lead.contact_email,
       subject: rawSubject,
       html: '<p>Hi Clara, quick question about your valve controls.</p>',
+    };
+    const sentRes = await fx.admin('post', emailUrl, {
+      ...sentResDoc, reviewed: ( await previewMessage(fx.admin, emailUrl, sentResDoc) )[0],
     });
     assert.equal(sentRes.status, 201, sentRes.text);
     assert.equal(fx.sent.length, 1);

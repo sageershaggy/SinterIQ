@@ -1,3 +1,4 @@
+import { confirmAddress } from './send-gate-fixture';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1477,6 +1478,7 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
  UPDATE leads SET latest_run_id=1,status='QUALIFIED',qualified_revision=revision,training_version=1,created_via='manual' WHERE project_id=1;
  INSERT INTO leads(id,project_id,name,name_key,assigned_to,created_via,created_at,updated_at) VALUES(3,1,'Not checked','no',2,'manual','${at}','${at}');
 `);
+  confirmAddress(db, 1, 1);
   const args = { campaign_id: 1, status: 'PAUSED' };
   assert.equal(await propose('campaign', args), null);
   const pause = await propose('campaign', args, 1, 'Pause campaign 1');
@@ -1504,6 +1506,7 @@ test('campaign and sequence cards share enrollment checks, show skips and rechec
     VALUES(1,3,'NEW','QUALIFIED','Manager','${at}');
     UPDATE leads SET latest_run_id=1,status='QUALIFIED',qualified_revision=revision,training_version=1,
       contact_email='third@example.org' WHERE project_id=1 AND id=3`);
+  confirmAddress(db, 1, 3);
   const b = await propose('sequence', batch, 2, both);
   assert.ok(b.change.rows.every((row: { skip?: string }) => !row.skip));
   db.exec(

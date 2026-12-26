@@ -1,3 +1,4 @@
+import { readyForMail, previewMessage } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -2486,6 +2487,7 @@ test('email sending is gated, header-safe, escaped and logged whether it succeed
         "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',1,'Test Admin',?,'person','')",
       )
       .run(project.id, created.body.id, new Date().toISOString());
+    readyForMail(f.db, project.id, created.body.id);
     // The mailbox belongs to this project, so it is where this project's mail is configured.
     const mailbox = base + '/mailbox/email';
     // Nothing can be sent before a mailbox exists.
@@ -2652,6 +2654,7 @@ test('the block editor renders email-safe HTML, merges the subject, and names a 
       ).status,
       200,
     );
+    readyForMail(f.db, project.id, created.body.id);
     // An incomplete block is reported by position and type, not by a validator path.
     const broken = await f.post(leadBase + '/email/preview', {
       subject: 'Test',
@@ -2682,15 +2685,20 @@ test('the block editor renders email-safe HTML, merges the subject, and names a 
     assert.equal(refused.status, 400);
     assert.match(refused.body.error, /Block 1 \(button\) needs a complete/);
     assert.ok(!/\d+\.url/.test(refused.body.error));
+    const sendReviewed = async (doc: object) => {
+      const path = leadBase + '/email';
+      const [reviewed] = await previewMessage((_, url, data) => f.post(url, data), path, doc);
+      return f.post(path, { ...doc, reviewed });
+    };
     // First email is plain text; send a short opener so the second email exercises block-designed HTML.
-    const opener = await f.post(leadBase + '/email', {
+    const opener = await sendReviewed({
       to: 'dana@mailable.com',
       subject: '{{company}} — quick introduction',
       body: 'Hello Dana, wanted to introduce our team before sending more details.',
     });
     assert.equal(opener.status, 201, JSON.stringify(opener.body));
     // A good send: merge fields resolve in the subject as well as the body.
-    const ok = await f.post(leadBase + '/email', {
+    const ok = await sendReviewed({
       to: 'dana@mailable.com',
       subject: '{{company}} — a question about bearings',
       preview_text: 'For {{contact_first_name}} at {{company}}',

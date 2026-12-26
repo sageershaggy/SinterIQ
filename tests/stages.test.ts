@@ -1,3 +1,4 @@
+import { readyForMail, approveSteps } from './send-gate-fixture';
 import { confirmedBatch } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -262,6 +263,7 @@ async function createFixture(options?: {
       ...extra,
     });
     assert.equal(res.status, 201, res.text);
+    readyForMail(instance.db, projectId, res.body.id);
     return res.body as Lead;
   }
 
@@ -1476,6 +1478,7 @@ test('12. composer send and funnel delivery both advance stage to CONTACTED (cau
         .prepare('SELECT next_send_at FROM funnel_enrollments WHERE project_id=? AND lead_id=?')
         .get(project.id, lFunnel.id) as { next_send_at: number }
     ).next_send_at;
+    await approveSteps(f.db, f.admin);
     await f.instance.funnels.tick(due);
 
     assert.equal(currentStage(f.db, project.id, lFunnel.id), 'CONTACTED');

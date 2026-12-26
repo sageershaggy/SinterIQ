@@ -1,4 +1,4 @@
-import { ConfirmAddress } from './SendGate';
+import { ConfirmAddress, useReplyReview } from './SendGate';
 import { ContactPicker, useContactCampaigns } from './ContactPicker';
 import { InfoTip, TipButton, TipLink } from './ui/InfoTip';
 import { leadLink } from './navigation';
@@ -95,13 +95,21 @@ export function VideoEmailComposer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const projectId = Number(base.split('/leads/')[0].split('/').pop());
+  const edited = !isSales && (message.subject !== initial.subject || message.html !== initial.html);
+  const review = useReplyReview(base, { to: message.to, subject: message.subject, html: message.html });
+
   async function send() {
     if (busy || readOnly) return;
     setBusy(true);
     try {
-      await api(base + '/email', { method: 'POST', body: json(message) });
+      setError('');
+      if (edited && !review.reviewed) return await review.review();
+      await api(base + '/email', {
+        method: 'POST', body: json(edited ? { ...message, reviewed: review.reviewed } : message),
+      });
       onSent();
     } catch (e) {
+      review.reset();
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -140,6 +148,7 @@ export function VideoEmailComposer({
             onError={setError}
           />
         )}
+        {edited && review.preview}
         {error && <Alert>{error}</Alert>}
         <div className="video-actions">
           <button type="button" className="button secondary" onClick={onClose} disabled={busy}>
@@ -152,7 +161,7 @@ export function VideoEmailComposer({
             onClick={() => void send()}
             disabled={busy || readOnly}
           >
-            {busy ? 'Sending…' : 'Send the video'}
+            {busy ? 'Working…' : edited && !review.reviewed ? 'Review changes' : 'Send the video'}
           </TipButton>
         </div>
       </div>
@@ -1508,7 +1517,7 @@ export function EmailComposer({
       : null) ||
     guardLock ||
     (warnings.includes('The message is empty.') ? { reason: 'Write the message first.' } : null) ||
-    (!preview
+    (!preview || previews.some((item) => !item.reviewed)
       ? {
           reason: 'Check the message and wait for a preview before sending.',
           fix: previewError

@@ -942,6 +942,8 @@ test('rollback requires an offline workspace, preserves films and permits a 21c8
       DROP TABLE IF EXISTS email_links;
       DROP TABLE IF EXISTS lead_website_emails;
       DROP TABLE IF EXISTS website_moves;
+      DROP TABLE IF EXISTS address_confirmations;
+      DROP TABLE IF EXISTS first_email_jobs;
     `);
     assert.ok(exportAll(prior.db, config.dataDir).bytes > 0);
   } finally {

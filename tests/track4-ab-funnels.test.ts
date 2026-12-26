@@ -1,3 +1,4 @@
+import { confirmAddress, approveSteps } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -153,6 +154,7 @@ async function setupAbFixture() {
     });
     assert.equal(created.status, 201, created.text);
     const lead = created.body as Lead;
+    confirmAddress(instance.db, project.id, lead.id);
     const q = await admin.req('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {});
     assert.equal(q.status, 200, q.text);
     const marked = await admin.req('post', `/projects/${project.id}/leads/decision`, {
@@ -313,6 +315,7 @@ test('Track 4 A/B funnels: validation, HTML sanitization, admin-only, merge-fiel
       ['A', 'B', 'A', 'B'],
     );
 
+    await approveSteps(instance.db, admin.req);
     // 7. Deliver step 0 for all 4 leads (advancing clock by > 1 min between ticks)
     let t = Date.now() + 5 * 60_000;
     for (let i = 0; i < 4; i++) {
@@ -331,6 +334,7 @@ test('Track 4 A/B funnels: validation, HTML sanitization, admin-only, merge-fiel
 
     // 8. Step 0 (first email) carries no open pixel; deliver step 1 follow-ups so open tracking applies.
     assert.equal(byTo.get('one@alpha1.example')!.html!.match(/\/e\/o\//), null);
+    await approveSteps(instance.db, admin.req);
     const afterStep0 = (await admin.req('get', `${base}/${funnel.id}/enrollments`)).body
       .enrollments as Enrollment[];
     let tFollow = Math.max(...afterStep0.map((e) => e.next_send_at)) + 2 * 60_000;

@@ -45,31 +45,6 @@ function hiddenEmails(page: string) {
   return found.map((email) => `<p>${email.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('');
 }
 
-/** Current saved pages only. A capture or an old extraction is not proof. */
-export function publishedAddresses(db: DB, lead: Company & { country: string }) {
-  return new Set(
-    ownPageEmails(websitePages(db, lead.project_id, lead.id), lead).map(({ value }) =>
-      value.trim().toLowerCase(),
-    ),
-  );
-}
-
-function ownPageEmails(
-  pages: Array<{ url: string; html: string }>,
-  lead: Pick<Lead, 'country' | 'website'>,
-) {
-  const site = siteDomain(lead.website);
-  if (!site) return [];
-  const own = pages.filter((page) => siteDomain(page.url) === site);
-  return extractContacts(
-    own.flatMap((page) => {
-      const html = hiddenEmails(page.html);
-      return html ? [page, { url: page.url, html }] : [page];
-    }),
-    lead,
-  ).emails;
-}
-
 /** Saves what these pages publish. Returns how many addresses are new. */
 export function saveWebsiteEmails(
   db: DB,
@@ -88,7 +63,13 @@ export function saveWebsiteEmails(
   const lead = read();
   const site = siteDomain(lead?.website ?? '');
   if (!lead || !site) return 0;
-  const emails = ownPageEmails(pages, lead);
+  const { emails } = extractContacts(
+    pages.filter((page) => siteDomain(page.url) === site).flatMap((page) => {
+      const html = hiddenEmails(page.html);
+      return html ? [page, { url: page.url, html }] : [page];
+    }),
+    lead,
+  );
   if (!emails.length) return 0;
   const save = db.prepare(
     `INSERT OR IGNORE INTO lead_website_emails (project_id,lead_id,email,source_url,found_at)
@@ -140,12 +121,16 @@ export const saveStoredWebsiteEmails = (db: DB, projectId: number, leadId: numbe
 type Company = Pick<Lead, 'id' | 'project_id' | 'website'>;
 
 /** In the order they were found. */
-export function websiteEmails(db: DB, lead: Company): WebsiteEmail[] {
+function extractedEmails(db: DB, lead: Company) {
   return (
     db
       .prepare('SELECT email,source_url FROM lead_website_emails WHERE project_id=? AND lead_id=? ORDER BY id')
       .all(lead.project_id, lead.id) as Array<{ email: string; source_url: string }>
-  ).map((row) => ({
+  );
+}
+
+export function websiteEmails(db: DB, lead: Company): WebsiteEmail[] {
+  return extractedEmails(db, lead).map((row) => ({
     ...row,
     // Compared with the website of today, which may not be the one it was found on.
     own_domain: !!checkEmail(row.email, lead.website).ownDomain,
@@ -153,14 +138,42 @@ export function websiteEmails(db: DB, lead: Company): WebsiteEmail[] {
   }));
 }
 
+/** Extraction is the proof. Keep it even if the original HTML was discarded. */
+export function currentWebsiteEmails(db: DB, lead: Company) {
+  const site = siteDomain(lead.website);
+  if (!site) return [];
+  const rows = extractedEmails(db, lead);
+  let previousSite: string | undefined;
+  return rows.filter(({ source_url }) => {
+    const source = siteDomain(source_url);
+    if (!source) return false;
+    if (site === source) return true;
+    // A person may have set the new address directly. kept=1 means they declined the move.
+    if (previousSite === undefined) {
+      const move = db.prepare(
+        'SELECT previous,website FROM website_moves WHERE project_id=? AND lead_id=? AND kept=0',
+      ).get(lead.project_id, lead.id) as { previous: string; website: string } | undefined;
+      previousSite = move && siteDomain(move.website) === site ? siteDomain(move.previous) : '';
+    }
+    return previousSite === source;
+  });
+}
+
 /** Whether this address, found on the company's own website of today, may get sales email. */
 export const isMailableWebsiteEmail = (db: DB, lead: Company, address: string) =>
   mailableWebsiteEmails(db, lead).some(({ email }) => email === address.trim().toLowerCase());
 
 /** Those IMT may write to by itself when nothing better is saved, general mailboxes first. */
-export const mailableWebsiteEmails = (db: DB, lead: Company) =>
-  websiteEmails(db, lead)
-    .filter((item) => item.own_domain && item.for_sales && emailDomain(item.email))
+export const mailableWebsiteEmails = (
+  db: DB,
+  lead: Company,
+  rows = currentWebsiteEmails(db, lead),
+) =>
+  rows
+    .filter(
+      ({ email }) =>
+        checkEmail(email, lead.website).ownDomain && !notForSales.test(email) && emailDomain(email),
+    )
     .sort((a, b) => Number(generalMailbox(b.email)) - Number(generalMailbox(a.email)));
 
 /**
@@ -182,7 +195,8 @@ export function eraseWebsiteEmails(
   const others = db
     .prepare(
       `SELECT name,lower(trim(email)) email FROM lead_contacts WHERE project_id=@projectId AND lead_id=@leadId
-      UNION ALL SELECT contact_name,lower(trim(contact_email)) FROM leads WHERE project_id=@projectId AND id=@leadId`,
+      UNION ALL SELECT contact_name,lower(trim(contact_email)) FROM leads WHERE project_id=@projectId AND id=@leadId
+      UNION ALL SELECT '',lower(trim(company_email)) FROM leads WHERE project_id=@projectId AND id=@leadId`,
     )
     .all({ projectId, leadId }) as Array<{ name: string; email: string }>;
   const goes = (email: string) => {
@@ -194,7 +208,9 @@ export function eraseWebsiteEmails(
     );
   };
   // A changed or unsaved address may still have a note. Keep proof for other saved people.
-  const keep = people ? others.map((row) => row.email).filter(Boolean) : [];
+  const keep = people
+    ? [...others.map((row) => row.email).filter(Boolean), ...found.filter((email) => !goes(email))]
+    : [];
   const retained = JSON.stringify(keep);
   db.prepare(
     `DELETE FROM address_confirmations WHERE project_id=? AND lead_id=?
