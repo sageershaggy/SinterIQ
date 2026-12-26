@@ -128,6 +128,7 @@ test('a company a person marks Qualified gets one draft to read, with the quote 
   assert.equal(JSON.parse(saved.document_json).to, `dana@pumps${id}.example`);
   assert.equal(f.db.prepare('SELECT count(*) FROM email_deliveries').pluck().get(), 0, 'nothing is sent');
   assert.doesNotMatch(JSON.stringify(f.state.inputs), /Dana|dana@/, 'no contact detail reaches the AI');
+  assert.doesNotMatch(JSON.stringify(f.state.inputs), /They grew in Leeds/, 'only the public quote does');
   const shown = await f.open(id);
   assert.equal(shown.status, 200, shown.text);
   assert.equal(shown.body.first_email.quote, quote);
@@ -285,14 +286,14 @@ test('an answer that rests on a private note stays private, and a restart never 
 });
 
 test('the email must state its fact and offer its service', () => {
-  const fact = { id: 'F1', question_key: 'growth', source_id: 1, fact: 'They grew in Leeds.', quote, url: '' };
+  const fact = { id: 'F1', question_key: 'growth', source_id: 1, quote, url: '' };
   const check = (answer: object, services: string[]) =>
-    firstEmailAnswerProblems({ ...good, ...answer }, { facts: [fact], services, proof: '', company: 'Pump Company' }, { words: 80, subject: 70 });
+    firstEmailAnswerProblems({ quote_in_english: '', ...good, ...answer }, { facts: [fact], services, proof: '', company: 'Pump Company' }, { words: 80, subject: 70 });
   assert.deepEqual(check({}, ['Website design', 'SEO']), []);
   assert.equal(check({ subject: 'Quick question', html: '<p>Would you like to chat?</p>' }, ['Website design']).length, 2);
   const seo = { service: 'SEO', html: good.html.replace('website design', 'SEO and a tidy email list') };
   assert.deepEqual(check(seo, ['SEO', 'AI']), [], 'email does not name AI');
   assert.equal(check({ ...seo, html: seo.html.replace('tidy', 'tidy AI') }, ['SEO', 'AI']).length, 1);
-  const many = Array.from({ length: 9 }, (_, i) => ({ ...fact, id: 'F' + i, fact: 'x'.repeat(400) }));
+  const many = Array.from({ length: 9 }, (_, i) => ({ ...fact, id: 'F' + i, quote: 'x'.repeat(500) }));
   assert.ok(factsForWriter(many).length <= 3);
 });
