@@ -886,7 +886,8 @@ export function createOutreach(
         'email',
         'Email sent: ' +
           options.subject +
-          (copyRefused ? ' (the copy to ' + options.config.copy_to + ' was refused)' : ''),
+          // Everyone on the project reads this, and only Managers may see the copy address.
+          (copyRefused ? ' (the copy address refused its copy)' : ''),
       );
       db.prepare("UPDATE email_deliveries SET status='SENT',message_id=? WHERE id=?").run(
         id,
