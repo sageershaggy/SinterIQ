@@ -97,9 +97,10 @@ test('View as disables reply, AI, triage, call logging and skip with the read-on
     hooks.deregister();
   }
   assert.equal(
-    source('Inbox').match(/title=\{writeTip\}\s+disabled=\{readOnly \|\| triageBusy/g)?.length,
+    source('Inbox').match(/title=\{writeTip\}\s+disabled=\{rowsLocked \|\| triageBusy/g)?.length,
     7,
   );
+  assert.match(source('Inbox'), /const rowsLocked = readOnly \|\|/);
   const calls = source('Calls');
   assert.match(
     calls,
