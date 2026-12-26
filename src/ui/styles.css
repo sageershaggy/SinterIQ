@@ -19,4 +19,5 @@
 @import './EmptyState.css';
 @import './FormField.css';
 @import './Spinner.css';
+@import './Skeleton.css';
 @import './Toast.css';

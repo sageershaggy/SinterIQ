@@ -2,6 +2,7 @@ import { providerBusyMessage } from '../shared/provider-busy';
 import type { ThemeId } from '../shared/appearance';
 import type { GuideMode } from '../shared/guides';
 import type { User } from '../shared/types';
+import { forgetSeen } from './lastSeen';
 import {
   isViewAsAllowedWrite,
   VIEW_AS_READ_ONLY_ERROR,
@@ -17,11 +18,17 @@ export interface Session {
   setup_required: boolean;
   view_as?: ViewAsTarget | null;
 }
+let seenBy = '';
 export function setSession(session: Session) {
+  const viewer = [session.user?.id, session.user?.role, session.view_as?.id].join(':');
+  if (viewer !== seenBy) forgetSeen();
+  seenBy = viewer;
   csrfToken = session.csrf_token;
   viewAsActive = Boolean(session.view_as);
 }
 export function setApiViewAs(active: boolean) {
+  // View as can also go straight from one person to another.
+  forgetSeen();
   viewAsActive = active;
 }
 export class ApiError extends Error {
@@ -361,6 +368,7 @@ async function readBody(
 }
 
 function notifySessionExpired(url: string) {
+  forgetSeen();
   if (!url.startsWith('/auth/') && typeof window !== 'undefined') {
     window.dispatchEvent(new Event('innovista:session-expired'));
   }

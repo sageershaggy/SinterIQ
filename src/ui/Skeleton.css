@@ -1,0 +1,80 @@
+.skeleton,
+.refresh-line {
+  animation: skeleton-show 0.2s ease-out 0.3s both;
+}
+.skeleton {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 0;
+}
+.skeleton-cards {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.skeleton-item {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.skeleton-cards .skeleton-item {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+}
+.skeleton-lines .skeleton-item {
+  padding: 4px 0;
+  border: 0;
+}
+.skeleton-item i {
+  display: block;
+  height: 12px;
+  width: 62%;
+  border-radius: 6px;
+  background: var(--line-soft);
+  animation: skeleton-breathe 1.8s ease-in-out infinite alternate;
+}
+.skeleton-item i:first-child {
+  height: 16px;
+  width: 38%;
+}
+.skeleton-item i:nth-child(3) {
+  width: 48%;
+}
+.refresh-line {
+  position: relative;
+  height: 2px;
+  margin-bottom: -2px;
+  overflow: hidden;
+}
+.refresh-line::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  background: var(--action);
+  animation: refresh-slide 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-show {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes skeleton-breathe {
+  to {
+    opacity: 0.5;
+  }
+}
+@keyframes refresh-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-item i,
+  .refresh-line::after {
+    animation: none !important;
+  }
+}

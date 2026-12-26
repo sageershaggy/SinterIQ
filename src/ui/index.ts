@@ -19,6 +19,7 @@ export { Avatar } from './Avatar';
 export { EmptyState } from './EmptyState';
 export { FormField } from './FormField';
 export { Spinner } from './Spinner';
+export { Skeleton, RefreshLine } from './Skeleton';
 export { Toast } from './Toast';
 export { Alert } from './Alert';
 export { ListLoadError } from './ListLoadError';
