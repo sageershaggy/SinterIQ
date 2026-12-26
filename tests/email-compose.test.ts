@@ -90,11 +90,12 @@ async function fixture(
     templateInput: null as unknown,
     batch: { uid_validity: '1', last_uid: 0, messages: [] as ReceivedMail[] },
   };
+  let offset = 0;
   const instance = createApp({
     dataDir: dir,
     origin: 'https://research.example.com',
     mailDomain,
-    clock,
+    clock: () => (clock ?? Date.now)() + offset,
     readInbox: async () => state.batch,
     sendMail:
       deliver ||
@@ -211,6 +212,7 @@ async function fixture(
   const base = `/projects/${project.id}`;
   let counter = 0;
   return {
+    nextDay() { offset += day; },
     req,
     state,
     messages,
@@ -399,7 +401,7 @@ test('attachments are allowlisted by type and size, kept per project and sent as
       ...openerDoc, reviewed: (await previewMessage(f.req, `${f.base}/leads/${lead.id}/email`, openerDoc))[0],
     });
     assert.equal(opener.status, 201, opener.text);
-
+    f.nextDay();
     const sentDoc = {
       to: lead.contact_email,
       subject: 'The brief you asked for',
@@ -466,6 +468,7 @@ test('a rich-text email is sanitized, merged as text and rendered Outlook-safe, 
       ...openerDoc, reviewed: (await previewMessage(f.req, `${f.base}/leads/${lead.id}/email`, openerDoc))[0],
     });
     assert.equal(opener.status, 201, opener.text);
+    f.nextDay();
     const preview = await f.req('post', `${f.base}/leads/${lead.id}/email/preview`, {
       subject: 'For {{company}}',
       html,
@@ -1468,6 +1471,7 @@ test('composer refuses unfilled placeholders in plain text, HTML, blocks and sub
     assert.match(unresolved.body.error, /Fill missing message fields: company/);
 
     // 5. Real link https://example.com/[path] and email Name <a@b.com> are not flagged.
+    f.nextDay();
     const safe = await f.req('post', url, {
       to: lead.contact_email,
       subject: 'Reference link from Name <a@b.com>',
@@ -1570,6 +1574,7 @@ test('first-email guards block links, formatting, attachments and 80+ words on c
     assert.equal((await f.queue(funnel)).length, 1);
 
     // Second email to the same lead may include formatting, links and attachments
+    f.nextDay();
     const second = await send({
       to: lead.contact_email,
       subject: 'More details for {{company}}',

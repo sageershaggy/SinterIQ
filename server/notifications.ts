@@ -74,7 +74,7 @@ const stores = {
     table: 'project_notifications',
     access: `n.account_id=? AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=n.account_id
       AND (a.role<>'sales' OR n.kind NOT IN ${researchUpdates})
-      AND (a.role='admin' OR n.kind NOT IN ('mailbox_paused','qualification_budget','daily_share_empty','worker_stuck')))
+      AND (a.role='admin' OR n.kind NOT IN ('mailbox_paused','qualification_budget','daily_share_empty','worker_stuck','sending_check')))
       AND (n.kind='qualification_budget' OR (${member}))`,
     lead: 'NULL',
     identity: ['project_id', 'kind', 'title'],

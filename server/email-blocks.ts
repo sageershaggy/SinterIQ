@@ -634,6 +634,7 @@ export function emailDocument(
     row('<div style="height:28px;line-height:1px;">&nbsp;</div>', '0') +
     body +
     row('<div style="height:8px;line-height:1px;">&nbsp;</div>', '0') +
+    (options.includeFooter === false ? '<!--outreach-signature-->' : '') +
     signature +
     (options.includeFooter === false ? row('<!--outreach-footer-->') : footer) +
     row('<div style="height:28px;line-height:1px;">&nbsp;</div>', '0') +

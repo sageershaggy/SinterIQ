@@ -143,3 +143,13 @@ export interface MailPage {
   incoming: IncomingSettings;
   outgoing_configured: boolean;
 }
+export interface SendingCheck {
+  checked_at: number;
+  placeholders: number;
+  failed: number;
+  uncertain: number;
+  open: number;
+  unconfirmed: number;
+  below_score: number;
+  threshold: number;
+}

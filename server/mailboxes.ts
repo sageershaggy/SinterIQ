@@ -5,6 +5,7 @@ import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
 import { adminOnly } from './auth';
 import { mailboxBounceRate } from './bounces';
+import { latestSendingCheck } from './sending-checks';
 import { audit, now, type DB, type Secrets } from './database';
 import {
   assertAddress,
@@ -368,6 +369,7 @@ export function installMailboxes(
       .prepare(selectMailboxJoined + ' ORDER BY m.project_id ASC, m.id ASC')
       .all() as JoinedMailboxRow[];
     res.json({
+      check: latestSendingCheck(db),
       items: rows.map((row) => serialize(row, true, { policy, nowMs, sentCounts })),
     });
   });

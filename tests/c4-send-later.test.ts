@@ -1314,10 +1314,13 @@ test('signature designer restricts editing and embeds validated logos only in fo
   assert.ok(fx.sent[0].plainTextOnly);
   assert.doesNotMatch(fx.sent[0].text, /pumps\.example/);
   assert.equal(fx.sent[0].attachments?.length ?? 0, 0);
-  const preview = await fx.bda('post', mail + '/preview', msg);
+  fx.setNow(fx.getNow() + 4 * 86_400_000);
+  await fx.bda('post', mail, msg).expect(409);
+  const followup = { ...msg, subject: 'More about the pumps' };
+  const preview = await fx.bda('post', mail + '/preview', followup);
   assert.match(preview.body.html, /data:image\/png/);
   assert.doesNotMatch(preview.body.html, /<script>/);
-  const second = await fx.bda('post', mail, { ...msg, reviewed: preview.body.reviewed });
+  const second = await fx.bda('post', mail, { ...followup, reviewed: preview.body.reviewed });
   assert.equal(second.status, 201, second.text);
   const m = fx.sent[1];
   assert.match(m.text, /https:\/\/pumps.example\/meet/);

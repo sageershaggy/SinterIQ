@@ -58,6 +58,7 @@ function qualifyLeadDirect(db: ReturnType<typeof openDatabase>['db'], projectId:
 }
 
 async function createFixture(options?: {
+  clock?: () => number;
   readInbox?: ReadInbox;
   sendMail?: Send;
 }) {
@@ -67,6 +68,7 @@ async function createFixture(options?: {
   const sentMessages: Parameters<Send>[1][] = [];
   const sentConfigs: SmtpConfig[] = [];
   const instance = createApp({
+    clock: options?.clock,
     dataDir: dir,
     origin: 'https://mail.example.com',
     readInbox:
@@ -961,7 +963,8 @@ test('8. mailbox with imap_enabled=1 and imap_last_error is not picked, and funn
 });
 
 test('9. outreach.send sets leads.brand_id once at first send, stamps mailbox_id/sent_by_account_id/kind, and never overwrites brand_id', async () => {
-  const f = await createFixture();
+  let time = Date.now();
+  const f = await createFixture({ clock: () => time });
   try {
     const [brand1, brand2] = f.brands;
     const mb1 = (
@@ -1033,6 +1036,7 @@ test('9. outreach.send sets leads.brand_id once at first send, stamps mailbox_id
 
     // Second send still uses brand2 (mb2) and never overwrites leads.brand_id (even if mb1 has lower id)
     assert.ok(mb1.id < mb2.id);
+    time += 86_400_000;
     const second = await f.admin('post', `/projects/${f.project.id}/leads/${lead.id}/email`, {
       to: 'ceo@brandlock.example',
       subject: 'Follow-up Brand Lock Co',

@@ -17,6 +17,7 @@ export const projectNotificationKinds = [
   'mailbox_paused',
   'daily_share_empty',
   'worker_stuck',
+  'sending_check',
 ] as const;
 export type ProjectNotificationKind = (typeof projectNotificationKinds)[number];
 

@@ -3,8 +3,8 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { sameCountry } from './country-proof.mjs';
 import { getQualifyThreshold } from './check-decision';
-import { audit, now, type DB } from './database';
-import { snapshot } from './draft-review';
+import { audit, hash, now, type DB } from './database';
+import { clearMatchingDraft, snapshot } from './draft-review';
 import { assertAddress, type SmtpConfig } from './email';
 import { assertStageOpen, stageOpen } from './gate';
 import { advanceStage } from './stages';
@@ -17,24 +17,27 @@ import { authorText, placeholderProblems } from '../shared/first-email-guards';
 import { safeLink, parseEmailHtml } from '../shared/email-html';
 import type { Lead, User } from '../shared/types';
 
-type Company = Pick<Lead, 'project_id' | 'id' | 'website' | 'country'>;
+type Company = Pick<Lead, 'project_id' | 'id' | 'website'>;
 export function addressProof(
   db: DB,
   lead: Company,
   rows?: ReturnType<typeof currentWebsiteEmails>,
+  asOf?: string,
 ) {
   const manual = new Set(
     db
-      .prepare('SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=?')
+      .prepare(
+        'SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=? AND (? IS NULL OR confirmed_at<=?)',
+      )
       .pluck()
-      .all(lead.project_id, lead.id),
+      .all(lead.project_id, lead.id, asOf ?? null, asOf ?? null),
   );
   let site: Set<string> | undefined;
   return (address: string) => {
     const key = address.trim().toLowerCase();
     if (manual.has(key)) return 'person';
     site ??= new Set(
-      (rows ?? currentWebsiteEmails(db, lead)).map(({ email }) => email.trim().toLowerCase()),
+      (rows ?? currentWebsiteEmails(db, lead, asOf)).map(({ email }) => email.trim().toLowerCase()),
     );
     return site.has(key) ? 'website' : null;
   };
@@ -47,7 +50,8 @@ export function deliveryApproval(db: DB, message: Message, config: SmtpConfig) {
     subject: message.subject,
     body: JSON.stringify([
       message.text,
-      message.html,
+      // Preserve approvals made before the renderer marked the signature boundary.
+      message.html.replace('<!--outreach-signature-->', ''),
       // Legacy plain messages have no rendered signature in their HTML.
       ...(!message.html ? [config.signature, config.signatureDesign] : []),
       config.from_name,
@@ -60,6 +64,74 @@ export function deliveryApproval(db: DB, message: Message, config: SmtpConfig) {
 
 export const addressReason = 'Confirm this address before sending. Record how you confirmed it.';
 export const approvalReason = 'Review and approve this exact message and recipient before sending.';
+
+// Called under the immediate reservation lock. The recipient ledger survives project deletion.
+export function checkOnce(db: DB, recipient: string, message: Message, time: number) {
+  const digest = hash(
+    JSON.stringify([
+      message.subject,
+      message.text,
+      message.html.split('<!--outreach-signature-->', 1)[0],
+    ]),
+  );
+  const prior = `SELECT d.started_at,d.status,m.created_by FROM email_deliveries d
+    LEFT JOIN email_messages m ON m.project_id=d.project_id AND m.lead_id=d.lead_id AND m.id=d.message_id
+    WHERE d.recipient=? AND d.reply_to_message_id IS NULL AND d.status IN ('SENDING','SENT','UNKNOWN')`;
+  const same =
+    db.prepare(prior + ' AND d.message_hash=? LIMIT 1').get(recipient, digest) ??
+    // Older ledger rows have no digest. The recipient index bounds the text comparison.
+    db
+      .prepare(prior + ' AND d.message_hash IS NULL AND m.subject=? AND m.body=? LIMIT 1')
+      .get(recipient, message.subject, message.text);
+  const since = time - 86_400_000;
+  const row = (same ??
+    db
+      .prepare(prior + ' AND d.started_at>? ORDER BY d.started_at DESC LIMIT 1')
+      .get(recipient, since) ??
+    // Pre-ledger sent history still counts toward the recipient limit.
+    db
+      .prepare(
+        `SELECT created_at started_at,status,created_by FROM email_messages m
+      WHERE lower(trim(to_email))=? AND status='SENT' AND kind='outreach' AND created_at>?
+      AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id) LIMIT 1`,
+      )
+      .get(recipient, new Date(since).toISOString())) as
+    { started_at: number | string; status: string; created_by: string | null } | undefined;
+  if (row) {
+    // A permanent suppression or exhausted limit must not sound like a temporary wait.
+    assertCanContact(db, recipient);
+    const reason =
+      row.status === 'UNKNOWN'
+        ? 'Delivery is uncertain. Ask a Manager to check it.'
+        : row.status === 'SENDING'
+          ? 'Delivery is still in progress.'
+          : same
+            ? 'This message cannot be sent twice.'
+            : 'Wait 24 hours between outreach emails.';
+    throw new HttpError(409, priorAttempt(row, same ? 'this message' : 'an email') + reason);
+  }
+  return digest;
+}
+
+function priorAttempt(
+  row: { started_at: number | string; status: string; created_by: string | null },
+  what: string,
+) {
+  const when = new Date(row.started_at).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const action = row.status === 'SENT' ? 'sent' : 'started sending';
+  return `${row.created_by || 'A team member'} ${action} ${what} at ${when}. `;
+}
+
+export function copiedReplySubject(subject: string, original: string | null) {
+  return (
+    original !== null &&
+    subject ===
+      replySubject(original)
+        .replace(/[\r\n]+/g, ' ')
+        .trim() &&
+    !/\{\{|\}\}|\[\[|\]\]/.test(subject)
+  );
+}
 
 type GateInput = Message & {
   projectId: number;
@@ -81,20 +153,25 @@ export function sendGate(db: DB, input: GateInput): string {
     FROM leads l JOIN projects p ON p.id=l.project_id WHERE l.project_id=? AND l.id=?`,
     )
     .get(projectId, leadId) as Company & {
+    country: string;
     score: number | null;
     country_checked_at: string | null;
     market_score_exception: number;
     market_countries: string;
   };
   if (!lead) return 'Company unavailable.';
-  if (
-    db
-      .prepare(
-        "SELECT 1 FROM email_deliveries WHERE project_id=? AND lead_id=? AND status='UNKNOWN' LIMIT 1",
-      )
-      .get(projectId, leadId)
-  )
-    return 'A Manager must resolve the uncertain delivery on the company page before sending.';
+  const unknown = db
+    .prepare(
+      `SELECT d.started_at,d.status,m.created_by FROM email_deliveries d
+    LEFT JOIN email_messages m ON m.project_id=d.project_id AND m.lead_id=d.lead_id AND m.id=d.message_id
+    WHERE d.project_id=? AND d.lead_id=? AND d.status='UNKNOWN' LIMIT 1`,
+    )
+    .get(projectId, leadId) as Parameters<typeof priorAttempt>[0] | undefined;
+  if (unknown)
+    return (
+      priorAttempt(unknown, 'an email to this company') +
+      'A Manager must resolve the uncertain delivery on the company page before sending.'
+    );
   let copiedSubject = false;
   if (replyId) {
     const incoming = db
@@ -103,9 +180,7 @@ export function sendGate(db: DB, input: GateInput): string {
       )
       .get(projectId, leadId, replyId, recipient) as { subject: string } | undefined;
     if (!incoming) return 'Send this reply to the original sender.';
-    copiedSubject =
-      subject === replySubject(incoming.subject).replace(/[\r\n]+/g, ' ').trim() &&
-      !/\{\{|\}\}|\[\[|\]\]/.test(subject);
+    copiedSubject = copiedReplySubject(subject, incoming.subject);
     if (
       db
         .prepare(
@@ -158,16 +233,30 @@ export function sendGate(db: DB, input: GateInput): string {
         ),
       )
     : text;
+  const problem = messageProblem(subject, authored, footer, input.previewText, copiedSubject);
+  if (problem) return problem;
+  if (input.approval !== undefined && input.approval !== deliveryApproval(db, input, config))
+    return approvalReason;
+  return '';
+}
+
+export function messageProblem(
+  subject: string,
+  authored: string,
+  footer = '',
+  previewText = '',
+  copiedSubject = false,
+) {
   const problem =
     placeholderProblems({
       subject,
       text: authored,
       html: null,
-      previewText: input.previewText,
+      previewText,
     })[0] ?? placeholderProblems({ subject: '', text: footer, html: null })[0];
   if (problem) return problem.message;
   // Keep the placeholder checks above. The extra bracket rule is for authored prose.
-  const prose = [copiedSubject ? '' : subject, input.previewText, authored, footer]
+  const prose = [copiedSubject ? '' : subject, previewText, authored, footer]
     .join('\n')
     .replace(
       /\[(https?:\/\/[^\s<>{}]+)\]|<((?:https?:\/\/|mailto:)[^\s<>{}]+)>|https?:\/\/[^\s<>{}]+/gi,
@@ -184,8 +273,6 @@ export function sendGate(db: DB, input: GateInput): string {
     .replace(/<(b|i|em|strong)>([^<>]*)<\/\1>/gi, '$2');
   if (/[\[\]{}]|<\s*\p{L}[^<>\n]*>/u.test(checked))
     return 'Remove leftover brackets before sending.';
-  if (input.approval !== undefined && input.approval !== deliveryApproval(db, input, config))
-    return approvalReason;
   return '';
 }
 
@@ -283,11 +370,12 @@ export function installSendGate(
           const row = db
             .prepare(
               `UPDATE email_deliveries SET status=?,resolved_at=?,resolved_by=?,resolution_note=?,error=''
-            WHERE project_id=? AND lead_id=? AND id=? AND status='UNKNOWN' RETURNING message_id,delivery_key,reply_to_message_id`,
+            WHERE project_id=? AND lead_id=? AND id=? AND status='UNKNOWN' RETURNING message_id,delivery_key,reply_to_message_id,draft_hash`,
             )
             .get(input.sent ? 'SENT' : 'FAILED', stamp, actor, input.note, p, id, input.id) as
             | {
                 message_id: number | null;
+                draft_hash: string | null;
                 delivery_key: string;
                 reply_to_message_id: number | null;
               }
@@ -343,6 +431,15 @@ export function installSendGate(
             );
           }
           if (input.sent) {
+            if (row.draft_hash) {
+              const sender = db
+                .prepare(
+                  'SELECT sent_by_account_id FROM email_messages WHERE project_id=? AND lead_id=? AND id=?',
+                )
+                .pluck()
+                .get(p, id, row.message_id) as number | undefined;
+              if (sender) clearMatchingDraft(db, p, id, sender, row.draft_hash);
+            }
             if (row.reply_to_message_id)
               db.prepare(
                 'UPDATE incoming_messages SET handled_at=COALESCE(handled_at,?) WHERE project_id=? AND lead_id=? AND id=?',

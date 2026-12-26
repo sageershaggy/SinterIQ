@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useState, type CSSProperties, type FormE
 import {
   AlertTriangle,
   Check,
+  Info,
   Mail,
   Minus,
   Pause,
@@ -19,6 +20,7 @@ import type {
   MailboxBouncePublic,
   MailboxDnsPublic,
   MailboxPublic,
+  SendingCheck,
 } from '../shared/mailbox';
 import {
   BOUNCE_MIN_SAMPLE_MAX,
@@ -604,6 +606,7 @@ export function MailboxesSettings({
   notify: (message: string) => void;
 }) {
   const [items, setItems] = useState<MailboxPublic[]>([]);
+  const [check, setCheck] = useState<SendingCheck>();
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -619,7 +622,8 @@ export function MailboxesSettings({
     setLoading(true);
     setLoadError('');
     try {
-      const res = await api<{ items: MailboxPublic[] }>('/mailboxes');
+      const res = await api<{ items: MailboxPublic[]; check?: SendingCheck }>('/mailboxes');
+      setCheck(res.check);
       setItems(res.items);
       setLoaded(true);
     } catch (e) {
@@ -758,6 +762,21 @@ export function MailboxesSettings({
           own healthy mailbox with the most room left today, then a shared mailbox for that brand.
         </p>
         <PageHelp id="settings:mailboxes" role="admin" compact />
+        {check && (
+          <p className="muted">
+            24 hours to {new Date(check.checked_at).toLocaleString()} · {check.placeholders} with placeholders
+            {' · '}{check.failed} failed, {check.uncertain} uncertain ({check.open} open)
+            {' · '}{check.unconfirmed} unconfirmed addresses · {check.below_score} qualified below {check.threshold}
+            <TipButton
+              type="button"
+              className="text-button"
+              aria-label="About the workspace email check"
+              tip="Placeholders include unfinished fields and stray brackets in sent subjects or text. Failed and uncertain count delivery attempts. Open includes all unresolved attempts, however old. Unconfirmed counts emails without recorded website or personal confirmation, including replies. Companies marked Qualified with scores below the current threshold are shown for information only."
+            >
+              <Info size={15} />
+            </TipButton>
+          </p>
+        )}
         {error && <Alert>{error}</Alert>}
         {loadError && items.length > 0 && (
           <ListLoadError what="mailboxes" error={loadError} onRetry={() => void load()} />

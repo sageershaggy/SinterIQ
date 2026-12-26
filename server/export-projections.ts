@@ -182,6 +182,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   slack_preferences: 'Private Slack delivery choices',
   extension_status_tokens: 'Session-bound extension token hashes and rate counters',
   alert_deliveries: 'Internal alert delivery deduplication and retry state',
+  sending_checks: 'Workspace sending counts and notification history',
   alert_reminders_sent: 'Legacy internal alert reminder deduplication state',
   auth_events: 'Authentication history and hashed client addresses',
   install_usage: 'Install billing counters',

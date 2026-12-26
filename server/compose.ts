@@ -7,7 +7,7 @@ import { contactDeliverySlot, messageRecipients, recipients } from './contact-ma
 import { AiUnavailable } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { providerPrivacy, providerKit, providerScreen, screenDraftInput } from './email-projection';
-import { endGeneration, recipientDetails, recordGeneration, needsPreview } from './draft-review';
+import { clearMatchingDraft, draftAtSend, endGeneration, recipientDetails, recordGeneration, needsPreview } from './draft-review';
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
@@ -836,10 +836,15 @@ export function installCompose(
     );
     if (input.reviewed && input.reviewed !== approval)
       throw new HttpError(409, 'The preview changed. Review this message again.');
+    const draft = draftAtSend(db, project.id, lead.id, req.user.id, {
+      ...input,
+      html: input.html && sanitizeEmailHtml(input.html, { projectId: project.id }),
+    });
     video?.start(built.bodyHtml);
     const id = await outreach
       .send({
         deliveryKey: video?.key,
+        draftHash: draft.matching,
         replyId: input.reply_to_message_id,
         approval,
         contactId: recipient.contact_id,
@@ -894,13 +899,8 @@ export function installCompose(
         throw error;
       });
     video?.finish(id);
-    if (input.clear_draft) endGeneration(db, project.id, lead.id, req.user.id);
     if (input.clear_draft)
-      db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(
-        project.id,
-        lead.id,
-        req.user.id,
-      );
+      db.transaction(() => clearMatchingDraft(db, project.id, lead.id, req.user.id, draft.current)).immediate();
     // The email is already on its way; a failure to queue the follow-ups must not hide that.
     let campaign = null,
       campaign_error = '';

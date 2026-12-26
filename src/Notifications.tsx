@@ -38,6 +38,7 @@ function href(item: NotificationItem) {
   }
   if (item.kind === 'qualification_budget') return '#settings?section=ai-cost';
   if (item.kind === 'worker_stuck') return '#settings?section=ai-workers';
+  if (item.kind === 'sending_check') return '#settings?section=mailboxes';
   if (item.kind === 'daily_share_empty') return `#projects/${item.project_id}/assign-rules`;
   const view = item.kind.startsWith('training')
     ? 'training'
@@ -223,7 +224,7 @@ export function Notifications({ refresh }: { refresh: number }) {
                     )}
                   </strong>
                   <small>
-                    <ProjectChip id={item.project_id} name={item.project_name} /> · {date(item.created_at)}
+                    {item.kind === 'sending_check' ? 'Workspace' : <ProjectChip id={item.project_id} name={item.project_name} />} · {date(item.created_at)}
                     {item.count > 1 && item.unread > 0 && item.unread < item.count
                       ? ` · ${item.unread} new`
                       : ''}

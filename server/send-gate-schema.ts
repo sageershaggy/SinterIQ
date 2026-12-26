@@ -13,6 +13,9 @@ export function installSendGateSchema(db: DB) {
       'resolved_at TEXT',
       'resolved_by INTEGER',
       'resolution_note TEXT',
+      'message_hash TEXT',
+      'draft_hash TEXT',
+      'address_confirmed INTEGER',
     ],
     scheduled_emails: ['delivery_approval TEXT', 'short_signature INTEGER'],
     funnel_enrollments: [
@@ -50,7 +53,23 @@ export function installSendGateSchema(db: DB) {
     );
     CREATE INDEX IF NOT EXISTS address_confirmations_lead ON address_confirmations(lead_id);
     CREATE INDEX IF NOT EXISTS deliveries_uncertain ON email_deliveries(project_id,lead_id) WHERE status='UNKNOWN';
+    CREATE INDEX IF NOT EXISTS deliveries_content ON email_deliveries(recipient,message_hash)
+      WHERE reply_to_message_id IS NULL AND status IN ('SENDING','SENT','UNKNOWN');
+    CREATE INDEX IF NOT EXISTS deliveries_recent ON email_deliveries(recipient,started_at DESC)
+      WHERE reply_to_message_id IS NULL AND status IN ('SENDING','SENT','UNKNOWN');
     CREATE INDEX IF NOT EXISTS deliveries_answer ON email_deliveries(project_id,reply_to_message_id)
       WHERE reply_to_message_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS sent_by_time ON email_messages(created_at,id) WHERE status='SENT';
+    CREATE INDEX IF NOT EXISTS delivery_faults ON email_deliveries(status,started_at)
+      WHERE status IN ('FAILED','UNKNOWN');
+    CREATE INDEX IF NOT EXISTS newly_qualified ON lead_status_events(created_at,project_id,lead_id)
+      WHERE to_status='QUALIFIED' AND cause='person';
+    CREATE TABLE IF NOT EXISTS sending_checks (
+      id INTEGER PRIMARY KEY, checked_at INTEGER NOT NULL, notified_day TEXT NOT NULL,
+      placeholders INTEGER NOT NULL, failed INTEGER NOT NULL, uncertain INTEGER NOT NULL,
+      open INTEGER NOT NULL, unconfirmed INTEGER NOT NULL, below_score INTEGER NOT NULL,
+      threshold INTEGER NOT NULL, last_placeholder INTEGER NOT NULL, last_fault INTEGER NOT NULL,
+      last_unconfirmed INTEGER NOT NULL
+    );
   `);
 }

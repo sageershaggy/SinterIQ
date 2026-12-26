@@ -1,4 +1,4 @@
-import { requireSendGate } from './send-gate';
+import { addressProof, checkOnce, requireSendGate } from './send-gate';
 export { assertCanContact, remainingSends } from './send-gate';
 import { embedSignatureLogo } from './signature';
 import { trackMessage, type TrackedMessage } from './email-tracking';
@@ -414,11 +414,11 @@ export function createOutreach(
   imageSnapshot?: (projectId:number,leadId:number)=>string,
   mailDomain: MailDomainCheck = async () => 'unknown',
 ) {
-  function recover(time = clock()) {
+  function recover(time = clock(), startup = false) {
     // An archive stops dispatch, but a crashed worker still holds workspace-wide
     // recipient locks. Settle claims without restoring drafts or starting follow-ups.
-    const cutoff = time - 10 * 60_000;
-    const stale = new Date(cutoff).toISOString();
+    const cutoff = startup ? Number.MAX_SAFE_INTEGER : time - 10 * 60_000;
+    const stale = startup ? '9999-12-31' : new Date(cutoff).toISOString();
     const stamp = new Date(time).toISOString();
     const reason = 'Delivery interrupted; check the mailbox before contacting again.';
     db.transaction(() => {
@@ -472,6 +472,7 @@ export function createOutreach(
     text: string;
     html: string;
     deliveryKey?: string;
+    draftHash?: string | null;
     templateId?: number | null;
     templateRevision?: number | null;
     recipientZone?: string;
@@ -637,6 +638,9 @@ export function createOutreach(
     const domain = await mailDomain(emailDomain(recipient));
     try {
       const reservation = db.transaction(() => {
+        const digest = mailKind === 'outreach'
+          ? checkOnce(db, recipient, { ...options, subject }, sendNowMs)
+          : null;
         if (db.prepare('SELECT 1 FROM email_deliveries WHERE delivery_key=?').get(key))
           throw new HttpError(
             409,
@@ -699,13 +703,19 @@ export function createOutreach(
           mailboxRow.brand_id,
           mailKind,
         );
+        const company = db.prepare('SELECT project_id,id,website FROM leads WHERE project_id=? AND id=?')
+          .get(options.projectId, options.leadId) as Parameters<typeof addressProof>[1];
+        const confirmed = !!addressProof(db, company)(recipient);
         const id = Number(
           db
             .prepare(
               `INSERT INTO email_deliveries
-          (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id,contact_id,reply_to_message_id) VALUES (?,?,?,?,'SENDING',?,?,?,?)`,
+          (delivery_key,project_id,lead_id,recipient,status,started_at,mailbox_id,contact_id,reply_to_message_id,
+           message_hash,draft_hash,address_confirmed) VALUES (?,?,?,?,'SENDING',?,?,?,?,?,?,?)`,
             )
-            .run(key, options.projectId, options.leadId, recipient, sendNowMs, mailboxRow.id, options.contactId ?? null, options.replyId ?? null)
+            .run(key, options.projectId, options.leadId, recipient, sendNowMs, mailboxRow.id,
+              options.contactId ?? null, options.replyId ?? null, digest, options.draftHash ?? null,
+              Number(confirmed))
             .lastInsertRowid,
         );
         const messageId = log(
@@ -726,7 +736,7 @@ export function createOutreach(
           revision: mailboxRow.revision,
           owner: mailboxRow.owner_id,
         };
-      })();
+      }).immediate();
       deliveryId = reservation.id;
       pendingMessageId = reservation.messageId;
       mailboxBrandId = reservation.brandId;
@@ -764,11 +774,12 @@ export function createOutreach(
         ? '<a href="' + escapeHtml(unsubscribeUrl) + '">Unsubscribe</a>'
         : 'Reply with “unsubscribe” to stop further emails.') +
       '</p>';
-    const html = options.html.includes('<!--outreach-footer-->')
-      ? options.html.replace('<!--outreach-footer-->', footerHtml)
-      : options.html.includes('</body>')
-        ? options.html.replace('</body>', footerHtml + '</body>')
-        : options.html + footerHtml;
+    const rendered = options.html.replace('<!--outreach-signature-->', '');
+    const html = rendered.includes('<!--outreach-footer-->')
+      ? rendered.replace('<!--outreach-footer-->', footerHtml)
+      : rendered.includes('</body>')
+        ? rendered.replace('</body>', footerHtml + '</body>')
+        : rendered + footerHtml;
     const attachments = (options.files ?? []).map(({ filename, content, contentType, cid }) => ({
       filename,
       content,

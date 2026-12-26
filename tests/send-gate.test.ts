@@ -542,6 +542,7 @@ test('review binds plain and rich content, preheader, signature and workspace fo
   await bda('post', mail, { ...plain, reviewed }).expect(409);
   db.prepare("UPDATE workspace_profile SET footer_note='' WHERE id=1").run();
   await bda('post', mail, { ...plain, reviewed }).expect(201);
+  fx.setNow(fx.getNow() + 86_400_000);
   const rich = { ...doc, html: '<p>Could we discuss <strong>{{company}}</strong>?</p>' };
   const [prior] = await previewMessage(bda, mail, rich);
   db.prepare("UPDATE mailboxes SET signature='Best wishes' WHERE project_id=? AND id=?").run(
@@ -552,6 +553,7 @@ test('review binds plain and rich content, preheader, signature and workspace fo
   await bda('post', mail, { ...rich, reviewed: (await previewMessage(bda, mail, rich))[0] }).expect(
     201,
   );
+  fx.setNow(fx.getNow() + 86_400_000);
   const image = db
     .prepare(
       `INSERT INTO email_files(project_id,kind,filename,content_type,size,sha256,data,width,height,account_id,created_by,created_at)

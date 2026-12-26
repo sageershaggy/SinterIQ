@@ -29,7 +29,7 @@ function makeCaller(agent: ReturnType<typeof request.agent>, csrf: string): Call
 export async function createFixture(initialNowMs = Date.parse('2026-12-16T08:00:00.000Z')) {
   let nowMs = initialNowMs;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imt-c4-later-'));
-  const hooks: { before?: () => Promise<void>; domain?: MailDomain } = {};
+  const hooks: { before?: () => Promise<void>; accepted?: () => ReturnType<Send>; domain?: MailDomain } = {};
   const sent: Parameters<Send>[1][] = [];
   const fakeAi: Generate = async () => ({
     subject: 'Quick note for {{company}}',
@@ -47,6 +47,7 @@ export async function createFixture(initialNowMs = Date.parse('2026-12-16T08:00:
       await hooks.before?.();
       msg.beforeSend?.();
       sent.push(msg);
+      return hooks.accepted?.();
     },
   });
 

@@ -1024,7 +1024,8 @@ test('new routes enforce project access, role, CSRF and revocation of the enroll
 });
 
 test('recipient limits survive deleting history and new enrollments never reuse delivery keys', async () => {
-  const f = await fixture();
+  let now = Date.now();
+  const f = await fixture(undefined, undefined, undefined, () => now);
   try {
     await f.mailbox();
     const funnel = await f.funnel([steps[0]]);
@@ -1038,8 +1039,9 @@ test('recipient limits survive deleting history and new enrollments never reuse 
     const second = await f.lead(first.contact_email);
     await f.enroll(funnel, second);
     assert.ok((await f.queue(funnel))[0].id > enrollmentId);
-    await f.worker.tick(time + 60_000);
+    await f.worker.tick(time + day);
     assert.equal(f.messages.length, 2);
+    now = time + 2 * day;
     const message = {
       to: first.contact_email,
       subject: 'Third and final',

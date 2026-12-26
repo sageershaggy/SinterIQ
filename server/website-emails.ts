@@ -130,11 +130,11 @@ export const saveStoredWebsiteEmails = (db: DB, projectId: number, leadId: numbe
 type Company = Pick<Lead, 'id' | 'project_id' | 'website'>;
 
 /** In the order they were found. */
-function extractedEmails(db: DB, lead: Company) {
+function extractedEmails(db: DB, lead: Company, asOf?: string) {
   return (
     db
-      .prepare('SELECT email,source_url FROM lead_website_emails WHERE project_id=? AND lead_id=? ORDER BY id')
-      .all(lead.project_id, lead.id) as Array<{ email: string; source_url: string }>
+      .prepare('SELECT email,source_url FROM lead_website_emails WHERE project_id=? AND lead_id=? AND (? IS NULL OR found_at<=?) ORDER BY id')
+      .all(lead.project_id, lead.id, asOf ?? null, asOf ?? null) as Array<{ email: string; source_url: string }>
   );
 }
 
@@ -148,10 +148,10 @@ export function websiteEmails(db: DB, lead: Company): WebsiteEmail[] {
 }
 
 /** Extraction is the proof. Keep it even if the original HTML was discarded. */
-export function currentWebsiteEmails(db: DB, lead: Company) {
+export function currentWebsiteEmails(db: DB, lead: Company, asOf?: string) {
   const site = siteDomain(lead.website);
   if (!site) return [];
-  const rows = extractedEmails(db, lead);
+  const rows = extractedEmails(db, lead, asOf);
   let previousSite: string | undefined;
   return rows.filter(({ source_url }) => {
     const source = siteDomain(source_url);

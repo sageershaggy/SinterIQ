@@ -364,6 +364,7 @@ export function renderEmail(options: {
     '<div style="max-width:600px;margin:0 auto;padding:28px 24px;background:#ffffff;font-family:-apple-system,Segoe UI,Arial,sans-serif;">' +
     (options.previewText ? '<div style="display:none">' + escapeHtml(options.previewText) + '</div>' : '') +
     paragraphs +
+    (options.includeFooter === false ? '<!--outreach-signature-->' : '') +
     signature +
     (options.includeFooter === false ? '<!--outreach-footer-->' : footer) +
     '</div></body></html>'

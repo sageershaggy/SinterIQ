@@ -82,7 +82,10 @@ export function snapshot(doc: Message, resolved?: Recipient | Recipient[]): stri
       doc.reply_to_message_id ?? null,
       // Preserve existing approval hashes for messages without a picked contact.
       ...(doc.contact_id == null ? [] : [doc.contact_id]),
-      ...(recipient && ['contact_name', 'contact_first_name', 'greeting'].some((name) => fields.includes(name as never))
+      ...(recipient &&
+      ['contact_name', 'contact_first_name', 'greeting'].some((name) =>
+        fields.includes(name as never),
+      )
         ? [['name', recipient.contact_name]]
         : []),
       ...(recipient && fields.includes('contact_role') ? [['role', recipient.contact_role]] : []),
@@ -180,4 +183,47 @@ export function endGeneration(db: DB, projectId: number, leadId: number, userId:
   db.prepare(
     'UPDATE email_ai_origins SET pending=0 WHERE project_id=? AND lead_id=? AND account_id=?',
   ).run(projectId, leadId, userId);
+}
+
+// Include the revision and timestamp so even a discarded and recreated draft is kept.
+export function draftAtSend(
+  db: DB,
+  project: number,
+  lead: number,
+  sender: number,
+  input?: Message & { blocks?: unknown[] },
+) {
+  const row = db
+    .prepare(
+      'SELECT revision,updated_at,document_json FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?',
+    )
+    .get(project, lead, sender) as { document_json: string } | undefined;
+  if (!row) return { current: null, matching: null };
+  const current = hash(JSON.stringify(row));
+  if (input) {
+    const saved = JSON.parse(row.document_json);
+    if (
+      snapshot(saved) !== snapshot(input) ||
+      JSON.stringify(saved.blocks) !== JSON.stringify(input.blocks)
+    )
+      return { current, matching: null };
+  }
+  return { current, matching: current };
+}
+
+export function clearMatchingDraft(
+  db: DB,
+  project: number,
+  lead: number,
+  sender: number,
+  expected: string | null,
+) {
+  if (draftAtSend(db, project, lead, sender).current !== expected) return;
+  endGeneration(db, project, lead, sender);
+  if (expected)
+    db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(
+      project,
+      lead,
+      sender,
+    );
 }

@@ -83,6 +83,7 @@ import { countInboxWaiting, installInbox } from './inbox';
 import { installMailboxes } from './mailboxes';
 import { defaultResolveTxt, type ResolveTxt } from './sending-dns';
 import { installSendingPolicy } from './sending-policy';
+import { startSendingChecks } from './sending-checks';
 import { installContactRhythm, readContactPlan } from './contact-rhythm';
 import { installDailyProgress } from './daily-progress';
 import { installSavedViews } from './saved-views';
@@ -558,6 +559,7 @@ export function createApp(options: {
     },
     mailDomain,
   );
+  outreach.recover(clock(), true);
   const funnels = createFunnels({
     db,
     secrets,
@@ -4178,12 +4180,13 @@ export function createApp(options: {
           );
         db.prepare(
           `INSERT INTO email_deliveries (delivery_key,project_id,lead_id,recipient,status,message_id,started_at)
-          SELECT 'legacy:' || m.id || ':' || m.created_at,m.project_id,m.lead_id,lower(trim(m.to_email)),'SENT',m.id,0
+          SELECT 'legacy:' || m.id || ':' || m.created_at,m.project_id,m.lead_id,lower(trim(m.to_email)),'SENT',m.id,
+            coalesce(round(unixepoch(m.created_at,'subsec')*1000),0)
           FROM email_messages m WHERE m.project_id=? AND m.lead_id=? AND m.status='SENT'
           AND NOT EXISTS (SELECT 1 FROM email_deliveries d WHERE d.message_id=m.id)`,
         ).run(project.id, lead.id);
         db.prepare(
-          'UPDATE email_deliveries SET message_id=NULL,resolution_note=NULL,resolved_by=NULL,resolved_at=NULL WHERE project_id=? AND lead_id=?',
+          'UPDATE email_deliveries SET message_id=NULL,draft_hash=NULL,resolution_note=NULL,resolved_by=NULL,resolved_at=NULL WHERE project_id=? AND lead_id=?',
         ).run(project.id, lead.id);
         db.prepare('DELETE FROM funnel_enrollments WHERE project_id=? AND lead_id=?').run(
           project.id,
@@ -4688,6 +4691,7 @@ export function createApp(options: {
   void introVideos.resume().catch(() => undefined);
   const firstEmails = createFirstEmailWriter({ db, secrets, generate: callAi, mailDomain, clock });
   if (options.runJobs !== false) {
+    startSendingChecks(db, clock);
     firstEmails.start();
     // Also pick up a job that was queued by a maintenance script. resume() joins a running loop.
     const jobTimer = setInterval(() => {
