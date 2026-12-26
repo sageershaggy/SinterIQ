@@ -406,7 +406,7 @@ export default function Inbox({
                         </a>
                       </div>
 
-                      {threadError && (
+                      {threadError && !loading && !loadError && (
                         <div style={{ padding: '12px 18px 0' }}>
                           <ListLoadError
                             what="thread"

@@ -6253,7 +6253,7 @@ test('Inbox reads a thread only after its list answers, and drops a list once it
     ],
   };
   const asked = serve(t, (path) => {
-    if (path.endsWith('/incoming')) return [{ id: 8, body: message }];
+    if (path.endsWith('/incoming')) return message ? [{ id: 8, body: message }] : 500;
     if (path.includes('/inbox?')) {
       if (hold) return new Promise((resolve) => { answerList = resolve; });
       return down ? 500 : list;
@@ -6296,6 +6296,16 @@ test('Inbox reads a thread only after its list answers, and drops a list once it
   await flush();
   assert.equal(threads(), 3);
   assert.match(text(), /Reply workshop.*New message/);
+
+  message = '';
+  hold = down = false;
+  await press(page.getTree(), /^Refresh$/);
+  await flush();
+  assert.match(text(), /Could not load thread.*New message/);
+  hold = true;
+  await press(page.getTree(), /Try again/);
+  assert.doesNotMatch(text(), /Could not load thread/, 'the old error goes while it tries again');
+  assert.match(text(), /New message/);
 });
 
 test('Pipeline ignores an older board answer after the table is refused, and offers a retry', async (t) => {
