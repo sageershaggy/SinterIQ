@@ -23,7 +23,7 @@ import { pageHelp } from '../shared/page-help';
 import { stageLabels, stages, type Stage } from '../shared/stages';
 import type { Lead, Project, User } from '../shared/types';
 import { api, discardSeenOnError, json } from './api';
-import { lastSeen, projectScope, rememberSeen, withoutChannels } from './lastSeen';
+import { forgetSeenScope, lastSeen, projectScope, rememberSeen, withoutChannels } from './lastSeen';
 import { leadLink, leadsFilterLink } from './navigation';
 import { ProjectScorecard } from './Scorecard';
 import {
@@ -75,7 +75,8 @@ interface BoardResponse {
 }
 
 // A company changes stage as a unit, even when it has several open deals.
-function moveCompany(columns: BoardColumn[], id: number, from: Stage, to: Stage) {
+// With `leaves` it may no longer match the filters, so only the server says where it shows next.
+function moveCompany(columns: BoardColumn[], id: number, from: Stage, to: Stage, leaves: boolean) {
   const entered_at = new Date().toISOString();
   const moved = columns
     .find((c) => c.stage === from)!
@@ -85,6 +86,7 @@ function moveCompany(columns: BoardColumn[], id: number, from: Stage, to: Stage)
   return columns.map((column) => {
     if (column.stage !== from && column.stage !== to) return column;
     const change = column.stage === from ? -1 : 1;
+    if (leaves && change > 0) return { ...column, totals: [] };
     return {
       ...column,
       // Only a fresh board knows the forecast after a stage change.
@@ -167,7 +169,8 @@ export default function Pipeline({
     // Invalidate in-flight column pages before applying the local move.
     controller.current?.abort();
     setMoving(true);
-    setColumns(moveCompany(shownColumns, move.card.id, move.from, to));
+    const leaves = !!(filters.inactive.length || filters.lead_status.length || filters.focus);
+    setColumns(moveCompany(shownColumns, move.card.id, move.from, to, leaves));
     setMoveError('');
     try {
       await api('/projects/' + project.id + '/leads/' + move.card.id + '/pipeline-status', {
@@ -178,6 +181,8 @@ export default function Pipeline({
           ...(confirmed && reason.trim() ? { reason: reason.trim() } : {}),
         }),
       });
+      // Kept boards and tables still show it in the old stage.
+      forgetSeenScope(viewer + ':');
     } catch (e) {
       setColumns(shownColumns);
       setMoveError((e as Error).message);
@@ -343,7 +348,8 @@ export default function Pipeline({
       })
       .catch((err) => {
         if (cancelled) return;
-        discardSeenOnError(tableKey, err);
+        // A refusal covers the whole project, so the board goes too.
+        if (discardBoard(err)) setBoardResult({ request: boardRequest, error: err.message });
         setTableResult({ request: tableRequest, error: err.message });
       });
     return () => {

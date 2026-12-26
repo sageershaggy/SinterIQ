@@ -6093,7 +6093,7 @@ test('Inbox and tasks forget refused answers even on a retry or return visit', a
     };
     if (path.includes('/inbox?')) return {
       counts: { waiting: 1, all: 1, interested: 0 }, target: { minutes: 60 }, total: 1,
-      items: [{ id: 8, lead_id: 7, company: 'Private reply', handled_at: null }],
+      items: [{ id: 8, lead_id: 7, company: 'Private reply', snippet: 'Ring 5551234', handled_at: null }],
     };
     if (path.endsWith('/incoming')) return [{ id: 8, body: 'Private conversation', from_email: 'sender@example.org' }];
     return [];
@@ -6122,8 +6122,9 @@ test('Inbox and tasks forget refused answers even on a retry or return visit', a
     first.unmount();
     status = refusal;
     const back = open();
-    assert.match(textContent(back.getTree()), /Private reply.*Private conversation.*Private task/);
-    assert.doesNotMatch(textContent(back.getTree()), /sender@example.org/);
+    assert.match(textContent(back.getTree()), /Private reply.*Private task/);
+    // Messages can name addresses and numbers in their text, so they are never kept.
+    assert.doesNotMatch(textContent(back.getTree()), /sender@example.org|Private conversation|Ring 5551234/);
     await flush();
     assert.doesNotMatch(textContent(back.getTree()), /Private/, String(refusal));
     await press(back.getTree(), /Try again/);
@@ -6195,6 +6196,95 @@ test('Companies and Sales show contact channels only after a successful refresh'
   back.rerender();
   await flush();
   assert.doesNotMatch(textContent(back.getTree()), /Northwind|Sales Turbine/);
+});
+
+test('Inbox reads a thread only after the list confirms it is still theirs', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  let down = false;
+  const asked = serve(t, (path) => {
+    if (path.endsWith('/incoming')) return [{ id: 8, body: 'New message' }];
+    if (path.includes('/inbox?')) return down ? 500 : {
+      counts: { waiting: 1, all: 1, interested: 0 }, target: { minutes: 60 }, total: 1,
+      items: [{ id: 8, lead_id: 7, company: 'Reply workshop', handled_at: null }],
+    };
+    return [];
+  });
+  const open = () => mountTree(() => h(Inbox, { project: sampleProject, user: sampleUser, notify: noop, onChange: noop }));
+  const first = open();
+  await flush();
+  assert.match(textContent(first.getTree()), /New message/);
+  first.unmount();
+  down = true;
+  asked.length = 0;
+  const back = open();
+  t.after(() => back.unmount());
+  await flush();
+  assert.match(textContent(back.getTree()), /Reply workshop/);
+  assert.doesNotMatch(textContent(back.getTree()), /New message|No messages/);
+  assert.ok(!asked.some((path) => path.endsWith('/incoming')));
+  down = false;
+  await press(back.getTree(), /Try again/);
+  await flush();
+  assert.match(textContent(back.getTree()), /New message/);
+});
+
+test('Pipeline forgets the board when the table is refused, and never keeps or guesses a moved card', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  const project = { ...sampleProject, id: 807 };
+  let board = 0;
+  let table = 0;
+  serve(t, (path, method) => {
+    if (method === 'PUT') { board = 500; return {}; }
+    if (path.includes('/leads?')) return table || { leads: [], total: 0, page: 1, pages: 1 };
+    if (path.includes('pipeline-board')) return board || {
+      columns: [
+        { stage: 'QUALIFIED', cards: [{ ...sampleLead, move: sampleLead }], count: 1, totals: [{ currency: 'USD', amount: 100, weighted: 70 }] },
+        { stage: 'CONTACTED', cards: [], count: 0, totals: [] },
+      ],
+    };
+    return {};
+  });
+  const open = (query = '') => mountTree(() => h(Pipeline, { project, user: sampleUser, refresh: 1, query }), {
+    stopAt: (fn) => ['ProjectScorecard', 'PipelineSummary', 'SavedViews'].includes(fn.name),
+  });
+  const move = async (page: ReturnType<typeof open>) => {
+    const card = findAll(page.getTree(), (n) => n.tag === 'article')[0];
+    (card.props.onDragStart as Function)({ dataTransfer: { setData: noop } });
+    const target = findAll(page.getTree(), (n) => n.tag === 'section' && n.props['aria-label'] === 'Contacted')[0];
+    (target.props.onDrop as Function)({ preventDefault: noop });
+    await flush();
+  };
+  const plain = open();
+  await flush();
+  await move(plain);
+  assert.match(textContent(plain.getTree()), /Contacted 1 Northwind/);
+  plain.unmount();
+  const back = open();
+  await flush();
+  assert.doesNotMatch(textContent(back.getTree()), /Northwind|USD 100/, 'the board from before the move is gone');
+  back.unmount();
+
+  board = 0;
+  const quiet = open('inactive=7');
+  await flush();
+  await move(quiet);
+  assert.doesNotMatch(textContent(quiet.getTree()), /Northwind/, 'a moved company may no longer match the filter');
+  quiet.unmount();
+
+  board = 0;
+  const refused = open();
+  t.after(() => refused.unmount());
+  await flush();
+  assert.match(textContent(refused.getTree()), /Northwind/);
+  table = 404;
+  await press(refused.getTree(), /^Table$/);
+  await flush();
+  await press(refused.getTree(), /^Kanban$/);
+  assert.doesNotMatch(textContent(refused.getTree()), /Northwind/);
 });
 
 test('Pipeline hides both moved totals through a failed refresh and keeps other totals', async (t) => {

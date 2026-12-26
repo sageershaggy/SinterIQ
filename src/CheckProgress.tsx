@@ -268,7 +268,8 @@ export function ProgressSteps({
             <span>
               {done && <span className="visually-hidden">Done. </span>}
               {done && i === current && <strong>Retrying </strong>}
-              {i === stopped && <strong>Stopped at </strong>}
+              {/* The page looks every few seconds, so it can miss the last step before a failure. */}
+              {i === stopped && <strong>Stopped at or after </strong>}
               {label}
               {i === current && detail && <span className="check-progress-time"> · {detail}</span>}
             </span>

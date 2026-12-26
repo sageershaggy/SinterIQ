@@ -57,34 +57,38 @@ function CategoryChip({
   return <span className={'reply-badge reply-badge--' + category.toLowerCase()}>{text}</span>;
 }
 
-function useInboxData<T extends InboxResponse | IncomingMessage[]>(viewer: string, url: string, refresh: number) {
+/** `paused` waits before asking. Only the list is kept: messages can hold contact details in their text. */
+function useInboxData<T extends InboxResponse | IncomingMessage[]>(viewer: string, url: string, refresh: number, paused = false) {
   const key = viewer + ':' + url;
   const request = useMemo(() => ({ key, refresh }), [key, refresh]);
   const [answer, setAnswer] = useState<{ request: typeof request; data?: T; error?: string }>();
   useEffect(() => {
-    if (!url) return;
+    if (!url || paused) return;
     let cancelled = false;
     api<T>(url)
       .then((data) => {
         if (cancelled) return;
-        rememberSeen(key, Array.isArray(data)
-          ? data.map(withoutChannels)
-          : { ...data, items: data.items.map(withoutChannels) });
+        if (!Array.isArray(data))
+          rememberSeen(key, { ...data, items: data.items.map((item) => ({ ...withoutChannels(item), snippet: '' })) });
         setAnswer({ request, data });
       })
       .catch((e) => {
         if (cancelled) return;
-        discardSeenOnError(viewer + ':', e);
-        setAnswer({ request, error: e.message });
+        const refused = discardSeenOnError(viewer + ':', e);
+        setAnswer((prev) => ({
+          request,
+          data: !refused && prev?.request.key === key ? prev.data : undefined,
+          error: e.message,
+        }));
       });
     return () => {
       cancelled = true;
     };
-  }, [request, key, url, viewer]);
+  }, [request, key, url, viewer, paused]);
   const kept = url ? lastSeen<T>(key) : undefined;
   return {
-    data: answer?.request === request ? answer.data ?? kept : kept,
-    loading: !!url && answer?.request !== request,
+    data: (answer?.request.key === key ? answer.data : undefined) ?? kept,
+    loading: !!url && !paused && answer?.request !== request,
     error: answer?.request === request ? answer.error : undefined,
   };
 }
@@ -129,8 +133,10 @@ export default function Inbox({
     if (data) setSelectedId(selected?.id ?? null);
   }, [data, selected?.id]);
   const threadUrl = selected ? `/projects/${project.id}/leads/${selected.lead_id}/incoming` : '';
-  const { data: thread, loading: threadLoading, error: threadError } =
-    useInboxData<IncomingMessage[]>(viewer, threadUrl, refresh);
+  // The list says whose replies these are. A thread is only read once it has answered.
+  const { data: thread, loading: threadAsking, error: threadError } =
+    useInboxData<IncomingMessage[]>(viewer, threadUrl, refresh, loading || !!loadError);
+  const threadLoading = loading || threadAsking;
   const visibleThread = thread ?? [];
   const rowsLocked = readOnly || loading || !!loadError || threadLoading || !!threadError;
   const selectedFullMessage = selected
@@ -419,7 +425,7 @@ export default function Inbox({
                         <RefreshLine active={threadLoading && !!thread} />
                         {threadLoading && !thread ? (
                           <Skeleton shape="lines" text="Loading thread…" />
-                        ) : threadError && visibleThread.length === 0 ? null : visibleThread.length === 0 ? (
+                        ) : (threadError || loadError) && visibleThread.length === 0 ? null : visibleThread.length === 0 ? (
                           <p className="muted">No messages found on this company.</p>
                         ) : (
                           visibleThread.map((msg) => (
