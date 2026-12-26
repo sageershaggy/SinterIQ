@@ -721,7 +721,12 @@ test('partial erasure preserves unrelated typed evidence and full erasure remove
   }).expect(201);
   const typed = 'procurement@customer.example';
   const gone = 'jo.finch@customer.example';
-  for (const email of [typed, gone]) {
+  // On the website, and nobody left on file explains whose it is, so erasing removes it.
+  const unclear = 'k.marlow@customer.example';
+  db.prepare(
+    "INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at) VALUES(?,?,?,?,'today')",
+  ).run(p, id, unclear, load().website);
+  for (const email of [typed, gone, unclear]) {
     confirmAddress(db, p, id, email);
     db.prepare(
       `INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at,resolved_at,resolution_note)
@@ -736,6 +741,8 @@ test('partial erasure preserves unrelated typed evidence and full erasure remove
   assert.equal(note(typed), 'Receipt');
   assert.equal(addressProof(db, load())(gone), null);
   assert.equal(note(gone), null);
+  assert.equal(addressProof(db, load())(unclear), null);
+  assert.equal(note(unclear), null);
   eraseWebsiteEmails(db, p, id);
   assert.equal(addressProof(db, load())(typed), null);
   assert.equal(note(typed), null);

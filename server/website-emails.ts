@@ -231,8 +231,12 @@ export function eraseWebsiteEmails(
         .pluck()
         .all(projectId, leadId, projectId, leadId) as string[])
     : [];
+  // Whatever this erasure removes takes its note along.
+  const erased = found.filter(goes);
   const retained = JSON.stringify(
-    evidence.filter((email) => stillSaved(email) || !belongsToDeletedPerson(email)),
+    evidence.filter(
+      (email) => stillSaved(email) || (!erased.includes(email) && !belongsToDeletedPerson(email)),
+    ),
   );
   db.prepare(
     `DELETE FROM address_confirmations WHERE project_id=? AND lead_id=?
@@ -242,7 +246,6 @@ export function eraseWebsiteEmails(
     `UPDATE email_deliveries SET resolution_note=NULL WHERE project_id=? AND lead_id=?
     AND resolved_at IS NOT NULL AND recipient NOT IN (SELECT value FROM json_each(?))`,
   ).run(projectId, leadId, retained);
-  const erased = found.filter(goes);
   const remove = db.prepare(
     'DELETE FROM lead_website_emails WHERE project_id=? AND lead_id=? AND email=?',
   );
