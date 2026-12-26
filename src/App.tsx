@@ -81,6 +81,7 @@ import {
   Modal,
   NewBadge,
   PageHeader, PageHelp,
+  Skeleton,
   Spinner,
   TipButton,
   Toast,
@@ -1028,9 +1029,9 @@ export default function App({
             </Alert>
           )}
           {loading ? (
-            <Spinner text="Loading projects…" />
+            <Skeleton text="Loading projects…" rows={8} />
           ) : (
-            <Suspense key={archived ? 'archived' : 'active'} fallback={<Spinner text="Opening workspace…" />}>
+            <Suspense key={archived ? 'archived' : 'active'} fallback={<Skeleton text="Opening workspace…" rows={8} />}>
               {projectsError &&
                 !visibleProjects.length &&
                 view !== 'projects' &&

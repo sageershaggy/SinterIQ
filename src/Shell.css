@@ -419,6 +419,9 @@
   /* The last row can scroll clear of the round Ask IMT button. */
   padding: 16px 16px 92px;
 }
+.main-content > .skeleton {
+  min-height: calc(100dvh - 180px);
+}
 .app-shell .topbar {
   padding-inline: 16px;
 }

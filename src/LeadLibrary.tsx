@@ -30,7 +30,9 @@ import type { ImtLists } from '../shared/campaigns';
 import { stageLabel, type Stage } from '../shared/stages';
 import type { Assignee, Project, User } from '../shared/types';
 import { api, ApiError, json } from './api';
-import { ActionWithTip, Alert, Badge, Empty, PageHeader, Spinner } from './ui';
+import { ActionWithTip, Alert, Badge, Empty, ListLoadError, PageHeader, RefreshLine, Skeleton, Spinner } from './ui';
+import { lastSeen, rememberSeen } from './lastSeen';
+import { useViewAs } from './ViewAs';
 import { TipButton } from './ui/InfoTip';
 import './AssignDialog.css';
 import './LeadLibrary.css';
@@ -71,7 +73,6 @@ export function watchLibraryJob(
         timer = setTimeout(tick, Math.min(30000, LIBRARY_POLL_MS * 2 ** ++failures));
       } else {
         report(err.message);
-        if (!target) receive(null);
       }
       return;
     }
@@ -284,20 +285,29 @@ function safeStageLabel(stage: string): string {
   }
 }
 
-export function LeadLibrary({
+export function LeadLibrary(props: LeadLibraryProps) {
+  const { viewAs } = useViewAs();
+  const scope = `${props.user.id}:${props.user.role}:${viewAs?.id ?? 'self'}:${props.project.id}`;
+  return <LibrarySearch key={scope} scope={scope} {...props} />;
+}
+
+function LibrarySearch({
+  scope,
   project,
   projects,
   user,
-  readOnly = false,
+  readOnly: pageReadOnly = false,
   onChange,
   notify,
   initialCatalog,
   initialJob = null,
   initialImtLists,
   initialAssignees,
-}: LeadLibraryProps) {
+}: LeadLibraryProps & { scope: string }) {
   const isSales = user.role === 'sales';
   const isManager = user.role === 'admin';
+  const catalogKey = scope + ':/lead-library/catalog';
+  const activeKey = scope + ':/lead-library/jobs/active';
   const activeProjects = useMemo(
     () => (projects ?? [project]).filter((p) => !p.archived_at),
     [projects, project],
@@ -306,19 +316,25 @@ export function LeadLibrary({
     ? project.id
     : (activeProjects[0]?.id ?? project.id);
   const [targetProjectId, setTargetProjectId] = useState<number>(initialProjectId);
-  const [catalog, setCatalog] = useState<LibraryCatalog | null>(initialCatalog ?? null);
+  const [catalog, setCatalog] = useState(() => initialCatalog ?? lastSeen<LibraryCatalog>(catalogKey));
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogRetry, setCatalogRetry] = useState(0);
   const [imtLists, setImtLists] = useState<ImtLists | null>(initialImtLists ?? null);
   const [members, setMembers] = useState<Assignee[]>(initialAssignees ?? []);
   const [loading, setLoading] = useState(!initialCatalog && !isSales);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const [form, setForm] = useState<LeadLibraryFormState>(() => defaultLibraryForm(initialCatalog));
+  const [form, setForm] = useState<LeadLibraryFormState>(() => defaultLibraryForm(catalog));
   const [countrySearch, setCountrySearch] = useState('');
-  const [job, setJob] = useState<LibraryJob | null>(initialJob);
+  const [currentJob, setJob] = useState<LibraryJob | null>(initialJob);
   const [jobProjectId, setJobProjectId] = useState<number>(initialProjectId);
   const [restoring, setRestoring] = useState(!isSales && !initialJob);
   const [progressError, setProgressError] = useState('');
+  const [progressRetry, setProgressRetry] = useState(0);
+  const [keptJob] = useState(() => lastSeen<LibraryJob>(activeKey));
+  const job = restoring ? keptJob : currentJob;
+  const readOnly = pageReadOnly || (job ? restoring : loading || !!catalogError);
   const resultIncludeOverlaps = job?.include_overlaps ?? false;
   const [overlapExceptions, setOverlapExceptions] = useState<string[]>([]);
 
@@ -348,9 +364,11 @@ export function LeadLibrary({
     if (isSales || initialCatalog) return;
     let cancelled = false;
     setLoading(true);
+    setCatalogError('');
     api<LibraryCatalog>('/lead-library/catalog')
       .then((data) => {
         if (cancelled) return;
+        rememberSeen(catalogKey, data);
         setCatalog(data);
         setForm((prev) => {
           const validService = data.services.some((s) => s.service === prev.service)
@@ -362,11 +380,10 @@ export function LeadLibrary({
             target: clampTarget(prev.target, data.remaining),
           };
         });
-        setError('');
       })
       .catch((err) => {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Could not load the Lead Library catalog.');
+          setCatalogError(err instanceof Error ? err.message : 'Could not load the Lead Library catalog.');
         }
       })
       .finally(() => {
@@ -375,7 +392,7 @@ export function LeadLibrary({
     return () => {
       cancelled = true;
     };
-  }, [isSales, initialCatalog]);
+  }, [isSales, initialCatalog, catalogKey, catalogRetry]);
 
   useEffect(() => {
     if (!isManager || initialImtLists) return;
@@ -407,8 +424,9 @@ export function LeadLibrary({
     };
   }, [isManager, targetProjectId, initialAssignees, initialProjectId]);
 
-  const pollStatus = job?.status;
-  const pollJobId = job?.id;
+  // Always restore through the active-job endpoint, even when a preview is already visible.
+  const pollStatus = currentJob?.status;
+  const pollJobId = currentJob?.id;
 
   useEffect(() => {
     if (isSales) return;
@@ -416,6 +434,12 @@ export function LeadLibrary({
     return watchLibraryJob(
       pollJobId ? { project: jobProjectId, id: pollJobId } : null,
       (current) => {
+        // Active imports can belong to another project. Only keep this project's preview.
+        if (current?.project_id === project.id && current.job.status === 'READY') {
+          rememberSeen(activeKey, current.job);
+        } else if (keptJob) {
+          rememberSeen(activeKey, null);
+        }
         setRestoring(false);
         if (!current) return;
         const { project_id, job: next } = current;
@@ -427,17 +451,12 @@ export function LeadLibrary({
           notifyRef.current?.(
             `Added ${formatCount(next.added)} ${pluralCompanies(next.added)} from Lead Library.`,
           );
-          api<LibraryCatalog>('/lead-library/catalog')
-            .then((fresh) => {
-              setCatalog(fresh);
-              setForm((prev) => ({ ...prev, target: clampTarget(prev.target, fresh.remaining) }));
-            })
-            .catch(() => undefined);
+          setCatalogRetry((n) => n + 1);
         }
       },
       setProgressError,
     );
-  }, [isSales, restoring, jobProjectId, pollJobId, pollStatus]);
+  }, [isSales, restoring, jobProjectId, pollJobId, pollStatus, activeKey, project.id, keptJob, progressRetry]);
 
   if (isSales) {
     return (
@@ -664,7 +683,7 @@ export function LeadLibrary({
         title="Lead Library"
         helpId="lead-library"
         helpRole={user.role}
-        actions={!loading && !job && catalog && catalog.services.length > 0 && (
+        actions={!job && catalog && catalog.services.length > 0 && (
             <ActionWithTip id="library.find">
               <button className="button primary" type="submit" form="library-search" disabled={!canStart}>
                 <Search size={16} aria-hidden="true" />
@@ -676,12 +695,20 @@ export function LeadLibrary({
       />
 
       {error && <Alert>{error}</Alert>}
-      {progressError && <Alert>{progressError}</Alert>}
-      {restoring && !loading && <Spinner text="Checking for an active import…" />}
+      {catalogError && (
+        <ListLoadError what="the Lead Library catalog" error={catalogError} onRetry={() => setCatalogRetry((n) => n + 1)} />
+      )}
+      {progressError && (
+        <ListLoadError what="Lead Library progress" error={progressError} onRetry={() => {
+          setProgressError('');
+          setProgressRetry((n) => n + 1);
+        }} />
+      )}
+      <RefreshLine active={!!(job || catalog) && (loading || (restoring && !progressError))} />
+      {restoring && !loading && <span className="visually-hidden" role="status">Checking for an active import…</span>}
+      {loading && !catalog && !job && <Skeleton text="Loading Lead Library catalog…" />}
 
-      {loading && <Spinner text="Loading Lead Library catalog…" />}
-
-      {!loading && !job && catalog && catalog.services.length === 0 && (
+      {!job && catalog && catalog.services.length === 0 && (
         <section className="panel">
           <Empty icon={<Library />} title="Lead Library catalog is empty">
             {isManager
@@ -691,7 +718,7 @@ export function LeadLibrary({
         </section>
       )}
 
-      {!loading && !job && catalog && catalog.services.length > 0 && (
+      {!job && catalog && catalog.services.length > 0 && (
         <form id="library-search" className="panel lead-library-form" onSubmit={(e) => void startFind(e)}>
           <div className="lead-library-grid">
             <div className="lead-library-field">

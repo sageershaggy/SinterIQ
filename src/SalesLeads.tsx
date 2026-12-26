@@ -1,7 +1,8 @@
 import { suggestionFilter, suggestionFilters } from '../shared/assistant';
 import { SavedViews, StageAge } from './SavedViews';
 import { viewColumns } from '../shared/saved-views';
-import { PageHeader } from './ui';
+import { PageHeader, RefreshLine, Skeleton } from './ui';
+import { lastSeen, rememberSeen } from './lastSeen';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Briefcase } from 'lucide-react';
 import type { Brand } from '../shared/brands';
@@ -108,7 +109,7 @@ export default function SalesLeads({
   const [tab, setTab] = useState<SalesStep>(focus ? 'call' : initialQuery.tab ?? 'new');
   const [rawData, setData] = useState<SalesLeadsData | null>(null);
   const [loadedScope, setLoadedScope] = useState('');
-  const [loadedPeopleProject, setLoadedPeopleProject] = useState<number | null>(null);
+  const [loadedPeopleScope, setLoadedPeopleScope] = useState('');
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -117,23 +118,34 @@ export default function SalesLeads({
   const [busyKey, setBusyKey] = useState('');
   const [dialog, setDialog] = useState<DialogState>(null);
 
-  const salesScope = `${project.id}:${who}:${sort}:${focusQuery}`;
+  const viewer = `${user.id}:${user.role}:${viewAs?.id ?? 'self'}`;
+  const peopleScope = viewer + ':' + project.id;
+  const salesUrl = `/projects/${project.id}/sales?who=${who}&sort=${sort}${focusQuery ? '&' + focusQuery : ''}`;
+  const salesScope = viewer + ':' + salesUrl;
+  const kept = useMemo(() => lastSeen<SalesLeadsData>(salesScope), [salesScope]);
   const sameScope = loadedScope === salesScope;
-  const data = sameScope ? rawData : null;
-  const salesPeople = loadedPeopleProject === project.id ? (rawData?.sales_people ?? []) : [];
+  const data = sameScope ? rawData : kept;
+  const rowsLocked = !sameScope || loading || !!loadError;
+  const salesPeople = data?.sales_people ?? (loadedPeopleScope === peopleScope ? rawData?.sales_people : null) ?? [];
+
+  useEffect(() => {
+    setDialog(null);
+    setError('');
+  }, [salesScope]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setLoadError('');
-    api<SalesLeadsData>(`/projects/${project.id}/sales?who=${who}&sort=${sort}${focusQuery ? '&' + focusQuery : ''}`)
+    setLoadedScope((previous) => previous === salesScope ? previous : '');
+    api<SalesLeadsData>(salesUrl)
       .then((res) => {
         if (!cancelled) {
+          rememberSeen(salesScope, res);
           setData(res);
           setLoadedScope(salesScope);
-          setLoadedPeopleProject(project.id);
+          setLoadedPeopleScope(peopleScope);
           setLoadError('');
-          setError('');
         }
       })
       .catch((e) => {
@@ -145,7 +157,7 @@ export default function SalesLeads({
     return () => {
       cancelled = true;
     };
-  }, [project.id, who, refresh, sort, focusQuery, retry, salesScope]);
+  }, [salesUrl, refresh, retry, salesScope, peopleScope]);
 
   useEffect(() => {
     let cancelled = false;
@@ -243,7 +255,7 @@ export default function SalesLeads({
       : ownedByOther
         ? `${row.owner!.name} has this company.`
         : undefined;
-    const disabled = readOnly || Boolean(busyKey) || ownedByOther;
+    const disabled = rowsLocked || readOnly || Boolean(busyKey) || ownedByOther;
 
     const scheduleTip = scheduleCallTip(Boolean(project.archived_at), row.later_on, data.today, row.stage);
     switch (row.step) {
@@ -310,7 +322,8 @@ export default function SalesLeads({
               <ActionWithTip id="calls.invite">
                 <a
                   className="button secondary small"
-                  href={`/api/projects/${project.id}/sales/calls/${row.open_call.id}/invite.ics`}
+                  aria-disabled={rowsLocked}
+                  href={rowsLocked ? undefined : `/api/projects/${project.id}/sales/calls/${row.open_call.id}/invite.ics`}
                   download={`call-${row.open_call.id}.ics`}
                 >
                   Add to calendar
@@ -525,30 +538,13 @@ export default function SalesLeads({
        closed:'Review the deal value or loss reason in the company history.'
       })[tab]}</span></div>
       <section className="sales-list-panel">
-        {loadError && tabRows.length > 0 && (
-          <ListLoadError
-            what="Sales leads"
-            error={loadError}
-            onRetry={() => {
-              setLoadError('');
-              setRetry((n) => n + 1);
-            }}
-          />
+        {loadError && (
+          <ListLoadError what="Sales leads" error={loadError} onRetry={() => setRetry((n) => n + 1)} />
         )}
-        {loading && !data ? (
-          <div className="table-loading">
-            <Spinner text="Loading Sales leads…" />
-          </div>
-        ) : loadError && tabRows.length === 0 ? (
-          <ListLoadError
-            what="Sales leads"
-            error={loadError}
-            onRetry={() => {
-              setLoadError('');
-              setRetry((n) => n + 1);
-            }}
-          />
-        ) : tabRows.length === 0 ? (
+        <RefreshLine active={loading && !!data} />
+        {!data && !loadError ? (
+          <Skeleton text="Loading Sales leads…" />
+        ) : tabRows.length === 0 ? loadError ? null : (
           <Empty icon={<Briefcase size={24} />} title="Nothing here now">
             {tab === 'new'
               ? 'When business development marks a company as interested, it shows up here.'
@@ -624,7 +620,7 @@ export default function SalesLeads({
                         className="sales-owner-select"
                         aria-label={'Sales owner for ' + row.name}
                         value={row.owner ? String(row.owner.id) : ''}
-                        disabled={readOnly || Boolean(busyKey)}
+                        disabled={rowsLocked || readOnly || Boolean(busyKey)}
                         title={readOnly ? readOnlyTip : undefined}
                         onChange={(e) => {
                           const val = e.target.value ? Number(e.target.value) : null;

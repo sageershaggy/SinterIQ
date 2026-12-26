@@ -1,7 +1,8 @@
 import { isLeadLocked } from './GateLock';
 import { ContactSearchStatus } from './CompanyContact';
 import { TipButton } from './ui/InfoTip';
-import { RecordLayout } from './ui';
+import { RecordLayout, RefreshLine, Skeleton } from './ui';
+import { lastSeen, rememberSeen } from './lastSeen';
 import { RecordActivity, RecordTasks, useRecordActivity } from './RecordActivity';
 import { DealCard } from './DealFields';
 import { CompanyAudit } from './Audits';
@@ -172,6 +173,8 @@ function ContactReason({ lead }: { lead: Lead }) {
   );
 }
 
+type CompanyPage = { leads: Lead[]; total: number; page: number; pages: number; summary: LeadSummary };
+
 export default function Leads({
   project,
   user,
@@ -256,8 +259,7 @@ export default function Leads({
   // The filter bar's facets and sort, and what the server says about the whole project.
   const [facets, setFacets] = useState<LeadFacets>(filters?.facets ?? defaults.facets),
     [pages, setPages] = useState(1),
-    [summary, setSummary] = useState<LeadSummary | null>(null),
-    [loadedSummaryProject, setLoadedSummaryProject] = useState<number | null>(null);
+    [summary, setSummary] = useState<LeadSummary | null>(null);
   // An explicit list click can repeat the same hash. Closing a detail still keeps manual filters.
   const lastRequest = useRef(listRequest);
   useEffect(() => {
@@ -372,13 +374,17 @@ export default function Leads({
     for (const [key, value] of facetParams(serverFacets)) params.append(key, value);
     return params.toString();
   };
-  const listScope = `${viewAs?.id ?? ''}:${base}/leads?${buildLeadsQuery(page)}`;
-  const staleListScope = loadedListScope !== null && loadedListScope !== listScope;
-  const sameListScope =
-    loadedListScope === listScope || (!staleListScope && !loading && leads.length > 0);
-  const shownLeads = staleListScope ? [] : leads;
-  const shownTotal = staleListScope ? 0 : total;
-  const shownPages = staleListScope ? 1 : pages;
+  const viewer = `${user.id}:${user.role}:${viewAs?.id ?? 'self'}`;
+  const listUrl = base + '/leads?' + buildLeadsQuery(page);
+  const listScope = viewer + ':' + listUrl;
+  const kept = useMemo(() => lastSeen<CompanyPage>(listScope), [listScope]);
+  const live = loadedListScope === listScope || (loadedListScope === null && !loading && leads.length > 0);
+  const sameListScope = live || !!kept;
+  const rowsLocked = !live || loading || !!loadError;
+  const actionsDisabled = readOnly || rowsLocked || !!busy;
+  const shownLeads = live ? leads : kept?.leads ?? [];
+  const shownTotal = live ? total : kept?.total ?? 0;
+  const shownPages = live ? pages : kept?.pages ?? 1;
   const shownIdSet = useMemo(() => new Set(shownLeads.map((lead) => lead.id)), [shownLeads]);
   const selected = useMemo(
     () => rawSelected.filter((id) => shownIdSet.has(id)),
@@ -407,12 +413,12 @@ export default function Leads({
     let cancelled = false;
     setLoading(true);
     setLoadError('');
-    const queryStr = buildLeadsQuery(page);
-    api<{ leads: Lead[]; total: number; page: number; pages: number; summary: LeadSummary }>(
-      base + '/leads?' + queryStr,
-    )
+    setLoadedListScope((previous) => previous === listScope ? previous : '');
+    api<CompanyPage>(listUrl)
       .then((data) => {
         if (!cancelled) {
+          const answeredScope = viewer + ':' + base + '/leads?' + buildLeadsQuery(data.page);
+          rememberSeen(answeredScope, data);
           setLeads(data.leads);
           // Rows ticked while the old list was still showing may not be in the new one.
           const shownIds = new Set(data.leads.map((lead) => lead.id));
@@ -420,10 +426,9 @@ export default function Leads({
           setTotal(data.total);
           setPages(data.pages);
           setSummary(data.summary);
-          setLoadedSummaryProject(project.id);
           // The server answers a page past the end with the last page.
           if (data.page !== page) setPage(data.page);
-          setLoadedListScope(`${viewAs?.id ?? ''}:${base}/leads?${buildLeadsQuery(data.page)}`);
+          setLoadedListScope(answeredScope);
           setLoadError('');
         }
       })
@@ -536,8 +541,13 @@ export default function Leads({
     }
   }
   async function takeLeads(rawIds: number[], singleName?: string) {
+    if (actionsDisabled) return;
     const ids = singleName ? rawIds : rawIds.filter((id) => shownIdSet.has(id));
     if (!ids.length) return;
+    // Only the row's direct Take action previews ownership. Bulk selections wait for the server.
+    const previous = singleName && ids.length === 1 ? leads.find((row) => row.id === ids[0]) : undefined;
+    const preview = previous && { ...previous, assigned_to: user.id, assigned_to_name: user.name };
+    if (preview) setLeads((rows) => rows.map((row) => row === previous ? preview : row));
     setBusy('Taking…');
     setError('');
     try {
@@ -565,7 +575,10 @@ export default function Leads({
             : ids.length + ' companies assigned to you.',
       );
     } catch (e) {
-      if (mounted.current) setError((e as Error).message);
+      if (!mounted.current) return;
+      // A newer list response may already have replaced the preview.
+      if (previous) setLeads((rows) => rows.map((row) => row === preview ? previous : row));
+      setError((e as Error).message);
     } finally {
       if (mounted.current) setBusy('');
     }
@@ -620,7 +633,7 @@ export default function Leads({
   }
   const counts = (
     <LeadCounts
-      summary={loadedSummaryProject === project.id ? summary : null}
+      summary={live ? summary : kept?.summary ?? null}
       active={countView(facets, !query && status === 'ALL')}
       onPick={showCount}
       trainingVersion={!isSales && ready ? project.active_version : null}
@@ -844,7 +857,7 @@ export default function Leads({
               <ActionWithTip id="companies.delete">
                 <button
                   className="button danger"
-                  disabled={readOnly || !!busy}
+                  disabled={actionsDisabled}
                   title={readOnly ? readOnlyTip : undefined}
                   onClick={() => askToDelete(visibleSelected)}
                 >
@@ -858,7 +871,7 @@ export default function Leads({
               <ActionWithTip id="companies.bulk_qualify">
                 <button
                   className="button primary"
-                  disabled={readOnly || !!busy}
+                  disabled={actionsDisabled}
                   title={readOnly ? readOnlyTip : undefined}
                   onClick={ready ? () => setQualifyingIds([...selected]) : onTraining}
                 >
@@ -875,7 +888,7 @@ export default function Leads({
               <ActionWithTip id="companies.quick_screen">
                 <button
                   className="button secondary"
-                  disabled={readOnly || !!busy || !ready}
+                  disabled={actionsDisabled || !ready}
                   title={
                     readOnly
                       ? readOnlyTip
@@ -893,7 +906,7 @@ export default function Leads({
                 <ActionWithTip id="companies.bulk_assign">
                   <button
                     className="button secondary"
-                    disabled={readOnly || !!busy}
+                    disabled={actionsDisabled}
                     title={readOnly ? readOnlyTip : undefined}
                     onClick={() => visibleSelected.length && setAssigning([...visibleSelected])}
                   >
@@ -905,7 +918,7 @@ export default function Leads({
                 <ActionWithTip id="companies.take_ownership">
                   <button
                     className="button secondary"
-                    disabled={readOnly || !!busy}
+                    disabled={actionsDisabled}
                     title={readOnly ? readOnlyTip : undefined}
                     onClick={() => void takeLeads(visibleSelected)}
                   >
@@ -917,7 +930,7 @@ export default function Leads({
               <ActionWithTip id="companies.match_contacts">
                 <button
                   className="button secondary"
-                  disabled={readOnly || !!busy || matchingApollo}
+                  disabled={actionsDisabled || matchingApollo}
                   title={
                     readOnly
                       ? readOnlyTip
@@ -960,7 +973,7 @@ export default function Leads({
               <ActionWithTip id="companies.bulk_draft_email">
                 <button
                   className="button secondary"
-                  disabled={readOnly || !!busy}
+                  disabled={actionsDisabled}
                   title={
                     readOnly
                       ? readOnlyTip
@@ -979,7 +992,7 @@ export default function Leads({
               <ActionWithTip id="company.sequence_add">
                 <button
                   className="button secondary"
-                  disabled={readOnly || !!busy || !ready}
+                  disabled={actionsDisabled || !ready}
                   title={readOnly ? readOnlyTip : undefined}
                   onClick={() => {
                     if (!visibleSelected.length) return;
@@ -1000,7 +1013,7 @@ export default function Leads({
               <ActionWithTip id="companies.bulk_qualify_decision">
                 <button
                   className="button secondary"
-                  disabled={readOnly || !!busy || moving !== ''}
+                  disabled={actionsDisabled || moving !== ''}
                   title={
                     readOnly
                       ? readOnlyTip
@@ -1021,7 +1034,7 @@ export default function Leads({
               <ActionWithTip id="companies.bulk_qualify_decision">
                 <button
                   className="button secondary"
-                  disabled={readOnly || !!busy || moving !== ''}
+                  disabled={actionsDisabled || moving !== ''}
                   title={
                     readOnly
                       ? readOnlyTip
@@ -1042,7 +1055,7 @@ export default function Leads({
               <ActionWithTip id="companies.bulk_qualify_decision">
                 <button
                   className="button secondary"
-                  disabled={readOnly || !!busy || moving !== ''}
+                  disabled={actionsDisabled || moving !== ''}
                   title={
                     readOnly
                       ? readOnlyTip
@@ -1075,30 +1088,13 @@ export default function Leads({
             </TipButton>
           </div>
         )}
-          {loadError && shownLeads.length > 0 && (
-            <ListLoadError
-              what="companies"
-              error={loadError}
-              onRetry={() => {
-                setLoadError('');
-                setRetryList((n) => n + 1);
-              }}
-            />
+          {loadError && (
+            <ListLoadError what="companies" error={loadError} onRetry={() => setRetryList((n) => n + 1)} />
           )}
-          {loading && !sameListScope ? (
-            <div className="table-loading">
-              <Spinner text="Loading companies…" />
-            </div>
-          ) : loadError && !shownLeads.length ? (
-            <ListLoadError
-              what="companies"
-              error={loadError}
-              onRetry={() => {
-                setLoadError('');
-                setRetryList((n) => n + 1);
-              }}
-            />
-          ) : !shownLeads.length ? (
+          <RefreshLine active={loading && sameListScope} />
+          {!sameListScope && !loadError ? (
+            <Skeleton text="Loading companies…" />
+          ) : !shownLeads.length ? loadError ? null : (
             <EmptyState
               icon={<ScanLine size={30} />}
               title={filtered ? 'No companies match this view' : 'Your next discovery starts here'}
@@ -1131,7 +1127,7 @@ export default function Leads({
                       <input
                         type="checkbox"
                         aria-label="Select up to 20 visible companies"
-                        disabled={!!busy}
+                        disabled={rowsLocked || !!busy}
                         checked={
                           visibleSelected.length > 0 &&
                           visibleSelected.length === Math.min(20, shownLeads.length)
@@ -1179,7 +1175,7 @@ export default function Leads({
                           aria-label={'Select ' + lead.name}
                           checked={visibleSelected.includes(lead.id)}
                           disabled={
-                            !!busy ||
+                            rowsLocked || !!busy ||
                             (!visibleSelected.includes(lead.id) && visibleSelected.length >= 20)
                           }
                           onChange={(e) =>
@@ -1238,7 +1234,7 @@ export default function Leads({
                       <td data-label="Brand">
                         <div>
                           <BrandChoice base={base + '/leads/' + lead.id} lead={lead}
-                            brands={brands} user={user} notify={notify} disabled={!!project.archived_at}
+                            brands={brands} user={user} notify={notify} disabled={rowsLocked || !!busy || !!project.archived_at}
                             onSaved={(updated) => {
                               setLeads(rows => rows.map(row => row.id === lead.id ? {...row, brand_id:updated.brand_id} : row));
                               reload();
@@ -1247,7 +1243,7 @@ export default function Leads({
                       </td>
                     )}
                     <td className="company-quick-actions">
-                      <Menu label={'Actions for ' + lead.name}>
+                      <Menu key={rowsLocked ? 'locked' : 'ready'} label={'Actions for ' + lead.name} disabled={rowsLocked}>
                         <MenuItem tip="companies.row_open">
                           <button
                             type="button"
@@ -1264,7 +1260,7 @@ export default function Leads({
                               <MenuItem tip="company.assign">
                                 <button
                                   type="button"
-                                  disabled={readOnly || !!busy}
+                                  disabled={actionsDisabled}
                                   title={
                                     readOnly
                                       ? readOnlyTip
@@ -1282,7 +1278,7 @@ export default function Leads({
                             <MenuItem tip="company.qualify">
                               <button
                                 className="button small primary"
-                                disabled={readOnly || !!busy}
+                                disabled={actionsDisabled}
                                 title={
                                   readOnly
                                     ? readOnlyTip
@@ -1310,6 +1306,7 @@ export default function Leads({
                             <MenuItem tip="company.email">
                               <button
                                 className="button small secondary"
+                                disabled={rowsLocked}
                                 onClick={() => setDetail(lead.id, 'outreach', 'email')}
                                 aria-label={'Create email for ' + lead.name}
                               >
@@ -1322,7 +1319,7 @@ export default function Leads({
                                 <button
                                   type="button"
                                   className="button small primary"
-                                  disabled={readOnly || !!busy}
+                                  disabled={actionsDisabled}
                                   title={readOnly ? readOnlyTip : undefined}
                                   onClick={() => setGivingLead(lead)}
                                 >
@@ -1339,7 +1336,7 @@ export default function Leads({
                                 <button
                                   type="button"
                                   className="button small secondary"
-                                  disabled={readOnly || !!busy}
+                                  disabled={actionsDisabled}
                                   title={readOnly ? readOnlyTip : undefined}
                                   onClick={() => void takeLeads([lead.id], lead.name)}
                                   aria-label={'Take ' + lead.name}
@@ -1363,7 +1360,7 @@ export default function Leads({
                                 type="button"
                                 className="danger"
                                 aria-label={'Delete ' + lead.name}
-                                disabled={readOnly || !!busy}
+                                disabled={actionsDisabled}
                                 onClick={() => askToDelete([lead.id], lead.name)}
                                 title={readOnly ? readOnlyTip : 'Delete company'}
                               >

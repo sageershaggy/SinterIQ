@@ -4,6 +4,11 @@
   min-width: 0;
 }
 
+/* Absorb the grid gap so the form stays in place when the line clears. */
+.lead-library-page > .refresh-line {
+  margin-bottom: -18px;
+}
+
 .lead-library-form,
 .lead-library-status,
 .lead-library-result,

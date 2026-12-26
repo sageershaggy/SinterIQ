@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import * as RealReact from 'react';
 import type { Lead, Project, User } from '../shared/types';
 import { VIEW_AS_READ_ONLY_TIP } from '../shared/view-as';
+import { forgetSeen } from '../src/lastSeen';
 
 type ReactElementLike = {
   type: unknown;
@@ -130,6 +131,7 @@ const { RecordActivity, RecordTasks, useRecordActivity } = await import('../src/
 const { default: Leads } = await import('../src/Leads');
 const { MyTasks, TaskDock } = await import('../src/MyTasks');
 const { default: SalesLeads } = await import('../src/SalesLeads');
+const { LeadLibrary } = await import('../src/LeadLibrary');
 const { default: Calls } = await import('../src/Calls');
 const { default: Inbox } = await import('../src/Inbox');
 const { OutboxPanel } = await import('../src/OutboxPanel');
@@ -2739,7 +2741,115 @@ test('Finding 12 & 13: FunnelQueue shows loading spinner instead of empty state 
   leadsMount.unmount();
 });
 
-test('held-open GETs across list pages and panels show title and spinner without false 0, (0), 0–0 of 0 or empty-state text', async (t) => {
+test('Companies previews a direct Take, rolls it back and locks kept rows until a successful retry', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  const user = { ...sampleUser, role: 'researcher' as const, name: 'Test BDA' };
+  const lead = { ...sampleLead, assigned_to: null, assigned_to_name: null };
+  let fail = false;
+  let finishTake!: (response: Response) => void;
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.endsWith('/assignment')) return new Promise<Response>((resolve) => { finishTake = resolve; });
+    if (url.endsWith('/lead-facets')) return Response.json({ stage: [], assignee: [] });
+    if (!url.includes('/leads?')) return Response.json([]);
+    if (fail) return Response.json({ error: 'Refresh failed.' }, { status: 409 });
+    return Response.json({ leads: [lead], total: 1, page: 1, pages: 1, summary: { total: 1 } });
+  });
+  // The row menu normally renders its contents into a portal.
+  let take!: () => void;
+  function inspectMenu(child: unknown) {
+    if (Array.isArray(child)) child.forEach(inspectMenu);
+    if (!isElement(child)) return;
+    if (child.props['aria-label'] === 'Take ' + lead.name) take = child.props.onClick as () => void;
+    inspectMenu(child.props.children);
+  }
+  const open = () => mountTree(
+    () => h(Leads, {
+      project: sampleProject, user, queue: false, initialQuery: 'assignee=none', refresh: 1,
+      notify: noop, onChange: noop, onTraining: noop, detailId: null, detailTab: 'profile',
+    }),
+    {
+      stopAt: (fn) => ['SavedViews', 'QualificationJob', 'ArchiveTools', 'ProjectScorecard'].includes(fn.name),
+      onProps: (fn, props) => { if (fn.name === 'Menu') inspectMenu(props.children); },
+    },
+  );
+  const first = open();
+  await flush();
+  const owner = () => textContent(findAll(first.getTree(), (n) => n.props['data-label'] === 'Owner')[0].children);
+  assert.equal(owner(), 'Unassigned');
+  take();
+  assert.equal(owner(), user.name);
+  finishTake(Response.json({ error: 'Already taken.' }, { status: 409 }));
+  await flush();
+  assert.equal(owner(), 'Unassigned');
+  assert.match(textContent(first.getTree()), /Already taken/);
+  first.unmount();
+
+  fail = true;
+  const back = open();
+  t.after(() => back.unmount());
+  const locked = () => findAll(back.getTree(), (n) => n.props['aria-label'] === 'Actions for ' + lead.name)[0].props.disabled;
+  assert.match(textContent(back.getTree()), /Northwind Forgings Ltd/);
+  assert.equal(locked(), true);
+  assert.equal(findAll(back.getTree(), (n) => n.props.className === 'refresh-line').length, 1);
+  await flush();
+  assert.match(textContent(back.getTree()), /Refresh failed/);
+  assert.equal(locked(), true);
+  fail = false;
+  const retry = findAll(back.getTree(), (n) => n.tag === 'button' && textContent(n.children) === 'Try again')[0];
+  (retry.props.onClick as () => void)();
+  await flush();
+  assert.equal(locked(), false);
+});
+
+test('Sales and Library restore matching rows read-only and never reuse them for a different project', async (t) => {
+  installBrowserStubs(t);
+  forgetSeen();
+  t.after(forgetSeen);
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (url.includes('/sales?')) return Response.json({
+      counts: { new: 1 }, sales_people: [], open_count: 1,
+      rows: [{ lead_id: 7, name: 'Sales Turbine', step: 'new', owner: null, waiting_minutes: 5 }],
+    });
+    if (url.endsWith('/lead-library/catalog')) return Response.json({ services: [] });
+    if (url.endsWith('/jobs/active')) return Response.json({
+      project_id: 1,
+      job: {
+        id: 4, status: 'READY', eligible: 2, fresh: 2, already_in_project: 0, ambiguous: 0,
+        in_other_projects: 0, blocked_contacts: 0, overlaps: 0, preview: [{ name: 'Library Pumps' }],
+      },
+    });
+    return Response.json([]);
+  });
+  const open = (project = sampleProject) => mountTree(
+    () => h(RealReact.Fragment, null,
+      h(SalesLeads, { project, user: sampleUser, refresh: 1, onChange: noop, notify: noop }),
+      h(LeadLibrary, { project, user: sampleUser }),
+    ),
+    { stopAt: (fn) => fn.name === 'SavedViews' },
+  );
+  const first = open();
+  await flush();
+  first.unmount();
+  const back = open();
+  const controls = () => findAll(back.getTree(), (n) =>
+    n.props['aria-label'] === 'Sales owner for Sales Turbine' ||
+    (n.tag === 'button' && textContent(n.children) === 'Add 2 companies'),
+  ).map((n) => n.props.disabled);
+  assert.match(textContent(back.getTree()), /Library Pumps/);
+  assert.deepEqual(controls(), [true, true]);
+  await flush();
+  assert.deepEqual(controls(), [false, false]);
+  back.unmount();
+  const other = open({ ...sampleProject, id: 2 });
+  assert.doesNotMatch(textContent(other.getTree()), /Sales Turbine|Library Pumps/);
+  assert.equal(findAll(other.getTree(), (n) => n.props.className === 'skeleton skeleton-rows').length, 2);
+  other.unmount();
+});
+
+test('held-open first GETs show title and loading feedback without false 0, (0), 0–0 of 0 or empty-state text', async (t) => {
+  forgetSeen();
   installBrowserStubs(t);
   const origFetch = globalThis.fetch;
   globalThis.fetch = (() => new Promise<Response>(() => {})) as typeof fetch;
