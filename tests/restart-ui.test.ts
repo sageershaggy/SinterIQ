@@ -5477,11 +5477,12 @@ test('Page-loading review 11: DailyShare, Inbox, IntakePanel, IntroVideos and Tr
     (n) => n.tag === 'button' && /^Waiting\b/.test(textContent(n.children)),
   )[0];
   (waitTab.props.onClick as () => void)();
-  assert.match(textContent(inbMount.getTree()), /Alpha Co/);
-  assert.doesNotMatch(textContent(inbMount.getTree()), /Could not load replies/i);
+  assert.match(textContent(inbMount.getTree()), /Loading replies/);
+  assert.doesNotMatch(textContent(inbMount.getTree()), /Alpha Co|Could not load replies/i);
   holdPending = false;
   releasePending();
   await flush();
+  assert.match(textContent(inbMount.getTree()), /Alpha Co/);
   inbMount.unmount();
 
   // 3. IntakePanel & IntroVideos: Company 7 fails -> switching to Company 8 (pending) clears Company 7's error
@@ -6236,6 +6237,65 @@ test('Inbox keeps nothing between visits, and hides an open list once refused', 
   await press(again.getTree(), /^Refresh$/);
   await flush();
   assert.doesNotMatch(textContent(again.getTree()), /Reply workshop|New message|5551234/);
+});
+
+test('Inbox reads a thread only after its list answers, and drops a list once its tab is left', async (t) => {
+  installBrowserStubs(t);
+  let down = false;
+  let message = 'First message';
+  let answerList: ((value: unknown) => void) | undefined;
+  let hold = false;
+  const list = {
+    counts: { waiting: 2, all: 2, interested: 0 }, target: { minutes: 60 }, total: 2,
+    items: [
+      { id: 8, lead_id: 7, company: 'Reply workshop', handled_at: null },
+      { id: 9, lead_id: 6, company: 'Second workshop', handled_at: null },
+    ],
+  };
+  const asked = serve(t, (path) => {
+    if (path.endsWith('/incoming')) return [{ id: 8, body: message }];
+    if (path.includes('/inbox?')) {
+      if (hold) return new Promise((resolve) => { answerList = resolve; });
+      return down ? 500 : list;
+    }
+    return [];
+  });
+  const page = mountTree(() => h(Inbox, { project: sampleProject, user: sampleUser, notify: noop, onChange: noop }));
+  t.after(() => page.unmount());
+  const text = () => textContent(page.getTree());
+  const threads = () => asked.filter((path) => path.endsWith('/incoming')).length;
+  await flush();
+  await flush();
+  assert.match(text(), /Reply workshop.*First message/);
+  assert.equal(threads(), 1);
+
+  message = 'New message';
+  hold = true;
+  await press(page.getTree(), /^Refresh$/);
+  assert.equal(threads(), 1, 'the list has not answered yet');
+  assert.match(text(), /First message/);
+  hold = false;
+  answerList!(500);
+  await flush();
+  await flush();
+  assert.equal(threads(), 1, 'a failed list confirms nothing');
+  assert.match(text(), /Reply workshop.*First message/);
+  await press(page.getTree(), /Try again/);
+  await flush();
+  assert.equal(threads(), 2);
+  assert.match(text(), /New message/);
+
+  down = true;
+  await press(page.getTree(), /^All\b/);
+  await flush();
+  hold = true;
+  await press(page.getTree(), /^Waiting\b/);
+  assert.doesNotMatch(text(), /workshop|New message|No messages/, 'a tab that was left starts empty');
+  answerList!(list);
+  await flush();
+  await flush();
+  assert.equal(threads(), 3);
+  assert.match(text(), /Reply workshop.*New message/);
 });
 
 test('Pipeline ignores an older board answer after the table is refused, and offers a retry', async (t) => {

@@ -59,12 +59,13 @@ function CategoryChip({
 
 // Replies are not kept between visits: their text can hold contact details, and they may have
 // gone to someone else since. An open list stays through a failed refresh unless it is refused.
-function useInboxData<T>(viewer: string, url: string, refresh: number) {
+// `ready` false waits, still showing what is open.
+function useInboxData<T>(viewer: string, url: string, refresh: unknown, ready = true) {
   const key = viewer + ':' + url;
   const request = useMemo(() => ({ key, refresh }), [key, refresh]);
   const [answer, setAnswer] = useState<{ request: typeof request; from?: string; data?: T; error?: string }>();
   useEffect(() => {
-    if (!url) return;
+    if (!url || !ready) return;
     let cancelled = false;
     api<T>(url)
       .then((data) => {
@@ -78,7 +79,9 @@ function useInboxData<T>(viewer: string, url: string, refresh: number) {
     return () => {
       cancelled = true;
     };
-  }, [request, key, url, viewer]);
+  }, [request, key, url, viewer, ready]);
+  // Leaving a tab or a conversation drops it.
+  useEffect(() => () => setAnswer(undefined), [key]);
   return {
     data: answer?.from === key ? answer.data : undefined,
     loading: !!url && answer?.request !== request,
@@ -126,8 +129,9 @@ export default function Inbox({
     if (data) setSelectedId(selected?.id ?? null);
   }, [data, selected?.id]);
   const threadUrl = selected ? `/projects/${project.id}/leads/${selected.lead_id}/incoming` : '';
+  // The list says whose replies these are, so each thread is read again only once a list has answered.
   const { data: thread, loading: threadLoading, error: threadError } =
-    useInboxData<IncomingMessage[]>(viewer, threadUrl, refresh);
+    useInboxData<IncomingMessage[]>(viewer, threadUrl, data, !loading && !loadError);
   const visibleThread = thread ?? [];
   const rowsLocked = readOnly || loading || !!loadError || threadLoading || !!threadError;
   const selectedFullMessage = selected
@@ -413,10 +417,10 @@ export default function Inbox({
                       )}
 
                       <div className="inbox-thread-list">
-                        <RefreshLine active={threadLoading && !!thread} />
-                        {threadLoading && !thread ? (
+                        <RefreshLine active={(loading || threadLoading) && !loadError && !!thread} />
+                        {threadLoading && !loadError && !thread ? (
                           <Skeleton shape="lines" text="Loading thread…" />
-                        ) : threadError && visibleThread.length === 0 ? null : visibleThread.length === 0 ? (
+                        ) : (threadError || loadError) && visibleThread.length === 0 ? null : visibleThread.length === 0 ? (
                           <p className="muted">No messages found on this company.</p>
                         ) : (
                           visibleThread.map((msg) => (
