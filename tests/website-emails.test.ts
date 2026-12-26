@@ -640,6 +640,13 @@ test('an address on the website goes before an unconfirmed one, in the export to
   f.save(shown, 'hello@' + host + ' dana@' + host);
   const both = outreachAddresses(f.db, f.lead(shown)).target!;
   assert.deepEqual([both.email, both.rank, both.confirmed], ['dana@' + host, 1, true]);
+  // Also when that address is a saved contact's, and the unconfirmed one is a general mailbox.
+  const buyer = f.add({ created_via: 'import', contact_email: 'info@' + host } as Partial<Lead>);
+  f.contact(buyer, 'Lee Moss', 'lee@' + host, 'import');
+  assert.equal(f.target(buyer), 'info@' + host);
+  f.save(buyer, 'lee@' + host);
+  assert.equal(f.target(buyer), 'lee@' + host);
+  assert.equal(outreachAddresses(f.db, f.lead(buyer)).target!.name, 'Lee Moss');
   // What a person typed still goes first.
   const typed = f.add({ name: 'Cedar', name_key: 'cedar', created_via: 'manual', contact_name: 'Sam Reed', contact_role: 'Director', contact_email: 'sam@' + host } as Partial<Lead>);
   f.save(typed, 'hello@' + host);

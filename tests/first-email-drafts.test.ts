@@ -288,14 +288,15 @@ test('an answer that rests on a private note stays private, and a restart never 
 test('the email must state its fact and offer its service', () => {
   const fact = { id: 'F1', question_key: 'growth', source_id: 1, quote, url: '' };
   const check = (answer: object, services: string[]) =>
-    firstEmailAnswerProblems({ quote_in_english: '', ...good, ...answer }, { facts: [fact], services, proof: '', company: 'Pump Company' }, { words: 80, subject: 70 });
+    firstEmailAnswerProblems({ ...good, ...answer }, { facts: [fact], services, proof: '', company: 'Pump Company' }, { words: 80, subject: 70 });
   assert.deepEqual(check({}, ['Website design', 'SEO']), []);
   assert.equal(check({ subject: 'Quick question', html: '<p>Would you like to chat?</p>' }, ['Website design']).length, 2);
   const seo = { service: 'SEO', html: good.html.replace('website design', 'SEO and a tidy email list') };
   assert.deepEqual(check(seo, ['SEO', 'AI']), [], 'email does not name AI');
   assert.equal(check({ ...seo, html: seo.html.replace('tidy', 'tidy AI') }, ['SEO', 'AI']).length, 1);
-  const many = Array.from({ length: 9 }, (_, i) => ({ ...fact, id: 'F' + i, quote: 'x'.repeat(500) }));
-  assert.ok(factsForWriter(many).length <= 3);
+  const many = Array.from({ length: 9 }, (_, i) => ({ ...fact, id: 'F' + i, quote: 'The ' + 'x'.repeat(496) }));
+  assert.equal(factsForWriter(many).length, 3);
+  assert.deepEqual(factsForWriter([{ ...fact, quote: 'Wir haben eine neue Halle in Köln.' }]), [], 'it could not be checked');
 });
 
 test('marking a company Qualified again asks for no more than two answers in all', async (t) => {
@@ -325,7 +326,9 @@ test('marking a company Qualified again asks for no more than two answers in all
   const dropped = f.company();
   f.state.answers = [good];
   f.state.during = () =>
-    f.db.prepare("UPDATE training_versions SET snapshot_json=json_remove(snapshot_json,'$.rubric.categories[0]') WHERE project_id=?").run(f.p);
+    f.db.exec(`INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by)
+        SELECT project_id,2,revision,json_remove(snapshot_json,'$.rubric.categories[0]'),created_at,created_by FROM training_versions WHERE project_id=${f.p};
+      UPDATE projects SET active_version=2 WHERE id=${f.p}`);
   await f.tick();
   assert.equal(f.draft(dropped), undefined);
   assert.match(f.job(dropped).reason, /services/);
@@ -335,7 +338,7 @@ test('a visit to their website is not an offer of website design', () => {
   const fact = { id: 'F1', question_key: 'growth', source_id: 1, quote, url: '' };
   const check = (offer: string) =>
     firstEmailAnswerProblems(
-      { quote_in_english: '', ...good, html: good.html.replace(/website design/i, offer) },
+      { ...good, html: good.html.replace(/website design/i, offer) },
       { facts: [fact], services: ['Website design'], proof: '', company: 'Pump Company' },
       { words: 80, subject: 70 },
     );

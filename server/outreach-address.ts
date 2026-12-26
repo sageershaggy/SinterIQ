@@ -76,7 +76,7 @@ function leadSource(db: DB, lead: Lead, field: 'contact_email' | 'company_email'
  * assistant and the suggestions after a bounce all read it, so they never disagree. An address
  * that bounced, opted out or reached its email limit is not in it, nor one at a `dead` domain.
  * An address the company's website shows is confirmed, wherever else it came from. Addresses that
- * are only on the website go before the first unconfirmed one.
+ * are only on the website go before every unconfirmed one too.
  */
 export function outreachAddresses(
   db: DB,
@@ -211,10 +211,16 @@ export function outreachAddresses(
     .map(({ email }) =>
       build({ email, contact_id: null, name: '', role: '', source: 'website' }),
     );
-  // The saved order stays as it is. The website's own go in just before the first unconfirmed one.
+  // The saved order stays as it is, except that nobody unconfirmed goes before the website's own.
   const first = saved.findIndex(({ rank, confirmed }) => rank >= 5 || !confirmed);
   const at = first < 0 ? saved.length : first;
-  const usable = [...saved.slice(0, at), ...published, ...saved.slice(at)];
+  const rest = saved.slice(at);
+  const website = rest.filter(({ email, rank }) => rank < 5 && onSite.has(key(email)));
+  const usable = [
+    ...saved.slice(0, at),
+    ...[...website, ...published].sort((a, b) => a.rank - b.rank),
+    ...rest.filter((item) => !website.includes(item)),
+  ];
   const target = usable[0]?.rank < 5 ? usable[0] : null;
   const reason = target
     ? ''
