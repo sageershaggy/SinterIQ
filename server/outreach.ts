@@ -750,6 +750,8 @@ export function createOutreach(
       // Idempotency conflicts should not duplicate history, and an address erased during the
       // domain check must not be written back.
       if (
+        // Waiting for a later slot is not a failure.
+        !(error instanceof DeliveryHold && error.resumeAt) &&
         saved() === savedBefore &&
         !db.prepare('SELECT 1 FROM email_deliveries WHERE delivery_key=?').get(key)
       )

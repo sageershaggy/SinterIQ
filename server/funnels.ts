@@ -3031,10 +3031,20 @@ export function createFunnels(options: {
         );
       } catch (error) {
         if (error instanceof DailyCapReachedError || error instanceof DeliveryHold) {
+          let resume = (error instanceof DeliveryHold && error.resumeAt) || 0;
+          if (resume) {
+            const { skip_weekends, country } = db
+              .prepare(
+                `SELECT f.skip_weekends,l.country FROM funnels f JOIN leads l ON l.project_id=f.project_id
+                WHERE f.id=? AND f.project_id=? AND l.id=?`,
+              )
+              .get(job.funnel_id, job.project_id, job.lead_id) as { skip_weekends: number; country: string };
+            resume = scheduleNextSend(resume, 0, '', { skipWeekends: !!skip_weekends, country });
+          }
           db.prepare(
             `UPDATE funnel_enrollments SET status='QUEUED',next_send_at=max(next_send_at,?),updated_at=?
             WHERE id=? AND project_id=? AND status='SENDING'`,
-          ).run((error instanceof DeliveryHold && error.resumeAt) || 0, now(), job.id, job.project_id);
+          ).run(resume, now(), job.id, job.project_id);
           return;
         }
         if (error instanceof SequenceStop) {

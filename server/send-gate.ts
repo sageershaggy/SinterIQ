@@ -68,17 +68,23 @@ export const approvalReason = 'Review and approve this exact message and recipie
 
 // Called under the immediate reservation lock. The recipient ledger survives project deletion.
 export function checkOnce(db: DB, projectId: number, recipient: string, message: Message, time: number) {
-  // The wording decides. Each screen wraps the same words in different HTML.
-  const digest = hash(JSON.stringify([message.subject.trim(), message.text.replace(/\s+/g, ' ').trim()]));
-  const prior = `SELECT d.project_id,d.started_at,d.status,m.created_by FROM email_deliveries d
+  // The wording decides. Screens wrap the same words differently, and a heading turns to capitals.
+  const wording = (subject: string, text: string) =>
+    JSON.stringify([subject, text].map((part) => part.replace(/\s+/g, ' ').trim().toLowerCase()));
+  const words = wording(message.subject, message.text);
+  const digest = hash(words);
+  const prior = `SELECT d.project_id,d.started_at,d.status,m.created_by,m.subject,m.body FROM email_deliveries d
     LEFT JOIN email_messages m ON m.project_id=d.project_id AND m.lead_id=d.lead_id AND m.id=d.message_id
     WHERE d.recipient=? AND d.reply_to_message_id IS NULL AND d.status IN ('SENDING','SENT','UNKNOWN')`;
   const same =
     db.prepare(prior + ' AND d.message_hash=? LIMIT 1').get(recipient, digest) ??
     // Older ledger rows have no digest. The recipient index bounds the text comparison.
-    db
-      .prepare(prior + ' AND d.message_hash IS NULL AND m.subject=? AND m.body=? LIMIT 1')
-      .get(recipient, message.subject, message.text);
+    (
+      db.prepare(prior + ' AND d.message_hash IS NULL AND m.id IS NOT NULL').all(recipient) as {
+        subject: string;
+        body: string;
+      }[]
+    ).find((earlier) => wording(earlier.subject, earlier.body) === words);
   const since = time - 86_400_000;
   const row = (same ??
     db
@@ -108,7 +114,8 @@ export function checkOnce(db: DB, projectId: number, recipient: string, message:
             (row.status === 'SENDING'
               ? 'Delivery is still in progress.'
               : 'Wait 24 hours between outreach emails.'),
-        new Date(row.started_at).getTime() + 86_400_000,
+        // The new time is shown, so for another project it must not give away when that was.
+        (other ? time : new Date(row.started_at).getTime()) + 86_400_000,
       );
     if (other)
       throw new HttpError(409, 'This person already received this message. It cannot be sent twice.');

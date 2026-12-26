@@ -179,7 +179,14 @@ export function installConfirmedAddresses(db: DB) {
     try {
       if (queued.get()) {
         batch ??= addressBatch(db);
-        batch.immediate();
+        // Come back later rather than hold the app while something else is writing.
+        const timeout = db.pragma('busy_timeout', { simple: true });
+        db.pragma('busy_timeout = 0');
+        try {
+          batch.immediate();
+        } finally {
+          db.pragma(`busy_timeout = ${timeout}`);
+        }
         wait = 50;
       }
     } catch (error) {

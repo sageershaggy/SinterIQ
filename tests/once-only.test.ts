@@ -55,6 +55,10 @@ test('the same words count as the same message on every screen and in every layo
   fx.setNow(fx.getNow() + 3 * day);
   assert.match((await send().expect(409)).body.error, /cannot be sent twice/);
   await send({ html: '<p><b>Could we talk</b> about   the pump order?</p>' }).expect(409);
+  await send({ html: '<h2>Could we talk about the pump order?</h2>' }).expect(409);
+  // A send by the earlier version has no fingerprint.
+  fx.db.prepare('UPDATE email_deliveries SET message_hash=NULL').run();
+  await send({ html: '<h2>Could we talk about the pump order?</h2>' }).expect(409);
   assert.equal(fx.sent.filter((m) => m.to === doc.to).length, 1);
 });
 
@@ -103,6 +107,10 @@ test('a scheduled email and a follow-up due within 24 hours wait and then go', a
     assert.equal(mine(), 0, route);
     assert.equal(state().status, route === 'scheduled' ? 'SCHEDULED' : 'QUEUED');
     assert.equal(state().due, slot.scheduled_for - 3_600_000 + day);
+    assert.equal(
+      db.prepare("SELECT count(*) FROM email_messages WHERE lead_id=? AND status='FAILED'").pluck().get(id),
+      0,
+    );
     // The first working time after the wait.
     for (let hour = 0; hour < 120 && !mine(); hour++) {
       fx.setNow(fx.getNow() + 3_600_000);
