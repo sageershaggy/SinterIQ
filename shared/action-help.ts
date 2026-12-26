@@ -288,6 +288,8 @@ export const actionHelp = {
   'company.refresh_now': 'Re-read this company’s website now to check for recent changes.',
   'company.requalify_change': 'Run a fresh qualification check after a material website change.',
   'company.research_run': 'Search and read this company’s public website to fill missing company details.',
+  'company.use_moved_website': 'Save the new address and retire pages and email suggestions from the previous website. Run the check again to use the new site.',
+  'company.keep_website': 'Keep the saved address. You won?t be asked again about this redirect.',
   'company.use_website_value': 'Replace this field with the verified value quoted on the company’s website.',
   'company.brand_choose': 'See available brands and choose one for this company.',
   'company.brand_add': 'Open Brands in Settings to add a workspace brand.',

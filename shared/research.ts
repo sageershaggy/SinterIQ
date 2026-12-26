@@ -303,6 +303,7 @@ export interface WebsiteEmail {
   for_sales: boolean;
 }
 export interface ResearchProfile {
+  website_move?: { website: string; duplicate?: string };
   citations: FieldCitation[];
   contacts: LeadContact[];
   /** Empty while the company's contacts are locked. */

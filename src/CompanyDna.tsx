@@ -272,7 +272,7 @@ export function CompanyDnaView({
       : website === ''
         ? 'No website is saved. The DNA check will try to find one. You can also enter the company’s website.'
         : noWebsiteEvidence
-          ? 'Check the website address and run again. If the site restricts access, save a public company page with the extension.'
+          ? run.website_issue || 'Check the website address and run again. If the site restricts access, save a public company page with the extension.'
           : '';
   const overview = (
     <header className="dna-overview">

@@ -70,6 +70,7 @@ export interface DnaAnswerView {
 }
 
 export interface DnaRunView {
+  website_issue?: string;
   id: number;
   project_id: number;
   lead_id: number;

@@ -1,3 +1,4 @@
+import { decodeHTML } from 'entities';
 import { traceNetwork, markRedirect } from './operations';
 import { profileSiteInfo } from '../shared/dna';
 import { pipeline, Transform, type Readable } from 'node:stream';
@@ -65,6 +66,8 @@ type RequestOptions = {
   encoding?: 'utf8' | 'latin1';
   /** False for a request carrying credentials: a redirect must never receive them. */
   followRedirects?: boolean;
+  /** Only public website reads inspect HTML for a redirect. */
+  websiteRedirects?: boolean;
   /** Applied before DNS for the initial request and every redirect. */
   allowUrl?: (url: URL) => boolean | Promise<boolean>;
 };
@@ -80,7 +83,7 @@ async function openPinned(url: URL, options: RequestOptions): Promise<http.Incom
   }
   const { signal } = options;
   signal?.throwIfAborted();
-  const dnsTimeout = withinDeadline(5000);
+  const dnsTimeout = withinDeadline(Math.min(5000, options.timeout ?? 5000));
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abortLookup: () => void;
   const records = await Promise.race([
@@ -218,16 +221,18 @@ async function performPublicRequest(
     location: res.headers.location,
     text: Buffer.concat(chunks).toString(options.encoding ?? 'utf8'),
   };
-  if (response.status >= 300 && response.status < 400) {
+  const pageTarget = options.websiteRedirects && status === 200 && /text\/html|application\/xhtml\+xml/i.test(type)
+    ? pageRedirect(response.text, url) : undefined;
+  if (pageTarget || (response.status >= 300 && response.status < 400)) {
     markRedirect(response.status);
     if (
       options.method === 'POST' ||
       options.followRedirects === false ||
-      !response.location ||
+      (!pageTarget && (!response.location || (options.websiteRedirects && ![301, 302, 303, 307, 308].includes(status)))) ||
       redirects >= 3
     )
       throw new HttpError(502, 'Remote redirect refused. Use the final public URL.');
-    return publicRequest(new URL(response.location, url).href, options, redirects + 1);
+    return publicRequest(new URL(pageTarget ?? response.location!, url).href, options, redirects + 1);
   }
   return {
     text: response.text,
@@ -362,6 +367,32 @@ export function websiteText(html: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+/** Only literal destinations. Never evaluate expressions or scripts on a content page. */
+function pageRedirect(html: string, current: URL) {
+  const prefix = html.slice(0, 64_000);
+  if (!/refresh|location/i.test(prefix)) return;
+  const head = prefix.replace(/<!--[\s\S]*?(?:-->|$)|<noscript\b[^>]*>[\s\S]*?(?:<\/noscript\s*>|$)/gi, '');
+  let script: string | undefined;
+  for (const [tag, body] of head.matchAll(/<script\b[^<>]*>([\s\S]*?)(?:<\/script\s*>|$)|<meta\b[^<>]{1,4096}>/gi)) {
+    if (body !== undefined) {
+      const literal = /^\s*(?:window\.)?location\s*(?:=\s*(['"])([^'"\\\r\n]+)\1|\.replace\(\s*(['"])([^'"\\\r\n]+)\3\s*\))\s*;?\s*$/.exec(body);
+      if (literal && /<\/script\s*>$/i.test(tag)) script = literal[2] ?? literal[4];
+      continue;
+    }
+    const attrs = new Map<string,string>();
+    for (const attr of tag.matchAll(/\s+([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))
+      attrs.set(attr[1].toLowerCase(), attr[2] ?? attr[3] ?? attr[4]);
+    if (attrs.get('http-equiv')?.trim().toLowerCase() !== 'refresh') continue;
+    const target = /^\s*(\d+(?:\.\d+)?)\s*;\s*url\s*=\s*(.+)$/i.exec(attrs.get('content') ?? '');
+    if (!target || Number(target[1]) > 10) continue;
+    const address = decodeHTML(target[2].trim()).replace(/^(['"])(.*)\1$/, '$2');
+    const next = URL.parse(address, current);
+    if (!next || next.href.split('#')[0] === current.href.split('#')[0]) continue;
+    return websiteText(html).length < 80 ? next.href : undefined;
+  }
+  if (script && websiteText(html).length < 80) return script;
+}
+
 export async function fetchWebsite(
   raw: string,
   options: {
@@ -373,6 +404,7 @@ export async function fetchWebsite(
     includeHtml?: boolean;
     /** A short contact card can have a mailto: or tel: link and almost no visible text. */
     allowShortPage?: boolean;
+    onShortPage?: (text: string) => void;
     allowUrl?: (url: URL) => boolean | Promise<boolean>;
   } = {},
 ): Promise<WebsitePage> {
@@ -380,6 +412,7 @@ export async function fetchWebsite(
   const maxBytes =
     options.maxBytes ?? (options.measureHealth ? siteHealthByteLimit : undefined);
   const response = await publicRequest(raw, {
+    websiteRedirects: true,
     deadline: options.deadline,
     allowUrl: (url) => readablePath(url) && !profileSiteInfo(url.href) && (options.allowUrl?.(url) ?? true),
     ...(maxBytes !== undefined ? { maxBytes } : {}),
@@ -399,11 +432,13 @@ export async function fetchWebsite(
       'This URL does not serve a readable web page. Upload documents through the source library.',
     );
   const text = websiteText(response.text);
-  if (text.length < 80 && !options.allowShortPage)
+  if (text.length < 80 && !options.allowShortPage) {
+    options.onShortPage?.(text);
     throw new HttpError(
       422,
       'The page has too little readable text. Paste its content or upload a document.',
     );
+  }
   const maxContent = options.maxContentLength ?? 30000;
   const isHtml = /(?:text\/html|application\/xhtml\+xml)/i.test(response.contentType);
   return {

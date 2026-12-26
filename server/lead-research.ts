@@ -3,6 +3,8 @@ import { eraseScheduledContact } from './send-later-schema';
 import { eraseSitePhone } from './website-details';
 import { eraseWebsiteEmails, websiteEmails } from './website-emails';
 import { meteredGenerate } from './ai-cost';
+import { pendingWebsiteMove } from './website-moves';
+import { companyLanding, createGuardedCompanyFetch, type RobotsRequestFn } from './dna-sources';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
@@ -11,7 +13,7 @@ import { currentStage } from './stages';
 import { provesCompanyLocation, sameCountry } from './country-proof.mjs';
 import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
 import { researchSummaryTitle, type GenerationConfig, type Generate, type ResearchContext } from './ai';
-import { checkedUrl, type WebsitePage } from './network';
+import { checkedUrl, fetchWebsite, type WebsitePage } from './network';
 import type { CrawledPage } from './crawl';
 import type { ResearchSearch } from './research-settings';
 import { storedListData } from './import';
@@ -94,7 +96,9 @@ export function createLeadResearch(deps: {
   db: DB;
   getProject: (db: DB, id: number, user?: User) => Project;
   generate: Generate;
-  fetchPage?: (url: string) => Promise<WebsitePage>;
+  fetchPage?: typeof fetchWebsite;
+  fetchText?: (url: string) => Promise<string>;
+  robotsRequest?: RobotsRequestFn;
   /** Web search for this pass, read when it starts (the key or the setting may have changed). */
   search?: (context: { projectId: number; actor?: string }) => ResearchSearch;
 }) {
@@ -164,6 +168,7 @@ export function createLeadResearch(deps: {
     actor: string;
     origin: 'manual' | 'qualification';
     dnaCollected?: boolean;
+    fetchPage?: (url: string) => Promise<WebsitePage>;
     config: GenerationConfig;
     generate?: Generate;
     /** Receives the pages read, for a qualification that follows straight away. */
@@ -172,6 +177,22 @@ export function createLeadResearch(deps: {
     onApplied?: (stamp: string) => void;
   }) {
     const { project, lead, actor, origin, config } = options;
+    let guarded: ReturnType<typeof createGuardedCompanyFetch> | undefined;
+    const readPage = async (url: string) => {
+      if (!lead.website) return (deps.fetchPage ?? fetchWebsite)(url, { includeHtml: true });
+      guarded ??= createGuardedCompanyFetch(lead.website, {
+        fetchWebsite: deps.fetchPage,
+        fetchText: deps.fetchText,
+        robotsRequest: deps.robotsRequest,
+        skipSavedHostRobots: true,
+        includeHtml: true,
+        maxBytes: 1_000_000,
+        landing: companyLanding(db, lead, actor, () => {
+          Object.assign(lead, readLead(project.id, lead.id));
+        }),
+      });
+      return (await guarded).fetchPage(url);
+    };
     const searching = deps.search?.({ projectId: project.id, actor }) ?? { off: '' };
     const outcome: ResearchOutcome = await researchMissing({
       lead,
@@ -190,12 +211,12 @@ export function createLeadResearch(deps: {
         }),
       fetchPage: options.dnaCollected
         ? async () => { throw new HttpError(422, 'No stored website evidence.'); }
-        : deps.fetchPage,
+        : options.fetchPage ?? readPage,
       training: trainingFor(project),
       search: searching.search,
       searchOff: searching.off,
       onPages: options.onPages,
-      reuseStored: { db, projectId: project.id, leadId: lead.id },
+      reuseStored: { db, projectId: project.id, leadId: lead.id, companySite: true },
     });
     const applied: ResearchableField[] = [];
     const replaced: string[] = [];
@@ -579,6 +600,7 @@ export function createLeadResearch(deps: {
   async function beforeQualification(options: {
     beforeWrite: (current: Lead) => void;
     dnaCollected?: boolean;
+    fetchPage?: (url: string) => Promise<WebsitePage>;
     project: Project;
     lead: Lead;
     actor: string;
@@ -859,7 +881,9 @@ export function createLeadResearch(deps: {
         ? // The sentence that names a person often holds their address too.
           rawCitations.filter((item) => !item.field.startsWith('contact_') && !isPrivateContactField(item.field))
         : rawCitations;
+      const move = pendingWebsiteMove(db, lead);
       const profile: ResearchProfile = {
+        website_move: move && { website: move.website, duplicate: move.duplicate },
         citations: visibleCitations,
         contacts: contactsOf(project, lead.id, sees),
         website_emails: locked ? [] : websiteEmails(db, lead),

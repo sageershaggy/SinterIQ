@@ -372,8 +372,21 @@ export function citationSupports(field: ResearchableField, value: string, quote:
 }
 
 /** Pages that prove only that a domain exists, never that it is this company. */
-export const notACompanySite =
-  /(is for sale|buy this domain|domain (is )?(for sale|parked)|this domain may be for sale|hugedomains|sedo\.com|dan\.com|afternic|godaddy|domain broker|under construction|coming soon|website is being (built|updated)|parked (free )?(of charge|by))/i;
+const parkingWords =
+  /is for sale|buy this domain|domain (is )?(for sale|parked)|this domain may be for sale|hugedomains|afternic|godaddy|domain broker|under construction|coming soon|website is being (built|updated)|parked (free )?(of charge|by)/i;
+const brokerDomain = /(?:sedo|dan)\.com/i;
+// Guessed candidates retain the original strict screen, including substring matches.
+export const notACompanySite = new RegExp(parkingWords.source + '|' + brokerDomain.source, 'i');
+
+// A redirected site can mention a future product or its hosting provider in passing.
+const brokerHost = new RegExp('(?<![\\w-])' + brokerDomain.source + '(?![\\w-])', 'i');
+const domainForSale =
+  /\b(?:buy this domain|domain(?: name)? (?:(?:is|may be) )?for sale|[\w.-]{1,253}\.[a-z]{2,63} is for sale)\b/i;
+export function parkedLanding(text: string) {
+  return domainForSale.test(text) ||
+    (text.trim().length < 500 && (parkingWords.test(text) || brokerHost.test(text)));
+}
+
 /**
  * The page that answered has to be the domain we guessed. Redirects are followed, so a
  * for-sale domain that lands on a broker's profile page would otherwise verify itself: the
@@ -945,6 +958,8 @@ export async function researchMissing(options: {
     if (!page) {
       try {
         page = await fetchPage(lead.website);
+        // Qualification may have verified and saved a move while reading the page.
+        outcome.website = lead.website;
       } catch (error) {
         if (error instanceof AiUnavailable) throw error;
         outcome.notes.push(

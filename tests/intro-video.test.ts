@@ -937,7 +937,12 @@ test('rollback requires an offline workspace, preserves films and permits a 21c8
       0,
     );
     // Added after the video release. That version's export refuses tables it does not know.
-    prior.db.exec('DROP TABLE IF EXISTS email_link_clicks; DROP TABLE IF EXISTS email_links; DROP TABLE IF EXISTS lead_website_emails');
+    prior.db.exec(`
+      DROP TABLE IF EXISTS email_link_clicks;
+      DROP TABLE IF EXISTS email_links;
+      DROP TABLE IF EXISTS lead_website_emails;
+      DROP TABLE IF EXISTS website_moves;
+    `);
     assert.ok(exportAll(prior.db, config.dataDir).bytes > 0);
   } finally {
     prior.db.close();
