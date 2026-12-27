@@ -78,6 +78,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
   lead_comments: 'id,project_id,lead_id,author_id,author,body,created_at,updated_at',
   lead_contacts:
     'id,project_id,lead_id,name,name_key,role,role_category,email,phone,source_url,evidence,created_at,created_by,profile_url,source_kind,buying_role,field_sources_json',
+  company_checks: 'id,project_id,lead_id,result,name,website_key,country,dna_run_id,method,checked_by,checked_at,voided_at,void_reason',
   address_confirmations: 'project_id,lead_id,email,confirmed_at,confirmed_by,note',
   lead_website_emails: 'id,project_id,lead_id,email,source_url,found_at',
   lead_feedback:
@@ -164,6 +165,7 @@ export const exportedTables: Readonly<Record<string, string>> = {
 };
 
 export const omittedTables: Readonly<Record<string, string>> = {
+  address_confirmation_history: 'Retired personal address evidence',
   confirmed_address_queue: 'Companies awaiting an address check',
   confirmed_address_leads: 'Derived index of companies with usable address proof',
   contact_find_tasks: 'Private website contact candidates and internal search progress',

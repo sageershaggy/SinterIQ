@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -444,6 +445,7 @@ test('the research log shows each pass, run and review per lead with what was fo
     f.state.decision = 'NEEDS_REVIEW';
     const run = await f.post(pumpBase + '/qualify');
     assert.equal(run.status, 200, run.text);
+    checkedCompany(f.db,project.id,pump.body.id);
     const reviewed = await f.post(pumpBase + '/review', {
       run_id: run.body.run_id,
       decision: 'QUALIFIED',

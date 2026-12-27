@@ -1,3 +1,4 @@
+import { untouchedMachineDraft } from './company-check-schema';
 import { createHash } from 'node:crypto';
 import { discardMovie } from './intro-video-render';
 import { mergeCompanyBrands } from './company-brand-store';
@@ -1118,6 +1119,32 @@ export function executeMerge(
       }
     }
 
+    // Histories move together. Neither old check may authorize the merged record.
+    const parties = { project:project.id, keep:keep.id, drop:drop.id };
+    const both = 'project_id=@project AND lead_id IN (@keep,@drop)';
+    const erased = db.prepare(`SELECT 1 FROM leads WHERE project_id=@project AND id IN (@keep,@drop)
+      AND contacts_erased_at IS NOT NULL`).get(parties);
+    db.prepare(`UPDATE company_checks SET voided_at=coalesce(voided_at,@stamp),void_reason='Companies merged.'
+      WHERE ${both} AND voided_at IS NULL`).run({...parties,stamp});
+    if (erased) {
+      db.prepare(`UPDATE company_checks SET recipients_json='[]',evidence_json='[]',reason='' WHERE ${both}`).run(parties);
+      db.prepare(`DELETE FROM address_confirmation_history WHERE ${both}`).run(parties);
+    } else {
+      db.prepare(`INSERT INTO address_confirmation_history(project_id,lead_id,email,confirmed_at,confirmed_by,note,voided_at)
+        SELECT project_id,lead_id,email,confirmed_at,confirmed_by,note,@stamp FROM address_confirmations
+        WHERE ${both}`).run({...parties,stamp});
+    }
+    db.prepare(`DELETE FROM address_confirmations WHERE ${both}`).run(parties);
+    db.prepare(`UPDATE scheduled_emails SET delivery_approval=NULL,approval_hash=NULL,ai_approved_at=NULL,
+      ai_approved_by_id=NULL,revision=revision+1 WHERE ${both} AND status IN ('SCHEDULED','BLOCKED')`).run(parties);
+    db.prepare(`UPDATE funnel_enrollments SET delivery_approval=NULL,approved_at=NULL,approved_by=NULL,approved_step=NULL
+      WHERE ${both}`).run(parties);
+    db.prepare(`DELETE FROM email_drafts WHERE ${both} AND ${untouchedMachineDraft}`).run(parties);
+    db.prepare(`UPDATE email_drafts SET ai_unapproved=1,ai_approved_at=NULL,approval_hash=NULL,
+      revision=revision+1 WHERE ${both}`).run(parties);
+    db.prepare('UPDATE lead_website_emails SET last_seen_at=NULL WHERE project_id=? AND lead_id=?')
+      .run(project.id,drop.id);
+
     db.prepare('UPDATE OR IGNORE lead_website_emails SET lead_id=? WHERE project_id=? AND lead_id=?').run(
       keep.id,
       project.id,
@@ -1431,6 +1458,8 @@ export function executeMerge(
       'preserved_research',
       'dna_sources',
       'dna_runs',
+      'company_checks',
+      'address_confirmation_history',
       'dna_refresh_runs',
       'company_changes',
       'outreach_events',
@@ -1533,7 +1562,7 @@ export function executeMerge(
     const nextScore = adoptQual ? drop.score : keep.score;
     const nextConfidence = adoptQual ? drop.confidence : keep.confidence;
     const nextTrainingVer = adoptQual ? drop.training_version : keep.training_version;
-    const nextQualRev = adoptQual ? drop.qualified_revision : keep.qualified_revision;
+    const nextQualRev = adoptQual ? null : keep.qualified_revision;
     const nextServiceFit =
       keep.service_fit && keep.service_fit !== '[]' ? keep.service_fit : drop.service_fit;
 
@@ -1632,7 +1661,8 @@ export function executeMerge(
 
     db.prepare(
       `UPDATE leads
-       SET name=?, name_key=?, website=?, website_key=?, country=?, city=?, industry=?,
+       SET country_checked_by=NULL,country_checked_at=NULL,market_score_exception=0,
+           name=?, name_key=?, website=?, website_key=?, country=?, city=?, industry=?,
            employee_count=?, contact_name=?, contact_role=?, contact_email=?, contact_phone=?,
            company_email=?, company_phone=?, company_linkedin=?, address=?,
            notes=?, list_data=?, lane=?, channel=?, brand_id=?, brand_fixed_at=?,

@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { approveSteps, confirmAddress, reviewedWorker, previewMessage } from './send-gate-fixture';
 import { nextContactSlot, nextWorkingSlot, recipientZone } from '../shared/send-later';
 import { rankedContacts, seniority } from '../shared/contact-rank';
@@ -595,6 +596,7 @@ test('erasing a contact stops their sequence, and delivery never falls back to t
 
     // Erased after message 1 went out: the sequence stops; the address stays, as it does in
     // the email log of what was sent.
+    checkedCompany(f.db,lead.project_id,lead.id);
     assert.equal((await f.add(funnel, lead, ben)).status, 201);
     await f.worker.tick(Date.now() + 100);
     assert.equal(f.messages.at(-1)?.to, 'ben@pumps.example');
@@ -604,6 +606,7 @@ test('erasing a contact stops their sequence, and delivery never falls back to t
 
     // The person disappears without their sequence being stopped (the backstop): delivery
     // checks the contact row itself, stops, and mails nobody in their place.
+    checkedCompany(f.db,lead.project_id,lead.id);
     assert.equal((await f.add(funnel, lead, cy)).status, 201);
     await approveSteps(f.db, f.req);
     f.db.prepare('DELETE FROM lead_contacts WHERE id=?').run(cy);
@@ -791,6 +794,7 @@ test('the enrollment key migration keeps every row and its id, and runs once', a
       const raw = new Database(file);
       raw.pragma('foreign_keys = OFF');
       raw.transaction(() => {
+        raw.exec('DROP TRIGGER company_identity_changed');
         raw.exec('ALTER TABLE funnel_enrollments RENAME TO funnel_enrollments_current');
         raw.exec(`CREATE TABLE funnel_enrollments (
       id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL REFERENCES projects(id),

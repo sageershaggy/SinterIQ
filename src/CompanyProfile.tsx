@@ -1,3 +1,4 @@
+import { CompanyCheck } from './CompanyCheck';
 import { CompanySendChecks } from './SendGate';
 import { CompanyContactPanel } from './CompanyContact';
 import { RelatedContacts } from './RelatedContacts';
@@ -199,6 +200,13 @@ export function CompanyProfile({
           />
         </div>
         <div ref={checkPanelRef} data-profile-section="check">
+          <CompanyCheck
+            key={base + '/' + lead.revision + '/' + lead.company_check?.dna_run_id}
+            base={base}
+            lead={lead}
+            writable={writable}
+            refresh={onChanged}
+          />
           {writable && (
             <CompanySendChecks
               key={base}

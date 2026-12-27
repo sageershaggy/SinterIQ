@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -428,6 +429,7 @@ test('the manual lead status records who moved it, when, and from what, and refu
         "UPDATE leads SET status='QUALIFIED',latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?",
       )
       .run(run, item.id);
+    checkedCompany(f.db,f.main.id,item.id);
     const qualified = await send(f.admin, 'put', url, { from: 'NEW', status: 'QUALIFIED' });
     assert.equal(qualified.status, 200, qualified.text);
     const contacted = await send(f.admin, 'put', url, { from: 'QUALIFIED', status: 'CONTACTED' });

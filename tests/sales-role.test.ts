@@ -1479,6 +1479,7 @@ test('15. funnel tick blocks an enrollment whose enrolling BDA was changed to Sa
       project.id,
     ]);
     const lead = await f2.addLead(project.id, 'Composer Lead GmbH');
+    confirmAddress(f2.db, project.id, lead.id, 'elena@pumpworks.example');
     assert.equal(
       (await bda.call('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {})).status,
       200,
@@ -1492,7 +1493,6 @@ test('15. funnel tick blocks an enrollment whose enrolling BDA was changed to Sa
       ).status,
       200,
     );
-    confirmAddress(f2.db, project.id, lead.id, 'elena@pumpworks.example');
     flipToSales = () => {
       f2.db.prepare("UPDATE accounts SET role='sales' WHERE id=?").run(bda.id);
     };
@@ -1648,6 +1648,7 @@ test('18. BDA (researcher) can still research, qualify, take a lead and send ema
     const qualified = await bda.call('post', `/projects/${project.id}/leads/${lead.id}/qualify`, {});
     assert.equal(qualified.status, 200, qualified.text);
 
+    confirmAddress(f.db, project.id, lead.id, 'elena@pumpworks.example');
     const marked = await bda.call('post', `/projects/${project.id}/leads/decision`, {
       ids: [lead.id],
       decision: 'QUALIFIED',
@@ -1659,7 +1660,6 @@ test('18. BDA (researcher) can still research, qualify, take a lead and send ema
     });
     assert.equal(taken.status, 200, taken.text);
 
-    confirmAddress(f.db, project.id, lead.id, 'elena@pumpworks.example');
     const sent = await bda.call('post', `/projects/${project.id}/leads/${lead.id}/email`, {
       to: 'elena@pumpworks.example',
       subject: 'Hello from BDA',

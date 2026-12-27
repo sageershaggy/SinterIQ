@@ -353,6 +353,7 @@ export function LeadFilterBar({
             </div>
           );
         })}
+        {select('company_checked', 'Any', fixed.company_checked)}
         {select('confirmed_address', 'Any', fixed.confirmed_address)}
         {select('company_dna', 'Any', fixed.company_dna)}
       </div>

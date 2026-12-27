@@ -215,7 +215,7 @@ function listedCompanyEmail(db: DB, projectId: number, leadId: number, website: 
     db
       .prepare(
         `SELECT email AS value,source_url AS page FROM lead_website_emails
-        WHERE project_id=? AND lead_id=? ORDER BY id`,
+        WHERE project_id=? AND lead_id=? AND not_seen_at IS NULL ORDER BY id`,
       )
       .all(projectId, leadId) as Array<{ value: string; page: string }>
   ).find(

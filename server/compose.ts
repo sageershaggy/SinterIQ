@@ -1800,13 +1800,13 @@ export function installCompose(
           throw new HttpError(409, 'This draft changed during generation. Reload it before editing.');
         const nextRevision = existing.revision + 1;
         db.prepare(
-          `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json)
-           VALUES (?,?,?,?,?,?,1,NULL,?)
+          `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json,machine_written)
+           VALUES (?,?,?,?,?,?,1,NULL,?,1)
            ON CONFLICT(project_id,lead_id,account_id) DO UPDATE SET
              revision=excluded.revision,
              document_json=excluded.document_json,
              updated_at=excluded.updated_at,
-             ai_unapproved=1,
+             ai_unapproved=1,machine_written=1,
              ai_approved_at=NULL,approval_hash=NULL,voice_flags_json=excluded.voice_flags_json`,
         ).run(
           project.id,

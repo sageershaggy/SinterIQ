@@ -836,8 +836,9 @@ test('service ranking, UAE meeting line and renderer bounds', async (t) => {
       "INSERT INTO qualification_runs(project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by) VALUES(?,?,1,1,?,'[]','test','test',?,'Tester')",
     )
     .run(p, id, JSON.stringify(result), stamp);
+  db.prepare("UPDATE leads SET country='UAE' WHERE project_id=? AND id=?").run(p, id);
   db.prepare(
-    "UPDATE leads SET country='UAE',latest_run_id=?,training_version=1,qualified_revision=revision WHERE project_id=? AND id=?",
+    'UPDATE leads SET latest_run_id=?,training_version=1,qualified_revision=revision WHERE project_id=? AND id=?',
   ).run(run.lastInsertRowid, p, id);
   const uae = "We're based in the UAE and happy to meet you in person.";
   const local = structuredClone(script);
@@ -938,6 +939,14 @@ test('rollback requires an offline workspace, preserves films and permits a 21c8
     );
     // Added after the video release. That version's export refuses tables it does not know.
     prior.db.exec(`
+      DROP TRIGGER IF EXISTS company_identity_changed;
+      DROP TRIGGER IF EXISTS company_page_changed;
+      DROP TRIGGER IF EXISTS company_page_removed;
+      DROP TABLE IF EXISTS company_checks;
+      DROP TABLE IF EXISTS address_confirmation_history;
+      DROP TABLE IF EXISTS sending_checks;
+      DROP TABLE IF EXISTS confirmed_address_leads;
+      DROP TABLE IF EXISTS confirmed_address_queue;
       DROP TABLE IF EXISTS email_link_clicks;
       DROP TABLE IF EXISTS email_links;
       DROP TABLE IF EXISTS lead_website_emails;

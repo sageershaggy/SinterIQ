@@ -1,3 +1,4 @@
+import { recordCompanyCheck } from '../server/company-check';
 import {
   checkResolvedClientKeys,
   readProjectAiSecrets,
@@ -1695,16 +1696,25 @@ function seedChanges(db: DB, dataDir: string) {
   db.exec(`
  INSERT INTO qualification_runs(id,project_id,lead_id,training_version,lead_revision,result_json,evidence_json,provider,model,created_at,created_by)
  VALUES(501,5,501,1,1,'{"decision":"QUALIFIED","score":85}','[]','fixture','fixture','${at}','Manager');
- UPDATE leads SET industry='Pumps',city='Paris',brand_id=1 WHERE project_id=5 AND id=501;
- UPDATE leads SET latest_run_id=501,score=85 WHERE project_id=5 AND id=501;
+ UPDATE leads SET industry='Pumps',city='Paris',country='France',website='https://workshop.example',website_key='workshop.example',brand_id=1 WHERE project_id=5 AND id=501;
+ UPDATE leads SET latest_run_id=501,score=85,qualified_revision=revision WHERE project_id=5 AND id=501;
  INSERT INTO address_confirmations(project_id,lead_id,email,confirmed_at,confirmed_by,note)
- VALUES(5,501,'501@example.org','${at}',1,'Confirmed by phone');
+ VALUES(5,501,'501@example.org',strftime('%Y-%m-%dT%H:%M:%fZ','now'),1,'Confirmed by phone');
  INSERT INTO sales_handoffs(project_id,lead_id,note,source,given_by,given_at,updated_at) VALUES(5,502,'Private','NOTE','Manager','${at}','${at}');
  INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at)
  VALUES('eval','a',1,'test','[]','502@example.org','Nimzella','team@example.org','hidden-subject','Can we discuss samples? Nimzella 502@example.org','${at}',5,502,'${at}');
  INSERT INTO email_suppressions(recipient,reason,created_at) VALUES('504@example.org','Opted out','${at}');
  INSERT INTO assistant_tool_settings(project_id) VALUES(5);
  `);
+  const url = 'https://workshop.example';
+  recordCompanyCheck(db, {
+    project_id: 5, lead_id: 501, result: 'checked', method: 'person', checked_by: 2,
+    recipients: ['501@example.org'],
+    evidence: [
+      { field: 'website', url, quote: 'Bolta Ltd 501' },
+      { field: 'country', url, quote: 'Our head office is in Paris, France.' },
+    ],
+  });
   // A matching, fictional sender lets the normal preview checks run. Jobs stay off.
   db.prepare(
     `INSERT INTO mailboxes(project_id,brand_id,from_name,from_email,smtp_host,smtp_username,smtp_password,created_at,created_by)

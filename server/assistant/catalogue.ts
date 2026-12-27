@@ -196,6 +196,7 @@ export const catalogue: readonly Entry[] = [
     ['GET', project + '/decision-insights', manager, 'project', 'summary', 'read'],
     ['GET', lead + '/send-gate', research, 'assigned', 'never', 'read', 'forbidden'],
     ['POST', lead + '/send-gate', research, 'assigned', 'never', 'write', 'forbidden'],
+    ['POST', lead + '/company-check', research, 'assigned', 'never', 'write', 'forbidden'],
     ['POST', lead + '/check-decision', research, 'assigned', 'never', 'write'],
     ['GET', lead + '/handoff', all, 'project', 'never', 'read'],
     ['POST', lead + '/handoff', research, 'assigned', 'summary', 'write', 'propose_handoff'],

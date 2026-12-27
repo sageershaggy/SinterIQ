@@ -67,7 +67,10 @@ function installQueue(db: DB) {
         BEGIN ${invalidate(affected('OLD') + ' UNION ' + affected('NEW'))} END;
     `);
   };
-  watch('lead_website_emails', 'project_id,lead_id,email,source_url', company);
+  if (db.prepare(`SELECT 1 FROM sqlite_schema WHERE type='trigger'
+    AND name='confirmed_lead_website_emails_update' AND sql NOT LIKE '%not_seen_at%'`).get())
+    db.exec('DROP TRIGGER confirmed_lead_website_emails_update');
+  watch('lead_website_emails', 'project_id,lead_id,email,source_url,not_seen_at', company);
   watch('address_confirmations', 'project_id,lead_id,email', company);
   watch('website_moves', 'project_id,lead_id,previous,website,kept', company);
   watch('email_suppressions', 'recipient', (row) => recipient(row + '.recipient'));

@@ -1,3 +1,4 @@
+import { requireCompanyCheck } from './company-check';
 import { audit, now, type DB } from './database';
 import { queueFirstEmail } from './first-email-queue';
 import { HttpError } from './validation';
@@ -48,6 +49,7 @@ export function advanceStage(
   db: DB,
   options: { projectId: number; leadId: number; to: Stage; reason?: string },
 ): boolean {
+  if (options.to === 'QUALIFIED') return false;
   const toRank = stageRank[options.to];
   if (toRank === undefined) return false;
   const current = currentStage(db, options.projectId, options.leadId);
@@ -133,6 +135,7 @@ export function markQualified(
   }
   const curRank = stageRank[current];
   if (curRank !== undefined && curRank >= (stageRank.QUALIFIED as number)) {
+    requireCompanyCheck(db, options.projectId, options.leadId);
     return false;
   }
 
@@ -146,6 +149,7 @@ export function markQualified(
   if (!qualifiesForStage({ latest_run_id: lead.latest_run_id, stale, stage: current })) {
     throw new HttpError(409, 'Run the check first.');
   }
+  requireCompanyCheck(db, options.projectId, options.leadId);
 
   db.prepare(
     `INSERT INTO lead_status_events
@@ -318,6 +322,7 @@ export function moveStage(
         throw new HttpError(409, 'Run the check first.');
       }
     }
+    if (to === 'QUALIFIED') requireCompanyCheck(db, projectId, leadId);
     // Rule 5: moving to ASSIGNED requires an owner.
     if (to === 'ASSIGNED' && lead.assigned_to === null) {
       throw new HttpError(409, 'Choose a person first.');

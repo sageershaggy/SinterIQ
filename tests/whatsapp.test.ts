@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -223,6 +224,7 @@ async function createFixture(options?: { weakSite?: boolean }) {
   async function qualifyLead(projectId: number, leadId: number) {
     const qRes = await admin('post', `/projects/${projectId}/leads/${leadId}/qualify`, {});
     assert.equal(qRes.status, 200, qRes.text);
+    checkedCompany(instance.db,projectId,leadId);
     const decRes = await admin('post', `/projects/${projectId}/leads/${leadId}/check-decision`, {
       decision: 'QUALIFIED',
       from_stage: 'NEW',

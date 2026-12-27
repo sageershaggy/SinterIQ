@@ -1,4 +1,5 @@
-import { readyForMail, approveSteps } from './send-gate-fixture';
+import { checkedCompany, mailScore } from './company-check-fixture';
+import { approveSteps } from './send-gate-fixture';
 import { confirmedBatch } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -263,7 +264,8 @@ async function createFixture(options?: {
       ...extra,
     });
     assert.equal(res.status, 201, res.text);
-    readyForMail(instance.db, projectId, res.body.id);
+    checkedCompany(instance.db, projectId, res.body.id);
+    instance.db.prepare('UPDATE leads SET score=85 WHERE project_id=? AND id=?').run(projectId,res.body.id);
     return res.body as Lead;
   }
 
@@ -1669,6 +1671,7 @@ test('16. settled stages (NOT_A_FIT, WON, LOST, LATER) do not move on send, repl
         (await bda.call('post', `/projects/${project.id}/leads/${lead.id}/calls`, { outcome: 'CONNECTED', notes: 'Spoke.' })).status,
         gated ? 409 : 201,
       );
+      mailScore(f.db,project.id,lead.id);
       // Email send (refused by the qualified gate when NOT_A_FIT; accepted on WON/LOST/LATER).
       assert.equal(
         (

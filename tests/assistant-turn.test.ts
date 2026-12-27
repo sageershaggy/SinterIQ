@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { confirmAddress } from './send-gate-fixture';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -1164,8 +1165,12 @@ test('Undo checks owner, version, switches and ten minutes from Confirm, and log
 test('Undo appends a compensating stage event and refuses hand-offs and Later', async (t) => {
   const { db, propose, settle } = changes(t);
   db.exec("UPDATE leads SET status='QUALIFIED' WHERE project_id=1");
+  checkedCompany(db, 1, 1);
   const stage = await propose('stage', { to: 'CONTACTED' });
   await settle(stage.id).expect(200);
+  db.prepare("UPDATE company_checks SET voided_at='today' WHERE project_id=1 AND lead_id=1").run();
+  await settle(stage.id, 2, {}, 'undo').expect(409);
+  checkedCompany(db, 1, 1);
   await settle(stage.id, 2, {}, 'undo').expect(200);
   assert.deepEqual(
     db

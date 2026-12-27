@@ -1,3 +1,4 @@
+import { recordCompanyCheck } from '../server/company-check';
 import { readyForMail } from './send-gate-fixture';
 import { blankSignature } from '../shared/signature';
 import { saveDesign } from '../server/signature';
@@ -262,10 +263,17 @@ test('a new signature logo after confirm stops the email', async (t) => {
 test('a website-only address can be read and confirmed on the send card', async (t) => {
   const f = await setup(t);
   f.db.exec(`
-    UPDATE leads SET contact_email='',website='https://kestrel-pumps.de' WHERE project_id=1 AND id=1;
+    UPDATE leads SET contact_email='',website='https://kestrel-pumps.de',website_key='kestrel-pumps.de' WHERE project_id=1 AND id=1;
     INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
     VALUES(1,1,'sales@kestrel-pumps.de','https://kestrel-pumps.de/team','${at}');
   `);
+  const url='https://kestrel-pumps.de/team';
+  f.db.prepare('UPDATE lead_website_emails SET last_seen_at=? WHERE project_id=1 AND lead_id=1').run(new Date().toISOString());
+  f.db.exec('UPDATE leads SET qualified_revision=revision WHERE project_id=1 AND id=1');
+  recordCompanyCheck(f.db,{project_id:1,lead_id:1,result:'checked',method:'person',checked_by:1,
+    recipients:['sales@kestrel-pumps.de'],evidence:[
+      {field:'website',url,quote:'Welcome to Kestrel Pumps'},
+      {field:'country',url,quote:'Our head office is in Germany.'}]});
   const card = await f.propose();
   assert.equal(card.change.rows[0].mail.to, 'sales@kestrel-pumps.de');
   assert.equal(card.change.request.subject, subject);

@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import assert from 'node:assert/strict';
 import { dirname } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -116,6 +117,7 @@ test('Companies, saved views and Daily share agree on finished DNA and address f
     INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
       VALUES (2,3,'[]','[]','test','test','IMT','today'),(1,1,'[]','[]','test','test','IMT','today');
     UPDATE leads SET score=65 WHERE id=4 AND project_id=1;`);
+  for(const id of [1,5]) checkedCompany(db,1,id);
   assert.deepEqual(await list({ company_dna: 'yes' }), [1, 2, 4, 5]);
   assert.deepEqual(await list({ company_dna: 'no' }), [3]);
   assert.deepEqual(await list({ match: JSON.stringify(filter) }), [1, 5]);
@@ -153,6 +155,7 @@ test('Companies, saved views and Daily share agree on finished DNA and address f
 
 test('released Assigned and New companies are eligible once, unless contact, a hold or delivery precludes it', async (t) => {
   const { db, admin, auth } = await companies(t, 14);
+  for(let id=1;id<=14;id++) checkedCompany(db,1,id);
   db.exec(`
     INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at)
       SELECT 1,id,'NEW','ASSIGNED','IMT','today' FROM leads WHERE id<>1;

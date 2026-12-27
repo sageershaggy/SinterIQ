@@ -264,6 +264,7 @@ export interface LeadFacets {
   creator: string[];
   lead_status: LeadStatusValue[];
   contact_email: (typeof emailPresence)[number][];
+  company_checked: (typeof yesNo)[number][];
   confirmed_address: (typeof yesNo)[number][];
   company_dna: (typeof yesNo)[number][];
   channel: string[];
@@ -301,6 +302,7 @@ export const emptyFacets: LeadFacets = {
   creator: [],
   lead_status: [],
   contact_email: [],
+  company_checked: [],
   confirmed_address: [],
   company_dna: [],
   channel: [],
@@ -331,6 +333,7 @@ export const listFacets = [
   'creator',
   'lead_status',
   'contact_email',
+  'company_checked',
   'confirmed_address',
   'company_dna',
   'channel',
@@ -591,6 +594,7 @@ export function parseFacetParams(query: string): LeadFacets {
       return out;
     })(),
     contact_email: pickKnown(params, 'contact_email', emailPresence),
+    company_checked: pickKnown(params, 'company_checked', yesNo),
     confirmed_address: pickKnown(params, 'confirmed_address', yesNo),
     company_dna: pickKnown(params, 'company_dna', yesNo),
     channel: pickUnique(params, 'channel'),

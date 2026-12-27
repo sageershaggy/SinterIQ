@@ -1,4 +1,4 @@
-import { confirmAddress } from './send-gate-fixture';
+import { checkedCompany } from './company-check-fixture';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -73,8 +73,8 @@ async function fixture(t: TestContext) {
     const id = 500 + ++n;
     const site = `https://pumps${id}.example`;
     db.prepare(
-      `INSERT INTO leads(id,project_id,name,name_key,website,website_key,contact_email,contact_name,assigned_to,created_via,created_at,updated_at)
-       VALUES(?,?,?,?,?,?,?,'Dana Prakash',1,?,?,?)`,
+      `INSERT INTO leads(id,project_id,name,name_key,website,website_key,country,contact_email,contact_name,assigned_to,created_via,created_at,updated_at)
+       VALUES(?,?,?,?,?,?,'UK',?,'Dana Prakash',1,?,?,?)`,
     ).run(id, p, 'Pump Company ' + id, 'pump company ' + id, site, `pumps${id}.example`, options.email ?? `dana@pumps${id}.example`, options.via ?? 'manual', at, at);
     const run = db
       .prepare(
@@ -85,8 +85,8 @@ async function fixture(t: TestContext) {
     db.prepare(
       'UPDATE leads SET latest_run_id=?,training_version=1,qualified_revision=revision WHERE id=?',
     ).run(run, id);
-    if (options.via !== 'import') confirmAddress(db, p, id);
     if (options.dna !== false) dna(id, site);
+    checkedCompany(db,p,id,options.via==='import'?'proof@workshop.example':undefined);
     if (options.mark !== false) db.transaction(() => markQualified(db, { projectId: p, leadId: id, user: { id: 1, name: 'Mina Manager' } }))();
     return id;
   };

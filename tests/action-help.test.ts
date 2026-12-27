@@ -22,7 +22,45 @@ const { default: Today } = await import('../src/Today');
 const { default: Leads } = await import('../src/Leads');
 const { default: SalesLeads } = await import('../src/SalesLeads');
 const { default: Pipeline } = await import('../src/Pipeline');
+const { CompanyCheck } = await import('../src/CompanyCheck');
 hooks.deregister();
+
+test('company check shows a collapsed date or reason and limits evidence and actions by contact access', () => {
+  const render = (writable: boolean, locked: boolean, checked: boolean) =>
+    renderToStaticMarkup(h(CompanyCheck, {
+      base: '/projects/1/leads/1',
+      refresh: () => {},
+      writable,
+      lead: {
+        name: 'Example Workshop',
+        country: 'France',
+        website: 'https://workshop.example',
+        contact_locked: locked,
+        company_check: {
+          checked,
+          reason: checked ? '' : 'No company check yet.',
+          checked_at: checked ? '2026-12-20T00:00:00Z' : null,
+          checked_by: 'Manager',
+          method: 'person',
+          recipients: ['desk@workshop.example'],
+          evidence: [
+            { field: 'website', url: 'https://workshop.example', quote: 'Private quote', date: '2026-12-20' },
+          ],
+          dna_run_id: 11,
+        },
+      } as import('../shared/types').Lead,
+    }));
+  const manager = render(true, false, true);
+  assert.match(manager, /<summary>Checked on /);
+  assert.doesNotMatch(manager, /<details[^>]* open/);
+  assert.match(manager, /Record company check/);
+  assert.match(manager, /I checked the latest DNA/);
+  assert.match(manager, /Private quote/);
+  assert.match(manager, /desk@workshop/);
+  assert.match(render(true, false, false), /Not checked: No company check yet/);
+  assert.doesNotMatch(render(false, false, true), /<form/);
+  assert.doesNotMatch(render(false, true, true), /<form|Private quote|desk@workshop/);
+});
 
 function walkSourceFiles(dir: string): string[] {
   const files: string[] = [];

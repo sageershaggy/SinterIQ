@@ -1,3 +1,4 @@
+import { companyCheckedSql } from './company-check';
 import { quickVerdictSql } from './quick-decision';
 import { potentialPartnerSql } from './potential-partners';
 import type { Express } from 'express';
@@ -98,6 +99,7 @@ export const leadFacetShape = {
   creator: many(z.string().regex(/^(none|me|campaign|[1-9]\d{0,9})$/, 'Unknown creator.')),
   lead_status: many(stageFilterSchema),
   contact_email: many(z.enum(emailPresence)),
+  company_checked: many(z.enum(yesNo)),
   confirmed_address: many(z.enum(yesNo)),
   company_dna: many(z.enum(yesNo)),
   channel: many(requiredText(120)),
@@ -179,9 +181,8 @@ export function qualificationStateSql(project: Project) {
  * Same partition as qualificationStateSql, evaluated across projects via a joined `projects p`
  * row (for workspace-wide reports such as team activity).
  */
-export const joinedQualificationStateSql = qualificationStateCase(
-  stalePredicate('COALESCE(p.active_version, 0)', ' OR p.revision IS NOT p.trained_revision'),
-);
+export const joinedStaleSql = stalePredicate('COALESCE(p.active_version, 0)', ' OR p.revision IS NOT p.trained_revision');
+export const joinedQualificationStateSql = qualificationStateCase(joinedStaleSql);
 /**
  * A lead's call status, from its assignment and its most recent logged call. The one place it
  * is derived: the Calls screen and anything else that shows a call status should select this.
@@ -448,6 +449,8 @@ export function facetWhere(
       where += ` AND ${values.includes('yes') ? '' : 'NOT '}EXISTS (
         SELECT 1 FROM ${table} f WHERE f.project_id=l.project_id AND f.lead_id=l.id LIMIT 1)`;
   }
+  if (input.company_checked.length === 1)
+    where += ` AND ${input.company_checked[0] === 'yes' ? '' : 'NOT '}${companyCheckedSql}`;
   // Still waiting for its check is not yet a No.
   if (input.confirmed_address.length === 1 && input.confirmed_address[0] === 'no')
     where += ` AND NOT EXISTS (

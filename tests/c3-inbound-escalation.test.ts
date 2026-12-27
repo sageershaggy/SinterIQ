@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -117,6 +118,7 @@ async function setupFixture(initialNowMs = Date.parse('2026-06-12T15:00:00.000Z'
         "UPDATE leads SET latest_run_id=?, training_version=1, qualified_revision=revision, status='QUALIFIED', score=85 WHERE id=?",
       )
       .run(runId, leadId);
+    checkedCompany(instance.db,projectId,leadId);
     markQualified(instance.db, {
       projectId,
       leadId,

@@ -84,6 +84,7 @@ const yesNo: Option[] = [
   { value: 'no', label: 'No' },
 ];
 export const fixed = {
+  company_checked: yesNo,
   confirmed_address: yesNo,
   company_dna: yesNo,
   qualification: qualificationFilters.map((value) => ({
@@ -138,6 +139,7 @@ export const facetTitles: Record<ListFacet, string> = {
   creator: 'Added by',
   lead_status: 'Stage',
   contact_email: 'Contact details',
+  company_checked: 'Company checked',
   confirmed_address: 'Confirmed address',
   company_dna: 'Company DNA',
   channel: 'Channel',

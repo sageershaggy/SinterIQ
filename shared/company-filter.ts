@@ -39,6 +39,7 @@ export const companyFilterListFields = [
   'creator',
   'lead_status',
   'contact_email',
+  'company_checked',
   'confirmed_address',
   'company_dna',
   'channel',
@@ -64,7 +65,7 @@ export const companyFilterFields: readonly CompanyFilterField[] = [
 ];
 /** Yes-or-no facts and "for at least N days", where "is not" would only confuse. */
 export const fieldsWithoutNot: readonly CompanyFilterField[] = [
-  'inactive', 'overdue', 'came_to_us', 'confirmed_address', 'company_dna',
+  'inactive', 'overdue', 'came_to_us', 'company_checked', 'confirmed_address', 'company_dna',
 ];
 /** Campaign and brand accept this for companies that have none. */
 export const NOT_SET = 'none';
@@ -108,6 +109,7 @@ const listValues: Record<CompanyFilterListField, z.ZodType<string>> = {
   creator: z.string().regex(new RegExp(`^(none|me|campaign|${id})$`), 'Unknown person.'),
   lead_status: z.enum(stages),
   contact_email: z.enum(emailPresence),
+  company_checked: z.enum(yesNo),
   confirmed_address: z.enum(yesNo),
   company_dna: z.enum(yesNo),
   channel: words(120).min(1),

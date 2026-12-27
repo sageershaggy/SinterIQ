@@ -1,3 +1,4 @@
+import { checkedCompany, mailScore } from './company-check-fixture';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -133,6 +134,7 @@ export async function createFixture(initialNowMs = Date.parse('2026-12-16T08:00:
     const lead = (
       await admin('post', `/projects/${proj.id}/leads`, {
         name,
+        website: `https://workshop-${seq}.example`,
         country,
         contact_name: 'Alex Weber',
         contact_email: email,
@@ -151,6 +153,8 @@ export async function createFixture(initialNowMs = Date.parse('2026-12-16T08:00:
       email,
       note: 'Confirmed by phone.',
     }).expect(200);
+    checkedCompany(instance.db,proj.id,lead.id,email);
+    mailScore(instance.db,proj.id,lead.id);
     return { ...lead, contact_email: email };
   }
 
@@ -198,6 +202,8 @@ export function confirmAddress(db: DB, project: number, lead: number, email?: st
     SELECT project_id,id,lower(trim(coalesce(?,contact_email))),?,1,'Confirmed by phone'
     FROM leads WHERE project_id=? AND id=? AND trim(coalesce(?,contact_email))<>''`,
   ).run(email ?? null, new Date().toISOString(), project, lead, email ?? null);
+  checkedCompany(db,project,lead,email);
+  mailScore(db,project,lead);
 }
 
 export function readyForMail(db: DB, project: number, lead: number, email?: string) {

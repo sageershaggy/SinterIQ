@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -150,6 +151,7 @@ async function viewAsFixture() {
        WHERE id=? AND project_id=?`,
     )
     .run(runId, leadId, project1Id);
+  checkedCompany(instance.db,project1Id,leadId);
   const qualRes = await m1Call('post', `/projects/${project1Id}/leads/${leadId}/check-decision`, {
     decision: 'QUALIFIED',
     from_stage: 'NEW',

@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { approvedDelivery, confirmAddress, approveSteps } from './send-gate-fixture';
 import { seesHiddenContacts } from '../server/contact-privacy';
 import { test } from 'node:test';
@@ -1252,6 +1253,7 @@ test('20. AI qualification keeps the company closed for contact until a person m
     assert.equal(beforeDecision.has_contact_email, true);
     assert.equal(beforeDecision.has_contact_phone, true);
 
+    checkedCompany(f.db,f.project.id,lead.id);
     // Person marks it qualified via the by-hand decision route.
     const decided = await f.bda('post', `/projects/${f.project.id}/leads/decision`, {
       ids: [lead.id],
@@ -1462,6 +1464,7 @@ test('22. check-decision QUALIFIED opens assertStageOpen for sending; NOT_A_FIT 
       (await f.bda('post', `/projects/${f.project.id}/leads/${passLead.id}/qualify`, {})).status,
       200,
     );
+    checkedCompany(f.db,f.project.id,passLead.id);
     const qualified = await f.bda(
       'post',
       `/projects/${f.project.id}/leads/${passLead.id}/check-decision`,

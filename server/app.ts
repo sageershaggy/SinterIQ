@@ -1,3 +1,4 @@
+import { checkByPerson, companyCheckedSql, currentCheck, requireCompanyCheck } from './company-check';
 import { retryChecks, ProviderBusy } from './provider-retry';
 import { canRunAgain } from './agy';
 import { mailboxTestBody } from './signature';
@@ -18,7 +19,7 @@ import {
 } from './ai-dispatch';
 import { eraseScheduledContact } from './send-later-schema';
 import { sameNumber, saveSiteDetails } from './website-details';
-import { eraseWebsiteEmails, saveWebsiteEmails } from './website-emails';
+import { eraseWebsiteEmails, saveCrawledWebsiteEmails } from './website-emails';
 import { setImmediate } from 'node:timers/promises';
 import express, { type ErrorRequestHandler } from 'express';
 import {
@@ -2826,6 +2827,11 @@ export function createApp(options: {
     );
     res.type('text/csv').send('\uFEFF' + csv);
   });
+  app.post('/api/projects/:projectId/leads/:leadId/company-check', (req, res) => {
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    const company = { project_id: project.id, id: positiveId(req.params.leadId) };
+    res.status(201).json(checkByPerson(db, company, req.user, req.body));
+  });
   app.get('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const lead = leadForViewer(db, req, getLead(db, project, positiveId(req.params.leadId)));
@@ -2836,9 +2842,13 @@ export function createApp(options: {
       req.user,
       'detail',
     );
+    const check = currentCheck(db, lead);
     res.json({
       ...lead,
       ...history,
+      company_check: lead.contact_locked
+        ? { ...check, recipients: [], evidence: [], reason: check.checked ? '' : 'Review required.' }
+        : check,
       runs: runs.map(({ result_json, evidence_json, ...row }) => ({
         ...row,
         result: JSON.parse(String(result_json)),
@@ -2940,16 +2950,16 @@ export function createApp(options: {
       );
       for (const field of gone) input[field] = '';
       /*
-       * A lead someone already decided keeps its decision when its details are corrected. The
-       * revision still moves, so a second session editing the same lead is caught; what follows it
-       * is qualified_revision, which is what makes a result read as out of date. Carrying that
-       * forward means a Qualified lead stays Qualified with its score and next step, instead of
-       * returning to the review queue because an address was fixed. Requalifying is still a button.
-       *
-       * Only for a lead whose verdict is settled: a Needs review lead is edited precisely so it can
-       * be judged again, and for it the staleness is the point ("fill the gaps, then analyze again").
+       * Keep a settled score through ordinary corrections. A different identity needs a
+       * fresh score, as does a company whose details were edited during review.
+       * The database trigger applies the same boundary to other writers.
        */
-      const keepsVerdict = lead.status === 'QUALIFIED' || lead.status === 'DISQUALIFIED';
+      const normalized = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
+      const keepsVerdict =
+        (lead.status === 'QUALIFIED' || lead.status === 'DISQUALIFIED') &&
+        normalized(input.name) === normalized(lead.name) &&
+        input.website === lead.website &&
+        input.country === lead.country;
       db.prepare(
         'UPDATE leads SET name=?,name_key=?,website=?,website_key=?,country=?,city=?,industry=?,employee_count=?,contact_name=?,contact_role=?,contact_email=?,contact_phone=?,company_email=?,company_phone=?,company_linkedin=?,address=?,notes=?,revision=revision+1,' +
           (keepsVerdict
@@ -3277,7 +3287,7 @@ export function createApp(options: {
         unread = extra.unread;
         try {
           const pages = reading.pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content }));
-          saveWebsiteEmails(db, project.id, leadId, pages);
+          saveCrawledWebsiteEmails(db, project.id, leadId, reading.pages);
           saveSiteDetails(db, project.id, leadId, pages);
         } catch {
           // More addresses are an extra. The check matters more.
@@ -3774,6 +3784,7 @@ export function createApp(options: {
           lead.archived_at || !lead.stage || !retrainingFlagStages.has(lead.stage))
         throw new HttpError(409, 'The hold or check has changed. Refresh and check the company again.');
       const keep = input.action === 'keep';
+      if (keep) requireCompanyCheck(db, project.id, lead.id);
       const target = lead.outreach_hold === 'NOT_A_TARGET' ? 'NOT_A_FIT' : lead.assigned_to ? 'ASSIGNED' : 'NEW';
       if (!keep) moveStage(db, {
         projectId: project.id, leadId: lead.id, from: lead.stage, to: target,
@@ -4039,7 +4050,7 @@ export function createApp(options: {
       if (!freshProject) throw new HttpError(404, 'Project not found.');
       const rows = db
         .prepare(
-          'SELECT id,name,status,reviewed,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (' +
+          `SELECT id,name,status,reviewed,latest_run_id,training_version,qualified_revision,revision,${companyCheckedSql} checked FROM leads l WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (` +
             ids.map(() => '?').join(',') +
             ')',
         )
@@ -4048,6 +4059,7 @@ export function createApp(options: {
         name: string;
         status: string;
         reviewed: number;
+        checked: number;
         latest_run_id: number | null;
         training_version: number | null;
         qualified_revision: number | null;
@@ -4072,6 +4084,10 @@ export function createApp(options: {
           continue;
         }
         if (input.decision === 'QUALIFIED') {
+          if (!row.checked) {
+            skipped++;
+            continue;
+          }
           const stale = Boolean(
             row.latest_run_id &&
             (freshProject.active_version === null ||

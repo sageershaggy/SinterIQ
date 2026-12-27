@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -785,12 +786,14 @@ test('merge: moves every related table row exactly once (including runtime tasks
     .run(keepRunId, keepId);
 
   // Qualify keep so contact details are unlocked in preview.
+  checkedCompany(fx.db,fx.proj1,keepId);
   markQualified(fx.db, {
     projectId: fx.proj1,
     leadId: keepId,
     user: { id: fx.admin.id, name: 'Dup Manager' },
   });
 
+  checkedCompany(fx.db,fx.proj1,dropId);
   // Seed EVERY related table on dropId (and a colliding contact + existing rows on keepId).
   fx.db
     .prepare(
@@ -1027,6 +1030,10 @@ test('merge: moves every related table row exactly once (including runtime tasks
         n: number;
       }
     ).n;
+  assert.equal(countFor('company_checks'),2);
+  assert.equal(countFor('address_confirmations'),0);
+  assert.ok(countFor('address_confirmation_history')>=2);
+  assert.equal(fx.db.prepare('SELECT count(*) FROM company_checks WHERE project_id=? AND lead_id=? AND voided_at IS NULL').pluck().get(fx.proj1,keepId),0);
   assert.equal(countFor('lead_contacts'), 2); // Max Shared merged + Lisa Unique moved
   const mergedMax = fx.db
     .prepare("SELECT email, phone, buying_role FROM lead_contacts WHERE project_id=? AND lead_id=? AND name_key='maxshared'")

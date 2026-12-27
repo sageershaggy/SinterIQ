@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, line } from './lead-library-fixture';
@@ -33,6 +34,7 @@ test('daily share leaves an active import for its selected recipients', async (t
   for (let i = 0; i < 3; i++) await bulkImports.tick();
   db.exec(`UPDATE leads SET status='QUALIFIED',score=90,latest_run_id=1,
     training_version=1,qualified_revision=revision WHERE project_id=1`);
+  checkedCompany(db,1,db.prepare('SELECT id FROM leads WHERE project_id=1').pluck().get() as number);
   const ready = async () => {
     const res = await admin.get('/api/projects/1/assignment-rules/daily-share').expect(200);
     return res.body.ready.qualified;

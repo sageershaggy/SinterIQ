@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { confirmedBatch, type TestMessage } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1141,6 +1142,7 @@ test('12. Stage safety: Contacted/Qualified company requalified as NOT_A_TARGET 
     const qualifiedLead = await makeLead('Qualified Pump Co', 'https://qualified-pump.example');
     const newLead = await makeLead('New Pump Co', 'https://new-pump.example');
 
+    for (const lead of [contactedLead, qualifiedLead]) checkedCompany(f.db,p.id,lead.id);
     // Move contactedLead to QUALIFIED then CONTACTED; move qualifiedLead to QUALIFIED; leave newLead at NEW.
     let mv = await f.admin('put', `/projects/${p.id}/leads/${contactedLead.id}/pipeline-status`, {
       from: 'NEW',

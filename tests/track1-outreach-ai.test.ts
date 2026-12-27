@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -284,6 +285,7 @@ test('mergeFields has 23 fields and mergeContext resolves rich evidence while ga
     const leadId = created.body.id as number;
     const qual = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/qualify`, {});
     assert.equal(qual.status, 200, qual.text);
+    checkedCompany(f.instance.db,f.project.id,leadId);
     const marked = await f.req('post', `/projects/${f.project.id}/leads/decision`, {
       ids: [leadId],
       decision: 'QUALIFIED',
@@ -447,6 +449,7 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
     assert.equal(created.status, 201, created.text);
     const leadId = created.body.id as number;
     const qual = await f.req('post', `/projects/${f.project.id}/leads/${leadId}/qualify`, {});
+    checkedCompany(f.instance.db,f.project.id,leadId);
     assert.equal(qual.status, 200, qual.text);
     const marked = await f.req('post', `/projects/${f.project.id}/leads/decision`, {
       ids: [leadId],
@@ -646,6 +649,7 @@ test('AI drafts get the team proof and the outreach structure, and warn when not
     const known = await make('Acme Industrial');
     const qual = await f.req('post', `/projects/${f.project.id}/leads/${known}/qualify`, {});
     assert.equal(qual.status, 200, qual.text);
+    checkedCompany(f.instance.db,f.project.id,known);
     const markedKnown = await f.req('post', `/projects/${f.project.id}/leads/decision`, {
       ids: [known],
       decision: 'QUALIFIED',

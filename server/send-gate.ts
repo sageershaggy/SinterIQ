@@ -1,3 +1,5 @@
+import { currentCheck, provenAddress } from './company-check';
+import { joinedStaleSql } from './lead-filters';
 import type { VideoAudit } from './video';
 import type { Express } from 'express';
 import { z } from 'zod';
@@ -182,12 +184,14 @@ export function sendGate(db: DB, input: GateInput): string {
   const recipient = input.to.trim().toLowerCase();
   const lead = db
     .prepare(
-      `SELECT l.project_id,l.id,l.country,l.website,l.score,l.country_checked_at,l.market_score_exception,p.market_countries
+      `SELECT l.project_id,l.id,l.country,l.website,l.score,l.latest_run_id,${joinedStaleSql} stale,l.country_checked_at,l.market_score_exception,p.market_countries
     FROM leads l JOIN projects p ON p.id=l.project_id WHERE l.project_id=? AND l.id=?`,
     )
     .get(projectId, leadId) as Company & {
     country: string;
     score: number | null;
+    latest_run_id: number | null;
+    stale: number;
     country_checked_at: string | null;
     market_score_exception: number;
     market_countries: string;
@@ -246,6 +250,12 @@ export function sendGate(db: DB, input: GateInput): string {
         return 'Outreach needs a fit score of at least ' + threshold + '.';
     }
     if (recipient && !addressProof(db, lead)(recipient)) return addressReason;
+    const check=currentCheck(db,lead);
+    if (!check.checked) return 'Company check required. '+check.reason;
+    if (!check.recipients.includes(recipient) || !provenAddress(db,lead,recipient))
+      return 'Confirm this address in a new company check.';
+    if (!lead.market_score_exception && (!lead.latest_run_id || lead.stale))
+      return 'Update the fit score before sending.';
   }
   const signature = config.signatureDesign
     ? signatureText(config.signatureDesign, input.first)

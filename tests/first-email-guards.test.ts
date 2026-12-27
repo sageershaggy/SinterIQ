@@ -192,12 +192,12 @@ async function fixture(options?: {
       assert.equal(added.status, 201, added.text);
       const q = await req('post', `${base}/leads/${added.body.id}/qualify`, {});
       assert.equal(q.status, 200, q.text);
+      confirmAddress(instance.db, project.id, added.body.id);
       const marked = await req('post', `${base}/leads/decision`, {
         ids: [added.body.id],
         decision: 'QUALIFIED',
       });
       assert.equal(marked.status, 200, marked.text);
-      confirmAddress(instance.db, project.id, added.body.id);
       return (await req('get', `${base}/leads/${added.body.id}`)).body as Lead;
     },
     async funnel(steps: FunnelStep[], extra: Record<string, unknown> = {}) {

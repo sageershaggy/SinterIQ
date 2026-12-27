@@ -128,7 +128,7 @@ test('market aliases, country check reset, score defaults, Manager-only decision
   await refuse(/Confirm this address/);
   assert.equal(outreachAddresses(db, load()).target, null);
   db.prepare(
-    "UPDATE leads SET country='France',website='https://company.example',score=1 WHERE project_id=? AND id=?",
+    "UPDATE leads SET country='France',website='https://company.example',website_key='company.example',score=1 WHERE project_id=? AND id=?",
   ).run(p, id);
   assert.equal(load().country_checked_at, null);
   const exception = { action: 'exception', enabled: true, note: 'Requested by account sponsor' };
@@ -162,6 +162,8 @@ test('market aliases, country check reset, score defaults, Manager-only decision
   await bda('post', gate, { ...proof, note: '  ' }).expect(400);
   await bda('post', gate, proof).expect(200);
   assert.equal(outreachAddresses(db, load()).target?.email, doc.to);
+  await refuse(/Company check/);
+  confirmAddress(db, p, id, doc.to);
   const resolve = {
     action: 'resolve',
     id: uncertain(),
@@ -248,6 +250,7 @@ test('verified replies are one per incoming message, with suppression and uncert
   db.prepare('UPDATE projects SET market_countries=\'["UAE"]\' WHERE id=?').run(p);
   db.prepare('UPDATE leads SET score=NULL WHERE project_id=? AND id=?').run(p, id);
   unconfirm();
+  db.prepare("UPDATE company_checks SET voided_at='today' WHERE project_id=? AND lead_id=?").run(p,id);
   for (let i = 0; i < 3; i++)
     db.prepare(
       "INSERT INTO email_deliveries(delivery_key,project_id,lead_id,recipient,status,started_at) VALUES(?,?,?,?,'SENT',?)",
@@ -385,7 +388,7 @@ test('send later, contact groups, assistant and sequences check live rules and e
   let sequencePreview = '';
   db.prepare("UPDATE workspace_profile SET footer_note='Registry 456' WHERE id=1").run();
   for (const route of ['schedule', 'group', 'assistant', 'sequence']) {
-    for (const rule of ['score', 'market', 'address', 'unknown', 'approval', 'footer', 'pass']) {
+    for (const rule of ['company', 'unproven', 'stale', 'score', 'market', 'address', 'unknown', 'approval', 'footer', 'pass']) {
       const c = await company(fx, route + ' ' + rule);
       const { id, doc, mail, base } = c;
       if (route === 'sequence') {
@@ -456,6 +459,12 @@ test('send later, contact groups, assistant and sequences check live rules and e
         });
         assert.equal(scheduled.status, 201, scheduled.text);
       }
+      if (rule === 'company')
+        db.prepare("UPDATE company_checks SET checked_at=datetime('now','-31 days') WHERE project_id=? AND lead_id=?").run(p,id);
+      if (rule === 'unproven')
+        db.prepare("UPDATE company_checks SET recipients_json='[]' WHERE project_id=? AND lead_id=?").run(p,id);
+      if (rule === 'stale')
+        db.prepare('UPDATE leads SET qualified_revision=NULL WHERE project_id=? AND id=?').run(p,id);
       if (rule === 'score')
         db.prepare('UPDATE leads SET score=34 WHERE project_id=? AND id=?').run(p, id);
       if (rule === 'address') c.unconfirm();
@@ -481,6 +490,9 @@ test('send later, contact groups, assistant and sequences check live rules and e
           id,
           (
             {
+              company: /company check/i,
+              unproven: /Confirm this address/,
+              stale: /score|stale|qualif|check/i,
               score: /score/,
               market: /Country checked/,
               address: /Confirm this address/,
@@ -490,13 +502,12 @@ test('send later, contact groups, assistant and sequences check live rules and e
             } as Record<string, RegExp>
           )[rule],
         );
-      if (rule === 'footer')
-        db.prepare("UPDATE leads SET name='Footer' WHERE project_id=? AND id=?").run(p, id);
+
     }
   }
   db.prepare('UPDATE projects SET market_countries=\'["Germany"]\' WHERE id=?').run(p);
   db.prepare(
-    "UPDATE scheduled_emails SET scheduled_for=scheduled_for+60000 WHERE lead_id IN (SELECT id FROM leads WHERE project_id=? AND name='Footer')",
+    "UPDATE scheduled_emails SET scheduled_for=scheduled_for+60000 WHERE lead_id IN (SELECT id FROM leads WHERE project_id=? AND name LIKE '% footer')",
   ).run(p);
   fx.setNow(slot.scheduled_for);
   await fx.sendLater.tick();
@@ -695,12 +706,16 @@ test('site moves, exception resets and partial erasure preserve only retained ad
       .bda('post', gate, { action: 'country', country: 'Germany', checked: true })
       .expect(200);
     db.prepare('UPDATE leads SET ' + field + '=? WHERE project_id=? AND id=?').run(
-      'Changed',
+      field === 'name' ? ' IDENTITY ' : 'Changed',
       p,
       id,
     );
     assert.equal(Boolean(load().market_score_exception), false);
     assert.equal(Boolean(load().country_checked_at), field === 'name');
+    if (field === 'name') {
+      db.prepare("UPDATE leads SET name='Changed' WHERE project_id=? AND id=?").run(p,id);
+      assert.equal(load().country_checked_at, null);
+    }
   }
   for (const address of ['team@new.de', 'gone@new.de']) {
     confirmAddress(db, p, id, address);

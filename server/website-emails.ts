@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { DNA_MAX_HTML_BYTES } from '../shared/dna';
 import { emailFitsName, generalMailbox, notForSales, sharedMailbox } from './contact-owner';
 import { now, type DB } from './database';
+import type { CrawledPage } from './crawl';
 import { eraseScheduledContact } from './send-later-schema';
 
 /**
@@ -28,6 +29,12 @@ export function installWebsiteEmailsSchema(db: DB) {
     CREATE INDEX IF NOT EXISTS lead_website_emails_lead ON lead_website_emails(project_id,lead_id);
     DROP INDEX IF EXISTS lead_website_emails_project;
   `);
+  for (const column of ['last_seen_at', 'not_seen_at']) {
+    if (
+      !db.prepare("SELECT 1 FROM pragma_table_info('lead_website_emails') WHERE name=?").get(column)
+    )
+      db.exec('ALTER TABLE lead_website_emails ADD COLUMN ' + column + ' TEXT');
+  }
 }
 
 /** Addresses a page shows its readers but keeps out of its text: Cloudflare's and JSON-LD's. */
@@ -42,7 +49,39 @@ function hiddenEmails(page: string) {
   }
   for (const [, email] of html.matchAll(/"email"\s*:\s*"(?:mailto:)?([^"\s]{5,254})"/gi))
     found.push(email);
-  return found.map((email) => `<p>${email.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join('');
+  return found
+    .map((email) => `<p>${email.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`)
+    .join('');
+}
+
+/** Reusing a cached page is not a new observation of its addresses. */
+export function saveCrawledWebsiteEmails(
+  db: DB,
+  projectId: number,
+  leadId: number,
+  pages: CrawledPage[],
+) {
+  const stored = new Set(pages[0]?.storedUrls);
+  const observed = new Map<string, string>();
+  if (stored.size) {
+    const rows = db
+      .prepare(
+        `SELECT url,fetched_at FROM dna_sources WHERE project_id=? AND lead_id=?
+      AND kind='website' AND superseded_at IS NULL ORDER BY id`,
+      )
+      .all(projectId, leadId) as Array<{ url: string; fetched_at: string }>;
+    for (const row of rows) observed.set(row.url, row.fetched_at);
+  }
+  return saveWebsiteEmails(
+    db,
+    projectId,
+    leadId,
+    pages.flatMap(({ page }) => {
+      const fetched_at = observed.get(page.url);
+      if (stored.has(page.url) && !fetched_at) return [];
+      return [{ url: page.url, html: page.html ?? page.content, status: page.status, fetched_at }];
+    }),
+  );
 }
 
 /** Saves what these pages publish. Returns how many addresses are new. */
@@ -50,7 +89,7 @@ export function saveWebsiteEmails(
   db: DB,
   projectId: number,
   leadId: number,
-  pages: Array<{ url: string; html: string }>,
+  pages: Array<{ url: string; html: string; fetched_at?: string; status?: number }>,
   at = now(),
 ): number {
   const read = () =>
@@ -63,63 +102,122 @@ export function saveWebsiteEmails(
   const lead = read();
   const site = siteDomain(lead?.website ?? '');
   if (!lead || !site) return 0;
-  const { emails } = extractContacts(
-    pages.filter((page) => siteDomain(page.url) === site).flatMap((page) => {
-      const html = hiddenEmails(page.html);
-      return html ? [page, { url: page.url, html }] : [page];
-    }),
-    lead,
-  );
-  if (!emails.length) return 0;
+  // Keep the exact page (including its query) and original fetch date. The general
+  // contact extractor returns only a pathname, which is not enough to identify a reread.
+  const key = (url: string) => {
+    try {
+      const page = new URL(url, lead.website);
+      page.hash = '';
+      page.hostname = new URL(lead.website).hostname;
+      return page.href.slice(0, 2000);
+    } catch {
+      return '';
+    }
+  };
+  const dates = new Map<string, string>();
+  const seen = new Map<string, { source: string; when: string }>();
+  for (const page of pages) {
+    if (
+      siteDomain(page.url) !== site ||
+      !page.html.trim() ||
+      (page.status != null && (page.status < 200 || page.status >= 300))
+    )
+      continue;
+    const source = key(page.url);
+    if (!source) continue;
+    const when = page.fetched_at ?? at;
+    const html = hiddenEmails(page.html);
+    const { emails } = extractContacts(html ? [page, { url: page.url, html }] : [page], lead);
+    if (
+      !emails.length &&
+      !withoutComments(page.html)
+        .replace(/<[^<>]*>/g, '')
+        .trim()
+    )
+      continue;
+    if ((dates.get(source) ?? '') < when) dates.set(source, when);
+    for (const { value } of emails) {
+      const email = value.toLowerCase();
+      if ((seen.get(email)?.when ?? '') < when) seen.set(email, { source, when });
+    }
+  }
+  if (!dates.size) return 0;
   const save = db.prepare(
-    `INSERT OR IGNORE INTO lead_website_emails (project_id,lead_id,email,source_url,found_at)
-    VALUES (?,?,?,?,?)`,
+    `INSERT OR IGNORE INTO lead_website_emails (project_id,lead_id,email,source_url,found_at,last_seen_at)
+    VALUES (?,?,?,?,?,?)`,
   );
   const refresh = db.prepare(
-    'UPDATE lead_website_emails SET source_url=?,found_at=? WHERE project_id=? AND lead_id=? AND email=?',
+    `UPDATE lead_website_emails SET source_url=?,last_seen_at=?,not_seen_at=NULL,found_at=coalesce(?,found_at) WHERE project_id=? AND lead_id=? AND email=?
+       AND (last_seen_at IS NULL OR last_seen_at<=?) AND (not_seen_at IS NULL OR not_seen_at<=?)`,
   );
-  return db.transaction(() => {
-    // Someone may have erased the contacts, or changed the website, while the pages were read.
-    if (read()?.website !== lead.website) return 0;
-    const existing = new Map(
-      extractedEmails(db, { project_id: projectId, id: leadId, website: lead.website })
-        .map((row) => [row.email, row.source_url]),
-    );
-    let added = 0;
-    for (const { value, page } of emails) {
-      const email = value.toLowerCase();
-      const source = new URL(page, lead.website).href.slice(0, 2000);
-      const previous = existing.get(email);
-      if (previous !== undefined) {
-        if (siteDomain(previous) !== site) refresh.run(source, at, projectId, leadId, email);
-      } else if (existing.size < most) {
-        added += save.run(projectId, leadId, email, source, at).changes;
-      } else continue;
-      existing.set(email, source);
-    }
-    return added;
-  }).immediate();
+  return db
+    .transaction(() => {
+      // Someone may have erased the contacts, or changed the website, while the pages were read.
+      if (read()?.website !== lead.website) return 0;
+      const rows = db
+        .prepare(
+          'SELECT email,source_url FROM lead_website_emails WHERE project_id=? AND lead_id=?',
+        )
+        .all(projectId, leadId) as { email: string; source_url: string }[];
+      const existing = new Map(rows.map((row) => [row.email, row.source_url]));
+      const absent = db.prepare(`UPDATE lead_website_emails SET not_seen_at=?
+      WHERE project_id=? AND lead_id=? AND email=? AND (last_seen_at IS NULL OR last_seen_at<=?)
+      AND (not_seen_at IS NULL OR not_seen_at<?)`);
+      for (const row of rows) {
+        if (!row.source_url || seen.has(row.email) || siteDomain(row.source_url) !== site) continue;
+        const when = dates.get(key(row.source_url));
+        if (when) absent.run(when, projectId, leadId, row.email, when, when);
+      }
+      let added = 0;
+      for (const [email, { source, when }] of seen) {
+        const previous = existing.get(email);
+        if (previous !== undefined) {
+          refresh.run(
+            source,
+            when,
+            siteDomain(previous) !== site ? at : null,
+            projectId,
+            leadId,
+            email,
+            when,
+            when,
+          );
+        } else if (existing.size < most) {
+          added += save.run(projectId, leadId, email, source, at, when).changes;
+        } else continue;
+        existing.set(email, source);
+      }
+      return added;
+    })
+    .immediate();
 }
 
 /** The pages IMT keeps of this company's website. */
 export function websitePages(db: DB, projectId: number, leadId: number) {
   const pages = db
     .prepare(
-      `SELECT url,html_gz,text FROM dna_sources
-      WHERE project_id=? AND lead_id=? AND kind='website' AND superseded_at IS NULL ORDER BY id`,
+      `SELECT url,html_gz,text,fetched_at FROM dna_sources
+      WHERE project_id=? AND lead_id=? AND kind='website' AND superseded_at IS NULL
+      AND (http_status IS NULL OR http_status BETWEEN 200 AND 299) ORDER BY fetched_at DESC,id DESC`,
     )
-    .all(projectId, leadId) as Array<{ url: string; html_gz: Buffer | null; text: string }>;
-  return pages.map(({ url, html_gz, text }) => {
+    .all(projectId, leadId) as Array<{
+    url: string;
+    html_gz: Buffer | null;
+    text: string;
+    fetched_at: string;
+  }>;
+  return pages.map(({ url, html_gz, text, fetched_at }) => {
     try {
       if (html_gz)
         return {
           url,
+          fetched_at,
           html: zlib.gunzipSync(html_gz, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8'),
         };
     } catch {
       // A damaged copy still has its text.
     }
-    return { url, html: text };
+    return { url, html: text, fetched_at };
   });
 }
 
@@ -131,11 +229,14 @@ type Company = Pick<Lead, 'id' | 'project_id' | 'website'>;
 
 /** In the order they were found. */
 function extractedEmails(db: DB, lead: Company, asOf?: string) {
-  return (
-    db
-      .prepare('SELECT email,source_url FROM lead_website_emails WHERE project_id=? AND lead_id=? AND (? IS NULL OR found_at<=?) ORDER BY id')
-      .all(lead.project_id, lead.id, asOf ?? null, asOf ?? null) as Array<{ email: string; source_url: string }>
-  );
+  return db
+    .prepare(
+      'SELECT email,source_url FROM lead_website_emails WHERE project_id=? AND lead_id=? AND not_seen_at IS NULL AND (? IS NULL OR found_at<=?) ORDER BY id',
+    )
+    .all(lead.project_id, lead.id, asOf ?? null, asOf ?? null) as Array<{
+    email: string;
+    source_url: string;
+  }>;
 }
 
 export function websiteEmails(db: DB, lead: Company): WebsiteEmail[] {
@@ -159,9 +260,11 @@ export function currentWebsiteEmails(db: DB, lead: Company, asOf?: string) {
     if (site === source) return true;
     // A person may have set the new address directly. kept=1 means they declined the move.
     if (previousSite === undefined) {
-      const move = db.prepare(
-        'SELECT previous,website FROM website_moves WHERE project_id=? AND lead_id=? AND kept=0',
-      ).get(lead.project_id, lead.id) as { previous: string; website: string } | undefined;
+      const move = db
+        .prepare(
+          'SELECT previous,website FROM website_moves WHERE project_id=? AND lead_id=? AND kept=0',
+        )
+        .get(lead.project_id, lead.id) as { previous: string; website: string } | undefined;
       previousSite = move && siteDomain(move.website) === site ? siteDomain(move.previous) : '';
     }
     return previousSite === source;
@@ -197,6 +300,16 @@ export function eraseWebsiteEmails(
   leadId: number,
   people?: Array<{ id: number; name: string; email: string }>,
 ): string[] {
+  // A quote, reason or page URL can repeat an erased address. Keep only the event metadata.
+  db.prepare(
+    `UPDATE company_checks SET recipients_json='[]',evidence_json='[]',reason='',
+    voided_at=coalesce(voided_at,?),void_reason='Contacts were erased.'
+    WHERE project_id=? AND lead_id=?`,
+  ).run(now(), projectId, leadId);
+  db.prepare('DELETE FROM address_confirmation_history WHERE project_id=? AND lead_id=?').run(
+    projectId,
+    leadId,
+  );
   const found = db
     .prepare('SELECT email FROM lead_website_emails WHERE project_id=? AND lead_id=?')
     .pluck()
@@ -218,7 +331,9 @@ export function eraseWebsiteEmails(
   const goes = (email: string) => {
     if (!people) return true;
     if (sharedMailbox(email) || stillSaved(email)) return false;
-    return belongsToDeletedPerson(email) || !others.some((other) => emailFitsName(email, other.name));
+    return (
+      belongsToDeletedPerson(email) || !others.some((other) => emailFitsName(email, other.name))
+    );
   };
   // Typed addresses can have evidence without ever appearing in the website or contact lists.
   const evidence = people

@@ -106,7 +106,7 @@ export const pageHelp = {
     what: 'Companies lists the businesses in this project. Everyone can add a company or record an inquiry.',
     how: [
       'Choose a view beside Search and Filters. The table shows the next step for each company. Look below the row for its website, time in stage, qualification, contact, service fit and country. BDAs start with their own companies.',
-      'Use Search and Filters to narrow by stage, owner, fit score, channel, email availability, or days without activity. Select Add group in Filters to combine conditions with any or all.',
+      'Use Search and Filters to narrow by stage, owner, fit score, Company checked, channel, email availability or days without activity. Select Add group in Filters to combine conditions with any or all.',
       'Below the table, select Find contact to see website-only imports. Needs AI explains why the website search found no usable email or phone. No AI runs automatically.',
       'Open Summary and select Potential partners to see companies ruled out only because they sell similar services.',
       'Managers and BDAs can also upload a list or use Find online.',
@@ -832,7 +832,7 @@ export const pageHelp = {
     how: [
       'Review contacts and buying roles. Managers and BDAs always see email addresses and phone numbers. Sales sees them after qualification.',
       'Website contacts show the page where each detail was found. If the search failed, Contact search explains why.',
-      'Check the sources behind DNA answers and review website changes.',
+      'Open the check date or reason to see the evidence. Managers and BDAs can quote the company website, confirm the country and addresses, and review the latest DNA. Check again after 30 days or when details change.',
       'A Manager or the owning BDA can choose the brand from Companies, the checklist or Profile even before the check. The first email attempt fixes it.',
     ],
     guide: guide('Company page', 'company-page'),

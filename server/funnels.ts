@@ -2500,12 +2500,16 @@ export function createFunnels(options: {
     const p = projectForWork(db, job.project_id, account);
     const f = getFunnel(p.id, job.funnel_id);
     const current = db
-      .prepare('SELECT status, paused_at, paused_until FROM funnel_enrollments WHERE id=? AND project_id=?')
+      .prepare('SELECT status, paused_at, paused_until,delivery_approval,approved_step,next_step FROM funnel_enrollments WHERE id=? AND project_id=?')
       .get(job.id, p.id) as
-      | { status: string; paused_at: string | null; paused_until: number | null }
+      | { status: string; paused_at: string | null; paused_until: number | null;
+          delivery_approval: string | null; approved_step: number | null; next_step: number }
       | undefined;
     if (!current || f.status !== 'ACTIVE' || current.status !== expectedStatus)
       throw new HttpError(409, 'The sequence was paused or stopped.');
+    if (expectedStatus === 'SENDING' && (!current.delivery_approval ||
+        current.delivery_approval !== job.delivery_approval || current.approved_step !== current.next_step))
+      throw new HttpError(409, approvalReason);
     if (enrollmentPaused(current, clock())) {
       throw new HttpError(409, 'This company is paused in this sequence.');
     }
@@ -2535,7 +2539,7 @@ export function createFunnels(options: {
           `SELECT 1 FROM funnel_enrollments e JOIN leads l ON l.project_id=e.project_id AND l.id=e.lead_id
           WHERE e.project_id=? AND e.id=? AND l.contacts_erased_at>=e.created_at
             AND e.recipient NOT IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))
-            AND NOT EXISTS (SELECT 1 FROM lead_website_emails w WHERE w.lead_id=l.id AND w.email=e.recipient)`,
+            AND NOT EXISTS (SELECT 1 FROM lead_website_emails w WHERE w.project_id=l.project_id AND w.lead_id=l.id AND w.email=e.recipient AND w.not_seen_at IS NULL)`,
         )
         .get(p.id, job.id)
     )

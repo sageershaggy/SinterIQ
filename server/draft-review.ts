@@ -95,19 +95,32 @@ export function snapshot(doc: Message, resolved?: Recipient | Recipient[]): stri
     ]),
   );
 }
+// An approval fingerprint intentionally ignores punctuation and case. Deleting an
+// untouched draft needs an exact match, including edits to just the subject.
+type GeneratedCopy = Pick<Message, 'html' | 'body'> & { subject?: string };
+function generatedContent(doc: GeneratedCopy) {
+  return hash(JSON.stringify([doc.subject?.slice(0, 200) ?? '', doc.html ?? '', doc.body ?? '']));
+}
+
+export function uneditedGeneration(db: DB, projectId: number, leadId: number, userId: number, doc: GeneratedCopy) {
+  return Boolean(db.prepare(`SELECT 1 FROM email_ai_origins WHERE project_id=? AND lead_id=?
+    AND account_id=? AND body_hash=? AND content_hash=?`)
+    .get(projectId, leadId, userId, fingerprint(projectId, doc), generatedContent(doc)));
+}
+
 export function recordGeneration(
   db: DB,
   projectId: number,
   leadId: number,
   userId: number,
   source: 'draft-ai' | 'improve' | 'batch' | 'first-email' | 'suggest-reply' | 'assistant',
-  doc: Pick<Message, 'html' | 'body'>,
+  doc: GeneratedCopy,
   flags: VoiceKitFlags,
 ) {
   db.prepare(
-    `INSERT OR REPLACE INTO email_ai_origins(project_id,lead_id,account_id,body_hash,source,flags_json)
- VALUES(?,?,?,?,?,?)`,
-  ).run(projectId, leadId, userId, fingerprint(projectId, doc), source, JSON.stringify(flags));
+    `INSERT OR REPLACE INTO email_ai_origins(project_id,lead_id,account_id,body_hash,source,flags_json,content_hash)
+ VALUES(?,?,?,?,?,?,?)`,
+  ).run(projectId, leadId, userId, fingerprint(projectId, doc), source, JSON.stringify(flags), generatedContent(doc));
 }
 export function generatedFlags(
   db: DB,

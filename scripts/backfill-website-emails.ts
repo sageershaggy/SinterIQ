@@ -27,7 +27,7 @@ if (mode) db.pragma('foreign_keys = ON');
 // Counting fills a list of its own that ends with this process. The database is only read.
 else
   db.exec(`CREATE TEMP TABLE lead_website_emails (id INTEGER PRIMARY KEY, project_id INTEGER,
-    lead_id INTEGER, email TEXT, source_url TEXT, found_at TEXT, UNIQUE(lead_id,email))`);
+    lead_id INTEGER, email TEXT, source_url TEXT, found_at TEXT, last_seen_at TEXT, not_seen_at TEXT, UNIQUE(lead_id,email))`);
 
 if (mode === '--undo') {
   // Every row of one run carries the same exact time, which no check of a website shares.

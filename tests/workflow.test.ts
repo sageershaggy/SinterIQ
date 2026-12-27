@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { readyForMail, previewMessage } from './send-gate-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -582,11 +583,14 @@ test('an edit keeps a settled lead’s verdict, and stale edit requests are reje
     const base = '/projects/' + project.id + '/leads/' + created.body.id;
     const run = await f.post(base + '/qualify', {});
     assert.equal(run.status, 200, JSON.stringify(run.body));
-    const settled = (await f.agent.get('/api' + base)).body.status as string;
+    const current = (await f.agent.get('/api' + base)).body;
+    const settled = current.status as string;
     const updated = await f.put(base, {
       revision: 1,
-      name: 'New Identity',
-      website: 'https://example.org',
+      name: current.name,
+      website: current.website,
+      country: current.country,
+      notes: 'A corrected note.',
     });
     assert.equal(updated.status, 200);
     // Correcting the details of a lead whose verdict is settled does not take the verdict away;
@@ -595,6 +599,12 @@ test('an edit keeps a settled lead’s verdict, and stale edit requests are reje
     assert.equal(updated.body.status, settled);
     assert.equal(updated.body.revision, 2, 'the revision still moves, so a second session is caught');
     assert.equal((await f.put(base, { revision: 1, name: 'Stale Edit' })).status, 409);
+    const changed = await f.put(base, {
+      revision: 2, name: 'New Identity', website: 'https://example.org',
+    });
+    assert.equal(changed.status, 200);
+    assert.equal(changed.body.stale, true);
+    assert.equal(changed.body.reviewed, false);
   } finally {
     f.dispose();
   }
@@ -1370,12 +1380,13 @@ const pumpSite =
   'Rotterdam Pump Works designs and manufactures industrial pumps. Its engineering team specifies third-party bearings, and it does not manufacture bearings. ' +
   'Rotterdam Pump Works is a specialist in chemical process pumps for the chemical industry. It has worked from Rotterdam since 1962.';
 const pumpHome = 'https://rotterdam-pumps.example.com';
-/** A qualified, reviewed lead, so that research can be seen to unsettle it — or not. */
-async function reviewedPumpLead(f: ReturnType<typeof fixture>) {
+/** A reviewed company. A missing country still needs review until research supplies it. */
+async function reviewedPumpLead(f: ReturnType<typeof fixture>, needsCountry = false) {
   const project = await readyProject(f);
   const created = await f.post('/projects/' + project.id + '/leads', {
     name: 'Rotterdam Pump Works',
     website: pumpHome,
+    country: needsCountry ? '' : 'Netherlands',
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const base = '/projects/' + project.id + '/leads/' + created.body.id;
@@ -1387,9 +1398,10 @@ async function reviewedPumpLead(f: ReturnType<typeof fixture>) {
     researchGate.open = true;
   }
   assert.equal(run.status, 200, JSON.stringify(run.body));
+  if (!needsCountry) checkedCompany(f.db, project.id, created.body.id);
   const reviewed = await f.post(base + '/review', {
     run_id: run.body.run_id,
-    decision: 'QUALIFIED',
+    decision: needsCountry ? 'NEEDS_REVIEW' : 'QUALIFIED',
     notes: 'Confirmed against the captured website evidence.',
   });
   assert.equal(reviewed.status, 200, JSON.stringify(reviewed.body));
@@ -1460,7 +1472,7 @@ test('country gets one evidence retry and only a real address quote is saved', a
   );
   try {
     await f.setup();
-    const { base } = await reviewedPumpLead(f);
+    const { base } = await reviewedPumpLead(f, true);
     calls = 0;
     const first = await f.post(base + '/research', {});
     assert.equal(calls, 2);
@@ -1972,6 +1984,7 @@ test('leads can be deleted individually and in bulk, taking their research with 
     // Give one lead a full research trail so deletion has dependent rows to clear.
     const run = await f.post(base + '/leads/' + one.body.id + '/qualify', {});
     assert.equal(run.status, 200);
+    checkedCompany(f.db, project.id, one.body.id);
     assert.equal(
       (
         await f.post(base + '/leads/' + one.body.id + '/review', {
@@ -2126,6 +2139,7 @@ test('qualified leads are assigned for calling and reach the review queue with c
     assert.equal(created.body.has_contact_phone, true);
     const leadBase = base + '/leads/' + created.body.id;
     assert.equal((await f.post(leadBase + '/qualify', {})).status, 200);
+    checkedCompany(f.db, project.id, created.body.id);
     assert.equal(
       (await f.post(base + '/leads/decision', { ids: [created.body.id], decision: 'QUALIFIED' }))
         .status,

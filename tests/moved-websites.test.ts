@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -426,6 +427,7 @@ test('manual research adopts a proved move and reads links only on the accepted 
 
 test('a review saved during the DNA landing read survives an automatic move attempt', async (t) => {
   const { db, app, collect, current, checkRun } = fixture(t);
+  checkedCompany(db, 1, 1);
   checkRun(1, now);
   const before = current();
   const run_id = db

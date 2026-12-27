@@ -260,6 +260,17 @@ export interface Review {
   created_at: string;
 }
 export interface Lead extends CompanyContact, Partial<CompanyContactFlags> {
+  /** Available on company detail only. */
+  company_check?: {
+    checked: boolean;
+    reason: string;
+    checked_at: string | null;
+    checked_by: string | null;
+    method: 'reader' | 'person' | null;
+    dna_run_id: number | null;
+    recipients: string[];
+    evidence: { field: string; url: string; quote: string; date: string }[];
+  };
   entered_at?: string;
   id: number;
   project_id: number;

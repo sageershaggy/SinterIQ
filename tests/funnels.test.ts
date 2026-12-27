@@ -216,17 +216,18 @@ async function fixture(
       const created = await req('post', leads, {
         name: 'Pump Company ' + ++leadCounter,
         website: `https://pumps${leadCounter}.example`,
+        country: 'Andorra', // A country without a configured zone uses the local clock.
         contact_email: email,
       });
       assert.equal(created.status, 201, created.text);
       const qualified = await req('post', `${leads}/${created.body.id}/qualify`, {});
       assert.equal(qualified.status, 200, qualified.text);
+      confirmAddress(instance.db, target.id, created.body.id);
       const marked = await req('post', `${leads}/decision`, {
         ids: [created.body.id],
         decision: 'QUALIFIED',
       });
       assert.equal(marked.status, 200, marked.text);
-      confirmAddress(instance.db, target.id, created.body.id);
       return (await req('get', `${leads}/${created.body.id}`)).body as Lead;
     },
     async funnel(messages = steps, target = project) {

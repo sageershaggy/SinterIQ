@@ -1,3 +1,4 @@
+import { companyCheckedSql } from './company-check';
 import { checkProgress } from './check-progress';
 import { fitVerdict, qualifiedFloor } from '../shared/types';
 import { dispatchContext, withDispatch } from './ai-dispatch';
@@ -193,13 +194,14 @@ export function installCheckDecision(
       if (!freshProject) throw new HttpError(404, 'Project not found.');
       const rows = db
         .prepare(
-          'SELECT id,name,score,assigned_to,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (' +
+          `SELECT id,name,score,assigned_to,latest_run_id,training_version,qualified_revision,revision,${companyCheckedSql} checked FROM leads l WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (` +
             ids.map(() => '?').join(',') +
             ')',
         )
         .all(project.id, ...ids) as Array<{
         id: number;
         name: string;
+        checked: number;
         score: number | null;
         assigned_to: number | null;
         latest_run_id: number | null;
@@ -211,6 +213,7 @@ export function installCheckDecision(
 
       const threshold = Math.max(qualifiedFloor, getQualifyThreshold(db));
       const eligible = rows.filter((row) => {
+        if (!row.checked) return false;
         if (req.user.role !== 'admin' && row.assigned_to !== req.user.id) return false;
         if (currentStage(db, project.id, row.id) !== 'ASSIGNED') return false;
         if (row.latest_run_id === null || isRunStale(freshProject, row)) return false;

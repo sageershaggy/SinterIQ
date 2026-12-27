@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -572,6 +573,7 @@ test('7. Before and after Qualified, DNA never contains contact email or phone; 
   assert.ok(beforeRes.text.includes('Hannah Weber'));
   assert.ok(beforeRes.text.includes('Head of Engineering'));
 
+  checkedCompany(ws.db,ws.project1Id,leadId);
   // Qualify via check-decision (task 1.3) -> ready: true, still no email or phone.
   const qualRes = await ws.admin(
     'post',

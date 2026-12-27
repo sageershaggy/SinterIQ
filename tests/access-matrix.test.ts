@@ -1258,6 +1258,7 @@ const prerequisite = methods([
   'POST /training/duplicates/remove',
 ]);
 const invalidInput = methods([
+  'POST /leads/:leadId/company-check',
   'POST /leads/:leadId/send-gate',
   'POST /api/bulk-imports',
   'POST /api/bulk-imports/preview',

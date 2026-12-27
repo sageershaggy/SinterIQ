@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -981,6 +982,7 @@ test('current partners have their own count, export and access checks, with no s
   await f.post(item + '/qualify', {}).expect(200);
   const rechecked = await detail();
   assert.equal(rechecked.potential_partner, true);
+  checkedCompany(f.db,project.id,id);
   await f.post(item + '/review', { run_id: rechecked.latest_run_id, decision: 'QUALIFIED',
     notes: 'The team confirmed a separate buying department.' }).expect(200);
   assert.equal((await detail()).potential_partner, false);
@@ -1358,6 +1360,9 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     // A conflicting bulk decision must go through individual review.
     const conflict = await f.post(base + '/decision', { ids: [kept], decision: 'DISQUALIFIED' });
     assert.deepEqual(conflict.body, { moved: 0, skipped: 1 });
+    const unproven = await f.post(base + '/decision', {ids:[kept],decision:'QUALIFIED'});
+    assert.deepEqual(unproven.body,{moved:0,skipped:1});
+    checkedCompany(f.db,project.id,kept);
     const up = await f.post(base + '/decision', {
       ids: [kept],
       decision: 'QUALIFIED',

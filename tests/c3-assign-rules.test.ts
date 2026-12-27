@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -697,10 +698,13 @@ async function dailyFixture(t: import('node:test').TestContext) {
   db.prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id IN (?,?)')
     .run(id, fx.otherProjectId);
   const insert = db.prepare(`INSERT INTO leads
-    (project_id,name,name_key,country,status,score,latest_run_id,training_version,qualified_revision,created_at,updated_at)
-    VALUES (?,'Co','co','Germany',?,?,1,1,1,'2026-12-22','2026-12-22')`);
-  const add = (score = 90, status = 'QUALIFIED', project = id) =>
-    Number(insert.run(project, status, score).lastInsertRowid);
+    (project_id,name,name_key,website,website_key,country,status,score,latest_run_id,training_version,qualified_revision,created_at,updated_at)
+    VALUES (?,'Co','co','https://workshop.example','workshop.example','Germany',?,?,1,1,1,'2026-12-22','2026-12-22')`);
+  const add = (score = 90, status = 'QUALIFIED', project = id) => {
+    const lead = Number(insert.run(project, status, score).lastInsertRowid);
+    checkedCompany(db, project, lead);
+    return lead;
+  };
   const ledger = () => db.prepare(
     'SELECT lead_id,account_id FROM daily_share_assignments WHERE project_id=? ORDER BY lead_id',
   ).all(id) as Array<{ lead_id: number; account_id: number }>;
@@ -1092,7 +1096,7 @@ test('daily share: a chosen person who leaves gives their part to the others in 
 });
 
 test('daily share hands out only companies its filter matches, on top of the country', async (t) => {
-  const { add, admin, url, settings, tick, ledger, db } = await dailyFixture(t);
+  const { add, admin, url, settings, tick, ledger, db, id } = await dailyFixture(t);
   const high = add(95);
   add(75);
   const france = add(96);
@@ -1111,6 +1115,10 @@ test('daily share hands out only companies its filter matches, on top of the cou
   const run = await admin.call('post', url + '/run', { confirm: true, up_to: 1000 });
   assert.equal(run.status, 409);
   assert.equal((await admin.call('put', url, { ...settings, filter: {} })).status, 400);
+  db.prepare('UPDATE leads SET qualified_revision=revision WHERE project_id=? AND id=?').run(id, france);
+  const pending = await admin.call('put', url, { ...settings, filter: null });
+  assert.deepEqual(pending.body.ready, { qualified: 1, review: 0 });
+  checkedCompany(db, id, france);
   const cleared = await admin.call('put', url, { ...settings, filter: null });
   assert.deepEqual(cleared.body.ready, { qualified: 2, review: 0 });
 });

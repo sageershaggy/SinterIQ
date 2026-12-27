@@ -1,3 +1,4 @@
+import { companyCheckedSql } from './company-check';
 import type { Express } from 'express';
 import { z } from 'zod';
 import type {
@@ -86,6 +87,7 @@ const readySql = (filter: string) => `
     AND l.archived_at IS NULL AND l.assigned_to IS NULL AND l.outreach_hold IS NULL
     AND l.status IN ('QUALIFIED','NEEDS_REVIEW')
     AND (@country='' OR trim(l.country)=@country COLLATE NOCASE)
+    AND ${companyCheckedSql}
     AND ${filter}
     AND l.outreach_status='NOT_CONTACTED'
     AND ${stageSql} IN ('NEW','ASSIGNED')

@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -275,6 +276,7 @@ test('owned and status breakdown reflect current owner', async () => {
   qualifyLead(f.db, f.project1Id, l3, 'NEEDS_REVIEW');
   qualifyLead(f.db, f.project1Id, l4, 'NOT_A_TARGET');
 
+  checkedCompany(f.db,f.project1Id,l1);
   // Move l1 to QUALIFIED (by Alice) and l3 to NOT_A_FIT (by Bob); assignment already moved all 4 to ASSIGNED (system).
   assert.equal(
     (
@@ -347,6 +349,7 @@ test('project filter narrows every number', async () => {
     ).status,
     200,
   );
+  checkedCompany(f.db,f.project1Id,p1Lead);
   qualifyLead(f.db, f.project1Id, p1Lead, 'QUALIFIED');
   assert.equal(
     (

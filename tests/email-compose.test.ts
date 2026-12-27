@@ -1,3 +1,4 @@
+import { recordCompanyCheck } from '../server/company-check';
 import { readyForMail, reviewedWorker, confirmAddress, previewMessage } from './send-gate-fixture';
 import { AiUnavailable } from '../server/ai-dispatch';
 import { test } from 'node:test';
@@ -2043,10 +2044,17 @@ test('a sequence starts with the best saved address, and one already running kee
     // A company with nothing but an address on its website is written to there, also after an
     // unrelated person was erased.
     const published = await f.lead('', true, 'Three Pumps');
-    f.db.prepare("UPDATE leads SET website='https://three.example/',contact_email='',contact_name='' WHERE id=?").run(published.id);
+    f.db.prepare("UPDATE leads SET website='https://three.example/',website_key='three.example',contact_email='',contact_name='' WHERE id=?").run(published.id);
     f.db
       .prepare("INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at) SELECT project_id,id,'info@three.example',website,'2026' FROM leads WHERE id=?")
       .run(published.id);
+    f.db.prepare('UPDATE leads SET qualified_revision=revision WHERE project_id=? AND id=?').run(f.project.id,published.id);
+    f.db.prepare('UPDATE lead_website_emails SET last_seen_at=? WHERE project_id=? AND lead_id=?').run(new Date().toISOString(),f.project.id,published.id);
+    const url='https://three.example/';
+    recordCompanyCheck(f.db,{project_id:f.project.id,lead_id:published.id,method:'person',checked_by:1,result:'checked',
+      recipients:['info@three.example'],evidence:[
+        {field:'website',url,quote:'Welcome to Three Pumps'},
+        {field:'country',url,quote:'Our head office is in Germany.'}]});
     const website = await enroll(published.id);
     assert.equal(website.status, 201, website.text);
     f.db.prepare("UPDATE leads SET contacts_erased_at='2099-01-01T00:00:00.000Z' WHERE id=?").run(published.id);
@@ -2367,6 +2375,7 @@ test('review: a person erased while a sequence checks their domain leaves no add
     const funnel = await f.funnel();
     await f.activate(funnel);
     const person = await f.lead('staff@one.example');
+    confirmAddress(f.db,f.project.id,person.id,'alice@one.example');
     const alice = savePerson(f, person.id, 'Alice Buyer', 'Buyer', 'alice@one.example', 'website');
     const company = await f.lead('staff@two.example');
     f.db.prepare("UPDATE leads SET company_email='jane@two.example',outreach_status='BOUNCED' WHERE id=?").run(company.id);

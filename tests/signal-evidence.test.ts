@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -154,6 +155,7 @@ test('accept links one company lead, qualifies from its posts and resolves signa
   assert.equal(result.decision, 'QUALIFIED');
   assert.ok(result.gaps.some((gap) => gap.startsWith('No public website evidence')));
 
+  checkedCompany(f.db,Number(f.base.split('/').at(-1)),first.body.lead_id);
   const marked = await f.authenticated(f.base + '/leads/decision', {
     ids: [first.body.lead_id],
     decision: 'QUALIFIED',

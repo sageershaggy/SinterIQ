@@ -9,7 +9,7 @@ import { isSharedMailDomain, notACompanySite } from './enrich';
 import { currentOrigin, recordFieldChanges } from './field-history';
 import { fetchWebsite, publicRequest } from './network';
 import { personEmail } from './site-people';
-import { saveWebsiteEmails } from './website-emails';
+import { saveCrawledWebsiteEmails } from './website-emails';
 import { HttpError, leadSchema } from './validation';
 
 const hour = 3_600_000;
@@ -263,12 +263,7 @@ export function createContactFinder(db: DB, clock: () => number, transport: Tran
     );
     const keep = (pages: CrawledPage[]) => {
       try {
-        saveWebsiteEmails(
-          db,
-          task.project_id,
-          task.lead_id,
-          pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content })),
-        );
+        saveCrawledWebsiteEmails(db, task.project_id, task.lead_id, pages);
       } catch {
         // More addresses are an extra. The contact search matters more.
       }

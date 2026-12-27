@@ -344,6 +344,7 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
     assert.equal(l1Res.status, 201, l1Res.text);
     const lead1Id = l1Res.body.id as number;
     await f.req('post', `/projects/${f.project.id}/leads/${lead1Id}/qualify`, {});
+    confirmAddress(f.instance.db,f.project.id,lead1Id);
     assert.equal(
       (
         await f.req('post', `/projects/${f.project.id}/leads/decision`, {
@@ -365,6 +366,7 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
     assert.equal(l2Res.status, 201, l2Res.text);
     const lead2Id = l2Res.body.id as number;
     await f.req('post', `/projects/${f.project.id}/leads/${lead2Id}/qualify`, {});
+    confirmAddress(f.instance.db,f.project.id,lead2Id);
     assert.equal(
       (
         await f.req('post', `/projects/${f.project.id}/leads/decision`, {
@@ -375,7 +377,6 @@ test('IMAP OOO reply snoozes QUEUED enrollment and keeps outreach_status CONTACT
       200,
     );
 
-    for (const id of [lead1Id, lead2Id]) confirmAddress(f.instance.db, f.project.id, id);
     const enrolled = await f.req('post', `/projects/${f.project.id}/funnels/${funnel.id}/enrollments`, {
       lead_ids: [lead1Id, lead2Id],
     });
@@ -520,6 +521,7 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
       })
     ).body as Lead;
     await f.req('post', `/projects/${f.project.id}/leads/${l1.id}/qualify`, {});
+    confirmAddress(f.instance.db,f.project.id,l1.id);
     assert.equal(
       (
         await f.req('post', `/projects/${f.project.id}/leads/decision`, {
@@ -548,7 +550,6 @@ test('POST .../incoming/:messageId/analyze and /suggest-reply persist intent, gr
       })
     ).body as Lead;
 
-    confirmAddress(f.instance.db, f.project.id, l1.id);
     // Send an email to l1 and receive a warm reply
     const sent = await f.req('post', `/projects/${f.project.id}/leads/${l1.id}/email`, {
       to: 'lukas-private@gamma-robotics.example',

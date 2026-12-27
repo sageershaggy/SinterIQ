@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -221,6 +222,7 @@ async function createFixture(options?: {
     });
     assert.equal(created.status, 201, created.text);
     const lead = created.body as Lead;
+    checkedCompany(instance.db,project.id,lead.id);
     if (opts?.assignTo !== undefined && opts.assignTo !== null) {
       const assigned = await admin('put', `/projects/${project.id}/leads/${lead.id}/assignment`, {
         account_id: opts.assignTo,

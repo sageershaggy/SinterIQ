@@ -1,5 +1,5 @@
 import { recipients, messageRecipients } from './contact-mail';
-import { generatedFlags, snapshot } from './draft-review';
+import { generatedFlags, snapshot, uneditedGeneration } from './draft-review';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
@@ -205,9 +205,9 @@ export function installWorkspace(
         snapshot(current.document) === snapshot(document),
       );
       db.prepare(
-        `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,voice_flags_json) VALUES (?,?,?,?,?,?,?,?)
+        `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,voice_flags_json,machine_written) VALUES (?,?,?,?,?,?,?,?,?)
         ON CONFLICT(project_id,lead_id,account_id) DO UPDATE SET revision=excluded.revision,document_json=excluded.document_json,updated_at=excluded.updated_at,
-        voice_flags_json=excluded.voice_flags_json,ai_unapproved=excluded.ai_unapproved,
+        voice_flags_json=excluded.voice_flags_json,ai_unapproved=excluded.ai_unapproved,machine_written=excluded.machine_written,
         ai_approved_at=CASE WHEN ? THEN ai_approved_at END,approval_hash=CASE WHEN ? THEN approval_hash END`,
       ).run(
         project.id,
@@ -218,6 +218,7 @@ export function installWorkspace(
         now(),
         Number(ai && !keep),
         JSON.stringify(flags ?? current.voice_flags ?? {}),
+        Number(!!flags && uneditedGeneration(db, project.id, id, req.user.id, document)),
         Number(keep),
         Number(keep),
       );

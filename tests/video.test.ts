@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -72,6 +73,7 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   const id = (
     await admin('post', p + '/leads', {
       name: 'Kestrel Pumps',
+      country: 'Germany', website: 'https://kestrel.example',
       contact_name: 'Hannah Weber',
       contact_email: email,
       contact_phone: '+49 89 5550192',
@@ -197,6 +199,7 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   await admin('post', base + '/send-gate', {
     action: 'address', email, note: 'Confirmed on the introductory call.',
   }).expect(200);
+  checkedCompany(db,project,id);
   await admin('post', base + '/email', {
     to: email,
     subject: 'Hello there',
@@ -244,6 +247,10 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
   // The introduction went out just now; the video has to wait a day.
   assert.match((await sales('post', base + '/email', salesReply).expect(409)).body.error, /24 hours/);
   db.prepare('UPDATE email_deliveries SET started_at=started_at-86400001').run();
+  db.prepare("UPDATE company_checks SET voided_at='today' WHERE project_id=? AND lead_id=?").run(project,id);
+  assert.match((await sales('post',base+'/email',salesReply).expect(409)).body.error,/company check/i);
+  assert.equal(await usage(),0);
+  checkedCompany(db,project,id);
   const accepted = await sales('post', base + '/email', salesReply);
   assert.equal(accepted.status, 201, accepted.text);
   assert.equal(await usage(), 1);
@@ -275,7 +282,7 @@ test('Video from verified facts, approval, reply restrictions and accepted deliv
       db.prepare(
         "INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json) VALUES(?,(SELECT id FROM dna_questions WHERE key='tone'),'tone','Dry and formal. Ask Hannah.',1,?)",
       ).run(dna, JSON.stringify([{ source_id: source, quote: 'Plain words.' }]));
-      db.prepare("UPDATE leads SET website='https://kestrel.example' WHERE id=?").run(id);
+      checkedCompany(db,project,id);
       const before = prompts.length;
       const response = await admin('post', v + '/script', {}).expect(201);
       assert.equal(prompts.length, before + 1);

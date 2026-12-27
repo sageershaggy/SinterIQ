@@ -1,3 +1,4 @@
+import { installCompanyChecks } from './company-check-schema';
 import { installSendGateSchema } from './send-gate-schema';
 import { canonicalHostname } from '../shared/public-url';
 import { cleanKey } from '../shared/ai-providers';
@@ -348,6 +349,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installSendLaterSchema(db);
     installSequencePauseSchema(db);
     installSendGateSchema(db);
+    installCompanyChecks(db);
     runStageMigration(db, dataDir);
     backfillOutreachHolds(db);
     applyCameToUsBackfill(db);

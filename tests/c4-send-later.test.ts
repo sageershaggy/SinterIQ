@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -352,6 +353,7 @@ async function pickedRecipient(fx: Fixture, company: string, to: string) {
     })
     .expect(201);
   await fx.bda('post',path+'/send-gate',{action:'address',email:to,note:'Confirmed by phone.'}).expect(200);
+  checkedCompany(fx.db,fx.proj.id,lead.id);
   const doc = {
     to,
     contact_id: added.body.contact.id as number,
@@ -481,6 +483,8 @@ test('picked contact fills preview and immediate send, including a restored draf
   assert.doesNotMatch(fallback.body.html, /Alex|Nadia/);
   await fx.bda('post',email,{ ...unknown, reviewed: fallback.body.reviewed }).expect(409);
   await fx.bda('post',email.replace(/\/email$/, '/send-gate'),{action:'address',email:unknown.to,note:'Confirmed by phone.'}).expect(200);
+  await fx.bda('post', email, { ...unknown, reviewed: fallback.body.reviewed }).expect(409);
+  checkedCompany(fx.db,fx.proj.id,lead.id);
   await fx.bda('post', email, { ...unknown, reviewed: fallback.body.reviewed }).expect(201);
   assert.equal(fx.sent[1].subject, 'Question for the team');
   assert.match(fx.sent[1].text, /Hello there/);
@@ -1021,6 +1025,7 @@ test('contact batches are atomic, personal, staggered and recheck each address',
   });
   for(const {email} of contacts)
     await fx.bda('post',base.replace('/email/schedule','/send-gate'),{action:'address',email,note:'Confirmed by phone.'}).expect(200);
+  checkedCompany(fx.db,fx.proj.id,lead.id);
   const data = {
     to: contacts[0].email,
     contacts,
@@ -1108,6 +1113,7 @@ test('group approval covers later recipients and batch review leaves the group i
     name: 'Ben Buyer', role: 'Manager', email: 'ben@group.example',
   }).expect(201)).body.contact;
   await fx.bda('post',path+'/send-gate',{action:'address',email:second.email,note:'Confirmed by phone.'}).expect(200);
+  checkedCompany(fx.db,fx.proj.id,lead.id);
   const contacts = [{ id: doc.contact_id, email: doc.to }, { id: second.id, email: second.email }];
   const draft = { ...doc, contact_id: undefined, contacts };
   await fx.bda('post', email + '/draft-ai', { angle: 'intro' }).expect(200);
@@ -1166,7 +1172,7 @@ test('scheduled contacts keep their approved short signature and reject a change
   const design = { ...blankSignature, name: 'Alex', website: 'https://pumps.example' };
   const revision = (await fx.admin('get', project + '/mailboxes')).body.items[0].revision;
   const saved = await fx.admin('put', mailbox, { revision, signature_design: design }).expect(200);
-  const { email, path, doc } = await pickedRecipient(fx, 'Group Pumps', 'nadia@pumps.example');
+  const { email, path, doc, lead } = await pickedRecipient(fx, 'Group Pumps', 'nadia@pumps.example');
   const contacts = [{ id: doc.contact_id, email: doc.to }];
   for (const name of ['Ben', 'Carl']) {
     const address = name.toLowerCase() + '@pumps.example';
@@ -1178,6 +1184,7 @@ test('scheduled contacts keep their approved short signature and reject a change
     }).expect(200);
     contacts.push({ id: person.body.contact.id, email: address });
   }
+  checkedCompany(fx.db,fx.proj.id,lead.id);
   const group = { ...doc, contact_id: undefined, contacts };
   const reviewed = await previewMessage(fx.bda, email, group);
   await fx.bda('post', email + '/schedule', {

@@ -1,3 +1,4 @@
+import { checkedCompany } from './company-check-fixture';
 import { configureCodeMail, latestCode, priceTestModel, type TestMessage } from './qualification-mail';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -1751,6 +1752,7 @@ test('a recheck keeps the stage and only the owner or Manager can resolve its ho
   }).expect(409);
   assert.equal(stage(), 'QUALIFIED');
   await send(other,'post',base+'/outreach-hold',keep).expect(403);
+  checkedCompany(f.db,p.id,lead.id);
   await send(owner,'post',base+'/outreach-hold',keep).expect(200);
   assert.equal(current().outreach_hold,null);
   assert.equal(current().status,'QUALIFIED');
@@ -1790,6 +1792,12 @@ test('only a Manager can mark required criteria and publishing freezes those rul
   await f.restart();
   const readHold = () => f.db.prepare('SELECT outreach_hold FROM leads WHERE project_id=? AND id=?').pluck().get(p.id,old.id);
   assert.equal(readHold(), 'NEEDS_REVIEW');
+  await send(f.admin, 'post', '/projects/' + p.id + '/leads/' + old.id + '/outreach-hold', {
+    run_id: f.db.prepare('SELECT latest_run_id FROM leads WHERE project_id=? AND id=?').pluck().get(p.id, old.id),
+    action: 'keep',
+  }).expect(409);
+  assert.equal(readHold(), 'NEEDS_REVIEW');
+  checkedCompany(f.db, p.id, old.id);
   await send(f.admin, 'post', '/projects/' + p.id + '/leads/' + old.id + '/outreach-hold', {
     run_id: f.db.prepare('SELECT latest_run_id FROM leads WHERE project_id=? AND id=?').pluck().get(p.id, old.id),
     action: 'keep',
@@ -2195,6 +2203,7 @@ test('a score below 70 from the old rules needs a review before Qualified, and a
   set(0);
   await move().expect(409);
   assert.equal(state(), 'NEEDS_REVIEW');
+  checkedCompany(f.db,p.id,lead.id);
   set(1);
   assert.equal(state(), 'QUALIFIED');
   await move().expect(200);

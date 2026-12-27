@@ -49,6 +49,26 @@ function cell(value: unknown) {
 const csvRow = (values: unknown[]) => Buffer.from(values.map(cell).join(',') + '\r\n');
 const FILE_LIMIT = 200 * 1024 * 1024;
 
+// The same address can be stored both as a check recipient and as a contact.
+// These are fixed projection names, never selectors from a request.
+function contactOpen(table: string) {
+  const id = table === 'leads' ? 'id' : 'lead_id';
+  return `(SELECT s.to_status FROM lead_status_events s WHERE s.project_id=${table}.project_id
+    AND s.lead_id=${table}.${id} ORDER BY s.id DESC LIMIT 1) NOT IN ('NEW','ASSIGNED','NOT_A_FIT')`;
+}
+
+function archiveColumns(table: string, projection: string) {
+  if (!['leads', 'lead_contacts', 'campaign_submissions'].includes(table)) return projection;
+  const id = table === 'leads' ? 'id' : 'lead_id';
+  const allowed = `NOT EXISTS (SELECT 1 FROM company_checks c WHERE c.project_id=${table}.project_id
+    AND c.lead_id=${table}.${id}) OR ${contactOpen(table)}`;
+  return projection.split(',').map((column) =>
+    ['contact_email', 'company_email', 'email', 'evidence', 'source_url'].includes(column)
+      ? `CASE WHEN ${allowed} THEN ${column} ELSE '' END AS ${column}`
+      : column,
+  ).join(',');
+}
+
 // Synchronous compression runs in the export child, never on the HTTP event loop.
 // Iterate inside a read transaction so edits between batches cannot shift rows.
 export function writeArchive(db: DB, fd: number) {
@@ -88,7 +108,12 @@ export function writeArchive(db: DB, fd: number) {
     for (const [table, projection] of Object.entries(exportedTables)) {
       const keys = workspaceSettings.map((item) => item.key);
       const filter =
-        table === 'settings' ? ' WHERE key IN (' + keys.map(() => '?').join(',') + ')' : '';
+        table === 'settings'
+          ? ' WHERE key IN (' + keys.map(() => '?').join(',') + ')'
+          : table === 'address_confirmations' || table === 'lead_website_emails'
+            ? ' WHERE ' + contactOpen(table)
+            : '';
+      const columns = archiveColumns(table, projection);
       const params = table === 'settings' ? keys : [];
       const primary = db
         .prepare('SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk')
@@ -102,7 +127,7 @@ export function writeArchive(db: DB, fd: number) {
         const page = db
           .prepare(
             'SELECT ' +
-              projection +
+              columns +
               ' FROM "' +
               table +
               '"' +

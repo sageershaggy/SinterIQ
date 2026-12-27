@@ -84,7 +84,7 @@ export function emailRecipient(
   const published =
     !!address &&
     !!db
-      .prepare('SELECT 1 FROM lead_website_emails WHERE project_id=? AND lead_id=? AND email=?')
+      .prepare('SELECT 1 FROM lead_website_emails WHERE project_id=? AND lead_id=? AND email=? AND not_seen_at IS NULL')
       .get(lead.project_id, lead.id, address);
   return {
     saved: matches.length > 0 || companyAddress || published,
