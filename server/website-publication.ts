@@ -73,7 +73,9 @@ export function publicationReader(db: DB) {
       AND l.website_key<>'' AND (imt_website_key(s.url)=l.website_key
         OR (s.accepted_for_host=l.website_key AND s.url=@source
           AND julianday(s.fetched_at) BETWEEN julianday('now')-30 AND julianday('now','+1 second')))`;
-  const candidates = db.prepare(`SELECT s.id,s.fetched_at,CASE WHEN ${eligible} THEN s.url END AS url
+  const candidates = db.prepare(`SELECT s.id,s.fetched_at,CASE WHEN ${eligible} THEN s.url END AS url,
+      (imt_website_key(@source)=l.website_key AND imt_website_key(s.url)=l.website_key
+        AND julianday(s.fetched_at) BETWEEN julianday('now')-30 AND julianday('now','+1 second')) AS current_own
     FROM leads l JOIN dna_sources s
     ON s.project_id=l.project_id AND s.lead_id=l.id
     WHERE l.project_id=@project AND l.id=@lead AND s.superseded_at IS NULL AND s.id>@cursor
@@ -94,8 +96,14 @@ export function publicationReader(db: DB) {
     WHERE project_id=@project AND lead_id=@lead AND id=@id AND email=@email
       AND source_url=@source AND publication_pending=1`);
 
-  type Candidate = Pick<Page, 'id' | 'url' | 'fetched_at'>;
+  type Candidate = Pick<Page, 'id' | 'url' | 'fetched_at'> & { current_own: number };
+  const byDate = (a: Candidate, b: Candidate) =>
+    a.fetched_at.localeCompare(b.fetched_at) || a.id - b.id;
   const latest = new Map<string, Candidate>();
+  const alternatives = new Map<string, Candidate>();
+  // Retain at most one scan window of alternatives across all chunks.
+  const maxAlternatives = scanSize;
+  let replacedAt = '';
   let remaining: Candidate[] = [];
   let group = '';
   let cursor = 0;
@@ -112,6 +120,8 @@ export function publicationReader(db: DB) {
       cursor = 0;
       scanned = false;
       latest.clear();
+      alternatives.clear();
+      replacedAt = '';
       remaining = [];
     }
     const wanted = citation(source);
@@ -121,14 +131,39 @@ export function publicationReader(db: DB) {
         cursor = row.id;
         if (!row.url) continue;
         const saved = citation(row.url);
-        if (!saved || saved.path !== wanted.path || (wanted.query && wanted.query !== saved.query)) continue;
-        const previous = latest.get(saved.query);
-        if (!previous || previous.fetched_at <= row.fetched_at) latest.set(saved.query, row);
+        if (!saved) continue;
+        if (saved.path === wanted.path) {
+          if (wanted.query && wanted.query !== saved.query) continue;
+          const previous = latest.get(saved.query);
+          const newest = previous && byDate(previous, row) > 0 ? previous : row;
+          latest.set(saved.query, newest);
+          // A replaced query may have withdrawn the address. Require newer
+          // evidence before switching to an unrelated path in that case.
+          if (previous && newest.fetched_at > replacedAt) replacedAt = newest.fetched_at;
+        } else if (!wanted.query && row.current_own) {
+          // Legacy sightings retained only the first URL. Keep a bounded
+          // shortlist of other recent originals, never a redirect or alias
+          // for an explicitly cited query.
+          const key = saved.path + saved.query;
+          const previous = alternatives.get(key);
+          if (!previous || byDate(previous, row) < 0) alternatives.set(key, row);
+          if (alternatives.size > maxAlternatives) {
+            const [oldest] = [...alternatives].sort((a, b) => byDate(a[1], b[1]));
+            alternatives.delete(oldest[0]);
+          }
+        }
       }
       if (chunk.length === scanSize) return resume;
-      remaining = [...latest.values()].sort((a, b) =>
-        a.fetched_at.localeCompare(b.fetched_at) || a.id - b.id);
+      // Pop the cited pages first, except that an expired sighting must
+      // not prevent a current publication elsewhere from proving the address.
+      const cited = [...latest.values()].sort(byDate);
+      remaining = [
+        ...cited.filter(row => !row.current_own),
+        ...[...alternatives.values()].filter(row => row.fetched_at > replacedAt).sort(byDate),
+        ...cited.filter(row => row.current_own),
+      ];
       latest.clear();
+      alternatives.clear();
       scanned = true;
     }
     // A pathname without a query may refer to several pages. Require the

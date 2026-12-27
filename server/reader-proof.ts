@@ -11,8 +11,8 @@ const cities: Record<string, string[]> = {
   OM: ['Muscat', 'Sohar', 'Salalah', 'مسقط', 'عمان'],
 };
 const market =
-  /\b(?:projects? in|ship(?:s|ped|ping|ments?)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying)|serv(?:e|es|ed|ing)|sell(?:s|ing)?|sold|markets?|clients?|customers?|distribut(?:e[sd]?|ing|ion|ors?)|dealers?|available in|destinations?|sales?(?!@|\s+(?:(?:and marketing|head)\s+)?offices?\b)|territor(?:y|ies)|target(?:s|ed|ing)?|reach(?:es|ed|ing)?)\b/i;
-const denial = /\b(?:no(?!\.?\s*#?\d)|not|never|neither|nor|without|closed|closing|closures?|shut(?:s|ting|down|tered)?|ceas(?:ed|ing)|discontinued|out of business|wound down|ended operations|formerly|former|used to|relocated|moved|moving (?:away|out|from)|left|leaving|departed|exited|vacated|withdrew|withdrawn|pulled out|planned|planning|upcoming (?:branch|office|showroom|location|store)e?s?|coming (?:soon|to)|soon|will|would|might|if)\b|n['’]t\b|\?/i;
+  /\b(?:projects? in|buy(?:s|ing)?|bought|(?<!pre-)purchas(?:e[sd]?|ing)|orders?|partners? in|resellers?|ship(?:s|ped|ping|ments?)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying)|serv(?:e|es|ed|ing)|sell(?:s|ing)?|sold|markets?|clients?|customers?|distribut(?:e[sd]?|ing|ion|ors?)|dealers?|available in|destinations?|sales?(?!@|\s+(?:(?:and marketing|head)\s+)?offices?\b)|territor(?:y|ies)|target(?:s|ed|ing)?|reach(?:es|ed|ing)?)\b/i;
+const denial = /\b(?:no(?!\.?\s*#?\d)|not|never|none|zero|0(?= (?:[a-z-]+ ){0,2}(?:offices?|branch(?:es)?|locations?|presence|operations?))|lack(?:s|ed|ing)?|absen(?:t|ce)|outside|except|excluding|neither|nor|without|closed|closing|closures?|shut(?:s|ting|down|tered)?|ceas(?:ed|ing)|discontinued|out of business|wound down|ended operations|formerly|former|used to|relocated|moved|moving (?:away|out|from)|left|leaving|departed|exited|vacated|withdrew|withdrawn|pulled out|planned|planning|upcoming (?:branch|office|showroom|location|store)e?s?|coming (?:soon|to)|soon|will|would|might|if)\b|n['’]t\b|\?/i;
 const headOffice = /\b(?:based (?:in|at)|headquartered|head ?quarters?|head office|main office|registered office|HQ)\b/i;
 const premises = /\b(?:address|(?:office|suite|room|unit|shop|building|floor|plot|warehouse|p\.?\s*o\.?\s*box)\s*(?:no\.?\s*|#)?[a-z]?\d+|\d+(?:st|nd|rd|th) floor|street|road|avenue|tower|plaza|industrial area|free zone)\b/i;
 
@@ -21,18 +21,37 @@ const addressText = (s: string) => s.replace(/\bU\.\s?A\.\s?E\b\.?/gi, 'UAE')
   .replace(/\bP\.\s*O\.\s*Box\b/gi, 'PO Box')
   .replace(/\bNo\.?\s*:?\s*(?=#?\d)/gi, '#')
   .replace(/\b(office|building|unit|plot|suite|room)\s+no\b\.?\s*:?\s*(?=(?:[a-z-]{1,5}\s+){0,2}[a-z-]{1,5}\d)/gi, '$1 #')
-  .replace(/\b(st|dist|sh|rd|bldg)\.(?=[,\s])/gi, '$1')
+  .replace(/\b(st|dist|sh|rd|bldg|co)\.(?=[,\s])/gi, '$1')
   .replace(/\(formerly known as [^()]*\)/gi, '');
+
+// A compact address can omit a verb. In prose, require evidence of premises,
+// an operating base, registration or the business itself being in that place.
+const prose = /\b(?:we|our|they|their|you|your|has|have|had|is|are|was|were|be|can|could|in|to|from|where|across|within|throughout)\b/i;
+const presence = /\b(?:located|situated|based|base|headquarter\w*|registered|incorporated|licensed|domiciled|establish\w*|founded|formed|opened|inaugurated|operat\w*|production|presence|sits|in the heart of|next to|since \d{4})\b/i;
+const site = /\b(?:locations?|premises|offices?|branch(?:es)?|buildings?|facilit(?:y|ies)|factor(?:y|ies)|plants?|mills?|farms?|industrial city|rd|maps?|warehouses?|work(?:shops?|spaces?)|shops?|showrooms?|stores?|stations?|campus|hotels?|cent(?:er|re)s?|clinics?|schools?|institutes?|teams?|residen(?:t|ce))\b/i;
+const locative = /\b(?:in|at|across|within|from|near|on|inside|here|over|of|between|by|behind)\b/i;
+const compactAddress = /[\d,،–—:-]|\p{Script=Arabic}|\b(?:hospital|towers?|bldg|area|licen[sc]e|company|coastline|l\.?l\.?c|fze|po box|district|building|street|road)\b/iu;
+const localBusiness = /\b(?:(?:business(?: units)?|compan(?:y|ies)|firm|group|provider|manufacturer|banking|education|league|brokerage|organisations?|students?) (?:in|across)|is a (?:\w+ ){0,4}company|welcome to|call|whatsapp|suppliers? of|at [a-z]+ in)\b/i;
+function affirmative(part: string) {
+  if (premises.test(part) || presence.test(part) || localBusiness.test(part)) return true;
+  if (site.test(part) && (locative.test(part) || compactAddress.test(part) ||
+    /\bour (?:offices?|workspaces?|locations?|branch(?:es)?)\b/i.test(part))) return true;
+  if (prose.test(part)) return false;
+  return compactAddress.test(part) || /\b(?:offices?|branch(?:es)?)\b/i.test(part) ||
+    part.trim().split(/\s+/, 4).length <= 3;
+}
+
+// Contact headings and labelled channels survive HTML flattening. Keep them
+// separate from a preceding menu and from the address between them.
+const boundary = /(?<=[!?;|])|(?<=\.)(?=\s|$)|\b(?:but|while|whereas|and (?=we |our |they ))\b|\bcontact us\b|\bcontact (?=(?:our )?(?:office|address|location)\s*:)|\b(?:tel(?:ephone)?|fax|phone|mobile|e-?mail|sales|support)\s*:\s*(?=[+\d(]|\S+@)/i;
 
 // A list can be denied before its first place or described as a sales territory
 // after the last. Commas and conjunctions alone do not start a new statement.
-function affirmativeOccurrence(page: string, quote: string) {
+function affirmativeOccurrence(country: string, page: string, quote: string) {
   const flat = (s: string) => addressText(s.replace(/\s+/g, ' ')).trim().toLowerCase();
   const text = flat(page);
   const wanted = flat(quote);
   if (!wanted) return false;
-  // A contact/address heading can follow a navigation menu without punctuation.
-  const boundary = /(?<=[.!?;|])|\b(?:but|while|whereas)\b|\bcontact(?: us)? (?=(?:our )?(?:office|address|location)\s*:)/;
   let start = 0;
   for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + wanted.length)) {
     const end = at + wanted.length;
@@ -40,7 +59,9 @@ function affirmativeOccurrence(page: string, quote: string) {
     if (/[\p{L}\p{N}]$/u.test(wanted) && /^[\p{L}\p{N}]/u.test(text.slice(end, end + 2))) continue;
     const before = text.slice(start, at).split(boundary).at(-1)!;
     const after = /[.!?;|]$/.test(wanted) ? '' : text.slice(end).split(boundary, 1)[0];
-    if (!denial.test(before) && !market.test(before) && !denial.test(after) && !market.test(after))
+    const context = before + addressText(quote) + after;
+    if (!denial.test(before) && !market.test(before) && !denial.test(after) && !market.test(after)
+      && ((!before.trim() && !after.trim()) || showsLocation(country, context)))
       return true;
     // Skip repeated mentions in this same rejected clause, however long its list.
     start = end + after.length;
@@ -55,8 +76,11 @@ function affirmativeOccurrence(page: string, quote: string) {
  * decide a country without a reader: provesCompanyLocation is for that.
  */
 export function readerShowsCountry(country: string, quote: string, page?: string) {
-  if (page !== undefined && !affirmativeOccurrence(page, quote)) return false;
-  const text = addressText(quote);
+  return showsLocation(country, addressText(quote)) &&
+    (page === undefined || affirmativeOccurrence(country, page, quote));
+}
+
+function showsLocation(country: string, text: string) {
   const [code] = countriesInQuote(country);
   if (!code) return !denial.test(text) && provesCompanyLocation('country', country, text);
   const mentions = (part: string, place: string) =>
@@ -64,7 +88,7 @@ export function readerShowsCountry(country: string, quote: string, page?: string
   const namesPlace = (part: string) => countriesInQuote(part).has(code) || mentions(part, code);
   // Keep each address with its own location. A foreign HQ needs independent
   // local premises, not just a second city, a sales region or "offices in ...".
-  const parts = text.split(/[|;\n]|(?<=[.!?])\s+|\b(?:but|while|whereas)\b/i)
+  const parts = text.split(boundary)
     .filter(part => !denial.test(part));
   const locations = parts.flatMap(part => part.split(market)[0].split(/\b(?:with|and|branch)\b/i));
   const localOffice = locations.some(part => {
@@ -75,9 +99,11 @@ export function readerShowsCountry(country: string, quote: string, page?: string
     return countries.size ? countries.size === 1 && countries.has(code) : mentions(location, code);
   });
   if (localOffice) return true;
-  // Two readers already agreed on the country. With denials, questions and sales wording
-  // removed above, a line that names the place is an address or a statement of presence.
-  if (!market.test(text) && !headOffice.test(text)) return parts.some(namesPlace);
+  if (!headOffice.test(text)) return parts.some(part => {
+    const [local, sales] = part.split(market, 2);
+    if (sales !== undefined && !(premises.test(local) || (presence.test(local) && /[,;:]/.test(local)))) return false;
+    return affirmative(local) && namesPlace(local);
+  });
   return locations.some(part => !headOffice.test(part) && namesPlace(part) &&
     (premises.test(part) || provesCompanyLocation('country', country, part)));
 }

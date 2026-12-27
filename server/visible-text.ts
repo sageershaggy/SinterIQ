@@ -32,6 +32,58 @@ function transparent(value: string) {
   const alpha = args.includes('/') ? args.split('/')[1] : args.split(',')[3];
   return !!alpha && zero.test(alpha.trim());
 }
+// Inline clipping applies to the entire subtree. For proof, accept only basic
+// shapes whose dimensions we can read without resolving variables or SVG paths.
+function emptyClip(value: string) {
+  if (/^(?:none|auto|initial|unset|(?:border|padding|content)-box)$/.test(value)) return false;
+  if (value.length > 4096) return true;
+  const shape = /\b(circle|ellipse|inset|rect|xywh|polygon)\(([^()]*)\)/.exec(value);
+  if (!shape) return true;
+  const [, kind, body] = shape;
+  const args = body.split(/\b(?:at|round)\b/)[0].trim().split(/[,\s]+/);
+  if (kind === 'circle' || kind === 'ellipse') {
+    if (args.some(v => zero.test(v))) return true;
+    // The default radius is closest-side, which is zero at the box edge.
+    const position = body.split(/\bat\b/)[1]?.trim();
+    return args.every(v => !v || v === 'closest-side') && !!position &&
+      position.split(/\s+/).some(v => zero.test(v) || /^(?:100%|top|right|bottom|left)$/.test(v));
+  }
+  if (kind === 'xywh') return args.slice(2).some(v => zero.test(v));
+  if (kind === 'polygon') {
+    // Collinear vertices enclose no area, even along a diagonal. Zero
+    // coordinates have the same value with and without a unit.
+    const coords = args.filter(v => v !== 'evenodd' && v !== 'nonzero');
+    if (coords.length < 6 || coords.length % 2) return true;
+    const units = ['', ''];
+    const points = coords.map((v, i) => {
+      const n = parseFloat(v);
+      const unit = v.match(/[a-z%]+$/)?.[0] ?? '';
+      if (n && units[i % 2] && units[i % 2] !== unit) return NaN;
+      if (n) units[i % 2] = unit;
+      return n;
+    });
+    if (!points.every(Number.isFinite)) return true;
+    let area = 0;
+    for (let i = 0; i < points.length; i += 2) {
+      const next = (i + 2) % points.length;
+      area += points[i] * points[next + 1] - points[next] * points[i + 1];
+    }
+    return area === 0;
+  }
+  const [top, right = top, bottom = top, left = right] = args;
+  const collapsed = (start: string, end: string) => {
+    if (kind === 'inset') {
+      const percent = (v: string) => v.endsWith('%') ? parseFloat(v) : 0;
+      return percent(start) + percent(end) >= 100;
+    }
+    if (start === 'auto') start = '0';
+    if (end === 'auto') end = '100%';
+    return (zero.test(start) || zero.test(end) || start.match(/[a-z%]+$/)?.[0] === end.match(/[a-z%]+$/)?.[0])
+      && parseFloat(start) >= parseFloat(end);
+  };
+  return collapsed(top, bottom) || collapsed(left, right);
+}
+
 function hidesText(style: string) {
   let collapsed = false;
   let clipped = false;
@@ -44,10 +96,9 @@ function hidesText(style: string) {
     if (property === 'content-visibility' && value === 'hidden') return true;
     if ((property === 'opacity' || property === 'font-size') && zero.test(value)) return true;
     if (property === 'font' && value.split('/')[0].split(/\s+/).some(v => zero.test(v))) return true;
-    if (/^(?:max-)?(?:height|width)$/.test(property) && zero.test(value)) collapsed = true;
-    if (/^overflow(?:-[xy])?$/.test(property) && /^(hidden|clip)$/.test(value)) clipped = true;
-    if (property === 'clip-path' && /^inset\(\s*(?:50|100)%\s*\)$/.test(value)) return true;
-    if (property === 'clip' && /^rect\((?:[\s,]*0(?:px)?){4}\s*\)$/.test(value)) return true;
+    if (/^(?:max-)?(?:height|width|inline-size|block-size)$/.test(property) && zero.test(value)) collapsed = true;
+    if (/^overflow(?:-[xy])?$/.test(property) && /^(hidden|clip)(?:\s+(hidden|clip))?$/.test(value)) clipped = true;
+    if (/^(?:clip|(?:-webkit-)?clip-path)$/.test(property) && emptyClip(value)) return true;
     if ((property === 'color' || property === '-webkit-text-fill-color') && transparent(value))
       return true;
     if (property === 'scale' && collapsedScale(value)) return true;
