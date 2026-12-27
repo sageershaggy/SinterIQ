@@ -3,12 +3,11 @@ import { profileSiteInfo } from '../shared/dna';
 import { publicUrl } from '../shared/public-url';
 import type { Lead } from '../shared/types';
 import { assertConfirmable, currentCheck, latestDna, provenAddress, type Company } from './company-check';
-import { provesCompanyLocation } from './country-proof.mjs';
+import { readerNamesCompany, readerShowsCountry } from './reader-proof';
 import { audit, now, websiteKey, type DB } from './database';
 import { quoteFinder } from './dna-proof';
 import { assertAddress } from './email';
 import { HttpError } from './validation';
-import { landingNamesCompany } from './website-decision';
 
 const item = z
   .object({
@@ -118,7 +117,7 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
     !evidence.some(
       (e) =>
         e.field === 'website' &&
-        (input.method === 'person' || landingNamesCompany(lead.name, e.quote)),
+        (input.method === 'person' || readerNamesCompany(lead.name, e.quote)),
     )
   )
     throw new HttpError(409, 'Quote the page that identifies the company.');
@@ -126,7 +125,7 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
     !evidence.some(
       (e) =>
         e.field === 'country' &&
-        (input.method === 'person' || provesCompanyLocation('country', lead.country, e.quote)),
+        (input.method === 'person' || readerShowsCountry(lead.country, e.quote)),
     )
   )
     throw new HttpError(409, 'Quote the page that shows the country.');
