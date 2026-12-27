@@ -11,30 +11,40 @@ const cities: Record<string, string[]> = {
   OM: ['Muscat', 'Sohar', 'Salalah', 'مسقط', 'عمان'],
 };
 const market =
-  /\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying)|serv(?:e|es|ed|ing)|sell(?:s|ing)?|sold|markets?|clients?|customers?|distribut(?:e[sd]?|ing|ion|ors?)|dealers?|available in|destinations?|sales to|target(?:s|ed|ing)?|reach(?:es|ed|ing)?)\b/i;
-const denial = /\b(?:no(?!\.?\s*#?\d)|not|never|neither|nor|without|closed|formerly|former|ceased|relocated|planned|planning|soon|will|would|might|if)\b|n['’]t\b|\?/i;
+  /\b(?:ship(?:s|ped|ping|ments?)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying)|serv(?:e|es|ed|ing)|sell(?:s|ing)?|sold|markets?|clients?|customers?|distribut(?:e[sd]?|ing|ion|ors?)|dealers?|available in|destinations?|sales?(?!@|\s+(?:(?:and marketing|head)\s+)?offices?\b)|territor(?:y|ies)|target(?:s|ed|ing)?|reach(?:es|ed|ing)?)\b/i;
+const denial = /\b(?:no(?!\.?\s*#?\d)|not|never|neither|nor|without|closed|closing|closures?|shut(?:s|ting|down|tered)?|ceas(?:ed|ing)|discontinued|out of business|wound down|ended operations|formerly|former|used to|relocated|moved|moving (?:away|out|from)|left|leaving|departed|exited|vacated|withdrew|withdrawn|pulled out|planned|planning|soon|will|would|might|if)\b|n['’]t\b|\?/i;
 const headOffice = /\b(?:based (?:in|at)|headquartered|head ?quarters?|head office|main office|registered office|HQ)\b/i;
 const premises = /\b(?:address|(?:office|suite|room|unit|shop|building|floor|plot|warehouse|p\.?\s*o\.?\s*box)\s*(?:no\.?\s*|#)?[a-z]?\d+|\d+(?:st|nd|rd|th) floor|street|road|avenue|tower|plaza|industrial area|free zone)\b/i;
 
-// A reader can quote just "offices in Dubai" from "no offices in Dubai".
-// Check the adjacent clause at each occurrence, without mixing unrelated sentences.
+// Address abbreviations neither deny a location nor start another sentence.
+const addressText = (s: string) => s.replace(/\bU\.\s?A\.\s?E\b\.?/gi, 'UAE')
+  .replace(/\bP\.\s*O\.\s*Box\b/gi, 'PO Box')
+  .replace(/\bNo\.?\s*:?\s*(?=#?\d)/gi, '#')
+  .replace(/\b(office|building|unit|plot|suite|room)\s+no\b\.?\s*:?\s*(?=(?:[a-z-]{1,5}\s+){0,2}[a-z-]{1,5}\d)/gi, '$1 #')
+  .replace(/\b(st|dist|sh|rd|bldg)\.(?=[,\s])/gi, '$1')
+  .replace(/\(formerly known as [^()]*\)/gi, '');
+
+// A list can be denied before its first place or described as a sales territory
+// after the last. Commas and conjunctions alone do not start a new statement.
 function affirmativeOccurrence(page: string, quote: string) {
-  const flat = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const flat = (s: string) => addressText(s.replace(/\s+/g, ' ')).trim().toLowerCase();
   const text = flat(page);
   const wanted = flat(quote);
   if (!wanted) return false;
-  const boundary = /[.!?;|]|\b(?:but|while|whereas)\b/;
+  // A contact/address heading can follow a navigation menu without punctuation.
+  const boundary = /(?<=[.!?;|])|\b(?:but|while|whereas)\b|\bcontact(?: us)? (?=(?:our )?(?:office|address|location)\s*:)/;
+  let start = 0;
   for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + wanted.length)) {
     const end = at + wanted.length;
-    // Only the words just before the quote can deny it; menus further back often hold "No" or "If".
-    const before = text.slice(Math.max(0, at - 120), at).split(boundary).at(-1)!.split(/,/).at(-1)!.slice(-40);
-    const after = text.slice(end, end + 80);
-    if (/[\p{L}\p{N}]$/u.test(before) && /^[\p{L}\p{N}]/u.test(wanted)) continue;
-    if (/[\p{L}\p{N}]$/u.test(wanted) && /^[\p{L}\p{N}]/u.test(after)) continue;
-    if (denial.test(before) || market.test(before)) continue;
-    if (!/[.!?]$/.test(wanted) && /^\s*(?:\?|(?:is|was|has|are|have)\s+(?:not|no|closed|never)\b)/.test(after))
-      continue;
-    return true;
+    if (/[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, at - 2), at)) && /^[\p{L}\p{N}]/u.test(wanted)) continue;
+    if (/[\p{L}\p{N}]$/u.test(wanted) && /^[\p{L}\p{N}]/u.test(text.slice(end, end + 2))) continue;
+    const before = text.slice(start, at).split(boundary).at(-1)!;
+    const after = /[.!?;|]$/.test(wanted) ? '' : text.slice(end).split(boundary, 1)[0];
+    if (!denial.test(before) && !market.test(before) && !denial.test(after) && !market.test(after))
+      return true;
+    // Skip repeated mentions in this same rejected clause, however long its list.
+    start = end + after.length;
+    at = start - wanted.length;
   }
   return false;
 }
@@ -46,8 +56,7 @@ function affirmativeOccurrence(page: string, quote: string) {
  */
 export function readerShowsCountry(country: string, quote: string, page?: string) {
   if (page !== undefined && !affirmativeOccurrence(page, quote)) return false;
-  const text = quote.replace(/\bU\.\s?A\.\s?E\b\.?/gi, 'UAE')
-    .replace(/\bP\.\s*O\.\s*Box\b/gi, 'PO Box').replace(/\bNo\.\s*(?=\d)/gi, '#');
+  const text = addressText(quote);
   const [code] = countriesInQuote(country);
   if (!code) return !denial.test(text) && provesCompanyLocation('country', country, text);
   const mentions = (part: string, place: string) =>

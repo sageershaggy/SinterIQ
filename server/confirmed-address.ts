@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { Worker } from 'node:worker_threads';
 import type { Lead } from '../shared/types';
 import { notForSales } from './contact-owner';
 import type { DB } from './database';
@@ -5,6 +7,7 @@ import { assertAddress } from './email';
 import { addressProof, assertCanContact } from './send-gate';
 import { HttpError } from './validation';
 import { currentWebsiteEmails, mailableWebsiteEmails } from './website-emails';
+import { publicationReader, publishedAddresses } from './website-publication';
 
 // Before any upgrade writes, retire the first version's connection-specific triggers.
 // If startup is interrupted the empty index remains conservative until the first fill.
@@ -189,17 +192,33 @@ export function addressBatch(db: DB) {
     });
   }
 
-  return db.transaction(() => {
+  const publication = publicationReader(db);
+  const index = db.transaction((lead: Company) => {
+    if (usable(lead)) add.run(lead.project_id, lead.id);
+    else remove.run(lead.project_id, lead.id);
+    done.run(lead.project_id, lead.id);
+  });
+  function next() {
     const until = performance.now() + 4;
     const rows = pending.all() as Company[];
     for (const lead of rows) {
-      if (usable(lead)) add.run(lead.project_id, lead.id);
-      else remove.run(lead.project_id, lead.id);
-      done.run(lead.project_id, lead.id);
+      const job = publication(lead.project_id, lead.id);
+      if (job) return job;
+      index.immediate(lead);
       if (performance.now() >= until) break;
     }
     return rows.length > 0;
-  });
+  }
+
+  // Offline callers can drain synchronously. The running app sends the same
+  // bounded unit of work to a worker without holding a transaction open.
+  function drainOne() {
+    const job = next();
+    if (typeof job === 'boolean') return job;
+    job.finish(job.page ? publishedAddresses(job.page)! : new Set());
+    return true;
+  }
+  return Object.assign(drainOne, { immediate: drainOne, next });
 }
 
 export function installConfirmedAddresses(db: DB) {
@@ -208,26 +227,48 @@ export function installConfirmedAddresses(db: DB) {
   const refill = db.transaction(recheckConfirmations);
   let recheck = true;
   let batch: ReturnType<typeof addressBatch> | undefined;
-  // On the app's own connection, a few milliseconds at a time. A second writer would make
-  // unrelated transactions that read before they write fail, and lose their finished work.
-  function tick() {
+  let worker: Worker | undefined;
+  // Only change the timeout for synchronous database operations. Other app
+  // requests run with their normal settings while the worker parses a page.
+  function withoutWait<T>(work: () => T) {
+    const timeout = db.pragma('busy_timeout', { simple: true });
+    db.pragma('busy_timeout = 0');
+    try {
+      return work();
+    } finally {
+      db.pragma(`busy_timeout = ${timeout}`);
+    }
+  }
+  async function tick() {
+    if (worker && (!db.open || !queued.get())) {
+      void worker.terminate();
+      worker = undefined;
+    }
     if (!db.open) return;
     let wait = 250;
     try {
       if (queued.get() || recheck) {
-        batch ??= addressBatch(db);
-        // Come back later rather than hold the app while something else is writing.
-        const timeout = db.pragma('busy_timeout', { simple: true });
-        db.pragma('busy_timeout = 0');
-        try {
+        const job = withoutWait(() => {
+          batch ??= addressBatch(db);
           if (recheck && !queued.get()) recheck = refill.immediate(db);
-          batch.immediate();
-        } finally {
-          db.pragma(`busy_timeout = ${timeout}`);
+          return batch.next();
+        });
+        if (typeof job !== 'boolean') {
+          let emails = new Set<string>();
+          if (job.page) {
+            worker ??= new Worker(new URL('./publication-worker.mjs', import.meta.url), { execArgv: [] });
+            worker.postMessage(job.page);
+            const result = once(worker, 'message');
+            worker.unref();
+            [emails] = await result;
+          }
+          if (db.open) withoutWait(() => job.finish(emails));
         }
-        wait = 50;
+        wait = typeof job === 'boolean' ? 50 : 5;
       }
     } catch (error) {
+      void worker?.terminate();
+      worker = undefined;
       wait = (error as { code?: string }).code?.startsWith('SQLITE_BUSY') ? 1000 : 60_000;
       if (wait === 60_000)
         console.error('Confirmed address check failed. Next try in a minute.', (error as Error).message);

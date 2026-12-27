@@ -59,12 +59,12 @@ function rollback(db, apply) {
     UPDATE dna_sources SET content_type=NULL,proof_text=NULL
       WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND id=NEW.id
         AND (content_type IS NOT NULL OR proof_text IS NOT NULL);
-    UPDATE lead_website_emails SET publication_pending=1,not_seen_at=coalesce(last_seen_at,found_at)
+    UPDATE lead_website_emails SET publication_pending=1,not_seen_at='',last_seen_at=NULL
       WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND not_seen_at IS NULL
         AND replace(source_url,'://www.', '://')=replace(NEW.url,'://www.', '://');
   END;`;
   const unverified = `BEGIN
-    UPDATE lead_website_emails SET publication_pending=1,not_seen_at=coalesce(last_seen_at,found_at)
+    UPDATE lead_website_emails SET publication_pending=1,not_seen_at='',last_seen_at=NULL
       WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND id=NEW.id;
   END;`;
   db.exec(`

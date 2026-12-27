@@ -146,6 +146,21 @@ test('every published address is saved once, whatever way the page writes it, an
   );
 });
 
+test('withdrawals free capacity and a restoration still needs a free slot', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  const fullPage = Array.from({ length: 200 }, (_, n) => `<p>desk${n}@${host}</p>`).join('');
+  assert.equal(f.save(id, fullPage), 200);
+  f.save(id, 'Contact us by phone');
+  assert.deepEqual(f.list(id), []);
+  assert.equal(f.save(id, 'new@' + host, 'https://' + host + '/team'), 1);
+  f.save(id, fullPage);
+  assert.equal(f.list(id).length, 200);
+  assert.ok(f.list(id).includes('new@' + host));
+  assert.equal(f.db.prepare('SELECT count(*) FROM lead_website_emails WHERE project_id=1 AND lead_id=?')
+    .pluck().get(id), 201);
+});
+
 test('rediscovery on a new site refreshes proof even at the address limit', async (t) => {
   const f = await fixture(t);
   const id = f.add();

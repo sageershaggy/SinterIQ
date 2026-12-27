@@ -1,5 +1,7 @@
 import { addressBatch } from '../server/confirmed-address';
 import { gzipSync } from 'node:zlib';
+import { setTimeout as delay } from 'node:timers/promises';
+import { DNA_MAX_HTML_BYTES } from '../shared/dna';
 import { outreachAddresses } from '../server/outreach-address';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,6 +68,134 @@ async function fixture(t: import('node:test').TestContext) {
   return { ...fx, p, id, lead, input, read, path, save };
 }
 
+test('upgrade checks the actual publication URL and never swaps two explicit queries', async (t) => {
+  const { db, p, id, lead } = await fixture(t);
+  const at = new Date().toISOString();
+  const earlier = new Date(Date.now() - 60000).toISOString();
+  const saved = 'https://www.workshop-tools.de/contact/?id=2';
+  const other = 'other@workshop-tools.de';
+  const hidden = 'hidden@workshop-tools.de';
+  saveWebsiteEmails(db, p, id, [
+    { url: url + 'contact', html: email + ' ' + hidden },
+    { url: url + 'contact?id=1', html: other },
+  ], at);
+  const add = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz)
+    VALUES(?,?,'website',?,'Contact','hash',?,?)`);
+  add.run(p, id, saved, earlier, gzipSync(`<a href="mailto:${email}">Email</a> ${other} <div style="scale:0">${hidden}</div>`));
+  add.run(p, id, url + 'contact?id=1', at, gzipSync('Call us instead'));
+  add.run(p, id, 'https://elsewhere.de/contact', at, gzipSync(hidden));
+  db.exec("DELETE FROM meta WHERE key GLOB 'website_publication_*'");
+  installCompanyChecks(db);
+  const batch = addressBatch(db);
+  while (batch.immediate()) { /* drain */ }
+  assert.deepEqual(currentWebsiteEmails(db, lead), [{ email, source_url: saved }]);
+  assert.equal(db.prepare(`SELECT last_seen_at FROM lead_website_emails
+    WHERE project_id=? AND lead_id=? AND email=?`).pluck().get(p, id, email), earlier);
+  assert.ok(provenAddress(db, lead, email));
+  assert.equal(provenAddress(db, lead, hidden), false);
+});
+
+test('the queue resumes a long URL search and ignores older copies of the same query', async (t) => {
+  const { db, p, id, lead, save } = await fixture(t);
+  const at = new Date().toISOString();
+  const earlier = new Date(Date.now() - 60000).toISOString();
+  const removed = 'removed@workshop-tools.de';
+  save(email + ' ' + removed);
+  const add = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz)
+    VALUES(?,?,'website',?,'Contact','hash',?,?)`);
+  add.run(p, id, url + '?a', earlier, gzipSync(removed));
+  for (let i = 0; i < 40; i++) add.run(p, id, url + 'other' + i, at, gzipSync(removed));
+  add.run(p, id, url + '?a', at, gzipSync('Call us instead'));
+  add.run(p, id, url + '?b', earlier, gzipSync(email));
+  db.exec("DELETE FROM meta WHERE key='website_publication_v3'");
+  installCompanyChecks(db);
+  const batch = addressBatch(db);
+  const first = batch.next();
+  assert.ok(typeof first !== 'boolean' && !first.page);
+  first.finish(new Set());
+  for (let i = 0; i < 10 && batch.immediate(); i++) { /* drain */ }
+  assert.equal(db.prepare('SELECT 1 FROM confirmed_address_queue WHERE project_id=? AND lead_id=?')
+    .get(p, id), undefined);
+  assert.deepEqual(currentWebsiteEmails(db, lead), [{ email, source_url: url + '?b' }]);
+});
+
+test('migration quarantine never dates a withdrawal, but a real later absence blocks stale proof', async (t) => {
+  const { db, p, id, lead, save } = await fixture(t);
+  const older = new Date(Date.now() - 60000).toISOString();
+  const later = new Date(Date.now() - 30000).toISOString();
+  save(email);
+  db.exec("DELETE FROM meta WHERE key GLOB 'website_publication_*'");
+  installCompanyChecks(db);
+  assert.equal(provenAddress(db, lead, email), false);
+  save(email, older);
+  assert.ok(provenAddress(db, lead, email));
+  save('Call us instead', later);
+  db.exec("DELETE FROM meta WHERE key='website_publication_v3'");
+  installCompanyChecks(db);
+  save(email, older);
+  assert.equal(provenAddress(db, lead, email), false);
+  save(email);
+  assert.ok(provenAddress(db, lead, email));
+});
+
+test('one queue tick cannot parse all the pages of a large company', async (t) => {
+  const { db, p, id, lead } = await fixture(t);
+  const at = new Date().toISOString();
+  const add = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz)
+    VALUES(?,?,'website',?,'Contact','hash',?,?)`);
+  for (let i = 0; i < 4; i++) {
+    const source = url + i;
+    const address = 'team' + i + '@workshop-tools.de';
+    saveWebsiteEmails(db, p, id, [{ url: source, html: address }]);
+    add.run(p, id, source, at, gzipSync('<p>Industrial pumps</p>'.repeat(40000) + address));
+  }
+  db.exec("DELETE FROM meta WHERE key GLOB 'website_publication_*'");
+  installCompanyChecks(db);
+  const batch = addressBatch(db);
+  batch.immediate();
+  const left = db.prepare(`SELECT count(*) FROM lead_website_emails
+    WHERE project_id=? AND lead_id=? AND publication_pending=1`).pluck();
+  assert.ok(Number(left.get(p, id)) >= 3);
+  assert.ok(db.prepare('SELECT 1 FROM confirmed_address_queue WHERE project_id=? AND lead_id=?').get(p, id));
+  for (let i = 0; i < 12 && batch.immediate(); i++) { /* drain */ }
+  assert.equal(left.get(p, id), 0);
+  assert.equal(currentWebsiteEmails(db, lead).length, 4);
+  assert.ok(db.prepare('SELECT 1 FROM confirmed_address_leads WHERE project_id=? AND lead_id=?').get(p, id));
+});
+
+test('the background worker checks bounded originals and discards results for replaced HTML', async (t) => {
+  const { db, p, id, lead, save } = await fixture(t);
+  const at = new Date().toISOString();
+  const large = 'large@workshop-tools.de';
+  const oversized = 'oversized@workshop-tools.de';
+  save(email);
+  const add = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz)
+    VALUES(?,?,'website',?,'Contact','hash',?,?)`);
+  add.run(p, id, url, at, gzipSync(email));
+  for (const [value, size] of [[large, 200000], [oversized, DNA_MAX_HTML_BYTES]] as const) {
+    const source = url + value.split('@')[0];
+    saveWebsiteEmails(db, p, id, [{ url: source, html: value }]);
+    add.run(p, id, source, at, gzipSync(' '.repeat(size) + value));
+  }
+  db.exec("DELETE FROM meta WHERE key='website_publication_v3'");
+  installCompanyChecks(db);
+  const job = addressBatch(db).next();
+  assert.ok(typeof job !== 'boolean' && job.page?.url === url);
+  assert.equal(db.inTransaction, false);
+  db.prepare('UPDATE dna_sources SET html_gz=? WHERE project_id=? AND lead_id=? AND url=?')
+    .run(gzipSync('<div style="scale:0">' + email + '</div>'), p, id, url);
+  job.finish(new Set([email]));
+  const active = db.prepare(`SELECT email FROM lead_website_emails
+    WHERE project_id=? AND lead_id=? AND not_seen_at IS NULL`).pluck();
+  assert.deepEqual(active.all(p, id), []);
+  assert.deepEqual(currentWebsiteEmails(db, lead), []);
+  const queued = db.prepare('SELECT 1 FROM confirmed_address_queue WHERE project_id=? AND lead_id=?');
+  for (let i = 0; i < 500 && queued.get(p, id); i++) await delay(20);
+  assert.equal(queued.get(p, id), undefined);
+  assert.deepEqual(active.all(p, id), [large]);
+  assert.ok(provenAddress(db, lead, large));
+});
+
 test('upgrade verifies each old address against the original and preserves high-id reader citations', async (t) => {
   const { db, p, id, input, lead, save, read } = await fixture(t);
   const other = 'visible@workshop-tools.de';
@@ -106,7 +236,7 @@ test('upgrade restores addresses published as email links or Cloudflare codes, n
   const hidden = 'secret@workshop-tools.de';
   save(email + ' ' + linked + ' ' + coded + ' ' + hidden);
   const mask = 0x42;
-  const hex = mask.toString(16) + Buffer.from(coded).map(c => c ^ mask).toString('hex');
+  const hex = Buffer.from([mask, ...Buffer.from(coded).map(c => c ^ mask)]).toString('hex');
   const html = `<p>Contact us</p><a href="mailto:${linked}">Email our sales team</a>
     <a href="/cdn-cgi/l/email-protection#${hex}">[email protected]</a>
     <p style="display:none">${hidden}</p><p>${email}</p>`;
@@ -135,6 +265,15 @@ test('a cached classification and a past reader check cannot preserve zero-size 
   assert.equal(read().checked, false);
   assert.equal([...currentOwnPages(db, lead).values()][0].text, '');
   assert.throws(() => recordCompanyCheck(db, reader), /quote/i);
+});
+
+test('a visible company name cannot prove a country hidden by scale on the same page', async (t) => {
+  const { db, p, id, input, save } = await fixture(t);
+  save(email);
+  const html = evidence[0].quote + '<div style="scale:0">' + evidence[1].quote + '</div>';
+  db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz)
+    VALUES(?,?,'website',?,?,'hash',?,?)`).run(p, id, url, page, new Date().toISOString(), gzipSync(html));
+  assert.throws(() => recordCompanyCheck(db, { ...input, method: 'reader' }), /quote/i);
 });
 
 test('a reader cannot clip a denial or a sales destination out of a website sentence', async (t) => {

@@ -26,17 +26,20 @@ const oldestPage = `(SELECT s.fetched_at FROM dna_sources s
 function migrateWebsiteProof(db: DB) {
   db.transaction(() => {
     const first = !db.prepare("SELECT 1 FROM meta WHERE key='website_publication_v1'").get();
-    if (!first && db.prepare("SELECT 1 FROM meta WHERE key='website_publication_v2'").get()) return;
+    if (!first && db.prepare(`SELECT count(*) FROM meta
+      WHERE key IN ('website_publication_v2','website_publication_v3')`).pluck().get() === 2) return;
     // Quarantine before any read. The old confirmed-address queue watches source_url
     // but not not_seen_at. Reuse it to check originals a company at a time.
-    // Defer the last-address trigger until the result is known.
+    // Advance the archive boundary as well as invalidating pre-scale proof. An empty
+    // not_seen_at quarantines the row without inventing a date for a negative read.
     db.exec(`
       INSERT OR IGNORE INTO meta(key,value) SELECT 'website_publication_v1',coalesce(max(id),0) FROM dna_sources;
       INSERT OR REPLACE INTO meta(key,value) SELECT 'website_publication_v2',coalesce(max(id),0) FROM dna_sources;
+      INSERT OR REPLACE INTO meta(key,value) VALUES ('website_publication_v3','queued');
       DROP TRIGGER IF EXISTS company_last_address_missing;
       DROP TRIGGER IF EXISTS company_address_missing;
-      UPDATE lead_website_emails SET publication_pending=1,not_seen_at=coalesce(last_seen_at,found_at),
-        source_url=source_url WHERE not_seen_at IS NULL;
+      UPDATE lead_website_emails SET publication_pending=1,not_seen_at='',last_seen_at=NULL,
+        source_url=source_url WHERE not_seen_at IS NULL OR publication_pending=1;
       UPDATE company_checks SET voided_at=${stamp},void_reason='Check the website evidence again.'
         WHERE result='checked' AND voided_at IS NULL AND (method='reader' OR dna_run_id IS NOT NULL);
     `);

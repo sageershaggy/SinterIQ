@@ -1,7 +1,7 @@
 import { checkEmail, emailDomain, siteDomain } from '../shared/contact-check';
 import { extractContacts } from '../shared/contact-extract';
 import { publishedHtml } from './published-html';
-import { plainHtml, verifyWebsiteSightings } from './website-publication';
+import { maxActiveAddresses, plainHtml, verifyWebsiteSightings } from './website-publication';
 import type { WebsiteEmail } from '../shared/research';
 import type { Lead } from '../shared/types';
 import zlib from 'node:zlib';
@@ -16,8 +16,6 @@ import { acceptedRedirects } from './company-check';
  * Every address a company publishes on its own website. A list of its own: finding one never
  * changes a contact, a company field, a draft or a sequence (see outreachAddresses for its use).
  */
-const most = 200;
-
 export function installWebsiteEmailsSchema(db: DB) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS lead_website_emails (
@@ -88,7 +86,6 @@ export function saveWebsiteEmails(
   const lead = read();
   const site = siteDomain(lead?.website ?? '');
   if (!lead || !site) return 0;
-  verifyWebsiteSightings(db, projectId, leadId);
   const redirect = acceptedRedirects(db, { project_id: projectId, id: leadId });
   const own = (url: string) => siteDomain(url) === site || !!redirect(url);
   // Keep the exact page (including its query) and original fetch date. The general
@@ -131,7 +128,8 @@ export function saveWebsiteEmails(
     VALUES (?,?,?,?,?,?)`,
   );
   const refresh = db.prepare(
-    `UPDATE lead_website_emails SET source_url=?,last_seen_at=?,not_seen_at=NULL,found_at=coalesce(?,found_at) WHERE project_id=? AND lead_id=? AND email=?
+    `UPDATE lead_website_emails SET source_url=?,last_seen_at=?,not_seen_at=NULL,publication_pending=NULL,
+       found_at=coalesce(?,found_at) WHERE project_id=? AND lead_id=? AND email=?
        AND (last_seen_at IS NULL OR last_seen_at<=?) AND (not_seen_at IS NULL OR not_seen_at<=?)`,
   );
   return db
@@ -140,38 +138,41 @@ export function saveWebsiteEmails(
       if (read()?.website !== lead.website) return 0;
       const rows = db
         .prepare(
-          'SELECT email,source_url FROM lead_website_emails WHERE project_id=? AND lead_id=?',
+          'SELECT email,source_url,not_seen_at FROM lead_website_emails WHERE project_id=? AND lead_id=?',
         )
-        .all(projectId, leadId) as { email: string; source_url: string }[];
-      const existing = new Map(rows.map((row) => [row.email, row.source_url]));
-      const absent = db.prepare(`UPDATE lead_website_emails SET not_seen_at=?
+        .all(projectId, leadId) as { email: string; source_url: string; not_seen_at: string | null }[];
+      const existing = new Map(rows.map((row) => [row.email, row]));
+      const active = new Set(rows.filter(row => row.not_seen_at === null).map(row => row.email));
+      const absent = db.prepare(`UPDATE lead_website_emails SET not_seen_at=?,publication_pending=NULL
       WHERE project_id=? AND lead_id=? AND email=? AND (last_seen_at IS NULL OR last_seen_at<=?)
       AND (not_seen_at IS NULL OR not_seen_at<?)`);
       for (const row of rows) {
         if (!row.source_url) continue;
         const when = dates.get(key(row.source_url));
-        if (when && (seen.get(row.email)?.when ?? '') < when)
-          absent.run(when, projectId, leadId, row.email, when, when);
+        if (when && (seen.get(row.email)?.when ?? '') < when &&
+          absent.run(when, projectId, leadId, row.email, when, when).changes)
+          active.delete(row.email);
       }
       let added = 0;
       for (const [email, { source, when }] of seen) {
         if (when < dates.get(source)!) continue;
+        if (!active.has(email) && active.size >= maxActiveAddresses) continue;
         const previous = existing.get(email);
         if (previous !== undefined) {
-          refresh.run(
+          if (refresh.run(
             source,
             when,
-            own(previous) ? null : at,
+            own(previous.source_url) ? null : at,
             projectId,
             leadId,
             email,
             when,
             when,
-          );
-        } else if (existing.size < most) {
-          added += save.run(projectId, leadId, email, source, at, when).changes;
-        } else continue;
-        existing.set(email, source);
+          ).changes) active.add(email);
+        } else if (save.run(projectId, leadId, email, source, at, when).changes) {
+          added++;
+          active.add(email);
+        }
       }
       return added;
     })
