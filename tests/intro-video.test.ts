@@ -523,7 +523,8 @@ test('a company without a saved look gets its logo, colours and own photos befor
   );
   modes.site[site + 'bench.jpg'] = image;
   db.prepare("UPDATE dna_sources SET page_kind='home',html_gz=? WHERE project_id=? AND lead_id=?").run(
-    zlib.gzipSync('<style>a{color:#f6c80e}</style><a href="/"><img src="/logo.svg" alt="Kestrel Pumps logo"></a><img src="/bench.jpg" alt="A pump tested on the bench">'),
+    zlib.gzipSync(`<style>a{color:#f6c80e}</style><a href="/"><img src="/logo.svg" alt="Kestrel Pumps logo"></a>
+      <p>${quote}</p><img src="/bench.jpg" alt="A pump tested on the bench">`),
     p,
     id,
   );
@@ -584,7 +585,7 @@ test('a photo that cannot be shown is dropped, and names in descriptions are hid
   image.set([0xff, 0xda, 0, 12], 21);
   modes.site[site + 'bench.jpg'] = image;
   db.prepare("UPDATE dna_sources SET page_kind='home',html_gz=? WHERE project_id=? AND lead_id=?").run(
-    zlib.gzipSync('<img src="/bench.jpg" alt="Hannah Weber tests a pump">'), p, id,
+    zlib.gzipSync(`<p>${quote}</p><img src="/bench.jpg" alt="Hannah Weber tests a pump">`), p, id,
   );
   modes.checkProblem = true;
   modes.checkText = 'photo1 is too small or cannot be shown. Use another picture.';

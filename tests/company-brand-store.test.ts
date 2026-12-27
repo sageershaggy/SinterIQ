@@ -136,7 +136,7 @@ test('tone goes to the email separately, without contact details, and never as a
   const prepare = w.db.prepare;
   let reads = 0;
   w.db.prepare = function (this: DB, sql: string) {
-    if (/text,fetched_at,accepted_for_host FROM dna_sources/.test(sql)) reads++;
+    if (/\bFROM\s+dna_sources\b/i.test(sql) && /\bkind\s*=\s*'website'/i.test(sql)) reads++;
     return prepare.call(this, sql);
   } as typeof prepare;
   leadEmailEvidence(w.db, project, w.lead());

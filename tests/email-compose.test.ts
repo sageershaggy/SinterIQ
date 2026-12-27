@@ -1705,6 +1705,8 @@ test('after a bounce the draft offers the other usable addresses, best source fi
     await f.mailbox();
     const lead = await f.lead('gone@pumps.example');
     const url = `${f.base}/leads/${lead.id}/email/draft`;
+    const contacts = async () =>
+      (await f.req('get', `${f.base}/leads/${lead.id}/contacts`)).body as LeadContact[];
     const add = (name: string, role: string, email: string, kind: string) =>
       Number(
         f.db
@@ -1714,7 +1716,7 @@ test('after a bounce the draft offers the other usable addresses, best source fi
           )
           .run(f.project.id, lead.id, name, name.toLowerCase(), role, email, kind).lastInsertRowid,
       );
-    add('Listed Owner', 'Owner', 'owner@pumps.example', 'import');
+    const owner = add('Listed Owner', 'Owner', 'owner@pumps.example', 'import');
     const buyer = add('Web Buyer', 'Buyer', 'buyer@pumps.example', 'website');
     add('Typed Director', 'Director', 'director@pumps.example', 'manual');
     siteAddress(f, lead.id, 'buyer@pumps.example');
@@ -1722,14 +1724,19 @@ test('after a bounce the draft offers the other usable addresses, best source fi
     add('Opted Out', 'Owner', 'out@pumps.example', 'website');
     add('Closed Domain', 'Owner', 'owner@closed.example', 'website');
     add('Same Mailbox', 'Buyer', 'GONE@pumps.example', 'website');
+    // These two must be excluded by suppression and DNS even with current proof.
+    siteAddress(f, lead.id, 'out@pumps.example');
+    siteAddress(f, lead.id, 'owner@closed.example');
     f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
     confirmAddress(f.db, f.project.id, lead.id, 'info@pumps.example');
-    checkedCompany(f.db, f.project.id, lead.id, [
-      'gone@pumps.example',
+    const alternatives = [
       'director@pumps.example',
       'info@pumps.example',
       'buyer@pumps.example',
-    ]);
+      'out@pumps.example',
+      'owner@closed.example',
+    ];
+    checkedCompany(f.db, f.project.id, lead.id, ['gone@pumps.example', ...alternatives]);
     f.db
       .prepare(
         "INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES ('out@pumps.example','Asked to stop','2026-12-01','person')",
@@ -1758,7 +1765,6 @@ test('after a bounce the draft offers the other usable addresses, best source fi
         'director@pumps.example',
         'info@pumps.example',
         'buyer@pumps.example',
-        'owner@pumps.example',
       ],
     );
     assert.deepEqual(offer.next_addresses[2], {
@@ -1767,7 +1773,10 @@ test('after a bounce the draft offers the other usable addresses, best source fi
       name: 'Web Buyer',
       source_label: 'Found on the company’s website',
     });
-    assert.match(offer.next_addresses[3].source_label, /unconfirmed/);
+    assert.deepEqual((await contacts()).find((person) => person.id === owner)?.outreach, {
+      default: false,
+      note: 'From an imported list, unconfirmed',
+    });
     // It only suggests.
     assert.equal(f.messages.length, 0);
     assert.equal(enrollments.get(), 0);
@@ -1775,19 +1784,35 @@ test('after a bounce the draft offers the other usable addresses, best source fi
     assert.equal(offer.to, 'director@pumps.example');
     assert.match(offer.to_note, /gone@pumps\.example bounced/);
 
-    // A second bounce leaves the list, and an empty list is said to be empty.
-    for (const item of offer.next_addresses) bounce(item.email);
+    // Once checked, the owner becomes the highest-ranked replacement.
+    siteAddress(f, lead.id, 'owner@pumps.example');
+    checkedCompany(f.db, f.project.id, lead.id, [...alternatives, 'owner@pumps.example']);
+    const renewed = (await f.req('get', url)).body;
+    assert.equal(renewed.to, 'owner@pumps.example');
+    assert.deepEqual(renewed.next_addresses, [
+      { ...offer.next_addresses[2], email: 'owner@pumps.example', contact_id: owner, name: 'Listed Owner' },
+      ...offer.next_addresses,
+    ]);
+    for (const item of renewed.next_addresses) bounce(item.email);
     const none = (await f.req('get', url)).body;
     assert.equal(none.bounces.length, 5);
     assert.deepEqual(none.next_addresses, []);
 
-    // A person can still choose an unchecked suggestion. IMT must leave To empty.
+    // A person can still pick an unchecked contact manually. IMT must leave To empty.
     const typed = add('New Buyer', 'Buyer', 'new@pumps.example', 'manual');
-    add('New Owner', 'Owner', 'saved@pumps.example', 'extension');
+    const captured = add('New Owner', 'Owner', 'saved@pumps.example', 'extension');
     const unchecked = (await f.req('get', url)).body;
     assert.equal(unchecked.to, '');
-    assert.equal(unchecked.next_addresses.length, 2);
-    for (const item of unchecked.next_addresses) assert.match(item.source_label, /unconfirmed/);
+    assert.deepEqual(unchecked.next_addresses, []);
+    const people = await contacts();
+    assert.deepEqual(people.find((person) => person.id === typed)?.outreach, {
+      default: false,
+      note: 'Typed by a person, unconfirmed',
+    });
+    assert.deepEqual(people.find((person) => person.id === captured)?.outreach, {
+      default: false,
+      note: 'Saved with the Chrome extension, unconfirmed',
+    });
     const saved = await f.req('put', url, {
       revision: 0,
       to: 'new@pumps.example',
