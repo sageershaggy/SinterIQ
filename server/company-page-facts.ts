@@ -1,6 +1,6 @@
 import type { DB } from './database';
-import { websiteKey } from './database';
-import { quoteMatchesSource } from './dna';
+import type { Lead } from '../shared/types';
+import { currentOwnPages, quoteMatchesSource } from './dna-proof';
 
 const perPage = 3;
 const most = 12;
@@ -49,20 +49,15 @@ function ownSentences(texts: string[]) {
  */
 export function pageFacts(
   db: DB,
-  lead: { id: number; project_id: number; website: string | null },
+  lead: Pick<Lead, 'id' | 'project_id' | 'website'>,
   screen: (text: string) => string,
   known: string[],
+  current = currentOwnPages(db, lead),
 ) {
-  const key = lead.website ? websiteKey(lead.website) : '';
-  if (!key) return [];
-  const pages = (
-    db
-      .prepare(
-        `SELECT text,url FROM dna_sources WHERE project_id=? AND lead_id=? AND kind='website' AND superseded_at IS NULL
-          ORDER BY id LIMIT 20`,
-      )
-      .all(lead.project_id, lead.id) as { text: string; url: string }[]
-  ).filter((page) => /^https?:\/\//i.test(page.url) && websiteKey(page.url) === key);
+  const pages = [...current.values()]
+    .filter((page) => /^https?:\/\//i.test(page.url))
+    .sort((a, b) => a.id - b.id)
+    .slice(0, 20);
   const own = ownSentences(pages.map((page) => page.text.slice(0, 60_000)));
   const seen = known.map((quote) => quote.toLowerCase());
   const facts: { id: string; quote: string; url: string }[] = [];

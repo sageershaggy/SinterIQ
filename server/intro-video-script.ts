@@ -13,7 +13,7 @@ import { spokenRange, videoLength, videoLimits as limits } from '../shared/intro
 import { contactNames, namesPerson } from './person-record';
 import { answersForEmail, getLatestDnaRun } from './dna';
 import { reportsCapture } from './capture-rule';
-import { quoteFinder } from './dna-proof';
+import { currentOwnPages, quoteFinder } from './dna-proof';
 import { safeWebsiteUrl } from './enrich';
 import { providerPrivacy, providerScreen } from './email-projection';
 import { videoSender } from './intro-video-sender';
@@ -81,18 +81,19 @@ export function scriptInput(
   const tone: { quote: string; url: string }[] = [];
   const facts: { id: string; quote: string; url: string }[] = [];
   const answers = getLatestDnaRun(db, project.id, lead.id)?.answers ?? [];
-  const find = quoteFinder(db, lead);
+  const pages = currentOwnPages(db, lead);
+  const find = quoteFinder(db, lead, pages);
   for (const e of answers.find((a) => a.question_key === 'tone' && a.found)?.evidence ?? []) {
     const page = find(e.quote, e.source_id);
     const line = page && spoken(e, page);
     if (line) tone.push(line);
   }
-  for (const answer of answersForEmail(db, lead)) {
+  for (const answer of answersForEmail(db, lead, find)) {
     const line = answer.evidence.map((e) => spoken(e, e.page)).find(Boolean);
     if (line) facts.push({ id: 'F' + (facts.length + 1), ...line });
   }
   if (!facts.length) throw new HttpError(409, 'Run Company DNA first');
-  facts.push(...pageFacts(db, lead, screen, facts.map((f) => f.quote)));
+  facts.push(...pageFacts(db, lead, screen, facts.map((f) => f.quote), pages));
   const displayName =
     screen(lead.name) === lead.name && !namesPerson(lead, contactNames(db, lead)) ? lead.name : '';
   const name =

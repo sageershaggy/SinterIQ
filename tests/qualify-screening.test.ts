@@ -29,6 +29,54 @@ test('scoring never sends an address or a phone number, and leaves the stored ev
   assert.equal(evidence[0].content, content);
 });
 
+test('nothing the model reads holds a contact detail, while counts and names stay readable', async () => {
+  const lines = [
+    'Our direct line 4155550123 is open.',
+    'In Dubai it is 045550188, or 00971 4 555 0188.',
+    'Call us on 2125550147 today.',
+    'WhatsApp: 501234567. Telefon 0891234567.',
+    'We made 4155559 pumps and 12500000 seals.',
+    'Pump model 9876543210 fits part 20047781.',
+    'Mobile 2019-2024 range. Call centres answered 1250000 calls. Call before 2027-01-15.',
+    'Head of purchasing: Mara Lindt.',
+  ];
+  const page: Evidence = {
+    id: 'E1', kind: 'website', title: 'Ask sam@firm.example', url: 'https://firm.example/', content: lines.join('\n'), captured_at: '2026-12-27T00:00:00Z',
+  };
+  let sent = '';
+  const quote = 'Call us on [redacted] today.';
+  const result = await qualify(
+    {} as never,
+    { project: { name: 'Pumps' }, rubric: { criteria: ['Makes pumps'], exclusions: ['Sells by phone'] } } as never,
+    {
+      id: 1, project_id: 1, name: 'Firm 1 (sam@firm.example)', website: 'https://firm.example/', city: 'Tel 2125550147',
+      country: '', industry: '', employee_count: '1250000',
+    } as Lead,
+    [page],
+    async (_config, _system, input) => {
+      sent += JSON.stringify(input);
+      return {
+        decision: 'QUALIFIED', score: 100, confidence: 90, summary: 'Makes pumps.', blocker: '',
+        opportunity: { summary: '', source_ids: [] },
+        criteria: [{ criterion: 'C1', outcome: 'MATCH', evidence: 'Makes pumps.', source_ids: ['E1'] }],
+        exclusions: [{ criterion: 'X1', outcome: 'MATCH', evidence: 'It sells by phone.', source_ids: ['E1'], trigger_quote: quote }],
+        service_fit: [], conflicts: [], gaps: [], next_steps: [],
+        outreach: { contact_name: 'Mara Lindt', contact_role: 'Head of purchasing', contact_source_ids: ['E1'], why_qualified: '', call_script: '' },
+      };
+    },
+    {
+      contacts: { phones: ['+1 415 555 0123', '+971 4 555 0188'] },
+      research: { ran: true, website_found: true, filled: [], checked: ['Wrote to sam@firm.example, phone 2125550147'] },
+    },
+  );
+  assert.doesNotMatch(sent, /sam@|4155550123|45550188|555 0188|2125550147|501234567|0891234567/);
+  for (const kept of [lines[4], lines[5], lines[6], lines[7], '"employee_count":"1250000"'])
+    assert.ok(sent.includes(kept), kept);
+  // The quote is checked against what the model read, so its mark does not undo it.
+  assert.equal(result.exclusions[0].outcome, 'MATCH');
+  assert.equal(page.content, lines.join('\n'));
+});
+
 test('an address hidden off the page is not a published address', () => {
   const read = publishedHtml(
     '<p>desk@pumps.example</p><p style="left:-9999px">trap@pumps.example</p><dialog>shut@pumps.example</dialog><p style="visibility:hidden">fade@pumps.example</p>',

@@ -12,6 +12,7 @@ import { leadEffectiveBrandId } from './brands';
 import { hash, now, websiteKey, type DB, type Secrets } from './database';
 import { publishedRubric } from './discovery';
 import { answersForEmail, companyTone, getLatestDnaRun, quoteMatchesSource } from './dna';
+import { quoteFinder, type FindQuote } from './dna-proof';
 import { captureRule, reportsCapture } from './capture-rule';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
 import { recordGeneration } from './draft-review';
@@ -45,13 +46,13 @@ export interface FirstEmailFact {
  * Quotes from Company DNA that are still on a page of the company's own website, without any contact detail. Only the
  * public quote: the answer above it was written from every source, private notes included.
  */
-export function firstEmailFacts(db: DB, lead: Lead): FirstEmailFact[] {
+export function firstEmailFacts(db: DB, lead: Lead, find?: FindQuote): FirstEmailFact[] {
   const screen = providerScreen(providerPrivacy(db, lead));
   const redact = contactRedactListForLead(db, lead.project_id, lead);
   const clean = (value: string) => screen(scrubContactDetails(value, redact));
   const facts: FirstEmailFact[] = [];
   // An answer that also rests on a team note, a list or a call may repeat what is in it.
-  for (const answer of answersForEmail(db, lead)) {
+  for (const answer of answersForEmail(db, lead, find)) {
     for (const e of answer.evidence) {
       // Nor a quote with one of our marks in it, which the email would repeat.
       if (clean(e.quote) !== e.quote || reportsCapture(e.quote)) continue;
@@ -241,7 +242,8 @@ export function createFirstEmailWriter(options: {
     const { project, lead, user } = ready(job);
     if (!outreachAddresses(db, lead, dead).usable.length) throw new NoDraft(noAddress);
     if (!getLatestDnaRun(db, project.id, lead.id)) return 'wait' as const;
-    const facts = factsForWriter(firstEmailFacts(db, lead));
+    const find = quoteFinder(db, lead);
+    const facts = factsForWriter(firstEmailFacts(db, lead, find));
     if (!facts.length) throw new NoDraft('Company DNA has no fact with an English quote from their own website.');
     const qual = currentQualificationContext(db, lead);
     const categories = publishedRubric(db, project)?.categories ?? [];
@@ -257,7 +259,7 @@ export function createFirstEmailWriter(options: {
     const proof = proofNow();
     const kitOf = (of: Lead) => readBrandVoiceKit(db, leadEffectiveBrandId(db, of));
     const kit = kitOf(lead);
-    const tone = companyTone(db, lead);
+    const tone = companyTone(db, lead, find);
     const input = screenDraftInput(
       {
         company: { name: lead.name, industry: lead.industry, city: lead.city, country: lead.country },

@@ -529,6 +529,42 @@ function unsupportedExclusions(answer: ReturnType<typeof qualificationSchema.par
   });
 }
 
+const digitGap = '[ \\t\\u00a0().\\/-]{0,3}';
+const phoneAfterWord = new RegExp(
+  '(?<![\\p{L}\\p{N}_])((?:tel(?:e(?:f|ph)\\w*)?|phone|call|dial|mob(?:ile)?|cell|whats\\s?app|wa|fax|hotline|هاتف|جوال|واتساب)(?!\\p{L})' +
+    // Only what usually stands between the word and its number, so "call centres answer 1250000 calls" stays.
+    '(?:[^\\p{L}\\p{N}]|(?:us|me|now|today|on|at|or|no|nr|number|direct|office|main|line|is|our|sales|team|support|phone|mobile|tel|whatsapp|call)(?!\\p{L})){0,12}?)' +
+    // Not a date or a range of years.
+    '(?!\\d{4}-\\d\\d-\\d\\d(?!\\d)|\\d\\d?[./-]\\d\\d?[./-]\\d{4}(?!\\d)|(?:19|20)\\d\\d\\s?-\\s?(?:19|20)\\d\\d(?!\\d))' +
+    `(?<!\\d)\\+?\\d(?:${digitGap}\\d){6,14}(?!\\d)`,
+  'giu',
+);
+
+/**
+ * Takes email addresses and phone numbers out of a text for scoring. A bare number goes only when it is one of the
+ * company's own or follows a word such as "call": rules are judged on ordinary counts and product numbers.
+ */
+function scoringScreen({ emails = [], phones = [], literals = [] }: ScoringContacts = {}) {
+  const saved = [...emails, ...literals]
+    .filter((value) => value.length > 5)
+    .map((value) => new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'));
+  // The last seven digits, because a page may leave out the country code or write it another way.
+  for (const phone of phones.flatMap((value) => value.split(/[^\d\s().+-]+/))) {
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length >= 7)
+      saved.push(new RegExp(`(?<!\\d)\\+?(?:\\d${digitGap}){0,8}${digits.slice(-7).split('').join(digitGap)}(?!\\d)`, 'g'));
+  }
+  return (text: string) =>
+    scrubPublicContacts(
+      saved.reduce((out, value) => out.replace(value, '[redacted]'), text).replace(phoneAfterWord, '$1[redacted]'),
+    );
+}
+interface ScoringContacts {
+  emails?: string[];
+  phones?: string[];
+  literals?: string[];
+}
+
 export async function qualify(
   config: GenerationConfig,
   snapshot: TrainingSnapshot,
@@ -546,13 +582,13 @@ export async function qualify(
     searched?: string;
     /** Research was still going when its time ran out, so the evidence here may be short of it. */
     researchRanOut?: boolean;
+    /** The company's saved contact details, which are never sent. */
+    contacts?: ScoringContacts;
   } = {},
 ): Promise<Qualification> {
-  // No rule needs an address or a number. Quotes are checked against the text the model was given.
-  const evidence = collected.map((item) => ({ ...item, content: scrubPublicContacts(item.content) }));
-  const hasSiteHealth = evidence.some((item) => item.kind === 'site_health');
+  const hasSiteHealth = collected.some((item) => item.kind === 'site_health');
   const system = qualifySystem(snapshot.project.name, hasSiteHealth);
-  const input = {
+  const unscreened = {
     approved_training: snapshot,
     rule_checklist: ruleChecklist(snapshot.rubric.criteria, snapshot.rubric.exclusions),
     lead: {
@@ -569,9 +605,15 @@ export async function qualify(
     // The citable ids, listed before the evidence itself. Inside it each id sits ahead of up to
     // 15,000 characters of page text, and the training sources (numbered, titled, some of kind
     // website) read like evidence too: without a list, answers cited sources never supplied.
-    evidence_index: evidence.map(({ id, kind, title, url }) => ({ id, kind, title, url })),
-    evidence,
+    evidence_index: collected.map(({ id, kind, title, url }) => ({ id, kind, title, url })),
+    evidence: collected,
   };
+  // No rule needs an address or a phone number. Quotes are checked against the text the model was given.
+  const screen = scoringScreen(context.contacts);
+  const input: typeof unscreened = JSON.parse(
+    JSON.stringify(unscreened, (_key, value) => (typeof value === 'string' ? screen(value) : value)),
+  );
+  const { evidence } = input;
   // Format failures, missing rules and invented citations share one repair budget.
   // Retry only the evaluation, using the original research and the same metered caller.
   async function evaluate(prompt: string, payload: unknown, retried = false) {
@@ -682,7 +724,7 @@ export async function qualify(
     !!context.unreadable?.length &&
     !evidence.some((item) => item.kind === 'website');
   return validateQualification(result, snapshot, evidence, {
-    name: lead.name,
+    name: input.lead.name,
     record: {
       city: lead.city,
       country: lead.country,

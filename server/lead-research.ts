@@ -9,6 +9,7 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
 import { isPrivateContactField, seesHiddenContacts, stageOpen } from './contact-privacy';
+import { withoutContacts } from './company-activity';
 import { currentStage } from './stages';
 import { provesCompanyLocation, sameCountry } from './country-proof.mjs';
 import { researchMissing, researchableFields, safeWebsiteUrl, weakLocationProof, type ResearchTraining } from './enrich';
@@ -891,7 +892,8 @@ export function createLeadResearch(deps: {
         // Who set each company detail, and the imported value research replaced.
         history: leadFieldHistory(db, project.id, lead.id),
       };
-      res.json(profile);
+      const { citations: cited, runs: passes, history } = profile;
+      res.json(locked ? { ...profile, ...withoutContacts(db, lead, { citations: cited, runs: passes, history }) } : profile);
     });
     /**
      * The people on a lead, each with a stable id. This is what campaign enrolment reads to
