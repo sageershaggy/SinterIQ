@@ -20,6 +20,48 @@ export const isHiddenPart = (name: string, attributes: Record<string, string>) =
   (name === 'dialog' && attributes.open === undefined) ||
   offPage.test(attributes.style ?? '');
 
+// Unlike a reading, proof cannot assume that a script will reveal the text.
+const zero = /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z]+|%)?$/i;
+function transparent(value: string) {
+  if (/^(?:transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(value)) return true;
+  const args = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(([^()]*)\)$/.exec(value)?.[1];
+  if (!args) return false;
+  const alpha = args.includes('/') ? args.split('/')[1] : args.split(',')[3];
+  return !!alpha && zero.test(alpha.trim());
+}
+function hidesText(style: string) {
+  let collapsed = false;
+  let clipped = false;
+  for (const declaration of style.split(';')) {
+    const colon = declaration.indexOf(':');
+    if (colon < 0) continue;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const value = declaration.slice(colon + 1).replace(/!\s*important\s*$/i, '').trim().toLowerCase();
+    if (property === 'visibility' && /^(hidden|collapse)$/.test(value)) return true;
+    if (property === 'content-visibility' && value === 'hidden') return true;
+    if ((property === 'opacity' || property === 'font-size') && zero.test(value)) return true;
+    if (property === 'font' && value.split('/')[0].split(/\s+/).some(v => zero.test(v))) return true;
+    if (/^(?:max-)?(?:height|width)$/.test(property) && zero.test(value)) collapsed = true;
+    if (/^overflow(?:-[xy])?$/.test(property) && /^(hidden|clip)$/.test(value)) clipped = true;
+    if (property === 'clip-path' && /^inset\(\s*(?:50|100)%\s*\)$/.test(value)) return true;
+    if (property === 'clip' && /^rect\((?:[\s,]*0(?:px)?){4}\s*\)$/.test(value)) return true;
+    if ((property === 'color' || property === '-webkit-text-fill-color') && transparent(value))
+      return true;
+    if (property === 'filter' || property === 'transform') {
+      for (const match of value.matchAll(/(?:opacity|scale[xy]?)\(([^()]*)\)/g))
+        if (match[1].split(/[,\s]+/).some(v => zero.test(v))) return true;
+    }
+  }
+  return collapsed && clipped;
+}
+
+export function hiddenFromProof(name: string, attrs: Record<string, string>) {
+  if ('hidden' in attrs || /^(title|textarea|xmp)$/.test(name)) return true;
+  if (!attrs.style) return isHiddenPart(name, attrs);
+  const style = attrs.style.replace(/\/\*[\s\S]*?(?:\*\/|$)/g, '');
+  return isHiddenPart(name, { ...attrs, style }) || hidesText(style);
+}
+
 function collect(html: string, keepHidden: boolean, proof = false) {
   let text = '';
   let skipped = 0;
@@ -27,9 +69,8 @@ function collect(html: string, keepHidden: boolean, proof = false) {
   const parser = new Parser(
     {
       onopentag(name, attributes) {
-        const skip = keepHidden ? silent.has(name) : isHiddenPart(name, attributes) ||
-          (proof && ('hidden' in attributes ||
-            /(?:^|;)\s*(?:visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0*)?)\s*(?:!\s*important\s*)?(?=;|$)/i.test(attributes.style ?? '')));
+        const skip = keepHidden ? silent.has(name) :
+          proof ? hiddenFromProof(name, attributes) : isHiddenPart(name, attributes);
         stack.push(skip);
         if (skip) skipped++;
         if (!joins.has(name)) text += ' ';

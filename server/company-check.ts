@@ -1,6 +1,7 @@
 import { normalizedName } from './company-check-schema';
 import { now, type DB } from './database';
 import { HttpError } from './validation';
+import { verifyWebsiteSightings } from './website-publication';
 
 export type Company = { project_id: number; id: number };
 
@@ -102,6 +103,7 @@ export type Evidence = {
 };
 
 export function currentCheck(db: DB, lead: Company) {
+  verifyWebsiteSightings(db, lead.project_id, lead.id);
   const row = db
     .prepare(
       `SELECT ${reasonSql} reason,${latestDna} dna_run_id,c.checked_at,c.method,
@@ -137,6 +139,7 @@ export function requireCompanyCheck(db: DB, project_id: number, id: number) {
 
 /** A check may still stand after one of several addresses has expired. */
 export function checkedRecipients(db: DB, lead: Company) {
+  verifyWebsiteSightings(db, lead.project_id, lead.id);
   const rows = db.prepare(`SELECT recipient.value FROM leads l
     JOIN company_checks c ON c.id=(${latest}) AND c.project_id=l.project_id AND c.lead_id=l.id
     JOIN json_each(CASE WHEN (${reasonSql})='' THEN c.recipients_json ELSE '[]' END) recipient
@@ -151,6 +154,7 @@ export function provenAddress(
   email: string,
   stamp = now(),
 ) {
+  verifyWebsiteSightings(db, lead.project_id, lead.id);
   return !!db.prepare(`SELECT 1 FROM leads l WHERE l.project_id=@p AND l.id=@id
     AND ${provenSql('@email', '@stamp')}`).get({ p: lead.project_id, id: lead.id, email, stamp });
 }

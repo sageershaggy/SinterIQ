@@ -1,9 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { visibleText } from '../server/visible-text';
+import { evidenceText, visibleText } from '../server/visible-text';
+import { publishedHtml } from '../server/published-html';
 
 const words = 'Example Workshop repairs pumps for farms and hotels. '.repeat(6).trim();
 const page = (extra: string) => visibleText(`<main><p>${words}</p>${extra}</main>`);
+
+test('quote and address proof share strict inline visibility, including ancestors', () => {
+  for (const style of [
+    'font-size:0', 'FONT-SIZE: 0.00rem !important', 'font-size:0%', 'font:0px Arial',
+    'color:transparent', 'color:#1230', 'color:#11223300', 'color:rgba(0,0,0,0)',
+    'color: rgb(10 20 30 / 0%)', '-webkit-text-fill-color: transparent',
+    'opacity:0', 'opacity: 0.0% !important', 'filter:opacity(0%)', 'transform:scale(0)',
+    'visibility:collapse', 'content-visibility:hidden', 'display:/**/none',
+    'height:0;overflow:hidden', 'clip-path:inset(100%)', 'font: italic 0em sans-serif',
+  ]) {
+    const html = `<div style="${style}"><a href="mailto:secret@site.example">Secret</a></div>
+      <p style="opacity:0.5;font-size:0.9em;color:#123">Public</p>`;
+    assert.equal(evidenceText(html), 'Public', style);
+    assert.doesNotMatch(publishedHtml(html), /secret/i, style);
+    assert.match(publishedHtml(html), /Public/, style);
+  }
+});
 
 test('hidden code never becomes page text', () => {
   for (const extra of [

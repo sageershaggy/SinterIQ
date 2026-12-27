@@ -53,6 +53,20 @@ function rollback(db, apply) {
     WHERE m.key='company_rollback:lead_website_emails:'||NEW.project_id||':'||NEW.lead_id
       AND lower(trim(json_extract(e.value,'$.email')))=lower(trim(NEW.email)))
     BEGIN SELECT RAISE(IGNORE); END;`;
+  // The legacy collector rewrites html_gz even when the flattened words
+  // match. Neither an earlier MIME type nor its proof subset survives that.
+  const unclassify = `WHEN NEW.kind='website' BEGIN
+    UPDATE dna_sources SET content_type=NULL,proof_text=NULL
+      WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND id=NEW.id
+        AND (content_type IS NOT NULL OR proof_text IS NOT NULL);
+    UPDATE lead_website_emails SET publication_pending=1,not_seen_at=coalesce(last_seen_at,found_at)
+      WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND not_seen_at IS NULL
+        AND replace(source_url,'://www.', '://')=replace(NEW.url,'://www.', '://');
+  END;`;
+  const unverified = `BEGIN
+    UPDATE lead_website_emails SET publication_pending=1,not_seen_at=coalesce(last_seen_at,found_at)
+      WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND id=NEW.id;
+  END;`;
   db.exec(`
     DROP TRIGGER IF EXISTS company_page_removed;
     DROP TRIGGER IF EXISTS company_page_changed;
@@ -65,6 +79,12 @@ function rollback(db, apply) {
     DROP TABLE company_checks;
     DROP TABLE address_confirmation_history;
 
+    CREATE TRIGGER rollback_page_written AFTER UPDATE OF kind,url,text,html_gz,fetched_at
+      ON dna_sources ${unclassify}
+    CREATE TRIGGER rollback_page_added AFTER INSERT ON dna_sources ${unclassify}
+    CREATE TRIGGER rollback_address_written AFTER UPDATE OF project_id,lead_id,email,source_url,found_at
+      ON lead_website_emails ${unverified}
+    CREATE TRIGGER rollback_address_added AFTER INSERT ON lead_website_emails ${unverified}
     CREATE TRIGGER rollback_contacts_erased AFTER UPDATE OF contacts_erased_at ON leads
       WHEN NEW.contacts_erased_at IS NOT NULL BEGIN ${remove} END;
     CREATE TRIGGER rollback_company_deleted AFTER DELETE ON leads BEGIN ${remove} END;

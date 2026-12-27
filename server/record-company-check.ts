@@ -124,14 +124,18 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
     }
   }
   let identified = false;
+  let located = false;
   const evidence = input.evidence.map((e) => {
     if (input.method === 'person') {
       const page = ownPage(lead, e.url, redirect);
       if (page) includePage(page.fetched_at);
       if (e.field === 'website') identified = true;
+      if (e.field === 'country') located = true;
       return { ...e, date: page?.fetched_at ?? stamp, source_id: page?.id ?? null };
     }
     const page = verify(e.source_id, e.quote, e.url);
+    if (e.field === 'country' && !located)
+      located = readerShowsCountry(lead.country, e.quote, page.text);
     if (e.field === 'website' && !identified) {
       // Cutting a quote inside a longer name or domain can make it look like a match.
       const names = (name: string) =>
@@ -141,14 +145,7 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
     return { ...e, date: page.fetched_at, source_id: page.id };
   });
   if (!identified) throw new HttpError(409, 'Quote the page that identifies the company.');
-  if (
-    !evidence.some(
-      (e) =>
-        e.field === 'country' &&
-        (input.method === 'person' || readerShowsCountry(lead.country, e.quote)),
-    )
-  )
-    throw new HttpError(409, 'Quote the page that shows the country.');
+  if (!located) throw new HttpError(409, 'Quote the page that shows the country.');
   const addresses = [
     ...new Set(input.recipients.map((email) => assertAddress(email, 'Recipient').toLowerCase())),
   ];

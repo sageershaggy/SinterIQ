@@ -4,11 +4,54 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import Database from 'better-sqlite3';
+import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
+import { currentOwnPages } from '../server/dna-proof';
+import { currentWebsiteEmails } from '../server/website-emails';
 import { createFixture } from './send-gate-fixture';
 import { openDatabase } from '../server/database';
 import { assertExportCoverage } from '../server/workspace-export';
 import { currentCheck, provenAddress } from '../server/company-check';
+
+test('legacy writes during rollback cannot inherit visible HTML or verified plain text', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db, dir, proj: { id: p } } = fx;
+  const lead = await fx.createQualifiedLead('Stored Works');
+  const email = 'desk@workshop-1.example';
+  const words = 'Stored Works manufactures industrial pumps. ' + email;
+  const at = new Date().toISOString();
+  const add = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,content_type,html_gz)
+    VALUES(?,?,'website',?,?,'hash',?,?,?)`);
+  add.run(p, lead.id, lead.website, words, at, 'text/html', gzipSync(words));
+  add.run(p, lead.id, lead.website + '/contact', words, at, 'text/plain', null);
+  db.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at,last_seen_at)
+    VALUES(?,?,?,?,?,?)`).run(p, lead.id, email, lead.website, at, at);
+  assert.ok(provenAddress(db, lead, email));
+  db.close();
+  execFileSync(process.execPath, ['scripts/company-check-rollback.mjs', dir, '--apply']);
+  const old = new Database(join(dir, 'innovista.db'));
+  try {
+    old.prepare(`UPDATE dna_sources SET html_gz=?,fetched_at=? WHERE project_id=? AND lead_id=?`)
+      .run(gzipSync('<div hidden>' + words + '</div>'), at, p, lead.id);
+    old.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+      VALUES(?,?,'website',?,?,'hash',?)`).run(p, lead.id, lead.website + '/team', words, at);
+    old.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
+      VALUES(?,?,?,?,?)`).run(p, lead.id, 'new@workshop-1.example', lead.website + '/team', at);
+  } finally {
+    old.close();
+  }
+  const upgraded = openDatabase(dir).db;
+  try {
+    assert.deepEqual([...currentOwnPages(upgraded, lead).values()].map(row => row.text), ['', '', '']);
+    assert.equal(provenAddress(upgraded, lead, email), false);
+    assert.deepEqual(currentWebsiteEmails(upgraded, lead), []);
+    assert.equal(upgraded.prepare(`SELECT count(*) FROM dna_sources WHERE project_id=? AND lead_id=?
+      AND (proof_text IS NOT NULL OR content_type IS NOT NULL)`).pluck().get(p, lead.id), 0);
+  } finally {
+    upgraded.close();
+  }
+});
 
 test('rollback blocks withdrawn ownership and email updates and restores over legacy conflicts', async (t) => {
   const fx = await createFixture();

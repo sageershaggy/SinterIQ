@@ -1,7 +1,5 @@
 import type { Lead } from '../shared/types';
-import { gunzipSync } from 'node:zlib';
-import { DNA_MAX_HTML_BYTES } from '../shared/dna';
-import { evidenceText } from './visible-text';
+import { archivedEvidence } from './website-publication';
 import { pagesSince } from './crawl';
 import { screenMark } from './capture-rule';
 import { websiteKey, type DB } from './database';
@@ -13,20 +11,16 @@ const currentPageDays = 30;
 
 // People retain the full reading in text. Only the visible portion can be quoted.
 // Older archives predate the split. Parse those per company, never at startup.
-export const proofColumns = `CASE WHEN s.kind='website' AND s.content_type IS NULL AND s.html_gz IS NULL
-    AND s.id <= CAST((SELECT value FROM meta WHERE key='website_publication_v1') AS INTEGER)
-    THEN '' ELSE coalesce(s.proof_text,s.text) END AS text,
-  CASE WHEN s.kind='website' AND s.content_type IS NULL THEN s.html_gz END AS legacy_html`;
+const legacyPage = `s.kind='website' AND s.content_type IS NOT 'text/plain' AND (
+    s.id <= CAST((SELECT value FROM meta WHERE key='website_publication_v2') AS INTEGER)
+    OR (s.content_type IS NULL AND (s.html_gz IS NOT NULL OR
+      s.id <= CAST((SELECT value FROM meta WHERE key='website_publication_v1') AS INTEGER))))`;
+export const proofColumns = `CASE WHEN ${legacyPage} THEN CASE WHEN s.html_gz IS NULL THEN '' ELSE s.text END
+    ELSE coalesce(s.proof_text,s.text) END AS text,
+  CASE WHEN ${legacyPage} THEN s.html_gz END AS legacy_html`;
 export function proofSource<T extends { text: string; legacy_html: Buffer | null }>(row: T) {
   const { legacy_html, ...source } = row;
-  if (legacy_html) {
-    try {
-      const html = gunzipSync(legacy_html, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8');
-      source.text = evidenceText(html).slice(0, row.text.length);
-    } catch {
-      source.text = '';
-    }
-  }
+  if (legacy_html) source.text = archivedEvidence(legacy_html).slice(0, row.text.length);
   return source;
 }
 
