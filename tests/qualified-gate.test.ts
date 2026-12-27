@@ -922,6 +922,43 @@ test('Sales CRM reads the company only within its project', async (t) => {
   }
 });
 
+test('no-person-yet shows the saved contact to Managers, BDAs and View as BDA while keeping the action gate', async (t) => {
+  const f = await createFixture();
+  t.after(f.dispose);
+  const lead = await f.seedLead('NEW');
+  const path = '/projects/' + f.project.id + '/no-person-yet';
+  async function check(caller: Caller) {
+    const { body } = await caller('get', path).expect(200);
+    const row = body.leads.find((item: Lead) => item.id === lead.id);
+    assert.equal(row.contact_email, lead.contact_email);
+    assert.equal(row.contact_phone, lead.contact_phone);
+    assert.equal(row.contact_locked, true);
+  }
+  await check(f.admin);
+  await check(f.bda);
+  await f.admin('post', '/admin/view-as', { account_id: f.bdaId }).expect(200);
+  await check(f.admin);
+});
+
+test('grouped Sales filter labels cannot expose a locked street in an encoded URL', async (t) => {
+  const f = await createFixture();
+  t.after(f.dispose);
+  const { sales } = await salesCaller(f);
+  const lead = await f.seedLead('ASSIGNED');
+  const path = '/projects/' + f.project.id + '/lead-facets';
+  const map = 'https://firm.example/?q=42+Foundry%20Lane';
+  f.db.prepare('UPDATE leads SET address=?,industry=?,channel=?,lane=? WHERE project_id=? AND id=?')
+    .run('42 Foundry Lane', map, map, 'Tools', f.project.id, lead.id);
+  assert.ok((await f.bda('get', path).expect(200)).text.includes(map));
+  const hidden = await sales('get', path).expect(200);
+  assert.doesNotMatch(hidden.text, /Foundry/);
+  assert.match(hidden.text, /Tools/);
+  f.setStageDirect(lead.id, 'QUALIFIED', 'ASSIGNED');
+  const visible = await sales('get', path).expect(200);
+  assert.equal(visible.body.industry[0].value, map);
+  assert.equal(visible.body.channel[0].value, map);
+});
+
 test('locked exports retain individual LinkedIn profiles and screen each other link before joining', async () => {
   const f = await createFixture();
   try {
@@ -935,7 +972,8 @@ test('locked exports retain individual LinkedIn profiles and screen each other l
     const add = f.db.prepare('INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,' +
       "email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by) VALUES(?,?,?,?,'CEO','management'," +
       "'','',?,?,'website','',?,'Manager')");
-    for (const [i, url] of [...personal, business, link, 'https://linkedin.com/in/jane%40private.example',
+    const tracked = 'https://www.linkedin.com/in/carol-smith/';
+    for (const [i, url] of [...personal, tracked + '?utm_source=share', business, link, 'https://linkedin.com/in/jane%40private.example',
       'https://linkedin.com/in/2125550149', personal[0] + '?phone=2125550149'].entries()) {
       add.run(project, lead.id, 'Person ' + i, 'person ' + i, url, link, new Date().toISOString());
     }
@@ -947,6 +985,10 @@ test('locked exports retain individual LinkedIn profiles and screen each other l
     const files = [csv.text, contacts.text, strFromU8(zip['lead_contacts.csv'])];
     assert.deepEqual(files.map((text) => personal.every((url) => text.includes(url))), [true, true, true]);
     assert.ok(csv.text.includes(personal.join('; ')));
+    for (const text of files) {
+      assert.ok(text.includes(tracked));
+      assert.doesNotMatch(text, /utm_source/);
+    }
     for (const text of files) assert.doesNotMatch(text, /private-firm|212\+|2125550149|private\.example/);
   } finally {
     f.dispose();
@@ -965,6 +1007,7 @@ test('Sales routes and exports keep locked company details out of every returned
     const secret = `Ask ${email} or call ${phone} via ${link}`;
     const lead = await f.seedLead('NEW', { email, phone });
     const address = '908 Locked Lane';
+    const map = 'https://firm.example/?address=908+Locked+Lane';
     const linkedin = 'https://www.linkedin.com/company/locked-inc';
     const leadPath = '/leads/' + lead.id;
     const at = new Date().toISOString();
@@ -973,7 +1016,7 @@ test('Sales routes and exports keep locked company details out of every returned
       .run(address, linkedin, address + ' ' + linkedin, project, lead.id);
     db.prepare("INSERT INTO assistant_members(project_id,account_id,added_by,added_at) VALUES(?,?,'Manager',?)").run(project, salesId, at);
     db.prepare(`UPDATE leads SET notes=?,legacy_json=?,list_data=?,industry=?,sales_next_step=?
-      WHERE project_id=? AND id=?`).run(secret, JSON.stringify({ raw: email }),
+      WHERE project_id=? AND id=?`).run(secret + ' ' + map, JSON.stringify({ raw: email }),
         JSON.stringify({ Desk: secret, [email]: 'header' }), secret, secret, project, lead.id);
     db.prepare(`INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,
       email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
@@ -984,6 +1027,10 @@ test('Sales routes and exports keep locked company details out of every returned
       "email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by) " +
       "VALUES(?,?,'Max','max','CEO','management','','',?,?,'website','',?,'Manager')")
       .run(project, lead.id, link, link, at);
+    db.prepare("INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category," +
+      "email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by) " +
+      "VALUES(?,?,'Jo','jo','CEO','management','','',?,?,'website','',?,'Manager')")
+      .run(project, lead.id, map, map, at);
     db.prepare("INSERT INTO lead_intake(project_id,lead_id,how,detail,created_at) VALUES(?,?,'PHONE',?,?)")
       .run(project, lead.id, secret, at);
     db.prepare(`INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,
@@ -1006,7 +1053,7 @@ test('Sales routes and exports keep locked company details out of every returned
       .run(project, at).lastInsertRowid;
     db.prepare(`INSERT INTO notifications(account_id,project_id,lead_id,kind,title,created_at)
       VALUES(?,?,?,'call',?,?)`).run(salesId, project, lead.id, secret, at);
-    const hidden = /private(?:@|%40)locked|2125550149|212(?:\+|%2b)555|212\+-\+555|legacy_json|908 locked lane|locked-inc/i;
+    const hidden = /private(?:@|%40)locked|2125550149|212(?:\+|%2b)555|212\+-\+555|legacy_json|908 locked lane|908\+locked\+lane|locked-inc/i;
     const failures: string[] = [];
     function check(route: string, res: request.Response, status = 200) {
       if (res.status !== status) failures.push(route + ' ' + res.status + ' ' + res.text?.slice(0, 100));
@@ -1059,12 +1106,14 @@ test('Sales routes and exports keep locked company details out of every returned
     }
     assert.deepEqual(failures, []);
     for (const caller of [f.admin, f.bda]) {
+      assert.ok((await caller('get', root + leadPath + '/contacts')).text.includes(map));
       for (const route of ['/leads', leadPath + '/contacts', leadPath + '/research-profile'])
         assert.ok((await caller('get', root + route)).text.includes(email));
     }
     assert.equal((await f.admin('post', '/admin/view-as', { account_id: salesId })).status, 200);
     assert.doesNotMatch((await f.admin('get', root + '/leads')).text, hidden);
     f.setStageDirect(lead.id, 'QUALIFIED');
+    assert.ok((await sales('get', root + leadPath + '/contacts')).text.includes(map));
     for (const route of ['/leads', leadPath, leadPath + '/contacts', leadPath + '/research-profile', leadPath + '/intake']) {
       const seen = await sales('get', root + route);
       assert.ok(seen.text.includes(email), route);

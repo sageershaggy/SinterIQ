@@ -532,9 +532,10 @@ function unsupportedExclusions(answer: ReturnType<typeof qualificationSchema.par
 }
 
 const phoneAfterWord = new RegExp(
-  '(?<![\\p{L}\\p{N}_])((?:tel(?:e(?:f|ph)\\w*)?|phone|call|dial|mob(?:ile)?|cell|whats\\s?app|wa|fax|hotline|switchboard|reception|landline|direct line|contact|office|calling|هاتف|جوال|واتساب)(?!\\p{L})' +
+  '(?<![\\p{L}\\p{N}_])(?:tel(?:s|e(?:f|ph)\\w*)?|(?:phone|mob(?:ile)?|cell(?:phone)?|hotline|landline|direct line)s?|' +
+    'toll[\\s\\p{Pd}]*free|call|dial|whats\\s?app|wa|fax(?:es)?|switchboard|reception|contact|office|calling|هاتف|جوال|واتساب)(?!\\p{L})' +
     // Only what usually stands between the word and its number, so "call centres answer 1250000 calls" stays.
-    '(?:[^\\p{L}\\p{N}]|(?:us|me|now|today|on|at|or|no|nr|numbers?|direct|office|main|line|is|our|sales|team|support|phone|mobile|tel|whatsapp|call)(?!\\p{L})){0,12}?)$',
+    '(?:[^\\p{L}\\p{N}]|(?:us|me|now|today|on|at|or|nos?|nrs?|numbers?|direct|office|main|lines?|is|are|our|sales|team|support|phones?|mobile|tel|whatsapp|call)(?!\\p{L})){0,12}?$',
   'iu',
 );
 

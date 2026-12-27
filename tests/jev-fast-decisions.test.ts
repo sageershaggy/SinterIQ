@@ -41,7 +41,7 @@ function fixture(answer: (call: Call) => Record<string, unknown> = () => ({})) {
     fetchWebsite: async (url) => ({
       url,
       content: 'We design and manufacture industrial pumps with our own engineers.' +
-        (url.includes('rotor.example') ? ' Call 2125550149 or email desk@rotor.example.' : ''),
+        (url.includes('rotor.example') ? ' Call 2125550149 or email desk@rotor.example. Map https://rotor.example/?address=75+Rotor+Way' : ''),
       truncated: false,
       links: [],
     }),
@@ -245,6 +245,8 @@ test('the final Jev state screens the website, citations and list keys and value
     assert.match(state, /Factory/);
     assert.match(state, /manufacture industrial pumps/);
     assert.doesNotMatch(state, /@|%40|2125550149|75 Rotor Way|uniquecl/);
+    assert.match(state, /Map https:\/\/rotor\.example\/\?address=\[redacted\]/);
+    assert.doesNotMatch(state, /75\+Rotor/i);
   } finally {
     f.dispose();
   }

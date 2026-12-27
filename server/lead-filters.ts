@@ -9,6 +9,7 @@ import { latestCallSql } from './calls';
 import { stageSql } from './stage-sql';
 import { lockedStages, normalizeStageParam, stages, type Stage } from '../shared/stages';
 import { seesHiddenContacts } from './contact-privacy';
+import { companyContactScreen } from './email-projection';
 import {
   quickFilters,
   AI_QUALIFIED,
@@ -663,16 +664,23 @@ export function installLeadFilters(
   },
 ) {
   const { db, getProject, scope } = options;
+  // Keep the common plain-text case in SQL. Encoded labels need the same
+  // decoding and saved values as individual Sales responses, before grouping.
+  db.function('imt_private_label', { deterministic: true }, (label, address, company_linkedin, city, country) =>
+    Number(!!label && companyContactScreen({ address, company_linkedin, city, country })(label) !== label),
+  );
   app.get('/api/projects/:projectId/lead-facets', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const { where, params } = scope(project, req.user);
     // Grouping loses the company id used by the Sales response screen. Omit a
     // label if any locked company copied its street or profile into that field.
-    const safeLabel = (column: 'industry' | 'country' | 'city' | 'lane') =>
-      seesHiddenContacts(req) ? '' : ` HAVING MAX(CASE WHEN
+    const safeLabel = (column: 'industry' | 'country' | 'city' | 'lane' | 'channel' | 'intake_channel', join = ' HAVING ') =>
+      seesHiddenContacts(req) ? '' : `${join}MAX(CASE WHEN
         (trim(l.address)<>'' AND lower(trim(l.address)) NOT IN (lower(trim(l.city)),lower(trim(l.country)))
           AND instr(lower(l.${column}),lower(trim(l.address)))>0)
         OR (l.company_linkedin<>'' AND instr(lower(l.${column}),lower(l.company_linkedin))>0)
+        OR (l.${column} GLOB '*[?%&]*' AND (l.address<>'' OR l.company_linkedin<>'')
+          AND imt_private_label(l.${column},l.address,l.company_linkedin,l.city,l.country))
         THEN ${stageSql} IN ('${lockedStages.join("','")}') ELSE 0 END)=0`;
     const values = (column: 'industry' | 'country' | 'city') =>
       db
@@ -761,7 +769,8 @@ export function installLeadFilters(
       campaign: linked('campaign_id', 'campaigns o', project.id),
       brand: linked('brand_id', 'brands o'),
       channel: db.prepare(`SELECT ${acquisitionChannel} AS value, count(*) AS count
-        FROM leads l WHERE ${where} GROUP BY value HAVING value<>'' ORDER BY value LIMIT 500`)
+        FROM leads l WHERE ${where} GROUP BY value HAVING value<>''
+        ${safeLabel('channel', ' AND ')}${safeLabel('intake_channel', ' AND ')} ORDER BY value LIMIT 500`)
         .all(...params) as LeadFacetOptions['channel'],
       industry: values('industry'),
       country: values('country'),

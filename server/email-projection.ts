@@ -116,10 +116,10 @@ function detectionText(raw: string) {
   return { text, start, end };
 }
 
-// Form spaces affect phone matching only. Keep one code unit per separator so
+// Form spaces affect phone and saved literal matching. Keep one code unit per separator so
 // matches use the same raw offsets as the other detectors. An escaped space
 // belongs to the value, whereas a literal space ends the URL in running text.
-function formPhoneText(raw: string, text: string, start?: number[]) {
+function formValueText(raw: string, text: string, start?: number[]) {
   if (!text.includes('+')) return text;
   let inQuery = false;
   let valueStart = -1;
@@ -141,6 +141,11 @@ function formPhoneText(raw: string, text: string, start?: number[]) {
     return char;
   });
 }
+
+// Only continue a labelled list across separators or a short line description.
+// In particular, a product label or another query parameter ends the list.
+const phoneSeparator = /^\s*(?:\((?:office|main|mobile|work|home|direct|cell|fax)\)\s*)?(?:[,;|](?:\s*(?:or|and|&))?|or|and|&)\s*$/i;
+const phoneExtension = /^\s*[,;]?\s*\(?\s*(?:ext(?:ension)?\.?|x)\s*[:.#=]?\s*\d{1,6}\b\)?/i;
 
 export function providerScreen(
   privacy?: ProviderPrivacy,
@@ -197,9 +202,14 @@ export function providerScreen(
     if (digits.length >= 5)
       phonePatterns.add(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
   }
+  const formLiterals: RegExp[] = [];
   for (const value of [privacy?.notes, ...(privacy?.literals ?? [])]) {
     const literal = normalize(value || '').trim();
-    if (literal) patterns.push(new RegExp(literal.split(/\s+/).map(escape).join('\\s+'), 'giu'));
+    if (!literal) continue;
+    const words = literal.split(/\s+/);
+    const pattern = new RegExp(words.map(escape).join('\\s+'), 'giu');
+    patterns.push(pattern);
+    if (words.length > 1) formLiterals.push(pattern);
   }
   if (namePattern) patterns.push(namePattern);
   if (fullNamePattern) patterns.push(fullNamePattern);
@@ -207,17 +217,27 @@ export function providerScreen(
 
   return (raw: string, redact: (original: string) => string = () => '[redacted]', field?: 'profile_url') => {
     const { text, start, end } = detectionText(raw);
-    const phoneText = formPhoneText(raw, text, start);
+    const formText = formValueText(raw, text, start);
     // Locate URLs before decoding so escaped spaces stay inside their URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
     const spans: [number, number][] = [];
+    // Also check the regular text below. A literal + can be significant in a saved value.
+    if (formText !== text) {
+      for (const pattern of formLiterals) {
+        for (const match of formText.matchAll(pattern)) {
+          const i = match.index;
+          const j = i + match[0].length;
+          spans.push([start?.[i] ?? i, end?.[j - 1] ?? j]);
+        }
+      }
+    }
     for (const pattern of patterns) {
       // Only a whole personal profile in a contact export gets the exception.
       // Still check the decoded slug for embedded phones and saved literals.
       if (pattern === linkedIn && field === 'profile_url' &&
           /^https?:\/\/(?:[\w-]+\.)*linkedin\.com\/in\/[\p{L}\p{N}_.-]+\/?$/iu.test(text.trim())) continue;
       if (pattern === address && !text.includes('@')) continue;
-      const source = phonePatterns.has(pattern) ? phoneText : text;
+      const source = phonePatterns.has(pattern) ? formText : text;
       let previousEnd = -1;
       let before = '';
       for (const match of source.matchAll(pattern)) {
@@ -253,19 +273,22 @@ export function providerScreen(
             originalStart = start?.[phoneStart] ?? phoneStart;
           }
         }
+        let j = i + match[0].replace(/[.,;:!?]+$/, '').length;
         if (pattern === phoneNumber && acceptPhone) {
           // Carry a telephone label across a list of numbers, stopping at prose.
           if (previousEnd < 0 || i - previousEnd > 100 ||
-              !/^\s*(?:[,;|](?:\s*(?:or|and))?|or|and)\s*$/i.test(source.slice(previousEnd, i))) {
+              !phoneSeparator.test(source.slice(previousEnd, i))) {
             before = source.slice(Math.max(0, i - 100), i);
           }
           if (!acceptPhone(match[0], before)) {
             previousEnd = -1;
             continue;
           }
-          previousEnd = i + match[0].length;
+          // Include the extension in this redaction so the next separator follows it.
+          const extension = phoneExtension.exec(source.slice(j, j + 40));
+          if (extension) j += extension[0].length;
+          previousEnd = j;
         }
-        const j = i + match[0].replace(/[.,;:!?]+$/, '').length;
         spans.push([originalStart, end?.[j - 1] ?? j]);
       }
     }
@@ -332,5 +355,8 @@ export function screenContactText(value: unknown, screen = generic) {
 }
 
 export function exportProfile(value: string, screen = generic) {
-  return screen(value, undefined, 'profile_url');
+  // Export the personal page without tracking or contact-bearing query/fragment data.
+  // The screen still checks the decoded path for embedded contacts.
+  const page = value.split(/[?#]/, 1)[0];
+  return screen(/^https?:\/\/(?:[\w-]+\.)*linkedin\.com\/in\//i.test(page) ? page : value, undefined, 'profile_url');
 }

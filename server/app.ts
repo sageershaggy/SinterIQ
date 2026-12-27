@@ -3977,6 +3977,7 @@ export function createApp(options: {
           undefined,
           latestIntakes.get(row.id) ?? null,
           retrainingChanged.has(row.id),
+          req,
         ),
       ),
       count,

@@ -46,7 +46,7 @@ export function redactContact<
   T extends { contact_email: string; contact_phone: string } & Partial<CompanyContact>,
 >(lead: T, stage: Stage, viewer?: Parameters<typeof seesHiddenContacts>[0]) {
   const locked = !stageOpen(stage);
-  // Campaign lists may display the person's own channels while the stage still locks actions.
+  // Campaign and assignment lists may show the person's channels while the stage still locks actions.
   const showPerson = viewer && seesHiddenContacts(viewer);
   const visible = { ...lead };
   const flags = {} as Record<`has_${(typeof privateContactFields)[number]}`, boolean>;

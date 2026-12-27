@@ -187,6 +187,7 @@ export function serializeLead(
   brandContext?: BrandScoreContext & { service_fit?: LeadServiceFit },
   latestIntake?: LeadIntakeSummary | null,
   resultChangedAfterRetraining?: boolean,
+  viewer?: Parameters<typeof redactContact>[2],
 ): Lead {
   const base = serializeLeadBase(
     row,
@@ -200,7 +201,7 @@ export function serializeLead(
   // Keep an explicit human decision intact. Apply the current score bands
   // to older unreviewed recommendations without rewriting the stored run.
   if (!base.reviewed && !base.stale) base.status = fitVerdict(base.status, base.score);
-  return redactContact(base, base.stage);
+  return redactContact(base, base.stage, viewer);
 }
 
 export const pipelineFocusValues = ['idle', 'past_close', 'no_step', 'proposals'] as const;

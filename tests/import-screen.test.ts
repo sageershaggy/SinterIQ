@@ -336,13 +336,17 @@ test('the chat import screen masks copied contact details before shortening the 
     const row = lead({
       name: 'Alpha Pumps', industry: 'Tools desk@alpha.example 2125550149',
       contact_email: 'desk@alpha.example', contact_phone: '2125550149',
-      list_data: { Event: 'Hannover desk%40alpha.example', Detail: 'x'.repeat(112) + ' uniqueclip%40alpha.example' },
+      address: '42 Foundry Lane',
+      list_data: { Event: 'Hannover desk%40alpha.example', Detail: 'x'.repeat(112) + ' uniqueclip%40alpha.example',
+        Map: 'https://alpha.example/?to=42+Foundry+Lane' },
     });
     await f.post('/projects/' + project.id + '/leads/import/screen', { rows: [row] }).expect(200);
     const input = JSON.stringify(calls[0].input.rows);
     assert.match(input, /Tools/);
     assert.match(input, /Hannover/);
     assert.doesNotMatch(input, /@|%40|2125550149|uniquec/);
+    assert.doesNotMatch(input, /Foundry/);
+    assert.match(input, /\?to=\[redacted\]/);
   } finally {
     f.dispose();
   }

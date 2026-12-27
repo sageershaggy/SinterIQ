@@ -158,13 +158,12 @@ export const exportedTables: Readonly<Record<string, string>> = {
   whatsapp_consents:
     'id,project_id,lead_id,contact_id,phone,kind,source,wording,evidence_message_id,evidence_call_id,occurred_at,recorded_by_id,recorded_by,recorded_at',
   whatsapp_suppressions: 'phone,reason,created_at',
-  workspace_apollo_contacts:
-    'id,company_name,name_key,website,website_key,contact_name,contact_key,role,role_category,email,phone,profile_url,source_file,created_at',
   workspace_profile:
     'id,company_name,product_name,support_email,footer_address,footer_note,logo_type,stage_labels_json,onboarded_at,updated_by,updated_at,onboarding_json',
 };
 
 export const omittedTables: Readonly<Record<string, string>> = {
+  workspace_apollo_contacts: 'Unscoped Apollo index. Matched contacts are exported with their company in lead_contacts.csv.',
   address_confirmation_history: 'Retired personal address evidence',
   confirmed_address_queue: 'Companies awaiting an address check',
   confirmed_address_leads: 'Derived index of companies with usable address proof',

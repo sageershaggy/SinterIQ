@@ -158,6 +158,40 @@ test('scoring screens phone lists, abbreviated labels and form-encoded numbers i
   assert.ok(sent.includes('12/05/2026. Part 12345678. Mobile 2019-2024.'));
 });
 
+test('scoring masks form addresses and labelled phone lists through extensions and toll-free wording', async () => {
+  const lines = [
+    'Map https://firm.example/?address=42+Foundry+Lane&ref=C%2B%2B',
+    'Phones: 3105550101, 4155550100',
+    'Mobile Nos: 4155550177, 4155550166',
+    'Mobile phone: 2125550149 & 4155550101',
+    'Phone: 2125550149 ext. 24, 4155550101',
+    'Call us toll free: 8005550123',
+    'Toll-free number: 8005550124',
+    'Tel. Nos.: 2125550149 (ext 31) &amp; 4155550191 x42 or 4155550192',
+    'Tel: 2125550149 (office), 4155550101 (mobile)',
+    'Cell phones: 4155550181, extension 12, and 4155550182',
+    'Model 9876543210 and part 12345678. We made 12500000 pumps.',
+    'Phone numbers: 4155550178 & 12/05/2026. Mobile 2019-2024. Call before 2027-01-15.',
+  ];
+  let sent = '';
+  await assert.rejects(qualify(
+    {} as never,
+    { project: { name: 'Parts' }, rubric: { criteria: ['Makes parts'], exclusions: [] } } as never,
+    { name: 'Firm', website: '' } as Lead,
+    [{ id: 'E1', kind: 'website', title: 'Home', url: '', content: lines.join('\n'), captured_at: '' }],
+    async (_config, _system, input) => {
+      sent = (input as { evidence: Evidence[] }).evidence[0].content;
+      throw new Error('captured');
+    },
+    { contacts: { phones: ['2125550149'], literals: ['42 Foundry Lane'] } },
+  ), /captured/);
+  assert.doesNotMatch(sent, /5550|Foundry/);
+  assert.doesNotMatch(sent, /ext\.? 24|ext 31|x42|extension 12/);
+  assert.ok(sent.includes('?address=[redacted]&ref=C%2B%2B'));
+  assert.ok(sent.includes('Model 9876543210 and part 12345678. We made 12500000 pumps.'));
+  assert.ok(sent.includes('12/05/2026. Mobile 2019-2024. Call before 2027-01-15.'));
+});
+
 test('an address hidden off the page is not a published address', () => {
   const read = publishedHtml(
     '<p>desk@pumps.example</p><p style="left:-9999px">trap@pumps.example</p><dialog>shut@pumps.example</dialog><p style="visibility:hidden">fade@pumps.example</p>',

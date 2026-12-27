@@ -103,6 +103,23 @@ test('form separators in a phone query redact the original value only', () => {
   }
 });
 
+test('saved literals in form values redact their exact original spans and leave other plus signs intact', () => {
+  const hide = providerScreen({ ...privacy, literals: ['42 Foundry Lane', 'C++', '9 Marktstraße'] });
+  const prefix = '📍 https://firm.example/C+Tools?ref=A+B&amp;destination=R%26D%23HQ+';
+  const suffix = '+London&lang=en#42+Foundry+Lane';
+  for (const value of ['42+Foundry+Lane', '42%2bFoundry%20LANE', '%34%32++Foundry%252BLane', '9+Marktstra%C3%9Fe']) {
+    const originals: string[] = [];
+    assert.equal(hide(prefix + value + suffix, (part) => {
+      originals.push(part);
+      return mask;
+    }), prefix + mask + suffix);
+    assert.deepEqual(originals, [value]);
+  }
+  assert.equal(hide('?q=C%2B%2B&memo=private+memo'), '?q=' + mask + '&memo=' + mask);
+  const other = '42+Foundry+Lane https://firm.example/42+Foundry+Lane?ref=A+B 42+Foundry+Lane';
+  assert.equal(hide(other), other);
+});
+
 test('decode names in URL hosts and query fields, keeping surname-only company hosts', () => {
   for (const host of ['janedoe.example', 'jane-doe.com', 'jane%2Ddoe.example'])
     assert.equal(screen('https://' + host + '/about').includes(mask), true, host);

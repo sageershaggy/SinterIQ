@@ -15,6 +15,7 @@ import { now } from '../server/database';
 import { assertCanContact, createOutreach } from '../server/outreach';
 import { exportAll, assertExportCoverage, exportedTables } from '../server/workspace-export';
 import { omittedTables } from '../server/export-projections';
+import { indexApolloFile, matchApolloForLead } from '../server/apollo-index';
 import { saveProjectAi } from '../server/project-ai';
 import { maintainExports } from '../server/workspace-export-routes';
 
@@ -42,6 +43,30 @@ async function fixture(t: TestContext) {
       .attach('file', Buffer.from(rows), filename);
   return { app, db, secrets, dir, manager, token, upload };
 }
+
+test('the workspace archive cannot bypass a locked contact through the Apollo index', async (t) => {
+  const { db, dir, manager, token } = await fixture(t);
+  const project = (await manager.post('/api/projects').set(token).send({ name: 'Workshop' }).expect(201)).body.id;
+  const lead = (await manager.post('/api/projects/' + project + '/leads').set(token)
+    .send({ name: 'Example Workshop', website: 'https://workshop-tools.de/' }).expect(201)).body;
+  assert.equal(lead.stage, 'NEW');
+  const profile = 'https://www.linkedin.com/in/chris-morgan';
+  const rows = [
+    'company,website,contact_name,email,phone,linkedin',
+    'Example Workshop,https://workshop-tools.de,Chris Morgan,chris@workshop-tools.de,2125550188,' + profile,
+    'Other Workshop,https://elsewhere.de,Sam Smith,sam@elsewhere.de,2125550177,',
+  ];
+  const result = await indexApolloFile(db, 'staff.csv', Buffer.from(rows.join('\n')), 'Manager');
+  assert.equal(result.contacts_added, 2);
+  assert.equal(matchApolloForLead(db, project, lead.id, 'Manager'), 1);
+  assert.deepEqual(db.prepare('SELECT email,phone FROM lead_contacts WHERE project_id=? AND lead_id=?')
+    .get(project, lead.id), { email: 'chris@workshop-tools.de', phone: '2125550188' });
+  const zip = unzipSync(fs.readFileSync(path.join(dir, 'exports', exportAll(db, dir).file_name)));
+  assert.ok(strFromU8(zip['lead_contacts.csv']).includes(profile));
+  assert.ok(!Object.hasOwn(zip, 'workspace_apollo_contacts.csv'));
+  for (const [name, contents] of Object.entries(zip))
+    assert.doesNotMatch(strFromU8(contents), /chris@workshop-tools|sam@elsewhere|2125550188|2125550177/i, name);
+});
 
 test('locked company address and LinkedIn copies are screened across archive rows and JSON', async (t) => {
   const { db, dir } = await fixture(t);
