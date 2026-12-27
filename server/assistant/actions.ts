@@ -17,7 +17,8 @@ import {
   setSalesOwner,
 } from '../sales';
 import { stageOpen } from '../gate';
-import { currentStage, stageSql } from '../stages';
+import { currentStage } from '../stages';
+import { stageSql } from '../stage-sql';
 import { potentialPartnerSql } from '../potential-partners';
 import { noPersonSql } from '../today';
 import { HttpError } from '../validation';

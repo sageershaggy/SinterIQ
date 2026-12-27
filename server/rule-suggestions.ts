@@ -3,7 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
 import { computeCostMicros, getAiPriceTable } from './ai-cost';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { HttpError, positiveId, rubricSchema } from './validation';
 import type { Project, TrainingSnapshot, User } from '../shared/types';
 import {

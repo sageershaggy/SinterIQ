@@ -199,17 +199,8 @@ import { installIntakeRoutes, latestIntakeByLead, recordIntake } from './intake'
 import { hasWhatsAppConsentsForContact, installWhatsAppRoutes } from './whatsapp';
 import { WHATSAPP_REMAINS_NOTICE } from '../shared/whatsapp';
 import type { IntakeHow } from '../shared/intake';
-import {
-  advanceStage,
-  currentStage,
-  moveStage,
-  retrainingFlagStages,
-  markNotAFit,
-  markQualified,
-  qualifiesForStage,
-  retrainingChangedByLead,
-  stageSql,
-} from './stages';
+import { advanceStage, currentStage, moveStage, retrainingFlagStages, markNotAFit, markQualified, qualifiesForStage, retrainingChangedByLead } from './stages';
+import { stageSql } from './stage-sql';
 import { countSalesNew, installSales, readScheduledCall, readWorkingHours } from './sales';
 import { installOpportunityProjections } from './opportunities';
 import { installDealFields } from './deal-fields';

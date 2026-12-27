@@ -2,7 +2,7 @@ import type { Lead, Project, User } from '../shared/types';
 import { leadCrm } from './crm';
 import { leadEngagement } from './email-engagement';
 import type { DB } from './database';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 
 // The company detail and its timeline use the same rows. The project audit feed has no
 // reliable company key. Never infer ownership from a name in an audit message.

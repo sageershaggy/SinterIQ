@@ -6,7 +6,7 @@ import { audit, type DB } from './database';
 import { applyReplyUnsubscribe, removeAutoSuppression } from './outreach';
 import { readWorkingHours } from './sales';
 import { readSendingPolicy } from './sending-policy';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { HttpError, positiveId } from './validation';
 import { fourWorkingHoursAgo, label as waitLabel, workingMinutesBetween } from './working-time';
 import {

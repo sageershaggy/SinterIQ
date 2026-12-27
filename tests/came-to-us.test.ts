@@ -734,7 +734,9 @@ test('7. GET .../intake allows members (incl. Sales), 404 for non-member or wron
       assert.equal(res.body.length, 1);
       assert.equal(res.body[0].how, 'CAMPAIGN_FORM');
       assert.equal(res.body[0].campaign_name, 'Detail Erasure Campaign');
-      assert.equal(res.body[0].detail, 'My direct mobile is +971 50 123 4567.');
+      // Sales sees contact details once the company is qualified.
+      assert.equal(res.body[0].detail, caller === sales.call
+        ? 'My direct mobile is [redacted].' : 'My direct mobile is +971 50 123 4567.');
     }
 
     // Non-member -> 404.

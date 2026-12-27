@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import { adminOnly } from './auth';
 import type { DB } from './database';
 import { readDealCurrencies } from './sales';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { positiveId } from './validation';
 import {
   CHECK_OUTCOMES_MATURITY_DAYS,

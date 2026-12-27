@@ -9,7 +9,7 @@ import type { DB } from '../database';
 import { revenueBetween } from '../revenue';
 import { enrollmentFlags } from '../funnels';
 import { computeScorecard, readStagesLiveSince } from '../scorecard';
-import { stageSql } from '../stages';
+import { stageSql } from '../stage-sql';
 import { textMask } from './projections';
 import type { ToolContext } from './tools';
 

@@ -2,7 +2,8 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
 import { assertStageOpen, stageOpen } from './gate';
-import { advanceStage, stageSql } from './stages';
+import { advanceStage } from './stages';
+import { stageSql } from './stage-sql';
 import { notifyLead } from './workspace';
 import { HttpError, calendarDay, positiveId, text } from './validation';
 import {

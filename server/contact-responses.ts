@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import type { DB } from './database';
 import { seesHiddenContacts, stageOpen } from './contact-privacy';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { defaultStage, normalizeStageParam } from '../shared/stages';
 import { providerScreen, screenContactText } from './email-projection';
 import { positiveId } from './validation';

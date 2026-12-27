@@ -5,7 +5,7 @@ import { adminOnly } from './auth';
 import { getDefaultBrand, serializeBrandRow } from './brand-schema';
 import { audit, hash, now, type DB, type Secrets } from './database';
 import { redactContact } from './gate';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { calendarDay, HttpError, positiveId, requiredText, text, webUrl } from './validation';
 import { readDealCurrencies } from './sales';
 import {

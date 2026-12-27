@@ -4,7 +4,7 @@ import { countInboxWaiting } from '../inbox';
 import { leadOrder, staleSql } from '../lead-filters';
 import { listSalesLeads, readWorkingHours } from '../sales';
 import { fourWorkingHoursAgo } from '../working-time';
-import { stageSql } from '../stages';
+import { stageSql } from '../stage-sql';
 import { computeScorecard } from '../scorecard';
 import { dayStartIsoInTimeZone, parseTimeZone } from '../../shared/lead-filters';
 import { stalledOffers } from './metrics';

@@ -2,7 +2,7 @@ import type { Express } from 'express';
 import type { DB } from './database';
 import { positiveId } from './validation';
 import { stageOpen } from './gate';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { defaultStage, normalizeStageParam } from '../shared/stages';
 import { latestCallSql } from './calls';
 import { storedListData } from './import';

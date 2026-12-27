@@ -8,7 +8,8 @@ import { leadBrandInfo, type Brand, type BrandScoreContext } from '../shared/bra
 import { readQuickSummary } from './quick-decision';
 import { getQualifyThreshold } from './check-decision';
 import type { LeadIntakeSummary } from '../shared/intake';
-import { retrainingChangedForLead, stageSql } from './stages';
+import { retrainingChangedForLead } from './stages';
+import { stageSql } from './stage-sql';
 import { countSalesNew } from './sales';
 import { redactContact } from './gate';
 import { defaultStage, normalizeStageParam, type Stage } from '../shared/stages';

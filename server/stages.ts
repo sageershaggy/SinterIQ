@@ -1,3 +1,4 @@
+import { stageSql } from './stage-sql';
 import { requireCompanyCheck } from './company-check';
 import { audit, now, type DB } from './database';
 import { queueFirstEmail } from './first-email-queue';
@@ -16,15 +17,6 @@ import {
   type Stage,
 } from '../shared/stages';
 import { fitVerdict, nextStepBands, type LeadStatus, type User } from '../shared/types';
-
-/**
- * The current stage of a company aliased `l`, New when no stage event has been recorded yet.
- * Used by lead list filters, facets, exports, analytics and team activity.
- */
-export const stageSql =
-  "COALESCE((SELECT s.to_status FROM lead_status_events s WHERE s.lead_id=l.id AND s.project_id=l.project_id ORDER BY s.id DESC LIMIT 1),'" +
-  defaultStage +
-  "')";
 
 /** Current stage of one lead, read from its newest `lead_status_events` row (New when none). */
 export function currentStage(db: DB, projectId: number, leadId: number): Stage {

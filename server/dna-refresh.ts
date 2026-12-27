@@ -23,7 +23,7 @@ import { createGuardedCompanyFetch, type RobotsRequestFn } from './dna-sources';
 import { personalDetail } from './enrich';
 import type { fetchWebsite } from './network';
 import { notifyProject } from './notifications';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
 import { hasWorkspaceAiKey, type GenerationConfig, type Generate } from './ai';

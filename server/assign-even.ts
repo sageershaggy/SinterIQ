@@ -1,5 +1,5 @@
 import type { DB } from './database';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { potentialPartnerSql } from './potential-partners';
 import { HttpError } from './validation';
 

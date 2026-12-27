@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { stages, stageLabels } from '../../shared/stages';
 import { calendarDayInWorkingHours } from '../../shared/sales';
 import { getProject } from '../lead-query';
-import { stageSql } from '../stages';
+import { stageSql } from '../stage-sql';
 import { potentialPartnerSql } from '../potential-partners';
 import { salesNewSql, readWorkingHours } from '../sales';
 import type { ToolContext } from './tools';

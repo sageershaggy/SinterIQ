@@ -1,7 +1,8 @@
 import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
-import { currentStage, moveStage, stageSql } from './stages';
+import { currentStage, moveStage } from './stages';
+import { stageSql } from './stage-sql';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import type { LeadComment, LeadCrm } from '../shared/crm';
 import { stages, type StageChange } from '../shared/stages';

@@ -11,7 +11,8 @@ import { currentOrigin, recordFieldChanges } from './field-history';
 import { companyContactLabels, type CompanyContact } from '../shared/company-contact';
 import { isPrivateContactField, redactContact, stageOpen } from './contact-privacy';
 import { listData, storedListData } from './import';
-import { currentStage, stageSql } from './stages';
+import { currentStage } from './stages';
+import { stageSql } from './stage-sql';
 import { HttpError, positiveId } from './validation';
 import {
   duplicateReasonLabels,

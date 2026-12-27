@@ -11,7 +11,7 @@ import {
   saveOpportunity,
   type DealList,
 } from './opportunities';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { HttpError, positiveId } from './validation';
 import {
   dealConfidenceWeightTenths,

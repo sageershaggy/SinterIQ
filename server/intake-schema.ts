@@ -1,4 +1,4 @@
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { beforeContactStages } from '../shared/intake';
 import type Database from 'better-sqlite3';
 import type { DB } from './database';

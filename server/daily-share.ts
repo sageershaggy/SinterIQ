@@ -19,7 +19,7 @@ import { joinedQualificationStateSql } from './lead-filters';
 import { projectForWork } from './lead-query';
 import { notifyProjectAccount } from './notifications';
 import { resolveScorecardTimeZone } from './scorecard';
-import { stageSql } from './stages';
+import { stageSql } from './stage-sql';
 import { HttpError, positiveId, text } from './validation';
 import { notifyLead } from './workspace';
 
