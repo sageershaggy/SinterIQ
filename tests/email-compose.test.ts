@@ -1,4 +1,4 @@
-import { recordCompanyCheck } from '../server/record-company-check';
+import { checkedCompany } from './company-check-fixture';
 import { readyForMail, reviewedWorker, confirmAddress, previewMessage } from './send-gate-fixture';
 import { AiUnavailable } from '../server/ai-dispatch';
 import { test } from 'node:test';
@@ -1724,6 +1724,12 @@ test('after a bounce the draft offers the other usable addresses, best source fi
     add('Same Mailbox', 'Buyer', 'GONE@pumps.example', 'website');
     f.db.prepare("UPDATE leads SET company_email='info@pumps.example' WHERE id=?").run(lead.id);
     confirmAddress(f.db, f.project.id, lead.id, 'info@pumps.example');
+    checkedCompany(f.db, f.project.id, lead.id, [
+      'gone@pumps.example',
+      'director@pumps.example',
+      'info@pumps.example',
+      'buyer@pumps.example',
+    ]);
     f.db
       .prepare(
         "INSERT INTO email_suppressions (recipient,reason,created_at,source) VALUES ('out@pumps.example','Asked to stop','2026-12-01','person')",
@@ -1761,6 +1767,7 @@ test('after a bounce the draft offers the other usable addresses, best source fi
       name: 'Web Buyer',
       source_label: 'Found on the company’s website',
     });
+    assert.match(offer.next_addresses[3].source_label, /unconfirmed/);
     // It only suggests.
     assert.equal(f.messages.length, 0);
     assert.equal(enrollments.get(), 0);
@@ -1773,6 +1780,24 @@ test('after a bounce the draft offers the other usable addresses, best source fi
     const none = (await f.req('get', url)).body;
     assert.equal(none.bounces.length, 5);
     assert.deepEqual(none.next_addresses, []);
+
+    // A person can still choose an unchecked suggestion. IMT must leave To empty.
+    const typed = add('New Buyer', 'Buyer', 'new@pumps.example', 'manual');
+    add('New Owner', 'Owner', 'saved@pumps.example', 'extension');
+    const unchecked = (await f.req('get', url)).body;
+    assert.equal(unchecked.to, '');
+    assert.equal(unchecked.next_addresses.length, 2);
+    for (const item of unchecked.next_addresses) assert.match(item.source_label, /unconfirmed/);
+    const saved = await f.req('put', url, {
+      revision: 0,
+      to: 'new@pumps.example',
+      contact_id: typed,
+      subject: 'Pumps',
+      preview_text: '',
+      html: '<p>Hello</p>',
+    });
+    assert.equal(saved.status, 200, saved.text);
+    assert.equal((await f.req('get', url)).body.saved.document.to, 'new@pumps.example');
   } finally {
     f.dispose();
   }
@@ -1798,9 +1823,10 @@ const savePerson = (
   );
 };
 function siteAddress(f: Awaited<ReturnType<typeof fixture>>, leadId: number, email: string) {
-  f.db.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
-    SELECT project_id,id,?,website,'2026-12-01' FROM leads WHERE project_id=? AND id=?`)
-    .run(email, f.project.id, leadId);
+  const seen = new Date().toISOString();
+  f.db.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at,last_seen_at)
+    SELECT project_id,id,?,website,?,? FROM leads WHERE project_id=? AND id=?`)
+    .run(email, seen, seen, f.project.id, leadId);
 }
 /** A company from a list, whose main contact is whoever the list named. */
 const imported = (f: Awaited<ReturnType<typeof fixture>>, leadId: number, role = '') => {
@@ -1860,6 +1886,8 @@ test('a new draft goes to the best saved address and greets whoever owns it', as
 
     // 1. A decision-maker the website names.
     savePerson(f, lead.id, 'Web Director', 'Managing Director', 'md@pumps.example', 'website');
+    assert.equal((await draft()).to, 'info@pumps.example', 'The director is outside the current check');
+    checkedCompany(f.db, f.project.id, lead.id, ['info@pumps.example', 'md@pumps.example']);
     offer = await draft();
     assert.equal(offer.to, 'md@pumps.example');
     assert.match(offer.body, /^Hello Web,/);
@@ -2031,6 +2059,7 @@ test('a sequence starts with the best saved address, and one already running kee
     const running = await f.lead('dana@two.example', true, 'Two Pumps');
     assert.equal((await enroll(running.id)).status, 201);
     savePerson(f, running.id, 'Web Owner', 'Owner', 'owner@two.example', 'website');
+    checkedCompany(f.db, f.project.id, running.id, ['dana@two.example', 'owner@two.example']);
 
     const recipients = f.db
       .prepare('SELECT recipient,contact_id FROM funnel_enrollments ORDER BY id')
@@ -2050,19 +2079,14 @@ test('a sequence starts with the best saved address, and one already running kee
     // Enroll on website proof alone. Keep the general address on file through partial erasure.
     const published = await f.lead('', true, 'Three Pumps');
     f.db.prepare("UPDATE leads SET website='https://three.example/',website_key='three.example',contact_email='',contact_name='' WHERE id=?").run(published.id);
-    f.db
-      .prepare("INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at) SELECT project_id,id,'info@three.example',website,'2026' FROM leads WHERE id=?")
-      .run(published.id);
+    siteAddress(f, published.id, 'info@three.example');
     f.db.prepare('UPDATE leads SET qualified_revision=revision WHERE project_id=? AND id=?').run(f.project.id,published.id);
-    f.db.prepare('UPDATE lead_website_emails SET last_seen_at=? WHERE project_id=? AND lead_id=?').run(new Date().toISOString(),f.project.id,published.id);
-    const url='https://three.example/';
-    recordCompanyCheck(f.db,{project_id:f.project.id,lead_id:published.id,method:'person',checked_by:1,result:'checked',
-      recipients:['info@three.example'],evidence:[
-        {field:'website',url,quote:'Welcome to Three Pumps'},
-        {field:'country',url,quote:'Our head office is in Germany.'}]});
+    checkedCompany(f.db, f.project.id, published.id, ['info@three.example']);
     const website = await enroll(published.id);
     assert.equal(website.status, 201, website.text);
     f.db.prepare("UPDATE leads SET company_email='info@three.example',contacts_erased_at='2099-01-01T00:00:00.000Z' WHERE id=?").run(published.id);
+    // Erasure voids the old check even when the general mailbox survives.
+    checkedCompany(f.db, f.project.id, published.id, ['info@three.example']);
     for (let i = 3; i < 6; i++) await f.worker.tick(start + i * 90_000);
     assert.equal(
       f.messages.find((m) => m.to === 'info@three.example')?.text.split(',')[0],
@@ -2084,6 +2108,11 @@ test('a sequence starts with the best saved address, and one already running kee
     // An even better address found later does not start the company again in the same sequence.
     f.db.prepare("UPDATE lead_contacts SET role='Clerk' WHERE id=?").run(latest.contact_id);
     savePerson(f, running.id, 'Web Founder', 'Founder', 'founder@two.example', 'website');
+    checkedCompany(f.db, f.project.id, running.id, [
+      'dana@two.example',
+      'owner@two.example',
+      'founder@two.example',
+    ]);
     assert.notEqual((await enroll(running.id, second)).body.enrolled, 1);
     assert.equal(f.db.prepare('SELECT count(*) FROM funnel_enrollments').pluck().get(), 3);
   } finally {
@@ -2170,6 +2199,7 @@ test('review: a company never joins the same sequence twice, whoever is its best
     const lead = await f.lead('staff@pumps.example');
     imported(f, lead.id, 'Clerk');
     savePerson(f, lead.id, 'Sara Owner', 'Owner', 'sara@pumps.example', 'website');
+    checkedCompany(f.db, f.project.id, lead.id, ['sara@pumps.example']);
     const enroll = (target: Funnel) =>
       f.req('post', `${f.base}/funnels/${target.id}/enrollments`, { lead_ids: [lead.id] });
     assert.equal((await enroll(funnel)).body.enrolled, 1);
@@ -2189,6 +2219,7 @@ test('review: a company never joins the same sequence twice, whoever is its best
       actor: 'QA',
     });
     confirmAddress(f.db, f.project.id, lead.id, 'tom@pumps.example');
+    checkedCompany(f.db, f.project.id, lead.id, ['sara@pumps.example', 'tom@pumps.example']);
     assert.equal((await f.req('get', `${f.base}/leads/${lead.id}/email/draft`)).body.to, 'tom@pumps.example');
     assert.deepEqual((await enroll(funnel)).body, { enrolled: 0, skipped: 1 });
     assert.equal((await enroll(other)).status, 409);
