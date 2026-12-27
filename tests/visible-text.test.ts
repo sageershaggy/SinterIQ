@@ -25,6 +25,26 @@ test('quote and address proof share strict inline visibility, including ancestor
   }
 });
 
+test('empty inline clips cannot publish text or an address through a descendant', () => {
+  for (const style of [
+    'clip-path:circle(0)', '-webkit-clip-path: Circle(0.00% at 20% 30%) !important',
+    'clip-path:ellipse(50% -0px at center)', 'clip-path:inset(0 60% 0 40% round 10px)',
+    'clip-path:inset(55% 0)', 'clip-path:inset(75% 2px 25%) border-box',
+    'clip:rect(1px,1px,1px,1px)', 'clip-path:rect(0 80% 0 10%)',
+    'clip-path:xywh(10px 20px 0 40%)', 'clip-path:polygon(0 0,50% 50%,100% 100%)',
+    'clip-path:polygon(0 0,0 0,0 0)', 'clip-path:circle(calc(0px) at center)',
+    'clip-path:circle(at 0 0)', 'clip-path:ellipse(closest-side closest-side at left center)',
+    'max-block-size:0;overflow:hidden clip',
+  ]) {
+    const html = '<div style="' + style + '"><a href="mailto:desk@pump.de">Dubai</a></div>Public';
+    assert.equal(evidenceText(html), 'Public', style);
+    assert.doesNotMatch(publishedHtml(html), /Dubai|desk@/i, style);
+  }
+  for (const shape of ['circle(25% at 0 0)', 'ellipse(1px 50%)', 'inset(10% 20%)',
+    'rect(0 100% 100% 0)', 'polygon(0 0,100% 0,100% 100%)'])
+    assert.equal(evidenceText('<p style="clip-path:' + shape + '">Public</p>'), 'Public', shape);
+});
+
 test('nonzero scales and a flat depth axis keep the visible plane', () => {
   for (const style of ['scale:-1', 'scale:0.2 50%', 'scale:1 1 0', 'transform:scale3d(1,1,0)'])
     assert.equal(evidenceText(`<p style="${style}">Public</p>`), 'Public');

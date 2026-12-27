@@ -68,6 +68,76 @@ async function fixture(t: import('node:test').TestContext) {
   return { ...fx, p, id, lead, input, read, path, save };
 }
 
+test('upgrade recovers a missing or changed citation from a current alternate original', async (t) => {
+  const { db, p, id, lead } = await fixture(t);
+  const at = new Date().toISOString();
+  const earlier = new Date(Date.now() - 60000).toISOString();
+  const team = 'team@workshop-tools.de';
+  const expired = 'expired@workshop-tools.de';
+  const stale = new Date(Date.now() - 31 * 86400000).toISOString();
+  const absent = 'absent@workshop-tools.de';
+  const redirected = 'redirected@workshop-tools.de';
+  const withdrawn = 'withdrawn@workshop-tools.de';
+  const queried = 'queried@workshop-tools.de';
+  const save = db.prepare(`INSERT INTO lead_website_emails
+    (project_id,lead_id,email,source_url,found_at,not_seen_at) VALUES(?,?,?,?,?,?)`);
+  save.run(p, id, email, url + 'contact', at, null);
+  save.run(p, id, team, url + 'old', at, ''); // already retired by the previous upgrade
+  save.run(p, id, expired, url + 'obsolete', stale, null);
+  save.run(p, id, absent, url + 'contact', at, null);
+  save.run(p, id, redirected, 'https://external.example/contact', at, null);
+  save.run(p, id, withdrawn, url + 'old', earlier, at);
+  save.run(p, id, queried, url + 'portal?id=2', at, null);
+  const add = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,
+    fetched_at,html_gz,accepted_for_host) VALUES(?,?,'website',?,'Contact','hash',?,?,?)`);
+  add.run(p, id, url + 'old', at, gzipSync('Call us'), '');
+  add.run(p, id, url + 'about', earlier, gzipSync('<a href="mailto:' + email + '">Contact</a>'), '');
+  add.run(p, id, url + 'obsolete', stale, gzipSync(expired + ' ' + absent), '');
+  add.run(p, id, url + 'team', earlier, gzipSync([team, expired, withdrawn, queried, redirected].join(' ')), '');
+  add.run(p, id, url + 'hidden', at, gzipSync('<div style="clip-path:circle(0)">' + absent + '</div>'), '');
+  add.run(p, id, url + 'previous', earlier, gzipSync(absent), '');
+  add.run(p, id, url + 'previous', at, gzipSync('Call us'), '');
+  add.run(p, id, 'https://external.example/team', at, gzipSync(absent + ' ' + redirected), 'workshop-tools.de');
+  // A normal crawl can save many unrelated pages after the positive one.
+  for (let i = 0; i < 12; i++) add.run(p, id, url + 'product/' + i, at, gzipSync('Pumps'), '');
+  db.exec("DELETE FROM meta WHERE key GLOB 'website_publication_*'");
+  installCompanyChecks(db);
+  const batch = addressBatch(db);
+  while (batch.immediate()) { /* drain */ }
+  assert.deepEqual(db.prepare(`SELECT email,source_url,last_seen_at FROM lead_website_emails
+    WHERE project_id=? AND lead_id=? AND not_seen_at IS NULL ORDER BY id`).all(p, id), [
+    { email, source_url: url + 'about', last_seen_at: earlier },
+    { email: team, source_url: url + 'team', last_seen_at: earlier },
+    { email: expired, source_url: url + 'team', last_seen_at: earlier },
+  ]);
+  assert.ok(db.prepare('SELECT 1 FROM confirmed_address_leads WHERE project_id=? AND lead_id=?').get(p, id));
+  assert.ok(provenAddress(db, lead, email));
+  assert.ok(provenAddress(db, lead, team));
+  assert.ok(provenAddress(db, lead, expired));
+  assert.equal(provenAddress(db, lead, absent), false);
+});
+
+test('zero-area clips invalidate cached reader proof and never restore a website address', async (t) => {
+  const { db, p, id, lead, input, save, read } = await fixture(t);
+  const hidden = 'hidden@workshop-tools.de';
+  save(hidden);
+  db.prepare("INSERT INTO address_confirmations VALUES (?,?,?,?,1,'Phone')")
+    .run(p, id, email, new Date().toISOString());
+  const html = evidence[0].quote + '. <div style="clip-path:circle(0)">' + evidence[1].quote + ' ' + hidden + '</div>';
+  db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz,content_type)
+    VALUES(?,?,'website',?,?,'hash',?,?,'text/html')`)
+    .run(p, id, url, page + ' ' + hidden, new Date().toISOString(), gzipSync(html));
+  const reader = { ...input, method: 'reader' as const };
+  assert.ok(recordCompanyCheck(db, reader).checked);
+  db.exec("DELETE FROM meta WHERE key='website_publication_v4'");
+  installCompanyChecks(db);
+  assert.equal(read().checked, false);
+  assert.throws(() => recordCompanyCheck(db, reader), /quote/i);
+  assert.equal(provenAddress(db, lead, hidden), false);
+  saveStoredWebsiteEmails(db, p, id);
+  assert.equal(provenAddress(db, lead, hidden), false);
+});
+
 test('upgrade checks the actual publication URL and never swaps two explicit queries', async (t) => {
   const { db, p, id, lead } = await fixture(t);
   const at = new Date().toISOString();

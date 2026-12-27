@@ -2,6 +2,52 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readerNamesCompany, readerShowsCountry } from '../server/reader-proof';
 
+test('country proof needs affirmative local presence in prose, even for a clipped quote', () => {
+  for (const statement of [
+    'We have zero offices in Dubai.',
+    'We lack an office in Dubai.',
+    'All of our offices are outside Dubai.',
+    'We operate exclusively outside the UAE.',
+    'You can buy our products in Dubai.',
+    'We only accept orders from Dubai.',
+    'All of our operations are outside Dubai.',
+    'Dubai is a place where our goods can be purchased.',
+    'Our partners in Dubai, UAE',
+    'Our only connection to Dubai is selling pumps there.',
+    'Dubai is where we sell our pumps.',
+    'We have no offices in the U.A.E.',
+    'We have no presence in the UAE.',
+    'Dubai is not where we are located.',
+    'We have 0 branches in Dubai.', 'Our company admires Dubai.',
+    'We attended a conference in Dubai.', 'Our products are popular in Dubai.',
+    'We have offices in Paris and take orders from Dubai.',
+    'Our headquarters are in Paris and we love Dubai.',
+    'Example Workshop loves Dubai.', 'Our office supports Dubai customers.',
+    'We have 0 local offices in Dubai.', 'Headquartered in France with offices in Dubai, UAE.',
+  ]) {
+    const place = statement.match(/Dubai|U\.?A\.?E/i)![0];
+    const page = 'Example Workshop makes tools. ' + statement + ' Contact us';
+    assert.equal(readerShowsCountry('UAE', statement), false, statement);
+    assert.equal(readerShowsCountry('UAE', statement, page), false, statement);
+    assert.equal(readerShowsCountry('UAE', place, page), false, statement);
+  }
+});
+
+test('navigation and contact labels around an address are separate from location prose', () => {
+  const address = 'P.O.Box: 7553 Dubai, UAE';
+  for (const page of [
+    'Home Products Sales Contact Us ' + address,
+    address + ' Tel: 123456789 Sales: sales@workshop-tools.de',
+    'Home Products Sales Contact Us ' + address + ' Sales: sales@workshop-tools.de',
+  ]) {
+    for (const quote of [page, address, 'Dubai'])
+      assert.ok(readerShowsCountry('UAE', quote, page), page + ' / ' + quote);
+  }
+  assert.equal(readerShowsCountry('UAE', address, 'We ship to ' + address), false);
+  assert.equal(readerShowsCountry('UAE', 'Dubai', 'We lack an office in Dubai. Tel: 123456789'), false);
+  assert.equal(readerShowsCountry('UAE', 'offices in Dubai', 'We have 0 offices in Dubai.'), false);
+});
+
 test('a place inside a departure, closure, denial or sales list cannot be clipped into proof', () => {
   for (const statement of [
     'We moved out of Dubai.', 'Our Dubai office has shut down.', 'We only make sales in Dubai.',
