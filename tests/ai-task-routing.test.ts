@@ -19,7 +19,7 @@ const tasks = {
   assistant: 'dialogue',
 };
 const criterion = 'Manufactures pumps';
-const website = 'https://pumps.example.org';
+const website = 'https://pumpworks.example';
 const rubric = {
   summary: 'Find pump companies.',
   criteria: [criterion],
@@ -48,7 +48,7 @@ async function fixture(t: TestContext) {
       const payload = input as Record<string, unknown>;
       if (system.includes('candidate official website domains')) {
         stages.push('domains');
-        return { domains: ['pumps.example.org'] };
+        return { domains: ['pumpworks.example'] };
       }
       if (system.includes('extract company facts')) {
         stages.push(payload.correction ? 'correction' : 'extraction');
@@ -312,7 +312,7 @@ test('import and repair, manual signal, classification, suggested reply, draft, 
   });
   assert.equal(signal.status, 201, signal.text);
   f.expectModels('screening');
-  const id = await f.lead({ website, contact_email: 'buyer@pumps.example.org' });
+  const id = await f.lead({ website, contact_email: 'buyer@pumpworks.example' });
   f.db
     .prepare(
       "INSERT INTO lead_status_events (project_id,lead_id,from_status,to_status,created_by_id,created_by,created_at,cause,reason) VALUES (?,?,'NEW','QUALIFIED',NULL,'Manager',?,'person','test')",
@@ -320,7 +320,7 @@ test('import and repair, manual signal, classification, suggested reply, draft, 
     .run(f.project.id, id, now());
   const msg = f.db
     .prepare(
-      "INSERT INTO incoming_messages (account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at) VALUES ('acct','1',1,'<m1@example.org>','[]','buyer@pumps.example.org','Buyer','sales@us.example','Re: Hello','Interested, lets talk',?,?,?,?)",
+      "INSERT INTO incoming_messages (account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at) VALUES ('acct','1',1,'<m1@example.org>','[]','buyer@pumpworks.example','Buyer','sales@us.example','Re: Hello','Interested, lets talk',?,?,?,?)",
     )
     .run(now(), f.project.id, id, now()).lastInsertRowid;
   const lead = f.base + '/leads/' + id;

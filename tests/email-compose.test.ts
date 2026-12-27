@@ -1203,10 +1203,16 @@ test('a prompt rewrites with DNA answers, and the result can become a template w
          VALUES(?,?,'[]','[]','x','x','Admin','2026-12-23T00:00:00.000Z')`,
       )
       .run(f.project.id, lead.id).lastInsertRowid;
+    const page = db
+      .prepare(
+        `INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+         SELECT project_id,id,'website',website,'Booking. This page does not exist.','h',? FROM leads WHERE id=?`,
+      )
+      .run(new Date().toISOString(), lead.id).lastInsertRowid;
     db.prepare(
       `INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json)
-       VALUES(?,1,'weak','The booking page is missing.',1,'[]')`,
-    ).run(run);
+       VALUES(?,1,'weak','The booking page is missing.',1,?)`,
+    ).run(run, JSON.stringify([{ source_id: page, quote: 'This page does not exist.' }]));
     const email = `${f.base}/leads/${lead.id}/email`;
     const draft = (await f.req('get', email + '/draft')).body;
     assert.equal(draft.merge_values.dna_weak, 'The booking page is missing.');

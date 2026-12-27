@@ -11,10 +11,12 @@ import { enforceVoiceKitOnEmail, readBrandVoiceKit, verifiedFactsForLead, voiceK
 import { leadEffectiveBrandId } from './brands';
 import { hash, now, websiteKey, type DB, type Secrets } from './database';
 import { publishedRubric } from './discovery';
-import { companyTone, getLatestDnaRun, quoteMatchesSource } from './dna';
+import { answersForEmail, companyTone, getLatestDnaRun, quoteMatchesSource } from './dna';
+import { captureRule, reportsCapture } from './capture-rule';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
 import { recordGeneration } from './draft-review';
 import { getProjectMailSettings } from './email';
+import { safeWebsiteUrl } from './enrich';
 import { currentQualificationContext } from './email-blocks';
 import { providerKit, providerPrivacy, providerScreen, screenDraftInput } from './email-projection';
 import { countWords, firstEmailMaxWords, firstEmailProblems, firstEmailRules, isFirstEmail } from './first-email-guards';
@@ -46,28 +48,18 @@ export function firstEmailFacts(db: DB, lead: Lead): FirstEmailFact[] {
   const screen = providerScreen(providerPrivacy(db, lead));
   const redact = contactRedactListForLead(db, lead.project_id, lead);
   const clean = (value: string) => screen(scrubContactDetails(value, redact));
-  const source = db.prepare(
-    `SELECT text,url FROM dna_sources WHERE project_id=? AND lead_id=? AND id=?
-     AND kind='website' AND superseded_at IS NULL`,
-  );
   const facts: FirstEmailFact[] = [];
-  const publicKinds = ['website', 'capture', 'signal'];
-  for (const answer of getLatestDnaRun(db, lead.project_id, lead.id)?.answers ?? []) {
-    if (!answer.found || answer.question_key === 'tone') continue;
-    // An answer that also rests on a team note or a call may repeat what is in it.
-    if (!answer.evidence.every((e) => publicKinds.includes(e.kind))) continue;
+  // An answer that also rests on a team note, a list or a call may repeat what is in it.
+  for (const answer of answersForEmail(db, lead)) {
     for (const e of answer.evidence) {
-      const page = source.get(lead.project_id, lead.id, e.source_id) as
-        | { text: string; url: string }
-        | undefined;
-      if (!page || !quoteMatchesSource(e.quote, page.text) || clean(e.quote) !== e.quote) continue;
-      if (websiteKey(page.url) !== websiteKey(lead.website)) continue;
+      // Nor a quote with one of our marks in it, which the email would repeat.
+      if (clean(e.quote) !== e.quote || reportsCapture(e.quote)) continue;
       facts.push({
         id: 'F' + (facts.length + 1),
         question_key: answer.question_key,
-        source_id: e.source_id,
+        source_id: e.page.id,
         quote: e.quote,
-        url: /^https?:\/\//i.test(e.url) ? e.url : '',
+        url: safeWebsiteUrl(e.page.url),
       });
       break;
     }
@@ -113,6 +105,7 @@ const prompt = (words: number, subject: number) =>
     `Under ${words} words, 3 to 5 short paragraphs, plain and conversational. Use only the HTML tags p and br. No link, image, list, bold, exclamation mark, meeting request, signature or sender name.`,
     'Exactly one question mark in the whole email, at the end. Never name a second service.',
     'If the fact is a weakness, put it as a polite observation. Never claim you visited, called or used anything.',
+    captureRule,
     'Never invent facts, numbers, clients, results, prices or guarantees. If sender_proof is supplied you may add one short line copied from it.',
     `Subject: 2 to 6 words, at most ${subject} characters, about them, no hype.`,
     'Write in English. If recipient_tone is supplied, match only how formal it is.',

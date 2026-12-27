@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { registerHooks } from 'node:module';
 import { CompanyDnaView } from '../src/CompanyDna';
 import { headers, nbaFixture, now } from './nba-fixture';
-import { websiteDecision } from '../server/website-decision';
+import { landingNamesCompany, websiteDecision } from '../server/website-decision';
 import { ruleTerms } from '../server/rule-search';
 import { loadFreshStoredPages } from '../server/crawl';
 import { notACompanySite } from '../server/enrich';
@@ -39,6 +39,14 @@ test('domain and page must both support the move', () => {
     assert.equal(decide(moved, text + ' ' + bad), 'refuse');
   for (const url of ['http://127.0.0.1', 'https://user:pass@host.example', 'https://x.com/page'])
     assert.equal(decide(url), 'refuse');
+});
+
+test('a saved website that does not name the company is a signal, never a refusal', () => {
+  const silent = 'We make industrial filters for local workshops.';
+  assert.equal(websiteDecision(saved, saved, name, silent), 'same');
+  assert.equal(landingNamesCompany(name, silent), false);
+  assert.equal(landingNamesCompany(name, 'Visit fablequillworks.co.uk or mail hi@fablequill-works.co.uk'), false);
+  assert.equal(landingNamesCompany(name, text), true);
 });
 
 test('a bare domain cannot name the company but a separate mention can', () => {
@@ -73,9 +81,17 @@ test('sibling hosts need independent proof and shared hosting suffixes are not p
   assert.equal(websiteDecision(tenant, 'https://shop.alpha.github.io', name, text), 'same');
 });
 
-test('parking needs context on a changed host and leaves saved-site content alone', () => {
+test('parking needs context, on the saved host as on a changed one', () => {
   const long = text.repeat(30);
-  assert.equal(websiteDecision(saved, saved, name, text + ' Online casino and free spins'), 'same');
+  for (const host of [saved, 'https://www.fablequill.co.uk', 'https://shop.fablequill.co.uk']) {
+    const decide = (body: string) => websiteDecision(saved, host, name, body);
+    assert.equal(decide(text + ' Online casino and free spins'), 'refuse');
+    assert.equal(decide('Coming soon. ' + text), 'refuse');
+    assert.equal(decide(long + ' This domain is for sale'), 'refuse');
+    // A working site can announce something, and need not print its own name.
+    assert.equal(decide(long + ' Coming soon'), 'same');
+    assert.equal(decide('We make industrial filters for local workshops.'), 'same');
+  }
   assert.equal(websiteDecision(saved, moved, name, long + ' Coming soon'), 'moved');
   assert.equal(websiteDecision(saved, moved, name, long + ' Buy this domain'), 'refuse');
   assert.equal(websiteDecision(saved, moved, name, text + ' desk@jordan.com'), 'moved');
@@ -814,4 +830,29 @@ test('DNA distinguishes parked, unreachable and short pages', async (t) => {
     ).websiteIssue!,
     /too little/i,
   );
+});
+
+test('a saved website that is later sold or hacked keeps none of its old pages as current', async (t) => {
+  const { db, collect } = fixture(t);
+  const current = () =>
+    db
+      .prepare("SELECT url FROM dna_sources WHERE kind='website' AND superseded_at IS NULL ORDER BY url")
+      .pluck()
+      .all();
+  const about = saved + '/about';
+  const site = async (url: string) =>
+    url === about ? page(about, text + ' About us.') : { ...page(saved + '/'), links: [about] };
+  await collect(site);
+  assert.deepEqual(current(), [saved + '/', about]);
+  // One hacked page is left out. The honest ones stay.
+  await collect(async (url) => (url === about ? page(about, 'Online casino. Free spins.') : site(url)));
+  assert.deepEqual(current(), [saved + '/', about]);
+  assert.doesNotMatch(
+    JSON.stringify(db.prepare('SELECT text FROM dna_sources').pluck().all()),
+    /casino/,
+  );
+  const result = await collect(async () => page(saved + '/', 'This domain is for sale. ' + text));
+  assert.equal(result.website_pages, 0);
+  assert.match(result.websiteIssue!, /parked, for sale/);
+  assert.deepEqual(current(), []);
 });

@@ -1,5 +1,5 @@
 import { addressReason, approvalReason, installSendGate, isCopiedSubject, sendGate, deliveryApproval } from './send-gate';
-import { companyTone, getLatestDnaRun } from './dna';
+import { answersForEmail, companyTone } from './dna';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
 import { workspaceFooter } from './workspace-profile-schema';
 import { messageSignature } from './signature';
@@ -297,12 +297,10 @@ function draftTemplate(db: DB, projectId: number, user: User, id: string, revisi
 
 // Screen whole answers before clipping so a cutoff cannot expose part of an address.
 function draftProfile(db: DB, lead: Lead, reasons: string[]) {
-  const run = getLatestDnaRun(db, lead.project_id, lead.id);
   const redact = contactRedactListForLead(db, lead.project_id, lead);
   const screen = providerScreen(providerPrivacy(db, lead));
   const clean = (text: string) => screen(scrubContactDetails(text, redact)).trim();
-  const answers = (run?.answers ?? []).filter(a => a.found && a.question_key !== 'tone' && a.evidence.length &&
-    a.evidence.every(e => ['website','capture','signal','list','search'].includes(e.kind)));
+  const answers = answersForEmail(db, lead);
   const rank = (a: typeof answers[number]) =>
     Number(/need|opportun|pain|service|product|growth|priorit/i.test(a.question_key + ' ' + a.question));
   answers.sort((a,b) => rank(b) - rank(a));

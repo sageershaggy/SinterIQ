@@ -371,6 +371,9 @@ export function citationSupports(field: ResearchableField, value: string, quote:
   return present.length >= Math.ceil(words.length * 0.6);
 }
 
+export const weakLocationProof = (field: string) =>
+  `The quoted sentence does not show the company’s own head office or registered address, so the ${field} was not saved.`;
+
 /** Pages that prove only that a domain exists, never that it is this company. */
 const parkingWords =
   /is for sale|buy this domain|domain (is )?(for sale|parked)|this domain may be for sale|hugedomains|afternic|godaddy|domain broker|under construction|coming soon|website is being (built|updated)|parked (free )?(of charge|by)/i;
@@ -1360,6 +1363,15 @@ export async function researchMissing(options: {
             });
             continue;
           }
+          // Where a company is decides who may be written to, so a mention is not enough, blank or not.
+          if (
+            (field === 'country' || field === 'city') &&
+            (!provesCompanyLocation(field, value, original) ||
+              !provesCompanyLocation(field, value, evidence))
+          ) {
+            outcome.refused.push({ field, value, reason: weakLocationProof(field) });
+            continue;
+          }
           outcome.proposals.push({
             field,
             value,
@@ -1391,7 +1403,7 @@ export async function researchMissing(options: {
         const matches = pages.filter((item) =>
           item.content
             .split(/[\r\n]+|(?<=[.!?])\s+/)
-            .some((line) => citationSupports('country', country.value, line)),
+            .some((line) => provesCompanyLocation('country', country.value, line)),
         );
         if (matches.length) {
           try {

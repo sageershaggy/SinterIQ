@@ -27,7 +27,7 @@ import { recordFieldChanges } from '../server/field-history';
 
 const base = '/api/projects/1/assistant';
 const at = '2026-12-18T01:00:00Z';
-const evidence = 'Acme Pumps Ltd provides pump repairs in France.';
+const evidence = 'Acme Pumps Ltd provides pump repairs and is headquartered in Paris, France.';
 const config = {
   provider: 'openai_compatible',
   preset: 'openrouter',

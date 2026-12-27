@@ -334,6 +334,7 @@ async function fixture(t: TestContext) {
     secrets.encrypt('offline-test'),
   );
   const dna = () => {
+    db.prepare("UPDATE leads SET website='https://kestrel.example/' WHERE id=?").run(id);
     const source_id = Number(
       db
         .prepare(

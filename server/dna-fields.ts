@@ -1,5 +1,7 @@
 import { dnaField } from '../shared/merge-fields';
+import type { Lead } from '../shared/types';
 import type { DB } from './database';
+import { answersForEmail } from './dna';
 import { outwardText } from './outward-text';
 
 /** The merge field of every DNA question this project asks, with the question as its label. */
@@ -15,28 +17,22 @@ export function dnaFieldLabels(db: DB, projectId: number): Record<string, string
 
 /**
  * What the latest DNA check found, by merge field. A question with no answer is left out, and so is
- * one that was reworded since: the old answer may not answer the new question.
+ * one that was reworded since: the old answer may not answer the new question. These words go out to
+ * the company, so an answer that no longer stands on its own website is left out too.
  */
 export function dnaFieldValues(db: DB, projectId: number, leadId: number): Record<string, string> {
-  const run = db
-    .prepare(
-      'SELECT id,questions_json FROM dna_runs WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1',
-    )
-    .get(projectId, leadId) as { id: number; questions_json: string } | undefined;
-  if (!run) return {};
-  const asked = new Map<string, string>(
-    (JSON.parse(run.questions_json) as { key: string; question: string }[]).map((q) => [
-      dnaField(q.key),
-      q.question,
-    ]),
-  );
+  const lead = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(projectId, leadId) as
+    | Lead
+    | undefined;
+  const answers = lead ? answersForEmail(db, lead) : [];
+  if (!answers.length) return {};
   const labels = dnaFieldLabels(db, projectId);
-  const rows = db
-    .prepare('SELECT question_key,answer FROM dna_answers WHERE found=1 AND run_id=?')
-    .all(run.id) as { question_key: string; answer: string }[];
   return Object.fromEntries(
-    rows
-      .map((row) => [dnaField(row.question_key), outwardText(row.answer).replace(/\s+/g, ' ')])
-      .filter(([field]) => !labels[field] || !asked.has(field) || asked.get(field) === labels[field]),
+    answers.flatMap(({ question_key: key, question, answer }) => {
+      const field = dnaField(key);
+      // A run that did not note its question shows the key instead.
+      if (labels[field] && question !== key && question !== labels[field]) return [];
+      return [[field, outwardText(answer).replace(/\s+/g, ' ')]];
+    }),
   );
 }
