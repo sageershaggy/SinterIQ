@@ -341,6 +341,8 @@ export function extractSiteLinks(html: string, base: string): SiteLink[] {
 
 export interface WebsitePage {
   url: string;
+  /** Verified response media type. Missing on older cached pages. */
+  contentType?: string;
   content: string;
   truncated: boolean;
   /** Same-site links to pages of a known kind (siteLinks), for the crawl to choose from. */
@@ -431,12 +433,14 @@ export async function fetchWebsite(
         response.status +
         '). Attach a document or paste source text instead.',
     );
-  if (!/text\/(html|plain)|application\/xhtml\+xml/i.test(response.contentType))
+  const contentType = response.contentType.split(';', 1)[0].trim().toLowerCase();
+  if (!['text/html', 'text/plain', 'application/xhtml+xml'].includes(contentType))
     throw new HttpError(
       422,
       'This URL does not serve a readable web page. Upload documents through the source library.',
     );
-  const text = websiteText(response.text);
+  const isHtml = contentType !== 'text/plain';
+  const text = isHtml ? websiteText(response.text) : response.text.trim();
   // Markup can hide a page whose own words were lost to a wrong or missing charset.
   if (isGarbled(text)) throw new HttpError(422, unreadablePage);
   if (text.length < 80 && !options.allowShortPage) {
@@ -447,14 +451,14 @@ export async function fetchWebsite(
     );
   }
   const maxContent = options.maxContentLength ?? 30000;
-  const isHtml = /(?:text\/html|application\/xhtml\+xml)/i.test(response.contentType);
   return {
     url: response.url,
+    contentType,
     content: text.slice(0, maxContent),
     truncated: text.length > maxContent,
-    links: siteLinks(response.text, response.url),
+    links: isHtml ? siteLinks(response.text, response.url) : [],
     site_links: isHtml ? extractSiteLinks(response.text, response.url) : [],
-    contact_links: researchLinks(response.text, response.url, contactLinkPattern, 3),
+    contact_links: isHtml ? researchLinks(response.text, response.url, contactLinkPattern, 3) : [],
     status: response.status,
     ...(isHtml ? { title: extractHtmlTitle(response.text) } : {}),
     ...(options.includeHtml && isHtml ? { html: response.text } : {}),

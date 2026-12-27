@@ -34,7 +34,8 @@ export function nextAddresses(
   const next_addresses = usable
     .filter(
       (item) =>
-        !notForSales.test(item.email) && !bounces.some((row) => row.recipient === key(item.email)),
+        item.confirmed && !notForSales.test(item.email) &&
+        !bounces.some((row) => row.recipient === key(item.email)),
     )
     .map(({ email, contact_id, name, source_label }) => ({
       email,

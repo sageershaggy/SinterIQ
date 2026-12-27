@@ -144,6 +144,10 @@ export function installDnaSchema(db: DB) {
     db.exec("ALTER TABLE dna_runs ADD COLUMN website_issue TEXT NOT NULL DEFAULT ''");
   if (!db.prepare("SELECT 1 FROM pragma_table_info('dna_sources') WHERE name='accepted_for_host'").get())
     db.exec("ALTER TABLE dna_sources ADD COLUMN accepted_for_host TEXT NOT NULL DEFAULT ''");
+  for (const column of ['content_type', 'proof_text']) {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('dna_sources') WHERE name=?").get(column))
+      db.exec('ALTER TABLE dna_sources ADD COLUMN ' + column + ' TEXT');
+  }
   // An edit ends redirect approval even if the old address is later restored.
   db.exec(`CREATE TRIGGER IF NOT EXISTS dna_website_changed AFTER UPDATE OF website ON leads
     WHEN NEW.website IS NOT OLD.website BEGIN

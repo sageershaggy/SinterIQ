@@ -8,7 +8,96 @@ import { join } from 'node:path';
 import { createFixture } from './send-gate-fixture';
 import { openDatabase } from '../server/database';
 import { assertExportCoverage } from '../server/workspace-export';
-import { currentCheck } from '../server/company-check';
+import { currentCheck, provenAddress } from '../server/company-check';
+
+test('rollback blocks withdrawn ownership and email updates and restores over legacy conflicts', async (t) => {
+  const fx = await createFixture();
+  const handles: Database.Database[] = [];
+  t.after(() => {
+    for (const conn of handles) if (conn.open) conn.close();
+    fx.dispose();
+  });
+  const {
+    db,
+    dir,
+    proj: { id: p },
+  } = fx;
+  const a = await fx.createQualifiedLead('First');
+  const b = await fx.createQualifiedLead('Second');
+  const address = 'shared@works.example';
+  const add =
+    db.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at,not_seen_at)
+    VALUES(?,?,?,?,'found',?)`);
+  add.run(p, a.id, address, a.website, 'withdrawn');
+  add.run(p, b.id, address, b.website, null);
+  add.run(p, a.id, 'other@works.example', a.website, null);
+  db.close();
+  execFileSync(process.execPath, ['scripts/company-check-rollback.mjs', dir, '--apply']);
+  const old = new Database(join(dir, 'innovista.db'), { fileMustExist: true });
+  handles.push(old);
+  const move = old.prepare(
+    'UPDATE OR IGNORE lead_website_emails SET lead_id=? WHERE project_id=? AND lead_id=? AND email=?',
+  );
+  assert.equal(move.run(a.id, p, b.id, address).changes, 0);
+  assert.equal(
+    old
+      .prepare('UPDATE lead_website_emails SET email=? WHERE project_id=? AND lead_id=?')
+      .run(address.toUpperCase(), p, a.id).changes,
+    0,
+  );
+  // A database already rolled back with the earlier script can contain a conflict.
+  old.exec('DROP TRIGGER IF EXISTS rollback_withdrawn_update');
+  assert.equal(move.run(a.id, p, b.id, address).changes, 1);
+  old.close();
+  const upgraded = openDatabase(dir).db;
+  handles.push(upgraded);
+  assert.deepEqual(
+    upgraded
+      .prepare(
+        'SELECT not_seen_at FROM lead_website_emails WHERE project_id=? AND lead_id=? AND email=?',
+      )
+      .pluck()
+      .all(p, a.id, address),
+    ['withdrawn'],
+  );
+});
+
+test('rollback identity edits retire a confirmation even after an earlier identity change', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const {
+    db,
+    dir,
+    proj: { id: p },
+  } = fx;
+  const lead = await fx.createQualifiedLead('Changed');
+  db.prepare("UPDATE leads SET country='France' WHERE project_id=? AND id=?").run(p, lead.id);
+  db.prepare(
+    "INSERT INTO address_confirmations VALUES (?,?,?,max(?,strftime('%Y-%m-%dT%H:%M:%fZ','now')),1,'Phone')",
+  ).run(p, lead.id, lead.contact_email, new Date().toISOString());
+  assert.ok(provenAddress(db, lead, lead.contact_email));
+  db.close();
+  execFileSync(process.execPath, ['scripts/company-check-rollback.mjs', dir, '--apply']);
+  const old = new Database(join(dir, 'innovista.db'), { fileMustExist: true });
+  try {
+    old.prepare("UPDATE leads SET country='Spain' WHERE project_id=? AND id=?").run(p, lead.id);
+    old
+      .prepare(
+        `INSERT INTO lead_field_history
+      (project_id,lead_id,field,previous_value,new_value,origin,evidence,source_url,changed_at,changed_by)
+      VALUES(?,?,'country','France','Spain','person','','',datetime('now','+2 seconds'),'Manager')`,
+      )
+      .run(p, lead.id);
+  } finally {
+    old.close();
+  }
+  const upgraded = openDatabase(dir).db;
+  try {
+    assert.equal(provenAddress(upgraded, lead, lead.contact_email), false);
+  } finally {
+    upgraded.close();
+  }
+});
 
 test('erasing contacts through a legacy write clears all personal check data', async (t) => {
   const fx = await createFixture();

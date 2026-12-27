@@ -2,6 +2,33 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readerNamesCompany, readerShowsCountry } from '../server/reader-proof';
 
+test('reader needs complete name tokens and local evidence independent of sales territories', () => {
+  assert.equal(readerNamesCompany('X Plus', 'We offer Max Plus tools.'), false);
+  assert.equal(readerNamesCompany('X Plus', 'X PlusOne sells tools.'), false);
+  assert.equal(readerNamesCompany('Green Bay Tools LLC', 'Green Bay Rentals'), false);
+  assert.equal(readerNamesCompany('Al Noor Trading L.L.C.', 'Alnoor Trading FZE'), true);
+  assert.equal(readerNamesCompany('النور للتجارة ذ.م.م', 'شركة النور للتجارة'), true);
+});
+
+test('reader separates an actual branch address from a market or a foreign head office', () => {
+  for (const quote of [
+    'We supply the UAE market from France.',
+    'Our head office is in Paris and we serve Dubai.',
+    'Serving clients throughout Dubai from Paris.',
+    'We sell to the UAE.',
+    'Head office in Paris | Dubai, UAE',
+    'Our head office is in Paris, serving Dubai.',
+    'We supply Dubai and Abu Dhabi.',
+  ])
+    assert.equal(readerShowsCountry('UAE', quote), false, quote);
+  for (const quote of [
+    'Head office in France | Office 8, Green Tower, Dubai, UAE',
+    'Our head office is in Paris. Branch address: 27 Sheikh Zayed Road, Dubai.',
+    'Dubai, Office 14, Bay Tower | Head office in Oman',
+  ])
+    assert.equal(readerShowsCountry('UAE', quote), true, quote);
+});
+
 test('a reader may quote an ordinary address, but not a market', () => {
   const uae = 'United Arab Emirates';
   for (const quote of [

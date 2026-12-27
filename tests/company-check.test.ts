@@ -10,7 +10,15 @@ import assert from 'node:assert/strict';
 import { createFixture, previewMessage } from './send-gate-fixture';
 import { companyCheckedSql, currentCheck, provenAddress } from '../server/company-check';
 import { recordCompanyCheck } from '../server/record-company-check';
+import { installCompanyChecks } from '../server/company-check-schema';
+import { collectSources } from '../server/dna-sources';
+import { answersForEmail } from '../server/dna';
+import { firstEmailFacts } from '../server/first-email-drafts';
+import { dnaFacts } from '../server/assistant/company-sources';
+import { currentOwnPages } from '../server/dna-proof';
+import { visibleText } from '../server/visible-text';
 import {
+  saveCrawledWebsiteEmails,
   saveWebsiteEmails,
   saveStoredWebsiteEmails,
   currentWebsiteEmails,
@@ -57,6 +65,217 @@ async function fixture(t: import('node:test').TestContext) {
   const save = (html: string, at?: string) => saveWebsiteEmails(db, p, id, [{ url, html }], at);
   return { ...fx, p, id, lead, input, read, path, save };
 }
+
+test('upgrade retires untraceable website sightings once and leaves personal proof intact', async (t) => {
+  const { db, p, id, input, lead, save, read } = await fixture(t);
+  const personal = 'confirmed@workshop-tools.de';
+  save(email + ' ' + personal);
+  db.prepare("INSERT INTO address_confirmations VALUES (?,?,?,?,1,'Phone')").run(
+    p,
+    id,
+    personal,
+    new Date().toISOString(),
+  );
+  db.prepare(
+    `INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+    VALUES(?,?,'website',?,?,'hash',?)`,
+  ).run(p, id, url, visibleText('Hi<div hidden>' + email + '</div>'), new Date().toISOString());
+  recordCompanyCheck(db, input);
+  db.prepare("DELETE FROM meta WHERE key='website_publication_v1'").run();
+  installCompanyChecks(db);
+  assert.equal(saveStoredWebsiteEmails(db, p, id), 0);
+  assert.equal(provenAddress(db, lead, email), false);
+  assert.equal(addressProof(db, lead)(email), null);
+  assert.equal([...currentOwnPages(db, lead).values()][0].text, '');
+  assert.equal(read().checked, false);
+  assert.ok(provenAddress(db, lead, personal));
+  assert.ok(recordCompanyCheck(db, { ...input, recipients: [personal] }).checked);
+  save(email);
+  installCompanyChecks(db);
+  assert.ok(provenAddress(db, lead, email));
+});
+
+test('fallback words remain readable but cannot prove a reader check or an email fact', async (t) => {
+  const { db, p, id, lead, save, input } = await fixture(t);
+  const html = 'Welcome<div hidden>' + page + '</div>';
+  await collectSources(db, p, id, {
+    fetchWebsite: async () => ({ url, content: visibleText(html), html, truncated: false }),
+  });
+  const source = db
+    .prepare("SELECT id,text FROM dna_sources WHERE project_id=? AND lead_id=? AND kind='website'")
+    .get(p, id) as { id: number; text: string };
+  assert.match(source.text, /makes tools/);
+  save(email);
+  const reader = { ...input, method: 'reader' as const };
+  assert.throws(() => recordCompanyCheck(db, reader), /quote/i);
+  const dna = toolsAnswer(db, p, id, source.id);
+  assert.deepEqual(answersForEmail(db, lead), []);
+  assert.deepEqual(firstEmailFacts(db, lead), []);
+  assert.deepEqual(
+    dnaFacts(db, lead, (text) => text),
+    [],
+  );
+  assert.equal(currentOwnPages(db, lead).get(source.id)?.text, 'Welcome');
+  db.prepare(
+    'UPDATE dna_sources SET proof_text=NULL,content_type=NULL WHERE project_id=? AND lead_id=? AND id=?',
+  ).run(p, id, source.id);
+  assert.equal(currentOwnPages(db, lead).get(source.id)?.text, 'Welcome');
+  assert.throws(() => recordCompanyCheck(db, { ...input, ...dna }), /quote/);
+  const visible = 'Welcome ' + page;
+  const collect = (html: string) =>
+    collectSources(db, p, id, {
+      fetchWebsite: async () => ({ url, content: visibleText(html), html, truncated: false }),
+    });
+  await collect(visible);
+  assert.ok(recordCompanyCheck(db, { ...reader, ...dna }).checked);
+  assert.equal(firstEmailFacts(db, lead).length, 1);
+  assert.equal(dnaFacts(db, lead, (text) => text).length, 1);
+  await collect(html);
+  assert.equal(currentCheck(db, lead).checked, false);
+  assert.equal(firstEmailFacts(db, lead).length, 0);
+});
+
+test('plain text MIME type allows live and stored website addresses without trusting flattened HTML', async (t) => {
+  const { db, p, id } = await fixture(t);
+  const plain = {
+    url,
+    content: page + ' ' + email,
+    contentType: 'text/plain',
+    truncated: false,
+    status: 200,
+  };
+  const live = saveCrawledWebsiteEmails(db, p, id, [{ category: 'home', page: plain }]);
+  db.prepare('DELETE FROM lead_website_emails WHERE project_id=? AND lead_id=?').run(p, id);
+  await collectSources(db, p, id, { fetchWebsite: async () => plain });
+  assert.deepEqual([live, saveStoredWebsiteEmails(db, p, id)], [1, 1]);
+  db.prepare('DELETE FROM lead_website_emails WHERE project_id=? AND lead_id=?').run(p, id);
+  await collectSources(db, p, id, {
+    fetchWebsite: async () => ({ ...plain, contentType: 'text/html' }),
+  });
+  assert.equal(saveStoredWebsiteEmails(db, p, id), 0);
+});
+
+test('manual redirect proof expires on the accepted fetch even for a confirmed recipient', async (t) => {
+  const { db, p, id, input, read } = await fixture(t);
+  const landing = 'https://de.workshop-tools.de/contact';
+  const old = new Date(Date.now() - 29 * 86400000).toISOString();
+  db.prepare("INSERT INTO address_confirmations VALUES (?,?,?,?,1,'Phone')").run(
+    p,
+    id,
+    email,
+    new Date().toISOString(),
+  );
+  db.prepare(
+    `INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,accepted_for_host)
+    VALUES(?,?,'website',?,?,'hash',?,'workshop-tools.de')`,
+  ).run(p, id, landing, page, old);
+  const redirected = { ...input, evidence: evidence.map((e) => ({ ...e, url: landing })) };
+  assert.ok(recordCompanyCheck(db, redirected).checked);
+  assert.equal(
+    db
+      .prepare('SELECT oldest_page_at FROM company_checks WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .get(p, id),
+    old,
+  );
+  db.prepare(
+    "UPDATE dna_sources SET fetched_at=datetime('now','-31 days') WHERE project_id=? AND lead_id=?",
+  ).run(p, id);
+  assert.throws(() => recordCompanyCheck(db, redirected), /own website/);
+  assert.equal(read().checked, false);
+});
+
+test('revalidating identical cited text renews the oldest page without renewing the check', async (t) => {
+  const { db, p, id, input, save, read } = await fixture(t);
+  save(email);
+  const collect = () =>
+    collectSources(db, p, id, {
+      fetchWebsite: async () => ({ url, html: page, content: page, truncated: false }),
+    });
+  await collect();
+  const old = new Date(Date.now() - 29 * 86400000).toISOString();
+  db.prepare(
+    "UPDATE dna_sources SET fetched_at=? WHERE project_id=? AND lead_id=? AND kind='website'",
+  ).run(old, p, id);
+  const checked = recordCompanyCheck(db, { ...input, method: 'reader' });
+  const oldest = () =>
+    db
+      .prepare('SELECT oldest_page_at FROM company_checks WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .get(p, id);
+  assert.equal(oldest(), old);
+  await collect();
+  assert.equal(
+    oldest(),
+    db
+      .prepare(
+        "SELECT fetched_at FROM dna_sources WHERE project_id=? AND lead_id=? AND kind='website'",
+      )
+      .pluck()
+      .get(p, id),
+  );
+  assert.equal(read().checked_at, checked.checked_at);
+  assert.ok(read().checked);
+});
+
+test('bounce recovery only offers replacements covered by the current check', async (t) => {
+  const { db, p, path, createQualifiedLead, admin } = await fixture(t);
+  const lead = await createQualifiedLead('Replacement');
+  const alt = 'office@company.example';
+  db.prepare('UPDATE leads SET company_email=? WHERE project_id=? AND id=?').run(alt, p, lead.id);
+  db.prepare("INSERT INTO address_confirmations VALUES (?,?,?,?,1,'Phone')").run(
+    p,
+    lead.id,
+    alt,
+    new Date().toISOString(),
+  );
+  db.prepare(
+    "INSERT INTO email_bounces(project_id,lead_id,recipient,source,created_at) VALUES (?,?,?,'SMTP',datetime('now'))",
+  ).run(p, lead.id, lead.contact_email);
+  db.prepare(
+    "INSERT INTO email_suppressions(recipient,reason,created_at) VALUES (?,'Email bounced',datetime('now'))",
+  ).run(lead.contact_email);
+  const draft = async () =>
+    (await admin('get', path + '/' + lead.id + '/email/draft').expect(200)).body;
+  const offer = await draft();
+  assert.equal(offer.to, '');
+  assert.deepEqual(offer.next_addresses, []);
+  recordCompanyCheck(db, {
+    project_id: p,
+    lead_id: lead.id,
+    method: 'person',
+    checked_by: 1,
+    result: 'checked',
+    recipients: [alt],
+    evidence: evidence.map((e) => ({ ...e, url: lead.website })),
+  });
+  assert.equal((await draft()).next_addresses[0].email, alt);
+});
+
+test('a reader can document a trade name and must quote that name on the page', async (t) => {
+  const { db, p, id, input, save } = await fixture(t);
+  save(email);
+  const quote = 'Oak Tools makes tools';
+  db.prepare(
+    `INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+    VALUES(?,?,'website',?,?,'hash',?)`,
+  ).run(p, id, url, quote + '. ' + evidence[1].quote, new Date().toISOString());
+  const check = (name: string, why: string) =>
+    recordCompanyCheck(db, {
+      ...input,
+      method: 'reader',
+      evidence: [{ ...evidence[0], quote, other_name: { name, why } }, evidence[1]],
+    });
+  const why = 'The workshop trades as Oak Tools on its catalogue and invoices.';
+  assert.throws(() => check('Oak Tools', ''));
+  assert.throws(() => check('Pine Tools', why), /identifies/);
+  // A quote cannot turn the end of one token into a standalone trade name.
+  assert.throws(() => recordCompanyCheck(db, {
+    ...input, method: 'reader',
+    evidence: [{ ...evidence[0], quote: 'ak Tools makes tools', other_name: { name: 'Ak Tools', why } }, evidence[1]],
+  }), /quote|identifies/);
+  assert.deepEqual(check('Oak Tools', why).evidence[0].other_name, { name: 'Oak Tools', why });
+});
 
 test('recipient syntax cannot change the delivery mailbox', () => {
   for (const local of ['desk(team)', 'team:desk', 'desk\\team', '"desk"', 'desk\0team'])

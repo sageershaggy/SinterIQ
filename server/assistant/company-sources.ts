@@ -5,6 +5,7 @@ import { stageLabel } from '../../shared/stages';
 import type { CallOutcome, Lead, Project, User } from '../../shared/types';
 import type { DB } from '../database';
 import { quoteMatchesSource } from '../dna';
+import { proofColumns, proofSource } from '../dna-proof';
 import { getInternalLead } from '../lead-query';
 import { HttpError } from '../validation';
 import { omitPrivateText, privacy, safeCompany } from './projections';
@@ -76,7 +77,7 @@ export function dnaFacts(db: DB, lead: Lead, clean: (value: string) => string): 
   const rows = db
     .prepare(
       `
-    SELECT s.id,s.text,json_extract(e.value,'$.quote') quote
+    SELECT s.id,${proofColumns},json_extract(e.value,'$.quote') quote
     FROM dna_runs r JOIN dna_answers a ON a.run_id=r.id
     JOIN json_each(a.evidence_json) e
     JOIN dna_sources s ON s.project_id=r.project_id AND s.lead_id=r.lead_id
@@ -86,9 +87,9 @@ export function dnaFacts(db: DB, lead: Lead, clean: (value: string) => string): 
       AND a.found=1 AND a.question_key<>'tone' AND s.kind='website' AND s.superseded_at IS NULL
     ORDER BY a.id, e.key LIMIT 24`,
     )
-    .all(lead.project_id, lead.id) as { id: number; text: string; quote: string }[];
+    .all(lead.project_id, lead.id) as { id: number; text: string; quote: string; legacy_html: Buffer | null }[];
   const facts: Fact[] = [];
-  for (const row of rows) {
+  for (const row of rows.map(proofSource)) {
     if (typeof row.quote !== 'string' || !quoteMatchesSource(row.quote, row.text)) continue;
     const quote = clean(row.quote.replace(/\s+/g, ' ').trim());
     if (!quote || !clean(row.text.replace(/\s+/g, ' ')).includes(quote)) continue;

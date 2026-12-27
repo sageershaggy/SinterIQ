@@ -20,14 +20,16 @@ export const isHiddenPart = (name: string, attributes: Record<string, string>) =
   (name === 'dialog' && attributes.open === undefined) ||
   offPage.test(attributes.style ?? '');
 
-function collect(html: string, keepHidden: boolean) {
+function collect(html: string, keepHidden: boolean, proof = false) {
   let text = '';
   let skipped = 0;
   const stack: boolean[] = [];
   const parser = new Parser(
     {
       onopentag(name, attributes) {
-        const skip = keepHidden ? silent.has(name) : isHiddenPart(name, attributes);
+        const skip = keepHidden ? silent.has(name) : isHiddenPart(name, attributes) ||
+          (proof && ('hidden' in attributes ||
+            /(?:^|;)\s*(?:visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0*)?)\s*(?:!\s*important\s*)?(?=;|$)/i.test(attributes.style ?? '')));
         stack.push(skip);
         if (skip) skipped++;
         if (!joins.has(name)) text += ' ';
@@ -48,6 +50,9 @@ function collect(html: string, keepHidden: boolean) {
   parser.end();
   return text.replace(/[\u00ad\u200b\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
 }
+
+/** Evidence must be visible without a script. Never use the reading fallback below. */
+export const evidenceText = (html: string) => collect(html, false, true);
 
 /**
  * The words a visitor can read on this page. Comments, templates, scripts and hidden parts

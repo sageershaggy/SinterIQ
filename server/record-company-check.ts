@@ -15,6 +15,10 @@ const item = z
     url: z.string().trim().min(1).max(2000),
     quote: z.string().trim().min(1).max(1200),
     source_id: z.number().int().positive().nullable().optional(),
+    other_name: z.object({
+      name: z.string().trim().min(2).max(300),
+      why: z.string().trim().min(1).max(500),
+    }).strict().optional(),
     date: z.string().optional(),
   })
   .strict();
@@ -57,7 +61,7 @@ function identity(db: DB, p: number, id: number) {
   return lead;
 }
 
-function ownPage(lead: Identity, url: string, redirect: (url: string) => number | undefined) {
+function ownPage(lead: Identity, url: string, redirect: ReturnType<typeof acceptedRedirects>) {
   if (
     !publicUrl(url) ||
     !publicUrl(lead.website) ||
@@ -67,9 +71,9 @@ function ownPage(lead: Identity, url: string, redirect: (url: string) => number 
   )
     throw new HttpError(409, "Use a page on the company's own website.");
   if (websiteKey(url) === lead.website_key) return null;
-  const id = redirect(url);
-  if (!id) throw new HttpError(409, "Use a page on the company's own website.");
-  return id;
+  const page = redirect(url);
+  if (!page) throw new HttpError(409, "Use a page on the company's own website.");
+  return page;
 }
 
 function fresh(at: string, stamp: string) {
@@ -86,14 +90,16 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
   let find: ReturnType<typeof quoteFinder> | undefined;
   let oldestPage: string | null = null;
   const dnaPages = new Set<number>();
+  function includePage(at: string) {
+    if (!oldestPage || Date.parse(at) < Date.parse(oldestPage)) oldestPage = at;
+  }
   function verify(sourceId: number | null | undefined, quote: string, url?: string) {
     find ??= quoteFinder(db, record);
     const page = find(quote ?? '', sourceId ?? undefined);
     if (!page || (url && url !== page.url) || !fresh(page.fetched_at, stamp))
       throw new HttpError(409, 'Use a quote from a current website page read in the last 30 days.');
     ownPage(lead, page.url, redirect);
-    if (!oldestPage || Date.parse(page.fetched_at) < Date.parse(oldestPage))
-      oldestPage = page.fetched_at;
+    includePage(page.fetched_at);
     return page;
   }
   if (lead.dna_run_id !== (input.dna_run_id ?? null) || (lead.dna_run_id && !input.dna_confirmed))
@@ -117,20 +123,24 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
       for (const cite of site) dnaPages.add(verify(cite.source_id, cite.quote).id);
     }
   }
+  let identified = false;
   const evidence = input.evidence.map((e) => {
-    if (input.method === 'person')
-      return { ...e, date: stamp, source_id: ownPage(lead, e.url, redirect) };
+    if (input.method === 'person') {
+      const page = ownPage(lead, e.url, redirect);
+      if (page) includePage(page.fetched_at);
+      if (e.field === 'website') identified = true;
+      return { ...e, date: page?.fetched_at ?? stamp, source_id: page?.id ?? null };
+    }
     const page = verify(e.source_id, e.quote, e.url);
+    if (e.field === 'website' && !identified) {
+      // Cutting a quote inside a longer name or domain can make it look like a match.
+      const names = (name: string) =>
+        readerNamesCompany(name, e.quote) && readerNamesCompany(name, page.text);
+      identified = names(lead.name) || (!!e.other_name && names(e.other_name.name));
+    }
     return { ...e, date: page.fetched_at, source_id: page.id };
   });
-  if (
-    !evidence.some(
-      (e) =>
-        e.field === 'website' &&
-        (input.method === 'person' || readerNamesCompany(lead.name, e.quote)),
-    )
-  )
-    throw new HttpError(409, 'Quote the page that identifies the company.');
+  if (!identified) throw new HttpError(409, 'Quote the page that identifies the company.');
   if (
     !evidence.some(
       (e) =>

@@ -2,6 +2,7 @@ import { acceptLanding, latestReviewId, websiteIssues } from './website-moves';
 import { AiUnavailable } from './ai-dispatch';
 import { isProviderLimit } from './provider-retry';
 import zlib from 'node:zlib';
+import { evidenceText } from './visible-text';
 import { contactCitationSql } from './contact-privacy';
 import { hash, now, websiteKey, type DB } from './database';
 import { checkedUrl, fetchWebsite, publicRequest, type WebsitePage } from './network';
@@ -232,6 +233,8 @@ interface UpsertSourceInput {
   title: string;
   pageKind?: string;
   htmlGz?: Buffer | null;
+  contentType?: string;
+  proofText?: string;
   text: string;
   httpStatus?: number | null;
   fetchedAt: string;
@@ -252,26 +255,29 @@ function upsertDnaSource(
   const text = normalizedSource(input.text, input.maxSourceChars);
   if (!text) return { id: 0, inserted: false, superseded: false };
   const contentHash = hash(text);
+  // NULL means the whole reading is usable. An empty string means none of it is.
+  const visible = normalizedSource(input.proofText ?? text, input.maxSourceChars);
+  const proof = visible === text ? null : visible;
 
   const existing = db
     .prepare(
-      `SELECT id, content_hash
+      `SELECT id, content_hash, proof_text
        FROM dna_sources
        WHERE project_id = ? AND lead_id = ? AND kind = ? AND url = ? AND superseded_at IS NULL
        ORDER BY id DESC LIMIT 1`,
     )
     .get(input.projectId, input.leadId, input.kind, url) as
-    | { id: number; content_hash: string }
+    | { id: number; content_hash: string; proof_text: string | null }
     | undefined;
 
-  if (existing && existing.content_hash === contentHash) {
+  if (existing && existing.content_hash === contentHash && existing.proof_text === proof) {
     // Revalidating identical content renews the crawl cache without invalidating a verdict.
     if (input.kind === 'website') {
-      db.prepare(`UPDATE dna_sources SET fetched_at=?, html_gz=?, title=?, page_kind=?, http_status=?, accepted_for_host=?
+      db.prepare(`UPDATE dna_sources SET fetched_at=?, html_gz=?, title=?, page_kind=?, http_status=?, accepted_for_host=?, content_type=?
         WHERE project_id=? AND lead_id=? AND id=? AND fetched_at <= ?`).run(
         input.fetchedAt, input.htmlGz ?? null, input.title.trim().slice(0, 500),
         (input.pageKind || '').trim().slice(0, 80), input.httpStatus ?? null,
-        input.acceptedForHost ?? '', input.projectId, input.leadId, existing.id, input.fetchedAt,
+        input.acceptedForHost ?? '', input.contentType ?? null, input.projectId, input.leadId, existing.id, input.fetchedAt,
       );
     } else {
       // Refresh titles on older, unredacted captures and replies even when the body matches.
@@ -292,8 +298,8 @@ function upsertDnaSource(
   const res = db
     .prepare(
       `INSERT INTO dna_sources
-        (project_id, lead_id, kind, url, title, page_kind, html_gz, text, content_hash, http_status, fetched_at, captured_by_id, accepted_for_host)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        (project_id, lead_id, kind, url, title, page_kind, html_gz, text, content_hash, http_status, fetched_at, captured_by_id, accepted_for_host, content_type, proof_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.projectId,
@@ -309,6 +315,8 @@ function upsertDnaSource(
       input.fetchedAt,
       input.capturedById ?? null,
       input.acceptedForHost ?? '',
+      input.contentType ?? null,
+      proof,
     );
 
   // The previous run is immutable. Use the existing stale gate for lists,
@@ -840,7 +848,7 @@ export async function collectSources(
           // its accepted host, loading that origin's policy only if a link is tried.
           const home = reading.pages[0]?.page.url ?? validStart.href;
           const cachedRedirect = stored.has(home) && !sameCompanyHost(validStart, new URL(home));
-          const extra = await discoverCompanyPages(home, reading.pages, options.terms, limits, options,
+          const extra = await discoverCompanyPages(home, reading.pages, options.terms, limits, { ...options, includeHtml: true },
             cachedRedirect ? undefined : guarded);
           crawledPages.push(...extra.pages);
           attemptedUrls.push(...extra.attemptedUrls);
@@ -906,6 +914,9 @@ export async function collectSources(
         title: scrubContactDetails(page.title?.trim() || fallbackTitle, redact),
         pageKind: category,
         htmlGz,
+        contentType: page.contentType ?? (page.html ? 'text/html' : undefined),
+        proofText: page.html ? evidenceText(page.html) :
+          page.contentType && page.contentType !== 'text/plain' ? '' : page.content,
         text: page.content,
         httpStatus: page.status ?? 200,
         fetchedAt: stamp,

@@ -17,6 +17,9 @@ import { acceptedRedirects } from './company-check';
  */
 const most = 200;
 
+// Pass literal text through the HTML extractor without treating angle brackets as tags.
+const plainHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
 export function installWebsiteEmailsSchema(db: DB) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS lead_website_emails (
@@ -59,7 +62,8 @@ export function saveCrawledWebsiteEmails(
     leadId,
     pages.flatMap(({ page }) => {
       const copy = stored.has(page.url) ? observed.get(page.url) : undefined;
-      const html = stored.has(page.url) ? copy?.html : page.html;
+      const html = stored.has(page.url) ? copy?.html :
+        page.contentType === 'text/plain' ? plainHtml(page.content) : page.html;
       if (!html) return [];
       return [{ url: page.url, html, status: page.status, fetched_at: copy?.fetched_at }];
     }),
@@ -177,17 +181,20 @@ export function saveWebsiteEmails(
 export function websitePages(db: DB, projectId: number, leadId: number, originalOnly = false) {
   const pages = db
     .prepare(
-      `SELECT url,html_gz,${originalOnly ? "'' AS text" : 'text'},fetched_at FROM dna_sources
+      `SELECT url,html_gz,content_type,CASE WHEN content_type='text/plain' OR ?=0 THEN text END AS text,
+        fetched_at FROM dna_sources
       WHERE project_id=? AND lead_id=? AND kind='website' AND superseded_at IS NULL
       AND (http_status IS NULL OR http_status BETWEEN 200 AND 299) ORDER BY fetched_at DESC,id DESC`,
     )
-    .all(projectId, leadId) as Array<{
+    .all(Number(originalOnly), projectId, leadId) as Array<{
     url: string;
     html_gz: Buffer | null;
+    content_type: string | null;
     text: string;
     fetched_at: string;
   }>;
-  return pages.flatMap(({ url, html_gz, text, fetched_at }) => {
+  return pages.flatMap(({ url, html_gz, content_type, text, fetched_at }) => {
+    if (content_type === 'text/plain') return { url, html: plainHtml(text), fetched_at };
     try {
       if (html_gz)
         return {

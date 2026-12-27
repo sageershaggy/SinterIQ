@@ -36,13 +36,14 @@ function acceptedRedirectSql(at: string) {
 }
 
 export function acceptedRedirects(db: DB, lead: Company) {
-  let pages: Map<string, number> | undefined;
+  type Redirect = { url: string; id: number; fetched_at: string };
+  let pages: Map<string, Redirect> | undefined;
   return (url: string) => {
     if (!pages) {
-      const rows = db.prepare(`SELECT s.url,s.id FROM leads l JOIN dna_sources s
-        ON ${acceptedRedirectSql("'now'")} WHERE l.project_id=? AND l.id=?`)
-        .all(lead.project_id, lead.id) as { url: string; id: number }[];
-      pages = new Map(rows.map(row => [row.url, row.id]));
+      const rows = db.prepare(`SELECT s.url,s.id,s.fetched_at FROM leads l JOIN dna_sources s
+        ON ${acceptedRedirectSql("'now'")} WHERE l.project_id=? AND l.id=? ORDER BY s.fetched_at,s.id`)
+        .all(lead.project_id, lead.id) as Redirect[];
+      pages = new Map(rows.map(row => [row.url, row]));
     }
     return pages.get(url);
   };
@@ -53,10 +54,10 @@ function provenSql(email: string, at: string) {
     EXISTS (SELECT 1 FROM address_confirmations a
       WHERE a.project_id=l.project_id AND a.lead_id=l.id AND a.email=${email}
       AND julianday(a.confirmed_at) IS NOT NULL
-      AND CASE WHEN l.identity_changed_at IS NOT NULL THEN julianday(a.confirmed_at)>=julianday(l.identity_changed_at)
-        ELSE NOT EXISTS (SELECT 1 FROM lead_field_history h WHERE h.project_id=l.project_id AND h.lead_id=l.id
+      AND (l.identity_changed_at IS NULL OR julianday(a.confirmed_at)>=julianday(l.identity_changed_at))
+      AND NOT EXISTS (SELECT 1 FROM lead_field_history h WHERE h.project_id=l.project_id AND h.lead_id=l.id
           AND h.field IN ('name','website','country') AND julianday(h.changed_at)>julianday(a.confirmed_at)
-          AND (h.field<>'name' OR ${normalizedName('h.previous_value')}<>${normalizedName('h.new_value')})) END)
+          AND (h.field<>'name' OR ${normalizedName('h.previous_value')}<>${normalizedName('h.new_value')})))
     OR EXISTS (SELECT 1 FROM lead_website_emails w
       WHERE w.project_id=l.project_id AND w.lead_id=l.id AND w.email=${email} AND w.not_seen_at IS NULL
       AND julianday(w.last_seen_at) BETWEEN julianday(${at})-30 AND julianday(${at},'+1 second')
@@ -91,7 +92,14 @@ export const companyCheckedSql = `EXISTS (SELECT 1 FROM company_checks c WHERE c
 export const checkedCandidates = (project: '?' | '@id') =>
   `l.id IN (SELECT lead_id FROM company_checks WHERE project_id=${project} AND result='checked' AND voided_at IS NULL)`;
 
-export type Evidence = { field: 'website' | 'country' | 'address' | 'dna'; url: string; quote: string; source_id?: number | null; date: string };
+export type Evidence = {
+  field: 'website' | 'country' | 'address' | 'dna';
+  url: string;
+  quote: string;
+  source_id?: number | null;
+  date: string;
+  other_name?: { name: string; why: string };
+};
 
 export function currentCheck(db: DB, lead: Company) {
   const row = db

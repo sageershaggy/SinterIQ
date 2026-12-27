@@ -31,7 +31,7 @@ import {
   type RobotsRequestFn,
 } from './dna-sources';
 import { captureRule, reportsCapture } from './capture-rule';
-import { isCurrentOwnPage, quoteFinder, quoteMatchesSource, type FindQuote } from './dna-proof';
+import { isCurrentOwnPage, proofColumns, proofSource, quoteFinder, quoteMatchesSource, type FindQuote } from './dna-proof';
 import { HttpError, positiveId } from './validation';
 import { buildDna } from './company-dna';
 import {
@@ -603,12 +603,13 @@ export async function runDna(
   const usableSource = eligibleFor(websiteKey(lead.website));
   const currentSources = (db
     .prepare(
-      `SELECT id, kind, url, title, page_kind, text, content_hash, fetched_at, accepted_for_host
-       FROM dna_sources
+      `SELECT id, kind, url, title, page_kind, ${proofColumns}, content_hash, fetched_at, accepted_for_host
+       FROM dna_sources s
        WHERE project_id = ? AND lead_id = ? AND superseded_at IS NULL
          AND (? = 0 OR kind <> 'website')`,
     )
-    .all(projectId, leadId, options.websiteIssue ? 1 : 0) as SourceRow[]).filter(usableSource);
+    .all(projectId, leadId, options.websiteIssue ? 1 : 0) as (SourceRow & { legacy_html: Buffer | null })[])
+    .filter(usableSource).map(proofSource).filter(s => s.text);
 
   // Previous run context for "What changed recently"
   const prevRunRow = db

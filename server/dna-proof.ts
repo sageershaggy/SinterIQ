@@ -1,4 +1,7 @@
 import type { Lead } from '../shared/types';
+import { gunzipSync } from 'node:zlib';
+import { DNA_MAX_HTML_BYTES } from '../shared/dna';
+import { evidenceText } from './visible-text';
 import { pagesSince } from './crawl';
 import { screenMark } from './capture-rule';
 import { websiteKey, type DB } from './database';
@@ -7,6 +10,25 @@ import { providerPrivacy, providerScreen } from './email-projection';
 
 /** A page read longer ago than this may no longer say what it said. */
 const currentPageDays = 30;
+
+// People retain the full reading in text. Only the visible portion can be quoted.
+// Older archives predate the split. Parse those per company, never at startup.
+export const proofColumns = `CASE WHEN s.kind='website' AND s.content_type IS NULL AND s.html_gz IS NULL
+    AND s.id <= CAST((SELECT value FROM meta WHERE key='website_publication_v1') AS INTEGER)
+    THEN '' ELSE coalesce(s.proof_text,s.text) END AS text,
+  CASE WHEN s.kind='website' AND s.content_type IS NULL THEN s.html_gz END AS legacy_html`;
+export function proofSource<T extends { text: string; legacy_html: Buffer | null }>(row: T) {
+  const { legacy_html, ...source } = row;
+  if (legacy_html) {
+    try {
+      const html = gunzipSync(legacy_html, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8');
+      source.text = evidenceText(html).slice(0, row.text.length);
+    } catch {
+      source.text = '';
+    }
+  }
+  return source;
+}
 
 /**
  * Whether a stored source is a current page of this company's own website, the only thing that can
@@ -28,7 +50,7 @@ export function isCurrentOwnPage(
 export function currentOwnPages(db: DB, lead: Pick<Lead, 'project_id' | 'id' | 'website'>) {
   const rows = db
     .prepare(
-      `SELECT id,kind,url,text,fetched_at,accepted_for_host FROM dna_sources
+      `SELECT id,kind,url,${proofColumns},fetched_at,accepted_for_host FROM dna_sources s
        WHERE project_id=? AND lead_id=? AND superseded_at IS NULL AND kind='website'
        AND (http_status IS NULL OR http_status BETWEEN 200 AND 299)`,
     )
@@ -37,11 +59,12 @@ export function currentOwnPages(db: DB, lead: Pick<Lead, 'project_id' | 'id' | '
     kind: string;
     url: string;
     text: string;
+    legacy_html: Buffer | null;
     fetched_at: string;
     accepted_for_host: string;
   }[];
   return new Map(
-    rows.filter((row) => isCurrentOwnPage(row, lead.website)).map((row) => [row.id, row]),
+    rows.filter((row) => isCurrentOwnPage(row, lead.website)).map((row) => [row.id, proofSource(row)]),
   );
 }
 

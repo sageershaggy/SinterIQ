@@ -49,9 +49,14 @@ function rollback(db, apply) {
   const remove = tables.map(table =>
     `DELETE FROM meta WHERE key='company_rollback:${table}:'||OLD.project_id||':'||OLD.id;`
   ).join('\n');
+  const protectWithdrawal = `WHEN EXISTS (SELECT 1 FROM meta m CROSS JOIN json_each(m.value) e
+    WHERE m.key='company_rollback:lead_website_emails:'||NEW.project_id||':'||NEW.lead_id
+      AND lower(trim(json_extract(e.value,'$.email')))=lower(trim(NEW.email)))
+    BEGIN SELECT RAISE(IGNORE); END;`;
   db.exec(`
     DROP TRIGGER IF EXISTS company_page_removed;
     DROP TRIGGER IF EXISTS company_page_changed;
+    DROP TRIGGER IF EXISTS company_page_revalidated;
     DROP TRIGGER IF EXISTS company_identity_changed;
     DROP TRIGGER IF EXISTS company_contacts_erased;
     DROP TRIGGER IF EXISTS company_first_draft;
@@ -63,11 +68,9 @@ function rollback(db, apply) {
     CREATE TRIGGER rollback_contacts_erased AFTER UPDATE OF contacts_erased_at ON leads
       WHEN NEW.contacts_erased_at IS NOT NULL BEGIN ${remove} END;
     CREATE TRIGGER rollback_company_deleted AFTER DELETE ON leads BEGIN ${remove} END;
-    CREATE TRIGGER rollback_withdrawn BEFORE INSERT ON lead_website_emails
-      WHEN EXISTS (SELECT 1 FROM meta m CROSS JOIN json_each(m.value) e
-        WHERE m.key='company_rollback:lead_website_emails:'||NEW.project_id||':'||NEW.lead_id
-        AND json_extract(e.value,'$.email')=lower(trim(NEW.email)))
-      BEGIN SELECT RAISE(IGNORE); END;
+    CREATE TRIGGER rollback_withdrawn BEFORE INSERT ON lead_website_emails ${protectWithdrawal}
+    CREATE TRIGGER rollback_withdrawn_update BEFORE UPDATE OF project_id,lead_id,email
+      ON lead_website_emails ${protectWithdrawal}
   `);
   db.prepare("INSERT INTO meta(key,value) VALUES('company_rollback',?)").run(at);
   return report;

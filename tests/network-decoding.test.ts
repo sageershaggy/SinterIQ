@@ -42,6 +42,19 @@ const coded = (encoding: string, body: Buffer): Reply => ({
   body,
 });
 
+test('only a real plain-text response is marked as plain text', async (t) => {
+  const body = prose + 'Contact <office@workshop.example>';
+  const at = await serve(t, {
+    '/plain': { headers: { 'Content-Type': 'Text/Plain; charset=UTF-8' }, body },
+    '/fake': { headers: { 'Content-Type': 'text/plain-invalid' }, body },
+  });
+  const result = await fetchWebsite(at('/plain'), { includeHtml: true });
+  assert.equal(result.contentType, 'text/plain');
+  assert.equal(result.content, body);
+  assert.equal(result.html, undefined);
+  await assert.rejects(fetchWebsite(at('/fake')), { status: 422 });
+});
+
 test('a page sent compressed, although we asked for plain, is read as its text', async (t) => {
   const at = await serve(t, {
     '/gzip': coded('gzip', zlib.gzipSync(page)),

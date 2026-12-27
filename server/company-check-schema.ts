@@ -15,13 +15,51 @@ const newSite = '(NEW.website IS NOT OLD.website OR NEW.website_key IS NOT OLD.w
 // An earlier generation for the same sender says nothing about a legacy draft's contents.
 export const untouchedMachineDraft = 'machine_written=1';
 
+// The source named by an answer can have been replaced before the check. Use the
+// actual pages recorded by validateProof, including a person's accepted redirects.
+const supportingPages = `SELECT json_extract(value,'$.source_id') FROM json_each(evidence_json)
+  UNION ALL SELECT value FROM json_each(dna_page_ids_json)`;
+const oldestPage = `(SELECT s.fetched_at FROM dna_sources s
+  WHERE s.project_id=company_checks.project_id AND s.lead_id=company_checks.lead_id
+    AND s.id IN (${supportingPages}) ORDER BY julianday(s.fetched_at) LIMIT 1)`;
+
+function migrateWebsiteProof(db: DB) {
+  db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM meta WHERE key='website_publication_v1'").get()) return;
+    // Remember which text-only pages predate the split without rewriting the archive.
+    db.exec(`INSERT INTO meta(key,value) SELECT 'website_publication_v1',coalesce(max(id),0) FROM dna_sources`);
+    // Start at the much smaller address table. Probe only this company's current
+    // sources via dna_sources_lead, without loading or inflating any page bodies.
+    db.exec(`
+      UPDATE lead_website_emails AS w SET not_seen_at=coalesce(last_seen_at,found_at)
+      WHERE not_seen_at IS NULL AND NOT EXISTS (
+        SELECT 1 FROM dna_sources s WHERE s.project_id=w.project_id AND s.lead_id=w.lead_id
+          AND s.superseded_at IS NULL AND s.kind='website' AND (length(s.html_gz)>0 OR s.content_type='text/plain')
+          AND (s.http_status IS NULL OR s.http_status BETWEEN 200 AND 299)
+          AND (s.url=w.source_url OR replace(s.url,'://www.', '://')=replace(w.source_url,'://www.', '://'))
+      );
+      UPDATE company_checks SET oldest_page_at=${oldestPage}
+      WHERE method='person' AND result='checked' AND voided_at IS NULL
+        AND EXISTS (SELECT 1 FROM json_each(evidence_json) WHERE json_extract(value,'$.source_id') IS NOT NULL);
+    `);
+  }).immediate();
+}
+
 function restoreRollback(db: DB) {
   if (!db.prepare("SELECT 1 FROM meta WHERE key='company_rollback'").get()) return;
   db.transaction(() => {
     db.exec(`
       DROP TRIGGER rollback_withdrawn;
+      DROP TRIGGER IF EXISTS rollback_withdrawn_update;
       DROP TRIGGER rollback_contacts_erased;
       DROP TRIGGER rollback_company_deleted;
+
+      -- Earlier rollback scripts allowed a merge to move an active copy onto a withdrawal.
+      DELETE FROM lead_website_emails WHERE id IN (
+        SELECT w.id FROM meta m CROSS JOIN json_each(m.value) e CROSS JOIN lead_website_emails w
+        WHERE m.key GLOB 'company_rollback:lead_website_emails:*'
+          AND w.project_id=json_extract(e.value,'$.project_id') AND w.lead_id=json_extract(e.value,'$.lead_id')
+          AND lower(trim(w.email))=lower(trim(json_extract(e.value,'$.email'))));
     `);
     // Only the rollback keys are read, through the meta primary key.
     for (const table of ['lead_website_emails', 'company_checks', 'address_confirmation_history']) {
@@ -87,6 +125,7 @@ export function installCompanyChecks(db: DB) {
   )
     db.exec('ALTER TABLE email_drafts ADD COLUMN machine_written INTEGER');
   restoreRollback(db);
+  migrateWebsiteProof(db);
 
   // The answer may still name a previous copy of the page. Invalidate the check
   // against the pages where its quotes were actually found.
@@ -98,6 +137,15 @@ export function installCompanyChecks(db: DB) {
         AND (EXISTS (SELECT 1 FROM json_each(evidence_json) WHERE json_extract(value,'$.source_id')=OLD.id)
           OR EXISTS (SELECT 1 FROM json_each(dna_page_ids_json) WHERE value=OLD.id));`;
   db.exec(`
+    CREATE TRIGGER IF NOT EXISTS company_page_revalidated AFTER UPDATE OF fetched_at ON dna_sources
+      WHEN NEW.kind='website' AND NEW.superseded_at IS NULL AND NEW.fetched_at IS NOT OLD.fetched_at
+      BEGIN
+        UPDATE company_checks SET oldest_page_at=${oldestPage}
+        WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND voided_at IS NULL AND result='checked'
+          AND id=(SELECT id FROM company_checks WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id
+            ORDER BY id DESC LIMIT 1)
+          AND NEW.id IN (${supportingPages});
+      END;
     CREATE TRIGGER IF NOT EXISTS company_page_removed AFTER DELETE ON dna_sources
       WHEN OLD.kind='website' AND OLD.superseded_at IS NULL BEGIN ${retirePage} END;
     CREATE TRIGGER IF NOT EXISTS company_page_changed AFTER UPDATE OF kind,url,text,superseded_at,http_status,accepted_for_host ON dna_sources
