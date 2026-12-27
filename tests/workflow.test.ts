@@ -2154,10 +2154,16 @@ test('qualified leads are assigned for calling and reach the review queue with c
       contact_phone: '+49 711 900900',
     });
     assert.equal(created.status, 201, JSON.stringify(created.body));
-    // The richer lead record round-trips (contact email/phone stay hidden until qualified).
+    // The Manager can see the contact details while calling is still locked.
     assert.equal(created.body.city, 'Stuttgart');
     assert.equal(created.body.employee_count, '150');
-    assert.equal(created.body.contact_locked, true);
+    assert.equal(created.body.contact_locked, false);
+    assert.equal(created.body.contact_email, 'purchasing@assignable.com');
+    assert.equal(created.body.contact_phone, '+49 711 900900');
+    assert.equal(created.body.stage, 'NEW');
+    assert.equal((await f.post(base + '/leads/' + created.body.id + '/calls', {
+      outcome: 'NO_ANSWER', notes: 'Blocked before qualification.',
+    })).status, 409);
     assert.equal(created.body.has_contact_email, true);
     assert.equal(created.body.has_contact_phone, true);
     const leadBase = base + '/leads/' + created.body.id;

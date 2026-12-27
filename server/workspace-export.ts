@@ -2,7 +2,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
-import { screenContactText } from './email-projection';
+import { companyContactScreen, screenContactText } from './email-projection';
+import { privateContactFields } from './contact-privacy';
 import { csvCell } from '../shared/csv';
 import type { DB } from './database';
 import { exportedTables, omittedTables } from './export-projections';
@@ -71,24 +72,28 @@ function archiveColumns(table: string, projection: string) {
 }
 
 // Evidence can repeat the recipient in page text, a URL, an answer or nested JSON.
-// Resolve the lock once per row, including answers that inherit their company from the run.
+// The last, non-exported column is 1 for open rows. For locked rows return
+// the company's literal mask inputs, falling back to generic screening on a missing link.
 function evidenceAccess(table: string, projection: string) {
+  const details = (alias: string) => `json_object('address',${alias}.address,'company_linkedin',${alias}.company_linkedin,
+    'city',${alias}.city,'country',${alias}.country)`;
+  const access = (owner: string) => `CASE WHEN ${contactOpen(owner)} THEN 1 ELSE
+    (SELECT ${details('l')} FROM leads l WHERE l.project_id=${owner}.project_id AND l.id=${owner}.lead_id) END`;
   if (table === 'dna_answers' || table === 'reviews') {
     const runs = table === 'dna_answers' ? 'dna_runs' : 'qualification_runs';
-    return `EXISTS (SELECT 1 FROM ${runs} r WHERE r.id=${table}.run_id AND ${contactOpen('r')})`;
+    return `(SELECT ${access('r')} FROM ${runs} r WHERE r.id=${table}.run_id)`;
   }
-  if (table === 'leads') return contactOpen(table);
+  if (table === 'leads') return `CASE WHEN ${contactOpen(table)} THEN 1 ELSE ${details(table)} END`;
   const fields = projection.split(',');
   return fields.includes('lead_id') && fields.includes('project_id')
-    ? `(${table}.lead_id IS NULL OR ${contactOpen(table)})` : '';
+    ? `CASE WHEN ${table}.lead_id IS NULL THEN 1 ELSE ${access(table)} END` : '';
 }
 
 const channels = new Set([
-  'contact_email', 'company_email', 'email', 'from_email', 'to_email', 'recipient',
-  'contact_phone', 'company_phone', 'phone',
+  ...privateContactFields, 'email', 'from_email', 'to_email', 'recipient', 'phone',
 ]);
 
-function redactCell(value: unknown, column: string): unknown {
+function redactCell(value: unknown, column: string, screen?: ReturnType<typeof companyContactScreen>): unknown {
   if (typeof value !== 'string' || !value) return value;
   if (channels.has(column)) return '[redacted]';
   if (/^\s*[[{]/.test(value)) {
@@ -96,14 +101,14 @@ function redactCell(value: unknown, column: string): unknown {
       const parsed = JSON.parse(value);
       // Import headers are user data too, and can themselves hold a contact.
       const data = column === 'list_data' && parsed && !Array.isArray(parsed)
-        ? Object.fromEntries(Object.entries(parsed).map(([key, item]) => [screenContactText(key), item]))
+        ? Object.fromEntries(Object.entries(parsed).map(([key, item]) => [screenContactText(key, screen), item]))
         : parsed;
-      return JSON.stringify(data, (_, part) => screenContactText(part));
+      return JSON.stringify(data, (_, part) => screenContactText(part, screen));
     } catch {
       // A note can also start with a bracket.
     }
   }
-  return screenContactText(value);
+  return screenContactText(value, screen);
 }
 
 // Synchronous compression runs in the export child, never on the HTTP event loop.
@@ -181,8 +186,9 @@ export function writeArchive(db: DB, fd: number) {
         const start = count;
         for (const row of page.iterate(...params, start)) {
           const values = row as unknown[];
-          const locked = access && !values.pop();
-          const buffer = csvRow(locked ? values.map((value, i) => redactCell(value, headers[i])) : values);
+          const privacy = access ? values.pop() : 1;
+          const screen = typeof privacy === 'string' ? companyContactScreen(JSON.parse(privacy)) : undefined;
+          const buffer = csvRow(privacy === 1 ? values : values.map((value, i) => redactCell(value, headers[i], screen)));
           if (file.size + buffer.length >= 0xffffffff) throw new Error('CSV exceeds ZIP limit.');
           for (let p = 0; p < buffer.length; p += 65536) file.push(buffer.subarray(p, p + 65536));
           count++;

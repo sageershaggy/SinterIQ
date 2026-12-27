@@ -43,6 +43,38 @@ async function fixture(t: TestContext) {
   return { app, db, secrets, dir, manager, token, upload };
 }
 
+test('locked company address and LinkedIn copies are screened across archive rows and JSON', async (t) => {
+  const { db, dir } = await fixture(t);
+  const stamp = now();
+  const project = db.prepare('INSERT INTO projects(name,created_at,updated_at) VALUES(?,?,?)')
+    .run('Privacy', stamp, stamp).lastInsertRowid;
+  const address = '815 Orchid Avenue';
+  const linkedin = 'https://www.linkedin.com/company/orchid-industrial';
+  const note = 'Visit ' + address + ' or ' + linkedin;
+  for (const name of ['New', 'Open']) {
+    const id = db.prepare(`INSERT INTO leads(project_id,name,name_key,address,company_linkedin,notes,list_data,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(project, name, name, address, linkedin, note,
+        JSON.stringify({ [address]: linkedin, Details: note }), stamp, stamp).lastInsertRowid;
+    if (name === 'Open') db.prepare(
+      "INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at) VALUES(?,?,'NEW','QUALIFIED','Manager',?)",
+    ).run(project, id, stamp);
+    db.prepare("INSERT INTO lead_intake(project_id,lead_id,how,detail,created_at) VALUES(?,?,'PHONE',?,?)")
+      .run(project, id, note, stamp);
+  }
+  const zip = unzipSync(fs.readFileSync(path.join(dir, 'exports', exportAll(db, dir).file_name)));
+  const rows = (name: string) => parse<Record<string, string>>(strFromU8(zip[name]), { columns: true });
+  const [locked, open] = rows('leads.csv');
+  const [hidden, visible] = rows('lead_intake.csv');
+  assert.doesNotMatch(JSON.stringify([locked, hidden]), /orchid/i);
+  assert.equal(locked.notes, 'Visit [redacted] or [redacted]');
+  assert.equal(hidden.detail, locked.notes);
+  assert.equal(JSON.parse(locked.list_data).Details, locked.notes);
+  assert.equal(open.address, address);
+  assert.equal(open.company_linkedin, linkedin);
+  assert.equal(open.notes, note);
+  assert.equal(visible.detail, note);
+});
+
 test('workspace zip covers the live schema, chunks 5,000 leads, protects spreadsheet cells and omits credentials', async (t) => {
   const { db, dir, token } = await fixture(t);
   assertExportCoverage(db);

@@ -88,7 +88,8 @@ test('locked company details stay private across edits, lists, campaign, history
   const created = await call('post', '/leads')
     .send({ name, ...company })
     .expect(201);
-  locked(created.body);
+  shown(created.body);
+  for (const key of companyContactFields) assert.equal(created.body[`has_${key}`], true);
   const id = created.body.id;
   const url = '/leads/' + id;
   const brand = (await agent.get('/api/brands').expect(200)).body[0];

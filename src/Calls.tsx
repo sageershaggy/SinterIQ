@@ -368,7 +368,7 @@ export default function Calls({
           {first && (
             <StepList>
               <StepItem state="current">
-                Phone <span>{first.locked ? 'Locked' : first.contact_phone || 'Not found'}</span>
+                Phone <span>{first.contact_phone || (first.locked ? 'Locked' : 'Not found')}</span>
               </StepItem>
               <StepItem>
                 Time there{' '}
@@ -529,6 +529,8 @@ export default function Calls({
                 <td data-label="Phone & email">
                   {row.locked ? (
                     <ContactLockedInfo
+                      phone={row.contact_phone}
+                      email={row.contact_email}
                       hasEmail={row.has_contact_email}
                       hasPhone={row.has_contact_phone}
                     />
@@ -821,7 +823,7 @@ export default function Calls({
                       {lead.contact_name && <span>{lead.contact_name}</span>}
                       {lead.locked ? (
                         <span className="calls-missing">
-                          Email and phone open when the company is qualified
+                          {phone || 'Email and phone open when the company is qualified'}
                         </span>
                       ) : phone ? (
                         <a className="calls-channel" href={'tel:' + phone.replace(/[^+\d]/g, '')}>

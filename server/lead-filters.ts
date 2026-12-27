@@ -7,7 +7,8 @@ import type { DB } from './database';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import { latestCallSql } from './calls';
 import { stageSql } from './stage-sql';
-import { normalizeStageParam, stages, type Stage } from '../shared/stages';
+import { lockedStages, normalizeStageParam, stages, type Stage } from '../shared/stages';
+import { seesHiddenContacts } from './contact-privacy';
 import {
   quickFilters,
   AI_QUALIFIED,
@@ -665,6 +666,14 @@ export function installLeadFilters(
   app.get('/api/projects/:projectId/lead-facets', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     const { where, params } = scope(project, req.user);
+    // Grouping loses the company id used by the Sales response screen. Omit a
+    // label if any locked company copied its street or profile into that field.
+    const safeLabel = (column: 'industry' | 'country' | 'city' | 'lane') =>
+      seesHiddenContacts(req) ? '' : ` HAVING MAX(CASE WHEN
+        (trim(l.address)<>'' AND lower(trim(l.address)) NOT IN (lower(trim(l.city)),lower(trim(l.country)))
+          AND instr(lower(l.${column}),lower(trim(l.address)))>0)
+        OR (l.company_linkedin<>'' AND instr(lower(l.${column}),lower(l.company_linkedin))>0)
+        THEN ${stageSql} IN ('${lockedStages.join("','")}') ELSE 0 END)=0`;
     const values = (column: 'industry' | 'country' | 'city') =>
       db
         .prepare(
@@ -674,7 +683,7 @@ export function installLeadFilters(
             where +
             ' GROUP BY trim(l.' +
             column +
-            ') COLLATE NOCASE ORDER BY value COLLATE NOCASE LIMIT 500',
+            ') COLLATE NOCASE' + safeLabel(column) + ' ORDER BY value COLLATE NOCASE LIMIT 500',
         )
         .all(...params) as Array<{ value: string; count: number }>;
     const assigned = db
@@ -746,7 +755,7 @@ export function installLeadFilters(
       lane: db
         .prepare(
           `SELECT MIN(trim(coalesce(l.lane,''))) value,COUNT(*) count FROM leads l WHERE ${where}
-           GROUP BY trim(coalesce(l.lane,'')) COLLATE NOCASE ORDER BY value COLLATE NOCASE LIMIT 500`,
+           GROUP BY trim(coalesce(l.lane,'')) COLLATE NOCASE${safeLabel('lane')} ORDER BY value COLLATE NOCASE LIMIT 500`,
         )
         .all(...params) as LeadFacetOptions['lane'],
       campaign: linked('campaign_id', 'campaigns o', project.id),

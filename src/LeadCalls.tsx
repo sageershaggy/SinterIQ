@@ -50,6 +50,8 @@ export function LeadCalls({
         <div className="call-contact-channels">
           {locked ? (
             <ContactLockedInfo
+              phone={lead.contact_phone}
+              email={lead.contact_email}
               hasEmail={lead.has_contact_email}
               hasPhone={lead.has_contact_phone}
             />

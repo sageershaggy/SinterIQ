@@ -2,6 +2,7 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, now, type DB } from './database';
 import { assertStageOpen, stageOpen } from './gate';
+import { seesHiddenContacts } from './contact-privacy';
 import { advanceStage } from './stages';
 import { stageSql } from './stage-sql';
 import { notifyLead } from './workspace';
@@ -222,18 +223,19 @@ type RawCallQueueRow = Omit<
   sales_owner_id: number | null;
 };
 
-function toRow(raw: RawCallQueueRow): CallQueueRow {
+function toRow(raw: RawCallQueueRow, viewer: Pick<User, 'role'>): CallQueueRow {
   const { open_call_id, open_call_at, open_call_channel, open_call_caller_id, sales_owner_id, ...row } =
     raw;
   const stage: Stage = normalizeStageParam(row.stage) ?? defaultStage;
   const locked = !stageOpen(stage);
+  const hide = locked && !seesHiddenContacts({ user: viewer });
   const has_contact_email = Boolean(row.contact_email?.trim());
   const has_contact_phone = Boolean(row.contact_phone?.trim());
   return {
     ...row,
     stage,
-    contact_phone: locked ? '' : row.contact_phone,
-    contact_email: locked ? '' : row.contact_email,
+    contact_phone: hide ? '' : row.contact_phone,
+    contact_email: hide ? '' : row.contact_email,
     locked,
     has_contact_email,
     has_contact_phone,
@@ -309,7 +311,7 @@ export function visibleCalls(
     )
     .all(project.id) as CallQueue['people'];
   return {
-    rows: rows.slice(0, 500).map(toRow),
+    rows: rows.slice(0, 500).map((row) => toRow(row, viewer)),
     people,
     assignee,
     truncated: rows.length > 500,
@@ -322,12 +324,12 @@ export function visibleCalls(
  * only leads of that project, so it shows a member nothing the lead list does not already.
  */
 export function installCalls(app: Express, db: DB, getProject: GetProject) {
-  function queueRow(projectId: number, leadId: number) {
+  function queueRow(projectId: number, leadId: number, viewer: Pick<User, 'role'>) {
     const row = db
       .prepare('SELECT ' + queueColumns + ' WHERE l.project_id=? AND l.id=?')
       .get(projectId, leadId) as RawCallQueueRow | undefined;
     if (!row) throw new HttpError(404, 'Lead not found in this project.');
-    return toRow(row);
+    return toRow(row, viewer);
   }
   app.get('/api/projects/:projectId/calls', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -390,11 +392,12 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
     const leads: WarmEmailLead[] = rows.map((row) => {
       const stage: Stage = normalizeStageParam(row.stage) ?? defaultStage;
       const locked = !stageOpen(stage);
+      const hide = locked && !seesHiddenContacts(req);
       return {
         ...row,
         stage,
-        contact_phone: locked ? '' : row.contact_phone,
-        researched_phone: locked ? '' : row.researched_phone,
+        contact_phone: hide ? '' : row.contact_phone,
+        researched_phone: hide ? '' : row.researched_phone,
         locked,
         reason:
           row.click_count > 0
@@ -415,6 +418,6 @@ export function installCalls(app: Express, db: DB, getProject: GetProject) {
     if (!lead) throw new HttpError(404, 'Lead not found in this project.');
     const input = statusSchema.parse(req.body);
     recordCall(db, project, lead, input, req.user.name, req.user.id);
-    res.status(201).json(queueRow(project.id, lead.id));
+    res.status(201).json(queueRow(project.id, lead.id, req.viewAs ?? req.user));
   });
 }

@@ -143,7 +143,7 @@ export function providerScreen(
     ? new RegExp('(?<!\\p{L})(?:' + [...parts].join('|') + ')(?!\\p{L})', 'giu')
     : null;
   const fullNamePattern = full.size ? new RegExp([...full].join('|'), 'giu') : null;
-  const phoneNumber = /(?:\+\s*)?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
+  const phoneNumber = /(?:\+\s*)?(?:\((?=\d{2,4}\)))?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
   // Horizontal spaces only around dots so sentence periods and line breaks are never swallowed.
   const h = '[ \\t\\u00a0]';
   const address = new RegExp(
@@ -163,12 +163,12 @@ export function providerScreen(
     /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:in|pub|profile\/view)\b[^\s<>"')]+/gi,
     /\b(?:mailto|tel):[^\s<>]+/gi,
     address,
-    phoneNumber,
   ];
+  const phonePatterns = new Set([phoneNumber]);
   for (const phone of privacy?.phones ?? []) {
     const digits = normalize(phone || '').replace(/\D/g, '');
     if (digits.length >= 5)
-      patterns.push(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
+      phonePatterns.add(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
   }
   for (const value of [privacy?.notes, ...(privacy?.literals ?? [])]) {
     const literal = normalize(value || '').trim();
@@ -176,15 +176,25 @@ export function providerScreen(
   }
   if (namePattern) patterns.push(namePattern);
   if (fullNamePattern) patterns.push(fullNamePattern);
+  patterns.push(...phonePatterns);
 
   return (raw: string, redact: (original: string) => string = () => '[redacted]') => {
     const { text, start, end } = detectionText(raw);
+    // Form values use + for spaces. Keep offsets, international prefixes and
+    // email tags intact, including when the separators were percent-escaped.
+    const phoneText = text.includes('+') ? text.replace(
+      /[?&][^?&#=\s]+=[^?&#\s<>"]*(?:[ \t]+[+()\d.-]+)*/g,
+      (field) => field.replace(/(?<=[\d)])\++(?=[(\d])/g, (gap) => ' '.repeat(gap.length)),
+    ) : text;
     // Locate URLs before decoding so escaped spaces stay inside their URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
     const spans: [number, number][] = [];
     for (const pattern of patterns) {
       if (pattern === address && !text.includes('@')) continue;
-      for (const match of text.matchAll(pattern)) {
+      const source = phonePatterns.has(pattern) ? phoneText : text;
+      let previousEnd = -1;
+      let before = '';
+      for (const match of source.matchAll(pattern)) {
         const i = match.index;
         const originalStart = start?.[i] ?? i;
         if (pattern === namePattern || pattern === fullNamePattern) {
@@ -207,7 +217,17 @@ export function providerScreen(
           }
         }
         if (pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
-        if (pattern === phoneNumber && acceptPhone && !acceptPhone(match[0], text.slice(Math.max(0, i - 100), i))) continue;
+        if (pattern === phoneNumber && acceptPhone) {
+          // Carry a telephone label across a list of numbers, stopping at prose.
+          if (previousEnd < 0 || i - previousEnd > 100 || !/^\s*(?:[,;]|or|and)\s*$/i.test(source.slice(previousEnd, i))) {
+            before = source.slice(Math.max(0, i - 100), i);
+          }
+          if (!acceptPhone(match[0], before)) {
+            previousEnd = -1;
+            continue;
+          }
+          previousEnd = i + match[0].length;
+        }
         const j = i + match[0].replace(/[.,;:!?]+$/, '').length;
         spans.push([originalStart, end?.[j - 1] ?? j]);
       }
@@ -256,6 +276,20 @@ export function screenDraftInput<T extends object>(input: T, privacy?: ProviderP
 // Preserve timestamps and generated ids even when their digits resemble a phone.
 const notText = /^(?:\d{4}-\d\d-\d\d(?:[T ][\d:.]+(?:Z|[+-]\d\d:?\d\d)?)?|[\da-f-]{32,})$/i;
 const generic = providerScreen();
+
+/** Screen copied company details in free text without hiding a city-only location. */
+export function companyContactScreen(
+  { address, company_linkedin, city, country }: Pick<Lead, 'address' | 'company_linkedin' | 'city' | 'country'>,
+  phones: string[] = [],
+) {
+  if (!address && !company_linkedin && !phones.length) return generic;
+  const places = [city, country].map((s) => s.trim().toLowerCase());
+  const literals = [address, company_linkedin].filter(
+    (s) => s && !places.includes(s.trim().toLowerCase()),
+  );
+  return providerScreen({ names: [], notes: '', literals, phones });
+}
+
 export function screenContactText(value: unknown, screen = generic) {
   return typeof value === 'string' && !notText.test(value) ? screen(value) : value;
 }

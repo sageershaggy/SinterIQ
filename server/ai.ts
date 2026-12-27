@@ -559,7 +559,8 @@ function scoringScreen({ emails = [], phones = [], literals = [] }: ScoringConta
     (number, before) => {
       if (/^(?:\d\d?[./-]\d\d?[./-]\d{4}|(?:19|20)\d\d\s?-\s?(?:19|20)\d\d)$/.test(number)) return false;
       return saved.has(number.replace(/\D/g, '').replace(/^00/, '')) ||
-        phoneAfterWord.test(before) || scrubPublicContacts(number) !== number;
+        phoneAfterWord.test(before) || /\bT\s*[:.=]\s*$/i.test(before) ||
+        scrubPublicContacts(number) !== number;
     },
   );
 }

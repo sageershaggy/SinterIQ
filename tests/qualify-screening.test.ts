@@ -122,6 +122,34 @@ test('a phone suffix alone does not turn a production quantity into a phone', as
   assert.doesNotMatch(sent, /Phone 5550123|4155550123/);
 });
 
+test('scoring screens phone lists, abbreviated labels and form-encoded numbers in evidence', async () => {
+  const url = 'https://firm.example/?phone=212+555+0149&model=9876543210';
+  const lines = [
+    'Telephone: 2125550149, 4155550101, 3105550199. Model 9876543210',
+    'T: (212) 555-0149. T: 2125550148. Main (415) 555-0101.',
+    'https://firm.example/?phone=212%2B555%2B0149',
+    'We made 12500000 seals in 2019-2024. Call before 2027-01-15.',
+    'https://firm.example/?ref=646+555+0110',
+  ];
+  let sent = '';
+  await assert.rejects(qualify(
+    {} as never,
+    { project: { name: 'Parts' }, rubric: { criteria: ['Makes parts'], exclusions: [] } } as never,
+    { name: 'Firm', website: '' } as Lead,
+    [{ id: 'E1', kind: 'website', title: 'Home', url, content: lines.join('\n'), captured_at: '' }],
+    async (_config, _system, input) => {
+      sent = JSON.stringify(input);
+      throw new Error('captured');
+    },
+    { contacts: { phones: ['+1 646 555 0110'] } },
+  ), /captured/);
+  assert.doesNotMatch(sent, /555|0149|0101/);
+  assert.ok(sent.includes('?phone=[redacted]&model=9876543210'));
+  assert.ok(sent.includes('?ref=[redacted]'));
+  assert.ok(sent.includes('Model 9876543210'));
+  assert.ok(sent.includes(lines[3]));
+});
+
 test('an address hidden off the page is not a published address', () => {
   const read = publishedHtml(
     '<p>desk@pumps.example</p><p style="left:-9999px">trap@pumps.example</p><dialog>shut@pumps.example</dialog><p style="visibility:hidden">fade@pumps.example</p>',

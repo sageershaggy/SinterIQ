@@ -3,7 +3,7 @@ import type { DB } from './database';
 import { seesHiddenContacts, stageOpen } from './contact-privacy';
 import { stageSql } from './stage-sql';
 import { defaultStage, normalizeStageParam } from '../shared/stages';
-import { providerScreen, screenContactText } from './email-projection';
+import { companyContactScreen, providerScreen, screenContactText } from './email-projection';
 import { positiveId } from './validation';
 
 const generic = providerScreen();
@@ -23,21 +23,14 @@ export function salesResponse<T>(
       l.company_phone,l.contact_phone,(SELECT json_group_array(c.phone) FROM lead_contacts c
         WHERE c.project_id=l.project_id AND c.lead_id=l.id AND c.phone<>'') phones
       FROM leads l WHERE l.project_id=? AND l.id=?`);
-    const row = read.get(projectId, id) as Record<string, string> | undefined;
+    const row = read.get(projectId, id) as (Parameters<typeof companyContactScreen>[0] &
+      Record<'stage' | 'company_phone' | 'contact_phone' | 'phones', string>) | undefined;
     if (!row) return generic;
     if (stageOpen(normalizeStageParam(row.stage) ?? defaultStage)) {
       screens.set(id, null);
       return null;
     }
-    // An address containing only the city or country should not blank the location.
-    const places = [row.city, row.country].map((s) => s.trim().toLowerCase());
-    const literals = [row.address, row.company_linkedin].filter(
-      (s) => s && !places.includes(s.trim().toLowerCase()),
-    );
-    const screen = providerScreen({
-      names: [], notes: '', literals,
-      phones: [row.company_phone, row.contact_phone, ...JSON.parse(row.phones)],
-    });
+    const screen = companyContactScreen(row, [row.company_phone, row.contact_phone, ...JSON.parse(row.phones)]);
     screens.set(id, screen);
     return screen;
   }
