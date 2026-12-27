@@ -85,6 +85,7 @@ function detectionText(raw: string) {
   };
   for (let pass = 0; pass < 3; pass++) {
     const before = text;
+    transform(/\\u0040/gi, () => '@');
     transform(/[\uff01-\uff5e]/gu, (c) => c.normalize('NFKC'));
     transform(
       /%(?:f[0-4](?:%[89ab][\da-f]){3}|e[\da-f](?:%[89ab][\da-f]){2}|[cd][\da-f]%[89ab][\da-f]|[\da-f]{2})/gi,
@@ -115,7 +116,10 @@ function detectionText(raw: string) {
   return { text, start, end };
 }
 
-export function providerScreen(privacy?: ProviderPrivacy) {
+export function providerScreen(
+  privacy?: ProviderPrivacy,
+  acceptPhone?: (number: string, preceding: string) => boolean,
+) {
   const normalize = (s: string) => detectionText(s).text;
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const parts = new Set<string>();
@@ -203,6 +207,7 @@ export function providerScreen(privacy?: ProviderPrivacy) {
           }
         }
         if (pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
+        if (pattern === phoneNumber && acceptPhone && !acceptPhone(match[0], text.slice(Math.max(0, i - 100), i))) continue;
         const j = i + match[0].replace(/[.,;:!?]+$/, '').length;
         spans.push([originalStart, end?.[j - 1] ?? j]);
       }
@@ -246,4 +251,11 @@ export function screenDraftInput<T extends object>(input: T, privacy?: ProviderP
       return screen(value);
     }),
   );
+}
+
+// Preserve timestamps and generated ids even when their digits resemble a phone.
+const notText = /^(?:\d{4}-\d\d-\d\d(?:[T ][\d:.]+(?:Z|[+-]\d\d:?\d\d)?)?|[\da-f-]{32,})$/i;
+const generic = providerScreen();
+export function screenContactText(value: unknown, screen = generic) {
+  return typeof value === 'string' && !notText.test(value) ? screen(value) : value;
 }

@@ -1,3 +1,4 @@
+import { salesResponse } from '../contact-responses';
 import { threadState } from './followups';
 import { engineText } from './card-input';
 import type { User } from '../../shared/types';
@@ -132,7 +133,8 @@ export function readThread(
       const targets = JSON.parse(links_json) as LinkTarget[];
       const links = targets.flatMap(({ view, company_id, company_created_at }) => {
         if (view !== 'leads' || !company_id || !company_created_at) return [];
-        const label = company.get(projectId, company_id, company_created_at);
+        const name = company.get(projectId, company_id, company_created_at);
+        const label = user.role === 'sales' ? salesResponse(db, projectId, name, company_id) : name;
         return typeof label === 'string'
           ? [{ label, href: `#projects/${projectId}/leads/${company_id}/profile` }]
           : [];

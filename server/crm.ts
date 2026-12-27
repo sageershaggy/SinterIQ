@@ -5,9 +5,7 @@ import { currentStage, moveStage, stageSql } from './stages';
 import { HttpError, positiveId, requiredText, text } from './validation';
 import type { LeadComment, LeadCrm } from '../shared/crm';
 import { stages, type StageChange } from '../shared/stages';
-import type { Lead, Project, User } from '../shared/types';
-import { withoutContacts } from './company-activity';
-import { seesHiddenContacts, stageOpen } from './contact-privacy';
+import type { Project, User } from '../shared/types';
 
 type GetProject = (db: DB, id: number, user: User) => Project;
 
@@ -85,15 +83,9 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
     if (!row) throw new HttpError(404, 'Comment not found.');
     return row;
   }
-  /** A comment may hold an address, so it follows the same rule as the company's own contacts. */
-  function crmFor(req: Parameters<typeof seesHiddenContacts>[0] & { user: User }, projectId: number, leadId: number) {
-    const crm = leadCrm(db, projectId, leadId, req.user);
-    if (seesHiddenContacts(req) || stageOpen(currentStage(db, projectId, leadId))) return crm;
-    return withoutContacts(db, db.prepare('SELECT * FROM leads WHERE id=?').get(leadId) as Lead, crm);
-  }
   app.get('/api/projects/:projectId/leads/:leadId/crm', (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
-    res.json(crmFor(req, project.id, lead.id));
+    res.json(leadCrm(db, project.id, lead.id, req.user));
   });
   app.put('/api/projects/:projectId/leads/:leadId/pipeline-status', (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
@@ -108,7 +100,7 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
         user: req.user,
       });
     })();
-    res.json(crmFor(req, project.id, lead.id));
+    res.json(leadCrm(db, project.id, lead.id, req.user));
   });
   function addComment(projectId: number, leadId: number, user: User, body: unknown) {
     const { project, lead } = scope(projectId, leadId, user);
@@ -127,7 +119,7 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
       req.user,
       req.body,
     );
-    res.status(201).json(crmFor(req, project.id, lead.id));
+    res.status(201).json(leadCrm(db, project.id, lead.id, req.user));
   });
   app.put('/api/projects/:projectId/leads/:leadId/comments/:commentId', (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
@@ -143,7 +135,7 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
       project.id,
     );
     audit(db, project.id, req.user.name, 'lead.comment_edited', lead.name);
-    res.json(crmFor(req, project.id, lead.id));
+    res.json(leadCrm(db, project.id, lead.id, req.user));
   });
   app.delete('/api/projects/:projectId/leads/:leadId/comments/:commentId', (req, res) => {
     const { project, lead } = scope(req.params.projectId, req.params.leadId, req.user);
@@ -159,7 +151,7 @@ export function installCrm(app: Express, db: DB, getProject: GetProject) {
       'lead.comment_deleted',
       lead.name + (own ? '' : ' (a comment by ' + found.author + ')'),
     );
-    res.json(crmFor(req, project.id, lead.id));
+    res.json(leadCrm(db, project.id, lead.id, req.user));
   });
   return { addComment };
 }

@@ -1,6 +1,8 @@
 import { checkedCompany } from './company-check-fixture';
 import { approvedDelivery, confirmAddress, approveSteps } from './send-gate-fixture';
 import { seesHiddenContacts } from '../server/contact-privacy';
+import { unzipSync, strFromU8 } from 'fflate';
+import { exportAll } from '../server/workspace-export';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -892,20 +894,202 @@ test('13. GET .../leads/:id shows email and phone of an ASSIGNED lead to its BDA
   }
 });
 
+async function salesCaller(f: Awaited<ReturnType<typeof createFixture>>) {
+  const user = await f.admin('post', '/users', { username: 'sales-gate', name: 'Sales Gate', password: bdaPassword, role: 'sales' });
+  assert.equal(user.status, 201, user.text);
+  assert.equal((await f.admin('put', `/users/${user.body.id}/projects`, { project_ids: [f.project.id] })).status, 200);
+  const agent = request.agent(f.app);
+  const host = new URL(f.origin).host;
+  const login = await makeCaller(agent, '', host)('post', '/auth/login', { username: 'sales-gate', password: bdaPassword });
+  assert.equal(login.status, 200, login.text);
+  return { sales: makeCaller(agent, login.body.csrf_token, host), salesId: user.body.id };
+}
+
+test('Sales CRM reads the company only within its project', async (t) => {
+  const f = await createFixture();
+  try {
+    const { sales } = await salesCaller(f);
+    const lead = await f.seedLead('NEW');
+    const trace = t.mock.method(f.db, 'prepare');
+    const res = await sales('get', `/projects/${f.project.id}/leads/${lead.id}/crm`);
+    assert.equal(res.status, 200);
+    const queries = trace.mock.calls.map(({ arguments: args }) => String(args[0]));
+    const reads = queries.filter((sql) => /FROM leads\b(?: l)? WHERE [^)]*\bid\s*=\s*\?/i.test(sql));
+    assert.ok(reads.length);
+    for (const sql of reads) assert.match(sql, /project_id\s*=\s*\?/i);
+  } finally {
+    f.dispose();
+  }
+});
+
+test('Sales routes and exports keep locked company details out of every returned field', async () => {
+  const f = await createFixture();
+  try {
+    const { sales, salesId } = await salesCaller(f);
+    const project = f.project.id;
+    const root = `/projects/${project}`;
+    const email = 'private@locked.example';
+    const phone = '2125550149';
+    const secret = `Ask ${email} or call ${phone}`;
+    const lead = await f.seedLead('NEW', { email, phone });
+    const leadPath = '/leads/' + lead.id;
+    const at = new Date().toISOString();
+    const db = f.db;
+    db.prepare("INSERT INTO assistant_members(project_id,account_id,added_by,added_at) VALUES(?,?,'Manager',?)").run(project, salesId, at);
+    db.prepare(`UPDATE leads SET notes=?,legacy_json=?,list_data=?,industry=?,sales_next_step=?
+      WHERE project_id=? AND id=?`).run(secret, JSON.stringify({ raw: email }),
+        JSON.stringify({ Desk: secret, [email]: 'header' }), secret, secret, project, lead.id);
+    db.prepare(`INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,
+      email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
+      VALUES(?,?,'Sam','sam','CEO','management',?,?,?,?,'website',?,?,'Manager')`)
+      .run(project, lead.id, email, phone, 'https://firm.example/' + encodeURIComponent(email),
+        'https://firm.example/' + email, secret, at);
+    db.prepare("INSERT INTO lead_intake(project_id,lead_id,how,detail,created_at) VALUES(?,?,'PHONE',?,?)")
+      .run(project, lead.id, secret, at);
+    db.prepare(`INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,
+      from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at)
+      VALUES('box','v',1,'message','[]',?,'Sam','to@example.com','Hi',?,?,?,?,?)`)
+      .run(email, secret, at, project, lead.id, at);
+    db.prepare(`INSERT INTO sales_handoffs(project_id,lead_id,note,source,owner_id,given_by,given_at)
+      VALUES(?,?,?,'NOTE',?,'Manager',?)`).run(project, lead.id, secret, salesId, at);
+    const call = db.prepare(`INSERT INTO sales_calls(project_id,lead_id,scheduled_at,channel,caller_id,created_by_id,created_by,created_at)
+      VALUES(?,?,?,'PHONE',?,?,'Manager',?)`).run(project, lead.id, at, salesId, f.adminId, at).lastInsertRowid;
+    const campaign = db.prepare(`INSERT INTO campaigns(project_id,name,channel,brand_id,service,lane,consent_text,
+      token_hash,token_enc,created_by_id,created_by,created_at,updated_at)
+      VALUES(?,'Winter','web',1,'Service','lane','','hash','token',?,'Manager',?,?)`)
+      .run(project, f.adminId, at, at).lastInsertRowid;
+    db.prepare(`INSERT INTO campaign_members(project_id,campaign_id,lead_id,added_at,updated_at)
+      VALUES(?,?,?,?,?)`).run(project, campaign, lead.id, at, at);
+    const template = db.prepare(`INSERT INTO project_email_templates(project_id,name,category,description,
+      subject,preview_text,blocks_json,html,created_by,created_at,status,availability)
+      VALUES(?,'Hello','Sales','','Hi','','[]','<p>{{industry}}</p>','Manager',?,'APPROVED','project')`)
+      .run(project, at).lastInsertRowid;
+    db.prepare(`INSERT INTO notifications(account_id,project_id,lead_id,kind,title,created_at)
+      VALUES(?,?,?,'call',?,?)`).run(salesId, project, lead.id, secret, at);
+    const hidden = /private(?:@|%40)locked|2125550149|legacy_json/i;
+    const failures: string[] = [];
+    function check(route: string, res: request.Response, status = 200) {
+      if (res.status !== status) failures.push(route + ' ' + res.status + ' ' + res.text?.slice(0, 100));
+      else if (hidden.test(res.text)) failures.push(route);
+    }
+    for (const route of ['/calls', '/call-status']) {
+      check(route, await sales('post', root + leadPath + route, { outcome: 'NO_ANSWER', notes: secret }), 409);
+    }
+    check('next step', await sales('patch', root + leadPath + '/sales-next-step', { sales_next_step: secret + ' later' }));
+    const deal = await sales('get', root + leadPath + '/deal-fields');
+    check('edit deal', await sales('patch', root + leadPath + '/deal-fields', {
+      sales_next_step: secret, updated_at: deal.body.updated_at,
+    }));
+    const task = await sales('post', root + '/my-tasks', { title: secret, lead_id: lead.id });
+    check('POST task', task, 201);
+    const taskUrl = root + '/my-tasks/' + task.body.id;
+    check('PATCH task', await sales('patch', taskUrl, { title: secret + ' again' }));
+    check('complete', await sales('post', taskUrl + '/complete', {}));
+    check('reopen', await sales('post', taskUrl + '/reopen', {}));
+    const comment = await sales('post', root + leadPath + '/comments', { body: secret });
+    check('POST comment', comment, 201);
+    const commentUrl = root + leadPath + '/comments/' + comment.body.comments[0].id;
+    check('PUT comment', await sales('put', commentUrl, { body: secret + ' again' }));
+    const routes = [
+      ...['', '/crm', '/contacts', '/research-profile', '/intake', '/incoming', '/handoff',
+        '/tasks', '/sales', '/campaigns', '/audit', '/video', '/intro-videos',
+        '/dna', '/dna/sources', '/dna/changes', '/dna/progress', '/whatsapp', '/deal-fields',
+        '/ai-cost', '/contact-plan', '/brand-suggestion'].map((suffix) => leadPath + suffix),
+      '', '/leads', '/leads?q=Stage', '/leads/check-duplicate?website=https://company-1.example',
+      '/pipeline-board?details=1', '/pipeline-summary', '/lead-facets', '/calls?assignee=all',
+      '/sales', '/sales/reasons-summary', '/my-tasks', '/today', '/scorecard', '/changes',
+      '/revenue/deals?from=2026-12-01&to=2026-12-31&outcome=WON',
+      '/assistant/threads', '/assistant/actions', '/assistant/brief', '/assistant/suggestions', '/nba?type=company&id=' + lead.id,
+      '/campaigns', ...['', '/members', '/payback', '/leads', '/form-stats'].map((s) => '/campaigns/' + campaign + s),
+      `/templates/${template}/preview?lead_id=${lead.id}`, `/sales/calls/${call}/invite.ics`,
+    ];
+    for (const route of routes) check(route, await sales('get', root + route));
+    check('prefill', await sales('get', root + leadPath + '/video/prefill'), 403);
+    check('notifications', await sales('get', '/notifications'));
+    check('DELETE comment', await sales('delete', commentUrl));
+    check('POST lead', await sales('post', root + '/leads', { name: 'Other Ltd', notes: secret }), 201);
+    for (const query of ['', '?mode=contacts']) {
+      const route = '/leads/export' + query;
+      check(route, await f.admin('get', root + route));
+    }
+    const archive = exportAll(db, f.dir);
+    const zip = unzipSync(fs.readFileSync(path.join(f.dir, 'exports', archive.file_name)));
+    for (const [name, data] of Object.entries(zip)) {
+      if (hidden.test(strFromU8(data))) failures.push(name);
+    }
+    assert.deepEqual(failures, []);
+    for (const caller of [f.admin, f.bda]) {
+      for (const route of ['/leads', leadPath + '/contacts', leadPath + '/research-profile'])
+        assert.ok((await caller('get', root + route)).text.includes(email));
+    }
+    assert.equal((await f.admin('post', '/admin/view-as', { account_id: salesId })).status, 200);
+    assert.doesNotMatch((await f.admin('get', root + '/leads')).text, hidden);
+    f.setStageDirect(lead.id, 'QUALIFIED');
+    for (const route of ['/leads', leadPath, leadPath + '/contacts', leadPath + '/research-profile', leadPath + '/intake']) {
+      const seen = await sales('get', root + route);
+      assert.ok(seen.text.includes(email), route);
+      assert.doesNotMatch(seen.text, /legacy_json/);
+    }
+  } finally {
+    f.dispose();
+  }
+});
+
+test('Sales cannot recover a locked task title from its history or by detaching the task', async () => {
+  const f = await createFixture();
+  try {
+    const { sales, salesId } = await salesCaller(f);
+    const { db, project } = f;
+    const root = '/projects/' + project.id;
+    const lead = await f.seedLead('NEW');
+    const title = 'Ask task@locked.example or call 2125550149';
+    const task = await f.admin('post', root + '/my-tasks', { owner_id: salesId, lead_id: lead.id, title });
+    assert.equal(task.status, 201);
+    const at = new Date().toISOString();
+    const thread = '12345678-1234-1234-1234-123456789abc';
+    const card = '98765432-1234-1234-1234-123456789abc';
+    db.prepare("INSERT INTO assistant_members(project_id,account_id,added_by,added_at) VALUES(?,?,'Manager',?)")
+      .run(project.id, salesId, at);
+    db.prepare(`INSERT INTO assistant_threads(id,project_id,account_id,role,title,created_at,updated_at)
+      VALUES(?,?,?,'sales','Complete task',?,?)`).run(thread, project.id, salesId, at, at);
+    db.prepare('UPDATE leads SET name=? WHERE project_id=? AND id=?').run(title, project.id, lead.id);
+    const created = db.prepare('SELECT created_at FROM leads WHERE project_id=? AND id=?').pluck().get(project.id, lead.id);
+    const message = db.prepare(`INSERT INTO assistant_messages(project_id,thread_id,author,content,skill,config_key,created_at)
+      VALUES(?,?,'assistant','Please confirm','tasks','test',?)`).run(project.id, thread, at).lastInsertRowid;
+    db.prepare('UPDATE assistant_messages SET links_json=? WHERE project_id=? AND id=?')
+      .run(JSON.stringify([{ view: 'leads', company_id: lead.id, company_created_at: created }]), project.id, message);
+    db.prepare(`INSERT INTO assistant_turns(project_id,account_id,role,client_turn_id,thread_id,message_id,created_at)
+      VALUES(?,?,'sales','task-turn',?,?,?)`).run(project.id, salesId, thread, message, at);
+    const plan = { kind: 'task_done', title: 'Complete', request: { kind: 'task_done', task_id: task.body.id },
+      rows: [{ id: task.body.id, name: title, before: 'Open', after: 'Done' }] };
+    db.prepare(`INSERT INTO assistant_actions(id,project_id,thread_id,message_id,account_id,kind,plan_json,status,expires_at,created_at)
+      VALUES(?,?,?,?,?,'task_done',?,'waiting',?,?)`)
+      .run(card, project.id, thread, message, salesId, JSON.stringify(plan), Date.now() + 60000, at);
+    const leaked: string[] = [];
+    for (const route of ['/actions', '/actions/' + card, '/threads/' + thread, '/turns/task-turn']) {
+      const res = await sales('get', root + '/assistant' + route);
+      assert.equal(res.status, 200, res.text);
+      assert.match(res.text, /task_done/);
+      if (/task@locked|2125550149/.test(res.text)) leaked.push(route);
+    }
+    const move = await sales('patch', root + '/my-tasks/' + task.body.id, { lead_id: null });
+    if (/task@locked|2125550149/.test(move.text)) leaked.push('unlink');
+    assert.deepEqual(leaked, []);
+    assert.equal(move.status, 409);
+    f.setStageDirect(lead.id, 'QUALIFIED');
+    assert.match((await sales('get', root + '/assistant/actions/' + card)).text, /task@locked/);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('Sales finds no contact detail anywhere in a company that is not Qualified yet', async () => {
   const f = await createFixture();
   try {
     const email = 'early@company-9.co.uk';
     const lead = await f.seedLead('ASSIGNED', { assignedTo: f.bdaId, email, phone: '+44 20 7946 0911' });
     const path = `/projects/${f.project.id}/leads/${lead.id}`;
-    const user = await f.admin('post', '/users', { username: 'sales-gate', name: 'Sales Gate', password: bdaPassword, role: 'sales' });
-    assert.equal(user.status, 201, user.text);
-    assert.equal((await f.admin('put', `/users/${user.body.id}/projects`, { project_ids: [f.project.id] })).status, 200);
-    const agent = request.agent(f.app);
-    const host = new URL(f.origin).host;
-    const login = await makeCaller(agent, '', host)('post', '/auth/login', { username: 'sales-gate', password: bdaPassword });
-    assert.equal(login.status, 200, login.text);
-    const sales = makeCaller(agent, login.body.csrf_token, host);
+    const { sales } = await salesCaller(f);
 
     const secret = `Write to ${email} or old@elsewhere.example, phone 02079460911.`;
     const at = new Date().toISOString();

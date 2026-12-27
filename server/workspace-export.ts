@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
+import { screenContactText } from './email-projection';
 import { csvCell } from '../shared/csv';
 import type { DB } from './database';
 import { exportedTables, omittedTables } from './export-projections';
@@ -71,18 +72,38 @@ function archiveColumns(table: string, projection: string) {
 
 // Evidence can repeat the recipient in page text, a URL, an answer or nested JSON.
 // Resolve the lock once per row, including answers that inherit their company from the run.
-function evidenceAccess(table: string) {
-  if (table === 'dna_answers')
-    return `EXISTS (SELECT 1 FROM dna_runs r WHERE r.id=dna_answers.run_id AND ${contactOpen('r')})`;
-  return ['dna_sources', 'dna_runs', 'qualification_runs', 'lead_research_citations',
-    'lead_research_runs', 'research_log_passes', 'company_changes', 'lead_field_history',
-    'website_moves', 'lead_quick_decisions', 'leads', 'lead_contacts'].includes(table)
-    ? contactOpen(table) : '';
+function evidenceAccess(table: string, projection: string) {
+  if (table === 'dna_answers' || table === 'reviews') {
+    const runs = table === 'dna_answers' ? 'dna_runs' : 'qualification_runs';
+    return `EXISTS (SELECT 1 FROM ${runs} r WHERE r.id=${table}.run_id AND ${contactOpen('r')})`;
+  }
+  if (table === 'leads') return contactOpen(table);
+  const fields = projection.split(',');
+  return fields.includes('lead_id') && fields.includes('project_id')
+    ? `(${table}.lead_id IS NULL OR ${contactOpen(table)})` : '';
 }
 
-function redactAddress(value: unknown) {
-  if (typeof value !== 'string' || !/@|%40|\\u0040|&#0*64;|&#x0*40;|&commat;/i.test(value)) return value;
-  return value.replace(/[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}(?:@|%40|\\u0040|&#0*64;|&#x0*40;|&commat;)[a-z0-9.-]+/gi, '[redacted]');
+const channels = new Set([
+  'contact_email', 'company_email', 'email', 'from_email', 'to_email', 'recipient',
+  'contact_phone', 'company_phone', 'phone',
+]);
+
+function redactCell(value: unknown, column: string): unknown {
+  if (typeof value !== 'string' || !value) return value;
+  if (channels.has(column)) return '[redacted]';
+  if (/^\s*[[{]/.test(value)) {
+    try {
+      const parsed = JSON.parse(value);
+      // Import headers are user data too, and can themselves hold a contact.
+      const data = column === 'list_data' && parsed && !Array.isArray(parsed)
+        ? Object.fromEntries(Object.entries(parsed).map(([key, item]) => [screenContactText(key), item]))
+        : parsed;
+      return JSON.stringify(data, (_, part) => screenContactText(part));
+    } catch {
+      // A note can also start with a bracket.
+    }
+  }
+  return screenContactText(value);
 }
 
 // Synchronous compression runs in the export child, never on the HTTP event loop.
@@ -130,7 +151,7 @@ export function writeArchive(db: DB, fd: number) {
             ? ' WHERE ' + contactOpen(table)
             : '';
       const columns = archiveColumns(table, projection);
-      const access = evidenceAccess(table);
+      const access = evidenceAccess(table, projection);
       const params = table === 'settings' ? keys : [];
       const primary = db
         .prepare('SELECT name FROM pragma_table_info(?) WHERE pk>0 ORDER BY pk')
@@ -155,11 +176,13 @@ export function writeArchive(db: DB, fd: number) {
               ' LIMIT 1000 OFFSET ?',
           )
           .raw();
-        if (count === 0) file.push(csvRow(page.columns().slice(0, access ? -1 : undefined).map((c) => c.name)));
+        const headers = page.columns().slice(0, access ? -1 : undefined).map((c) => c.name);
+        if (count === 0) file.push(csvRow(headers));
         const start = count;
         for (const row of page.iterate(...params, start)) {
           const values = row as unknown[];
-          const buffer = csvRow(access && !values.pop() ? values.map(redactAddress) : values);
+          const locked = access && !values.pop();
+          const buffer = csvRow(locked ? values.map((value, i) => redactCell(value, headers[i])) : values);
           if (file.size + buffer.length >= 0xffffffff) throw new Error('CSV exceeds ZIP limit.');
           for (let p = 0; p < buffer.length; p += 65536) file.push(buffer.subarray(p, p + 65536));
           count++;

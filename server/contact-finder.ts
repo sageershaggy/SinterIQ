@@ -330,7 +330,7 @@ export function createContactFinder(db: DB, clock: () => number, transport: Tran
           const reading = await result(task);
           if (!db.open) return;
           // Erased people do not come back, nor an address that may be theirs. The rest is the company's.
-          if (contactsErased(db, task.lead_id))
+          if (contactsErased(db, task.project_id, task.lead_id))
             for (const field of ['company_email', 'contact_name', 'contact_role', 'contact_email'] as const)
               delete reading.found[field];
           // A write-back failure can retry the saved reading without hitting the site again.

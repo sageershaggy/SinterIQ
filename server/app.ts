@@ -189,7 +189,9 @@ import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './ext
 import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
 import { installCrm } from './crm';
-import { companyActivityRows, withoutContacts } from './company-activity';
+import { screenSalesResponses } from './contact-responses';
+import { screenContactText } from './email-projection';
+import { companyActivityRows } from './company-activity';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, runRecommendation, installCheckDecision } from './check-decision';
 import { checkProgress } from './check-progress';
@@ -757,7 +759,7 @@ export function createApp(options: {
     })();
     res.json({ enabled });
   });
-  app.use('/api/projects/:projectId', salesGuard);
+  app.use('/api/projects/:projectId', salesGuard, screenSalesResponses(db));
   // Archived projects are read-only for every non-GET/HEAD project route except restore and delete.
   // Unassigned callers fall through so the route's getProject answers 404 without revealing state.
   app.use('/api/projects/:projectId', (req, _res, next) => {
@@ -2549,7 +2551,7 @@ export function createApp(options: {
           .join(','),
       ];
       for await (const row of companies()) {
-        firstName ||= row.name;
+        firstName ||= stageOpen(row.stage ?? 'NEW') ? row.name : String(screenContactText(row.name));
         const run = row.latest_run_id
           ? (db
               .prepare('SELECT result_json FROM qualification_runs WHERE id=? AND project_id=?')
@@ -2670,7 +2672,7 @@ export function createApp(options: {
             serialized.outreach_status || 'NOT_CONTACTED',
             result?.outreach?.why_qualified || result?.summary || '',
           ];
-          contactRows.push(values.map(cell).join(','));
+          contactRows.push(values.map((value) => cell(locked ? screenContactText(value) : value)).join(','));
         }
       }
       if (res.destroyed) return;
@@ -2740,7 +2742,7 @@ export function createApp(options: {
         .join(','),
     ];
     for await (const row of companies()) {
-        firstName ||= row.name;
+        firstName ||= stageOpen(row.stage ?? 'NEW') ? row.name : String(screenContactText(row.name));
         const run = row.latest_run_id
           ? (db
               .prepare(
@@ -2752,22 +2754,22 @@ export function createApp(options: {
         const review = row.latest_run_id
           ? (db
               .prepare(
-                'SELECT notes,created_by,created_at FROM reviews WHERE run_id=? ORDER BY id DESC LIMIT 1',
+                'SELECT r.notes,r.created_by,r.created_at FROM reviews r JOIN qualification_runs q ON q.id=r.run_id WHERE q.project_id=? AND q.lead_id=? AND r.run_id=? ORDER BY r.id DESC LIMIT 1',
               )
-              .get(row.latest_run_id) as
+              .get(project.id, row.id, row.latest_run_id) as
               { notes: string; created_by: string; created_at: string } | undefined)
           : undefined;
         const result = run ? JSON.parse(run.result_json) : undefined;
         const serialized = serializeLead(row, project);
         const calls = {
           total: (
-            db.prepare('SELECT COUNT(*) n FROM call_logs WHERE lead_id=?').get(row.id) as {
+            db.prepare('SELECT COUNT(*) n FROM call_logs WHERE project_id=? AND lead_id=?').get(project.id, row.id) as {
               n: number;
             }
           ).n,
           last: db
-            .prepare('SELECT outcome,notes FROM call_logs WHERE lead_id=? ORDER BY id DESC LIMIT 1')
-            .get(row.id) as { outcome: string; notes: string } | undefined,
+            .prepare('SELECT outcome,notes FROM call_logs WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1')
+            .get(project.id, row.id) as { outcome: string; notes: string } | undefined,
         };
         const values: unknown[] = [
           // Capitalised the same way the import capitalises what it stores, so a lead that was
@@ -2815,7 +2817,7 @@ export function createApp(options: {
           ...companyContactFields.map((field) => serialized[field]),
           serialized.potential_partner,
         ];
-        csvRows.push(values.map(cell).join(','));
+        csvRows.push(values.map((value) => cell(serialized.contact_locked ? screenContactText(value) : value)).join(','));
     }
     if (res.destroyed) return;
     const csv = csvRows.join('\r\n');
@@ -2872,11 +2874,7 @@ export function createApp(options: {
           )?.name ?? null)
         : null,
     };
-    res.json(
-      lead.contact_locked
-        ? withoutContacts(db, getInternalLead(db, project, lead.id), detail)
-        : detail,
-    );
+    res.json(detail);
   });
   app.put('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -4342,7 +4340,8 @@ export function createApp(options: {
         )
         .pluck()
         .all(project.id, lead.id, erasedEmail) as number[];
-      for (const id of listed) db.prepare('DELETE FROM lead_contacts WHERE id=?').run(id);
+      for (const id of listed)
+        db.prepare('DELETE FROM lead_contacts WHERE project_id=? AND lead_id=? AND id=?').run(project.id, lead.id, id);
       db.prepare('DELETE FROM contact_find_tasks WHERE project_id=? AND lead_id=?').run(
         project.id,
         lead.id,

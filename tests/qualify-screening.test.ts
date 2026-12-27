@@ -77,6 +77,51 @@ test('nothing the model reads holds a contact detail, while counts and names sta
   assert.equal(page.content, lines.join('\n'));
 });
 
+test('both scoring requests screen the system message, encoded details and repair fields', async () => {
+  const requests: string[] = [];
+  const rule = 'Makes parts for buyer@firm.de';
+  const content = 'Factory switchboard 2125550149, sam%40firm.de, help&#64;firm.de, desk%2540firm.de, info\\u0040firm.de';
+  const result = await qualify(
+    {} as never,
+    { project: { name: 'Ask team@firm.de' }, rubric: { criteria: ['Makes pumps', rule], exclusions: [] } } as never,
+    { id: 1, project_id: 1, name: 'Firm', website: '' } as Lead,
+    [{ id: 'E1', kind: 'website', title: 'Home', url: '', content, captured_at: '' }],
+    async (_config, system, input, options) => {
+      requests.push(JSON.stringify({ system, input, options }));
+      return {
+        decision: 'QUALIFIED', score: 100, confidence: 90, summary: 'Makes pumps.',
+        criteria: (requests.length === 1 ? ['C1'] : ['C1', 'C2']).map((criterion) => ({
+          criterion, outcome: 'MATCH', evidence: 'Makes pumps.', source_ids: ['E1'],
+        })),
+        exclusions: [], gaps: [], next_steps: [],
+      };
+    },
+  );
+  assert.equal(requests.length, 2);
+  assert.match(requests[1], /"missing_rules"/);
+  for (const request of requests) assert.doesNotMatch(request, /firm\.de|2125550149/);
+  assert.equal(result.criteria[1].criterion, rule);
+});
+
+test('a phone suffix alone does not turn a production quantity into a phone', async () => {
+  const quantities = 'We make 1235550123 components and 5550123 fittings.';
+  const content = quantities + ' Phone 5550123. Also 4155550123 and 0014155550123.';
+  let sent = '';
+  await assert.rejects(qualify(
+    {} as never,
+    { project: { name: 'Parts' }, rubric: { criteria: ['Makes parts'], exclusions: [] } } as never,
+    { name: 'Firm', website: '' } as Lead,
+    [{ id: 'E1', kind: 'website', title: 'Home', url: '', content, captured_at: '' }],
+    async (_config, _system, input) => {
+      sent = JSON.stringify(input);
+      throw new Error('captured');
+    },
+    { contacts: { phones: ['+1 415 555 0123'] } },
+  ), /captured/);
+  assert.ok(sent.includes(quantities), sent);
+  assert.doesNotMatch(sent, /Phone 5550123|4155550123/);
+});
+
 test('an address hidden off the page is not a published address', () => {
   const read = publishedHtml(
     '<p>desk@pumps.example</p><p style="left:-9999px">trap@pumps.example</p><dialog>shut@pumps.example</dialog><p style="visibility:hidden">fade@pumps.example</p>',
