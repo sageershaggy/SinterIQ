@@ -333,8 +333,8 @@ async function fixture(t: TestContext) {
   db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('api_key',?)").run(
     secrets.encrypt('offline-test'),
   );
+  db.prepare("UPDATE leads SET website='https://kestrel.example/' WHERE id=?").run(id);
   const dna = () => {
-    db.prepare("UPDATE leads SET website='https://kestrel.example/' WHERE id=?").run(id);
     const source_id = Number(
       db
         .prepare(
