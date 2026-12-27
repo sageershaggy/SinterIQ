@@ -12,6 +12,8 @@ test('quote and address proof share strict inline visibility, including ancestor
     'color:transparent', 'color:#1230', 'color:#11223300', 'color:rgba(0,0,0,0)',
     'color: rgb(10 20 30 / 0%)', '-webkit-text-fill-color: transparent',
     'opacity:0', 'opacity: 0.0% !important', 'filter:opacity(0%)', 'transform:scale(0)',
+    'scale:0', 'SCALE: 1 /**/ -0.0% !important', 'scale: .0 1 1', 'transform:scale3d(1,0,1)',
+    '-webkit-transform:translate(1px) scaleX(0)', 'scale:0e2',
     'visibility:collapse', 'content-visibility:hidden', 'display:/**/none',
     'height:0;overflow:hidden', 'clip-path:inset(100%)', 'font: italic 0em sans-serif',
   ]) {
@@ -21,6 +23,11 @@ test('quote and address proof share strict inline visibility, including ancestor
     assert.doesNotMatch(publishedHtml(html), /secret/i, style);
     assert.match(publishedHtml(html), /Public/, style);
   }
+});
+
+test('nonzero scales and a flat depth axis keep the visible plane', () => {
+  for (const style of ['scale:-1', 'scale:0.2 50%', 'scale:1 1 0', 'transform:scale3d(1,1,0)'])
+    assert.equal(evidenceText(`<p style="${style}">Public</p>`), 'Public');
 });
 
 test('hidden code never becomes page text', () => {

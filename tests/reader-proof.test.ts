@@ -2,6 +2,28 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readerNamesCompany, readerShowsCountry } from '../server/reader-proof';
 
+test('a place inside a departure, closure, denial or sales list cannot be clipped into proof', () => {
+  for (const statement of [
+    'We moved out of Dubai.', 'Our Dubai office has shut down.', 'We only make sales in Dubai.',
+    'We have no branches in Abu Dhabi, Dubai or Sharjah.', 'We ship only to Oman, Dubai and Qatar.',
+    'Dubai is only a sales territory.', 'Our office moved from Dubai to Doha.',
+    'We left Dubai last year.', 'Dubai, Sharjah and Abu Dhabi are sales territories only.',
+    'We have withdrawn from Dubai.', 'Our branch in Dubai has permanently closed.',
+    'We ended operations in Dubai.', 'Our Dubai offices were shuttered.',
+    'Our Dubai branch is no longer open.', 'The closure of our Dubai office was announced.',
+    'We do not have offices in Doha, Muscat, Riyadh, Manama, Kuwait City or Dubai.',
+  ]) {
+    assert.equal(readerShowsCountry('UAE', statement), false, statement);
+    assert.equal(readerShowsCountry('UAE', 'Dubai', statement), false, statement);
+  }
+  const list = 'Muscat, Doha, '.repeat(50);
+  assert.equal(readerShowsCountry('UAE', 'Dubai', 'We have no offices in ' + list + 'or Dubai.'), false);
+  assert.equal(readerShowsCountry('UAE', 'Dubai', 'Dubai, ' + list + 'and Paris are sales territories.'), false);
+  assert.ok(readerShowsCountry('UAE', 'Dubai', 'We left Dubai. Our office is now in Dubai.'));
+  assert.ok(readerShowsCountry('UAE', 'Dubai', 'We ship to Oman, but our office is in Dubai.'));
+  assert.ok(readerShowsCountry('UAE', 'Sales Office No. A12, Dubai'));
+});
+
 test('reader requires affirmative premises, including when a sales or denial clause names the city', () => {
   for (const quote of [
     'We have no offices in Dubai.', 'We have no presence in the UAE.',

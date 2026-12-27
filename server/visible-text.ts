@@ -21,7 +21,10 @@ export const isHiddenPart = (name: string, attributes: Record<string, string>) =
   offPage.test(attributes.style ?? '');
 
 // Unlike a reading, proof cannot assume that a script will reveal the text.
-const zero = /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z]+|%)?$/i;
+const zero = /^[+-]?(?:0+(?:\.0*)?|\.0+)(?:e[+-]?\d+)?(?:[a-z]+|%)?$/i;
+// A zero X or Y factor collapses the text, even inside a larger transform.
+const collapsedScale = (value: string) =>
+  value.trim().split(/[,\s]+/, 2).some(axis => zero.test(axis));
 function transparent(value: string) {
   if (/^(?:transparent|#[\da-f]{3}0|#[\da-f]{6}00)$/.test(value)) return true;
   const args = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(([^()]*)\)$/.exec(value)?.[1];
@@ -47,9 +50,10 @@ function hidesText(style: string) {
     if (property === 'clip' && /^rect\((?:[\s,]*0(?:px)?){4}\s*\)$/.test(value)) return true;
     if ((property === 'color' || property === '-webkit-text-fill-color') && transparent(value))
       return true;
-    if (property === 'filter' || property === 'transform') {
-      for (const match of value.matchAll(/(?:opacity|scale[xy]?)\(([^()]*)\)/g))
-        if (match[1].split(/[,\s]+/).some(v => zero.test(v))) return true;
+    if (property === 'scale' && collapsedScale(value)) return true;
+    if (property === 'filter' || property === 'transform' || property === '-webkit-transform') {
+      for (const match of value.matchAll(/(?:opacity|scale(?:[xy]|3d)?)\(([^()]*)\)/g))
+        if (collapsedScale(match[1])) return true;
     }
   }
   return collapsed && clipped;
