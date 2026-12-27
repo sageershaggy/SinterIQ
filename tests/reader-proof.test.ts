@@ -117,3 +117,11 @@ test('plain address lines from real company pages still prove the country', () =
   assert.ok(readerShowsCountry('United Arab Emirates', 'O-14 Base - Business Bay Dubai, United Arab Emirates', page));
   assert.equal(readerShowsCountry('United Arab Emirates', 'offices in Dubai', 'We have no offices in Dubai.'), false);
 });
+
+test('plans and project work elsewhere do not prove where a company is', () => {
+  for (const quote of ['Upcoming branch: Dubai, UAE', 'Coming to Dubai, UAE in 2027', 'Projects in Dubai, UAE'])
+    assert.equal(readerShowsCountry('United Arab Emirates', quote), false, quote);
+  for (const quote of ['SCAN POWER PROJECTS L.L.C Dubai - U.A.E',
+    'Coming from Dubai Trade Center round about take Zabeel 2 exit towards Business Bay.'])
+    assert.ok(readerShowsCountry('United Arab Emirates', quote), quote);
+});

@@ -54,7 +54,8 @@ function citation(raw: string) {
     const url = new URL(raw);
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
     url.hostname = url.hostname.replace(/^www\./, '');
-    return { path: url.origin + url.pathname.replace(/\/$/, ''), query: url.search };
+    // The same page over http or https is the same publication.
+    return { path: url.host + url.pathname.replace(/\/$/, ''), query: url.search };
   } catch {
     return;
   }

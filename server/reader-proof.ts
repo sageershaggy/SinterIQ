@@ -11,8 +11,8 @@ const cities: Record<string, string[]> = {
   OM: ['Muscat', 'Sohar', 'Salalah', 'مسقط', 'عمان'],
 };
 const market =
-  /\b(?:ship(?:s|ped|ping|ments?)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying)|serv(?:e|es|ed|ing)|sell(?:s|ing)?|sold|markets?|clients?|customers?|distribut(?:e[sd]?|ing|ion|ors?)|dealers?|available in|destinations?|sales?(?!@|\s+(?:(?:and marketing|head)\s+)?offices?\b)|territor(?:y|ies)|target(?:s|ed|ing)?|reach(?:es|ed|ing)?)\b/i;
-const denial = /\b(?:no(?!\.?\s*#?\d)|not|never|neither|nor|without|closed|closing|closures?|shut(?:s|ting|down|tered)?|ceas(?:ed|ing)|discontinued|out of business|wound down|ended operations|formerly|former|used to|relocated|moved|moving (?:away|out|from)|left|leaving|departed|exited|vacated|withdrew|withdrawn|pulled out|planned|planning|soon|will|would|might|if)\b|n['’]t\b|\?/i;
+  /\b(?:projects? in|ship(?:s|ped|ping|ments?)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying)|serv(?:e|es|ed|ing)|sell(?:s|ing)?|sold|markets?|clients?|customers?|distribut(?:e[sd]?|ing|ion|ors?)|dealers?|available in|destinations?|sales?(?!@|\s+(?:(?:and marketing|head)\s+)?offices?\b)|territor(?:y|ies)|target(?:s|ed|ing)?|reach(?:es|ed|ing)?)\b/i;
+const denial = /\b(?:no(?!\.?\s*#?\d)|not|never|neither|nor|without|closed|closing|closures?|shut(?:s|ting|down|tered)?|ceas(?:ed|ing)|discontinued|out of business|wound down|ended operations|formerly|former|used to|relocated|moved|moving (?:away|out|from)|left|leaving|departed|exited|vacated|withdrew|withdrawn|pulled out|planned|planning|upcoming (?:branch|office|showroom|location|store)e?s?|coming (?:soon|to)|soon|will|would|might|if)\b|n['’]t\b|\?/i;
 const headOffice = /\b(?:based (?:in|at)|headquartered|head ?quarters?|head office|main office|registered office|HQ)\b/i;
 const premises = /\b(?:address|(?:office|suite|room|unit|shop|building|floor|plot|warehouse|p\.?\s*o\.?\s*box)\s*(?:no\.?\s*|#)?[a-z]?\d+|\d+(?:st|nd|rd|th) floor|street|road|avenue|tower|plaza|industrial area|free zone)\b/i;
 
