@@ -608,7 +608,7 @@ test('11. Inquiry by Sales -> 201 with no owner and stage NEW; with assign_to ->
   }
 });
 
-test('12. New inquiry response redacts phone and email at stage NEW while setting has_contact_phone', async () => {
+test('12. A New inquiry shows phone and email to the BDA and only presence flags to Sales', async () => {
   const f = await createFixture();
   try {
     const bda = await f.createUser('shahmin', 'Shahmin', 'researcher');
@@ -621,11 +621,19 @@ test('12. New inquiry response redacts phone and email at stage NEW while settin
     });
     assert.equal(res.status, 201, res.text);
     assert.equal(res.body.stage, 'NEW');
-    assert.equal(res.body.contact_locked, true);
-    assert.equal(res.body.contact_phone, '');
-    assert.equal(res.body.contact_email, '');
+    assert.equal(res.body.contact_locked, false);
+    assert.equal(res.body.contact_phone, '+971 2 555 0178');
+    assert.equal(res.body.contact_email, 'nadia@redacted.example');
     assert.equal(res.body.has_contact_phone, true);
     assert.equal(res.body.has_contact_email, true);
+    const sales = await f.createUser('omar', 'Omar', 'sales');
+    const hidden = await sales.call('get', `/projects/${f.projectId}/leads/${res.body.id}`);
+    assert.equal(hidden.status, 200, hidden.text);
+    assert.equal(hidden.body.contact_locked, true);
+    assert.equal(hidden.body.contact_phone, '');
+    assert.equal(hidden.body.contact_email, '');
+    assert.equal(hidden.body.has_contact_phone, true);
+    assert.equal(hidden.body.has_contact_email, true);
   } finally {
     f.dispose();
   }

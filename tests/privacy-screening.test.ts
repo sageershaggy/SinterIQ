@@ -85,6 +85,16 @@ for (const raw of [
   });
 }
 
+test('form separators in a phone query redact the original value only', () => {
+  const prefix = 'https://firm.example/?ref=C%2B%2B&phone=';
+  for (const value of [
+    '212+555+0149', '212%2B555%2b0149', '%32%31%32+555%20%30%31%34%39',
+    '212%252B555%252B0149', '212%20555+0149', '%2B1+212++555+0149',
+  ]) {
+    assert.equal(providerScreen()(prefix + value + '&lang=en'), prefix + mask + '&lang=en');
+  }
+});
+
 test('decode names in URL hosts and query fields, keeping surname-only company hosts', () => {
   for (const host of ['janedoe.example', 'jane-doe.com', 'jane%2Ddoe.example'])
     assert.equal(screen('https://' + host + '/about').includes(mask), true, host);

@@ -932,9 +932,13 @@ test('Sales routes and exports keep locked company details out of every returned
     const phone = '2125550149';
     const secret = `Ask ${email} or call ${phone}`;
     const lead = await f.seedLead('NEW', { email, phone });
+    const address = '908 Locked Lane';
+    const linkedin = 'https://www.linkedin.com/company/locked-inc';
     const leadPath = '/leads/' + lead.id;
     const at = new Date().toISOString();
     const db = f.db;
+    db.prepare('UPDATE leads SET address=?,company_linkedin=?,city=? WHERE project_id=? AND id=?')
+      .run(address, linkedin, address + ' ' + linkedin, project, lead.id);
     db.prepare("INSERT INTO assistant_members(project_id,account_id,added_by,added_at) VALUES(?,?,'Manager',?)").run(project, salesId, at);
     db.prepare(`UPDATE leads SET notes=?,legacy_json=?,list_data=?,industry=?,sales_next_step=?
       WHERE project_id=? AND id=?`).run(secret, JSON.stringify({ raw: email }),
@@ -942,8 +946,8 @@ test('Sales routes and exports keep locked company details out of every returned
     db.prepare(`INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,
       email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
       VALUES(?,?,'Sam','sam','CEO','management',?,?,?,?,'website',?,?,'Manager')`)
-      .run(project, lead.id, email, phone, 'https://firm.example/' + encodeURIComponent(email),
-        'https://firm.example/' + email, secret, at);
+      .run(project, lead.id, email, phone, 'https://firm.example/' + encodeURIComponent(email) + '?phone=212+555+0149',
+        'https://firm.example/' + email + '?phone=212%2B555%2B0149', secret, at);
     db.prepare("INSERT INTO lead_intake(project_id,lead_id,how,detail,created_at) VALUES(?,?,'PHONE',?,?)")
       .run(project, lead.id, secret, at);
     db.prepare(`INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,
@@ -966,7 +970,7 @@ test('Sales routes and exports keep locked company details out of every returned
       .run(project, at).lastInsertRowid;
     db.prepare(`INSERT INTO notifications(account_id,project_id,lead_id,kind,title,created_at)
       VALUES(?,?,?,'call',?,?)`).run(salesId, project, lead.id, secret, at);
-    const hidden = /private(?:@|%40)locked|2125550149|legacy_json/i;
+    const hidden = /private(?:@|%40)locked|2125550149|212(?:\+|%2b)555|legacy_json|908 locked lane|locked-inc/i;
     const failures: string[] = [];
     function check(route: string, res: request.Response, status = 200) {
       if (res.status !== status) failures.push(route + ' ' + res.status + ' ' + res.text?.slice(0, 100));
@@ -1133,17 +1137,30 @@ test('Sales finds no contact detail anywhere in a company that is not Qualified 
   }
 });
 
-test('14. POST .../leads, PUT .../assignment and GET .../leads list treat a locked lead by the same rule', async () => {
+test('14. creation, assignment and list use the viewer role for locked contacts', async () => {
   const f = await createFixture();
   try {
-    const created = await f.bda('post', `/projects/${f.project.id}/leads`, {
+    const { sales } = await salesCaller(f);
+    const root = `/projects/${f.project.id}/leads`;
+    const input = {
       name: 'Fresh Redacted GmbH',
       website: 'https://fresh-redacted.example',
       contact_name: 'Marcus Klein',
       contact_role: 'CTO',
       contact_email: 'marcus@fresh-redacted.example',
       contact_phone: '+49 30 987654',
-    });
+    };
+    for (const caller of [f.admin, f.bda]) {
+      const result = await caller('post', root, { ...input, name: input.name + (caller === f.admin ? ' A' : ' B'), website: '' });
+      assert.equal(result.status, 201, result.text);
+      assert.equal(result.body.contact_email, input.contact_email);
+      assert.equal(result.body.contact_phone, input.contact_phone);
+      assert.equal(result.body.contact_locked, false);
+      assert.equal(result.body.has_contact_email, true);
+      assert.equal(result.body.has_contact_phone, true);
+      assert.equal(result.body.contact_name, input.contact_name);
+    }
+    const created = await sales('post', root, input);
     assert.equal(created.status, 201, created.text);
     const createdLead = created.body as Lead;
     assert.equal(createdLead.contact_email, '');
@@ -1159,7 +1176,10 @@ test('14. POST .../leads, PUT .../assignment and GET .../leads list treat a lock
       { account_id: f.bdaId },
     );
     assert.equal(assigned.status, 200, assigned.text);
-    const assignedLead = assigned.body as Lead;
+    assert.equal(assigned.body.contact_email, input.contact_email);
+    assert.equal(assigned.body.contact_phone, input.contact_phone);
+    assert.equal(assigned.body.contact_locked, false);
+    const assignedLead = (await sales('get', root + '/' + createdLead.id)).body as Lead;
     assert.equal(assignedLead.contact_email, '');
     assert.equal(assignedLead.contact_phone, '');
     assert.equal(assignedLead.contact_locked, true);
@@ -1287,19 +1307,34 @@ test('16. CSV exports (leads and mode=contacts) omit all locked lead emails and 
   }
 });
 
-test('17. GET .../calls blanks contact_phone and contact_email and sets locked=true for locked leads', async () => {
+test('17. Calls keeps calling locked while showing contact details only to Managers and BDAs', async () => {
   const f = await createFixture();
   try {
     const lead = await f.seedLead('ASSIGNED', { assignedTo: f.bdaId });
-    const res = await f.bda('get', `/projects/${f.project.id}/calls?assignee=me`);
-    assert.equal(res.status, 200, res.text);
-    const body = res.body as CallQueue;
-    const row = body.rows.find((r) => r.lead_id === lead.id);
-    assert.ok(row, 'Expected assigned lead in Calls queue');
-    assert.equal(row.contact_phone, '');
-    assert.equal(row.contact_email, '');
-    assert.equal((row as { locked?: boolean }).locked, true);
-    assert.equal(row.contact_name, lead.contact_name);
+    const { sales, salesId } = await salesCaller(f);
+    const root = '/projects/' + f.project.id;
+    async function check(caller: typeof f.admin, sees: boolean, assignee = 'all') {
+      const res = await caller('get', root + '/calls?assignee=' + assignee);
+      assert.equal(res.status, 200, res.text);
+      const row = (res.body as CallQueue).rows.find((r) => r.lead_id === lead.id);
+      assert.ok(row, 'Expected assigned lead in Calls queue');
+      assert.equal(row.contact_phone, sees ? lead.contact_phone : '');
+      assert.equal(row.contact_email, sees ? lead.contact_email : '');
+      assert.equal(row.locked, true);
+      assert.equal(row.contact_name, lead.contact_name);
+      assert.equal(row.has_contact_phone, true);
+      assert.equal(row.has_contact_email, true);
+    }
+    await check(sales, false);
+    await check(f.bda, true, 'me');
+    await check(f.admin, true);
+    for (const caller of [f.bda, f.admin]) {
+      assert.equal((await caller('post', root + '/leads/' + lead.id + '/call-status', { outcome: 'NO_ANSWER' })).status, 409);
+    }
+    for (const account_id of [f.bdaId, salesId]) {
+      assert.equal((await f.admin('post', '/admin/view-as', { account_id })).status, 200);
+      await check(f.admin, account_id === f.bdaId);
+    }
   } finally {
     f.dispose();
   }
@@ -1518,7 +1553,7 @@ test('20. AI qualification keeps the company closed for contact until a person m
 // No bypass (Test 21)
 // ---------------------------------------------------------------------------
 
-test('21. router walk: only the company list and record show a Manager or a BDA locked contact details', async () => {
+test('21. router walk: company records and Calls show Managers and BDAs the permitted locked details', async () => {
   const f = await createFixture();
   try {
     const primaryEmail = 'locked-router-primary@secret-gate.example';
@@ -1672,10 +1707,16 @@ test('21. router walk: only the company list and record show a Manager or a BDA 
       for (const value of companyDetails) {
         assert.ok(!bodyText.includes(value.toLowerCase()), `Locked company detail leaked by GET ${url}`);
       }
-      assert.ok(
-        !bodyText.includes(primaryEmail),
-        `Locked primary email leaked by GET ${url} (status ${res.status}): ${rawBody.slice(0, 300)}`,
-      );
+      if (url === `/projects/${f.project.id}/calls` || url === `/projects/${f.project.id}/calls?assignee=all`) {
+        assert.equal(res.status, 200);
+        assert.ok(bodyText.includes(primaryEmail), url);
+        assert.ok(bodyText.includes(lead.contact_phone), url);
+      } else {
+        assert.ok(
+          !bodyText.includes(primaryEmail),
+          `Locked primary email leaked by GET ${url} (status ${res.status}): ${rawBody.slice(0, 300)}`,
+        );
+      }
       assert.ok(
         !bodyText.includes(contactEmail),
         `Locked contact email leaked by GET ${url} (status ${res.status}): ${rawBody.slice(0, 300)}`,

@@ -62,18 +62,30 @@ export function GateLock({
 }
 
 /**
- * Contact redaction notice and presence chips shown when `contact_locked` is true:
- * "Email and phone open when the company is qualified" plus "Email on file" / "Phone on file".
+ * A locked call can still have visible details. Show them without dial or mail links.
+ * When the server withholds them, use presence chips only.
  */
 export function ContactLockedInfo({
+  email,
+  phone,
   hasEmail,
   hasPhone,
   showNote = true,
 }: {
+  email?: string;
+  phone?: string;
   hasEmail?: boolean;
   hasPhone?: boolean;
   showNote?: boolean;
 }) {
+  if (phone || email) {
+    return (
+      <div className="contact-locked-info">
+        {phone && <span>{phone}</span>}
+        {email && <span>{email}</span>}
+      </div>
+    );
+  }
   return (
     <div className="contact-locked-info">
       {showNote && <span className="contact-locked-note">{CONTACT_LOCKED_NOTE}</span>}

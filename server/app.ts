@@ -190,7 +190,7 @@ import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
 import { installCrm } from './crm';
 import { screenSalesResponses } from './contact-responses';
-import { screenContactText } from './email-projection';
+import { companyContactScreen, screenContactText } from './email-projection';
 import { companyActivityRows } from './company-activity';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, runRecommendation, installCheckDecision } from './check-decision';
@@ -2280,7 +2280,7 @@ export function createApp(options: {
       }
       if (chromeCapture)
         recordExtensionCapture(db, req.user.id, project.id, 'saved', null, outcome.id!);
-      res.status(201).json(getLead(db, project, outcome.id!));
+      res.status(201).json(leadForViewer(db, req, getLead(db, project, outcome.id!)));
     } catch (error) {
       if (chromeCapture) recordExtensionCapture(db, req.user.id, scopedProject, 'refused');
       throw error;
@@ -2542,7 +2542,8 @@ export function createApp(options: {
           .join(','),
       ];
       for await (const row of companies()) {
-        firstName ||= stageOpen(row.stage ?? 'NEW') ? row.name : String(screenContactText(row.name));
+        const screen = stageOpen(row.stage ?? 'NEW') ? undefined : companyContactScreen(row);
+        firstName ||= screen ? screen(row.name) : row.name;
         const run = row.latest_run_id
           ? (db
               .prepare('SELECT result_json FROM qualification_runs WHERE id=? AND project_id=?')
@@ -2663,7 +2664,7 @@ export function createApp(options: {
             serialized.outreach_status || 'NOT_CONTACTED',
             result?.outreach?.why_qualified || result?.summary || '',
           ];
-          contactRows.push(values.map((value) => cell(locked ? screenContactText(value) : value)).join(','));
+          contactRows.push(values.map((value) => cell(locked ? screenContactText(value, screen) : value)).join(','));
         }
       }
       if (res.destroyed) return;
@@ -2733,7 +2734,8 @@ export function createApp(options: {
         .join(','),
     ];
     for await (const row of companies()) {
-        firstName ||= stageOpen(row.stage ?? 'NEW') ? row.name : String(screenContactText(row.name));
+        const screen = stageOpen(row.stage ?? 'NEW') ? undefined : companyContactScreen(row);
+        firstName ||= screen ? screen(row.name) : row.name;
         const run = row.latest_run_id
           ? (db
               .prepare(
@@ -2808,7 +2810,7 @@ export function createApp(options: {
           ...companyContactFields.map((field) => serialized[field]),
           serialized.potential_partner,
         ];
-        csvRows.push(values.map((value) => cell(serialized.contact_locked ? screenContactText(value) : value)).join(','));
+        csvRows.push(values.map((value) => cell(serialized.contact_locked ? screenContactText(value, screen) : value)).join(','));
     }
     if (res.destroyed) return;
     const csv = csvRows.join('\r\n');
@@ -3990,7 +3992,7 @@ export function createApp(options: {
       .strict()
       .parse(req.body);
     assign(project, [lead.id], input.account_id, req.user);
-    res.json(getLead(db, project, lead.id));
+    res.json(leadForViewer(db, req, getLead(db, project, lead.id)));
   });
   app.post('/api/projects/:projectId/leads/assign', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
