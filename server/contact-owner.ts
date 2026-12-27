@@ -89,8 +89,8 @@ export function withoutContact(outreach: Outreach): Outreach {
 }
 
 /** Someone erased people from this company, so nothing automatic may bring them back. */
-export const contactsErased = (db: DB, leadId: number) =>
-  !!db.prepare('SELECT contacts_erased_at FROM leads WHERE id=?').pluck().get(leadId);
+export const contactsErased = (db: DB, projectId: number, leadId: number) =>
+  !!db.prepare('SELECT contacts_erased_at FROM leads WHERE project_id=? AND id=?').pluck().get(projectId, leadId);
 
 /** Lists a person the website names, without an address, beside the company's other contacts. */
 export function saveNamedPerson(
@@ -100,7 +100,7 @@ export function saveNamedPerson(
   const name = person.name.trim().slice(0, 120);
   const role = person.role.trim().slice(0, 120);
   if (!nameKey(name)) return false;
-  if (contactsErased(db, person.leadId)) return false;
+  if (contactsErased(db, person.projectId, person.leadId)) return false;
   const known = db
     .prepare('SELECT name FROM lead_contacts WHERE project_id=? AND lead_id=?')
     .pluck()

@@ -9,7 +9,6 @@ import type { Express } from 'express';
 import { z } from 'zod';
 import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './database';
 import { isPrivateContactField, seesHiddenContacts, stageOpen } from './contact-privacy';
-import { withoutContacts } from './company-activity';
 import { currentStage } from './stages';
 import { provesCompanyLocation, sameCountry } from './country-proof.mjs';
 import { researchMissing, researchableFields, safeWebsiteUrl, weakLocationProof, type ResearchTraining } from './enrich';
@@ -197,7 +196,7 @@ export function createLeadResearch(deps: {
     const searching = deps.search?.({ projectId: project.id, actor }) ?? { off: '' };
     const outcome: ResearchOutcome = await researchMissing({
       lead,
-      contactsErased: contactsErased(db, lead.id),
+      contactsErased: contactsErased(db, project.id, lead.id),
       privacy: providerPrivacy(db, lead),
       derivedName: currentOrigin(db, project.id, lead.id, 'name', lead.name) === 'import',
       config,
@@ -241,7 +240,7 @@ export function createLeadResearch(deps: {
       // Even after a qualification timeout, never clear a review saved during this pass.
       options.beforeWrite?.(current);
       // Asked again here: they may have been erased while the pages were being read.
-      if (contactsErased(db, lead.id)) {
+      if (contactsErased(db, project.id, lead.id)) {
         const company = ({ field }: { field: string }) => !field.startsWith('contact_');
         outcome.proposals = outcome.proposals.filter(company);
         outcome.refused = outcome.refused.filter(company);
@@ -626,7 +625,7 @@ export function createLeadResearch(deps: {
       };
     if (
       !blank(lead).some(
-        (field) => !field.startsWith('contact_') || !contactsErased(db, lead.id),
+        (field) => !field.startsWith('contact_') || !contactsErased(db, project.id, lead.id),
       ) &&
       currentOrigin(db, project.id, lead.id, 'name', lead.name) !== 'import'
     )
@@ -892,8 +891,7 @@ export function createLeadResearch(deps: {
         // Who set each company detail, and the imported value research replaced.
         history: leadFieldHistory(db, project.id, lead.id),
       };
-      const { citations: cited, runs: passes, history } = profile;
-      res.json(locked ? { ...profile, ...withoutContacts(db, lead, { citations: cited, runs: passes, history }) } : profile);
+      res.json(profile);
     });
     /**
      * The people on a lead, each with a stable id. This is what campaign enrolment reads to

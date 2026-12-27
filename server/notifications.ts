@@ -1,3 +1,4 @@
+import { salesResponse } from './contact-responses';
 import type { Express } from 'express';
 import { z } from 'zod';
 import { now, type DB } from './database';
@@ -136,6 +137,11 @@ export function installNotifications(app: Express, db: DB) {
       .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id)
       .slice(0, ROWS);
     const unread = scopes.reduce((total, scope) => total + unreadRows(db, scope, viewer), 0);
+    if (viewer.role === 'sales') {
+      for (const item of items) {
+        if (item.lead_id) Object.assign(item, salesResponse(db, item.project_id, item, item.lead_id));
+      }
+    }
     res.json({ items, unread } satisfies NotificationFeed);
   });
   /**

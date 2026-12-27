@@ -1,3 +1,5 @@
+import { internationalPrefix } from '../shared/contact-extract';
+import { providerScreen } from './email-projection';
 import { sameCountry } from './country-proof.mjs';
 import { providerLimit } from './provider-retry';
 import { generateAgy } from './agy';
@@ -529,35 +531,37 @@ function unsupportedExclusions(answer: ReturnType<typeof qualificationSchema.par
   });
 }
 
-const digitGap = '[ \\t\\u00a0().\\/-]{0,3}';
 const phoneAfterWord = new RegExp(
-  '(?<![\\p{L}\\p{N}_])((?:tel(?:e(?:f|ph)\\w*)?|phone|call|dial|mob(?:ile)?|cell|whats\\s?app|wa|fax|hotline|هاتف|جوال|واتساب)(?!\\p{L})' +
+  '(?<![\\p{L}\\p{N}_])((?:tel(?:e(?:f|ph)\\w*)?|phone|call|dial|mob(?:ile)?|cell|whats\\s?app|wa|fax|hotline|switchboard|reception|landline|direct line|contact|office|calling|هاتف|جوال|واتساب)(?!\\p{L})' +
     // Only what usually stands between the word and its number, so "call centres answer 1250000 calls" stays.
-    '(?:[^\\p{L}\\p{N}]|(?:us|me|now|today|on|at|or|no|nr|number|direct|office|main|line|is|our|sales|team|support|phone|mobile|tel|whatsapp|call)(?!\\p{L})){0,12}?)' +
-    // Not a date or a range of years.
-    '(?!\\d{4}-\\d\\d-\\d\\d(?!\\d)|\\d\\d?[./-]\\d\\d?[./-]\\d{4}(?!\\d)|(?:19|20)\\d\\d\\s?-\\s?(?:19|20)\\d\\d(?!\\d))' +
-    `(?<!\\d)\\+?\\d(?:${digitGap}\\d){6,14}(?!\\d)`,
-  'giu',
+    '(?:[^\\p{L}\\p{N}]|(?:us|me|now|today|on|at|or|no|nr|number|direct|office|main|line|is|our|sales|team|support|phone|mobile|tel|whatsapp|call)(?!\\p{L})){0,12}?)$',
+  'iu',
 );
 
-/**
- * Takes email addresses and phone numbers out of a text for scoring. A bare number goes only when it is one of the
- * company's own or follows a word such as "call": rules are judged on ordinary counts and product numbers.
- */
+/** Bare numbers need phone context or a full match, including a recognized national form. */
 function scoringScreen({ emails = [], phones = [], literals = [] }: ScoringContacts = {}) {
-  const saved = [...emails, ...literals]
-    .filter((value) => value.length > 5)
-    .map((value) => new RegExp(value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'));
-  // The last seven digits, because a page may leave out the country code or write it another way.
+  const saved = new Set<string>();
   for (const phone of phones.flatMap((value) => value.split(/[^\d\s().+-]+/))) {
-    const digits = phone.replace(/\D/g, '');
-    if (digits.length >= 7)
-      saved.push(new RegExp(`(?<!\\d)\\+?(?:\\d${digitGap}){0,8}${digits.slice(-7).split('').join(digitGap)}(?!\\d)`, 'g'));
+    const digits = phone.replace(/\D/g, '').replace(/^00/, '');
+    if (digits.length < 7) continue;
+    saved.add(digits);
+    if (!/^(?:\+|00)/.test(phone.trim())) continue;
+    const prefix = internationalPrefix(digits);
+    if (!prefix) continue;
+    const national = digits.slice(prefix.length);
+    if (national.length >= 7) {
+      saved.add(national);
+      if (prefix !== '1') saved.add('0' + national);
+    }
   }
-  return (text: string) =>
-    scrubPublicContacts(
-      saved.reduce((out, value) => out.replace(value, '[redacted]'), text).replace(phoneAfterWord, '$1[redacted]'),
-    );
+  return providerScreen(
+    { names: [], notes: '', phones: [], literals: [...emails, ...literals].filter((v) => v.length > 5) },
+    (number, before) => {
+      if (/^(?:\d\d?[./-]\d\d?[./-]\d{4}|(?:19|20)\d\d\s?-\s?(?:19|20)\d\d)$/.test(number)) return false;
+      return saved.has(number.replace(/\D/g, '').replace(/^00/, '')) ||
+        phoneAfterWord.test(before) || scrubPublicContacts(number) !== number;
+    },
+  );
 }
 interface ScoringContacts {
   emails?: string[];
@@ -588,7 +592,7 @@ export async function qualify(
 ): Promise<Qualification> {
   const hasSiteHealth = collected.some((item) => item.kind === 'site_health');
   const system = qualifySystem(snapshot.project.name, hasSiteHealth);
-  const unscreened = {
+  const input = {
     approved_training: snapshot,
     rule_checklist: ruleChecklist(snapshot.rubric.criteria, snapshot.rubric.exclusions),
     lead: {
@@ -610,19 +614,24 @@ export async function qualify(
   };
   // No rule needs an address or a phone number. Quotes are checked against the text the model was given.
   const screen = scoringScreen(context.contacts);
-  const input: typeof unscreened = JSON.parse(
-    JSON.stringify(unscreened, (_key, value) => (typeof value === 'string' ? screen(value) : value)),
-  );
-  const { evidence } = input;
+  let screened = input;
   // Format failures, missing rules and invented citations share one repair budget.
   // Retry only the evaluation, using the original research and the same metered caller.
-  async function evaluate(prompt: string, payload: unknown, retried = false) {
+  async function evaluate(prompt: string, repair?: object) {
+    const retried = !!repair;
+    // Screen each complete request once, after adding any repair instructions and fields.
+    const request: { prompt: string; payload: typeof input } = JSON.parse(
+      JSON.stringify({ prompt, payload: { ...input, ...repair } }, (_key, value) =>
+        typeof value === 'string' ? screen(value) : value,
+      ),
+    );
+    screened = request.payload;
     try {
       // Only the project name varies in this system template. Build a
       // second copy without it rather than attempting to mask user text.
       const safe = qualifySystem('[redacted]',hasSiteHealth) + prompt.slice(system.length);
       const raw = await withSafeInstruction(safe, () =>
-        call(config, prompt, payload, {
+        call(config, request.prompt, request.payload, {
           op: 'qualification',
           qualificationFormat: qualificationFormat(
             snapshot.rubric.criteria,
@@ -639,7 +648,8 @@ export async function qualify(
       throw error;
     }
   }
-  let result = await evaluate(system, input);
+  let result = await evaluate(system);
+  const { evidence } = screened;
   const format = result instanceof QualificationFormatError ? result.issues : [];
   const missing = format.length ? [] : missingRules(result, snapshot);
   const invented = format.length ? [] : invalidCitations(result, evidence);
@@ -684,7 +694,6 @@ export async function qualify(
           : '') +
         ' Return the complete JSON again. Answer every rule in rule_checklist once, by its id, even when UNKNOWN.',
       {
-        ...input,
         ...(disputed.length ? { disputed_exclusions: disputed.map((r) => r.criterion) } : {}),
         ...(format.length ? { format_issues: format } : {}),
         ...(missing.length ? { missing_rules: missing } : {}),
@@ -692,7 +701,6 @@ export async function qualify(
           ? { invalid_source_ids: invented, valid_source_ids: evidence.map((e) => e.id) }
           : {}),
       },
-      true,
     );
   }
   if (result instanceof QualificationFormatError) {
@@ -724,7 +732,7 @@ export async function qualify(
     !!context.unreadable?.length &&
     !evidence.some((item) => item.kind === 'website');
   return validateQualification(result, snapshot, evidence, {
-    name: input.lead.name,
+    name: screened.lead.name,
     record: {
       city: lead.city,
       country: lead.country,

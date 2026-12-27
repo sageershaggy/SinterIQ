@@ -25,13 +25,10 @@ export function personEmail(data: ExtractResult, person: FoundPerson, website: s
 export function saveSitePeople(db: DB, projectId: number, leadId: number, nowMs = Date.now()): number {
   const lead = db
     .prepare('SELECT * FROM leads WHERE project_id=? AND id=? AND archived_at IS NULL')
-    .get(projectId, leadId) as Lead | undefined;
+    .get(projectId, leadId) as (Lead & { contacts_erased_at: string | null }) | undefined;
   if (!lead?.website) return 0;
   // Someone erased contacts here. A check must not bring them back.
-  if (
-    db.prepare('SELECT contacts_erased_at FROM leads WHERE id=?').pluck().get(leadId)
-  )
-    return 0;
+  if (lead.contacts_erased_at) return 0;
   const pages = loadFreshStoredPages(
     lead.website,
     { db, projectId, leadId, nowMs, contactOnly: true },

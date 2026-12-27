@@ -34,10 +34,10 @@ export const seesHiddenContacts = (req: { user: { role: string }; viewAs?: { rol
 export function leadForViewer<T extends { contact_locked?: boolean }>(
   db: DB,
   req: Parameters<typeof seesHiddenContacts>[0],
-  lead: T & { id: number },
+  lead: T & { id: number; project_id: number },
 ): T {
   if (!lead.contact_locked || !seesHiddenContacts(req)) return lead;
-  const row = db.prepare(`SELECT ${privateContactFields.join(',')} FROM leads WHERE id=?`).get(lead.id) as object;
+  const row = db.prepare(`SELECT ${privateContactFields.join(',')} FROM leads WHERE project_id=? AND id=?`).get(lead.project_id, lead.id) as object;
   return { ...lead, ...row, contact_locked: false };
 }
 

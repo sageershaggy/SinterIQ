@@ -1,3 +1,4 @@
+import { salesResponse } from './contact-responses';
 import { suggestionFilter, type SuggestionFilter } from '../shared/assistant';
 import type { Express } from 'express';
 import { z } from 'zod';
@@ -610,6 +611,11 @@ export function installTasks(
         nextLeadId = input.lead_id;
       }
 
+      // Moving the task must not reveal its hidden title on an open company or a personal list.
+      if (user.role === 'sales' && existing.lead_id && nextLeadId !== existing.lead_id &&
+          input.title === undefined &&
+          salesResponse(db, project.id, existing.title, existing.lead_id) !== existing.title)
+        throw new HttpError(409, 'Enter a new title before moving a task with hidden contact details.');
       const nextTitle = input.title !== undefined ? input.title : existing.title;
       const nextDueAt = parsedDue !== undefined ? parsedDue : existing.due_at;
       const stamp = nowIso();

@@ -1,3 +1,4 @@
+import { salesResponse } from '../contact-responses';
 import { failureCode } from './audit';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -300,6 +301,15 @@ function card(
       : null;
     const visibleRows: NonNullable<Action['change']>['rows'] = rows.map(
       ({ stamp, mail, ...item }) => {
+        if (user.role === 'sales') {
+          // Saved previews also appear in threads, replayed turns and streamed replies.
+          // An existing task row carries the task id, other company changes carry the lead id.
+          const leadId = ['task_done', 'task_update', 'task_reopen', 'task_delete'].includes(kind)
+            ? db.prepare('SELECT lead_id FROM tasks WHERE project_id=? AND id=?').pluck()
+                .get(projectId, item.id) as number | undefined
+            : item.id;
+          return salesResponse(db, projectId, item, leadId, true);
+        }
         if (!mail || !lookup) return item;
         const { recipientHash, senderHash, ...visible } = mail;
         const lead = lookup.get(projectId, item.id) as Lead | undefined;

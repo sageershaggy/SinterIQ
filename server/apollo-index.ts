@@ -332,7 +332,7 @@ export function matchApolloForLead(
       }
     | undefined;
   // Erased people do not come back from the list.
-  if (!lead || contactsErased(db, leadId)) return 0;
+  if (!lead || contactsErased(db, projectId, leadId)) return 0;
 
   let matches: IndexedContactRow[] = [];
   if (lead.website_key) {
@@ -444,7 +444,7 @@ export function matchApolloForLeads(
     leads_checked: leadIds.length,
     leads_enriched: leadsEnriched,
     contacts_added: contactsAdded,
-    leads_erased: leadIds.filter((id) => contactsErased(db, id)).length,
+    leads_erased: leadIds.filter((id) => contactsErased(db, projectId, id)).length,
   };
 }
 
