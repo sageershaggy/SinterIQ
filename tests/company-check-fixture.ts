@@ -4,7 +4,7 @@ import { publicUrl } from '../shared/public-url';
 
 // Give a disposable fixture the same proof a person can provide on the company page.
 // Preserve a seeded score when supplying identity fields omitted from older fixtures.
-export function checkedCompany(db: DB, p: number, id: number, email?: string) {
+export function checkedCompany(db: DB, p: number, id: number, email?: string | string[]) {
   const lead = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(p, id) as {
     name: string;
     website: string;
@@ -27,20 +27,24 @@ export function checkedCompany(db: DB, p: number, id: number, email?: string) {
       id,
     );
   }
-  const address = email ?? lead.contact_email;
-  const insert =
+  // An explicit list must already have proof, including addresses seen only on the website.
+  let recipients: string[];
+  if (Array.isArray(email)) {
+    recipients = email;
+  } else {
+    const address = email ?? lead.contact_email;
     db.prepare(`INSERT OR IGNORE INTO address_confirmations(project_id,lead_id,email,confirmed_at,confirmed_by,note)
-    VALUES (?,?,?,max(?,strftime('%Y-%m-%dT%H:%M:%fZ','now')),1,'Confirmed by phone')`);
-  insert.run(
-    p,
-    id,
-    address?.trim().toLowerCase() || 'desk' + id + '@workshop.example',
-    new Date().toISOString(),
-  );
-  const recipients = db
-    .prepare('SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=?')
-    .pluck()
-    .all(p, id) as string[];
+      VALUES (?,?,?,max(?,strftime('%Y-%m-%dT%H:%M:%fZ','now')),1,'Confirmed by phone')`).run(
+      p,
+      id,
+      address?.trim().toLowerCase() || 'desk' + id + '@workshop.example',
+      new Date().toISOString(),
+    );
+    recipients = db
+      .prepare('SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=?')
+      .pluck()
+      .all(p, id) as string[];
+  }
   const run = db
     .prepare('SELECT id FROM dna_runs WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1')
     .pluck()

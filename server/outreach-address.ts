@@ -22,8 +22,8 @@ const key = (email: string) => email.trim().toLowerCase();
 
 const sourceLabels: Record<ContactSourceKind | 'unknown', string> = {
   website: 'Found on the company’s website',
-  manual: 'Typed by a person',
-  extension: 'Saved with the Chrome extension',
+  manual: 'Typed by a person, unconfirmed',
+  extension: 'Saved with the Chrome extension, unconfirmed',
   import: 'From an imported list, unconfirmed',
   unknown: 'Source not recorded, unconfirmed',
 };
@@ -235,7 +235,9 @@ export function outreachAddresses(
   const reason = target
     ? ''
     : usable.length
-      ? 'No recipient was chosen. Confirm a sales address in a new company check.'
+      ? usable.some((item) => !notForSales.test(item.email))
+        ? 'No recipient was chosen. The available sales addresses are unconfirmed. Confirm one in a new company check.'
+        : 'No recipient was chosen. Add a sales address and confirm it in a new company check.'
       : people.length
         ? 'No recipient was chosen: the saved addresses bounced, opted out, reached the email limit or cannot receive email. Add another address.'
         : 'No email address is saved for this company. Add a contact, or type an address in To.';
