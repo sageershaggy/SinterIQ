@@ -106,7 +106,7 @@ test('upgrade restores addresses published as email links or Cloudflare codes, n
   const hidden = 'secret@workshop-tools.de';
   save(email + ' ' + linked + ' ' + coded + ' ' + hidden);
   const mask = 0x42;
-  const hex = mask.toString(16) + Buffer.from(coded).map(c => c ^ mask).toString('hex');
+  const hex = Buffer.from([mask, ...Buffer.from(coded).map(c => c ^ mask)]).toString('hex');
   const html = `<p>Contact us</p><a href="mailto:${linked}">Email our sales team</a>
     <a href="/cdn-cgi/l/email-protection#${hex}">[email protected]</a>
     <p style="display:none">${hidden}</p><p>${email}</p>`;

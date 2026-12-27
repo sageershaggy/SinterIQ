@@ -116,6 +116,32 @@ function detectionText(raw: string) {
   return { text, start, end };
 }
 
+// Form spaces affect phone matching only. Keep one code unit per separator so
+// matches use the same raw offsets as the other detectors. An escaped space
+// belongs to the value, whereas a literal space ends the URL in running text.
+function formPhoneText(raw: string, text: string, start?: number[]) {
+  if (!text.includes('+')) return text;
+  let inQuery = false;
+  let valueStart = -1;
+  return text.replace(/[?&#=+\s<>"]/g, (char, i: number) => {
+    const original = raw[start?.[i] ?? i];
+    // A question mark inside a value and escaped delimiters are data.
+    if ((!inQuery && (char === '?' || char === '&')) || (char === '&' && original === '&')) {
+      inQuery = true;
+      valueStart = -1;
+    } else if (/[#\s<>"]/.test(original)) {
+      inQuery = false;
+      valueStart = -1;
+    } else if (inQuery && char === '=' && valueStart < 0) {
+      valueStart = i + 1;
+    } else if (char === '+' && valueStart >= 0 && i > valueStart) {
+      // Preserve the initial + of an international number.
+      return ' ';
+    }
+    return char;
+  });
+}
+
 export function providerScreen(
   privacy?: ProviderPrivacy,
   acceptPhone?: (number: string, preceding: string) => boolean,
@@ -159,8 +185,9 @@ export function providerScreen(
     `(?:(?:\\.|${h}+\\.${h}*|\\.${h}+(?=[a-z]{2,24}(?![\\p{L}\\p{N}_:-])))[\\p{L}\\p{N}_-]+)*`,
     'gu',
   );
+  const linkedIn = /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:company|in|pub|profile\/view)\b[^\s<>"')]+/gi;
   const patterns = [
-    /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:in|pub|profile\/view)\b[^\s<>"')]+/gi,
+    linkedIn,
     /\b(?:mailto|tel):[^\s<>]+/gi,
     address,
   ];
@@ -178,25 +205,24 @@ export function providerScreen(
   if (fullNamePattern) patterns.push(fullNamePattern);
   patterns.push(...phonePatterns);
 
-  return (raw: string, redact: (original: string) => string = () => '[redacted]') => {
+  return (raw: string, redact: (original: string) => string = () => '[redacted]', field?: 'profile_url') => {
     const { text, start, end } = detectionText(raw);
-    // Form values use + for spaces. Keep offsets, international prefixes and
-    // email tags intact, including when the separators were percent-escaped.
-    const phoneText = text.includes('+') ? text.replace(
-      /[?&][^?&#=\s]+=[^?&#\s<>"]*(?:[ \t]+[+()\d.-]+)*/g,
-      (field) => field.replace(/(?<=[\d)])\++(?=[(\d])/g, (gap) => ' '.repeat(gap.length)),
-    ) : text;
+    const phoneText = formPhoneText(raw, text, start);
     // Locate URLs before decoding so escaped spaces stay inside their URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
     const spans: [number, number][] = [];
     for (const pattern of patterns) {
+      // Only a whole personal profile in a contact export gets the exception.
+      // Still check the decoded slug for embedded phones and saved literals.
+      if (pattern === linkedIn && field === 'profile_url' &&
+          /^https?:\/\/(?:[\w-]+\.)*linkedin\.com\/in\/[\p{L}\p{N}_.-]+\/?$/iu.test(text.trim())) continue;
       if (pattern === address && !text.includes('@')) continue;
       const source = phonePatterns.has(pattern) ? phoneText : text;
       let previousEnd = -1;
       let before = '';
       for (const match of source.matchAll(pattern)) {
         const i = match.index;
-        const originalStart = start?.[i] ?? i;
+        let originalStart = start?.[i] ?? i;
         if (pattern === namePattern || pattern === fullNamePattern) {
           const url = urls.find(
             (u) => originalStart >= u.index && originalStart < u.index + u[0].length,
@@ -217,9 +243,20 @@ export function providerScreen(
           }
         }
         if (pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
+        // A labelled room or desk number can run into the phone after form
+        // decoding. Keep the label only when a full number follows it.
+        if (pattern === phoneNumber && source[i - 1] === '#' &&
+            /\b(?:desk|room|suite|unit)\s*#$/i.test(source.slice(Math.max(0, i - 24), i))) {
+          const prefix = /^\d{1,4}\s+(?=(?:\D*\d){7})/.exec(match[0]);
+          if (prefix) {
+            const phoneStart = i + prefix[0].length;
+            originalStart = start?.[phoneStart] ?? phoneStart;
+          }
+        }
         if (pattern === phoneNumber && acceptPhone) {
           // Carry a telephone label across a list of numbers, stopping at prose.
-          if (previousEnd < 0 || i - previousEnd > 100 || !/^\s*(?:[,;]|or|and)\s*$/i.test(source.slice(previousEnd, i))) {
+          if (previousEnd < 0 || i - previousEnd > 100 ||
+              !/^\s*(?:[,;|](?:\s*(?:or|and))?|or|and)\s*$/i.test(source.slice(previousEnd, i))) {
             before = source.slice(Math.max(0, i - 100), i);
           }
           if (!acceptPhone(match[0], before)) {
@@ -292,4 +329,8 @@ export function companyContactScreen(
 
 export function screenContactText(value: unknown, screen = generic) {
   return typeof value === 'string' && !notText.test(value) ? screen(value) : value;
+}
+
+export function exportProfile(value: string, screen = generic) {
+  return screen(value, undefined, 'profile_url');
 }

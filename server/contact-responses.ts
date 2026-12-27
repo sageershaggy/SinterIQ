@@ -44,7 +44,7 @@ export function salesResponse<T>(
     const row = value as Record<string, unknown>;
     if (screen === undefined) {
       const id = row.lead_id ?? row.company_id ?? row.existing_id ??
-        (['lead', 'leads', 'cards'].includes(key) || 'contact_locked' in row ? row.id : undefined);
+        (['lead', 'leads', 'recent_leads', 'cards'].includes(key) || 'contact_locked' in row ? row.id : undefined);
       if (typeof id === 'number') screen = forLead(id);
     }
     const entries = Object.entries(row)

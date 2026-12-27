@@ -327,6 +327,27 @@ test('the quick screen answers every row from the row data alone, against the ru
   }
 });
 
+test('the chat import screen masks copied contact details before shortening the row', async () => {
+  const calls: ScreenCall[] = [];
+  const f = fixture(screenModel(calls));
+  try {
+    await f.setup();
+    const project = await publishedProject(f);
+    const row = lead({
+      name: 'Alpha Pumps', industry: 'Tools desk@alpha.example 2125550149',
+      contact_email: 'desk@alpha.example', contact_phone: '2125550149',
+      list_data: { Event: 'Hannover desk%40alpha.example', Detail: 'x'.repeat(112) + ' uniqueclip%40alpha.example' },
+    });
+    await f.post('/projects/' + project.id + '/leads/import/screen', { rows: [row] }).expect(200);
+    const input = JSON.stringify(calls[0].input.rows);
+    assert.match(input, /Tools/);
+    assert.match(input, /Hannover/);
+    assert.doesNotMatch(input, /@|%40|2125550149|uniquec/);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('rows the model leaves out are asked for once, then come back as Not screened', async () => {
   const calls: ScreenCall[] = [];
   const f = fixture(

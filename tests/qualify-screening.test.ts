@@ -130,6 +130,13 @@ test('scoring screens phone lists, abbreviated labels and form-encoded numbers i
     'https://firm.example/?phone=212%2B555%2B0149',
     'We made 12500000 seals in 2019-2024. Call before 2027-01-15.',
     'https://firm.example/?ref=646+555+0110',
+    'Tel: 2065550149, or 4155550133, and 2125550191. Model 9876543210',
+    'Mobile: 2125550111 | 4155550100',
+    'Phone numbers: 2125550112, 2125550113',
+    'M: 3105550123',
+    'https://firm.example/?phone=212+-+555+-+0149',
+    'Phone numbers: 2125550110, or 12/05/2026. Part 12345678. Mobile 2019-2024.',
+    'https://firm.example/?ref=212+-+555+-+0114',
   ];
   let sent = '';
   await assert.rejects(qualify(
@@ -148,6 +155,7 @@ test('scoring screens phone lists, abbreviated labels and form-encoded numbers i
   assert.ok(sent.includes('?ref=[redacted]'));
   assert.ok(sent.includes('Model 9876543210'));
   assert.ok(sent.includes(lines[3]));
+  assert.ok(sent.includes('12/05/2026. Part 12345678. Mobile 2019-2024.'));
 });
 
 test('an address hidden off the page is not a published address', () => {

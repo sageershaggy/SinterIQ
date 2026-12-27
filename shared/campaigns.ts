@@ -211,6 +211,8 @@ export function computeCampaignAttribution(
 export interface CampaignRecentLead {
   id: number;
   name: string;
+  contact_email: string;
+  contact_phone: string;
   campaign_id: number;
   campaign_name: string;
   stage: Stage;

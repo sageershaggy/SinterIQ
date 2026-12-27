@@ -1976,6 +1976,51 @@ test('34. Creator facet puts campaign lead under "Campaign form", not "Before tr
   }
 });
 
+test('campaign lists show submitted and saved contact details according to the effective viewer', async () => {
+  const fx = await createFixture({ withTeam: true });
+  try {
+    const email = 'submitted@gated.example';
+    const phone = '+971 50 555 0100';
+    const link = 'https://firm.example/?phone=212+-+555+-+0149';
+    assert.equal((await fx.postForm(fx.campaign.token, {
+      company: 'Gated Campaign Co', name: 'Secret Contact', email, phone, ask: 'Details ' + link,
+    })).status, 200);
+    const base = '/projects/' + fx.projectId + '/campaigns/' + fx.campaign.id;
+    fx.db.prepare('UPDATE leads SET contact_email=? WHERE project_id=? AND contact_email=?')
+      .run('saved@gated.example', fx.projectId, email);
+    const check = async (caller: typeof fx.admin, sees: boolean, manager: boolean) => {
+      const leads = await caller('get', base + '/leads');
+      assert.equal(leads.status, 200, leads.text);
+      const lead = leads.body.leads[0];
+      assert.equal(lead.stage, 'NEW');
+      assert.equal(lead.contact_email, sees ? 'saved@gated.example' : '');
+      assert.equal(lead.contact_phone, sees ? phone : '');
+      const recent = await caller('get', '/projects/' + fx.projectId + '/campaigns');
+      assert.equal(recent.status, 200, recent.text);
+      assert.equal(recent.body.recent_leads[0].ask.includes(link), sees);
+      assert.equal(recent.body.recent_leads[0].contact_email, lead.contact_email);
+      assert.equal(recent.body.recent_leads[0].contact_phone, lead.contact_phone);
+      assert.equal(leads.text.includes(link), sees);
+      const subs = await caller('get', base + '/submissions');
+      assert.equal(subs.status, manager ? 200 : 403);
+      if (manager) {
+        assert.equal(subs.text.includes(link), sees);
+        assert.equal(subs.body.submissions[0].contact_email, sees ? email : '');
+        assert.equal(subs.body.submissions[0].contact_phone, sees ? phone : '');
+      }
+    };
+    await check(fx.admin, true, true);
+    await check(fx.bda.call, true, false);
+    await check(fx.sales.call, false, false);
+    for (const user of [fx.bda, fx.sales]) {
+      assert.equal((await fx.admin('post', '/admin/view-as', { account_id: user.id })).status, 200);
+      await check(fx.admin, user === fx.bda, true);
+    }
+  } finally {
+    fx.dispose();
+  }
+});
+
 test('35. Gate cross-check: on a New campaign lead a BDA sees the contacts, Sales do not, and both get 409 "Check and qualify this company first."', async () => {
   const fx = await createFixture({ withTeam: true });
   try {

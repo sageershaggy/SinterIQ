@@ -40,7 +40,8 @@ function fixture(answer: (call: Call) => Record<string, unknown> = () => ({})) {
     createDecision: decide,
     fetchWebsite: async (url) => ({
       url,
-      content: 'We design and manufacture industrial pumps with our own engineers.',
+      content: 'We design and manufacture industrial pumps with our own engineers.' +
+        (url.includes('rotor.example') ? ' Call 2125550149 or email desk@rotor.example.' : ''),
       truncated: false,
       links: [],
     }),
@@ -220,6 +221,35 @@ test('the Jev key is saved encrypted, never returned, checked and administrator-
   }
 });
 
+test('the final Jev state screens the website, citations and list keys and values before clipping', async () => {
+  const f = fixture(allMet);
+  try {
+    await f.setup();
+    const project = await publishedProject(f);
+    await f.put('/settings/jev', { api_key: jevKey });
+    const root = '/projects/' + project.id + '/leads';
+    const lead = await f.post(root, {
+      name: 'Rotor Pumps', website: 'https://rotor.example', contact_email: 'desk@rotor.example',
+      contact_phone: '2125550149', address: '75 Rotor Way',
+    }).expect(201);
+    f.db.prepare('UPDATE leads SET list_data=? WHERE project_id=? AND id=?')
+      .run(JSON.stringify({ 'header@rotor.example': 'desk@rotor.example', Event: 'Hannover',
+        Detail: 'x'.repeat(151) + ' uniqueclip@rotor.example' }), project.id, lead.body.id);
+    f.db.prepare('INSERT INTO lead_research_citations(project_id,lead_id,field,value,evidence,source_url,created_at,created_by)' +
+      " VALUES(?,?,'industry','Pumps at 75 Rotor Way','Factory 2125550149 facts%40rotor.example','https://rotor.example',?,'Manager')")
+      .run(project.id, lead.body.id, new Date().toISOString());
+    await f.post(root + '/' + lead.body.id + '/quick-decision').expect(200);
+    const state = String(f.calls[0].state);
+    assert.match(state, /Contact email domain: rotor\.example/);
+    assert.match(state, /Event: Hannover/);
+    assert.match(state, /Factory/);
+    assert.match(state, /manufacture industrial pumps/);
+    assert.doesNotMatch(state, /@|%40|2125550149|75 Rotor Way|uniquecl/);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('a fast decision judges every rule in one Jev call and never changes the qualification', async () => {
   const f = fixture(allMet);
   try {
@@ -341,13 +371,20 @@ test('with a Jev key the import quick screen runs on Jev, not the chat model', a
     });
     const chatBefore = f.chat.length;
     const screened = await f.post('/projects/' + project.id + '/leads/import/screen', {
-      rows: [row('Rotor Pump Works', 'Pump manufacturing'), row('Kugel Bearing AG', 'Bearings'), row('Mystery Ltd')],
+      rows: [{ ...row('Rotor Pump Works', 'Pump manufacturing desk@rotor.example 2125550149'),
+        contact_email: 'desk@rotor.example', contact_phone: '2125550149',
+        list_data: { Event: 'Hannover desk%40rotor.example' } },
+        row('Kugel Bearing AG', 'Bearings'), row('Mystery Ltd')],
     });
     assert.equal(screened.status, 200, screened.text);
     const verdicts = screened.body.verdicts as Array<{ verdict: string; reason: string; rule: string }>;
     assert.deepEqual(verdicts.map((item) => item.verdict), ['PASS', 'REJECT', 'UNCLEAR']);
     assert.equal(verdicts[1].rule, 'Makes bearings');
     assert.match(verdicts[1].reason, /Jev/);
+    const state = String(f.calls.find((c) => String(c.state).includes('Rotor Pump Works'))?.state);
+    assert.match(state, /Contact email domain: rotor\.example/);
+    assert.match(state, /Hannover/);
+    assert.doesNotMatch(state, /@|%40|2125550149/);
     assert.equal(f.chat.length, chatBefore);
   } finally {
     f.dispose();

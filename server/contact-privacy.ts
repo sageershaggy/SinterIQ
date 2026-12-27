@@ -44,12 +44,15 @@ export function leadForViewer<T extends { contact_locked?: boolean }>(
 /** Keep presence flags for the UI, even when the stage hides both sets of contact details. */
 export function redactContact<
   T extends { contact_email: string; contact_phone: string } & Partial<CompanyContact>,
->(lead: T, stage: Stage) {
+>(lead: T, stage: Stage, viewer?: Parameters<typeof seesHiddenContacts>[0]) {
   const locked = !stageOpen(stage);
+  // Campaign lists may display the person's own channels while the stage still locks actions.
+  const showPerson = viewer && seesHiddenContacts(viewer);
   const visible = { ...lead };
   const flags = {} as Record<`has_${(typeof privateContactFields)[number]}`, boolean>;
   for (const field of privateContactFields) {
     flags[`has_${field}`] = Boolean(lead[field]?.trim());
+    if (showPerson && (field === 'contact_email' || field === 'contact_phone')) continue;
     if (locked && field in visible) visible[field] = '';
   }
   return { ...visible, ...flags, contact_locked: locked };

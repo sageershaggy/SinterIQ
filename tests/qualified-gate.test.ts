@@ -922,6 +922,37 @@ test('Sales CRM reads the company only within its project', async (t) => {
   }
 });
 
+test('locked exports retain individual LinkedIn profiles and screen each other link before joining', async () => {
+  const f = await createFixture();
+  try {
+    const lead = await f.seedLead('NEW');
+    const project = f.project.id;
+    const personal = ['https://www.linkedin.com/in/jane-doe', 'https://de.linkedin.com/in/max-muster/'];
+    const business = 'https://www.linkedin.com/company/private-firm';
+    const link = 'https://firm.example/?phone=212+-+555+-+0149';
+    f.db.prepare('UPDATE leads SET company_linkedin=? WHERE project_id=? AND id=?')
+      .run(business, project, lead.id);
+    const add = f.db.prepare('INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,' +
+      "email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by) VALUES(?,?,?,?,'CEO','management'," +
+      "'','',?,?,'website','',?,'Manager')");
+    for (const [i, url] of [...personal, business, link, 'https://linkedin.com/in/jane%40private.example',
+      'https://linkedin.com/in/2125550149', personal[0] + '?phone=2125550149'].entries()) {
+      add.run(project, lead.id, 'Person ' + i, 'person ' + i, url, link, new Date().toISOString());
+    }
+    const base = '/projects/' + project + '/leads/export';
+    const csv = await f.admin('get', base);
+    const contacts = await f.admin('get', base + '?mode=contacts');
+    const archive = exportAll(f.db, f.dir);
+    const zip = unzipSync(fs.readFileSync(path.join(f.dir, 'exports', archive.file_name)));
+    const files = [csv.text, contacts.text, strFromU8(zip['lead_contacts.csv'])];
+    assert.deepEqual(files.map((text) => personal.every((url) => text.includes(url))), [true, true, true]);
+    assert.ok(csv.text.includes(personal.join('; ')));
+    for (const text of files) assert.doesNotMatch(text, /private-firm|212\+|2125550149|private\.example/);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('Sales routes and exports keep locked company details out of every returned field', async () => {
   const f = await createFixture();
   try {
@@ -930,7 +961,8 @@ test('Sales routes and exports keep locked company details out of every returned
     const root = `/projects/${project}`;
     const email = 'private@locked.example';
     const phone = '2125550149';
-    const secret = `Ask ${email} or call ${phone}`;
+    const link = 'https://firm.example/?phone=212+-+555+-+0149';
+    const secret = `Ask ${email} or call ${phone} via ${link}`;
     const lead = await f.seedLead('NEW', { email, phone });
     const address = '908 Locked Lane';
     const linkedin = 'https://www.linkedin.com/company/locked-inc';
@@ -948,6 +980,10 @@ test('Sales routes and exports keep locked company details out of every returned
       VALUES(?,?,'Sam','sam','CEO','management',?,?,?,?,'website',?,?,'Manager')`)
       .run(project, lead.id, email, phone, 'https://firm.example/' + encodeURIComponent(email) + '?phone=212+555+0149',
         'https://firm.example/' + email + '?phone=212%2B555%2B0149', secret, at);
+    db.prepare("INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category," +
+      "email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by) " +
+      "VALUES(?,?,'Max','max','CEO','management','','',?,?,'website','',?,'Manager')")
+      .run(project, lead.id, link, link, at);
     db.prepare("INSERT INTO lead_intake(project_id,lead_id,how,detail,created_at) VALUES(?,?,'PHONE',?,?)")
       .run(project, lead.id, secret, at);
     db.prepare(`INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,
@@ -970,7 +1006,7 @@ test('Sales routes and exports keep locked company details out of every returned
       .run(project, at).lastInsertRowid;
     db.prepare(`INSERT INTO notifications(account_id,project_id,lead_id,kind,title,created_at)
       VALUES(?,?,?,'call',?,?)`).run(salesId, project, lead.id, secret, at);
-    const hidden = /private(?:@|%40)locked|2125550149|212(?:\+|%2b)555|legacy_json|908 locked lane|locked-inc/i;
+    const hidden = /private(?:@|%40)locked|2125550149|212(?:\+|%2b)555|212\+-\+555|legacy_json|908 locked lane|locked-inc/i;
     const failures: string[] = [];
     function check(route: string, res: request.Response, status = 200) {
       if (res.status !== status) failures.push(route + ' ' + res.status + ' ' + res.text?.slice(0, 100));

@@ -90,8 +90,16 @@ test('form separators in a phone query redact the original value only', () => {
   for (const value of [
     '212+555+0149', '212%2B555%2b0149', '%32%31%32+555%20%30%31%34%39',
     '212%252B555%252B0149', '212%20555+0149', '%2B1+212++555+0149',
+    '212+-+555+-+0149', '212+%2D%20555%20-+0149', '%2B1+(212)+-+555+-+0149',
+    '212+%E2%80%93+555+%E2%80%93+0149',
   ]) {
     assert.equal(providerScreen()(prefix + value + '&lang=en'), prefix + mask + '&lang=en');
+  }
+  assert.equal(providerScreen()('?q=sam+tag%40firm.example&ref=C++'), '?q=' + mask + '&ref=C++');
+  const message = '?message=call%20our+office+212+-+555+-+0149&lang=en';
+  assert.equal(providerScreen()(message), '?message=call%20our+office+' + mask + '&lang=en');
+  for (const prefix of ['?q=R%26D+', '?q=desk%232+', '?q=office%3F+', '?q=office?+']) {
+    assert.equal(providerScreen()(prefix + '212+-+555+-+0149&lang=en'), prefix + mask + '&lang=en');
   }
 });
 

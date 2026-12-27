@@ -238,10 +238,10 @@ export function listProjectCampaigns(db: DB, projectId: number, focus?: unknown)
   return rows.map(serializeCampaign).filter((c) => focus !== 'draft_campaigns' || c.status === 'DRAFT');
 }
 
-function listRecentCampaignLeads(db: DB, projectId: number): CampaignRecentLead[] {
+function listRecentCampaignLeads(db: DB, projectId: number, req: Request): CampaignRecentLead[] {
   const rows = db
     .prepare(
-      `SELECT l.id, l.name, l.campaign_id, c.name AS campaign_name,
+      `SELECT l.id, l.name, l.contact_email, l.contact_phone, l.campaign_id, c.name AS campaign_name,
               l.status, l.score, l.lane, l.channel, l.intake_channel, l.intake_detail, l.created_at,
               (${stageSql}) AS stage,
               (SELECT cm.body FROM lead_comments cm
@@ -256,25 +256,20 @@ function listRecentCampaignLeads(db: DB, projectId: number): CampaignRecentLead[
        ORDER BY l.id DESC
        LIMIT 50`,
     )
-    .all(projectId) as Array<Record<string, unknown>>;
-  return rows.map((row) => ({
-    id: Number(row.id),
-    name: String(row.name),
-    campaign_id: Number(row.campaign_id),
-    campaign_name: String(row.campaign_name),
-    stage: normalizeStageParam(String(row.stage ?? '')) ?? defaultStage,
-    status: String(row.status) as Lead['status'],
-    score: row.score === null || row.score === undefined ? null : Number(row.score),
-    lane: row.lane === null || row.lane === undefined ? null : String(row.lane),
-    channel: row.channel === null || row.channel === undefined ? null : String(row.channel),
-    ask: String(
-      row.submission_ask ||
-        row.first_comment ||
-        (row.intake_channel === 'campaign' ? '' : row.intake_detail) ||
-        '',
-    ),
-    created_at: String(row.created_at),
-  }));
+    .all(projectId) as Array<Omit<CampaignRecentLead, 'ask'> & {
+      submission_ask: string | null;
+      first_comment: string | null;
+      intake_channel: string;
+      intake_detail: string;
+    }>;
+  return rows.map(({ submission_ask, first_comment, intake_channel, intake_detail, ...row }) => {
+    const stage = normalizeStageParam(row.stage) ?? defaultStage;
+    const { contact_email, contact_phone } = redactContact(row, stage, req);
+    return {
+      ...row, stage, contact_email, contact_phone,
+      ask: submission_ask || first_comment || (intake_channel === 'campaign' ? '' : intake_detail) || '',
+    };
+  });
 }
 
 function checkCampaignName(db: DB, projectId: number, name: string) {
@@ -583,7 +578,7 @@ export function installCampaigns(
     const project = getProject(db, positiveId(req.params.projectId), req.user);
     res.json({
       campaigns: listProjectCampaigns(db, project.id, req.query.focus),
-      recent_leads: listRecentCampaignLeads(db, project.id),
+      recent_leads: listRecentCampaignLeads(db, project.id, req),
     });
   });
 
@@ -829,7 +824,7 @@ export function installCampaigns(
 
     const leads = rows.map(({ first_comment, submission_ask, ...row }) => {
       const stage = normalizeStageParam(row.stage ?? '') ?? defaultStage;
-      const redacted = redactContact(row, stage);
+      const redacted = redactContact(row, stage, req);
       return {
         ...redacted,
         stage,
@@ -920,7 +915,7 @@ export function installCampaigns(
 
     const submissions: CampaignSubmission[] = rows.map(({ stage: rawStage, ...row }) => {
       const stage = normalizeStageParam(rawStage ?? '') ?? defaultStage;
-      return redactContact(row, stage);
+      return redactContact(row, stage, req);
     });
     res.json({ submissions });
   });

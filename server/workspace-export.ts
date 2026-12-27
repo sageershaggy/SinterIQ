@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Zip, ZipDeflate, ZipPassThrough } from 'fflate';
-import { companyContactScreen, screenContactText } from './email-projection';
+import { companyContactScreen, exportProfile, screenContactText } from './email-projection';
 import { privateContactFields } from './contact-privacy';
 import { csvCell } from '../shared/csv';
 import type { DB } from './database';
@@ -96,6 +96,7 @@ const channels = new Set([
 function redactCell(value: unknown, column: string, screen?: ReturnType<typeof companyContactScreen>): unknown {
   if (typeof value !== 'string' || !value) return value;
   if (channels.has(column)) return '[redacted]';
+  if (column === 'profile_url') return exportProfile(value, screen);
   if (/^\s*[[{]/.test(value)) {
     try {
       const parsed = JSON.parse(value);

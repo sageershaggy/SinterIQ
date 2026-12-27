@@ -2,6 +2,7 @@ import { AiUnavailable } from './ai-dispatch';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { GenerationConfig, Generate } from './ai';
+import { providerScreen } from './email-projection';
 import type { Rubric } from '../shared/types';
 import { notScreened, type ImportLead, type ScreenOutcome } from '../shared/lead-import';
 
@@ -44,27 +45,34 @@ export interface ScreenResult {
   rule: string;
 }
 
-/**
- * The fields the screen may read. The contact's name, email and phone stay out: they are
- * personal data and say nothing about whether the company fits. The list's other columns come
- * along, already cleaned of personal details when the file was read (listData in server/import.ts).
- */
+/** Both import providers must screen copies in arbitrary columns, including the headers. */
+export function importContactScreen(lead: Partial<ImportLead>) {
+  const others = lead.extra_contacts ?? [];
+  return providerScreen({
+    names: [lead.contact_name ?? '', ...others.map((c) => c.name)],
+    phones: [lead.contact_phone ?? '', lead.company_phone ?? '', ...others.map((c) => c.phone)],
+    literals: [lead.company_linkedin ?? '', lead.address ?? ''],
+    notes: lead.notes ?? '',
+  });
+}
+
 function screenRow(lead: ImportLead, id: number) {
+  const screen = importContactScreen(lead);
   const cut = (value: string, limit: number) =>
     value.length > limit ? value.slice(0, limit) + '…' : value;
   return {
     id,
-    name: lead.name,
-    website: lead.website.slice(0, 200),
-    industry: lead.industry,
-    country: lead.country,
-    city: lead.city,
-    employee_count: lead.employee_count,
-    contact_role: lead.contact_role,
+    name: screen(lead.name),
+    website: screen(lead.website).slice(0, 200),
+    industry: screen(lead.industry),
+    country: screen(lead.country),
+    city: screen(lead.city),
+    employee_count: screen(lead.employee_count),
+    contact_role: screen(lead.contact_role),
     list_data: Object.fromEntries(
       Object.entries(lead.list_data ?? {}).map(([label, value]) => [
-        label,
-        cut(value, listValueLimit),
+        screen(label),
+        cut(screen(value), listValueLimit),
       ]),
     ),
   };

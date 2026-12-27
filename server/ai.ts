@@ -534,7 +534,7 @@ function unsupportedExclusions(answer: ReturnType<typeof qualificationSchema.par
 const phoneAfterWord = new RegExp(
   '(?<![\\p{L}\\p{N}_])((?:tel(?:e(?:f|ph)\\w*)?|phone|call|dial|mob(?:ile)?|cell|whats\\s?app|wa|fax|hotline|switchboard|reception|landline|direct line|contact|office|calling|هاتف|جوال|واتساب)(?!\\p{L})' +
     // Only what usually stands between the word and its number, so "call centres answer 1250000 calls" stays.
-    '(?:[^\\p{L}\\p{N}]|(?:us|me|now|today|on|at|or|no|nr|number|direct|office|main|line|is|our|sales|team|support|phone|mobile|tel|whatsapp|call)(?!\\p{L})){0,12}?)$',
+    '(?:[^\\p{L}\\p{N}]|(?:us|me|now|today|on|at|or|no|nr|numbers?|direct|office|main|line|is|our|sales|team|support|phone|mobile|tel|whatsapp|call)(?!\\p{L})){0,12}?)$',
   'iu',
 );
 
@@ -558,9 +558,10 @@ function scoringScreen({ emails = [], phones = [], literals = [] }: ScoringConta
     { names: [], notes: '', phones: [], literals: [...emails, ...literals].filter((v) => v.length > 5) },
     (number, before) => {
       if (/^(?:\d\d?[./-]\d\d?[./-]\d{4}|(?:19|20)\d\d\s?-\s?(?:19|20)\d\d)$/.test(number)) return false;
+      const grouped = number.replace(/[\s\p{Pd}.]+/gu, '-');
       return saved.has(number.replace(/\D/g, '').replace(/^00/, '')) ||
-        phoneAfterWord.test(before) || /\bT\s*[:.=]\s*$/i.test(before) ||
-        scrubPublicContacts(number) !== number;
+        phoneAfterWord.test(before) || /\b[TM]\s*[:.=]\s*$/i.test(before) ||
+        scrubPublicContacts(grouped) !== grouped;
     },
   );
 }

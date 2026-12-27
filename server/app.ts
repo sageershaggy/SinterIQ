@@ -190,7 +190,7 @@ import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
 import { installCrm } from './crm';
 import { screenSalesResponses } from './contact-responses';
-import { companyContactScreen, screenContactText } from './email-projection';
+import { companyContactScreen, exportProfile, screenContactText } from './email-projection';
 import { companyActivityRows } from './company-activity';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, runRecommendation, installCheckDecision } from './check-decision';
@@ -2425,7 +2425,9 @@ export function createApp(options: {
    * address still takes its place in the email column, so the lists line up and the third name is
    * always the third email. Empty strings where nothing was found.
    */
-  function contactColumns(db: DB, projectId: number, leadId: number, locked = false) {
+  function contactColumns(
+    db: DB, projectId: number, leadId: number, screen?: ReturnType<typeof companyContactScreen>,
+  ) {
     const rows = db
       .prepare(
         'SELECT name,role,email,phone,profile_url FROM lead_contacts WHERE project_id=? AND lead_id=? ORDER BY id',
@@ -2442,9 +2444,9 @@ export function createApp(options: {
     return [
       column((row) => row.name),
       column((row) => row.role),
-      locked ? '' : column((row) => row.email),
-      locked ? '' : column((row) => row.phone),
-      column((row) => row.profile_url),
+      screen ? '' : column((row) => row.email),
+      screen ? '' : column((row) => row.phone),
+      column((row) => screen ? exportProfile(row.profile_url, screen) : row.profile_url),
     ];
   }
 
@@ -2484,6 +2486,7 @@ export function createApp(options: {
         `) stage FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to
          WHERE +l.project_id=? AND l.id IN (SELECT value FROM json_each(?))`,
     );
+    let firstName = '';
     // The + makes SQLite find each company by id instead of walking the whole project.
     // A large list takes a while. Other requests get their turn between small groups of companies.
     async function* companies() {
@@ -2496,11 +2499,14 @@ export function createApp(options: {
         );
         for (const id of group) {
           const row = found.get(id);
-          if (row) yield row;
+          if (!row) continue;
+          const serialized = serializeLead(row, project);
+          const screen = serialized.contact_locked ? companyContactScreen(row) : undefined;
+          firstName ||= screen ? screen(row.name) : row.name;
+          yield { row, serialized, screen };
         }
       }
     }
-    let firstName = '';
     // Formulas are neutralized by the one rule the import dialog's download uses too.
     const cell = csvCell;
     const slug = (value: string) =>
@@ -2511,8 +2517,7 @@ export function createApp(options: {
         .slice(0, 60);
 
     if (exportMode === 'contacts') {
-      const contactRows: string[] = [
-        [
+      const headers = [
           'company_name',
           'company_website',
           'best_email',
@@ -2537,20 +2542,15 @@ export function createApp(options: {
           'service_fit',
           'outreach_status',
           'why_qualified',
-        ]
-          .map(cell)
-          .join(','),
       ];
-      for await (const row of companies()) {
-        const screen = stageOpen(row.stage ?? 'NEW') ? undefined : companyContactScreen(row);
-        firstName ||= screen ? screen(row.name) : row.name;
+      const contactRows = [headers.map(cell).join(',')];
+      for await (const { row, serialized, screen } of companies()) {
         const run = row.latest_run_id
           ? (db
               .prepare('SELECT result_json FROM qualification_runs WHERE id=? AND project_id=?')
               .get(row.latest_run_id, project.id) as { result_json: string } | undefined)
           : undefined;
         const result = run ? JSON.parse(run.result_json) : undefined;
-        const serialized = serializeLead(row, project);
         const serviceFitText = (serialized.service_fit || [])
           .map((item) => item.category + ' (' + item.fit.toLowerCase() + ')')
           .join('; ');
@@ -2664,13 +2664,12 @@ export function createApp(options: {
             serialized.outreach_status || 'NOT_CONTACTED',
             result?.outreach?.why_qualified || result?.summary || '',
           ];
-          // A person's own LinkedIn page was always exported and is not a hidden contact field.
-          // Keep a plain profile link; screen anything else in that column like the rest.
-          const profile = String(person.profile_url || '').trim();
-          const keepProfile = /^https?:\/\/(?:[\w-]+\.)*linkedin\.com\/in\/[\w%.-]+\/?$/i.test(profile)
-            && profile.toLowerCase() !== String(row.company_linkedin || '').trim().toLowerCase();
-          contactRows.push(values.map((value) =>
-            cell(locked && !(keepProfile && value === person.profile_url) ? screenContactText(value, screen) : value)).join(','));
+          contactRows.push(values.map((value, i) => {
+            if (!locked) return cell(value);
+            return cell(headers[i] === 'linkedin_url'
+              ? exportProfile(person.profile_url, screen)
+              : screenContactText(value, screen));
+          }).join(','));
         }
       }
       if (res.destroyed) return;
@@ -2687,8 +2686,7 @@ export function createApp(options: {
     }
 
     const labels = getProfile(db).stage_labels;
-    const csvRows: string[] = [
-      [
+    const headers = [
         'name',
         'website',
         // Where IMT itself would write: their website before a bought list, never one that bounced.
@@ -2735,13 +2733,9 @@ export function createApp(options: {
         'research_summary',
         ...companyContactFields,
         'potential_partner',
-      ]
-        .map(cell)
-        .join(','),
     ];
-    for await (const row of companies()) {
-        const screen = stageOpen(row.stage ?? 'NEW') ? undefined : companyContactScreen(row);
-        firstName ||= screen ? screen(row.name) : row.name;
+    const csvRows = [headers.map(cell).join(',')];
+    for await (const { row, serialized, screen } of companies()) {
         const run = row.latest_run_id
           ? (db
               .prepare(
@@ -2759,7 +2753,6 @@ export function createApp(options: {
               { notes: string; created_by: string; created_at: string } | undefined)
           : undefined;
         const result = run ? JSON.parse(run.result_json) : undefined;
-        const serialized = serializeLead(row, project);
         const calls = {
           total: (
             db.prepare('SELECT COUNT(*) n FROM call_logs WHERE project_id=? AND lead_id=?').get(project.id, row.id) as {
@@ -2810,13 +2803,15 @@ export function createApp(options: {
           review?.notes || '',
           review?.created_by || '',
           review?.created_at || '',
-          ...contactColumns(db, project.id, row.id, Boolean(serialized.contact_locked)),
+          ...contactColumns(db, project.id, row.id, screen),
           // What the research pass itself concluded, as the lead page shows it.
           result?.summary || '',
           ...companyContactFields.map((field) => serialized[field]),
           serialized.potential_partner,
         ];
-        csvRows.push(values.map((value) => cell(serialized.contact_locked ? screenContactText(value, screen) : value)).join(','));
+        // Profiles were screened separately before joining the aligned contact columns.
+        csvRows.push(values.map((value, i) => cell(serialized.contact_locked && headers[i] !== 'researched_contact_profiles'
+          ? screenContactText(value, screen) : value)).join(','));
     }
     if (res.destroyed) return;
     const csv = csvRows.join('\r\n');
@@ -3416,8 +3411,7 @@ export function createApp(options: {
         searched: leadResearch.searchedSummary(research),
         researchRanOut: researched.ranOut,
         linksNotRead: unread,
-        // The postal address stays readable: the company's city and country are judged on it.
-        contacts: contactRedactListForLead(db, project.id, { ...lead, address: '' }),
+        contacts: contactRedactListForLead(db, project.id, lead),
       });
       for (const link of unread.slice(0, 3))
         qualified.gaps.push(

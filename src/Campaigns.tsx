@@ -459,6 +459,7 @@ export default function Campaigns({
                   >
                     <div className="campaigns-recent-main">
                       <strong>{lead.name}</strong>
+                      <CampaignContact email={lead.contact_email} phone={lead.contact_phone} />
                       <span className="campaigns-recent-ask">
                         {lead.campaign_name}
                         {lead.ask ? ` · “${lead.ask}”` : ''}
@@ -652,6 +653,7 @@ function CampaignSubmissionsModal({
                     </ActionWithTip>
                   )}
                 </div>
+                {!sub.erased_at && <CampaignContact email={sub.contact_email} phone={sub.contact_phone} />}
                 {!sub.erased_at && sub.ask && (
                   <p className="campaign-submission-ask">“{sub.ask}”</p>
                 )}
@@ -665,6 +667,11 @@ function CampaignSubmissionsModal({
       </div>
     </Modal>
   );
+}
+
+function CampaignContact({ email, phone }: { email: string; phone: string }) {
+  if (!email && !phone) return null;
+  return <span className="campaigns-cell-sub">{[email, phone].filter(Boolean).join(' · ')}</span>;
 }
 
 function CampaignDetail({

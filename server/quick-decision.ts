@@ -22,7 +22,8 @@ import {
 } from '../shared/quick-decision';
 import { notScreened, type ImportLead } from '../shared/lead-import';
 import type { Evidence, Lead, Project, Rubric, TrainingSnapshot, User } from '../shared/types';
-import type { ScreenResult } from './import-screen';
+import { importContactScreen, type ScreenResult } from './import-screen';
+import { providerPrivacy, providerScreen } from './email-projection';
 
 /** Jev reads up to 32K tokens; the website text is the bulk and is kept well inside that. */
 const websiteLimit = 12_000;
@@ -111,12 +112,14 @@ export function companyState(parts: {
   lead: Pick<
     Lead,
     'name' | 'website' | 'industry' | 'city' | 'country' | 'employee_count' | 'contact_role' | 'notes'
-  > & { contact_email?: string };
+  > & Partial<ImportLead>;
   listData: Record<string, string>;
   facts: Array<{ field: string; value: string; evidence: string }>;
   website: { url: string; text: string } | null;
-}) {
+}, screen = importContactScreen(parts.lead)) {
   const { lead } = parts;
+  // Screen before clipping so a boundary cannot leave part of an address behind.
+  const excerpt = (text: string, limit: number) => cut(screen(text), limit);
   const lines: string[] = ['Company: ' + lead.name];
   const add = (label: string, value: string | undefined) => {
     if (value && value.trim()) lines.push(label + ': ' + value.trim());
@@ -132,22 +135,22 @@ export function companyState(parts: {
   if (list.length)
     lines.push(
       'From the team’s own lead list: ' +
-        list.map(([label, value]) => label + ': ' + cut(value, 160)).join('; '),
+        list.map(([label, value]) => label + ': ' + excerpt(value, 160)).join('; '),
     );
   if (parts.facts.length)
     lines.push(
       'Proved on the company’s own website: ' +
         parts.facts
           .slice(0, 12)
-          .map((fact) => fact.field + ' = ' + fact.value + ' (“' + cut(fact.evidence, 200) + '”)')
+          .map((fact) => fact.field + ' = ' + fact.value + ' (“' + excerpt(fact.evidence, 200) + '”)')
           .join('; '),
     );
   if (parts.website)
     lines.push(
-      'Text from the company’s website (' + parts.website.url + '):\n' + cut(parts.website.text, websiteLimit),
+      'Text from the company’s website (' + parts.website.url + '):\n' + excerpt(parts.website.text, websiteLimit),
     );
   else lines.push('No text from the company’s website is available.');
-  return lines.join('\n');
+  return screen(lines.join('\n'));
 }
 
 /** The published training a quick decision judges against, or why there is none. */
@@ -292,7 +295,10 @@ export function installQuickDecisions(
       )
       .all(project.id, lead.id) as Array<{ field: string; value: string; evidence: string }>;
     const website = await websiteText(project, lead, true);
-    const state = companyState({ lead, listData: storedListData(lead.list_data), facts, website });
+    const state = companyState(
+      { lead, listData: storedListData(lead.list_data), facts, website },
+      providerScreen(providerPrivacy(db, lead)),
+    );
     const result = await decide({
       dispatch,
       apiKey: key,
