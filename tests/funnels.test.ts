@@ -1166,7 +1166,8 @@ test('SMTP verifies primary and copy acceptance, pins the host and passes unsubs
   assert.equal(closed, 3);
   assert.equal(transportOptions.host, '8.8.8.8');
   assert.deepEqual(transportOptions.tls, { servername: '8.8.8.8', rejectUnauthorized: true });
-  assert.equal(payload.bcc, message.bcc);
+  assert.deepEqual(payload.to, { name: '', address: message.to });
+  assert.deepEqual(payload.bcc, { name: '', address: message.bcc });
   assert.equal(
     (payload.headers as Record<string, string>)['List-Unsubscribe-Post'],
     'List-Unsubscribe=One-Click',

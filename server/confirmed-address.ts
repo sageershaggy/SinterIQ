@@ -72,6 +72,7 @@ function installQueue(db: DB) {
     db.exec('DROP TRIGGER confirmed_lead_website_emails_update');
   watch('lead_website_emails', 'project_id,lead_id,email,source_url,not_seen_at', company);
   watch('address_confirmations', 'project_id,lead_id,email', company);
+  watch('lead_contacts', 'project_id,lead_id,email', company);
   watch('website_moves', 'project_id,lead_id,previous,website,kept', company);
   watch('email_suppressions', 'recipient', (row) => recipient(row + '.recipient'));
   watch('email_bounces', 'recipient', (row) => recipient(row + '.recipient'));
@@ -91,6 +92,10 @@ function installQueue(db: DB) {
     CREATE TRIGGER IF NOT EXISTS confirmed_site_change AFTER UPDATE OF website ON leads
       WHEN OLD.website IS NOT NEW.website
       BEGIN ${invalidate('SELECT NEW.project_id project_id,NEW.id lead_id')} END;
+    CREATE TRIGGER IF NOT EXISTS confirmed_saved_change AFTER UPDATE OF contact_email,company_email,contacts_erased_at ON leads
+      WHEN OLD.contact_email IS NOT NEW.contact_email OR OLD.company_email IS NOT NEW.company_email
+        OR OLD.contacts_erased_at IS NOT NEW.contacts_erased_at
+      BEGIN ${invalidate('SELECT NEW.project_id project_id,NEW.id lead_id')} END;
   `);
 
   // Only companies with a possible proof need a first check. Commit the marker
@@ -103,8 +108,28 @@ function installQueue(db: DB) {
           UNION ALL SELECT project_id,lead_id FROM address_confirmations
         ) a CROSS JOIN leads l WHERE l.project_id=a.project_id AND l.id=a.lead_id;
       INSERT INTO meta(key,value) VALUES ('confirmed_addresses_v2','queued');
+      INSERT OR REPLACE INTO meta(key,value) VALUES ('confirmed_saved_candidates_v1','done');
     `);
   }
+}
+
+// Older fills counted a confirmation as a saved contact. Recheck those companies
+// in idle batches, resuming by rowid without scanning the table during startup.
+function recheckConfirmations(db: DB) {
+  const key = 'confirmed_saved_candidates_v1';
+  const cursor = db.prepare('SELECT value FROM meta WHERE key=?').pluck().get(key);
+  if (cursor === 'done') return false;
+  const rows = db.prepare(`SELECT rowid,project_id,lead_id FROM address_confirmations
+    WHERE rowid>? ORDER BY rowid LIMIT 128`).all(Number(cursor ?? 0)) as {
+    rowid: number; project_id: number; lead_id: number;
+  }[];
+  const queue = db.prepare(`INSERT OR IGNORE INTO confirmed_address_queue(project_id,lead_id)
+    SELECT project_id,id FROM leads WHERE project_id=? AND id=?`);
+  for (const row of rows) queue.run(row.project_id, row.lead_id);
+  const more = rows.length === 128;
+  db.prepare('INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)')
+    .run(key, more ? String(rows[rows.length - 1].rowid) : 'done');
+  return more;
 }
 
 type Company = Pick<Lead, 'project_id' | 'id' | 'website' | 'country'>;
@@ -128,9 +153,6 @@ export function addressBatch(db: DB) {
   const pending = db.prepare(`SELECT l.project_id,l.id,l.website,l.country
     FROM confirmed_address_queue q CROSS JOIN leads l
     WHERE l.id=q.lead_id AND l.project_id=q.project_id ORDER BY q.rowid LIMIT 128`);
-  const manual = db
-    .prepare('SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=?')
-    .pluck();
   const saved = db
     .prepare(
       `SELECT lower(trim(email)) FROM lead_contacts WHERE project_id=@project_id AND lead_id=@id
@@ -142,18 +164,15 @@ export function addressBatch(db: DB) {
   const add = db.prepare(
     'INSERT OR IGNORE INTO confirmed_address_leads(project_id,lead_id) VALUES (?,?)',
   );
+  const remove = db.prepare('DELETE FROM confirmed_address_leads WHERE project_id=? AND lead_id=?');
   const done = db.prepare('DELETE FROM confirmed_address_queue WHERE project_id=? AND lead_id=?');
 
   function usable(lead: Company) {
     const site = currentWebsiteEmails(reader, lead);
     const proof = addressProof(reader, lead, site);
-    const candidates = manual.all(lead.project_id, lead.id) as string[];
-    // A site may show its web agency's address. Like the composer, use such an address only
-    // when it is also saved for this company.
-    const own = new Set(mailableWebsiteEmails(reader, lead, site));
-    const kept = new Set(own.size < site.length ? (saved.all(lead) as string[]) : []);
-    for (const row of site)
-      if (own.has(row) || kept.has(row.email.trim().toLowerCase())) candidates.push(row.email);
+    // As in the composer, confirmation proves an address but does not add a recipient.
+    const candidates = saved.all(lead) as string[];
+    for (const row of mailableWebsiteEmails(reader, lead, site)) candidates.push(row.email);
     return candidates.some((raw) => {
       const email = raw.trim().toLowerCase();
       // The reverse lookup in the triggers uses SQLite lower(trim(email)).
@@ -175,6 +194,7 @@ export function addressBatch(db: DB) {
     const rows = pending.all() as Company[];
     for (const lead of rows) {
       if (usable(lead)) add.run(lead.project_id, lead.id);
+      else remove.run(lead.project_id, lead.id);
       done.run(lead.project_id, lead.id);
       if (performance.now() >= until) break;
     }
@@ -185,6 +205,8 @@ export function addressBatch(db: DB) {
 export function installConfirmedAddresses(db: DB) {
   db.transaction(installQueue).immediate(db);
   const queued = db.prepare('SELECT 1 FROM confirmed_address_queue LIMIT 1');
+  const refill = db.transaction(recheckConfirmations);
+  let recheck = true;
   let batch: ReturnType<typeof addressBatch> | undefined;
   // On the app's own connection, a few milliseconds at a time. A second writer would make
   // unrelated transactions that read before they write fail, and lose their finished work.
@@ -192,12 +214,13 @@ export function installConfirmedAddresses(db: DB) {
     if (!db.open) return;
     let wait = 250;
     try {
-      if (queued.get()) {
+      if (queued.get() || recheck) {
         batch ??= addressBatch(db);
         // Come back later rather than hold the app while something else is writing.
         const timeout = db.pragma('busy_timeout', { simple: true });
         db.pragma('busy_timeout = 0');
         try {
+          if (recheck && !queued.get()) recheck = refill.immediate(db);
           batch.immediate();
         } finally {
           db.pragma(`busy_timeout = ${timeout}`);

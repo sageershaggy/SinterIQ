@@ -186,6 +186,18 @@ test('it waits for Company DNA and for the AI, without spending a call', async (
   assert.match(f.job(never).reason, /three days/);
 });
 
+test('a country change during first email generation cancels the answer', async (t) => {
+  const f = await fixture(t);
+  const id = f.company();
+  f.state.answers = [good];
+  f.state.during = () =>
+    f.db.prepare("UPDATE leads SET country='France' WHERE project_id=? AND id=?").run(f.p, id);
+  await f.tick();
+  assert.equal(f.state.inputs.length, 1);
+  assert.equal(f.draft(id), undefined);
+  assert.equal(f.job(id).state, 'NONE');
+});
+
 test('an email someone began meanwhile, or a company that is no longer Qualified, is left alone', async (t) => {
   const f = await fixture(t);
   const own = f.company();

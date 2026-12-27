@@ -110,11 +110,13 @@ export function installCompanyChecks(db: DB) {
         WHERE ${company} AND state IN ('WAITING','READY');
     END;
 
-    CREATE TRIGGER IF NOT EXISTS company_address_missing AFTER UPDATE OF not_seen_at ON lead_website_emails
+    DROP TRIGGER IF EXISTS company_address_missing;
+    CREATE TRIGGER IF NOT EXISTS company_last_address_missing AFTER UPDATE OF not_seen_at ON lead_website_emails
     WHEN NEW.not_seen_at IS NOT NULL AND OLD.not_seen_at IS NULL
     BEGIN
       UPDATE company_checks SET voided_at=${stamp},void_reason='The website no longer shows an address.'
         WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND voided_at IS NULL
+        AND json_array_length(recipients_json)=1
         AND EXISTS (SELECT 1 FROM json_each(recipients_json) WHERE value=NEW.email)
         AND NOT EXISTS (SELECT 1 FROM address_confirmations WHERE project_id=NEW.project_id
           AND lead_id=NEW.lead_id AND email=NEW.email);

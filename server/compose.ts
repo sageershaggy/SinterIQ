@@ -8,6 +8,7 @@ import { AiUnavailable } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { providerPrivacy, providerKit, providerScreen, screenDraftInput } from './email-projection';
 import { clearMatchingDraft, draftAtSend, endGeneration, recipientDetails, recordGeneration, needsPreview } from './draft-review';
+import { identityVersion } from './company-check';
 import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
@@ -1638,6 +1639,8 @@ export function installCompose(
         ({ contacts, defaultTo } = { contacts: [], defaultTo: '' });
         const fresh = getLead(db, project, leadId) as Lead & { archived_at?: string | null };
         assertStageOpen(db, project.id, fresh.id);
+        if (identityVersion(fresh) !== identityVersion(leadRow))
+          throw new HttpError(409, 'Company details changed. Generate the draft again.');
         if (fresh.archived_at) throw new HttpError(409, 'Lead is archived.');
         ({ contacts, defaultTo, toWarning, defaultContact } = recipients(fresh));
       };
@@ -1778,15 +1781,6 @@ export function installCompose(
         if (!enforced.subject)
           throw new HttpError(502, 'The subject was empty after voice checks.');
         const subject = enforced.subject.slice(0, 200);
-        recordGeneration(
-          db,
-          project.id,
-          leadRow.id,
-          req.user.id,
-          'batch',
-          enforced,
-          enforced.flags,
-        );
         const nextDoc: EmailDraftDocument = {
           ...attribution,
           to: defaultTo,
@@ -1799,6 +1793,7 @@ export function installCompose(
         if (savedDraft(db, project.id, leadRow.id, req.user.id).revision !== existing.revision)
           throw new HttpError(409, 'This draft changed during generation. Reload it before editing.');
         const nextRevision = existing.revision + 1;
+        recordGeneration(db, project.id, leadRow.id, req.user.id, 'batch', nextDoc, enforced.flags);
         db.prepare(
           `INSERT INTO email_drafts (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json,machine_written)
            VALUES (?,?,?,?,?,?,1,NULL,?,1)

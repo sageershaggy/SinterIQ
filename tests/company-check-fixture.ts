@@ -30,7 +30,7 @@ export function checkedCompany(db: DB, p: number, id: number, email?: string) {
   const address = email ?? lead.contact_email;
   const insert =
     db.prepare(`INSERT OR IGNORE INTO address_confirmations(project_id,lead_id,email,confirmed_at,confirmed_by,note)
-    VALUES (?,?,?, ?,1,'Confirmed by phone')`);
+    VALUES (?,?,?,max(?,strftime('%Y-%m-%dT%H:%M:%fZ','now')),1,'Confirmed by phone')`);
   insert.run(
     p,
     id,

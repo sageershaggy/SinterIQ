@@ -366,6 +366,17 @@ test('5. Manager assigns on upload (one BDA, unassigned, or share evenly) and mo
       ],
     });
     assert.equal(evenRes.status, 200, evenRes.text);
+    assert.deepEqual(evenRes.body.assigned_by_person, []);
+    for (const id of evenRes.body.created_ids as number[]) {
+      assert.equal(currentStage(f.db, f.projectId, id), 'NEW');
+      assert.equal(f.db.prepare('SELECT assigned_to FROM leads WHERE project_id=? AND id=?')
+        .pluck().get(f.projectId, id), null);
+    }
+    // A Manager can still hand these companies to the team for repair.
+    const manual = await f.admin.call('post', `/projects/${f.projectId}/leads/assign`, {
+      ids: evenRes.body.created_ids, mode: 'even',
+    });
+    assert.equal(manual.status, 200, manual.text);
     const owners = (evenRes.body.created_ids as number[]).map((id) => {
       assert.equal(currentStage(f.db, f.projectId, id), 'ASSIGNED');
       return (

@@ -17,6 +17,7 @@ import { emailRecipient } from '../server/email-recipient';
 import { outreachAddresses } from '../server/outreach-address';
 import {
   currentWebsiteEmails,
+  saveCrawledWebsiteEmails,
   saveStoredWebsiteEmails,
   saveWebsiteEmails,
   websiteEmails,
@@ -87,6 +88,22 @@ const protect = (email: string) => {
   return Buffer.from([mask, ...[...email].map((c) => c.charCodeAt(0) ^ mask)]).toString('hex');
 };
 
+test('hidden page code cannot supply an address, including fake links and invalid JSON-LD', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  const hidden = 'secret@' + host;
+  f.save(id, `<script>window.settings={"email":"${hidden}"}</script>
+    <script type="application/ld+json">{"email":"bad@${host}",}</script>
+    <script type="application/json">{"email":"private@${host}"}</script>
+    <script>let html='<span data-cfemail="${protect('code@' + host)}"></span>';</script>
+    <div data-template='<a href="mailto:fake@${host}">'>Contact</div>
+    <template><template></template><a href="mailto:inside@${host}">email</a>
+      <script type="application/ld+json">{"email":"template@${host}"}</script></template>
+    <!-- comment@${host} --><p hidden>hidden@${host}</p><span style="display:none">css@${host}</span>
+    <script type="application/ld+json">{"@graph":[{"email":"real@${host}"}]}</script>`);
+  assert.deepEqual(f.list(id), ['real@' + host]);
+});
+
 test('every published address is saved once, whatever way the page writes it, and nothing else changes', async (t) => {
   const f = await fixture(t);
   const id = f.add();
@@ -141,6 +158,22 @@ test('the pages IMT already keeps are read as well', async (t) => {
     .run(id, `https://www.${host}/services`, gzipSync(`<a href="mailto:info@${host}">x</a>`), at);
   assert.equal(saveStoredWebsiteEmails(f.db, 1, id), 1);
   assert.equal(websiteEmails(f.db, f.lead(id))[0].source_url, `https://${host}/services`);
+});
+
+test('a cached reading uses the saved HTML before template text was flattened', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  const url = `https://${host}/contact`;
+  const content = `Contact secret@${host}`;
+  const html = `<template>${content}</template><a href="mailto:desk@${host}">Contact</a>`;
+  f.db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,page_kind,html_gz,text,content_hash,fetched_at)
+    VALUES(1,?,'website',?,'contact',?,?,'hash',?)`).run(id, url, gzipSync(html), content, at);
+  saveCrawledWebsiteEmails(f.db, 1, id, [{
+    category: 'contact', storedUrls: [url], page: { url, content, truncated: false },
+  }]);
+  assert.deepEqual(f.list(id), ['desk@' + host]);
+  assert.equal(f.db.prepare('SELECT last_seen_at FROM lead_website_emails WHERE project_id=1 AND lead_id=?')
+    .pluck().get(id), at);
 });
 
 test('a website address is written to only when nothing saved can be, general mailboxes first', async (t) => {

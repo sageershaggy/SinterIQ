@@ -743,6 +743,28 @@ test('4. baseline run stores snapshots with zero change notes and zero AI calls;
   assert.equal(h.aiCalls.length, 0);
 });
 
+test('scheduled refresh records and withdraws a mailto link even without a text change', async (t) => {
+  const h = createHarness(t);
+  const url = 'https://steady-workshop.de';
+  const id = h.insertQualifiedLead({ name: 'Steady workshop', website: url, score: 90 });
+  const content = 'We manufacture modular laboratory centrifuges for pharmaceutical research teams.';
+  const email = 'team@steady-workshop.de';
+  const contact = url + '/contact';
+  h.pagesByUrl.set(url, { url, content, links: [contact], truncated: false });
+  const refresh = (html: string, ms: number) => {
+    // Snapshot deduplication may skip the contact page with identical plain text.
+    h.pagesByUrl.set(contact, { url: contact, content, html, truncated: false });
+    return h.dnaRefresh.refreshOne(getProject(h.db, h.projectA), id, DNA_REFRESH_ACTOR, 'SCHEDULE', ms);
+  };
+  const proof = h.db.prepare(`SELECT email FROM lead_website_emails
+    WHERE project_id=? AND lead_id=? AND not_seen_at IS NULL`).pluck();
+  assert.equal((await refresh(content + '<a href="mailto:' + email + '">Contact</a>', DUBAI_23_00)).status, 'BASELINE');
+  assert.equal(proof.get(h.projectA, id), email);
+  assert.equal((await refresh(content, DUBAI_23_00 + DAY_MS)).status, 'NO_CHANGE');
+  assert.equal(proof.get(h.projectA, id), undefined);
+  assert.equal(h.aiCalls.length, 0);
+});
+
 test('5. no change updates fetched_at and spends zero AI calls and zero tokens', async (t) => {
   const h = createHarness(t);
   const leadId = h.insertQualifiedLead({ name: 'SteadyCo', score: 90 });

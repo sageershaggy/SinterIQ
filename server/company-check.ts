@@ -9,10 +9,43 @@ import { provesCompanyLocation } from './country-proof.mjs';
 import { HttpError } from './validation';
 
 type Company = { project_id: number; id: number };
+
+// The trigger also records edits by writers that leave revision and updated_at alone.
+export function identityVersion(lead: { name: string; website: string; country: string; identity_changed_at?: string | null }) {
+  return JSON.stringify([lead.name, lead.website, lead.country, lead.identity_changed_at]);
+}
+
 const latestDna = `(SELECT r.id FROM dna_runs r WHERE r.project_id=l.project_id
   AND r.lead_id=l.id ORDER BY r.id DESC LIMIT 1)`;
 const latest = `SELECT c.id FROM company_checks c WHERE c.project_id=l.project_id
   AND c.lead_id=l.id ORDER BY c.id DESC LIMIT 1`;
+
+// After erasure an old form, confirmation or website row cannot supply an unsaved address.
+export const savedAfterErasure = (email: string) => `(l.contacts_erased_at IS NULL
+  OR ${email} IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))
+  OR EXISTS (SELECT 1 FROM lead_contacts k WHERE k.project_id=l.project_id AND k.lead_id=l.id
+    AND lower(trim(k.email))=${email}))`;
+
+export function assertConfirmable(db: DB, p: number, id: number, email: string) {
+  if (!db.prepare(`SELECT 1 FROM leads l WHERE l.project_id=@p AND l.id=@id
+    AND ${savedAfterErasure('@email')}`).get({ p, id, email }))
+    throw new HttpError(409, 'Use a current saved company address after erasing contacts.');
+}
+
+function provenSql(email: string, at: string) {
+  return `${savedAfterErasure(email)} AND (
+    EXISTS (SELECT 1 FROM address_confirmations a
+      WHERE a.project_id=l.project_id AND a.lead_id=l.id AND a.email=${email}
+      AND julianday(a.confirmed_at) IS NOT NULL
+      AND CASE WHEN l.identity_changed_at IS NOT NULL THEN julianday(a.confirmed_at)>=julianday(l.identity_changed_at)
+        ELSE NOT EXISTS (SELECT 1 FROM lead_field_history h WHERE h.project_id=l.project_id AND h.lead_id=l.id
+          AND h.field IN ('name','website','country') AND julianday(h.changed_at)>julianday(a.confirmed_at)
+          AND (h.field<>'name' OR ${normalizedName('h.previous_value')}<>${normalizedName('h.new_value')})) END)
+    OR EXISTS (SELECT 1 FROM lead_website_emails w
+      WHERE w.project_id=l.project_id AND w.lead_id=l.id AND w.email=${email} AND w.not_seen_at IS NULL
+      AND julianday(w.last_seen_at) BETWEEN julianday(${at})-30 AND julianday(${at},'+1 second')
+      AND l.website_key<>'' AND imt_website_key(w.source_url)=l.website_key))`;
+}
 
 // This one predicate supplies both the first reason shown on detail and the list facet.
 // Never search back past a failed, inconclusive, expired or revoked reading.
@@ -26,9 +59,15 @@ const reasonSql = `CASE
   WHEN c.dna_run_id IS NOT ${latestDna} THEN 'Review the latest DNA.'
   WHEN julianday(c.checked_at) IS NULL OR julianday(c.checked_at) NOT BETWEEN julianday('now')-30 AND julianday('now','+1 second')
     THEN 'Check the company again after 30 days.'
+  WHEN NOT EXISTS (SELECT 1 FROM json_each(c.recipients_json) r WHERE ${provenSql('r.value', "'now'")})
+    THEN 'Confirm this address in a new company check.'
   ELSE '' END`;
 export const companyCheckedSql = `EXISTS (SELECT 1 FROM company_checks c WHERE c.id=(${latest})
   AND c.project_id=l.project_id AND c.lead_id=l.id AND (${reasonSql})='')`;
+
+// The candidate set can include older checks. Only the latest row authorizes a match.
+export const checkedCandidates = (project: '?' | '@id') =>
+  `l.id IN (SELECT lead_id FROM company_checks WHERE project_id=${project} AND result='checked' AND voided_at IS NULL)`;
 
 const item = z
   .object({
@@ -136,33 +175,8 @@ export function provenAddress(
   email: string,
   stamp = now(),
 ) {
-  const args = [lead.project_id, lead.id, email];
-  // For older companies, use existing field history until the identity trigger has fired.
-  if (
-    db
-      .prepare(
-        `SELECT 1 FROM address_confirmations a JOIN leads l ON l.project_id=a.project_id AND l.id=a.lead_id
-    WHERE a.project_id=? AND a.lead_id=? AND a.email=? AND unixepoch(a.confirmed_at) IS NOT NULL
-      AND CASE WHEN l.identity_changed_at IS NOT NULL THEN unixepoch(a.confirmed_at)>=unixepoch(l.identity_changed_at)
-        ELSE NOT EXISTS (SELECT 1 FROM lead_field_history h WHERE h.project_id=l.project_id AND h.lead_id=l.id
-          AND h.field IN ('name','website','country') AND unixepoch(h.changed_at)>unixepoch(a.confirmed_at)
-          AND (h.field<>'name' OR ${normalizedName('h.previous_value')}<>${normalizedName('h.new_value')})) END`,
-      )
-      .get(...args)
-  )
-    return true;
-  const row = db
-    .prepare(
-      `SELECT source_url,last_seen_at FROM lead_website_emails
-    WHERE project_id=? AND lead_id=? AND email=? AND not_seen_at IS NULL`,
-    )
-    .get(...args) as { source_url: string; last_seen_at: string | null } | undefined;
-  return (
-    !!row?.last_seen_at &&
-    fresh(row.last_seen_at, stamp) &&
-    !!websiteKey(lead.website) &&
-    websiteKey(row.source_url) === websiteKey(lead.website)
-  );
+  return !!db.prepare(`SELECT 1 FROM leads l WHERE l.project_id=@p AND l.id=@id
+    AND ${provenSql('@email', '@stamp')}`).get({ p: lead.project_id, id: lead.id, email, stamp });
 }
 
 function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, stamp: string) {
@@ -307,22 +321,12 @@ export function checkByPerson(
       )
         throw new HttpError(409, 'The company changed. Refresh and check again.');
       const confirm = db.prepare(`INSERT OR REPLACE INTO address_confirmations
-      (project_id,lead_id,email,confirmed_at,confirmed_by,note) VALUES(?,?,?,?,?,?)`);
+      (project_id,lead_id,email,confirmed_at,confirmed_by,note)
+      VALUES(?,?,?,max(?,strftime('%Y-%m-%dT%H:%M:%fZ','now')),?,?)`);
       for (const value of input.recipients) {
         const email = assertAddress(value, 'Recipient').toLowerCase();
         if (provenAddress(db, lead, email)) continue;
-        // An old open form must not recreate an erased person's missing address.
-        if (
-          lead.contacts_erased_at &&
-          !db
-            .prepare(
-              `SELECT 1 FROM leads WHERE project_id=? AND id=?
-          AND ? IN (lower(trim(contact_email)),lower(trim(company_email)))
-          UNION ALL SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? AND lower(trim(email))=?`,
-            )
-            .get(p, id, email, p, id, email)
-        )
-          throw new HttpError(409, 'Use a current saved company address after erasing contacts.');
+        assertConfirmable(db, p, id, email);
         confirm.run(p, id, email, now(), user.id, input.note);
       }
       const state = recordCompanyCheck(db, {

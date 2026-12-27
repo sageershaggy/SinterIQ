@@ -2041,8 +2041,7 @@ test('a sequence starts with the best saved address, and one already running kee
       'dana@two.example': 'Hello Dana',
     });
 
-    // A company with nothing but an address on its website is written to there, also after an
-    // unrelated person was erased.
+    // Enroll on website proof alone. Keep the general address on file through partial erasure.
     const published = await f.lead('', true, 'Three Pumps');
     f.db.prepare("UPDATE leads SET website='https://three.example/',website_key='three.example',contact_email='',contact_name='' WHERE id=?").run(published.id);
     f.db
@@ -2057,7 +2056,7 @@ test('a sequence starts with the best saved address, and one already running kee
         {field:'country',url,quote:'Our head office is in Germany.'}]});
     const website = await enroll(published.id);
     assert.equal(website.status, 201, website.text);
-    f.db.prepare("UPDATE leads SET contacts_erased_at='2099-01-01T00:00:00.000Z' WHERE id=?").run(published.id);
+    f.db.prepare("UPDATE leads SET company_email='info@three.example',contacts_erased_at='2099-01-01T00:00:00.000Z' WHERE id=?").run(published.id);
     for (let i = 3; i < 6; i++) await f.worker.tick(start + i * 90_000);
     assert.equal(
       f.messages.find((m) => m.to === 'info@three.example')?.text.split(',')[0],
@@ -2464,6 +2463,13 @@ test('review: a contact erased while a draft is prepared is not written or shown
     const written = await batch(writing);
     assert.deepEqual([written.status, written.to, written.contacts], ['generated', '', []]);
     assert.doesNotMatch(drafts(), /alice@/);
+    const changed = await f.lead('alex@five.example');
+    f.state.whileDrafting = once(async () =>
+      f.db.prepare("UPDATE leads SET country='Italy' WHERE project_id=? AND id=?").run(f.project.id, changed.id),
+    );
+    assert.equal((await batch(changed)).status, 'failed');
+    assert.equal(f.db.prepare('SELECT 1 FROM email_drafts WHERE project_id=? AND lead_id=?')
+      .get(f.project.id, changed.id), undefined);
   } finally {
     f.dispose();
   }

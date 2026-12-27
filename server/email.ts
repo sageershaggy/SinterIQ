@@ -294,7 +294,8 @@ function headerSafe(value: string, label: string) {
   if (clean !== value.trim()) throw new HttpError(400, label + ' cannot contain line breaks.');
   return clean;
 }
-const emailShape = /^[^\s@<>,;]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
+// Accept a single bare dot-atom mailbox. Address-list syntax can change the SMTP envelope.
+const emailShape = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 export function assertAddress(value: string, label: string) {
   const clean = headerSafe(value, label);
   // An empty saved address is a missing one: say what to do instead of calling it invalid.
@@ -435,8 +436,8 @@ export type Send = (
 export function mailOptions(config: SmtpConfig, message: Parameters<Send>[1]): SendMailOptions {
   return {
     from: { name: config.from_name || config.from_email, address: config.from_email },
-    to: message.to,
-    bcc: message.bcc,
+    to: { name: '', address: assertAddress(message.to, 'Recipient') },
+    bcc: message.bcc ? { name: '', address: assertAddress(message.bcc, 'Copy address') } : undefined,
     headers: message.unsubscribeUrl
       ? {
           'List-Unsubscribe': '<' + message.unsubscribeUrl + '>',

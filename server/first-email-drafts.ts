@@ -14,6 +14,7 @@ import { publishedRubric } from './discovery';
 import { companyTone, getLatestDnaRun, quoteMatchesSource } from './dna';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
 import { recordGeneration } from './draft-review';
+import { identityVersion } from './company-check';
 import { getProjectMailSettings } from './email';
 import { currentQualificationContext } from './email-blocks';
 import { providerKit, providerPrivacy, providerScreen, screenDraftInput } from './email-projection';
@@ -288,6 +289,8 @@ export function createFirstEmailWriter(options: {
       JSON.stringify([publishedRubric(db, of.project)?.categories ?? [], kitOf(of.lead), proofNow()]);
     const before = basis({ project, lead });
     const sameBasis = (current: { project: Project; lead: Lead }) => {
+      if (identityVersion(current.lead) !== identityVersion(lead))
+        throw new NoDraft('Company details changed while the email was being written.');
       if (basis(current) !== before)
         throw new NoDraft('The services, the brand voice or the proof line changed while the email was being written.');
     };
@@ -361,7 +364,7 @@ export function createFirstEmailWriter(options: {
           html: enforced.html,
           attachment_ids: [],
         };
-        recordGeneration(db, project.id, lead.id, user.id, 'first-email', enforced, enforced.flags);
+        recordGeneration(db, project.id, lead.id, user.id, 'first-email', document, enforced.flags);
         db.prepare(
           `INSERT INTO email_drafts(project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json)
            VALUES(?,?,?,1,?,?,1,NULL,?)`,

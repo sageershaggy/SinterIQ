@@ -56,6 +56,53 @@ async function companies(t: TestContext, count: number) {
   return { ...f, list };
 }
 
+test('a confirmation alone is not a composer candidate and changes to saved addresses refresh the list', async (t) => {
+  const { db, list } = await companies(t, 1);
+  const yes = () => list({ confirmed_address: 'yes' });
+  db.exec("INSERT INTO address_confirmations VALUES (1,1,'other@firm.test',datetime('now'),1,'Phone')");
+  assert.deepEqual(await yes(), []);
+  db.exec("UPDATE leads SET company_email='other@firm.test' WHERE project_id=1 AND id=1");
+  assert.deepEqual(await yes(), [1]);
+  db.exec("UPDATE leads SET company_email='' WHERE project_id=1 AND id=1");
+  assert.deepEqual(await yes(), []);
+  // Simulate the previous release having already drained its queue with the wrong answer.
+  const dir = dirname(db.name);
+  db.exec(`INSERT INTO confirmed_address_leads VALUES (1,1);
+    DELETE FROM meta WHERE key='confirmed_saved_candidates_v1'`);
+  db.close();
+  const next = openDatabase(dir).db;
+  try {
+    const stale = next.prepare('SELECT 1 FROM confirmed_address_leads WHERE project_id=1 AND lead_id=1');
+    for (let i = 0; i < 50 && stale.get(); i++) await delay(20);
+    assert.equal(stale.get(), undefined);
+  } finally {
+    next.close();
+  }
+});
+
+test('positive company checks prefilter by indexed candidates in Daily share and both list queries', async (t) => {
+  const { db, admin, auth } = await companies(t, 100);
+  checkedCompany(db, 1, 10);
+  await admin.put(share).set(auth).send({ enabled: true, daily_limit: 1, account_ids: [2] }).expect(200);
+  const prepare = t.mock.method(db, 'prepare');
+  await admin.get(share).expect(200);
+  await admin.get(base + '/leads?company_checked=yes').expect(200);
+  const run = await admin.post(share + '/run').set(auth).send({ confirm: true, up_to: 1 }).expect(200);
+  assert.equal(run.body.assigned, 1);
+  const queries = prepare.mock.calls.map(c => String(c.arguments[0]))
+    .filter(q => q.includes('company_checks') && q.includes('FROM leads l'));
+  prepare.mock.restore();
+  assert.ok(queries.some(q => q.includes('@remaining')));
+  assert.ok(queries.some(q => q.includes('LIMIT ? OFFSET ?')));
+  for (const query of queries) {
+    const plan = db.prepare('EXPLAIN QUERY PLAN ' + query.replaceAll('?', '1'))
+      .all(...(query.includes('@id') ? [{ id: 1, country: '', checking: '[]', remaining: 1 }] : [])) as { detail: string }[];
+    const steps = plan.map(row => row.detail).join('\n');
+    assert.match(steps, /SEARCH company_checks USING .*company_checks_latest \(project_id=\?\)/);
+    assert.match(steps, /SEARCH l USING .*rowid=\?/);
+  }
+});
+
 test('proof is project and site specific, while recipient blocks and the limit follow the address', async (t) => {
   const { db, list } = await companies(t, 6);
   const yes = () => list({ confirmed_address: 'yes' });
@@ -88,6 +135,7 @@ test('proof is project and site specific, while recipient blocks and the limit f
   assert.deepEqual(await yes(), []);
   db.exec(`DELETE FROM email_bounces WHERE project_id=2;
     INSERT INTO email_suppressions(recipient,reason,created_at) VALUES ('info@firm.test','Opt out','today');
+    UPDATE leads SET company_email='other@firm.test' WHERE project_id=1 AND id=6;
     INSERT INTO address_confirmations VALUES (1,6,'other@firm.test','today',1,'Phone')`);
   assert.deepEqual(await yes(), [6]);
   db.exec(`DELETE FROM address_confirmations WHERE project_id=1 AND email='other@firm.test';

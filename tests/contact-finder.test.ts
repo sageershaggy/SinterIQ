@@ -129,6 +129,14 @@ async function fixture(t: TestContext) {
   };
 }
 
+test('a template cannot fill the company email during contact finding', async (t) => {
+  const f = await fixture(t);
+  f.pages.set('/', '<p>Our workshop</p><template><a href="mailto:info@' + host + '">Write</a></template>');
+  const id = f.add();
+  await f.tick();
+  assert.equal(f.lead(id).company_email, '');
+});
+
 test('queued and recovered website reads fill both contacts, retain safe paths and respect the stage gate', async (t) => {
   const f = await fixture(t);
   const id = f.add(),

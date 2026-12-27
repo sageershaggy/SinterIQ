@@ -1,6 +1,7 @@
 import { buildContactFieldSources, classifyRole } from '../shared/research';
 import { checkEmail } from '../shared/contact-check';
 import { extractContacts, type ExtractResult, type FoundPerson } from '../shared/contact-extract';
+import { publishedHtml } from './published-html';
 import type { Lead } from '../shared/types';
 import { loadFreshStoredPages } from './crawl';
 import { audit, nameKey, now, type DB } from './database';
@@ -36,7 +37,7 @@ export function saveSitePeople(db: DB, projectId: number, leadId: number, nowMs 
     { db, projectId, leadId, nowMs, contactOnly: true },
     20,
   );
-  const read = pages.map(({ page }) => ({ url: page.url, html: page.html ?? page.content }));
+  const read = pages.map(({ page }) => ({ url: page.url, html: publishedHtml(page.html ?? page.content) }));
   const data = extractContacts(read, lead);
   // An address on several pages is kept once above. Page by page it is found beside its owner too.
   const each = read.map((page) => extractContacts([page], lead));

@@ -1,4 +1,4 @@
-import { companyCheckedSql } from './company-check';
+import { checkedCandidates, companyCheckedSql } from './company-check';
 import { quickVerdictSql } from './quick-decision';
 import { potentialPartnerSql } from './potential-partners';
 import type { Express } from 'express';
@@ -449,8 +449,12 @@ export function facetWhere(
       where += ` AND ${values.includes('yes') ? '' : 'NOT '}EXISTS (
         SELECT 1 FROM ${table} f WHERE f.project_id=l.project_id AND f.lead_id=l.id LIMIT 1)`;
   }
-  if (input.company_checked.length === 1)
-    where += ` AND ${input.company_checked[0] === 'yes' ? '' : 'NOT '}${companyCheckedSql}`;
+  if (input.company_checked.length === 1) {
+    if (input.company_checked[0] === 'yes') {
+      params.push(project.id);
+      where += ` AND ${checkedCandidates('?')} AND ${companyCheckedSql}`;
+    } else where += ` AND NOT ${companyCheckedSql}`;
+  }
   // Still waiting for its check is not yet a No.
   if (input.confirmed_address.length === 1 && input.confirmed_address[0] === 'no')
     where += ` AND NOT EXISTS (

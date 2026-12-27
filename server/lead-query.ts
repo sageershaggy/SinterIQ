@@ -243,7 +243,10 @@ export function leadFilter(
   searchContacts = true,
   display?: { role: User['role']; nowMs: number },
 ) {
-  let where = 'l.project_id=?';
+  // For positive checks prefer the candidate rowids, even for the came-to-us count.
+  // Unary + keeps SQLite from choosing a walk of the whole project index instead.
+  const checked = input.company_checked.length === 1 && input.company_checked[0] === 'yes';
+  let where = checked ? '+l.project_id=?' : 'l.project_id=?';
   const params: (string | number)[] = [project.id];
   where +=
     input.archived === 'only' ? ' AND l.archived_at IS NOT NULL' : ' AND l.archived_at IS NULL';

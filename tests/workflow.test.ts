@@ -900,6 +900,29 @@ test('admin settings encrypt keys, never expose plaintext, block key forwarding 
     f.dispose();
   }
 });
+test('a legacy identity edit during scoring cannot restore the old score', async () => {
+  let change: (() => void) | undefined;
+  const f = fixture(async (...args) => {
+    if (args[2] && typeof args[2] === 'object' && 'approved_training' in args[2]) change?.();
+    return generated(...args);
+  });
+  try {
+    await f.setup();
+    const project = await readyProject(f);
+    const { body } = await f.post('/projects/' + project.id + '/leads', {
+      name: 'Example Tools', website: 'https://example.com', country: 'France',
+    });
+    change = () => f.db.prepare("UPDATE leads SET country='Italy' WHERE project_id=? AND id=?")
+      .run(project.id, body.id);
+    const result = await f.post('/projects/' + project.id + '/leads/' + body.id + '/qualify', {});
+    assert.equal(result.status, 409, result.text);
+    assert.deepEqual(f.db.prepare('SELECT country,qualified_revision FROM leads WHERE project_id=? AND id=?')
+      .get(project.id, body.id), { country: 'Italy', qualified_revision: null });
+  } finally {
+    f.dispose();
+  }
+});
+
 test('concurrent qualification is bounded and training edits during analysis prevent stale writes', async () => {
   let release!: () => void;
   let started!: () => void;

@@ -57,6 +57,7 @@ test('a check of a company whose contacts were erased names nobody', () => {
 
 test('the company email is its own general mailbox, never a job, legal or outside address', () => {
   const find = (text: string, url?: string) => siteCompanyEmail([page(text, url)], site)?.value;
+  assert.equal(find('<template>info@harbourpumps.co.uk</template>'), undefined);
   assert.equal(find('Jobs: hr@harbourpumps.co.uk Jana: jana@harbourpumps.co.uk Mail: info@harbourpumps.co.uk'), 'info@harbourpumps.co.uk');
   assert.equal(find('Apply to careers@harbourpumps.co.uk or privacy@harbourpumps.co.uk'), undefined);
   assert.equal(find('Site by hello@webstudio.co.uk'), undefined);

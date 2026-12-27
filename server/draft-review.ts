@@ -97,9 +97,14 @@ export function snapshot(doc: Message, resolved?: Recipient | Recipient[]): stri
 }
 // An approval fingerprint intentionally ignores punctuation and case. Deleting an
 // untouched draft needs an exact match, including edits to just the subject.
-type GeneratedCopy = Pick<Message, 'html' | 'body'> & { subject?: string };
+type GeneratedCopy = Partial<Message> & { blocks?: unknown };
 function generatedContent(doc: GeneratedCopy) {
-  return hash(JSON.stringify([doc.subject?.slice(0, 200) ?? '', doc.html ?? '', doc.body ?? '']));
+  return hash(JSON.stringify([
+    doc.subject?.slice(0, 200) ?? '', doc.html ?? '', doc.body ?? '', doc.preview_text ?? '',
+    doc.to ?? '', doc.contacts ?? [], doc.contact_id ?? null, doc.blocks ?? [],
+    doc.attachment_ids ?? [], doc.funnel_id ?? null, doc.followups ?? [],
+    doc.template_id ?? null, doc.template_revision ?? null, doc.reply_to_message_id ?? null,
+  ]));
 }
 
 export function uneditedGeneration(db: DB, projectId: number, leadId: number, userId: number, doc: GeneratedCopy) {

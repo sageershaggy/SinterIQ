@@ -1,6 +1,7 @@
 import { checkEmail, emailDomain, siteDomain } from '../shared/contact-check';
 import { companyContactFields } from '../shared/company-contact';
 import { extractContacts } from '../shared/contact-extract';
+import { publishedHtml } from './published-html';
 import { buildContactFieldSources, classifyRole } from '../shared/research';
 import type { Evidence, Lead, Outreach } from '../shared/types';
 import { nameKey, now, type DB } from './database';
@@ -140,7 +141,7 @@ export function siteCompanyEmail(
     return host === site || host.endsWith('.' + site);
   });
   const found = extractContacts(
-    own.map((page) => ({ url: page.url!, html: page.content })),
+    own.map((page) => ({ url: page.url!, html: publishedHtml(page.content) })),
     lead,
   ).emails.filter(
     (email) =>

@@ -350,6 +350,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installSequencePauseSchema(db);
     installSendGateSchema(db);
     installCompanyChecks(db);
+    db.function('imt_website_key', { deterministic: true }, websiteKey);
     runStageMigration(db, dataDir);
     backfillOutreachHolds(db);
     applyCameToUsBackfill(db);

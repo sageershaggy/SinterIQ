@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { adminOnly } from './auth';
 import { audit, type DB } from './database';
 import { crawlLimit, readSite, type CrawledPage } from './crawl';
+import { saveWebsiteEmails } from './website-emails';
 import {
   contentHashOf,
   extractSentenceEntries,
@@ -1073,13 +1074,20 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
       // A lost route must stop the crawl without rebinding the reserved payer.
       guardConfig(aiConfig, project.id);
       let reading: Awaited<ReturnType<typeof readSite>>;
+      const observed: { url: string; html: string; status?: number }[] = [];
       try {
         const guarded = await createGuardedCompanyFetch(initialWebsite, {
           fetchWebsite: deps.fetchPage,
+          includeHtml: true,
           fetchText: deps.fetchText,
           robotsRequest: deps.robotsRequest,
         });
-        reading = await readSite(initialWebsite, guarded.fetchPage, {
+        // Two pages with identical snapshot text may publish different mailto links.
+        reading = await readSite(initialWebsite, async (url) => {
+          const page = await guarded.fetchPage(url);
+          observed.push({ url: page.url, html: page.html ?? page.content, status: page.status });
+          return page;
+        }, {
           limit: Math.min(crawlLimit, DNA_REFRESH_ASSUMPTIONS.crawlPageLimit),
           isAllowed: guarded.isAllowed,
         });
@@ -1119,6 +1127,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
         )
         .all(project.id, lead.id) as SnapshotRow[];
 
+      const saveAddresses = () => saveWebsiteEmails(db, project.id, lead.id, observed, stamp);
       // First reading ever -> baseline only, zero change notes, zero AI calls.
       if (existingRows.length === 0) {
         const baselineSkip = db.transaction((): string | null => {
@@ -1130,6 +1139,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
             markSkippedInTx(guard.skipReason);
             return guard.skipReason;
           }
+          saveAddresses();
           upsertSnapshots(db, project.id, lead.id, reading.pages, stamp);
           db.prepare(
             `UPDATE dna_refresh_runs
@@ -1208,6 +1218,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
             markSkippedInTx(guard.skipReason);
             return guard.skipReason;
           }
+          saveAddresses();
           db.prepare(
             'UPDATE company_page_snapshots SET fetched_at = ? WHERE project_id = ? AND lead_id = ?',
           ).run(stamp, project.id, lead.id);
@@ -1263,6 +1274,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
                 markSkippedInTx(guard.skipReason);
                 return guard.skipReason;
               }
+              saveAddresses();
               upsertSnapshots(db, project.id, lead.id, reading.pages, stamp);
               db.prepare(
                 `INSERT INTO company_changes
@@ -1354,6 +1366,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
             markSkippedInTx(guard.skipReason);
             return guard.skipReason;
           }
+          saveAddresses();
           upsertSnapshots(db, project.id, lead.id, reading.pages, stamp);
           db.prepare(
             `UPDATE dna_refresh_runs
@@ -1446,6 +1459,7 @@ export function createDnaRefresh(deps: CreateDnaRefreshDeps) {
           return guard.skipReason;
         }
 
+        saveAddresses();
         upsertSnapshots(db, project.id, lead.id, reading.pages, stamp);
         const insertChange = db.prepare(
           `INSERT INTO company_changes

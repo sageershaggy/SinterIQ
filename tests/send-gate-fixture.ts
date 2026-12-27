@@ -199,7 +199,7 @@ export function approvedDelivery(db: DB, message: Delivery) {
 export function confirmAddress(db: DB, project: number, lead: number, email?: string) {
   db.prepare(
     `INSERT OR IGNORE INTO address_confirmations(project_id,lead_id,email,confirmed_at,confirmed_by,note)
-    SELECT project_id,id,lower(trim(coalesce(?,contact_email))),?,1,'Confirmed by phone'
+    SELECT project_id,id,lower(trim(coalesce(?,contact_email))),max(?,strftime('%Y-%m-%dT%H:%M:%fZ','now')),1,'Confirmed by phone'
     FROM leads WHERE project_id=? AND id=? AND trim(coalesce(?,contact_email))<>''`,
   ).run(email ?? null, new Date().toISOString(), project, lead, email ?? null);
   checkedCompany(db,project,lead,email);

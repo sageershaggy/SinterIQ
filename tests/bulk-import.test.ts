@@ -17,6 +17,8 @@ import { claudeWorkerFile } from '../server/funding';
 import { setWorkerControl } from '../server/worker-controls';
 import { weeklySeen } from '../server/bridge-slots';
 
+import { checkedCompany } from './company-check-fixture';
+
 const path = '/api/bulk-imports';
 const input: BulkCreateRequest = {
   request_id: crypto.randomUUID(),
@@ -476,6 +478,20 @@ test('a search that could not save its result is tried again', async (t) => {
   assert.equal(f.db.prepare('SELECT count(*) FROM lead_library_jobs').pluck().get(), 2);
 });
 
+test('automatic sharing skips unchecked companies before balancing the import', async (t) => {
+  const f = await setup(t);
+  const person = await f.person('researcher');
+  f.file('one', [line(1), line(2), line(3)]);
+  await f.run(await f.save({ afterwards: [1, person.id] }));
+  await f.tick(5);
+  await f.qualificationJobs.drain(1);
+  checkedCompany(f.db, 1, 2);
+  checkedCompany(f.db, 1, 3);
+  await f.tick();
+  assert.deepEqual(f.db.prepare('SELECT assigned_to FROM leads WHERE project_id=1 ORDER BY id').pluck().all(),
+    [null, 1, person.id]);
+});
+
 test('only the chosen computer works, within its run limit, and shares evenly afterwards', async (t) => {
   const f = await setup(t);
   writeFileSync(
@@ -492,6 +508,7 @@ test('only the chosen computer works, within its run limit, and shares evenly af
   assert.equal(await f.qualificationJobs.runNext(1), 'wait');
   await f.post('/runs/' + id + '/resume').expect(200);
   await f.qualificationJobs.drain(1);
+  for (const lead of [1, 2, 3]) checkedCompany(f.db, 1, lead);
   await f.tick();
   assert.deepEqual(f.calls, ['claude', 'claude', 'claude']);
   assert.equal(f.peak(), 1);
@@ -1000,6 +1017,10 @@ test('20,000 waiting companies use lead and job indexes with 400,000 historical 
     assert.match(plan, /SEARCH g USING COVERING INDEX bulk_ledger_leads/);
   }
   // Simulate a completed 20,000-company batch and 20,000 carried checks.
+  db.exec(`UPDATE leads SET website='https://firm.example',website_key='firm.example',country='UK' WHERE project_id=1;
+    INSERT INTO address_confirmations SELECT 1,id,'desk@firm.example',datetime('now'),1,'Phone' FROM leads WHERE project_id=1;
+    INSERT INTO company_checks(project_id,lead_id,result,name,website_key,country,recipients_json,evidence_json,reason,method,checked_by,checked_at)
+      SELECT 1,id,'checked',name,website_key,country,'["desk@firm.example"]','[]','','person',1,datetime('now') FROM leads WHERE project_id=1`);
   db.exec(`UPDATE qualification_jobs SET status='DONE' WHERE bulk_run_id=1;
     UPDATE leads SET latest_run_id=1;
     UPDATE bulk_import_runs SET carry_ids=(SELECT json_group_array(id) FROM leads WHERE id>20000) WHERE id=1`);
@@ -1110,6 +1131,7 @@ test('DNA checks left at the stop time wait for the next run, and a training edi
   await f.run(id);
   await scored(f, [90, 90]);
   assert.equal((await reach(f, (r) => r.dna!.running)).dna!.waiting, 2);
+  for (const lead of [1, 2]) checkedCompany(f.db, 1, lead);
   f.advance(24 * 3600_000);
   await reach(f, (r) => r.status === 'stopped');
   assert.deepEqual(dnaLeads(f.db), []);

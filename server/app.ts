@@ -1,4 +1,4 @@
-import { checkByPerson, companyCheckedSql, currentCheck, requireCompanyCheck } from './company-check';
+import { checkByPerson, companyCheckedSql, currentCheck, identityVersion, requireCompanyCheck } from './company-check';
 import { retryChecks, ProviderBusy } from './provider-retry';
 import { canRunAgain } from './agy';
 import { mailboxTestBody } from './signature';
@@ -3445,6 +3445,7 @@ export function createApp(options: {
         checkQualificationResult(db, project.id);
         const currentPosts = signalEvidence(db, project.id, lead.id);
         if (
+          identityVersion(currentLead) !== identityVersion(lead) ||
           current.revision !== project.revision ||
           current.active_version !== project.active_version ||
           currentPosts.length !== posts.length ||
@@ -3507,7 +3508,11 @@ export function createApp(options: {
           });
         const newName = keepContact ? '' : named.contact_name;
         const newRole = keepContact ? '' : named.contact_role;
-        saveSiteCompanyEmail(db, project.id, lead.id, website);
+        // Cached text has lost HTML boundaries. Use its already extracted addresses instead.
+        const stored = new Set(reading?.pages[0]?.storedUrls);
+        saveSiteCompanyEmail(db, project.id, lead.id, (reading?.pages ?? [])
+          .filter(({ page }) => page.html || !stored.has(page.url))
+          .map(({ page }) => ({ kind: 'website', url: page.url, content: page.html ?? page.content })));
         // service_fit is the list's copy of this run's GOOD and POSSIBLE services, replaced with
         // the status and score so the two never describe different runs.
         db.prepare(

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { audit, nameKey, now, websiteKey, type DB, type Secrets } from './database';
 import { assertAssignee } from './assign';
 import { shareEvenly } from './assign-even';
+import { companyCheckedSql } from './company-check';
 import { applyAssignmentRulesOnCreate } from './assign-rules';
 import { findCrossProjectDomains } from './duplicates';
 import { advanceStage, currentStage } from './stages';
@@ -897,7 +898,10 @@ export function importLeads(
     const assignedByPerson: Array<{ account_id: number; name: string; count: number }> = [];
     let evenAuditNote = '';
     if (assignMode === 'even' && evenTargetIds.length > 0) {
-      const plan = shareEvenly(db, project.id, evenTargetIds);
+      const checked = db.prepare(`SELECT l.id FROM json_each(?) ids CROSS JOIN leads l
+        WHERE l.id=ids.value AND l.project_id=? AND ${companyCheckedSql}`)
+        .pluck().all(JSON.stringify(evenTargetIds), project.id) as number[];
+      const plan = shareEvenly(db, project.id, checked);
       const groups = new Map<number, number[]>();
       for (const step of plan) {
         assignOne(step.leadId, step.accountId);

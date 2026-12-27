@@ -10,6 +10,7 @@ import { currentOrigin, recordFieldChanges } from './field-history';
 import { fetchWebsite, publicRequest } from './network';
 import { personEmail } from './site-people';
 import { saveCrawledWebsiteEmails } from './website-emails';
+import { publishedHtml } from './published-html';
 import { HttpError, leadSchema } from './validation';
 
 const hour = 3_600_000;
@@ -56,7 +57,7 @@ function extract(task: Task, pages: CrawledPage[]): Result {
   const data = extractContacts(
     pages.map(({ page }) => ({
       url: page.url,
-      html: page.html ?? page.content,
+      html: publishedHtml(page.html ?? page.content),
     })),
     task,
   );

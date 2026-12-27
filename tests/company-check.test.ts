@@ -15,6 +15,8 @@ import {
 } from '../server/website-emails';
 import { markQualified, moveStage } from '../server/stages';
 import { defaultSendLaterSlot } from '../shared/send-later';
+import { assertAddress } from '../server/email';
+import { addressProof } from '../server/send-gate';
 
 const url = 'https://workshop-tools.de/';
 const email = 'desk@workshop-tools.de';
@@ -52,6 +54,105 @@ async function fixture(t: import('node:test').TestContext) {
   return { ...fx, p, id, lead, input, read, path, save };
 }
 
+test('recipient syntax cannot change the delivery mailbox', () => {
+  for (const local of ['desk(team)', 'team:desk', 'desk\\team', '"desk"', 'desk\0team'])
+    assert.throws(() => assertAddress(local + '@example.org', 'Recipient'), /valid email/);
+  assert.equal(assertAddress('desk+team@example.org', 'Recipient'), 'desk+team@example.org');
+});
+
+test('an erased address cannot be confirmed by an old composer or reused as proof', async (t) => {
+  const { db, admin, createQualifiedLead, path, p } = await fixture(t);
+  const company = await createQualifiedLead('Old form');
+  const base = path + '/' + company.id;
+  const address = company.contact_email;
+  await admin('delete', base + '/contact').expect(200);
+  await admin('post', base + '/send-gate', {
+    action: 'address', email: address, note: 'Old confirmation',
+  }).expect(409);
+  db.prepare(`INSERT INTO address_confirmations VALUES (?,?,?,datetime('now'),1,'Old writer')`)
+    .run(p, company.id, address);
+  assert.equal(addressProof(db, company)(address), null);
+  db.prepare(`INSERT OR REPLACE INTO lead_website_emails
+    (project_id,lead_id,email,source_url,found_at,last_seen_at)
+    VALUES(?,?,?,?,datetime('now'),datetime('now'))`).run(p, company.id, address, company.website);
+  assert.equal(addressProof(db, company)(address), null);
+  const input = {
+    project_id: p, lead_id: company.id, checked_by: 1, result: 'checked', method: 'person',
+    evidence: evidence.map(e => ({ ...e, url: company.website })), recipients: [address],
+  } as const;
+  assert.throws(() => recordCompanyCheck(db, { ...input, recipients: [address] }), /address/);
+});
+
+test('partial erasure clears shared notes on retained confirmations', async (t) => {
+  const { db, p, id } = await fixture(t);
+  const gone = 'lee@workshop-tools.de';
+  for (const recipient of [gone, email])
+    db.prepare(`INSERT INTO address_confirmations VALUES (?,?,?,datetime('now'),1,?)`)
+      .run(p, id, recipient, gone + ' and ' + email);
+  eraseWebsiteEmails(db, p, id, [{ id: 1, name: 'Lee', email: gone }]);
+  const rows = db.prepare('SELECT email,note FROM address_confirmations WHERE project_id=? AND lead_id=?')
+    .all(p, id) as { email: string }[];
+  assert.deepEqual(rows.map(row => row.email), [email]);
+  assert.doesNotMatch(JSON.stringify(rows), /lee@/);
+});
+
+test('a later legacy edit in the same second cancels address confirmation', async (t) => {
+  const { db, p, id, input } = await fixture(t);
+  db.prepare('DELETE FROM lead_field_history WHERE project_id=? AND lead_id=?').run(p, id);
+  db.prepare(`INSERT INTO address_confirmations VALUES (?,?,?,'2026-12-01T12:00:00.100Z',1,'Phone')`)
+    .run(p, id, email);
+  db.prepare(`INSERT INTO lead_field_history
+    (project_id,lead_id,field,previous_value,new_value,origin,evidence,source_url,changed_at,changed_by)
+    VALUES(?,?,'name','Before','Example Workshop','person','','','2026-12-01T12:00:00.999Z','Manager')`)
+    .run(p, id);
+  assert.throws(() => recordCompanyCheck(db, input), /address/);
+});
+
+test('a cached sighting cannot outweigh withdrawal on a newer page', async (t) => {
+  const { db, p, id, input, save, read, lead } = await fixture(t);
+  const cached = new Date(Date.now() - 86400000).toISOString();
+  save(email);
+  recordCompanyCheck(db, input);
+  saveWebsiteEmails(db, p, id, [
+    { url: url + 'about', html: email, fetched_at: cached }, { url, html: page },
+  ]);
+  assert.deepEqual(currentWebsiteEmails(db, lead), []);
+  assert.equal(read().checked, false);
+});
+
+test('newer copies of the same page supersede older copies in a single read', async (t) => {
+  const { db, p, id, lead } = await fixture(t);
+  saveWebsiteEmails(db, p, id, [
+    { url, html: email, fetched_at: new Date(Date.now() - 86400000).toISOString() },
+    { url, html: page },
+  ]);
+  assert.deepEqual(currentWebsiteEmails(db, lead), []);
+});
+
+test('check and list require a surviving recipient, even on expiry or deletion', async (t) => {
+  const { db, p, id, input, save, read } = await fixture(t);
+  const second = 'second@workshop-tools.de';
+  save(email + ' ' + second);
+  recordCompanyCheck(db, { ...input, recipients: [email, second] });
+  const check = (expected: boolean) => {
+    assert.equal(read().checked, expected);
+    assert.equal(db.prepare('SELECT ' + companyCheckedSql + ' FROM leads l WHERE l.project_id=? AND l.id=?')
+      .pluck().get(p, id), Number(expected));
+  };
+  const expire = db.prepare(`UPDATE lead_website_emails SET last_seen_at=datetime('now','-31 days')
+    WHERE project_id=? AND lead_id=? AND email=?`);
+  expire.run(p, id, email);
+  check(true);
+  expire.run(p, id, second);
+  check(false);
+  save(email + ' ' + second);
+  check(true);
+  save(second);
+  check(true);
+  db.prepare('DELETE FROM lead_website_emails WHERE project_id=? AND lead_id=?').run(p, id);
+  check(false);
+});
+
 test('newest check alone decides with the same indexed SQL for lists, hand-out and detail', async (t) => {
   const { db, p, id, input, read, save, admin, path } = await fixture(t);
   const query = 'SELECT ' + companyCheckedSql + ' FROM leads l WHERE l.project_id=? AND l.id=?';
@@ -70,6 +171,11 @@ test('newest check alone decides with the same indexed SQL for lists, hand-out a
   save(email);
   recordCompanyCheck(db, input);
   await check(true);
+  recordCompanyCheck(db, input);
+  db.prepare(`UPDATE company_checks SET voided_at='today' WHERE project_id=? AND lead_id=?
+    AND id=(SELECT max(id) FROM company_checks WHERE project_id=? AND lead_id=?)`).run(p, id, p, id);
+  await check(false);
+  recordCompanyCheck(db, input);
   db.prepare("UPDATE leads SET name='  EXAMPLE   workshop  ' WHERE project_id=? AND id=?").run(
     p,
     id,
@@ -433,6 +539,12 @@ test('changing identity drops untouched generated mail, keeps edits for review a
   await save(0);
   change('First change');
   assert.equal(draft(), undefined);
+  await admin('put', '/projects/' + p + '/leads/' + id + '/email/draft', {
+    ...doc, preview_text: 'A hand-written preview', revision: 0,
+  }).expect(200);
+  change('Preview only');
+  assert.match(draft()!.document_json, /hand-written preview/);
+  db.prepare('DELETE FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?').run(p, id, adminId);
   assert.deepEqual(
     db
       .prepare(
@@ -465,8 +577,8 @@ test('check history is scoped, never copied with company fields, safe in archive
   ).body;
   db.prepare(
     `INSERT INTO address_confirmations(project_id,lead_id,email,confirmed_at,confirmed_by,note)
-    VALUES(?,?,?,datetime('now'),?,'By phone')`,
-  ).run(p, id, address, adminId);
+    VALUES(?,?,?,?,?,'By phone')`,
+  ).run(p, id, address, new Date().toISOString(), adminId);
   recordCompanyCheck(db, {
     project_id: p,
     lead_id: id,
@@ -479,11 +591,28 @@ test('check history is scoped, never copied with company fields, safe in archive
   assert.equal(read().checked, true);
   assert.equal(currentCheck(db, lead).checked, false);
   assert.throws(() => currentCheck(db, { project_id: other.id, id }), /not found/);
+  db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+    VALUES(?,?,'website',?,?,'hash',datetime('now'))`).run(p, id, url, page + ' ' + email);
+  db.prepare(`INSERT INTO training_versions(project_id,version,revision,snapshot_json,created_at,created_by)
+    VALUES(?,1,1,'{}',datetime('now'),'Manager')`).run(p);
+  db.prepare(`INSERT INTO qualification_runs(project_id,lead_id,training_version,lead_revision,
+    result_json,evidence_json,provider,model,created_at,created_by)
+    VALUES(?,?,1,1,?,?,'fake','fake',datetime('now'),'Manager')`)
+    .run(p, id, JSON.stringify({ summary: email }), JSON.stringify([{ content: email }]));
   const { exportAll } = await import('../server/workspace-export');
   const zip = unzipSync(fs.readFileSync(path.join(dir, 'exports', exportAll(db, dir).file_name)));
   assert.match(strFromU8(zip['company_checks.csv']), /checked/);
   for (const bytes of Object.values(zip))
     assert.doesNotMatch(strFromU8(bytes), /only-in-proof|desk@workshop-tools/);
+  assert.match(strFromU8(zip['dna_sources.csv']), /Example Workshop makes tools/);
+  assert.equal(db.prepare('SELECT text FROM dna_sources WHERE project_id=? AND lead_id=?').pluck().get(p, id),
+    page + ' ' + email);
+  db.prepare(`INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at,cause)
+    VALUES(?,?,'NEW','QUALIFIED','QA',datetime('now'),'person')`).run(p, id);
+  const open = unzipSync(fs.readFileSync(path.join(dir, 'exports', exportAll(db, dir).file_name)));
+  for (const name of ['dna_sources.csv', 'qualification_runs.csv'])
+    assert.match(strFromU8(open[name]), /desk@workshop-tools/);
+  db.prepare('DELETE FROM qualification_runs WHERE project_id=? AND lead_id=?').run(p, id);
   db.prepare('DELETE FROM leads WHERE project_id=? AND id=?').run(p, id);
   assert.equal(
     db.prepare('SELECT 1 FROM company_checks WHERE project_id=? AND lead_id=?').get(p, id),

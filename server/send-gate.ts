@@ -1,4 +1,4 @@
-import { currentCheck, provenAddress } from './company-check';
+import { assertConfirmable, currentCheck, provenAddress, savedAfterErasure } from './company-check';
 import { joinedStaleSql } from './lead-filters';
 import type { VideoAudit } from './video';
 import type { Express } from 'express';
@@ -27,17 +27,23 @@ export function addressProof(
   rows?: ReturnType<typeof currentWebsiteEmails>,
   asOf?: string,
 ) {
-  const manual = new Set(
-    db
-      .prepare(
-        'SELECT email FROM address_confirmations WHERE project_id=? AND lead_id=? AND (? IS NULL OR confirmed_at<=?)',
-      )
-      .pluck()
-      .all(lead.project_id, lead.id, asOf ?? null, asOf ?? null),
-  );
+  const manual = new Set<string>();
+  const excluded = new Set<string>();
+  // Check the erasure marker once for the whole set, including old website evidence.
+  const proof = db.prepare(`SELECT a.email,1 AS manual FROM address_confirmations a
+    JOIN leads l ON l.project_id=a.project_id AND l.id=a.lead_id
+    WHERE a.project_id=@p AND a.lead_id=@id AND (@at IS NULL OR a.confirmed_at<=@at)
+    AND ${savedAfterErasure('a.email')}
+    UNION ALL SELECT lower(trim(w.email)),0 FROM leads l CROSS JOIN lead_website_emails w
+    WHERE l.project_id=@p AND l.id=@id AND l.contacts_erased_at IS NOT NULL
+    AND w.project_id=l.project_id AND w.lead_id=l.id
+    AND NOT ${savedAfterErasure('lower(trim(w.email))')}`)
+    .all({ p: lead.project_id, id: lead.id, at: asOf ?? null }) as { email: string; manual: number }[];
+  for (const row of proof) (row.manual ? manual : excluded).add(row.email);
   let site: Set<string> | undefined;
   return (address: string) => {
     const key = address.trim().toLowerCase();
+    if (excluded.has(key)) return null;
     if (manual.has(key)) return 'person';
     site ??= new Set(
       (rows ?? currentWebsiteEmails(db, lead, asOf)).map(({ email }) => email.trim().toLowerCase()),
@@ -230,6 +236,7 @@ export function sendGate(db: DB, input: GateInput): string {
   }
   if (recipient) {
     try {
+      assertAddress(input.to, 'Recipient');
       assertCanContact(db, recipient, reservedKey, !!replyId);
     } catch (error) {
       if (error instanceof HttpError) return error.message;
@@ -393,8 +400,10 @@ export function installSendGate(
         case 'address': {
           assertStageOpen(db, p, id);
           const email = assertAddress(input.email, 'Recipient').toLowerCase();
+          assertConfirmable(db, p, id, email);
           db.prepare(
-            'INSERT OR REPLACE INTO address_confirmations(project_id,lead_id,email,confirmed_by,confirmed_at,note) VALUES (?,?,?,?,?,?)',
+            `INSERT OR REPLACE INTO address_confirmations(project_id,lead_id,email,confirmed_by,confirmed_at,note)
+             VALUES (?,?,?,?,max(?,strftime('%Y-%m-%dT%H:%M:%fZ','now')),?)`,
           ).run(p, id, email, actor, stamp, input.note);
           break;
         }

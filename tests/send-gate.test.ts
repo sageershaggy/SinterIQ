@@ -748,6 +748,7 @@ test('partial erasure preserves unrelated typed evidence and full erasure remove
     name: 'Jo Finch', role: 'Director', email: 'jo@customer.example',
   }).expect(201);
   const typed = 'procurement@customer.example';
+  db.prepare('UPDATE leads SET company_email=? WHERE project_id=? AND id=?').run(typed, p, id);
   const gone = 'jo.finch@customer.example';
   // On the website, and nobody left on file explains whose it is, so erasing removes it.
   const unclear = 'k.marlow@customer.example';

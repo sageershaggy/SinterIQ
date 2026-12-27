@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { adminOnly } from './auth';
 import { audit, type DB } from './database';
 import { applyShares, assertAssignee } from './assign';
+import { companyCheckedSql } from './company-check';
 import { projectForWork } from './lead-query';
 import { claimAdd, reserveSearch } from './lead-library-jobs';
 import { finishAdd, runAdd } from './lead-library-add';
@@ -718,7 +719,7 @@ export function installBulkImports(
         `SELECT DISTINCT l.id FROM (${importedIds} UNION ALL ${carryIds}) s
          CROSS JOIN leads l ON l.id=s.lead_id
          WHERE l.project_id=@project AND l.assigned_to IS NULL AND l.archived_at IS NULL
-         ${only ? 'AND l.latest_run_id IS NOT NULL' : ''} ORDER BY l.id`,
+         AND ${companyCheckedSql} ${only ? 'AND l.latest_run_id IS NOT NULL' : ''} ORDER BY l.id`,
       )
       .pluck()
       .all({ project: r.project_id, run: r.id, carry: r.carry_ids }) as number[];

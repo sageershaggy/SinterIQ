@@ -874,6 +874,19 @@ export function executeMerge(
     if (input.previewVersion !== undefined && input.previewVersion !== previewVersion(db, keep, drop))
       throw new HttpError(409, 'A company changed. Preview the merge again.');
 
+    const parties = { project:project.id, keep:keep.id, drop:drop.id };
+    const both = 'project_id=@project AND lead_id IN (@keep,@drop)';
+    const erased = db.prepare(`SELECT id FROM leads WHERE project_id=@project AND id IN (@keep,@drop)
+      AND contacts_erased_at IS NOT NULL`).pluck().all(parties);
+    for (const id of erased) {
+      const other = id === keep.id ? drop : keep;
+      if (other.contact_name || other.contact_role || other.contact_email || other.contact_phone ||
+          other.company_email || other.company_phone || other.company_linkedin || other.address ||
+          db.prepare('SELECT 1 FROM lead_contacts WHERE project_id=? AND lead_id=? LIMIT 1')
+            .get(project.id, other.id))
+        throw new HttpError(409, 'Merging could restore erased contacts. Remove the duplicate contact details first.');
+    }
+
     // Refuse if either company currently has an email in flight or a running DNA refresh.
     const sending = db
       .prepare(
@@ -1120,13 +1133,9 @@ export function executeMerge(
     }
 
     // Histories move together. Neither old check may authorize the merged record.
-    const parties = { project:project.id, keep:keep.id, drop:drop.id };
-    const both = 'project_id=@project AND lead_id IN (@keep,@drop)';
-    const erased = db.prepare(`SELECT 1 FROM leads WHERE project_id=@project AND id IN (@keep,@drop)
-      AND contacts_erased_at IS NOT NULL`).get(parties);
     db.prepare(`UPDATE company_checks SET voided_at=coalesce(voided_at,@stamp),void_reason='Companies merged.'
       WHERE ${both} AND voided_at IS NULL`).run({...parties,stamp});
-    if (erased) {
+    if (erased.length) {
       db.prepare(`UPDATE company_checks SET recipients_json='[]',evidence_json='[]',reason='' WHERE ${both}`).run(parties);
       db.prepare(`DELETE FROM address_confirmation_history WHERE ${both}`).run(parties);
     } else {
@@ -1140,6 +1149,9 @@ export function executeMerge(
     db.prepare(`UPDATE funnel_enrollments SET delivery_approval=NULL,approved_at=NULL,approved_by=NULL,approved_step=NULL
       WHERE ${both}`).run(parties);
     db.prepare(`DELETE FROM email_drafts WHERE ${both} AND ${untouchedMachineDraft}`).run(parties);
+    if (db.prepare(`SELECT 1 FROM email_drafts WHERE ${both}
+      GROUP BY account_id HAVING count(DISTINCT document_json)>1 LIMIT 1`).get(parties))
+      throw new HttpError(409, 'One sender has different drafts for these companies. Save a copy and remove one draft before merging.');
     db.prepare(`UPDATE email_drafts SET ai_unapproved=1,ai_approved_at=NULL,approval_hash=NULL,
       revision=revision+1 WHERE ${both}`).run(parties);
     db.prepare('UPDATE lead_website_emails SET last_seen_at=NULL WHERE project_id=? AND lead_id=?')

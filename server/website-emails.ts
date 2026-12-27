@@ -1,5 +1,6 @@
 import { checkEmail, emailDomain, siteDomain } from '../shared/contact-check';
-import { extractContacts, withoutComments } from '../shared/contact-extract';
+import { extractContacts } from '../shared/contact-extract';
+import { publishedHtml } from './published-html';
 import type { WebsiteEmail } from '../shared/research';
 import type { Lead } from '../shared/types';
 import zlib from 'node:zlib';
@@ -37,23 +38,6 @@ export function installWebsiteEmailsSchema(db: DB) {
   }
 }
 
-/** Addresses a page shows its readers but keeps out of its text: Cloudflare's and JSON-LD's. */
-function hiddenEmails(page: string) {
-  const html = withoutComments(page);
-  const found: string[] = [];
-  for (const [, hex] of html.matchAll(
-    /(?:data-cfemail=["']?|\/cdn-cgi\/l\/email-protection#)([0-9a-f]{12,400})/gi,
-  )) {
-    const [mask, ...codes] = Buffer.from(hex, 'hex');
-    found.push(String.fromCharCode(...codes.map((code) => code ^ mask)));
-  }
-  for (const [, email] of html.matchAll(/"email"\s*:\s*"(?:mailto:)?([^"\s]{5,254})"/gi))
-    found.push(email);
-  return found
-    .map((email) => `<p>${email.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`)
-    .join('');
-}
-
 /** Reusing a cached page is not a new observation of its addresses. */
 export function saveCrawledWebsiteEmails(
   db: DB,
@@ -62,24 +46,20 @@ export function saveCrawledWebsiteEmails(
   pages: CrawledPage[],
 ) {
   const stored = new Set(pages[0]?.storedUrls);
-  const observed = new Map<string, string>();
+  const observed = new Map<string, { html: string; fetched_at: string }>();
   if (stored.size) {
-    const rows = db
-      .prepare(
-        `SELECT url,fetched_at FROM dna_sources WHERE project_id=? AND lead_id=?
-      AND kind='website' AND superseded_at IS NULL ORDER BY id`,
-      )
-      .all(projectId, leadId) as Array<{ url: string; fetched_at: string }>;
-    for (const row of rows) observed.set(row.url, row.fetched_at);
+    // Stored crawl text has lost template boundaries and mailto links.
+    for (const row of websitePages(db, projectId, leadId))
+      if (!observed.has(row.url)) observed.set(row.url, row);
   }
   return saveWebsiteEmails(
     db,
     projectId,
     leadId,
     pages.flatMap(({ page }) => {
-      const fetched_at = observed.get(page.url);
-      if (stored.has(page.url) && !fetched_at) return [];
-      return [{ url: page.url, html: page.html ?? page.content, status: page.status, fetched_at }];
+      const copy = stored.has(page.url) ? observed.get(page.url) : undefined;
+      if (stored.has(page.url) && !copy) return [];
+      return [{ url: page.url, html: page.html ?? copy?.html ?? page.content, status: page.status, fetched_at: copy?.fetched_at }];
     }),
   );
 }
@@ -126,15 +106,9 @@ export function saveWebsiteEmails(
     const source = key(page.url);
     if (!source) continue;
     const when = page.fetched_at ?? at;
-    const html = hiddenEmails(page.html);
-    const { emails } = extractContacts(html ? [page, { url: page.url, html }] : [page], lead);
-    if (
-      !emails.length &&
-      !withoutComments(page.html)
-        .replace(/<[^<>]*>/g, '')
-        .trim()
-    )
-      continue;
+    const html = publishedHtml(page.html);
+    const { emails } = extractContacts([{ url: page.url, html }], lead);
+    if (!emails.length && !html.replace(/<[^<>]*>/g, '').trim()) continue;
     if ((dates.get(source) ?? '') < when) dates.set(source, when);
     for (const { value } of emails) {
       const email = value.toLowerCase();
@@ -164,12 +138,14 @@ export function saveWebsiteEmails(
       WHERE project_id=? AND lead_id=? AND email=? AND (last_seen_at IS NULL OR last_seen_at<=?)
       AND (not_seen_at IS NULL OR not_seen_at<?)`);
       for (const row of rows) {
-        if (!row.source_url || seen.has(row.email) || siteDomain(row.source_url) !== site) continue;
+        if (!row.source_url || siteDomain(row.source_url) !== site) continue;
         const when = dates.get(key(row.source_url));
-        if (when) absent.run(when, projectId, leadId, row.email, when, when);
+        if (when && (seen.get(row.email)?.when ?? '') < when)
+          absent.run(when, projectId, leadId, row.email, when, when);
       }
       let added = 0;
       for (const [email, { source, when }] of seen) {
+        if (when < dates.get(source)!) continue;
         const previous = existing.get(email);
         if (previous !== undefined) {
           refresh.run(
@@ -357,6 +333,9 @@ export function eraseWebsiteEmails(
     `DELETE FROM address_confirmations WHERE project_id=? AND lead_id=?
     AND email NOT IN (SELECT value FROM json_each(?))`,
   ).run(projectId, leadId, retained);
+  if (people)
+    db.prepare("UPDATE address_confirmations SET note='Note removed after contact erasure.' WHERE project_id=? AND lead_id=?")
+      .run(projectId, leadId);
   db.prepare(
     `UPDATE email_deliveries SET resolution_note=NULL WHERE project_id=? AND lead_id=?
     AND resolved_at IS NOT NULL AND recipient NOT IN (SELECT value FROM json_each(?))`,

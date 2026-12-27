@@ -541,12 +541,25 @@ test('a stale assignee stops Add, restart fails interrupted Add and each job con
   assert.equal(f.db.prepare('SELECT count(*) FROM lead_library_candidates').pluck().get(), 0);
 });
 
+test('automatic library sharing leaves unchecked companies in the pool without assignment notices', async (t) => {
+  const f = await fixture(t);
+  const bda = await f.person('researcher');
+  f.file('uk', [line(1), line(2)]);
+  const job = await add(f, await ready(f, { target: 2, assign_mode: 'even' }));
+  assert.equal(job.added, 2, job.last_error);
+  assert.equal(f.db.prepare('SELECT count(*) FROM leads WHERE project_id=1 AND assigned_to IS NOT NULL')
+    .pluck().get(), 0);
+  summaries(f, 2);
+  assert.equal(f.db.prepare("SELECT count(*) FROM notifications WHERE project_id=1 AND kind='assignment' AND account_id=?")
+    .pluck().get(bda.id), 0);
+});
+
 test('including overlaps respects the target and leaves unprocessed fresh rows for the next job', async (t) => {
   const f = await fixture(t);
   const bda = await f.person('researcher');
   f.lead('Other', 'example1.org', 2);
   f.file('uk', [line(1), line(2), line(3)]);
-  const options = { target: 2, assign_mode: 'even' };
+  const options = { target: 2, assign_to: bda.id };
   const id = await ready(f, options);
   const job = await add(f, id, { include_overlaps: true });
   assert.equal(job.added, 2, job.last_error);

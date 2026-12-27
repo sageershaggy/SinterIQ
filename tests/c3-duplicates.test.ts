@@ -527,6 +527,46 @@ test('duplicates & merge: role access (Manager only merge, BDA/Sales 403), View 
   );
 });
 
+test('merging in either direction refuses to restore erased contact fields or people', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const p = fx.proj1;
+  const erased = fx.insertRawLead(p, { name: 'Erased' });
+  const other = fx.insertRawLead(p, { name: 'Duplicate', contact_email: 'gone@example.org' });
+  fx.db.prepare('UPDATE leads SET contacts_erased_at=? WHERE project_id=? AND id=?').run(now(), p, erased);
+  const refuse = async (keep_id: number, drop_id: number) => {
+    const res = await fx.admin.call('post', '/projects/' + p + '/duplicates/merge', {
+      keep_id, drop_id, confirm: true, field_choices: {},
+    });
+    assert.equal(res.status, 409, res.text);
+    assert.match(res.body.error, /eras/i);
+  };
+  await refuse(erased, other);
+  await refuse(other, erased);
+  fx.db.prepare("UPDATE leads SET contact_email='' WHERE project_id=? AND id=?").run(p, other);
+  fx.db.prepare(`INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,email,
+    source_url,evidence,source_kind,created_at,created_by)
+    VALUES(?,?,'Lee','lee','','other','gone@example.org','','','manual',?,'Manager')`).run(p, other, now());
+  await refuse(erased, other);
+});
+
+test('merge refuses conflicting edited drafts for one sender and preserves both', async (t) => {
+  const fx = await createFixture();
+  t.after(() => fx.cleanup());
+  const p = fx.proj1;
+  const keep_id = fx.insertRawLead(p, { name: 'First' });
+  const drop_id = fx.insertRawLead(p, { name: 'Second' });
+  for (const id of [keep_id, drop_id])
+    fx.db.prepare(`INSERT INTO email_drafts(project_id,lead_id,account_id,revision,document_json,updated_at)
+      VALUES(?,?,1,2,?,?)`).run(p, id, JSON.stringify({ subject: 'Draft ' + id }), now());
+  const res = await fx.admin.call('post', '/projects/' + p + '/duplicates/merge', {
+    keep_id, drop_id, confirm: true, field_choices: {},
+  });
+  assert.equal(res.status, 409, res.text);
+  assert.match(res.body.error, /draft/i);
+  assert.equal(fx.db.prepare('SELECT count(*) FROM email_drafts WHERE project_id=?').pluck().get(p), 2);
+});
+
 test('merging a later stage cannot unlock an unchecked survivor', async (t) => {
   const fx = await createFixture();
   t.after(() => fx.cleanup());
