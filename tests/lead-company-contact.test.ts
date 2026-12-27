@@ -463,7 +463,7 @@ test('fresh and upgraded lead columns default empty, survive reopen and appear i
   assert.deepEqual(read(), { name, ...blank, contact_status: '' });
   // Recreate the pre-contact schema, including the absence of phase 7 queue triggers.
   db.exec(
-    'DROP TRIGGER contact_find_added; DROP TRIGGER contact_find_requested; DROP TRIGGER contact_find_cancelled',
+    'DROP TRIGGER confirmed_saved_change; DROP TRIGGER contact_find_added; DROP TRIGGER contact_find_requested; DROP TRIGGER contact_find_cancelled',
   );
   for (const key of [...companyContactFields, 'contact_status'])
     db.exec('ALTER TABLE leads DROP COLUMN ' + key);
@@ -500,12 +500,17 @@ test('fresh and upgraded lead columns default empty, survive reopen and appear i
   db.close();
   db = createApp({ dataDir: dir, runJobs: false }).db;
   assert.deepEqual(read(), { name, ...company, contact_status: 'NEEDS_AI' });
-  const zip = exportAll(db, dir);
-  const data = unzipSync(fs.readFileSync(path.join(dir, 'exports', zip.file_name)));
-  const row = parse<Record<string, string>>(strFromU8(data['leads.csv']), {
-    bom: true,
-    columns: true,
-  })[0];
+  const exported = () => {
+    const zip = exportAll(db, dir);
+    const data = unzipSync(fs.readFileSync(path.join(dir, 'exports', zip.file_name)));
+    return parse<Record<string, string>>(strFromU8(data['leads.csv']), { bom: true, columns: true })[0];
+  };
+  // The address stays hidden in the export until the company is Qualified.
+  assert.equal(exported().company_email, '[redacted]');
+  db.prepare(
+    "INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at) VALUES(?,?,'NEW','QUALIFIED','Tester',?)",
+  ).run(pid, id, stamp);
+  const row = exported();
   for (const key of companyContactFields) assert.equal(row[key], company[key]);
   assert.equal(row.contact_status, 'NEEDS_AI');
 });

@@ -351,7 +351,8 @@ function projectReferences(db: DB) {
   ).map((row) => row.name);
   const references: Array<[string, string]> = [];
   for (const table of tables) {
-    if (table === 'projects') continue;
+    // A background job empties the queue whenever it runs, so its rows say nothing about deletion.
+    if (table === 'projects' || table === 'confirmed_address_queue') continue;
     const columns = (
       db.prepare('SELECT name FROM pragma_table_info(?)').all(table) as Array<{ name: string }>
     ).map((column) => column.name);

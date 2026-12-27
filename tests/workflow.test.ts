@@ -1766,7 +1766,7 @@ test('a cited value that is not shaped like the field it claims is refused', asy
 });
 test('research fills gaps only: a value a person entered is never asked about or overwritten', async () => {
   const site =
-    'Baltic Sealing Works manufactures mechanical seals. Baltic Sealing Works operates from Gdansk, Poland. Our industry is aerospace tooling.';
+    'Baltic Sealing Works manufactures mechanical seals. We are headquartered in Gdansk, Poland. Our industry is aerospace tooling.';
   const home = 'https://baltic-sealing.example.com';
   let requested: string[] = [];
   const f = fixture(
@@ -1778,7 +1778,7 @@ test('research fills gaps only: a value a person entered is never asked about or
             {
               field: 'city',
               value: 'Gdansk',
-              evidence: 'Baltic Sealing Works operates from Gdansk, Poland.',
+              evidence: 'We are headquartered in Gdansk, Poland.',
             },
             // Offered for a field the record already holds, and cited from the page.
             {
