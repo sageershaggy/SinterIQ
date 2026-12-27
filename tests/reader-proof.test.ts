@@ -2,6 +2,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readerNamesCompany, readerShowsCountry } from '../server/reader-proof';
 
+test('reader requires affirmative premises, including when a sales or denial clause names the city', () => {
+  for (const quote of [
+    'We have no offices in Dubai.', 'We have no presence in the UAE.',
+    'We distribute to Dubai from Paris.', 'We are not based in Dubai.',
+    "Our headquarters aren’t in the UAE.", 'We no longer have a branch in Dubai.',
+    'Our Dubai office is closed.', 'Distribution across the UAE.', 'We target Dubai.',
+    'Do we have offices in Dubai?', 'Our products reach the UAE.',
+  ]) assert.equal(readerShowsCountry('UAE', quote), false, quote);
+  for (const quote of ['Our office is in Dubai.', 'Office No. 22, Dubai', 'Dubai, UAE',
+    'We have no offices in France. Our headquarters are in Dubai.'])
+    assert.equal(readerShowsCountry('UAE', quote), true, quote);
+});
+
 test('reader needs complete name tokens and local evidence independent of sales territories', () => {
   assert.equal(readerNamesCompany('X Plus', 'We offer Max Plus tools.'), false);
   assert.equal(readerNamesCompany('X Plus', 'X PlusOne sells tools.'), false);

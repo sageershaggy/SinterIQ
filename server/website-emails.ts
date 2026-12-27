@@ -1,6 +1,7 @@
 import { checkEmail, emailDomain, siteDomain } from '../shared/contact-check';
 import { extractContacts } from '../shared/contact-extract';
 import { publishedHtml } from './published-html';
+import { plainHtml, verifyWebsiteSightings } from './website-publication';
 import type { WebsiteEmail } from '../shared/research';
 import type { Lead } from '../shared/types';
 import zlib from 'node:zlib';
@@ -16,9 +17,6 @@ import { acceptedRedirects } from './company-check';
  * changes a contact, a company field, a draft or a sequence (see outreachAddresses for its use).
  */
 const most = 200;
-
-// Pass literal text through the HTML extractor without treating angle brackets as tags.
-const plainHtml = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 export function installWebsiteEmailsSchema(db: DB) {
   db.exec(`
@@ -40,6 +38,8 @@ export function installWebsiteEmailsSchema(db: DB) {
     )
       db.exec('ALTER TABLE lead_website_emails ADD COLUMN ' + column + ' TEXT');
   }
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('lead_website_emails') WHERE name='publication_pending'").get())
+    db.exec('ALTER TABLE lead_website_emails ADD COLUMN publication_pending INTEGER');
 }
 
 /** Reusing a cached page is not a new observation of its addresses. */
@@ -88,6 +88,7 @@ export function saveWebsiteEmails(
   const lead = read();
   const site = siteDomain(lead?.website ?? '');
   if (!lead || !site) return 0;
+  verifyWebsiteSightings(db, projectId, leadId);
   const redirect = acceptedRedirects(db, { project_id: projectId, id: leadId });
   const own = (url: string) => siteDomain(url) === site || !!redirect(url);
   // Keep the exact page (including its query) and original fetch date. The general
@@ -217,6 +218,7 @@ type Company = Pick<Lead, 'id' | 'project_id' | 'website'>;
 
 /** In the order they were found. */
 function extractedEmails(db: DB, lead: Company, asOf?: string) {
+  verifyWebsiteSightings(db, lead.project_id, lead.id);
   return db
     .prepare(
       'SELECT email,source_url FROM lead_website_emails WHERE project_id=? AND lead_id=? AND not_seen_at IS NULL AND (? IS NULL OR found_at<=?) ORDER BY id',

@@ -25,19 +25,22 @@ const oldestPage = `(SELECT s.fetched_at FROM dna_sources s
 
 function migrateWebsiteProof(db: DB) {
   db.transaction(() => {
-    if (db.prepare("SELECT 1 FROM meta WHERE key='website_publication_v1'").get()) return;
-    // Remember which text-only pages predate the split without rewriting the archive.
-    db.exec(`INSERT INTO meta(key,value) SELECT 'website_publication_v1',coalesce(max(id),0) FROM dna_sources`);
-    // Start at the much smaller address table. Probe only this company's current
-    // sources via dna_sources_lead, without loading or inflating any page bodies.
+    const first = !db.prepare("SELECT 1 FROM meta WHERE key='website_publication_v1'").get();
+    if (!first && db.prepare("SELECT 1 FROM meta WHERE key='website_publication_v2'").get()) return;
+    // Quarantine before any read. The old confirmed-address queue watches source_url
+    // but not not_seen_at. Reuse it to check originals a company at a time.
+    // Defer the last-address trigger until the result is known.
     db.exec(`
-      UPDATE lead_website_emails AS w SET not_seen_at=coalesce(last_seen_at,found_at)
-      WHERE not_seen_at IS NULL AND NOT EXISTS (
-        SELECT 1 FROM dna_sources s WHERE s.project_id=w.project_id AND s.lead_id=w.lead_id
-          AND s.superseded_at IS NULL AND s.kind='website' AND (length(s.html_gz)>0 OR s.content_type='text/plain')
-          AND (s.http_status IS NULL OR s.http_status BETWEEN 200 AND 299)
-          AND (s.url=w.source_url OR replace(s.url,'://www.', '://')=replace(w.source_url,'://www.', '://'))
-      );
+      INSERT OR IGNORE INTO meta(key,value) SELECT 'website_publication_v1',coalesce(max(id),0) FROM dna_sources;
+      INSERT OR REPLACE INTO meta(key,value) SELECT 'website_publication_v2',coalesce(max(id),0) FROM dna_sources;
+      DROP TRIGGER IF EXISTS company_last_address_missing;
+      DROP TRIGGER IF EXISTS company_address_missing;
+      UPDATE lead_website_emails SET publication_pending=1,not_seen_at=coalesce(last_seen_at,found_at),
+        source_url=source_url WHERE not_seen_at IS NULL;
+      UPDATE company_checks SET voided_at=${stamp},void_reason='Check the website evidence again.'
+        WHERE result='checked' AND voided_at IS NULL AND (method='reader' OR dna_run_id IS NOT NULL);
+    `);
+    if (first) db.exec(`
       UPDATE company_checks SET oldest_page_at=${oldestPage}
       WHERE method='person' AND result='checked' AND voided_at IS NULL
         AND EXISTS (SELECT 1 FROM json_each(evidence_json) WHERE json_extract(value,'$.source_id') IS NOT NULL);
@@ -53,6 +56,11 @@ function restoreRollback(db: DB) {
       DROP TRIGGER IF EXISTS rollback_withdrawn_update;
       DROP TRIGGER rollback_contacts_erased;
       DROP TRIGGER rollback_company_deleted;
+      DROP TRIGGER IF EXISTS rollback_page_written;
+      DROP TRIGGER IF EXISTS rollback_page_added;
+      DROP TRIGGER IF EXISTS rollback_address_written;
+      DROP TRIGGER IF EXISTS rollback_address_added;
+      UPDATE meta SET value=(SELECT coalesce(max(id),0) FROM dna_sources) WHERE key='website_publication_v1';
 
       -- Earlier rollback scripts allowed a merge to move an active copy onto a withdrawal.
       DELETE FROM lead_website_emails WHERE id IN (
@@ -204,7 +212,7 @@ export function installCompanyChecks(db: DB) {
 
     DROP TRIGGER IF EXISTS company_address_missing;
     CREATE TRIGGER IF NOT EXISTS company_last_address_missing AFTER UPDATE OF not_seen_at ON lead_website_emails
-    WHEN NEW.not_seen_at IS NOT NULL AND OLD.not_seen_at IS NULL
+    WHEN NEW.not_seen_at IS NOT NULL AND (OLD.not_seen_at IS NULL OR OLD.publication_pending=1)
     BEGIN
       UPDATE company_checks SET voided_at=${stamp},void_reason='The website no longer shows an address.'
         WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND voided_at IS NULL

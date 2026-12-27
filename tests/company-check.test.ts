@@ -66,6 +66,68 @@ async function fixture(t: import('node:test').TestContext) {
   return { ...fx, p, id, lead, input, read, path, save };
 }
 
+test('upgrade verifies each old address against the original and preserves high-id reader citations', async (t) => {
+  const { db, p, id, input, lead, save, read } = await fixture(t);
+  const other = 'visible@workshop-tools.de';
+  const plain = 'plain@workshop-tools.de';
+  const fetched = new Date(Date.now() - 86400000).toISOString();
+  save(email + ' ' + other);
+  saveWebsiteEmails(db, p, id, [{ url: url + 'plain', html: plain }]);
+  recordCompanyCheck(db, input);
+  db.prepare('UPDATE lead_website_emails SET last_seen_at=NULL WHERE project_id=? AND lead_id=? AND email<>?')
+    .run(p, id, email);
+  const insert = db.prepare(`INSERT INTO dna_sources(id,project_id,lead_id,kind,url,text,html_gz,content_type,content_hash,fetched_at)
+    VALUES(?,?,?,'website',?,?,?,?,'hash',?)`);
+  insert.run(42, p, id, url, email + ' ' + other, gzipSync(`<p hidden>${email}</p>${other}`), null, fetched);
+  insert.run(43, p, id, url + 'plain', plain, null, 'text/plain', fetched);
+  db.exec("DELETE FROM meta WHERE key GLOB 'website_publication_*'");
+  installCompanyChecks(db);
+  assert.equal(provenAddress(db, lead, email), false);
+  assert.equal(read().checked, false);
+  assert.equal(addressProof(db, lead)(email), null);
+  assert.deepEqual(currentWebsiteEmails(db, lead).map(row => row.email), [other, plain]);
+  assert.ok(provenAddress(db, lead, other));
+  assert.ok(provenAddress(db, lead, plain));
+  assert.deepEqual(db.prepare(`SELECT last_seen_at FROM lead_website_emails
+    WHERE project_id=? AND lead_id=? AND not_seen_at IS NULL`).pluck().all(p, id), [fetched, fetched]);
+  const source = 10_000_042;
+  insert.run(source, p, id, url, page, gzipSync(page), null, fetched);
+  const reader = { ...input, method: 'reader' as const, recipients: [other],
+    evidence: evidence.map(e => ({ ...e, source_id: source })) };
+  assert.ok(recordCompanyCheck(db, reader).checked);
+  installCompanyChecks(db);
+  assert.ok(read().checked);
+});
+
+test('a cached classification and a past reader check cannot preserve zero-size evidence', async (t) => {
+  const { db, p, id, input, lead, read } = await fixture(t);
+  db.prepare("INSERT INTO address_confirmations VALUES (?,?,?,?,1,'Phone')")
+    .run(p, id, email, new Date().toISOString());
+  db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz,content_type)
+    VALUES(?,?,'website',?,?,'hash',?,?,'text/html')`)
+    .run(p, id, url, page, new Date().toISOString(), gzipSync(`<p style="font-size:0">${page}</p>`));
+  const reader = { ...input, method: 'reader' as const };
+  assert.ok(recordCompanyCheck(db, reader).checked);
+  db.exec("DELETE FROM meta WHERE key='website_publication_v2'");
+  installCompanyChecks(db);
+  assert.equal(read().checked, false);
+  assert.equal([...currentOwnPages(db, lead).values()][0].text, '');
+  assert.throws(() => recordCompanyCheck(db, reader), /quote/i);
+});
+
+test('a reader cannot clip a denial or a sales destination out of a website sentence', async (t) => {
+  const { db, p, id, input, save } = await fixture(t);
+  save(email);
+  const text = 'Example Workshop makes tools. We have no offices in France. We distribute to France from Paris.';
+  db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz)
+    VALUES(?,?,'website',?,?,'hash',?,?)`).run(p, id, url, text, new Date().toISOString(), gzipSync(text));
+  for (const quote of ['offices in France', 'France', 'We distribute to France from Paris.']) {
+    assert.throws(() => recordCompanyCheck(db, {
+      ...input, method: 'reader', evidence: [evidence[0], { ...evidence[1], quote }],
+    }), /country/, quote);
+  }
+});
+
 test('upgrade retires untraceable website sightings once and leaves personal proof intact', async (t) => {
   const { db, p, id, input, lead, save, read } = await fixture(t);
   const personal = 'confirmed@workshop-tools.de';
