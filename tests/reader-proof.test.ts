@@ -171,3 +171,10 @@ test('plans and project work elsewhere do not prove where a company is', () => {
     'Coming from Dubai Trade Center round about take Zabeel 2 exit towards Business Bay.'])
     assert.ok(readerShowsCountry('United Arab Emirates', quote), quote);
 });
+
+test('an address line among other offices on a contact page still proves its own country', () => {
+  const page = 'Our Clients Global Leaders in Broadcast & Communication Infrastructure Dubai Office Example Wireless LLC 213 Al Shafar Building 7, Al Wasl Road, Dubai +971 4 344 5008 UK Office Example Europe Ltd Townsend Gate, London NEW DELHI 10th Floor, Example House, New Delhi, India ABU DHABI Office number 1, 34th Floor, Sky Tower, Shams Al Reem Island, Abu Dhabi MOSCOW Building 2, Example Street 17';
+  assert.equal(readerShowsCountry('United Arab Emirates', '213 Al Shafar Building 7, Al Wasl Road, Dubai', page), true);
+  assert.equal(readerShowsCountry('United Arab Emirates', 'ABU DHABI Office number 1, 34th Floor, Sky Tower, Shams Al Reem Island, Abu Dhabi', page), true);
+  assert.equal(readerShowsCountry('United Arab Emirates', '213 Al Shafar Building 7, Al Wasl Road, Dubai', 'We do not have an office at 213 Al Shafar Building 7, Al Wasl Road, Dubai.'), false);
+});

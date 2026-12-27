@@ -57,11 +57,16 @@ function affirmativeOccurrence(country: string, page: string, quote: string) {
     const end = at + wanted.length;
     if (/[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, at - 2), at)) && /^[\p{L}\p{N}]/u.test(wanted)) continue;
     if (/[\p{L}\p{N}]$/u.test(wanted) && /^[\p{L}\p{N}]/u.test(text.slice(end, end + 2))) continue;
-    const before = text.slice(start, at).split(boundary).at(-1)!;
-    const after = /[.!?;|]$/.test(wanted) ? '' : text.slice(end).split(boundary, 1)[0];
-    const context = before + addressText(quote) + after;
+    const clauseBefore = text.slice(start, at).split(boundary).at(-1)!;
+    const clauseAfter = /[.!?;|]$/.test(wanted) ? '' : text.slice(end).split(boundary, 1)[0];
+    // Contact pages run many addresses and headings together without full stops, so a whole
+    // clause can hold other countries and words like "Clients". For a street or building
+    // address only the words right next to it can deny it; prose keeps its whole clause.
+    const addressLine = premises.test(quote);
+    const before = addressLine ? clauseBefore.slice(-60) : clauseBefore;
+    const after = addressLine ? clauseAfter.slice(0, 40) : clauseAfter;
     if (!denial.test(before) && !market.test(before) && !denial.test(after) && !market.test(after)
-      && ((!before.trim() && !after.trim()) || showsLocation(country, context)))
+      && (addressLine || (!before.trim() && !after.trim()) || showsLocation(country, before + addressText(quote) + after)))
       return true;
     // Skip repeated mentions in this same rejected clause, however long its list.
     start = end + after.length;
