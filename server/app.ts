@@ -2664,7 +2664,13 @@ export function createApp(options: {
             serialized.outreach_status || 'NOT_CONTACTED',
             result?.outreach?.why_qualified || result?.summary || '',
           ];
-          contactRows.push(values.map((value) => cell(locked ? screenContactText(value, screen) : value)).join(','));
+          // A person's own LinkedIn page was always exported and is not a hidden contact field.
+          // Keep a plain profile link; screen anything else in that column like the rest.
+          const profile = String(person.profile_url || '').trim();
+          const keepProfile = /^https?:\/\/(?:[\w-]+\.)*linkedin\.com\/in\/[\w%.-]+\/?$/i.test(profile)
+            && profile.toLowerCase() !== String(row.company_linkedin || '').trim().toLowerCase();
+          contactRows.push(values.map((value) =>
+            cell(locked && !(keepProfile && value === person.profile_url) ? screenContactText(value, screen) : value)).join(','));
         }
       }
       if (res.destroyed) return;
