@@ -19,12 +19,7 @@ export function pickedContact(db: DB, projectId: number, leadId: number, id: num
 }
 
 /** Merge values that can change while the company's own revision stays the same. */
-function liveValues(db: DB, { id, project_id }: Pick<Lead, 'id' | 'project_id'>) {
-  const lead = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(project_id, id) as
-    | Lead
-    | undefined;
-  if (!lead) throw new HttpError(404, 'Lead not found in this project.');
-  const values = mergeContext(db, lead, '');
+function liveValues(values: ReturnType<typeof mergeContext>) {
   const dna = Object.entries(values).filter(([field]) => isDnaField(field));
   return {
     ...Object.fromEntries(dna),
@@ -46,7 +41,7 @@ function liveValues(db: DB, { id, project_id }: Pick<Lead, 'id' | 'project_id'>)
  * Who an address belongs to, so the message names nobody else. A picked person takes precedence
  * even when two people share a mailbox. A general mailbox has no name: mergeContext greets the team.
  */
-export function emailRecipient(
+function resolveRecipient(
   db: DB,
   lead: Pick<Lead, 'id' | 'project_id' | 'contact_email' | 'contact_name' | 'contact_role'>,
   to: string,
@@ -60,7 +55,6 @@ export function emailRecipient(
       contact_id: null,
       ...(general ? { contact_name: '', contact_role: '' } : addressOwner(db, lead)),
       contact_email: lead.contact_email,
-      live: liveValues(db, lead),
     };
   }
   const matches =
@@ -92,6 +86,24 @@ export function emailRecipient(
     contact_name: general ? '' : (contact?.name ?? ''),
     contact_role: general ? '' : (contact?.role ?? ''),
     contact_email: to.trim(),
-    live: liveValues(db, lead),
   };
+}
+
+export function emailRecipient(db: DB, lead: Parameters<typeof resolveRecipient>[1], to: string, contactId?: number | null) {
+  const recipient = resolveRecipient(db, lead, to, contactId);
+  const current = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(lead.project_id, lead.id) as
+    | Lead
+    | undefined;
+  if (!current) throw new HttpError(404, 'Lead not found in this project.');
+  return { ...recipient, live: liveValues(mergeContext(db, current, '', recipient)) };
+}
+
+export function scheduledRecipient(
+  db: DB,
+  lead: Lead,
+  row: { to_email: string; contact_id: number | null },
+) {
+  const person = resolveRecipient(db, lead, row.to_email, row.contact_id);
+  const context = mergeContext(db, lead, '', person);
+  return { recipient: { ...person, live: liveValues(context) }, context };
 }

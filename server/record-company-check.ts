@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { profileSiteInfo } from '../shared/dna';
 import { publicUrl } from '../shared/public-url';
 import type { Lead } from '../shared/types';
-import { assertConfirmable, currentCheck, latestDna, provenAddress, type Company } from './company-check';
+import { acceptedRedirects, assertConfirmable, currentCheck, latestDna, provenAddress, type Company } from './company-check';
 import { readerNamesCompany, readerShowsCountry } from './reader-proof';
 import { audit, now, websiteKey, type DB } from './database';
 import { quoteFinder } from './dna-proof';
@@ -57,16 +57,19 @@ function identity(db: DB, p: number, id: number) {
   return lead;
 }
 
-function ownPage(lead: Identity, url: string) {
+function ownPage(lead: Identity, url: string, redirect: (url: string) => number | undefined) {
   if (
     !publicUrl(url) ||
     !publicUrl(lead.website) ||
     profileSiteInfo(url) ||
     !lead.website_key ||
-    websiteKey(url) !== lead.website_key ||
     websiteKey(lead.website) !== lead.website_key
   )
     throw new HttpError(409, "Use a page on the company's own website.");
+  if (websiteKey(url) === lead.website_key) return null;
+  const id = redirect(url);
+  if (!id) throw new HttpError(409, "Use a page on the company's own website.");
+  return id;
 }
 
 function fresh(at: string, stamp: string) {
@@ -79,13 +82,19 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
   if (!lead.name.trim() || !lead.country.trim() || !lead.website.trim())
     throw new HttpError(409, 'Save a company name, website and country first.');
   const record = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(p, id) as Lead;
-  const find = quoteFinder(db, record);
+  const redirect = acceptedRedirects(db, lead);
+  let find: ReturnType<typeof quoteFinder> | undefined;
+  let oldestPage: string | null = null;
+  const dnaPages = new Set<number>();
   function verify(sourceId: number | null | undefined, quote: string, url?: string) {
+    find ??= quoteFinder(db, record);
     const page = find(quote ?? '', sourceId ?? undefined);
     if (!page || (url && url !== page.url) || !fresh(page.fetched_at, stamp))
       throw new HttpError(409, 'Use a quote from a current website page read in the last 30 days.');
-    ownPage(lead, page.url);
-    return page.fetched_at;
+    ownPage(lead, page.url, redirect);
+    if (!oldestPage || Date.parse(page.fetched_at) < Date.parse(oldestPage))
+      oldestPage = page.fetched_at;
+    return page;
   }
   if (lead.dna_run_id !== (input.dna_run_id ?? null) || (lead.dna_run_id && !input.dna_confirmed))
     throw new HttpError(409, 'Confirm the latest DNA first.');
@@ -105,13 +114,14 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
       // A list or note may stand beside a website page, but never prove an answer alone.
       const site = citations.filter((cite) => (kind.get(p, id, cite.source_id) ?? 'website') === 'website');
       if (!site.length) throw new HttpError(409, 'Check the DNA sources again.');
-      for (const cite of site) verify(cite.source_id, cite.quote);
+      for (const cite of site) dnaPages.add(verify(cite.source_id, cite.quote).id);
     }
   }
   const evidence = input.evidence.map((e) => {
-    ownPage(lead, e.url);
-    const date = input.method === 'reader' ? verify(e.source_id, e.quote, e.url) : stamp;
-    return { ...e, date, source_id: input.method === 'reader' ? e.source_id : null };
+    if (input.method === 'person')
+      return { ...e, date: stamp, source_id: ownPage(lead, e.url, redirect) };
+    const page = verify(e.source_id, e.quote, e.url);
+    return { ...e, date: page.fetched_at, source_id: page.id };
   });
   if (
     !evidence.some(
@@ -137,7 +147,7 @@ function validateProof(db: DB, lead: Identity, input: z.output<typeof schema>, s
       409,
       'Confirm each address or use one seen on the website in the last 30 days.',
     );
-  return { evidence, addresses };
+  return { evidence, addresses, oldestPage, dnaPages: [...dnaPages] };
 }
 
 export function recordCompanyCheck(db: DB, raw: CompanyCheckInput) {
@@ -149,13 +159,14 @@ export function recordCompanyCheck(db: DB, raw: CompanyCheckInput) {
       const stamp = now();
       if (input.method === 'person' && !input.checked_by)
         throw new HttpError(400, 'Name the person who checked this company.');
-      const { evidence, addresses } =
+      const { evidence, addresses, oldestPage, dnaPages } =
         input.result === 'checked'
           ? validateProof(db, lead, input, stamp)
-          : { evidence: input.evidence.map((e) => ({ ...e, date: stamp })), addresses: [] };
+          : { evidence: input.evidence.map((e) => ({ ...e, date: stamp })), addresses: [], oldestPage: null, dnaPages: [] };
       db.prepare(
         `INSERT INTO company_checks(project_id,lead_id,result,name,website_key,country,dna_run_id,
-      recipients_json,evidence_json,reason,method,checked_by,checked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      recipients_json,evidence_json,reason,method,checked_by,checked_at,oldest_page_at,dna_page_ids_json)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         p,
         id,
@@ -170,6 +181,8 @@ export function recordCompanyCheck(db: DB, raw: CompanyCheckInput) {
         input.method,
         input.checked_by ?? null,
         stamp,
+        oldestPage,
+        JSON.stringify(dnaPages),
       );
       return currentCheck(db, lead);
     })

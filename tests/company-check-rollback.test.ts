@@ -1,0 +1,123 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import Database from 'better-sqlite3';
+import { join } from 'node:path';
+import { createFixture } from './send-gate-fixture';
+import { openDatabase } from '../server/database';
+import { assertExportCoverage } from '../server/workspace-export';
+import { currentCheck } from '../server/company-check';
+
+test('erasing contacts through a legacy write clears all personal check data', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db, proj: { id: p } } = fx;
+  const lead = await fx.createQualifiedLead('Erased Works');
+  db.prepare("UPDATE leads SET country='France' WHERE project_id=? AND id=?").run(p, lead.id);
+  const history = db.prepare('SELECT email FROM address_confirmation_history WHERE project_id=? AND lead_id=?');
+  assert.ok(history.get(p, lead.id));
+  db.prepare("UPDATE leads SET contacts_erased_at='erased' WHERE project_id=? AND id=?").run(p, lead.id);
+  const check = currentCheck(db, lead);
+  assert.deepEqual(check.recipients, []);
+  assert.deepEqual(check.evidence, []);
+  assert.equal(history.get(p, lead.id), undefined);
+});
+
+test('rollback hides withdrawals, stops repairs, permits the old export and respects erasure on upgrade', async (t) => {
+  const fx = await createFixture();
+  const handles: Database.Database[] = [];
+  t.after(() => {
+    for (const conn of handles) if (conn.open) conn.close();
+    fx.dispose();
+  });
+  const { db, dir, proj: { id: p }, adminId } = fx;
+  const kept = await fx.createQualifiedLead('Kept Works');
+  const erased = await fx.createQualifiedLead('Removed Works');
+  for (const lead of [kept, erased]) {
+    db.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at,last_seen_at,not_seen_at)
+      VALUES(?,?,?,?,'found','seen','withdrawn')`).run(p, lead.id, lead.contact_email, lead.website);
+    db.prepare("UPDATE leads SET country='France' WHERE project_id=? AND id=?").run(p, lead.id);
+  }
+  db.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
+    VALUES(?,?,'other@works.example',?,'found')`).run(p, kept.id, kept.website);
+  const job = db.prepare(`INSERT INTO qualification_jobs(project_id,status,scope,task,training_version,training_revision,
+    total,created_by_id,created_by,created_at,updated_at,current_lead_id)
+    VALUES(?,'RUNNING','ids','repair',1,1,1,?,'Manager','now','now',?)`).run(p, adminId, kept.id).lastInsertRowid;
+  db.prepare(`INSERT INTO qualification_job_items(job_id,project_id,lead_id,status,worker,claim_id)
+    VALUES(?,?,?,'PENDING','agy','claim')`).run(job, p, kept.id);
+  const tables = (conn: Database.Database) =>
+    conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all();
+  const oldTables = tables(db).filter(name => name !== 'company_checks' && name !== 'address_confirmation_history');
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, ['scripts/company-check-rollback.mjs', dir, ...args], { encoding: 'utf8' });
+  assert.notEqual(run('--apply').status, 0, 'refuse a live database');
+  db.close();
+  const preview = run();
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.deepEqual(JSON.parse(preview.stdout), {
+    dryRun: true, withdrawn: 2, checks: 2, retired: 2, repairs: 1, pending: 1,
+  });
+  const connect = () => {
+    const conn = new Database(join(dir, 'innovista.db'), { fileMustExist: true });
+    handles.push(conn);
+    return conn;
+  };
+  const before = connect();
+  assert.equal(before.prepare('SELECT count(*) FROM lead_website_emails').pluck().get(), 3);
+  assert.equal(before.prepare('SELECT status FROM qualification_jobs WHERE project_id=? AND id=?').pluck().get(p, job), 'RUNNING');
+  before.close();
+  const apply = run('--apply');
+  assert.equal(apply.status, 0, apply.stderr);
+  assert.equal(JSON.parse(run('--apply').stdout).alreadyApplied, true);
+  const old = connect();
+  assert.deepEqual(tables(old), oldTables);
+  const plan = old.prepare(`EXPLAIN QUERY PLAN SELECT e.value FROM meta m CROSS JOIN json_each(m.value) e
+    WHERE m.key GLOB 'company_rollback:lead_website_emails:*'`).all();
+  assert.match(JSON.stringify(plan), /SEARCH m USING INDEX/);
+  old.prepare(`INSERT OR IGNORE INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
+    VALUES(?,?,?,?,'cached')`).run(p, kept.id, kept.contact_email, kept.website);
+  assert.deepEqual(old.prepare('SELECT email FROM lead_website_emails WHERE project_id=?').pluck().all(p),
+    ['other@works.example']);
+  assert.equal(old.prepare('SELECT status FROM qualification_jobs WHERE project_id=? AND id=?').pluck().get(p, job), 'STOPPED');
+  assert.deepEqual(old.prepare('SELECT lead_id,status,worker,claim_id FROM qualification_job_items WHERE project_id=? AND job_id=?')
+    .get(p, job), { lead_id: kept.id, status: 'PENDING', worker: null, claim_id: null });
+  old.close();
+  // Source-only builds lack Git history. With it, open the same database in the rollback release.
+  if (spawnSync('git', ['cat-file', '-e', '728514f^{commit}']).status === 0) {
+    const copy = mkdtempSync(join(process.cwd(), 'tests', '.check-rollback-'));
+    t.after(() => rmSync(copy, { recursive: true, force: true }));
+    execFileSync('git', ['archive', '--format=tar', '-o', join(copy, 'old.tar'), '728514f', 'server', 'shared', 'package.json']);
+    execFileSync('tar', ['-xf', 'old.tar'], { cwd: copy });
+    const prior = (name: string) => import(pathToFileURL(join(copy, 'server', name + '.ts')).href);
+    const { openDatabase: openOld } = await prior('database');
+    const { exportAll } = await prior('workspace-export');
+    const { addressProof } = await prior('send-gate');
+    const legacy = openOld(dir).db;
+    try {
+      assert.equal(addressProof(legacy, kept)(kept.contact_email), null);
+      assert.ok(exportAll(legacy, dir).bytes > 0);
+    } finally {
+      legacy.close();
+    }
+  } else t.diagnostic('728514f absent. Checked rollback table coverage only.');
+  const writer = connect();
+  writer.prepare("UPDATE leads SET contacts_erased_at='erased' WHERE project_id=? AND id=?").run(p, erased.id);
+  assert.equal(writer.prepare("SELECT 1 FROM meta WHERE key GLOB 'company_rollback:*' AND value LIKE ?")
+    .get('%' + erased.contact_email + '%'), undefined);
+  writer.prepare("UPDATE leads SET name='Corrected' WHERE project_id=? AND id=?").run(p, kept.id);
+  writer.close();
+  const upgraded = openDatabase(dir).db;
+  handles.push(upgraded);
+  assertExportCoverage(upgraded);
+  assert.deepEqual(upgraded.pragma('foreign_key_check'), []);
+  assert.equal(upgraded.prepare("SELECT 1 FROM meta WHERE key GLOB 'company_rollback*'").get(), undefined);
+  assert.deepEqual(upgraded.prepare('SELECT email,not_seen_at FROM lead_website_emails WHERE project_id=? AND not_seen_at IS NOT NULL')
+    .all(p), [{ email: kept.contact_email, not_seen_at: 'withdrawn' }]);
+  assert.deepEqual(currentCheck(upgraded, erased).recipients, []);
+  assert.deepEqual(currentCheck(upgraded, erased).evidence, []);
+  assert.equal(currentCheck(upgraded, kept).checked, false);
+  assert.deepEqual(upgraded.prepare('SELECT email FROM address_confirmation_history WHERE project_id=?').pluck().all(p),
+    [kept.contact_email]);
+});

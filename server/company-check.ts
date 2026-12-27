@@ -26,6 +26,28 @@ export function assertConfirmable(db: DB, p: number, id: number, email: string) 
     throw new HttpError(409, 'Use a current saved company address after erasing contacts.');
 }
 
+// A redirect is trusted only for the exact page accepted for this company's saved host.
+function acceptedRedirectSql(at: string) {
+  return `s.project_id=l.project_id AND s.lead_id=l.id
+    AND s.superseded_at IS NULL AND s.kind='website'
+    AND l.website_key<>'' AND s.accepted_for_host=l.website_key
+    AND (s.http_status IS NULL OR s.http_status BETWEEN 200 AND 299)
+    AND julianday(s.fetched_at) BETWEEN julianday(${at})-30 AND julianday(${at},'+1 second')`;
+}
+
+export function acceptedRedirects(db: DB, lead: Company) {
+  let pages: Map<string, number> | undefined;
+  return (url: string) => {
+    if (!pages) {
+      const rows = db.prepare(`SELECT s.url,s.id FROM leads l JOIN dna_sources s
+        ON ${acceptedRedirectSql("'now'")} WHERE l.project_id=? AND l.id=?`)
+        .all(lead.project_id, lead.id) as { url: string; id: number }[];
+      pages = new Map(rows.map(row => [row.url, row.id]));
+    }
+    return pages.get(url);
+  };
+}
+
 function provenSql(email: string, at: string) {
   return `${savedAfterErasure(email)} AND (
     EXISTS (SELECT 1 FROM address_confirmations a
@@ -38,7 +60,8 @@ function provenSql(email: string, at: string) {
     OR EXISTS (SELECT 1 FROM lead_website_emails w
       WHERE w.project_id=l.project_id AND w.lead_id=l.id AND w.email=${email} AND w.not_seen_at IS NULL
       AND julianday(w.last_seen_at) BETWEEN julianday(${at})-30 AND julianday(${at},'+1 second')
-      AND l.website_key<>'' AND imt_website_key(w.source_url)=l.website_key))`;
+      AND l.website_key<>'' AND (imt_website_key(w.source_url)=l.website_key
+        OR EXISTS (SELECT s.id FROM dna_sources s WHERE ${acceptedRedirectSql(at)} AND s.url=w.source_url))))`;
 }
 
 // This one predicate supplies both the first reason shown on detail and the list facet.
@@ -51,8 +74,13 @@ const reasonSql = `CASE
   WHEN c.website_key<>l.website_key OR c.country<>l.country
     OR ${normalizedName('c.name')}<>${normalizedName('l.name')} THEN 'Company details changed.'
   WHEN c.dna_run_id IS NOT ${latestDna} THEN 'Review the latest DNA.'
+  WHEN c.dna_page_ids_json IS NULL AND (c.dna_run_id IS NOT NULL OR c.method='reader')
+    THEN 'Check the website evidence again.'
   WHEN julianday(c.checked_at) IS NULL OR julianday(c.checked_at) NOT BETWEEN julianday('now')-30 AND julianday('now','+1 second')
     THEN 'Check the company again after 30 days.'
+  WHEN c.oldest_page_at IS NOT NULL AND (julianday(c.oldest_page_at) IS NULL
+    OR julianday(c.oldest_page_at) NOT BETWEEN julianday('now')-30 AND julianday('now','+1 second'))
+    THEN 'Check the website evidence again after 30 days.'
   WHEN NOT EXISTS (SELECT 1 FROM json_each(c.recipients_json) r WHERE ${provenSql('r.value', "'now'")})
     THEN 'Confirm this address in a new company check.'
   ELSE '' END`;
@@ -97,6 +125,16 @@ export function currentCheck(db: DB, lead: Company) {
 export function requireCompanyCheck(db: DB, project_id: number, id: number) {
   const state = currentCheck(db, { project_id, id });
   if (!state.checked) throw new HttpError(409, 'Company check required. ' + state.reason);
+}
+
+/** A check may still stand after one of several addresses has expired. */
+export function checkedRecipients(db: DB, lead: Company) {
+  const rows = db.prepare(`SELECT recipient.value FROM leads l
+    JOIN company_checks c ON c.id=(${latest}) AND c.project_id=l.project_id AND c.lead_id=l.id
+    JOIN json_each(CASE WHEN (${reasonSql})='' THEN c.recipients_json ELSE '[]' END) recipient
+    WHERE l.project_id=? AND l.id=? AND ${provenSql('recipient.value', "'now'")}`)
+    .pluck().all(lead.project_id, lead.id) as string[];
+  return new Set(rows);
 }
 
 export function provenAddress(

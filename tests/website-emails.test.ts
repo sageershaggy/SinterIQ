@@ -9,6 +9,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import request from 'supertest';
 import { createApp } from '../server/app';
 import { websiteKey } from '../server/database';
+import { visibleText } from '../server/visible-text';
+import { recordCompanyCheck } from '../server/record-company-check';
 import { saveSiteCompanyEmail } from '../server/contact-owner';
 import { safePage } from '../server/enrich';
 import { recordFieldChanges } from '../server/field-history';
@@ -50,7 +52,8 @@ async function fixture(t: TestContext) {
       name: 'Kestrel ' + ++count,
       name_key: 'kestrel ' + count,
       website: 'https://' + host + '/',
-      website_key: websiteKey('https://' + host + '/'),
+      website_key: websiteKey(fields.website ?? 'https://' + host + '/'),
+      country: 'Germany',
       created_at: at,
       updated_at: at,
       ...fields,
@@ -80,7 +83,19 @@ async function fixture(t: TestContext) {
     db
       .prepare("INSERT INTO email_suppressions(recipient,reason,created_at) VALUES(?,'Email bounced',?)")
       .run(email, at);
-  return { db, admin, auth, add, lead, list, target, save, contact, block };
+  const check = (id: number) => {
+    const company = lead(id);
+    const recipients = db.prepare(`SELECT email FROM lead_website_emails WHERE project_id=1 AND lead_id=?
+      UNION SELECT email FROM address_confirmations WHERE project_id=1 AND lead_id=?`).pluck().all(id, id) as string[];
+    recordCompanyCheck(db, {
+      project_id: 1, lead_id: id, method: 'person', result: 'checked', checked_by: 1, recipients,
+      evidence: [
+        { field: 'website', url: company.website, quote: company.name },
+        { field: 'country', url: company.website, quote: company.country },
+      ],
+    });
+  };
+  return { db, admin, auth, add, lead, list, target, save, contact, block, check };
 }
 
 const protect = (email: string) => {
@@ -160,6 +175,23 @@ test('the pages IMT already keeps are read as well', async (t) => {
   assert.equal(websiteEmails(f.db, f.lead(id))[0].source_url, `https://${host}/services`);
 });
 
+test('DNA can read a script-hidden page but flattened text is never address proof', async (t) => {
+  const f = await fixture(t);
+  const id = f.add();
+  const url = f.lead(id).website;
+  const content = visibleText(`Hi<div hidden>Welcome to our workshop. Contact secret@${host}</div>`);
+  assert.match(content, /Welcome to our workshop/);
+  f.db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+    VALUES(1,?,'website',?,?,'hash',?)`).run(id, url, content, new Date().toISOString());
+  assert.equal(saveStoredWebsiteEmails(f.db, 1, id), 0);
+  f.db.prepare("UPDATE dna_sources SET html_gz=x'00' WHERE project_id=1 AND lead_id=?").run(id);
+  saveCrawledWebsiteEmails(f.db, 1, id, [{
+    category: 'home', storedUrls: [url], page: { url, content, truncated: false },
+  }]);
+  saveCrawledWebsiteEmails(f.db, 1, id, [{ category: 'home', page: { url, content, truncated: false } }]);
+  assert.deepEqual(f.list(id), []);
+});
+
 test('a cached reading uses the saved HTML before template text was flattened', async (t) => {
   const f = await fixture(t);
   const id = f.add();
@@ -181,6 +213,7 @@ test('a website address is written to only when nothing saved can be, general ma
   const page = `quotes@${host} careers@${host} info@${host} agency@kestrel-studio.co.uk`;
   const empty = f.add();
   f.save(empty, page);
+  f.check(empty);
   assert.equal(f.target(empty), 'info@' + host);
   assert.equal(emailRecipient(f.db, f.lead(empty), 'info@' + host).saved, true);
   assert.equal(emailRecipient(f.db, f.lead(empty), 'info@' + host).contact_name, '');
@@ -194,6 +227,7 @@ test('a website address is written to only when nothing saved can be, general ma
   f.contact(imported, 'Ann Poe', 'ann@merlin-widgets.co.uk', 'import');
   assert.equal(f.target(imported), null);
   f.save(imported, 'office@merlin-widgets.co.uk', 'https://merlin-widgets.co.uk/');
+  f.check(imported);
   assert.equal(f.target(imported), 'office@merlin-widgets.co.uk');
   // The company moved to another website: the old address is shown, not used.
   f.db.prepare("UPDATE leads SET website='https://heron-widgets.co.uk/' WHERE id=?").run(imported);
@@ -231,6 +265,7 @@ test('saved pages fill missing recipients without displacing a confirmed decisio
             "INSERT INTO address_confirmations(project_id,lead_id,email,confirmed_at,confirmed_by,note) VALUES(1,?,?,?,1,'By phone')",
           )
           .run(id, 'director@' + site, at);
+        f.check(id);
       }
       ids.push(id);
     }
@@ -242,6 +277,7 @@ test('saved pages fill missing recipients without displacing a confirmed decisio
       const { website } = f.lead(id);
       const site = new URL(website).hostname;
       f.save(id, `info@${site} sales@${site} sam@${site} hr@${site}`, website);
+      f.check(id);
     }),
   )();
   ids.forEach((id, index) => {
@@ -697,10 +733,12 @@ test('an address on the website goes before an unconfirmed one, in the export to
   const old = listed('Alder');
   assert.equal(f.target(old),null,'An imported decision maker still needs confirmation.');
   f.save(old, 'hello@' + host);
+  f.check(old);
   assert.equal(f.target(old), 'hello@' + host);
   // The same person's address on their own website is confirmed.
   const shown = listed('Birch');
   f.save(shown, 'hello@' + host + ' dana@' + host);
+  f.check(shown);
   const both = outreachAddresses(f.db, f.lead(shown)).target!;
   assert.deepEqual([both.email, both.rank, both.confirmed], ['dana@' + host, 1, true]);
   // Also when that address is a saved contact's, and the unconfirmed one is a general mailbox.
@@ -708,11 +746,13 @@ test('an address on the website goes before an unconfirmed one, in the export to
   f.contact(buyer, 'Lee Moss', 'lee@' + host, 'import');
   assert.equal(f.target(buyer), null);
   f.save(buyer, 'lee@' + host);
+  f.check(buyer);
   assert.equal(f.target(buyer), 'lee@' + host);
   assert.equal(outreachAddresses(f.db, f.lead(buyer)).target!.name, 'Lee Moss');
   // Typing an address alone cannot take priority over a published address.
   const typed = f.add({ name: 'Cedar', name_key: 'cedar', created_via: 'manual', contact_name: 'Sam Reed', contact_role: 'Director', contact_email: 'sam@' + host } as Partial<Lead>);
   f.save(typed, 'hello@' + host);
+  f.check(typed);
   assert.equal(f.target(typed), 'hello@' + host);
   const none = f.add({ name: 'Dogwood', name_key: 'dogwood' } as Partial<Lead>);
   [old, shown, typed, none].forEach(qualify);

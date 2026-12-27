@@ -19,12 +19,12 @@ test('a video gets sentences from pages its DNA answers did not quote, without m
     fs.rmSync(dir, { recursive: true, force: true });
   });
   db.pragma('foreign_keys = OFF');
-  const add = (url: string, text: string, superseded: string | null = null) =>
+  const add = (url: string, text: string, superseded: string | null = null, days = 0) =>
     db
       .prepare(
-        "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,superseded_at) VALUES(1,1,'website',?,?,'x','x',?)",
+        "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,superseded_at) VALUES(1,1,'website',?,?,'x',?,?)",
       )
-      .run(url, `${menu} ${text} ${footer}`, superseded);
+      .run(url, `${menu} ${text} ${footer}`, new Date(Date.now() - days * 86_400_000).toISOString(), superseded);
   const known = 'Larkfield Pantry is a family shop that sells fresh food from farms close to town.';
   const trade = 'Our trade desk supplies cafes, hotels and schools across the county with fresh vegetables every morning.';
   add(site, known + ' We open early on market days so that people can shop before they go to work.');
@@ -40,6 +40,7 @@ test('a video gets sentences from pages its DNA answers did not quote, without m
     add(site + 'delivery-' + page, `Home Shop Offers Contact We No Longer Offer Free Delivery to local businesses across the ${page} side of town.`);
   add(site + 'service', 'We used to offer a repair service for kitchen scales in the shop next door.');
   add(site + 'old', 'We used to run a second shop on the other side of the river until last year.', 'then');
+  add(site + 'wholesale', 'Our wholesale counter supplies restaurants in the valley with whole cheeses every single week.', null, 45);
   add('https://another-pantry.co.uk/', 'Another company bakes its bread at night and brings it to shops before sunrise.');
   const lead = { id: 1, project_id: 1, website: site };
   const screen = (text: string) => text.replaceAll('Robin Ashdown', '[redacted]');

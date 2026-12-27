@@ -1,4 +1,5 @@
 import { addressBatch } from '../server/confirmed-address';
+import { gzipSync } from 'node:zlib';
 import { outreachAddresses } from '../server/outreach-address';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,10 +8,11 @@ import { recordGeneration } from '../server/draft-review';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFixture, previewMessage } from './send-gate-fixture';
-import { companyCheckedSql, currentCheck } from '../server/company-check';
+import { companyCheckedSql, currentCheck, provenAddress } from '../server/company-check';
 import { recordCompanyCheck } from '../server/record-company-check';
 import {
   saveWebsiteEmails,
+  saveStoredWebsiteEmails,
   currentWebsiteEmails,
   eraseWebsiteEmails,
 } from '../server/website-emails';
@@ -18,6 +20,7 @@ import { markQualified, moveStage } from '../server/stages';
 import { defaultSendLaterSlot } from '../shared/send-later';
 import { assertAddress } from '../server/email';
 import { addressProof } from '../server/send-gate';
+import type { DB } from '../server/database';
 
 const url = 'https://workshop-tools.de/';
 const email = 'desk@workshop-tools.de';
@@ -311,6 +314,97 @@ test('reader requires fresh, current, same-company website quotes and fresh reci
   }
 });
 
+function toolsAnswer(db: DB, p: number, id: number, source: number) {
+  const run = Number(db.prepare(`INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
+    VALUES(?,?,'[]','[]','fake','fake','Reader',datetime('now'))`).run(p, id).lastInsertRowid);
+  db.prepare(`INSERT INTO dna_answers(run_id,question_id,question_key,answer,found,evidence_json)
+    VALUES(?,1,'work','Tools',1,?)`).run(run, JSON.stringify([{ source_id: source, quote: 'makes tools' }]));
+  return { dna_run_id: run, dna_confirmed: true };
+}
+
+test('the reader and manual DNA check expire with the oldest page actually used', async (t) => {
+  const { db, p, id, save, input, read } = await fixture(t);
+  save(email);
+  const old = new Date(Date.now() - 29 * 86400000).toISOString();
+  const insert = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+    VALUES(?,?,'website',?,?,'hash',?)`);
+  const source = Number(insert.run(p, id, url, evidence[0].quote, old).lastInsertRowid);
+  const country = Number(insert.run(p, id, url + 'office', evidence[1].quote, new Date().toISOString()).lastInsertRowid);
+  const checkExpiry = () => {
+    const oldest = db.prepare(`SELECT oldest_page_at FROM company_checks
+      WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1`).pluck().get(p, id);
+    assert.equal(oldest, old);
+    assert.ok(read().checked);
+    db.prepare(`UPDATE company_checks SET oldest_page_at=datetime('now','-31 days')
+      WHERE project_id=? AND lead_id=?`).run(p, id);
+    assert.equal(read().checked, false);
+    assert.equal(db.prepare('SELECT ' + companyCheckedSql + ' FROM leads l WHERE l.project_id=? AND l.id=?')
+      .pluck().get(p, id), 0);
+  };
+  const reader = recordCompanyCheck(db, {
+    ...input, method: 'reader', evidence: [evidence[0], { ...evidence[1], url: url + 'office' }],
+  });
+  assert.deepEqual(reader.evidence.map(e => e.source_id), [source, country]);
+  checkExpiry();
+  assert.ok(recordCompanyCheck(db, input).checked);
+  assert.equal(db.prepare(`SELECT oldest_page_at FROM company_checks
+    WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1`).pluck().get(p, id), null);
+  const reviewed = { ...input, ...toolsAnswer(db, p, id, source) };
+  recordCompanyCheck(db, reviewed);
+  checkExpiry();
+  db.prepare("UPDATE dna_sources SET superseded_at='retired' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(p, id, source);
+  const replacement = insert.run(p, id, url + 'new', page, new Date().toISOString()).lastInsertRowid;
+  assert.ok(recordCompanyCheck(db, reviewed).checked);
+  assert.deepEqual(JSON.parse(db.prepare(`SELECT dna_page_ids_json FROM company_checks
+    WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1`).pluck().get(p, id) as string), [replacement]);
+  db.prepare('DELETE FROM dna_sources WHERE project_id=? AND lead_id=? AND id=?').run(p, id, replacement);
+  assert.equal(read().checked, false);
+});
+
+test('only a stored accepted redirect supplies both page and address proof', async (t) => {
+  const { db, p, id, input, read, lead } = await fixture(t);
+  const landing = 'https://de.workshop-tools.de/contact';
+  const source = Number(db.prepare(`INSERT INTO dna_sources
+    (project_id,lead_id,kind,url,html_gz,text,content_hash,fetched_at,accepted_for_host)
+    VALUES(?,?,'website',?,?,?,'hash',?,'other.de')`)
+    .run(p, id, landing, gzipSync(page + ' ' + email), page, new Date().toISOString()).lastInsertRowid);
+  const redirected = { ...input, evidence: evidence.map(e => ({ ...e, url: landing, source_id: source })) };
+  assert.equal(saveStoredWebsiteEmails(db, p, id), 0);
+  assert.throws(() => recordCompanyCheck(db, redirected), /own website/);
+  db.prepare("UPDATE dna_sources SET accepted_for_host='workshop-tools.de' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(p, id, source);
+  assert.equal(saveStoredWebsiteEmails(db, p, id), 1);
+  assert.ok(provenAddress(db, lead, email));
+  const reviewed = { ...redirected, ...toolsAnswer(db, p, id, source) };
+  assert.ok(recordCompanyCheck(db, reviewed).checked);
+  assert.ok(recordCompanyCheck(db, { ...reviewed, method: 'reader' }).checked);
+  assert.equal(outreachAddresses(db, lead).target?.email, email);
+  db.prepare("UPDATE dna_sources SET accepted_for_host='' WHERE project_id=? AND lead_id=? AND id=?")
+    .run(p, id, source);
+  assert.equal(provenAddress(db, lead, email), false);
+  assert.equal(read().checked, false);
+});
+
+test('the composer only suggests a still-proven address in the latest valid check', async (t) => {
+  const { db, p, id, save, lead, input } = await fixture(t);
+  const second = 'info@workshop-tools.de';
+  const target = () => outreachAddresses(db, lead).target?.email;
+  save(email + ' ' + second);
+  assert.equal(target(), undefined);
+  recordCompanyCheck(db, { ...input, recipients: [second] });
+  assert.equal(target(), second);
+  recordCompanyCheck(db, { ...input, recipients: [email, second] });
+  for (const stamp of [null, new Date(Date.now() - 31 * 86400000).toISOString()]) {
+    db.prepare('UPDATE lead_website_emails SET last_seen_at=? WHERE project_id=? AND lead_id=? AND email=?')
+      .run(stamp, p, id, email);
+    assert.equal(target(), second);
+    assert.equal(outreachAddresses(db, lead).usable.find(item => item.email === email)?.confirmed, false);
+  }
+  recordCompanyCheck(db, { ...input, result: 'unclear' });
+  assert.equal(target(), undefined);
+});
+
 test('only a successful reread of the source page can withdraw website proof', async (t) => {
   const { db, p, id, lead, input, save, read } = await fixture(t);
   const active = () => currentWebsiteEmails(db, lead).map((r) => r.email);
@@ -347,9 +441,10 @@ test('only a successful reread of the source page can withdraw website proof', a
   available(false);
   assert.equal(read().checked, false);
   save(email);
-  available(true);
+  assert.equal(outreachAddresses(db, lead).target, null);
   assert.deepEqual(active(), [email]);
   recordCompanyCheck(db, input);
+  available(true);
   eraseWebsiteEmails(db, p, id);
   assert.doesNotMatch(
     JSON.stringify(

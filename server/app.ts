@@ -189,7 +189,7 @@ import { extensionStoreUrl, extensionUsage, recordExtensionCapture } from './ext
 import { installTeamActivity } from './team-activity';
 import { installToday } from './today';
 import { installCrm } from './crm';
-import { companyActivityRows } from './company-activity';
+import { companyActivityRows, withoutContacts } from './company-activity';
 import { installHandoff, readHandoff } from './handoff';
 import { getQualifyThreshold, runRecommendation, installCheckDecision } from './check-decision';
 import { checkProgress } from './check-progress';
@@ -295,6 +295,7 @@ import { installDnaRoutes, type LeadDnaExecutionResult } from './dna';
 import {
   addDnaCaptures,
   companyLanding,
+  contactRedactListForLead,
   createGuardedCompanyFetch,
   discoverCompanyPages,
   dnaEvidenceVersion,
@@ -2844,7 +2845,7 @@ export function createApp(options: {
       'detail',
     );
     const check = currentCheck(db, lead);
-    res.json({
+    const detail = {
       ...lead,
       ...history,
       company_check: lead.contact_locked
@@ -2870,7 +2871,12 @@ export function createApp(options: {
               { name: string } | undefined
           )?.name ?? null)
         : null,
-    });
+    };
+    res.json(
+      lead.contact_locked
+        ? withoutContacts(db, getInternalLead(db, project, lead.id), detail)
+        : detail,
+    );
   });
   app.put('/api/projects/:projectId/leads/:leadId', (req, res) => {
     const project = getProject(db, positiveId(req.params.projectId), req.user);
@@ -3413,6 +3419,8 @@ export function createApp(options: {
         searched: leadResearch.searchedSummary(research),
         researchRanOut: researched.ranOut,
         linksNotRead: unread,
+        // The postal address stays readable: the company's city and country are judged on it.
+        contacts: contactRedactListForLead(db, project.id, { ...lead, address: '' }),
       });
       for (const link of unread.slice(0, 3))
         qualified.gaps.push(

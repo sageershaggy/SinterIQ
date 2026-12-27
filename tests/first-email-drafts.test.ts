@@ -141,6 +141,8 @@ test('a company a person marks Qualified gets one draft to read, with the quote 
   );
   await f.tick();
   assert.equal(f.state.inputs.length, 1, 'one call');
+  f.db.prepare("UPDATE leads SET country='France' WHERE project_id=? AND id=?").run(f.p, id);
+  assert.equal(f.draft(id), undefined);
 });
 
 test('no good fact, or two answers that break the rules, means no draft and a reason', async (t) => {

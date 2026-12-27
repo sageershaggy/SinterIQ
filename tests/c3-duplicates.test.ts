@@ -556,9 +556,12 @@ test('merge refuses conflicting edited drafts for one sender and preserves both'
   const p = fx.proj1;
   const keep_id = fx.insertRawLead(p, { name: 'First' });
   const drop_id = fx.insertRawLead(p, { name: 'Second' });
-  for (const id of [keep_id, drop_id])
-    fx.db.prepare(`INSERT INTO email_drafts(project_id,lead_id,account_id,revision,document_json,updated_at)
-      VALUES(?,?,1,2,?,?)`).run(p, id, JSON.stringify({ subject: 'Draft ' + id }), now());
+  for (const id of [keep_id, drop_id]) {
+    fx.db.prepare(`INSERT INTO email_drafts(project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved)
+      VALUES(?,?,1,1,?,?,1)`).run(p, id, JSON.stringify({ subject: 'Draft ' + id }), now());
+    fx.db.prepare(`INSERT INTO email_ai_origins(project_id,lead_id,account_id,body_hash,source,flags_json)
+      VALUES(?,?,1,'previous','batch','{}')`).run(p, id);
+  }
   const res = await fx.admin.call('post', '/projects/' + p + '/duplicates/merge', {
     keep_id, drop_id, confirm: true, field_choices: {},
   });

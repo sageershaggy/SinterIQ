@@ -1,0 +1,91 @@
+// Stop IMT, then run node scripts/company-check-rollback.mjs <data folder> [--apply].
+import Database from 'better-sqlite3';
+import { join } from 'node:path';
+
+const repair = "status='RUNNING' AND task='repair'";
+const withdrawn = 'not_seen_at IS NOT NULL';
+const tables = ['lead_website_emails', 'company_checks', 'address_confirmation_history'];
+
+// The old exporter refuses every unknown table. Use its private, indexed meta table
+// as the side table, with one key per company and kind of record.
+function park(db, table) {
+  const fields = db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all(table);
+  if (!fields.length || fields.some(name => !/^[a-z_]+$/.test(name))) throw new Error();
+  db.exec(`INSERT INTO meta(key,value)
+    SELECT 'company_rollback:${table}:'||project_id||':'||lead_id,
+      json_group_array(json_object(${fields.map(name => `'${name}',"${name}"`).join(',')}))
+    FROM ${table} ${table === 'lead_website_emails' ? 'WHERE ' + withdrawn : ''}
+    GROUP BY project_id,lead_id`);
+}
+
+function rollback(db, apply) {
+  if (db.prepare("SELECT 1 FROM meta WHERE key='company_rollback'").get())
+    return { alreadyApplied: true };
+  const count = sql => db.prepare('SELECT count(*) FROM ' + sql).pluck().get();
+  const report = {
+    dryRun: !apply,
+    withdrawn: count('lead_website_emails WHERE ' + withdrawn),
+    checks: count('company_checks'),
+    retired: count('address_confirmation_history'),
+    repairs: count('qualification_jobs WHERE ' + repair),
+    pending: count(`qualification_job_items i JOIN qualification_jobs j
+      ON j.project_id=i.project_id AND j.id=i.job_id
+      WHERE j.task='repair' AND j.status='RUNNING' AND i.status='PENDING'`),
+  };
+  if (!apply) return report;
+  const at = new Date().toISOString();
+  db.prepare(`UPDATE qualification_job_items AS i SET worker=NULL,claim_id=NULL
+    WHERE status='PENDING' AND EXISTS (SELECT 1 FROM qualification_jobs j
+      WHERE j.project_id=i.project_id AND j.id=i.job_id AND j.task='repair' AND j.status='RUNNING')`).run();
+  db.prepare(`UPDATE qualification_jobs SET status='STOPPED',current_lead_id=NULL,finished_at=?,updated_at=?,
+    last_error='Repair stopped for rollback. Restart pending companies after upgrade.'
+    WHERE ${repair}`).run(at, at);
+
+  // The older release cannot track changes to evidence or edits to generated drafts.
+  db.prepare(`UPDATE company_checks SET voided_at=?,void_reason='Check again after rollback.'
+    WHERE voided_at IS NULL`).run(at);
+  db.exec('UPDATE email_drafts SET machine_written=0 WHERE machine_written=1');
+  for (const table of tables) park(db, table);
+  const remove = tables.map(table =>
+    `DELETE FROM meta WHERE key='company_rollback:${table}:'||OLD.project_id||':'||OLD.id;`
+  ).join('\n');
+  db.exec(`
+    DROP TRIGGER IF EXISTS company_page_removed;
+    DROP TRIGGER IF EXISTS company_page_changed;
+    DROP TRIGGER IF EXISTS company_identity_changed;
+    DROP TRIGGER IF EXISTS company_contacts_erased;
+    DROP TRIGGER IF EXISTS company_first_draft;
+    DROP TRIGGER IF EXISTS company_last_address_missing;
+    DELETE FROM lead_website_emails WHERE ${withdrawn};
+    DROP TABLE company_checks;
+    DROP TABLE address_confirmation_history;
+
+    CREATE TRIGGER rollback_contacts_erased AFTER UPDATE OF contacts_erased_at ON leads
+      WHEN NEW.contacts_erased_at IS NOT NULL BEGIN ${remove} END;
+    CREATE TRIGGER rollback_company_deleted AFTER DELETE ON leads BEGIN ${remove} END;
+    CREATE TRIGGER rollback_withdrawn BEFORE INSERT ON lead_website_emails
+      WHEN EXISTS (SELECT 1 FROM meta m CROSS JOIN json_each(m.value) e
+        WHERE m.key='company_rollback:lead_website_emails:'||NEW.project_id||':'||NEW.lead_id
+        AND json_extract(e.value,'$.email')=lower(trim(NEW.email)))
+      BEGIN SELECT RAISE(IGNORE); END;
+  `);
+  db.prepare("INSERT INTO meta(key,value) VALUES('company_rollback',?)").run(at);
+  return report;
+}
+
+let db;
+try {
+  const args = process.argv.slice(2);
+  const apply = args.includes('--apply');
+  const [dir] = args.filter(arg => arg !== '--apply');
+  if (!dir || dir.startsWith('--') || args.length !== (apply ? 2 : 1)) throw new Error();
+  db = new Database(join(dir, 'innovista.db'), { fileMustExist: true, readonly: !apply, timeout: 0 });
+  if (apply) db.pragma('locking_mode = EXCLUSIVE');
+  const run = db.transaction(() => rollback(db, apply));
+  console.log(JSON.stringify(apply ? run.exclusive() : run()));
+} catch {
+  console.error('Rollback refused. Stop IMT and check the data folder before retrying.');
+  process.exitCode = 1;
+} finally {
+  db?.close();
+}

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createFixture, previewMessage } from './send-gate-fixture';
 import { mergeContext } from '../server/email-blocks';
+import { recordGeneration } from '../server/draft-review';
 import { renderHtmlEmail } from '../server/email-html';
 import { embedSignatureLogo } from '../server/signature';
 import { blankSignature } from '../shared/signature';
@@ -589,6 +590,41 @@ async function queued(fx: Fixture, name: string) {
     url: base + '/outbox/' + result.body.id,
   };
 }
+
+test('Outbox only resolves DNA when used, once per scheduled item', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Merge Works');
+  const prepared = t.mock.method(fx.db, 'prepare');
+  const reads = async () => {
+    prepared.mock.resetCalls();
+    const res = await fx.bda('get', a.base + '/outbox').expect(200);
+    assert.equal(res.body.items[0].blocked_reason, '');
+    return prepared.mock.calls.filter(call => /FROM dna_runs\s+WHERE project_id = \?/i.test(String(call.arguments[0]))).length;
+  };
+  assert.equal(await reads(), 0);
+  fx.db.prepare("UPDATE scheduled_emails SET subject='{{DNA_what|Short question}}' WHERE project_id=? AND id=?")
+    .run(fx.proj.id, a.id);
+  assert.equal(await reads(), 1);
+});
+
+test('restoring edited AI mail preserves it through an identity correction', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const a = await queued(fx, 'Edited Works');
+  const { db, bdaId, proj: { id: p } } = fx;
+  recordGeneration(db, p, a.lead.id, bdaId, 'first-email', { ...a.doc, subject: 'Original' },
+    { removed_banned_phrases: [], flagged_numbers: [] });
+  db.prepare('UPDATE scheduled_emails SET ai_origin=1 WHERE project_id=? AND id=?').run(p, a.id);
+  await fx.bda('post', a.url + '/cancel', { restore_draft: true }).expect(200);
+  const draft = () => db.prepare('SELECT machine_written,document_json FROM email_drafts WHERE project_id=? AND lead_id=? AND account_id=?')
+    .get(p, a.lead.id, bdaId) as { machine_written: number; document_json: string };
+  assert.equal(draft().machine_written, 0);
+  // An older restore had no explicit marker.
+  db.prepare('UPDATE email_drafts SET machine_written=NULL WHERE project_id=? AND lead_id=?').run(p, a.lead.id);
+  db.prepare("UPDATE leads SET country='France' WHERE project_id=? AND id=?").run(p, a.lead.id);
+  assert.equal(JSON.parse(draft().document_json).subject, a.doc.subject);
+});
 
 test('a scheduled reply keeps its incoming message when restored from Outbox', async (t) => {
   const fx = await createFixture();

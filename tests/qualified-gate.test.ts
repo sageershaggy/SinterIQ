@@ -892,6 +892,63 @@ test('13. GET .../leads/:id shows email and phone of an ASSIGNED lead to its BDA
   }
 });
 
+test('Sales finds no contact detail anywhere in a company that is not Qualified yet', async () => {
+  const f = await createFixture();
+  try {
+    const email = 'early@company-9.co.uk';
+    const lead = await f.seedLead('ASSIGNED', { assignedTo: f.bdaId, email, phone: '+44 20 7946 0911' });
+    const path = `/projects/${f.project.id}/leads/${lead.id}`;
+    const user = await f.admin('post', '/users', { username: 'sales-gate', name: 'Sales Gate', password: bdaPassword, role: 'sales' });
+    assert.equal(user.status, 201, user.text);
+    assert.equal((await f.admin('put', `/users/${user.body.id}/projects`, { project_ids: [f.project.id] })).status, 200);
+    const agent = request.agent(f.app);
+    const host = new URL(f.origin).host;
+    const login = await makeCaller(agent, '', host)('post', '/auth/login', { username: 'sales-gate', password: bdaPassword });
+    assert.equal(login.status, 200, login.text);
+    const sales = makeCaller(agent, login.body.csrf_token, host);
+
+    const secret = `Write to ${email} or old@elsewhere.example, phone 02079460911.`;
+    const at = new Date().toISOString();
+    const run = f.db.prepare('SELECT id FROM qualification_runs WHERE lead_id=?').pluck();
+    if (!run.get(lead.id)) f.makeQualificationCurrent(lead.id);
+    f.db.prepare('UPDATE qualification_runs SET evidence_json=? WHERE lead_id=?').run(
+      JSON.stringify([{ id: 'E1', kind: 'website', title: 'Home', url: 'https://company-9.example/', content: 'Makes pumps. ' + secret, captured_at: at }]),
+      lead.id,
+    );
+    f.db.prepare("INSERT INTO email_messages(project_id,lead_id,to_email,subject,body,status,created_by,created_at) VALUES(?,?,?,'Hello',?,'SENT','Manager Gate',?)")
+      .run(f.project.id, lead.id, email, secret, at);
+    f.db.prepare("INSERT INTO outreach_events(project_id,lead_id,outcome,notes,created_by,created_at) VALUES(?,?,'BOUNCED',?,'Manager Gate',?)")
+      .run(f.project.id, lead.id, secret, at);
+    f.db.prepare("INSERT INTO lead_field_history(project_id,lead_id,field,previous_value,new_value,origin,evidence,source_url,changed_at,changed_by) VALUES(?,?,'city','Bonn','Munich','research',?,'https://company-9.example/',?,'Manager Gate')")
+      .run(f.project.id, lead.id, secret, at);
+    const said = await sales('post', path + '/comments', { body: secret });
+    assert.equal(said.status, 201);
+    assert.doesNotMatch(said.text, /early@|7946\s?0911/);
+    f.db.prepare("UPDATE leads SET notes=?,list_data=?,address='Munich' WHERE id=?").run(secret, JSON.stringify({ Desk: secret }), lead.id);
+
+    const hidden = /early@|old@elsewhere|7946\s?0911/;
+    for (const url of [path, path + '/research-profile', path + '/crm']) {
+      const seen = await sales('get', url);
+      assert.equal(seen.status, 200, seen.text);
+      assert.doesNotMatch(seen.text, hidden, url);
+      for (const caller of [f.admin, f.bda]) assert.match((await caller('get', url)).text, hidden, url);
+    }
+    const { body } = await sales('get', path);
+    assert.equal(body.contact_locked, true);
+    assert.match(body.runs[0].evidence[0].content, /^Makes pumps\. Write to \[redacted\]/);
+    assert.deepEqual([body.city, body.contact_name, body.runs[0].evidence[0].captured_at], ['Munich', lead.contact_name, at]);
+    assert.equal(body.comments[0].can_edit, false);
+
+    f.setStageDirect(lead.id, 'QUALIFIED', 'ASSIGNED');
+    const open = await sales('get', path);
+    assert.equal(open.body.contact_email, email);
+    assert.match(open.body.runs[0].evidence[0].content, hidden);
+    assert.equal(open.body.comments[0].can_edit, true);
+  } finally {
+    f.dispose();
+  }
+});
+
 test('14. POST .../leads, PUT .../assignment and GET .../leads list treat a locked lead by the same rule', async () => {
   const f = await createFixture();
   try {

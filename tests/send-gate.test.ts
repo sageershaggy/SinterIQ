@@ -151,19 +151,17 @@ test('market aliases, country check reset, score defaults, Manager-only decision
   db.prepare('UPDATE leads SET contact_email=? WHERE project_id=? AND id=?').run(published, p, id);
   for (const site of ['other.example', 'company.example']) {
     page.run(p, id, published, 'https://' + site, new Date().toISOString());
-    assert.equal(
-      outreachAddresses(db, load()).target?.email,
-      site === 'other.example' ? undefined : published,
-    );
+    assert.equal(outreachAddresses(db, load()).target, null);
   }
   db.prepare('UPDATE leads SET contact_email=? WHERE project_id=? AND id=?').run(doc.to, p, id);
   await refuse(/Confirm this address/);
   const proof = { action: 'address', email: lead.contact_email, note: 'Confirmed by phone' };
   await bda('post', gate, { ...proof, note: '  ' }).expect(400);
   await bda('post', gate, proof).expect(200);
-  assert.equal(outreachAddresses(db, load()).target?.email, doc.to);
+  assert.equal(outreachAddresses(db, load()).target, null);
   await refuse(/Company check/);
   confirmAddress(db, p, id, doc.to);
+  assert.equal(outreachAddresses(db, load()).target?.email, doc.to);
   const resolve = {
     action: 'resolve',
     id: uncertain(),
@@ -812,7 +810,8 @@ test('Outbox list caches sender access and checks files without reading contents
     sql.filter((query) => query.includes('SELECT id,username,name,role FROM accounts')).length,
     1,
   );
-  assert.doesNotMatch(sql.join('\n'), /preserved_lead_count|html_gz|FROM dna_sources/i);
+  // The delivery gate checks redirect IDs, without loading page contents.
+  assert.doesNotMatch(sql.join('\n'), /preserved_lead_count|html_gz|(?<!SELECT s\.id )FROM dna_sources/i);
   const files = sql.filter((query) => query.includes('FROM email_files'));
   assert.ok(files.length);
   for (const query of files)

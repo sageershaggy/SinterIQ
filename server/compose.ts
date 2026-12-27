@@ -1,5 +1,6 @@
 import { addressReason, approvalReason, installSendGate, isCopiedSubject, sendGate, deliveryApproval } from './send-gate';
 import { answersForEmail, companyTone } from './dna';
+import { quoteFinder, type FindQuote } from './dna-proof';
 import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
 import { workspaceFooter } from './workspace-profile-schema';
 import { messageSignature } from './signature';
@@ -297,11 +298,11 @@ function draftTemplate(db: DB, projectId: number, user: User, id: string, revisi
 }
 
 // Screen whole answers before clipping so a cutoff cannot expose part of an address.
-function draftProfile(db: DB, lead: Lead, reasons: string[]) {
+function draftProfile(db: DB, lead: Lead, reasons: string[], find: FindQuote) {
   const redact = contactRedactListForLead(db, lead.project_id, lead);
   const screen = providerScreen(providerPrivacy(db, lead));
   const clean = (text: string) => screen(scrubContactDetails(text, redact)).trim();
-  const answers = answersForEmail(db, lead);
+  const answers = answersForEmail(db, lead, find);
   const rank = (a: typeof answers[number]) =>
     Number(/need|opportun|pain|service|product|growth|priorit/i.test(a.question_key + ' ' + a.question));
   answers.sort((a,b) => rank(b) - rank(a));
@@ -316,8 +317,9 @@ function draftProfile(db: DB, lead: Lead, reasons: string[]) {
  */
 export function leadEmailEvidence(db: DB, project: Project, lead: Lead) {
   const qual = currentQualificationContext(db, lead);
-  const profile = draftProfile(db, lead, qual.reasons);
-  const tone = companyTone(db, lead);
+  const find = quoteFinder(db, lead);
+  const profile = draftProfile(db, lead, qual.reasons, find);
+  const tone = companyTone(db, lead, find);
   const signal = latestAcceptedSignal(db, project.id, lead.id);
   const mailbox = getProjectMailSettings(db, project.id);
   let rubric = project.rubric;

@@ -62,10 +62,11 @@ export type OwnPage = ReturnType<typeof currentOwnPages> extends Map<number, inf
  * Looks quotes up in the current pages of one company's own website, the cited page first. A page
  * read again has a new number, so the sentence decides. A quote that holds one of our marks was
  * taken from screened text, so it is compared with the page screened in the same way.
- * Reads every page of the company: for one company at a time, never for a list.
+ * Reads every page of the company: for one company at a time, never for a list. Pass the pages, or
+ * the finder itself, on to whatever else needs them in the same request.
  */
-export function quoteFinder(db: DB, lead: Lead) {
-  const pages = [...currentOwnPages(db, lead).values()];
+export function quoteFinder(db: DB, lead: Lead, own = currentOwnPages(db, lead)) {
+  const pages = [...own.values()];
   let screened: Map<number, string> | undefined;
   const screenedText = (page: OwnPage) => {
     if (!screened) {
@@ -88,6 +89,8 @@ export function quoteFinder(db: DB, lead: Lead) {
       );
   };
 }
+
+export type FindQuote = ReturnType<typeof quoteFinder>;
 
 /** The current page of the company's own website that holds this quote, if there is one. */
 export const findQuote = (db: DB, lead: Lead, quote: string, citedId?: number) =>

@@ -13,6 +13,7 @@ const cities: Record<string, string[]> = {
 const market =
   /\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying))\b[^.]{0,60}\b(?:to|across|within|throughout)\b|\b(?:clients?|customers?|distributors?|dealers?)\s+(?:in|across)\b/i;
 const seat = /\b(?:based|headquartered|head ?quarters?|head office|main office|registered (?:office|in)|address)\b/i;
+const headOffice = /\b(?:based (?:in|at)|headquartered|head ?quarters?|head office|main office|registered office|HQ)\b/i;
 
 /**
  * Two readers have already read the whole site and agreed where the company is. This only checks
@@ -20,10 +21,27 @@ const seat = /\b(?:based|headquartered|head ?quarters?|head office|main office|r
  * decide a country without a reader: provesCompanyLocation is for that.
  */
 export function readerShowsCountry(country: string, quote: string) {
-  if (provesCompanyLocation('country', country, quote)) return true;
   const [code] = countriesInQuote(country);
-  if (!code || (market.test(quote) && !seat.test(quote))) return false;
-  return countriesInQuote(quote.replace(/\bU\.\s?A\.\s?E\b\.?/gi, 'UAE')).has(code) || (cities[code] ?? []).some((city) => hasWholeWords(quote, city));
+  if (!code) return provesCompanyLocation('country', country, quote);
+  const text = quote.replace(/\bU\.\s?A\.\s?E\b\.?/gi, 'UAE');
+  const mentions = (part: string, place: string) =>
+    (cities[place] ?? []).some((city) => hasWholeWords(part, city));
+  // Two office addresses are fine. A stated head office elsewhere is not.
+  const office = headOffice.exec(text);
+  if (office) {
+    const location = text.slice(office.index + office[0].length)
+      .split(/[|;\n]|[.!?]\s+|\b(?:with|and|but|while|branch|offices?)\b/i)[0].split(market)[0];
+    const [place] = countriesInQuote(location);
+    if (place ? place !== code : Object.keys(cities).some(other => other !== code && mentions(location, other)))
+      return false;
+  }
+  if (provesCompanyLocation('country', country, quote)) return true;
+  const namesPlace = (part: string) => countriesInQuote(part).has(code) || mentions(part, code);
+  if (!market.test(text)) return namesPlace(text);
+  return text.split(/[|;\n]|[.!?]\s+|\b(?:and|but|while|whereas)\b/i).some(part => {
+    const location = part.split(market)[0];
+    return seat.test(location) && namesPlace(location);
+  });
 }
 
 /** As landingNamesCompany, and also when only the spaces differ: "Avant Garde" and "Avantgarde". */
@@ -34,6 +52,6 @@ export function readerNamesCompany(name: string, quote: string) {
   while (words.length > 1 && /^(?:llc|ltd|limited|inc|fze|fzc|fzco|fz|l|c|dmcc|pjsc|est|co|company)$/.test(words.at(-1)!)) words.pop();
   const wanted = words.join('');
   // An address is not the company naming itself.
-  const prose = quote.replace(/\S*@\S+|(?:https?:\/\/|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|ae|sa|qa|kw|bh|om|me|co|io)\b/gi, ' ');
+  const prose = quote.replace(/\S*@\S+|(?:https?:\/\/|www\.)\S+|(?<![\p{L}\p{N}-])(?:[\p{L}\p{N}-]+\.)+(?:xn--[\w-]+|\p{L}{2,})(?::\d+)?(?:[/?#]\S*)?/giu, ' ');
   return wanted.length >= 5 && joined(prose).includes(wanted);
 }

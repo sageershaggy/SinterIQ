@@ -15,7 +15,8 @@ import { assertAddress, renderEmail } from './email';
 import { leadEffectiveBrandId, readBrandName } from './brands';
 import { pickMailbox } from './mailbox-pick';
 import { applyMerge, mergeContext, unfilledPlaceholders } from './email-blocks';
-import { emailRecipient } from './email-recipient';
+import { emailRecipient, scheduledRecipient } from './email-recipient';
+import { withMessageFields } from './dna-fields';
 import { renderHtmlEmail, unfilledPlaceholdersInNodes } from './email-html';
 import { countImagesInNodes, findPlaceholders, firstEmailProblems, isFirstEmail } from './first-email-guards';
 import { imageLoader, loadFiles } from './email-files';
@@ -253,8 +254,8 @@ function writeDraftForBlocked(
     db
       .prepare(
         `INSERT INTO email_drafts
-      (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json)
-     VALUES (?,?,?,?,?,?,?,NULL,?)
+      (project_id,lead_id,account_id,revision,document_json,updated_at,ai_unapproved,ai_approved_at,voice_flags_json,machine_written)
+     VALUES (?,?,?,?,?,?,?,NULL,?,0)
      ON CONFLICT(project_id,lead_id,account_id) DO NOTHING`,
       )
       .run(
@@ -301,6 +302,7 @@ export function createSendLater(options: {
     actor: User;
     to: string;
     recipient: ReturnType<typeof emailRecipient>;
+    context?: ReturnType<typeof mergeContext>;
     subject: string;
     previewText: string;
     html: string;
@@ -352,7 +354,9 @@ export function createSendLater(options: {
     const shortSignature = first || params.shortSignature === 1;
     const signature = messageSignature(db, params.project.id, params.lead.id, config, shortSignature);
     const sender = config.from_name || params.actor.name;
-    const context = mergeContext(db, params.lead, sender, params.recipient);
+    const context = params.context
+      ? { ...params.context, sender_name: sender }
+      : mergeContext(db, params.lead, sender, params.recipient);
 
     const mergedSubject = applyMerge(params.subject.replace(/[\r\n]+/g, ' ').trim(), context);
     if (mergedSubject.missing.length) {
@@ -671,7 +675,7 @@ export function createSendLater(options: {
     }
 
     // Gate 3: recipient still valid on this company.
-    const recipient = emailRecipient(db, lead, row.to_email, row.contact_id);
+    const { recipient, context } = withMessageFields(row, () => scheduledRecipient(db, lead, row));
     if (!recipient.saved) {
       throw new HttpError(
         409,
@@ -689,12 +693,12 @@ export function createSendLater(options: {
     )
       throw new HttpError(409, 'Review and approve this AI draft.');
     if (row.assistant_sender_hash) checkAssistantRecipient(lead, account);
-    return { project, lead, account, recipient };
+    return { project, lead, account, recipient, context };
   }
 
   async function processOne(row: ScheduledRow, timeMs: number) {
     try {
-      const { project, lead, account, recipient } = verifySender(row);
+      const { project, lead, account, recipient, context } = verifySender(row);
       const checkHours = () => {
         const now = Math.max(timeMs, clock());
         const zone = row.recipient_zone || recipientZone(lead.country);
@@ -722,6 +726,7 @@ export function createSendLater(options: {
         to: row.to_email,
         shortSignature: row.short_signature,
         recipient,
+        context,
         subject: row.subject,
         previewText: row.preview_text,
         html: row.html,
@@ -1236,8 +1241,9 @@ export function createSendLater(options: {
       const item = serializeScheduled(db, row);
       if (item.contact_locked || row.status !== 'SCHEDULED') return item;
       try {
-        const { project, lead, account, recipient } = verifySender(row, cache);
+        const { project, lead, account, recipient, context } = verifySender(row, cache);
         const prepared = buildAndValidateMessage({
+          context,
           metadataOnly: true,
           shortSignature: row.short_signature,
           project,

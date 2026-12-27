@@ -132,6 +132,20 @@ test('tone goes to the email separately, without contact details, and never as a
   const evidence = leadEmailEvidence(w.db, project, w.lead());
   assert.equal(evidence.recipient_tone, tone);
   assert.doesNotMatch(JSON.stringify(evidence.profile), /Plain and friendly/);
+  // The answers and the tone share one read of the company's pages.
+  const prepare = w.db.prepare;
+  let reads = 0;
+  w.db.prepare = function (this: DB, sql: string) {
+    if (/text,fetched_at,accepted_for_host FROM dna_sources/.test(sql)) reads++;
+    return prepare.call(this, sql);
+  } as typeof prepare;
+  leadEmailEvidence(w.db, project, w.lead());
+  w.db.prepare = prepare;
+  assert.equal(reads, 1);
+  const age = w.db.prepare("UPDATE dna_sources SET fetched_at=? WHERE kind='website' AND superseded_at IS NULL");
+  age.run(new Date(Date.now() - 45 * 86_400_000).toISOString());
+  assert.equal(companyTone(w.db, w.lead()), '', 'a page read long ago');
+  age.run(now());
   assert.equal(companyTone(w.db, { ...w.lead(), website: 'https://new.example/' }), '');
   w.db.prepare("UPDATE dna_answers SET found=0 WHERE question_key='tone'").run();
   assert.equal(companyTone(w.db, w.lead()), '');

@@ -31,7 +31,7 @@ import {
   type RobotsRequestFn,
 } from './dna-sources';
 import { captureRule, reportsCapture } from './capture-rule';
-import { isCurrentOwnPage, quoteFinder, quoteMatchesSource } from './dna-proof';
+import { isCurrentOwnPage, quoteFinder, quoteMatchesSource, type FindQuote } from './dna-proof';
 import { HttpError, positiveId } from './validation';
 import { buildDna } from './company-dna';
 import {
@@ -168,12 +168,12 @@ function normalizeWs(value: string): string {
  * The answers that may go out to a company: every quote behind them still stands on a current page
  * of its own website.
  */
-export function answersForEmail(db: DB, lead: Lead) {
+export function answersForEmail(db: DB, lead: Lead, finder?: FindQuote) {
   const answers = (getLatestDnaRun(db, lead.project_id, lead.id)?.answers ?? []).filter(
     (a) => a.found && a.question_key !== 'tone' && a.evidence.length && !reportsCapture(a.answer),
   );
   if (!answers.length) return [];
-  const find = quoteFinder(db, lead);
+  const find = finder ?? quoteFinder(db, lead);
   return answers.flatMap((answer) => {
     const evidence = answer.evidence.flatMap((e) => {
       const page = find(e.quote, e.source_id);
@@ -551,25 +551,14 @@ export function getLeadDna(db: DB, projectId: number, leadId: number): LeadDnaRe
 }
 
 /** How the company's own website sounds, for matching its manner. Never a source of facts. */
-export function companyTone(db: DB, lead: Lead): string {
+export function companyTone(db: DB, lead: Lead, finder?: FindQuote): string {
   const answer = getLatestDnaRun(db, lead.project_id, lead.id)?.answers.find(
     (a) => a.question_key === 'tone' && a.found,
   );
-  const site = websiteKey(lead.website);
-  if (!site || !answer?.evidence.length) return '';
-  // Their own words on their present website, not a page of an earlier one.
-  const active = db
-    .prepare(
-      "SELECT url FROM dna_sources WHERE project_id=? AND lead_id=? AND id=? AND kind='website' AND superseded_at IS NULL",
-    )
-    .pluck();
-  if (
-    answer.evidence.some(
-      (e) =>
-        websiteKey((active.get(lead.project_id, lead.id, e.source_id) as string) ?? '') !== site,
-    )
-  )
-    return '';
+  if (!answer?.evidence.length) return '';
+  // Their own words on their present website, not on an earlier one or a page read long ago.
+  const find = finder ?? quoteFinder(db, lead);
+  if (!answer.evidence.every((e) => find(e.quote, e.source_id))) return '';
   const screen = providerScreen(providerPrivacy(db, lead));
   return (
     screen(scrubContactDetails(answer.answer, contactRedactListForLead(db, lead.project_id, lead)))

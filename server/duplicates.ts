@@ -1136,7 +1136,7 @@ export function executeMerge(
     db.prepare(`UPDATE company_checks SET voided_at=coalesce(voided_at,@stamp),void_reason='Companies merged.'
       WHERE ${both} AND voided_at IS NULL`).run({...parties,stamp});
     if (erased.length) {
-      db.prepare(`UPDATE company_checks SET recipients_json='[]',evidence_json='[]',reason='' WHERE ${both}`).run(parties);
+      db.prepare(`UPDATE company_checks SET recipients_json='[]',evidence_json='[]',dna_page_ids_json='[]',reason='' WHERE ${both}`).run(parties);
       db.prepare(`DELETE FROM address_confirmation_history WHERE ${both}`).run(parties);
     } else {
       db.prepare(`INSERT INTO address_confirmation_history(project_id,lead_id,email,confirmed_at,confirmed_by,note,voided_at)
@@ -1152,7 +1152,7 @@ export function executeMerge(
     if (db.prepare(`SELECT 1 FROM email_drafts WHERE ${both}
       GROUP BY account_id HAVING count(DISTINCT document_json)>1 LIMIT 1`).get(parties))
       throw new HttpError(409, 'One sender has different drafts for these companies. Save a copy and remove one draft before merging.');
-    db.prepare(`UPDATE email_drafts SET ai_unapproved=1,ai_approved_at=NULL,approval_hash=NULL,
+    db.prepare(`UPDATE email_drafts SET ai_unapproved=1,ai_approved_at=NULL,approval_hash=NULL,machine_written=0,
       revision=revision+1 WHERE ${both}`).run(parties);
     db.prepare('UPDATE lead_website_emails SET last_seen_at=NULL WHERE project_id=? AND lead_id=?')
       .run(project.id,drop.id);

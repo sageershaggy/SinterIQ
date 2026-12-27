@@ -1,8 +1,20 @@
-import { dnaField } from '../shared/merge-fields';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { decodeEntities, mergeFieldsIn } from '../shared/email-html';
+import { dnaField, isDnaField } from '../shared/merge-fields';
 import type { Lead } from '../shared/types';
 import type { DB } from './database';
 import { answersForEmail } from './dna';
 import { outwardText } from './outward-text';
+
+// A saved message has a fixed set of fields. Editors still need every available answer.
+const needsDna = new AsyncLocalStorage<boolean>();
+export function withMessageFields<T>(
+  doc: { subject: string; preview_text: string; html: string; body: string },
+  resolve: () => T,
+) {
+  const fields = mergeFieldsIn(doc.subject, doc.preview_text, doc.html ? decodeEntities(doc.html) : doc.body);
+  return needsDna.run(fields.some(isDnaField), resolve);
+}
 
 /** The merge field of every DNA question this project asks, with the question as its label. */
 export function dnaFieldLabels(db: DB, projectId: number): Record<string, string> {
@@ -21,6 +33,7 @@ export function dnaFieldLabels(db: DB, projectId: number): Record<string, string
  * the company, so an answer that no longer stands on its own website is left out too.
  */
 export function dnaFieldValues(db: DB, projectId: number, leadId: number): Record<string, string> {
+  if (needsDna.getStore() === false) return {};
   const lead = db.prepare('SELECT * FROM leads WHERE project_id=? AND id=?').get(projectId, leadId) as
     | Lead
     | undefined;

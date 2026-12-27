@@ -12,13 +12,29 @@ const company = 'project_id=NEW.project_id AND lead_id=NEW.id';
 // The pages belong to the website. A corrected name or country is judged on the same pages.
 const newSite = '(NEW.website IS NOT OLD.website OR NEW.website_key IS NOT OLD.website_key)';
 
-// First-email drafts are inserted by a separate worker. A revision-one generated
-// draft can be identified on databases that predate the explicit autosave marker.
-export const untouchedMachineDraft = `(machine_written=1 OR
-  (machine_written IS NULL AND revision=1 AND (ai_unapproved=1 OR ai_approved_at IS NOT NULL)
-    AND EXISTS (SELECT 1 FROM email_ai_origins o WHERE o.project_id=email_drafts.project_id
-      AND o.lead_id=email_drafts.lead_id AND o.account_id=email_drafts.account_id
-      AND o.source IN ('first-email','batch'))))`;
+// An earlier generation for the same sender says nothing about a legacy draft's contents.
+export const untouchedMachineDraft = 'machine_written=1';
+
+function restoreRollback(db: DB) {
+  if (!db.prepare("SELECT 1 FROM meta WHERE key='company_rollback'").get()) return;
+  db.transaction(() => {
+    db.exec(`
+      DROP TRIGGER rollback_withdrawn;
+      DROP TRIGGER rollback_contacts_erased;
+      DROP TRIGGER rollback_company_deleted;
+    `);
+    // Only the rollback keys are read, through the meta primary key.
+    for (const table of ['lead_website_emails', 'company_checks', 'address_confirmation_history']) {
+      const fields = db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all(table) as string[];
+      if (fields.some(name => !/^[a-z_]+$/.test(name))) throw new Error('Unexpected rollback column.');
+      db.exec(`INSERT INTO ${table}
+        SELECT ${fields.map(name => `json_extract(e.value,'$.${name}')`).join(',')}
+        FROM meta m CROSS JOIN json_each(m.value) e WHERE m.key GLOB 'company_rollback:${table}:*';
+        DELETE FROM meta WHERE key GLOB 'company_rollback:${table}:*';`);
+    }
+    db.exec("DELETE FROM meta WHERE key='company_rollback'");
+  }).immediate();
+}
 
 export function installCompanyChecks(db: DB) {
   db.exec(`
@@ -30,7 +46,8 @@ export function installCompanyChecks(db: DB) {
       name TEXT NOT NULL, website_key TEXT NOT NULL, country TEXT NOT NULL,
       dna_run_id INTEGER, recipients_json TEXT NOT NULL, evidence_json TEXT NOT NULL,
       reason TEXT NOT NULL, method TEXT NOT NULL CHECK(method IN ('reader','person')),
-      checked_by INTEGER, checked_at TEXT NOT NULL, voided_at TEXT, void_reason TEXT
+      checked_by INTEGER, checked_at TEXT NOT NULL, voided_at TEXT, void_reason TEXT,
+      oldest_page_at TEXT, dna_page_ids_json TEXT
     );
     CREATE INDEX IF NOT EXISTS company_checks_latest ON company_checks(project_id,lead_id,id DESC);
     CREATE INDEX IF NOT EXISTS company_checks_lead ON company_checks(lead_id);
@@ -44,6 +61,15 @@ export function installCompanyChecks(db: DB) {
     CREATE INDEX IF NOT EXISTS confirmation_history_lead ON address_confirmation_history(lead_id,project_id);
     CREATE INDEX IF NOT EXISTS confirmation_history_project ON address_confirmation_history(project_id,lead_id);
   `);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('company_checks') WHERE name='oldest_page_at'").get())
+    db.exec('ALTER TABLE company_checks ADD COLUMN oldest_page_at TEXT');
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('company_checks') WHERE name='dna_page_ids_json'").get())
+    db.exec(`
+      DROP TRIGGER IF EXISTS company_page_removed;
+      DROP TRIGGER IF EXISTS company_page_changed;
+      DROP TRIGGER IF EXISTS company_identity_changed;
+      ALTER TABLE company_checks ADD COLUMN dna_page_ids_json TEXT;
+    `);
   if (
     !db.prepare("SELECT 1 FROM pragma_table_info('leads') WHERE name='identity_changed_at'").get()
   )
@@ -60,25 +86,43 @@ export function installCompanyChecks(db: DB) {
       .get()
   )
     db.exec('ALTER TABLE email_drafts ADD COLUMN machine_written INTEGER');
+  restoreRollback(db);
 
-  // Invalidate the current reading when one of the cited pages is retired. Only that
-  // company's latest check and its indexed DNA answers can be relevant.
+  // The answer may still name a previous copy of the page. Invalidate the check
+  // against the pages where its quotes were actually found.
   const retirePage = `
     UPDATE company_checks SET voided_at=${stamp},void_reason='Check the website evidence again.'
       WHERE project_id=OLD.project_id AND lead_id=OLD.lead_id AND voided_at IS NULL
         AND id=(SELECT id FROM company_checks WHERE project_id=OLD.project_id AND lead_id=OLD.lead_id
           ORDER BY id DESC LIMIT 1)
         AND (EXISTS (SELECT 1 FROM json_each(evidence_json) WHERE json_extract(value,'$.source_id')=OLD.id)
-          OR EXISTS (SELECT 1 FROM dna_answers a JOIN json_each(a.evidence_json) e
-            WHERE a.run_id=company_checks.dna_run_id AND a.found=1 AND json_extract(e.value,'$.source_id')=OLD.id));`;
+          OR EXISTS (SELECT 1 FROM json_each(dna_page_ids_json) WHERE value=OLD.id));`;
   db.exec(`
     CREATE TRIGGER IF NOT EXISTS company_page_removed AFTER DELETE ON dna_sources
       WHEN OLD.kind='website' AND OLD.superseded_at IS NULL BEGIN ${retirePage} END;
-    CREATE TRIGGER IF NOT EXISTS company_page_changed AFTER UPDATE OF kind,url,text,superseded_at,http_status ON dna_sources
+    CREATE TRIGGER IF NOT EXISTS company_page_changed AFTER UPDATE OF kind,url,text,superseded_at,http_status,accepted_for_host ON dna_sources
       WHEN OLD.kind='website' AND OLD.superseded_at IS NULL AND
         (NEW.kind IS NOT OLD.kind OR NEW.url IS NOT OLD.url OR NEW.text IS NOT OLD.text
-          OR NEW.superseded_at IS NOT NULL OR NEW.http_status NOT BETWEEN 200 AND 299)
+          OR NEW.superseded_at IS NOT NULL OR NEW.http_status NOT BETWEEN 200 AND 299
+          OR (OLD.accepted_for_host<>'' AND NEW.accepted_for_host IS NOT OLD.accepted_for_host))
       BEGIN ${retirePage} END;
+
+    CREATE TRIGGER IF NOT EXISTS company_contacts_erased AFTER UPDATE OF contacts_erased_at ON leads
+    WHEN NEW.contacts_erased_at IS NOT NULL
+    BEGIN
+      UPDATE company_checks SET recipients_json='[]',evidence_json='[]',dna_page_ids_json='[]',reason='',
+        voided_at=coalesce(voided_at,${stamp}),void_reason='Contacts were erased.' WHERE ${company};
+      DELETE FROM address_confirmation_history WHERE ${company};
+    END;
+
+    -- The first-email worker records the source in the transaction that inserts its draft.
+    CREATE TRIGGER IF NOT EXISTS company_first_draft AFTER UPDATE OF text_hash ON first_email_jobs
+    WHEN NEW.state='READY' AND NEW.text_hash<>''
+    BEGIN
+      UPDATE email_drafts SET machine_written=1
+        WHERE project_id=NEW.project_id AND lead_id=NEW.lead_id AND account_id=NEW.account_id
+          AND revision=1 AND machine_written IS NULL AND ai_unapproved=1;
+    END;
 
     CREATE TRIGGER IF NOT EXISTS company_identity_changed
     AFTER UPDATE OF name,website,website_key,country ON leads

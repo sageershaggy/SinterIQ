@@ -1,4 +1,5 @@
 import { addressProof } from './send-gate';
+import { checkedRecipients } from './company-check';
 import {
   isDecisionMaker,
   outreachRank,
@@ -36,7 +37,7 @@ export interface OutreachAddress {
   name: string;
   role: string;
   rank: OutreachRank;
-  /** The company's website shows it or a person documented confirmation. */
+  /** Still proven and included in the current company check. */
   confirmed: boolean;
   source_label: string;
 }
@@ -75,8 +76,7 @@ function leadSource(db: DB, lead: Lead, field: 'contact_email' | 'company_email'
  * The one ranking of a company's saved addresses (see outreachRank). New drafts, sequences, the
  * assistant and the suggestions after a bounce all read it, so they never disagree. An address
  * that bounced, opted out or reached its email limit is not in it, nor one at a `dead` domain.
- * An address the company's website shows is confirmed, wherever else it came from. Addresses that
- * are only on the website go before every unconfirmed one too.
+ * A confirmed address from the current check can be chosen even if only the website lists it.
  */
 export function outreachAddresses(
   db: DB,
@@ -100,6 +100,7 @@ export function outreachAddresses(
   }>;
   const rowsOnSite = currentWebsiteEmails(db, lead);
   const proof = addressProof(db, lead, rowsOnSite);
+  const checked = checkedRecipients(db, lead);
   const site = mailableWebsiteEmails(db, lead, rowsOnSite);
   const onSite = new Set(site.map(({ email }) => key(email)));
   const build = (person: {
@@ -113,7 +114,7 @@ export function outreachAddresses(
     company?: boolean;
   }) => {
     const general = !!person.company || sharedMailbox(person.email);
-    const evidence = proof(person.email);
+    const evidence = checked.has(key(person.email)) ? proof(person.email) : null;
     const confirmed = !!evidence;
     return {
       email: person.email.trim(),
@@ -234,7 +235,7 @@ export function outreachAddresses(
   const reason = target
     ? ''
     : usable.length
-      ? 'No recipient was chosen: the saved addresses are unconfirmed or are not for sales email. Confirm an address before sending.'
+      ? 'No recipient was chosen. Confirm a sales address in a new company check.'
       : people.length
         ? 'No recipient was chosen: the saved addresses bounced, opted out, reached the email limit or cannot receive email. Add another address.'
         : 'No email address is saved for this company. Add a contact, or type an address in To.';
