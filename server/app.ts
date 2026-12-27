@@ -2486,6 +2486,9 @@ export function createApp(options: {
         `) stage FROM leads l LEFT JOIN accounts a ON a.id=l.assigned_to
          WHERE +l.project_id=? AND l.id IN (SELECT value FROM json_each(?))`,
     );
+    const contactPhones = db.prepare(
+      "SELECT DISTINCT phone FROM lead_contacts WHERE project_id=? AND lead_id=? AND phone<>''",
+    ).pluck();
     let firstName = '';
     // The + makes SQLite find each company by id instead of walking the whole project.
     // A large list takes a while. Other requests get their turn between small groups of companies.
@@ -2501,7 +2504,9 @@ export function createApp(options: {
           const row = found.get(id);
           if (!row) continue;
           const serialized = serializeLead(row, project);
-          const screen = serialized.contact_locked ? companyContactScreen(row) : undefined;
+          const screen = serialized.contact_locked ? companyContactScreen(row, [
+            row.contact_phone, row.company_phone, ...contactPhones.all(project.id, row.id) as string[],
+          ]) : undefined;
           firstName ||= screen ? screen(row.name) : row.name;
           yield { row, serialized, screen };
         }

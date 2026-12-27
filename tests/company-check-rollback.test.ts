@@ -12,6 +12,55 @@ import { createFixture } from './send-gate-fixture';
 import { openDatabase } from '../server/database';
 import { assertExportCoverage } from '../server/workspace-export';
 import { currentCheck, provenAddress } from '../server/company-check';
+import { addressBatch } from '../server/confirmed-address';
+
+test('restore requeues pending sightings after the legacy indexer consumed their jobs', async (t) => {
+  const fx = await createFixture();
+  t.after(fx.dispose);
+  const { db, dir, proj: { id: p } } = fx;
+  const leads = [];
+  for (const site of ['workshop-tools.de', 'hidden-tools.de']) {
+    const lead = (await fx.admin('post', '/projects/' + p + '/leads', {
+      name: site, website: 'https://' + site + '/',
+    }).expect(201)).body;
+    leads.push({ ...lead, email: 'desk@' + site });
+  }
+  const initial = addressBatch(db);
+  while (initial.immediate()) { /* drain */ }
+  db.close();
+  execFileSync(process.execPath, ['scripts/company-check-rollback.mjs', dir, '--apply']);
+  const old = new Database(join(dir, 'innovista.db'));
+  try {
+    const at = new Date().toISOString();
+    for (const lead of leads) {
+      const html = lead === leads[0] ? 'Products '.repeat(9000) + lead.email : '<div hidden>' + lead.email + '</div>';
+      old.prepare(`INSERT INTO lead_website_emails(project_id,lead_id,email,source_url,found_at)
+        VALUES(?,?,?,?,?)`).run(p, lead.id, lead.email, lead.website, at);
+      old.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz)
+        VALUES(?,?,'website',?,?,'hash',?,?)`).run(p, lead.id, lead.website, lead.email, at, gzipSync(html));
+      // The legacy indexer lists both without reading publication_pending.
+      old.prepare('INSERT INTO confirmed_address_leads VALUES(?,?)').run(p, lead.id);
+      old.prepare('DELETE FROM confirmed_address_queue WHERE project_id=? AND lead_id=?').run(p, lead.id);
+    }
+  } finally {
+    old.close();
+  }
+  const restored = openDatabase(dir).db;
+  try {
+    const listed = restored.prepare('SELECT lead_id FROM confirmed_address_leads WHERE project_id=?').pluck();
+    assert.deepEqual(listed.all(p), []);
+    assert.deepEqual(restored.prepare('SELECT lead_id FROM confirmed_address_queue WHERE project_id=? ORDER BY lead_id')
+      .pluck().all(p), leads.map(lead => lead.id));
+    const batch = addressBatch(restored);
+    while (batch.immediate()) { /* drain */ }
+    assert.deepEqual(listed.all(p), [leads[0].id]);
+    assert.equal(restored.prepare('SELECT 1 FROM lead_website_emails WHERE project_id=? AND publication_pending=1').get(p), undefined);
+    assert.ok(provenAddress(restored, leads[0], leads[0].email));
+    assert.equal(provenAddress(restored, leads[1], leads[1].email), false);
+  } finally {
+    restored.close();
+  }
+});
 
 test('legacy writes during rollback cannot inherit visible HTML or verified plain text', async (t) => {
   const fx = await createFixture();

@@ -231,11 +231,13 @@ export function providerScreen(
         }
       }
     }
+    // Only a whole personal profile in a contact export gets the exception.
+    const slug = field === 'profile_url'
+      ? /^https?:\/\/(?:[\w-]+\.)*linkedin\.com\/in\/([\p{L}\p{N}_.-]+)\/?$/iu.exec(text.trim())?.[1]
+      : undefined;
+    const identifierStart = slug && /\p{L}/u.test(slug) ? text.lastIndexOf(slug) : Infinity;
     for (const pattern of patterns) {
-      // Only a whole personal profile in a contact export gets the exception.
-      // Still check the decoded slug for embedded phones and saved literals.
-      if (pattern === linkedIn && field === 'profile_url' &&
-          /^https?:\/\/(?:[\w-]+\.)*linkedin\.com\/in\/[\p{L}\p{N}_.-]+\/?$/iu.test(text.trim())) continue;
+      if (pattern === linkedIn && slug) continue;
       if (pattern === address && !text.includes('@')) continue;
       const source = phonePatterns.has(pattern) ? formText : text;
       let previousEnd = -1;
@@ -263,6 +265,9 @@ export function providerScreen(
           }
         }
         if (pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
+        // A run of digits in a named slug can be a profile ID. Saved phone
+        // patterns still apply, as do generic checks on phone-only slugs.
+        if (pattern === phoneNumber && i >= identifierStart && /^\d+$/.test(match[0])) continue;
         // A labelled room or desk number can run into the phone after form
         // decoding. Keep the label only when a full number follows it.
         if (pattern === phoneNumber && source[i - 1] === '#' &&

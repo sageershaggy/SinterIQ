@@ -44,6 +44,35 @@ async function fixture(t: TestContext) {
   return { app, db, secrets, dir, manager, token, upload };
 }
 
+test('locked exports keep numeric personal LinkedIn identifiers but screen saved phones and company URLs', async (t) => {
+  const { db, dir, manager, token } = await fixture(t);
+  const project = (await manager.post('/api/projects').set(token).send({ name: 'Workshop' }).expect(201)).body.id;
+  const base = '/api/projects/' + project + '/leads';
+  const lead = (await manager.post(base).set(token).send({
+    name: 'Example Workshop', website: 'https://workshop-tools.de/', contact_phone: '2125550149',
+    company_phone: '2125550150',
+  }).expect(201)).body;
+  const profile = 'https://www.linkedin.com/in/carol-smith-123456789/';
+  await manager.post(base + '/' + lead.id + '/contacts').set(token).send({
+    name: 'Carol Smith', profile_url: profile + '?utm_source=share#private-fragment', phone: '2125550151',
+  }).expect(201);
+  const add = db.prepare(`INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role,role_category,
+    email,phone,profile_url,source_url,source_kind,evidence,created_at,created_by)
+    VALUES(?,?,?,?,'CEO','management','','',?,?,'website','',?,'Manager')`);
+  for (const [i, slug] of ['in/2125550100', 'in/name-2125550149', 'in/name-2125550150',
+    'in/name-2125550151', 'in/jane%40private.example', 'company/private-firm-123456789'].entries()) {
+    add.run(project, lead.id, 'Person ' + i, 'person ' + i, 'https://linkedin.com/' + slug,
+      'https://example.com/2125550149', now());
+  }
+  const companies = await manager.get(base + '/export').expect(200);
+  const contacts = await manager.get(base + '/export?mode=contacts').expect(200);
+  const zip = unzipSync(fs.readFileSync(path.join(dir, 'exports', exportAll(db, dir).file_name)));
+  const files = [companies.text, contacts.text, strFromU8(zip['lead_contacts.csv'])];
+  assert.deepEqual(files.map(text => text.includes(profile)), [true, true, true]);
+  for (const text of files)
+    assert.doesNotMatch(text, /utm_source|private-fragment|21255501|private\.example|private-firm/);
+});
+
 test('the workspace archive cannot bypass a locked contact through the Apollo index', async (t) => {
   const { db, dir, manager, token } = await fixture(t);
   const project = (await manager.post('/api/projects').set(token).send({ name: 'Workshop' }).expect(201)).body.id;

@@ -82,7 +82,15 @@ function restoreRollback(db: DB) {
         FROM meta m CROSS JOIN json_each(m.value) e WHERE m.key GLOB 'company_rollback:${table}:*';
         DELETE FROM meta WHERE key GLOB 'company_rollback:${table}:*';`);
     }
-    db.exec("DELETE FROM meta WHERE key='company_rollback'");
+    // The old indexer may have consumed the queue without checking publication.
+    // Include both rollback writes and pending sightings restored from meta.
+    db.exec(`
+      DELETE FROM confirmed_address_leads WHERE (project_id,lead_id) IN (
+        SELECT project_id,lead_id FROM lead_website_emails WHERE publication_pending=1);
+      INSERT OR IGNORE INTO confirmed_address_queue(project_id,lead_id)
+        SELECT DISTINCT project_id,lead_id FROM lead_website_emails WHERE publication_pending=1;
+      DELETE FROM meta WHERE key='company_rollback';
+    `);
   }).immediate();
 }
 

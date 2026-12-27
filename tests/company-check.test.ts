@@ -117,6 +117,34 @@ test('upgrade recovers a missing or changed citation from a current alternate or
   assert.equal(provenAddress(db, lead, absent), false);
 });
 
+test('upgrade continues past 32 alternate pages with or without archived originals', async (t) => {
+  const { db, p, id, lead } = await fixture(t);
+  const at = new Date().toISOString();
+  const add = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at,html_gz)
+    VALUES(?,?,'website',?,'Contact','hash',?,?)`);
+  const team = url + 'team';
+  const html = '<a href="mailto:' + email + '">Contact</a>';
+  add.run(p, id, team, at, gzipSync(html));
+  for (let i = 0; i < 32; i++) add.run(p, id, url + 'product/' + i, at, gzipSync('Pumps'));
+  for (const missing of [false, true]) {
+    if (missing) db.prepare('UPDATE dna_sources SET html_gz=NULL WHERE project_id=? AND lead_id=? AND url<>?')
+      .run(p, id, team);
+    saveWebsiteEmails(db, p, id, [{ url: url + 'contact', html }], at);
+    db.exec("DELETE FROM meta WHERE key='website_publication_v4'");
+    installCompanyChecks(db);
+    const batch = addressBatch(db);
+    const first = batch.next();
+    assert.ok(typeof first !== 'boolean' && !first.page);
+    first.finish(new Set());
+    for (let i = 0; i < 100 && batch.immediate(); i++) { /* drain */ }
+    assert.deepEqual(db.prepare(`SELECT source_url,publication_pending,last_seen_at FROM lead_website_emails
+      WHERE project_id=? AND lead_id=? AND email=?`).get(p, id, email),
+      { source_url: team, publication_pending: null, last_seen_at: at });
+    assert.ok(db.prepare('SELECT 1 FROM confirmed_address_leads WHERE project_id=? AND lead_id=?').get(p, id));
+    assert.ok(provenAddress(db, lead, email));
+  }
+});
+
 test('zero-area clips invalidate cached reader proof and never restore a website address', async (t) => {
   const { db, p, id, lead, input, save, read } = await fixture(t);
   const hidden = 'hidden@workshop-tools.de';

@@ -66,8 +66,8 @@ function citation(raw: string) {
 export function publicationReader(db: DB) {
   const pending = db.prepare(`SELECT id,email,source_url FROM lead_website_emails
     WHERE project_id=? AND lead_id=? AND publication_pending=1 ORDER BY source_url,id LIMIT 24`);
-  // Walk the live-source index in rowid order, without sorting a company's
-  // whole archive or copying its page bodies. Keep only the latest of each query.
+  // Walk the live-source index in rowid order. Bound reads per tick, retaining
+  // only the newest metadata for each eligible URL until all chunks are in.
   const scanSize = 32;
   const eligible = `s.kind='website' AND (s.http_status IS NULL OR s.http_status BETWEEN 200 AND 299)
       AND l.website_key<>'' AND (imt_website_key(s.url)=l.website_key
@@ -101,8 +101,6 @@ export function publicationReader(db: DB) {
     a.fetched_at.localeCompare(b.fetched_at) || a.id - b.id;
   const latest = new Map<string, Candidate>();
   const alternatives = new Map<string, Candidate>();
-  // Retain at most one scan window of alternatives across all chunks.
-  const maxAlternatives = scanSize;
   let replacedAt = '';
   let remaining: Candidate[] = [];
   let group = '';
@@ -141,16 +139,11 @@ export function publicationReader(db: DB) {
           // evidence before switching to an unrelated path in that case.
           if (previous && newest.fetched_at > replacedAt) replacedAt = newest.fetched_at;
         } else if (!wanted.query && row.current_own) {
-          // Legacy sightings retained only the first URL. Keep a bounded
-          // shortlist of other recent originals, never a redirect or alias
-          // for an explicitly cited query.
+          // Legacy sightings retained only the first URL. Every other recent
+          // own-site page can still prove it, even beyond the first scan window.
           const key = saved.path + saved.query;
           const previous = alternatives.get(key);
           if (!previous || byDate(previous, row) < 0) alternatives.set(key, row);
-          if (alternatives.size > maxAlternatives) {
-            const [oldest] = [...alternatives].sort((a, b) => byDate(a[1], b[1]));
-            alternatives.delete(oldest[0]);
-          }
         }
       }
       if (chunk.length === scanSize) return resume;

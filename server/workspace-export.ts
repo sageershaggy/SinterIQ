@@ -75,8 +75,14 @@ function archiveColumns(table: string, projection: string) {
 // The last, non-exported column is 1 for open rows. For locked rows return
 // the company's literal mask inputs, falling back to generic screening on a missing link.
 function evidenceAccess(table: string, projection: string) {
+  // A numeric profile identifier must still be checked against this company's
+  // saved numbers. These inputs live only in the discarded access column.
+  const phones = table === 'lead_contacts' ? `,
+    'contact_phone',l.contact_phone,'company_phone',l.company_phone,
+    'phones',(SELECT json_group_array(DISTINCT c.phone) FROM lead_contacts c
+      WHERE c.project_id=l.project_id AND c.lead_id=l.id AND c.phone<>'')` : '';
   const details = (alias: string) => `json_object('address',${alias}.address,'company_linkedin',${alias}.company_linkedin,
-    'city',${alias}.city,'country',${alias}.country)`;
+    'city',${alias}.city,'country',${alias}.country${phones})`;
   const access = (owner: string) => `CASE WHEN ${contactOpen(owner)} THEN 1 ELSE
     (SELECT ${details('l')} FROM leads l WHERE l.project_id=${owner}.project_id AND l.id=${owner}.lead_id) END`;
   if (table === 'dna_answers' || table === 'reviews') {
@@ -188,7 +194,9 @@ export function writeArchive(db: DB, fd: number) {
         for (const row of page.iterate(...params, start)) {
           const values = row as unknown[];
           const privacy = access ? values.pop() : 1;
-          const screen = typeof privacy === 'string' ? companyContactScreen(JSON.parse(privacy)) : undefined;
+          const details = typeof privacy === 'string' ? JSON.parse(privacy) : undefined;
+          const screen = details && companyContactScreen(details, details.phones
+            ? [details.contact_phone, details.company_phone, ...details.phones] : []);
           const buffer = csvRow(privacy === 1 ? values : values.map((value, i) => redactCell(value, headers[i], screen)));
           if (file.size + buffer.length >= 0xffffffff) throw new Error('CSV exceeds ZIP limit.');
           for (let p = 0; p < buffer.length; p += 65536) file.push(buffer.subarray(p, p + 65536));
