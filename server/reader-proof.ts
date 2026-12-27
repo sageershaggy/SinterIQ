@@ -1,4 +1,4 @@
-import { countriesInQuote, hasWholeWords, provesCompanyLocation, sameCountry } from './country-proof.mjs';
+import { countriesInQuote, hasWholeWords, provesCompanyLocation } from './country-proof.mjs';
 import { cleanSearchName } from './enrich';
 
 // Addresses in these countries often stop at the city or emirate, and in Dubai at a district only it has.
@@ -11,9 +11,8 @@ const cities: Record<string, string[]> = {
   OM: ['Muscat', 'Sohar', 'Salalah', 'مسقط', 'عمان'],
 };
 const market =
-  /\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying)|serv(?:e|es|ed|ing)|sell(?:s|ing)?|sold|markets?|clients?|customers?|distribut(?:e[sd]?|ing|ion|ors?)|dealers?|available in|destinations?|sales to)\b/i;
+  /\b(?:ship(?:s|ped|ping)?|deliver(?:s|ed|ing|y|ies)?|export(?:s|ed|ing)?|suppl(?:y|ies|ied|ying)|serv(?:e|es|ed|ing)|sell(?:s|ing)?|sold|markets?|clients?|customers?|distribut(?:e[sd]?|ing|ion|ors?)|dealers?|available in|destinations?|sales to|target(?:s|ed|ing)?|reach(?:es|ed|ing)?)\b/i;
 const denial = /\b(?:no(?!\.?\s*#?\d)|not|never|neither|nor|without|closed|formerly|former|ceased|relocated|planned|planning|soon|will|would|might|if)\b|n['’]t\b|\?/i;
-const localPresence = /\b(?:offices?|branches|branch|showrooms?|headquarters|premises|presence|located|established|registered|incorporated|operating|based|address)\b/i;
 const headOffice = /\b(?:based (?:in|at)|headquartered|head ?quarters?|head office|main office|registered office|HQ)\b/i;
 const premises = /\b(?:address|(?:office|suite|room|unit|shop|building|floor|plot|warehouse|p\.?\s*o\.?\s*box)\s*(?:no\.?\s*|#)?[a-z]?\d+|\d+(?:st|nd|rd|th) floor|street|road|avenue|tower|plaza|industrial area|free zone)\b/i;
 
@@ -27,7 +26,8 @@ function affirmativeOccurrence(page: string, quote: string) {
   const boundary = /[.!?;|]|\b(?:but|while|whereas)\b/;
   for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + wanted.length)) {
     const end = at + wanted.length;
-    const before = text.slice(Math.max(0, at - 120), at).split(boundary).at(-1)!;
+    // Only the words just before the quote can deny it; menus further back often hold "No" or "If".
+    const before = text.slice(Math.max(0, at - 120), at).split(boundary).at(-1)!.split(/,/).at(-1)!.slice(-40);
     const after = text.slice(end, end + 80);
     if (/[\p{L}\p{N}]$/u.test(before) && /^[\p{L}\p{N}]/u.test(wanted)) continue;
     if (/[\p{L}\p{N}]$/u.test(wanted) && /^[\p{L}\p{N}]/u.test(after)) continue;
@@ -66,18 +66,9 @@ export function readerShowsCountry(country: string, quote: string, page?: string
     return countries.size ? countries.size === 1 && countries.has(code) : mentions(location, code);
   });
   if (localOffice) return true;
-  if (!market.test(text) && !headOffice.test(text)) {
-    return parts.some(part => {
-      if (!namesPlace(part)) return false;
-      if (premises.test(part) || localPresence.test(part) || provesCompanyLocation('country', country, part))
-        return true;
-      // Readers may cite a compact locality line, including Arabic addresses.
-      // A place embedded in arbitrary prose is not an assertion of presence.
-      const first = part.split(/[,،]/)[0].trim().replace(/\.$/, '');
-      return sameCountry(first, country) ||
-        (cities[code] ?? []).some(city => first.toLowerCase() === city.toLowerCase());
-    });
-  }
+  // Two readers already agreed on the country. With denials, questions and sales wording
+  // removed above, a line that names the place is an address or a statement of presence.
+  if (!market.test(text) && !headOffice.test(text)) return parts.some(namesPlace);
   return locations.some(part => !headOffice.test(part) && namesPlace(part) &&
     (premises.test(part) || provesCompanyLocation('country', country, part)));
 }

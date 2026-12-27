@@ -80,3 +80,18 @@ test('a name counts when only its spaces or legal form differ, never from a web 
   assert.equal(readerNamesCompany('Harbour Pumps', 'Harbour Valves makes valves'), false);
   assert.equal(readerNamesCompany('Kps', 'We fix kpsonal items'), false);
 });
+
+test('plain address lines from real company pages still prove the country', () => {
+  for (const [country, line] of [
+    ['United Arab Emirates', 'O-14 Base - Business Bay Dubai, United Arab Emirates'],
+    ['United Arab Emirates', 'Contact Eqarat Asset Management Wafi Residence P.O.Box: 7553 Dubai, UAE'],
+    ['United Arab Emirates', 'Sheikh Omar Bin Zayed Building, Opp. Abu Dhabi Mall, Abu Dhabi-UAE.'],
+    ['United Arab Emirates', 'Where are you located? Opposite Burj Al Arab, Dubai.'],
+    ['Oman', 'Azyan Telecom Building, Complex 130 Knowledge Oasis Muscat Sultanate of Oman'],
+    ['Saudi Arabia', '6530 Al Qamra Ar Rahmaniyah Riyadh, KSA'],
+  ]) assert.ok(readerShowsCountry(country, line), line);
+  // A menu word further back on the page does not deny the address.
+  const page = 'Home No Smoking Policy About Us Contact Our office: O-14 Base - Business Bay Dubai, United Arab Emirates';
+  assert.ok(readerShowsCountry('United Arab Emirates', 'O-14 Base - Business Bay Dubai, United Arab Emirates', page));
+  assert.equal(readerShowsCountry('United Arab Emirates', 'offices in Dubai', 'We have no offices in Dubai.'), false);
+});
