@@ -2,12 +2,22 @@ import { gunzipSync } from 'node:zlib';
 import { extractContacts } from '../shared/contact-extract';
 import { DNA_MAX_HTML_BYTES } from '../shared/dna';
 import type { DB } from './database';
+import { publishedHtml } from './published-html';
 import { evidenceText } from './visible-text';
 
 export function archivedEvidence(gzip: Buffer | null) {
   if (!gzip || gzip.length > DNA_MAX_HTML_BYTES) return '';
   try {
     return evidenceText(gunzipSync(gzip, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8'));
+  } catch {
+    return '';
+  }
+}
+
+export function archivedPublished(gzip: Buffer | null) {
+  if (!gzip || gzip.length > DNA_MAX_HTML_BYTES) return '';
+  try {
+    return publishedHtml(gunzipSync(gzip, { maxOutputLength: DNA_MAX_HTML_BYTES }).toString('utf8'));
   } catch {
     return '';
   }
@@ -46,7 +56,9 @@ export function verifyWebsiteSightings(db: DB, project: number, lead: number) {
           website: string; country: string; fetched_at: string; html_gz: Buffer | null; plain: string | null;
         } | undefined;
         if (page) {
-          const html = plainHtml(page.plain ?? archivedEvidence(page.html_gz));
+          // The same reading as a fresh website read: visible text, real email links and
+          // decoded Cloudflare addresses count; hidden parts and code do not.
+          const html = page.plain != null ? plainHtml(page.plain) : archivedPublished(page.html_gz);
           for (const item of extractContacts([{ url: source_url, html }], page).emails)
             seen.set(item.value.toLowerCase(), page.fetched_at);
         }

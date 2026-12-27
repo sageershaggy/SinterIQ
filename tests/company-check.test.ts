@@ -99,6 +99,28 @@ test('upgrade verifies each old address against the original and preserves high-
   assert.ok(read().checked);
 });
 
+test('upgrade restores addresses published as email links or Cloudflare codes, not hidden ones', async (t) => {
+  const { db, p, id, lead, save } = await fixture(t);
+  const linked = 'sales@workshop-tools.de';
+  const coded = 'office@workshop-tools.de';
+  const hidden = 'secret@workshop-tools.de';
+  save(email + ' ' + linked + ' ' + coded + ' ' + hidden);
+  const mask = 0x42;
+  const hex = mask.toString(16) + Buffer.from(coded).map(c => c ^ mask).toString('hex');
+  const html = `<p>Contact us</p><a href="mailto:${linked}">Email our sales team</a>
+    <a href="/cdn-cgi/l/email-protection#${hex}">[email protected]</a>
+    <p style="display:none">${hidden}</p><p>${email}</p>`;
+  const fetched = new Date(Date.now() - 86400000).toISOString();
+  db.prepare(`INSERT INTO dna_sources(id,project_id,lead_id,kind,url,text,html_gz,content_type,content_hash,fetched_at)
+    VALUES(44,?,?,'website',?,?,?,NULL,'hash',?)`).run(p, id, url, 'Contact us', gzipSync(html), fetched);
+  db.exec("DELETE FROM meta WHERE key GLOB 'website_publication_*'");
+  installCompanyChecks(db);
+  assert.deepEqual(currentWebsiteEmails(db, lead).map(row => row.email).sort(), [coded, email, linked].sort());
+  assert.ok(provenAddress(db, lead, linked));
+  assert.ok(provenAddress(db, lead, coded));
+  assert.equal(provenAddress(db, lead, hidden), false);
+});
+
 test('a cached classification and a past reader check cannot preserve zero-size evidence', async (t) => {
   const { db, p, id, input, lead, read } = await fixture(t);
   db.prepare("INSERT INTO address_confirmations VALUES (?,?,?,?,1,'Phone')")
