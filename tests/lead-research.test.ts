@@ -264,3 +264,55 @@ for (const raw of [false, true]) {
     assert.ok(!result.proposals.some((p) => p.field === 'contact_email'));
   });
 }
+
+test('a blank city needs the company address or head office too', async () => {
+  const run = (line: string) =>
+    researchMissing({
+      lead: { name: 'Acme Pumps Ltd', website: 'https://acme.example', country: 'Oman', city: '' } as Lead,
+      config: {
+        provider: 'gemini', preset: 'gemini', model: 'test', api_key: 'fake', base_url: '', source: 'test',
+      },
+      fetchPage: async (url) => ({ url, content: line, truncated: false }),
+      generate: async () => ({ fields: [{ field: 'city', value: 'Muscat', evidence: line }], contacts: [] }),
+    });
+  const weak = await run('Acme Pumps Ltd supplies pumps to customers in Muscat, Oman.');
+  assert.ok(!weak.proposals.some((p) => p.field === 'city'));
+  assert.match(weak.refused.find((r) => r.field === 'city')!.reason, /so the city was not saved/);
+  const strong = await run('Acme Pumps Ltd is headquartered in Muscat, Oman.');
+  assert.equal(strong.proposals.find((p) => p.field === 'city')?.value, 'Muscat');
+});
+
+test('a blank country needs the company address or head office, not a mention of the country', async () => {
+  const weak = [
+    'Acme Pumps Ltd supplies pumps to customers in Oman.',
+    'Our distributor is based in Muscat, Oman.',
+    'Acme Pumps Ltd is headquartered in Muscat, Oman, with a branch in Kuwait.',
+  ];
+  const strong = 'Acme Pumps Ltd is headquartered in Muscat, Oman.';
+  const run = async (content: string, evidence: string, retried = evidence) => {
+    let calls = 0;
+    const result = await researchMissing({
+      lead: { name: 'Acme Pumps Ltd', website: 'https://acme.example', country: '' } as Lead,
+      config: {
+        provider: 'gemini', preset: 'gemini', model: 'test', api_key: 'fake', base_url: '', source: 'test',
+      },
+      fetchPage: async (url) => ({ url, content, truncated: false }),
+      generate: async () => ({
+        fields: [{ field: 'country', value: 'Oman', evidence: calls++ ? retried : evidence }],
+        contacts: [],
+      }),
+    });
+    return { result, calls };
+  };
+  for (const line of weak) {
+    const { result, calls } = await run(line, line);
+    assert.ok(!result.proposals.some((p) => p.field === 'country'), line);
+    assert.match(result.refused.find((r) => r.field === 'country')!.reason, /head office or registered address/);
+    assert.equal(calls, 1, 'no page states an address, so asking again would only cost money');
+  }
+  assert.equal((await run(strong, strong)).result.proposals[0].value, 'Oman');
+  // The weak sentence was quoted although the page also states the head office.
+  const again = await run(weak[0] + ' ' + strong, weak[0], strong);
+  assert.equal(again.calls, 2);
+  assert.equal(again.result.proposals.find((p) => p.field === 'country')?.evidence, strong);
+});

@@ -1,4 +1,4 @@
-import { recordCompanyCheck } from '../server/company-check';
+import { recordCompanyCheck } from '../server/record-company-check';
 import {
   checkResolvedClientKeys,
   readProjectAiSecrets,

@@ -11,7 +11,10 @@ import { listActiveBrands } from './brand-schema';
 import { buildDna } from './company-dna';
 import { spokenRange, videoLength, videoLimits as limits } from '../shared/intro-video-limits';
 import { contactNames, namesPerson } from './person-record';
-import { getLatestDnaRun, quoteMatchesSource } from './dna';
+import { answersForEmail, getLatestDnaRun } from './dna';
+import { reportsCapture } from './capture-rule';
+import { quoteFinder } from './dna-proof';
+import { safeWebsiteUrl } from './enrich';
 import { providerPrivacy, providerScreen } from './email-projection';
 import { videoSender } from './intro-video-sender';
 import { videoSeconds } from './video-length';
@@ -70,34 +73,23 @@ export function scriptInput(
   const chosen = videoServices(db, project, lead, brandId).find((s) => s.name === service);
   if (!chosen) throw new HttpError(400, 'Choose a service from the current brand.');
   const screen = providerScreen(providerPrivacy(db, lead));
-  const run = getLatestDnaRun(db, project.id, lead.id);
-  const source = db.prepare(
-    "SELECT text,url FROM dna_sources WHERE project_id=? AND lead_id=? AND id=? AND kind IN ('website','capture','search','signal') AND superseded_at IS NULL",
-  );
+  const spoken = (e: { quote: string }, page: { url: string }) => {
+    if (screen(e.quote) !== e.quote || reportsCapture(e.quote)) return null;
+    const url = screen(safeWebsiteUrl(page.url).split(/[?#]/)[0]);
+    return !url || url.includes('[redacted]') || url.includes('@') ? null : { quote: e.quote, url };
+  };
   const tone: { quote: string; url: string }[] = [];
   const facts: { id: string; quote: string; url: string }[] = [];
-  for (const answer of run?.answers ?? []) {
-    if (!answer.found) continue;
-    for (const e of answer.evidence) {
-      const page = source.get(project.id, lead.id, e.source_id) as
-        { text: string; url: string } | undefined;
-      if (!page || !quoteMatchesSource(e.quote, page.text) || screen(e.quote) !== e.quote) continue;
-      if (e.kind === 'website' && lead.website && websiteKey(lead.website) !== websiteKey(page.url))
-        continue;
-      if (!/^https?:\/\//i.test(e.url)) continue;
-      const url = screen(e.url.split(/[?#]/)[0]);
-      if (url.includes('[redacted]') || url.includes('@')) continue;
-      if (answer.question_key === 'tone') {
-        if (e.kind === 'website' && lead.website) tone.push({ quote: e.quote, url });
-        continue;
-      }
-      facts.push({
-        id: 'F' + (facts.length + 1),
-        quote: e.quote,
-        url,
-      });
-      break;
-    }
+  const answers = getLatestDnaRun(db, project.id, lead.id)?.answers ?? [];
+  const find = quoteFinder(db, lead);
+  for (const e of answers.find((a) => a.question_key === 'tone' && a.found)?.evidence ?? []) {
+    const page = find(e.quote, e.source_id);
+    const line = page && spoken(e, page);
+    if (line) tone.push(line);
+  }
+  for (const answer of answersForEmail(db, lead)) {
+    const line = answer.evidence.map((e) => spoken(e, e.page)).find(Boolean);
+    if (line) facts.push({ id: 'F' + (facts.length + 1), ...line });
   }
   if (!facts.length) throw new HttpError(409, 'Run Company DNA first');
   facts.push(...pageFacts(db, lead, screen, facts.map((f) => f.quote)));

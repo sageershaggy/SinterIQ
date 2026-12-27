@@ -1,3 +1,5 @@
+import { captureRule } from './capture-rule';
+
 /**
  * How an email reads when a busy person typed it. Every prompt that writes or corrects an email uses
  * these rules, so first emails, sequences, replies and corrections sound like the same people.
@@ -11,5 +13,6 @@ export const humanVoice = [
   'Avoid these words: leverage, streamline, seamless, robust, elevate, enhance, unlock, empower, optimise, delve, landscape, tailored, bespoke, holistic, innovative, solutions, ensure, crucial, moreover, furthermore, additionally.',
   'Do not flatter the company, tell them what they already know about themselves, or explain why a problem is bad in general terms.',
   'Use British spelling, correct grammar, and no slang, jokes or invented personal stories.',
+  captureRule,
   'Read it aloud in your head before answering. Rewrite any line a person would not say.',
 ].join(' ');

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { contactCitationSql } from './contact-privacy';
 import type { DB } from './database';
+import { answersForEmail } from './dna';
 import { currentQualificationContext } from './email-blocks';
 import { latestAcceptedSignal } from './signals';
 import { getProjectMailSettings } from './email';
@@ -113,18 +114,8 @@ export function verifiedFactsForLead(db: DB, project: Project, lead: Lead): stri
   const mail = getProjectMailSettings(db, project.id);
   if (mail?.outreach_proof) facts.push(mail.outreach_proof);
 
-  // Verified DNA answers (latest DNA run, found=1 only).
-  const latestDnaRun = db
-    .prepare('SELECT id FROM dna_runs WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1')
-    .get(project.id, lead.id) as { id: number } | undefined;
-  if (latestDnaRun) {
-    const answers = db
-      .prepare("SELECT answer FROM dna_answers WHERE run_id=? AND found=1 AND question_key<>'tone'")
-      .all(latestDnaRun.id) as Array<{ answer: string }>;
-    for (const a of answers) {
-      if (a.answer) facts.push(a.answer);
-    }
-  }
+  // DNA answers that still stand on the company's own website.
+  for (const { answer } of answersForEmail(db, lead)) facts.push(answer);
 
   // Verified non-contact research citations.
   const citations = db

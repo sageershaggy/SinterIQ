@@ -34,6 +34,7 @@ import { signalQualificationCount, signalSelection } from './signals';
 import { currentTraceId, tracedJob } from "./request-telemetry";
 import type { Express, RequestHandler } from 'express';
 import { z } from 'zod';
+import { withFreshPages } from './crawl';
 import { audit, now, type DB } from './database';
 import { HttpError, positiveId, providerQuota, providerRateLimit, QualificationFormatError } from './validation';
 import {
@@ -57,6 +58,7 @@ import { notifyProject } from './notifications';
 import { leadSummary, qualificationStateSql } from './lead-filters';
 import {
   type BulkTask,
+  type JobTask,
   maxJobLeadIds,
   projectWideScopes,
   qualificationJobScopes,
@@ -103,7 +105,7 @@ type QualifyLead = (
 export type JobStep = 'idle' | 'next' | 'wait' | 'finished';
 
 interface JobRow {
-  task: BulkTask;
+  task: JobTask;
   bulk_run_id: number | null;
   workers_json: string | null;
   worker_retry: string;
@@ -186,8 +188,17 @@ const startSchema = z
      * their research and verdict are current, and redoing them spends credits for nothing.
      */
     include_qualified: z.boolean().default(false),
+    /**
+     * 'ids' only: read the website again, write Company DNA again and score again, whatever was
+     * done before. For companies whose saved facts are in doubt.
+     */
+    repair: z.boolean().optional(),
   })
   .strict()
+  .refine((input) => !input.repair || input.scope === 'ids', {
+    message: 'A repair needs a list of companies.',
+    path: ['repair'],
+  })
   .refine((input) => (input.scope === 'ids') === Boolean(input.lead_ids), {
     message: 'List the leads to qualify with the "ids" scope, and only with it.',
     path: ['lead_ids'],
@@ -455,6 +466,8 @@ export function createQualificationJobs(deps: {
     return {
       scope: input.scope,
       include_qualified: input.include_qualified,
+      // A repair costs more than a score, so an estimate for one never confirms the other.
+      ...(input.repair ? { repair: true } : {}),
       ids: [...leads].sort((a, b) => a - b),
     };
   }
@@ -582,6 +595,8 @@ export function createQualificationJobs(deps: {
         403,
         'Only an administrator can requalify leads across the project, because it spends AI credits on every one of them.',
       );
+    if (input.repair && user.role !== 'admin')
+      throw new HttpError(403, 'Only Managers can repair companies.');
     const dna = bulk?.task === 'dna';
     // A DNA check reads the company's website. It does not use the training rules.
     if (!dna && (!project.active_version || project.revision !== project.trained_revision))
@@ -653,6 +668,9 @@ export function createQualificationJobs(deps: {
         project.id,
         jobId,
       );
+      if (input.repair)
+        db.prepare("UPDATE qualification_jobs SET task='repair' WHERE project_id=? AND id=?")
+          .run(project.id, jobId);
       if (bulk) {
         // Worker rests and streaks span the batches of one import.
         const prior = db.prepare(`SELECT worker_retry,worker_failures FROM qualification_jobs
@@ -673,7 +691,7 @@ export function createQualificationJobs(deps: {
         dna ? 'dna_job.started' : 'qualification_job.started',
         dna
           ? 'Running DNA checks on ' + plural(leads.length, 'company', 'companies') + '.'
-          : 'Qualifying ' +
+          : (input.repair ? 'Reading the website again, then qualifying ' : 'Qualifying ') +
               plural(leads.length, 'lead') +
               ' (' +
               scopeLabels[input.scope] +
@@ -894,15 +912,16 @@ export function createQualificationJobs(deps: {
    *
    * A job given a list of ids never skips: those leads were asked for by name, and running them
    * is the whole of the request — the more so since editing a settled lead no longer makes it out
-   * of date, which leaves this the way to ask for one again. Every other scope describes a set
+   * of date, which leaves this the way to ask for one again. A bulk import also lists ids, but it
+   * chose them itself, so it does skip. Every other scope describes a set
    * rather than naming it, so a lead qualified in the meantime is work already done.
    */
   function alreadyCurrent(job: JobRow, lead: LeadState) {
+    if (job.scope === 'ids' && !job.bulk_run_id) return false;
     if (job.task === 'dna')
       return !!db.prepare('SELECT 1 FROM dna_runs WHERE project_id=? AND lead_id=? LIMIT 1')
         .get(job.project_id, lead.id);
     if (job.bulk_run_id) return lead.latest_run_id !== null;
-    if (job.scope === 'ids') return false;
     if (
       lead.latest_run_id === null ||
       lead.training_version !== job.training_version ||
@@ -942,6 +961,22 @@ export function createQualificationJobs(deps: {
     return rest ? 'pause' as const : undefined;
   });
 
+  /**
+   * New Company DNA from pages fetched now. The old verdict stops counting before the new one is
+   * reached, so a repair that breaks off leaves a company that needs a check, never one that looks fine.
+   */
+  async function repairDna(job: JobRow, project: Project, leadId: number, starter: User) {
+    // A second go after a failed score does not pay for the answers twice.
+    const done = db
+      .prepare('SELECT 1 FROM dna_runs WHERE project_id=? AND lead_id=? AND created_at>=? LIMIT 1')
+      .get(job.project_id, leadId, job.created_at);
+    db.prepare(
+      `UPDATE leads SET qualified_revision=NULL,reviewed=0
+       WHERE project_id=? AND id=? AND latest_run_id IS NOT NULL`,
+    ).run(job.project_id, leadId);
+    if (!done) await deps.runDna(project, leadId, starter);
+  }
+
   async function processItem(
     job: JobRow,
     item: Claim,
@@ -974,7 +1009,7 @@ export function createQualificationJobs(deps: {
       const succeeded = () =>
         db.prepare(`UPDATE qualification_jobs SET worker_failures=json_remove(worker_failures,?)
           WHERE project_id=? AND id=?`).run('$.' + workerOf(token)!, job.project_id, job.id);
-      const qualify = () =>
+      const check = () =>
         withDispatch(ctx, async () => {
           if (job.task === 'dna') {
             await deps.runDna(project, lead.id, starter);
@@ -982,6 +1017,7 @@ export function createQualificationJobs(deps: {
             succeeded();
             return;
           }
+          if (job.task === 'repair') await repairDna(job, project, lead.id, starter);
           await deps.qualifyLead(
             project, lead.id, job.created_by, starter, job.pricing ?? undefined,
             (decision) => {
@@ -996,12 +1032,13 @@ export function createQualificationJobs(deps: {
             },
           );
         });
+      const qualify = job.task === 'repair' ? () => withFreshPages(check) : check;
       await tracedJob(
         db,
         {
           project: job.project_id,
           lead: lead.id,
-          name: job.task,
+          name: job.task === 'repair' ? 'qualification' : job.task,
           parent: job.parent_trace_id ?? null,
         },
         job.total === 1 ? () => runSingleCheck(db, starter.id, qualify, true) : qualify,
@@ -1633,7 +1670,7 @@ export function createQualificationJobs(deps: {
     const job =
       runningJob(project.id) ||
       (db
-        .prepare("SELECT * FROM qualification_jobs WHERE project_id=? AND task='qualification' ORDER BY id DESC LIMIT 1")
+        .prepare("SELECT * FROM qualification_jobs WHERE project_id=? AND task<>'dna' ORDER BY id DESC LIMIT 1")
         .get(project.id) as JobRow | undefined);
     // The same partition as the lead list's count tiles, over the leads a job can include.
     const counts = leadSummary(db, project, {

@@ -1,4 +1,5 @@
 import { canonicalHostname } from '../shared/public-url';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import zlib from 'node:zlib';
 import { HttpError } from './validation';
 import { checkedUrl, extractSiteLinks, websiteText, type SiteLink, type WebsitePage } from './network';
@@ -208,6 +209,20 @@ export interface ReuseStoredPagesOptions {
   nowMs?: number;
 }
 
+const readAgainSince = new AsyncLocalStorage<string>();
+/**
+ * Everything inside `work` reads the company's website again. A page counts as stored only when it
+ * was fetched during `work`, so the steps of one repair still share a single reading.
+ */
+export const withFreshPages = <T>(work: () => Promise<T>) =>
+  readAgainSince.run(new Date().toISOString(), work);
+/** The oldest fetch time a stored page may have to stand for the page as it is now. */
+export function pagesSince(days: number, nowMs = Date.now()) {
+  const oldest = new Date(nowMs - days * 86_400_000).toISOString();
+  const asked = readAgainSince.getStore();
+  return asked && asked > oldest ? asked : oldest;
+}
+
 export function loadFreshStoredPages(
   startUrl: string,
   opts: ReuseStoredPagesOptions,
@@ -217,7 +232,7 @@ export function loadFreshStoredPages(
   const site = hostOf(startUrl);
   if (!site) return [];
   const maxAgeDays = opts.maxAgeDays ?? 7;
-  const cutoff = new Date((opts.nowMs ?? Date.now()) - maxAgeDays * 86_400_000).toISOString();
+  const cutoff = pagesSince(maxAgeDays, opts.nowMs);
   const rows = opts.db
     .prepare(
       `SELECT url, title, page_kind, html_gz, text, http_status, accepted_for_host

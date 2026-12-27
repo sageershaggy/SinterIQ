@@ -8,6 +8,15 @@ import dns from 'node:dns/promises';
 import { isPublicIp, publicUrl } from '../shared/public-url';
 export { isPublicIp };
 import { HttpError } from './validation';
+import {
+  decodedBody,
+  decodeText,
+  isBinaryFile,
+  isDecodeError,
+  isGarbled,
+  unreadablePage,
+} from './response-text';
+import { visibleText } from './visible-text';
 import { categorize, readablePath } from './crawl';
 import {
   siteHealthByteLimit,
@@ -206,21 +215,29 @@ async function performPublicRequest(
   const status = res.statusCode || 502;
   const type = String(res.headers['content-type'] || '');
   const consume = isEventStream(status, type) ? options.onEventStreamChunk : undefined;
+  const ok = status >= 200 && status < 300;
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of res) {
-    size += chunk.length;
-    if (size > (options.maxBytes || 1_000_000))
-      throw new HttpError(413, 'The remote response is too large.');
-    if (consume) consume(chunk);
-    else chunks.push(chunk);
+  try {
+    for await (const chunk of decodedBody(res)) {
+      size += chunk.length;
+      if (size > (options.maxBytes || 1_000_000))
+        throw new HttpError(413, 'The remote response is too large.');
+      if (consume) consume(chunk);
+      else chunks.push(chunk);
+    }
+  } catch (error) {
+    res.destroy();
+    if (!isDecodeError(error)) throw error;
+    // A redirect or an error answer is known by its status. Only a page needs its body.
+    if (ok) throw new HttpError(422, unreadablePage);
+    chunks.length = 0;
   }
-  const response = {
-    status,
-    type,
-    location: res.headers.location,
-    text: Buffer.concat(chunks).toString(options.encoding ?? 'utf8'),
-  };
+  const bytes = Buffer.concat(chunks);
+  const text = options.encoding === 'latin1' ? bytes.toString('latin1') : decodeText(bytes, type);
+  if (ok && options.encoding !== 'latin1' && (isBinaryFile(bytes) || isGarbled(text)))
+    throw new HttpError(422, unreadablePage);
+  const response = { status, type, location: res.headers.location, text };
   const pageTarget = options.websiteRedirects && status === 200 && /text\/html|application\/xhtml\+xml/i.test(type)
     ? pageRedirect(response.text, url) : undefined;
   if (pageTarget || (response.status >= 300 && response.status < 400)) {
@@ -354,19 +371,7 @@ export function extractHtmlTitle(html: string): string {
     .trim()
     .slice(0, 500);
 }
-export function websiteText(html: string): string {
-  return html
-    .replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&nbsp;|&#160;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+export const websiteText = visibleText;
 /** Only literal destinations. Never evaluate expressions or scripts on a content page. */
 function pageRedirect(html: string, current: URL) {
   const prefix = html.slice(0, 64_000);
@@ -432,6 +437,8 @@ export async function fetchWebsite(
       'This URL does not serve a readable web page. Upload documents through the source library.',
     );
   const text = websiteText(response.text);
+  // Markup can hide a page whose own words were lost to a wrong or missing charset.
+  if (isGarbled(text)) throw new HttpError(422, unreadablePage);
   if (text.length < 80 && !options.allowShortPage) {
     options.onShortPage?.(text);
     throw new HttpError(

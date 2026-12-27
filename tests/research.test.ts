@@ -1780,7 +1780,7 @@ test('review: research never brings an erased contact back, and says why', async
         const from = { evidence: sentence, page_url: home };
         return {
           fields: [
-            { field: 'city', value: 'Hamburg', evidence: 'Harbor Valves manufactures process valves in Hamburg.', page_url: home },
+            { field: 'city', value: 'Hamburg', evidence: 'Harbor Valves is headquartered in Hamburg, Germany.', page_url: home },
             { field: 'contact_name', value: 'Maria Keller', ...from },
             { field: 'contact_email', value: 'm.keller@harbor-valves.example.com', ...from },
           ],
@@ -1793,7 +1793,7 @@ test('review: research never brings an erased contact back, and says why', async
     },
     {
       'https://example.org': trainingSite,
-      [home]: 'Harbor Valves manufactures process valves in Hamburg. ' + sentence,
+      [home]: 'Harbor Valves is headquartered in Hamburg, Germany. ' + sentence,
     },
   );
   try {

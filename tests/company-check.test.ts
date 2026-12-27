@@ -7,7 +7,8 @@ import { recordGeneration } from '../server/draft-review';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFixture, previewMessage } from './send-gate-fixture';
-import { companyCheckedSql, currentCheck, recordCompanyCheck } from '../server/company-check';
+import { companyCheckedSql, currentCheck } from '../server/company-check';
+import { recordCompanyCheck } from '../server/record-company-check';
 import {
   saveWebsiteEmails,
   currentWebsiteEmails,
@@ -270,6 +271,23 @@ test('reader requires fresh, current, same-company website quotes and fresh reci
     JSON.stringify([{ source_id: source, quote: 'makes tools' }]),
     dna_run_id,
   );
+  // A list may stand beside a website quote, but proves nothing alone.
+  const list = Number(
+    db
+      .prepare(
+        `INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+    VALUES(?,?,'list','','Activity: tools','list',?)`,
+      )
+      .run(p, id, new Date().toISOString()).lastInsertRowid,
+  );
+  const cite = (...items: { source_id: number; quote: string }[]) =>
+    db.prepare('UPDATE dna_answers SET evidence_json=? WHERE run_id=?').run(JSON.stringify(items), dna_run_id);
+  const listed = { source_id: list, quote: 'Activity: tools' };
+  cite(listed);
+  assert.throws(() => recordCompanyCheck(db, reviewed), /DNA sources/);
+  cite(listed, { source_id: source, quote: 'not on the page' });
+  assert.throws(() => recordCompanyCheck(db, reviewed), /quote/);
+  cite(listed, { source_id: source, quote: 'makes tools' });
   recordCompanyCheck(db, reviewed);
   assert.equal(read().checked, true);
   assert.throws(() =>

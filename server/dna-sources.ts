@@ -15,6 +15,7 @@ import { upsertSnapshots } from './dna-snapshots';
 import { storedListData } from './import';
 import {
   namePhrase,
+  isGamblingOrHackedText,
   parkedLanding,
   pageNamesCompany,
   safeWebsiteUrl,
@@ -628,7 +629,9 @@ export async function createGuardedCompanyFetch(
       websiteIssue = options.landing!(page);
       if (websiteIssue) throw new HttpError(422, websiteIssue);
       site = finalChecked;
-    }
+    } else if (options.landing && isGamblingOrHackedText(page.content))
+      // A hacked site often keeps its home page and adds pages of its own.
+      throw new HttpError(422, websiteIssues.refuse);
     return page;
   };
 
@@ -870,6 +873,15 @@ export async function collectSources(
     // 1. Store website pages (raw HTML gzip + clean text) and refresh baseline sentence snapshots.
     const savedHost = websiteKey(expectedWebsite);
     const snapshotPages: CrawledPage[] = [];
+    // What was read before the site was sold or hacked is no longer the company's current page.
+    if (websiteIssue === websiteIssues.refuse && savedHost) {
+      superseded += db
+        .prepare(
+          `UPDATE dna_sources SET superseded_at=?,accepted_for_host='' WHERE project_id=? AND lead_id=?
+           AND kind='website' AND superseded_at IS NULL`,
+        )
+        .run(stamp, projectId, leadId).changes;
+    }
     for (const { page, category } of crawledPages) {
       let htmlGz: Buffer | null = null;
       if (typeof page.html === 'string' && page.html.length > 0) {

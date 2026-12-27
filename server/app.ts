@@ -1,4 +1,5 @@
-import { checkByPerson, companyCheckedSql, currentCheck, identityVersion, requireCompanyCheck } from './company-check';
+import { companyCheckedSql, currentCheck, identityVersion, requireCompanyCheck } from './company-check';
+import { checkByPerson } from './record-company-check';
 import { retryChecks, ProviderBusy } from './provider-retry';
 import { canRunAgain } from './agy';
 import { mailboxTestBody } from './signature';

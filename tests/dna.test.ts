@@ -212,6 +212,14 @@ function htmlPage(title: string, body: string, links: string[] = []): string {
   return `<!doctype html><html><head><title>${title}</title></head><body><nav>${nav}</nav><main>${body}</main></body></html>`;
 }
 
+/** A website of one page, for tests about something else. Only a page of the website proves an answer. */
+const onePage: typeof fetchWebsite = async (url) => ({
+  url,
+  content: 'We cast iron parts and machine valves for regional equipment makers. '.repeat(2),
+  links: [],
+  truncated: false,
+});
+
 async function setupWorkspace(opts: {
   fetchWebsite?: typeof fetchWebsite;
   fetchText?: (url: string) => Promise<string>;
@@ -969,6 +977,7 @@ test('4. Companies added by upload, campaign form, and by hand each get a DNA ru
 test('recollection excludes deleted comments and cleared notes from sources and previous answers', async (t) => {
   let wire = '';
   const ws = await setupWorkspace({
+    fetchWebsite: onePage,
     generate: makeEchoAi({
       onCall: (_, input) => {
         wire = JSON.stringify(input);
@@ -978,7 +987,9 @@ test('recollection excludes deleted comments and cleared notes from sources and 
   t.after(() => ws.cleanup());
   const p = (await ws.createProject('Internal notes')).id;
   const l = (
-    await ws.createLead(p, { name: 'Foundry LLC', country: 'Germany', notes: 'RemovedNoteValue' })
+    await ws.createLead(p, {
+      name: 'Foundry LLC', website: 'https://foundry.example', country: 'Germany', notes: 'RemovedNoteValue',
+    })
   ).id;
   const base = `/api/projects/${p}/leads/${l}`;
   const comment = ws.db
@@ -1123,7 +1134,9 @@ test('5. A company with no website gets a DNA run from its internal sources only
   assert.equal(res.body.run.evidence_counts.website, 0);
   assert.ok(res.body.run.evidence_counts.other > 0);
   assert.ok(res.body.run.id > 0);
-  assert.ok(res.body.run.answers.some((a: { found: boolean }) => a.found));
+  // None of these can prove an answer alone, so nothing is asked and nothing is claimed.
+  assert.ok(res.body.run.answers.every((a: { found: boolean }) => !a.found));
+  assert.equal(ws.db.prepare("SELECT count(*) FROM ai_usage_events WHERE feature='dna'").pluck().get(), 0);
 
   const sourcesRes = await ws.admin
     .get(`/api/projects/${project.id}/leads/${lead.id}/dna/sources`)
@@ -1329,10 +1342,16 @@ test('delta: DNA keeps question keys when masking a contact called Will Offer', 
   const project = await ws.createProject('Test project');
   const lead = await ws.createLead(project.id, {
     name: 'Machine Co',
+    website: 'https://machine.example',
     notes: 'Machine Co produces pumps. Will Offer',
     contact_name: 'Will Offer',
   });
-  await collectSources(ws.db, project.id, lead.id, {});
+  await collectSources(ws.db, project.id, lead.id, {
+    fetchWebsite: async (url) => ({
+      ...(await onePage(url)),
+      content: 'Machine Co produces pumps. Ask for Will Offer.',
+    }),
+  });
   const run = await runDna(
     ws.db,
     project.id,
@@ -1342,7 +1361,7 @@ test('delta: DNA keeps question keys when masking a contact called Will Offer', 
       generate: makeEchoAi({
         overrideAnswers: (questions, sources) => {
           assert.doesNotMatch(sources, /Will Offer/);
-          const id = Number(/<source id="(\d+)"/.exec(sources)?.[1]);
+          const id = Number(/<source id="(\d+)" kind="website"/.exec(sources)?.[1]);
           return questions.map((q) => ({
             key: q.key,
             answer: 'Pumps',
@@ -1466,7 +1485,7 @@ test('7. runDna puts active questions in order and wraps sources in <source> tag
   assert.equal(run.answers[1].answer, DNA_NOT_FOUND);
 });
 
-test('8. Unverified quotes are dropped; an answer with no verified quote is stored found=0 with Not found text', async (t) => {
+test('8. An answer with a quote that is not in its source is stored found=0 with Not found text', async (t) => {
   const site = await startFakeSite({
     'quotes.example/': htmlPage(
       'Quotes Co',
@@ -1507,6 +1526,13 @@ test('8. Unverified quotes are dropped; an answer with no verified quote is stor
               evidence: [{ source_id: sid, quote: 'We sell exclusively through Amazon Marketplace.' }],
             };
           }
+          if (q.key === 'weak')
+            return {
+              key: 'weak',
+              answer: 'They supply filtration systems.',
+              found: true,
+              evidence: [{ source_id: sid, quote: 'supplies industrial filtration systems' }],
+            };
           return {
             key: q.key,
             answer: 'Cited wrong source id',
@@ -1537,8 +1563,11 @@ test('8. Unverified quotes are dropped; an answer with no verified quote is stor
     .expect(200);
 
   const who = res.body.run.answers.find((a: { question_key: string }) => a.question_key === 'who');
-  assert.equal(who.found, true);
-  assert.equal(who.evidence.length, 1, 'fabricated quote must be dropped');
+  assert.equal(who.found, false, 'one made-up quote takes the whole answer with it');
+  assert.deepEqual(who.evidence, []);
+  const kept = res.body.run.answers.find((a: { question_key: string }) => a.question_key === 'weak');
+  assert.equal(kept.found, true);
+  assert.equal(kept.evidence.length, 1);
 
   const howSell = res.body.run.answers.find(
     (a: { question_key: string }) => a.question_key === 'how_sell',
@@ -1905,6 +1934,7 @@ test('DNA without sources or active questions saves a run without a usage event'
 test('removing a note during generation rejects the DNA save but keeps one charge', async (t) => {
   let removeNote = () => {};
   const ws = await setupWorkspace({
+    fetchWebsite: onePage,
     generate: makeEchoAi({
       usage: { input_tokens: 120, output_tokens: 40 },
       onCall: (_, input) => {
@@ -1914,7 +1944,9 @@ test('removing a note during generation rejects the DNA save but keeps one charg
   });
   t.after(() => ws.cleanup());
   const { id: project } = await ws.createProject('Changed note');
-  const { id: lead } = await ws.createLead(project, { name: 'Factory', notes: 'ValveProduction' });
+  const { id: lead } = await ws.createLead(project, {
+    name: 'Factory', website: 'https://factory.example', notes: 'ValveProduction',
+  });
   removeNote = () => {
     ws.db.prepare("UPDATE leads SET notes='' WHERE project_id=? AND id=?").run(project, lead);
   };
@@ -2728,6 +2760,7 @@ test('DNA preserves a first page of every category when making room for discover
 test('upgrade invalidates edited note evidence and prevents previous answer replay', async (t) => {
   let wire = '';
   const ws = await setupWorkspace({
+    fetchWebsite: onePage,
     generate: makeEchoAi({
       onCall: (_, input) => {
         wire = JSON.stringify(input);
@@ -2739,6 +2772,7 @@ test('upgrade invalidates edited note evidence and prevents previous answer repl
   const l = (
     await ws.createLead(p, {
       name: 'Acme Foundry',
+      website: 'https://foundry.example',
       country: 'Germany',
       contact_name: 'Alex Weber',
       notes: 'OldPrivateText',
@@ -2798,10 +2832,10 @@ test('A DNA check that is still running says so to anyone who opens the company'
     await gate;
     return echo(...args);
   };
-  const ws = await setupWorkspace({ generate });
+  const ws = await setupWorkspace({ generate, fetchWebsite: onePage });
   t.after(() => ws.cleanup());
   const p = (await ws.createProject('Running check')).id;
-  const l = (await ws.createLead(p, { name: 'Acme Foundry', country: 'Germany', notes: 'Makes castings.' })).id;
+  const l = (await ws.createLead(p, { name: 'Acme Foundry', website: 'https://foundry.example', notes: 'Makes castings.' })).id;
   const url = `/api/projects/${p}/leads/${l}/dna`;
   assert.equal((await ws.admin.get(url).expect(200)).body.running_since, null);
   const check = ws.admin.post(url).set(ws.adminHeaders).send({}).then((res) => res);

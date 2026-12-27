@@ -1,5 +1,5 @@
 import { websiteKey, type DB } from '../server/database';
-import { recordCompanyCheck } from '../server/company-check';
+import { recordCompanyCheck } from '../server/record-company-check';
 import { publicUrl } from '../shared/public-url';
 
 // Give a disposable fixture the same proof a person can provide on the company page.

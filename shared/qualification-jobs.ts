@@ -57,6 +57,8 @@ export interface QualificationEstimate {
 }
 
 export type BulkTask = 'qualification' | 'dna';
+/** 'repair' reads the website again, writes Company DNA again and then scores, for named companies. */
+export type JobTask = BulkTask | 'repair';
 export type QualificationJobStatus = 'RUNNING' | 'STOPPED' | 'DONE';
 
 export interface QualificationJob {
@@ -65,7 +67,7 @@ export interface QualificationJob {
   status: QualificationJobStatus;
   scope: QualificationJobScope;
   /** A bulk import runs DNA checks through the same workers. */
-  task: BulkTask;
+  task: JobTask;
   /** The training version every lead in this job is qualified against. */
   training_version: number;
   /** Leads still in the job: processed plus those waiting. */

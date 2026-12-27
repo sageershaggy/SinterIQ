@@ -483,8 +483,8 @@ test('POST .../email/draft-ai and /improve pass non-PII verified evidence, sanit
     f.generateCalls.length = 0;
 
     const db = f.instance.db;
-    const source = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,text,content_hash,fetched_at)
-      VALUES(?,?,'website','Factory expansion','hash',?)`).run(f.project.id,leadId,new Date().toISOString());
+    const source = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at)
+      VALUES(?,?,'website','https://acme-industrial.example','Factory expansion','hash',?)`).run(f.project.id,leadId,new Date().toISOString());
     const dna = db.prepare(`INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at)
       VALUES(?,?,?,'[]','stub','stub','Test',?)`).run(f.project.id,leadId,JSON.stringify([Number(source.lastInsertRowid)]),new Date().toISOString());
     const reply = db.prepare(`INSERT INTO dna_sources(project_id,lead_id,kind,text,content_hash,fetched_at)

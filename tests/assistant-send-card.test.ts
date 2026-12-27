@@ -1,4 +1,4 @@
-import { recordCompanyCheck } from '../server/company-check';
+import { recordCompanyCheck } from '../server/record-company-check';
 import { readyForMail } from './send-gate-fixture';
 import { blankSignature } from '../shared/signature';
 import { saveDesign } from '../server/signature';

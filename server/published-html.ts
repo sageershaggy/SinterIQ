@@ -1,4 +1,5 @@
 import { Parser } from 'htmlparser2';
+import { isHiddenPart } from './visible-text';
 
 /** Give the extractor only text, real links and explicitly published addresses. */
 export function publishedHtml(page: string) {
@@ -18,8 +19,8 @@ export function publishedHtml(page: string) {
       if (hidden) { hidden++; return; }
       if (name === 'script' && /^application\/ld\+json(?:\s*;.*)?$/i.test(attrs.type?.trim() ?? ''))
         json = '';
-      if (/^(script|style|title|template|noscript|textarea|iframe|xmp)$/.test(name) ||
-          'hidden' in attrs || /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i.test(attrs.style ?? '')) {
+      // Stricter than page text: an address a visitor may never see is often there to catch robots.
+      if (/^(title|textarea|xmp)$/.test(name) || isHiddenPart(name, attrs) || 'hidden' in attrs || /(?:^|;)\s*visibility\s*:\s*hidden\b/i.test(attrs.style ?? '')) {
         parts.push(' ');
         hidden = 1;
         return;

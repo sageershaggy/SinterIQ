@@ -4,6 +4,7 @@ import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { adminOnly } from './auth';
 import { audit, now, type DB } from './database';
+import { answersForEmail } from './dna';
 import { applyMerge, currentQualificationContext, mergeContext } from './email-blocks';
 import { assertStageOpen, stageOpen } from './gate';
 import { currentStage } from './stages';
@@ -190,48 +191,13 @@ function stripLinks(text: string): string {
     .trim();
 }
 
-function firstVerifiedWeakFact(db: DB, projectId: number, lead: Lead): string {
-  // If Company DNA tables exist (installed by task 1.13), prefer the first verified "What's weak" fact.
-  const hasDnaTables = Boolean(
-    db
-      .prepare(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dna_runs'",
-      )
-      .get() &&
-      db
-        .prepare(
-          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dna_answers'",
-        )
-        .get(),
-  );
-  if (hasDnaTables) {
-    const dnaRow = db
-      .prepare(
-        `SELECT a.answer, a.evidence_json
-         FROM dna_answers a
-         JOIN dna_runs r ON r.id = a.run_id
-         WHERE r.project_id = ? AND r.lead_id = ? AND a.question_key = 'weak' AND a.found = 1
-         ORDER BY r.id DESC, a.id ASC
-         LIMIT 1`,
-      )
-      .get(projectId, lead.id) as { answer: string; evidence_json: string } | undefined;
-    if (dnaRow?.answer?.trim()) {
-      try {
-        const evidence = JSON.parse(dnaRow.evidence_json) as Array<{ quote?: unknown }>;
-        const hasVerifiedQuote =
-          Array.isArray(evidence) &&
-          evidence.some((item) => typeof item?.quote === 'string' && item.quote.trim().length > 0);
-        if (hasVerifiedQuote) {
-          const cleaned = stripLinks(dnaRow.answer);
-          if (cleaned) return cleaned;
-        }
-      } catch {
-        // Ignore malformed DNA evidence JSON and fall back cleanly.
-      }
-    }
-  }
+function firstVerifiedWeakFact(db: DB, lead: Lead): string {
+  // Prefer the "What's weak" answer, when it still stands on the company's own website.
+  const weak = answersForEmail(db, lead).find((a) => a.question_key === 'weak');
+  const found = weak && stripLinks(weak.answer);
+  if (found) return found;
 
-  // Fallback on branches without DNA: use the first verified site-health finding from the current run.
+  // Otherwise use the first verified site-health finding from the current run.
   const qual = currentQualificationContext(db, lead);
   if (qual.site_health_issue) {
     const cleaned = stripLinks(qual.site_health_issue);
@@ -257,7 +223,7 @@ export function draftMessage(
     contact_role: lead.contact_role,
     contact_email: '',
   });
-  const weakFact = firstVerifiedWeakFact(db, lead.project_id, lead);
+  const weakFact = firstVerifiedWeakFact(db, lead);
   let template: string;
   if (weakFact) {
     const boundedFact = weakFact.length > 220 ? weakFact.slice(0, 217).trimEnd() + '...' : weakFact;

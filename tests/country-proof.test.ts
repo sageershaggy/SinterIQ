@@ -417,7 +417,7 @@ test('single and bulk qualification keep filled country/city as unapplied confli
   const branchQuote = 'Branch office: Mariahilfer Straße 12, 1070 Vienna, Austria.';
   const hqQuote = 'HQ Valves GmbH is headquartered at Musterstraße 18, 80331 Munich, Germany.';
   const casinoQuote =
-    'Grand Fjord Hotel & Casino Resort operates a luxury hotel and casino in Monaco.';
+    'Grand Fjord Hotel & Casino Resort is headquartered in Monaco.';
 
   const f = createFixture({
     pages: {

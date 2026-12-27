@@ -525,7 +525,7 @@ test('agy opens with the project quota reserve; a reserved agy ends the turn wit
 });
 
 test('Fill details Confirm on an agy project runs research as agy jobs, never on a key', async (t) => {
-  const evidence = 'Acme Pumps Ltd provides pump repairs in France.';
+  const evidence = 'Acme Pumps Ltd provides pump repairs and is headquartered in Paris, France.';
   const jobs: Array<{ provider: string; op: string; system: string }> = [];
   const { app, db, calls, paid, agy, headers } = await fixture(t, undefined, {
     generate: async (config, system, _input, options) => {

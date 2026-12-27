@@ -11,7 +11,7 @@ import { audit, nameKey as companyNameKey, now, websiteKey, type DB } from './da
 import { isPrivateContactField, seesHiddenContacts, stageOpen } from './contact-privacy';
 import { currentStage } from './stages';
 import { provesCompanyLocation, sameCountry } from './country-proof.mjs';
-import { researchMissing, researchableFields, safeWebsiteUrl, type ResearchTraining } from './enrich';
+import { researchMissing, researchableFields, safeWebsiteUrl, weakLocationProof, type ResearchTraining } from './enrich';
 import { researchSummaryTitle, type GenerationConfig, type Generate, type ResearchContext } from './ai';
 import { checkedUrl, fetchWebsite, type WebsitePage } from './network';
 import type { CrawledPage } from './crawl';
@@ -326,18 +326,18 @@ export function createLeadResearch(deps: {
               });
               continue;
             }
-            if (
-              (proposal.field === 'country' || proposal.field === 'city') &&
-              !provesCompanyLocation(proposal.field, proposal.value, proposal.evidence)
-            ) {
-              outcome.refused.push({
-                field: proposal.field,
-                value: proposal.value,
-                reason:
-                  'The quoted sentence does not show the company’s own head office or registered address, so the existing value was kept.',
-              });
-              continue;
-            }
+          }
+          // Blank or filled, a location needs the same proof.
+          if (
+            (proposal.field === 'country' || proposal.field === 'city') &&
+            !provesCompanyLocation(proposal.field, proposal.value, proposal.evidence)
+          ) {
+            outcome.refused.push({
+              field: proposal.field,
+              value: proposal.value,
+              reason: weakLocationProof(proposal.field),
+            });
+            continue;
           }
           // The same validator the edit form uses, so research can never write a value a
           // person could not have typed, and the lead stays saveable afterwards.
