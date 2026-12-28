@@ -10,8 +10,15 @@ const condition =
   /\b(?:only|solely|exclusiv\w*|strictly|limit\w*|restrict\w*|reserv\w*|exclu[ds]\w*|except\w*|outside|apart from|other than|eligib\w*|must|mandatory|require[ds]?|requiring|prerequisite\w*|contingent|need(?:s)? to|have to|has to|subject to|depend\w*|conditional\w*|if|unless|until|provided that|as long as|prior to|before|after|during|between|from now|starting|effective|as of|prior approval|under review|as soon as|as available|at (?:our|the) discretion|minimum|maximum|at least|at most|up to|by appointment|in person|in advance|upon request|on request|by invitation)\b/i;
 const routing =
   /\b(?:instead|rather than|redirect\w*|rerout\w*|forward(?:ed|ing)? to (?:our |the )?(?:portal|website|form|branch|office)|now (?:take|accept|handle|process)\w*|divert\w*|switch\w*|replac\w*|moved?|transferr\w*|direct(?:ed|ing)? (?:all|your|to)|(?:by|via|over the) (?:tele)?phone|call (?:us )?(?:to|for)|(?:book|apply|request|submit|contact)\w* (?:directly )?(?:through|at) (?:the |our )?(?:branch|office|portal|desk)|(?:please )?use (?:our |the )?(?:phone|portal|form|website|app|e-?mail|whatsapp)|(?:whatsapp|e-?mail|phone|portal|(?:web|contact|enquiry) form) (?:is |can be used |is reserved )?for)\b/i;
-const limiting = (text: string) =>
-  [negative, interruption, condition, routing].some((pattern) => pattern.test(text));
+// Identifying the company's sole location doesn't limit intake. Keep testing
+// the rest of the sentence, including any restrictions at that location.
+function limiting(text: string) {
+  const policy = text.replace(
+    /\b(our|the|[\p{L}]+['’]s) only (?=(?:current )?(?:physical )?(?:workshop|office|clinic|branch|location)\b)/giu,
+    '$1 ',
+  );
+  return [negative, interruption, condition, routing].some((pattern) => pattern.test(policy));
+}
 
 // Do not break a rule at a semicolon, or let a dependent exception turn into
 // standalone proof. Preserve the words and punctuation of the verified source.

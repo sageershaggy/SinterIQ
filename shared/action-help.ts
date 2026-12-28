@@ -1,5 +1,5 @@
 export const flowCheckHelp =
-  'Claude checks the finished script again against the buyer’s words, website quotes and screen, and keeps the kit in draft if it finds a problem or cannot finish.';
+  'Claude checks the finished script against the buyer’s words and screen, then reads the saved website pages for limits on the request. The kit stays in draft if either check fails or is incomplete.';
 
 /**
  * Plain-English explanations for user action buttons and menu items across IMT.

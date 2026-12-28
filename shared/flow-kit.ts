@@ -108,7 +108,7 @@ export interface FlowDemo {
 }
 export interface FlowCheck {
   verdict: 'pass' | 'draft';
-  problems: { where: string; why: string }[];
+  problems: { where: string; why: string; quote?: string }[];
   model: string | null;
   input_tokens: number | null;
   output_tokens: number | null;

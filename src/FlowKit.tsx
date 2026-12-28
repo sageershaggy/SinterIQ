@@ -50,10 +50,11 @@ export function FlowDraftNotice({ review }: Pick<FlowKit, 'review'>) {
       {review.check
         ? 'You can edit takes, but you need a new kit that passes review to assemble or share.'
         : 'Check the website evidence and intake answers, then make a new kit before assembly.'}
-      {review.check?.problems.map(({ where, why }, i) => (
+      {review.check?.problems.map(({ where, why, quote }, i) => (
         <span key={i}>
           <br />
           <strong>{where}</strong> · {why}
+          {quote && <q style={{ display: 'block', overflowWrap: 'anywhere' }}>{quote}</q>}
         </span>
       ))}
     </Alert>

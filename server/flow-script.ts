@@ -23,7 +23,7 @@ import {
   matchesLabel,
   uncertain,
 } from './flow-intake';
-import { checkerCitations, screenPage, strings } from './flow-citations';
+import { screenPage, strings } from './flow-citations';
 import { currentOwnPages, quoteFinder } from './dna-proof';
 import { safeWebsiteUrl } from './enrich';
 import {
@@ -259,7 +259,10 @@ function selectEvidence(
         quotes.push(e.quote);
         passages.set(page.id, quotes);
       }
-      for (const text of partitionQuote(e.quote).restrictions) limits.add(text);
+      // The approved risk passage includes its headings. They describe the
+      // accident and claim process, not a condition on submitting a request.
+      if (!approvedSiteLine(lead.name, page.url, e.quote))
+        for (const text of partitionQuote(e.quote).restrictions) limits.add(text);
       if (answer.question_key === 'tone' && (type === 3 || type === 6))
         style.push({ key: 'tone', quote: e.quote, page });
     }
@@ -1164,12 +1167,7 @@ export function buildFlowScript(
     Partial<
       Pick<
         ReturnType<typeof flowContext>,
-        | 'tone'
-        | 'evidence'
-        | 'approvedLine'
-        | 'missingRestriction'
-        | 'restrictions'
-        | 'checkerPages'
+        'tone' | 'evidence' | 'approvedLine' | 'missingRestriction' | 'restrictions'
       >
     >,
   screen: (s: string) => string,
@@ -1460,11 +1458,6 @@ export function buildFlowScript(
       },
     },
   };
-  if (input.checkerPages && !draftOnly && !checkerCitations(script, input.checkerPages)) {
-    script.review.draftOnly = true;
-    script.review.illustrative =
-      'Too much relevant website evidence to check safely. Review the sources before recording.';
-  }
   return script;
 }
 
@@ -1521,5 +1514,5 @@ export async function writeFlow(
   recheck();
   const screen = providerScreen(providerPrivacy(options.db, lead));
   const script = buildFlowScript(raw, input, screen);
-  return checkFlowScript(options, lead, actorName, script, input, screen);
+  return checkFlowScript(options, lead, actorName, script, input, screen, recheck);
 }

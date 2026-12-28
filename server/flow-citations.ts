@@ -1,4 +1,4 @@
-import type { FlowScript } from '../shared/flow-kit';
+import { internalStory, type FlowScript } from '../shared/flow-kit';
 import { subjects } from './flow-restrictions';
 
 // Screen before splitting so a line break cannot separate parts of an address
@@ -55,39 +55,112 @@ const topics = (text: string) =>
       .replace(/\b(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday)?\b/gi, '$1'),
   );
 
-// Only the finished invitation determines relevance. Keep adjacent context
-// on the same page even when it omits the subject ("Except on Fridays.").
-// The page ordinal is local to this review. Never expose URLs or database IDs.
-export function checkerCitations(script: FlowScript, pages: string[][]) {
-  const { demo, review, shots, story_type } = script;
-  const request = [
-    review?.basis,
-    script.story,
-    script.next,
-    ...shots.s1.captions,
-    ...shots.s3.captions,
-    ...shots.s4.captions,
-    ...strings(demo),
-    story_type === 3 ? 'web form' : story_type === 4 ? 'app' : '',
-  ].join(' ');
-  const invited = new Set(topics(request));
-  const citations: { page: number; quote: string }[] = [];
-  let bytes = 2;
-  for (const [index, sentences] of pages.entries()) {
-    // Local generic drafts have no remaining invitation and are never dispatched.
-    const matches = sentences.map(
-      (s) => (review?.draftOnly && !review.basis) || topics(s).some((term) => invited.has(term)),
+// The task drives ordering only. A page with no shared words can still
+// withdraw the invitation. Every unchecked page therefore blocks release.
+function siteInvitation({ story_type, story, review, demo, shots, next }: FlowScript) {
+  const channel = {
+    1: demo.channel,
+    2: 'Internal workflow',
+    3: 'Website form',
+    4: 'App',
+    5: 'Search to enquiry',
+    6: 'Post to message',
+    7: 'Internal administration',
+    8: 'Project board',
+  }[story_type];
+  return {
+    task: review?.basis,
+    channel,
+    audience: internalStory(story_type) ? 'Owner and staff' : 'Prospective customer',
+    story,
+    opening: shots.s1.captions,
+    day: demo.day,
+    time: demo.chat[0]?.time,
+    staffReview: [demo.nextDay, demo.nextTime].filter(Boolean).join(' '),
+    request: demo.screen ?? demo.chat.map((m) => m.text),
+    details: demo.rows,
+    next,
+  };
+}
+
+type Passage = { page: number; text: string };
+const batchBytes = 9600;
+const maxBatches = 6;
+
+// Two adjacent units must fit together, even on punctuation-free pages.
+// Split exceptionally long runs at words where possible, never inside a code point.
+function* units(sentence: string) {
+  const limit = batchBytes / 2 - 200; // Allow for two page numbers and JSON framing.
+  if (Buffer.byteLength(JSON.stringify(sentence)) <= limit) {
+    yield { text: sentence, separator: ' ' };
+    return;
+  }
+  let start = 0;
+  let end = 0;
+  let space = 0;
+  let bytes = 0;
+  let separator = ' ';
+  for (const char of sentence) {
+    const size = Buffer.byteLength(JSON.stringify(char)) - 2;
+    if (bytes + size > limit) {
+      const cut = space > (start + end) / 2 ? space : end;
+      yield { text: sentence.slice(start, cut), separator };
+      separator = cut === space ? ' ' : '';
+      start = cut === space ? cut + 1 : cut;
+      bytes = Buffer.byteLength(JSON.stringify(sentence.slice(start, end))) - 2;
+    }
+    if (char === ' ') space = end;
+    bytes += size;
+    end += char.length;
+  }
+  if (end > start) yield { text: sentence.slice(start), separator };
+}
+
+export function siteBatches(script: FlowScript, pages: string[][]) {
+  const invitation = siteInvitation(script);
+  const priority = new Set(topics([invitation.task, invitation.channel].join(' ')));
+  const terms = new Set(topics(strings(invitation).join(' ')));
+  const ranked = pages.map((sentences, index) => {
+    const words = new Set(topics(sentences.join(' ')));
+    const score = [...terms].reduce(
+      (score, term) => score + (words.has(term) ? (priority.has(term) ? 4 : 1) : 0),
+      0,
     );
-    const included = (i: number) => matches[i - 1] || matches[i] || matches[i + 1];
-    for (let i = 0; i < sentences.length; i++) {
-      if (!included(i)) continue;
-      const start = i;
-      while (i + 1 < sentences.length && included(i + 1)) i++;
-      const citation = { page: index + 1, quote: sentences.slice(start, i + 1).join(' ') };
-      bytes += Buffer.byteLength(JSON.stringify(citation)) + Number(citations.length > 0);
-      if (bytes > 4000) return null;
-      citations.push(citation);
+    return { page: index + 1, sentences, score };
+  });
+  ranked.sort((a, b) => b.score - a.score);
+  const batches: Passage[][] = [];
+  let batch: Passage[] = [];
+  let bytes = 2;
+  let previous: Passage | undefined;
+  function append({ page, text }: Passage, separator = ' ') {
+    const last = batch.at(-1);
+    if (last?.page === page) {
+      last.text += separator + text;
+      bytes += Buffer.byteLength(JSON.stringify(text)) - 2 + separator.length;
+    } else {
+      const passage = { page, text };
+      bytes += Buffer.byteLength(JSON.stringify(passage)) + Number(batch.length > 0);
+      batch.push(passage);
     }
   }
-  return citations;
+  for (const { page, sentences } of ranked) {
+    for (const sentence of sentences) {
+      for (const { text, separator } of units(sentence)) {
+        if (!text) continue;
+        const current = { page, text };
+        if (bytes + Buffer.byteLength(JSON.stringify(current)) + 1 > batchBytes) {
+          batches.push(batch);
+          if (batches.length === maxBatches) return { invitation, batches, overflow: true };
+          batch = [];
+          bytes = 2;
+          if (previous) append(previous);
+        }
+        append(current, separator);
+        previous = current;
+      }
+    }
+  }
+  if (batch.length) batches.push(batch);
+  return { invitation, batches, overflow: false };
 }

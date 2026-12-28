@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +10,8 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import { generateData } from '../server/ai';
 import { projectConfig } from '../server/ai-task-config';
-import { checkFlowScript, checkInput, checkPrompt } from '../server/flow-check';
+import { checkFlowScript, checkInput, checkPrompt, sitePrompt } from '../server/flow-check';
+import { siteBatches } from '../server/flow-citations';
 import { companyMovies, fileDirectory } from '../server/intro-video-render';
 import { canDo } from '../server/worker-pool';
 import { captionTiming } from '../shared/flow-timing';
@@ -26,7 +27,13 @@ import { insurerInstruction } from '../server/flow-approved';
 import { providerPrivacy, providerScreen } from '../server/email-projection';
 import companies from '../out-check/eight-companies.json';
 import { internalStory, openingBand } from '../shared/flow-kit';
-import { flowAnswerSchema, buildFlowScript, flowContext, flowPrompt } from '../server/flow-script';
+import {
+  flowAnswerSchema,
+  buildFlowScript,
+  flowContext,
+  flowPrompt,
+  writeFlow,
+} from '../server/flow-script';
 import { schemaGuard } from '../services/agy-bridge/input';
 import { FlowValidationError, shotIds, uploadLimit, type FlowAssembly } from '../shared/flow-kit';
 
@@ -512,7 +519,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       /https?:|source_id|Tower|Juliet|Taahirah|will confirm/i,
     );
     assert.doesNotMatch(
-      JSON.stringify(checkInput(result, input).citations),
+      JSON.stringify(siteBatches(result, input.checkerPages).batches),
       /https?:|source_id|\bTower\b|Juliet|Taahirah|@/i,
     );
     if (type === 1) assert.ok(input.facts.includes('Daily 11 AM–9 PM'));
@@ -749,13 +756,41 @@ test('each service preserves restrictions alongside the original invitation befo
   }
 });
 
-test('the checker sees cancellations even when the writer cannot use their wording', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-citations-'));
-  const { db } = openDatabase(dir);
+function reviewHarness(t: TestContext) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-check-'));
+  const { db, secrets } = createApp({ dataDir, runJobs: false });
+  const env = ['AGY_BRIDGE_URL', 'AGY_BRIDGE_TOKEN', 'IMT_AGY_PROJECTS'];
+  const previous = env.map((k) => process.env[k]);
   t.after(() => {
+    env.forEach((k, i) => {
+      if (previous[i] === undefined) delete process.env[k];
+      else process.env[k] = previous[i];
+    });
     db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
   });
+  process.env.AGY_BRIDGE_URL = 'http://imt-agy:8790';
+  process.env.AGY_BRIDGE_TOKEN = 'fixture-token-only';
+  function allow(project: number) {
+    process.env.IMT_AGY_PROJECTS = String(
+      db.prepare('SELECT ai_uid FROM projects WHERE id=?').pluck().get(project),
+    );
+    db.prepare("INSERT INTO project_ai_settings(project_id,source) VALUES(?,'agy')").run(project);
+  }
+  return { db, secrets, allow };
+}
+type SitePayload = {
+  invitation: ReturnType<typeof siteBatches>['invitation'];
+  passages: ReturnType<typeof siteBatches>['batches'][number];
+};
+const clearSite = ({ passages }: SitePayload) => ({
+  ok: true,
+  quote: passages[0].text.slice(0, 40),
+  why: 'No limit on this request.',
+});
+
+test('the website check blocks round six and seven cancellations even outside the DNA quotes', async (t) => {
+  const { db, secrets, allow } = reviewHarness(t);
   const cases: [StoryType, string][] = [
     [1, 'Appointment requests sent via WhatsApp will be ignored.'],
     [1, 'WhatsApp appointment requests go unanswered.'],
@@ -765,19 +800,25 @@ test('the checker sees cancellations even when the writer cannot use their wordi
     [1, 'Dental appointment calls will go straight to voicemail.'],
     [4, 'Every Elementary visit slot has been booked.'],
     [4, 'Faculty will be away for the entire term.'],
+    [4, 'Visitors will be turned away at the gate.'],
+    [4, 'All visitor slots are booked solid.'],
+    [4, 'Teaching staff will be off campus all term.'],
   ];
-  assert.match(checkPrompt, /Read every citation for limits/);
   for (const [type, quote] of cases) {
-    const original = companies.find((c) => c.service === flowServices[type])!;
-    for (const fixture of type === 1 ? [original, withInvitation(original)] : [original]) {
-      const invitation =
-        type === 4 ? 'Book a Tour' : fixture === original ? button : dentalInvitation;
+    const fixture = withInvitation(companies.find((c) => c.service === flowServices[type])!);
+    for (const separate of [false, true]) {
+      const invitation = type === 4 ? 'Book a Tour' : dentalInvitation;
       const lead = seedFlowCompany(db, {
         ...fixture,
         dna: fixture.dna.map((a) =>
-          a.key === 'how_sell' ? { ...a, quotes: [...a.quotes, { quote }] } : a,
+          !separate && a.key === 'how_sell' ? { ...a, quotes: [...a.quotes, { quote }] } : a,
         ),
       });
+      allow(lead.project_id);
+      if (separate)
+        db.prepare(
+          "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'website',?,?,'notice',?)",
+        ).run(lead.project_id, lead.id, lead.website + '/notices', quote, new Date().toISOString());
       const input = flowContext(db, lead, { name: fixture.service, description: '' }, type);
       const writer = flowPrompt(input).input;
       const raw = exampleAnswers.find((a) => a.type === type)!.raw;
@@ -787,29 +828,48 @@ test('the checker sees cancellations even when the writer cannot use their wordi
       assert.ok(checker.quotes?.some((q) => q.quote.includes(invitation)));
       assert.ok(!writer.facts.includes(quote));
       assert.ok(!('checkerPages' in writer));
-      assert.ok(
-        checker.citations?.some((c) => c.quote.includes(quote)),
-        quote,
-      );
-      assert.ok(
-        checker.citations?.some((c) => c.quote.includes(invitation)),
-        invitation,
-      );
       assert.ok(!writer.restrictions.includes(quote));
-      assert.equal(script.review?.draftOnly, invitation === button, quote);
+      assert.equal(script.review?.draftOnly, false, quote);
+      const why = 'This request cannot be accepted.';
+      const checked = await writeFlow(
+        {
+          db,
+          secrets,
+          generate: async (config, system, payload, options) => {
+            assert.equal(config.provider, 'agy');
+            if (options.op === 'video_kit') return raw;
+            assert.equal(options.op, 'video_kit_check');
+            if (system === checkPrompt) return { verdict: 'pass', problems: [] };
+            assert.equal(system, sitePrompt);
+            const batch = payload as SitePayload;
+            assert.equal(batch.invitation.task, raw.basis);
+            assert.equal(batch.invitation.channel, type === 4 ? 'App' : 'WhatsApp');
+            assert.match(batch.invitation.story, type === 4 ? /parent/i : /two adults/i);
+            return batch.passages.some((p) => p.text.includes(quote))
+              ? { ok: false, quote, why }
+              : clearSite(batch);
+          },
+        },
+        lead,
+        'Reviewer',
+        input,
+        () => {},
+      );
+      assert.equal(checked.review?.draftOnly, true, quote);
+      const problem = checked.review.check?.problems[0];
+      assert.equal(problem?.quote, quote);
+      assert.equal(problem.why, why);
+      const html = renderToStaticMarkup(createElement(FlowDraftNotice, { review: checked.review }));
+      assert.ok(html.includes(quote) && html.includes(why), html);
     }
   }
 });
 
-test('full current pages supply screened, source-bound context beyond the writer budget or force a draft', (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-pages-'));
-  const { db } = openDatabase(dir);
-  t.after(() => {
-    db.close();
-    fs.rmSync(dir, { recursive: true, force: true });
-  });
+test('full current pages retain context across batches, prioritise the task and fail closed after six', async (t) => {
+  const { db, secrets, allow } = reviewHarness(t);
   const fixture = withInvitation(companies.find((c) => c.service === service)!);
   const lead = seedFlowCompany(db, fixture);
+  allow(lead.project_id);
   const extra = db.prepare(
     "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'website',?,?,'test',?)",
   );
@@ -836,13 +896,13 @@ test('full current pages supply screened, source-bound context beyond the writer
       providerScreen(providerPrivacy(db, lead)),
     );
     const writer = flowPrompt(input).input;
-    const checker = checkInput(script, input);
+    const { batches, overflow } = siteBatches(script, input.checkerPages);
     assert.doesNotMatch(
-      JSON.stringify([writer, checker]),
+      JSON.stringify([writer, checkInput(script, input), batches]),
       /971|private@|example\.test|https?:|source_id|old page/,
     );
     assert.ok(!JSON.stringify([writer, script]).includes(exception));
-    return { script, citations: checker.citations };
+    return { script, input, batches, overflow, citations: batches.flat() };
   };
   const { citations, script } = build();
   const dated = structuredClone(script);
@@ -853,20 +913,21 @@ test('full current pages supply screened, source-bound context beyond the writer
   page(where);
   page(when);
   const datedInput = flowContext(db, lead, { name: service, description: '' }, 1);
-  const datedChecker = checkInput(dated, datedInput);
-  assert.ok(datedChecker.citations?.some((c) => c.quote === where));
-  assert.ok(datedChecker.citations?.some((c) => c.quote === when));
-  assert.ok(!checkInput(script, datedInput).citations?.some((c) => c.quote === when));
+  for (const example of [script, dated]) {
+    const passages = siteBatches(example, datedInput.checkerPages).batches.flat();
+    assert.ok(passages.some((c) => c.text === where));
+    assert.ok(passages.some((c) => c.text === when));
+  }
   assert.equal(script.review?.draftOnly, false);
-  const notice = citations?.find((c) => c.quote.includes(exception));
+  const notice = citations.find((c) => c.text.includes(exception));
   assert.ok(notice);
-  assert.notEqual(notice.page, citations?.find((c) => c.quote.includes(dentalInvitation))?.page);
-  for (const quote of quotes) assert.ok(notice.quote.includes(quote));
-  assert.match(notice.quote, /For appointments call \[redacted\] or email \[redacted\]/);
+  assert.notEqual(notice.page, citations.find((c) => c.text.includes(dentalInvitation))?.page);
+  for (const quote of quotes) assert.ok(notice.text.includes(quote));
+  assert.match(notice.text, /For appointments call \[redacted\] or email \[redacted\]/);
   db.prepare(
     "UPDATE dna_sources SET superseded_at='now' WHERE project_id=? AND lead_id=? AND id=?",
   ).run(lead.project_id, lead.id, id);
-  assert.ok(!build().citations?.some((c) => c.quote.includes(exception)));
+  assert.ok(!build().citations.some((c) => c.text.includes(exception)));
   const passage =
     'Dental appointments will go unanswered. Reception is relocating. Existing patients may still call.';
   seedFlowAnswers(
@@ -878,12 +939,75 @@ test('full current pages supply screened, source-bound context beyond the writer
       a.key === 'how_sell' ? { ...a, quotes: [...a.quotes, { quote: passage }] } : a,
     ),
   );
-  assert.ok(build().citations?.some((c) => c.quote.includes(passage)));
+  assert.ok(build().citations.some((c) => c.text.includes(passage)));
   page('WhatsApp will be ignored. '.repeat(200));
-  const overflow = build();
-  assert.equal(overflow.script.review?.draftOnly, true);
-  assert.match(overflow.script.review.illustrative, /Too much/);
-  assert.equal(overflow.citations, null);
+  const multi = build();
+  assert.ok(multi.batches.length > 1 && !multi.overflow);
+  const sentences = Array.from({ length: 1200 }, (_, i) => 'Notice number ' + i + '.');
+  const plan = siteBatches(script, [sentences]);
+  assert.ok(plan.batches.length >= 3 && !plan.overflow);
+  const seen: string[] = [];
+  for (const [index, batch] of plan.batches.entries()) {
+    assert.ok(Buffer.byteLength(JSON.stringify(batch)) <= 9600);
+    const lines = batch[0].text.split(/(?<=\.) /);
+    if (index) assert.equal(lines.shift(), seen.at(-1));
+    seen.push(...lines);
+  }
+  assert.deepEqual(seen, sentences);
+  const unbroken = siteBatches(script, [['🚗'.repeat(3300) + ' Final notice.']]);
+  assert.ok(unbroken.batches.length > 1 && !unbroken.overflow);
+  for (const batch of unbroken.batches) {
+    assert.ok(Buffer.byteLength(JSON.stringify(batch)) <= 9600);
+    assert.doesNotMatch(batch[0].text, /[\uD800-\uDFFF]/u);
+  }
+  assert.match(unbroken.batches.at(-1)![0].text, /Final notice\.$/);
+  // A quote from an earlier batch cannot clear a later batch.
+  const calls: SitePayload[] = [];
+  const mismatch = await checkFlowScript(
+    {
+      db,
+      secrets,
+      generate: async (_, system, payload) => {
+        if (system === checkPrompt) return { verdict: 'pass', problems: [] };
+        calls.push(payload as SitePayload);
+        return { ok: true, quote: sentences[0], why: 'No conflict.' };
+      },
+    },
+    lead,
+    'Reviewer',
+    script,
+    { ...multi.input, checkerPages: [sentences] },
+    providerScreen(providerPrivacy(db, lead)),
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(mismatch.review?.draftOnly, true);
+  assert.match(mismatch.review.check!.problems[0].why, /not found/);
+  page('Museum history. '.repeat(4500));
+  const important = 'WhatsApp dental care appointments for adults in the morning.';
+  page(important);
+  const over = build();
+  assert.equal(over.overflow, true);
+  const received: SitePayload[] = [];
+  const blocked = await writeFlow(
+    {
+      db,
+      secrets,
+      generate: async (_, system, payload, options) => {
+        if (options.op === 'video_kit') return exampleAnswers[0].raw;
+        if (system === checkPrompt) return { verdict: 'pass', problems: [] };
+        received.push(payload as SitePayload);
+        return clearSite(payload as SitePayload);
+      },
+    },
+    lead,
+    'Reviewer',
+    over.input,
+    () => {},
+  );
+  assert.equal(received.length, 6);
+  assert.ok(received[0].passages.some((p) => p.text.includes(important)));
+  assert.equal(blocked.review?.draftOnly, true);
+  assert.match(blocked.review.check!.problems[0].why, /site too long to check fully/i);
 });
 
 test('a different app task grounds a decision in the submitted choices', () => {
@@ -927,20 +1051,7 @@ test('a different app task grounds a decision in the submitted choices', () => {
 });
 
 test('the independent review can stop each approval regression even if the rules miss it', async (t) => {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-check-'));
-  const { db, secrets } = createApp({ dataDir, runJobs: false });
-  const env = ['AGY_BRIDGE_URL', 'AGY_BRIDGE_TOKEN', 'IMT_AGY_PROJECTS'];
-  const previous = env.map((k) => process.env[k]);
-  t.after(() => {
-    env.forEach((k, i) => {
-      if (previous[i] === undefined) delete process.env[k];
-      else process.env[k] = previous[i];
-    });
-    db.close();
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  });
-  process.env.AGY_BRIDGE_URL = 'http://imt-agy:8790';
-  process.env.AGY_BRIDGE_TOKEN = 'fixture-token-only';
+  const { db, secrets, allow } = reviewHarness(t);
   // Mutate finished scripts at the boundary. The original rule tests above
   // independently reject many of these cases before a second call is allowed.
   type Regression = [StoryType, string, string, (s: FlowScript) => void];
@@ -1077,12 +1188,7 @@ test('the independent review can stop each approval regression even if the rules
   for (const fixture of companies) {
     const lead = seedFlowCompany(db, withInvitation(fixture));
     const type = storyType(fixture.service)!;
-    process.env.IMT_AGY_PROJECTS = String(
-      db.prepare('SELECT ai_uid FROM projects WHERE id=?').pluck().get(lead.project_id),
-    );
-    db.prepare("INSERT INTO project_ai_settings(project_id,source) VALUES(?,'agy')").run(
-      lead.project_id,
-    );
+    allow(lead.project_id);
     const input = flowContext(db, lead, { name: fixture.service, description: '' }, type);
     const screen = providerScreen(providerPrivacy(db, lead));
     const original = buildFlowScript(
@@ -1204,6 +1310,104 @@ test('the reviewed insurer check requires the original claim page and the driver
     () => build({ rows: raw.rows.map((r, i) => (i === 2 ? { ...r, note: 'Safe to drive' } : r)) }),
     /kit checks/,
   );
+});
+
+test('Active Auto reference passes both reviews with the complete cached insurance page', async (t) => {
+  const { db, secrets, allow } = reviewHarness(t);
+  const root = process.env.ACTIVE_AUTO || path.resolve('../imt-video-activeauto');
+  const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8');
+  const facts: { id: string; quote: string; url: string }[] = JSON.parse(
+    read('in/facts.json'),
+  ).earlier_video_facts;
+  const risk = facts.find((f) => f.id === 'P10')!;
+  const list = facts.find((f) => f.id === 'F5')!;
+  assert.equal(risk.url, list.url);
+  // Same encoding repair and eight sources as out-check/reference.mjs.
+  const page = read('out/research_cache/services_insurance-claim-repairs.txt')
+    .replace(/\s+/g, ' ')
+    .replaceAll('\u00e2\u0080\u0093', '–');
+  const quotes = [
+    risk.quote,
+    list.quote,
+    insurerInstruction,
+    'Sunday: Closed',
+    'Mon – Thu: 8AM',
+    'Send the insurer and the claim details on WhatsApp',
+    'Car make, model, year, and whether the car can be driven',
+    "This is Active Auto's only current physical workshop.",
+  ];
+  for (const quote of quotes) assert.ok(page.includes(quote), quote);
+  const lead = seedFlowCompany(db, {
+    company: {
+      name: 'Active Auto',
+      website: risk.url,
+      city: 'Dubai',
+      country: 'United Arab Emirates',
+    },
+    service,
+    dna: [
+      {
+        key: 'how_sell',
+        answer: 'Insurance repair intake',
+        quotes: quotes.map((quote) => ({ quote })),
+      },
+    ],
+  });
+  allow(lead.project_id);
+  db.prepare('UPDATE dna_sources SET text=? WHERE project_id=? AND lead_id=? AND url=?').run(
+    page,
+    lead.project_id,
+    lead.id,
+    risk.url,
+  );
+  const input = flowContext(db, lead, { name: service, description: '' }, 1);
+  assert.deepEqual(input.restrictions, ['Sunday: Closed']);
+  assert.equal(input.approvedLine, 'Unclear documents can slow a claim.');
+  const raw = activeAutoAnswer(input.approvedLine, insurerInstruction);
+  const received: SitePayload[] = [];
+  const result = await writeFlow(
+    {
+      db,
+      secrets,
+      generate: async (config, system, payload, options) => {
+        assert.equal(config.provider, 'agy');
+        assert.ok(schemaGuard(options.answerSchema));
+        if (options.op === 'video_kit') {
+          assert.deepEqual(payload, flowPrompt(input).input);
+          return raw;
+        }
+        assert.equal(options.op, 'video_kit_check');
+        if (system === checkPrompt) return { verdict: 'pass', problems: [] };
+        assert.equal(system, sitePrompt);
+        const batch = payload as SitePayload;
+        received.push(batch);
+        return clearSite(batch);
+      },
+    },
+    lead,
+    'Reviewer',
+    input,
+    () => {},
+  );
+  assert.equal(result.review?.draftOnly, false);
+  assert.equal(result.review.check?.verdict, 'pass');
+  assert.equal(result.story, raw.story);
+  assert.equal(result.demo.title, 'Repair enquiry');
+  assert.equal(openingBand(1, result.demo), 'Sunday · Workshop closed');
+  assert.equal(result.demo.nextDay, raw.nextDay);
+  assert.equal(result.demo.nextTime, raw.nextTime);
+  assert.equal(result.demo.channel, raw.channel);
+  assert.equal(result.demo.siteLine, raw.siteLine);
+  assert.equal(
+    result.demo.chat[3].text,
+    'Ask your insurer to confirm Active Auto for your claim before moving the car.',
+  );
+  assert.equal(received.length, 2);
+  const reviewed = received.flatMap((batch) => batch.passages.map((p) => p.text));
+  for (const sentence of input.checkerPages[0])
+    assert.ok(reviewed.some((text) => text.includes(sentence)));
+  assert.ok(reviewed.join(' ').length > 13000);
+  assert.doesNotMatch(JSON.stringify(received), /@|https?:|source_id|\+971|activeauto\.me/i);
 });
 
 test('only the approved claim page supports the shortened risk line', (t) => {
@@ -1542,10 +1746,15 @@ test('caption marks follow the trimmed recording, including a quiet lead-in and 
   assert.throws(() => captionTiming(t, new Int16Array(48000), 30), FlowValidationError);
 });
 
-test('Make kit checks a supported script once, enforces draft gates and keeps four takes private', async (t) => {
+test('Make kit checks the script and site, enforces draft gates and keeps four takes private', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-kit-'));
   const calls: unknown[] = [];
   const checks: ReturnType<typeof checkInput>[] = [];
+  const siteChecks: SitePayload[] = [];
+  const invitation = 'Book a guided tour on WhatsApp.';
+  const sitePass = { ok: true, quote: invitation, why: 'This invitation is current.' };
+  const siteUsage = { input: 536, output: 35, thinking: 6, cache_read: 0 };
+  let siteReply: unknown = sitePass;
   const pass = { verdict: 'pass', problems: [] };
   const model = 'claude-opus-5-5-high';
   const usage = { input: 2187, output: 51, thinking: 19, cache_read: 0 };
@@ -1559,9 +1768,17 @@ test('Make kit checks a supported script once, enforces draft gates and keeps fo
     assert.equal(body.op, 'video_kit_check');
     if (req.url === '/imt/lease') return res.end(JSON.stringify({ lease: 'ab'.repeat(32) }));
     assert.equal(req.url, '/imt/run');
-    assert.equal(body.system, checkPrompt);
     assert.ok(schemaGuard(body.schema));
     assert.equal(body.schema.additionalProperties, false);
+    if (body.system === sitePrompt) {
+      assert.deepEqual(body.schema.required, ['ok', 'quote', 'why']);
+      assert.equal(body.schema.properties.ok.type, 'boolean');
+      siteChecks.push(JSON.parse(body.input.parts[0].text));
+      if (siteReply === 'timeout') return res.writeHead(504).end('{"error":"timeout"}');
+      if (siteReply === 'failed') return res.writeHead(503).end('{"error":"private-sentinel"}');
+      return res.end(JSON.stringify({ data: siteReply, model, usage: siteUsage }));
+    }
+    assert.equal(body.system, checkPrompt);
     assert.equal(body.schema.properties.problems.items.additionalProperties, false);
     checks.push(JSON.parse(body.input.parts[0].text));
     duringCheck?.();
@@ -1775,19 +1992,20 @@ test('Make kit checks a supported script once, enforces draft gates and keeps fo
   assert.deepEqual(checked.script.shots, first.shots);
   assert.equal(checked.service.name, service);
   assert.equal(checked.story_type, 1);
-  assert.ok(checked.citations?.some((c) => c.quote.includes('Book a guided tour on WhatsApp.')));
+  assert.equal(siteChecks.length, 1);
+  assert.ok(siteChecks[0].passages.some((p) => p.text.includes(invitation)));
   assert.deepEqual(checked.quotes, [
     { quote: 'Book a guided tour on WhatsApp.', uses: ['Story', 'Channel'], role: 'fact' },
   ]);
   assert.doesNotMatch(
-    JSON.stringify([checks, checkPrompt]),
+    JSON.stringify([checks, checkPrompt, siteChecks, sitePrompt]),
     /Tammy|Winters|@|Private note|source_id|https?:|example\.com/,
   );
   assert.deepEqual(first.review.check, {
     ...pass,
     model: 'agy/' + model,
-    input_tokens: usage.input,
-    output_tokens: usage.output,
+    input_tokens: usage.input + siteUsage.input,
+    output_tokens: usage.output + siteUsage.output,
   });
   assert.deepEqual(
     db
@@ -1800,8 +2018,8 @@ test('Make kit checks a supported script once, enforces draft gates and keeps fo
       task: 'writing',
       funding: 'agy',
       model: 'agy/' + model,
-      input_tokens: usage.input,
-      output_tokens: usage.output,
+      input_tokens: siteUsage.input,
+      output_tokens: siteUsage.output,
     },
   );
   assert.equal(first.review.evidence[0].url, 'https://example.com/tours');
@@ -1996,20 +2214,59 @@ test('Make kit checks a supported script once, enforces draft gates and keeps fo
     assert.deepEqual(read.review, blocked.review);
     assert.equal(read.edits.s3.in, 0);
   }
+  assert.equal(siteChecks.length, 1);
+  checkAnswer = pass;
+  for (const [reply, message] of [
+    [{ ok: false, quote: invitation, why: 'Use the office instead.' }, /Use the office instead/],
+    [{ ...sitePass, quote: 'Invented quote' }, /not found/],
+    [{ ...sitePass, ok: false, quote: 'book a guided tour on WhatsApp.' }, /not found/],
+    [{ ...sitePass, ok: 'true' }, /invalid answer/],
+    [{ ...sitePass, quote: '' }, /invalid answer/],
+    [{ ...sitePass, why: ' ' }, /invalid answer/],
+    [{ ...sitePass, why: 'Tammy Winters' }, /invalid answer/],
+    [{ ...sitePass, extra: 'private-sentinel' }, /invalid answer/],
+    [{ ok: true }, /invalid answer/],
+    ['timeout', /timed out/],
+    ['failed', /could not finish/],
+  ] as const) {
+    siteReply = reply;
+    const before: number = siteChecks.length;
+    const blocked = (await bda('post', root, { service, revision }).expect(201)).body.kit;
+    revision = blocked.revision;
+    assert.equal(siteChecks.length, before + 1);
+    assert.equal(blocked.review.draftOnly, true);
+    assert.equal(blocked.review.check.verdict, 'draft');
+    const html = renderToStaticMarkup(createElement(FlowDraftNotice, { review: blocked.review }));
+    assert.match(html, message);
+    assert.doesNotMatch(html, /Tammy|private-sentinel|Invented quote/);
+    await bda('post', root + '/assemble', { revision }).expect(409, /draft/);
+    await bda('put', root + '/share', { revision, on: true }).expect(409, /draft only/);
+  }
+  siteReply = sitePass;
   const log = await admin('get', '/admin/ai-service-logs').expect(200);
   const entries = (log.body.entries as ServiceRow[]).filter((row) => row.op === 'video_kit_check');
-  assert.equal(entries.length, checks.length);
+  assert.equal(entries.length, checks.length + siteChecks.length);
   assert.deepEqual(
     entries.find((row) => row.check?.problems.length === 2)?.check?.problems,
     problems,
   );
   assert.equal(entries.find((row) => row.outcome === 'timeout')?.check?.verdict, 'draft');
-  const passed = entries.find((row) => row.check?.verdict === 'pass');
+  const siteDraft = entries.find(
+    (row) => row.check?.input_tokens === siteUsage.input && row.check.verdict === 'draft',
+  );
+  assert.ok(siteDraft);
+  const passed = entries.find(
+    (row) => row.trace_id === siteDraft.trace_id && row.check?.verdict === 'pass',
+  );
   assert.equal(passed?.model, model);
   assert.equal(passed.check?.input_tokens, usage.input);
   assert.equal(passed.check?.output_tokens, usage.output);
   assert.match(log.text, /See the company’s Flow kit/);
-  assert.doesNotMatch(log.text, /private-sentinel|Tammy|guided tour|Island Tours/);
+  assert.doesNotMatch(
+    log.text,
+    /private-sentinel|Tammy|guided tour|Island Tours|Use the office instead/,
+  );
+  revision = (await upload('s3', wav, 'audio/wav').expect(200)).body.kit.revision;
   for (const shot of ['s1', 's4'])
     revision = (await upload(shot, mp4, 'video/mp4').expect(200)).body.kit.revision;
   revision = (await upload('s5', wav, 'audio/wav').expect(200)).body.kit.revision;
