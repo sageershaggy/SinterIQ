@@ -25,6 +25,7 @@ import { seedFlowCompany, seedFlowAnswers } from './flow-fixture';
 import { activeAutoAnswer, exampleAnswers } from './flow-examples';
 import { insurerInstruction } from '../server/flow-approved';
 import { providerPrivacy, providerScreen } from '../server/email-projection';
+import { evidenceText } from '../server/visible-text';
 import companies from '../out-check/eight-companies.json';
 import { internalStory, openingBand } from '../shared/flow-kit';
 import {
@@ -1104,7 +1105,115 @@ async function assertMaskedRequests(
   assert.ok(!checker.quotes?.some((q) => q.quote.includes('[phone]')));
   assert.ok(websites.length, notice);
   for (const { passages } of websites) assert.ok(passages.some((p) => p.text === expected), notice);
+  return { writer, checker, websites };
 }
+
+test('round 20 screens branded phones in the writer and both reviews, saved or unsaved', async (t) => {
+  const run = noticeReview(t);
+  for (const [label, digits] of [
+    ['800-BMW (269)', '800269'],
+    ['800-AGMC (2462)', '8002462'],
+    ['800 BMW', '800269'],
+    ['800 HELLO', '80043556'],
+    ['600 5 COSTA', '600526782'],
+    ['8000BANK2265', '80002265'],
+    ['1800-SUPPORT', '18007877678'],
+    ['9200 HELP 4357', '92004357'],
+  ]) {
+    const html = `<p>Tel: <a href="tel:${digits}">${label}</a></p>`;
+    for (const notice of [evidenceText(html), 'Tel: ' + label]) {
+      for (const phone of ['', digits]) {
+        const requests = await assertMaskedRequests(
+          run,
+          notice,
+          'Tel: [phone]',
+          false,
+          phone,
+          notice,
+        );
+        for (const input of [requests.writer, requests.checker])
+          assert.ok(input.restrictions.includes('Tel: [phone]'), label);
+        assert.ok(!requests.writer.companyFacts.includes(notice));
+        for (const value of strings(requests))
+          assert.doesNotMatch(
+            value,
+            /BMW|AGMC|HELLO|COSTA|BANK|SUPPORT|HELP|800|269|2462|4357|2265/,
+          );
+      }
+    }
+  }
+});
+
+test('round 20 masks the entire numeric tel link while it still has a target', async (t) => {
+  const run = noticeReview(t);
+  const html = `Appointments <a title="a > b" href='TEL:42'>Desk <strong>4</strong>2 here</a> today.`;
+  const expected = 'Appointments [phone] today.';
+  assert.equal(evidenceText(html), expected);
+  for (const phone of ['', '42'])
+    await assertMaskedRequests(run, evidenceText(html), expected, false, phone, html);
+  assert.equal(
+    evidenceText('<a href="/cars">BMW X5</a> <a href="tel:42">Call us</a>'),
+    'BMW X5 Call us',
+  );
+  assert.equal(evidenceText('<a hidden href="tel:42">Desk 42</a>Public'), 'Public');
+  const limited = evidenceText('<a href="tel:42">Call 42 before 17:30</a>');
+  await assertMaskedRequests(run, limited, '[phone]', 'restriction', '', '');
+});
+
+test('round 20 covers labelled short codes and complete international phones', async (t) => {
+  const run = noticeReview(t);
+  for (const [notice, expected, digits] of [
+    ['Call 1600 for appointments.', 'Call [phone] for appointments.', '1600'],
+    ['Reception: +971-4-555-5555.', 'Reception: [phone].', '97145555555'],
+  ])
+    for (const phone of ['', digits])
+      await assertMaskedRequests(run, notice, expected, false, phone, notice);
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const label of [
+    'Call',
+    'tel:',
+    'Phone',
+    'Ring',
+    'HOTLINE',
+    'toll free',
+    'Toll-free',
+    'WhatsApp',
+    'T:',
+  ])
+    for (const digits of ['123', '1600'])
+      assert.equal(maskDetails(label + ' ' + digits + '.', screen), label + ' [phone].');
+  for (const text of [
+    'F24 L24',
+    'BMW X5',
+    'Series 3',
+    'Recall 1600',
+    'Spring 123',
+    '800 customers',
+    '800 AED',
+  ])
+    assert.equal(maskDetails(text, screen), text);
+  assert.equal(
+    maskDetails('BMW X5 or Series 3, call 800 BMW for F24 or L24.', screen),
+    'BMW X5 or Series 3, call [phone] for F24 or L24.',
+  );
+  assert.equal(maskDetails('F24 800-BMW (269) L24', screen), 'F24 [phone] L24');
+  assert.equal(maskDetails('Call 800 (5) for visits.', screen), 'Call [phone] for visits.');
+  assert.equal(maskDetails('Use tel:42 for visits.', screen), 'Use [phone] for visits.');
+  assert.equal(maskDetails('Use tel:800269;ext=123.', screen), 'Use [phone].');
+  assert.equal(maskDetails('Call 1600 9:00 AM.', screen), 'Call [phone] 9:00 AM.');
+  assert.equal(maskDetails('800 555 AND 800 222', screen), '[phone] AND [phone]');
+  assert.equal(maskDetails('800-BMW (269) or 800-AGMC (2462)', screen), '[phone] or [phone]');
+  for (const text of [
+    '17\n+971-4-555-5555',
+    '17h30. Call 1600',
+    '17\n800-BMW (269)',
+    '800 BMW 17',
+  ]) {
+    const reasons = new Set<string>();
+    maskDetails(text, screen, (reason) => reasons.add(reason));
+    assert.ok(reasons.has('time'), text);
+  }
+});
 
 test('rounds 10–15 screen each reported phone in every model request', async (t) => {
   const run = noticeReview(t);
@@ -1664,7 +1773,8 @@ test('Flow uses the whole decoded run regardless of surrounding words', () => {
     }
     for (const kept of ['2001', '28/12/2026', '08:00–17:00', '£800555', 'TRN 800555']) {
       const text = label + ' ' + kept;
-      assert.equal(maskDetails(text, screen), text);
+      const code = kept === '2001' && /^(tel|phone|WhatsApp)$/.test(label);
+      assert.equal(maskDetails(text, screen), code ? label + ' [phone]' : text);
     }
   }
   for (const hours of ['9-5 pm', '08:00–17:00', '10:40']) {

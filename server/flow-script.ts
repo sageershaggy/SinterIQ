@@ -254,11 +254,14 @@ function selectEvidence(
   const limits = new Set<string>();
   const routes = new Set<string>();
   const style = [];
+  const siblings = [];
   for (const answer of verified) {
     if (!answer.found) continue;
+    const current = [];
     for (const e of answer.evidence) {
       const page = find(e.quote, e.source_id);
       if (!page) continue;
+      current.push({ key: answer.question_key, quote: e.quote, page });
       const masked = mask(e.quote);
       if (/[.!?]\s|[\r\n]/.test(e.quote)) {
         const quotes = passages.get(page.id) ?? [];
@@ -272,11 +275,21 @@ function selectEvidence(
         for (const text of restrictions) limits.add(text);
         // Keep routing instructions as context, never as copyable evidence.
         for (const text of facts)
-          if (text.includes('[phone]') && !e.quote.includes('[')) routes.add(text);
+          if (text.includes('[phone]') && !e.quote.replaceAll('[phone]', '').includes('['))
+            routes.add(text);
       }
       if (answer.question_key === 'tone' && (type === 3 || type === 6))
         style.push({ key: 'tone', quote: e.quote, page });
     }
+    // A telephone link masked at extraction excludes its answer from
+    // answersForEmail. Keep independently usable quotes only if all are current.
+    if (
+      answer.question_key !== 'tone' &&
+      answer.answer.includes('[phone]') &&
+      !reportsCapture(answer.answer.replaceAll('[phone]', '')) &&
+      current.length === answer.evidence.length
+    )
+      siblings.push(...current);
   }
   const checkerPages = Array.from(pages.values(), (page) =>
     screenPage(mask(page.text), passages.get(page.id)),
@@ -300,7 +313,7 @@ function selectEvidence(
   const candidates = answers.flatMap((a) =>
     a.evidence.map((e) => ({ key: a.question_key, quote: e.quote, page: e.page })),
   );
-  candidates.push(...style);
+  candidates.push(...siblings, ...style);
   // The approved edit also appears as a page fact outside the DNA answers.
   if (type === 1 && websiteKey(lead.website) === 'activeauto.me') {
     const page = find(claimSource);
@@ -452,7 +465,7 @@ export function flowContext(
       name,
       description:
         unsafe.test(description.replace(/[\p{Sc}%]/gu, '')) ||
-        reportsCapture(chosen.description) ||
+        reportsCapture(chosen.description.replaceAll('[phone]', '')) ||
         reportsCapture(description.replaceAll('[phone]', ''))
           ? ''
           : description,

@@ -1,4 +1,6 @@
 import { Parser } from 'htmlparser2';
+import { linkHidesHours } from './flow-numbers';
+import { limiting } from './flow-restrictions';
 
 // Never shown as words, whatever the styles say.
 const silent = new Set([
@@ -117,13 +119,42 @@ export function hiddenFromProof(name: string, attrs: Record<string, string>) {
   return isHiddenPart(name, { ...attrs, style }) || hidesText(style);
 }
 
+// The target is lost once the page becomes plain text. Only replace a
+// numeric visible label, never a text-only instruction such as "Call us".
+export function telephoneLinks() {
+  let start = -1;
+  let depth = 0;
+  let digits = '';
+  return {
+    open(name: string, attrs: Record<string, string>, offset: number) {
+      if (name !== 'a') return;
+      if (depth) depth++;
+      else if (/^\s*tel:/i.test(attrs.href ?? '')) {
+        start = offset;
+        depth = 1;
+        digits = attrs.href.replace(/\D/g, '');
+      }
+    },
+    close(name: string, text: string) {
+      if (name !== 'a' || !depth || --depth) return text;
+      const label = text.slice(start).replace(/\s+/g, ' ').trim();
+      if (!/\p{N}/u.test(label)) return text;
+      const hours = label.replace(/\D/g, '') !== digits && linkHidesHours(label);
+      const mask = limiting(label) || hours ? '[hidden phone]' : '[phone]';
+      return text.slice(0, start) + ' ' + mask;
+    },
+  };
+}
+
 function collect(html: string, keepHidden: boolean, proof = false) {
   let text = '';
+  const links = proof ? telephoneLinks() : undefined;
   let skipped = 0;
   const stack: boolean[] = [];
   const parser = new Parser(
     {
       onopentag(name, attributes) {
+        links?.open(name, attributes, text.length);
         const skip = keepHidden ? silent.has(name) :
           proof ? hiddenFromProof(name, attributes) : isHiddenPart(name, attributes);
         stack.push(skip);
@@ -131,6 +162,7 @@ function collect(html: string, keepHidden: boolean, proof = false) {
         if (!joins.has(name)) text += ' ';
       },
       onclosetag(name) {
+        if (links) text = links.close(name, text);
         if (stack.pop()) skipped--;
         if (!joins.has(name)) text += ' ';
       },

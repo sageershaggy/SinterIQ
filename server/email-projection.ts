@@ -1,6 +1,7 @@
 import { decodeHTML, decodeHTMLStrict } from 'entities';
 import { Parser } from 'htmlparser2';
-import { collectPhoneDigits, flowPhoneSpans } from './flow-numbers';
+import { collectPhoneDigits, directoryPhone, flowPhoneSpans } from './flow-numbers';
+import { telephoneLinks } from './visible-text';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -73,17 +74,20 @@ export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
 
 // Use the parser's text offsets so comments, declarations and tags (including
 // quoted '>' characters) become gaps even in a second, percent-decoded pass.
-function stripMarkup(text: string, gap: (part: string, offset: number) => string) {
+function stripMarkup(text: string, gap: (part: string, offset: number) => string, maskLinks = false) {
   if (!text.includes('<')) return text;
+  const links = maskLinks ? telephoneLinks() : undefined;
   let result = '';
   let cursor = 0;
   let silent = false;
   const parser = new Parser(
     {
-      onopentag(name) {
+      onopentag(name, attrs) {
+        links?.open(name, attrs, result.length);
         if (name === 'script' || name === 'style') silent = true;
       },
       onclosetag(name) {
+        if (links) result = links.close(name, result);
         if (name === 'script' || name === 'style') silent = false;
       },
       ontext(data) {
@@ -116,7 +120,7 @@ function flowLayout(value: string) {
     if (decoded === value) break;
     value = decoded;
   }
-  return stripMarkup(value.replace(formatChars, ''), () => ' ')
+  return stripMarkup(value.replace(formatChars, ''), () => ' ', true)
     .replace(layoutSpace, foldSpace)
     .replace(numericGap, tightenGap);
 }
@@ -354,7 +358,12 @@ export function providerScreen(
 
   return (
     raw: string,
-    redact: (original: string, offset: number, normalized: string) => string = () => '[redacted]',
+    redact: (
+      original: string,
+      offset: number,
+      normalized: string,
+      phone: boolean,
+    ) => string = () => '[redacted]',
     field?: 'profile_url',
   ) => {
     // Flow sends decoded copy. Other projections retain exact source offsets.
@@ -458,7 +467,9 @@ export function providerScreen(
     for (const [i, j] of merged) {
       const original = raw.slice(i, j);
       const normalized = privacy?.maskShortPhones ? detectionText(original, true).text : original;
-      out += raw.slice(cursor, i) + redact(original, i, normalized);
+      const phone = !!privacy?.maskShortPhones &&
+        directoryPhone(normalized, raw.slice(Math.max(0, i - 40), i));
+      out += raw.slice(cursor, i) + redact(original, i, normalized, phone);
       cursor = j;
     }
     const result = out + raw.slice(cursor);

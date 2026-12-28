@@ -13,6 +13,30 @@ const currencies = Intl.supportedValuesOf('currency').join('|');
 const currencyBefore = new RegExp('(?:\\p{Sc}|\\b(?:' + currencies + ')) *$', 'u');
 const currencyAfter = new RegExp('^ *(?:\\p{Sc}|(?:' + currencies + ')\\b|%)', 'u');
 
+// A directory label can put digits on either side of the brand. Stop at
+// the next word, and leave an explicit opening time outside the label.
+const prefix = /(?:8000?|600|9200|1800)/.source;
+const join = /(?: ?\p{Pd})? ?/u.source;
+const group = /(?:\(\d+\)|\d+)/.source;
+const brandWord = String.raw`(?!(?<= )(?:AM|PM|AND|OR|FOR|ONLY|${currencies})\b)[A-Z]{2,8}`;
+const notClock = /(?!\(?\d{1,2}(?::| ?[AaPp][Mm]\b))/.source;
+const brand = new RegExp(
+  String.raw`(?<![\p{L}\d])(?:tel:)?(?:\+\d{3}${join})?${prefix}${join}` +
+    String.raw`(?:${group}${join})?${brandWord}(?:${join}${notClock}${group})?(?![\p{L}\d])`,
+  'gu',
+);
+const wholeBrand = new RegExp('^' + brand.source + '$', 'u');
+const serviceDigits = new RegExp(`^${prefix}${join}${group}$`, 'u');
+const phoneLabel = /\b(?:(?:call|tel|phone|ring|hotline|toll[ -]?free|whatsapp)[.: -]*|t *: *)$/i;
+function labelledCode(number: string, before: string) {
+  return /^\d{3,4}$/.test(number) && phoneLabel.test(before);
+}
+
+const telLink = /^tel:\+?[\d(). -]+(?:;ext=\d+)?$/;
+export function directoryPhone(number: string, before: string) {
+  return wholeBrand.test(number) || labelledCode(number, before) || telLink.test(number);
+}
+
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const monthName =
   /\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?[ -]+$/i;
@@ -109,8 +133,25 @@ const embeddedRange = new RegExp(String.raw`(?<!\d)${endpoint}\D+${endpoint}(?!\
 const compactClock = /(?<!\d)(?:[01]\d|2[0-3])[0-5]\d(?!\d)/;
 // A thousands group or the area code inside a complete international
 // phone is part of one number. Never exempt a prefix, suffix or second line.
-const internationalPhone = /^\+\d{3} \d{1,2} \d{3} \d{4}$/;
+const internationalPhone = /^\+\d{3}[ \p{Pd}]\d{1,2}[ \p{Pd}]\d{3}[ \p{Pd}]\d{4}$/u;
 const thousands = /^\d{1,2},\d{3}$/;
+// A separate trailing hour after the brand could be a cut-off. The single
+// digit before the word in "600 5 COSTA" is part of the phone.
+export function trailingHour(value: string) {
+  return / (?:\d{1,2}|[01]\d[0-5]\d|2[0-3][0-5]\d)$/.test(value);
+}
+
+// A telephone anchor can wrap both a number and opening hours. Once the
+// link is gone the reviewer cannot recover the distinction.
+export function linkHidesHours(label: string) {
+  if (wholeBrand.test(label)) return trailingHour(label);
+  if (internationalPhone.test(label) || /^\d+$/.test(label)) return false;
+  return (
+    /\d[:∶h]\d|\d ?[ap]\.?m\b/i.test(label) ||
+    (/\d\D+\d/.test(label) && (shortNumber.test(label) || compactClock.test(label)))
+  );
+}
+
 export function couldHideTime(value: string, address = false) {
   if (compactClock.test(value)) return true;
   if (internationalPhone.test(value)) return false;
@@ -127,10 +168,12 @@ export function couldHideTime(value: string, address = false) {
 }
 
 export function collectPhoneDigits(text: string, phones: Set<string>, minimum: number) {
-  for (const match of text.matchAll(run)) {
-    const digits = digitsOnly(match[0]);
+  const collect = (value: string) => {
+    const digits = digitsOnly(value);
     if (digits.length >= minimum) phones.add(digits);
-  }
+  };
+  const rest = separateBrands(text, collect);
+  for (const match of rest.matchAll(run)) collect(match[0]);
 }
 
 // Saved digits take precedence over all shape exceptions. Use the same runs
@@ -174,13 +217,30 @@ function phoneEnd(text: string, at: number, stop: number) {
   for (const gap of text.slice(at, stop + 8).matchAll(followingClock)) {
     const end = at + gap.index;
     if (end >= stop) break;
-    if (digitsOnly(text.slice(at, end)).length >= 5 || countBeforeClock.test(text.slice(at, stop)))
+    const number = text.slice(at, end);
+    if (
+      digitsOnly(number).length >= 5 ||
+      countBeforeClock.test(text.slice(at, stop)) ||
+      labelledCode(number, text.slice(Math.max(0, at - 40), at))
+    )
       return end;
   }
   return stop;
 }
 
+// Keep offsets and prose boundaries intact. Otherwise the short groups
+// could join an adjacent reference such as F24 or L24 in the numeric scan.
+function separateBrands(text: string, collect: (label: string, start: number) => void) {
+  return text.replace(brand, (label, start) => {
+    collect(label, start);
+    return 'X'.repeat(label.length);
+  });
+}
+
 export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
+  const labels: [number, number][] = [];
+  text = separateBrands(text, (label, start) => labels.push([start, start + label.length]));
+  yield* labels;
   yield* savedSpans(text, known);
   const context = clauses(text);
   let clause = context.next().value!;
@@ -219,7 +279,14 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         const money =
           amount.test(number) &&
           (currencyBefore.test(before) || currencyAfter.test(text.slice(end, end + 20)));
-        if (!registered && !money && digitsOnly(number).length >= 5) yield [at, end] as const;
+        if (/\btel:$/.test(before) && telLink.test('tel:' + number)) {
+          const extension = /^;ext=\d+/.exec(text.slice(end))?.[0] ?? '';
+          yield [at - 4, end + extension.length] as const;
+        } else if (
+          labelledCode(number, before) ||
+          (!registered && !money && (digitsOnly(number).length >= 5 || serviceDigits.test(number)))
+        )
+          yield [at, end] as const;
         at = end;
       }
       // A phone following a visible clock can have its own country prefix.

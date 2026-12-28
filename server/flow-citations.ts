@@ -1,12 +1,12 @@
 import tlds from 'tlds' with { type: 'json' };
 import { internalStory, type FlowScript } from '../shared/flow-kit';
-import { couldHideTime, maskedTimeClause, wholeNumber } from './flow-numbers';
+import { couldHideTime, maskedTimeClause, trailingHour, wholeNumber } from './flow-numbers';
 import { limiting, subjects } from './flow-restrictions';
 
 const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
 type Screen = (
   text: string,
-  redact: (original: string, offset: number, normalized: string) => string,
+  redact: (original: string, offset: number, normalized: string, phone: boolean) => string,
 ) => string;
 export type HiddenLimit = (reason: 'restriction' | 'time') => void;
 
@@ -25,7 +25,15 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
         : '[masked-number]';
     return '[redacted]';
   }
-  const screened = screen(text, (original, _offset, normalized) => redact(original, normalized));
+  const screened = screen(text, (original, _offset, normalized, phone) => {
+    if (!phone) return redact(original, normalized);
+    if (trailingHour(normalized)) onHiddenLimit?.('time');
+    if (limiting(original)) onHiddenLimit?.('restriction');
+    return '[phone]';
+  }).replaceAll('[hidden phone]', () => {
+    onHiddenLimit?.('restriction');
+    return '[phone]';
+  });
   if (onHiddenLimit && maskedTimeClause(screened)) onHiddenLimit('time');
   const withoutLinks = screened.replace(
     /(?:https?:\/\/|www\.)\S+|[^\s@]{0,128}@\S*|\b([\w-]+(?:\.[\w-]+)*)\.([a-z]{2,})\b((?:[/?#]|:\d)\S*)?/giu,
