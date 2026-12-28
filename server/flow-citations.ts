@@ -46,21 +46,21 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
       return redact(match);
     },
   );
-  if (onHiddenLimit && withoutLinks.includes('[masked-number]') && maskedTimeClause(withoutLinks))
-    onHiddenLimit('time');
-  // Check numbers before removing names and addresses. A recognised
-  // suite or clinic label is not a masked phone or an unknown window.
-  return withoutLinks
-    .replaceAll('\n', ' ')
-    .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
+  // Keep line boundaries until the preceding context of every mask has
+  // been checked. Names and addresses may span a folded line break.
+  const masked = withoutLinks
     .replace(
-      /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask for|therapist) (?:\p{Lu}[\p{L}'’-]+ ){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+(?= (?:Head|Director) of)|(?<=Head of [\p{L} ]{1,60}, )\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+/gu,
+      /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask\sfor|therapist)\s(?:\p{Lu}[\p{L}'’-]+\s){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+\s\p{Lu}\p{Ll}+(?=\s(?:Head|Director)\sof)|(?<=Head\sof\s[\p{L}\s]{1,60},\s)\p{Lu}\p{Ll}+\s\p{Lu}\p{Ll}+/gu,
       (match) => redact(match),
     )
     .replace(
-      /\b(?:Clinic \d+, )?(?:\p{Lu}[\p{L}'’-]+ ){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*) Floor|Suite \d+|Building \d+|P\.?O\.? Box \d+)\b/gu,
+      /\b(?:Clinic\s\d+,\s)?(?:\p{Lu}[\p{L}'’-]+\s){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*)\sFloor|Suite\s\d+|Building\s\d+|P\.?O\.?\sBox\s\d+)\b/gu,
       (match) => redact(match, match, true),
-    )
+    );
+  if (onHiddenLimit && masked !== screened && maskedTimeClause(masked)) onHiddenLimit('time');
+  return masked
+    .replaceAll('\n', ' ')
+    .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
     .replaceAll('[masked-number]', '[redacted]');
 }
 

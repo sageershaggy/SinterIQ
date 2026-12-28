@@ -104,7 +104,8 @@ function stripMarkup(text: string, gap: (part: string, offset: number) => string
 // so a full stop between sentences cannot turn prose into a domain name.
 const layoutSpace = /[\s\u0085]+/gu;
 const formatChars = /\p{Cf}/gu;
-const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?)\s*(?:[-–—./•]\s*)+(?=\p{Nd})/giu;
+// The final period of p.m. belongs to the clock, not the gap before a phone.
+const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?(?!\.))\s*(?:[-–—./•]\s*)+(?=\p{Nd})/giu;
 const tightenGap = (gap: string) => gap.replace(/\s/g, '');
 // Keep one character per gap until the clause check. A phone can span
 // lines, but a word on the next line does not qualify the previous one.
@@ -142,6 +143,10 @@ function foldUnicode(value: string) {
     .replace(/\p{Nd}/gu, decimalDigit)
     .replace(/\p{No}/gu, (digit) => circledDigits.get(digit) ?? digit);
 }
+
+// Test before NFKC, which can turn a modifier into an ordinary letter.
+// Default_Ignorable_Code_Point includes all four Hangul fillers.
+const proseLetter = /^(?![\p{Lm}\p{Default_Ignorable_Code_Point}])\p{L}/u;
 
 // Decode for detection only. Each normalized code unit points back to the
 // original span, including nested percent escapes and compatibility characters.
@@ -186,7 +191,7 @@ function detectionText(raw: string, numeric = false) {
       const folded = foldUnicode(part);
       // A symbol between digits remains a separator even when its
       // compatibility form spells letters (for example, ™ becomes TM).
-      return numeric && !/\p{L}/u.test(part) && /\p{L}/u.test(folded) ? ' ' : folded;
+      return numeric && !proseLetter.test(part) && /\p{L}/u.test(folded) ? ' ' : folded;
     });
   };
   normalize();

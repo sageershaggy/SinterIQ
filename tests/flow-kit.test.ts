@@ -40,8 +40,17 @@ import { FlowValidationError, shotIds, uploadLimit, type FlowAssembly } from '..
 const service = flowServices[1];
 const button = 'Book Appointment Chat on WhatsApp';
 const dentalInvitation = 'Book dental appointments on WhatsApp.';
-// For positive dental checks use an explicit booking route.
-function withInvitation(fixture: (typeof companies)[number]) {
+// Positive review controls need an explicit dental booking route and no
+// short counts beside masks. The unmodified exports are checked separately.
+function reviewFixture(fixture: (typeof companies)[number]) {
+  if (fixture.service === flowServices[3] || fixture.service === flowServices[5])
+    return {
+      ...fixture,
+      dna: fixture.dna.map((a) => ({
+        ...a,
+        quotes: a.quotes.filter((q) => !/Branch 1 - First Floor|\d,\d{3}\+/.test(q.quote)),
+      })),
+    };
   if (fixture.service !== service) return fixture;
   return {
     ...fixture,
@@ -191,12 +200,22 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
         original.checkerPages.flat().some((s) => s.includes('September 24, 2025 6 Insights')),
       );
     }
-    if (type === 1) {
+    if (type === 3) {
+      assert.equal(original.hiddenTime, true);
+      assert.match(original.checkerPages.flat().join(' '), /Branch 1 - \[redacted\]/);
+    }
+    if (type === 5) {
+      // The synthetic page puts "6 countries" and a date directly before
+      // masked tower counts. The conservative rule applies to both.
+      assert.equal(original.hiddenTime, true);
+      assert.match(original.checkerPages.flat().join(' '), /6 countries \[phone\]\+ towers/);
+    }
+    if (type === 1 || type === 3 || type === 5) {
       db.prepare("UPDATE dna_sources SET superseded_at='now' WHERE project_id=? AND lead_id=?").run(
         lead.project_id,
         lead.id,
       );
-      seedFlowAnswers(db, lead.project_id, lead.id, lead.website, withInvitation(fixture).dna);
+      seedFlowAnswers(db, lead.project_id, lead.id, lead.website, reviewFixture(fixture).dna);
     }
     const input = flowContext(db, lead, chosen, type);
     const prompt = flowPrompt(input);
@@ -664,7 +683,7 @@ test('intake restrictions survive evidence selection alongside an explicit Whats
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const clinic = withInvitation(companies.find((c) => c.service === service)!);
+  const clinic = reviewFixture(companies.find((c) => c.service === service)!);
   const { raw } = exampleAnswers.find((a) => a.type === 1)!;
   const build = (...extra: string[]) => {
     const lead = seedFlowCompany(db, {
@@ -789,7 +808,7 @@ test('each service preserves restrictions alongside the original invitation befo
     ],
   ];
   for (const [type, invitation, policy, adjacent] of cases) {
-    const fixture = withInvitation(companies.find((c) => c.service === flowServices[type])!);
+    const fixture = reviewFixture(companies.find((c) => c.service === flowServices[type])!);
     const lead = seedFlowCompany(db, {
       ...fixture,
       dna: fixture.dna.map((a) =>
@@ -861,7 +880,7 @@ function noticeReview(t: TestContext) {
     phoneQuote = '',
     prepare?: (database: typeof db, lead: ReturnType<typeof seedFlowCompany>) => void,
   ) => {
-    const fixture = withInvitation(companies.find((c) => c.service === flowServices[type])!);
+    const fixture = reviewFixture(companies.find((c) => c.service === flowServices[type])!);
     const lead = seedFlowCompany(db, {
       ...fixture,
       dna: fixture.dna.map((a) =>
@@ -950,11 +969,24 @@ test('the writer and both reviewers retain phone instructions without their numb
   ].join(' ');
   const keep =
     'Founded in 2024. Hours 08:30–17:00. WhatsApp 24/7. F24 L24 INV-2024. Date 28/12/2026.';
-  const { review, payloads, site } = await run(
+  // The original layout now has two independent reasons to stay local.
+  // The mask includes "82", and the previous clause contains a numeric date.
+  const held = await run(
     routing + ' ' + keep + ' Directory 651.2079.',
     clearSite,
     4,
     routing + ' ' + keep,
+  );
+  assert.equal(held.input.hiddenTime, true);
+  assert.equal(held.review.draftOnly, true);
+  assert.deepEqual(held.calls, ['writer']);
+  assert.doesNotMatch(JSON.stringify(held.payloads), /800|865|666|777|82-765|651\.2079/);
+  const clearRouting = routing.replace('82-765', '882-765');
+  const { review, payloads, site } = await run(
+    clearRouting + ' Directory 651.2079. ' + keep,
+    clearSite,
+    4,
+    clearRouting + ' ' + keep,
   );
   assert.equal(review.draftOnly, false);
   assert.ok(site.length);
@@ -1242,6 +1274,77 @@ test('round 18 holds a hidden deadline and preserves an explicit clock before a 
   }
 });
 
+test('round 19 masks repeated modifiers and fillers in every outgoing field', async (t) => {
+  const run = noticeReview(t);
+  // U+02B0 would become a regular Latin letter under NFKC.
+  for (const padding of ['\u0640', '\u02b0', '\u115f', '\u1160', '\u3164', '\uffa0']) {
+    for (const gap of [padding.repeat(2), '. ' + padding]) {
+      const notice = 'Reception: 050' + gap + '123' + gap + '4567.';
+      for (const phone of ['', '0501234567'])
+        for (const quote of ['', notice])
+          await assertMaskedRequests(run, notice, 'Reception: [phone].', false, phone, quote);
+    }
+  }
+});
+
+test('round 19 holds every ambiguous deadline before a phone after just the writer', async (t) => {
+  const run = noticeReview(t);
+  const label = 'Online tour form closes daily at ';
+  for (const number of ['+966 50 123 4567', '0501234567']) {
+    for (const clock of ['17h30', '22h30', '17∶30', '22∶30', '17 30', '22 30', '17', '23']) {
+      const notice = label + clock + '\n' + number + '.';
+      for (const phone of ['', number.replace(/\D/g, '')])
+        for (const quote of ['', notice])
+          await assertMaskedRequests(run, notice, label + '[phone].', true, phone, quote);
+    }
+  }
+});
+
+test('round 19 checks the preceding clause or line and ignores visible clocks', async (t) => {
+  const run = noticeReview(t);
+  const ambiguous = ['7', '17', '22h30', '17∶30', '17 30', '17.30'];
+  for (const separator of ['. ', '; ', '\n', ' ']) {
+    for (const clock of [...ambiguous, '17:30', '5 PM', '9:30 am']) {
+      const notice = 'Campus ' + clock + separator + 'Reception: 0501234567.';
+      const expected = notice.replace('\n', ' ').replace('0501234567', '[phone]');
+      await assertMaskedRequests(run, notice, expected, ambiguous.includes(clock), '', notice);
+    }
+  }
+  for (const number of ['+971 4 555 5555', '+966 50 123 4567', '0501234567']) {
+    for (const clock of ['', '17:30\n', '5 p.m.\n', '9:30 AM\n']) {
+      const notice = clock + number + '.';
+      const expected = clock.replace('\n', ' ') + '[phone].';
+      for (const phone of ['', number.replace(/\D/g, '')])
+        await assertMaskedRequests(run, notice, expected, false, phone, notice);
+    }
+  }
+  const reception = 'Reception: +971 4 555 5555.';
+  await assertMaskedRequests(run, reception, 'Reception: [phone].', false, '', reception);
+});
+
+test('round 19 checks short numbers around masks without time wording', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const mask of [
+    '0501234567',
+    'office@example.test',
+    'https://school.example',
+    'Suite 345',
+    'Dr. Sue Hall',
+  ]) {
+    for (const prefix of ['7; ', '17. ', '17. Next heading,\n', '١٧h٣٠\n', '99\n']) {
+      const reasons = new Set<string>();
+      const text = prefix + mask;
+      maskDetails(text, screen, (reason) => reasons.add(reason));
+      assert.ok(reasons.has('time'), text);
+    }
+  }
+  for (const number of ['57,000', '+971 4 555 5555', '0501234567']) {
+    const reasons = new Set<string>();
+    maskDetails('17\n' + number, screen, (reason) => reasons.add(reason));
+    assert.ok(reasons.has('time'), number);
+  }
+});
+
 test('a single masked clock needs no surrounding time cues', () => {
   const screen = providerScreen({ maskShortPhones: true, names: [], phones: ['9'], notes: '' });
   for (const clock of ['0.00', '7.04', '１７.٣٠', '23.59', '0000', '2359']) {
@@ -1346,13 +1449,15 @@ test('time cues on either side of a masked number hold only the same clause', ()
     'days',
     'noon',
     'midnight',
-    'at 12:30',
-    'at 9 am',
     '7 visits',
     'group ٢',
   ]) {
     assert.equal(held(cue + ', call 0501234567.'), true, cue);
     assert.equal(held('Call 0501234567 for ' + cue + '.'), true, cue);
+  }
+  for (const cue of ['at 12:30', 'at 9 am']) {
+    assert.equal(held(cue + ', call 0501234567.'), false, cue);
+    assert.equal(held('Call 0501234567 for ' + cue + '.'), false, cue);
   }
   for (const separator of ['. ', '! ', '? ', '; ', '\n', '\r\n', '&NewLine;', '\u2028']) {
     assert.equal(held('Requests accepted Monday' + separator + 'Call 0501234567.'), false);
@@ -1399,23 +1504,24 @@ test('layout is folded before screening and the same masked text reaches every b
 
 test('contact and inbox phones override numeric exceptions only for the matching project and lead', async (t) => {
   const run = noticeReview(t);
-  const sentence = 'Licence No. 65432. TRN 87654. VAT 76543. Reg. 98765.';
+  const sentence = 'Licence No. 65432. TRN 87654. VAT 76543. CR 67894. Reg. 98765.';
   const { payloads, site } = await run(sentence, clearSite, 4, sentence, (db, lead) => {
     lead.contact_phone = '65&bull;432 or 11111';
+    lead.company_phone = '67. \u3164894';
     db.prepare(
       "INSERT INTO lead_contacts(project_id,lead_id,name,name_key,role_category,phone,source_url,evidence,created_at,created_by) VALUES(?,?,'Test','test','other','87•654','','','','')",
     ).run(lead.project_id, lead.id);
     const add = db.prepare(
       "INSERT INTO incoming_messages(account_key,uid_validity,uid,internet_message_id,references_json,from_email,from_name,to_email,subject,body,received_at,project_id,lead_id,created_at) VALUES('fixture','1',?,'','[]','','','','',?,'',?,?,'')",
     );
-    add.run(1, 'Private signature ⑦ـ⁶&#53;&lrm;<br>43', lead.project_id, lead.id);
+    add.run(1, 'Private signature ⑦ــ⁶&#53;&lrm;<br>43', lead.project_id, lead.id);
     const other = seedFlowCompany(db, companies[0]);
     add.run(2, '98 765', other.project_id, other.id);
   });
   assert.ok(site.length);
   assert.equal(payloads.length, site.length + 2);
   for (const payload of payloads) {
-    assert.doesNotMatch(JSON.stringify(payload), /65432|87654|76543|Private signature/);
+    assert.doesNotMatch(JSON.stringify(payload), /65432|87654|76543|67894|Private signature/);
     assert.match(JSON.stringify(payload), /Reg. 98765/);
   }
 });
@@ -1946,7 +2052,7 @@ test('the website check blocks round six and seven cancellations even outside th
     [4, 'Teaching staff will be off campus all term.'],
   ];
   for (const [type, quote] of cases) {
-    const fixture = withInvitation(companies.find((c) => c.service === flowServices[type])!);
+    const fixture = reviewFixture(companies.find((c) => c.service === flowServices[type])!);
     for (const separate of [false, true]) {
       const invitation = type === 4 ? 'Book a Tour' : dentalInvitation;
       const lead = seedFlowCompany(db, {
@@ -2008,7 +2114,7 @@ test('the website check blocks round six and seven cancellations even outside th
 
 test('full current pages retain context across batches, prioritise the task and fail closed after six', async (t) => {
   const { db, secrets, allow } = reviewHarness(t);
-  const fixture = withInvitation(companies.find((c) => c.service === service)!);
+  const fixture = reviewFixture(companies.find((c) => c.service === service)!);
   const lead = seedFlowCompany(db, fixture);
   allow(lead.project_id);
   const extra = db.prepare(
@@ -2327,7 +2433,7 @@ test('the independent review can stop each approval regression even if the rules
     }),
   ];
   for (const fixture of companies) {
-    const lead = seedFlowCompany(db, withInvitation(fixture));
+    const lead = seedFlowCompany(db, reviewFixture(fixture));
     const type = storyType(fixture.service)!;
     allow(lead.project_id);
     const input = flowContext(db, lead, { name: fixture.service, description: '' }, type);
@@ -2817,7 +2923,7 @@ test('each service selects a strict bridge schema and checks all of its screen f
     assert.ok(schemaGuard(flowAnswerSchema(type)), name);
     const raw = exampleAnswers.find((a) => a.type === type)!.raw;
     const fixture = companies.find((c) => c.service === name)!;
-    const lead = seedFlowCompany(db, withInvitation(fixture));
+    const lead = seedFlowCompany(db, reviewFixture(fixture));
     // Exercise the screen schema without the optional IMT search area fallback.
     const { facts, tone } = flowContext(db, lead, { name, description: '' }, type);
     const input = { ...context(type, facts), tone };

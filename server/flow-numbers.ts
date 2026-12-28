@@ -47,17 +47,6 @@ function* clauses(text: string) {
   yield { start, text: text.slice(start) };
 }
 
-export function maskedTimeClause(screened: string) {
-  // A saved number can mask just the hour, leaving its meridiem outside.
-  if (/\[(?:phone|masked-number)\]\s*[ap]\.?m\b/i.test(screened)) return true;
-  if (/\b[ap]\.?m\.? *\[(?:phone|masked-number)\]/i.test(screened)) return true;
-  for (const clause of clauses(screened)) {
-    if (!/\[(?:phone|masked-number)\]/.test(clause.text)) continue;
-    if (/\p{Nd}/u.test(clause.text) || timeWords.test(clause.text)) return true;
-  }
-  return false;
-}
-
 // A compact group such as 555 can be part of a phone. Only a colon
 // separates minutes from the hour in a clock with a meridiem.
 const clock = /(?:[01]?\d|2[0-3]):[0-5]\d/.source;
@@ -76,6 +65,38 @@ const token = new RegExp(
 );
 const bareHour = /^(?:[01]?\d|2[0-4])(?:\.(?:15|30|45))?$/;
 
+// Check whole digit groups, irrespective of the separator or surrounding words.
+// A visible clock is already available to the reviewers. Remove it only from
+// this check, never from the field itself or from a redacted span.
+const shortNumber = /(?<!\d)\d{1,2}(?!\d)/;
+const visibleClock = new RegExp(String.raw`(?<!\d)(?:${explicit})(?!\d)`, 'giu');
+const numberMask = /\[(?:phone|masked-number)\]/;
+const anyMask = /\[(?:phone|masked-number|redacted)\]/;
+
+export function maskedTimeClause(screened: string) {
+  if (!anyMask.test(screened)) return false;
+  const context = screened.replace(visibleClock, ' ');
+  let previousLine = false;
+  let continuedList = false;
+  for (const line of context.split('\n')) {
+    if (previousLine && anyMask.test(line)) return true;
+    let previousClause = false;
+    for (const { text } of clauses(line)) {
+      if (!text.trim()) continue;
+      if (previousClause && anyMask.test(text)) return true;
+      if (numberMask.test(text) && (/\d/.test(text) || timeWords.test(text))) return true;
+      const lastMask = text.lastIndexOf('[redacted]');
+      if (lastMask >= 0 && shortNumber.test(text.slice(0, lastMask))) return true;
+      previousClause = shortNumber.test(text);
+      // A comma can continue a list of hours and a day count across lines.
+      if (continuedList && previousClause) return true;
+      continuedList = numberMask.test(text) && text.trimEnd().endsWith(',');
+    }
+    previousLine = shortNumber.test(line);
+  }
+  return false;
+}
+
 // Try every split of the complete digits. Each endpoint can independently
 // have one or two hour digits and optional minutes, including midnight.
 const hourValue = /(?:(?:[01]?\d|2[0-3])(?:[0-5]\d)?|24(?:00)?)/.source;
@@ -85,23 +106,20 @@ const twoTimes = new RegExp('^' + hourValue + hourValue + '$');
 const endpoint =
   /(?:(?:[1-9]|[01]\d|2[0-3])(?:\D*[0-5]\d)?|0(?:\D+[0-5]\d)?|24(?:\D*00)?)/.source;
 const embeddedRange = new RegExp(String.raw`(?<!\d)${endpoint}\D+${endpoint}(?!\d)`);
-// Dotted and compact clocks are ambiguous with phone groups. Recognise
-// them inside a mask without adding them to the visible token exceptions.
-const maskedClock = /(?<!\d)(?:[01]\d|2[0-3])[0-5]\d(?!\d)|(?<!\d)(?:[01]?\d|2[0-3])[.:][0-5]\d(?!\d)/;
-const maskedHour = /(?<!\d)\d{1,2}\s*[ap]\.?m\b|\b[ap]\.?m\.?\s*\d{1,2}(?!\d)/i;
+const compactClock = /(?<!\d)(?:[01]\d|2[0-3])[0-5]\d(?!\d)/;
+// A thousands group or the area code inside a complete international
+// phone is part of one number. Never exempt a prefix, suffix or second line.
+const internationalPhone = /^\+\d{3} \d{1,2} \d{3} \d{4}$/;
+const thousands = /^\d{1,2},\d{3}$/;
 export function couldHideTime(value: string, address = false) {
-  if (maskedClock.test(value) || maskedHour.test(value)) return true;
+  if (compactClock.test(value)) return true;
+  if (internationalPhone.test(value)) return false;
+  if (shortNumber.test(value) && !thousands.test(value)) return true;
   for (const match of value.matchAll(run)) {
     if (embeddedRange.test(match[0])) return true;
     // Do not split a recognised suite or clinic number into two hours.
     if (address) continue;
     if (twoTimes.test(digitsOnly(match[0]))) return true;
-    // Count trailing digits locally instead of exposing a possible phone
-    // suffix to maskedTimeClause. A comma may also group thousands.
-    if (/, *\d{1,2}$/.test(match[0])) return true;
-    const afterCount = /^\d{1,2} *, *(.*)$/s.exec(match[0]);
-    if (afterCount && !/^\d{3}$/.test(afterCount[1]) && twoTimes.test(digitsOnly(afterCount[1])))
-      return true;
     for (const group of match[0].match(/\d+/g)!)
       if (group.length >= 5 && twoTimes.test(group)) return true;
   }
