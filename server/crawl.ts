@@ -88,6 +88,10 @@ export function categorize(url: string): CrawlCategory | 'other' {
  * Matches a group naming `userAgent` (default InnovistaResearchAI) first, falling back to `*`.
  * Longest matching path rule wins; ties go to Allow.
  */
+/** robots.txt is read up to 512 KB. These bounds keep matching cheap. */
+const maxRobotsLines = 40_000;
+const maxRobotsRules = 5_000;
+
 export function parseRobotsTxt(
   text: string,
   userAgent = 'InnovistaResearchAI',
@@ -104,7 +108,9 @@ export function parseRobotsTxt(
   let activeAgents: string[] = [];
   let seenRuleInGroup = false;
 
-  const lines = text.split(/\r?\n/).slice(0, 2000);
+  // A file larger than these limits is refused whole: a rule past a limit must never be lost.
+  const lines = text.split(/\r?\n/);
+  if (lines.length > maxRobotsLines && lines.slice(maxRobotsLines).some(line => line.trim())) return () => false;
   for (const rawLine of lines) {
     const clean = rawLine.replace(/#.*$/, '').trim();
     if (!clean) continue;
@@ -129,18 +135,18 @@ export function parseRobotsTxt(
 
     const rule: Rule = {
       allow: field === 'allow',
-      pattern: value.slice(0, 500),
+      pattern: value,
       length: value.length,
     };
     const matchesSpecific = activeAgents.some(
       (a) => a !== '*' && (agentToken.startsWith(a) || a.startsWith(agentToken)),
     );
     const matchesWildcard = activeAgents.includes('*');
-    if (matchesSpecific && specific.length < 500) specific.push(rule);
-    if (matchesWildcard && wildcard.length < 500) wildcard.push(rule);
+    if (matchesSpecific) specific.push(rule);
+    if (matchesWildcard) wildcard.push(rule);
   }
-
   const rules = specific.length ? specific : wildcard;
+  if (rules.length > maxRobotsRules) return () => false;
   if (!rules.length) return () => true;
 
   const matchesRule = (target: string, pattern: string): boolean => {

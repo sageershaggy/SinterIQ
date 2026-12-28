@@ -137,13 +137,14 @@ test('discovery redirects check robots once per exact origin within the same dea
   const reached: string[] = [];
   const policies: string[] = [];
   const deadlines: (number | undefined)[] = [];
+  const robotsDeadlines: (number | undefined)[] = [];
   const www = 'https://www.widget.co.uk/';
   const http = 'http://www.widget.co.uk/';
   const result = await discoverCompanyPages(base, [{ page: home, category: 'home' }],
     ruleTerms(['credit']), limits, {
       robotsRequest: async (url, options) => {
         policies.push(url);
-        deadlines.push(options?.deadline);
+        robotsDeadlines.push(options?.deadline);
         return { status: 200, text: url.startsWith(www) ? 'User-agent: *\nDisallow: /private' : '' };
       },
       fetchWebsite: async (url, options) => {
@@ -158,6 +159,8 @@ test('discovery redirects check robots once per exact origin within the same dea
   assert.deepEqual(policies, [base, www, http].map(origin => origin + 'robots.txt'));
   assert.equal(result.pages.length, 2);
   assert.ok(deadlines[0] && deadlines.every(value => value === deadlines[0]));
+  // Each robots attempt ends within the same discovery deadline, leaving room for its retry.
+  assert.ok(robotsDeadlines.length && robotsDeadlines.every(value => value && value <= deadlines[0]!));
 });
 
 test('two hops use the German index and stop at four attempts including failures, skipping PDFs', async () => {

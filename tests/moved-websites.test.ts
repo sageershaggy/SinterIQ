@@ -14,7 +14,8 @@ import { landingNamesCompany, websiteDecision } from '../server/website-decision
 import { ruleTerms } from '../server/rule-search';
 import { loadFreshStoredPages } from '../server/crawl';
 import { notACompanySite } from '../server/enrich';
-import { collectSources, fetchRobotsPolicy } from '../server/dna-sources';
+import { collectSources, createGuardedCompanyFetch, fetchRobotsPolicy, type RobotsPolicy } from '../server/dna-sources';
+import { websiteIssues } from '../server/website-moves';
 import { fetchWebsite } from '../server/network';
 import { recordFieldChanges } from '../server/field-history';
 import { websiteKey } from '../server/database';
@@ -169,7 +170,7 @@ test('robots retries once within one deadline and respects disallow', async () =
       undefined,
       false,
       async (_, opts) => {
-        assert.equal(opts?.deadline, deadline);
+        assert.ok(opts!.deadline! <= deadline, 'each attempt ends within the shared deadline');
         if (++calls === 1 && !status) throw Error('timeout');
         return { status: calls === 1 ? status : 200, text: 'User-agent: *\nDisallow: /secret' };
       },
@@ -186,6 +187,84 @@ test('robots retries once within one deadline and respects disallow', async () =
   });
   assert.equal(denied(saved), false);
   assert.equal(attempts, 2);
+});
+
+test('robots: redirected rules apply, a missing name is unreachable, a slow server gets time', async () => {
+  const deadline = Date.now() + 5000;
+  // RFC 9309: rules at the end of a redirect apply to this host, whichever host serves them.
+  let hops: boolean[] = [];
+  const followed = await fetchRobotsPolicy(saved, undefined, false, async (_, opts) => {
+    hops = ['https://cdn.example.org/rules.txt', moved + '/', 'http://127.0.0.1/robots.txt', 'https://www.linkedin.com/robots.txt']
+      .map(target => opts!.allowUrl!(new URL(target)));
+    return { status: 200, text: 'User-agent: *\nDisallow: /private' };
+  }, deadline);
+  assert.deepEqual(hops, [true, true, false, false]);
+  assert.equal(followed(saved + '/private'), false);
+  assert.equal(followed(saved + '/about'), true);
+
+  const missing = (hostname: string) => async () => {
+    throw Object.assign(new Error('getaddrinfo ENOTFOUND ' + hostname), { code: 'ENOTFOUND', hostname });
+  };
+  // The company's own name does not exist: still refused, but reported as unreachable.
+  const gone = (await fetchRobotsPolicy(saved, undefined, false, missing(new URL(saved).hostname), deadline)) as RobotsPolicy;
+  assert.equal(gone(saved + '/'), false);
+  assert.equal(gone.missingHost, true);
+  // Only the host a redirect leads to is missing: the site stays closed and is called blocked.
+  const away = (await fetchRobotsPolicy(saved, undefined, false, missing('rules.example.org'), deadline)) as RobotsPolicy;
+  assert.equal(away(saved + '/private'), false);
+  assert.equal(away.missingHost, undefined);
+
+  const guardedGone = await createGuardedCompanyFetch(saved, { robotsRequest: missing(new URL(saved).hostname) });
+  assert.equal(guardedGone.refusal(saved + '/'), websiteIssues.unreachable);
+  const guardedBusy = await createGuardedCompanyFetch(saved, { robotsRequest: async () => ({ status: 503, text: '' }) });
+  assert.equal(guardedBusy.isAllowed(saved + '/'), false);
+  assert.equal(guardedBusy.refusal(saved + '/'), websiteIssues.robots);
+
+  // A first attempt that found no such name, then a busy server: busy, not unreachable.
+  let tries = 0;
+  const busy = (await fetchRobotsPolicy(saved, undefined, false, async () => {
+    if (++tries === 1) await missing(new URL(saved).hostname)();
+    return { status: 503, text: '' };
+  }, deadline)) as RobotsPolicy;
+  assert.equal(tries, 2);
+  assert.equal(busy(saved + '/'), false);
+  assert.equal(busy.missingHost, undefined);
+
+  // The first attempt leaves the retry its share of the time, redirects and DNS included.
+  const ends: number[] = [];
+  await fetchRobotsPolicy(saved, undefined, false, async (_, opts) => {
+    ends.push(opts!.deadline!);
+    return { status: 503, text: '' };
+  }, deadline);
+  assert.ok(ends[0] < deadline - 1000, 'first attempt ends early: ' + (deadline - ends[0]));
+
+  // Rules past the parser's limits are never lost: such a file refuses the whole site.
+  const long = 'User-agent: *\n' + Array.from({ length: 5001 }, (_, i) => 'Disallow: /x' + i).join('\n') + '\nDisallow: /private';
+  const huge = await fetchRobotsPolicy(saved, undefined, false, async () => ({ status: 200, text: long }), deadline);
+  assert.equal(huge(saved + '/about'), false);
+  const many = 'User-agent: *\n' + Array.from({ length: 600 }, (_, i) => 'Disallow: /x' + i).join('\n') + '\nDisallow: /private';
+  const fine = await fetchRobotsPolicy(saved, undefined, false, async () => ({ status: 200, text: many }), deadline);
+  assert.equal(fine(saved + '/private'), false);
+  assert.equal(fine(saved + '/about'), true);
+
+  // The limit counts only the group that applies, and a long rule is kept whole.
+  const crowded = 'User-agent: InnovistaResearchAI\nAllow: /\n\nUser-agent: *\n' + Array.from({ length: 5001 }, (_, i) => 'Disallow: /x' + i).join('\n');
+  const ours = await fetchRobotsPolicy(saved, undefined, false, async () => ({ status: 200, text: crowded }), deadline);
+  assert.equal(ours(saved + '/about'), true);
+  const longPath = '/' + 'a'.repeat(520);
+  const precise = await fetchRobotsPolicy(saved, undefined, false, async () => ({
+    status: 200, text: 'User-agent: *\nDisallow: ' + longPath + 'secret\nAllow: ' + longPath + 'open',
+  }), deadline);
+  assert.equal(precise(saved + longPath + 'secret'), false);
+  assert.equal(precise(saved + longPath + 'open'), true);
+
+  // Without a deadline of its own, even the first attempt gets more than the old five seconds in total.
+  let given = 0;
+  await fetchRobotsPolicy(saved, undefined, false, async (_, opts) => {
+    given = opts!.deadline! - Date.now();
+    return { status: 200, text: '' };
+  });
+  assert.ok(given > 5_000, 'first robots attempt alone outlasts the old five-second limit: ' + given);
 });
 
 function fixture(

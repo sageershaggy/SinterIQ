@@ -1825,9 +1825,10 @@ test('19. notifications: changed company notifies project members once per run w
   }
 });
 
-test('20. robots policy runs via publicRequest transport when fetchText is undefined, fails closed on errors/blocked redirects, and blocks private/loopback URLs', async (t) => {
+test('20. robots policy runs via publicRequest transport when fetchText is undefined, fails closed on errors, applies redirected rules, and blocks private/loopback URLs', async (t) => {
   const robotsRequested: string[] = [];
   const fetchedPages: string[] = [];
+  let crossHostRedirect: boolean | undefined;
   const h = createHarness(t, {
     // fetchText intentionally omitted; robotsRequest exercises the publicRequest transport path offline.
     robotsRequest: async (url, options) => {
@@ -1835,7 +1836,8 @@ test('20. robots policy runs via publicRequest transport when fetchText is undef
       assert.equal(typeof options?.allowUrl, 'function', 'robotsRequest must receive allowUrl guard');
       if (url === 'https://robotco.example.com/robots.txt') {
         assert.equal(options?.allowUrl?.(new URL('https://www.robotco.example.com/robots.txt')), true);
-        assert.equal(options?.allowUrl?.(new URL('https://evil.example.net/robots.txt')), false);
+        // RFC 9309: a robots.txt redirect is followed even to another host. Safe public addresses only.
+        assert.equal(options?.allowUrl?.(new URL('https://cdn.example.net/robots.txt')), true);
         assert.equal(options?.allowUrl?.(new URL('https://www.linkedin.com/robots.txt')), false);
         assert.equal(options?.allowUrl?.(new URL('http://127.0.0.1/robots.txt')), false);
         return { status: 200, text: 'User-agent: *\nDisallow: /secret\n' };
@@ -1844,9 +1846,9 @@ test('20. robots policy runs via publicRequest transport when fetchText is undef
         return { status: 503, text: 'Service unavailable' };
       }
       if (url === 'https://robotsredirect.example.com/robots.txt') {
-        const allowed = options?.allowUrl?.(new URL('https://other-host.example.org/robots.txt'));
-        assert.equal(allowed, false, 'cross-host robots.txt redirect must be denied by allowUrl');
-        throw new Error('Blocked redirect');
+        crossHostRedirect = options?.allowUrl?.(new URL('https://other-host.example.org/robots.txt'));
+        // The rules found there apply to this host.
+        return { status: 200, text: 'User-agent: *\nDisallow: /\n' };
       }
       throw new Error('Unexpected robots request: ' + url);
     },
@@ -1911,7 +1913,7 @@ test('20. robots policy runs via publicRequest transport when fetchText is undef
   assert.equal(failRes.status, 'FAILED');
   assert.ok(!fetchedPages.some((u) => u.includes('failclosed.example.com')));
 
-  // Cross-host redirect on robots.txt -> fail closed (zero page fetches).
+  // Cross-host redirect on robots.txt -> the rules found there apply (here: zero page fetches).
   const robotsRedirLead = h.insertQualifiedLead({
     name: 'RobotsRedirCo',
     website: 'https://robotsredirect.example.com',
@@ -1925,6 +1927,7 @@ test('20. robots policy runs via publicRequest transport when fetchText is undef
     DUBAI_23_00,
   );
   assert.equal(redirRes.status, 'FAILED');
+  assert.equal(crossHostRedirect, true, 'a cross-host robots.txt redirect is followed');
   assert.ok(!fetchedPages.some((u) => u.includes('robotsredirect.example.com')));
 
   // Loopback / private address -> blocked before robots or page fetch.
@@ -3391,7 +3394,7 @@ test('29. createApp integration: fetch guards (robotsRequest + pre-DNS allowUrl)
     robotsRequest: async (url, options) => {
       robotsChecked.push(url);
       assert.equal(typeof options?.allowUrl, 'function', 'robotsRequest must receive allowUrl');
-      assert.equal(options?.allowUrl?.(new URL('https://evil.example.org/robots.txt')), false);
+      assert.equal(options?.allowUrl?.(new URL('http://10.0.0.1/robots.txt')), false);
       return { status: 200, text: 'User-agent: *\nDisallow: /internal/\n' };
     },
     fetchWebsite: async (url, options) => {

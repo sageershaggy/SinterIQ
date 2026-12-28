@@ -455,13 +455,19 @@ export type RobotsRequestFn = (
   },
 ) => Promise<{ status: number; text: string }>;
 
+/** Slow company servers often need more than five seconds for robots.txt. */
+const robotsWait = 12_000;
+
+/** A refusal also says whether the company's own host name does not exist, so it is not called blocked. */
+export type RobotsPolicy = ((url: string) => boolean) & { missingHost?: boolean };
+
 export async function fetchRobotsPolicy(
   siteUrl: string,
   fetchText?: (url: string) => Promise<string>,
   skipNetwork = false,
   requestFn: RobotsRequestFn = publicRequest,
   deadline?: number,
-): Promise<(url: string) => boolean> {
+): Promise<RobotsPolicy> {
   let robotsUrl: string;
   let robotsOrigin: URL;
   try {
@@ -473,16 +479,20 @@ export async function fetchRobotsPolicy(
     return () => false;
   }
   if (!fetchText && skipNetwork) return () => true;
-  deadline ??= Date.now() + 5_000;
+  deadline ??= Date.now() + robotsWait;
+  let missingHost = false;
   for (let attempt = 0; attempt < 2 && Date.now() < deadline; attempt++) {
+    missingHost = false;
     try {
       let body = '';
       if (fetchText) {
         body = await fetchText(robotsUrl);
       } else {
+        // Each attempt, redirects and DNS included, ends in time to leave the retry its share.
+        const wait = Math.max(1, Math.min(8000, Math.ceil((deadline - Date.now()) / (2 - attempt))));
         const res = await requestFn(robotsUrl, {
-          deadline,
-          timeout: Math.max(1, Math.min(5000, Math.ceil((deadline - Date.now()) / (2 - attempt)))),
+          deadline: Math.min(deadline, Date.now() + wait),
+          timeout: wait,
           maxBytes: 512 * 1024,
           allowUrl: (target) => {
             try {
@@ -490,7 +500,8 @@ export async function fetchRobotsPolicy(
             } catch {
               return false;
             }
-            return sameCompanyHost(robotsOrigin, target);
+            // RFC 9309: the rules found at the end of a redirect apply to this host, whoever serves them.
+            return sameCompanyHost(robotsOrigin, target) || !isProfileSiteUrl(target.href);
           },
         });
         if (res.status >= 500 || res.status === 429) continue;
@@ -499,10 +510,13 @@ export async function fetchRobotsPolicy(
       if (Date.now() >= deadline) break;
       return body ? parseRobotsTxt(body) : () => true;
     } catch (error) {
+      const failed = error as { code?: string; hostname?: string };
+      missingHost = failed?.code === 'ENOTFOUND' && failed.hostname === robotsOrigin.hostname;
       if (error instanceof HttpError && error.status < 500 && error.status !== 429) break;
     }
   }
-  return () => false;
+  // A network failure still refuses the whole site (RFC 9309), only its reason differs.
+  return Object.assign(() => false, missingHost ? { missingHost } : {});
 }
 
 export interface GuardedCompanyFetchOptions {
@@ -528,6 +542,8 @@ export interface GuardedCompanyFetch {
   startUrl: URL;
   readonly websiteIssue?: string;
   isAllowed: (url: string) => boolean;
+  /** Why a page that isAllowed refuses cannot be read. */
+  refusal: (url: string) => string;
   allowUrl: (target: URL, deadline?: number) => Promise<boolean>;
   fetchPage: (targetUrl: string, deadline?: number, allowRedirect?: (target: URL) => boolean) => Promise<WebsitePage>;
 }
@@ -571,6 +587,10 @@ export async function createGuardedCompanyFetch(
     const policy = policies.get(new URL(url).origin);
     return typeof policy === 'function' ? policy(url) : true;
   };
+  const refusal = (url: string) => {
+    const policy = policies.get(new URL(url).origin) as RobotsPolicy | undefined;
+    return typeof policy === 'function' && policy.missingHost ? websiteIssues.unreachable : websiteIssues.robots;
+  };
   let site = start;
   let websiteIssue: string | undefined;
   const allowUrl = async (target: URL, deadline = options.deadline, landing = false) => {
@@ -601,7 +621,7 @@ export async function createGuardedCompanyFetch(
       if (!readablePath(target)) return false;
       const ok = await allowUrl(target, deadline, landing);
       if (!ok && !isAllowed(target.href)) {
-        if (landing) websiteIssue = websiteIssues.robots;
+        if (landing) websiteIssue = refusal(target.href);
         if (deadline !== undefined) throw new RobotsRefusal();
       }
       return ok;
@@ -647,6 +667,7 @@ export async function createGuardedCompanyFetch(
     get websiteIssue() { return websiteIssue; },
     startUrl: start,
     isAllowed,
+    refusal,
     allowUrl,
     fetchPage: guardedFetch,
   };
@@ -833,7 +854,7 @@ export async function collectSources(
           isAllowed: guarded.isAllowed,
           onPages: options.onPages,
         });
-        websiteIssue = guarded.websiteIssue ?? (!guarded.isAllowed(validStart.href) ? websiteIssues.robots : undefined);
+        websiteIssue = guarded.websiteIssue ?? (!guarded.isAllowed(validStart.href) ? guarded.refusal(validStart.href) : undefined);
         notes.push(...reading.notes);
         attemptedUrls.push(validStart.href, ...(reading.pages[0]?.attemptedUrls ?? []));
         failedUrls.push(...reading.failures);
