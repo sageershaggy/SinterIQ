@@ -23,7 +23,7 @@ import {
   matchesLabel,
   uncertain,
 } from './flow-intake';
-import { type HiddenLimit, screenDetails, screenPage, strings } from './flow-citations';
+import { cardWords, type HiddenLimit, screenDetails, screenPage, strings } from './flow-citations';
 import { currentOwnPages, quoteFinder, quoteMatchesSource, type FindQuote } from './dna-proof';
 import { safeWebsiteUrl } from './enrich';
 import {
@@ -246,12 +246,14 @@ function screenSources(
 ) {
   const pages = currentOwnPages(db, lead);
   const sources = new Map<number, ReturnType<typeof screenDetails>>();
-  const hiddenNames = new Set<string>();
+  const hiddenWords = new Set<string>();
+  const staffNames = new Set<string>();
   for (const page of pages.values()) {
     const source = screenDetails(page.text, screen, onHiddenLimit, labels);
     sources.set(page.id, source);
-    for (const names of source.cards.values())
-      for (const name of names) hiddenNames.add(name.toLowerCase());
+    for (const name of source.staffNames) staffNames.add(name.toLowerCase());
+    for (const runs of source.cards.values())
+      for (const run of runs) for (const word of cardWords(run)) hiddenWords.add(word);
   }
   // Summaries and service copy can repeat a card name without its cue.
   const screened = new Map<string, string>();
@@ -264,8 +266,10 @@ function screenSources(
     return value;
   };
   const repeatsName = (value: string) => {
+    if (hiddenWords.size && cardWords(value).some((word) => hiddenWords.has(word))) return true;
+    // Outside contact cards keep the existing whole-name check.
     const lower = value.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
-    for (const name of hiddenNames) if (lower.includes(name)) return true;
+    for (const name of staffNames) if (lower.includes(name)) return true;
     return false;
   };
   return { pages, sources, screen, mask, repeatsName };

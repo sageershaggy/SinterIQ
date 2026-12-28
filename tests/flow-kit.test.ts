@@ -41,20 +41,21 @@ import { FlowValidationError, shotIds, uploadLimit, type FlowAssembly } from '..
 const service = flowServices[1];
 const button = 'Book Appointment Chat on WhatsApp';
 const dentalInvitation = 'Book dental appointments on WhatsApp.';
-// Positive review controls need an explicit dental booking route and no
-// short counts beside masks. The unmodified exports are checked separately.
+// The export does not say which excerpts were neighbours. Keep independent
+// quotes on separate pages for positive controls, and test the joined export too.
 function reviewFixture(fixture: (typeof companies)[number]) {
+  const pages = { ...fixture, separateQuotes: true };
   if (fixture.service === flowServices[3] || fixture.service === flowServices[5])
     return {
-      ...fixture,
+      ...pages,
       dna: fixture.dna.map((a) => ({
         ...a,
         quotes: a.quotes.filter((q) => !/Branch 1 - First Floor|\d,\d{3}\+/.test(q.quote)),
       })),
     };
-  if (fixture.service !== service) return fixture;
+  if (fixture.service !== service) return pages;
   return {
-    ...fixture,
+    ...pages,
     dna: fixture.dna.map((a) => ({
       ...a,
       quotes: a.quotes.map((q) => (q.quote === button ? { ...q, quote: dentalInvitation } : q)),
@@ -192,13 +193,14 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.equal(draft.demo.channel, 'Message');
       assert.equal(draft.demo.rows[0].note, 'Mornings suit me.');
       assert.match(draft.shots.s1.prompt!, /evening/);
-      assert.match(draft.review.illustrative, /No verified invitation/);
+      assert.match(draft.review.illustrative, /website restrictions/);
       assert.ok(!draft.review.evidence.some((e) => e.uses.includes('Channel')));
     }
     if (type === 7) {
-      assert.equal(original.hiddenTime, false);
+      // On the joined page the enquiry puts the heading after "6" in a card.
+      assert.equal(original.hiddenTime, true);
       assert.ok(
-        original.checkerPages.flat().some((s) => s.includes('September 24, 2025 6 Insights')),
+        original.checkerPages.flat().some((s) => s.includes('September 24, 2025 6 [redacted]')),
       );
     }
     if (type === 3) {
@@ -211,13 +213,11 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.equal(original.hiddenTime, true);
       assert.match(original.checkerPages.flat().join(' '), /6 countries \[phone\]\+ towers/);
     }
-    if (type === 1 || type === 3 || type === 5) {
-      db.prepare("UPDATE dna_sources SET superseded_at='now' WHERE project_id=? AND lead_id=?").run(
-        lead.project_id,
-        lead.id,
-      );
-      seedFlowAnswers(db, lead.project_id, lead.id, lead.website, reviewFixture(fixture).dna);
-    }
+    db.prepare("UPDATE dna_sources SET superseded_at='now' WHERE project_id=? AND lead_id=?").run(
+      lead.project_id,
+      lead.id,
+    );
+    seedFlowAnswers(db, lead.project_id, lead.id, lead.website, reviewFixture(fixture).dna, true);
     const input = flowContext(db, lead, chosen, type);
     const prompt = flowPrompt(input);
     assert.ok(schemaGuard(prompt.schema));
@@ -667,6 +667,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
   }
   const late = seedFlowCompany(db, {
     ...companies[0],
+    separateQuotes: true,
     dna: [
       {
         key: 'who',
@@ -1016,8 +1017,7 @@ test('the writer and both reviewers retain phone instructions without their numb
     'Phone the admissions department on 82-765.',
     'Call admissions-800 777.',
   ].join(' ');
-  const keep =
-    'Founded in 2024. Hours 08:30–17:00. WhatsApp 24/7. F24 L24 INV-2024. Date 28/12/2026.';
+  const keep = 'founded in 2024. Hours 08:30–17:00. WhatsApp 24/7. Date 28/12/2026.';
   // The original layout now has two independent reasons to stay local.
   // The mask includes "82", and the previous clause contains a numeric date.
   const held = await run(
@@ -1071,7 +1071,7 @@ test('unlabelled numbers are screened before splitting DNA, descriptions and web
   ].join(' ');
   const expected = routing.replace(/800 865|54389|789•654/g, '[phone]');
   const keep =
-    'Hours (9-5 pm). F24 L24 INV-2024. Licence 05965. Date 28/12/2026. Open 08:00–17:00. Cost £12345 and 12.345%.';
+    'Hours (9-5 pm). Licence 05965. Date 28/12/2026. Open 08:00–17:00. Cost £12345 and 12.345%.';
   const message = routing + ' Licence No. 05965. ' + keep;
   const screened = expected + ' Licence No. [phone]. ' + keep;
   const { review, payloads, site } = await run(
@@ -1171,6 +1171,7 @@ async function checkNumberRequests(
   forbidden: RegExp,
   mask: (s: string) => string,
   maskedInstruction: string | null = mask(excerpt),
+  company?: string,
 ) {
   assert.ok(page.replace(/\s+/g, ' ').includes(excerpt.replace(/\s+/g, ' ')));
   for (const phone of ['', saved]) {
@@ -1182,6 +1183,7 @@ async function checkNumberRequests(
         quote,
         (db, lead) => {
           lead.company_phone = phone;
+          if (company) lead.name = company;
           // seedFlowCompany copies every quote to a synthetic page. Verify
           // this excerpt against the actual notice, with its original layout.
           if (quote)
@@ -1277,7 +1279,134 @@ test('round 31 screens phone and email cards in the writer and both reviews, inc
   }
 });
 
-test('round 31 uses six adjacent blocks in either direction and keeps roles, products, places and unrelated stories', () => {
+test('round 32 screens whole contact runs in each request with no quote, full passages and detached excerpts', async (t) => {
+  const run = noticeReview(t);
+  const forbidden = /Sara|Meer|Cruz|Omar|Khalid|سارة|خالد|Maya|Ford|8899|desk@|mailto:|\[email\]/iu;
+  const number = '+971 4 555 8899';
+  const email = ' at desk@example.test';
+  for (const [name, html, expected] of [
+    [
+      'Sara van der Meer',
+      '<p>For tour enquiries call Sara van der Meer on ' + number + '.</p>',
+      'For tour enquiries call [redacted] on [phone].',
+    ],
+    [
+      'Sara de la Cruz',
+      '<h3>Sara de la Cruz</h3><p>Sales Manager</p><p>Phone: ' + number + '</p>',
+      '[redacted] Sales Manager Phone: [phone]',
+    ],
+    [
+      'Omar bin Khalid',
+      '<p>For tour enquiries please email Omar bin Khalid' + email + '</p>',
+      'For tour enquiries please email [redacted] at [redacted]',
+    ],
+    [
+      'سارة خالد',
+      '<h3>سارة خالد</h3><p>مديرة المبيعات</p><a href="mailto:desk@example.test">Write</a>',
+      '[redacted] مديرة المبيعات Write [redacted]',
+    ],
+    [
+      'Maya Ford',
+      '<p>For enquiries please email Maya Ford' + email + '</p>',
+      'For enquiries please email [redacted] at [redacted]',
+    ],
+    [
+      'Maya Ford',
+      '<h3>Maya Ford Sales Manager</h3><p>Direct: ' + number + '</p>',
+      '[redacted] Sales Manager Direct: [phone]',
+    ],
+  ]) {
+    const page = evidenceText(html);
+    const full = page.replace(/\s+/g, ' ');
+    const excerpts = [full, name, name.split(' ').at(-1)!];
+    if (full.startsWith('Maya Ford Sales')) excerpts.push('Maya Ford Sales Manager');
+    for (const excerpt of excerpts) {
+      await checkNumberRequests(
+        run,
+        page,
+        excerpt,
+        number,
+        excerpt === full ? false : 'context',
+        forbidden,
+        () => expected,
+        null,
+      );
+    }
+  }
+});
+
+test('round 32 rejects detached card words even when a source substring would verify them', async (t) => {
+  const run = noticeReview(t);
+  // "Ford" is also a substring of Fordham. A bare includes check would pass.
+  const page = ['Fordham campus.', ...Array(5).fill('background'), 'Maya Ford', 'Direct'].join(
+    '\n',
+  );
+  for (const quote of ['', 'Ford']) {
+    const { calls, payloads, input, script } = await run(
+      page,
+      clearSite,
+      4,
+      quote,
+      (db, lead) => {
+        if (quote)
+          db.prepare(
+            "UPDATE dna_sources SET text='' WHERE project_id=? AND lead_id=? AND content_hash='fixture' AND text=?",
+          ).run(lead.project_id, lead.id, quote);
+      },
+      'Please ask Ford',
+    );
+    assert.deepEqual(calls, quote ? ['writer'] : ['writer', 'script', 'site']);
+    assert.equal(input.service.description, '');
+    assert.match(input.checkerPages.flat().join(' '), /Fordham campus/);
+    for (const field of strings([payloads, checkInput(script, input), input.checkerPages]))
+      assert.doesNotMatch(field, /\b(?:Maya|Ford)\b/i);
+  }
+});
+
+test('round 32 records folded runs and keeps company words, roles, places and calendar headings', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  const labels = ['Juniper Ridge', 'Cedar Bay', 'Costa Rica'];
+  const kept =
+    'Contact Us | Juniper Ridge | Ridge | Juniper | Sales Manager | Reception | Support Director | Customer Service | Front Desk | Cedar Bay | Costa Rica | Abu Dhabi | London | Monday | September';
+  assert.equal(screenDetails(kept, screen, undefined, labels).text, kept);
+  for (const name of [
+    'Sara van der Meer',
+    'Sara DE la Cruz',
+    'Omar bin Khalid',
+    'Zara bint Ali',
+    'Noor al Hasan',
+    'Tarek el Amin',
+    'Ali ibn Yusuf',
+    'Eva von Braun',
+    'Bruno di Marco',
+    'Ana da Silva',
+    'Pierre le Roux',
+    'Jean du Bois',
+    'ابن خالد',
+    '王小明',
+    '山田 太郎',
+    'Сергей Иванов',
+    'Maya\nFord',
+    'Élodie',
+  ]) {
+    const result = screenDetails(name + '\nSales Manager\nDirect', screen);
+    assert.deepEqual(result.cards.get(0), [name]);
+    assert.equal(result.text, '[redacted] Sales Manager Direct');
+  }
+  const models = 'Ford Mustang | Ford Explorer | BMW X5 | Toyota Corolla';
+  assert.equal(
+    maskDetails('Contact Us | ' + models, screen),
+    'Contact Us | [redacted] | [redacted] | [redacted] | [redacted]',
+  );
+  const about = 'About Us\nMaya Ford founded the dealership.\n' + models;
+  assert.equal(maskDetails(about, screen), about.replaceAll('\n', ' '));
+  assert.equal(
+    maskDetails('Contact Us | F24 L24 INV-2024', screen),
+    'Contact Us | [redacted]-[phone]',
+  );
+});
+
+test('round 31 uses six adjacent blocks in either direction and keeps roles, places and unrelated stories', () => {
   const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
   for (const cue of [
     'Phone',
@@ -1321,6 +1450,7 @@ test('round 31 uses six adjacent blocks in either direction and keeps roles, pro
         const expected = ordered
           .join(' ')
           .replace('Élodie Morel', '[redacted]')
+          .replace('Contactless', '[redacted]')
           .replace('[mailto]', '[redacted]')
           .replace('[tel]', '[phone]');
         assert.equal(result.text, expected, html);
@@ -1333,8 +1463,6 @@ test('round 31 uses six adjacent blocks in either direction and keeps roles, pro
     'Cedar Bay',
     'New York',
     'Abu Dhabi',
-    'BMW X5',
-    'Toyota Corolla',
     'Customer Service',
   ];
   assert.equal(
@@ -1383,7 +1511,11 @@ test('round 30 screens department extensions in lists, breaks, paragraphs and ex
       saved,
       true,
       /5559999|5558888|\bx[123]\b/i,
-      (s) => s.replace(/5559999|5558888|x[123]/g, '[phone]').replace(/\s+/g, ' '),
+      (s) =>
+        s
+          .replace(/5559999|5558888|x[123]/g, '[phone]')
+          .replace(/East|West/g, '[redacted]')
+          .replace(/\s+/g, ' '),
       excerpt === 'West x2' ? null : undefined,
     );
   }
@@ -1433,7 +1565,7 @@ test('round 30 screens directory names beside extensions and phone masks, even i
   }
 });
 
-test('round 30 keeps extension context local and preserves quantities and models', () => {
+test('round 30 keeps extension context local and preserves quantities and models outside cards', () => {
   const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
   for (const cue of ['Extension', 'EXTENSION:', 'eXtN', 'EXTN.', 'Ext.', 'ext']) {
     for (const number of ['0', '9', '889', '123456']) {
@@ -1465,11 +1597,18 @@ test('round 30 keeps extension context local and preserves quantities and models
     assert.match(result, /\[phone\]/, text);
     assert.doesNotMatch(result, /\d|Jane|Mercer/, text);
   }
-  assert.equal(maskDetails('[phone] BMW X5', screen), '[phone] BMW X5');
+  assert.equal(maskDetails('[phone] BMW X5', screen), '[phone] [redacted]');
   for (const kept of ['x2', '2x', 'BMW X5', 'X3', '3 x 4 m']) {
     assert.equal(maskDetails(kept, screen), kept);
-    assert.equal(maskDetails('[phone]. ' + kept, screen), '[phone]. ' + kept);
-    assert.equal(maskDetails('[phone]\nProducts\n' + kept, screen), '[phone] Products ' + kept);
+    const model = kept === 'BMW X5' || kept === 'X3';
+    assert.equal(
+      maskDetails('[phone]. ' + kept, screen),
+      '[phone]. ' + (model ? '[redacted]' : kept),
+    );
+    assert.equal(
+      maskDetails('[phone]\nProducts\n' + kept, screen),
+      '[phone] [redacted]' + (model ? '' : ' ' + kept),
+    );
   }
 });
 
@@ -1512,6 +1651,8 @@ test('round 23 screens Vodafone bullets and Airtel codes before the writer and b
       page !== airtel,
       /191|0333|304|0044|7836|123|121|198|[*#]\d|\d#/,
       (s) => s.replace(/0333 304 0191|0044 7836 191 191|[*#\d]+/g, '[phone]').replaceAll('\n', ' '),
+      undefined,
+      page === airtel ? 'Airtel' : 'Vodafone',
     );
   }
 });
@@ -1538,6 +1679,8 @@ test('round 24 screens mobiles beside headings and the Jio IVR instruction in ev
       html.includes('Mon'),
       new RegExp(digits),
       (s) => s.replace(digits, '[phone]').replace(/\s+/g, ' '),
+      undefined,
+      'Jio',
     );
   }
 });
@@ -1699,9 +1842,12 @@ test('round 29 covers extension markers, both label orders, and non-phone uses',
     'F24',
     'Step 2',
     '13SICK operates across Australia.',
-    '13SICK operates here.\n[phone]',
   ])
     assert.equal(maskDetails(kept, screen), kept.replaceAll('\n', ' '), kept);
+  assert.equal(
+    maskDetails('13SICK operates here.\n[phone]', screen),
+    '[redacted] operates here. [phone]',
+  );
 });
 
 test('round 28 screens linked vanity numbers on the page and in quoted instructions', async (t) => {
@@ -1819,7 +1965,7 @@ test('round 28 screens either order without a country prefix or a service dictio
   assert.doesNotMatch(maskDetails('Police 17 Pompiers 18 SAMU 15', screen), /\d/);
   assert.equal(maskDetails('13 HEALTH: [phone]', screen), '[phone]: [phone]');
   assert.equal(
-    maskDetails('13SICK operates here.\nPh: [phone]', screen),
+    screenDetails('13SICK operates here.\nPh: [phone]', screen, undefined, ['13SICK']).text,
     '13SICK operates here. Ph: [phone]',
   );
   for (const row of [
@@ -2101,19 +2247,23 @@ test('round 26 distinguishes addressed numbers from clocks, counts and brand pro
     '13CABS',
     'Book a ride with 13CABS today.',
     '13CABS operates across Australia.',
-    '13CABS offers phone bookings.',
     'Call the front desk at 9:13 HELP',
     '13 rooms',
     'Call back in 13 minutes',
     'From 1300 to 1800 hours',
   ])
     assert.equal(maskDetails(text, screen), text, text);
+  assert.equal(
+    maskDetails('13CABS offers phone bookings.', screen),
+    '[redacted] offers phone bookings.',
+  );
 });
 
 test('round 26 keeps brand prose and explicit clocks in all three requests', async (t) => {
   const copy = "13CABS operates across Australia. Call the desk at 9 am, 9:30 or 9 o'clock.";
   const { calls, payloads, site } = await noticeReview(t)(copy, clearSite, 4, copy, (_, lead) => {
     lead.company_phone = '132227';
+    lead.name = '13CABS';
   });
   assert.deepEqual(calls, ['writer', 'script', 'site']);
   for (const request of payloads.slice(0, 2)) assert.ok(strings(request).includes(copy));
@@ -2182,7 +2332,6 @@ test('round 25 counts joined digits before considering a noun and masks dial ins
     'Ring at 5 pm',
     '24-48 hours',
     'Hours 08-17',
-    'Call for F24',
     'Price £32.44',
     'F24',
     'INV-2024',
@@ -2193,6 +2342,7 @@ test('round 25 counts joined digits before considering a noun and masks dial ins
   ])
     assert.equal(maskDetails(kept, screen), kept, kept);
   assert.equal(maskDetails('Extension 0 09:30', screen), 'Extension [phone] 09:30');
+  assert.equal(maskDetails('Call for F24', screen), 'Call for [redacted]');
   assert.equal(maskDetails('Dial 1 or 2', screen), 'Dial [phone] or [phone]');
   assert.equal(maskDetails('Dial 1-23 only', screen), 'Dial [phone] only');
   assert.equal(maskDetails('32 44 09:30', screen), '[phone] 09:30');
@@ -2213,7 +2363,10 @@ test('round 24 only short counts within a block can use a following noun', () =>
       assert.equal(maskDetails(number + ' ' + unit, screen), '[phone] ' + unit);
   }
   for (const unit of ['%', ' USD', ' kg'])
-    assert.equal(maskDetails('9,876,543' + unit, screen), '[phone]' + unit);
+    assert.equal(
+      maskDetails('9,876,543' + unit, screen),
+      '[phone]' + (unit === ' USD' ? ' [redacted]' : unit),
+    );
   assert.equal(maskDetails(evidenceText('<div>120 <b>rooms</b></div>'), screen), '120 rooms');
 });
 
@@ -2245,14 +2398,18 @@ test('round 24 requires evidence for a standalone year in its own clause', () =>
     'Valid until 2099',
     'Call us in 1991',
   ])
-    assert.equal(maskDetails(text, screen), text.replace(/\d{4}/g, '[phone]'), text);
+    assert.equal(
+      maskDetails(text, screen),
+      text.replace(/\d{4}/g, '[phone]').replace(/Established|Since|Valid/, '[redacted]'),
+      text,
+    );
   assert.equal(maskDetails('May 31, 1991. IVR 1991', screen), 'May 31, 1991. IVR [phone]');
   assert.equal(maskDetails('May 31, 2025 IVR 1991', screen), 'May 31, 2025 IVR [phone]');
 });
 
 test('round 24 retains counts, years, prices and references in all three requests', async (t) => {
   const copy =
-    '2 rooms, 15 minutes, 120 rooms, 800 customers, trading since 1998, established 2004, AED 450, F24.';
+    '2 rooms, 15 minutes, 120 rooms, 800 customers, trading since 1998, established 2004, AED 450, F24 L24 INV-2024.';
   const { calls, payloads, site } = await noticeReview(t)(copy, clearSite, 4, copy);
   assert.deepEqual(calls, ['writer', 'script', 'site']);
   const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
@@ -2315,8 +2472,11 @@ test('round 23 defaults to masking standalone numbers and keeps counts and expli
     assert.equal(maskDetails(evidenceText(html), screen), '[phone] Customers');
     assert.equal(maskDetails(html, screen).trim(), '[phone] Customers');
   }
-  assert.equal(maskDetails('191 Vodafone UK', screen), '[phone] Vodafone UK');
-  assert.equal(maskDetails('Recall 1600. Spring 123', screen), 'Recall [phone]. Spring [phone]');
+  assert.equal(maskDetails('191 Vodafone UK', screen), '[phone] [redacted] UK');
+  assert.equal(
+    maskDetails('Recall 1600. Spring 123', screen),
+    '[redacted] [phone]. [redacted] [phone]',
+  );
   const saved = providerScreen({ maskShortPhones: true, names: [], phones: ['120'], notes: '' });
   assert.equal(maskDetails('120 rooms', saved), '[phone] rooms');
   assert.equal(maskDetails('Call 120 rooms', screen), 'Call [phone] rooms');
@@ -2357,6 +2517,7 @@ test('round 22 screens published e& and Airtel instructions before all three req
           quote,
           (_, lead) => {
             lead.company_phone = phone;
+            lead.name = 'Airtel';
           },
           '',
         );
@@ -2423,17 +2584,17 @@ test('round 22 uses contact stems across a clause and keeps separate rows and it
     ['Call 101# or #12# or *7', 'Call [phone] or [phone] or [phone]'],
     [
       'Call 123. Founded in 2026. F24 is £123. Open 24/7.',
-      'Call [phone]. Founded in 2026. F24 is £123. Open 24/7.',
+      'Call [phone]. [redacted] in 2026. [redacted] is £123. Open 24/7.',
     ],
     [
       evidenceText('<ul><li>Call 101</li><li>Founded in 2026</li></ul>'),
-      'Call [phone] Founded in 2026',
+      'Call [phone] [redacted] in 2026',
     ],
     [
       evidenceText(
         '<table><tr><td>Price</td><td>AED 250</td></tr><tr><th>Care</th><td>121</td></tr></table>',
       ),
-      'Price AED 250 Care [phone]',
+      'Price [redacted] 250 Care [phone]',
     ],
   ])
     assert.equal(maskDetails(text, screen), expected, text);
@@ -2514,7 +2675,10 @@ test('round 21 applies contact instructions across a clause and preserves other 
     'F24',
     'Hours 0800 to 1700',
   ])
-    assert.equal(maskDetails(text + '; call us on 155.', screen), text + '; call us on [phone].');
+    assert.equal(
+      maskDetails(text + '; call us on 155.', screen),
+      text.replace(/Over|AED|Founded|Valid|F24/, '[redacted]') + '; call us on [phone].',
+    );
   for (const text of [
     'Call 1900',
     'Contact us since 1900',
@@ -2624,9 +2788,9 @@ test('round 20 covers labelled short codes and complete international phones', a
     assert.equal(maskDetails(text, screen), text);
   assert.equal(
     maskDetails('BMW X5 or Series 3, call 800 BMW for F24 or L24.', screen),
-    'BMW X5 or Series 3, call [phone] for F24 or L24.',
+    '[redacted] or [redacted] 3, call [phone] for [redacted] or [redacted].',
   );
-  assert.equal(maskDetails('F24 800-BMW (269) L24', screen), 'F24 [phone] L24');
+  assert.equal(maskDetails('F24 800-BMW (269) L24', screen), '[redacted] [phone] [redacted]');
   assert.equal(maskDetails('Call 800 (5) for visits.', screen), 'Call [phone] for visits.');
   assert.equal(maskDetails('Use tel:42 for visits.', screen), 'Use [phone] for visits.');
   assert.equal(maskDetails('Use tel:800269;ext=123.', screen), 'Use [phone].');
@@ -3040,8 +3204,8 @@ test('time cues on either side of a masked number hold only the same clause', ()
 
 test('layout is folded before screening and the same masked text reaches every batch', async (t) => {
   const run = noticeReview(t);
-  const text = 'North\t 123\n476 South&nbsp;789    654 East\u2009987&NewLine;654.';
-  const masked = 'North [phone] South [phone] East [phone].';
+  const text = 'Sales\t 123\n476 Support&nbsp;789    654 Billing\u2009987&NewLine;654.';
+  const masked = 'Sales [phone] Support [phone] Billing [phone].';
   const { payloads, site } = await run(
     text + ' Campus information. '.repeat(550) + text,
     clearSite,
@@ -3096,7 +3260,7 @@ test('saved digits take precedence over every Flow numeric exception', () => {
     ['Daily ０８００-١٢٣٤', 'Daily [phone]'],
     ['Daily %30%38%30%30%2D1234', 'Daily [phone]'],
     ['28/12/2026', '[phone]'],
-    ['Founded in 2026', 'Founded in [phone]'],
+    ['Founded in 2026', '[redacted] in [phone]'],
     ['31.12.20', '[phone]'],
     ['£12,345', '£[phone]'],
     ['12.345%', '[phone]%'],
@@ -3203,7 +3367,10 @@ test('Flow uses the whole decoded run regardless of surrounding words', () => {
   for (const gap of ['ab', 'عص', '𐐀𐐁'])
     assert.equal(maskDetails('123' + gap + '456', screen), '123' + gap + '456');
   for (const gap of ['. A', '! A', '。 م', '? A'])
-    assert.equal(maskDetails('123' + gap + '456', screen), '[phone]' + gap + '456');
+    assert.equal(
+      maskDetails('123' + gap + '456', screen),
+      '[phone]' + gap.slice(0, -1) + '[redacted]',
+    );
   assert.equal(maskDetails('12345. (800) - 5555.', screen), '[phone].');
   assert.equal(maskDetails('12345. 67890.', screen), '[phone].');
   assert.equal(maskDetails('050 123 4567. 8.30–17.', screen), '[phone].');
@@ -3503,7 +3670,7 @@ test('short telephone numbers disappear from all model calls while routing survi
   const pages = site.flatMap((b) => b.passages.map((p) => p.text)).join(' ');
   assert.match(pages, /For visits, call \[phone\]\./);
   assert.match(pages, /Phone: \[phone\]\. Tel:\[phone\]\. WhatsApp us on \[phone\]\./);
-  assert.match(pages, /Founded in 1999\. Office hours are 8 am to 5 pm\. WhatsApp 24\/7\./);
+  assert.match(pages, /\[redacted\] in 1999\. Office hours are 8 am to 5 pm\. WhatsApp 24\/7\./);
 });
 
 test('every site batch carries the resolved invitation for each of the eight services', async (t) => {
@@ -3690,8 +3857,8 @@ test('full current pages retain context across batches, prioritise the task and 
   page(excluded, '2000-01-01');
   page(excluded, undefined, 'https://other.example/');
   page('Archived menus. '.repeat(400));
-  const quotes = Array.from({ length: 13 }, (_, i) => 'Dental appointment notice N' + i + '.');
-  const exception = 'WhatsApp enquiries will be ignored. Except on Fridays.';
+  const quotes = Array.from({ length: 13 }, (_, i) => 'Dental appointment notice n' + i + '.');
+  const exception = 'WhatsApp enquiries will be ignored. except on Fridays.';
   const id = page(
     [
       ...quotes,
@@ -3740,7 +3907,7 @@ test('full current pages retain context across batches, prioritise the task and 
   ).run(lead.project_id, lead.id, id);
   assert.ok(!build().citations.some((c) => c.text.includes(exception)));
   const passage =
-    'Dental appointments will go unanswered. Reception is relocating. Existing patients may still call.';
+    'Dental appointments will go unanswered. Reception is relocating. Our patients may still call.';
   seedFlowAnswers(
     db,
     lead.project_id,
@@ -3749,6 +3916,7 @@ test('full current pages retain context across batches, prioritise the task and 
     fixture.dna.map((a) =>
       a.key === 'how_sell' ? { ...a, quotes: [...a.quotes, { quote: passage }] } : a,
     ),
+    true,
   );
   assert.ok(build().citations.some((c) => c.text.includes(passage)));
   page('WhatsApp will be ignored. '.repeat(200));
@@ -4178,7 +4346,7 @@ test('Active Auto keeps the ISO date and checks the phone within its own line', 
   assert.match(flat.checkerPages[0].join(' '), /2026-12-27/);
   update.run(original, lead.project_id, lead.id, risk.url);
   // In the original layout the year and its caption are on separate lines.
-  // A hidden compact time stops review. Give the positive control explicit years.
+  // A hidden compact time stops review.
   const separate = flowContext(db, lead, { name: service, description: '' }, 1);
   assert.equal(separate.hiddenTime, true);
   assert.match(separate.checkerPages[0].join(' '), /Physical Workshop \[phone\] In Dubai since/);
@@ -4186,6 +4354,26 @@ test('Active Auto keeps the ISO date and checks the phone within its own line', 
     .replace(/2013\s+In Dubai since/, 'In Dubai since 2013')
     .replace(/©\s+2026/, '© 2026');
   update.run(captioned, lead.project_id, lead.id, risk.url);
+  // Even with explicit years, the contact cards now cover uncited navigation
+  // and parts of the cited headings. Check the full batches locally on hold.
+  const mixed = flowContext(db, lead, { name: service, description: '' }, 1);
+  assert.equal(mixed.missingRestriction, true);
+  const held = buildFlowScript(activeAutoAnswer('', insurerInstruction), mixed, (s) => s);
+  assert.equal(held.review?.draftOnly, true);
+  const local = siteBatches(held, mixed.checkerPages)
+    .batches.flat()
+    .map((p) => p.text);
+  assert.ok(local.join(' ').length > 13000);
+  for (const sentence of mixed.checkerPages[0]) assert.ok(local.some((s) => s.includes(sentence)));
+  // Positive control uses the eight verified excerpts, without the unrelated
+  // navigation, and enough separate workshop copy to exercise two batches.
+  const background = 'The workshop is in Dubai.\n'.repeat(510);
+  update.run(
+    [risk.quote, background, '2026-12-27', ...quotes.slice(1)].join('\n'),
+    lead.project_id,
+    lead.id,
+    risk.url,
+  );
   const input = flowContext(db, lead, { name: service, description: '' }, 1);
   assert.equal(input.hiddenTime, false);
   assert.deepEqual(input.restrictions, ['Sunday: Closed']);

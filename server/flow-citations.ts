@@ -90,7 +90,7 @@ export function screenDetails(
   const numbers = maskPhoneNeighbours(masked, (number) => {
     if (onHiddenLimit && couldHideTime(number)) onHiddenLimit('time');
   });
-  const { value, cards } = screenCards(numbers, labels, redact);
+  const { value, cards, staffNames } = screenCards(numbers, labels, redact);
   const final = value
     .replace(/\[email\](?=\[(?:redacted|masked-number)\])/gi, '')
     .replace(/\[(?:email|mailto)\]/gi, '[redacted]')
@@ -98,6 +98,7 @@ export function screenDetails(
   if (onHiddenLimit && final !== masked && maskedTimeClause(final)) onHiddenLimit('time');
   return {
     cards,
+    staffNames,
     text: final
       .replace(/[\n\t]/g, ' ')
       .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
@@ -112,8 +113,7 @@ const staffCue = /\b(?:(?:dr|mr|mrs|ms|prof)\.|ask for|therapist|(?:head|directo
 const cardCue =
   /\[(?:phone|email|mailto|tel)\]|(?<![\p{L}\p{M}])(?:direct|e[‐‑-]?mails?|mailto|ext(?:n|ensions?)?|contact(?:s|ez)?|enquir(?:y|ies)|inquir(?:y|ies)|courriel|messagerie|portable|renseignements|télécopie|t[eé]l[eé]fono|m[oó]vil|correo|contacto|consultas|extensi[oó]n|kontakt|mobil|durchwahl|anfragen|contatto|cellulare|interno|contato|celular|ramal|البريد|بريد|الهاتف|الجوال|مباشر|فاكس|تحويلة|للتواصل|اتصل|للاستفسارات|ईमेल|फ़ोन|फोन|मोबाइल|संपर्क|फैक्स|एक्सटेंशन)(?![\p{L}\p{M}])|電話|电话|連絡|联系|邮箱|メール|内線/iu;
 
-// Split out labels before looking for names. A flattened excerpt may have
-// "Jane Mercer Sales Manager Phone" with no punctuation between the fields.
+// Directory and product exceptions apply only to isolated staff references outside a card.
 const directoryLabel =
   /Parts Sales|Customer Service|Front Desk|Guest Services?|Duty Manager|Lumberyard Manager|Tech(?:nical)? Support|After Hours|Call Cent(?:re|er)|Maxi Taxi|Police Secours(?: Pour)?|SAMU Aide|Pompiers En|(?:Phone|(?:Trade )?Licence|CR) No|WhatsApp TRN|Send HELP|(?:\p{L}+ )?Customer Care Number|Complain Number|(?:Balance|Plan Validity|Offers) Check Code|Check \p{L}+ Unlimited Packs|IVR \p{L}+|\p{L}+ UK/u;
 const roles =
@@ -122,31 +122,94 @@ const headings =
   /Who To Call|Useful Numbers|Contact Us|About Us|Get In Touch|About|FAQ|Reviews|Frequently Asked Questions|Privacy Policy|Early Years|Just Listed|Book Now|Appointment|View All|(?:Opening|Business|Office|Working) Hours|(?:At|For|In|Please|Our|Us|Who|Why|What|How|I|Before|You|Every|All|Without|Start|Send|Book|Call|Ring|Dial|Name|Price(?= [A-Z]{3} \d)|Booking|Location|Sector|Headquarters|AM|PM|Phone|Mobile|Direct|Fax|Tel|E-?mail|WhatsApp|Contact|Extn?|Extension|Enquiries|Inquiries)/;
 const businessLabel =
   /Process Outsourcing|Solar Energy|Facts|Company|Group|Safety|School|Portal|Workshops|Programme|Online|Zone|Management|Industry|Repairs?|Coating|Construction|Design|Insurance|Claims?|Intake|Warranty|Brands|Policy|Terms|Fleet|Breakdown|Body Work|Industrial|St(?=,)|Chasing/;
-const placesAndProducts =
-  /Al Quoz|San Diego|San Jose|Las Vegas|New York(?: City)?|Los Angeles|San Francisco|Abu Dhabi|Dubai Marina|United Arab Emirates|United Kingdom|Saudi Arabia|New Delhi|Hong Kong|South Africa|Land Cruiser|Range Rover|(?:BMW|Audi|Mercedes-Benz|Ford|Toyota|Samsung|Apple|Google|Microsoft) [\p{L}\d-]+(?: Pro| Plus| Max)?/u;
+const familiarPlaces =
+  /Al Quoz|San Diego|San Jose|Las Vegas|New York(?: City)?|Los Angeles|San Francisco|Abu Dhabi|Dubai Marina|United Arab Emirates|United Kingdom|Saudi Arabia|New Delhi|Hong Kong|South Africa/;
+const products =
+  /Land Cruiser|Range Rover|(?:BMW|Audi|Mercedes-Benz|Ford|Toyota|Samsung|Apple|Google|Microsoft) [\p{L}\d-]+(?: Pro| Plus| Max)?/u;
 // Only initials can carry a period. Never consume a deadline boundary.
 const staffName =
   /(?<![\p{L}\p{M}\d])\p{Lu}(?:\.|[\p{L}\p{M}'’-]*),?(?: +(?:de |da |del |van |von |al )?\p{Lu}(?:\.|[\p{L}\p{M}'’-]+)(?![\p{L}\p{M}\d]))+/gu;
 
+// Only exact labels can interrupt a run inside a card. In particular, never
+// accept an arbitrary word next to a brand, role, country or directory label.
+const departments =
+  /Front|Guest|Duty|Lumberyard|Tech|Centre|Center|Help|Main|Reservations?|Housekeeping|Concierge|Room|Security|Spa|Restaurant|Switchboard|Pool|Flowers|Bakery|Hospital|Assistance|Admissions|Dental|Clinic|Repairs?|Insurance|Claims?|Intake|Management|Compliance|Contract|Staffing|Lettings|Construction|Engineering|Administration|Admin|Dispatch|Shipping|Orders|Payments|Accounting|Scheduling|Technician|Operator|Receptionist|Head|Dept|Development|مدير|مديرة|المبيعات|مبيعات|خدمة|العملاء|الدعم|الفني|الاستقبال/;
+const calendar =
+  /Mon(?:days?)?|Tue(?:s|sdays?)?|Wed(?:nesdays?)?|Thu(?:r|rs|rsdays?)?|Fri(?:days?)?|Sat(?:urdays?)?|Sun(?:days?)?|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|[ap]\.m\.?/;
+const cardPlaces =
+  /United States|Dubai|Sharjah|Riyadh|Jeddah|London|Paris|Berlin|Mumbai|Delhi|Singapore|Sydney|India|Australia|Canada|France|Germany|UK|USA|UAE/;
+const directory =
+  /Who To Call|Useful Numbers|Directory|Here to help|Get In Touch|Contact Us|Reach Us|About Us|Find Us|Write|Chat|Visit|Reach|Ask|Text|SMS(?:es)?|WhatsApping|Hotlines|Helplines|Contacting|Callback|Assistance|Complain|Numbers?|Booking|Appointments?|Requests?|Submit|Apply|Use|Locations?|Address|Directions|Timings|Opening|Working|Hours|Daily|Open|Closed|Days|After|From|By|To|On|With|Or|And|We|Your|The|This|No|Only|Via|T|Toll-free|IVR|Police|Ambulance|Urgences|Urgency|Emergency|SAMU|Pompiers|Secours|Numéros d’urgence|Pour|En cas d’urgence|Contactez-nous|إسعاف|सहायता|救急/;
+const contactHeadings =
+  /Tour|Campus|School|Portal|Online|Form|Submission|Group|Customers|Call Back|Drop us a line|Get a quote|Complete the form|More information|Cab|Taxi|Maxi Taxi|Code|Check Code|Balance Check Code|Offers Check Code|Plan Validity Check Code|Check|Unlimited Packs|Renew|Toll Free|Aide|En cas de feu|(?:Appelez|Composez) le|Faites votre choix|Suivez les instructions de l’appel|नंबर से|पर कॉल करें/;
+const formLabels =
+  /M(?=:)|Date|Cost|Trade Licence|Licence|VAT|TRN|Reg|CR|Buy a property|Rent a property|Car make|Insurer name|Physical Workshop/;
+const particle =
+  /^(?:van|der|den|ter|ten|te|de|del|della|delle|dei|dos|das|des|da|di|do|du|la|le|lo|las|los|bin|bint|ibn|ben|abu|al|el|ul|von|zu|zum|zur|af|ap|y|d|l)(?:$|['’\p{Pd}])/iu;
+const cardWord = /(?<!\d)\d*\p{L}[\p{L}\p{M}\d]*(?:['’\p{Pd}][\p{L}\p{M}\d]+)*/u;
+const capitalOrNonLatin = /[\p{Lu}\p{Lt}]|(?=\p{L})\P{Script=Latin}/u;
+
+// Index the same components in a hidden run and in a detached excerpt.
+// A surname alone must match, but "al" must not match inside "Sales".
+export function cardWords(value: string) {
+  return (
+    value
+      .normalize('NFKC')
+      .toLowerCase()
+      .match(/[\p{L}\p{M}\d]+/gu) ?? []
+  );
+}
+
+function cardTokens(known: string[]) {
+  const keep = [
+    ...known,
+    '\\d{1,2}[ap]m',
+    familiarPlaces.source,
+    cardPlaces.source,
+    calendar.source,
+    contactHeadings.source,
+    formLabels.source,
+    directory.source,
+    departments.source,
+    roles.source,
+    headings.source,
+    cardCue.source,
+    'ph|t[eé]l(?:[eé]ph?one|efon)?|phones?|mob|cell(?:phone)?|calling|hotline|helpline|landline|dial(?:ling|ing)|appel(?:ez|s)?|composez|poste|هاتف|جوال|واتساب|कॉल',
+  ];
+  return new RegExp(
+    '(?<![\\p{L}\\p{M}\\d])(?:' +
+      keep.join('|') +
+      ')(?![\\p{L}\\p{M}\\d])|(' +
+      cardWord.source +
+      ')',
+    'giu',
+  );
+}
+
 function screenCards(value: string, labels: string[], redact: (name: string) => string) {
   const blocks = [...value.matchAll(/[^\n\t]+/g)];
   const cards = new Map<number, string[]>();
+  const staffNames: string[] = [];
   // The union of six-block windows reaches five neighbours in each
   // direction. Only an actual cue can start another window.
   for (const [index, [block]] of blocks.entries()) {
-    const reach = phoneCue.test(block) || cardCue.test(block) ? cardSize - 1 : 0;
-    if (!reach && !staffCue.test(block)) continue;
+    if (!phoneCue.test(block) && !cardCue.test(block)) continue;
+    const reach = cardSize - 1;
     const last = Math.min(blocks.length - 1, index + reach);
     for (let j = Math.max(0, index - reach); j <= last; j++) if (!cards.has(j)) cards.set(j, []);
   }
-  if (!cards.size) return { value, cards };
-  const known = labels.filter(Boolean).map((label) => label.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'));
+  if (!cards.size && !staffCue.test(value)) return { value, cards, staffNames };
+  const escape = (label: string) => label.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');
+  const known = labels.filter(Boolean).map(escape);
+  const company = labels[0]?.match(new RegExp(cardWord, 'gu')) ?? [];
+  const tokens = cardTokens([...known, ...company.map(escape)]);
   const phrases = [
     ...known,
     directoryLabel.source,
     headings.source,
     businessLabel.source,
-    placesAndProducts.source,
+    familiarPlaces.source,
+    products.source,
     roles.source,
   ];
   const keep = new RegExp(
@@ -155,25 +218,36 @@ function screenCards(value: string, labels: string[], redact: (name: string) => 
   );
   let output = '';
   let cursor = 0;
+  let run: { start: number; end: number; hidden: string[] } | undefined;
+  const flush = () => {
+    if (!run) return;
+    const original = value.slice(run.start, run.end);
+    run.hidden.push(original);
+    output += value.slice(cursor, run.start) + redact(original);
+    cursor = run.end;
+    run = undefined;
+  };
   for (const [index, { 0: block, index: start }] of blocks.entries()) {
-    const names = cards.get(index);
-    if (!names || start < cursor) continue;
-    output += value.slice(cursor, start);
-    // A folded heading may contain one word on each of two lines.
-    const next = blocks[index + 1]?.[0];
-    if (
-      cards.has(index + 1) &&
-      /^\p{Lu}[\p{L}\p{M}'’-]+$/u.test(block) &&
-      /^\p{Lu}[\p{L}\p{M}'’-]+$/u.test(next)
-    ) {
-      const pair = block + ' ' + next;
-      if (!pair.match(keep)) {
-        names.push(pair);
-        output += redact(pair);
-        cursor = blocks[index + 1].index + next.length;
-        continue;
+    const hidden = cards.get(index);
+    if (hidden) {
+      for (const match of block.matchAll(tokens)) {
+        const word = match[1];
+        if (!word || (!particle.test(word) && !capitalOrNonLatin.test(word))) continue;
+        const offset = start + match.index;
+        const end = offset + word.length;
+        // Keep folded lines, inverted names and dotted initials in one run.
+        if (run && /^,?\s+$/u.test(value.slice(run.end, offset))) run.end = end;
+        else {
+          flush();
+          run = { start: offset, end, hidden };
+        }
+        if (/^\p{Lu}$/u.test(word) && value[end] === '.') run.end++;
       }
+      continue;
     }
+    flush();
+    if (!staffCue.test(block)) continue;
+    output += value.slice(cursor, start);
     output += block
       .split(keep)
       .map((part, i) =>
@@ -183,14 +257,15 @@ function screenCards(value: string, labels: string[], redact: (name: string) => 
               const before = part.slice(Math.max(0, offset - 24), offset);
               if (/^\p{Lu}{2,} \p{Lu}{2,}$/u.test(name) && /\bpartnership with $/i.test(before))
                 return name;
-              names.push(name);
+              staffNames.push(name);
               return redact(name);
             }),
       )
       .join('');
     cursor = start + block.length;
   }
-  return { value: output + value.slice(cursor), cards };
+  flush();
+  return { value: output + value.slice(cursor), cards, staffNames };
 }
 
 // Keep the exact layout already screened. A verified multi-sentence quote
