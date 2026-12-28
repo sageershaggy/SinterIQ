@@ -88,6 +88,18 @@ export function installDataAuditSchema(db: DB) {
     db.exec('ALTER TABLE audit_queue ADD COLUMN prior_check_id INTEGER');
   if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='repair_key'").get())
     db.exec('ALTER TABLE audit_queue ADD COLUMN repair_key TEXT');
+  // Readable during a reader outage. Keep no page content until both readers can run.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='needs_reader'").get())
+    db.exec('ALTER TABLE audit_queue ADD COLUMN needs_reader INTEGER DEFAULT 0');
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS audit_website_next ON audit_queue(project_id,priority,lead_id)
+      WHERE state='queued' AND needs_reader IS NOT 1;
+    CREATE TRIGGER IF NOT EXISTS audit_website_changed AFTER UPDATE OF website ON leads
+      WHEN OLD.website IS NOT NEW.website BEGIN
+        UPDATE audit_queue SET needs_reader=0
+          WHERE project_id=NEW.project_id AND lead_id=NEW.id AND needs_reader=1;
+      END;
+  `);
   // Rollback snapshots from older versions restore missing fields as NULL.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='retry_at'").get())
     db.exec('ALTER TABLE audit_queue ADD COLUMN retry_at INTEGER');

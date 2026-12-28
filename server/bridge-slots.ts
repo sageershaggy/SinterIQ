@@ -17,23 +17,35 @@ export const weeklySeen = new Map<string, UsageWindow | null>();
 // Only workers explicitly advertising audit support can take an audit.
 export const auditHealth = new Map<string, {
   usage: ReturnType<typeof usageOf>; quota: unknown; active: number; slots: number;
-  version: unknown; modelError?: { reason: string; retryAt: number };
+  grouped: boolean; version: unknown;
+  modelErrors: Map<string, { reason: string; retryAt: number }>;
 }>();
-export function blockAuditModel(origin: string, reason: string) {
-  const health = auditHealth.get(origin);
-  if (health) health.modelError = { reason, retryAt: Date.now() + 45 * 60_000 };
+export function blockAuditModel(origin: string, family: string, reason: string) {
+  auditHealth.get(origin)?.modelErrors.set(family, { reason, retryAt: Date.now() + 45 * 60_000 });
+}
+
+// A refusal may reveal exhaustion before the next health poll. Never put this
+// reading into the default (Gemini) cache, including on older bridges.
+export function noteClaudeQuota(route: BridgeRoute, quota: unknown) {
+  const health = auditHealth.get(route.origin);
+  if (!health?.grouped) return;
+  const usage = usageOf(agyUsage(quota));
+  if (!usage.weekly || usage.weekly.observedAt < (health.usage.weekly?.observedAt ?? '')) return;
+  health.usage = usage;
+  weeklySeen.set((route.worker || route.engine) + ':claude', usage.weekly);
 }
 
 function seeReaders(origin: string, body: Record<string, unknown>) {
   if (body.auditReaders === true && body.auth === 'signed_in' && !body.limited && body.healthy !== false) {
     const old = auditHealth.get(origin);
+    const byOp = body.usageByOp as Record<string, unknown> | undefined;
+    const grouped = !!byOp;
     const slots = Number(body.slots) || 0;
-    // Active counts and quota timestamps change constantly, even on the same broken worker.
     auditHealth.set(origin, {
-      usage: usageOf(body.quota ? agyUsage(body.quota) : body.usage),
-      quota: body.quota, active: Number(body.active) || 0, slots, version: body.version,
-      modelError: old?.slots === slots && old.version === body.version &&
-        old.modelError && old.modelError.retryAt > Date.now() ? old.modelError : undefined,
+      version: body.version,
+      modelErrors: old?.slots === slots && old.version === body.version ? old.modelErrors : new Map(),
+      grouped, usage: usageOf(grouped ? byOp.audit_sonnet : body.quota ? agyUsage(body.quota) : body.usage),
+      quota: body.quota, active: Number(body.active) || 0, slots,
     });
   } else auditHealth.delete(origin);
 }
@@ -82,7 +94,11 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
     // An added worker starts signed out, so it has to say that it is signed in.
     ready = body.healthy !== false &&
       (route.worker ? body.auth === 'signed_in' : body.auth !== 'signed_out');
-    see(route.worker || route.engine, route.engine === 'agy' ? agyUsage(body.quota) : body.usage);
+    const key = route.worker || route.engine;
+    const byOp = body.usageByOp as Record<string, unknown> | undefined;
+    see(key, route.engine === 'agy' ? byOp?.dna ?? agyUsage(body.quota) : body.usage);
+    const readers = auditHealth.get(route.origin);
+    if (route.engine === 'agy' && readers?.grouped) see(key + ':claude', readers.usage);
     const slots = Number.isInteger(body.slots) ? Number(body.slots) : 1;
     const count = Math.min(Math.max(slots, 1), maxBridgeSlots(route.worker || route.engine));
     known.set(route.origin, count);

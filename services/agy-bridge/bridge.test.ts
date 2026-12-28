@@ -8,7 +8,7 @@ import { AgyTimeout, agyArgs, agyMessage, parseAgyOutput, runTimeout } from './a
 import { cleanAgyHome } from './cleanup.ts';
 import { buildInput, schemaGuard, TooLarge, validateInput } from './input.ts';
 import { freeMemory, Queue } from './queue.ts';
-import { jobsNear, parseUsage } from './quota.ts';
+import { jobsNear, parseGroups, parseUsage } from './quota.ts';
 import { createBridge } from './server.ts';
 
 const prod = 'ab'.repeat(32);
@@ -38,12 +38,15 @@ const input = {
 };
 const job = { op, system: 'rules', input };
 const reset = '2030-01-01T00:00:00Z';
-function usage(weekly = 0.8, fiveHour = 0.7) {
+function usage(weekly = 0.8, fiveHour = 0.7, claude = 0.8) {
   return {
     command: {
       data: {
         groups: [
-          { buckets: [{ id: 'gemini-weekly', remaining_fraction: weekly, reset_time: reset }] },
+          { name: 'Claude and GPT models', buckets: [
+            { id: 'claude-gpt-weekly', remaining_fraction: claude, reset_time: reset },
+          ] },
+          { name: 'Gemini Models', buckets: [{ id: 'gemini-weekly', remaining_fraction: weekly, reset_time: reset }] },
           { buckets: [{ id: 'gemini-5h', remaining_fraction: fiveHour, reset_time: reset }] },
         ],
       },
@@ -90,7 +93,7 @@ async function setup(
       maxInputBytes: opts.maxInputBytes,
       initial: {
         auth: 'signed_in',
-        quota: parseUsage(usage(opts.weekly, opts.fiveHour), Date.now() - (opts.age ?? 0)),
+        ...parseGroups(usage(opts.weekly, opts.fiveHour), Date.now() - (opts.age ?? 0)),
       },
       restart: () => void restarts++,
       cleanHome: () => fake.clean(),
@@ -249,6 +252,70 @@ test('locked arguments, fixed prompt and all ten model choices', () => {
       assert(!agyArgs(name).includes('--dangerously-skip-permissions'));
     }
   }
+});
+
+test('the 28 Dec limit blocks only Claude models before a lease or an engine call', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-28T12:00:00Z') });
+  const b = await setup(t, { age: 61000 });
+  // Reconstructed from the reported Claude limit and date. The Gemini values are fixtures.
+  const resetsAt = '2027-01-03T00:00:00Z';
+  b.fake.usage = JSON.stringify({ command: { data: { groups: [
+    { name: 'Gemini Models', buckets: [
+      { id: 'gemini-weekly', remaining_fraction: 0.75, reset_time: reset },
+      { id: 'gemini-5h', remaining_fraction: 0.5, reset_time: reset },
+    ] },
+    { name: 'Claude and GPT models', buckets: [
+      { id: 'claude-gpt-weekly', remaining_fraction: 0, reset_time: resetsAt },
+    ] },
+  ] } } });
+  for (const op of ['audit_sonnet', 'audit_opus', 'video_kit']) {
+    const { body } = await b.lease({ op }).expect(429);
+    assert.equal(body.error, 'quota_exhausted');
+    assert.deepEqual(body.quota.weekly, { remaining: 0, resetsAt });
+  }
+  const { usageByOp, quota } = (await b.health()).body;
+  assert.deepEqual(usageByOp.audit_sonnet.weekly, { used: 100, resetsAt, observedAt: quota.observedAt });
+  assert.deepEqual(usageByOp.audit_opus, usageByOp.video_kit);
+  assert.equal(usageByOp.dna.weekly.used, 25);
+  assert.deepEqual(usageByOp.video, usageByOp.dna);
+  assert.equal(b.calls.filter(([arg]) => arg === '-p').length, 0);
+  const dna = { op: 'dna' };
+  await b.run((await b.lease(dna).expect(200)).body.lease, dna).expect(200);
+});
+
+test('the Claude group stands alone and respects its own short window when reported', () => {
+  const group = { display_name: 'Claude and GPT models', buckets: [
+    { id: 'partner-weekly', remaining_fraction: 0, reset_time: reset },
+    { id: 'partner-5h', remaining_fraction: 0.6, reset_time: reset },
+  ] };
+  const windows = parseGroups({ command: { data: { groups: [group] } } });
+  assert.equal(windows.quota, null);
+  assert.equal(windows.claude?.weekly.remaining, 0);
+  assert.equal(windows.claude?.fiveHour?.remaining, 0.6);
+});
+
+test('Claude runs recheck their own window after leasing even when Gemini has room', async (t) => {
+  const job = { op: 'audit_sonnet' };
+  const other = await setup(t, { age: 55_000 });
+  const ticket = (await other.lease(job).expect(200)).body;
+  other.fake.usage = JSON.stringify(usage(1, 1, 0));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 10_000 });
+  assert.equal((await other.run(ticket.lease, job).expect(429)).body.error, 'quota_exhausted');
+  assert.ok(!other.calls.some(([arg]) => arg === '-p'));
+});
+
+test('missing Claude usage never borrows Gemini and an empty Gemini week leaves Claude available', async (t) => {
+  const b = await setup(t, { age: 61_000 });
+  const report = usage(0, 1, 0.75);
+  report.command.data.groups[0].buckets[0].id = 'partner-weekly';
+  b.fake.usage = JSON.stringify(report);
+  const job = { op: 'audit_opus' };
+  const { lease } = (await b.lease(job).expect(200)).body;
+  assert.equal((await b.run(lease, job).expect(200)).body.quota.weekly.remaining, 0.75);
+  const missing = await setup(t, { age: 61_000 });
+  report.command.data.groups.shift();
+  missing.fake.usage = JSON.stringify(report);
+  assert.equal((await missing.lease(job).expect(503)).body.error, 'quota_unknown');
 });
 
 test('a video kit leases and runs on agy Claude with the writing timeout', async (t) => {
@@ -548,6 +615,10 @@ test('stale or near reserve refreshes, missing bucket is quota_unknown', async (
   missing.command.data.groups.pop();
   b.fake.usage = JSON.stringify(missing);
   assert.equal((await b.lease().expect(503)).body.error, 'quota_unknown');
+  const { quota, usageByOp } = (await b.health()).body;
+  assert.equal(quota, null);
+  assert.equal(usageByOp.dna.weekly.resetsAt, reset);
+  assert.equal(usageByOp.dna.fiveHour, null);
   b.fake.usage = JSON.stringify(usage());
   await b.lease().expect(200);
 });

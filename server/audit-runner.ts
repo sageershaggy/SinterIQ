@@ -27,7 +27,6 @@ import {
   auditConfig,
   AuditWait,
   freeReaders,
-  LostReply,
   readerConfig,
   refreshReaders,
 } from './audit-workers';
@@ -279,6 +278,10 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
   const next =
     db.prepare(`SELECT project_id,lead_id,attempts,priority,repair_key,retry_until FROM audit_queue INDEXED BY audit_project_next
     WHERE project_id=? AND state='queued' AND (retry_at IS NULL OR retry_at<=?) ORDER BY priority,lead_id LIMIT 1`);
+  const nextWebsite =
+    db.prepare(`SELECT project_id,lead_id,attempts,priority,repair_key,retry_until FROM audit_queue INDEXED BY audit_website_next
+    WHERE project_id=? AND state='queued' AND needs_reader IS NOT 1 AND (retry_at IS NULL OR retry_at<=?)
+    ORDER BY priority,lead_id LIMIT 1`);
   const working = db
     .prepare("SELECT count(*) FROM audit_queue WHERE project_id=? AND state='working'")
     .pluck();
@@ -307,7 +310,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     return first;
   });
   const change =
-    db.prepare(`UPDATE audit_queue SET state=?,attempts=?,last_error=?,updated_at=?,done_day=?,retry_at=?,retry_until=?
+    db.prepare(`UPDATE audit_queue SET state=?,needs_reader=0,attempts=?,last_error=?,updated_at=?,done_day=?,retry_at=?,retry_until=?
     WHERE project_id=? AND lead_id=?`);
   function update(
     row: Entry,
@@ -324,7 +327,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       Date.now(),
       done ? workerDay(db) : null,
       retryAt,
-      state === 'queued' || state === 'working' ? row.retry_until : null,
+      state === 'queued' ? row.retry_until : null,
       row.project_id,
       row.lead_id,
     );
@@ -335,8 +338,21 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     if (!live(lease)) return;
     const c = control(db);
     if (Number(working.get(c.project_id)) >= c.at_once) return;
-    const row = next.get(c.project_id, Date.now()) as Entry | undefined;
+    let row = next.get(c.project_id, Date.now()) as Entry | undefined;
     if (!row) return;
+    let reader: string | undefined;
+    let readerWait = '';
+    if (row.attempts < 3 && !expired(row)) {
+      const { choices, reasons } = freeReaders(db, c.project_id, workers, planned);
+      reader = choices[0]?.worker;
+      if (!reader) {
+        readerWait = [...reasons].join(' · ') || 'No free audit worker';
+        waiting(readerWait);
+        // Skip sites already found readable, even if they head the repair queue.
+        row = nextWebsite.get(c.project_id, Date.now()) as Entry | undefined;
+        if (!row) return;
+      }
+    }
     const { project_id: p, lead_id: id } = row;
     const lead = activeCompany(db, p, id);
     if (
@@ -361,24 +377,14 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       waiting('');
       return;
     }
-    let reader: string | undefined;
-    if (row.attempts < 3 && lead.website.trim()) {
-      const reasons = new Set<string>();
-      reader = freeReaders(db, p, workers, planned, reasons)[0];
-      if (!reader) {
-        waiting([...reasons].join(' · ') || 'No free audit worker');
-        return;
-      }
-    }
-    waiting('');
+    if (!readerWait) waiting('');
+    if (!lead.website.trim()) reader = undefined;
     const version = companyVersion(db, lead);
-    db.prepare('UPDATE audit_queue SET prior_check_id=? WHERE project_id=? AND lead_id=?').run(
-      lead.check_id,
-      p,
-      id,
-    );
-    update(row, 'working', Math.min(3, row.attempts + 1));
-    return { lead, row, version, lease, reader, started: Date.now() };
+    db.prepare(
+      `UPDATE audit_queue SET state='working',prior_check_id=?,attempts=?,updated_at=?
+      WHERE project_id=? AND lead_id=?`,
+    ).run(lead.check_id, Math.min(3, row.attempts + 1), Date.now(), p, id);
+    return { lead, row, version, lease, reader, readerWait, started: Date.now() };
   });
 
   async function work({
@@ -386,6 +392,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     row,
     version,
     lease,
+    readerWait,
     started,
   }: NonNullable<ReturnType<typeof claim>>) {
     const { project_id: p, id } = lead;
@@ -412,6 +419,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
         const { data, reason, move } = await collect(lease, lead);
         if (!data) outcome = { reason, move };
         else {
+          if (readerWait) throw new AuditWait(readerWait);
           step = 'The readers could not verify all evidence. Review the website and DNA.';
           const pair = await askReaders(db, secrets, p, data.input, active, unchanged, waiting);
           if (!active() || !unchanged()) throw new AuditWait();
@@ -424,7 +432,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       }
     } catch (e) {
       wait = e instanceof AuditWait;
-      terminal = e instanceof LostReply;
+      terminal = false;
       if (e instanceof AuditWebsiteFailure) {
         error = e.message;
         retryLater = e.retry;
@@ -433,12 +441,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       else if (e instanceof InvalidReading) {
         terminal = true;
         error = step;
-      } else if (terminal) error = 'Reader reply lost. Check manually before retrying.';
-      else if (e instanceof AiUnavailable)
-        error =
-          e.code === 'timeout'
-            ? 'The reader timed out. Review the company manually.'
-            : 'The worker could not return a valid reading. Review the company manually.';
+      } else if (e instanceof AiUnavailable) error = 'The website is too large for the reader.';
       else error = step;
     }
     if (!active()) return;
@@ -450,9 +453,16 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
           const current = activeCompany(db, p, id);
           if (!current) return update(row, 'skipped', attempts);
           if (current.check_id !== lead.check_id) return update(row, 'skipped', attempts);
-          if (wait || companyVersion(db, current) !== version || repairChanged()) {
-            update(row, 'queued', row.attempts);
-            if (wait) waiting(error || 'Worker availability changed');
+          if (companyVersion(db, current) !== version || repairChanged())
+            return update(row, 'queued', row.attempts);
+          if (wait) {
+            // Website retries end on a readable crawl. A long worker outage must
+            // never turn a past website timeout into a 24-hour failure.
+            db.prepare(
+              `UPDATE audit_queue SET state='queued',attempts=?,needs_reader=1,
+              retry_at=NULL,retry_until=NULL WHERE project_id=? AND lead_id=?`,
+            ).run(row.attempts, p, id);
+            waiting(error || 'Worker availability changed');
             return;
           }
           if (!outcome) {
@@ -499,12 +509,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       const first = acquire.immediate();
       if (!first) return jobs;
       const lease = owner;
-      const workers =
-        !expired(first) &&
-        first.attempts < 3 &&
-        activeCompany(db, first.project_id, first.lead_id)?.website.trim()
-          ? await refreshReaders(db)
-          : [];
+      const workers = await refreshReaders(db);
       if (!live(lease)) return jobs;
       const plan = planned;
       const count = control(db).at_once - Number(working.get(first.project_id));

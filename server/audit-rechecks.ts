@@ -42,7 +42,7 @@ export function auditRechecks(db: DB) {
   const enqueue =
     db.prepare(`INSERT INTO audit_queue(project_id,lead_id,priority,updated_at,repair_key)
     VALUES(?,?,?,?,?) ON CONFLICT(project_id,lead_id) DO UPDATE SET
-      priority=excluded.priority,repair_key=excluded.repair_key,state='queued',attempts=0,
+      priority=excluded.priority,repair_key=excluded.repair_key,state='queued',attempts=0,needs_reader=0,
       last_error='',done_day=NULL,prior_check_id=NULL,retry_at=NULL,retry_until=NULL,updated_at=excluded.updated_at
     WHERE audit_queue.repair_key IS NOT excluded.repair_key AND audit_queue.state<>'working'`);
   const working = db.prepare(

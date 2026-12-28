@@ -13,7 +13,7 @@ import { schemaGuard } from '../services/agy-bridge/input';
 import { modelFor, ModelAccessError, parseAgyOutput } from '../services/agy-bridge/agy';
 import { activeCompany, collectAudit, undoAudit, type Transport } from '../server/audit-company';
 import { HttpError } from '../server/validation';
-import { WebsiteHttpError } from '../server/network';
+import { ShortWebsiteError, WebsiteHttpError } from '../server/network';
 import {
   auditPrompt,
   combineReaders,
@@ -30,7 +30,14 @@ import { checkByPerson, recordCompanyCheck } from '../server/record-company-chec
 import { upsertDnaSource } from '../server/dna-sources';
 import { hash, now, type DB } from '../server/database';
 import { saveProjectAi } from '../server/project-ai';
-import { poolOf, restAfter, worked } from '../server/worker-pool';
+import {
+  poolOf,
+  readerBlocked,
+  readerFailed,
+  readerSucceeded,
+  restAfter,
+  worked,
+} from '../server/worker-pool';
 import { pauseAll, setWorkerControl, workerName } from '../server/worker-controls';
 import { readerWait, refreshReaders } from '../server/audit-workers';
 import { heldBack, noteWeekly, forgetWeekly, weeklyBlocked } from '../server/weekly-keep';
@@ -473,6 +480,8 @@ async function setup(t: TestContext, transport: Transport = {}) {
     refuse: false,
     five: 1,
     week: 1,
+    claudeWeek: undefined as number | undefined,
+    renews: new Date(Date.now() + 5 * 86400000).toISOString(),
     claude: false,
     edit: false,
     touch: false,
@@ -497,6 +506,18 @@ async function setup(t: TestContext, transport: Transport = {}) {
         auditReaders: state.capable,
         slots: state.slots,
         active: state.occupied,
+        usageByOp:
+          state.claudeWeek === undefined
+            ? undefined
+            : {
+                audit_sonnet: {
+                  weekly: {
+                    used: 100 - state.claudeWeek * 100,
+                    resetsAt: state.renews,
+                    observedAt: now(),
+                  },
+                },
+              },
         quota: { observedAt: now(), weekly: bucket(state.week), fiveHour: bucket(state.five) },
       });
     let body = '';
@@ -504,9 +525,17 @@ async function setup(t: TestContext, transport: Transport = {}) {
     const job = JSON.parse(body);
     if (req.url === '/imt/lease') {
       state.leases.push(job);
-      return state.refuse
-        ? send({ error: 'quota_exhausted' }, 429)
-        : send({ lease: 'e'.repeat(64) });
+      if (state.refuse) {
+        const quota =
+          state.claudeWeek === undefined
+            ? undefined
+            : {
+                observedAt: now(),
+                weekly: { remaining: 0, resetsAt: state.renews },
+              };
+        return send({ error: 'quota_exhausted', quota }, 429);
+      }
+      return send({ lease: 'e'.repeat(64) });
     }
     state.ops.push(job.op);
     if (state.edit) db.exec('UPDATE leads SET revision=revision+1 WHERE project_id=1');
@@ -582,6 +611,7 @@ async function setup(t: TestContext, transport: Transport = {}) {
     fetchWebsite: async (url) => {
       state.reads++;
       if (state.failure === 'website') throw Error('timeout');
+      if (state.failure === 'blocked') throw new WebsiteHttpError(403);
       return {
         url: state.move ? 'https://alternative-tools.de/' : url,
         content,
@@ -914,12 +944,12 @@ test('a failed re-check stays exhausted across restart until another DNA run', a
   const id = await add();
   recordCompanyCheck(db, { project_id: 1, lead_id: id, method: 'reader', result: 'unclear' });
   newDna(db, id);
-  state.invalid = true;
+  state.failure = 'blocked';
   await begin();
   for (let i = 0; i < 4; i++) await runner.runNext();
   assert.equal(auditProgress(db).failed, 1);
   configureAudit(db, { ...start, running: false });
-  state.invalid = false;
+  state.failure = '';
   configureAudit(db, start);
   await runner.runNext();
   assert.equal(state.reads, 1);
@@ -1006,6 +1036,184 @@ test('real bulk leases, blind prompts, append DNA, gate, undo and unchanged stag
     );
 });
 
+for (const failure of ['worker', 'agy_failed', 'malformed', 'timeout', 'lost', 'limit']) {
+  test(failure + ' requeues the company, cools only that model and recovers', async (t) => {
+    const { db, state, runner, add, begin } = await setup(t);
+    const id = await add();
+    manualCheck(db, id);
+    db.prepare('UPDATE company_checks SET voided_at=? WHERE project_id=1 AND lead_id=?').run(
+      now(),
+      id,
+    );
+    const lead = activeCompany(db, 1, id)!;
+    const original = currentCheck(db, lead);
+    await begin(1);
+    db.exec('UPDATE audit_queue SET attempts=2');
+    state.failure = failure;
+    state.refuse = failure === 'limit';
+    await runner.runNext();
+    await runner.runNext();
+    assert.deepEqual(
+      db.prepare('SELECT state,attempts,last_error,done_day FROM audit_queue').get(),
+      { state: 'queued', attempts: 2, last_error: '', done_day: null },
+    );
+    assert.equal(state.leases.length, 1);
+    assert.equal(auditProgress(db).failed, 0);
+    assert.equal(auditProgress(db).last_error, '');
+    assert.equal(auditRepairNote(db, lead), undefined);
+    assert.deepEqual(currentCheck(db, lead), original);
+    assert.equal(db.prepare('SELECT count(*) FROM dna_sources').pluck().get(), 0);
+    assert.equal(poolOf(db).rest.size, 0);
+    assert.ok(readerBlocked(db, 'agy', 'sonnet', Date.now()));
+    assert.equal(readerBlocked(db, 'agy', 'opus', Date.now()), undefined);
+    assert.equal(readerBlocked(db, 'agy-2', 'sonnet', Date.now()), undefined);
+    state.failure = '';
+    state.refuse = false;
+    await codexReader(t, db);
+    poolOf(db).looks.clear();
+    await runner.runNext();
+    assert.equal(state.ops.at(-1), 'audit_opus');
+    assert.equal(auditProgress(db).checked, 1);
+  });
+}
+
+test('an Opus timeout drops the partial pair and leaves Sonnet available with Codex', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  await add();
+  await begin(1);
+  state.afterFirst = () => {
+    state.failure = 'timeout';
+  };
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus']);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  assert.equal(db.prepare('SELECT count(*) FROM audit_readings').pluck().get(), 0);
+  assert.ok(readerBlocked(db, 'agy', 'opus', Date.now()));
+  assert.equal(readerBlocked(db, 'agy', 'sonnet', Date.now()), undefined);
+  state.afterFirst = () => {};
+  state.failure = '';
+  const codex = await codexReader(t, db);
+  poolOf(db).looks.clear();
+  await runner.runNext();
+  assert.equal(codex.calls.length, 1);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus', 'audit_sonnet']);
+  assert.equal(auditProgress(db).checked, 1);
+});
+
+test('a new weekly refusal shows the Claude reset before the next poll', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  state.claudeWeek = 1;
+  state.refuse = true;
+  await add();
+  await begin(1);
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /agy — Claude weekly limit \(renews /);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  assert.equal(state.ops.length, 0);
+});
+
+test('a weekly limit between readers frees the slot for website work', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-28T12:00:00Z') });
+  state.claudeWeek = 1;
+  state.renews = '2027-01-03T00:00:00Z';
+  state.afterFirst = () => {
+    t.mock.timers.tick(1000);
+    state.claudeWeek = 0;
+    poolOf(db).looks.clear();
+  };
+  const first = await add();
+  await add(1);
+  await begin(1);
+  await runner.runNext();
+  assert.ok(auditProgress(db).waiting.includes('agy — Claude weekly limit (renews 3 Jan)'));
+  assert.equal(auditProgress(db).working, 0);
+  assert.deepEqual(state.ops, ['audit_sonnet']);
+  assert.equal(db.prepare('SELECT sum(attempts) FROM audit_queue').pluck().get(), 0);
+  state.failure = 'blocked';
+  await runner.runNext();
+  assert.equal(auditProgress(db).queued, 1);
+  assert.equal(auditProgress(db).failed, 1);
+  db.prepare("UPDATE leads SET website='' WHERE project_id=1 AND id=?").run(first);
+  await runner.runNext();
+  assert.equal(auditProgress(db).queued, 0);
+  assert.deepEqual(state.ops, ['audit_sonnet']);
+});
+
+test('backoff doubles to two hours, then requires usage newer than the fifth failure', async (t) => {
+  const { db, state } = await setup(t);
+  state.claudeWeek = 1;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  await refreshReaders(db);
+  const blocked = () => readerBlocked(db, 'agy', 'sonnet', Date.now());
+  const fail = () => readerFailed(db, 'agy', 'sonnet', 'engine failed');
+  for (const minutes of [10, 20, 40, 80, 120]) {
+    fail();
+    t.mock.timers.tick(minutes * 60_000 - 1);
+    assert.match(blocked()!, /cooling down/);
+    t.mock.timers.tick(1);
+    if (minutes < 120) assert.equal(blocked(), undefined);
+  }
+  assert.match(blocked()!, /fresh usage/);
+  state.claudeWeek = 0;
+  await refreshReaders(db);
+  assert.match(blocked()!, /fresh usage/);
+  state.claudeWeek = 1;
+  state.week = 0;
+  t.mock.timers.tick(60_000);
+  await refreshReaders(db);
+  assert.equal(blocked(), undefined);
+  assert.match(fail(), /120 min/);
+  readerSucceeded(db, 'agy', 'sonnet');
+  assert.match(fail(), /10 min/);
+});
+
+test('a readable site cannot block website-only results or expire a past website retry', async (t) => {
+  let calls = 0;
+  const { db, state, runner, add, begin } = await setup(t, {
+    fetchWebsite: async (url) => {
+      calls++;
+      if (url.includes('tools1')) throw Object.assign(Error(), { code: 'ENOTFOUND' });
+      if (url.includes('tools2')) throw new WebsiteHttpError(403);
+      if (url.includes('tools3')) throw Object.assign(Error(), { code: 'CERT_HAS_EXPIRED' });
+      if (url.includes('tools4')) throw new ShortWebsiteError();
+      if (url.includes('tools5'))
+        return { url, content: 'This domain is for sale', html, links: [], truncated: false };
+      if (url.includes('tools6')) url = 'https://alternative-tools.de/';
+      if (url.includes('tools7')) throw new HttpError(415, 'Unsupported content type');
+      return { url, content, html, links: [], truncated: false };
+    },
+  });
+  state.claudeWeek = 0;
+  const id = await add();
+  for (let i = 1; i <= 7; i++) await add(i);
+  await begin(1);
+  db.prepare(
+    'UPDATE audit_queue SET attempts=1,retry_until=? WHERE project_id=1 AND lead_id=?',
+  ).run(Date.now() + 10000, id);
+  for (let i = 0; i < 10; i++) await runner.runNext();
+  assert.equal(calls, 8);
+  assert.equal(state.leases.length, 0);
+  assert.equal(auditProgress(db).queued, 1);
+  assert.equal(auditProgress(db).done, 7);
+  assert.equal(auditProgress(db).failed, 4);
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT state,attempts,retry_until FROM audit_queue WHERE project_id=1 AND lead_id=?',
+      )
+      .get(id),
+    { state: 'queued', attempts: 1, retry_until: null },
+  );
+  assert.equal(db.prepare('SELECT count(*) FROM website_moves').pluck().get(), 1);
+  assert.equal(db.prepare('SELECT count(*) FROM dna_sources').pluck().get(), 0);
+  state.claudeWeek = 1;
+  poolOf(db).looks.clear();
+  await runner.runNext();
+  assert.equal(calls, 9);
+  assert.equal(auditProgress(db).checked, 1);
+});
+
 test('unavailable, capped, reserved, paused or held workers and people waiting spend no attempts', async (t) => {
   const { db, state, add, runner, begin } = await setup(t);
   await add();
@@ -1014,7 +1222,7 @@ test('unavailable, capped, reserved, paused or held workers and people waiting s
   const idle = async () => {
     await runner.runNext();
     assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
-    assert.equal(state.reads, 0);
+    assert.equal(state.reads, 1);
     assert.equal(state.leases.length, 0);
   };
   pauseAll(db, true);
@@ -1078,13 +1286,13 @@ test('audit keep is independent of paused and remembered bulk holds, even after 
   keep(0);
   await runner.runNext();
   assert.match(auditProgress(db).waiting, /weekly team reserve/);
-  assert.equal(state.reads, 0);
+  assert.equal(state.reads, 1);
   state.week = 0.4;
   poolOf(db).looks.clear();
   keep(20);
   await runner.runNext();
   assert.match(auditProgress(db).waiting, /weekly hold \(20% kept\)/);
-  assert.equal(state.reads, 0);
+  assert.equal(state.reads, 1);
   assert.ok(heldBack(db, 'agy', 35, Date.now(), 30, true));
   db.exec(
     `UPDATE bulk_import_runs SET config='{"keep_weekly":{"workers":{"agy":35}}}' WHERE project_id=1`,
@@ -1157,46 +1365,37 @@ async function codexReader(t: TestContext, db: DB, extra = false) {
   return state;
 }
 
-test('Codex takes the first reading at the Claude weekly limit and cannot double as the second', async (t) => {
+test('two Codex bridges wait for a distinct reader and agy reports its Claude renewal', async (t) => {
   const { db, state, runner, add, begin } = await setup(t);
   const codex = await codexReader(t, db);
   const extra = await codexReader(t, db, true);
-  const url = process.env.AGY_BRIDGE_URL!;
-  writeFileSync(
-    join(dirname(db.name), 'claude-containers.json'),
-    JSON.stringify([{ url, token: 'a'.repeat(64) }]),
-  );
-  state.week = 0;
-  const saved = { ...readerWait };
-  t.after(() => {
-    Object.assign(readerWait, saved);
-  });
-  Object.assign(readerWait, { pollMs: 10, maxMs: 3000 });
+  state.claudeWeek = 0;
   const id = await add();
   await begin();
-  const running = runner.runNext();
-  await until(() => auditProgress(db).waiting.includes('Second reader'));
-  assert.match(auditProgress(db).waiting, /weekly limit/);
+  await runner.runNext();
+  const date = new Date(state.renews).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+  assert.ok(auditProgress(db).waiting.includes('agy — Claude weekly limit (renews ' + date + ')'));
+  assert.equal(codex.calls.length, 0);
+  assert.equal(extra.calls.length, 0);
+  assert.equal(activeCompany(db, 1, id)!.check_id, null);
+  assert.equal(auditProgress(db).working, 0);
+  assert.equal(state.reads, 1);
+  state.claudeWeek = 1;
+  state.week = 0;
+  poolOf(db).looks.clear();
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_sonnet']);
   assert.equal(codex.calls.length, 1);
   assert.equal(extra.calls.length, 0);
   assert.equal(codex.calls[0].system, auditPrompt);
   assert.deepEqual(codex.calls[0].schema, readerSchema({ ...input, id, answers: [] }));
-  assert.equal(activeCompany(db, 1, id)!.check_id, null);
-  assert.equal(auditProgress(db).working, 1);
-  configureAudit(db, { config: { workers: ['agy'] } });
-  state.week = 1;
-  poolOf(db).looks.clear();
-  await running;
-  assert.deepEqual(state.ops, ['audit_sonnet']);
-  assert.equal(codex.calls.length, 1);
-  assert.equal(extra.calls.length, 0);
   assert.equal(auditProgress(db).checked, 1);
+  assert.equal(state.reads, 2);
   const models = ['agy/codex-gpt-6-luna', 'agy/claude-sonnet-5-5'];
-  const journal = db
-    .prepare('SELECT undo_json FROM audit_journal WHERE project_id=1 AND lead_id=?')
-    .pluck()
-    .get(id) as string;
-  assert.deepEqual(JSON.parse(journal).models, models);
   assert.deepEqual(
     currentCheck(db, { project_id: 1, id }).evidence.map((e) => e.model),
     models.flatMap((m) => [m, m]),
@@ -1244,9 +1443,9 @@ test('Codex weekly exhaustion and model refusal wait without spending attempts',
   assert.match(auditProgress(db).waiting, /weekly limit/);
   assert.equal(codex.calls.length, 0);
   codex.used = 0;
+  configureAudit(db, { config: { workers: ['codex', 'agy'] } });
   codex.refusal = true;
   poolOf(db).looks.clear();
-  await runner.runNext();
   await runner.runNext();
   assert.equal(codex.calls.length, 1);
   assert.match(auditProgress(db).waiting, /model access/);
@@ -1281,7 +1480,7 @@ test('only project 1 runs by default, and the Manager may switch one paused proj
   assert.equal(progress.queued, 1);
   assert.equal(progress.today, 0);
   assert.match(progress.waiting, /agy source/);
-  assert.equal(state.reads, 1);
+  assert.equal(state.reads, 2);
 });
 
 test('60 at once reserves the only free reader across ticks, even before the website returns', async (t) => {
@@ -1302,16 +1501,16 @@ test('60 at once reserves the only free reader across ticks, even before the web
   await begin(60);
   const first = runner.runNext();
   try {
-    await until(() => fetches > 0);
+    await until(() => fetches === 6);
     for (let i = 0; i < 3; i++) {
       const tick = runner.runNext();
       await delay(0);
-      assert.equal(auditProgress(db).working, 1);
+      assert.equal(auditProgress(db).working, 6);
       await tick;
     }
-    assert.equal(auditProgress(db).working, 1);
-    assert.equal(auditProgress(db).queued, 5);
-    assert.equal(fetches, 1);
+    assert.equal(auditProgress(db).working, 6);
+    assert.equal(auditProgress(db).queued, 0);
+    assert.equal(fetches, 6);
     assert.equal(state.leases.length, 0);
   } finally {
     release();
@@ -1325,8 +1524,13 @@ test('60 at once reserves the only free reader across ticks, even before the web
   assert.equal(state.peak, 1);
 });
 
-for (const atOnce of [2, 60]) {
-  test(`audit limits simultaneous page fetches at ${atOnce} and yields between linked pages`, async (t) => {
+for (const [offline, atOnce] of [
+  [false, 2],
+  [false, 60],
+  [true, 2],
+  [true, 60],
+] as const) {
+  test(`audit (offline=${offline}) limits simultaneous page fetches at ${atOnce} and yields between linked pages`, async (t) => {
     let fetching = 0,
       peak = 0,
       pages = 0,
@@ -1353,6 +1557,7 @@ for (const atOnce of [2, 60]) {
     });
     const count = Math.min(atOnce, 15);
     state.slots = 20;
+    if (offline) state.claudeWeek = 0;
     for (let i = 0; i < count; i++) await add(i);
     await begin(atOnce);
     const running = runner.runNext();
@@ -1366,8 +1571,9 @@ for (const atOnce of [2, 60]) {
     assert.equal(peak, Math.min(atOnce, 12));
     assert.equal(pages, count * 3);
     assert.equal(missedYield, 0);
-    assert.equal(state.leases.length, count * 2);
-    assert.equal(auditProgress(db).done, count);
+    assert.equal(state.leases.length, offline ? 0 : count * 2);
+    assert.equal(auditProgress(db).done, offline ? 0 : count);
+    assert.equal(auditProgress(db).queued, offline ? count : 0);
     assert.equal(auditProgress(db).failed, 0);
   });
 }
@@ -1448,7 +1654,7 @@ for (const rejected of ['audit_sonnet', 'audit_opus']) {
   );
 }
 
-test('bad quotes get one correction then leave one repair note, no raw provider data', async (t) => {
+test('bad quotes get one correction then cool the model without a company failure', async (t) => {
   const { db, state, runner, add, begin } = await setup(t);
   const id = await add();
   state.invalid = true;
@@ -1457,11 +1663,12 @@ test('bad quotes get one correction then leave one repair note, no raw provider 
   assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet']);
   assert.match(state.systems[1], /Your last reply was rejected: Invalid audit quote\. Fix it\./);
   assert.equal(state.reads, 1);
-  assert.equal(auditProgress(db).failed, 1);
-  assert.equal(auditProgress(db).done, 1);
-  assert.equal(auditProgress(db).held, 1);
-  assert.doesNotMatch(auditProgress(db).last_error, /Invented|desk@/);
-  assert.match(auditRepairNote(db, { project_id: 1, id })!, /evidence/);
+  assert.equal(auditProgress(db).failed, 0);
+  assert.equal(auditProgress(db).queued, 1);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  assert.match(auditProgress(db).waiting, /invalid reply/);
+  assert.doesNotMatch(auditProgress(db).waiting, /Invented|desk@/);
+  assert.equal(auditRepairNote(db, { project_id: 1, id }), undefined);
   assert.equal(activeCompany(db, 1, id)!.check_id, null);
   assert.equal(db.prepare('SELECT count(*) FROM audit_journal').pluck().get(), 0);
 });
@@ -1649,15 +1856,7 @@ async function until(test: () => boolean, timeout = 5000) {
   }
 }
 
-for (const failure of [
-  'website',
-  'interrupted',
-  'lost',
-  'malformed',
-  'worker',
-  'timeout',
-  'apply',
-]) {
+for (const failure of ['website', 'interrupted', 'apply']) {
   test(
     failure +
       ' failure leaves the voided check intact, records the attempt and a separate repair note',
@@ -1687,7 +1886,7 @@ for (const failure of [
         if (failure === 'website') db.exec('UPDATE audit_queue SET retry_at=0');
         await runner.runNext();
       }
-      const attempts = ['lost', 'apply'].includes(failure) ? 1 : 3;
+      const attempts = failure === 'apply' ? 1 : 3;
       assert.deepEqual(db.prepare('SELECT state,attempts FROM audit_queue').get(), {
         state: 'failed',
         attempts,
@@ -1991,7 +2190,7 @@ test('a model refusal expires after 45 minutes even with unchanged health polls'
   assert.equal(auditProgress(db).checked, 1);
 });
 
-for (const failure of ['agy_failed', 'access', 'unexpected']) {
+for (const failure of ['access', 'unexpected']) {
   test(
     failure + ' blocks only audit use until worker health changes, without spending attempts',
     async (t) => {

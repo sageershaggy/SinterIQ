@@ -11,6 +11,7 @@ import {
   childOptions,
   ModelAccessError,
   modelFor,
+  operations,
   parseAgyOutput,
   parseLogin,
   redactSecrets,
@@ -40,17 +41,23 @@ import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input 
 import { freeMemory, Queue, type Caller } from './queue.ts';
 import {
   fallbackAllowed,
+  geminiSnapshot,
   jobsNear,
   needsRefresh,
-  parseUsage,
+  parseGroups,
+  type WindowSet,
+  usageFor,
   refusal,
   reserveFor,
   stale,
   type Reserve,
-  type Snapshot,
 } from './quota.ts';
 
-type Status = { auth: 'signed_in' | 'signed_out' | 'unknown'; quota: Snapshot | null };
+type Status = {
+  auth: 'signed_in' | 'signed_out' | 'unknown';
+  quota: WindowSet | null;
+  claude?: WindowSet | null;
+};
 interface Dependencies {
   tokens: string;
   jobs: string;
@@ -183,6 +190,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   const status: Status = {
     auth: deps.initial?.auth ?? 'unknown',
     quota: codex ? null : (deps.initial?.quota ?? null),
+    claude: codex ? null : deps.initial?.claude,
   };
   let quotaBlockedUntil = 0;
   let codexUsage: CodexUsage | null = null;
@@ -363,17 +371,20 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       return;
     }
     let auth: Status['auth'] = 'unknown';
-    let quota: Snapshot | null = null;
+    let readings: ReturnType<typeof parseGroups> | undefined;
     try {
       const ask = (args: string[]) => withHome(() => spawn(args, deps.jobs, 20_000));
       auth = parseLogin(await ask(['login', '--status']));
-      if (auth === 'signed_in') quota = parseUsage(JSON.parse(await ask(['usage', '--json'])));
+      if (auth === 'signed_in') readings = parseGroups(JSON.parse(await ask(['usage', '--json'])));
     } catch {
       // A usage failure must not change the timestamp of the last good snapshot.
     }
     status.auth = auth;
-    refreshFailed = !quota;
-    if (quota || auth === 'signed_out') status.quota = quota;
+    refreshFailed = !readings?.quota && !readings?.claude;
+    if (!refreshFailed || auth === 'signed_out') {
+      status.quota = readings?.quota ?? null;
+      status.claude = readings?.claude ?? null;
+    }
     // More of the line may start on the new reading.
     queue.grant();
     await clean();
@@ -405,34 +416,42 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     if (status.auth === 'signed_out') return 'signed_out';
   }
 
-  function blocked(reserve: Reserve) {
+  const usesClaude = (op?: string) => !!op && /^(claude|gpt)-/.test(modelFor(op) ?? '');
+  const current = (op?: string) =>
+    usesClaude(op) ? status.claude ?? null : geminiSnapshot(status.quota);
+
+  function blocked(reserve: Reserve, op?: string) {
     const denied = statusRefusal();
     if (denied) return denied;
     if (status.auth !== 'signed_in') return 'unreachable';
     if (codex) return;
-    if (!status.quota || (refreshFailed && !fallbackAllowed(status.quota, reserve)))
+    const q = current(op);
+    if (!q || (refreshFailed && !fallbackAllowed(q, reserve)))
       return 'quota_unknown';
-    return refusal(status.quota, reserve);
+    return refusal(q, reserve);
   }
 
-  function immediateRefusal(reserve: Reserve) {
+  function immediateRefusal(reserve: Reserve, op: string) {
     const denied = statusRefusal();
     if (denied) return denied;
-    const q = status.quota;
+    const q = current(op);
     if (q && !refreshFailed && !stale(q)) return refusal(q, reserve);
   }
 
-  async function admit(reserve: Reserve) {
-    const denied = immediateRefusal(reserve);
+  async function admit(reserve: Reserve, op: string) {
+    const denied = immediateRefusal(reserve, op);
     if (denied) return denied;
-    const q = status.quota;
+    const q = current(op);
     if (codex ? status.auth === 'unknown' : !q || refreshFailed || needsRefresh(q, reserve))
       await refresh(true);
-    return blocked(reserve);
+    return blocked(reserve, op);
   }
 
   /** Close to its reserve a caller runs fewer jobs at once, so each is admitted on what the others left. */
-  const mostFor = (reserve: Reserve) => (status.quota ? jobsNear(status.quota, reserve) : Infinity);
+  function mostFor(reserve: Reserve, op: string) {
+    const q = current(op);
+    return q ? jobsNear(q, reserve) : Infinity;
+  }
 
   /**
    * Gives a slot back. Under constant load some job is always using the home folder, which keeps
@@ -459,6 +478,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   }
 
   const server = createServer(async (req, res) => {
+    let op = '';
     function send(code: number, value: unknown) {
       if (res.destroyed || res.writableEnded) return;
       const body = JSON.stringify(value);
@@ -470,7 +490,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     }
     function sendError(error: keyof typeof errors, code: number = errors[error], modelUnavailable?: boolean): void {
       log.outcome = serviceOutcome(error);
-      send(code, { error, quota: status.quota, modelUnavailable });
+      send(code, { error, quota: current(op), modelUnavailable });
     }
     const given = Buffer.from(req.headers.authorization?.match(/^Bearer ([a-f0-9]+)$/i)?.[1] ?? '');
     const caller = [...tokens].find(
@@ -508,8 +528,18 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     }
     if (req.method === 'GET' && req.url === '/health') {
       return send(200, {
-        ...status,
-        ...(codex && { usage: status.auth === 'signed_in' ? codexUsage : null }),
+        auth: status.auth,
+        quota: current(),
+        ...(codex
+          ? { usage: status.auth === 'signed_in' ? codexUsage : null }
+          : {
+              usageByOp: Object.fromEntries(
+                operations.map((name) => [
+                  name,
+                  usageFor(usesClaude(name) ? status.claude ?? null : status.quota),
+                ]),
+              ),
+            }),
         auditReaders: true,
         busy: queue.busy,
         slots,
@@ -565,7 +595,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     res.once('close', () => {
       if (!res.writableEnded) controller.abort();
     });
-    let op: string, reserve: Reserve | undefined, job: Job | undefined;
+    let reserve: Reserve | undefined, job: Job | undefined;
     let granted: Lease | undefined;
     let bulk = false;
     try {
@@ -604,21 +634,21 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     }
     if (signal.aborted) return;
     if (reserve) {
-      const error = immediateRefusal(reserve);
+      const error = immediateRefusal(reserve, op);
       if (error) return sendError(error);
       const waiting = Date.now(), kept = reserve;
       for (let waited: number | undefined; ; waited = Date.now() - waiting) {
-        const acquired = await queue.acquire(caller, signal, bulk, waited, () => mostFor(kept));
+        const acquired = await queue.acquire(caller, signal, bulk, waited, () => mostFor(kept, op));
         log.queue_ms = Date.now() - waiting;
         if (!acquired) return sendError('busy');
         let lease: Lease | undefined;
         try {
           if (signal.aborted) return;
-          const denied = await admit(reserve);
+          const denied = await admit(reserve, op);
           if (denied) return sendError(denied);
           if (signal.aborted) return;
           // Give the slot back and queue again until the other jobs have ended.
-          if (queue.active > mostFor(reserve)) continue;
+          if (queue.active > mostFor(reserve, op)) continue;
           const expires = Date.now() + 20_000;
           const issued: Lease = {
             caller,
@@ -648,9 +678,10 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     const mine = { op: granted.op, at: Date.now() };
     running.add(mine);
     try {
-      const refreshNeeded = status.quota && stale(status.quota);
+      const q = current(op);
+      const refreshNeeded = !codex && (!q || stale(q));
       if (refreshNeeded) await refresh(true);
-      const denied = blocked(granted.reserve);
+      const denied = blocked(granted.reserve, op);
       if (denied) return sendError(denied);
       if (!refreshNeeded) await clean();
       if (!healthy) return sendError('unreachable');
@@ -684,7 +715,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       if (!result) {
         if (!healthy) return sendError('unreachable');
         if (status.auth === 'signed_out') return sendError('signed_out');
-        if (failure === 'agy_failed' && blocked(granted.reserve) === 'quota_exhausted')
+        if (failure === 'agy_failed' && blocked(granted.reserve, op) === 'quota_exhausted')
           return sendError('quota_exhausted');
         return sendError(failure, errors[failure], modelUnavailable);
       }
@@ -693,7 +724,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         [...tokens.values()].map((token) => token.toString()),
         codex ? codexSecrets : undefined,
       );
-      send(200, { ...safe, ms, quota: status.quota });
+      send(200, { ...safe, ms, quota: current(op) });
       // Keep the slot through the probes so the next lease sees the latest quota.
       await refresh();
       await readCodexUsage();

@@ -46,6 +46,8 @@ const models = new Map([
 const videoTimeout = 720_000;
 export const timeoutFor = (op: string) => (op === 'video' ? videoTimeout : runTimeout);
 
+export const operations = [...models.keys()];
+
 export function modelFor(op: string) {
   return models.get(op);
 }

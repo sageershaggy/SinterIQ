@@ -1,7 +1,7 @@
 import type { JobToken } from './ai-dispatch';
 import type { DB } from './database';
 import {
-  bridgeSlots, claudeCapacity, learnBridgeSlots, learnClaudeContainer, weeklySeen,
+  auditHealth, bridgeSlots, claudeCapacity, learnBridgeSlots, learnClaudeContainer, weeklySeen,
 } from './bridge-slots';
 import {
   bridgeByKey, claudeBridge, claudeContainers, extraBridges, ownComputer, type BridgeRoute,
@@ -66,7 +66,11 @@ export const poolTimes = {
   lookMs: 15_000,
 };
 
+export type ReaderFamily = 'sonnet' | 'opus' | 'codex';
+type ReaderFailure = { count: number; engineFailures: number; failedAt: number; until: number; reason: string };
+
 interface Pool {
+  readerFailures: Map<string, ReaderFailure>;
   audit: Map<string, number>;
   /** Places taken by daily requests, by worker. A job's own workers are counted by `jobs`. */
   used: Map<string, number>;
@@ -83,7 +87,7 @@ export function poolOf(db: DB) {
   let pool = pools.get(db);
   if (!pool)
     pools.set(db, (pool = {
-      audit: new Map(), used: new Map(), waiting: new Map(), rest: new Map(), looks: new Map(),
+      readerFailures: new Map(), audit: new Map(), used: new Map(), waiting: new Map(), rest: new Map(), looks: new Map(),
       jobs: () => 0, resting: () => false,
     }));
   return pool;
@@ -110,12 +114,47 @@ export function restAfter(db: DB, key: string, code: string) {
   poolOf(db).rest.set(key, { until: Date.now() + ms, limited });
 }
 export const worked = (db: DB, key: string) => void poolOf(db).rest.delete(key);
+// Reader health is independent of the ordinary job lane and of the other model
+// on the same worker. Expiry allows a probe. Only a verified reply resets the count.
+export function readerFailed(db: DB, key: string, family: ReaderFamily, reason: string, engine = true) {
+  const failures = poolOf(db).readerFailures;
+  const id = key + ':' + family;
+  const last = failures.get(id);
+  const count = (last?.count ?? 0) + 1;
+  const engineFailures = engine ? (last?.engineFailures ?? 0) + 1 : 0;
+  const failedAt = Date.now();
+  const minutes = Math.min(120, 10 * 2 ** (count - 1));
+  failures.set(id, { count, engineFailures, failedAt, until: failedAt + minutes * 60_000, reason });
+  return reason + ' (retry in ' + minutes + ' min)';
+}
+
+export function readerBlocked(db: DB, key: string, family: ReaderFamily, now: number) {
+  const failure = poolOf(db).readerFailures.get(key + ':' + family);
+  if (!failure) return;
+  if (now < failure.until) return failure.reason + ' (cooling down)';
+  if (failure.engineFailures < 5) return;
+  const route = workerRoute(key);
+  const usage = route && auditHealth.get(route.origin)?.usage;
+  const fresh = usage?.weekly && Date.parse(usage.weekly.observedAt) > failure.failedAt &&
+    Date.parse(usage.weekly.resetsAt) > now && usage.weekly.used < 100 &&
+    (!usage.fiveHour || usage.fiveHour.used < 100 || Date.parse(usage.fiveHour.resetsAt) <= now);
+  if (!fresh) return failure.reason + ' (waiting for fresh usage)';
+}
+
+export function readerSucceeded(db: DB, key: string, family: ReaderFamily) {
+  poolOf(db).readerFailures.delete(key + ':' + family);
+}
+
 /** After a sign-in: what was known about the earlier account no longer counts. */
 export function startAfresh(db: DB, key: string) {
   worked(db, key);
   poolOf(db).looks.delete(key);
-  weeklySeen.delete(key);
-  forgetWeekly(db, key);
+  for (const name of [key, key + ':claude']) {
+    weeklySeen.delete(name);
+    forgetWeekly(db, name);
+  }
+  for (const id of poolOf(db).readerFailures.keys())
+    if (id.startsWith(key + ':')) poolOf(db).readerFailures.delete(id);
 }
 
 /** Asks the workers how much they can take. A recent answer is used again. */

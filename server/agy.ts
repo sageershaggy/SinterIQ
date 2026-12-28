@@ -9,6 +9,7 @@ import {
   setActualModel,
 } from './ai-dispatch';
 import { assertUsageModel } from './ai-cost';
+import { auditHealth, noteClaudeQuota } from './bridge-slots';
 import { parseJson } from './validation';
 import { serviceCall } from './service-attempt';
 import { bridgeRequest } from './agy-http';
@@ -17,7 +18,7 @@ import {
   canDo, dailyOrder, hold, kindOf, letGo, look, mainWorker, poolTimes, restAfter, resting, restLeft, stateOf, take,
   waitForPlace, worked, workerOf, workerRoute,
 } from './worker-pool';
-import { readQuota, rememberQuota, reserveNow } from './agy-quota';
+import { readQuota, rememberQuota, reserveForWindows, reserveNow } from './agy-quota';
 import { quotaView, type AgyReserve, type AgySnapshot } from '../shared/agy-quota-view';
 import { isSandboxGuidesOrigin } from './guides';
 
@@ -484,6 +485,10 @@ export class AuditModelUnavailable extends AiUnavailable {
   constructor() { super('agy_failed'); }
 }
 
+// Only Gemini jobs share the worker's default quota cache. Claude has its own
+// weekly window and may have no five-hour window. The bridge checks both at dispatch.
+const claudeOp = (op: string) => ['audit_sonnet', 'audit_opus', 'video_kit'].includes(op);
+
 async function requestLease(
   route: BridgeRoute,
   ctx: NonNullable<ReturnType<typeof contextOf>>,
@@ -498,8 +503,14 @@ async function requestLease(
   const { db } = ctx;
   const agy = route.engine === 'agy';
   // Quota and reserve are measured for agy only; the other bridges report their own refusals.
-  if (agy) reserve = reserveNow(db, reserve, Date.now(), bridgeKey(route));
-  if (agy) checkReserve(readQuota(db, bridgeKey(route)), reserve);
+  const gemini = agy && !claudeOp(op);
+  if (gemini) {
+    reserve = reserveNow(db, reserve, Date.now(), bridgeKey(route));
+    checkReserve(readQuota(db, bridgeKey(route)), reserve);
+  } else if (agy) {
+    const health = auditHealth.get(route.origin);
+    if (health?.grouped) reserve = reserveForWindows(db, reserve, Date.now(), health.usage);
+  }
   const sandbox = isSandboxGuidesOrigin(process.env.INNOVISTA_ORIGIN);
   options.onPhase?.('waiting');
   const ticket = await bridgeRequest(
@@ -513,11 +524,12 @@ async function requestLease(
     metadata,
   );
   if (ticket.status !== 200) {
-    const q = agy ? rememberQuota(db, ticket.body.quota, bridgeKey(route)) : null;
-    if (op.startsWith('audit_') && ticket.body.error === 'agy_failed' && ticket.body.modelUnavailable !== false)
+    if (agy && !gemini) noteClaudeQuota(route, ticket.body.quota);
+    const q = gemini ? rememberQuota(db, ticket.body.quota, bridgeKey(route)) : null;
+    if (op.startsWith('audit_') && ticket.body.error === 'agy_failed' && ticket.body.modelUnavailable === true)
       throw new AuditModelUnavailable();
     // A refusal without a reading still has the last known reset time.
-    throw failure(ticket.body.error, agy ? quotaView(q ?? readQuota(db, bridgeKey(route)), reserve).resetsAt : undefined);
+    throw failure(ticket.body.error, gemini ? quotaView(q ?? readQuota(db, bridgeKey(route)), reserve).resetsAt : undefined);
   }
   const lease = ticket.body.lease;
   if (typeof lease !== 'string' || !/^[a-f0-9]{64}$/.test(lease)) throw failure('busy');
@@ -537,7 +549,8 @@ async function runRoute(
 ): Promise<GenerateResult> {
   const { db } = ctx;
   const agy = route.engine === 'agy';
-  if (agy) reserve = reserveNow(db, reserve, Date.now(), bridgeKey(route));
+  const gemini = agy && !claudeOp(job.op);
+  if (gemini) reserve = reserveNow(db, reserve, Date.now(), bridgeKey(route));
   if (agy && !job.schema && options.agySchema) job = { ...job, schema: options.agySchema };
   const payload = JSON.stringify({ ...job, lease });
   let reply: Awaited<ReturnType<typeof bridgeRequest>>;
@@ -555,7 +568,8 @@ async function runRoute(
     throw error;
   }
   const { body, status } = reply;
-  const q = agy ? rememberQuota(db, body.quota, bridgeKey(route)) : null;
+  if (agy && !gemini) noteClaudeQuota(route, body.quota);
+  const q = gemini ? rememberQuota(db, body.quota, bridgeKey(route)) : null;
   const model = body.model;
   const usage = usageSchema.safeParse(body.usage).data;
   const schema = job.schema;
@@ -584,9 +598,9 @@ async function runRoute(
       });
     }
   }
-  if (status !== 200 && job.op.startsWith('audit_') && body.error === 'agy_failed' && body.modelUnavailable !== false)
+  if (status !== 200 && job.op.startsWith('audit_') && body.error === 'agy_failed' && body.modelUnavailable === true)
     throw new AuditModelUnavailable();
-  if (status !== 200) throw failure(body.error, agy ? quotaView(q, reserve).resetsAt : undefined);
+  if (status !== 200) throw failure(body.error, gemini ? quotaView(q, reserve).resetsAt : undefined);
   checkDispatchJob(ctx);
   if (!actual || !usage) throw failure('agy_failed');
   // Without a form agy sends an empty object beside its written answer. That is not the answer.

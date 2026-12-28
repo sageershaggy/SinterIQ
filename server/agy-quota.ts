@@ -54,10 +54,17 @@ export function rememberQuota(db: DB, value: unknown, worker = 'agy') {
  * smallest reserve. Without a present reading the saved reserve stays.
  */
 export function reserveNow(db: DB, saved: AgyReserve, now = Date.now(), worker = 'agy'): AgyReserve {
-  const quota = readQuota(db, worker);
+  return reserveForWindows(db, saved, now, readQuota(db, worker));
+}
+
+export function reserveForWindows(
+  db: DB, saved: AgyReserve, now: number,
+  quota: Record<keyof AgyReserve, { resetsAt: string } | null> | null,
+): AgyReserve {
   if (!quota) return saved;
   const hours = teamHours(db);
   const open = (key: 'weekly' | 'fiveHour') => {
+    if (!quota[key]) return saved[key];
     const renews = Date.parse(quota[key].resetsAt);
     return renews <= now || teamWorksBefore(renews, now, hours) ? saved[key] : Math.min(saved[key], MIN_AGY_RESERVE);
   };
