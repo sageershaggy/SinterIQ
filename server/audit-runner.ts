@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Express } from 'express';
 import { z } from 'zod';
-import { auditSteps, type AuditProgress } from '../shared/data-audit';
+import { auditSteps, repairStep, type AuditProgress } from '../shared/data-audit';
 import {
   activeCompany,
   applyAudit,
@@ -10,10 +10,11 @@ import {
   type Transport,
 } from './audit-company';
 import { combineReaders } from './audit-reader';
+import { auditRechecks, repairPriority } from './audit-rechecks';
 import { askReaders, AuditWait, freeReaders, LostReply, refreshReaders } from './audit-workers';
 import { adminOnly } from './auth';
 import { AiUnavailable } from './ai-dispatch';
-import { companyCheckedSql, latestDna } from './company-check';
+import { companyCheckedSql } from './company-check';
 import { sameCountry } from './country-proof.mjs';
 import { audit, type DB, type Secrets } from './database';
 import { HttpError } from './validation';
@@ -26,12 +27,19 @@ type Control = {
   owner: string;
   expires: number;
   cursor: number;
+  repair_cursor: number | null;
   ceiling: number;
   started: number;
   last_error: string;
   waiting: string;
 };
-type Entry = { project_id: number; lead_id: number; priority: number; attempts: number };
+type Entry = {
+  project_id: number;
+  lead_id: number;
+  priority: number;
+  attempts: number;
+  repair_key: string | null;
+};
 const leaseMs = 60_000;
 const control = (db: DB) => db.prepare('SELECT * FROM audit_control WHERE id=1').get() as Control;
 const settings = z.strictObject({
@@ -66,6 +74,7 @@ export function configureAudit(db: DB, body: unknown) {
       ).run(project);
     db.prepare(
       `UPDATE audit_control SET running=?,at_once=?,waiting='',
+      repair_cursor=CASE WHEN running=0 THEN 0 ELSE repair_cursor END,
       ceiling=CASE WHEN running=0 AND ? THEN coalesce((SELECT max(id) FROM leads WHERE project_id=? AND archived_at IS NULL),0) ELSE ceiling END,
       started=CASE WHEN running=0 AND ? THEN ? ELSE started END WHERE id=1`,
     ).run(+running, at_once, +running, project, +running, Date.now());
@@ -75,6 +84,7 @@ export function configureAudit(db: DB, body: unknown) {
 export function auditProgress(db: DB): AuditProgress {
   const c = control(db);
   const stages = auditSteps.map((name) => ({ name, done: 0, total: 0 }));
+  const rechecks = { done: 0, pending: 0 };
   const counts = { queued: 0, working: 0, checked: 0, held: 0, failed: 0 };
   // One covering index pass for the whole card. Exclude skipped and reversed work.
   const groups = db
@@ -85,6 +95,11 @@ export function auditProgress(db: DB): AuditProgress {
     .all(c.project_id) as { state: keyof typeof counts; priority: number; n: number }[];
   for (const { state, priority, n } of groups) {
     counts[state] += n;
+    if (priority === repairPriority) {
+      if (state === 'queued' || state === 'working') rechecks.pending += n;
+      else rechecks.done += n;
+      continue;
+    }
     stages[priority].total += n;
     if (state !== 'working' && state !== 'queued') stages[priority].done += n;
   }
@@ -101,7 +116,7 @@ export function auditProgress(db: DB): AuditProgress {
       .pluck()
       .get(c.project_id, since),
   );
-  const filling = c.cursor < c.ceiling;
+  const filling = c.cursor < c.ceiling || (c.running && c.repair_cursor !== null);
   const speed =
     c.running && !filling && recent && now > since ? (recent * 3600000) / (now - since) : null;
   return {
@@ -113,6 +128,7 @@ export function auditProgress(db: DB): AuditProgress {
     at_once: c.at_once,
     total: done + queued + working,
     stages,
+    rechecks,
     done,
     companies_per_hour: speed,
     queued,
@@ -128,7 +144,10 @@ export function auditProgress(db: DB): AuditProgress {
     ),
     position: filling
       ? 'Preparing queue'
-      : (auditSteps[position] ?? (c.started ? 'Complete' : 'Ready')),
+      : rechecks.pending
+        ? repairStep
+        : (auditSteps[position] ??
+          (c.running ? 'Watching for repairs' : c.started ? 'Complete' : 'Ready')),
     last_error: c.last_error,
     waiting: c.waiting,
     finish:
@@ -136,12 +155,11 @@ export function auditProgress(db: DB): AuditProgress {
   };
 }
 
-// Only the most recent reading counts. A current inconclusive reading is already on the repair list.
+// The repair queue owns voided and inconclusive checks. The regular plan must
+// never pick them up just because time passed or an earlier check expired.
 const readAlready = `EXISTS (SELECT 1 FROM company_checks r WHERE r.project_id=l.project_id AND r.lead_id=l.id
  AND r.id=(SELECT max(k.id) FROM company_checks k WHERE k.project_id=l.project_id AND k.lead_id=l.id)
- AND r.method='reader' AND r.voided_at IS NULL AND r.dna_run_id IS ${latestDna}
- AND julianday(r.checked_at) BETWEEN julianday('now')-30 AND julianday('now','+1 second')
- AND (r.result<>'checked' OR ${companyCheckedSql}))`;
+ AND (r.method='person' OR r.voided_at IS NOT NULL OR r.result<>'checked' OR ${companyCheckedSql}))`;
 
 // Advance by primary key, committing a small slice even when every company in it is skipped.
 function fill(db: DB, c: Control) {
@@ -196,8 +214,9 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       .get(lease, Date.now());
   const waiting = (note: string) =>
     db.prepare('UPDATE audit_control SET waiting=? WHERE id=1 AND owner=?').run(note, owner);
+  const repairs = auditRechecks(db);
   const next =
-    db.prepare(`SELECT project_id,lead_id,attempts,priority FROM audit_queue INDEXED BY audit_project_next
+    db.prepare(`SELECT project_id,lead_id,attempts,priority,repair_key FROM audit_queue INDEXED BY audit_project_next
     WHERE project_id=? AND state='queued' ORDER BY priority,lead_id LIMIT 1`);
   const working = db
     .prepare("SELECT count(*) FROM audit_queue WHERE project_id=? AND state='working'")
@@ -216,17 +235,13 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
         owner,
         Date.now() + leaseMs,
       );
-    if (c.cursor < c.ceiling) {
-      fill(db, c);
-      return;
-    }
+    const moreRepairs = repairs.collect(c.project_id, c.repair_cursor);
+    if (c.cursor < c.ceiling) fill(db, c);
+    if (c.cursor < c.ceiling || moreRepairs) return;
     const count = Number(working.get(c.project_id));
     if (count >= c.at_once) return;
     const first = next.get(c.project_id) as Entry | undefined;
-    if (!first && !count)
-      db.prepare(
-        "UPDATE audit_control SET running=0,owner='',expires=0,waiting='' WHERE id=1",
-      ).run();
+    if (!first && !count && c.waiting) waiting('');
     return first;
   });
   const change =
@@ -256,9 +271,11 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     const lead = activeCompany(db, p, id);
     if (
       !lead ||
-      db
-        .prepare(`SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND ${readAlready}`)
-        .get(p, id)
+      (row.priority === repairPriority
+        ? repairs.key.get(p, id) !== row.repair_key
+        : db
+            .prepare(`SELECT 1 FROM leads l WHERE l.project_id=? AND l.id=? AND ${readAlready}`)
+            .get(p, id))
     ) {
       update(row, 'skipped', row.attempts);
       waiting('');
@@ -288,9 +305,11 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     const { project_id: p, id } = lead;
     const attempts = Math.min(3, row.attempts + 1);
     const active = () => live(lease);
+    const repairChanged = () =>
+      lead.check_id !== null && (repairs.key.get(p, id) ?? null) !== row.repair_key;
     const unchanged = () => {
       const current = activeCompany(db, p, id);
-      return !!current && companyVersion(db, current) === version;
+      return !!current && companyVersion(db, current) === version && !repairChanged();
     };
     type Outcome = Parameters<typeof applyAudit>[2];
     let outcome: Outcome | undefined;
@@ -332,7 +351,8 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
           if (!active()) return;
           const current = activeCompany(db, p, id);
           if (!current) return update(row, 'skipped', attempts);
-          if (wait || companyVersion(db, current) !== version) {
+          if (current.check_id !== lead.check_id) return update(row, 'skipped', attempts);
+          if (wait || companyVersion(db, current) !== version || repairChanged()) {
             update(row, 'queued', row.attempts);
             if (wait) waiting(error || 'Worker availability changed');
             return;
@@ -416,6 +436,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
           if (
             !c.waiting &&
             (c.cursor < c.ceiling ||
+              c.repair_cursor !== null ||
               (Number(working.get(c.project_id)) < c.at_once && next.get(c.project_id)))
           )
             delay = 1000;

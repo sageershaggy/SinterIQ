@@ -43,4 +43,54 @@ export function installDataAuditSchema(db: DB) {
     !db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='prior_check_id'").get()
   )
     db.exec('ALTER TABLE audit_queue ADD COLUMN prior_check_id INTEGER');
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='repair_key'").get())
+    db.exec('ALTER TABLE audit_queue ADD COLUMN repair_key TEXT');
+  if (
+    !db.prepare("SELECT 1 FROM pragma_table_info('audit_control') WHERE name='repair_cursor'").get()
+  )
+    db.exec('ALTER TABLE audit_control ADD COLUMN repair_cursor INTEGER DEFAULT 0');
+
+  // Coalesce notifications in the writer's transaction. The runner checks the final
+  // committed verdict, including when the audit itself retired a page or wrote DNA.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS audit_changes(
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      PRIMARY KEY(project_id,lead_id)
+    );
+    CREATE INDEX IF NOT EXISTS audit_changes_lead ON audit_changes(lead_id);
+  `);
+  for (const [name, event, id, condition] of [
+    [
+      'void',
+      'UPDATE OF voided_at ON company_checks',
+      'lead_id',
+      'NEW.voided_at IS NOT NULL AND OLD.voided_at IS NULL',
+    ],
+    ['dna', 'INSERT ON dna_runs', 'lead_id', '1'],
+    [
+      'identity',
+      'UPDATE OF identity_changed_at ON leads',
+      'id',
+      'NEW.identity_changed_at IS NOT NULL',
+    ],
+    ['edit', 'INSERT ON lead_field_history', 'lead_id', "NEW.origin='person'"],
+    [
+      'country',
+      'UPDATE OF country_checked_at ON leads',
+      'id',
+      'NEW.country_checked_at IS NOT NULL',
+    ],
+    ['address', 'INSERT ON address_confirmations', 'lead_id', '1'],
+  ]) {
+    db.exec(`CREATE TRIGGER IF NOT EXISTS audit_change_${name} AFTER ${event}
+      WHEN ${condition} AND NEW.project_id=(SELECT project_id FROM audit_control WHERE id=1)
+      BEGIN
+        INSERT INTO audit_changes(project_id,lead_id)
+          SELECT NEW.project_id,NEW.${id} WHERE EXISTS (
+            SELECT 1 FROM company_checks WHERE project_id=NEW.project_id AND lead_id=NEW.${id}
+              AND (result<>'checked' OR voided_at IS NOT NULL))
+          ON CONFLICT DO NOTHING;
+      END`);
+  }
 }

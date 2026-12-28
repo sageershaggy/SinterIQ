@@ -4,7 +4,6 @@ import { join } from 'node:path';
 
 const repair = "status='RUNNING' AND task='repair'";
 const withdrawn = 'not_seen_at IS NOT NULL';
-const tables = ['lead_website_emails', 'company_checks', 'address_confirmation_history'];
 
 // The old exporter refuses every unknown table. Use its private, indexed meta table
 // as the side table, with one key per company and kind of record.
@@ -33,6 +32,8 @@ function rollback(db, apply) {
       WHERE j.task='repair' AND j.status='RUNNING' AND i.status='PENDING'`),
   };
   if (!apply) return report;
+  const hasTable = name => db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
+  const tables = ['lead_website_emails', 'company_checks', 'address_confirmation_history'];
   const at = new Date().toISOString();
   db.prepare(`UPDATE qualification_job_items AS i SET worker=NULL,claim_id=NULL
     WHERE status='PENDING' AND EXISTS (SELECT 1 FROM qualification_jobs j
@@ -41,13 +42,34 @@ function rollback(db, apply) {
     last_error='Repair stopped for rollback. Restart pending companies after upgrade.'
     WHERE ${repair}`).run(at, at);
 
+  // Stop recording repairs before voiding checks. These triggers also run on legacy writes.
+  db.exec(`
+    DROP TRIGGER IF EXISTS audit_change_void;
+    DROP TRIGGER IF EXISTS audit_change_dna;
+    DROP TRIGGER IF EXISTS audit_change_identity;
+    DROP TRIGGER IF EXISTS audit_change_edit;
+    DROP TRIGGER IF EXISTS audit_change_country;
+    DROP TRIGGER IF EXISTS audit_change_address;
+    DROP TRIGGER IF EXISTS audit_journal_erased;
+  `);
+  if (hasTable('audit_control')) {
+    // Keep the Manager's choices, never an active lease or an obsolete queue cursor.
+    db.exec(`INSERT INTO meta(key,value)
+      SELECT 'company_rollback:audit_control',json_object('project_id',project_id,'at_once',at_once)
+      FROM audit_control WHERE id=1;
+      DROP TABLE audit_control;`);
+  }
+  for (const table of ['audit_queue', 'audit_journal', 'audit_changes', 'email_test_sends']) {
+    if (hasTable(table)) tables.push(table);
+  }
+
   // The older release cannot track changes to evidence or edits to generated drafts.
   db.prepare(`UPDATE company_checks SET voided_at=?,void_reason='Check again after rollback.'
     WHERE voided_at IS NULL`).run(at);
   db.exec('UPDATE email_drafts SET machine_written=0 WHERE machine_written=1');
   // Keep kits private while the earlier exporter is active. The app will
   // restore the rows when it upgrades. Require a fresh link after rollback.
-  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_kits'").get()) {
+  if (hasTable('flow_kits')) {
     db.exec('UPDATE flow_kits SET share_hash=NULL, revision=revision+1');
     tables.push('flow_kits');
   }
@@ -82,9 +104,7 @@ function rollback(db, apply) {
     DROP TRIGGER IF EXISTS company_first_draft;
     DROP TRIGGER IF EXISTS company_last_address_missing;
     DELETE FROM lead_website_emails WHERE ${withdrawn};
-    DROP TABLE company_checks;
-    DROP TABLE address_confirmation_history;
-    DROP TABLE IF EXISTS flow_kits;
+    ${tables.filter(table => table !== 'lead_website_emails').map(table => `DROP TABLE ${table};`).join('\n')}
 
     CREATE TRIGGER rollback_page_written AFTER UPDATE OF kind,url,text,html_gz,fetched_at
       ON dna_sources ${unclassify}

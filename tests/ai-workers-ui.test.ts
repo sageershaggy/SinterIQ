@@ -703,6 +703,32 @@ function mountAiWorkers() {
   };
 }
 
+test('audit progress still renders before the server reports re-checks after repair', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  Object.defineProperty(globalThis, 'document', { value: page, configurable: true });
+  const progress = {
+    project_id: 1, projects: [{ id: 1, name: 'Example project' }], running: false, at_once: 1,
+    stages: [], total: 5, done: 2, queued: 3, checked: 2, held: 0, failed: 0, working: 0, today: 2,
+  };
+  let audit = progress;
+  t.mock.method(globalThis, 'fetch', async (url: string) =>
+    Response.json(url === '/api/settings/data-audit' ? audit : view),
+  );
+  const ui = mountAiWorkers();
+  t.after(() => {
+    ui.unmount();
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+  await settle();
+  assert.match(ui.text(), /Example project/);
+  assert.doesNotMatch(ui.text(), /Re-checks after repair/);
+  audit = Object.assign({}, progress, { rechecks: { done: 2, pending: 3 } });
+  t.mock.timers.tick(5000);
+  await settle();
+  assert.match(ui.text(), /Re-checks after repair\s*2 done \/ 3 pending/);
+});
+
 test('unsaved worker name is kept over a refresh, Enter/form submission saves it, and duplicate errors show on the page', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const page = Object.assign(new EventTarget(), { hidden: false });
@@ -716,6 +742,7 @@ test('unsaved worker name is kept over a refresh, Enter/form submission saves it
     Response.json({ ...view, waiting: 99, workers: [named] }),
   ];
   t.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit = {}) => {
+    if (url === '/api/settings/data-audit') return Response.json({});
     calls.push({ method: options.method ?? 'GET', url, body: options.body ? JSON.parse(String(options.body)) : null });
     return replies.shift()!;
   });
@@ -727,6 +754,7 @@ test('unsaved worker name is kept over a refresh, Enter/form submission saves it
   });
 
   await settle();
+  assert.match(ui.text(), /Could not refresh audit progress/);
   assert.match(ui.text(), /Waiting for bulk checks42/);
 
   const nameInput = () => ui.findAll((n) => n.tag === 'input' && n.props.type === 'text')[0];

@@ -486,6 +486,8 @@ export const catalogue: readonly Entry[] = [
     ['DELETE', '/api/settings/calendar', manager, 'none', 'never', 'delete', 'forbidden'],
     ['GET', '/api/settings/contact-rhythm', all, 'none', 'never', 'read'],
     ['PUT', '/api/settings/contact-rhythm', manager, 'none', 'never', 'admin'],
+    ['GET', '/api/settings/data-audit', manager, 'none', 'never', 'read', 'forbidden'],
+    ['PUT', '/api/settings/data-audit', manager, 'none', 'never', 'admin', 'forbidden'],
     ['GET', '/api/settings/dna-refresh', manager, 'none', 'never', 'read'],
     ['PUT', '/api/settings/dna-refresh', manager, 'none', 'never', 'admin'],
     ['GET', '/api/settings/google-places', manager, 'none', 'never', 'read', 'forbidden'],

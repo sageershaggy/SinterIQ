@@ -1,12 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AuditProgress } from '../shared/data-audit';
+import { repairStep, type AuditProgress } from '../shared/data-audit';
 import { api, json } from './api';
 import { BulkCounts, BulkProgress } from './BulkProgress';
 import { formatCount } from './LeadLibrary';
-import { ActionWithTip, Alert, Spinner } from './ui';
+import { ActionWithTip, Alert, InfoTip, Spinner } from './ui';
 import { useViewAs } from './viewAsContext';
 
 const path = '/settings/data-audit';
+
+async function requestProgress(options: RequestInit) {
+  const progress = await api<AuditProgress>(path, options);
+  if (!Array.isArray(progress?.projects) || !Array.isArray(progress.stages))
+    throw new Error('Incomplete audit progress');
+  return progress;
+}
+
 export function DataAudit() {
   const { viewAs } = useViewAs();
   return viewAs ? null : <AuditCard />;
@@ -23,7 +31,7 @@ function AuditCard() {
     async function poll() {
       const id = ++current.current;
       try {
-        const next = await api<AuditProgress>(path, { signal: controller.signal });
+        const next = await requestProgress({ signal: controller.signal });
         if (id === current.current) {
           setData(next);
           setError('');
@@ -45,7 +53,7 @@ function AuditCard() {
     setSaving(true);
     try {
       setData(
-        await api<AuditProgress>(path, {
+        await requestProgress({
           method: 'PUT',
           body: json({ running, at_once, project_id }),
         }),
@@ -57,10 +65,13 @@ function AuditCard() {
       setSaving(false);
     }
   }
+  const hasProject = data?.projects.some((p) => p.id === data.project_id);
   return (
     <section className="data-audit bulk-import bulk-entry" aria-labelledby="data-audit-heading">
       <div className="bulk-row bulk-between">
-        <h3 id="data-audit-heading">Data audit</h3>
+        <h3 id="data-audit-heading">
+          Data audit <InfoTip id="settings.audit_review" label="About data audit results" />
+        </h3>
         {data && (
           <div className="worker-row">
             <label>
@@ -70,7 +81,7 @@ function AuditCard() {
                 disabled={saving || data.running}
                 onChange={(e) => void change(false, data.at_once, Number(e.target.value))}
               >
-                {!data.projects.some((p) => p.id === data.project_id) && (
+                {!hasProject && (
                   <option value={data.project_id} disabled>
                     Select an active project
                   </option>
@@ -82,6 +93,7 @@ function AuditCard() {
                 ))}
               </select>
             </label>
+            <InfoTip id="settings.audit_project" label="About audit projects" />
             <ActionWithTip id="settings.audit_limit">
               <label>
                 Companies at a time{' '}
@@ -100,9 +112,7 @@ function AuditCard() {
               <button
                 type="button"
                 className={data.running ? 'button secondary' : 'button primary'}
-                disabled={
-                  saving || (!data.running && !data.projects.some((p) => p.id === data.project_id))
-                }
+                disabled={saving || (!data.running && !hasProject)}
                 onClick={() => void change(!data.running, data.at_once)}
               >
                 {data.running ? 'Pause' : 'Start'}
@@ -121,9 +131,7 @@ function AuditCard() {
                 ? data.waiting && (!data.working || data.waiting.startsWith('Second reader'))
                   ? 'Waiting for a free worker'
                   : 'Running'
-                : data.position === 'Complete'
-                  ? 'Finished'
-                  : 'Paused'}
+                : 'Paused'}
             </strong>{' '}
             · {data.position} · {formatCount(data.done)} of {formatCount(data.total)} done
           </p>
@@ -141,7 +149,7 @@ function AuditCard() {
             ]}
           />
           {data.waiting && <p>{data.waiting}</p>}
-          {data.running && (
+          {data.running && data.done < data.total && (
             <p>
               {data.companies_per_hour === null
                 ? 'Measuring speed'
@@ -150,11 +158,24 @@ function AuditCard() {
               ·{' '}
               {data.finish
                 ? 'Estimated finish ' + new Date(data.finish).toLocaleString()
-                : 'Finish time unknown'}
+                : 'Finish time unknown'}{' '}
+              <InfoTip id="settings.audit_pace" label="About the finish estimate" />
             </p>
           )}
-          <h4>Progress by stage</h4>
+          <h4>
+            Progress by stage <InfoTip id="settings.audit_progress" label="About audit counts" />
+          </h4>
           <ul className="bulk-pairs">
+            {data.rechecks && (
+              <li>
+                <span>
+                  {repairStep} <InfoTip id="settings.audit_rechecks" label="About re-checks" />
+                </span>
+                <strong>
+                  {formatCount(data.rechecks.done)} done / {formatCount(data.rechecks.pending)} pending
+                </strong>
+              </li>
+            )}
             {data.stages.map((stage) => (
               <li key={stage.name}>
                 <span>{stage.name}</span>

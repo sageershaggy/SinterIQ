@@ -1,3 +1,4 @@
+export const repairStep = 'Re-checks after repair';
 export const auditSteps = [
   'GCC · 70 and above',
   'GCC · Below 70 with a website',
@@ -13,6 +14,7 @@ export type AuditProgress = {
   total: number;
   done: number;
   stages: { name: string; total: number; done: number }[];
+  rechecks: { done: number; pending: number };
   companies_per_hour: number | null;
   queued: number;
   working: number;

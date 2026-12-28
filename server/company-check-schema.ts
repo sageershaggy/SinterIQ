@@ -1,4 +1,5 @@
 import type { DB } from './database';
+import { installDataAuditSchema } from './data-audit-schema';
 
 // Built-in SQLite functions only. An old client or a maintenance script can also edit a lead.
 // Collapse runs of whitespace without treating "A B" and "AB" as the same name.
@@ -55,6 +56,8 @@ function migrateWebsiteProof(db: DB) {
 function restoreRollback(db: DB) {
   if (!db.prepare("SELECT 1 FROM meta WHERE key='company_rollback'").get()) return;
   db.transaction(() => {
+    // These tables normally follow company checks. Recreate them before restoring private rows.
+    installDataAuditSchema(db);
     db.exec(`
       DROP TRIGGER rollback_withdrawn;
       DROP TRIGGER IF EXISTS rollback_withdrawn_update;
@@ -65,6 +68,11 @@ function restoreRollback(db: DB) {
       DROP TRIGGER IF EXISTS rollback_address_written;
       DROP TRIGGER IF EXISTS rollback_address_added;
       UPDATE meta SET value=(SELECT coalesce(max(id),0) FROM dna_sources) WHERE key='website_publication_v1';
+      UPDATE audit_control SET (project_id,at_once) = (
+        SELECT json_extract(value,'$.project_id'),json_extract(value,'$.at_once')
+        FROM meta WHERE key='company_rollback:audit_control'
+      ) WHERE id=1 AND EXISTS (SELECT 1 FROM meta WHERE key='company_rollback:audit_control');
+      DELETE FROM meta WHERE key='company_rollback:audit_control';
 
       -- Earlier rollback scripts allowed a merge to move an active copy onto a withdrawal.
       DELETE FROM lead_website_emails WHERE id IN (
@@ -74,7 +82,10 @@ function restoreRollback(db: DB) {
           AND lower(trim(w.email))=lower(trim(json_extract(e.value,'$.email'))));
     `);
     // Only the rollback keys are read, through the meta primary key.
-    for (const table of ['lead_website_emails', 'company_checks', 'address_confirmation_history', 'flow_kits']) {
+    for (const table of [
+      'lead_website_emails', 'company_checks', 'address_confirmation_history', 'flow_kits',
+      'audit_queue', 'audit_journal', 'audit_changes', 'email_test_sends',
+    ]) {
       const fields = db.prepare('SELECT name FROM pragma_table_info(?)').pluck().all(table) as string[];
       if (fields.some(name => !/^[a-z_]+$/.test(name))) throw new Error('Unexpected rollback column.');
       db.exec(`INSERT INTO ${table}

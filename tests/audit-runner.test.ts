@@ -19,10 +19,11 @@ import {
   type ReaderInput,
 } from '../server/audit-reader';
 import { createAuditRunner, configureAudit, auditProgress } from '../server/audit-runner';
+import { repairBatchSql, repairKeySql } from '../server/audit-rechecks';
 import { auditRepairNote, currentCheck } from '../server/company-check';
 import { checkByPerson, recordCompanyCheck } from '../server/record-company-check';
 import { upsertDnaSource } from '../server/dna-sources';
-import { now } from '../server/database';
+import { now, type DB } from '../server/database';
 import { saveProjectAi } from '../server/project-ai';
 import { poolOf, restAfter, worked } from '../server/worker-pool';
 import { pauseAll, setWorkerControl, workerName } from '../server/worker-controls';
@@ -68,6 +69,37 @@ const input: ReaderInput = {
   answers: [before],
 };
 const start = { running: true, at_once: 2 };
+
+function newDna(db: DB, id: number) {
+  return db
+    .prepare(
+      "INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at) VALUES(1,?,'[]','[]','agy','new','BDA',?)",
+    )
+    .run(id, now()).lastInsertRowid;
+}
+
+function manualCheck(db: DB, id: number) {
+  const lead = activeCompany(db, 1, id)!;
+  return checkByPerson(
+    db,
+    lead,
+    { id: 1, role: 'admin', name: 'Manager' },
+    {
+      name: lead.name,
+      website: lead.website,
+      country: lead.country,
+      revision: lead.revision,
+      dna_run_id: lead.run,
+      dna_confirmed: true,
+      recipients: [email],
+      note: 'Confirmed by hand',
+      evidence: [
+        { field: 'website', quote: site, url: lead.website },
+        { field: 'country', quote: country, url: lead.website },
+      ],
+    },
+  );
+}
 
 test('legacy answers that break the rules need a correction even if a reader approves', () => {
   for (const answer of ['A — B', 'Call [...]', 'Email ' + email, 'Call +33 123 456 789']) {
@@ -164,16 +196,26 @@ test('bounded fill follows the five bands and skips archived and current reading
   await createAuditRunner(db, f.secrets).runNext();
   assert.deepEqual(
     db.prepare('SELECT lead_id FROM audit_queue ORDER BY priority,lead_id').pluck().all(),
-    [first, voided, low, none, other, last],
+    [voided, first, low, none, other, last],
   );
   const progress = auditProgress(db);
   assert.deepEqual(
     progress.stages.map((s) => s.total),
-    [2, 1, 1, 1, 1],
+    [1, 1, 1, 1, 1],
   );
+  assert.deepEqual(progress.rechecks, { done: 0, pending: 1 });
   assert.equal(progress.total, 6);
   assert.equal(progress.done, 0);
   assert.equal(progress.companies_per_hour, null);
+  const plan = (sql: string, id: number) =>
+    JSON.stringify(db.prepare('EXPLAIN QUERY PLAN ' + sql).all(1, id));
+  assert.match(plan(repairBatchSql, 0), /SEARCH company_checks USING INDEX audit_repair/);
+  const repairPlan = plan(repairKeySql, voided);
+  assert.doesNotMatch(repairPlan, /SCAN (leads|l)\b/);
+  assert.match(repairPlan, /SEARCH l USING INTEGER PRIMARY KEY/);
+  assert.match(repairPlan, /company_checks_latest/);
+  assert.match(repairPlan, /dna_runs_lead/);
+  assert.match(repairPlan, /lead_field_history_lead/);
   assert.match(
     JSON.stringify(
       db
@@ -368,6 +410,124 @@ async function setup(t: TestContext) {
     },
   };
 }
+
+test('1010279: retiring proof voids Checked and wakes the idle runner only once', async (t) => {
+  const { db, runner, state, add, begin } = await setup(t);
+  const id = await add();
+  const lead = { project_id: 1, id };
+  await begin();
+  await runner.runNext();
+  await runner.runNext();
+  assert.equal(auditProgress(db).position, 'Watching for repairs');
+  const original = currentCheck(db, lead);
+  assert.equal(original.checked, true);
+  db.prepare(
+    'UPDATE dna_sources SET superseded_at=? WHERE project_id=1 AND lead_id=? AND id=?',
+  ).run(now(), id, original.evidence[0].source_id);
+  assert.equal(currentCheck(db, lead).reason, 'Check the website evidence again.');
+  newDna(db, id);
+  await runner.runNext();
+  assert.equal(currentCheck(db, lead).checked, true);
+  assert.deepEqual(auditProgress(db).rechecks, { done: 1, pending: 0 });
+  assert.equal(auditProgress(db).total, 1);
+  await runner.runNext();
+  assert.equal(state.ops.length, 4);
+  assert.equal(
+    db
+      .prepare('SELECT count(*) FROM company_checks WHERE project_id=1 AND lead_id=?')
+      .pluck()
+      .get(id),
+    2,
+  );
+});
+
+test('1001111: four DNA runs after unclear coalesce on fill, then only new repairs wake it', async (t) => {
+  const { db, runner, state, add, begin } = await setup(t);
+  const id = await add();
+  state.unclear = true;
+  await begin();
+  await runner.runNext();
+  configureAudit(db, { ...start, running: false });
+  db.prepare(
+    "UPDATE company_checks SET checked_at='2026-01-01T00:00:00Z',reason='Website may belong to another company' WHERE project_id=1 AND lead_id=?",
+  ).run(id);
+  for (let i = 0; i < 4; i++) newDna(db, id);
+  // Simulate an upgrade: the old queue is already past this company, with no notifications.
+  db.exec('DELETE FROM audit_changes');
+  configureAudit(db, start);
+  await runner.runNext();
+  assert.equal(auditProgress(db).held, 1);
+  assert.deepEqual(auditProgress(db).rechecks, { done: 1, pending: 0 });
+  db.prepare('UPDATE leads SET updated_at=? WHERE project_id=1 AND id=?').run(now(), id);
+  await runner.runNext();
+  assert.equal(state.ops.length, 4);
+  newDna(db, id);
+  await runner.runNext();
+  await runner.runNext();
+  assert.equal(state.ops.length, 6);
+  await delay(5);
+  db.prepare(
+    `INSERT INTO lead_field_history(project_id,lead_id,field,previous_value,new_value,origin,changed_by,changed_at)
+    VALUES(1,?,'city','Old','New','person','BDA',?)`,
+  ).run(id, now());
+  await runner.runNext();
+  assert.equal(state.ops.length, 8);
+  state.unclear = false;
+  db.prepare('UPDATE leads SET website=? WHERE project_id=1 AND id=?').run(website + 'about', id);
+  await runner.runNext();
+  await runner.runNext();
+  assert.equal(state.ops.length, 10);
+  assert.equal(currentCheck(db, { project_id: 1, id }).checked, true);
+});
+
+test('a current person check wins at fill and after a re-check is queued', async (t) => {
+  const { db, runner, state, add, begin } = await setup(t);
+  const first = await add();
+  const second = await add(2);
+  for (const id of [first, second]) {
+    recordCompanyCheck(db, { project_id: 1, lead_id: id, method: 'reader', result: 'failed' });
+    newDna(db, id);
+  }
+  assert.equal(manualCheck(db, first).checked, true);
+  await begin();
+  assert.deepEqual(auditProgress(db).rechecks, { done: 0, pending: 1 });
+  assert.equal(manualCheck(db, second).checked, true);
+  await runner.runNext();
+  await runner.runNext();
+  assert.equal(state.reads, 0);
+  assert.equal(auditProgress(db).total, 0);
+});
+
+test('a failed re-check stays exhausted across restart until another DNA run', async (t) => {
+  const { db, runner, state, add, begin } = await setup(t);
+  const id = await add();
+  recordCompanyCheck(db, { project_id: 1, lead_id: id, method: 'reader', result: 'unclear' });
+  newDna(db, id);
+  state.invalid = true;
+  await begin();
+  for (let i = 0; i < 4; i++) await runner.runNext();
+  assert.equal(auditProgress(db).failed, 1);
+  configureAudit(db, { ...start, running: false });
+  state.invalid = false;
+  configureAudit(db, start);
+  await runner.runNext();
+  assert.equal(state.reads, 3);
+  assert.equal(
+    db
+      .prepare('SELECT count(*) FROM company_checks WHERE project_id=1 AND lead_id=?')
+      .pluck()
+      .get(id),
+    1,
+  );
+  configureAudit(db, { ...start, running: false });
+  newDna(db, id);
+  await runner.runNext();
+  assert.equal(state.reads, 3);
+  configureAudit(db, start);
+  await runner.runNext();
+  assert.equal(state.reads, 4);
+  assert.equal(auditProgress(db).checked, 1);
+});
 
 test('real bulk leases, blind prompts, append DNA, gate, undo and unchanged stage and mail', async (t) => {
   const { db, state, add, runner, begin } = await setup(t);
@@ -630,7 +790,7 @@ test('a later run can hold and undo the same redirect again without losing the f
     }
     await runner.runNext();
     await runner.runNext();
-    assert.equal(auditProgress(db).running, false);
+    assert.equal(auditProgress(db).position, 'Watching for repairs');
     assert.equal(auditProgress(db).held, 1);
     assert.equal(auditProgress(db).failed, 0);
     assert.equal(activeCompany(db, 1, id)!.check_id, null);
@@ -687,32 +847,20 @@ for (const failure of [
   'apply',
 ]) {
   test(
-    failure + ' failure leaves Checked intact, records the attempt and a separate repair note',
+    failure +
+      ' failure leaves the voided check intact, records the attempt and a separate repair note',
     async (t) => {
       const { db, state, runner, add, begin, app } = await setup(t);
       const id = await add();
       const lead = activeCompany(db, 1, id)!;
-      const check = () =>
-        checkByPerson(
-          db,
-          lead,
-          { id: 1, role: 'admin', name: 'Manager' },
-          {
-            name: lead.name,
-            website,
-            country: lead.country,
-            revision: lead.revision,
-            dna_run_id: null,
-            recipients: [email],
-            note: 'Confirmed by hand',
-            evidence: [
-              { field: 'website', quote: site, url: website },
-              { field: 'country', quote: country, url: website },
-            ],
-          },
-        );
-      const original = check();
-      assert.equal(original.checked, true);
+      const check = () => manualCheck(db, id);
+      assert.equal(check().checked, true);
+      db.prepare('UPDATE company_checks SET voided_at=? WHERE project_id=1 AND lead_id=?').run(
+        now(),
+        id,
+      );
+      const original = currentCheck(db, lead);
+      assert.equal(original.checked, false);
       await begin();
       state.failure = failure;
       if (failure === 'interrupted')
@@ -750,7 +898,7 @@ for (const failure of [
             .expect(200)
         ).body;
       const detail = (await get('/' + id)).company_check;
-      assert.equal(detail.checked, true);
+      assert.equal(detail.checked, false);
       assert.equal(detail.reason, note);
       const list = await get('?company_checked=repair');
       assert.equal((list.leads ?? list).length, 1);
@@ -940,7 +1088,7 @@ test('the scheduler waits one second for queued work and five seconds with nothi
   t.mock.timers.tick(4999);
   assert.equal(auditProgress(f.db).running, true);
   t.mock.timers.tick(1);
-  assert.equal(auditProgress(f.db).running, false);
+  assert.equal(auditProgress(f.db).position, 'Watching for repairs');
 });
 
 test('a worker limit delays the next tick five seconds even with a company in progress', async (t) => {

@@ -229,9 +229,21 @@ test('rollback hides withdrawals, stops repairs, permits the old export and resp
   db.prepare(`INSERT INTO qualification_job_items(job_id,project_id,lead_id,status,worker,claim_id)
     VALUES(?,?,?,'PENDING','agy','claim')`).run(job, p, kept.id);
   const tables = (conn: Database.Database) =>
-    conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all();
-  const oldTables = tables(db).filter(name =>
-    name !== 'company_checks' && name !== 'address_confirmation_history' && name !== 'flow_kits');
+    conn.prepare<[], string>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all();
+  const parked = new Set([
+    'company_checks', 'address_confirmation_history', 'flow_kits', 'email_test_sends',
+    'audit_control', 'audit_queue', 'audit_journal', 'audit_changes',
+  ]);
+  const oldTables = tables(db).filter(name => !parked.has(name));
+  db.prepare("UPDATE audit_control SET project_id=?,at_once=3,running=1,owner='old' WHERE id=1").run(p);
+  for (const lead of [kept, erased]) {
+    db.prepare('INSERT INTO audit_queue(project_id,lead_id,priority,updated_at) VALUES(?,?,-1,1)').run(p, lead.id);
+    db.prepare('INSERT OR IGNORE INTO audit_changes VALUES(?,?)').run(p, lead.id);
+    db.prepare(`INSERT INTO audit_journal(project_id,lead_id,check_id,undo_json,version,created_at)
+      VALUES(?,?,1,?,'v1','now')`).run(p, lead.id, JSON.stringify({ email: lead.contact_email }));
+    db.prepare(`INSERT INTO email_test_sends(account_id,project_id,lead_id,mailbox_id,draft_hash,started_at,addresses_json)
+      VALUES(?,?,?,1,'draft',1,?)`).run(adminId, p, lead.id, JSON.stringify([lead.contact_email]));
+  }
   const kit = db.prepare("INSERT INTO flow_kits(project_id,lead_id,script_json,share_hash) VALUES(?,?,?,?)");
   kit.run(p,kept.id,'{"story":"Keep"}','old-link');
   kit.run(p,erased.id,'{"story":"Erase"}',null);
@@ -298,6 +310,11 @@ test('rollback hides withdrawals, stops repairs, permits the old export and resp
   assertExportCoverage(upgraded);
   assert.deepEqual(upgraded.pragma('foreign_key_check'), []);
   assert.equal(upgraded.prepare("SELECT 1 FROM meta WHERE key GLOB 'company_rollback*'").get(), undefined);
+  assert.deepEqual(upgraded.prepare('SELECT project_id,at_once,running,owner FROM audit_control WHERE id=1').get(),
+    { project_id: p, at_once: 3, running: 0, owner: '' });
+  for (const table of ['audit_queue', 'audit_changes', 'audit_journal', 'email_test_sends']) {
+    assert.deepEqual(upgraded.prepare(`SELECT lead_id FROM ${table} WHERE project_id=?`).pluck().all(p), [kept.id]);
+  }
   assert.deepEqual(upgraded.prepare('SELECT lead_id,script_json,share_hash FROM flow_kits WHERE project_id=?').all(p),
     [{lead_id:kept.id,script_json:'{"story":"Keep"}',share_hash:null}]);
   assert.deepEqual(upgraded.prepare('SELECT email,not_seen_at FROM lead_website_emails WHERE project_id=? AND not_seen_at IS NOT NULL')
