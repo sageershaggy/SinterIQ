@@ -117,7 +117,7 @@ const foldSpace = (gap: string) =>
   /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : gap.includes('\t') ? '\t' : ' ';
 // Raw HTML excerpts can arrive independently of the page's evidenceText.
 const markupGap = (gap: string) =>
-  /<\/?(?:tr|li)\b/i.test(gap) ? '\n' : /<\/t[dh]\b/i.test(gap) ? '\t' : ' ';
+  /<\/?(?:tr|li)\b/i.test(gap) ? '\n' : /<\/?(?:div|h[1-6]|p|td|th)\b/i.test(gap) ? '\t' : ' ';
 function flowLayout(value: string) {
   for (let pass = 0; pass < 3 && value.includes('&'); pass++) {
     const decoded = decodeHTML(value);

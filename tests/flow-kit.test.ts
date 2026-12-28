@@ -268,6 +268,12 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     };
     if (type === 1) {
       assert.match(prompt.system, /Quote the specific service in basis\./);
+      assert.ok(
+        prompt.system.includes(
+          'Name the quoted service and what the buyer already has. Choose one supported question below for what’s missing. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check.',
+        ),
+      );
+      assert.doesNotMatch(prompt.system, /For timing ask/);
       assert.match(prompt.system, /What time works best for you\?/);
       assert.match(prompt.system, /Having a file does not mean it was sent\./);
       assert.equal(variation({ ask: 'What time works best for you?' }).review?.draftOnly, false);
@@ -1113,6 +1119,54 @@ async function assertMaskedRequests(
   return { writer, checker, websites };
 }
 
+// Capture all three requests whenever possible. On a local time hold, inspect
+// the writer request and build both unsent review payloads in memory.
+async function checkNumberRequests(
+  run: ReturnType<typeof noticeReview>,
+  page: string,
+  excerpt: string,
+  saved: string,
+  held: boolean,
+  forbidden: RegExp,
+  mask: (s: string) => string,
+) {
+  assert.ok(page.includes(excerpt));
+  for (const phone of ['', saved]) {
+    for (const quote of ['', excerpt]) {
+      const { calls, payloads, site, script, input } = await run(
+        page,
+        clearSite,
+        4,
+        quote,
+        (_, lead) => {
+          lead.company_phone = phone;
+        },
+        '',
+      );
+      assert.deepEqual(calls, held ? ['writer'] : ['writer', 'script', 'site'], page);
+      assert.equal(script.review?.draftOnly, held, page);
+      const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+      const checker = held
+        ? checkInput(script, input)
+        : (payloads[1] as ReturnType<typeof checkInput>);
+      const websites = held
+        ? siteBatches(script, input.checkerPages).batches
+        : site.map((s) => s.passages);
+      for (const value of strings([payloads, checker, websites]))
+        assert.doesNotMatch(value, forbidden);
+      assert.ok(writer.facts.length && checker.quotes?.length);
+      for (const request of [writer, checker]) {
+        assert.equal(request.service.description, '');
+        assert.equal(request.restrictions.includes(mask(excerpt)), Boolean(quote), page);
+      }
+      assert.ok(
+        websites.flat().some((p) => p.text === mask(page)),
+        page,
+      );
+    }
+  }
+}
+
 test('round 23 screens Vodafone bullets and Airtel codes before the writer and both reviews', async (t) => {
   const run = noticeReview(t);
   const intro = 'You can contact Vodafone customer care by webchat or over the phone by dialling:';
@@ -1144,51 +1198,98 @@ test('round 23 screens Vodafone bullets and Airtel codes before the writer and b
     [airtel, 'Check Airtel Unlimited Packs *121*1#', '*121*1#'],
     [airtel, 'Offers Check Code *121#', '*121#'],
   ]) {
-    assert.ok(page.includes(excerpt));
-    for (const phone of ['', saved]) {
-      for (const quote of ['', excerpt]) {
-        const { calls, payloads, site, script, input } = await run(
-          page,
-          clearSite,
-          4,
-          quote,
-          (_, lead) => {
-            lead.company_phone = phone;
-          },
-          '',
-        );
-        // A possible hidden time stops the kit after the writer. Inspect the
-        // unsent projections too, without letting a hold hide a writer leak.
-        const held = page !== airtel;
-        const checker = held
-          ? checkInput(script, input)
-          : (payloads[1] as ReturnType<typeof checkInput>);
-        const websites = held
-          ? siteBatches(script, input.checkerPages).batches
-          : site.map((s) => s.passages);
-        const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
-        for (const value of strings([payloads, checker, websites]))
-          assert.doesNotMatch(value, /191|0333|304|0044|7836|123|121|198|[*#]\d|\d#/);
-        assert.deepEqual(calls, held ? ['writer'] : ['writer', 'script', 'site']);
-        assert.equal(script.review?.draftOnly, held);
-        assert.ok(writer.facts.length && checker.quotes?.length);
-        const mask = (s: string) =>
-          s.replace(/0333 304 0191|0044 7836 191 191|[*#\d]+/g, '[phone]').replaceAll('\n', ' ');
-        for (const request of [writer, checker]) {
-          assert.equal(request.service.description, '');
-          assert.equal(request.restrictions.includes(mask(excerpt)), Boolean(quote));
-        }
-        assert.ok(
-          websites.flat().some((p) => p.text === mask(page)),
-          page,
-        );
-      }
-    }
+    await checkNumberRequests(
+      run,
+      page,
+      excerpt,
+      saved,
+      page !== airtel,
+      /191|0333|304|0044|7836|123|121|198|[*#]\d|\d#/,
+      (s) => s.replace(/0333 304 0191|0044 7836 191 191|[*#\d]+/g, '[phone]').replaceAll('\n', ' '),
+    );
   }
 });
 
-test('round 23 retains counts, years, prices and references in all three requests', async (t) => {
-  const copy = '120 rooms, 800 customers, trading since 1998, AED 450, F24.';
+test('round 24 screens mobiles beside headings and the Jio IVR instruction in every request', async (t) => {
+  const run = noticeReview(t);
+  const mobile = '<div>Mobile: 9876543210</div><h2>Business hours</h2>';
+  const instruction = 'Jio नंबर से 1991 पर कॉल करें';
+  const ivr = `<table><tr><td>IVR</td><td>${instruction}</td></tr></table>`;
+  for (const [html, digits, excerpt] of [
+    [mobile, '9876543210'],
+    [mobile + '<p>Mon - Fri: 9:00 AM to 5:00 PM</p>', '9876543210'],
+    ['<div>9876543210</div><h2>Services</h2>', '9876543210'],
+    ['<div>789</div><h2>Timings</h2>', '789'],
+    [ivr, '1991', instruction],
+    [instruction, '1991'],
+  ]) {
+    const page = evidenceText(html);
+    await checkNumberRequests(
+      run,
+      page,
+      excerpt ?? page,
+      digits,
+      html.includes('Mon'),
+      new RegExp(digits),
+      (s) => s.replace(digits, '[phone]').replace(/\s+/g, ' '),
+    );
+  }
+});
+
+test('round 24 only short counts within a block can use a following noun', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const tag of ['div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'li', 'td']) {
+    for (const html of [`191<${tag}>Customers</${tag}>`, `<${tag}>191</${tag}>Customers`]) {
+      assert.equal(maskDetails(evidenceText(html), screen), '[phone] Customers', html);
+      assert.equal(maskDetails(html, screen).trim(), '[phone] Customers', html);
+    }
+  }
+  for (const label of ['Mobile', 'Mob', 'Mob.'])
+    assert.equal(maskDetails(label + ': 456 rooms', screen), label + ': [phone] rooms');
+  for (const number of ['10000', '123456', '9876543', '987 654 3210', '9876543210']) {
+    for (const unit of ['people', 'rooms', 'kg', 'Business hours'])
+      assert.equal(maskDetails(number + ' ' + unit, screen), '[phone] ' + unit);
+  }
+  for (const unit of ['%', ' USD', ' kg'])
+    assert.equal(maskDetails('9,876,543' + unit, screen), '[phone]' + unit);
+  assert.equal(maskDetails(evidenceText('<div>120 <b>rooms</b></div>'), screen), '120 rooms');
+});
+
+test('round 24 requires evidence for a standalone year in its own clause', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const text of [
+    'since 1998',
+    'est. 2004',
+    'established 2004',
+    'Founded 1991',
+    'in 2026',
+    'from 1991 to 2026',
+    'Copyright 2026',
+    '© 2026',
+    'December 2026',
+    'Feb. 1991',
+  ])
+    assert.equal(maskDetails(text, screen), text, text);
+  for (const text of [
+    '1900',
+    '1991',
+    '2001',
+    '2099',
+    'IVR 1991',
+    'Established elsewhere. IVR 1991',
+    'Since; 1991',
+    'from 1991',
+    '1991 to 2026',
+    'Valid until 2099',
+    'Call us in 1991',
+  ])
+    assert.equal(maskDetails(text, screen), text.replace(/\d{4}/g, '[phone]'), text);
+  assert.equal(maskDetails('May 31, 1991. IVR 1991', screen), 'May 31, 1991. IVR [phone]');
+  assert.equal(maskDetails('May 31, 2025 IVR 1991', screen), 'May 31, 2025 IVR [phone]');
+});
+
+test('round 24 retains counts, years, prices and references in all three requests', async (t) => {
+  const copy = '120 rooms, 800 customers, trading since 1998, established 2004, AED 450, F24.';
   const { calls, payloads, site } = await noticeReview(t)(copy, clearSite, 4, copy);
   assert.deepEqual(calls, ['writer', 'script', 'site']);
   const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
@@ -1228,7 +1329,7 @@ test('round 23 defaults to masking standalone numbers and keeps counts and expli
     '800 customers',
     '300 sq ft',
     '500 employees',
-    '10000 people',
+    '9999 people',
     'since 1998',
     'AED 450',
     '100%',
@@ -1445,7 +1546,7 @@ test('round 21 applies contact instructions across a clause and preserves other 
     '800 AED',
     'Send 155 parcels',
     'Founded in 1900',
-    'Valid until 2099',
+    'Valid from 1998 to 2099',
     'Open 24/7',
     'F24',
     'Hours 0800 to 1700',
@@ -2141,9 +2242,10 @@ test('Flow uses the whole decoded run regardless of surrounding words', () => {
     }
     for (const kept of ['2001', '28/12/2026', '08:00–17:00', '£800555', 'TRN 800555']) {
       const text = label + ' ' + kept;
-      const expected = /^(tel|phone|WhatsApp)$/.test(label)
-        ? text.replace(/2001|800555/, '[phone]')
-        : text;
+      const expected =
+        (kept === '2001' && label !== 'Hours:') || /^(tel|phone|WhatsApp)$/.test(label)
+          ? text.replace(/2001|800555/, '[phone]')
+          : text;
       assert.equal(maskDetails(text, screen), expected);
     }
   }
@@ -2178,8 +2280,8 @@ test('Flow protects times, dates, amounts and references without a phone label',
     'September 24, 2025 6 Insights',
     '28/12/2026 6 Insights',
     '28th December 2026',
-    '1900',
-    '2099',
+    'since 1900',
+    'in 2099',
     '£12345.67',
     'AED 12,345.00',
     '12345 USD',
@@ -3093,6 +3195,15 @@ test('Active Auto keeps the ISO date and checks the phone within its own line', 
   assert.equal(flat.hiddenTime, true);
   assert.match(flat.checkerPages[0].join(' '), /2026-12-27/);
   update.run(original, lead.project_id, lead.id, risk.url);
+  // In the original layout the year and its caption are on separate lines.
+  // A hidden compact time stops review. Give the positive control explicit years.
+  const separate = flowContext(db, lead, { name: service, description: '' }, 1);
+  assert.equal(separate.hiddenTime, true);
+  assert.match(separate.checkerPages[0].join(' '), /Physical Workshop \[phone\] In Dubai since/);
+  const captioned = original
+    .replace(/2013\s+In Dubai since/, 'In Dubai since 2013')
+    .replace(/©\s+2026/, '© 2026');
+  update.run(captioned, lead.project_id, lead.id, risk.url);
   const input = flowContext(db, lead, { name: service, description: '' }, 1);
   assert.equal(input.hiddenTime, false);
   assert.deepEqual(input.restrictions, ['Sunday: Closed']);

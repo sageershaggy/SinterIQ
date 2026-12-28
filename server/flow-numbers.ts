@@ -18,14 +18,14 @@ const numberedAddress =
   /\b(?:Clinic\s\d+,\s(?:\p{Lu}[\p{L}'’-]+\s){1,3}(?:Street|Tower|Mall)|Suite\s\d+|Building\s\d+|P\.?O\.?\sBox\s\d+)\b/gu;
 export const wholeAddress = new RegExp('^' + numberedAddress.source + '$', 'u');
 
-// A count needs its own word in the same cell. A space here is deliberate:
-// a tab separates cells and a newline starts a new row or list item.
+// A count needs its own word in the same block. A space here is deliberate:
+// tabs separate blocks and cells, newlines separate rows and list items.
 // Prefer positive evidence of a quantity (plural nouns, irregular plurals
 // and units of measure). An arbitrary next word can be a network name.
 const countWord =
   /^(?:\p{L}{2,}s|people|children|men|women|staff|personnel|feet|sq|ft|ac|ha|km|cm|mm|m|kg|mg|g|lb|ml|l|kw|mw|kwh|mb|gb|tb|million|billion|thousand|percent)$/iu;
-const functionWord =
-  /^(?:this|thus|was|has|its|his|ours|yours|theirs|across|unless|plus|yes|always)$/i;
+const nonCountWord =
+  /^(?:this|thus|was|has|its|his|ours|yours|theirs|across|unless|plus|yes|always|business)$/i;
 const compactHour = /(?:[01]\d|2[0-3])[0-5]\d|2400/.source;
 const hoursLabel = /\bhours?:? $/i;
 const hoursStart = new RegExp(String.raw`^(?:${compactHour}) to (?:${compactHour})\b`, 'i');
@@ -35,16 +35,28 @@ const hoursEnd = new RegExp(
 );
 
 function counted(number: string, after: string) {
-  if (!/^[1-9]\d{2,}$/.test(number)) return false;
+  if (!/^[1-9]\d{0,3}$/.test(number)) return false;
   const word = /^ (\p{L}+)/u.exec(after)?.[1];
-  if (!word || functionWord.test(word)) return false;
-  if (/^(?:hrs?|hours?)$/i.test(word)) return number.length <= 4;
-  return countWord.test(word);
+  if (!word || nonCountWord.test(word)) return false;
+  return /^(?:hrs?|hours?)$/i.test(word) || countWord.test(word);
 }
 
-function protectedShortNumber(number: string, before: string, after: string) {
-  if (/^(?:19|20)\d\d$/.test(number)) return true;
-  if (/\p{L}$/u.test(before) || /^\p{L}/u.test(after)) return true;
+// Require a cue tied to this year, not an unrelated date elsewhere in the text.
+const yearCue = /(?:\b(?:since|est\.|established|founded|in|copyright)[: ]+|© *)$/i;
+const rangeStart = /^ to (?:19|20)\d\d\b/i;
+const rangeEnd = /\bfrom (?:19|20)\d\d to $/i;
+
+function protectedShortNumber(number: string, before: string, after: string, datedYear?: string) {
+  if (/\p{L}$|\bINV-$/u.test(before) || /^\p{L}/u.test(after)) return true;
+  if (
+    /^(?:19|20)\d\d$/.test(number) &&
+    (number === datedYear ||
+      yearCue.test(before) ||
+      monthName.test(before) ||
+      (/\bfrom $/i.test(before) && rangeStart.test(after)) ||
+      rangeEnd.test(before))
+  )
+    return true;
   if (compactClock.test(number) && (hoursLabel.test(before) || /^ (?:hrs?|hours?)\b/i.test(after)))
     return true;
   if (/\bfrom $/i.test(before) && hoursStart.test(number + after.slice(0, 9))) return true;
@@ -69,7 +81,7 @@ const serviceDigits = new RegExp(`^${prefix}${join}${group}$`, 'u');
 // Match at the start of a word, including inflections such as dialling
 // and complaints. The same stems identify a directly addressed code.
 const contact =
-  /\b(?:(?:call|dial|ring|phon|tel|text|sms|whatsapp|hotline|helpline|contact|reach|care|complain|support|enquir|inquir|number)[a-z]*|customer[ -]service\w*|toll[ -]?free\b|t *:)/i;
+  /\b(?:(?:call|dial|ring|phon|tel|text|sms|whatsapp|hotline|helpline|contact|reach|care|complain|support|enquir|inquir|number)[a-z]*|mob(?:ile)?\b|customer[ -]service\w*|toll[ -]?free\b|t *:)/i;
 const numbered = /\bno\. *(?=\d)/i;
 const phoneLabel = new RegExp(
   String.raw`(?:${contact.source}|\bno\.)(?:[ -]cent(?:re|er)| us)?(?: on| at| to)?[.: |#(-]*$`,
@@ -123,7 +135,7 @@ function validDate(value: string, before: string) {
 
 // Keep decimals and directory labels inside a clause.
 const boundary =
-  /[;!?。！？\n]|(?<!\b(?:tel|no|reg|ext|dr|mr|mrs|ms|prof|[ap](?=\.m\b)|[ap]\.m(?=\.\s+(?:and|or|to)\b)))\.(?=\s*(?:[\p{L}\p{Sc}]|$))/giu;
+  /[;!?。！？\n]|(?<!\b(?:tel|mob|no|reg|ext|dr|mr|mrs|ms|prof|[ap](?=\.m\b)|[ap]\.m(?=\.\s+(?:and|or|to)\b)))\.(?=\s*(?:[\p{L}\p{Sc}]|$))/giu;
 const timeWords =
   /\b(?:only|until|before|after|between|accepted|windows?|requests?|submissions?|deadlines?|days|noon|midnight|weekdays?|weekends?|mon(?:days?)?|tue(?:s|sdays?)?|wed(?:nesdays?)?|thu(?:rs?|rsdays?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?)\b/i;
 
@@ -345,6 +357,8 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
   text = separateBrands(text, (label, start) => labels.push([start, start + label.length]));
   yield* labels;
   yield* savedSpans(text, known);
+  // A dated headline can repeat the date's year in the same clause.
+  let dated: { clause: number; year: string } | undefined;
   for (const match of text.matchAll(run)) {
     let at = match.index;
     const stop = at + match[0].length;
@@ -356,6 +370,7 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
       const part = token.exec(text);
       const before = text.slice(Math.max(0, at - 40), at);
       if (part && (part[1] || (part[2] && validDate(part[2], before)))) {
+        if (part[2]) dated = { clause: clause.start, year: part[2].match(/\d{4}/)![0] };
         at += part[0].length;
       } else if (part?.[3] && labelled) {
         const end = at + part[0].length;
@@ -376,19 +391,23 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         const nextPrice = boundaryAt < stop && /^ *\p{Sc}/u.test(text.slice(boundaryAt + 1));
         let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop);
         const number = text.slice(at, end);
+        const digitCount = digitsOnly(number).length;
         const registered = /^\d+$/.test(number) && register.test(before);
+        // A following unit (including % or a currency) cannot justify
+        // exposing a phone-length run. Keep explicitly priced amounts.
         const money =
           amount.test(number) &&
-          (currencyBefore.test(before) || currencyAfter.test(text.slice(end, end + 20)));
+          (currencyBefore.test(before) ||
+            (digitCount < 7 && currencyAfter.test(text.slice(end, end + 20))));
         if (/\btel:$/.test(before) && telLink.test('tel:' + number)) {
           const extension = /^;ext=\d+/.exec(text.slice(end))?.[0] ?? '';
           yield [at - 4, end + extension.length] as const;
         } else if (instruction && /\d{3}/.test(number)) {
           yield codeSpan(at, number);
-        } else if (!registered && !money && !counted(number, text.slice(end))) {
-          if (digitsOnly(number).length >= 5 || serviceDigits.test(number)) {
+        } else if (!registered && !money) {
+          if (digitCount > 4 || serviceDigits.test(number)) {
             yield [at, end] as const;
-          } else {
+          } else if (!counted(number, text.slice(end))) {
             // With at most four digits only one group can be a short code.
             // A list index and the following row can share the same run.
             end = Math.min(end, boundaryAt + 1);
@@ -397,7 +416,8 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
               const start = at + group.index;
               const finish = start + group[0].length;
               const prefix = text.slice(Math.max(0, start - 40), start);
-              if (!protectedShortNumber(group[0], prefix, text.slice(finish)))
+              const datedYear = dated?.clause === clause.start ? dated.year : undefined;
+              if (!protectedShortNumber(group[0], prefix, text.slice(finish), datedYear))
                 yield [start, finish] as const;
             }
           }

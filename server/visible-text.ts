@@ -151,10 +151,13 @@ function collect(html: string, keepHidden: boolean, proof = false) {
   const links = proof ? telephoneLinks() : undefined;
   let skipped = 0;
   // Keep each visible list item and table row together for contact screening.
-  // Preserve a cell break after digits so the next cell can't supply a
+  // Preserve a block break after digits so the next block can't supply a
   // count noun. Unlike a newline this keeps contact labels on the same row.
-  const gap = (name: string) =>
-    proof && !skipped && (name === 'li' || name === 'tr') ? '\n' : ' ';
+  const gap = (name: string) => {
+    if (!proof || skipped) return ' ';
+    if (name === 'li' || name === 'tr') return '\n';
+    return /^(?:div|h[1-6]|p|td|th)$/.test(name) ? '\t' : ' ';
+  };
   const stack: boolean[] = [];
   const parser = new Parser(
     {
@@ -168,8 +171,7 @@ function collect(html: string, keepHidden: boolean, proof = false) {
       },
       onclosetag(name) {
         if (links) text = links.close(name, text);
-        if (proof && !skipped && (name === 'td' || name === 'th')) text += '\t';
-        else if (!joins.has(name)) text += gap(name);
+        if (!joins.has(name)) text += gap(name);
         if (stack.pop()) skipped--;
       },
       ontext(data) {
