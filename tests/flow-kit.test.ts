@@ -226,6 +226,11 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Respect exclusions. Keep unanswered questions pending./);
     assert.match(prompt.system, /Read each complete reply\. Keep its exclusions and conditions\./);
     assert.match(prompt.system, /Name the detail that changes the next decision\./);
+    assert.ok(
+      prompt.system.includes(
+        'Use a quoted day of the week, including weekends, otherwise leave empty. Prefer a stated closed day for routine enquiries. For round-the-clock service, focus on the decision the details support.',
+      ),
+    );
     assert.match(
       prompt.system,
       /Aim for 12 words for the opening, 14 for staff and 15 for narration\./,
@@ -279,7 +284,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.match(prompt.system, /Quote the specific service in basis\./);
       assert.ok(
         prompt.system.includes(
-          'Name the quoted service and what the buyer already has. Choose one supported question below for what’s missing. Start with the specific reason for the enquiry. Ask for a time only if it changes which option staff will check. Leave basis empty if none of the supported questions fits the site’s instructions. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check.',
+          'Name the quoted service and what the buyer already has. Ask one supported question that yields two useful card values from replies or attachments. A group count such as “three visitors” in the opening can supply one. If two values are unavailable, leave basis empty. Start with the specific reason for the enquiry. Ask for a time only if it changes which option staff will check. Leave basis empty if none of the supported questions fits the site’s instructions. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check.',
         ),
       );
       assert.doesNotMatch(prompt.system, /For timing ask/);
@@ -1256,6 +1261,168 @@ test('round 24 screens mobiles beside headings and the Jio IVR instruction in ev
       (s) => s.replace(digits, '[phone]').replace(/\s+/g, ' '),
     );
   }
+});
+
+test('round 29 screens staff lists and detached extensions in all three requests', async (t) => {
+  const run = noticeReview(t);
+  const role = 'CEO & Director of Sales (x102)';
+  const staff = '<ul><li>Jane Mercer, ' + role + '</li><li>Simon Ellis, President (x101)</li></ul>';
+  const linked = '<p>Main <a href="tel:5559999">5559999</a></p>';
+  const plain = '<p>Phone: 5559999 Fax: 5558888</p>';
+  const parts = 'x102 - Parts Sales';
+  const listing = linked + '<ul><li>' + parts + '</li></ul>';
+  for (const [html, excerpt, saved] of [
+    [plain + staff, role, '5559999'],
+    [linked + staff, role, '5559999'],
+    [linked + staff, role, '102'],
+    [linked + staff, 'Jane Mercer', '5559999'],
+    [linked + staff, 'Simon Ellis, President (x101)', '101'],
+    [listing, parts, '5559999102'],
+    ['<li>x889 - Parts Sales</li>', 'x889 - Parts Sales', '889'],
+  ]) {
+    await checkNumberRequests(
+      run,
+      evidenceText(html),
+      excerpt,
+      saved,
+      !excerpt.includes('889'),
+      /5559999|5558888|101|102|889|Jane|Mercer|Simon|Ellis/i,
+      (s) =>
+        s
+          .replace(/Jane Mercer|Simon Ellis/g, '[redacted]')
+          .replace(/5559999|5558888|x(?:101|102|889)/g, '[phone]')
+          .replaceAll('\n', ' '),
+      /Mercer|Ellis/.test(excerpt) ? null : undefined,
+    );
+  }
+});
+
+test('round 29 screens emergency headings, paragraphs and reversed rows in every request', async (t) => {
+  const run = noticeReview(t);
+  const police = '17 : POLICE SECOURS';
+  const rows = ['15 : SAMU', police, '18 : Pompiers'];
+  const heading = '<h2>' + police + '</h2><p>Pour signaler une infraction</p>';
+  for (const [html, excerpt, saved] of [
+    ['<h1>Numéros d’urgence</h1><ul><li>' + rows.join('</li><li>') + '</li></ul>', police, '17'],
+    [heading, police, '17'],
+    [
+      '<p>15 : SAMU Aide médicale</p>' + heading + '<p>18 : Pompiers En cas de feu</p>',
+      police,
+      '17',
+    ],
+    ['Police - 17', 'Police - 17', '17'],
+    ['Police (17)', 'Police (17)', '17'],
+    ['<table><tr><td>998</td><td>Ambulance</td></tr></table>', '998 Ambulance', '998'],
+  ]) {
+    await checkNumberRequests(
+      run,
+      evidenceText(html),
+      excerpt,
+      saved,
+      saved !== '998',
+      /\b(?:15|17|18|998)\b *(?::? *(?:SAMU|POLICE|Pompiers|Ambulance))|Police [- (]*17/i,
+      (s) => s.replace(/\b(?:15|17|18|998)\b/g, '[phone]').replace(/\s+/g, ' '),
+    );
+  }
+});
+
+test('round 29 rejects a vanity-only excerpt when the linked digits are on the next row', async (t) => {
+  const heading = 'After Hours: 13SICK';
+  const page = evidenceText(
+    '<p>' + heading + '</p><ul><li><a href="tel:137425">13 74 25</a></li></ul>',
+  );
+  assert.equal(page, heading + '\n[phone]');
+  await checkNumberRequests(
+    noticeReview(t),
+    page,
+    heading,
+    '137425',
+    true,
+    /SICK|\b13\b|137425|74 25/i,
+    () => 'After Hours: [phone] [phone]',
+    null,
+  );
+});
+
+test('round 29 covers extension markers, both label orders, and non-phone uses', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const marker of ['x', 'ext', 'ext.', 'extn', 'poste', '#']) {
+    for (const digits of ['11', '102', '1234', '12345']) {
+      const ext = marker + digits;
+      for (const row of [
+        ext,
+        '(' + ext + ')',
+        '[Jane Mercer] (' + ext + ')',
+        ext + ' - Jane Mercer',
+        'Jane Mercer [' + marker + ' ' + digits + ']',
+      ]) {
+        const result = maskDetails(row, screen);
+        assert.match(result, /\[phone\]/, row);
+        assert.doesNotMatch(result, /\d|Jane|Mercer/, row);
+      }
+    }
+  }
+  for (const name of ['Jane de Silva', 'Ellis, Simon', 'Élodie Morel', 'Jane M. Mercer']) {
+    assert.equal(maskDetails(name + ' (x102)', screen), '[redacted] ([phone])');
+  }
+  for (const label of [
+    'POLICE SECOURS',
+    'SAMU',
+    'Pompiers',
+    'Ambulance',
+    'Reception',
+    'Reservations',
+    'Urgences',
+    'Sapeurs Pompiers',
+    'BOMBEROS',
+    'SOS',
+    'Emergências',
+    'Paramedics',
+    'إسعاف',
+    'सहायता',
+    '救急',
+  ]) {
+    for (const sep of [' : ', ' - ', ' ', ' — ']) {
+      for (const row of ['17' + sep + label, label + sep + '17'])
+        assert.doesNotMatch(maskDetails(row, screen), /\d/, row);
+    }
+  }
+  for (const row of [
+    '17 (Police)',
+    '(17) Police',
+    '١٧ شرطة',
+    '７：救急',
+    '0 Reception',
+    '1234 - Maintenance',
+  ])
+    assert.doesNotMatch(maskDetails(row, screen), /\d/, row);
+  assert.equal(maskDetails('[phone]\n13SICK', screen), '[phone] [phone]');
+  for (const kept of [
+    'BMW X5',
+    'X3',
+    'iPhone X',
+    'Xbox',
+    'x2',
+    '2x',
+    '3 x 4 m',
+    'Size 3 x 4 m',
+    '9 am Reception',
+    '9:30 Reception',
+    'AED 450',
+    'Price SOS 450',
+    '17.50 SOS',
+    '120 rooms',
+    '24 hours',
+    '7 days',
+    'since 1998',
+    '2026-12-28',
+    '28/12/2026',
+    'F24',
+    'Step 2',
+    '13SICK operates across Australia.',
+    '13SICK operates here.\n[phone]',
+  ])
+    assert.equal(maskDetails(kept, screen), kept.replaceAll('\n', ' '), kept);
 });
 
 test('round 28 screens linked vanity numbers on the page and in quoted instructions', async (t) => {

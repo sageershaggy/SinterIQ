@@ -155,7 +155,7 @@ function contactClause(value: string) {
 // Keep the parentheses of a standalone code in both scans. Parentheses
 // embedded in a longer phone, e.g. (800) 5555, belong to the whole run.
 function codeSpan(start: number, number: string) {
-  const inset = /^\(\d{3,}\)$/.test(number) ? 1 : 0;
+  const inset = /^\(\d+\)$/.test(number) ? 1 : 0;
   return [start + inset, start + number.length - inset] as const;
 }
 
@@ -256,16 +256,33 @@ function durationRange(part: RegExpExecArray, text: string) {
 // Read the whole clause before deciding which residual tokens can be shown.
 const phoneCue =
   /(?<!\p{L})(?:ph|t[eé]l(?:[eé]ph?one|efon)?|phones?|mob(?:ile)?|cell(?:phone)?|call(?:ing)?|fax|whats ?app|hotline|helpline|landline|dial(?:ling|ing)?|ring|appel\p{L}*|compos\p{L}*|poste|هاتف|جوال|واتساب|कॉल)(?!\p{L})/iu;
-const shortLabel = /(?:[\p{L}\p{M}]|\[redacted\])(?: *[:|] *| +)$/u;
-const extensionPrefix = /\b(?:x|extn?)\.? *[:#=]? *$/i;
+// The label can be in any script and on either side of the number. Some
+// directory labels would otherwise pass the English plural count heuristic.
+const shortLabel = /(?:[\p{L}\p{M}]|\[redacted\])(?: *[:|\p{Pd}()[\]] *| +)$/u;
+const followingLabel = /^(?: *[:|\p{Pd}()[\]] *| +)([\p{L}\p{M}]+|\[redacted\])/u;
+const countNoun =
+  /^(?:seats|guests|visits|students|employees|agents|clients|customers|parcels|products|events|insights|countries|communities|sites|locations|branches|offices|units|items|orders|projects|steps|business|months|mins|secs|lbs|kgs|meters|metres|miles)$/i;
+const extensionPrefix = /(?<![\p{L}\d])(?:x|extn?|poste)\.? *[:#=]? *|(?<![\d*])# */iu;
+const extensionEnd = new RegExp('(?:' + extensionPrefix.source + ')$', 'iu');
+export const extensionRow = new RegExp('(?:' + extensionPrefix.source + ')\\[phone\\]', 'iu');
+const extensionNumber = new RegExp(
+  '(?:' + extensionPrefix.source + ')(\\d{2,5})(?![\\d\\p{L}])',
+  'giu',
+);
+const dimensions = /^\d{1,4} *[x×] *\d{1,4} *(?:mm|cm|m|km|ft|in)\b/i;
 const ordinal = /\b(?:step|series) *[:#]? *$/i;
 const quantityUnit = /^ (?:rooms?|days?|weeks?|years?|hours?|hrs?|minutes?|seconds?)\b/i;
-const vanityEnd = new RegExp(
-  String.raw`^(?:\p{L}{3,}[\p{L}\d]*|[ \p{Pd}]${notUnit}\p{Lu}{3,}(?!\p{L}))`,
-  'u',
-);
+const vanityWord = String.raw`(?:\p{L}{3,}[\p{L}\d]*|[ \p{Pd}]${notUnit}\p{Lu}{3,}(?!\p{L}))`;
+const vanityEnd = new RegExp('^' + vanityWord, 'u');
 const wrappedPhone = /(?:\( *\[phone\] *\)|\[ *\[phone\] *\]|\[phone\])/.source;
 const adjacentPhones = new RegExp(wrappedPhone + '(?: *,? *' + wrappedPhone + ')+', 'g');
+// Only bridge a line break for a vanity number immediately touching a
+// linked mask. Keep the original lines for the hidden-time check.
+const vanityToken = String.raw`\d{1,4}` + vanityWord;
+const vanityLast = new RegExp(String.raw`(?<![\p{L}\d])${vanityToken}[,|: ]*$`, 'u');
+const vanityFirst = new RegExp('^' + vanityToken, 'u');
+const linkedLast = new RegExp(wrappedPhone + '[,|: ]*$');
+const linkedFirst = new RegExp('^' + wrappedPhone);
 
 function proseBrand(before: string, after: string) {
   return (
@@ -277,6 +294,8 @@ function proseBrand(before: string, after: string) {
 // A minute, day or decimal part cannot be a second destination. Skip the
 // entire expression, retaining evidence for a repeated year in this clause.
 function visibleNumber(text: string, index: number, before: string) {
+  const size = dimensions.exec(text.slice(index));
+  if (size) return { length: size[0].length };
   token.lastIndex = index;
   const part = token.exec(text);
   if (
@@ -291,8 +310,30 @@ function visibleNumber(text: string, index: number, before: string) {
   const rest = text.slice(index);
   const time = /^(?:(?:[01]?\d|2[0-3])[h∶][0-5]\d|24\/7)\b/i.exec(rest);
   if (time) return { length: time[0].length };
-  const length = price.exec(rest)![0].length;
-  if (currencyBefore.test(before) || currencyAfter.test(rest.slice(length))) return { length };
+  const amount = price.exec(rest)![0];
+  const after = rest.slice(amount.length);
+  // SOS is also a currency code. A bare short number beside SOS needs
+  // separate price evidence to override the emergency label.
+  if (
+    /^\d{1,4}$/.test(amount) &&
+    (/\bSOS $/.test(before) || /^ SOS\b/.test(after)) &&
+    !/\b(?:price|cost|fee|total|pay)[: ]+(?:SOS )?$/i.test(before)
+  )
+    return;
+  if (currencyBefore.test(before) || currencyAfter.test(after)) return { length: amount.length };
+}
+
+function directoryCount(value: string, before: string, after: string, label?: string) {
+  if (!counted(value, after, true)) return false;
+  // An English plural ending alone cannot distinguish "18 Pompiers" or
+  // "17 SOS" from a count. Require a unit, count noun or quantity cue.
+  return (
+    !label ||
+    !/s$/i.test(label) ||
+    quantityUnit.test(after) ||
+    countNoun.test(label) ||
+    /\b(?:all|over|about|nearly|more than|up to) $/i.test(before)
+  );
 }
 
 function screenClause(text: string, nearby: boolean, hidden: (number: string) => void) {
@@ -308,16 +349,16 @@ function screenClause(text: string, nearby: boolean, hidden: (number: string) =>
     const end = index + value.length;
     const after = text.slice(end);
     const masked = value === '[phone]';
-    // Keep a standalone "Ext." label and model names such as BMW X5.
-    const model = /\b[A-Z]{2,} X$/.test(before) && !phoneCue.test(before);
-    const extension =
-      nearby && !model && (!masked || anotherMask || cursor > 0) && extensionPrefix.exec(before);
+    // Keep a standalone "Ext." label. Strip the x or # even if the
+    // extension was the only saved number and is already a mask.
+    const prefix = masked && extensionEnd.exec(before);
+    const extension = prefix && (anotherMask || cursor > 0 || /^[x#]/i.test(prefix[0])) && prefix;
     // In flattened rows an uppercase word can introduce the next entry.
     const nextLabel =
       (/: *$/.test(before) && /^ [\p{L}\p{M}]+ *:/u.test(after)) ||
       (shortLabel.test(before) && /^ [\p{L}\p{M}]+ \d/u.test(after));
     const vanity = !nextLabel && vanityEnd.exec(after);
-    if (!masked && !extension) {
+    if (!masked) {
       const visible = visibleNumber(text, index, before);
       if (visible) {
         datedYear = visible.year ?? datedYear;
@@ -325,11 +366,12 @@ function screenClause(text: string, nearby: boolean, hidden: (number: string) =>
         continue;
       }
       const sharedUnit = /^ (?:and|or) (\d{1,4}) /i.exec(after);
+      const following = followingLabel.exec(after)?.[1];
       if (
         ordinal.test(before) ||
         register.test(before) ||
         (sharedUnit && counted(sharedUnit[1], after.slice(sharedUnit[0].length - 1), true)) ||
-        (counted(value, after, true) &&
+        (directoryCount(value, before, after, following) &&
           (quantityUnit.test(after) || (!nextLabel && !(nearby && vanity)))) ||
         (Number(value) <= 31 && monthName.test((/^ ([a-z]+)\b/i.exec(after)?.[1] ?? '') + ' '))
       )
@@ -337,7 +379,21 @@ function screenClause(text: string, nearby: boolean, hidden: (number: string) =>
       // An ordinal within a street address is not a labelled destination.
       if (!nearby && /\b(?:st|street|road), .* area $/i.test(before)) continue;
       if (vanity && firstMask < 0 && proseBrand(before, after.slice(vanity[0].length))) continue;
-      if (!nearby && (value.length > 4 || !shortLabel.test(before))) continue;
+      if (!nearby) {
+        if (value.length > 4) continue;
+        if (!shortLabel.test(before)) {
+          // A decimal tail, a hyphenated measure, or the count in a
+          // dated article title is not the start of a directory row.
+          if (
+            !following ||
+            /\d[.,]$/.test(before) ||
+            /^-(?:wheel|day|hour|year|seat)s?\b/i.test(after)
+          )
+            continue;
+          if (/^(?: \p{Lu}\p{L}+){1,3} \p{Lu}\p{L}+s [A-Z][a-z]+ \d{1,2}, \d{4}\b/u.test(after))
+            continue;
+        }
+      }
       if (
         protectedShortNumber(value, before, after, datedYear) &&
         !(nearby && vanity && /^\p{L}/u.test(after))
@@ -357,15 +413,24 @@ export function maskPhoneNeighbours(text: string, hidden: (number: string) => vo
   let result = '';
   let cursor = 0;
   for (const clause of clauses(text)) {
+    const end = clause.start + clause.text.length;
     const nearby =
-      clause.text.includes('[phone]') || phoneCue.test(clause.text) || contactClause(clause.text);
+      clause.text.includes('[phone]') ||
+      phoneCue.test(clause.text) ||
+      contactClause(clause.text) ||
+      (text[end] === '\n' &&
+        vanityLast.test(clause.text) &&
+        linkedFirst.test(text.slice(end + 1))) ||
+      (text[clause.start - 1] === '\n' &&
+        vanityFirst.test(clause.text) &&
+        linkedLast.test(text.slice(Math.max(0, clause.start - 32), clause.start - 1)));
     let screened = screenClause(clause.text, nearby, hidden);
     // A new short directory mask supplies context on both sides too.
     if (!nearby && screened !== clause.text) screened = screenClause(screened, true, hidden);
     result +=
       text.slice(cursor, clause.start) +
       screened.replace(adjacentPhones, '[phone]').replace(/\[phone\] +\)/g, '[phone])');
-    cursor = clause.start + clause.text.length;
+    cursor = end;
   }
   return result;
 }
@@ -600,6 +665,17 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
   // label will also match part of it. The screen merges overlaps.
   for (const match of text.matchAll(/[*#\d]+/g)) {
     if (dialString.test(match[0])) yield [match.index, match.index + match[0].length] as const;
+  }
+  // A staff row or an excerpt may have no phone heading at all. Mask the
+  // digits first, leaving the marker for staff screening and mask merging.
+  for (const match of text.matchAll(extensionNumber)) {
+    // Preserve a standalone uppercase model code (X1234) and dimensions.
+    if (/^X\d{4}$/.test(text.trim())) continue;
+    const before = text.slice(Math.max(0, match.index - 5), match.index);
+    const width = /\d{1,4} *$/.exec(before);
+    if (width && dimensions.test(text.slice(match.index - width[0].length))) continue;
+    const end = match.index + match[0].length;
+    yield [end - match[1].length, end] as const;
   }
   const labels: [number, number][] = [];
   const read = clauseReader(text);
