@@ -17,7 +17,8 @@ export type AgyOp =
   | 'reply'
   | 'research'
   | 'discovery'
-  | 'video';
+  | 'video'
+  | 'video_kit';
 export type DispatchOp = AgyOp | 'assistant' | 'diagnostic' | 'decisions' | 'search';
 const statuses = {
   no_project_key: 409,

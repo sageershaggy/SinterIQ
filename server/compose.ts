@@ -14,6 +14,7 @@ import { approvedTemplate } from './template-access';
 import type { Express } from 'express';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
 import { installIntroVideos } from './intro-videos';
+import { installFlowKits } from './flow-kits';
 import type { BrandRequest } from './company-brand';
 import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
@@ -428,6 +429,7 @@ export function installCompose(
   const mailLimit = perUser(60, 'Email send limit reached. Please retry in 15 minutes.');
   const aiLimit = perUser(30, 'AI suggestion limit reached. Please retry in 15 minutes.');
   installVideo(app, options, aiLimit);
+  installFlowKits(app, options, aiLimit, options.origin);
   const introVideos = installIntroVideos(app, options, aiLimit, options.origin);
   const scope = (projectId: unknown, leadId: unknown, user: User) => {
     const project = getProject(db, positiveId(projectId), user);

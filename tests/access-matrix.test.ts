@@ -865,6 +865,12 @@ function methods(entries: string[]) {
 }
 
 const introChanges = [
+  'GET /leads/:leadId/flow-kit',
+  'POST /leads/:leadId/flow-kit',
+  'POST /leads/:leadId/flow-kit/upload',
+  'POST /leads/:leadId/flow-kit/assemble',
+  'GET /leads/:leadId/flow-kit/file',
+  'PUT /leads/:leadId/flow-kit/share',
   'POST /leads/:leadId/intro-videos',
   'PUT /leads/:leadId/intro-videos/:id/script',
   'POST /leads/:leadId/intro-videos/:id/approve',

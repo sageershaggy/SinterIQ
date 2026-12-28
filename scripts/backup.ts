@@ -1,3 +1,4 @@
+import { flowName } from '../shared/flow-kit';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -70,11 +71,17 @@ function copyMovies(snapshot: Database.Database, dataDir: string, setDir: string
   )
     return;
   const dest = path.join(setDir, 'intro-videos');
-  for (const file of snapshot
-    .prepare('SELECT DISTINCT file FROM intro_videos WHERE file IS NOT NULL')
-    .pluck()
-    .iterate() as Iterable<string>) {
-    if (!/^\d+-\d+\.mp4$/.test(file)) fail('Invalid video file name in the snapshot.');
+  const flow = snapshot
+    .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_kits'")
+    .get();
+  const query =
+    'SELECT DISTINCT file FROM intro_videos WHERE file IS NOT NULL' +
+    (flow
+      ? " UNION SELECT file FROM flow_kits WHERE file IS NOT NULL UNION SELECT json_extract(value,'$.file') FROM flow_kits,json_each(uploads_json)"
+      : '');
+  for (const file of snapshot.prepare(query).pluck().iterate() as Iterable<string>) {
+    if (!/^\d+-\d+\.mp4$/.test(file) && !flowName.test(file))
+      fail('Invalid video file name in the snapshot.');
     const source = path.join(dataDir, 'intro-videos', file);
     // One lost video must not cost the database its backup. A restore marks the video as failed.
     if (!fs.lstatSync(source, { throwIfNoEntry: false })?.isFile()) {

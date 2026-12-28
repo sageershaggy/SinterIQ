@@ -254,10 +254,12 @@ export function videoWriter(
   lead: Lead,
   actor: string,
   storyboard = false,
+  kitSchema?: Record<string, unknown>,
 ) {
-  const config = projectConfig(db, secrets, 'writing', lead.project_id, 'video', jobToken());
+  const op = kitSchema ? 'video_kit' : 'video';
+  const config = projectConfig(db, secrets, 'writing', lead.project_id, op, jobToken());
   const call = meteredGenerate(db, generate, {
-    op: 'video',
+    op,
     task: 'writing',
     feature: storyboard ? 'intro_video_storyboard' : 'intro_video_script',
     projectId: lead.project_id,
@@ -266,9 +268,9 @@ export function videoWriter(
   });
   return (system: string, input: unknown) =>
     call(config, system, input, {
-      op: 'video',
+      op,
       maxOutputTokens: storyboard ? 12000 : 2000,
-      ...(storyboard ? {} : { answerSchema }),
+      ...(storyboard ? {} : { answerSchema: kitSchema ?? answerSchema }),
     });
 }
 export async function writeScript(

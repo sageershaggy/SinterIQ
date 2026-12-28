@@ -1,5 +1,7 @@
 /* Makes one video at a time for IMT. It has no database and no internet, and caches only the most recent narration. */
 import http from 'node:http';
+import { assembleFlow } from './flow.mjs';
+import { assemblyFailure, FlowValidationError, shotIds, uploadLimit } from '../../shared/flow-kit.ts';
 import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -13,6 +15,8 @@ const token = process.env.VIDEO_TOKEN ?? '';
 if (token.length < 32) throw new Error('VIDEO_TOKEN must have at least 32 characters.');
 const work = process.env.WORK_DIR || '/tmp/work', here = import.meta.dirname, python = process.env.PYTHON || 'python3';
 const maxBody = 9 * 1024 * 1024, hash = (x) => createHash('sha256').update(x).digest();
+// Each take is independently base64 padded. Leave room for captions, edit marks and JSON.
+const maxFlowBody = shotIds.length * 4 * Math.ceil(uploadLimit / 3) + 64 * 1024;
 await rm(work, { recursive: true, force: true });
 await mkdir(path.join(work, 'voices'), { recursive: true });
 const voices = voiceCache(path.join(work, 'voices'));
@@ -25,9 +29,9 @@ const send = (res, status, body) => {
   if (res.headersSent) return void res.destroy();
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body));
 };
-async function read(req) {
+async function read(req, limit = maxBody) {
   const parts = []; let size = 0;
-  for await (const p of req) { if ((size += p.length) > maxBody) throw new Refused(413, { error: 'The job is too large.' }); parts.push(p); }
+  for await (const p of req) { if ((size += p.length) > limit) throw new Refused(413, { error: 'The job is too large.' }); parts.push(p); }
   try { return JSON.parse(Buffer.concat(parts).toString('utf8')); } catch { throw new Refused(400, { error: 'The job is not valid JSON.' }); }
 }
 const voiceEnv = process.env.VOICE_TMP ? { ...childEnv, TMPDIR: process.env.VOICE_TMP } : childEnv;
@@ -87,15 +91,36 @@ async function prepare(job, b, signal) {
 }
 const shoot = async (job, mode, minutes, signal) => JSON.parse((await run(process.execPath, ['shoot.cjs', job, mode], minutes, signal)).trim().split('\n').at(-1)).problems;
 
+function flowErrorMessage(error) {
+  if (error?.cause?.name === 'TimeoutError') return 'Flow assembly timed out';
+  // execFile includes the command and stderr (possibly uploaded metadata) in its message.
+  if (error?.cmd) {
+    const command = error.cmd.startsWith('ffprobe ') ? 'ffprobe' : 'ffmpeg';
+    const reason = error.stderr?.includes('No space left on device') ? 'No space left on device'
+      : error.killed ? 'killed or timed out' : error.signal ?? error.code ?? 'unknown error';
+    return `${command} failed (${reason})`;
+  }
+  // A JSON parser error can quote the input that failed to parse.
+  if (error instanceof SyntaxError) return 'Invalid JSON in media tool output';
+  return String(error?.message ?? error).replaceAll(token, '[redacted]').split(/[\r\n]/, 1)[0].slice(0, 800);
+}
+
 const server = http.createServer(async (req, res) => {
   const stop = new AbortController(); res.on('close', () => stop.abort());
   let job, mine = false;
   try {
     if (!timingSafeEqual(hash(req.headers.authorization ?? ''), hash('Bearer ' + token))) return send(res, 401, { error: 'Not allowed.' });
     if (req.method === 'GET' && req.url === '/health') return send(res, 200, { healthy: true, busy });
-    if (req.method !== 'POST' || !['/check', '/render'].includes(req.url)) return send(res, 404, { error: 'Not found.' });
+    if (req.method !== 'POST' || !['/check', '/render','/flow'].includes(req.url)) return send(res, 404, { error: 'Not found.' });
     if (busy) return send(res, 429, { error: 'Another video is being made.' });
     busy = mine = true;
+    if (req.url === '/flow') {
+      const input = await read(req, maxFlowBody);
+      job = await mkdtemp(path.join(work, 'job-'));
+      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(10 * 60_000)]);
+      const seconds = await assembleFlow(job, input, signal, childEnv);
+      return await streamMovie(job, res, seconds);
+    }
     const b = await read(req); check(b);
     job = await mkdtemp(path.join(work, 'job-'));
     const started = Date.now(), seconds = await prepare(job, b, stop.signal);
@@ -106,12 +131,16 @@ const server = http.createServer(async (req, res) => {
     console.log(JSON.stringify({ at: new Date().toISOString(), job: req.url, ms: Date.now() - started, seconds, problems: problems.length }));
     if (req.url === '/check') return send(res, 200, { problems, seconds });
     if (problems.length) throw new Refused(409, { problems });
-    const film = path.join(job, 'video.mp4'), { size } = await stat(film);
     await voices.clear();
-    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': size, 'x-seconds': String(seconds), 'cache-control': 'no-store' });
-    await new Promise((done, fail) => createReadStream(film).on('error', fail).pipe(res).on('finish', done).on('close', done));
+    await streamMovie(job,res,seconds);
   } catch (e) {
     if (e instanceof Refused) return send(res, e.status, e.body);
+    if (req.url === '/flow') {
+      if (e instanceof FlowValidationError)
+        return send(res, 409, { problems: ['Check the trim, caption times and sound in each upload. Use portrait video, keep each take under 12 seconds and trim the whole edit to 44 seconds or less.'] });
+      console.error(JSON.stringify({ at: new Date().toISOString(), job: '/flow', error: flowErrorMessage(e) }));
+      return send(res, 500, { error: assemblyFailure });
+    }
     if (!stop.signal.aborted) console.error(JSON.stringify({ at: new Date().toISOString(), error: String(e.message).slice(0, 800) }));
     send(res, 500, { error: 'The video could not be made.' });
   } finally {
@@ -120,6 +149,11 @@ const server = http.createServer(async (req, res) => {
     if (mine) busy = false;
   }
 });
+async function streamMovie(job,res,seconds){
+    const film = path.join(job, 'video.mp4'), { size } = await stat(film);
+    res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': size, 'x-seconds': String(seconds), 'cache-control': 'no-store' });
+    await new Promise((done, fail) => createReadStream(film).on('error', fail).pipe(res).on('finish', done).on('close', done));
+}
 server.requestTimeout = 60_000;
 server.listen(Number(process.env.PORT || 8792), process.env.HOST || '0.0.0.0');
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => process.exit(0));

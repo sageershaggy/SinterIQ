@@ -1,3 +1,14 @@
+.flow-preview {
+  width: min(100%, 340px);
+  aspect-ratio: 9/16;
+  border-radius: var(--r-control);
+  background: var(--surface-subtle);
+}
+.flow-trim {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: 10px;
+}
 .video-length {
   display: flex;
   flex-wrap: wrap;

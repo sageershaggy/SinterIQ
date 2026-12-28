@@ -1218,6 +1218,12 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'PUT /leads/:leadId/video/script',
       'PUT /leads/:leadId/video/link',
       // Each one also checks that the company was given to Sales.
+      'GET /leads/:leadId/flow-kit',
+      'POST /leads/:leadId/flow-kit',
+      'POST /leads/:leadId/flow-kit/upload',
+      'POST /leads/:leadId/flow-kit/assemble',
+      'GET /leads/:leadId/flow-kit/file',
+      'PUT /leads/:leadId/flow-kit/share',
       'GET /leads/:leadId/intro-videos',
       'POST /leads/:leadId/intro-videos',
       'PUT /leads/:leadId/intro-videos/:id/script',

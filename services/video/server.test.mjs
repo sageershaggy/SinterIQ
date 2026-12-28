@@ -143,6 +143,81 @@ async function stop(child) {
   await closed;
 }
 
+async function waitUntilFree(url, headers) {
+  for (let i = 0; i < 100; i++) {
+    try {
+      const health = await (await fetch(url + '/health', { headers })).json();
+      if (health.healthy && !health.busy) return;
+    } catch {
+      /* server is starting */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail('Test service unavailable');
+}
+
+test('Flow accepts four 50 MB takes and distinguishes invalid edits from worker failures', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'flow-worker-'));
+  const url = 'http://127.0.0.1:' + (port + 2);
+  const headers = { authorization: 'Bearer ' + token };
+  const child = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], {
+    env: {
+      ...process.env,
+      VIDEO_TOKEN: token,
+      PORT: port + 2,
+      HOST: '127.0.0.1',
+      WORK_DIR: path.join(dir, 'work'),
+      PATH: dir, // No ffprobe. Reaching the probe proves the input passed the size checks.
+    },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  t.after(async () => {
+    await stop(child);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const send = async (body) => {
+    await waitUntilFree(url, headers);
+    return fetch(url + '/flow', { method: 'POST', headers, body, duplex: 'half' });
+  };
+  const invalid = await send(JSON.stringify({ takes: [] }));
+  assert.equal(invalid.status, 409);
+  assert.match((await invalid.json()).problems[0], /trim/);
+
+  // Stream the base64 to avoid building a second 267 MB payload in the test runner.
+  async function* body(oversize) {
+    yield '{"company":"Private company","ask":"Ask","sample":"Sample","next":"Next","takes":[';
+    const block = 'A'.repeat(1_000_000);
+    for (const id of ['s1', 's3', 's4', 's5']) {
+      if (id !== 's1') yield ',';
+      const format = id === 's1' || id === 's4' ? 'mp4' : 'wav';
+      const captions = id === 's5' ? ['a', 'b', 'c'] : ['a', 'b'];
+      const take = JSON.stringify({ id, format, captions, in: 0, gain: 0 });
+      yield take.slice(0, -1) + ',"data":"';
+      const size = oversize ? (id === 's1' ? 50_000_001 : 3) : 50_000_000;
+      let remaining = Math.floor(size / 3) * 4;
+      while (remaining >= block.length) {
+        yield block;
+        remaining -= block.length;
+      }
+      yield block.slice(0, remaining) + Buffer.alloc(size % 3).toString('base64');
+      yield '"}';
+    }
+    yield ']}';
+  }
+  assert.equal((await send(body(true))).status, 409);
+  const failed = await send(body(false));
+  assert.equal(failed.status, 500);
+  assert.deepEqual(await failed.json(), {
+    error: 'The video could not be assembled. Try again; if it fails again, tell the Manager.',
+  });
+  await waitUntilFree(url, headers);
+  assert.match(stderr, /ffprobe.*ENOENT/);
+  assert.ok(!stderr.includes(token));
+  assert.doesNotMatch(stderr, /Private company|AAAAAAA/);
+});
+
 test('a successful render removes the script, timings and audio kept after check', async (t) => {
   // Run a disposable copy with local stand-ins for both child programs.
   const dir = mkdtempSync(path.join(tmpdir(), 'video-render-'));
@@ -153,6 +228,10 @@ test('a successful render removes the script, timings and audio kept after check
   for (const file of [
     'server.mjs',
     'voice-cache.mjs',
+    'flow.mjs',
+    'flow-art.mjs',
+    '../../shared/flow-kit.ts',
+    '../../shared/flow-timing.ts',
     '../../shared/drawing.ts',
     '../../shared/intro-video-limits.ts',
   ])
@@ -190,27 +269,15 @@ test('a successful render removes the script, timings and audio kept after check
     rmSync(dir, { recursive: true, force: true });
   });
   const headers = { authorization: 'Bearer ' + token };
-  async function waitUntilFree() {
-    for (let i = 0; i < 100; i++) {
-      try {
-        const health = await (await fetch(url + '/health', { headers })).json();
-        if (health.healthy && !health.busy) return;
-      } catch {
-        /* server is starting */
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    assert.fail('Test service unavailable');
-  }
   const send = async (route) =>
     fetch(url + route, { method: 'POST', headers, body: JSON.stringify(job()) });
-  await waitUntilFree();
+  await waitUntilFree(url, headers);
   assert.equal((await send('/check')).status, 200);
-  await waitUntilFree();
+  await waitUntilFree(url, headers);
   const voices = path.join(work, 'voices');
   assert.equal(readdirSync(voices).length, 1);
   assert.equal(await (await send('/render')).text(), 'film');
-  await waitUntilFree();
+  await waitUntilFree(url, headers);
   assert.deepEqual(readdirSync(work), []);
 });
 
