@@ -217,7 +217,7 @@ test('the disk ring rotates and reloads only recent requests', async (t) => {
   assert.equal((await readFile(join(dir, 'calls.jsonl'), 'utf8')).trim().split('\n').length, 3);
 });
 
-test('locked arguments, fixed prompt and all ten model choices', () => {
+test('locked arguments, fixed prompt and all model choices', () => {
   const start = [
     '-p',
     '',
@@ -237,7 +237,7 @@ test('locked arguments, fixed prompt and all ten model choices', () => {
     'gemini-4-neon-high': ['training', 'writing'],
     'gemini-helium-medium': ['dna'],
     'gemini-pro-orchestrator-neon': ['video'],
-    'claude-opus-5-5-high': ['video_kit'],
+    'claude-opus-5-5-high': ['video_kit', 'video_kit_check'],
     'gemini-helium-high': ['qualification', 'research'],
   })) {
     for (const name of ops) {
@@ -318,13 +318,17 @@ test('missing Claude usage never borrows Gemini and an empty Gemini week leaves 
   assert.equal((await missing.lease(job).expect(503)).body.error, 'quota_unknown');
 });
 
-test('a video kit leases and runs on agy Claude with the writing timeout', async (t) => {
+test('the video kit and its check run on agy Claude with the writing timeout', async (t) => {
   const b = await setup(t);
-  const kit = { op: 'video_kit' };
-  const { lease } = (await b.lease(kit).expect(200)).body;
-  const response = await b.run(lease, kit).expect(200);
-  assert.equal(response.body.model, 'claude-opus-5-5-high');
-  assert.deepEqual(b.calls.find((args) => args[0] === '-p'), agyArgs(kit.op));
+  for (const op of ['video_kit', 'video_kit_check']) {
+    const { lease } = (await b.lease({ op }).expect(200)).body;
+    const response = await b.run(lease, { op }).expect(200);
+    assert.equal(response.body.model, 'claude-opus-5-5-high');
+  }
+  assert.deepEqual(b.calls.filter((args) => args[0] === '-p'), [
+    agyArgs('video_kit'),
+    agyArgs('video_kit_check'),
+  ]);
 });
 
 test('usage includes thinking and cache read, schema requires structured output', () => {

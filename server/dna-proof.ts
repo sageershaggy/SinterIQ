@@ -3,7 +3,7 @@ import { archivedEvidence } from './website-publication';
 import { pagesSince } from './crawl';
 import { screenMark } from './capture-rule';
 import { websiteKey, type DB } from './database';
-import { contactRedactListForLead, scrubContactDetails } from './dna-sources';
+import { contactRedactListForLead, getDnaLimits, scrubContactDetails } from './dna-sources';
 import { providerPrivacy, providerScreen } from './email-projection';
 
 /** A page read longer ago than this may no longer say what it said. */
@@ -15,9 +15,9 @@ const legacyPage = `s.kind='website' AND s.content_type IS NOT 'text/plain' AND 
     s.id <= CAST((SELECT value FROM meta WHERE key='website_publication_v2') AS INTEGER)
     OR (s.content_type IS NULL AND (s.html_gz IS NOT NULL OR
       s.id <= CAST((SELECT value FROM meta WHERE key='website_publication_v1') AS INTEGER))))`;
-export const proofColumns = `CASE WHEN ${legacyPage} THEN CASE WHEN s.html_gz IS NULL THEN '' ELSE s.text END
-    ELSE coalesce(s.proof_text,s.text) END AS text,
-  CASE WHEN ${legacyPage} THEN s.html_gz END AS legacy_html`;
+const proofText = `CASE WHEN ${legacyPage} THEN CASE WHEN s.html_gz IS NULL THEN '' ELSE s.text END
+    ELSE coalesce(s.proof_text,s.text) END AS text`;
+export const proofColumns = `${proofText}, CASE WHEN ${legacyPage} THEN s.html_gz END AS legacy_html`;
 export function proofSource<T extends { text: string; legacy_html: Buffer | null }>(row: T) {
   const { legacy_html, ...source } = row;
   if (legacy_html) source.text = archivedEvidence(legacy_html).slice(0, row.text.length);
@@ -41,10 +41,21 @@ export function isCurrentOwnPage(
   );
 }
 
-export function currentOwnPages(db: DB, lead: Pick<Lead, 'project_id' | 'id' | 'website'>) {
+export function currentOwnPages(
+  db: DB,
+  lead: Pick<Lead, 'project_id' | 'id' | 'website'>,
+  mode?: 'flow',
+) {
+  // Old proof_text can predate icon markers even on post-migration pages.
+  // Only Flow needs to re-read these archives. A trailing marker can extend
+  // beyond the old proof length, so use the configured crawl bound.
+  const max = mode === 'flow' ? getDnaLimits(db).maxSourceChars : 0;
+  const columns = mode === 'flow'
+    ? `${proofText}, CASE WHEN s.content_type IS NOT 'text/plain' THEN s.html_gz END AS legacy_html`
+    : proofColumns;
   const rows = db
     .prepare(
-      `SELECT id,kind,url,${proofColumns},fetched_at,accepted_for_host FROM dna_sources s
+      `SELECT id,kind,url,${columns},fetched_at,accepted_for_host FROM dna_sources s
        WHERE project_id=? AND lead_id=? AND superseded_at IS NULL AND kind='website'
        AND (http_status IS NULL OR http_status BETWEEN 200 AND 299)`,
     )
@@ -54,11 +65,17 @@ export function currentOwnPages(db: DB, lead: Pick<Lead, 'project_id' | 'id' | '
     url: string;
     text: string;
     legacy_html: Buffer | null;
+    missingHtml?: boolean;
     fetched_at: string;
     accepted_for_host: string;
   }[];
   return new Map(
-    rows.filter((row) => isCurrentOwnPage(row, lead.website)).map((row) => [row.id, proofSource(row)]),
+    rows.filter((row) => isCurrentOwnPage(row, lead.website)).map((row) => {
+      if (mode !== 'flow') return [row.id, proofSource(row)] as const;
+      const { legacy_html, ...page } = row;
+      if (legacy_html && page.text) page.text = archivedEvidence(legacy_html).slice(0, max);
+      return [row.id, { ...page, missingHtml: !legacy_html }] as const;
+    }),
   );
 }
 

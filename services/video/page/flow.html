@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Flow intake demo</title>
+<!-- Adapted from graphics/active-auto-v3.html, final mode. The static live-shot
+     backgrounds, caption width and lower third follow build/plates.py. -->
+<style>
+  :root{
+    --yellow:#F6D10C; --ytext:#7A5700; --black:#0B0B0C; --ink:#111B21;
+    --grey:#5B6B75; --wa-out:#D9FDD3; --wa-in:#FFFFFF; --wa-bg:#EFE7DD; --tickgrey:#8696A0;
+    --sans:"Segoe UI Variable Display","Segoe UI Variable Text","Segoe UI",Noto,system-ui,-apple-system,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:1080px;height:1920px;background:#000;overflow:hidden}
+  html.clear, html.clear body, html.clear #stage{background:transparent!important}
+  #stage{position:relative;width:1080px;height:1920px;overflow:hidden;background:var(--black);font-family:var(--sans);color:#fff;
+    -webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+  .layer{position:absolute;inset:0}
+  .hide{display:none!important}
+  #glow{background:radial-gradient(900px 700px at 85% 8%, rgba(246,209,12,.11), transparent 60%),
+                   radial-gradient(800px 800px at 0% 100%, rgba(246,209,12,.06), transparent 60%), var(--black)}
+
+  /* ---------- top-left overlay: day + dramatisation ---------- */
+  #ovl{position:absolute;left:72px;top:140px;display:flex;flex-direction:column;align-items:flex-start;gap:16px}
+  #ovl .chip{background:var(--yellow);color:#000;font-weight:700;font-size:46px;letter-spacing:0;padding:12px 26px 14px;border-radius:14px}
+  #ovl .dram{font-size:40px;font-weight:600;color:rgba(255,255,255,.92);text-shadow:0 2px 14px rgba(0,0,0,.6);padding-left:4px}
+
+  /* ---------- lower third (shot 5) ---------- */
+  #l3{position:absolute;left:72px;top:900px;padding-left:28px;border-left:10px solid var(--yellow)}
+  #l3 .n{font-size:60px;font-weight:800;line-height:1.1}
+  #l3 .r{font-size:42px;font-weight:600;color:rgba(255,255,255,.9);margin-top:6px}
+
+  /* ---------- call to action: enters with Humaira's last phrase, stays through the end card ---------- */
+  #cta{position:absolute;left:0;right:0;top:1080px;display:flex;justify-content:center;z-index:20}
+  #cta div{background:var(--yellow);color:#000;font-weight:800;font-size:56px;line-height:1.18;text-align:center;padding:30px 54px 34px;border-radius:26px;
+    box-shadow:0 20px 60px rgba(0,0,0,.45)}
+
+  /* ---------- captions (bottom-anchored so the last line keeps one baseline) ---------- */
+  #cap{position:absolute;left:0;right:0;bottom:150px;display:flex;justify-content:center;z-index:30;pointer-events:none}
+  #cap .box{width:960px;background:rgba(0,0,0,.84);border-radius:24px;padding:16px 38px 24px;text-align:center;
+    font-weight:700;font-size:58px;line-height:1.2;letter-spacing:-.005em;color:#fff;text-wrap:balance}
+  #cap .who{display:block;font-size:38px;font-weight:700;color:var(--yellow);margin-bottom:4px;letter-spacing:.01em}
+
+  /* ---------- band above the phone / summary ---------- */
+  #band{position:absolute;left:0;right:0;top:78px;display:flex;flex-direction:column;align-items:center;gap:14px}
+  #band .chip{background:var(--yellow);color:#000;font-weight:800;font-size:38px;letter-spacing:.08em;padding:8px 24px 10px;border-radius:12px}
+  #band .t{font-size:50px;font-weight:700;letter-spacing:-.005em;height:62px}
+
+  /* ---------- phone: one fixed position for the whole exchange ---------- */
+  #phone{position:absolute;left:50px;top:236px;width:980px;height:1274px;border-radius:72px;background:#1A1A1A;padding:12px;
+    box-shadow:0 40px 120px rgba(0,0,0,.6),0 0 0 2px rgba(255,255,255,.07)}
+  #screen{position:relative;width:100%;height:100%;border-radius:60px;overflow:hidden;background:var(--wa-bg)}
+  #hdr{position:absolute;left:0;right:0;top:0;height:156px;background:#F7F5F3;border-bottom:1px solid rgba(0,0,0,.08);display:flex;align-items:center;
+    padding:16px 36px 0 24px;gap:20px;color:var(--ink);z-index:2}
+  #hdr .av{width:96px;height:96px;border-radius:50%;background:#111;display:flex;align-items:center;justify-content:center;flex:none}
+  #hdr .nm{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+  #hdr .nm b{font-size:48px;font-weight:700;line-height:1.1}
+  #hdr .nm span{font-size:38px;font-weight:600;color:var(--grey);line-height:1.2}
+  #chat{position:absolute;left:0;right:0;top:156px;bottom:0;overflow:hidden;background-color:var(--wa-bg);
+    background-image:radial-gradient(rgba(120,100,70,.10) 2px,transparent 2.5px),radial-gradient(rgba(120,100,70,.07) 1.5px,transparent 2px);
+    background-size:46px 46px,46px 46px;background-position:0 0,23px 23px}
+  #items{position:absolute;left:0;right:0;top:0}
+  .item{position:absolute;left:0;right:0;padding:0 28px;display:flex}
+  .item.out{justify-content:flex-end}
+  .item.in{justify-content:flex-start}
+  .item.mid{justify-content:center}
+  .bub{position:relative;max-width:830px;padding:20px 30px 18px;border-radius:30px;font-size:48px;line-height:1.3;color:var(--ink);
+    box-shadow:0 2px 1.5px rgba(11,20,26,.13)}
+  .bub.out{background:var(--wa-out);border-top-right-radius:8px}
+  .bub.in{background:var(--wa-in);border-top-left-radius:8px}
+  .bub .meta{float:right;display:inline-flex;align-items:center;gap:8px;margin:22px -8px -6px 24px;font-size:34px;color:var(--grey);line-height:1}
+  .daychip{background:#fff;color:#54656F;font-size:34px;font-weight:600;letter-spacing:.05em;padding:8px 22px;border-radius:12px;box-shadow:0 1px 1px rgba(0,0,0,.08)}
+  .typing{display:flex;gap:12px;padding:30px 34px}
+  .typing i{width:20px;height:20px;border-radius:50%;background:#8696A0;display:block}
+  .att{display:flex;align-items:center;gap:22px;background:rgba(0,0,0,.06);border-radius:20px;padding:18px 24px;margin-bottom:12px;width:740px}
+  .att b{display:block;font-size:46px;font-weight:600;line-height:1.15}
+  .att span{display:block;font-size:38px;color:var(--grey);line-height:1.2}
+  .pdf{width:72px;height:88px;border-radius:10px;background:#E5483D;color:#fff;font-weight:800;font-size:22px;display:flex;align-items:flex-end;
+    justify-content:center;padding-bottom:12px;flex:none;position:relative}
+  .pdf::before{content:"";position:absolute;right:0;top:0;width:22px;height:22px;background:linear-gradient(225deg,rgba(255,255,255,.0) 50%,rgba(0,0,0,.22) 50%);border-top-right-radius:10px}
+  .imgic{width:80px;height:80px;border-radius:14px;background:#4E6373;display:flex;align-items:center;justify-content:center;flex:none}
+
+  /* ---------- summary: opaque, full width, on dark ---------- */
+  #sum{position:absolute;left:56px;right:56px;top:246px;border-radius:40px;background:#fff;color:var(--ink);overflow:hidden;
+    box-shadow:0 30px 90px rgba(0,0,0,.5)}
+  #sum .hd{background:var(--yellow);padding:28px 44px 26px;display:flex;align-items:center;justify-content:space-between}
+  #sum .hd b{color:#000;font-size:46px;font-weight:800;letter-spacing:.09em}
+  #sum .hd span{color:#000;font-size:38px;font-weight:600;opacity:.8}
+  #sum .sub{padding:26px 44px 8px 152px;font-size:38px;font-weight:600;color:var(--grey)}
+  #sum .row{display:flex;align-items:flex-start;gap:28px;padding:26px 44px 28px;border-bottom:2px solid #EEF0F1}
+  #sum .row .ic{width:80px;height:80px;flex:none;display:flex;align-items:center;justify-content:center;margin-top:6px}
+  #sum .row .ic.round{border-radius:50%}
+  #sum .row .k{font-size:38px;font-weight:600;color:var(--grey);line-height:1.25}
+  #sum .row .v{font-size:48px;font-weight:700;line-height:1.22}
+  #sum .row .v2{font-size:40px;font-weight:600;color:#33434D;line-height:1.25;margin-top:4px}
+  #sum .row .pend{color:#8A5A00}
+  /* next step: text starts at x = 152 px inside the card, the same as the row values (44 padding + 80 icon + 28 gap) */
+  #sum .next{position:relative;margin:30px 26px 40px;background:#FFF8D1;border:3px solid var(--yellow);border-radius:24px;padding:22px 30px 26px 123px}
+  #sum .next svg{position:absolute;left:29px;top:50%;transform:translateY(-50%)}
+  #sum .next b{display:block;font-size:38px;letter-spacing:.1em;color:var(--ytext);font-weight:800;margin-bottom:4px}
+  #sum .next span{display:block;font-size:48px;font-weight:700;line-height:1.22;text-wrap:balance}
+
+  /* ---------- end card ---------- */
+  #end{background:radial-gradient(900px 700px at 50% 26%, rgba(246,209,12,.10), transparent 65%), #0B0B0C}
+  #end .c{position:absolute;left:0;right:0;display:flex;flex-direction:column;align-items:center;text-align:center}
+  #end .pf{font-size:38px;font-weight:700;letter-spacing:.22em;color:rgba(255,255,255,.66)}
+  #end .plate{background:#fff;border-radius:28px;padding:36px 54px;margin-top:22px}
+  #end .plate img{display:block;width:500px;height:auto}
+  #end .ilogo{display:block;width:560px;height:auto}
+  #end .who{font-size:46px;font-weight:800;line-height:1.2;margin-top:34px}
+  #end .co{font-size:40px;font-weight:600;color:rgba(255,255,255,.78);margin-top:6px}
+  #end .mail{font-size:52px;font-weight:700;letter-spacing:.005em}
+  #end .web{font-size:44px;font-weight:600;color:rgba(255,255,255,.8);margin-top:10px}
+  #end .foot{font-size:38px;line-height:1.35;color:rgba(255,255,255,.72);max-width:900px}
+
+  #ovl{gap:14px}
+  #ovl .chip{line-height:61px;letter-spacing:.008em}
+  #ovl .dram{background:rgba(0,0,0,.765);padding:2px 18px;line-height:64px;border-radius:12px;width:328px;letter-spacing:-.006em}
+  #l3{background:rgba(0,0,0,.78);border-radius:0 14px 14px 0;width:508px;height:151px;padding:9px 0 0 22px}
+  #l3 .n{font-weight:700}
+  #closeLogo{position:absolute;top:430px;left:280px;width:520px}
+  #cta div{width:760px;height:196px;padding-inline:20px;white-space:nowrap}
+  #end .plate{color:var(--ink);font-weight:800;font-size:60px;line-height:1.1;max-width:960px}
+  #end .plate img{max-height:210px;object-fit:contain}
+  #end .foot{color:#BCBCBD;white-space:nowrap}
+  #cta div{box-shadow:none}
+  #sum .row:has(+.next){border-bottom:0}
+  #band .t,#ovl .chip{white-space:nowrap}
+  #hdr .nm b{overflow-wrap:anywhere}
+  #sum{transform-origin:top center}
+  .row>div:last-child,.att>div:last-child{min-width:0}
+  .row,.next,.att,.bub,#cap,.plate{overflow-wrap:anywhere}
+  .bub.in{width:830px;border-top-left-radius:26px}
+  .bub.in:not(.typing):before{content:'';position:absolute;left:0;top:6px;width:34px;height:30px;background:white}
+  .bub.in:not(.typing){padding-right:44px}
+  .bub.in .meta{position:absolute;right:34px;bottom:24px}
+  .bub.in:not(.typing):after{content:'';display:inline-block;width:132px;height:1px}
+  .bub.in:has(.reply):after{display:none}
+  .bub.in .reply{max-width:640px}
+  .bub .reply{display:block;text-wrap:balance;max-width:650px}
+  .bub .reply+.meta{position:absolute;right:30px;bottom:25px}
+  .bub.in.typing{width:auto}
+  #sum .ic .imgic{transform:scale(.95)}
+  #cap .box{background:rgba(0,0,0,.863);padding-block:13px 25px;line-height:70px;font-weight:685}
+  #cap .who{line-height:48px}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="glow" class="layer"></div>
+  <!-- ================= phone (shot 3) ================= -->
+  <div id="phone" class="hide">
+    <div id="screen">
+      <div id="hdr">
+        <svg width="40" height="40" viewBox="0 0 24 24"><path d="M15.5 4.5L8 12l7.5 7.5" fill="none" stroke="#111B21" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <div class="av">
+          <svg width="52" height="52" viewBox="0 0 24 24"><path d="M21.7 6.3l-3.4 3.4-2.6-.6-.6-2.6 3.4-3.4a5.5 5.5 0 0 0-7.2 6.8l-8.6 8.6a2 2 0 0 0 2.8 2.8l8.6-8.6a5.5 5.5 0 0 0 7.6-6.4z" fill="#F6D10C"/></svg>
+        </div>
+        <div class="nm"><b></b><span>Demo assistant</span></div>
+      </div>
+      <div id="chat"><div id="items"></div></div>
+    </div>
+  </div>
+
+  <!-- ================= summary (shot 3, after the cut) ================= -->
+  <div id="sum" class="hide">
+    <div class="hd"><b>FOR TEAM REVIEW</b><span></span></div>
+    <div class="sub"></div>
+    <div class="next"><svg width="52" height="52" viewBox="0 0 24 24"><path d="M4 12h14M13 6l6 6-6 6" fill="none" stroke="#7A5700" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><b>NEXT</b><span></span></div>
+  </div>
+
+  <!-- ================= overlays ================= -->
+  <div id="band" class="hide"><div class="chip"></div><div class="t" id="bandT"></div></div>
+  <div id="ovl" class="hide"><div class="chip" id="ovlChip"></div><div class="dram" id="ovlDram">Dramatisation</div></div>
+  <div id="l3" class="hide"><div class="n">Humaira Khan</div><div class="r">Sales Manager</div></div>
+
+  <!-- ================= end card ================= -->
+  <div id="end" class="layer hide">
+    <div class="c" style="top:200px"><div class="pf">PREPARED FOR</div><div class="plate"></div></div>
+    <div class="c" style="top:600px"><img class="ilogo" alt="Innovista Digital Solutions">
+      <div class="who">Humaira Khan · Sales Manager</div><div class="co">Innovista Digital Solutions</div></div>
+    <div class="c" style="top:1350px"><div class="mail">humaira@innovistadigi.com</div><div class="web">innovistadigi.com</div></div>
+    <div class="c" style="top:1617px"><div class="foot" >Dramatisation · AI-generated actors and voice<br>· Illustrative <span id="medium">chat</span></div></div>
+  </div>
+
+  <div id="cta" class="hide"><div>Reply to Humaira’s email<br>for a 10-minute call</div></div>
+  <div id="cap"></div>
+  <img id="closeLogo" class="hide" alt="Innovista Digital Solutions">
+</div>
+
+
+<template id="pending"><div class="ic round" style="background:#FFF1C2"><svg width="46" height="46" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#8A5A00" stroke-width="2.2"/><path d="M12 7v5.2l3.4 2" fill="none" stroke="#8A5A00" stroke-width="2.2" stroke-linecap="round"/></svg></div></template>
+<template id="pdf"><div class="ic"><div class="pdf" style="width:66px;height:80px;font-size:20px;padding-bottom:10px">PDF</div></div></template>
+<template id="car"><div class="ic round" style="background:#E9EEF1"><svg width="50" height="50" viewBox="0 0 24 24"><path d="M3.5 16.5v-3.2l1.8-4.6A2 2 0 0 1 7.2 7.4h9.6a2 2 0 0 1 1.9 1.3l1.8 4.6v3.2z" fill="none" stroke="#33434D" stroke-width="1.9" stroke-linejoin="round"/><circle cx="7.5" cy="16.8" r="1.8" fill="#33434D"/><circle cx="16.5" cy="16.8" r="1.8" fill="#33434D"/></svg></div></template>
+<template id="detail"><div class="ic round" style="background:#E9EEF1"><svg width="46" height="46" viewBox="0 0 24 24" stroke="#33434D" stroke-width="2" fill="none"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg></div></template>
+<!-- Fixed artwork for a fictional property listing. All copy is inserted as text. -->
+<template id="property-art">
+  <svg viewBox="0 0 860 405" aria-hidden="true">
+    <defs>
+      <linearGradient id="dusk" x2="0" y2="1">
+        <stop stop-color="#76bdc8"/><stop offset="1" stop-color="#ffe2a0"/>
+      </linearGradient>
+      <pattern id="glass" width="54" height="140" patternUnits="userSpaceOnUse">
+        <rect width="54" height="140" fill="#265265"/><rect x="4" width="4" height="140" fill="#152d3e"/>
+        <path d="M8 120L54 20V0L8 100Z" fill="#49919b"/>
+      </pattern>
+      <g id="palm" fill="#123c40">
+        <path d="M-9 204Q19 100 0 0Q36 80 9 204Z"/>
+        <path d="M0 0Q-65-70-137 12Q-66-12 0 9Q-87-5-85 94Q-53 34 0 9Q74 22 103 78Q116-8 0 0Q60-35 133-7Q92-79 0-7Q25-69 72-84Q-2-88-5-14Q-36-82-93-65Q-38-45 0 0"/>
+      </g>
+    </defs>
+    <rect width="860" height="405" fill="url(#dusk)"/>
+    <circle cx="679" cy="104" r="77" fill="#ffe474"/>
+    <path fill="#699ba1" d="M0 300V183H72V256H129V209H171V280H710V241H744V136H778V199H837V161H860V360H0Z"/>
+    <path fill="#c48055" d="M161 202L411 73L686 150V328H161Z"/>
+    <path fill="#fdf3de" d="M333 68H635V234H333Z"/>
+    <path fill="url(#glass)" d="M358 96H617V229H358Z"/>
+    <path fill="#f6b660" d="M367 96H414V223H367ZM530 96H552V223H530Z"/>
+    <path fill="#965439" d="M333 68L203 132V237H333Z"/>
+    <path fill="#ffe3b6" d="M180 130L323 54H668V78H323L180 151Z"/>
+    <path fill="#102a35" d="M179 243H730V343H179Z"/>
+    <path fill="url(#glass)" d="M298 234H677V336H298Z"/>
+    <path fill="#f6b660" d="M401 234H450V333H401ZM561 234H620V333H561Z"/>
+    <path fill="#fff1d6" d="M108 209H757V238H108ZM158 231H182V336H158ZM687 231H721V336H687Z"/>
+    <path fill="none" stroke="#142d38" stroke-width="6" d="M303 209V167H664V209M361 168V209M454 168V209M553 168V209"/>
+    <path fill="#d89969" d="M0 330H860V405H0Z"/>
+    <path fill="#307787" d="M143 357H761L860 405H0Z"/>
+    <path fill="none" stroke="#9cd8ca" stroke-width="6" d="M232 373H447M473 389H721M599 371H676M130 398H282"/>
+    <use href="#palm" transform="translate(98 165) scale(.9)"/>
+    <use href="#palm" transform="translate(793 115) scale(1.25)"/>
+    <path fill="#102a35" d="M0 281Q64 229 91 304Q125 270 147 315Q206 259 254 349H0ZM860 250Q807 254 796 302Q744 257 725 321Q678 305 650 349H860Z"/>
+  </svg>
+</template>
+<script>
+/* ================= helpers ================= */
+const $ = s => document.querySelector(s);
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+const eOut = x => 1 - Math.pow(1 - x, 3);
+const show = (el, on) => el.classList.toggle('hide', !on);
+
+/* ================= icons ================= */
+const TICK2 = c => `<svg width="40" height="26" viewBox="0 0 34 22"><path d="M2 12l5 5L18 5" fill="none" stroke="${c}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 16l1.4 1.2L25.5 5" fill="none" stroke="${c}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const GREY2 = TICK2('#8696A0');   // two grey ticks: delivered (never one tick, never a read receipt)
+const IMG = `<svg width="46" height="46" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5" fill="none" stroke="#fff" stroke-width="1.9"/><circle cx="9" cy="9.5" r="1.8" fill="#fff"/><path d="M4 18l5.2-5.2 3.6 3.6 2.6-2.6L20 18" fill="none" stroke="#fff" stroke-width="1.9" stroke-linejoin="round"/></svg>`;
+
+
+
+// All script text is inserted as text nodes. Only the two fixed icons above are markup.
+function add(parent, cls, text = '', tag = 'div') {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  parent.append(el);
+  return el;
+}
+function photo(el) {
+  add(el, 'imgic').innerHTML = IMG;
+}
+const ITEMS = [], byK = {};
+const GAP = 18, PAD_TOP = 24, PAD_BOT = 32;
+let VIEW_H, demo, timing, concept, firstSpeaker, openingBand;
+
+function buildChat(company) {
+  const {day, chat} = demo;
+  $('#hdr b').textContent = company;
+  if (!demo.rows.some(r => r.icon === 'car')) {
+    $('.av path').setAttribute('d','M3 4h18v13H10l-6 4v-4H3z');
+    $('.av path').setAttribute('fill','none');
+    $('.av path').setAttribute('stroke','#F6D10C');
+    $('.av path').setAttribute('stroke-width','2');
+  }
+  function item(k, side, props) {
+    const el = add($('#items'), 'item ' + side);
+    const it = {k, side, el, ...props};
+    ITEMS.push(it);
+    byK[k] = it;
+    return el;
+  }
+  if (day) add(item('day', 'mid', {always:true}), 'daychip', day.toUpperCase());
+  const {a1, c2, a2} = timing;
+  chat.forEach(({sender, text, time, attachments}, i) => {
+    const side = sender === 'customer' ? 'out' : 'in';
+    const k = ['m1','a1','c2','a2'][i], a = [0,a1,c2,a2][i];
+    if (side === 'in') {
+      const dots = item('ty'+i, side, {typing:true, reserve:k, a:a-1, d:a});
+      const typing = add(dots, 'bub in typing');
+      for (let j=0; j<3; j++) add(typing, '', '', 'i');
+    }
+    const bubble = add(item(k,side,{always:i===0,a}), 'bub '+side);
+    for (const file of attachments || []) {
+      const att = add(bubble, 'att');
+      if (file.kind === 'pdf') add(att, 'pdf', 'PDF');
+      else photo(att);
+      const label = add(att, '');
+      add(label, '', file.label, 'b');
+      if (file.kind === 'pdf') add(label, '', 'Sample file', 'span');
+    }
+    // Keep a short follow-up question on its own line, as on the approved plate.
+    const parts = side === 'in' ? text.split(/(?<=\.) (?=[^.!?]{1,25}\?$)/) : [text];
+    if (i === 3) add(bubble, 'reply', text);
+    else bubble.append(parts[0]);
+    if (i === 1 && parts[1]) bubble.append(document.createElement('br'),parts[1]);
+    const [hour,minute] = time.split(':');
+    const clock = Number(hour) >= 13 ? (Number(hour)-12)+':'+minute+' PM' : time;
+    const meta = add(bubble, 'meta', clock, 'span');
+    if (side === 'out' && ['WhatsApp','Message'].includes(demo.channel)) meta.insertAdjacentHTML('beforeend', GREY2);
+  });
+}
+function layoutChat(t) {
+  let y = PAD_TOP;
+  const pos = [];
+  for (const it of ITEMS) {
+    let hf, op;
+    if (it.always) { hf = 1; op = 1; }
+    else if (it.typing) {
+      const up = eOut(seg(t, it.a, it.a + 0.36));
+      hf = t < it.d ? up : 0;                                   // after d the reply takes over this slot
+      op = eOut(seg(t,it.a,it.a+.16)) * (1 - seg(t, it.d - .173, it.d - .033));         // dots are fully gone before the reply shows
+    } else {
+      hf = t < it.a ? 0 : 1;                                    // replies land in a slot the dots already reserved
+      op = it.side === 'in' ? hf : eOut(seg(t, it.a, it.a + .26));
+    }
+    pos.push([y, hf, op]);
+    const slotH = it.reserve ? byK[it.reserve].h : it.h;        // dots hold the reply's full height, so the chat scrolls first
+    y += (slotH + GAP) * hf;
+  }
+  const H = y - GAP + PAD_BOT;
+  let scroll = Math.max(0, H - VIEW_H);
+  // A date is a single label. Once its top would disappear, clear it
+  // completely, including the shadow, before showing the next message.
+  if (byK.day && scroll > PAD_TOP) scroll = Math.max(scroll, PAD_TOP + byK.day.h + 2);
+  // Land between lines when the last reply pushes the first message under the header.
+  if (scroll && t >= timing.a2 - .64) {
+    const first = pos[ITEMS.indexOf(byK.m1)][0] + 20;
+    const lineHeight = parseFloat(getComputedStyle(byK.m1.el.firstChild).lineHeight);
+    if (scroll > first && scroll < first + byK.m1.h)
+      scroll = first + Math.round((scroll-first)/lineHeight)*lineHeight;
+  }
+  ITEMS.forEach((it, i) => {
+    const [py, hf, op] = pos[i];
+    const el = it.el;
+    if (op <= 0.001) { el.style.opacity = 0; el.style.transform = `translateY(${VIEW_H + 400}px)`; return; }
+    el.style.opacity = op;
+    const slide = it.side === 'out' ? (1 - op) * 22 : 0;         // incoming replies appear in place, no slide
+    el.style.transform = `translateY(${py - scroll + slide}px)`;
+    if (it.typing) {
+      el.querySelectorAll('i').forEach((dot, j) => {
+        const ph = Math.sin((t * 2 * Math.PI * 1.7) - j * 0.9);
+        dot.style.transform = `translateY(${-Math.max(0, ph) * 10}px)`;
+      });
+    }
+  });
+}
+
+
+function buildSummary(next) {
+  $('#sum .hd span').textContent = demo.day;
+  $('#sum .sub').textContent = demo.title;
+  $('#sum .next span').textContent = next;
+  for (const {label,value,note,icon} of demo.rows) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    $('#sum .next').before(row);
+    if (icon === 'photo') photo(add(row, 'ic'));
+    else row.append(document.getElementById(icon || 'detail').content.cloneNode(true));
+    const fields = add(row, '');
+    add(fields, 'k', label);
+    const detail = add(fields, 'v', value);
+    // These are presentation labels. Keep the submitted file name and
+    // driver's own words intact in the script and review evidence.
+    const reply = demo.chat[2];
+    if (icon === 'pdf' && reply?.attachments?.some(a => a.kind === 'pdf' && a.label === value))
+      add(detail, '', ' (sample)', 'span');
+    const driver = icon === 'car' && note === 'I can drive it.' && reply?.text.includes(note);
+    if (note) add(fields, icon === 'pending' ? 'v2 pend' : icon === 'pdf' ? 'v' : 'v2', driver ? 'Driver says it can be driven' : note);
+  }
+}
+
+function fit(el, width, height = Infinity) {
+  const size = parseFloat(getComputedStyle(el).fontSize);
+  for (let px = size; px >= 20; px--) {
+    el.style.fontSize = px+'px';
+    if (el.scrollWidth <= width && el.offsetHeight <= height) return;
+  }
+  throw Error('Text exceeds the video layout');
+}
+
+window.setup = async data => {
+  ({demo, timing, openingBand} = data);
+  const {company, logo, logoLight, innovista, next} = data;
+  firstSpeaker = data.firstSpeaker || 'Customer';
+  $('#band .chip').textContent = (data.band || demo.channel+' intake demo').toUpperCase();
+  if (demo.screen || ['Email','Web form'].includes(demo.channel)) $('#medium').textContent = 'demo';
+  $('#bandT').textContent = demo.siteLine || '';
+  if (!demo.screen) buildChat(company);
+  else {
+    show($('#hdr'),false);
+    show($('#chat'),false);
+  }
+  buildSummary(next);
+  $('#closeLogo').src = $('.ilogo').src = innovista;
+  const plate = $('#end .plate');
+  if (logo) {
+    const img = add(plate, '', '', 'img');
+    img.src = logo;
+    try {
+      await img.decode();
+      if (logoLight) plate.style.background = '#222';
+    } catch { plate.textContent = company; }
+  } else plate.textContent = company;
+  await $('.ilogo').decode();
+  for (const id of ['phone','sum','band','end','cta']) show($('#'+id),true);
+  await document.fonts.ready;
+  fit($('#bandT'), 970);
+  if (demo.screen) concept = buildScreen(data);
+  else fit($('#hdr b'), $('#hdr .nm').clientWidth, 80);
+  fit(plate, 960, 290);
+  fit($('#cta div'), 760);
+  for (const it of ITEMS) it.h = it.el.offsetHeight;
+  VIEW_H = $('#chat').clientHeight;
+  const card = $('#sum');
+  // Keep the last step clear of even a two-line voice caption.
+  if (card.offsetHeight > 1240) card.style.transform = 'scale('+(1240/card.offsetHeight)+')';
+  return concept?.frames;
+};
+
+window.render = (id, frame, caption) => {
+  const live = id === 's1' || id === 's4';
+  const summary = id === 's3' && frame >= timing.sum;
+  const end = id === 's5' && frame >= timing.end;
+  document.documentElement.classList.toggle('clear', live);
+  show($('#glow'), id === 's3');
+  show($('#phone'), id === 's3' && !summary);
+  show($('#sum'), summary);
+  show($('#band'), id === 's3');
+  show($('#end'), end);
+  show($('#ovl'), live);
+  show($('#l3'), id === 's5' && !end);
+  show($('#closeLogo'), id === 's5' && !end);
+  show($('#cta'), id === 's5' && frame >= timing.cta);
+  $('#stage').style.backgroundColor = '#1b1f23';
+  if (live) {
+    const chip = $('#ovlChip');
+    const labels = id === 's4' ? [demo.nextDay, demo.nextTime] : [openingBand];
+    chip.textContent = labels.filter(Boolean).join(' · ').toUpperCase();
+    chip.style.fontSize = '';
+    fit(chip, 936);
+  }
+  if (id === 's3') {
+    const t = frame / 30;
+    $('#bandT').style.opacity = 1 - seg(t, timing.a1-.163, timing.a1-.033);
+    if (!summary) concept ? concept.render(frame) : layoutChat(t);
+    else {
+      const elapsed = (frame-timing.sum)/30;
+      document.querySelectorAll('#sum .row,#sum .next').forEach((row,i) => {
+        const v = i === 0 ? 1 : eOut(seg(elapsed, i*.5, i*.5+.3));
+        row.style.opacity = v;
+      });
+    }
+  }
+  const cap = $('#cap');
+  cap.replaceChildren();
+  if (caption) {
+    const box = add(cap, 'box');
+    const who = {s1:firstSpeaker,s3:'Humaira · voice-over',s4:demo.staffRole,s5:'Humaira'};
+    add(box, 'who', who[id], 'span');
+    const words = add(box, '', caption.replaceAll('-', '‑'));
+    words.style.letterSpacing = '.003em';
+    fit(words, 884, 140);
+  }
+};
+</script>
+</body>
+</html>

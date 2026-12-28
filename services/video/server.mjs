@@ -1,7 +1,7 @@
 /* Makes one video at a time for IMT. It has no database and no internet, and caches only the most recent narration. */
 import http from 'node:http';
 import { assembleFlow } from './flow.mjs';
-import { assemblyFailure, FlowValidationError, shotIds, uploadLimit } from '../../shared/flow-kit.ts';
+import { assemblyFailure, FlowValidationError, shotIds, uploadLimit, flowLogoLimit } from '../../shared/flow-kit.ts';
 import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -16,7 +16,7 @@ if (token.length < 32) throw new Error('VIDEO_TOKEN must have at least 32 charac
 const work = process.env.WORK_DIR || '/tmp/work', here = import.meta.dirname, python = process.env.PYTHON || 'python3';
 const maxBody = 9 * 1024 * 1024, hash = (x) => createHash('sha256').update(x).digest();
 // Each take is independently base64 padded. Leave room for captions, edit marks and JSON.
-const maxFlowBody = shotIds.length * 4 * Math.ceil(uploadLimit / 3) + 64 * 1024;
+const maxFlowBody = shotIds.length * 4 * Math.ceil(uploadLimit / 3) + 4 * Math.ceil(flowLogoLimit / 3) + 64 * 1024;
 await rm(work, { recursive: true, force: true });
 await mkdir(path.join(work, 'voices'), { recursive: true });
 const voices = voiceCache(path.join(work, 'voices'));

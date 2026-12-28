@@ -1,3 +1,5 @@
+import type { FlowCheck } from './flow-kit';
+
 export const serviceTasks = [
   'qualification',
   'dna',
@@ -6,6 +8,7 @@ export const serviceTasks = [
   'research',
   'video',
   'video_kit',
+  'video_kit_check',
   'screening',
   'reply',
   'discovery',
@@ -62,6 +65,7 @@ export interface BridgeMetrics {
   output_chars: number | null;
 }
 export interface ServiceRow extends ServiceEntry {
+  check?: Omit<FlowCheck, 'model'>;
   project: string | null;
   job: string | null;
   handover: string | null;

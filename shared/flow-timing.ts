@@ -50,6 +50,6 @@ export function captionTiming(take: Take, pcm: Int16Array, frames: number) {
   return take.captions.map((text, i) => ({
     text,
     start: Math.max(0, starts[i] - 0.05),
-    end: i + 1 < starts.length ? starts[i + 1] - 0.05 : Math.min(length, last + 0.45),
+    end: i + 1 < starts.length ? starts[i + 1] - 0.05 : Math.min(length, last + 0.55),
   }));
 }

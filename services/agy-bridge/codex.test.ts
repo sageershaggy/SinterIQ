@@ -92,6 +92,12 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
   return { jobs, fake, calls, health, lease, run };
 }
 
+test('Codex refuses both Flow kit operations before taking a lease', async (t) => {
+  const b = await setup(t);
+  for (const op of ['video_kit', 'video_kit_check']) await b.lease(prod, op).expect(400);
+  assert.deepEqual(b.calls, []);
+});
+
 test('Codex admits unknown quota, passes ordered stdin and a schema, and uses the last answer', async (t) => {
   const b = await setup(t, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: 'gpt-5.4' });
   const schema = { type: 'object' };

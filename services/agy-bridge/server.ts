@@ -172,7 +172,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   const codexModel = (op: string) => taskModels.get(op === 'audit_codex' ? 'dna' : op) ?? model;
   function supports(op: string) {
     if (codex && op.startsWith('audit_')) return op === 'audit_codex';
-    return !!modelFor(op) && !(codex && op === 'video_kit');
+    return !!modelFor(op) && !(codex && (op === 'video_kit' || op === 'video_kit_check'));
   }
   const spawn: typeof runCodex = deps.spawn ?? (codex ? runCodex : runAgy);
   const tokens = credentials(deps.tokens);

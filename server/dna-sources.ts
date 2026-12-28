@@ -258,7 +258,9 @@ export function upsertDnaSource(
   if (!text) return { id: 0, inserted: false, superseded: false };
   const contentHash = hash(text);
   // NULL means the whole reading is usable. An empty string means none of it is.
-  const visible = normalizedSource(input.proofText ?? text, input.maxSourceChars);
+  // evidenceText already normalizes HTML whitespace. Preserve its row
+  // and list boundaries until Flow has screened each instruction.
+  const visible = input.proofText?.slice(0, input.maxSourceChars) ?? text;
   const proof = visible === text ? null : visible;
 
   const existing = db
@@ -958,7 +960,7 @@ export async function collectSources(
         htmlGz,
         contentType: page.contentType ?? (page.html ? 'text/html' : undefined),
         proofText: page.html ? evidenceText(page.html) :
-          page.contentType && page.contentType !== 'text/plain' ? '' : page.content,
+          page.contentType && page.contentType !== 'text/plain' ? '' : undefined,
         text: page.content,
         httpStatus: page.status ?? 200,
         fetchedAt: stamp,

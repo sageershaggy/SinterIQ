@@ -1,4 +1,8 @@
-import { decodeHTMLStrict } from 'entities';
+import { decodeHTML, decodeHTMLStrict } from 'entities';
+import { Parser } from 'htmlparser2';
+import { collectPhoneDigits, directoryPhone, flowPhoneSpans } from './flow-numbers';
+import { streetAddresses } from './flow-address';
+import { contactLinks } from './visible-text';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -39,6 +43,92 @@ export interface ProviderPrivacy {
   phones: string[];
   notes: string;
   literals?: string[];
+  maskShortPhones?: boolean;
+  inboxPhones?: ReadonlySet<string>;
+}
+
+// The inbox has no structured phone field. Keep only digit candidates from
+// this lead's messages locally, including numbers in signatures.
+export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
+  const privacy = providerPrivacy(db, lead);
+  const inboxPhones = new Set<string>();
+  const messages = db.prepare(
+    'SELECT from_name, subject, body FROM incoming_messages WHERE project_id=? AND lead_id=?',
+  );
+  for (const row of messages.iterate(lead.project_id, lead.id) as Iterable<Record<string, string>>) {
+    for (const field of Object.values(row))
+      collectPhoneDigits(detectionText(flowLayout(field), true).text, inboxPhones, 5);
+  }
+  const submissions = db
+    .prepare(
+      "SELECT DISTINCT contact_phone FROM campaign_submissions WHERE project_id=? AND lead_id=? AND contact_phone<>'' AND erased_at IS NULL",
+    )
+    .pluck()
+    .all(lead.project_id, lead.id) as string[];
+  return {
+    ...privacy,
+    phones: [...privacy.phones, ...submissions],
+    maskShortPhones: true,
+    inboxPhones,
+  };
+}
+
+// Use the parser's text offsets so comments, declarations and tags (including
+// quoted '>' characters) become gaps even in a second, percent-decoded pass.
+function stripMarkup(text: string, gap: (part: string, offset: number) => string, maskLinks = false) {
+  if (!text.includes('<')) return text;
+  const links = maskLinks ? contactLinks() : undefined;
+  let result = '';
+  let cursor = 0;
+  let silent = false;
+  const parser = new Parser(
+    {
+      onopentag(name, attrs) {
+        links?.open(name, attrs, result.length);
+        if (name === 'script' || name === 'style') silent = true;
+      },
+      onclosetag(name) {
+        if (links) result = links.close(name, result);
+        if (name === 'script' || name === 'style') silent = false;
+      },
+      ontext(data) {
+        if (silent) return;
+        if (cursor < parser.startIndex) result += gap(text.slice(cursor, parser.startIndex), cursor);
+        result += data;
+        cursor = parser.endIndex + 1;
+      },
+    },
+    { decodeEntities: false },
+  );
+  parser.end(text);
+  if (cursor < text.length) result += gap(text.slice(cursor), cursor);
+  return result;
+}
+
+// Fold layout before any Flow detector runs. Only tighten numeric separators,
+// so a full stop between sentences cannot turn prose into a domain name.
+const layoutSpace = /[\s\u0085]+/gu;
+const formatChars = /\p{Cf}/gu;
+// The final period of p.m. belongs to the clock, not the gap before a phone.
+const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?(?!\.))\s*(?:[-–—./•]\s*)+(?=\p{Nd})/giu;
+const tightenGap = (gap: string) => gap.replace(/\s/g, '');
+// Keep one character per gap until the clause check. A phone can span
+// lines, but a word on the next line does not qualify the previous one.
+const foldSpace = (gap: string) =>
+  /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : gap.includes('\t') ? '\t' : gap.includes('\v') ? '\v' : ' ';
+// Raw HTML excerpts can arrive independently of the page's evidenceText.
+const markupGap = (gap: string) =>
+  /<\/?(?:tr|li)\b/i.test(gap) ? '\n' : /<\/?(?:div|h[1-6]|p|br)\b/i.test(gap) ? '\t' :
+    /<\/?(?:td|th)\b/i.test(gap) ? '\v' : ' ';
+function flowLayout(value: string) {
+  for (let pass = 0; pass < 3 && value.includes('&'); pass++) {
+    const decoded = decodeHTML(value);
+    if (decoded === value) break;
+    value = decoded;
+  }
+  return stripMarkup(value.replace(formatChars, ''), markupGap, true)
+    .replace(layoutSpace, foldSpace)
+    .replace(numericGap, tightenGap);
 }
 
 // Unicode decimal digits occur in contiguous groups of ten, starting at zero.
@@ -50,13 +140,34 @@ function decimalDigit(char: string) {
   return String((code - first) % 10);
 }
 
+// NFKC covers superscripts and ordinary circled digits. The negative,
+// double-circled and dingbat sets have no compatibility decomposition.
+const circledDigits = new Map(
+  Array.from('⓿❶❷❸❹❺❻❼❽❾🄋➀➁➂➃➄➅➆➇➈🄌➊➋➌➍➎➏➐➑➒⓿⓵⓶⓷⓸⓹⓺⓻⓼⓽', (digit, i) =>
+    [digit, String(i % 10)] as const,
+  ),
+);
+function foldUnicode(value: string) {
+  return value
+    .normalize('NFKC')
+    .replace(/\p{Nd}/gu, decimalDigit)
+    .replace(/\p{No}/gu, (digit) => circledDigits.get(digit) ?? digit);
+}
+
+// Test before NFKC, which can turn a modifier into an ordinary letter.
+// Default_Ignorable_Code_Point includes all four Hangul fillers.
+const proseLetter = /^(?![\p{Lm}\p{Default_Ignorable_Code_Point}])\p{L}/u;
+
 // Decode for detection only. Each normalized code unit points back to the
 // original span, including nested percent escapes and compatibility characters.
-function detectionText(raw: string) {
+function detectionText(raw: string, numeric = false) {
   let text = raw;
   let start: number[] | undefined;
   let end: number[] | undefined;
-  const transform = (pattern: RegExp, decode: (part: string) => string) => {
+  const transform = (
+    pattern: RegExp | typeof stripMarkup,
+    decode: (part: string, offset: number, source: string) => string,
+  ) => {
     const starts: number[] = [],
       ends: number[] = [];
     let cursor = 0;
@@ -66,8 +177,8 @@ function detectionText(raw: string) {
         ends.push(end?.[cursor] ?? cursor + 1);
       }
     };
-    const next = text.replace(pattern, (part: string, offset: number) => {
-      const replacement = decode(part);
+    const replace = (part: string, offset: number) => {
+      const replacement = decode(part, offset, text);
       if (replacement === part) return part;
       copy(offset);
       cursor = offset + part.length;
@@ -76,20 +187,39 @@ function detectionText(raw: string) {
         ends.push(end?.[cursor - 1] ?? cursor);
       }
       return replacement;
-    });
+    };
+    const next =
+      typeof pattern === 'function' ? pattern(text, replace) : text.replace(pattern, replace);
     if (next === text) return;
     copy(text.length);
     start = starts;
     end = ends;
     text = next;
   };
+  const normalize = () => {
+    transform(/[^\x00-\x7f]\p{M}*|[\x00-\x7f]\p{M}+/gu, (part) => {
+      const folded = foldUnicode(part);
+      // A symbol between digits remains a separator even when its
+      // compatibility form spells letters (for example, ™ becomes TM).
+      return numeric && !proseLetter.test(part) && /\p{L}/u.test(folded) ? ' ' : folded;
+    });
+  };
+  normalize();
   for (let pass = 0; pass < 3; pass++) {
     const before = text;
     transform(/\\u0040/gi, () => '@');
-    transform(/[\uff01-\uff5e]/gu, (c) => c.normalize('NFKC'));
     transform(
       /%(?:f[0-4](?:%[89ab][\da-f]){3}|e[\da-f](?:%[89ab][\da-f]){2}|[cd][\da-f]%[89ab][\da-f]|[\da-f]{2})/gi,
-      (part) => {
+      (part, offset) => {
+        // In numeric copy a percent can be a separator. Never turn 123%456
+        // into 123E6. Still decode escaped digits such as %30%38%30%30.
+        if (numeric && /^%\d\d$/.test(part)) {
+          const left = text.slice(Math.max(0, offset - 3), offset);
+          if (part === '%20' && /\d{3}$/.test(left) && /^\d{2}/.test(text.slice(offset + 3)))
+            return ' ';
+          if (!/^%3\d$/.test(part) || (/\d$/.test(left) && !/^%[\da-f]{2}$/i.test(left)))
+            return part;
+        }
         try {
           return decodeURIComponent(part);
         } catch {
@@ -102,6 +232,15 @@ function detectionText(raw: string) {
       return decoded === entity ? decodeHTMLStrict(entity.toLowerCase()) : decoded;
     });
     if (before === text) break;
+    normalize();
+  }
+  if (numeric) {
+    // Percent escapes and nested entities can introduce more layout.
+    transform(formatChars, () => '');
+    transform(stripMarkup, markupGap);
+    transform(layoutSpace, foldSpace);
+    transform(numericGap, tightenGap);
+    return { text, start, end };
   }
   // Decode first so an escaped combining mark and its base occupy one span.
   // Leave the source (including its accent form) intact outside redactions.
@@ -110,8 +249,7 @@ function detectionText(raw: string) {
       .normalize('NFC')
       .normalize('NFKD')
       .replace(/[\p{M}\p{Cf}]/gu, '')
-      .replace(/[ßẞ]/gu, 'ss')
-      .replace(/\p{Nd}/gu, decimalDigit),
+      .replace(/[ßẞ]/gu, 'ss'),
   );
   return { text, start, end };
 }
@@ -151,7 +289,8 @@ export function providerScreen(
   privacy?: ProviderPrivacy,
   acceptPhone?: (number: string, preceding: string) => boolean,
 ) {
-  const normalize = (s: string) => detectionText(s).text;
+  const decode = (s: string) => (privacy?.maskShortPhones ? flowLayout(s) : s);
+  const normalize = (s: string) => detectionText(decode(s)).text;
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const parts = new Set<string>();
   const full = new Set<string>();
@@ -193,12 +332,20 @@ export function providerScreen(
   const linkedIn = /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:company|in|pub|profile\/view)\b[^\s<>"')]+/gi;
   const patterns = [
     linkedIn,
-    /\b(?:mailto|tel):[^\s<>]+/gi,
+    privacy?.maskShortPhones ? /\bmailto:[^\s<>]+/gi : /\b(?:mailto|tel):[^\s<>]+/gi,
     address,
   ];
-  const phonePatterns = new Set([phoneNumber]);
+  const phonePatterns = new Set<RegExp>();
+  if (!privacy?.maskShortPhones) phonePatterns.add(phoneNumber);
+  const known = new Set(privacy?.inboxPhones);
   for (const phone of privacy?.phones ?? []) {
-    const digits = normalize(phone || '').replace(/\D/g, '');
+    const number = detectionText(decode(phone || ''), privacy?.maskShortPhones);
+    if (privacy?.maskShortPhones) {
+      // Structured phones take precedence even for very short saved numbers.
+      collectPhoneDigits(number.text, known, 1);
+      continue;
+    }
+    const digits = number.text.replace(/\D/g, '');
     if (digits.length >= 5)
       phonePatterns.add(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
   }
@@ -215,12 +362,39 @@ export function providerScreen(
   if (fullNamePattern) patterns.push(fullNamePattern);
   patterns.push(...phonePatterns);
 
-  return (raw: string, redact: (original: string) => string = () => '[redacted]', field?: 'profile_url') => {
+  return (
+    raw: string,
+    redact: (
+      original: string,
+      offset: number,
+      normalized: string,
+      phone: boolean,
+      context: { layout: string; street: boolean },
+    ) => string = () => '[redacted]',
+    field?: 'profile_url' | 'flow_blocks',
+  ) => {
+    // Flow sends decoded copy. Other projections retain exact source offsets.
+    raw = decode(raw);
     const { text, start, end } = detectionText(raw);
     const formText = formValueText(raw, text, start);
     // Locate URLs before decoding so escaped spaces stay inside their URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
-    const spans: [number, number][] = [];
+    type Span = [start: number, end: number, street?: boolean];
+    const spans: Span[] = [];
+    if (privacy?.maskShortPhones) {
+      const numbers = /[%\\&\u0080-\uffff]/.test(raw)
+        ? detectionText(raw, true)
+        : { text, start, end };
+      // The numeric decoder retains ambiguous percent escapes. Also check
+      // decoded words, so a percent-encoded space cannot hide a street.
+      for (const [i, j] of streetAddresses(numbers.text))
+        spans.push([numbers.start?.[i] ?? i, numbers.end?.[j - 1] ?? j, true]);
+      if (raw.includes('%') && text !== numbers.text)
+        for (const [i, j] of streetAddresses(text))
+          spans.push([start?.[i] ?? i, end?.[j - 1] ?? j, true]);
+      for (const [i, j] of flowPhoneSpans(numbers.text.replaceAll('\v', '\t'), known))
+        spans.push([numbers.start?.[i] ?? i, numbers.end?.[j - 1] ?? j]);
+    }
     // Also check the regular text below. A literal + can be significant in a saved value.
     if (formText !== text) {
       for (const pattern of formLiterals) {
@@ -297,19 +471,28 @@ export function providerScreen(
         spans.push([originalStart, end?.[j - 1] ?? j]);
       }
     }
-    const merged: [number, number][] = [];
-    for (const [i, j] of spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])) {
+    const merged: Span[] = [];
+    for (const [i, j, street] of spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])) {
       const prior = merged.at(-1);
-      if (prior && i < prior[1]) prior[1] = Math.max(prior[1], j);
-      else merged.push([i, j]);
+      if (prior && i < prior[1]) {
+        prior[1] = Math.max(prior[1], j);
+        prior[2] ||= street;
+      } else merged.push([i, j, street]);
     }
     let out = '',
       cursor = 0;
-    for (const [i, j] of merged) {
-      out += raw.slice(cursor, i) + redact(raw.slice(i, j));
+    for (const [i, j, street = false] of merged) {
+      const original = raw.slice(i, j);
+      const normalized = privacy?.maskShortPhones ? detectionText(original, true).text : original;
+      const phone = !!privacy?.maskShortPhones &&
+        directoryPhone(normalized, raw.slice(Math.max(0, i - 40), i));
+      out += raw.slice(cursor, i) + redact(original, i, normalized, phone, { layout: raw, street });
       cursor = j;
     }
-    return out + raw.slice(cursor);
+    const result = out + raw.slice(cursor);
+    if (!privacy?.maskShortPhones) return result;
+    const layout = foldUnicode(result).replaceAll('\v', ' ');
+    return field === 'flow_blocks' ? layout : layout.replaceAll('\t', ' ');
   };
 }
 

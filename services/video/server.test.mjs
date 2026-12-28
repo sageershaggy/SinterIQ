@@ -30,6 +30,111 @@ const job = () => ({
     also: 'a',
   },
 });
+test('the Flow end card carries the fixed Innovista sender email and site below the CTA', () => {
+  const html = readFileSync(new URL('page/flow.html', import.meta.url), 'utf8');
+  const card = html.slice(html.indexOf('<div id="end"'), html.indexOf('<div id="cta"'));
+  assert.match(card, /<div class="mail">humaira@innovistadigi\.com<\/div>/);
+  assert.match(card, /<div class="web">innovistadigi\.com<\/div>/);
+  assert.match(card, /AI-generated actors and voice<br>· Illustrative/);
+  assert.match(html, /\['WhatsApp','Message'\]\.includes\(demo.channel\).*GREY2/);
+  assert.doesNotMatch(html, /Next morning/);
+});
+
+test('Flow draws the sample and driver attribution only for the matching reply', () => {
+  const html = readFileSync(new URL('page/flow.html', import.meta.url), 'utf8');
+  const script = html.split('<script>')[1].split('</script>')[0];
+  const node = () => ({
+    children: [],
+    append(child) {
+      this.children.push(child);
+    },
+    before(child) {
+      this.children.push(child);
+    },
+  });
+  const draw = (text, attachments) => {
+    const next = node();
+    const document = {
+      querySelector: (s) => (s === '#sum .next' ? next : node()),
+      createElement: node,
+      getElementById: () => ({ content: { cloneNode: node } }),
+    };
+    const data = {
+      chat: [{}, {}, { text, attachments }],
+      rows: [
+        { icon: 'pdf', value: 'Police report', note: 'Damage and full-car photos' },
+        { icon: 'car', value: '2021 Lexus RX', note: 'I can drive it.' },
+      ],
+    };
+    runInNewContext(
+      script + '\ndemo = data; buildSummary("Check garage eligibility with the insurer");',
+      { window: {}, document, data },
+    );
+    const content = (el) => (el.textContent || '') + el.children.map(content).join('');
+    return content(next);
+  };
+  const summary = draw('Orient. 2021 Lexus RX. I can drive it.', [
+    { kind: 'pdf', label: 'Police report' },
+  ]);
+  assert.match(summary, /Police report \(sample\)/);
+  assert.match(summary, /Driver says it can be driven/);
+  assert.doesNotMatch(draw('Orient.', []), /sample|Driver says/);
+});
+
+test('Flow scrolls the whole date out when longer bubbles reach the header', () => {
+  const html = readFileSync(new URL('page/flow.html', import.meta.url), 'utf8');
+  const script = html.split('<script>')[1].split('</script>')[0];
+  const day = { always: true, h: 62, el: { style: {} } };
+  const message = { always: true, h: 900, el: { style: {} } };
+  const layout = runInNewContext(
+    script +
+      `
+      timing = {a2: 11.2};
+      VIEW_H = 1094;
+      ITEMS.push(byK.day = day, byK.m1 = message);
+      () => layoutChat(8)
+    `,
+    { window: {}, day, message },
+  );
+  for (message.h = 900; message.h < 1100; message.h++) {
+    layout();
+    const top = parseFloat(day.el.style.transform.slice('translateY('.length));
+    assert.ok(top >= 0 || top + day.h <= 0, 'clipped at ' + message.h);
+  }
+});
+
+test('Flow cuts from the site or search to an opaque form at the scheduled frame', () => {
+  const source = readFileSync(new URL('page/flow-screens.js', import.meta.url), 'utf8');
+  for (const [type, cut] of [
+    [3, 214],
+    [5, 265],
+  ]) {
+    const panels = [];
+    const build = runInNewContext(source + '\nbuildScreen', {
+      $: () => ({}),
+      add(parent, cls) {
+        const el = { style: {}, firstChild: {}, classList: { toggle() {} }, querySelector() {} };
+        parent.lastChild = el;
+        if (cls === 'scene') panels.push(el);
+        return el;
+      },
+      fit() {},
+      eOut: (v) => v,
+      seg: (f, a, b) => Math.max(0, Math.min(1, (f - a) / (b - a))),
+    });
+    const screen = { services: [], enquiry: 'Which plans do you need?' };
+    const { frames, render } = build({ type, demo: { screen }, timing: { sum: 465 } });
+    assert.ok(frames.includes(cut));
+    for (const frame of [cut - 1, cut, cut + 4, cut - 1]) {
+      render(frame);
+      const visible = panels.filter((p) => p.style.visibility !== 'hidden');
+      assert.equal(visible.length, 1);
+      assert.equal(visible[0], panels[Number(frame >= cut)]);
+      assert.equal(Number(visible[0].style.opacity ?? 1), 1);
+    }
+  }
+});
+
 test('refuses a job that is not safe before it starts any work', async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'video-test-'));
   const p = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], {
@@ -185,9 +290,50 @@ test('Flow accepts four 50 MB takes and distinguishes invalid edits from worker 
   assert.equal(invalid.status, 409);
   assert.match((await invalid.json()).problems[0], /trim/);
 
+  const demo = {
+    day: '',
+    nextDay: 'Next morning',
+    channel: 'Message',
+    staffRole: 'Advisor',
+    title: 'Enquiry',
+    rows: [{ icon: 'detail', label: 'Item', value: 'Sample', note: '' }],
+    chat: ['a b', 'Ask', 'Sample', 'Reply'].map((text, i) => ({
+      sender: i % 2 ? 'assistant' : 'customer',
+      time: '10:40',
+      text,
+    })),
+  };
+  const graphic = { company: 'Private company', demo, next: 'Next' };
+  const takes = ['s1', 's3', 's4', 's5'].map((id) => ({
+    id,
+    format: 'mp4',
+    captions: ['a', 'b'],
+    in: 0,
+    gain: 0,
+    data: 'YQ==',
+  }));
+  for (const patch of [
+    { logo: 'https://external.invalid/logo.png', logoLight: false },
+    { logo: 'data:image/svg+xml;base64,YQ==', logoLight: true },
+    { demo: { ...demo, chat: demo.chat.slice(0, 3) } },
+    { demo: { ...demo, rows: [] } },
+    { story_type: 9 },
+    { story_type: 2, demo: { ...demo, chat: [], screen: { items: [] } } },
+    { story_type: 3, demo: { ...demo, chat: [], screen: { tasks: ['a', 'b', 'c', 'd'] } } },
+    {
+      story_type: 5,
+      demo: { ...demo, chat: [], screen: { offer: 'a'.repeat(39), area: '', enquiry: 'x' } },
+    },
+  ]) {
+    assert.equal((await send(JSON.stringify({ ...graphic, takes, ...patch }))).status, 409);
+  }
   // Stream the base64 to avoid building a second 267 MB payload in the test runner.
   async function* body(oversize) {
-    yield '{"company":"Private company","ask":"Ask","sample":"Sample","next":"Next","takes":[';
+    // A stored logo has a separate budget from the four uploads.
+    const png = Buffer.alloc(200 * 1024);
+    png.set(Buffer.from('89504e470d0a1a0a0000000d4948445200000190000000c8', 'hex'));
+    const logo = 'data:image/png;base64,' + png.toString('base64');
+    yield JSON.stringify({ ...graphic, logo, logoLight: false }).slice(0, -1) + ',"takes":[';
     const block = 'A'.repeat(1_000_000);
     for (const id of ['s1', 's3', 's4', 's5']) {
       if (id !== 's1') yield ',';

@@ -1,4 +1,6 @@
 import { Parser } from 'htmlparser2';
+import { extensionLabel, linkHidesHours, phoneCue } from './flow-numbers';
+import { limiting } from './flow-restrictions';
 
 // Never shown as words, whatever the styles say.
 const silent = new Set([
@@ -117,25 +119,80 @@ export function hiddenFromProof(name: string, attrs: Record<string, string>) {
   return isHiddenPart(name, { ...attrs, style }) || hidesText(style);
 }
 
+const contactLabel = /(?<!\p{L})(?:e-?mail|mail|phone|call|whats[ -]?app|message|envelope|chat)(?!\p{L})/iu;
+const contactIcon = /mail|phone|call|whats[ -]?app|message|envelope|chat/i;
+const contactTarget = /^(?:(?:sms|whatsapp|skype|viber):|(?:(?:https?:)?\/\/)?(?:www\.)?(?:wa\.me|api\.whatsapp\.com|t\.me)(?=[:/?#]|$))/i;
+
+// Remember the kind of link, including cues on child images and icons.
+// Never put the destination or accessibility attributes in the reading.
+export function contactLinks() {
+  let start = -1;
+  let depth = 0;
+  let digits = '';
+  let marker = '';
+  return {
+    open(name: string, attrs: Record<string, string>, offset: number, visible = true) {
+      if (name === 'a' && depth) depth++;
+      else if (name === 'a' && visible) {
+        start = offset;
+        depth = 1;
+        const href = (attrs.href ?? '').trim().replace(/[\r\n\t]/g, '');
+        marker = /^mailto:/i.test(href) ? '[mailto]' : /^tel:/i.test(href) ? '[tel]' :
+          contactTarget.test(href) ? '[contact]' : '';
+        digits = marker === '[tel]' ? href.replace(/\D/g, '') : '';
+      }
+      if (depth && !marker && (contactIcon.test(attrs.class ?? '') ||
+        [attrs.label, attrs['aria-label'], attrs.title, attrs.alt].some(value => value && contactLabel.test(value))))
+        marker = '[contact]';
+    },
+    close(name: string, text: string) {
+      if (name !== 'a' || !depth || --depth) return text;
+      const label = text.slice(start).replace(/\s+/g, ' ').trim();
+      if (!marker && !contactLabel.test(label)) return text;
+      if (marker !== '[tel]') {
+        if (/@|\be-?mail\b/i.test(label) || phoneCue.test(label)) return text;
+        return text + ' ' + (marker || '[contact]');
+      }
+      if (!/\p{N}/u.test(label)) return phoneCue.test(label) ? text : text + ' [tel]';
+      const hours = label.replace(/\D/g, '') !== digits && linkHidesHours(label);
+      const mask = limiting(label) || hours ? '[hidden phone]' : '[phone]';
+      // Keep only the cue when the entire extension is the clickable label.
+      const cue = extensionLabel.test(label) ? 'Ext. ' : '';
+      return text.slice(0, start) + ' ' + cue + mask;
+    },
+  };
+}
+
 function collect(html: string, keepHidden: boolean, proof = false) {
   let text = '';
+  const links = proof ? contactLinks() : undefined;
   let skipped = 0;
+  // Keep proof blocks until Flow has screened contact cards. A cell break
+  // after digits prevents a count noun in the next cell, but stays in the row.
+  const gap = (name: string) => {
+    if (!proof || skipped) return ' ';
+    if (name === 'li' || name === 'tr') return '\n';
+    if (name === 'td' || name === 'th') return '\v';
+    return /^(?:div|h[1-6]|p|br)$/.test(name) ? '\t' : ' ';
+  };
   const stack: boolean[] = [];
   const parser = new Parser(
     {
       onopentag(name, attributes) {
         const skip = keepHidden ? silent.has(name) :
           proof ? hiddenFromProof(name, attributes) : isHiddenPart(name, attributes);
+        links?.open(name, attributes, text.length, !skipped && !skip);
         stack.push(skip);
         if (skip) skipped++;
-        if (!joins.has(name)) text += ' ';
+        if (!joins.has(name)) text += gap(name);
       },
       onclosetag(name) {
+        if (links) text = links.close(name, text);
+        if (!joins.has(name)) text += gap(name);
         if (stack.pop()) skipped--;
-        if (!joins.has(name)) text += ' ';
       },
       ontext(data) {
-        if (!skipped) text += data;
+        if (!skipped) text += proof ? data.replace(/[\r\n\t\v]/g, ' ') : data;
       },
     },
     { decodeEntities: true },
@@ -144,7 +201,13 @@ function collect(html: string, keepHidden: boolean, proof = false) {
   for (let at = 0; at < html.length && stack.length < 3000; at += 32_768)
     parser.write(html.slice(at, at + 32_768));
   parser.end();
-  return text.replace(/[\u00ad\u200b\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  return text.replace(/[\u00ad\u200b\u2060\ufeff]/g, '')
+    .replace(/\s+/g, (space, index, source) => {
+      if (proof && space.includes('\n')) return '\n';
+      if (proof && space.includes('\t')) return '\t';
+      if (proof && space.includes('\v') && /\p{N}/u.test(source[index - 1])) return '\v';
+      return ' ';
+    }).trim();
 }
 
 /** Evidence must be visible without a script. Never use the reading fallback below. */

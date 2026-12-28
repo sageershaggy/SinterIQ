@@ -60,6 +60,11 @@ function Attempt({ row }: { row: ServiceRow }) {
         <details>
           <summary>{duration(row.duration_ms)}</summary>
           {row.imt && <small>IMT {duration(row.duration_ms)}</small>}
+          {row.check && (
+            <small>
+              Tokens in / out {row.check.input_tokens ?? '—'} / {row.check.output_tokens ?? '—'}
+            </small>
+          )}
           {b && (
             <>
               <small>
@@ -81,7 +86,15 @@ function Attempt({ row }: { row: ServiceRow }) {
         <small>{row.imt ? (b ? 'IMT + service' : 'IMT only') : 'Service only'}</small>
         {b && b.outcome !== row.outcome && <small>Service reported {name(b.outcome)}</small>}
       </td>
-      <td>{outcomes[row.outcome] || '—'}</td>
+      <td>
+        {outcomes[row.outcome] || (row.check ? '' : '—')}
+        {row.check && <small>Script review · {row.check.verdict}</small>}
+        {row.check?.problems.map(({ where, why }, i) => (
+          <small key={i}>
+            {where} · {why}
+          </small>
+        ))}
+      </td>
       <td>{row.project ?? '—'}</td>
       <td>
         {row.job && row.trace_id ? (
