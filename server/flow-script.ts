@@ -258,7 +258,17 @@ function selectEvidence(
     if (page && approvedSiteLine(lead.name, page.url, claimSource))
       candidates.unshift({ key: 'siteLine', quote: claimSource, page });
   }
+  // Inspect whole verified intake quotes first. A separate promise or an address
+  // beside the hours must not erase a policy. Never send an unscreened fallback.
+  const restrictions = new Set<string>();
   const ranked = candidates
+    .flatMap((candidate) => {
+      if (type !== 1) return [candidate];
+      const limits = sentences(candidate.quote).filter(intakeRestriction);
+      if (!limits.length) return [candidate];
+      for (const limit of limits) restrictions.add(limit);
+      return limits.map((quote) => ({ ...candidate, quote }));
+    })
     .flatMap(({ key, quote: raw, page }) => {
       // Isolate opening hours when the same quote also includes a street address.
       const quote =
@@ -296,19 +306,8 @@ function selectEvidence(
     .sort((a, b) => b.score - a.score);
   const unique = new Set<string>();
   const evidence: Omit<(typeof ranked)[number], 'score'>[] = [];
-  // Keep restrictions ahead of invitations, even if many other quotes score
-  // better. An isolated positive button must not hide a phone-only policy.
-  const restrictions =
-    type === 1
-      ? ranked.filter(
-          (c) =>
-            c.key !== 'tone' &&
-            channelRestriction.test(c.quote) &&
-            /\b(?:whatsapp|e-?mail|form|book\w*|appointment\w*|intake)\b/i.test(c.quote),
-        )
-      : [];
   const ordered = [
-    ...restrictions,
+    ...ranked.filter((c) => restrictions.has(c.quote)),
     ...slots.map((r) => ranked.find((c) => c.key !== 'tone' && r.test(c.quote))),
     ...ranked,
   ];
@@ -323,7 +322,8 @@ function selectEvidence(
     unique.add(c.quote);
     evidence.push({ quote: c.quote, key: c.key, url: c.url, source_id: c.source_id });
   }
-  return { answers, evidence };
+  const missingRestriction = [...restrictions].some((quote) => !unique.has(quote));
+  return { answers, evidence, missingRestriction };
 }
 
 export function flowContext(
@@ -349,7 +349,13 @@ export function flowContext(
         ? alias[1]
         : lead.name
       : 'your team';
-  const { answers, evidence } = selectEvidence(db, lead, story_type, safe, screen);
+  const { answers, evidence, missingRestriction } = selectEvidence(
+    db,
+    lead,
+    story_type,
+    safe,
+    screen,
+  );
   const facts = evidence.filter((e) => e.key !== 'tone').map((e) => e.quote);
   const tone = evidence.filter((e) => e.key === 'tone').map((e) => e.quote);
   const approvedLine = evidence
@@ -362,7 +368,9 @@ export function flowContext(
         ['who', 'how_sell'].includes(a.question_key) &&
         a.answer.length <= 400 &&
         safe(a.answer) &&
-        a.evidence.every((e) => facts.includes(e.quote)),
+        a.evidence.every(
+          (e) => facts.includes(e.quote) && (story_type !== 1 || !intakeRestriction(e.quote)),
+        ),
     )
     .map((a) => a.answer);
   const description = screen(chosen.description);
@@ -375,6 +383,7 @@ export function flowContext(
     company,
     ...(searchArea ? { searchArea } : {}),
     facts,
+    missingRestriction,
     tone,
     evidence,
     approvedLine,
@@ -605,8 +614,15 @@ function intakeWork({ customer: [first, second], basis, title }: ChatAnswer) {
 }
 
 const channelRestriction =
-  /\b(?:only|exclusively|unavailable|except|instead|cannot|can['’]?t|\w+n['’]t|not|never|no|disabled|restricted|limited to)\b/i;
-function channelQuote(fields: ChatAnswer, facts: string[]) {
+  /\b(?:only|exclusively|unavailable|except|instead|cannot|can['’]?t|\w+n['’]t|not|never|no|disabled|restricted|limited to|solely|must|excluding|outside of)\b/i;
+const sentences = (q: string) => q.split(/(?<=[.!?])\s+|[;\n|·]/).map((s) => s.trim());
+const channelPurpose =
+  /\b(?:whatsapp|e-?mail|(?:web|contact|enquiry) form) (?:is |can be used |is reserved )?for (.+)/i;
+function intakeRestriction(s: string) {
+  return channelRestriction.test(s) || channelPurpose.test(s);
+}
+
+function channelQuote(fields: ChatAnswer, facts: string[], limits: string[]) {
   const work = intakeWork(fields);
   if (!work || fields.channel === 'Message') return;
   const route =
@@ -616,18 +632,26 @@ function channelQuote(fields: ChatAnswer, facts: string[]) {
         ? '(?:web|contact|enquiry) form'
         : 'WhatsApp';
   const channel = new RegExp('\\b' + route + '\\b', 'i');
-  const sentences = (q: string) => q.split(/(?<=[.!?])\s+|[;\n]/).map((s) => s.trim());
-  const purpose = new RegExp('^' + route + ' (?:is |can be used )?for ', 'i');
-  if (
-    facts
-      .flatMap(sentences)
-      .some(
-        (s) =>
-          (channelRestriction.test(s) && (channel.test(s) || includesWords(s, work.task))) ||
-          (purpose.test(s) && !includesWords(s, work.task)),
-      )
-  )
-    return;
+  // null means a policy conflicts with this request. An absent invitation
+  // alone still requires the normal service validation below.
+  for (const s of limits) {
+    const purpose = s.match(channelPurpose)?.[1];
+    if (purpose && channel.test(s)) {
+      const terms = words(purpose);
+      if (terms.pop() !== work.task || (terms.length && terms.join(' ') !== work.terms.join(' ')))
+        return null;
+    }
+    if (
+      channelRestriction.test(s) &&
+      (channel.test(s) ||
+        includesWords(s, work.task) ||
+        work.terms.some((term) => includesWords(s, term)) ||
+        /\b(?:bookings?|book|intake|by phone|phone only|weekends?|weekdays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b/i.test(
+          s,
+        ))
+    )
+      return null;
+  }
   const via = '(?:on|by|via|through|using) (?:our |the )?' + route;
   const invitation = new RegExp(
     '^(?:please )?(?:ask about|book|request|schedule|arrange|apply for) (?:a |an |your )?([\\p{L} -]+?) (?:chat )?' +
@@ -859,9 +883,26 @@ function checkRows(fields: Answer, answers: string[]) {
     throw reject();
 }
 
-// Accept whole sentences, never fragments of an otherwise unsupported claim.
-// The general form is assembled from the two validated row values and NEXT.
-// Shorter reads are available only for the actions and records they describe.
+// A spoken acknowledgement can change the word order of a completed task
+// ("we collected the timesheets") without changing which record was supplied.
+function recordName(value: string) {
+  return value.replace(/ (?:collected|filed|checked|received|sent|completed)$/i, '');
+}
+function mentionsDetail(text: string, value: string) {
+  return includesWords(
+    text.replace(/\bdelivery (?:is|can be) flexible\b/gi, 'flexible delivery'),
+    recordName(value),
+  );
+}
+
+// Extra words can connect the supplied details, but must not introduce a new
+// quantity, time or reference into an otherwise grounded sentence.
+function newSpeechDetail(spoken: string, supplied: string) {
+  const specific =
+    /\b(?:[\w-]*\d[\w-]*|two|three|four|five|six|seven|eight|nine|ten|morning|afternoon|evening|noon|today|tomorrow|yesterday|(?:this|next|last) week)\b/gi;
+  return (spoken.match(specific) ?? []).some((value) => !whole(supplied, value));
+}
+
 function checkSpeech(fields: Answer, acknowledgement: string, approvedClaim: boolean) {
   const { rows, next } = fields;
   const values = rows.map((r) => r.value);
@@ -869,46 +910,39 @@ function checkSpeech(fields: Answer, acknowledgement: string, approvedClaim: boo
   const read = (text: string) => text.toLowerCase().replaceAll('’', "'").replace(/\.$/, '');
   const has = (value: string) => values.some((v) => read(v) === read(value));
   const check = read(next);
-  const screen = 'screen' in fields ? fields.screen : undefined;
   const narration = read(fields.narration.join(' '));
-  const lead = screen ? 'This demo' : 'This demo assistant';
-  const reads = [lead + ' pairs ' + a + ' with ' + b + ' so your team can ' + check];
-  const received = [a + ', ' + b, a + ' and ' + b, a + ' ' + b, b + ' and ' + a];
-  const allowedChecks = new Set<string>();
-  const allow = (object: string) => {
-    for (const verb of ['check', 'verify', 'review']) allowedChecks.add(verb + ' ' + object);
-  };
-  for (const value of values) allow(read(value));
+  const spoken = narration + ' ' + acknowledgement;
+  const screen = 'screen' in fields ? fields.screen : undefined;
+  const documents = documentSummary(fields);
+  const supplied = screen ? submitted(screen) : values;
+  if (
+    /\bpairs?\b.+\bwith\b/i.test(spoken) ||
+    /\b(?:books?|secures?|secured|reserves?|reserved|confirms?|confirmed|guarantees?|approved|scheduled)\b/i.test(
+      spoken,
+    ) ||
+    newSpeechDetail(documents ? acknowledgement : spoken, supplied.join(' ')) ||
+    uncertain.test(narration) ||
+    rows.some(({ label, value }) => whole(spoken.replace(/[:,]/g, ''), label + ' ' + value)) ||
+    values.some((value) => sameCheck(next, 'check ' + value))
+  )
+    throw reject();
+
+  // Bind the decision to the visible work, without prescribing the sentence.
+  const checks: string[] = [];
+  const allow = (object: string) => checks.push('check ' + object);
   if (screen && ('updates' in screen || 'items' in screen || 'tasks' in screen)) {
-    allowedChecks.add('compare ' + read(a) + ' with ' + read(b));
-    allow(read(a) + ' against ' + read(b));
+    const records = [a, b].map(recordName);
+    checks.push('compare ' + records.join(' with '));
+    allow(records.join(' against '));
   }
   if ('ask' in fields) {
     allow('availability');
-    allow('the ' + read(fields.basis) + ' schedule');
-    if (
-      /\btime\b/i.test(fields.ask) &&
-      check === 'check availability' &&
-      /^receptionist$/i.test(fields.staffRole)
-    )
-      reads.push('This demo assistant asks about timing so reception can check availability');
-    if (/appointment enquiry/i.test(fields.title)) {
-      received.push(
-        a + ' prefer a ' + b + ' appointment',
-        'A ' + b + ' appointment for ' + a,
-        a + ' prefer ' + b,
-      );
-    }
-    if (fields.attachments.length && documentSummary(fields)) {
-      reads.push(narration);
-      received.push('The report and photos are here');
+    allow('the ' + fields.basis + ' schedule');
+    if (documents) {
       allow('the insurer details');
+      if (approvedClaim) checks.push(insurerCheck);
     }
-    if (approvedClaim) allowedChecks.add(read(insurerCheck));
-    if (rows.some((r) => /^insurer$/i.test(r.label))) {
-      allow('garage eligibility');
-      received.push(a + ' and a ' + b);
-    }
+    if (rows.some((r) => /^insurer$/i.test(r.label))) allow('garage eligibility');
   } else if ('items' in fields.screen) {
     const details = fields.screen.items.map((i) => i.detail).join(' ');
     if (
@@ -916,78 +950,64 @@ function checkSpeech(fields: Answer, acknowledgement: string, approvedClaim: boo
       includesWords(details, 'air and sea') &&
       includesWords(details, 'freight')
     ) {
-      allowedChecks.add('compare air and sea freight');
-      if (check === 'compare air and sea freight')
-        reads.push(
-          'This demo shows how flexible delivery lets your team consider both air and sea freight',
-        );
+      checks.push('compare air and sea freight', 'compare air and sea freight options');
     }
   } else if ('services' in fields.screen) {
     allow('the schedule');
-    if (
-      has('Parent workshop') &&
-      /\btime\b/i.test(fields.customer[1]) &&
-      /\b(?:morning|afternoon|evening|noon|\d{1,2}(?::\d\d)? ?[ap]m)\b/i.test(
-        fields.screen.preference,
-      ) &&
-      check === 'check the schedule'
-    ) {
-      reads.push('This demo pairs the workshop and time so your team can check the schedule');
-      received.push('They’d prefer a ' + fields.screen.preference + ' parent workshop');
-    }
+    allow('availability');
   } else if ('steps' in fields.screen) {
-    if (includesWords(a, 'tour') && has('Meet faculty')) {
-      allow("who's available");
-      if (check === "check who's available")
-        reads.push(
-          'This demo pairs the tour and faculty request so your team can check who can join',
-        );
-      received.push('An ' + a + ' and a request to ' + b);
-    }
+    if (includesWords(a, 'tour') && has('Meet faculty')) allow("who's available");
   } else if ('area' in fields.screen) {
-    allow('the ' + read(fields.basis) + ' schedule');
+    allow('the ' + fields.basis + ' schedule');
     if (/\bplans\b/i.test(fields.screen.enquiry.split('. ').at(-1)!)) {
       allow('the plans');
       allow('which plans we need');
-      if (has('Two sites') && check.includes('plans'))
-        reads.push(
-          'This demo gives your team the two-site brief and the buyer’s question about plans',
-        );
     }
-    received.push('A ' + a + ' for ' + b);
   } else if ('message' in fields.screen) {
-    if (has('Viewing') && includesWords(fields.screen.message, 'agent')) {
+    if (has('Viewing') && includesWords(fields.screen.message, 'agent'))
       allow('which agent handles it');
-      if (check === 'check which agent handles it')
-        reads.push(
-          'This demo links the viewing to ' +
-            fields.screen.reference +
-            ' so your team can check the agent',
-        );
-      received.push('A viewing for ' + fields.screen.reference);
-    }
   } else if ('tasks' in fields.screen) {
     if (has('Timesheets collected') && has('Contracts filed')) {
       allow('the hours against the contracts');
-      if (check === 'check the hours against the contracts')
-        reads.push(
-          'This demo puts timesheets and contracts together so your team can compare recorded hours with agreed hours',
-        );
+      checks.push(
+        'compare recorded hours with agreed hours',
+        'compare timesheet hours with contracted hours',
+      );
     }
-  } else if (
-    has('Milestones') &&
-    has('Draft timeline') &&
-    includesWords(fields.screen.updates[0].task, 'milestones')
-  ) {
+  } else if (has('Milestones') && has('Draft timeline')) {
     allow('the milestone dates against the draft timeline');
-    if (check === 'check the milestone dates against the draft timeline')
-      reads.push('This demo shows the project board and who can check the milestones');
-    received.push('I have the draft timeline');
+    checks.push('compare the milestone dates with the draft timeline');
   }
+  if (!checks.some((candidate) => sameCheck(next, candidate))) throw reject();
+  if (documents) return;
+
+  // Require both sides of a comparison. Naming the documents is evidence
+  // for a pending hours check, not evidence that any hours were displayed.
+  const detail =
+    values.some((v) => mentionsDetail(narration, v)) ||
+    ('ask' in fields && /\btime\b/i.test(fields.ask) && /\btiming\b/.test(narration));
+  const decision = words(check).filter(
+    (w) =>
+      !/^(check|compare|review|verify|which|what|who|we|need|against|with|it|handle|date|option)$/.test(
+        w,
+      ),
+  );
+  const decisionSpoken = decision.every(
+    (w) =>
+      includesWords(narration, w) ||
+      (w === 'available' && /\b(?:availability|who can join)\b/.test(narration)) ||
+      (w === 'availability' && /\bavailable\b/.test(narration)),
+  );
   if (
-    !allowedChecks.has(check) ||
-    !reads.some((s) => read(s) === narration) ||
-    !received.some((s) => read(s) === read(acknowledgement))
+    !detail ||
+    !decision.length ||
+    !decisionSpoken ||
+    (/\bhours?\b/.test(check) &&
+      (!/\btimesheets?\b/.test(narration) ||
+        !/\bcontracts?\b/.test(narration) ||
+        /\b(?:shows?|displays?|lists?) (?:which |the )?(?:recorded |agreed )?hours\b/.test(
+          narration,
+        )))
   )
     throw reject();
 }
@@ -1034,7 +1054,7 @@ function checkHandoff(fields: Answer, answers: string[], approvedClaim: boolean)
       if (rows.some((r) => r.note === file.label)) spoken.push(file.label);
   const mentions = spoken.filter(
     (v) =>
-      includesWords(advisor, v) ||
+      mentionsDetail(advisor, v) ||
       ('attachments' in fields &&
         fields.attachments.some(
           (a) =>
@@ -1048,7 +1068,7 @@ function checkHandoff(fields: Answer, answers: string[], approvedClaim: boolean)
     new Set(mentions.map((v) => v.toLowerCase())).size < 2 ||
     !mentions.some(
       (v) =>
-        includesWords(speech[1], v) ||
+        mentionsDetail(speech[1], v) ||
         ('attachments' in fields && fields.attachments.some((a) => a.label === v)),
     )
   )
@@ -1141,10 +1161,18 @@ export function buildFlowScript(
     ReturnType<typeof flowContext>,
     'company' | 'facts' | 'story_type' | 'service' | 'searchArea'
   > &
-    Partial<Pick<ReturnType<typeof flowContext>, 'tone' | 'evidence' | 'approvedLine'>>,
+    Partial<
+      Pick<
+        ReturnType<typeof flowContext>,
+        'tone' | 'evidence' | 'approvedLine' | 'missingRestriction'
+      >
+    >,
   screen: (s: string) => string,
 ): FlowScript {
-  const { company, facts, story_type: type, service } = input;
+  const { company, story_type: type, service } = input;
+  // Limits inform the channel decision, never the positive case for a service,
+  // sample, opening time, on-screen instruction or site line.
+  const facts = type === 1 ? input.facts.filter((q) => !intakeRestriction(q)) : input.facts;
   const parsed = schemas[type].safeParse(raw);
   if (!parsed.success) throw reject();
   const {
@@ -1157,11 +1185,17 @@ export function buildFlowScript(
     ...fields
   } = parsed.data;
   const answers = 'ask' in fields ? answeredIntake(fields, facts) : [];
-  const invitation = 'ask' in parsed.data ? channelQuote(parsed.data, facts) : undefined;
+  const invitation =
+    'ask' in parsed.data
+      ? input.missingRestriction
+        ? null
+        : channelQuote(parsed.data, facts, input.facts.flatMap(sentences).filter(intakeRestriction))
+      : undefined;
   if (
     'ask' in parsed.data &&
     fields.basis &&
     facts.length &&
+    invitation !== null &&
     answers &&
     !supportsTask(parsed.data, facts)
   )
@@ -1288,7 +1322,7 @@ export function buildFlowScript(
     const concept = 'screen' in copy ? copy.screen : undefined;
     if (concept && 'headline' in concept && quoted(concept.headline, [quote]))
       uses.push('Headline');
-    if (!draftOnly && ref.key !== 'tone') {
+    if (!draftOnly && ref.key !== 'tone' && facts.includes(quote)) {
       if (listedPhrase([quote], fields.basis)) uses.push('Story');
       if ('ask' in copy && evidenceSlots[1][0].test(quote)) uses.push('Intake list');
       if ('ask' in copy && evidenceSlots[1][1].test(quote)) uses.push('Form fields');
@@ -1433,9 +1467,7 @@ export function flowPrompt(input: ReturnType<typeof flowContext>) {
       roles,
       directions[type],
       type === 1 ? intakeForms : '',
-      'For narration use “This demo' +
-        (type === 1 ? ' assistant' : '') +
-        ' pairs [row value] with [row value] so your team can [next].” Insert the actual two values and check in sentence case. Split into two captions. For the advisor use “[value], [value]. I’ll [next].” For NEXT use “Check [row value]” or, for two records, “Compare [first value] with [second value]”. For scheduling use “Check availability” or “Check the schedule”. Keep checks short and specific to the supplied records.',
+      'Keep exact values on the card. In spoken English, explain how one detail changes the decision. Next morning, acknowledge two supplied details naturally and say what you’ll check and why. Use the same action and object as NEXT. Never read out field labels or repeat a completed task as the next check.',
     ]
       .filter(Boolean)
       .join('\n'),

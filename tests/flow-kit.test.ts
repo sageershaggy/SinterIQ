@@ -44,8 +44,8 @@ const story = {
   advisorScene: 'Coordinator in a grey shirt glancing at a tablet.',
   customer: ['I would like a tour.', 'What details should I send?'],
   narration: [
-    'This demo assistant pairs three visitors with this week',
-    'so your team can check the tour schedule.',
+    'This demo assistant asks how many visitors are coming',
+    'so staff can check this week’s tour schedule.',
   ],
   advisor: ['Three visitors this week.', 'I’ll check the tour schedule.'],
   day: 'Sunday',
@@ -159,7 +159,12 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Respect exclusions. Keep unanswered questions pending./);
     assert.match(prompt.system, /Read each complete reply\. Keep its exclusions and conditions\./);
     assert.match(prompt.system, /Name the detail that changes the next decision\./);
-    assert.doesNotMatch(prompt.system, /repeat the first two values|plus next verbatim/i);
+    assert.doesNotMatch(
+      prompt.system,
+      /repeat the first two values|plus next verbatim|\[row value\]/i,
+    );
+    assert.match(prompt.system, /Keep exact values on the card\. In spoken English/);
+    assert.match(checkPrompt, /Identify the outstanding decision and the detail that informs it\./);
     const { raw } = exampleAnswers.find((a) => a.type === type)!;
     const privacy = providerScreen(providerPrivacy(db, lead));
     const result = buildFlowScript(raw, input, privacy);
@@ -190,14 +195,17 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       blocked({ customer: [raw.customer[0], 'Why does nobody pick up?'] });
       blocked({ narration: ['This demo assistant books both adults', 'into a morning slot.'] });
       blocked({ narration: ['This demo assistant collects the details', 'for your team'] });
+      blocked({
+        narration: ['This demo assistant asks two adults', 'about afternoon availability.'],
+      });
       blocked({ advisor: ['Two adults secured a morning appointment.', raw.advisor[1]] });
       const date = {
         ask: 'Which date would you prefer?',
         sample: 'Tomorrow.',
         rows: [raw.rows[0], { ...raw.rows[1], label: 'Preferred date', value: 'Tomorrow' }],
         narration: [
-          'This demo assistant pairs two adults with tomorrow',
-          'so your team can check availability.',
+          'This demo assistant asks for a date',
+          'so reception can check availability for tomorrow.',
         ],
         advisor: ['Two adults prefer tomorrow.', raw.advisor[1]],
       };
@@ -288,6 +296,35 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       );
     }
     if (type === 2) {
+      const broken = ['Two pallets, flexible delivery.', "I'll check two pallets."];
+      blocked({
+        narration: [
+          'This demo pairs two pallets with flexible delivery',
+          'so your team can check two pallets.',
+        ],
+        advisor: broken,
+        next: 'Check two pallets',
+      });
+      blocked({ advisor: broken, next: 'Check two pallets' });
+      blocked({
+        narration: [
+          'This demo pairs two pallets with flexible delivery',
+          'so your team can compare air and sea freight.',
+        ],
+      });
+      assert.equal(
+        variation({
+          narration: [
+            'This demo shows why flexible delivery',
+            'makes air and sea freight worth comparing.',
+          ],
+          advisor: [
+            'We have flexible delivery for two pallets.',
+            'I’ll compare air and sea freight.',
+          ],
+        }).review?.draftOnly,
+        false,
+      );
       const screen = raw.screen!;
       assert.ok('items' in screen);
       assert.ok(screen.items.every((i) => i.detail.startsWith('Shipment F24 · ')));
@@ -322,6 +359,12 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.doesNotMatch(JSON.stringify(result.demo.rows), /Dubai/);
     }
     if (type === 6) {
+      blocked({
+        narration: [
+          'This demo links the viewing to listing L25',
+          'so your team can check the agent.',
+        ],
+      });
       blocked({ customer: ['I’d like to rent without viewing.', raw.customer[1]] });
       blocked({ customer: ['I’d like to buy this property.', raw.customer[1]] });
       for (const message of [
@@ -337,6 +380,29 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.ok(result.review?.evidence.some((e) => e.uses.includes('Headline')));
     }
     if (type === 7) {
+      const broken = ['Timesheets collected, contracts filed.', "I'll check timesheets collected."];
+      blocked({
+        narration: [
+          'This demo pairs timesheets collected with contracts filed',
+          'so your team can check timesheets collected.',
+        ],
+        advisor: broken,
+        next: 'Check timesheets collected',
+      });
+      blocked({ advisor: broken, next: 'Check timesheets collected' });
+      assert.equal(
+        variation({
+          narration: [
+            'This demo brings contracts and timesheets together',
+            'to compare recorded hours with agreed hours.',
+          ],
+          advisor: [
+            'We’ve filed contracts and gathered timesheets.',
+            'I’ll check the hours against the contracts.',
+          ],
+        }).review?.draftOnly,
+        false,
+      );
       blocked({
         narration: ['This demo shows which hours need checking', 'against the contracts.'],
       });
@@ -433,6 +499,72 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(input.facts[0], type === 7 ? /timesheets/ : /milestones/);
     assert.ok(input.facts.length <= 8);
   }
+});
+
+test('intake restrictions survive evidence selection alongside a positive WhatsApp button', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-restrictions-'));
+  const { db } = openDatabase(dir);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const clinic = companies.find((c) => c.service === service)!;
+  const { raw } = exampleAnswers.find((a) => a.type === 1)!;
+  const build = (...extra: string[]) => {
+    const lead = seedFlowCompany(db, {
+      ...clinic,
+      dna: clinic.dna.map((a) =>
+        a.key === 'how_sell'
+          ? { ...a, quotes: [...a.quotes, ...extra.map((quote) => ({ quote }))] }
+          : a,
+      ),
+    });
+    const input = flowContext(db, lead, { name: service, description: '' }, 1);
+    const writer = flowPrompt(input).input;
+    const script = buildFlowScript(raw, input, providerScreen(providerPrivacy(db, lead)));
+    const checker = checkInput(script, input);
+    assert.doesNotMatch(
+      JSON.stringify([writer, checker]),
+      /will confirm|private@|source_id|https?:/i,
+    );
+    return { writer, checker, script };
+  };
+  const button = 'Book Appointment Chat on WhatsApp';
+  assert.equal(build().script.review?.draftOnly, false);
+  for (const [quote, ...expected] of [
+    [
+      'Dental appointments by phone only. WhatsApp is for billing enquiries. Our reception team will confirm availability.',
+      'Dental appointments by phone only.',
+      'WhatsApp is for billing enquiries.',
+    ],
+    [
+      'We will only accept dental appointment requests by phone. WhatsApp is for billing only.',
+      'WhatsApp is for billing only.',
+    ],
+    ['WhatsApp is for billing. · Daily 11 AM–9 PM', 'WhatsApp is for billing.'],
+    ['Appointments on Mondays only.', 'Appointments on Mondays only.'],
+    ['WhatsApp is for veterinary appointments.', 'WhatsApp is for veterinary appointments.'],
+    ['Dental care is unavailable.', 'Dental care is unavailable.'],
+    ['Appointments by phone only at private@example.test.'],
+    ['Dental appointments by phone only ' + 'during office hours '.repeat(15)],
+    ['We will only accept dental appointment requests by phone.'],
+  ]) {
+    const { writer, checker, script } = build(quote);
+    for (const text of [button, ...expected]) {
+      assert.ok(writer.facts.includes(text), text);
+      assert.ok(
+        checker.quotes?.some((e) => e.quote === text),
+        text,
+      );
+    }
+    assert.equal(script.review?.draftOnly, true, quote);
+    assert.equal(script.demo.channel, 'Message');
+  }
+  const unrelated = 'Email is for billing enquiries.';
+  const allowed = build(unrelated);
+  assert.equal(allowed.script.review?.draftOnly, false);
+  assert.ok(allowed.writer.facts.includes(unrelated));
+  assert.deepEqual(allowed.checker.quotes?.find((e) => e.quote === unrelated)?.uses, []);
 });
 
 test('the independent review can stop each approval regression even if the rules miss it', async (t) => {
@@ -760,7 +892,7 @@ test('only the approved claim page supports the shortened risk line', (t) => {
         title: 'Repair enquiry',
         next: 'Check garage eligibility',
         narration: [
-          'This demo assistant pairs Orient with 2021 Lexus RX',
+          'This demo assistant collects the insurer name, Orient,',
           'so your team can check garage eligibility.',
         ],
         siteLine,
@@ -805,8 +937,8 @@ test('reject even quoted promises, unsubmitted values, empty labels and inconsis
   const search = {
     ...common,
     narration: [
-      'This demo pairs three visitors with this week',
-      'so your team can check the tour schedule.',
+      'This demo follows a tour search to a request',
+      'to check this week’s tour schedule for three visitors.',
     ],
     screen: {
       offer: 'Tour',
@@ -899,8 +1031,8 @@ test('buyer searches use the screened company location and never assume walk-in 
         advisor: ['Two sites this week.', 'I’ll check the plans.'],
         next: 'Check the plans',
         narration: [
-          'This demo pairs two sites with this week',
-          'so your team can check the plans.',
+          'This demo follows a network roll-out search',
+          'to a question about plans for two sites.',
         ],
         screen: { ...screen, area },
       },
@@ -1547,8 +1679,8 @@ test('Make kit checks a supported script once, enforces draft gates and keeps fo
   answer = {
     ...baseStory,
     narration: [
-      'This demo pairs three visitors with this week',
-      'so your team can check the tour schedule.',
+      'This demo follows a tour search to a request',
+      'to check this week’s tour schedule for three visitors.',
     ],
     screen: {
       offer: 'Tour',

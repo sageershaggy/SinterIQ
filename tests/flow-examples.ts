@@ -96,7 +96,7 @@ export const exampleAnswers = [
     'The owner combines a freight request and delivery preference to compare air and sea.',
     ['We have a freight enquiry.', 'Should we compare air and sea freight?'],
     ['This demo shows how flexible delivery lets', 'your team consider both air and sea freight.'],
-    ['Two pallets, flexible delivery.', 'I’ll compare air and sea freight.'],
+    ['Delivery is flexible for these two pallets.', 'I’ll compare air and sea freight.'],
     'Freight options',
     [row('Load', 'Two pallets'), row('Timing', 'Flexible delivery')],
     'Compare air and sea freight',
@@ -114,7 +114,7 @@ export const exampleAnswers = [
     'parent workshops',
     'A parent explores parent workshops and submits a preferred time through the form.',
     ['I’d like to join a parent workshop.', 'Can I choose a time?'],
-    ['This demo pairs the workshop and time', 'so your team can check the schedule.'],
+    ['This demo shows why a morning preference', 'matters when checking the workshop schedule.'],
     ['They’d prefer a morning parent workshop.', 'I’ll check the schedule.'],
     'Workshop enquiry',
     [
@@ -138,7 +138,10 @@ export const exampleAnswers = [
     'Book a Tour',
     'A parent uses Book a Tour to ask whether Elementary faculty can join a visit.',
     ['We’d like to visit the school.', 'Could we meet the teachers too?'],
-    ['This demo pairs the tour and faculty request', 'so your team can check who can join.'],
+    [
+      'This demo flags the request to meet faculty',
+      'so your team can check who can join the tour.',
+    ],
     ['An Elementary tour and a request', 'to meet faculty. I’ll check who’s available.'],
     'Tour request',
     [
@@ -160,7 +163,10 @@ export const exampleAnswers = [
     'network roll-out',
     'A buyer searches for network roll-out and asks what plans to send for two sites.',
     ['We’re planning a network roll-out.', 'What should we send for a quote?'],
-    ['This demo gives your team the two-site brief', 'and the buyer’s question about plans.'],
+    [
+      'This demo takes a buyer from a network roll-out search',
+      'to a question about plans for two sites.',
+    ],
     ['A network roll-out for two sites.', 'I’ll check which plans we need.'],
     'Plans for a quote',
     [
@@ -200,7 +206,10 @@ export const exampleAnswers = [
       'This demo puts timesheets and contracts together',
       'so your team can compare recorded hours with agreed hours.',
     ],
-    ['Timesheets collected, contracts filed.', 'I’ll check the hours against the contracts.'],
+    [
+      'The timesheets are in and contracts are filed.',
+      'I’ll check the hours against the contracts.',
+    ],
     'Staffing summary',
     [row('Complete', 'Timesheets collected'), row('Complete', 'Contracts filed')],
     'Check the hours against the contracts',
@@ -213,7 +222,7 @@ export const exampleAnswers = [
     'waterproofing',
     'The owner checks who is comparing milestones with the timeline on a waterproofing project.',
     ['I’m reviewing the waterproofing plan.', 'Who’s checking the milestones?'],
-    ['This demo shows the project board', 'and who can check the milestones.'],
+    ['This demo shows how the coordinator can compare', 'milestone dates with the draft timeline.'],
     ['I have the draft timeline.', 'I’ll check the milestone dates against it.'],
     'Waterproofing plan',
     [
