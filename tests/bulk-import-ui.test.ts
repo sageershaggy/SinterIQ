@@ -112,10 +112,11 @@ const view: View = {
   fallbacks: { revision: 0, workers: [] },
   add: { agy: '', codex: '', claude: '' },
 };
-function form(data: BulkConfig, workers = view) {
+function form(data: BulkConfig, workers = view, auditRunning = false) {
   return render(
     h(ImportForm, {
       draft: { config: data },
+      auditRunning,
       view: workers,
       projects: [project],
       setup: {
@@ -135,6 +136,33 @@ function form(data: BulkConfig, workers = view) {
     }),
   );
 }
+
+test('running audit explains disabled starts and resumes while leaving Stop available', () => {
+  const notice = 'The data audit is running. Pause it before starting a bulk import.';
+  const html = render(
+    h(ImportLists, {
+      board: {
+        saved: [saved],
+        runs: [{ ...run, paused: true }],
+        next_cursor: null,
+        audit_running: true,
+      },
+      more: noop,
+      projects: [project],
+      zone: 'UTC',
+      ready: true,
+      editing: false,
+      edit: noop,
+      busy: false,
+      confirm: noop,
+      change: noop,
+    }),
+  );
+  assert.equal(html.split(notice).length, 3);
+  assert.match(html, /disabled="">Resume<.*lucide-info.*disabled="">Run now<.*lucide-info/);
+  assert.doesNotMatch(html, /disabled="">Stop</);
+  assert.ok(form(config, view, true).includes(notice));
+});
 
 test('services and countries have select all and clear, which keep what is already ticked', () => {
   let picked: string[] = [];

@@ -15,6 +15,7 @@ import { heldBack, noteWeekly, reservedWeek, weeklyExhausted } from './weekly-ke
 import { loadWorkerControls, workerLimit, workerName, workerPaused } from './worker-controls';
 import {
   atLimit,
+  auditUse,
   canDo,
   kindOf,
   look,
@@ -131,7 +132,11 @@ export function freeReaders(
     };
     if (!route || !canDo(key, route.engine === 'codex' ? 'audit_codex' : 'audit_sonnet'))
       return blocked('reader unavailable');
-    const state = stateOf(db, key, true, planned.get(key));
+    // Active audit reads are already counted by stateOf. Only reserve the
+    // remaining plans here, without taking slots away from daily work.
+    const inUse = auditUse(db, key);
+    const reserved = Math.max(inUse, planned.get(key) ?? 0);
+    const state = stateOf(db, key, true, reserved - inUse);
     if (workerPaused(key)) return blocked('paused by Manager');
     if (atLimit(db, key)) return blocked('quota limit or reserve');
     if (state === 'out' || retries.some((raw) => JSON.parse(raw)[key] > now))
@@ -142,7 +147,7 @@ export function freeReaders(
     if (!health) return blocked('needs a signed-in worker with audit readers');
     if (health.modelError && health.modelError.retryAt > now)
       return blocked(health.modelError.reason);
-    if (health.active + (planned.get(key) ?? 0) >= workerLimit(key, health.slots))
+    if (health.active + reserved >= workerLimit(key, health.slots))
       return blocked('concurrency limit');
     for (const window of ['fiveHour', 'weekly'] as const) {
       const w = health.usage[window];

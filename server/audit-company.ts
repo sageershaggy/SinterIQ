@@ -1,4 +1,6 @@
-import { gzipSync } from 'node:zlib';
+import { setImmediate as yieldTurn } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import type { Lead } from '../shared/types';
 import { isDnaExampleWebsite } from '../shared/dna';
 import { extractContacts } from '../shared/contact-extract';
@@ -30,6 +32,8 @@ import { saveWebsiteEmails } from './website-emails';
 import { suggestAuditMove, websiteIssues } from './website-moves';
 import { maxActiveAddresses, plainHtml } from './website-publication';
 import { HttpError } from './validation';
+
+const compress = promisify(gzip);
 
 export type Company = Lead & {
   contacts_erased_at: string | null;
@@ -112,7 +116,12 @@ export function companyVersion(db: DB, l: Company) {
   );
 }
 
-export type Transport = Pick<CollectSourcesOptions, 'fetchWebsite' | 'fetchText' | 'robotsRequest'>;
+export type Transport = Pick<
+  CollectSourcesOptions,
+  'fetchWebsite' | 'fetchText' | 'robotsRequest'
+> & {
+  active?: () => boolean;
+};
 
 export class AuditWebsiteFailure extends Error {
   constructor(
@@ -223,6 +232,7 @@ async function readAuditSite(
   // No writes during the crawl. In particular, companyLanding normally applies some redirects.
   const guarded = await createGuardedCompanyFetch(l.website, {
     ...transport,
+    allowTarget: transport.active,
     deferRetries: true,
     fallbackLimit: limits.pageLimit - 1,
     includeHtml: true,
@@ -247,10 +257,18 @@ async function readAuditSite(
   if (!home) return { reason: guarded.websiteIssue!, move };
   const attempted = home.fallbackAttempts ?? [];
   const seen = new Set([guarded.startUrl.href, ...attempted].map(pageKey));
-  const { pages } = await readSite(home, guarded.fetchPage, {
-    limit: limits.pageLimit - 1 - attempted.length,
-    isAllowed: (url) => !seen.has(pageKey(url)) && guarded.isAllowed(url),
-  });
+  const { pages } = await readSite(
+    home,
+    async (url) => {
+      await yieldTurn();
+      return guarded.fetchPage(url);
+    },
+    {
+      serial: true,
+      limit: limits.pageLimit - 1 - attempted.length,
+      isAllowed: (url) => !seen.has(pageKey(url)) && guarded.isAllowed(url),
+    },
+  );
   return { pages };
 }
 
@@ -258,6 +276,7 @@ export async function collectAudit(db: DB, l: Company, transport: Transport = {}
   try {
     return await collectEvidence(db, l, transport);
   } catch (error) {
+    if (transport.active && !transport.active()) throw error;
     return { ...websiteFailure(error, l), data: undefined };
   }
 }
@@ -267,6 +286,7 @@ async function collectEvidence(db: DB, l: Company, transport: Transport) {
     return { reason: 'Save the company’s own website.' };
   const limits = getDnaLimits(db);
   const site = await readAuditSite(l, limits, transport);
+  if (transport.active && !transport.active()) throw new Error('Audit lease ended');
   if (!('pages' in site) || !site.pages) return { reason: site.reason, move: site.move };
   const { pages } = site;
   const screen = providerScreen(providerPrivacy(db, l));
@@ -275,49 +295,50 @@ async function collectEvidence(db: DB, l: Company, transport: Transport) {
   const emails = new Map<string, string>();
   const seen = new Set<string>();
   const stamp = now();
-  const fresh = pages.flatMap(({ page, category }) => {
+  const fresh = [];
+  for (const { page, category } of pages) {
+    await yieldTurn();
+    if (transport.active && !transport.active()) throw new Error('Audit lease ended');
     const url = canonicalSourceUrl(page.url);
-    if (seen.has(url) || (page.status && !(page.status >= 200 && page.status < 300))) return [];
+    if (seen.has(url) || (page.status && !(page.status >= 200 && page.status < 300))) continue;
     seen.add(url);
     const plain = page.contentType === 'text/plain';
     const html = plain ? plainHtml(page.content) : page.html;
-    if (!html) return [];
+    if (!html) continue;
     const visible = plain ? page.content : evidenceText(html);
     const proof = (page.supplemented && !plain ? supplementText(html, visible) : visible)
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, limits.maxSourceChars);
-    if (!proof) return [];
-    const htmlGz = plain ? null : gzipSync(html);
-    if (htmlGz && htmlGz.length > limits.maxHtmlBytes) return [];
+    if (!proof) continue;
+    const htmlGz = plain ? null : await compress(html);
+    if (htmlGz && htmlGz.length > limits.maxHtmlBytes) continue;
     if (!l.contacts_erased_at)
       for (const { value } of extractContacts([{ url, html: publishedHtml(html) }], l).emails) {
         if (emails.size < maxActiveAddresses) emails.set(value.toLowerCase(), safeWebsiteUrl(url));
       }
-    return [
-      {
+    fresh.push({
+      url,
+      html,
+      source: {
+        projectId: l.project_id,
+        leadId: l.id,
+        kind: 'website' as const,
         url,
-        html,
-        source: {
-          projectId: l.project_id,
-          leadId: l.id,
-          kind: 'website' as const,
-          url,
-          title: hide(page.title ?? ''),
-          pageKind: category,
-          acceptedForHost: websiteKey(l.website),
-          htmlGz,
-          contentType: plain ? 'text/plain' : 'text/html',
-          text: proof,
-          httpStatus: page.status ?? 200,
-          fetchedAt: stamp,
-          maxSourceChars: limits.maxSourceChars,
-          keepVerdict: true,
-          preservePrevious: true,
-        },
+        title: hide(page.title ?? ''),
+        pageKind: category,
+        acceptedForHost: websiteKey(l.website),
+        htmlGz,
+        contentType: plain ? 'text/plain' : 'text/html',
+        text: proof,
+        httpStatus: page.status ?? 200,
+        fetchedAt: stamp,
+        maxSourceChars: limits.maxSourceChars,
+        keepVerdict: true,
+        preservePrevious: true,
       },
-    ];
-  });
+    });
+  }
   if (!fresh.length) throw Error('No fresh proof');
   // Reader numbers are local to this crawl. Resolve them to immutable page IDs only at commit.
   const proof = fresh.map(({ source }, i) => ({

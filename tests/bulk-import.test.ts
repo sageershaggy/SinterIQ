@@ -310,6 +310,45 @@ test('catalog upper bound, shortage per pair, duplicate skip, public confirmatio
     .expect(400);
 });
 
+test('audit and bulk starts, resumes and scheduled work exclude each other across projects', async (t) => {
+  const f = await setup(t);
+  const auditPath = '/api/settings/data-audit';
+  const audit = (running: boolean) =>
+    f.admin.put(auditPath).set(f.auth).send({ running, project_id: 2, at_once: 60 });
+  const saved = await f.save();
+  const id = await f.run(saved);
+  await f.tick();
+  assert.equal((await f.history())[0].status, 'importing');
+  assert.equal((await f.admin.get(auditPath).expect(200)).body.bulk_running, true);
+  assert.equal(
+    (await audit(true).expect(409)).body.error,
+    'A bulk import is running. Pause it before starting the data audit.',
+  );
+  await f.post('/runs/' + id + '/pause').expect(200);
+  await f.save({ schedule: { kind: 'nonstop' } });
+  const queued = await f.run(await f.save({ project_id: 3 }));
+  assert.equal((await audit(true).expect(200)).body.bulk_running, false);
+  assert.equal((await f.admin.get(path + '/runs').expect(200)).body.audit_running, true);
+  const reason = 'The data audit is running. Pause it before starting a bulk import.';
+  for (const operation of [
+    () => f.post('/' + saved + '/run', { revision: 1, request_id: crypto.randomUUID() }),
+    () => f.post('/runs/' + id + '/resume'),
+    () => f.post('', { ...input, request_id: crypto.randomUUID(), schedule: { kind: 'nonstop' } }),
+  ])
+    assert.equal((await operation().expect(409)).body.error, reason);
+  await f.tick(2);
+  const runs = async () => (await f.admin.get(path + '/runs').expect(200)).body.runs as BulkRun[];
+  const blocked = await runs();
+  assert.equal(blocked.length, 2);
+  assert.equal(blocked.find((run) => run.id === id)?.paused, true);
+  assert.equal(blocked.find((run) => run.id === queued)?.started_at, null);
+  await audit(false).expect(200);
+  await f.post('/runs/' + id + '/resume').expect(200);
+  await f.tick();
+  assert.equal((await runs()).length, 3);
+  assert.equal((await runs()).find((run) => run.id === queued)?.status, 'importing');
+});
+
 test('per-project FIFO, pause and stop, stale edits and retirement, library busy and access loss', async (t) => {
   const f = await setup(t);
   f.file('one', [line(1)]);

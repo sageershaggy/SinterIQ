@@ -415,11 +415,12 @@ export interface SiteReading {
 }
 
 /** Reads a fixed list with a few requests at a time, keeping the list's order in the result. */
-async function readAll<T>(items: T[], read: (item: T) => Promise<void>) {
+async function readAll<T>(items: T[], read: (item: T) => Promise<void>, serial = false) {
   let next = 0;
   const worker = async () => {
     while (next < items.length) await read(items[next++]);
   };
+  if (serial) return worker();
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, worker));
 }
 
@@ -445,6 +446,8 @@ export async function readSite(
     ensure?: CrawlCategory[];
     isAllowed?: (url: string) => boolean;
     contactOnly?: boolean;
+    /** A caller with a shared site budget can keep each site to one request at a time. */
+    serial?: boolean;
     /** Optional reuse of stored DNA website pages younger than 7 days (default off). */
     reuseStored?: ReuseStoredPagesOptions;
     /** Told after the home page and after each page tried. */
@@ -526,6 +529,7 @@ export async function readSite(
         options.onPages?.(++tried, plan.length + 1);
       }
     },
+    options.serial,
   );
   for (const result of results) {
     if (!result) continue;

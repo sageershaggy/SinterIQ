@@ -71,11 +71,25 @@ export function bulkBlock(db: DB, project: number, owner: number) {
   return '';
 }
 
+// Workspace-wide. Queued runs haven't started and can wait behind an audit.
+export function bulkRunning(db: DB) {
+  return !!db
+    .prepare(
+      "SELECT 1 FROM bulk_import_runs WHERE finished_at IS NULL AND paused=0 AND status<>'queued' LIMIT 1",
+    )
+    .get();
+}
+
+export function auditRunning(db: DB) {
+  return !!db.prepare('SELECT 1 FROM audit_control WHERE id=1 AND running=1').get();
+}
+
 export function bulkHeld(db: DB, project: number, run: number, at: number) {
   return !db
     .prepare(
       `SELECT 1 FROM bulk_import_runs WHERE project_id=? AND id=? AND paused=0
- AND finished_at IS NULL AND (stop_at IS NULL OR stop_at>?)`,
+ AND finished_at IS NULL AND (stop_at IS NULL OR stop_at>?)
+ AND NOT EXISTS (SELECT 1 FROM audit_control WHERE id=1 AND running=1)`,
     )
     .get(project, run, at);
 }

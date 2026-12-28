@@ -8,6 +8,7 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import request from 'supertest';
+import Database from 'better-sqlite3';
 import { schemaGuard } from '../services/agy-bridge/input';
 import { modelFor, ModelAccessError, parseAgyOutput } from '../services/agy-bridge/agy';
 import { activeCompany, collectAudit, undoAudit, type Transport } from '../server/audit-company';
@@ -350,6 +351,7 @@ async function setup(t: TestContext, transport: Transport = {}) {
     systems: [] as string[],
     adjust: (_line: ReturnType<typeof good>, _op: string) => {},
     slots: 4,
+    occupied: 0,
     invalid: false,
     move: false,
     dna: false,
@@ -380,6 +382,7 @@ async function setup(t: TestContext, transport: Transport = {}) {
         healthy: true,
         auditReaders: state.capable,
         slots: state.slots,
+        active: state.occupied,
         quota: { observedAt: now(), weekly: bucket(state.week), fiveHour: bucket(state.five) },
       });
     let body = '';
@@ -947,12 +950,13 @@ test('unavailable, capped, reserved, paused or held workers and people waiting s
   assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
 });
 
-test('audit keep is independent of active and remembered bulk holds, even after a live edit', async (t) => {
+test('audit keep is independent of paused and remembered bulk holds, even after a live edit', async (t) => {
   const { db, state, add, runner, begin } = await setup(t);
   await add();
   db.exec(`INSERT INTO bulk_imports(id,project_id,owner_id,config,zone) VALUES(1,1,1,'{}','UTC');
     INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at)
-    VALUES(1,1,1,'{"keep_weekly":{"workers":{"agy":0}}}','[]','running',1,1)`);
+    VALUES(1,1,1,'{"keep_weekly":{"workers":{"agy":0}}}','[]','checking',1,1);
+    UPDATE bulk_import_runs SET paused=1`);
   state.week = 0.25;
   await begin();
   const keep = (agy: number) =>
@@ -1166,6 +1170,123 @@ test('only project 1 runs by default, and the Manager may switch one paused proj
   assert.equal(state.reads, 1);
 });
 
+test('60 at once reserves the only free reader across ticks, even before the website returns', async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let fetches = 0;
+  const { db, runner, add, begin, state } = await setup(t, {
+    fetchWebsite: async (url) => {
+      fetches++;
+      await gate;
+      return { url, content, html, links: [], truncated: false };
+    },
+  });
+  state.occupied = state.slots - 1;
+  for (let i = 0; i < 6; i++) await add(i);
+  await begin(60);
+  const first = runner.runNext();
+  try {
+    await until(() => fetches > 0);
+    for (let i = 0; i < 3; i++) {
+      const tick = runner.runNext();
+      await delay(0);
+      assert.equal(auditProgress(db).working, 1);
+      await tick;
+    }
+    assert.equal(auditProgress(db).working, 1);
+    assert.equal(auditProgress(db).queued, 5);
+    assert.equal(fetches, 1);
+    assert.equal(state.leases.length, 0);
+  } finally {
+    release();
+    await first;
+  }
+  assert.equal(state.leases.length, 2);
+  assert.equal(auditProgress(db).checked, 1);
+  await runner.runNext();
+  assert.equal(auditProgress(db).done, 2);
+  assert.equal(state.leases.length, 4);
+  assert.equal(state.peak, 1);
+});
+
+for (const atOnce of [2, 60]) {
+  test(`audit limits simultaneous page fetches at ${atOnce} and yields between linked pages`, async (t) => {
+    let fetching = 0,
+      peak = 0,
+      pages = 0,
+      missedYield = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const waiting = new Set<string>();
+    const { db, runner, add, begin, state } = await setup(t, {
+      fetchWebsite: async (url) => {
+        const { origin, pathname } = new URL(url);
+        if (waiting.has(origin)) missedYield++;
+        peak = Math.max(peak, ++fetching);
+        pages++;
+        if (pathname === '/') await gate;
+        else await delay(5);
+        fetching--;
+        waiting.add(origin);
+        setImmediate(() => waiting.delete(origin));
+        const links = pathname === '/' ? [origin + '/about', origin + '/contact'] : [];
+        return { url, content, html, links, truncated: false };
+      },
+    });
+    const count = Math.min(atOnce, 15);
+    state.slots = 20;
+    for (let i = 0; i < count; i++) await add(i);
+    await begin(atOnce);
+    const running = runner.runNext();
+    try {
+      await until(() => auditProgress(db).working === count && fetching >= Math.min(atOnce, 12));
+      assert.equal(fetching, Math.min(atOnce, 12));
+    } finally {
+      release();
+      await running;
+    }
+    assert.equal(peak, Math.min(atOnce, 12));
+    assert.equal(pages, count * 3);
+    assert.equal(missedYield, 0);
+    assert.equal(state.leases.length, count * 2);
+    assert.equal(auditProgress(db).done, count);
+    assert.equal(auditProgress(db).failed, 0);
+  });
+}
+
+test('pausing abandons queued websites and linked pages without contacting readers', async (t) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let fetches = 0;
+  const { db, runner, add, begin, state } = await setup(t, {
+    fetchWebsite: async (url) => {
+      fetches++;
+      await gate;
+      return { url, content, html, links: [url + 'contact'], truncated: false };
+    },
+  });
+  state.slots = 13;
+  for (let i = 0; i < 13; i++) await add(i);
+  await begin(60);
+  const running = runner.runNext();
+  try {
+    await until(() => auditProgress(db).working === 13 && fetches === 12);
+    configureAudit(db, { running: false, at_once: 60 });
+  } finally {
+    release();
+    await running;
+  }
+  assert.equal(fetches, 12);
+  assert.equal(state.leases.length, 0);
+  assert.equal(auditProgress(db).queued, 13);
+});
+
 test('one runner, two companies at once, lower worker cap wins', async (t) => {
   const { db, secrets, state, runner, add, begin } = await setup(t);
   for (let i = 0; i < 5; i++) await add(i);
@@ -1302,6 +1423,50 @@ test('a later run can hold and undo the same redirect again without losing the f
     );
   }
 });
+test('widening the old limit on a database copy keeps every column, the lease and repair triggers', async (t) => {
+  const { db } = fixture(t);
+  const path = join(dirname(db.name), 'old-audit.db');
+  await db.backup(path);
+  const copy = new Database(path);
+  try {
+    const sql = copy
+      .prepare("SELECT sql FROM sqlite_master WHERE name='audit_control'")
+      .pluck()
+      .get() as string;
+    copy.exec(`
+      DROP TABLE audit_control;
+      ${sql.replace('BETWEEN 1 AND 60', 'BETWEEN 1 AND 4')};
+      INSERT INTO audit_control(id,running,at_once,owner,expires,cursor,ceiling,started,last_error,waiting,project_id,config,repair_cursor)
+      VALUES(1,1,4,'active',12345,12,30,100,'error','busy',2,'{"workers":["agy"]}',NULL);
+    `);
+    const row = () => copy.prepare('SELECT * FROM audit_control').all();
+    const before = row();
+    const columns = copy.pragma('table_info(audit_control)');
+    assert.throws(() => copy.exec('UPDATE audit_control SET at_once=5'), /CHECK/);
+    installDataAuditSchema(copy);
+    assert.deepEqual(row(), before);
+    assert.deepEqual(copy.pragma('table_info(audit_control)'), columns);
+    copy.exec('UPDATE audit_control SET at_once=60');
+    installDataAuditSchema(copy);
+    assert.equal(auditProgress(copy).at_once, 60);
+    for (const n of [0, 61])
+      assert.throws(() => copy.exec('UPDATE audit_control SET at_once=' + n), /CHECK/);
+    assert.equal(
+      copy
+        .prepare(
+          "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name GLOB 'audit_change_*'",
+        )
+        .pluck()
+        .get(),
+      6,
+    );
+    assert.equal(copy.pragma('quick_check', { simple: true }), 'ok');
+    assert.deepEqual(copy.pragma('foreign_key_check'), []);
+  } finally {
+    copy.close();
+  }
+});
+
 test('the config migration preserves the audit lease and existing saved choices on reinstall', (t) => {
   const { db } = fixture(t);
   db.exec(
@@ -1332,7 +1497,9 @@ test('Manager controls reject invalid concurrency, support pause and refuse View
     'X-CSRF-Token': 'csrf',
   };
   const put = (body: object) => request(app).put(path).set(headers).send(body);
-  await put({ ...start, at_once: 5 }).expect(400);
+  for (const at_once of [0, 1.5, 61]) await put({ ...start, at_once }).expect(400);
+  await put({ ...start, at_once: 60 }).expect(200);
+  assert.equal(auditProgress(db).at_once, 60);
   assert.deepEqual(auditProgress(db).config, {
     workers: null,
     keep_weekly: { percent: defaultKeepWeekly },

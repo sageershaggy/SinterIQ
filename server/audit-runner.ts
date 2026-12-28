@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as yieldTurn } from 'node:timers/promises';
 import type { Express } from 'express';
 import { z } from 'zod';
-import { auditSteps, repairStep, type AuditProgress } from '../shared/data-audit';
+import {
+  auditBlocked,
+  auditSteps,
+  maxAuditCompanies,
+  repairStep,
+  type AuditProgress,
+} from '../shared/data-audit';
+import { bulkRunning } from './bulk-import-schema';
 import {
   activeCompany,
   AuditWebsiteFailure,
@@ -9,6 +17,7 @@ import {
   collectAudit,
   companyVersion,
   saveAuditReadings,
+  type Company,
   type Transport,
 } from './audit-company';
 import { combineReaders, InvalidReading } from './audit-reader';
@@ -57,7 +66,7 @@ const expired = (row: Entry) => row.retry_until !== null && row.retry_until <= D
 const control = (db: DB) => db.prepare('SELECT * FROM audit_control WHERE id=1').get() as Control;
 const settings = z.strictObject({
   running: z.boolean(),
-  at_once: z.int().min(1).max(4),
+  at_once: z.int().min(1).max(maxAuditCompanies),
   project_id: z.int().positive().optional(),
   config: auditConfig.optional(),
 });
@@ -71,6 +80,7 @@ export function configureAudit(db: DB, body: unknown) {
     // A worker edit must never replay a stale pause/start or invalidate an in-flight lease.
     if (!('running' in change)) return;
     const { running, at_once, project_id } = change;
+    if (running && bulkRunning(db)) throw new HttpError(409, auditBlocked);
     const c = control(db);
     const project = project_id ?? c.project_id;
     if (project !== c.project_id && c.running)
@@ -146,6 +156,7 @@ export function auditProgress(db: DB): AuditProgress {
       .prepare('SELECT id,name FROM projects WHERE archived_at IS NULL ORDER BY name,id')
       .all() as AuditProgress['projects'],
     running: !!c.running,
+    bulk_running: bulkRunning(db),
     at_once: c.at_once,
     total: done + queued + working,
     stages,
@@ -235,6 +246,35 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       .get(lease, Date.now());
   const waiting = (note: string) =>
     db.prepare('UPDATE audit_control SET waiting=? WHERE id=1 AND owner=?').run(note, owner);
+  // Keep the admission plan across ticks, including time spent crawling or
+  // waiting for the second reader. A new lease must not inherit old plans.
+  let planned = new Map<string, number>();
+  let fetching = 0;
+  const websites: { lease: string; start: (ok: boolean) => void }[] = [];
+  function drainWebsites() {
+    while (websites.length) {
+      const next = websites[0];
+      const active = live(next.lease);
+      if (active && fetching >= Math.min(control(db).at_once, 12)) break;
+      websites.shift();
+      if (active) fetching++;
+      next.start(active);
+    }
+  }
+  async function collect(lease: string, lead: Company) {
+    const admitted = await new Promise<boolean>((start) => {
+      websites.push({ lease, start });
+      drainWebsites();
+    });
+    if (!admitted) throw new AuditWait();
+    try {
+      if (!live(lease)) throw new AuditWait();
+      return await collectAudit(db, lead, { ...transport, active: () => live(lease) });
+    } finally {
+      fetching--;
+      drainWebsites();
+    }
+  }
   const repairs = auditRechecks(db);
   const next =
     db.prepare(`SELECT project_id,lead_id,attempts,priority,repair_key,retry_until FROM audit_queue INDEXED BY audit_project_next
@@ -247,6 +287,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     if (!c.running || (c.owner !== owner && c.expires > Date.now())) return;
     if (c.expires <= Date.now() || c.owner !== owner) {
       owner = randomUUID();
+      planned = new Map();
       db.prepare(
         "UPDATE audit_queue SET state='queued',updated_at=? WHERE project_id=? AND state='working'",
       ).run(Date.now(), c.project_id);
@@ -290,7 +331,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
     if (error && state !== 'held')
       db.prepare('UPDATE audit_control SET last_error=? WHERE id=1').run(error);
   }
-  const claim = db.transaction((lease: string, workers: string[], planned: Map<string, number>) => {
+  const claim = db.transaction((lease: string, workers: string[]) => {
     if (!live(lease)) return;
     const c = control(db);
     if (Number(working.get(c.project_id)) >= c.at_once) return;
@@ -320,14 +361,14 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       waiting('');
       return;
     }
+    let reader: string | undefined;
     if (row.attempts < 3 && lead.website.trim()) {
       const reasons = new Set<string>();
-      const key = freeReaders(db, p, workers, planned, reasons)[0];
-      if (!key) {
+      reader = freeReaders(db, p, workers, planned, reasons)[0];
+      if (!reader) {
         waiting([...reasons].join(' · ') || 'No free audit worker');
         return;
       }
-      planned.set(key, (planned.get(key) ?? 0) + 1);
     }
     waiting('');
     const version = companyVersion(db, lead);
@@ -337,7 +378,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       id,
     );
     update(row, 'working', Math.min(3, row.attempts + 1));
-    return { lead, row, version, lease, started: Date.now() };
+    return { lead, row, version, lease, reader, started: Date.now() };
   });
 
   async function work({
@@ -368,7 +409,7 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
       else if (!lead.website.trim())
         outcome = { reason: 'Find and save the company’s own website.' };
       else {
-        const { data, reason, move } = await collectAudit(db, lead, transport);
+        const { data, reason, move } = await collect(lease, lead);
         if (!data) outcome = { reason, move };
         else {
           step = 'The readers could not verify all evidence. Review the website and DNA.';
@@ -465,12 +506,22 @@ export function createAuditRunner(db: DB, secrets: Secrets, transport: Transport
           ? await refreshReaders(db)
           : [];
       if (!live(lease)) return jobs;
-      const planned = new Map<string, number>();
+      const plan = planned;
       const count = control(db).at_once - Number(working.get(first.project_id));
       for (let i = 0; i < count; i++) {
-        const job = claim.immediate(lease, workers, planned);
+        if (i) await yieldTurn();
+        if (stopped || !db.open) break;
+        const job = claim.immediate(lease, workers);
         if (!job) break;
-        jobs.push(work(job).catch(() => interrupt(lease)));
+        const { reader } = job;
+        if (reader) plan.set(reader, (plan.get(reader) ?? 0) + 1);
+        jobs.push(
+          work(job)
+            .catch(() => interrupt(lease))
+            .finally(() => {
+              if (reader) plan.set(reader, plan.get(reader)! - 1);
+            }),
+        );
       }
       return jobs;
     } finally {

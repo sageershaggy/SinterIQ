@@ -503,7 +503,7 @@ export const actionHelp = {
   'settings.audit_review': 'Both readers must agree on the company, country and a published email. To find held companies, open Companies and select Needs repair under Company checked. Failed checks count as holds.',
   'settings.audit_project': 'Choose a project that uses agy. Signed-in agy, Claude and Codex workers can help when they have spare capacity. Pause before switching projects.',
   'settings.audit_workers': 'Save workers and weekly percentages for the audit only. Changes apply to the next reading. Worker pauses, capacity limits and the project reserve still apply.',
-  'settings.audit_limit': 'Choose 1 to 4 companies across the whole audit. Each reader also needs a free place within its worker limits.',
+  'settings.audit_limit': 'Choose 1 to 60 companies across the whole audit. Each reader also needs a free place within its worker limits. IMT reads up to 12 websites at a time.',
   'settings.audit_progress': 'Totals grow as IMT prepares the queue. Each stage shows completed companies out of its total. The overall Pending count excludes work in progress.',
   'settings.audit_rechecks': 'IMT checks voided results and repaired companies with failed or unclear results first, then GCC companies scoring 70 or more. It watches for repairs until you pause. Pending here includes work in progress.',
   'settings.audit_pace': 'IMT estimates the finish time from the number of companies completed in the past hour, or since the latest start if more recent. Time spent waiting counts.',

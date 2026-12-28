@@ -1177,7 +1177,7 @@ export const pageHelp = {
       'Compare the number waiting with the number being checked. The counts refresh every five seconds. Select agy, Codex or Claude to open its workers.',
       'Under When agy can’t answer, choose who takes daily work when agy is full or fails, in order, and select Save order. Leave it empty to use agy only. An added agy worker on this list helps only in its place there.',
       'See how much of its 5-hour and weekly limits each worker has used and when they renew. A worker shows only the limits it reports.',
-      'In Data audit, choose workers and how much of each week to keep. Select Save audit workers to apply changes on the next reading. Include agy or Claude so two different models can read each company.',
+      'In Data audit, choose 1 to 60 companies at a time, workers and how much of each week to keep. Select Save audit workers to apply changes on the next reading. Include agy or Claude so two different models can read each company.',
       'Pause or resume one worker or the whole team. To limit simultaneous checks, change Companies at a time and select Save. The main agy takes up to 50.',
       'To add a worker, choose agy, Codex or Claude, open its sign-in link and follow the steps. Use another account for more usage: workers on one account share its limit.',
     ],

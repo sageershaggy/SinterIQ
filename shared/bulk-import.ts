@@ -182,7 +182,11 @@ export type BulkRun = {
   companies_per_minute: number | null;
   estimated_finish: number | null;
 };
-export type BulkRunsResponse = { runs: BulkRun[]; next_cursor: number | null };
+export type BulkRunsResponse = {
+  runs: BulkRun[];
+  next_cursor: number | null;
+  audit_running?: boolean;
+};
 export type BulkActionResponse = BulkRun;
 
 // The UI can derive each call's request and response from one route map.

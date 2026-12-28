@@ -14,7 +14,8 @@ import { HttpError, positiveId } from './validation';
 import { calendarDayInTimeZone } from '../shared/lead-filters';
 import type { User } from '../shared/types';
 import type { BulkTask } from '../shared/qualification-jobs';
-import { bulkBlock, bulkHeld } from './bulk-import-schema';
+import { auditRunning, bulkBlock, bulkHeld } from './bulk-import-schema';
+import { bulkBlocked } from '../shared/data-audit';
 import { keptFor } from '../shared/weekly-keep';
 import { workerControl } from './worker-controls';
 import { heldBack, reservedWeek } from './weekly-keep';
@@ -493,7 +494,11 @@ export function installBulkImports(
         'SELECT 1 FROM bulk_import_runs WHERE project_id=? AND import_id=? AND finished_at IS NULL',
       )
       .get(s.project_id, s.id);
+  function allowStart() {
+    if (auditRunning(db)) throw new HttpError(409, bulkBlocked);
+  }
   function schedule() {
+    if (auditRunning(db)) return;
     const tz = zone();
     const rows = db
       .prepare(
@@ -749,7 +754,7 @@ export function installBulkImports(
       end(r, 'Stop time reached.', true);
       return;
     }
-    if (r.paused || active.has(r.id)) return;
+    if (r.paused || active.has(r.id) || auditRunning(db)) return;
     const config: BulkConfig = JSON.parse(r.config);
     const user = db
       .prepare('SELECT id,name,username,role FROM accounts WHERE id=?')
@@ -842,9 +847,13 @@ export function installBulkImports(
       .all() as number[];
     const tasks: Promise<void>[] = [];
     for (const id of rows) {
-      const r = readRun(id);
       try {
-        const work = db.transaction(() => advance(r)).immediate();
+        const { r, work } = db
+          .transaction(() => {
+            const r = readRun(id);
+            return { r, work: r.finished_at === null ? advance(r) : undefined };
+          })
+          .immediate();
         if (!work) continue;
         active.set(id, new AbortController());
         tasks.push(
@@ -864,7 +873,10 @@ export function installBulkImports(
           continue;
         }
         db.transaction(() =>
-          end(r, error instanceof HttpError ? error.message : 'Bulk import could not continue.'),
+          end(
+            readRun(id),
+            error instanceof HttpError ? error.message : 'Bulk import could not continue.',
+          ),
         ).immediate();
       }
     }
@@ -951,6 +963,7 @@ export function installBulkImports(
       )
       .all(args) as { history_id: number; final_json: string }[];
     res.json({
+      audit_running: auditRunning(db),
       runs: [
         ...open.map((r) => progress(db, r, clock())),
         ...history.slice(0, 20).map((r) => JSON.parse(r.final_json)),
@@ -971,6 +984,7 @@ export function installBulkImports(
       for (const account of config.afterwards) assertAssignee(db, p, account);
     const tz = zone();
     // An edit never restarts a non-stop import that was stopped, nor cuts its wait short.
+    if (config.schedule.kind === 'nonstop' && !(previous && nonstop(previous))) allowStart();
     const next =
       previous && nonstop(previous) && config.schedule.kind === 'nonstop'
         ? previous.next_at
@@ -1086,6 +1100,7 @@ export function installBulkImports(
         return once(req, s.project_id, request_id, () => {
           if (s.revision !== revision)
             throw new HttpError(409, 'This import changed. Check it and start again.');
+          allowStart();
           if (nonstop(s)) {
             if (openRun(s)) throw new HttpError(409, 'This non-stop import is already running.');
             db.prepare('UPDATE bulk_imports SET next_at=NULL WHERE project_id=? AND id=?').run(
@@ -1112,6 +1127,7 @@ export function installBulkImports(
           if (action === 'stop') end(row, 'Stopped by a Manager.', false, req.user.name);
           else {
             const pause = action === 'pause';
+            if (!pause) allowStart();
             if (pause === !!row.paused) throw new HttpError(409, 'The run has already changed.');
             db.prepare('UPDATE bulk_import_runs SET paused=? WHERE project_id=? AND id=?').run(
               Number(pause),

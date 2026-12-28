@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Info } from 'lucide-react';
+import { bulkBlocked } from '../shared/data-audit';
 import type { View, Worker } from '../shared/ai-workers';
 import { WorkerName, renderWeeklyKeepField } from './WorkerFields';
 import { defaultKeepWeekly, keptFor } from '../shared/weekly-keep';
@@ -125,7 +127,7 @@ export function bulkRequests(ui: {
       }
       const next_cursor = expanded && !older ? board!.next_cursor : page.next_cursor;
       expanded ||= older;
-      board = { runs, saved, next_cursor };
+      board = { runs, saved, next_cursor, audit_running: page.audit_running };
       ui.show(board);
       ui.loadError('');
     } catch (error) {
@@ -245,7 +247,11 @@ export function bulkRequests(ui: {
       }
     } catch (error) {
       if (signal.aborted) return;
-      const conflict = command.kind === 'save' && error instanceof ApiError && error.status === 409;
+      const conflict =
+        command.kind === 'save' &&
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.message !== bulkBlocked;
       ui.error(
         message(error) +
           (conflict
@@ -1073,11 +1079,20 @@ function selectionIssue({ criteria: c, total }: BulkConfig) {
 }
 
 type Setup = { catalog: LibraryCatalog; zone: string; connected: boolean };
+function AuditNotice() {
+  return (
+    <span className="inline-notice" role="status">
+      <Info size={16} aria-hidden="true" /> {bulkBlocked}
+    </span>
+  );
+}
+
 export function ImportForm({
   draft,
   projects,
   setup,
   view,
+  auditRunning,
   busy,
   error,
   edit,
@@ -1088,6 +1103,7 @@ export function ImportForm({
   projects: Project[];
   setup: Setup;
   view?: View;
+  auditRunning?: boolean;
   busy: boolean;
   error: string;
   edit: (d: Draft) => void;
@@ -1114,7 +1130,8 @@ export function ImportForm({
       ? 'Choose someone to share the companies with.'
       : '');
   const now = config.schedule.kind === 'now' || startsNonstop(config, saved);
-  const valid = result?.data && !issue && bulkConfig.safeParse(config).success;
+  const blocked = now && auditRunning;
+  const valid = !blocked && result?.data && !issue && bulkConfig.safeParse(config).success;
   return (
     <form
       className="bulk-editor"
@@ -1175,6 +1192,7 @@ export function ImportForm({
             {retry === json(config) ? 'Retry start' : now ? 'Save and start' : 'Save'}
           </button>
         </ActionWithTip>
+        {blocked && <AuditNotice />}
         <ActionWithTip id="bulk.cancel">
           <button className="button secondary" type="button" disabled={busy} onClick={cancel}>
             Cancel
@@ -1207,12 +1225,18 @@ type Controls = {
 };
 function RunRow({
   run,
+  auditRunning,
   project,
   stamp,
   busy,
   change,
   confirm,
-}: Controls & { run: BulkRun; project: string; stamp: (at: number) => string }) {
+}: Controls & {
+  run: BulkRun;
+  auditRunning?: boolean;
+  project: string;
+  stamp: (at: number) => string;
+}) {
   const queued = run.status === 'queued';
   const ended = run.finished_at !== null;
   const total = run.pairs.reduce((n, p) => n + p.wanted, run.carried);
@@ -1257,12 +1281,13 @@ function RunRow({
               <button
                 type="button"
                 className="button secondary"
-                disabled={busy}
+                disabled={busy || (run.paused && auditRunning)}
                 onClick={() => change({ kind: run.paused ? 'resume' : 'pause', run })}
               >
                 {run.paused ? 'Resume' : 'Pause'}
               </button>
             </ActionWithTip>
+            {run.paused && auditRunning && <AuditNotice />}
             <ActionWithTip id="bulk.stop">
               <button
                 type="button"
@@ -1365,7 +1390,7 @@ export function ImportLists({
   edit: (item?: Saved) => void;
 }) {
   const { busy, change, confirm } = controls;
-  const { saved, runs } = board;
+  const { saved, runs, audit_running } = board;
   const stamp = useMemo(() => workspaceClock(zone), [zone]);
   const project = (id: number) => projects.find((p) => p.id === id)?.name ?? 'Project #' + id;
   const current = runs.filter((r) => r.finished_at === null && r.status !== 'queued');
@@ -1374,7 +1399,14 @@ export function ImportLists({
   const running = (item: Saved) =>
     runs.some((r) => r.import_id === item.id && r.finished_at === null);
   const row = (run: BulkRun) => (
-    <RunRow key={run.id} run={run} project={project(run.project_id)} stamp={stamp} {...controls} />
+    <RunRow
+      key={run.id}
+      run={run}
+      auditRunning={audit_running}
+      project={project(run.project_id)}
+      stamp={stamp}
+      {...controls}
+    />
   );
   return (
     <>
@@ -1436,12 +1468,18 @@ export function ImportLists({
                 <button
                   type="button"
                   className="button secondary"
-                  disabled={busy || !ready || (item.schedule.kind === 'nonstop' && running(item))}
+                  disabled={
+                    busy ||
+                    audit_running ||
+                    !ready ||
+                    (item.schedule.kind === 'nonstop' && running(item))
+                  }
                   onClick={() => change({ kind: 'run', item })}
                 >
                   Run now
                 </button>
               </ActionWithTip>
+              {audit_running && <AuditNotice />}
               <ActionWithTip id="bulk.edit">
                 <button
                   type="button"
@@ -1681,6 +1719,7 @@ export function BulkImport({ projects }: { projects: Project[] }) {
               {workerError && <Alert>{workerError}</Alert>}
               <ImportForm
                 draft={draft}
+                auditRunning={board.audit_running}
                 projects={active}
                 setup={setup}
                 view={workerError ? undefined : view}

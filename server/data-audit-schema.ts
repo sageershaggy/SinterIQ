@@ -1,10 +1,32 @@
 import type { DB } from './database';
+import { maxAuditCompanies } from '../shared/data-audit';
+
+// Reuse the installed definition so columns added by later migrations keep their
+// order and defaults. Triggers on other tables refer to audit_control by name,
+// so restore it directly instead of renaming it while those triggers are live.
+function widenAuditControl(db: DB) {
+  const sql = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='audit_control'")
+    .pluck()
+    .get() as string;
+  const oldLimit = /at_once\s+BETWEEN\s+1\s+AND\s+4\b/i;
+  if (!oldLimit.test(sql)) return;
+  db.transaction(() => {
+    db.exec(`
+      CREATE TEMP TABLE audit_control_copy AS SELECT * FROM audit_control;
+      DROP TABLE audit_control;
+      ${sql.replace(oldLimit, `at_once BETWEEN 1 AND ${maxAuditCompanies}`)};
+      INSERT INTO audit_control SELECT * FROM temp.audit_control_copy;
+      DROP TABLE temp.audit_control_copy;
+    `);
+  }).immediate();
+}
 
 export function installDataAuditSchema(db: DB) {
   db.exec(`
  CREATE TABLE IF NOT EXISTS audit_control(
    id INTEGER PRIMARY KEY CHECK(id=1), running INTEGER NOT NULL DEFAULT 0,
-   at_once INTEGER NOT NULL DEFAULT 2 CHECK(at_once BETWEEN 1 AND 4),
+   at_once INTEGER NOT NULL DEFAULT 2 CHECK(at_once BETWEEN 1 AND ${maxAuditCompanies}),
    owner TEXT NOT NULL DEFAULT '', expires INTEGER NOT NULL DEFAULT 0,
    cursor INTEGER NOT NULL DEFAULT 0, ceiling INTEGER NOT NULL DEFAULT 0,
    started INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', waiting TEXT NOT NULL DEFAULT ''
@@ -55,6 +77,7 @@ export function installDataAuditSchema(db: DB) {
    UPDATE audit_journal SET undo_json='{}',version='' WHERE project_id=NEW.project_id AND lead_id=NEW.id;
  END;
  `);
+  widenAuditControl(db);
   if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_control') WHERE name='project_id'").get())
     db.exec('ALTER TABLE audit_control ADD COLUMN project_id INTEGER NOT NULL DEFAULT 1');
   if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_control') WHERE name='config'").get())

@@ -1,5 +1,9 @@
 import type { KeepWeekly } from './weekly-keep';
 
+export const maxAuditCompanies = 60;
+export const auditBlocked = 'A bulk import is running. Pause it before starting the data audit.';
+export const bulkBlocked = 'The data audit is running. Pause it before starting a bulk import.';
+
 export type AuditConfig = {
   /** Null includes every reader, including workers added later. */
   workers: string[] | null;
@@ -19,6 +23,7 @@ export type AuditProgress = {
   project_id: number;
   projects: { id: number; name: string }[];
   running: boolean;
+  bulk_running: boolean;
   at_once: number;
   total: number;
   done: number;

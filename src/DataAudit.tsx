@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
+import { Info } from 'lucide-react';
 import type { View } from '../shared/ai-workers';
-import { repairStep, type AuditConfig, type AuditProgress } from '../shared/data-audit';
+import {
+  auditBlocked,
+  maxAuditCompanies,
+  repairStep,
+  type AuditConfig,
+  type AuditProgress,
+} from '../shared/data-audit';
 import { keptFor } from '../shared/weekly-keep';
-import { api, json } from './api';
+import { api, ApiError, json } from './api';
 import { BulkCounts, BulkProgress } from './BulkProgress';
 import { formatCount } from './LeadLibrary';
 import { ActionWithTip, Alert, InfoTip, Spinner } from './ui';
@@ -164,8 +171,10 @@ function AuditCard({ view }: { view?: View }) {
       );
       setError('');
       return true;
-    } catch {
-      setError('Could not save the audit settings. Try again.');
+    } catch (error) {
+      setError(
+        error instanceof ApiError ? error.message : 'Could not save the audit settings. Try again.',
+      );
       return false;
     } finally {
       setSaving(false);
@@ -174,6 +183,7 @@ function AuditCard({ view }: { view?: View }) {
   const change = (running: boolean, at_once: number, project_id = data?.project_id) =>
     save({ running, at_once, project_id });
   const hasProject = data?.projects.some((p) => p.id === data.project_id);
+  const blocked = !data?.running && (data?.bulk_running || error === auditBlocked);
   return (
     <section className="data-audit bulk-import bulk-entry" aria-labelledby="data-audit-heading">
       <div className="bulk-row bulk-between">
@@ -210,7 +220,7 @@ function AuditCard({ view }: { view?: View }) {
                   disabled={saving}
                   onChange={(e) => void change(data.running, Number(e.target.value))}
                 >
-                  {[1, 2, 3, 4].map((n) => (
+                  {Array.from({ length: maxAuditCompanies }, (_, i) => i + 1).map((n) => (
                     <option key={n}>{n}</option>
                   ))}
                 </select>
@@ -220,16 +230,21 @@ function AuditCard({ view }: { view?: View }) {
               <button
                 type="button"
                 className={data.running ? 'button secondary' : 'button primary'}
-                disabled={saving || (!data.running && !hasProject)}
+                disabled={saving || blocked || (!data.running && !hasProject)}
                 onClick={() => void change(!data.running, data.at_once)}
               >
                 {data.running ? 'Pause' : 'Start'}
               </button>
             </ActionWithTip>
+            {blocked && (
+              <span className="inline-notice" role="status">
+                <Info size={16} aria-hidden="true" /> {auditBlocked}
+              </span>
+            )}
           </div>
         )}
       </div>
-      {error && <Alert>{error}</Alert>}
+      {error && error !== auditBlocked && <Alert>{error}</Alert>}
       {!data && !error && <Spinner text="Loading data audit…" />}
       {data && (
         <>
