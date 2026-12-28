@@ -67,6 +67,7 @@ import { salesGuard } from './roles';
 import { applyAssignment, applyShares, assertAssignee } from './assign';
 import { applyAssignmentRulesOnCreate, installAssignmentRules } from './assign-rules';
 import { installDailyShare, runDailyShares } from './daily-share';
+import { installDailyList } from './daily-list';
 import { findCrossProjectDomains, installDuplicates } from './duplicates';
 import { installCheckOutcomes } from './check-outcomes';
 import { escalateOverdueInquiries, installInboundEscalation } from './inbound-escalation';
@@ -883,6 +884,7 @@ export function createApp(options: {
   });
   installScorecard(app, { db, getProject, clock: options.clock });
   installDailyShare(app, db, clock, checkingLeads);
+  installDailyList(app, db, clock);
   installAssignmentRules(app, { db, getProject });
   installDuplicates(app, { db, getProject });
   installCheckOutcomes(app, { db, getProject, clock: options.clock });

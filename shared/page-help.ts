@@ -687,6 +687,24 @@ export const pageHelp = {
     },
     guide: guide('Assignment rules, Duplicates, Inquiries, and Website forms', 'lead-flow-assignment-rules-duplicates-inquiries-and-website-forms'),
   },
+  'daily-list': {
+    title: 'Daily list',
+    short: 'The companies the daily share handed out today, yesterday or on an earlier day.',
+    what: 'Daily list shows every company the daily share gave out on one day, who it went to, and whether work on it has started. It only reads what is already saved and never changes a company.',
+    how: [
+      'Choose Today, Yesterday or an earlier day at the top. Only days with hand-outs appear.',
+      'Select Not started, In progress or Needs repair to show only those companies. Select it again to show all.',
+      'Not started means nobody has done anything on the company since its hand-out day. Any comment, draft, email, call, task, check, stage move or new contact makes it In progress.',
+      'Needs repair means the latest company check failed, was unclear or no longer stands, or the website has moved. Open the company to fix it first.',
+      'Open a company from its name to work on it.',
+    ],
+    roles: {
+      admin: 'Managers see everyone’s hand-outs and can choose one person in Handed to.',
+      researcher: 'BDAs see only the companies the daily share handed to them.',
+      sales: 'Sales sees only companies the daily share handed to them. The daily share normally gives companies to BDAs.',
+    },
+    guide: guide('Your daily routine', 'your-daily-routine'),
+  },
   'assign-rules': {
     title: 'Assignment rules',
     short: 'Route incoming companies or share checked companies daily.',

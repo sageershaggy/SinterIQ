@@ -343,6 +343,8 @@ export const salesAllowlist: ReadonlyArray<{
     pattern: new RegExp(`^/leads/${id}/sales-next-step$`, 'i'),
   },
   { method: 'GET', path: '/my-tasks', pattern: /^\/my-tasks$/i },
+  // Read-only. A Sales person sees only the companies the daily share handed to them.
+  { method: 'GET', path: '/daily-list', pattern: /^\/daily-list$/i },
   {
     method: 'GET',
     path: '/leads/:leadId/tasks',

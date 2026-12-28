@@ -36,7 +36,7 @@ test('visibleNavGroups groups the pages by use, in order, for admin, researcher 
 
   assert.deepEqual(layout('admin'), [
     workspace,
-    ['Daily work', ['leads', 'tasks', 'inbox', 'calls', 'pipeline', 'sales']],
+    ['Daily work', ['leads', 'daily-list', 'tasks', 'inbox', 'calls', 'pipeline', 'sales']],
     ['Find companies', ['lead-library', 'signals', 'inquiries']],
     ['Outreach', ['campaigns', 'funnels', 'mailbox']],
     ['Checks and answers', ['review', 'training', 'answers', 'check-outcomes']],
@@ -44,7 +44,7 @@ test('visibleNavGroups groups the pages by use, in order, for admin, researcher 
   ]);
   assert.deepEqual(layout('researcher'), [
     workspace,
-    ['Daily work', ['leads', 'tasks', 'inbox', 'calls', 'pipeline']],
+    ['Daily work', ['leads', 'daily-list', 'tasks', 'inbox', 'calls', 'pipeline']],
     ['Find companies', ['lead-library', 'signals', 'inquiries']],
     ['Outreach', ['campaigns', 'funnels']],
     ['Checks and answers', ['review', 'training', 'answers']],
@@ -52,7 +52,7 @@ test('visibleNavGroups groups the pages by use, in order, for admin, researcher 
   ]);
   assert.deepEqual(layout('sales'), [
     workspace,
-    ['Daily work', ['sales', 'calls', 'leads', 'pipeline', 'tasks']],
+    ['Daily work', ['sales', 'calls', 'leads', 'daily-list', 'pipeline', 'tasks']],
     ['More', ['overview', 'campaigns', 'answers']],
   ]);
 
@@ -69,7 +69,7 @@ test('visibleNavGroups groups the pages by use, in order, for admin, researcher 
 
   // Changing a returned group never changes the definition.
   visibleNavGroups('admin')[1].items.pop();
-  assert.equal(projectNavGroups[1].items.length, 6);
+  assert.equal(projectNavGroups[1].items.length, 7);
 });
 
 test('home start route: every role lands on Today after sign-in and #projects opens the library', () => {

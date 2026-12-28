@@ -912,6 +912,7 @@ const salesAccess = methods([
   'GET /campaigns/:id/members',
   'GET /campaigns/:id/payback',
   'GET /changes',
+  'GET /daily-list',
   'GET /lead-facets',
   'GET,POST /leads',
   'GET /leads/:leadId',

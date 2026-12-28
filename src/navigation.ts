@@ -38,6 +38,7 @@ const views: View[] = [
   'assign-rules',
   'website-forms',
   'check-outcomes',
+  'daily-list',
 ];
 
 export function readRoute(hash = window.location.hash): {

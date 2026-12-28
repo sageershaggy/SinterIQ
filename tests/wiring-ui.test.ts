@@ -43,6 +43,7 @@ test('A: W2-B screens are wired into navigation with exact plain labels and serv
     ['assign-rules', 'Assignment rules', ['admin']],
     ['website-forms', 'Website forms', ['admin']],
     ['check-outcomes', 'Do our checks find good customers?', ['admin']],
+    ['daily-list', 'Daily list', ['admin', 'researcher', 'sales']],
   ];
 
   for (const [view, label, allowedRoles] of expected) {
@@ -84,6 +85,7 @@ test('A: W2-B screens are wired into navigation with exact plain labels and serv
     'AssignRules',
     'WebsiteForms',
     'CheckOutcomes',
+    'DailyList',
   ]) {
     assert.ok(app.includes(component), `App.tsx must wire ${component}`);
   }
