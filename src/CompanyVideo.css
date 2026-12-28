@@ -1,3 +1,9 @@
+.flow-warning {
+  color: var(--warn-ink);
+  background: var(--warn-bg);
+  border-radius: var(--r-control);
+  padding: 4px 8px;
+}
 .flow-preview {
   width: min(100%, 340px);
   aspect-ratio: 9/16;

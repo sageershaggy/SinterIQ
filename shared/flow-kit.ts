@@ -148,6 +148,7 @@ export interface FlowAssembly {
   takes: (ShotEdit & { id: ShotId; captions: string[]; format: string; data: string })[];
 }
 export interface FlowResponse {
+  remaining?: import('./flow-usage').FlowRemaining;
   services: { name: string; description: string; fit: string; reason: string }[];
   canMake: boolean;
   kit: FlowKit | null;

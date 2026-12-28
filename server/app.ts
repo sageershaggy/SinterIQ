@@ -240,6 +240,7 @@ import {
   type GooglePlacesSearchFn,
 } from './google-places';
 import { installApiUsageRoutes, canSpendWithinCap, withApiReservation } from './api-usage';
+import { installFlowUsage } from './flow-usage';
 import {
   checkModelCredentials,
   computeCostMicros,
@@ -3721,6 +3722,7 @@ export function createApp(options: {
     options.googlePlacesSearch ?? searchGooglePlaces,
   );
   installApiUsageRoutes(app, { db });
+  installFlowUsage(app, db);
   installAiCostRoutes(app, { db, getProject });
   installAiTaskSettings(app, db, secrets);
   installTavilySettings(app, {

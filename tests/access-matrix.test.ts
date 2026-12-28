@@ -656,6 +656,10 @@ function probe(
     'put /api/settings/slack': { bot_token: 'fixture', signing_secret: 'fixture' },
     'put /api/settings/audits': { weekly_cap: 10, stage_enabled: false },
     'put /api/settings/data-audit': { running: false, at_once: 2 },
+    'put /api/settings/flow-usage': {
+      monthly_credits: 500, s1_credits: 5, s4_credits: 10, renewal_day: 31,
+      daily_requests: 25, reset_time: '00:00',
+    },
     'put /api/settings/guide-book': { enabled: true },
     'put /api/lead-library/settings/daily-cap': { lead_library_bda_daily_cap: 5000 },
     'post /lead-library/jobs': {
@@ -1105,6 +1109,7 @@ const salesDenied = methods([
 const viewDenied = methods([
   'GET /mailbox/email/tests',
   'GET /api/settings/data-audit',
+  'GET /api/settings/flow-usage',
   'GET /api/video-rules',
   'GET /api/video-rules/:id',
   'GET /api/bulk-imports',

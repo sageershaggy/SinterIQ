@@ -64,6 +64,8 @@ import './DnaRefreshSettings.css';
 import { QualifySettings } from './QualifySettings';
 import { ContactRhythmSettings } from './ContactRhythmSettings';
 import { VideoSettings } from './VideoSettings';
+import { FlowUsage } from './FlowUsage';
+import './FlowUsage.css';
 import { WorkingHoursSettings } from './WorkingHoursSettings';
 import { ScorecardTargetsSettings } from './Scorecard';
 import { JevSettings } from './JevSettings';
@@ -902,6 +904,7 @@ export default function Settings({
           {section === 'contact-rhythm' && user.role === 'admin' && (
             <ContactRhythmSettings notify={notify} />
           )}
+          {section === 'flow-usage' && manager && !readOnly && <FlowUsage notify={notify} />}
           {section === 'video' && user.role === 'admin' && !readOnly && (
             <VideoSettings
               projects={projects}

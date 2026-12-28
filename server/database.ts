@@ -41,6 +41,7 @@ import { installCompanyImageSchema } from './company-image-schema';
 import { installEmailSchema } from './email-schema';
 import { installVideoSchema } from './video-schema';
 import { installIntroVideoSchema } from './intro-video-schema';
+import { installFlowUsageSchema } from './flow-usage-schema';
 import { installContactOutreachSchema } from './contact-outreach-schema';
 import { installFunnelTrackingSchema } from './funnel-tracking-schema';
 import { installEmailTrackingSchema } from './email-tracking-schema';
@@ -353,6 +354,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installSendGateSchema(db);
     installCompanyChecks(db);
     installDataAuditSchema(db);
+    installFlowUsageSchema(db);
     db.function('imt_website_key', { deterministic: true }, websiteKey);
     runStageMigration(db, dataDir);
     backfillOutreachHolds(db);
