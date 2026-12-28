@@ -29,6 +29,7 @@ export function screenDetails(
   screen: Screen,
   onHiddenLimit?: HiddenLimit,
   labels: string[] = [],
+  missingHtml = false,
 ) {
   function redact(original: string, normalized = original, address = false) {
     if (onHiddenLimit) {
@@ -90,10 +91,18 @@ export function screenDetails(
   const numbers = maskPhoneNeighbours(masked, (number) => {
     if (onHiddenLimit && couldHideTime(number)) onHiddenLimit('time');
   });
-  const { value, cards, staffNames } = screenCards(numbers, labels, redact);
+  const { value, cards, staffNames } = screenCards(numbers, labels, redact, missingHtml);
+  if (
+    onHiddenLimit &&
+    cards.size &&
+    value.includes('[name]') &&
+    limiting(numbers) &&
+    !limiting(value)
+  )
+    onHiddenLimit('restriction');
   const final = value
     .replace(/\[email\](?=\[(?:redacted|masked-number)\])/gi, '')
-    .replace(/\[(?:email|mailto)\]/gi, '[redacted]')
+    .replace(/\[(?:email|mailto|contact)\]/gi, '[redacted]')
     .replace(/\[tel\]/gi, '[phone]');
   if (onHiddenLimit && final !== masked && maskedTimeClause(final)) onHiddenLimit('time');
   return {
@@ -111,7 +120,7 @@ const cardSize = 6;
 // directory. They do not turn surrounding About copy into a contact card.
 const staffCue = /\b(?:(?:dr|mr|mrs|ms|prof)\.|ask for|therapist|(?:head|director) of)\s/iu;
 const cardCue =
-  /\[(?:phone|email|mailto|tel)\]|(?<![\p{L}\p{M}])(?:direct|e[‐‑-]?mails?|mailto|ext(?:n|ensions?)?|contact(?:s|ez)?|enquir(?:y|ies)|inquir(?:y|ies)|courriel|messagerie|portable|renseignements|télécopie|t[eé]l[eé]fono|m[oó]vil|correo|contacto|consultas|extensi[oó]n|kontakt|mobil|durchwahl|anfragen|contatto|cellulare|interno|contato|celular|ramal|البريد|بريد|الهاتف|الجوال|مباشر|فاكس|تحويلة|للتواصل|اتصل|للاستفسارات|ईमेल|फ़ोन|फोन|मोबाइल|संपर्क|फैक्स|एक्सटेंशन)(?![\p{L}\p{M}])|電話|电话|連絡|联系|邮箱|メール|内線/iu;
+  /\[(?:phone|email|mailto|tel|contact)\]|(?<![\p{L}\p{M}])(?:mail|message|envelope|chat|direct|e[‐‑-]?mails?|mailto|ext(?:n|ensions?)?|contact(?:s|ez)?|enquir(?:y|ies)|inquir(?:y|ies)|courriel|messagerie|portable|renseignements|télécopie|t[eé]l[eé]fono|m[oó]vil|correo|contacto|consultas|extensi[oó]n|kontakt|mobil|durchwahl|anfragen|contatto|cellulare|interno|contato|celular|ramal|البريد|بريد|الهاتف|الجوال|مباشر|فاكس|تحويلة|للتواصل|اتصل|للاستفسارات|ईमेल|फ़ोन|फोन|मोबाइल|संपर्क|फैक्स|एक्सटेंशन)(?![\p{L}\p{M}])|電話|电话|連絡|联系|邮箱|メール|内線/iu;
 
 // Directory and product exceptions apply only to isolated staff references outside a card.
 const directoryLabel =
@@ -133,21 +142,17 @@ const staffName =
 // Only exact labels can interrupt a run inside a card. In particular, never
 // accept an arbitrary word next to a brand, role, country or directory label.
 const departments =
-  /Front|Guest|Duty|Lumberyard|Tech|Centre|Center|Help|Main|Reservations?|Housekeeping|Concierge|Room|Security|Spa|Restaurant|Switchboard|Pool|Flowers|Bakery|Hospital|Assistance|Admissions|Dental|Clinic|Repairs?|Insurance|Claims?|Intake|Management|Compliance|Contract|Staffing|Lettings|Construction|Engineering|Administration|Admin|Dispatch|Shipping|Orders|Payments|Accounting|Scheduling|Technician|Operator|Receptionist|Head|Dept|Development|مدير|مديرة|المبيعات|مبيعات|خدمة|العملاء|الدعم|الفني|الاستقبال/;
+  /Front|Guest|Duty|Lumberyard|Tech|Centre|Center|Help|Main|Reservations?|Housekeeping|Concierge|Room|Security|Spa|Restaurant|Switchboard|Pool|Flowers|Bakery|Hospital|Assistance|Admissions|Dental|Clinic|Repairs?|Insurance|Claims?|Intake|Management|Compliance|Contract|Staffing|Lettings|Construction|Engineering|Administration|Admin|Insurer|Dispatch|Shipping|Orders|Payments|Accounting|Scheduling|Technician|Operator|Receptionist|Head|Dept|Development|مدير|مديرة|المبيعات|مبيعات|خدمة|العملاء|الدعم|الفني|الاستقبال/;
 const calendar =
   /Mon(?:days?)?|Tue(?:s|sdays?)?|Wed(?:nesdays?)?|Thu(?:r|rs|rsdays?)?|Fri(?:days?)?|Sat(?:urdays?)?|Sun(?:days?)?|Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?|[ap]\.m\.?/;
 const cardPlaces =
   /United States|Dubai|Sharjah|Riyadh|Jeddah|London|Paris|Berlin|Mumbai|Delhi|Singapore|Sydney|India|Australia|Canada|France|Germany|UK|USA|UAE/;
 const directory =
-  /Who To Call|Useful Numbers|Directory|Here to help|Get In Touch|Contact Us|Reach Us|About Us|Find Us|Write|Chat|Visit|Reach|Ask|Text|SMS(?:es)?|WhatsApping|Hotlines|Helplines|Contacting|Callback|Assistance|Complain|Numbers?|Booking|Appointments?|Requests?|Submit|Apply|Use|Locations?|Address|Directions|Timings|Opening|Working|Hours|Daily|Open|Closed|Days|After|From|By|To|On|With|Or|And|We|Your|The|This|No|Only|Via|T|Toll-free|IVR|Police|Ambulance|Urgences|Urgency|Emergency|SAMU|Pompiers|Secours|Numéros d’urgence|Pour|En cas d’urgence|Contactez-nous|إسعاف|सहायता|救急/;
+  /Who To Call|Useful Numbers|Directory|Here to help|Get In Touch|Contact Us|Reach Us|Find Us|Write|Chat|Visits?|Reach|Ask|Text|SMS(?:es)?|WhatsApping|Hotlines|Helplines|Contacting|Callback|Assistance|Complain|Numbers?|Book|Bookings?|Appointments?|Requests?|Submit|Apply|Use|Locations?|Address|Directions|Timings|Opening|Working|Hours|Hrs|Daily|Open|Closes?|Closed|Days|After Hours|No(?=\.)|T(?=:)|Toll-free|IVR|Police|Ambulance|Urgences|Urgency|Emergency|SAMU|Pompiers|Secours|Numéros d’urgence|Pour|En cas d’urgence|Contactez-nous|إسعاف|सहायता|救急/;
 const contactHeadings =
-  /Tour|Campus|School|Portal|Online|Form|Submission|Group|Customers|Call Back|Drop us a line|Get a quote|Complete the form|More information|Cab|Taxi|Maxi Taxi|Code|Check Code|Balance Check Code|Offers Check Code|Plan Validity Check Code|Check|Unlimited Packs|Renew|Toll Free|Aide|En cas de feu|(?:Appelez|Composez) le|Faites votre choix|Suivez les instructions de l’appel|नंबर से|पर कॉल करें/;
-const formLabels =
-  /M(?=:)|Date|Cost|Trade Licence|Licence|VAT|TRN|Reg|CR|Buy a property|Rent a property|Car make|Insurer name|Physical Workshop/;
-const particle =
-  /^(?:van|der|den|ter|ten|te|de|del|della|delle|dei|dos|das|des|da|di|do|du|la|le|lo|las|los|bin|bint|ibn|ben|abu|al|el|ul|von|zu|zum|zur|af|ap|y|d|l)(?:$|['’\p{Pd}])/iu;
+  /Tours?|Campus|School|Portal|Online|Form|Submissions?|Window|Listings|Press|Option|Ringing|Phoning|Texting|Reaching|Complaints|Supporting|Webchat|Group|Customers|Call Back|Drop us a line|Get a quote|Complete the form|More information|Cab|Taxi|Maxi Taxi|Code|Check Code|Balance Check Code|Offers Check Code|Plan Validity Check Code|Check|Renew|Toll Free|Aide|En cas de feu|(?:Appelez|Composez) le|Faites votre choix|Suivez les instructions de l’appel|नंबर से|पर कॉल करें/;
+const formLabels = /M(?=:)|Name/;
 const cardWord = /(?<!\d)\d*\p{L}[\p{L}\p{M}\d]*(?:['’\p{Pd}][\p{L}\p{M}\d]+)*/u;
-const capitalOrNonLatin = /[\p{Lu}\p{Lt}]|(?=\p{L})\P{Script=Latin}/u;
 
 // Index the same components in a hidden run and in a detached excerpt.
 // A surname alone must match, but "al" must not match inside "Sales".
@@ -163,7 +168,7 @@ export function cardWords(value: string) {
 function cardTokens(known: string[]) {
   const keep = [
     ...known,
-    '\\d{1,2}[ap]m',
+    '\\d{1,2}(?:[ap]m|h\\d{2})',
     familiarPlaces.source,
     cardPlaces.source,
     calendar.source,
@@ -172,29 +177,52 @@ function cardTokens(known: string[]) {
     directory.source,
     departments.source,
     roles.source,
-    headings.source,
+    'and|or|the|for|of|at|on|to|please|our|your|with|by|in|us|me|we|you',
+    "messages?|details|mail|envelope|chat|call|ring|dial|phone|mobile|direct|fax|tel|whats ?app|send|am|pm|o[’']clock",
     cardCue.source,
     'ph|t[eé]l(?:[eé]ph?one|efon)?|phones?|mob|cell(?:phone)?|calling|hotline|helpline|landline|dial(?:ling|ing)|appel(?:ez|s)?|composez|poste|هاتف|جوال|واتساب|कॉल',
   ];
   return new RegExp(
-    '(?<![\\p{L}\\p{M}\\d])(?:' +
+    '\\[(?:masked-number|redacted|phone|email|mailto|tel|contact|name)\\]|(?<![\\p{L}\\p{M}\\d])(?:' +
       keep.join('|') +
-      ')(?![\\p{L}\\p{M}\\d])|(' +
+      ")(?![\\p{L}\\p{M}\\d]|['’]\\p{L})|(" +
       cardWord.source +
       ')',
     'giu',
   );
 }
 
-function screenCards(value: string, labels: string[], redact: (name: string) => string) {
+// Older text-only readings may have lost the sole contact link. Cover the
+// role itself (including flattened headings) and the lines on either side.
+const roleWord = new RegExp('^(?:' + roles.source + '|' + departments.source + ')$', 'iu');
+const roleCue =
+  /(?<![\p{L}\p{M}])(?:manager|president|director|coordinator|specialist|engineer|supervisor|representative|consultant|officer|ceo|cfo|cto|coo|vp|therapist|owner|chief|partner|founder|principal|administrator|agent|technician|operator|receptionist|head|assistant|executive|مدير|مديرة)(?![\p{L}\p{M}])/iu;
+
+function roleBlock(block: string) {
+  return (
+    roleCue.test(block) ||
+    block
+      .trim()
+      .split(/ +/)
+      .every((word) => roleWord.test(word))
+  );
+}
+
+function screenCards(
+  value: string,
+  labels: string[],
+  redact: (name: string) => string,
+  missingHtml: boolean,
+) {
   const blocks = [...value.matchAll(/[^\n\t]+/g)];
   const cards = new Map<number, string[]>();
   const staffNames: string[] = [];
   // The union of six-block windows reaches five neighbours in each
   // direction. Only an actual cue can start another window.
   for (const [index, [block]] of blocks.entries()) {
-    if (!phoneCue.test(block) && !cardCue.test(block)) continue;
-    const reach = cardSize - 1;
+    const cue = phoneCue.test(block) || cardCue.test(block);
+    if (!cue && !(missingHtml && roleBlock(block))) continue;
+    const reach = cue ? cardSize - 1 : 1;
     const last = Math.min(blocks.length - 1, index + reach);
     for (let j = Math.max(0, index - reach); j <= last; j++) if (!cards.has(j)) cards.set(j, []);
   }
@@ -223,7 +251,8 @@ function screenCards(value: string, labels: string[], redact: (name: string) => 
     if (!run) return;
     const original = value.slice(run.start, run.end);
     run.hidden.push(original);
-    output += value.slice(cursor, run.start) + redact(original);
+    redact(original); // Still flag a deadline or policy hidden in the run.
+    output += value.slice(cursor, run.start) + '[name]';
     cursor = run.end;
     run = undefined;
   };
@@ -232,7 +261,7 @@ function screenCards(value: string, labels: string[], redact: (name: string) => 
     if (hidden) {
       for (const match of block.matchAll(tokens)) {
         const word = match[1];
-        if (!word || (!particle.test(word) && !capitalOrNonLatin.test(word))) continue;
+        if (!word) continue;
         const offset = start + match.index;
         const end = offset + word.length;
         // Keep folded lines, inverted names and dotted initials in one run.
@@ -241,7 +270,7 @@ function screenCards(value: string, labels: string[], redact: (name: string) => 
           flush();
           run = { start: offset, end, hidden };
         }
-        if (/^\p{Lu}$/u.test(word) && value[end] === '.') run.end++;
+        if (/^\p{L}$/u.test(word) && value[end] === '.') run.end++;
       }
       continue;
     }

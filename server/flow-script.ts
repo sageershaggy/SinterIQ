@@ -244,12 +244,12 @@ function screenSources(
   onHiddenLimit: HiddenLimit,
   labels: string[],
 ) {
-  const pages = currentOwnPages(db, lead);
+  const pages = currentOwnPages(db, lead, 'flow');
   const sources = new Map<number, ReturnType<typeof screenDetails>>();
   const hiddenWords = new Set<string>();
   const staffNames = new Set<string>();
   for (const page of pages.values()) {
-    const source = screenDetails(page.text, screen, onHiddenLimit, labels);
+    const source = screenDetails(page.text, screen, onHiddenLimit, labels, page.missingHtml);
     sources.set(page.id, source);
     for (const name of source.staffNames) staffNames.add(name.toLowerCase());
     for (const runs of source.cards.values())

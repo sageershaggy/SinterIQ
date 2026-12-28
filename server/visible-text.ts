@@ -119,29 +119,40 @@ export function hiddenFromProof(name: string, attrs: Record<string, string>) {
   return isHiddenPart(name, { ...attrs, style }) || hidesText(style);
 }
 
-// Keep the kind of a contact link when its label gives no clue. Never copy
-// the target into proof, or replace a text-only instruction such as "Call us".
+const contactLabel = /(?<!\p{L})(?:e-?mail|mail|phone|call|whats[ -]?app|message|envelope|chat)(?!\p{L})/iu;
+const contactIcon = /mail|phone|call|whats[ -]?app|message|envelope|chat/i;
+const contactTarget = /^(?:(?:sms|whatsapp|skype|viber):|(?:(?:https?:)?\/\/)?(?:www\.)?(?:wa\.me|api\.whatsapp\.com|t\.me)(?=[:/?#]|$))/i;
+
+// Remember the kind of link, including cues on child images and icons.
+// Never put the destination or accessibility attributes in the reading.
 export function contactLinks() {
   let start = -1;
   let depth = 0;
   let digits = '';
-  let mail = false;
+  let marker = '';
   return {
-    open(name: string, attrs: Record<string, string>, offset: number) {
-      if (name !== 'a') return;
-      if (depth) depth++;
-      else if (/^\s*(?:tel|mailto):/i.test(attrs.href ?? '')) {
+    open(name: string, attrs: Record<string, string>, offset: number, visible = true) {
+      if (name === 'a' && depth) depth++;
+      else if (name === 'a' && visible) {
         start = offset;
         depth = 1;
-        mail = /^\s*mailto:/i.test(attrs.href);
-        digits = attrs.href.replace(/\D/g, '');
+        const href = (attrs.href ?? '').trim().replace(/[\r\n\t]/g, '');
+        marker = /^mailto:/i.test(href) ? '[mailto]' : /^tel:/i.test(href) ? '[tel]' :
+          contactTarget.test(href) ? '[contact]' : '';
+        digits = marker === '[tel]' ? href.replace(/\D/g, '') : '';
       }
+      if (depth && !marker && (contactIcon.test(attrs.class ?? '') ||
+        [attrs.label, attrs['aria-label'], attrs.title, attrs.alt].some(value => value && contactLabel.test(value))))
+        marker = '[contact]';
     },
     close(name: string, text: string) {
       if (name !== 'a' || !depth || --depth) return text;
       const label = text.slice(start).replace(/\s+/g, ' ').trim();
-      if (!label) return text;
-      if (mail) return /@|\be-?mail\b/i.test(label) ? text : text + ' [mailto]';
+      if (!marker && !contactLabel.test(label)) return text;
+      if (marker !== '[tel]') {
+        if (/@|\be-?mail\b/i.test(label) || phoneCue.test(label)) return text;
+        return text + ' ' + (marker || '[contact]');
+      }
       if (!/\p{N}/u.test(label)) return phoneCue.test(label) ? text : text + ' [tel]';
       const hours = label.replace(/\D/g, '') !== digits && linkHidesHours(label);
       const mask = limiting(label) || hours ? '[hidden phone]' : '[phone]';
@@ -168,9 +179,9 @@ function collect(html: string, keepHidden: boolean, proof = false) {
   const parser = new Parser(
     {
       onopentag(name, attributes) {
-        links?.open(name, attributes, text.length);
         const skip = keepHidden ? silent.has(name) :
           proof ? hiddenFromProof(name, attributes) : isHiddenPart(name, attributes);
+        links?.open(name, attributes, text.length, !skipped && !skip);
         stack.push(skip);
         if (skip) skipped++;
         if (!joins.has(name)) text += gap(name);

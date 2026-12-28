@@ -461,7 +461,7 @@ export function maskPhoneNeighbours(text: string, hidden: (number: string) => vo
 const shortNumber = /(?<!\d)\d{1,2}(?!\d)/;
 const visibleClock = new RegExp(String.raw`(?<!\d)(?:${explicit})(?!\d)`, 'giu');
 const numberMask = /\[(?:phone|masked-number)\]/;
-const anyMask = /\[(?:phone|masked-number|redacted)\]/;
+const anyMask = /\[(?:phone|masked-number|redacted|name)\]/;
 
 export function maskedTimeClause(screened: string) {
   if (!anyMask.test(screened)) return false;
@@ -475,7 +475,7 @@ export function maskedTimeClause(screened: string) {
       if (!text.trim()) continue;
       if (previousClause && anyMask.test(text)) return true;
       if (numberMask.test(text) && (/\d/.test(text) || timeWords.test(text))) return true;
-      const lastMask = text.lastIndexOf('[redacted]');
+      const lastMask = Math.max(text.lastIndexOf('[redacted]'), text.lastIndexOf('[name]'));
       if (lastMask >= 0 && shortNumber.test(text.slice(0, lastMask))) return true;
       previousClause = shortNumber.test(text);
       // A comma can continue a list of hours and a day count across lines.
