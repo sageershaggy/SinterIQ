@@ -11,7 +11,7 @@ import { createApp } from '../server/app';
 import { generateData } from '../server/ai';
 import { projectConfig } from '../server/ai-task-config';
 import { checkFlowScript, checkInput, checkPrompt, sitePrompt } from '../server/flow-check';
-import { siteBatches } from '../server/flow-citations';
+import { maskDetails, siteBatches } from '../server/flow-citations';
 import { companyMovies, fileDirectory } from '../server/intro-video-render';
 import { canDo } from '../server/worker-pool';
 import { captionTiming } from '../shared/flow-timing';
@@ -941,6 +941,125 @@ test('the writer and both reviewers retain phone instructions without their numb
   assert.ok(site.some((b) => b.passages.some((p) => p.text.includes(keep))));
 });
 
+test('unlabelled numbers are screened before splitting DNA, descriptions and website batches', async (t) => {
+  const run = noticeReview(t);
+  const routing = [
+    'For school tours, ring 800 555.',
+    'For school tours, T: 800 555.',
+    'For school tours, 800 555 (WhatsApp).',
+    'For tours call 800 555 (9-5 pm).',
+    'Directory 54321 or 789\n654.',
+  ].join(' ');
+  const expected = routing.replace(/800 555|54321|789\n654/g, '[phone]');
+  const keep =
+    'F24 L24 INV-2024. Licence No. 05965. 28/12/2026 and 12/28/26. 0800-1700. £12345 and 12.345%.';
+  const message = routing + ' ' + keep;
+  const { review, payloads, site } = await run(
+    message + ' Campus information. '.repeat(550) + message,
+    clearSite,
+    4,
+    message,
+  );
+  assert.equal(review.draftOnly, false);
+  assert.ok(site.length > 1);
+  assert.equal(payloads.length, site.length + 2);
+  for (const payload of payloads)
+    assert.doesNotMatch(JSON.stringify(payload), /800 555|555|54321|789|654/);
+  const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+  const checker = payloads[1] as ReturnType<typeof checkInput>;
+  for (const input of [writer, checker]) {
+    assert.equal(input.service.description, expected + ' ' + keep);
+    assert.ok(input.restrictions.join(' ').includes(expected));
+    assert.ok(input.restrictions.includes('Licence No. 05965.'));
+  }
+  for (const batch of site)
+    assert.ok(batch.passages.some((p) => p.text.includes(expected + ' ' + keep)));
+  assert.ok(!writer.facts.some((q) => q.includes('[phone]')));
+  assert.ok(!checker.quotes?.some((q) => q.quote.includes('[phone]')));
+});
+
+test('Flow protects times, dates, amounts and references before looking for phones', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const kept of [
+    '00:00–23:59',
+    '8 am',
+    '9-5 pm',
+    '9-5',
+    '24/7',
+    '0000-2359',
+    '0800 – 2300',
+    '28-12-2026',
+    '12.28.2026',
+    '2026/12/28',
+    'May 31, 2022',
+    '28th December 2026',
+    '1900',
+    '2099',
+    '£12345.67',
+    'AED 12,345.00',
+    '12345 USD',
+    '12.345%',
+    'F24',
+    'L24',
+    'INV-2024',
+    'AB12345',
+    'Licence No. 05965',
+    'Trade 05965',
+    'Reg. 05965',
+  ]) {
+    assert.equal(maskDetails('Call ' + kept + '.', screen), 'Call ' + kept + '.');
+  }
+  for (const number of [
+    '12345',
+    '123.456',
+    '１２３４５',
+    '٨٠٠ ٥٥٥',
+    '8&#48;0 555',
+    '0800-2400',
+    '2460-1700',
+  ])
+    assert.equal(maskDetails('T: ' + number + '.', screen), 'T: [phone].');
+  assert.equal(maskDetails('Tel800555 or No. 800 555', screen), 'Tel[phone] or No. [phone]');
+});
+
+test('compact closing times stay distinct at website review for the 22:20 request', async (t) => {
+  const run = noticeReview(t);
+  const early = 'Online tour requests accepted 0800-1700 only.';
+  const late = early.replace('1700', '2300');
+  const judge = (batch: SitePayload) =>
+    batch.invitation.time === '22:20' && batch.passages.some((p) => p.text.includes(early))
+      ? { ok: false, quote: early, why: 'The request is after closing.' }
+      : clearSite(batch);
+  const closed = await run(early, judge);
+  const open = await run(late, judge);
+  assert.notDeepEqual(closed.payloads, open.payloads);
+  assert.equal(closed.review.check?.problems[0].quote, early);
+  assert.equal(closed.review.draftOnly, true);
+  assert.ok(open.site.some((batch) => batch.passages.some((p) => p.text.includes(late))));
+  assert.equal(open.review.draftOnly, false);
+});
+
+test('a possible time masked within eight words of a limit blocks release locally', async (t) => {
+  const run = noticeReview(t);
+  const gap = 'campus '.repeat(7);
+  for (const notice of [
+    'Requests accepted ' + gap + '0800 1700.',
+    '0800-2500 ' + gap + 'only.',
+    'Apply by https://school.example/17:30.',
+  ]) {
+    const { review, payloads } = await run(notice);
+    assert.equal(review.draftOnly, true, notice);
+    assert.match(review.illustrative, /website text could hide a time limit/);
+    const html = renderToStaticMarkup(createElement(FlowDraftNotice, { review }));
+    assert.match(html, /website text could hide a time limit/);
+    assert.equal(payloads.length, 1);
+    assert.doesNotMatch(JSON.stringify(payloads), /0800|1700|2500|school\.example/);
+  }
+  const distant = await run('Closed ' + gap + 'information 0800 1700.');
+  assert.equal(distant.review.draftOnly, false);
+  assert.match(JSON.stringify(distant.site), /\[phone\]/);
+});
+
 test('short telephone numbers disappear from all model calls while routing survives batching', async (t) => {
   const run = noticeReview(t);
   const routing = 'For visits, call 800 555.';
@@ -1191,7 +1310,7 @@ test('full current pages retain context across batches, prioritise the task and 
   assert.ok(notice);
   assert.notEqual(notice.page, citations.find((c) => c.text.includes(dentalInvitation))?.page);
   for (const quote of quotes) assert.ok(notice.text.includes(quote));
-  assert.match(notice.text, /For appointments call \[redacted\] or email \[redacted\]/);
+  assert.match(notice.text, /For appointments call \[phone\] or email \[redacted\]/);
   db.prepare(
     "UPDATE dna_sources SET superseded_at='now' WHERE project_id=? AND lead_id=? AND id=?",
   ).run(lead.project_id, lead.id, id);

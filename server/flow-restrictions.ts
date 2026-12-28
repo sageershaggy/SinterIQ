@@ -23,7 +23,9 @@ export function limiting(text: string) {
 // Do not break a rule at a semicolon, or let a dependent exception turn into
 // standalone proof. Preserve the words and punctuation of the verified source.
 export function partitionQuote(quote: string) {
-  const parts = quote.trim().split(/(?<!\b(?:Mr|Mrs|Ms|Dr|Prof)\.)(?<=[.!?])\s+|[\r\n]+/);
+  const parts = quote
+    .trim()
+    .split(/(?<!\b(?:Mr|Mrs|Ms|Dr|Prof)\.)(?<!\b(?:No|Reg)\.(?=\s+\d))(?<=[.!?])\s+|[\r\n]+/i);
   const groups: string[] = [];
   for (const raw of parts) {
     const part = raw.trim();

@@ -47,6 +47,7 @@ export function FlowDraftNotice({ review }: Pick<FlowKit, 'review'>) {
   return (
     <Alert>
       <strong>Draft only.</strong>{' '}
+      {!review.check && review.illustrative && <>{review.illustrative} </>}
       {review.check
         ? 'You can edit takes, but you need a new kit that passes review to assemble or share.'
         : 'Check the website evidence and intake answers, then make a new kit before assembly.'}

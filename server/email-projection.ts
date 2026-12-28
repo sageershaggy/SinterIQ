@@ -1,4 +1,5 @@
 import { decodeHTMLStrict } from 'entities';
+import { directCue, flowPhoneText } from './flow-numbers';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -147,27 +148,6 @@ function formValueText(raw: string, text: string, start?: number[]) {
 // In particular, a product label or another query parameter ends the list.
 const phoneSeparator = /^\s*(?:\((?:office|main|mobile|work|home|direct|cell|fax)\)\s*)?(?:[,;|](?:\s*(?:or|and|&))?|or|and|&)\s*$/i;
 const phoneExtension = /^\s*[,;]?\s*\(?\s*(?:ext(?:ension)?\.?|x)\s*[:.#=]?\s*\d{1,6}\b\)?/i;
-const phoneCue = /\b(?:call|dial|phone|telephone|tel|mobile|cell|fax|whats[\s-]?app|hotline|helpline|landline|sms|text|contact|toll[\s-]?free)(?=\b|\d)/iu;
-const directCue = new RegExp(
-  phoneCue.source + String.raw`(?:\s+(?:us|me|on|at|number|no|is)){0,3}[\s(.:#=\p{Pd}]*$`,
-  'iu',
-);
-const nearbyCue = new RegExp(phoneCue.source + '.{0,40}$', 'isu');
-
-// Keep adjacent dates, opening times and case IDs out of a digit run. Use
-// equal-length barriers so matches still map back to the original text.
-function flowPhoneText(text: string) {
-  const barrier = (token: string) => '#'.repeat(token.length);
-  return text
-    .replace(/\b\d{4}[-/.](?:0?[1-9]|1[0-2])[-/.](?:0?[1-9]|[12]\d|3[01])\b/g, barrier)
-    .replace(/\b(?:0?[1-9]|[12]\d|3[01])[-/.](?:0?[1-9]|1[0-2])[-/.](?:19|20)\d\d\b/g, barrier)
-    .replace(/\b(?:19|20)\d\d\s*\p{Pd}\s*(?:19|20)\d\d\b/gu, barrier)
-    .replace(/\b(?:[01]?\d|2[0-3])\.[0-5]\d\s*\p{Pd}\s*(?:[01]?\d|2[0-3])\.[0-5]\d\b/gu, barrier)
-    .replace(/\b(?:24\s*\/\s*7|(?:[01]?\d|2[0-3]):[0-5]\d|\d{1,2}\s*[ap]m)\b/gi, barrier)
-    .replace(/\b[a-z]{1,4}(?:\d{1,6}|-(?:19|20)\d\d)\b/gi, (id) =>
-      phoneCue.test(id) || /^(?:x|ext)\d/i.test(id) ? id : barrier(id),
-    );
-}
 
 export function providerScreen(
   privacy?: ProviderPrivacy,
@@ -217,7 +197,7 @@ export function providerScreen(
   const linkedIn = /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:company|in|pub|profile\/view)\b[^\s<>"')]+/gi;
   const patterns = [
     linkedIn,
-    privacy?.maskShortPhones ? /(?:\bmailto:|(?<=\btel:))[^\s<>]+/gi : /\b(?:mailto|tel):[^\s<>]+/gi,
+    privacy?.maskShortPhones ? /\bmailto:[^\s<>]+/gi : /\b(?:mailto|tel):[^\s<>]+/gi,
     address,
   ];
   const phonePatterns = new Set([phoneNumber]);
@@ -239,7 +219,11 @@ export function providerScreen(
   if (fullNamePattern) patterns.push(fullNamePattern);
   patterns.push(...phonePatterns);
 
-  return (raw: string, redact: (original: string) => string = () => '[redacted]', field?: 'profile_url') => {
+  return (
+    raw: string,
+    redact: (original: string, offset: number, normalized: string) => string = () => '[redacted]',
+    field?: 'profile_url',
+  ) => {
     const { text, start, end } = detectionText(raw);
     const formText = formValueText(raw, text, start);
     const phoneText = privacy?.maskShortPhones ? flowPhoneText(formText) : formText;
@@ -264,8 +248,7 @@ export function providerScreen(
     for (const pattern of patterns) {
       if (pattern === linkedIn && slug) continue;
       if (pattern === address && !text.includes('@')) continue;
-      const source =
-        pattern === phoneNumber ? phoneText : phonePatterns.has(pattern) ? formText : text;
+      const source = phonePatterns.has(pattern) ? phoneText : text;
       let previousEnd = -1;
       let before = '';
       for (const match of source.matchAll(pattern)) {
@@ -290,7 +273,7 @@ export function providerScreen(
             }
           }
         }
-        if (pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
+        if (!privacy?.maskShortPhones && pattern === phoneNumber && /^\d{4}-\d\d-\d\d$/.test(match[0])) continue;
         // A run of digits in a named slug can be a profile ID. Saved phone
         // patterns still apply, as do generic checks on phone-only slugs.
         if (pattern === phoneNumber && i >= identifierStart && /^\d+$/.test(match[0])) continue;
@@ -313,11 +296,8 @@ export function providerScreen(
           }
           if (privacy?.maskShortPhones && !match[0].startsWith('+')) {
             const digits = match[0].replace(/\D/g, '').length;
-            // Extensions and very short codes need a direct label. For local
-            // numbers allow a department, punctuation or an alternative first.
-            if (digits < 5 && (/^(?:19|20)\d\d$/.test(match[0]) || !directCue.test(before)))
-              continue;
-            if (digits >= 5 && digits < 7 && !nearbyCue.test(before)) continue;
+            // Retain directly labelled 3–4 digit short codes as an extra safeguard.
+            if (digits < 5 && !directCue.test(before)) continue;
           }
           if (acceptPhone && !acceptPhone(match[0], before)) {
             previousEnd = -1;
@@ -340,7 +320,9 @@ export function providerScreen(
     let out = '',
       cursor = 0;
     for (const [i, j] of merged) {
-      out += raw.slice(cursor, i) + redact(raw.slice(i, j));
+      const original = raw.slice(i, j);
+      const normalized = privacy?.maskShortPhones ? normalize(original) : original;
+      out += raw.slice(cursor, i) + redact(original, i, normalized);
       cursor = j;
     }
     return out + raw.slice(cursor);

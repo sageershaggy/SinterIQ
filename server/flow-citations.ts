@@ -3,19 +3,59 @@ import { internalStory, type FlowScript } from '../shared/flow-kit';
 import { limiting, subjects } from './flow-restrictions';
 
 const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
-type Screen = (text: string, redact: (original: string) => string) => string;
+type Screen = (
+  text: string,
+  redact: (original: string, offset: number, normalized: string) => string,
+) => string;
+export type HiddenLimit = (reason: 'restriction' | 'time') => void;
+
+const limitWord = /^(?:only|until|before|after|between|from|to|accepted|closed|no|not|except|by)$/i;
+
+function couldHideTime(value: string) {
+  // A partial or malformed range can still contain the only usable cutoff.
+  // Include clocks inside links and compact ranges missing their separator.
+  return (
+    /(?:^|\D)(?:(?:[01]?\d|2[0-3])[:. ]|[01]\d|2[0-3])[0-5]\d(?!\d)/.test(value) ||
+    /^\d[0-5]\d[\s\p{Pd}]+\d[0-5]\d$/u.test(value) ||
+    /\b(?:[01]\d|2[0-3])[0-5]\d(?:[01]\d|2[0-3])[0-5]\d\b/.test(value) ||
+    /\b\d{1,2}\s*[ap]m\b/i.test(value)
+  );
+}
+
+// Replacements arrive in order within each pass. Walk the words only once,
+// even on pages with long directories of numbers.
+function limitLookup() {
+  let previous: string | undefined;
+  let words: RegExpMatchArray[] = [];
+  let cursor = 0;
+  return (source: string, start: number, end: number) => {
+    if (previous !== source) {
+      previous = source;
+      words = [...source.matchAll(/[\p{L}\p{N}]+/gu)];
+      cursor = 0;
+    }
+    while (cursor < words.length && words[cursor].index! < start) cursor++;
+    const left = Math.max(0, cursor - 8);
+    while (cursor < words.length && words[cursor].index! < end) cursor++;
+    return words.slice(left, cursor + 8).some(([word]) => limitWord.test(word));
+  };
+}
 
 // Screen before splitting so a line break cannot separate parts of an address
 // or number. Preserve dates and the surrounding text even when copy is barred.
-export function maskDetails(text: string, screen: Screen, onHiddenLimit?: () => void) {
-  function redact(original: string) {
-    if (limiting(original)) onHiddenLimit?.();
-    return /^[+\s()./·\p{Pd}\p{Nd}]+$/u.test(original) &&
-      original.replace(/\P{Nd}/gu, '').length < 7
-      ? '[phone]'
-      : '[redacted]';
+export function maskDetails(text: string, screen: Screen, onHiddenLimit?: HiddenLimit) {
+  const nearLimit = limitLookup();
+  function redact(original: string, offset: number, source: string, normalized = original) {
+    if (onHiddenLimit) {
+      if (limiting(original)) onHiddenLimit('restriction');
+      if (couldHideTime(normalized) && nearLimit(source, offset, offset + original.length))
+        onHiddenLimit('time');
+    }
+    return /^[+\s()./·\p{Pd}\d]+$/u.test(normalized) ? '[phone]' : '[redacted]';
   }
-  const screened = screen(text, redact);
+  const screened = screen(text, (original, offset, normalized) =>
+    redact(original, offset, text, normalized),
+  );
   return screened
     .replace(
       /(?:https?:\/\/|www\.)\S+|[^\s@]{0,128}@\S*|\b([\w-]+(?:\.[\w-]+)*)\.([a-z]{2,})\b((?:[/?#]|:\d)\S*)?/giu,
@@ -33,16 +73,16 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: () => 
               /(?:^|[.!?\n])\s*$/.test(screened.slice(0, offset))))
         )
           return match;
-        return redact(match);
+        return redact(match, offset, screened);
       },
     )
     .replace(
       /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask for|therapist) (?:\p{Lu}[\p{L}'’-]+ ){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+(?= (?:Head|Director) of)|(?<=Head of [\p{L} ]{1,60}, )\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+/gu,
-      redact,
+      (match, offset, source) => redact(match, offset, source),
     )
     .replace(
       /\b(?:Clinic \d+, )?(?:\p{Lu}[\p{L}'’-]+ ){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*) Floor|Suite \d+|Building \d+|P\.?O\.? Box \d+)\b/gu,
-      redact,
+      (match, offset, source) => redact(match, offset, source),
     );
 }
 
@@ -52,7 +92,7 @@ export function screenPage(
   text: string,
   screen: Screen,
   quotes: string[] = [],
-  onHiddenLimit?: () => void,
+  onHiddenLimit?: HiddenLimit,
 ) {
   const masked = maskDetails(text, screen, onHiddenLimit)
     .trim()

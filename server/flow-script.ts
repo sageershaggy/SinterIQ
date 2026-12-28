@@ -23,7 +23,7 @@ import {
   matchesLabel,
   uncertain,
 } from './flow-intake';
-import { maskDetails, screenPage, strings } from './flow-citations';
+import { type HiddenLimit, maskDetails, screenPage, strings } from './flow-citations';
 import { currentOwnPages, quoteFinder } from './dna-proof';
 import { safeWebsiteUrl } from './enrich';
 import {
@@ -243,6 +243,7 @@ function selectEvidence(
   type: StoryType,
   safe: (s: string) => boolean,
   screen: ReturnType<typeof flowScreen>,
+  onHiddenLimit: HiddenLimit,
 ) {
   const pages = currentOwnPages(db, lead);
   const find = quoteFinder(db, lead, pages);
@@ -267,24 +268,19 @@ function selectEvidence(
       // The approved risk passage includes its headings. They describe the
       // accident and claim process, not a condition on submitting a request.
       if (!approvedSiteLine(lead.name, page.url, e.quote)) {
-        const { facts, restrictions } = partitionQuote(e.quote);
+        const masked = maskDetails(e.quote, screen, onHiddenLimit);
+        const { facts, restrictions } = partitionQuote(masked);
         for (const text of restrictions) limits.add(text);
-        // Keep masked routing instructions out of verbatim, copyable facts.
-        for (const text of facts) {
-          if (text.includes('[')) continue;
-          const masked = maskDetails(text, screen);
-          if (masked.includes('[phone]')) routes.add(masked);
-        }
+        // Keep routing instructions as context, never as copyable evidence.
+        for (const text of facts)
+          if (text.includes('[phone]') && !e.quote.includes('[')) routes.add(text);
       }
       if (answer.question_key === 'tone' && (type === 3 || type === 6))
         style.push({ key: 'tone', quote: e.quote, page });
     }
   }
-  let hiddenLimit = false;
   const checkerPages = Array.from(pages.values(), (page) =>
-    screenPage(page.text, screen, passages.get(page.id), () => {
-      hiddenLimit = true;
-    }),
+    screenPage(page.text, screen, passages.get(page.id), onHiddenLimit),
   );
   const privateQuote = (quote: string) =>
     !safe(quote) ||
@@ -294,12 +290,12 @@ function selectEvidence(
     );
   // Never clip a condition or expose an unsafe fragment. Overflow means no
   // partial list can be mistaken for a complete policy by either model.
-  const screened = [...limits].filter((text) => !privateQuote(text));
+  const screened = [...limits].filter((text) => !privateQuote(text.replaceAll('[phone]', '')));
   const missingLimit = screened.length !== limits.size;
   for (const route of routes)
     if (!privateQuote(route.replaceAll('[phone]', ''))) screened.push(route);
   const restrictions = JSON.stringify(screened).length <= 4000 ? screened : [];
-  const missingRestriction = hiddenLimit || missingLimit || restrictions.length !== screened.length;
+  const missingRestriction = missingLimit || restrictions.length !== screened.length;
   const slots = evidenceSlots[type];
   const candidates = answers.flatMap((a) =>
     a.evidence.map((e) => ({ key: a.question_key, quote: e.quote, page: e.page })),
@@ -313,7 +309,10 @@ function selectEvidence(
   }
   const ranked = candidates
     .flatMap((candidate) =>
-      partitionQuote(candidate.quote).facts.map((quote) => ({ ...candidate, quote })),
+      partitionQuote(maskDetails(candidate.quote, screen)).facts.map((quote) => ({
+        ...candidate,
+        quote,
+      })),
     )
     .flatMap(({ key, quote: raw, page }) => {
       // Isolate opening hours when the same quote also includes a street address.
@@ -372,7 +371,13 @@ export function flowContext(
   story_type: StoryType,
 ) {
   const screen = flowScreen(db, lead);
-  const safe = (s: string) => s === screen(s) && !unsafe.test(s) && !reportsCapture(s);
+  let hiddenTime = false;
+  let hiddenLimit = false;
+  const onHiddenLimit: HiddenLimit = (reason) => {
+    if (reason === 'time') hiddenTime = true;
+    else hiddenLimit = true;
+  };
+  const safe = (s: string) => s === maskDetails(s, screen) && !unsafe.test(s) && !reportsCapture(s);
   const displayNames: Record<string, [string, string]> = {
     'djis.edu.sa': ['Dar Jana International School', 'Dar Jana'],
     'agrl.co.uk': ['Advance Global Recruitment Ltd', 'AGR'],
@@ -394,6 +399,7 @@ export function flowContext(
     story_type,
     safe,
     screen,
+    onHiddenLimit,
   );
   const facts = evidence.filter((e) => e.key !== 'tone').map((e) => e.quote);
   const tone = evidence.filter((e) => e.key === 'tone').map((e) => e.quote);
@@ -410,7 +416,7 @@ export function flowContext(
         a.evidence.every((e) => facts.includes(e.quote)),
     )
     .map((a) => a.answer);
-  const description = maskDetails(chosen.description, screen);
+  const description = maskDetails(chosen.description, screen, onHiddenLimit);
   const searchArea =
     story_type === 5 &&
     [lead.city, lead.country].find(
@@ -421,7 +427,8 @@ export function flowContext(
     ...(searchArea ? { searchArea } : {}),
     facts,
     checkerPages,
-    missingRestriction,
+    hiddenTime,
+    missingRestriction: hiddenLimit || missingRestriction,
     restrictions,
     tone,
     evidence,
@@ -431,7 +438,7 @@ export function flowContext(
     service: {
       name: chosen.name,
       description:
-        unsafe.test(description) ||
+        unsafe.test(description.replace(/[\p{Sc}%]/gu, '')) ||
         reportsCapture(chosen.description) ||
         reportsCapture(description.replaceAll('[phone]', ''))
           ? ''
@@ -1224,7 +1231,7 @@ export function buildFlowScript(
     Partial<
       Pick<
         ReturnType<typeof flowContext>,
-        'tone' | 'evidence' | 'approvedLine' | 'missingRestriction' | 'restrictions'
+        'tone' | 'evidence' | 'approvedLine' | 'hiddenTime' | 'missingRestriction' | 'restrictions'
       >
     >,
   screen: (s: string) => string,
@@ -1263,7 +1270,8 @@ export function buildFlowScript(
     ...(type === 3 ? ['web form'] : type === 4 ? ['app'] : type === 6 ? ['message'] : []),
     ...(type === 5 && input.searchArea ? [input.searchArea] : []),
   ].join(' ');
-  const restricted = input.missingRestriction || conflictsWithRequest(restrictions, requested);
+  const restricted =
+    input.hiddenTime || input.missingRestriction || conflictsWithRequest(restrictions, requested);
   if (
     !restricted &&
     'ask' in parsed.data &&
@@ -1439,13 +1447,15 @@ export function buildFlowScript(
       submissionTime: time,
       basis: draftOnly ? '' : fields.basis,
       evidence,
-      illustrative: restricted
-        ? 'Check the website restrictions and current availability before recording.'
-        : draftOnly && facts.length && fields.basis && !invitation && answers
-          ? 'No verified invitation for this request and channel. Check the website evidence before recording.'
-          : draftOnly && !answers && facts.length && fields.basis
-            ? 'The intake question and reply did not establish a clear answer for each item. Generate a new example before recording.'
-            : 'Dialogue, sample values, roles, timing and screen interactions are illustrative. Check them against the quoted work before recording.',
+      illustrative: input.hiddenTime
+        ? 'Check the original page because website text could hide a time limit.'
+        : restricted
+          ? 'Check the website restrictions and current availability before recording.'
+          : draftOnly && facts.length && fields.basis && !invitation && answers
+            ? 'No verified invitation for this request and channel. Check the website evidence before recording.'
+            : draftOnly && !answers && facts.length && fields.basis
+              ? 'The intake question and reply did not establish a clear answer for each item. Generate a new example before recording.'
+              : 'Dialogue, sample values, roles, timing and screen interactions are illustrative. Check them against the quoted work before recording.',
     },
     story_type: type,
     story,
