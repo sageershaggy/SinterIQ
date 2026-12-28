@@ -1,3 +1,5 @@
+import { siteDomain } from '../shared/contact-check';
+import { companyDomain } from './company-domain';
 import { countriesInQuote, hasWholeWords, provesCompanyLocation } from './country-proof.mjs';
 import { cleanSearchName } from './enrich';
 import { quoteMatchesSource } from './dna-proof';
@@ -128,16 +130,23 @@ function showsLocation(country: string, text: string) {
     (premises.test(part) || provesCompanyLocation('country', country, part)));
 }
 
-/** Ignore spaces inside the name, but never start or finish inside another word. */
-export function readerNamesCompany(name: string, quote: string) {
-  const tokens = (text: string) => text.normalize('NFKD').toLowerCase()
-    .replace(/[\p{M}ـ]/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
+const tokens = (text: string) => text.normalize('NFKD').toLowerCase()
+  .replace(/[\p{M}ـ]/gu, '').match(/[\p{L}\p{N}]+/gu) ?? [];
+
+function companyWords(name: string) {
   const words = tokens(cleanSearchName(name).replace(/ذ\.?\s*م\.?\s*م\.?$/u, ''));
   while (words.length > 1 && /^(?:llc|ltd|limited|inc|fze|fzc|fzco|fz|fzllc|dmcc|pjsc|est|co|company|gmbh|ag|bv|plc|corp|corporation|wll|sarl|srl|sa|pte|pvt)$/.test(words.at(-1)!)) words.pop();
-  const wanted = words.join('');
-  // An address is not the company naming itself.
-  const prose = quote.replace(/(?<!\S)\S*@\S+|(?:https?:\/\/|www\.)\S+|(?<![\p{L}\p{N}-])(?:[\p{L}\p{N}-]+\.)+(?:xn--[\w-]+|\p{L}{2,})(?::\d+)?(?:[/?#]\S*)?/giu, ' ');
-  const page = tokens(prose);
+  return words;
+}
+
+// An address is not the company naming itself.
+const withoutAddresses = (text: string) =>
+  text.replace(/(?<!\S)\S*@\S+|(?:https?:\/\/|www\.)\S+|(?<![\p{L}\p{N}-])(?:[\p{L}\p{N}-]+\.)+(?:xn--[\w-]+|\p{L}{2,})(?::\d+)?(?:[/?#]\S*)?/giu, ' ');
+
+/** Ignore spaces inside the name, but never start or finish inside another word. */
+export function readerNamesCompany(name: string, quote: string) {
+  const wanted = companyWords(name).join('');
+  const page = tokens(withoutAddresses(quote));
   if (wanted.length < 2) return false;
   return page.some((word, start) => {
     let candidate = word;
@@ -145,4 +154,72 @@ export function readerNamesCompany(name: string, quote: string) {
       candidate += page[i];
     return candidate === wanted;
   });
+}
+
+const generic = new Set([
+  'global', 'general', 'trading', 'international', 'al', 'the', 'united', 'gulf', 'emirates',
+  'dubai', 'group', 'company', 'technology', 'services', 'solutions',
+]);
+
+// Require a business describing itself. A different second word (even lowercased)
+// or a quote cut off just before that word cannot turn a longer name into proof.
+const businessSubject =
+  /(?:^|[,;:!?|.])\s*([\p{L}\p{N}][\p{L}\p{N}\p{Pd}\s&'’]*?)\s+(?:is|are|was|has|have|makes|provides|offers|delivers|helps|serves|speciali[sz]es|manufactures|operates|builds)\b/giu;
+
+function tradeNameWords(saved: string) {
+  const name = saved
+    .replace(/\(\s*(?:branch|member\s+of\s+[^()]+)\s*\)/gi, ' ')
+    .replace(/,\s*(?:uae|dubai)\s*$/i, '');
+  // FZ-LLC can be attached directly to a trade name. Keep the wider legal
+  // ending rules local to the audit, including when they follow ".com".
+  const words = companyWords(cleanSearchName(name).replace(/(?:\.com|fz[\s-]*llc\.?)\s*$/i, ''));
+  while (words.length > 1 && /^(?:psc|establishment)$/.test(words.at(-1)!)) words.pop();
+  return words;
+}
+
+/** Only for two independent "own" verdicts. Return the alias for the normal save-time check. */
+export function readerTradeName(saved: string, website: string, quote: string, page: string) {
+  if (!quoteMatchesSource(quote, page)) return;
+  const words = tradeNameWords(saved);
+  const first = words[0];
+  const full = words.join('');
+  if (!first || full.length < 2) return;
+  const prose = withoutAddresses(quote);
+  // A cropped quote must not borrow a whole word from elsewhere on the page.
+  if (!hasWholeWords(withoutAddresses(page), prose)) return;
+  const proof = (name: string, why: string) =>
+    name.length <= 300 && readerNamesCompany(name, quote) && readerNamesCompany(name, page)
+      ? { name, why }
+      : undefined;
+
+  // When the page supplies an expansion, check its initials against the saved acronym.
+  for (const match of prose.matchAll(/\(([\p{L}.\s]+)\)/gu)) {
+    if (tokens(match[1]).join('') !== full) continue;
+    const expansion = tokens(prose.slice(0, match.index)).slice(-full.length);
+    if (expansion.map((word) => word[0]).join('') !== full) return;
+    return proof(match[1], 'The quoted business name spells out the saved acronym.');
+  }
+  const exact = proof(words.join(' '), 'The quoted name matches after removing company qualifiers.');
+  if (exact) return exact;
+
+  if (generic.has(first)) return;
+  const distinctive = /^\p{L}{4,}$/u.test(first) || (/\p{L}/u.test(first) && /\p{N}/u.test(first));
+  const host = siteDomain(website).replace(/\.$/, '');
+  const label = host.includes('.') ? companyDomain(host).split('.')[0] : '';
+  for (const match of prose.matchAll(businessSubject)) {
+    const subject = tokens(match[1]);
+    // Without an explicit "(DMS)", require the entire subject to be a proper name.
+    if (words.length === 1 && subject.length >= 3 &&
+      match[1].split(/[\s&-]+/).every((word) => /^\p{Lu}/u.test(word)) &&
+      subject.map((word) => word[0]).join('') === full)
+      return proof(match[1], 'The initials of the quoted business name match the saved acronym.');
+
+    // ConnecME can join two saved words, but DesignDubai cannot stand for Design Connexion.
+    if (!distinctive || !label.startsWith(first)) continue;
+    const compact = subject.join('');
+    let prefix = first;
+    for (let i = 1; prefix.length < compact.length && i < words.length; i++) prefix += words[i];
+    if (prefix === compact)
+      return proof(match[1], 'The quoted trade name matches the start of the saved name and website domain.');
+  }
 }

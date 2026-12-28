@@ -4,7 +4,7 @@ import { reportsCapture } from './capture-rule';
 import { sameCountry } from './country-proof.mjs';
 import { quoteMatchesSource } from './dna-proof';
 import { scrubContactDetails } from './dna-sources';
-import { readerProvesField } from './reader-proof';
+import { readerProvesField, readerTradeName } from './reader-proof';
 
 // read/brief.md, adapted from lists of files to one independent request per company.
 export const auditPrompt = `Is everything IMT says about this company true?
@@ -253,7 +253,21 @@ function sameName(saved: string, proposed: string) {
 
 type Reading = ReturnType<typeof verifyReader>;
 export function combineReaders(input: ReaderInput, a: Reading, b: Reading) {
-  const site = a.site.v === 'own' && b.site.v === 'own' && (a.proof.site || b.proof.site);
+  const bothOwn = a.site.v === 'own' && b.site.v === 'own';
+  const needTradeName = bothOwn && !a.proof.site && !b.proof.site;
+  const readings = [a, b].map((reading) => {
+    const { src, quote } = reading.site;
+    const page = needTradeName && input.pages.find((p) => p.id === src);
+    const tradeName = page
+      ? readerTradeName(input.name, page.url, quote, page.proofText ?? page.text)
+      : undefined;
+    return {
+      ...reading,
+      tradeName,
+      proof: { ...reading.proof, site: reading.proof.site || !!tradeName },
+    };
+  });
+  const site = bothOwn && readings.some((r) => r.proof.site);
   const country =
     a.country.v === 'yes' && b.country.v === 'yes' && (a.proof.country || b.proof.country);
   const changed = [a, b].some(
@@ -283,5 +297,5 @@ export function combineReaders(input: ReaderInput, a: Reading, b: Reading) {
         : !recipients.length
           ? 'No website email address was accepted by both readers.'
           : '';
-  return { site, reason, recipients, answers, readings: [a, b] };
+  return { site, reason, recipients, answers, readings };
 }

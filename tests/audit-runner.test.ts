@@ -165,6 +165,120 @@ test('strict form, every quoted source, hidden quotes, address coverage and two 
   assert.deepEqual(pair({ emails: { ok: [], bad: [[email, 'jobs']] } }).recipients, []);
 });
 
+function tradeNameAudit(name: string, host: string, quote: string, second = 'own', proof = quote) {
+  const record = {
+    ...input,
+    name,
+    answers: [],
+    pages: [
+      {
+        ...input.pages[0],
+        url: 'https://' + host + '/about',
+        text: quote + ' ' + country,
+        proofText: proof + ' ' + country,
+      },
+    ],
+  };
+  const read = (v: string, text: string) =>
+    verifyReader(record, { ...good(1), site: { v, src: 1, quote: text } });
+  // Only one reader quotes a name. The other cites a visible but uninformative sentence.
+  return combineReaders(record, read('own', quote), read(second, country));
+}
+
+test('two own verdicts accept visible trade names and keep different names on hold', () => {
+  for (const [name, host, quote] of [
+    [
+      'Atcom Technology & Communications',
+      'atcom.ae',
+      'For over two decades, ATCOM has been a leading provider...',
+    ],
+    ['DotComArabiaFZ-LLC', 'dotcomarabia.com', 'Dotcom Arabia Office 3003 Building A5 Dubai...'],
+    ['Connec Me Education', 'connecme.com', 'ConnecME is an international educational company...'],
+    ['Connec Me Education', 'connecme.com', 'Connec-Me is an educational company.'],
+    ['C3 Automation (Branch)', 'example.org', 'C3 Automation is a trusted...'],
+    [
+      'Dms (member Of The Choueiri Group)',
+      'example.org',
+      'Digital Media Services (DMS) was founded in 2010 as the official digital media arm of Choueiri Group',
+    ],
+    ['Dms', 'example.org', 'Digital Media Services was founded in 2010.'],
+    ['Boutiqaat.com', 'example.org', 'Copyright © 2026 Boutiqaat | by Boutiqaat IT'],
+    ['Boutiqaat.com LLC, Dubai', 'example.org', 'Copyright © 2026 Boutiqaat | by Boutiqaat IT'],
+    ['Blue-Water Establishment, Dubai', 'example.org', 'BlueWater makes tools.'],
+    ['Blue Water PSC, UAE', 'example.org', 'Blue-Water makes tools.'],
+    ['C3 Automation', 'shop.c3group.co.uk', 'C3 provides automation services.'],
+  ]) {
+    const result = tradeNameAudit(name, host, quote);
+    assert.equal(result.reason, '', name);
+    assert.deepEqual(
+      result.readings.map((r) => r.proof.site),
+      [true, false],
+      name,
+    );
+    assert.equal(tradeNameAudit(name, host, quote, 'related').site, false, name);
+  }
+  for (const [name, host, quote] of [
+    ['Ministry Of Finance, Uae', 'mof.gov.ae', 'وزارة المالية في دولة الإمارات'],
+    ['Design Connexion (L.L.C)', 'designdubai.com', 'DesignDubai is an independent branding...'],
+    [
+      'COMPUTER & ELECTRONICS WORLD - L L C',
+      'computerworld.ae',
+      'Computerworld helps businesses...',
+    ],
+    ['Aten Communications LLC', 'aten.com', 'Aten Computer Communication Systems Trading LLC...'],
+    ['Aten Communications LLC', 'aten.com', 'Aten computer systems is a supplier.'],
+    ['Aten Communications LLC', 'aten.com', 'Aten Designs LLC is a supplier.'],
+    ['Aten Communications LLC', 'aten.com', 'North Aten is a supplier.'],
+    ['Atcom Technology', 'atcom.other.co.uk', 'ATCOM is a leading provider.'],
+    ['Atcom Technology', 'myatcom.com', 'ATCOM is a leading provider.'],
+    ['Atcom Technology', 'atcom.ae', 'Our partners include ATCOM and others.'],
+    ['Atcom Technology', 'atcom.ae', 'Contact info@atcom.ae or visit atcom.ae.'],
+    ['Atcom Technology', 'atcom.ae', 'DATCOM is a leading provider.'],
+    [
+      'Dms (member of Example)',
+      'example.org',
+      'Different Business Services (DMS) was founded here.',
+    ],
+    ['Dms', 'example.org', 'Developing marketing solutions is our job.'],
+    ['Blue Water Dubai', 'example.org', 'Blue Water makes tools.'],
+  ])
+    assert.match(tradeNameAudit(name, host, quote).reason, /belongs/, name);
+});
+
+test('a short name needs a distinctive word and the original visible page', () => {
+  for (const word of [
+    'Global',
+    'General',
+    'Trading',
+    'International',
+    'Al',
+    'The',
+    'United',
+    'Gulf',
+    'Emirates',
+    'Dubai',
+    'Group',
+    'Company',
+    'Technology',
+    'Services',
+    'Solutions',
+    'ABC',
+    '1234',
+  ]) {
+    assert.equal(
+      tradeNameAudit(word + ' Tools', word + '.ae', word + ' is a manufacturer.').site,
+      false,
+      word,
+    );
+  }
+  const quote = 'ATCOM is a leading provider.';
+  for (const page of [
+    'Our business is growing.',
+    'DATCOM is a leading provider. ATCOM Computer sells tools.',
+  ])
+    assert.equal(tradeNameAudit('Atcom Technology', 'atcom.ae', quote, 'own', page).site, false);
+});
+
 test('only cosmetic fixes are ignored and they never substitute for site or country proof', () => {
   const record = {
     ...input,
@@ -1678,6 +1792,33 @@ test('matching verdicts use only the supporting quote for each field, with the c
   );
   undoAudit(db, 1, id, lead.check_id);
   assert.deepEqual(auditReadings(db, lead), []);
+});
+
+test('an agreed short name survives the saved check with its supporting reader and quote', async (t) => {
+  const quote = 'Workshop makes precision tools.';
+  const text = content.replace(site, quote);
+  const { db, state, runner, lead, begin } = await setup(t, {
+    fetchWebsite: async (url) => ({
+      url,
+      content: text,
+      html: '<p>' + text + '</p>',
+      links: [],
+      truncated: false,
+    }),
+  });
+  const id = await lead({ name: 'Workshop Manufacturing', country: 'France', website });
+  state.adjust = (line, op) => {
+    line.site.quote = op === 'audit_opus' ? quote : country;
+  };
+  await begin();
+  await runner.runNext();
+  const check = currentCheck(db, activeCompany(db, 1, id)!);
+  assert.equal(check.checked, true);
+  const sites = check.evidence.filter((e) => e.field === 'website');
+  assert.equal(sites.length, 1);
+  assert.equal(sites[0].model, 'agy/claude-opus-5-5');
+  assert.equal(sites[0].quote, quote);
+  assert.equal(sites[0].other_name?.name.toLowerCase(), 'workshop');
 });
 
 test('a site disagreement keeps both scrubbed readings private to Managers and assigned BDAs', async (t) => {

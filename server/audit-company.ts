@@ -564,6 +564,7 @@ export function applyAudit(db: DB, l: Company, outcome: Outcome) {
             return {
               model: models[reader],
               field: field === 'site' ? ('website' as const) : field,
+              other_name: field === 'site' ? r.tradeName : undefined,
               url: fresh[src - 1].url,
               source_id: resolve(src, quote),
               quote,
