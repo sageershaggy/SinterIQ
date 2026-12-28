@@ -1554,7 +1554,7 @@ export function EmailComposer({
       ? { reason: 'Preview and approve the current email for each recipient before queuing.' }
       : null) ||
     (aiUnapproved && seenRecipient && !fullPreviewLoaded
-      ? { reason: 'View the entire message before approving this AI draft.' }
+      ? { reason: 'View the entire message to approve this AI draft.' }
       : null) ||
     (aiUnapproved
       ? {

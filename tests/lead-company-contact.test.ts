@@ -466,6 +466,8 @@ test('fresh and upgraded lead columns default empty, survive reopen and appear i
   db.exec(
     'DROP TRIGGER confirmed_saved_change; DROP TRIGGER contact_find_added; DROP TRIGGER contact_find_requested; DROP TRIGGER contact_find_cancelled',
   );
+  // Indexes added later than these columns would block dropping them.
+  db.exec('DROP INDEX test_address_leads_contact_email; DROP INDEX test_address_leads_company_email');
   for (const key of [...companyContactFields, 'contact_status'])
     db.exec('ALTER TABLE leads DROP COLUMN ' + key);
   db.prepare("DELETE FROM meta WHERE key='list_addresses_v1'").run();
