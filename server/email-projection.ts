@@ -1,5 +1,5 @@
 import { decodeHTMLStrict } from 'entities';
-import { directCue, flowPhoneText } from './flow-numbers';
+import { directCue, flowPhoneText, nearPhoneLabel } from './flow-numbers';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -296,8 +296,8 @@ export function providerScreen(
           }
           if (privacy?.maskShortPhones && !match[0].startsWith('+')) {
             const digits = match[0].replace(/\D/g, '').length;
-            // Retain directly labelled 3–4 digit short codes as an extra safeguard.
-            if (digits < 5 && !directCue.test(before)) continue;
+            // Short codes need a nearby label or a carried label in a list.
+            if (digits < 5 && !directCue.test(before) && !nearPhoneLabel(formText, i, j)) continue;
           }
           if (acceptPhone && !acceptPhone(match[0], before)) {
             previousEnd = -1;

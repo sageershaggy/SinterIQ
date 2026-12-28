@@ -196,7 +196,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Name the detail that changes the next decision\./);
     assert.ok(
       prompt.system.includes(
-        'Name the decision in Humaira’s narration and explain which supplied detail narrows it. Let staff say what they’ll check. Keep the approved document summary for Active Auto.',
+        'Start only Humaira’s narration with “This demo”. For Active Auto’s insurance intake use “This demo collects the repair details and puts them in one summary for your team.”',
       ),
     );
     assert.doesNotMatch(prompt.system, /Save the next check for the staff member/);
@@ -457,6 +457,11 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.doesNotMatch(JSON.stringify(result.demo.rows), /Dubai/);
     }
     if (type === 6) {
+      assert.ok(result.demo.screen && 'headline' in result.demo.screen);
+      assert.equal(result.demo.screen.headline, 'Just Listed New to market.');
+      blocked({
+        screen: { ...raw.screen, headline: 'The agent who holds a listing is the one to call' },
+      });
       blocked({ narration: [raw.narration[0].replace('L24', 'L25'), raw.narration[1]] });
       const statement = 'I’d like a viewing for listing L24.';
       for (const question of [
@@ -528,6 +533,8 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       });
     }
     if (type === 8) {
+      assert.equal(result.demo.rows[2].value, 'Milestone dates collected');
+      assert.match(prompt.system, /Keep all three updates on one project/);
       assert.deepEqual(
         result.demo.rows.map((r) => r.label),
         ['To do', 'In progress', 'Done'],
@@ -911,7 +918,7 @@ test('the writer and both reviewers retain phone instructions without their numb
     'Call admissions-800 777.',
   ].join(' ');
   const keep =
-    'Call in 2024. Hours 08:30–17:00. WhatsApp 24/7. F24 L24 INV-2024. 2026-12-28 and 28/12/2026.';
+    'Founded in 2024. Hours 08:30–17:00. WhatsApp 24/7. F24 L24 INV-2024. 2026-12-28 and 28/12/2026.';
   const { review, payloads, site } = await run(
     routing + ' ' + keep + ' Directory 651.2079.',
     clearSite,
@@ -978,7 +985,86 @@ test('unlabelled numbers are screened before splitting DNA, descriptions and web
   assert.ok(!checker.quotes?.some((q) => q.quote.includes('[phone]')));
 });
 
-test('Flow protects times, dates, amounts and references before looking for phones', () => {
+test('telephone labels override numeric exceptions in every outgoing Flow payload', async (t) => {
+  const run = noticeReview(t);
+  for (const sentence of [
+    'For tours, Tel. No. 0501234567.',
+    'For tours, Tel. No. 800555.',
+    'For visits, call 0800-1234.',
+    'For visits, ring 0800-1234.',
+    'For tours, Phone No. 800555.',
+  ]) {
+    const { payloads, site, review } = await run(sentence, clearSite, 4, sentence);
+    if (!sentence.includes('Phone No.')) assert.equal(review.draftOnly, false, sentence);
+    assert.equal(payloads.length, review.draftOnly ? 1 : 2 + site.length);
+    if (!review.draftOnly) assert.ok(site.length > 0);
+    for (const payload of payloads)
+      assert.doesNotMatch(JSON.stringify(payload), /0501234567|800555|0800|1234/, sentence);
+    const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+    assert.match(writer.service.description, /\[phone\]/);
+    const draft = await run(sentence + ' Requests accepted 0800 1700.', clearSite, 4, sentence);
+    assert.ok(draft.review.draftOnly);
+    assert.equal(draft.payloads.length, 1);
+    assert.doesNotMatch(JSON.stringify(draft.payloads[0]), /0501234567|800555|0800|1234|1700/);
+  }
+});
+
+test('Flow recognises labels up to four words either side and preserves adjoining hours', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const label of [
+    'tel',
+    'Tel.',
+    'telephone',
+    'phone',
+    'ph',
+    'mob',
+    'mobile',
+    'cell',
+    'call',
+    'calls',
+    'ring',
+    'contact',
+    'hotline',
+    'WhatsApp',
+    'fax',
+    'T:',
+    'M:',
+    'P:',
+    'Tel. No.',
+    'Phone No.',
+  ]) {
+    for (const number of ['0800-1234', '2001', '28-12-2026']) {
+      for (const text of [
+        label + ' the main reception on ' + number,
+        number + ' for the main office (' + label + ')',
+      ])
+        assert.equal(maskDetails(text, screen), text.replace(number, '[phone]'));
+    }
+  }
+  for (const text of [
+    'Tel. No. ٨٠٠٥٥٥',
+    'No. 800555',
+    'Call 08&#48;0-1234',
+    'Contact TRN 800555',
+    'Licence No. 800555 (fax)',
+    'Ring £800555',
+    'Phone REF-800555',
+  ])
+    assert.match(maskDetails(text, screen), /\[phone\]/, text);
+  for (const hours of ['9-5 pm', '08:00–17:00', '0800-1700', '10-12']) {
+    const text = 'Call 800555 (' + hours + ').';
+    assert.equal(maskDetails(text, screen), text.replace('800555', '[phone]'));
+  }
+  assert.equal(maskDetails('Tel +971 0800-1234 or 0800-1235', screen), 'Tel [phone] or [phone]');
+  assert.doesNotMatch(maskDetails('800555 0800-1234 (phone)', screen), /\d/);
+  assert.equal(maskDetails('Tel 08.00-12.34', screen), 'Tel [phone]');
+  assert.equal(
+    maskDetails('Licence No. 05965. Tel. No. 800555. TRN 1234567890.', screen),
+    'Licence No. 05965. Tel. No. [phone]. TRN 1234567890.',
+  );
+});
+
+test('Flow protects times, dates, amounts and references without a phone label', () => {
   const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
   for (const kept of [
     '00:00–23:59',
@@ -1006,8 +1092,12 @@ test('Flow protects times, dates, amounts and references before looking for phon
     'Licence No. 05965',
     'Trade 05965',
     'Reg. 05965',
+    'Trade Licence No. 05965',
+    'Reg. No. 05965',
+    'CR No. 05965',
+    'TRN 100123456789012',
   ]) {
-    assert.equal(maskDetails('Call ' + kept + '.', screen), 'Call ' + kept + '.');
+    assert.equal(maskDetails(kept + '.', screen), kept + '.');
   }
   for (const number of [
     '12345',

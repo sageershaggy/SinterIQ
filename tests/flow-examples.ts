@@ -198,7 +198,7 @@ export const exampleAnswers = [
     'Check which agent handles it',
     {
       offer: 'Lettings',
-      headline: 'The agent who holds a listing is the one to call',
+      headline: 'Just Listed New to market.',
       reference: 'Listing L24',
       message: 'I’d like a viewing for listing L24. Which agent handles it?',
     },
@@ -228,7 +228,10 @@ export const exampleAnswers = [
     'waterproofing',
     'The owner asks who can check milestones on a waterproofing project.',
     ['I’m reviewing the waterproofing plan.', 'Who’s checking the milestones?'],
-    ['This demo shows how the coordinator can compare', 'milestone dates with the draft timeline.'],
+    [
+      'This demo shows how the coordinator can compare',
+      'the collected milestone dates with the draft timeline.',
+    ],
     [
       'The team lead is working on the draft timeline.',
       'I’ll check the milestone dates against it.',
@@ -237,14 +240,19 @@ export const exampleAnswers = [
     [
       row('To do', 'Milestones', 'Coordinator · This week', 'pending'),
       row('In progress', 'Draft timeline', 'Team lead · Today'),
-      row('Done', 'Enquiry filed', 'Assistant · Yesterday'),
+      row('Done', 'Milestone dates collected', 'Assistant · Yesterday'),
     ],
     'Check the milestone dates against the draft timeline',
     {
       updates: [
         { source: 'Message', task: 'Check milestones', owner: 'Coordinator', date: 'This week' },
         { source: 'Email', task: 'Draft timeline', owner: 'Team lead', date: 'Today' },
-        { source: 'Message', task: 'Enquiry filed', owner: 'Assistant', date: 'Yesterday' },
+        {
+          source: 'Message',
+          task: 'Milestone dates collected',
+          owner: 'Assistant',
+          date: 'Yesterday',
+        },
       ],
     },
   ),

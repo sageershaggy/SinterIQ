@@ -71,8 +71,11 @@ export async function artwork(job, input, timeline, chatFrames, endFrames, signa
     await page.setContent(html);
     await page.addStyleTag({ content: (await asset('page/flow-screens.css')).toString() });
     await page.addScriptTag({ content: (await asset('page/flow-screens.js')).toString() });
+    // Segoe UI Variable Display is Windows-only. Match its measured line
+    // breaks with the bundled Noto Sans on the offline Linux worker.
     await page.addStyleTag({
-      content: `@font-face{font-family:Noto;src:url(data:font/woff2;base64,${font});font-weight:100 900}`,
+      content: `@font-face{font-family:Noto;src:url(data:font/woff2;base64,${font});
+        font-weight:100 900;size-adjust:93%;ascent-override:115%;descent-override:30%;line-gap-override:0%}`,
     });
     const type = input.story_type ?? 1;
     const screenFrames = await page.evaluate((data) => window.setup(data), {

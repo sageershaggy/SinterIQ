@@ -81,6 +81,60 @@ test('Flow draws the sample and driver attribution only for the matching reply',
   assert.doesNotMatch(draw('Orient.', []), /sample|Driver says/);
 });
 
+test('Flow scrolls the whole date out when longer bubbles reach the header', () => {
+  const html = readFileSync(new URL('page/flow.html', import.meta.url), 'utf8');
+  const script = html.split('<script>')[1].split('</script>')[0];
+  const day = { always: true, h: 62, el: { style: {} } };
+  const message = { always: true, h: 900, el: { style: {} } };
+  const layout = runInNewContext(
+    script +
+      `
+      timing = {a2: 11.2};
+      VIEW_H = 1094;
+      ITEMS.push(byK.day = day, byK.m1 = message);
+      () => layoutChat(8)
+    `,
+    { window: {}, day, message },
+  );
+  for (message.h = 900; message.h < 1100; message.h++) {
+    layout();
+    const top = parseFloat(day.el.style.transform.slice('translateY('.length));
+    assert.ok(top >= 0 || top + day.h <= 0, 'clipped at ' + message.h);
+  }
+});
+
+test('Flow cuts from the site or search to an opaque form at the scheduled frame', () => {
+  const source = readFileSync(new URL('page/flow-screens.js', import.meta.url), 'utf8');
+  for (const [type, cut] of [
+    [3, 214],
+    [5, 265],
+  ]) {
+    const panels = [];
+    const build = runInNewContext(source + '\nbuildScreen', {
+      $: () => ({}),
+      add(parent, cls) {
+        const el = { style: {}, firstChild: {}, classList: { toggle() {} }, querySelector() {} };
+        parent.lastChild = el;
+        if (cls === 'scene') panels.push(el);
+        return el;
+      },
+      fit() {},
+      eOut: (v) => v,
+      seg: (f, a, b) => Math.max(0, Math.min(1, (f - a) / (b - a))),
+    });
+    const screen = { services: [], enquiry: 'Which plans do you need?' };
+    const { frames, render } = build({ type, demo: { screen }, timing: { sum: 465 } });
+    assert.ok(frames.includes(cut));
+    for (const frame of [cut - 1, cut, cut + 4, cut - 1]) {
+      render(frame);
+      const visible = panels.filter((p) => p.style.visibility !== 'hidden');
+      assert.equal(visible.length, 1);
+      assert.equal(visible[0], panels[Number(frame >= cut)]);
+      assert.equal(Number(visible[0].style.opacity ?? 1), 1);
+    }
+  }
+});
+
 test('refuses a job that is not safe before it starts any work', async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'video-test-'));
   const p = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], {

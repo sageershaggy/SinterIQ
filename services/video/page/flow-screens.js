@@ -47,7 +47,15 @@ function buildScreen({ type, company, lanes, demo: { screen: s }, timing: { sum 
     write(add(card, 'value', value), value, start, duration);
   }
   function form(start) {
-    const el = panel(start);
+    // Cut both layers on the same frame, even if one panel was scaled to fit.
+    const outgoing = panels.at(-1);
+    const el = panel();
+    const cut = Math.round(sum * start);
+    frames.add(cut);
+    tracks.push((frame) => {
+      outgoing.style.visibility = frame < cut ? 'visible' : 'hidden';
+      el.style.visibility = frame < cut ? 'hidden' : 'visible';
+    });
     name(el);
     add(el, 'heading', 'Make an enquiry');
     const parts =

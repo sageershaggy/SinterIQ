@@ -329,6 +329,9 @@ function layoutChat(t) {
   }
   const H = y - GAP + PAD_BOT;
   let scroll = Math.max(0, H - VIEW_H);
+  // A date is a single label. Once its top would disappear, clear it
+  // completely, including the shadow, before showing the next message.
+  if (byK.day && scroll > PAD_TOP) scroll = Math.max(scroll, PAD_TOP + byK.day.h + 2);
   // Land between lines when the last reply pushes the first message under the header.
   if (scroll && t >= timing.a2 - .64) {
     const first = pos[ITEMS.indexOf(byK.m1)][0] + 20;
