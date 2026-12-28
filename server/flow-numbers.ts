@@ -262,12 +262,19 @@ const shortLabel = /(?:[\p{L}\p{M}]|\[redacted\])(?: *[:|\p{Pd}()[\]] *| +)$/u;
 const followingLabel = /^(?: *[:|\p{Pd}()[\]] *| +)([\p{L}\p{M}]+|\[redacted\])/u;
 const countNoun =
   /^(?:seats|guests|visits|students|employees|agents|clients|customers|parcels|products|events|insights|countries|communities|sites|locations|branches|offices|units|items|orders|projects|steps|business|months|mins|secs|lbs|kgs|meters|metres|miles)$/i;
-const extensionPrefix = /(?<![\p{L}\d])(?:x|extn?|poste)\.? *[:#=]? *|(?<![\d*])# */iu;
+const extensionPrefix =
+  /(?<![\p{L}\d])(?:x|ext(?:n|ension)?|poste)\.?[ \t]*[:#=]?[ \t]*|(?<![\d*])# */iu;
 const extensionEnd = new RegExp('(?:' + extensionPrefix.source + ')$', 'iu');
-export const extensionRow = new RegExp('(?:' + extensionPrefix.source + ')\\[phone\\]', 'iu');
+export const extensionLabel = new RegExp('^(?:' + extensionPrefix.source + ')\\p{Nd}+$', 'iu');
 const extensionNumber = new RegExp(
-  '(?:' + extensionPrefix.source + ')(\\d{2,5})(?![\\d\\p{L}])',
+  '(?:' + extensionPrefix.source + ')(\\d+)(?![\\d\\p{L}])',
   'giu',
+);
+const role =
+  /\b(?:sales|support|services?|parts|repairs?|billing|accounts?|accounting|finance|payments?|orders?|dispatch|shipping|office|admin(?:istration)?|marketing|operations|management|manager|director|president|owner|assistant|agent|technician|specialist|coordinator|supervisor|estimates?|scheduling|hr|it|ceo|cfo|coo|cto|vp|enquiries|inquiries|desk|team|staff|dept|department|phone|tel|call)/i;
+const extensionRole = new RegExp(
+  '(?:' + department.source + '|' + role.source + ')' + /[\s:|,.(\p{Pd}]*$/u.source,
+  'iu',
 );
 const dimensions = /^\d{1,4} *[x×] *\d{1,4} *(?:mm|cm|m|km|ft|in)\b/i;
 const ordinal = /\b(?:step|series) *[:#]? *$/i;
@@ -355,6 +362,7 @@ function screenClause(text: string, nearby: boolean, hidden: (number: string) =>
     const extension = prefix && (anotherMask || cursor > 0 || /^[x#]/i.test(prefix[0])) && prefix;
     // In flattened rows an uppercase word can introduce the next entry.
     const nextLabel =
+      /^ BMW X\d\b/i.test(after) ||
       (/: *$/.test(before) && /^ [\p{L}\p{M}]+ *:/u.test(after)) ||
       (shortLabel.test(before) && /^ [\p{L}\p{M}]+ \d/u.test(after));
     const vanity = !nextLabel && vanityEnd.exec(after);
@@ -412,10 +420,21 @@ function screenClause(text: string, nearby: boolean, hidden: (number: string) =>
 export function maskPhoneNeighbours(text: string, hidden: (number: string) => void) {
   let result = '';
   let cursor = 0;
+  let underPhone = false;
   for (const clause of clauses(text)) {
     const end = clause.start + clause.text.length;
+    // A list can use local department names or just x1, x2 below a main
+    // number. Stop carrying the context at prose or a sentence boundary.
+    let row = clause.text;
+    if (underPhone || row.includes('[phone]'))
+      row = row.replace(/(?<![\p{L}\d])x *(\d)(?![\p{L}\d])/giu, (token, digit, at) => {
+        const before = row.slice(Math.max(0, at - 12), at);
+        if (/\b(?:BMW|model) $/i.test(before) || /\b\d+ $/.test(before)) return token;
+        hidden(digit);
+        return '[phone]';
+      });
     const nearby =
-      clause.text.includes('[phone]') ||
+      row.includes('[phone]') ||
       phoneCue.test(clause.text) ||
       contactClause(clause.text) ||
       (text[end] === '\n' &&
@@ -424,9 +443,10 @@ export function maskPhoneNeighbours(text: string, hidden: (number: string) => vo
       (text[clause.start - 1] === '\n' &&
         vanityFirst.test(clause.text) &&
         linkedLast.test(text.slice(Math.max(0, clause.start - 32), clause.start - 1)));
-    let screened = screenClause(clause.text, nearby, hidden);
+    let screened = screenClause(row, nearby, hidden);
     // A new short directory mask supplies context on both sides too.
-    if (!nearby && screened !== clause.text) screened = screenClause(screened, true, hidden);
+    if (!nearby && screened !== row) screened = screenClause(screened, true, hidden);
+    underPhone = text[end] === '\n' && screened.includes('[phone]');
     result +=
       text.slice(cursor, clause.start) +
       screened.replace(adjacentPhones, '[phone]').replace(/\[phone\] +\)/g, '[phone])');
@@ -667,11 +687,18 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
     if (dialString.test(match[0])) yield [match.index, match.index + match[0].length] as const;
   }
   // A staff row or an excerpt may have no phone heading at all. Mask the
-  // digits first, leaving the marker for staff screening and mask merging.
+  // digits first, leaving the marker for mask merging. A lone x2 needs
+  // either a role here or a neighbouring phone mask in the second pass.
   for (const match of text.matchAll(extensionNumber)) {
     // Preserve a standalone uppercase model code (X1234) and dimensions.
     if (/^X\d{4}$/.test(text.trim())) continue;
-    const before = text.slice(Math.max(0, match.index - 5), match.index);
+    const before = text.slice(Math.max(0, match.index - 64), match.index);
+    if (
+      match[1].length === 1 &&
+      !/^ext/i.test(match[0]) &&
+      !(/^x/i.test(match[0]) && extensionRole.test(before))
+    )
+      continue;
     const width = /\d{1,4} *$/.exec(before);
     if (width && dimensions.test(text.slice(match.index - width[0].length))) continue;
     const end = match.index + match[0].length;

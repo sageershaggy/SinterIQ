@@ -1,5 +1,5 @@
 import { Parser } from 'htmlparser2';
-import { linkHidesHours } from './flow-numbers';
+import { extensionLabel, linkHidesHours } from './flow-numbers';
 import { limiting } from './flow-restrictions';
 
 // Never shown as words, whatever the styles say.
@@ -141,7 +141,9 @@ export function telephoneLinks() {
       if (!/\p{N}/u.test(label)) return text;
       const hours = label.replace(/\D/g, '') !== digits && linkHidesHours(label);
       const mask = limiting(label) || hours ? '[hidden phone]' : '[phone]';
-      return text.slice(0, start) + ' ' + mask;
+      // Keep only the cue when the entire extension is the clickable label.
+      const cue = extensionLabel.test(label) ? 'Ext. ' : '';
+      return text.slice(0, start) + ' ' + cue + mask;
     },
   };
 }

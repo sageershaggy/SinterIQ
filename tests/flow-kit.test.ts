@@ -228,6 +228,11 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Name the detail that changes the next decision\./);
     assert.ok(
       prompt.system.includes(
+        'Use illustrative HH:MM. For a routine enquiry on a quoted closed day, choose mid-morning. Check the submission window covers the final reply too. Leave basis empty if uncertain.',
+      ),
+    );
+    assert.ok(
+      prompt.system.includes(
         'Use a quoted day of the week, including weekends, otherwise leave empty. Prefer a stated closed day for routine enquiries. For round-the-clock service, focus on the decision the details support.',
       ),
     );
@@ -282,6 +287,11 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     };
     if (type === 1) {
       assert.match(prompt.system, /Quote the specific service in basis\./);
+      assert.ok(
+        prompt.system.includes(
+          'Say “This demo assistant” and explain which decision the reply changes. When the site requests plans and photos and both are missing, ask “Could you send the plans and photos?” Show the two sample attachments. Have staff explain what they’ll compare across them.',
+        ),
+      );
       assert.ok(
         prompt.system.includes(
           'Name the quoted service and what the buyer already has. Ask one supported question that yields two useful card values from replies or attachments. A group count such as “three visitors” in the opening can supply one. If two values are unavailable, leave basis empty. Start with the specific reason for the enquiry. Ask for a time only if it changes which option staff will check. Leave basis empty if none of the supported questions fits the site’s instructions. Prefer the site’s intake list, then its form fields. Ask about timing or group size only when it changes the check.',
@@ -1134,14 +1144,14 @@ async function assertMaskedRequests(
   return { writer, checker, websites };
 }
 
-// Capture all three requests whenever possible. On a local time hold, inspect
+// Capture all three requests whenever possible. On a local hold, inspect
 // the writer request and build both unsent review payloads in memory.
 async function checkNumberRequests(
   run: ReturnType<typeof noticeReview>,
   page: string,
   excerpt: string,
   saved: string,
-  held: boolean,
+  hold: boolean | 'context',
   forbidden: RegExp,
   mask: (s: string) => string,
   maskedInstruction: string | null = mask(excerpt),
@@ -1165,8 +1175,10 @@ async function checkNumberRequests(
         },
         '',
       );
+      const held = hold === true || (hold === 'context' && !!quote);
       assert.deepEqual(calls, held ? ['writer'] : ['writer', 'script', 'site'], page);
-      assert.equal(input.hiddenTime, held, page);
+      assert.equal(input.hiddenTime, hold === true, page);
+      if (hold === 'context') assert.equal(input.missingRestriction, !!quote, page);
       assert.equal(script.review?.draftOnly, held, page);
       const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
       const checker = held
@@ -1193,6 +1205,118 @@ async function checkNumberRequests(
     }
   }
 }
+
+test('round 30 screens department extensions in lists, breaks, paragraphs and excerpts', async (t) => {
+  const run = noticeReview(t);
+  const main = '<p>Main: <a href="tel:5559999">5559999</a></p>';
+  const list = main + '<ul><li>Sales x1</li><li>Support x2</li></ul>';
+  const breaks = '<p>Main: 5559999<br>Sales x1<br>Support x2</p>';
+  const departments = '<p>Sales: x1</p><p>Tech Support: x2</p><p>Billing: x3</p>';
+  const numbers = '<p>Main: 5559999</p><p>Text: 5558888</p>';
+  for (const [html, excerpt, saved] of [
+    [list, 'Sales x1', '5559999'],
+    [list, 'Support x2', '2'],
+    [breaks, 'Sales x1 Support x2', '5559999'],
+    [numbers + departments, 'Tech Support: x2', '5559999'],
+    [departments, 'Billing: x3', '3'],
+    [main + '<ul><li>East x1</li><li>West x2</li></ul>', 'West x2', '5559999'],
+  ]) {
+    await checkNumberRequests(
+      run,
+      evidenceText(html),
+      excerpt,
+      saved,
+      true,
+      /5559999|5558888|\bx[123]\b/i,
+      (s) => s.replace(/5559999|5558888|x[123]/g, '[phone]').replace(/\s+/g, ' '),
+      excerpt === 'West x2' ? null : undefined,
+    );
+  }
+});
+
+test('round 30 screens directory names beside extensions and phone masks, even in name-only excerpts', async (t) => {
+  const run = noticeReview(t);
+  const manager = 'Jane Mercer - Lumberyard Manager - Extension 102';
+  const staff = evidenceText(
+    '<p>Main: 5559999</p><p>' + manager + '</p><p>Simon Ellis - President - Extension 103</p>',
+  );
+  const forbidden = /5559999|102|103|889|Jane|Mercer|Simon|Ellis/i;
+  for (const excerpt of [manager, 'Jane Mercer', 'Simon Ellis']) {
+    await checkNumberRequests(
+      run,
+      staff,
+      excerpt,
+      '5559999',
+      true,
+      forbidden,
+      () =>
+        'Main: [phone] [redacted] - Lumberyard Manager - [phone] [redacted] - President - [phone]',
+      null,
+    );
+  }
+  const linked = evidenceText('Jane Mercer, Sales (<a href="tel:889">Ext. 889</a>)');
+  assert.match(linked, /Ext\. \[phone\]/);
+  for (const [page, expected] of [
+    ['Jane Mercer, Sales (Extension 889)', '[redacted], Sales (Extension [phone])'],
+    ['Jane Mercer, Sales (Extn 889)', '[redacted], Sales (Extn [phone])'],
+    ['Jane Mercer, Sales (x889)', '[redacted], Sales ([phone])'],
+    [linked, '[redacted], Sales ( Ext. [phone])'],
+    ['Jane Mercer, Sales ([phone])', '[redacted], Sales ([phone])'],
+    ['Jane Mercer, Sales 5559999', '[redacted], Sales [phone]'],
+  ]) {
+    for (const excerpt of [page, 'Jane Mercer'])
+      await checkNumberRequests(
+        run,
+        page,
+        excerpt,
+        page.includes('5559999') ? '5559999' : '889',
+        excerpt === page ? false : 'context',
+        forbidden,
+        () => expected,
+        null,
+      );
+  }
+});
+
+test('round 30 keeps extension context local and preserves quantities and models', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const cue of ['Extension', 'EXTENSION:', 'eXtN', 'EXTN.', 'Ext.', 'ext']) {
+    for (const number of ['0', '9', '889', '123456']) {
+      const label = cue + ' ' + number;
+      const linked = '<a href="tel:5559999;ext=' + number + '">' + label + '</a>';
+      for (const text of [label, linked, evidenceText(linked)]) {
+        const result = maskDetails('Jane Mercer, Sales (' + text + ')', screen);
+        assert.match(result, /\[phone\]/, text);
+        assert.doesNotMatch(result, /\d|Jane|Mercer/, text);
+      }
+    }
+  }
+  for (const text of [
+    'Manager (X1)',
+    'Reception x0',
+    'Tech Support: x2',
+    'Sales x1',
+    'Billing - x3',
+    'Jane Mercer, CEO x1',
+    'Jane Mercer, Sales x2',
+    'Jane Mercer\nExt. 889',
+    '[phone]\nx1\nx2',
+    '[phone] x1 x2',
+    '5559999\nEast x1\nWest x2',
+    'Jane Mercer, Sales\n[phone]',
+    '[phone]\nJane Mercer, Sales',
+  ]) {
+    const result = maskDetails(text, screen);
+    assert.match(result, /\[phone\]/, text);
+    assert.doesNotMatch(result, /\d|Jane|Mercer/, text);
+  }
+  assert.equal(maskDetails('[phone] BMW X5', screen), '[phone] BMW X5');
+  for (const kept of ['x2', '2x', 'BMW X5', 'X3', '3 x 4 m']) {
+    assert.equal(maskDetails(kept, screen), kept);
+    assert.equal(maskDetails('[phone]. ' + kept, screen), '[phone]. ' + kept);
+    assert.equal(maskDetails('[phone]\nProducts\n' + kept, screen), '[phone] Products ' + kept);
+  }
+});
 
 test('round 23 screens Vodafone bullets and Airtel codes before the writer and both reviews', async (t) => {
   const run = noticeReview(t);

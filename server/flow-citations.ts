@@ -2,7 +2,6 @@ import tlds from 'tlds' with { type: 'json' };
 import { internalStory, type FlowScript } from '../shared/flow-kit';
 import {
   couldHideTime,
-  extensionRow,
   maskedTimeClause,
   maskPhoneNeighbours,
   trailingHour,
@@ -37,8 +36,7 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
     if (!phone) return redact(original, normalized, wholeAddress.test(normalized));
     if (trailingHour(normalized)) onHiddenLimit?.('time');
     if (limiting(original)) onHiddenLimit?.('restriction');
-    // Keep the extension cue until staff names on this row are screened.
-    return /^#\d{2,5}$/.test(normalized) ? '#[phone]' : '[phone]';
+    return '[phone]';
   }).replaceAll('[hidden phone]', () => {
     onHiddenLimit?.('restriction');
     return '[phone]';
@@ -66,16 +64,6 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
   // Keep line boundaries until the preceding context of every mask has
   // been checked. Names and addresses may span a folded line break.
   const masked = withoutLinks
-    .replace(/[^\n]+/g, (row) => {
-      if (!extensionRow.test(row)) return row;
-      // Staff directories often separate a name from its extension with a
-      // job title. Limit the extra name check to the same directory row.
-      return row.replace(
-        /(?<![\p{L}\p{M}])\p{Lu}[\p{L}\p{M}'’.-]*,? +(?:\p{Lu}[\p{L}\p{M}'’.-]* +){0,3}(?:de |da |del |van |von |al )?\p{Lu}[\p{L}\p{M}'’-]+/gu,
-        (name) =>
-          /^(?:Parts Sales|Customer Service|Front Desk)$/i.test(name) ? name : redact(name),
-      );
-    })
     .replace(
       /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask\sfor|therapist)\s(?:\p{Lu}[\p{L}'’-]+\s){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+\s\p{Lu}\p{Ll}+(?=\s(?:Head|Director)\sof)|(?<=Head\sof\s[\p{L}\s]{1,60},\s)\p{Lu}\p{Ll}+\s\p{Lu}\p{Ll}+/gu,
       (match) => redact(match),
@@ -85,15 +73,44 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
       (match) => redact(match, match, true),
     );
   if (onHiddenLimit && masked !== screened && maskedTimeClause(masked)) onHiddenLimit('time');
-  const final = maskPhoneNeighbours(masked, (number) => {
+  const numbers = maskPhoneNeighbours(masked, (number) => {
     if (onHiddenLimit && couldHideTime(number)) onHiddenLimit('time');
   });
+  // A telephone link or a previous extraction can leave only a phone mask.
+  // Check the directory row after all number forms have been resolved.
+  const final = numbers
+    .split('\n')
+    .map((row, i, rows) => {
+      // A folded card can put "Name, Role" on a separate line. A bare
+      // neighbouring mask alone could also be an unrelated year or count.
+      if (!row.includes('[phone]')) {
+        const next = rows[i + 1] ?? '';
+        const extension = /^\(? *ext(?:n|ension)?\.? *:? *\[phone\]/i.test(next);
+        const adjacent =
+          /^\(? *(?:(?:tel|phone|mobile)\.? *:? *)?\[phone\]/i.test(next) ||
+          /\[phone\]\)?$/.test(rows[i - 1] ?? '');
+        if (!extension && !(adjacent && /[,|–—-] +\p{Lu}/u.test(row))) return row;
+      }
+      return row.replace(staffName, (name) =>
+        directoryLabel.test(name) || serviceLabel.test(name) ? name : redact(name),
+      );
+    })
+    .join('\n');
   if (onHiddenLimit && final !== masked && maskedTimeClause(final)) onHiddenLimit('time');
   return final
     .replaceAll('\n', ' ')
     .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
     .replaceAll('[masked-number]', '[redacted]');
 }
+
+// Only initials can carry a period through a name. Otherwise "Monday. Call"
+// or "PM. Reception" would consume the boundary of a deadline.
+const staffName =
+  /(?<![\p{L}\p{M}])\p{Lu}(?:\.|[\p{L}\p{M}'’-]*),? +(?:\p{Lu}(?:\.|[\p{L}\p{M}'’-]*) +){0,3}(?:de |da |del |van |von |al )?\p{Lu}[\p{L}\p{M}'’-]+/gu;
+const directoryLabel =
+  /^(?:Parts Sales|Customer Service|Front Desk|Guest Services?|Duty Manager|(?:Sales|Lumberyard) Manager|Tech(?:nical)? Support|After Hours|Call Cent(?:re|er)|Maxi Taxi|(?:Contact|Phone|Call|Ring|Dial|AM|PM) Reception|Police Secours(?: Pour)?|SAMU Aide|Pompiers En)$/i;
+const serviceLabel =
+  /^(?:(?:Phone|(?:Trade )?Licence|CR) No|WhatsApp TRN|Send HELP|(?:\p{L}+ )?Customer Care Number|Complain Number|(?:Balance|Plan Validity|Offers) Check Code|Check \p{L}+ Unlimited Packs|IVR \p{L}+|\p{L}+ UK)$/iu;
 
 // Keep the exact layout already screened. A verified multi-sentence quote
 // can carry exceptions beyond its first sentence.
