@@ -880,6 +880,7 @@ function noticeReview(t: TestContext) {
     type: StoryType = 4,
     phoneQuote = '',
     prepare?: (database: typeof db, lead: ReturnType<typeof seedFlowCompany>) => void,
+    description = phoneQuote,
   ) => {
     const fixture = reviewFixture(companies.find((c) => c.service === flowServices[type])!);
     const lead = seedFlowCompany(db, {
@@ -895,7 +896,7 @@ function noticeReview(t: TestContext) {
     db.prepare(
       "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'website',?,?,'notice',?)",
     ).run(lead.project_id, lead.id, lead.website + '/notices', notice, new Date().toISOString());
-    const input = flowContext(db, lead, { name: fixture.service, description: phoneQuote }, type);
+    const input = flowContext(db, lead, { name: fixture.service, description }, type);
     const raw = exampleAnswers.find((a) => a.type === type)!.raw;
     const payloads: unknown[] = [];
     const calls: string[] = [];
@@ -1104,9 +1105,110 @@ async function assertMaskedRequests(
   assert.ok(!writer.facts.some((q) => q.includes('[phone]')));
   assert.ok(!checker.quotes?.some((q) => q.quote.includes('[phone]')));
   assert.ok(websites.length, notice);
-  for (const { passages } of websites) assert.ok(passages.some((p) => p.text === expected), notice);
+  for (const { passages } of websites)
+    assert.ok(
+      passages.some((p) => p.text === expected),
+      notice,
+    );
   return { writer, checker, websites };
 }
+
+test('round 21 screens du and Emaar instructions in facts, quotes and website passages', async (t) => {
+  const run = noticeReview(t);
+  for (const [source, digits, expected] of [
+    ['call us on 155', '155', 'call us on [phone]'],
+    ['Call Centre (155)', '155', 'Call Centre ([phone])'],
+    ['SMS ‘Renew’ to 1355', '1355', 'SMS ‘Renew’ to [phone]'],
+    ['800 Emaar', '80036227', '[phone]'],
+    ['Call 800 emaar', '80036227', 'Call [phone]'],
+    ['800-Agmc (2462)', '8002462', '[phone]'],
+  ]) {
+    const notice = evidenceText('<p>' + source + '</p>');
+    assert.equal(notice, source);
+    for (const phone of ['', digits]) {
+      const { calls, review, payloads, site } = await run(
+        notice,
+        clearSite,
+        4,
+        notice,
+        (_, lead) => {
+          lead.company_phone = phone;
+        },
+        '',
+      );
+      assert.deepEqual(calls, ['writer', 'script', 'site'], source);
+      assert.equal(review.draftOnly, false, source);
+      const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+      const checker = payloads[1] as ReturnType<typeof checkInput>;
+      assert.ok(writer.facts.length && checker.quotes?.length);
+      for (const input of [writer, checker]) {
+        assert.equal(input.service.description, '');
+        assert.ok(input.restrictions.includes(expected), source);
+      }
+      assert.ok(
+        site[0].passages.some((p) => p.text === expected),
+        source,
+      );
+      for (const value of strings(payloads))
+        assert.doesNotMatch(value, /155|1355|800|2462|emaar|agmc/i, source);
+    }
+  }
+});
+
+test('round 21 applies contact instructions across a clause and preserves other clauses', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const cue of [
+    'call us at',
+    'Call Center',
+    'dial',
+    'ring',
+    'phone',
+    'Tel.',
+    'hotline',
+    'contact',
+    'reach us',
+    'SMS',
+    'text',
+    "send 'Renew' to",
+    'WhatsApp',
+    'toll free',
+  ]) {
+    const text = '123 or (456), ' + cue + ' our team on 789 or 1355.';
+    assert.equal(maskDetails(text, screen), text.replace(/\d+/g, '[phone]'), cue);
+  }
+  for (const text of [
+    '800 customers',
+    'Over 800 students',
+    '800 seats',
+    '800 AED',
+    'Send 155 parcels',
+    'Contact us since 1900',
+    'Call us in 2099',
+    'Open 24/7',
+    'F24',
+    'Hours 0800 to 1700',
+  ])
+    assert.equal(maskDetails(text + '; call us on 155.', screen), text + '; call us on [phone].');
+  for (const text of [
+    'Call 1900',
+    'Dial (2099)',
+    'call us on 2001',
+    'Call Centre (2026)',
+    'Send HELP to 2001',
+  ])
+    assert.equal(maskDetails(text, screen), text.replace(/\d+/, '[phone]'));
+  assert.equal(maskDetails('Call us on 155 9:00 AM.', screen), 'Call us on [phone] 9:00 AM.');
+  assert.equal(maskDetails('Call Centre (155) 9:00 AM', screen), 'Call Centre ([phone]) 9:00 AM');
+  assert.equal(maskDetails('Call 800 for help.', screen), 'Call [phone] for help.');
+  assert.equal(maskDetails('800 call 155', screen), '[phone] call [phone]');
+  assert.equal(maskDetails('800 eMaAr (toll free)', screen), '[phone] (toll free)');
+  const reasons = new Set<string>();
+  assert.equal(
+    maskDetails('Call us from 0800 to 1700', screen, (reason) => reasons.add(reason)),
+    'Call us from [phone] to [phone]',
+  );
+  assert.ok(reasons.has('time'));
+});
 
 test('round 20 screens branded phones in the writer and both reviews, saved or unsaved', async (t) => {
   const run = noticeReview(t);
@@ -1773,8 +1875,10 @@ test('Flow uses the whole decoded run regardless of surrounding words', () => {
     }
     for (const kept of ['2001', '28/12/2026', '08:00–17:00', '£800555', 'TRN 800555']) {
       const text = label + ' ' + kept;
-      const code = kept === '2001' && /^(tel|phone|WhatsApp)$/.test(label);
-      assert.equal(maskDetails(text, screen), code ? label + ' [phone]' : text);
+      const expected = /^(tel|phone|WhatsApp)$/.test(label)
+        ? text.replace(/2001|800555/, '[phone]')
+        : text;
+      assert.equal(maskDetails(text, screen), expected);
     }
   }
   for (const hours of ['9-5 pm', '08:00–17:00', '10:40']) {
@@ -1798,7 +1902,6 @@ test('Flow protects times, dates, amounts and references without a phone label',
     '9-5',
     '24/7',
     'From 0800 to 1700',
-    'Call us from 0800 to 1700',
     'May 31 2022',
     '29/02/2024',
     '28/12/2026',

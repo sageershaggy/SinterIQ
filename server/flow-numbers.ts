@@ -18,23 +18,51 @@ const currencyAfter = new RegExp('^ *(?:\\p{Sc}|(?:' + currencies + ')\\b|%)', '
 const prefix = /(?:8000?|600|9200|1800)/.source;
 const join = /(?: ?\p{Pd})? ?/u.source;
 const group = /(?:\(\d+\)|\d+)/.source;
-const brandWord = String.raw`(?!(?<= )(?:AM|PM|AND|OR|FOR|ONLY|${currencies})\b)[A-Z]{2,8}`;
+const brandWord = String.raw`(?!(?<= )(?:AM|PM|HRS?|HOURS?|AND|OR|FOR|ONLY|TO|ON|AT|FROM|IN|IS|WITH|${currencies})\b)([A-Z]{2,8})`;
 const notClock = /(?!\(?\d{1,2}(?::| ?[AaPp][Mm]\b))/.source;
 const brand = new RegExp(
   String.raw`(?<![\p{L}\d])(?:tel:)?(?:\+\d{3}${join})?${prefix}${join}` +
     String.raw`(?:${group}${join})?${brandWord}(?:${join}${notClock}${group})?(?![\p{L}\d])`,
-  'gu',
+  'giu',
 );
-const wholeBrand = new RegExp('^' + brand.source + '$', 'u');
+const wholeBrand = new RegExp('^' + brand.source + '$', 'iu');
 const serviceDigits = new RegExp(`^${prefix}${join}${group}$`, 'u');
-const phoneLabel = /\b(?:(?:call|tel|phone|ring|hotline|toll[ -]?free|whatsapp)[.: -]*|t *: *)$/i;
-function labelledCode(number: string, before: string) {
-  return /^\d{3,4}$/.test(number) && phoneLabel.test(before);
+
+const contact =
+  /\b(?:call(?:[ -]cent(?:re|er))?|dial|ring|phone|tel|hotline|contact|reach us|sms|text|whatsapp|toll[ -]?free)\b|\bt *:/i;
+const phoneLabel = new RegExp(`(?:${contact.source})(?: us)?(?: on| at| to)?[.: #(-]*$`, 'i');
+const messageTarget = /\b(?:sms|text|send)\b[^;!?.\n]*\bto[ :(-]*$/i;
+
+function contactClause(value: string) {
+  if (contact.test(value)) return true;
+  const send = value.search(/\bsend\b/i);
+  return send >= 0 && /\bto\b/i.test(value.slice(send));
+}
+
+// A year elsewhere in a contact clause is still a year. A directly
+// addressed destination such as "Dial 2001" takes precedence.
+function directTarget(before: string) {
+  return phoneLabel.test(before) || messageTarget.test(before);
+}
+
+function contactNumber(number: string, before: string) {
+  return /\d{3}/.test(number) && (!/^\(?(?:19|20)\d\d\)?$/.test(number) || directTarget(before));
+}
+
+// Keep the parentheses of a standalone code in both scans. Parentheses
+// embedded in a longer phone, e.g. (800) 5555, belong to the whole run.
+function codeSpan(start: number, number: string) {
+  const inset = /^\(\d{3,}\)$/.test(number) ? 1 : 0;
+  return [start + inset, start + number.length - inset] as const;
 }
 
 const telLink = /^tel:\+?[\d(). -]+(?:;ext=\d+)?$/;
 export function directoryPhone(number: string, before: string) {
-  return wholeBrand.test(number) || labelledCode(number, before) || telLink.test(number);
+  return (
+    wholeBrand.test(number) ||
+    telLink.test(number) ||
+    (/^\d{3,4}$/.test(number) && directTarget(before))
+  );
 }
 
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -69,6 +97,23 @@ function* clauses(text: string) {
     start = index + 1;
   }
   yield { start, text: text.slice(start) };
+}
+
+// Each scan visits matches in source order. Check each original clause
+// once, including instructions after a number or beyond the local lookback.
+function clauseReader(text: string) {
+  const context = clauses(text);
+  let clause = context.next().value!;
+  let instruction = contactClause(clause.text);
+  let labelled = timeWords.test(clause.text);
+  return (at: number) => {
+    while (at > clause.start + clause.text.length) {
+      clause = context.next().value!;
+      instruction = contactClause(clause.text);
+      labelled = timeWords.test(clause.text);
+    }
+    return { clause, instruction, labelled };
+  };
 }
 
 // A compact group such as 555 can be part of a phone. Only a colon
@@ -184,7 +229,7 @@ function* savedSpans(text: string, known: ReadonlySet<string>) {
   for (const match of text.matchAll(run)) {
     const digits = digitsOnly(match[0]);
     if (known.has(digits)) {
-      yield [match.index, match.index + match[0].length] as const;
+      yield codeSpan(match.index, match[0]);
       continue;
     }
     if (digits.length === match[0].length) continue;
@@ -212,7 +257,7 @@ const followingClock = new RegExp(
 const countBeforeClock = new RegExp(String.raw`^\d{1,2}, ?(?=${clock})`);
 
 // The next clock can only follow a complete number or a distinct count.
-function phoneEnd(text: string, at: number, stop: number) {
+function phoneEnd(text: string, at: number, stop: number, instruction: boolean) {
   // Include any AM/PM just outside the run in the lookahead.
   for (const gap of text.slice(at, stop + 8).matchAll(followingClock)) {
     const end = at + gap.index;
@@ -221,9 +266,9 @@ function phoneEnd(text: string, at: number, stop: number) {
     if (
       digitsOnly(number).length >= 5 ||
       countBeforeClock.test(text.slice(at, stop)) ||
-      labelledCode(number, text.slice(Math.max(0, at - 40), at))
+      (instruction && /\d{3}/.test(number))
     )
-      return end;
+      return /^\(\d+$/.test(number) && text[end] === ')' ? end + 1 : end;
   }
   return stop;
 }
@@ -231,7 +276,19 @@ function phoneEnd(text: string, at: number, stop: number) {
 // Keep offsets and prose boundaries intact. Otherwise the short groups
 // could join an adjacent reference such as F24 or L24 in the numeric scan.
 function separateBrands(text: string, collect: (label: string, start: number) => void) {
-  return text.replace(brand, (label, start) => {
+  const read = clauseReader(text);
+  return text.replace(brand, (label, word: string, start) => {
+    const { clause, instruction } = read(start);
+    if (label.includes(' ' + word) && (contact.test(word) || timeWords.test(word))) return label;
+    // An isolated proper name can itself be a directory entry ("800 Emaar").
+    // In prose, require a phone cue or dialling digits for mixed-case names.
+    if (
+      !instruction &&
+      word !== word.toUpperCase() &&
+      label.endsWith(word) &&
+      !(/^[A-Z]/.test(word) && clause.text.trim() === label)
+    )
+      return label;
     collect(label, start);
     return 'X'.repeat(label.length);
   });
@@ -239,20 +296,15 @@ function separateBrands(text: string, collect: (label: string, start: number) =>
 
 export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
   const labels: [number, number][] = [];
+  const read = clauseReader(text);
   text = separateBrands(text, (label, start) => labels.push([start, start + label.length]));
   yield* labels;
   yield* savedSpans(text, known);
-  const context = clauses(text);
-  let clause = context.next().value!;
-  let labelled = timeWords.test(clause.text);
   for (const match of text.matchAll(run)) {
     let at = match.index;
     const stop = at + match[0].length;
     while (at < stop) {
-      while (at > clause.start + clause.text.length) {
-        clause = context.next().value!;
-        labelled = timeWords.test(clause.text);
-      }
+      const { instruction, labelled } = read(at);
       // Only classify a complete run from its start. A date, clock or
       // labelled range can be followed by another range or a count.
       token.lastIndex = at;
@@ -273,7 +325,7 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         }
         at = end;
       } else {
-        const end = phoneEnd(text, at, stop);
+        const end = phoneEnd(text, at, stop, instruction);
         const number = text.slice(at, end);
         const registered = /^\d+$/.test(number) && register.test(before);
         const money =
@@ -282,9 +334,12 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         if (/\btel:$/.test(before) && telLink.test('tel:' + number)) {
           const extension = /^;ext=\d+/.exec(text.slice(end))?.[0] ?? '';
           yield [at - 4, end + extension.length] as const;
+        } else if (instruction && contactNumber(number, before)) {
+          yield codeSpan(at, number);
         } else if (
-          labelledCode(number, before) ||
-          (!registered && !money && (digitsOnly(number).length >= 5 || serviceDigits.test(number)))
+          !registered &&
+          !money &&
+          (digitsOnly(number).length >= 5 || serviceDigits.test(number))
         )
           yield [at, end] as const;
         at = end;
