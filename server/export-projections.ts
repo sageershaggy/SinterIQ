@@ -221,6 +221,7 @@ export const omittedTables: Readonly<Record<string, string>> = {
   funnel_message_opens: 'Tracking tokens and open counters',
   email_links: 'Tracking tokens and their link addresses',
   email_link_clicks: 'Click times recorded against tracking tokens',
+  email_test_sends: 'Private test destinations and Manager delivery log',
   email_ai_origins: 'Internal AI output fingerprints',
   first_email_jobs: 'Internal queue for first email drafts',
   ai_service_attempts: 'Diagnostic AI service metadata',

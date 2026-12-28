@@ -406,6 +406,52 @@ export function outreachFooterText(
   );
 }
 
+/** Shared MIME content before tracking or recipient-specific headers are added. */
+export function formatDelivery(
+  options: { config: SmtpConfig; html: string; text: string; files?: OutgoingFile[] },
+  shortSignature: boolean,
+  workspaceLines: string[],
+  unsubscribeUrl: string,
+) {
+  const sender = assertAddress(options.config.from_email, 'Sender');
+  const replyTo = assertAddress(options.config.reply_to || sender, 'Reply-to');
+  const design = options.config.signatureDesign;
+  const footer = outreachFooterText(
+    options.config,
+    shortSignature,
+    workspaceLines,
+    sender,
+    unsubscribeUrl,
+  );
+  const footerHtml =
+    '<p style="font:12px sans-serif;color:#59644f;padding:16px">' +
+    workspaceLines.map((line) => escapeHtml(line) + '<br>').join('') +
+    escapeHtml(options.config.from_name) +
+    ' &lt;' +
+    escapeHtml(sender) +
+    '&gt; · ' +
+    (unsubscribeUrl
+      ? '<a href="' + escapeHtml(unsubscribeUrl) + '">Unsubscribe</a>'
+      : 'Reply with “unsubscribe” to stop further emails.') +
+    '</p>';
+  const rendered = options.html.replace('<!--outreach-signature-->', '');
+  const html = rendered.includes('<!--outreach-footer-->')
+    ? rendered.replace('<!--outreach-footer-->', footerHtml)
+    : rendered.includes('</body>')
+      ? rendered.replace('</body>', footerHtml + '</body>')
+      : rendered + footerHtml;
+  const attachments = (options.files ?? []).map(({ filename, content, contentType, cid }) => ({
+    filename,
+    content,
+    contentType,
+    cid,
+  }));
+  return {
+    outgoing: embedSignatureLogo(html, shortSignature ? null : design, attachments),
+    text: options.text + footer,
+    replyTo,
+  };
+}
 export function createOutreach(
   db: DB,
   deliver: Send,
@@ -665,19 +711,7 @@ export function createOutreach(
           const problem = problems.find((item) => item.severity === 'error');
           if (problem) throw new HttpError(409, problem.message);
         }
-        for (const file of options.files || []) {
-          const stored=db.prepare('SELECT generated FROM email_files WHERE project_id=? AND id=?').get(options.projectId,file.fileId) as {generated:number}|undefined;
-          if (!stored) throw new HttpError(409,'File unavailable for this project.');
-          if (!stored.generated) continue;
-          const snapshot=db.prepare(`SELECT i.facts_json FROM company_images i JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
-            WHERE i.project_id=? AND i.lead_id=? AND i.file_id=? AND i.superseded_at IS NULL
-              AND (l.brand_id IS NULL OR i.brand_id=l.brand_id) AND i.lead_revision=l.revision
-              AND i.brand_id=(SELECT brand_id FROM mailboxes WHERE project_id=i.project_id AND id=?)`).pluck().get(options.projectId,options.leadId,file.fileId,mailboxId);
-          if (!snapshot || snapshot!==imageSnapshot?.(options.projectId,options.leadId))
-            throw new HttpError(409,'That image is outdated or was made for another company.');
-          if (!db.prepare("SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1").get(recipient))
-            throw new HttpError(409,'The company image goes in the second email. Send the first email first.');
-        }
+        verifyFiles(options, mailboxId, recipient);
         if (!options.config.configured)
           throw new HttpError(
             409,
@@ -762,37 +796,12 @@ export function createOutreach(
     const unsubscribeUrl = publicOrigin ? publicOrigin + '/unsubscribe/' + token : '';
     if (unsubscribeUrl)
       db.prepare('INSERT INTO unsubscribe_tokens VALUES (?,?)').run(hash(token), recipient);
-    const sender = assertAddress(options.config.from_email, 'Sender');
-    const replyTo = assertAddress(options.config.reply_to || sender, 'Reply-to');
-    const design = options.config.signatureDesign;
-    const footer = outreachFooterText(options.config, shortSignature, workspaceLines, sender, unsubscribeUrl);
-    const footerHtml =
-      '<p style="font:12px sans-serif;color:#59644f;padding:16px">' +
-      workspaceLines.map((line) => escapeHtml(line) + '<br>').join('') +
-      escapeHtml(options.config.from_name) +
-      ' &lt;' +
-      escapeHtml(sender) +
-      '&gt; · ' +
-      (unsubscribeUrl
-        ? '<a href="' + escapeHtml(unsubscribeUrl) + '">Unsubscribe</a>'
-        : 'Reply with “unsubscribe” to stop further emails.') +
-      '</p>';
-    const rendered = options.html.replace('<!--outreach-signature-->', '');
-    const html = rendered.includes('<!--outreach-footer-->')
-      ? rendered.replace('<!--outreach-footer-->', footerHtml)
-      : rendered.includes('</body>')
-        ? rendered.replace('</body>', footerHtml + '</body>')
-        : rendered + footerHtml;
-    const attachments = (options.files ?? []).map(({ filename, content, contentType, cid }) => ({
-      filename,
-      content,
-      contentType,
-      cid,
-    }));
     let tracked: TrackedMessage | undefined;
     let copyRefused = false;
     try {
-      const outgoing = embedSignatureLogo(html, shortSignature ? null : design, attachments);
+      const { outgoing, text, replyTo } = formatDelivery(
+        options, shortSignature, workspaceLines, unsubscribeUrl,
+      );
       // Last step before the mail server: only the HTML that leaves carries counting addresses.
       if (!plainTextOnly && pendingMessageId !== undefined)
         tracked = trackMessage(db, {
@@ -807,7 +816,7 @@ export function createOutreach(
       const sent = await deliver(options.config, {
         to: recipient,
         subject,
-        text: options.text + footer,
+        text,
         messageId: internetMessageId,
         inReplyTo: options.inReplyTo,
         ...outgoing,
@@ -925,7 +934,42 @@ export function createOutreach(
       return id;
     })();
   }
-  return { send, recover };
+  function verifyFiles(
+    options: { projectId: number; leadId: number; files?: OutgoingFile[] },
+    mailboxId: number | null,
+    recipient: string,
+  ) {
+    for (const file of options.files || []) {
+      const stored = db
+        .prepare('SELECT generated FROM email_files WHERE project_id=? AND id=?')
+        .get(options.projectId, file.fileId) as { generated: number } | undefined;
+      if (!stored) throw new HttpError(409, 'File unavailable for this project.');
+      if (!stored.generated) continue;
+      const snapshot = db
+        .prepare(
+          `SELECT i.facts_json FROM company_images i JOIN leads l ON l.project_id=i.project_id AND l.id=i.lead_id
+          WHERE i.project_id=? AND i.lead_id=? AND i.file_id=? AND i.superseded_at IS NULL
+            AND (l.brand_id IS NULL OR i.brand_id=l.brand_id) AND i.lead_revision=l.revision
+            AND i.brand_id=(SELECT brand_id FROM mailboxes WHERE project_id=i.project_id AND id=?)`,
+        )
+        .pluck()
+        .get(options.projectId, options.leadId, file.fileId, mailboxId);
+      if (!snapshot || snapshot !== imageSnapshot?.(options.projectId, options.leadId))
+        throw new HttpError(409, 'That image is outdated or was made for another company.');
+      if (
+        !db
+          .prepare(
+            "SELECT 1 FROM email_messages WHERE lower(trim(to_email))=? AND status='SENT' LIMIT 1",
+          )
+          .get(recipient)
+      )
+        throw new HttpError(
+          409,
+          'The company image goes in the second email. Send the first email first.',
+        );
+    }
+  }
+  return { send, recover, verifyFiles };
 }
 
 /** Recipient-owned preference endpoint. The unguessable token is its authority, not a workspace session. */

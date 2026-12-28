@@ -1043,6 +1043,7 @@ const roleFirst = methods([
   'DELETE /leads/:leadId/whatsapp',
   'GET /mailbox',
   'GET,PUT /mailbox/email',
+  'GET /mailbox/email/tests',
   'POST /mailbox/email/test',
   'POST /mailbox/incoming/:id/link',
   'POST /mailbox/incoming/:id/read',
@@ -1101,6 +1102,7 @@ const salesDenied = methods([
   'POST,PUT /leads/:leadId/video/script',
 ]);
 const viewDenied = methods([
+  'GET /mailbox/email/tests',
   'GET /api/video-rules',
   'GET /api/video-rules/:id',
   'GET /api/bulk-imports',
@@ -1232,6 +1234,7 @@ const prerequisite = methods([
   'POST /leads/:leadId/email/draft/approve',
   'POST /leads/:leadId/email/improve',
   'POST /leads/:leadId/email/preview',
+  'POST /leads/:leadId/email/test',
   'POST /leads/:leadId/email/schedule',
   'POST /leads/:leadId/handoff',
   'POST /leads/:leadId/image',

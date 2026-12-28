@@ -20,6 +20,15 @@ export function installWorkspaceSchema(db: DB) {
     CREATE TABLE IF NOT EXISTS mailbox_cursors (
       account_key TEXT PRIMARY KEY, uid_validity TEXT NOT NULL, last_uid INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS email_test_sends (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id),
+      project_id INTEGER NOT NULL, lead_id INTEGER NOT NULL, mailbox_id INTEGER NOT NULL,
+      draft_hash TEXT NOT NULL, started_at INTEGER NOT NULL,
+      addresses_json TEXT NOT NULL, results_json TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS email_tests_user ON email_test_sends(account_id,started_at DESC);
+    CREATE INDEX IF NOT EXISTS email_tests_project ON email_test_sends(project_id,id DESC);
     CREATE TABLE IF NOT EXISTS email_drafts (
       project_id INTEGER NOT NULL REFERENCES projects(id),
       lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,

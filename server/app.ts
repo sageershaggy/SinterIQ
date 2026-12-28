@@ -1119,6 +1119,7 @@ export function createApp(options: {
   trainingLibrary.install(app);
   installEmailFiles(app, { db, getProject });
   const introVideos = installCompose(app, {
+    deliver,
     origin,
     db,
     secrets,

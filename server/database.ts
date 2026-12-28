@@ -1,5 +1,6 @@
 import { installCompanyChecks } from './company-check-schema';
 import { installSendGateSchema } from './send-gate-schema';
+import { installTestAddressIndexes } from './email-test-addresses';
 import { canonicalHostname } from '../shared/public-url';
 import { cleanKey } from '../shared/ai-providers';
 import { parseLimits, installLimits } from './limits';
@@ -376,6 +377,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     // Last, so imports and backfills above do not queue every company for ranking.
     installNbaSchema(db);
     installConfirmedAddresses(db);
+    installTestAddressIndexes(db);
     db.exec(`
       CREATE INDEX IF NOT EXISTS daily_share_candidates ON leads(project_id,score DESC,id,country)
         WHERE archived_at IS NULL AND assigned_to IS NULL AND outreach_hold IS NULL

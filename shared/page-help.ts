@@ -862,6 +862,7 @@ export const pageHelp = {
     how: [
       'Choose a section to jump to replies, calls or other tools available to your role.',
       'Choose a matching brand mailbox and follow the project’s first email checklist. By default, use plain text under 80 words with no links or images, aim for a subject of 70 characters or fewer, remove attachments from first emails, and fill in every placeholder.',
+      'In Inbox preview, compare mail apps, desktop and mobile widths, and light and dark modes. Use Send a test for a separate copy in up to four of your own inboxes. Tests do not contact the company or count toward sending goals.',
       'Track replies, sequence pauses, and logged calls in one place so every touch stays coordinated.',
     ],
     roles: {
@@ -877,6 +878,8 @@ export const pageHelp = {
     what: 'Jump to the email composer, incoming replies, video reply tools, WhatsApp links, and sent email history.',
     how: [
       'Choose a template before Draft with AI to keep its purpose and use screened DNA and current check evidence.',
+      'Use Inbox preview to compare Gmail, Outlook web and desktop, Yahoo and Apple Mail. Switch width or theme and check the warnings below the preview.',
+      'Choose Send a test to check the displayed version in up to four of your own inboxes. The project mailbox sends each copy separately. IMT remembers your entries and logs test deliveries for Managers. Tests leave the company stage and outreach totals unchanged.',
       'Check Must fix and Good to know before sending. Fields with internal notes use Fix and humanize, or Fill the fields without AI if you skip the rewrite.',
       'Review replies. A Manager or the BDA who owns the company can hand it to Sales.',
       'Review sent email history and delivery status below.',

@@ -13,12 +13,10 @@ import {
   GitBranch,
   LayoutTemplate,
   Mail,
-  Monitor,
   Paperclip,
   Phone,
   RotateCcw,
   Save,
-  Smartphone,
   Sparkles,
   TriangleAlert,
   Wand2,
@@ -71,6 +69,7 @@ import {
   uploadEmailFile,
 } from './emailFiles';
 import { useViewAs } from './ViewAs';
+import { MailPreview, type TestAddresses } from './MailPreview';
 import './EmailComposer.css';
 import { emailText, mergeFieldsIn, parseEmailHtml } from '../shared/email-html';
 import { isDnaField, mustRewrite } from '../shared/merge-fields';
@@ -207,6 +206,7 @@ interface Offer {
   } | null;
   mailbox_brand?: string;
   mailbox_error?: string;
+  test_addresses?: TestAddresses;
   campaigns: CampaignOption[];
   suggested: CampaignSuggestion;
   bounced: BounceNotice | null;
@@ -239,6 +239,7 @@ interface PersonPreview {
   preview_line: string;
 }
 interface PreviewResponse extends PersonPreview {
+  sender: { from_name: string; from_email: string } | null;
   recipient_details: string;
   other_previews?: PersonPreview[];
 }
@@ -247,7 +248,6 @@ interface Followup {
   time: string;
 }
 type Stage = 'loading' | 'pick' | 'edit' | 'sent';
-type Device = 'desktop' | 'mobile';
 interface SentResult {
   id: number;
   campaign: { funnel_name: string; funnel_status: string; followups: string[] } | null;
@@ -399,6 +399,7 @@ export function EmailComposer({
   const previews = previewResult ? [previewResult, ...(previewResult.other_previews ?? [])] : [];
   const shown = previews[previewIndex];
   const [loadedPreview, setLoadedPreview] = useState<PersonPreview>();
+  const fullPreviewLoaded = !!shown && loadedPreview === shown;
   const [approved, setApproved] = useState<Record<number, string>>({});
   const group = people.length > 1;
   const reviewed = group ? groupReviews(people, previews, approved) : shown?.reviewed && [shown.reviewed];
@@ -423,7 +424,6 @@ export function EmailComposer({
   const imageRecipient = shown?.recipient_has_sent ? (previewPerson?.email ?? doc.to) : '';
   const wordCount = shown?.word_count ?? 0;
   const guardProblems = shown?.guard_problems ?? [];
-  const [device, setDevice] = useState<Device>('desktop');
   const [uploading, setUploading] = useState(false);
   const [sending, setSending] = useState(false),
     [sent, setSent] = useState<SentResult | null>(null);
@@ -812,6 +812,7 @@ export function EmailComposer({
     if (approvingAi || readOnly || preserveDraft || previewPending) return;
     // The last preview failed to load, so there is nothing to approve yet: load it again.
     if (!seenRecipient) return setPreviewRound((round) => round + 1);
+    if (!fullPreviewLoaded) return;
     setApprovingAi(true);
     setError('');
     try {
@@ -1552,6 +1553,9 @@ export function EmailComposer({
     (group && !reviewed
       ? { reason: 'Preview and approve the current email for each recipient before queuing.' }
       : null) ||
+    (aiUnapproved && seenRecipient && !fullPreviewLoaded
+      ? { reason: 'View the entire message before approving this AI draft.' }
+      : null) ||
     (aiUnapproved
       ? {
           reason:
@@ -1762,7 +1766,8 @@ export function EmailComposer({
               type="button"
               className="button primary small"
               disabled={
-                readOnly || preserveDraft || approvingAi || previewPending || !!lead.outreach_hold
+                readOnly || preserveDraft || approvingAi || previewPending || !!lead.outreach_hold ||
+                (!!seenRecipient && !fullPreviewLoaded)
               }
               onClick={() => void approveAiDraft()}
             >
@@ -2146,27 +2151,6 @@ export function EmailComposer({
           )}
         </div>
         <div className="composer-preview">
-          <div className="compose-preview-head">
-            <span className="eyebrow">PREVIEW</span>
-            <div className="device-toggle">
-              <button
-                type="button"
-                className={device === 'desktop' ? 'is-on' : ''}
-                aria-label="Desktop preview"
-                onClick={() => setDevice('desktop')}
-              >
-                <Monitor size={15} />
-              </button>
-              <button
-                type="button"
-                className={device === 'mobile' ? 'is-on' : ''}
-                aria-label="Mobile preview"
-                onClick={() => setDevice('mobile')}
-              >
-                <Smartphone size={15} />
-              </button>
-            </div>
-          </div>
           {group && (
             <div className="form-actions">
               <button
@@ -2240,36 +2224,32 @@ export function EmailComposer({
               )}
             </Alert>
           )}
-          {shown?.subject && (
-            <p className="ai-subject">
-              <small>Subject</small>
-              {shown.subject}
-            </p>
-          )}
-          {shown?.preview_line && (
-            <p className="ai-subject">
-              <small>Inbox preview</small>
-              {shown.preview_line}
-            </p>
-          )}
-          <div className={'preview-frame ' + device}>
-            {/* Sandboxed with no allow-scripts: the preview renders, it never executes. */}
-            <iframe
-              key={group ? shown?.reviewed : undefined}
-              title="Email preview"
-              sandbox=""
-              srcDoc={preview}
-              onLoad={() => setLoadedPreview(shown)}
-            />
-          </div>
+          <MailPreview
+            key={base}
+            base={base}
+            shown={shown}
+            mailbox={previewResult ? previewResult.sender : offer.mailbox}
+            addresses={offer.test_addresses}
+            disabled={readOnly || sending || scheduling || previewPending || !!previewError}
+            message={{
+              ...doc,
+              to: previewPerson?.email ?? doc.to,
+              contact_id: previewPerson?.id,
+              reviewed: shown?.reviewed,
+              attachment_ids: draftDocument.attachment_ids,
+              template_id: draftDocument.template_id,
+              template_revision: draftDocument.template_revision,
+            }}
+            onFullLoad={() => setLoadedPreview(shown)}
+          />
           {group && !readOnly && (
             <button
               type="button"
               className="button secondary"
-              disabled={!!sharedLock || loadedPreview !== shown || approvedShown}
+              disabled={!!sharedLock || !fullPreviewLoaded || approvedShown}
               onClick={() => {
                 const hash = shown?.reviewed;
-                if (hash && loadedPreview === shown)
+                if (hash && fullPreviewLoaded)
                   setApproved((prior) => ({ ...prior, [previewPerson.id]: hash }));
               }}
             >

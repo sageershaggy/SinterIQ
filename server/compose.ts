@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { addressReason, approvalReason, installSendGate, isCopiedSubject, sendGate, deliveryApproval } from './send-gate';
 import { answersForEmail, companyTone } from './dna';
 import { quoteFinder, type FindQuote } from './dna-proof';
@@ -11,7 +12,9 @@ import { providerPrivacy, providerKit, providerScreen, screenDraftInput } from '
 import { clearMatchingDraft, draftAtSend, endGeneration, recipientDetails, recordGeneration, needsPreview } from './draft-review';
 import { identityVersion } from './company-check';
 import { approvedTemplate } from './template-access';
-import type { Express } from 'express';
+import type { Express, RequestHandler } from 'express';
+import { adminOnly, recheckWrite } from './auth';
+import { checkTestInbox, lastTestAddresses, sendTestCopies, testAddresses, testLog } from './email-test';
 import { installVideo, videoDelivery, type VideoAudit } from './video';
 import { installIntroVideos } from './intro-videos';
 import { installFlowKits } from './flow-kits';
@@ -122,6 +125,24 @@ const sendSchema = z
     clear_draft: z.boolean().default(false),
   })
   .strict();
+// A test accepts only the displayed message. No campaign, video or draft mutations.
+const testSchema = sendSchema
+  .pick({
+    reviewed: true,
+    reply_to_message_id: true,
+    contact_id: true,
+    subject: true,
+    preview_text: true,
+    html: true,
+    attachment_ids: true,
+    template_id: true,
+    template_revision: true,
+  })
+  .extend({
+    to: text(320).default(''),
+    html: z.string().max(maxEmailHtml),
+    addresses: testAddresses,
+  });
 const improveSchema = z
   .object({
     subject: text(200).default(''),
@@ -406,6 +427,7 @@ export function installCompose(
     getProject: (db: DB, id: number, user?: User) => Project;
     getLead: (db: DB, project: Project, id: number) => Lead;
     outreach: ReturnType<typeof createOutreach>;
+    deliver: import('./email').Send;
     videoAudit: VideoAudit;
     brandRequest?: BrandRequest;
     mailDomain: MailDomainCheck;
@@ -437,6 +459,12 @@ export function installCompose(
   };
   installSendGate(app, db, scope, options.videoAudit);
   const lead = (path: string) => '/api/projects/:projectId/leads/:leadId/email' + path;
+
+  app.get('/api/projects/:projectId/mailbox/email/tests', adminOnly, (req, res) => {
+    if (req.viewAs) throw new HttpError(403, 'Leave View as to read the test log.');
+    const project = getProject(db, positiveId(req.params.projectId), req.user);
+    res.set('Cache-Control', 'no-store').json(testLog(db, project.id));
+  });
 
   /** Starter templates for the editor, grouped the way the picker shows them. */
   app.get('/api/email/templates', (_req, res) =>
@@ -523,7 +551,8 @@ export function installCompose(
       : { contact_name: '', contact_role: '', contact_email: '' };
     const values = mergeContext(db, lead, offerMailbox?.from_name || req.user.name, chosen);
     const mainKey = lead.contact_email?.trim().toLowerCase();
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
+      test_addresses: req.viewAs ? {} : lastTestAddresses(db, req.user.id),
       ...draftFor(lead, qual.why_qualified, qual.call_script, {
         bestService: qual.best_service,
         siteHealthIssue: qual.site_health_issue,
@@ -585,7 +614,7 @@ export function installCompose(
     res.json(savedDraft(db, project.id, lead.id, req.user.id));
   });
 
-  app.post(lead(''), mailLimit, async (req, res) => {
+  const sendMessage = (testing: boolean): RequestHandler => async (req, res) => {
     if (
       req.user.role === 'sales' &&
       (!req.body?.video_id ||
@@ -598,7 +627,10 @@ export function installCompose(
     assertStageOpen(db, project.id, lead.id);
     if ((lead as Lead & { archived_at?: string | null }).archived_at)
       throw new HttpError(409, 'This lead is archived. Restore it before emailing it.');
-    const input = sendSchema.parse(req.body);
+    const test = testing ? testSchema.parse(req.body) : undefined;
+    const input: z.output<typeof sendSchema> = test
+      ? { ...test, body: '', clear_draft: false }
+      : sendSchema.parse(req.body);
     const tpl = approvedTemplate(db, project.id, req.user, input);
     const resolvedTemplateId = tpl?.id ?? null;
     const resolvedTemplateRevision = tpl?.revision ?? null;
@@ -617,7 +649,7 @@ export function installCompose(
         )
       : undefined;
     // One header-safe recipient per request. Bulk sending is a separate, throttled path.
-    const to = assertAddress(input.to, 'The recipient address');
+    const to = test && !input.to ? '' : assertAddress(input.to, 'The recipient address');
     let inReplyTo: string | undefined;
     let pinnedMailboxId: number | undefined;
     let mailKind: 'outreach' | 'reply' = 'outreach';
@@ -631,6 +663,7 @@ export function installCompose(
     }
     const brandId = leadEffectiveBrandId(db, lead);
     const sendNowMs = clock();
+    if (test) checkTestInbox(db, project.id);
     const picked = pickMailbox(db, secrets, {
       projectId: project.id,
       brandId,
@@ -644,7 +677,7 @@ export function installCompose(
     const config = picked.config;
     const sender = config.from_name || req.user.name;
     const recipient = emailRecipient(db, lead, to, input.contact_id);
-    if ((!video?.exact || input.preview_text) && !input.reviewed && needsPreview(db, project.id, lead.id, req.user.id, input))
+    if (!test && (!video?.exact || input.preview_text) && !input.reviewed && needsPreview(db, project.id, lead.id, req.user.id, input))
       throw new HttpError(409, approvalReason);
     const context = mergeContext(db, lead, sender, recipient);
     // The subject carries merge fields too. A template subject is the most visible place
@@ -840,6 +873,62 @@ export function installCompose(
     );
     if (input.reviewed && input.reviewed !== approval)
       throw new HttpError(409, 'The preview changed. Review this message again.');
+    if (test) {
+      const beforeSend = () => {
+        const user = recheckWrite(db, req);
+        const current = scope(project.id, lead.id, user);
+        assertStageOpen(db, project.id, lead.id);
+        if (
+          current.project.archived_at ||
+          current.lead.archived_at ||
+          current.lead.revision !== lead.revision
+        )
+          throw new HttpError(409, 'The company changed. Refresh before testing again.');
+        checkTestInbox(db, project.id);
+        // Pin the original selection across rotation. An unpinned send must
+        // still match the company's brand and the caller's mailbox access.
+        if (pinnedMailboxId === undefined && !db.prepare(
+          `SELECT 1 FROM mailboxes WHERE project_id=? AND id=? AND brand_id=?
+           AND (owner_id IS NULL OR owner_id=? OR ?='admin')`,
+        ).get(project.id, picked.mailbox_id, leadEffectiveBrandId(db, current.lead), user.id, user.role))
+          throw new HttpError(409, 'The mailbox changed. Refresh before testing again.');
+        const mailbox = pickMailbox(db, secrets, {
+          projectId: project.id,
+          brandId: leadEffectiveBrandId(db, current.lead),
+          accountId: user.id,
+          accountRole: user.role,
+          kind: mailKind,
+          pinnedMailboxId: picked.mailbox_id,
+          nowMs: clock(),
+        });
+        if (!isDeepStrictEqual(config, mailbox.config))
+          throw new HttpError(409, 'The mailbox changed. Refresh before testing again.');
+        if (input.contact_id) pickedContact(db, project.id, lead.id, input.contact_id, to);
+        outreach.verifyFiles(
+          { projectId: project.id, leadId: lead.id, files },
+          picked.mailbox_id,
+          to.toLowerCase(),
+        );
+        return current.lead;
+      };
+      const result = await sendTestCopies(db, options.deliver, {
+        accountId: req.user.id,
+        project,
+        lead,
+        config,
+        files,
+        subject,
+        text: built.text,
+        html: built.html,
+        addresses: test.addresses,
+        draftHash: approval,
+        draftTo: to,
+        nowMs: sendNowMs,
+        beforeSend,
+      });
+      res.set('Cache-Control', 'no-store').json(result);
+      return;
+    }
     const draft = draftAtSend(db, project.id, lead.id, req.user.id, {
       ...input,
       html: input.html && sanitizeEmailHtml(input.html, { projectId: project.id }),
@@ -917,7 +1006,9 @@ export function installCompose(
           (error instanceof HttpError ? error.message : 'the sequence changed.');
       }
     res.status(201).json({ id, campaign, campaign_error });
-  });
+  };
+  app.post(lead(''), mailLimit, sendMessage(false));
+  app.post(lead('/test'), sendMessage(true));
 
   /** Renders the body for the desktop/mobile preview, and returns the pre-send checks. */
   app.post(lead('/preview'), async (req, res) => {
@@ -1236,6 +1327,9 @@ export function installCompose(
     });
     res.json({
       ...withFooter(first),
+      sender: config.configured
+        ? { from_name: config.from_name, from_email: config.from_email }
+        : null,
       ...(others.length ? { other_previews: others.map(withFooter) } : {}),
       recipient_details: recipientDetails(selected),
     });

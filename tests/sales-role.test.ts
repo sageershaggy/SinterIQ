@@ -726,6 +726,8 @@ test('10. Sales gets the same 403 on every denied project route across assigned,
   const denyList: Array<[Method, (leadId: number, funnelId: number) => string, object?]> = [
     // Sending and drafting
     ['post', (l) => `/leads/${l}/email`, { to: 'elena@pumpworks.example', subject: 'Hi', body: 'Hello world testing body.' }],
+    ['get', () => '/mailbox/email/tests'],
+    ['post', (l) => `/leads/${l}/email/test`, {}],
     ['post', (l) => `/leads/${l}/email/preview`, { to: 'elena@pumpworks.example', subject: 'Hi', body: 'Hello' }],
     ['post', (l) => `/leads/${l}/email/improve`, { subject: 'Hi', body: 'Hello' }],
     ['post', (l) => `/leads/${l}/email/draft-ai`, {}],

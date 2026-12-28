@@ -313,6 +313,8 @@ export const actionHelp = {
   'company.contact_erase': 'Erase this contact’s personal details and stop any queued sequences for them.',
   'company.email_contacts': 'Select up to three saved contacts. Each gets a separate message with their own details, at least two working hours apart. An address from an imported list is marked unconfirmed.',
   'company.email_next_address': 'Put this address in To instead of the one that bounced. Nothing is sent until you press Send.',
+  'company.email_preview': 'Compare the selected person’s email in five mail apps, on desktop or mobile, in light or dark mode. Switching views is local.',
+  'company.email_test': 'Send a separate [TEST] copy from this project mailbox to up to four test inboxes. The company, draft and outreach totals stay unchanged.',
   'company.email_send': 'Send this email now through a matching brand mailbox after safety checks.',
   'company.email_send_later': 'Schedule for a weekday from 8 am to 6 pm in the recipient’s estimated local time.',
   'company.email_save_draft': 'Save this message as a draft without sending yet.',
