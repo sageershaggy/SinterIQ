@@ -81,6 +81,7 @@ import {
 import { CompanyTabBar } from './CompanyTabsView';
 import { CompanyContactInputs, shownDetails } from './CompanyContact';
 import { CompanyProfile } from './CompanyProfile';
+import { CompanyCheckNotice } from './CompanyCheck';
 import { CompanyOutreach } from './CompanyOutreach';
 import { CompanyQualification } from './CompanyQualification';
 import { CompanyActivity } from './CompanyActivity';
@@ -1024,7 +1025,7 @@ export default function Leads({
                   title={
                     readOnly
                       ? readOnlyTip
-                      : 'Qualify selected assigned companies that passed the check at or above the qualifying score.'
+                      : 'Qualify selected assigned companies with a current recommendation and a high enough fit score. Check each company before sending.'
                   }
                   onClick={() => void qualifyMany()}
                 >
@@ -2076,6 +2077,10 @@ function LeadDetail({
     return () => clearTimeout(timer);
   }, [scrollTarget, activeTab]);
 
+  function jumpToCheck() {
+    setTab('profile');
+    setScrollTarget('check');
+  }
   function openEmailComposer() {
     setComposeReady(true);
     setTab('outreach', 'email');
@@ -2333,10 +2338,7 @@ function LeadDetail({
             setLead(current => current && {...current, brand_id: updated.brand_id});
             crmChanged();
           }} />}
-        onCheck={() => {
-          setTab('profile');
-          setScrollTarget('check');
-        }}
+        onCheck={jumpToCheck}
         onOpenMail={() => setTab('outreach', 'email')}
         lane={
           <>
@@ -2449,6 +2451,7 @@ function LeadDetail({
         ) : (
           <>
             <ArchivedNotice lead={lead} />
+            <CompanyCheckNotice lead={lead} onOpen={jumpToCheck} />
             {lead.stale && lead.latest_run_id && lead.qualified_revision === null && (
               <div className="inline-notice" role="status">
                 <CircleAlert size={18} />
@@ -2476,7 +2479,7 @@ function LeadDetail({
                   {' '}Scheduled mail is paused.{lead.stale && ' Run a new check to resolve this hold.'}</span>
                 {!crmLocked && !lead.stale && !isSales && (user.role === 'admin' || lead.assigned_to === user.id) && (
                   <>
-                    <TipButton tip="Record your review and allow pending emails to resume." className="text-button"
+                    <TipButton tip="Clear the hold and keep this company qualified. Sending still requires a current company check." className="text-button"
                       onClick={() => void resolveHold('keep')}>Keep qualified</TipButton>
                     <TipButton tip="Accept this check and lock outreach for the company." className="text-button"
                       onClick={() => void resolveHold('move')}>
@@ -2576,10 +2579,7 @@ function LeadDetail({
                       brandPanelRef={brandPanelRef}
                       onTraining={onTraining}
                       onTab={setTab}
-                      onJumpCheck={() => {
-                        setTab('profile');
-                        setScrollTarget('check');
-                      }}
+                      onJumpCheck={jumpToCheck}
                       onLeadPatch={(patch) =>
                         setLead((current) => (current ? { ...current, ...patch } : current))
                       }
@@ -2619,10 +2619,7 @@ function LeadDetail({
                     focusCallId={focusCallId}
                     canGive={canGive}
                     onTab={setTab}
-                    onJumpCheck={() => {
-                      setTab('profile');
-                      setScrollTarget('check');
-                    }}
+                    onJumpCheck={jumpToCheck}
                     onJumpBrand={() => {
                       setTab('profile');
                       setScrollTarget('brand');

@@ -161,11 +161,6 @@ export function currentCheck(db: DB, lead: Company) {
   };
 }
 
-export function requireCompanyCheck(db: DB, project_id: number, id: number) {
-  const state = currentCheck(db, { project_id, id });
-  if (!state.checked) throw new HttpError(409, 'Company check required. ' + state.reason);
-}
-
 /** A check may still stand after one of several addresses has expired. */
 export function checkedRecipients(db: DB, lead: Company) {
   verifyWebsiteSightings(db, lead.project_id, lead.id);

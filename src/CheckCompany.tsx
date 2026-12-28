@@ -239,8 +239,8 @@ export function ContactLockedCard({ lead, onOpenCheck }: { lead: Lead; onOpenChe
     stage === 'NOT_A_FIT'
       ? 'This company was marked not a fit.'
       : checked
-        ? 'The check is finished. Mark the company as qualified to open email and phone.'
-        : 'Run the check and qualify the company to open email and phone.';
+        ? 'Review the result and mark the company Qualified to open email and phone. Check the company before sending.'
+        : 'Run AI qualification and review the result. Mark the company Qualified to open email and phone.';
 
   return (
     <section className="contact-locked-card" role="status" aria-label="Contact is locked">

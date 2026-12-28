@@ -22,8 +22,19 @@ const { default: Today } = await import('../src/Today');
 const { default: Leads } = await import('../src/Leads');
 const { default: SalesLeads } = await import('../src/SalesLeads');
 const { default: Pipeline } = await import('../src/Pipeline');
-const { CompanyCheck } = await import('../src/CompanyCheck');
+const { CompanyCheck, CompanyCheckNotice } = await import('../src/CompanyCheck');
 hooks.deregister();
+
+test('the sending reminder appears only for Qualified companies without a current company check', () => {
+  const render = (stage: 'NEW' | 'QUALIFIED', checked: boolean) =>
+    renderToStaticMarkup(h(CompanyCheckNotice, {
+      lead: { stage, company_check: { checked } } as import('../shared/types').Lead,
+      onOpen: () => {},
+    }));
+  assert.match(render('QUALIFIED', false), /Check the company before sending/);
+  assert.equal(render('QUALIFIED', true), '');
+  assert.equal(render('NEW', false), '');
+});
 
 test('company check shows a collapsed date or reason and limits evidence and actions by contact access', () => {
   const render = (writable: boolean, locked: boolean, checked: boolean) =>

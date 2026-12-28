@@ -1614,13 +1614,14 @@ test('20. AI qualification keeps the company closed for contact until a person m
     assert.equal(beforeDecision.has_contact_email, true);
     assert.equal(beforeDecision.has_contact_phone, true);
 
-    checkedCompany(f.db,f.project.id,lead.id);
+    assert.equal(beforeDecision.company_check?.checked, false);
     // Person marks it qualified via the by-hand decision route.
     const decided = await f.bda('post', `/projects/${f.project.id}/leads/decision`, {
       ids: [lead.id],
       decision: 'QUALIFIED',
     });
     assert.equal(decided.status, 200, decided.text);
+    assert.deepEqual(decided.body, { moved: 1, skipped: 0 });
 
     const afterDecision = (
       await f.bda('get', `/projects/${f.project.id}/leads/${lead.id}`)
@@ -1812,7 +1813,7 @@ test('21. router walk: company records and Calls show Managers and BDAs the perm
   }
 });
 
-test('22. check-decision QUALIFIED opens assertStageOpen for sending; NOT_A_FIT answers 409 "This company was marked not a fit."', async () => {
+test('22. qualification allows a decision without a company check but sending still requires one', async () => {
   const f = await createFixture();
   try {
     const passLead = await f.seedLead('ASSIGNED', {
@@ -1831,7 +1832,6 @@ test('22. check-decision QUALIFIED opens assertStageOpen for sending; NOT_A_FIT 
       (await f.bda('post', `/projects/${f.project.id}/leads/${passLead.id}/qualify`, {})).status,
       200,
     );
-    checkedCompany(f.db,f.project.id,passLead.id);
     const qualified = await f.bda(
       'post',
       `/projects/${f.project.id}/leads/${passLead.id}/check-decision`,
@@ -1839,13 +1839,23 @@ test('22. check-decision QUALIFIED opens assertStageOpen for sending; NOT_A_FIT 
     );
     assert.equal(qualified.status, 200, qualified.text);
 
-    confirmAddress(f.db, f.project.id, passLead.id);
-    // Sending now passes assertStageOpen (201).
-    const sent = await f.bda('post', `/projects/${f.project.id}/leads/${passLead.id}/email`, {
+    const base = `/projects/${f.project.id}/leads/${passLead.id}`;
+    await f.bda('post', base + '/send-gate', {
+      action: 'address',
+      email: passLead.contact_email,
+      note: 'Confirmed by phone.',
+    }).expect(200);
+    const message = {
       to: passLead.contact_email,
       subject: 'Hello after check-decision',
       body: 'Hello Elena, we checked your company and would like to discuss pump solutions.',
-    });
+    };
+    const refused = await f.bda('post', base + '/email', message).expect(409);
+    assert.match(refused.body.error, /Company check required/);
+    assert.equal(f.messages.length, 0);
+
+    checkedCompany(f.db, f.project.id, passLead.id, [passLead.contact_email]);
+    const sent = await f.bda('post', base + '/email', message);
     assert.equal(sent.status, 201, sent.text);
     assert.equal(f.messages.length, 1);
 

@@ -1,4 +1,3 @@
-import { companyCheckedSql } from './company-check';
 import { checkProgress } from './check-progress';
 import { fitVerdict, qualifiedFloor } from '../shared/types';
 import { dispatchContext, withDispatch } from './ai-dispatch';
@@ -97,7 +96,7 @@ function isRunStale(
  * Step 3 check-and-qualify routes:
  * - Workspace qualifying score threshold (GET any signed-in account, PUT Manager only).
  * - Single-company check decision (QUALIFIED / NOT_A_FIT) for the owning BDA or a Manager.
- * - Bulk qualify-many (ASSIGNED, current check, score >= threshold, own leads for BDA).
+ * - Bulk qualify-many (ASSIGNED, current qualification run, score >= threshold, own leads for BDA).
  * - Manager weekly Not a fit list and Reopen.
  *
  * Sales is blocked on every project-scoped route by `salesGuard` (server/roles.ts) before these
@@ -194,14 +193,13 @@ export function installCheckDecision(
       if (!freshProject) throw new HttpError(404, 'Project not found.');
       const rows = db
         .prepare(
-          `SELECT id,name,score,assigned_to,latest_run_id,training_version,qualified_revision,revision,${companyCheckedSql} checked FROM leads l WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (` +
+          'SELECT id,name,score,assigned_to,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (' +
             ids.map(() => '?').join(',') +
             ')',
         )
         .all(project.id, ...ids) as Array<{
         id: number;
         name: string;
-        checked: number;
         score: number | null;
         assigned_to: number | null;
         latest_run_id: number | null;
@@ -213,7 +211,6 @@ export function installCheckDecision(
 
       const threshold = Math.max(qualifiedFloor, getQualifyThreshold(db));
       const eligible = rows.filter((row) => {
-        if (!row.checked) return false;
         if (req.user.role !== 'admin' && row.assigned_to !== req.user.id) return false;
         if (currentStage(db, project.id, row.id) !== 'ASSIGNED') return false;
         if (row.latest_run_id === null || isRunStale(freshProject, row)) return false;
@@ -225,7 +222,7 @@ export function installCheckDecision(
       if (!eligible.length) {
         throw new HttpError(
           409,
-          'None of these is checked with a score of ' + threshold + ' or more.',
+          'No eligible company has a current qualifying score of ' + threshold + ' or more.',
         );
       }
 

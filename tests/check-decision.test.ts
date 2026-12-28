@@ -1,4 +1,3 @@
-import { checkedCompany } from './company-check-fixture';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -222,7 +221,6 @@ async function createFixture(options?: {
     });
     assert.equal(created.status, 201, created.text);
     const lead = created.body as Lead;
-    checkedCompany(instance.db,project.id,lead.id);
     if (opts?.assignTo !== undefined && opts.assignTo !== null) {
       const assigned = await admin('put', `/projects/${project.id}/leads/${lead.id}/assignment`, {
         account_id: opts.assignTo,
@@ -991,7 +989,7 @@ test('9e. review NOT_A_TARGET with 300-char notes stores first 200 chars; by-han
 // 10. qualify-many
 // ---------------------------------------------------------------------------
 
-test('10. qualify-many: qualifies eligible checked >= threshold owned leads, returns { qualified, skipped }, 409 when none eligible', async () => {
+test('10. qualify-many accepts current qualifying results without company checks and skips ineligible companies', async () => {
   const f = await createFixture();
   try {
     f.planByName.set('Bulk High Co', { met: 4 }); // 80 >= 60
@@ -1031,7 +1029,7 @@ test('10. qualify-many: qualifies eligible checked >= threshold owned leads, ret
       ids: [low.id, unchecked.id],
     });
     assert.equal(none.status, 409, none.text);
-    assert.equal(none.body.error, 'None of these is checked with a score of 70 or more.');
+    assert.equal(none.body.error, 'No eligible company has a current qualifying score of 70 or more.');
 
     // BDA selecting another BDA's eligible lead skips it (so all ineligible -> 409; or mixed -> skips otherHigh).
     const otherOnly = await f.bda.call('post', `/projects/${f.project.id}/leads/qualify-many`, {

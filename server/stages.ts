@@ -1,5 +1,4 @@
 import { stageSql } from './stage-sql';
-import { requireCompanyCheck } from './company-check';
 import { audit, now, type DB } from './database';
 import { queueFirstEmail } from './first-email-queue';
 import { HttpError } from './validation';
@@ -66,7 +65,7 @@ export function advanceStage(
 }
 
 /**
- * Shared eligibility predicate (also used by task 1.6): a current check exists (`latest_run_id`
+ * Shared eligibility predicate (also used by task 1.6): a current qualification run exists (`latest_run_id`
  * set, not stale) and the company's stage is `NEW` or `ASSIGNED`. Does not check the AI's own
  * verdict, so a person may overrule the AI ("Qualify anyway").
  */
@@ -86,7 +85,7 @@ export function qualifiesForStage(lead: {
  * Moves a company to `QUALIFIED` on a person's decision (review route, by-hand decision route,
  * or task 1.6's check-decision route — never from an AI run or qualification job).
  * Must be called inside the caller's transaction. Refuses from a settled stage or without a
- * current check; no-ops if already ranked at or above `QUALIFIED`. Never touches `leads`.
+ * current qualification run; no-ops if already ranked at or above `QUALIFIED`. Never touches `leads`.
  */
 export function markQualified(
   db: DB,
@@ -127,7 +126,6 @@ export function markQualified(
   }
   const curRank = stageRank[current];
   if (curRank !== undefined && curRank >= (stageRank.QUALIFIED as number)) {
-    requireCompanyCheck(db, options.projectId, options.leadId);
     return false;
   }
 
@@ -141,7 +139,6 @@ export function markQualified(
   if (!qualifiesForStage({ latest_run_id: lead.latest_run_id, stale, stage: current })) {
     throw new HttpError(409, 'Run the check first.');
   }
-  requireCompanyCheck(db, options.projectId, options.leadId);
 
   db.prepare(
     `INSERT INTO lead_status_events
@@ -290,7 +287,7 @@ export function moveStage(
         throw new HttpError(409, 'Check and qualify this company first.');
       }
     }
-    // Rule 4: moving to QUALIFIED from a locked stage requires qualifiesForStage (current check
+    // Rule 4: moving to QUALIFIED from a locked stage requires qualifiesForStage (current qualification run
     // and stage NEW or ASSIGNED, not NOT_A_FIT) as well as leads.status === 'QUALIFIED'.
     if (to === 'QUALIFIED') {
       if (lockedStages.includes(current)) {
@@ -314,7 +311,6 @@ export function moveStage(
         throw new HttpError(409, 'Run the check first.');
       }
     }
-    if (to === 'QUALIFIED') requireCompanyCheck(db, projectId, leadId);
     // Rule 5: moving to ASSIGNED requires an owner.
     if (to === 'ASSIGNED' && lead.assigned_to === null) {
       throw new HttpError(409, 'Choose a person first.');

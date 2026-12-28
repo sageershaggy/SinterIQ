@@ -635,7 +635,7 @@ export const pageHelp = {
     how: [
       'Open each company to read the submitted message and source.',
       'Take an unassigned company yourself or ask a Manager to assign it.',
-      'Check and qualify it before contacting.',
+      'Review the qualification result and decide whether to qualify the company. Check the company before sending.',
     ],
     guide: guide('Assignment rules, Duplicates, Inquiries, and Website forms', 'lead-flow-assignment-rules-duplicates-inquiries-and-website-forms'),
   },
@@ -644,9 +644,9 @@ export const pageHelp = {
     short: 'Assigned inquiries still waiting for a first action.',
     what: 'These companies have an owner and have waited less than four working hours without action.',
     how: [
-      'Open the company, review its details and run a check.',
+      'Open the company, review its details and run AI qualification.',
       'Mark it Qualified or Not a fit so contact details unlock when appropriate.',
-      'Reply promptly once qualified.',
+      'Check the company and confirm the recipient before sending.',
     ],
     guide: guide('Assignment rules, Duplicates, Inquiries, and Website forms', 'lead-flow-assignment-rules-duplicates-inquiries-and-website-forms'),
   },
@@ -656,7 +656,7 @@ export const pageHelp = {
     what: 'Overdue highlights inbound companies that have waited longer than 4 working hours so the team can act immediately.',
     how: [
       'Open the longest-waiting company first.',
-      'Make sure someone runs a check. Contact the company once it qualifies.',
+      'Review the qualification result. If the company qualifies, check it before sending.',
       'Managers can use Check overdue now. Each company triggers at most one overdue alert.',
     ],
     guide: guide('Assignment rules, Duplicates, Inquiries, and Website forms', 'lead-flow-assignment-rules-duplicates-inquiries-and-website-forms'),
@@ -832,7 +832,7 @@ export const pageHelp = {
     how: [
       'Use See why for the fit score. Use Hide or Show guidance to close or reopen the next step. The stage path shows the next step and a checklist for qualification, owner, brand and first email. If a new check pauses outreach, a Manager or the owning BDA can keep the company qualified or move it to the suggested stage.',
       'Use the four tabs—Profile, Outreach, Qualification, and Activity—to move between research, messaging, evidence, and history.',
-      'Remember that contact email and phone stay locked until a person marks the company Qualified on a current check.',
+      'You can mark a company Qualified or keep it qualified without a company check. Check the company before sending.',
       'Potential partner means the check found a competitor and no other exclusion. Qualifying the company removes the badge.',
       'Next in Profile picks the action that matters most for this company now (after a hand-off, the Sales steps). Do it opens the card or tab; nothing changes until you confirm.',
     ],
@@ -850,7 +850,7 @@ export const pageHelp = {
     how: [
       'Review contacts and buying roles. Managers and BDAs always see email addresses and phone numbers. Sales sees them after qualification.',
       'Website contacts show the page where each detail was found. If the search failed, Contact search explains why.',
-      'Open the check date or reason to see the evidence. Managers and BDAs can quote the company website, confirm the country and addresses, and review the latest DNA. Check again after 30 days or when details change.',
+      'Before sending, open the check date or reason to see the evidence. Managers and BDAs can quote the company website, confirm the country and addresses, and review the latest DNA. Check again after 30 days or when details change.',
       'A Manager or the owning BDA can choose the brand from Companies, the checklist or Profile even before the check. The first email attempt fixes it.',
     ],
     guide: guide('Company page', 'company-page'),

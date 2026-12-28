@@ -1338,7 +1338,7 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     assert.equal(again.status, 200);
     assert.deepEqual(again.body, { moved: 0, skipped: 1 });
 
-    // Qualifying by hand requires a current check run: an unchecked lead is skipped with status unchanged.
+    // A missing qualification run still leaves the company unchanged.
     const unchecked = await f.post(base + '/decision', {
       ids: [kept],
       decision: 'QUALIFIED',
@@ -1346,7 +1346,7 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     assert.equal(unchecked.status, 200, JSON.stringify(unchecked.body));
     assert.deepEqual(unchecked.body, { moved: 0, skipped: 1 });
     assert.equal(((await f.agent.get('/api' + base + '/' + kept)).body as Lead).status, 'UNREVIEWED');
-    // Give `kept` a current check run, then qualify it by hand.
+    // Supply a current qualification run without a company check.
     const runId = Number(
       f.db
         .prepare(
@@ -1360,9 +1360,6 @@ test('a person moves leads to Qualified or Disqualified, and the decision stands
     // A conflicting bulk decision must go through individual review.
     const conflict = await f.post(base + '/decision', { ids: [kept], decision: 'DISQUALIFIED' });
     assert.deepEqual(conflict.body, { moved: 0, skipped: 1 });
-    const unproven = await f.post(base + '/decision', {ids:[kept],decision:'QUALIFIED'});
-    assert.deepEqual(unproven.body,{moved:0,skipped:1});
-    checkedCompany(f.db,project.id,kept);
     const up = await f.post(base + '/decision', {
       ids: [kept],
       decision: 'QUALIFIED',

@@ -1,8 +1,27 @@
+import { CircleAlert } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { Lead } from '../shared/types';
 import { api, json } from './api';
 import { Alert } from './ui';
-import { ActionWithTip } from './ui/InfoTip';
+import { ActionWithTip, TipButton } from './ui/InfoTip';
+
+export function CompanyCheckNotice({ lead, onOpen }: { lead: Lead; onOpen: () => void }) {
+  if (lead.stage !== 'QUALIFIED' || lead.company_check?.checked !== false) return null;
+  return (
+    <div className="inline-notice" role="status">
+      <CircleAlert size={18} />
+      <span>Check the company before sending</span>
+      <TipButton
+        tip="Go to the company check in Profile to review the website and email addresses."
+        type="button"
+        className="text-button"
+        onClick={onOpen}
+      >
+        View company check
+      </TipButton>
+    </div>
+  );
+}
 
 export function CompanyCheck({
   lead,

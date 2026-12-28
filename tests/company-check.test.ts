@@ -26,7 +26,7 @@ import {
   currentWebsiteEmails,
   eraseWebsiteEmails,
 } from '../server/website-emails';
-import { markQualified, moveStage } from '../server/stages';
+import { currentStage, markQualified, moveStage } from '../server/stages';
 import { defaultSendLaterSlot } from '../shared/send-later';
 import { assertAddress } from '../server/email';
 import { addressProof } from '../server/send-gate';
@@ -1092,8 +1092,8 @@ test('a settled score survives an ordinary edit but expires with a changed ident
   assert.equal(load().reviewed, 0);
 });
 
-test('both stage writers refuse unchecked companies even with current scores', async (t) => {
-  const { db, p, id, adminId, input, save } = await fixture(t);
+test('both stage writers accept a current qualification without a company check', async (t) => {
+  const { db, p, id, adminId, read } = await fixture(t);
   db.prepare('UPDATE projects SET active_version=1,trained_revision=revision WHERE id=?').run(p);
   db.prepare(
     "UPDATE leads SET status='QUALIFIED',latest_run_id=1,training_version=1,qualified_revision=revision,score=90 WHERE project_id=? AND id=?",
@@ -1103,11 +1103,17 @@ test('both stage writers refuse unchecked companies even with current scores', a
     leadId: id,
     user: { id: adminId, name: 'Manager', role: 'admin' as const },
   };
-  assert.throws(() => markQualified(db, opts), /company check/i);
-  assert.throws(() => moveStage(db, { ...opts, from: 'NEW', to: 'QUALIFIED' }), /company check/i);
-  save(email);
-  recordCompanyCheck(db, input);
+  assert.equal(read().checked, false);
   assert.ok(markQualified(db, opts));
+  assert.equal(currentStage(db, p, id), 'QUALIFIED');
+  assert.equal(markQualified(db, opts), false);
+  moveStage(db, { ...opts, from: 'QUALIFIED', to: 'CONTACTED' });
+  assert.equal(markQualified(db, opts), false);
+  assert.equal(currentStage(db, p, id), 'CONTACTED');
+  moveStage(db, { ...opts, from: 'CONTACTED', to: 'NEW' });
+  moveStage(db, { ...opts, from: 'NEW', to: 'QUALIFIED' });
+  assert.equal(currentStage(db, p, id), 'QUALIFIED');
+  assert.equal(read().checked, false);
 });
 
 test('composer and scheduled mail recheck approval, score and recipient even with a Manager exception', async (t) => {

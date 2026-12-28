@@ -1,4 +1,4 @@
-import { auditRepairNote, companyCheckedSql, currentCheck, identityVersion, requireCompanyCheck } from './company-check';
+import { auditRepairNote, currentCheck, identityVersion } from './company-check';
 import { checkByPerson } from './record-company-check';
 import { retryChecks, ProviderBusy } from './provider-retry';
 import { canRunAgain } from './agy';
@@ -3802,7 +3802,6 @@ export function createApp(options: {
           lead.archived_at || !lead.stage || !retrainingFlagStages.has(lead.stage))
         throw new HttpError(409, 'The hold or check has changed. Refresh and check the company again.');
       const keep = input.action === 'keep';
-      if (keep) requireCompanyCheck(db, project.id, lead.id);
       const target = lead.outreach_hold === 'NOT_A_TARGET' ? 'NOT_A_FIT' : lead.assigned_to ? 'ASSIGNED' : 'NEW';
       if (!keep) moveStage(db, {
         projectId: project.id, leadId: lead.id, from: lead.stage, to: target,
@@ -4069,7 +4068,7 @@ export function createApp(options: {
       if (!freshProject) throw new HttpError(404, 'Project not found.');
       const rows = db
         .prepare(
-          `SELECT id,name,status,reviewed,latest_run_id,training_version,qualified_revision,revision,${companyCheckedSql} checked FROM leads l WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (` +
+          'SELECT id,name,status,reviewed,latest_run_id,training_version,qualified_revision,revision FROM leads WHERE project_id=? AND archived_at IS NULL AND outreach_hold IS NULL AND id IN (' +
             ids.map(() => '?').join(',') +
             ')',
         )
@@ -4078,7 +4077,6 @@ export function createApp(options: {
         name: string;
         status: string;
         reviewed: number;
-        checked: number;
         latest_run_id: number | null;
         training_version: number | null;
         qualified_revision: number | null;
@@ -4103,10 +4101,6 @@ export function createApp(options: {
           continue;
         }
         if (input.decision === 'QUALIFIED') {
-          if (!row.checked) {
-            skipped++;
-            continue;
-          }
           const stale = Boolean(
             row.latest_run_id &&
             (freshProject.active_version === null ||

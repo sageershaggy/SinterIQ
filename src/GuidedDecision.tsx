@@ -99,7 +99,7 @@ export function ContactUnlock({
 }
 
 const choices = [
-  ['QUALIFIED', 'Qualify', 'Move to Qualified and unlock email and calls.'],
+  ['QUALIFIED', 'Qualify', 'Move to Qualified. Check the company before sending.'],
   ['NOT_A_TARGET', 'Not a fit', 'Remove from active lists and block outreach.'],
   ['NEEDS_REVIEW', 'Needs research', 'Keep the current stage and leave outreach locked.'],
 ] as const;
