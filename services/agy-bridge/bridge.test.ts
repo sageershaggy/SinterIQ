@@ -214,7 +214,7 @@ test('the disk ring rotates and reloads only recent requests', async (t) => {
   assert.equal((await readFile(join(dir, 'calls.jsonl'), 'utf8')).trim().split('\n').length, 3);
 });
 
-test('locked arguments, fixed prompt and all nine model choices', () => {
+test('locked arguments, fixed prompt and all ten model choices', () => {
   const start = [
     '-p',
     '',
@@ -234,6 +234,7 @@ test('locked arguments, fixed prompt and all nine model choices', () => {
     'gemini-4-neon-high': ['training', 'writing'],
     'gemini-helium-medium': ['dna'],
     'gemini-pro-orchestrator-neon': ['video'],
+    'claude-opus-5-5-high': ['video_kit'],
     'gemini-helium-high': ['qualification', 'research'],
   })) {
     for (const name of ops) {
@@ -248,6 +249,15 @@ test('locked arguments, fixed prompt and all nine model choices', () => {
       assert(!agyArgs(name).includes('--dangerously-skip-permissions'));
     }
   }
+});
+
+test('a video kit leases and runs on agy Claude with the writing timeout', async (t) => {
+  const b = await setup(t);
+  const kit = { op: 'video_kit' };
+  const { lease } = (await b.lease(kit).expect(200)).body;
+  const response = await b.run(lease, kit).expect(200);
+  assert.equal(response.body.model, 'claude-opus-5-5-high');
+  assert.deepEqual(b.calls.find((args) => args[0] === '-p'), agyArgs(kit.op));
 });
 
 test('usage includes thinking and cache read, schema requires structured output', () => {

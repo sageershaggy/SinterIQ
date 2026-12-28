@@ -178,12 +178,16 @@ export function adminOnly(req: Request, _res: Response, next: NextFunction) {
   next();
 }
 /** Call inside the write transaction when work can outlast the request guards. */
-export function recheckAdminWrite(db: DB, req: Request) {
+export function recheckWrite(db: DB, req: Request) {
   const row = readSession(db, req.sessionHash);
   if (!row || row.id !== req.user.id) throw new HttpError(401, sessionExpired);
   if (row.view_as_account_id !== null) throw new HttpError(403, VIEW_AS_READ_ONLY_ERROR);
-  requireAdmin(row);
   return publicUser(row);
+}
+export function recheckAdminWrite(db: DB, req: Request) {
+  const user = recheckWrite(db, req);
+  requireAdmin(user);
+  return user;
 }
 const LAST_SEEN_WINDOW = 5 * 60_000;
 function accountStatus(row: {

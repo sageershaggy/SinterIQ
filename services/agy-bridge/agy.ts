@@ -31,6 +31,7 @@ const models = new Map([
   ['dna', notes],
   ['training', high],
   ['writing', high],
+  ['video_kit', 'claude-opus-5-5-high'],
   ['research', bulk],
   // Plans with Neon and carries it out with Helium. Slower, so it gets a longer limit below.
   ['video', 'gemini-pro-orchestrator-neon'],

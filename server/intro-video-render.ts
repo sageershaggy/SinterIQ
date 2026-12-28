@@ -1,3 +1,4 @@
+import { assemblyFailure, flowName, type FlowAssembly } from '../shared/flow-kit';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -49,7 +50,8 @@ export function renderConfig() {
 
 export const fileDirectory = (db: DB) => path.join(path.dirname(db.name), 'intro-videos');
 export function moviePath(db: DB, file: string) {
-  if (!/^\d+-\d+\.mp4$/.test(file)) throw new Error('Invalid video file name.');
+  if (!/^\d+-\d+\.mp4$/.test(file) && !flowName.test(file))
+    throw new Error('Invalid video file name.');
   return path.join(fileDirectory(db), file);
 }
 export function discardMovie(db: DB, file: string | null) {
@@ -61,14 +63,17 @@ export function discardMovie(db: DB, file: string | null) {
   }
 }
 export function companyMovies(db: DB, projectId: number, ids?: number[]) {
-  const sql = 'SELECT file FROM intro_videos WHERE project_id=? AND file IS NOT NULL';
-  const rows = ids
-    ? db
-        .prepare(sql + ' AND lead_id IN (' + ids.map(() => '?').join(',') + ')')
-        .pluck()
-        .all(projectId, ...ids)
-    : db.prepare(sql).pluck().all(projectId);
-  return () => rows.forEach((file) => discardMovie(db, file as string));
+  const scope = 'project_id=@project' + (ids ? ' AND lead_id IN (SELECT value FROM json_each(@ids))' : '');
+  const files = db
+    .prepare(
+      `WITH kits AS (SELECT file,uploads_json FROM flow_kits WHERE ${scope})
+       SELECT file FROM intro_videos WHERE ${scope} AND file IS NOT NULL
+       UNION ALL SELECT file FROM kits WHERE file IS NOT NULL
+       UNION ALL SELECT json_extract(value,'$.file') FROM kits,json_each(uploads_json)`,
+    )
+    .pluck()
+    .all({ project: projectId, ...(ids ? { ids: JSON.stringify(ids) } : {}) }) as string[];
+  return () => files.forEach((file) => discardMovie(db, file));
 }
 export function cleanInterruptedFiles(db: DB) {
   const dir = fileDirectory(db);
@@ -154,14 +159,20 @@ export function slowPost(url: string, body: string, token: string, signal: Abort
         const headers = new Headers();
         for (const [name, value] of Object.entries(res.headers))
           if (typeof value === 'string') headers.set(name, value);
-        resolve(new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers }));
+        resolve(
+          new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers }),
+        );
       },
     );
     req.on('error', reject);
     req.end(body);
   });
 }
-async function post(route: 'check' | 'render', input: RenderInput, active: () => void) {
+async function post(
+  route: 'check' | 'render' | 'flow',
+  input: RenderInput | FlowAssembly,
+  active: () => void,
+) {
   const { url, token } = renderConfig();
   // Videos are made one after another. Waiting for the ones before it does not use up this one's time.
   const turn = AbortSignal.timeout(40 * 60_000);
@@ -182,6 +193,10 @@ async function post(route: 'check' | 'render', input: RenderInput, active: () =>
         { signal: turn },
       );
       continue;
+    }
+    if (route === 'flow' && response.status === 500) {
+      await response.body?.cancel();
+      throw new HttpError(500, assemblyFailure);
     }
     if (response.status === 409 || (route === 'check' && response.ok)) {
       const result = checkResult.parse(await response.json());
@@ -208,11 +223,11 @@ export async function checkPlan(input: RenderInput, active: () => void) {
 export async function renderMovie(
   db: DB,
   file: string,
-  input: RenderInput,
+  input: RenderInput | FlowAssembly,
   active: () => void,
   current = active,
 ) {
-  const response = await post('render', input, active);
+  const response = await post('takes' in input ? 'flow' : 'render', input, active);
   if (Array.isArray(response)) return { problems: response };
   const seconds = Number(response.headers.get('x-seconds'));
   if (!Number.isFinite(seconds) || seconds <= 0) {

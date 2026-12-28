@@ -21,6 +21,7 @@ import { CompanyBrand } from './CompanyBrand';
 import './CompanyDna.css';
 import { VideoEmailComposer } from './EmailComposer';
 import { IntroVideos } from './IntroVideos';
+import { FlowKitPanel } from './FlowKit';
 import './CompanyVideo.css';
 
 interface CompanyVideoProps {
@@ -36,7 +37,9 @@ interface CompanyVideoProps {
 
 export function CompanyVideo(props: CompanyVideoProps) {
   const { realUser, viewAs } = useViewAs();
-  const scope = projectScope(props.project, 'video') + [realUser.id, viewAs?.id, props.base + '/video'].join(':');
+  const scope =
+    projectScope(props.project, 'video') +
+    [realUser.id, viewAs?.id, props.base + '/video'].join(':');
   return <VideoPanel key={scope} {...props} scope={scope} />;
 }
 
@@ -52,6 +55,7 @@ function VideoPanel({
   locked,
 }: CompanyVideoProps & { scope: string }) {
   const { readOnly } = useViewAs();
+  const [flow, setFlow] = useState(false);
   const cached = () => lastSeen<CompanyVideoResponse>(scope);
   const [data, setData] = useState(cached);
   const [loading, setLoading] = useState(true);
@@ -345,22 +349,48 @@ function VideoPanel({
     <>
       <RefreshLine active={loading} />
       {failure}
-      {data.can_manage && (
-        <IntroVideos
-          base={base}
-          projectId={project.id}
-          leadId={leadId}
-          refresh={refresh}
-          notify={notify}
-          onUse={async (draft) => {
-            setEditor(undefined);
-            setUrl(undefined);
-            reload((n) => n + 1);
-            setMessage(draft);
-          }}
-        />
+      {data.can_manage && data.eligible && (
+        <div className="video-actions" role="group" aria-label="Video type">
+          <TipButton
+            type="button"
+            tip="Make a narrated intro from a service and Company DNA."
+            className={'button ' + (!flow ? 'primary' : 'secondary')}
+            aria-pressed={!flow}
+            onClick={() => setFlow(false)}
+          >
+            Intro videos
+          </TipButton>
+          <TipButton
+            type="button"
+            tip="Make a portrait video with your Flow and AI Studio uploads."
+            className={'button ' + (flow ? 'primary' : 'secondary')}
+            aria-pressed={flow}
+            onClick={() => setFlow(true)}
+          >
+            Flow kit
+          </TipButton>
+        </div>
       )}
-      {!locked && replyCard}
+      {data.can_manage && data.eligible && flow ? (
+        <FlowKitPanel base={base} notify={notify} disabled={stale || readOnly} />
+      ) : (
+        data.can_manage && (
+          <IntroVideos
+            base={base}
+            projectId={project.id}
+            leadId={leadId}
+            refresh={refresh}
+            notify={notify}
+            onUse={async (draft) => {
+              setEditor(undefined);
+              setUrl(undefined);
+              reload((n) => n + 1);
+              setMessage(draft);
+            }}
+          />
+        )
+      )}
+      {!locked && !(flow && data.eligible && data.can_manage) && replyCard}
     </>
   );
 }

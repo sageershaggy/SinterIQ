@@ -10,6 +10,15 @@ export function installIntroVideoSchema(db: DB) {
       meeting_uae TEXT NOT NULL DEFAULT '', meeting_other TEXT NOT NULL DEFAULT '', logo_png BLOB,
       say TEXT NOT NULL DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS flow_kits (
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      revision INTEGER NOT NULL DEFAULT 1,
+      state TEXT NOT NULL DEFAULT 'DRAFT' CHECK(state IN ('DRAFT','ASSEMBLING','READY','FAILED')),
+      script_json TEXT NOT NULL, uploads_json TEXT NOT NULL DEFAULT '{}',
+      file TEXT, share_hash TEXT UNIQUE, error TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY(project_id,lead_id)
+    );
     CREATE TABLE IF NOT EXISTS intro_videos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,

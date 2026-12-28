@@ -230,7 +230,11 @@ test('rollback hides withdrawals, stops repairs, permits the old export and resp
     VALUES(?,?,?,'PENDING','agy','claim')`).run(job, p, kept.id);
   const tables = (conn: Database.Database) =>
     conn.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all();
-  const oldTables = tables(db).filter(name => name !== 'company_checks' && name !== 'address_confirmation_history');
+  const oldTables = tables(db).filter(name =>
+    name !== 'company_checks' && name !== 'address_confirmation_history' && name !== 'flow_kits');
+  const kit = db.prepare("INSERT INTO flow_kits(project_id,lead_id,script_json,share_hash) VALUES(?,?,?,?)");
+  kit.run(p,kept.id,'{"story":"Keep"}','old-link');
+  kit.run(p,erased.id,'{"story":"Erase"}',null);
   const run = (...args: string[]) =>
     spawnSync(process.execPath, ['scripts/company-check-rollback.mjs', dir, ...args], { encoding: 'utf8' });
   assert.notEqual(run('--apply').status, 0, 'refuse a live database');
@@ -294,6 +298,8 @@ test('rollback hides withdrawals, stops repairs, permits the old export and resp
   assertExportCoverage(upgraded);
   assert.deepEqual(upgraded.pragma('foreign_key_check'), []);
   assert.equal(upgraded.prepare("SELECT 1 FROM meta WHERE key GLOB 'company_rollback*'").get(), undefined);
+  assert.deepEqual(upgraded.prepare('SELECT lead_id,script_json,share_hash FROM flow_kits WHERE project_id=?').all(p),
+    [{lead_id:kept.id,script_json:'{"story":"Keep"}',share_hash:null}]);
   assert.deepEqual(upgraded.prepare('SELECT email,not_seen_at FROM lead_website_emails WHERE project_id=? AND not_seen_at IS NOT NULL')
     .all(p), [{ email: kept.contact_email, not_seen_at: 'withdrawn' }]);
   assert.deepEqual(currentCheck(upgraded, erased).recipients, []);

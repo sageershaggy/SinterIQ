@@ -46,7 +46,8 @@ export const helperOf = (key: string) => container(key)?.key;
  * everything else with their small model and stop after three minutes, so they do not get it.
  */
 const claudeWork = new Set<string>(['qualification', 'research', 'dna']);
-export const canDo = (key: string, op: string) => kindOf(key) !== 'claude' || claudeWork.has(op);
+export const canDo = (key: string, op: string) =>
+  op === 'video_kit' ? kindOf(key) === 'agy' : kindOf(key) !== 'claude' || claudeWork.has(op);
 
 /** Tests shorten these. */
 export const poolTimes = {

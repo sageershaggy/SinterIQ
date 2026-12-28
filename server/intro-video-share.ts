@@ -119,7 +119,7 @@ const pageStyle =
   'justify-items:center;gap:24px;background:#0b1720;color:#f4f7f8;font:500 17px/1.5 system-ui,"Segoe UI",sans-serif}' +
   'h1{margin:0;max-width:22em;font-size:clamp(22px,3.4vw,34px);line-height:1.25;text-align:center;overflow-wrap:anywhere}' +
   'video{display:block;width:min(1120px,calc(100vw - 40px),calc((100vh - 170px)*16/9));min-width:min(100%,280px);' +
-  'aspect-ratio:16/9;border-radius:14px;background:#000}';
+  'aspect-ratio:16/9;border-radius:14px;background:#000}video.portrait{aspect-ratio:9/16;width:min(100%,calc((100vh - 170px)*9/16))}';
 const styleHash = createHash('sha256').update(pageStyle).digest('base64');
 
 export function installPublicVideos(app: Express, db: DB, secrets: Secrets) {
@@ -143,11 +143,20 @@ export function installPublicVideos(app: Express, db: DB, secrets: Secrets) {
   );
   function lookup(token: string) {
     if (!/^[a-f0-9]{64}$/.test(token)) return;
-    return db
-      .prepare(
-        "SELECT v.file,v.display_name name,v.approved_brand sender FROM intro_videos v JOIN projects p ON p.id=v.project_id JOIN leads l ON l.project_id=p.id AND l.id=v.lead_id WHERE v.share_hash=? AND v.share_on=1 AND v.state='READY' AND p.archived_at IS NULL AND l.archived_at IS NULL",
-      )
-      .get(digest(token)) as { file: string; name: string; sender: string } | undefined;
+    return (
+      (db
+        .prepare(
+          "SELECT v.file,v.display_name name,v.approved_brand sender FROM intro_videos v JOIN projects p ON p.id=v.project_id JOIN leads l ON l.project_id=p.id AND l.id=v.lead_id WHERE v.share_hash=? AND v.share_on=1 AND v.state='READY' AND p.archived_at IS NULL AND l.archived_at IS NULL",
+        )
+        .get(digest(token)) as { file: string; name: string; sender: string } | undefined) ??
+      (db
+        .prepare(
+          `SELECT v.file, json_extract(v.script_json,'$.company') name, 'Humaira Khan · Sales Manager' sender
+        FROM flow_kits v JOIN projects p ON p.id=v.project_id JOIN leads l ON l.project_id=p.id AND l.id=v.lead_id
+        WHERE v.share_hash=? AND v.state='READY' AND p.archived_at IS NULL AND l.archived_at IS NULL`,
+        )
+        .get(digest(token)) as { file: string; name: string; sender: string } | undefined)
+    );
   }
   app.get('/v/:token', (req, res) => {
     const video = lookup(req.params.token);
@@ -165,7 +174,9 @@ export function installPublicVideos(app: Express, db: DB, secrets: Secrets) {
           pageStyle +
           '</style><h1>' +
           title +
-          '</h1><video controls playsinline preload="metadata" src="/v/' +
+          '</h1><video ' +
+          (video.file.startsWith('flow-') ? 'class="portrait" ' : '') +
+          'controls playsinline preload="metadata" src="/v/' +
           req.params.token +
           '/video"></video></html>',
       );

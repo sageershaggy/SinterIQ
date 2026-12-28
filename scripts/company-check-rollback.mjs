@@ -45,6 +45,12 @@ function rollback(db, apply) {
   db.prepare(`UPDATE company_checks SET voided_at=?,void_reason='Check again after rollback.'
     WHERE voided_at IS NULL`).run(at);
   db.exec('UPDATE email_drafts SET machine_written=0 WHERE machine_written=1');
+  // Keep kits private while the earlier exporter is active. The app will
+  // restore the rows when it upgrades. Require a fresh link after rollback.
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='flow_kits'").get()) {
+    db.exec('UPDATE flow_kits SET share_hash=NULL, revision=revision+1');
+    tables.push('flow_kits');
+  }
   for (const table of tables) park(db, table);
   const remove = tables.map(table =>
     `DELETE FROM meta WHERE key='company_rollback:${table}:'||OLD.project_id||':'||OLD.id;`
@@ -78,6 +84,7 @@ function rollback(db, apply) {
     DELETE FROM lead_website_emails WHERE ${withdrawn};
     DROP TABLE company_checks;
     DROP TABLE address_confirmation_history;
+    DROP TABLE IF EXISTS flow_kits;
 
     CREATE TRIGGER rollback_page_written AFTER UPDATE OF kind,url,text,html_gz,fetched_at
       ON dna_sources ${unclassify}

@@ -5,6 +5,7 @@ export const serviceTasks = [
   'writing',
   'research',
   'video',
+  'video_kit',
   'screening',
   'reply',
   'discovery',
