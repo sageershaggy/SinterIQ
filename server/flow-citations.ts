@@ -1,6 +1,6 @@
 import tlds from 'tlds' with { type: 'json' };
 import { internalStory, type FlowScript } from '../shared/flow-kit';
-import { couldHideTime } from './flow-numbers';
+import { couldHideTime, maskedTimeClause } from './flow-numbers';
 import { limiting, subjects } from './flow-restrictions';
 
 const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
@@ -17,29 +17,40 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
       if (limiting(original)) onHiddenLimit('restriction');
       if (couldHideTime(normalized)) onHiddenLimit('time');
     }
-    return /\d/.test(normalized) && !/\p{L}/u.test(normalized) ? '[phone]' : '[redacted]';
+    // Retain the presence of digits in a masked link or private note
+    // until the whole clause has been checked. Never expose the marker.
+    if (/\p{Nd}/u.test(normalized))
+      return /\p{L}/u.test(normalized) ? '[masked-number]' : '[phone]';
+    return '[redacted]';
   }
   const screened = screen(text, (original, _offset, normalized) => redact(original, normalized));
-  return screened
-    .replace(
-      /(?:https?:\/\/|www\.)\S+|[^\s@]{0,128}@\S*|\b([\w-]+(?:\.[\w-]+)*)\.([a-z]{2,})\b((?:[/?#]|:\d)\S*)?/giu,
-      (match, host, suffix, path, offset) => {
-        // .new and .no can also start sentences after a joined heading.
-        // An explicit link cue, path or compound host still wins.
-        if (
-          suffix &&
-          !path &&
-          !host.includes('.') &&
-          (!suffixes.has(suffix.toLowerCase()) ||
-            (/^(New|No)$/.test(suffix) &&
-              /^\p{Lu}/u.test(host) &&
-              /^\s+(?!for\b)\p{L}/iu.test(screened.slice(offset + match.length)) &&
-              /(?:^|[.!?\n])\s*$/.test(screened.slice(0, offset))))
-        )
-          return match;
-        return redact(match);
-      },
-    )
+  if (onHiddenLimit && maskedTimeClause(screened)) onHiddenLimit('time');
+  const withoutLinks = screened.replace(
+    /(?:https?:\/\/|www\.)\S+|[^\s@]{0,128}@\S*|\b([\w-]+(?:\.[\w-]+)*)\.([a-z]{2,})\b((?:[/?#]|:\d)\S*)?/giu,
+    (match, host, suffix, path, offset) => {
+      // .new and .no can also start sentences after a joined heading.
+      // An explicit link cue, path or compound host still wins.
+      if (
+        suffix &&
+        !path &&
+        !host.includes('.') &&
+        (!suffixes.has(suffix.toLowerCase()) ||
+          (/^(New|No)$/.test(suffix) &&
+            /^\p{Lu}/u.test(host) &&
+            /^\s+(?!for\b)\p{L}/iu.test(screened.slice(offset + match.length)) &&
+            /(?:^|[.!?\n])\s*$/.test(screened.slice(0, offset))))
+      )
+        return match;
+      return redact(match);
+    },
+  );
+  if (onHiddenLimit && withoutLinks.includes('[masked-number]') && maskedTimeClause(withoutLinks))
+    onHiddenLimit('time');
+  // Check numbers before removing names and addresses. A recognised
+  // suite or clinic label is not a masked phone or an unknown window.
+  return withoutLinks
+    .replaceAll('\n', ' ')
+    .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
     .replace(
       /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask for|therapist) (?:\p{Lu}[\p{L}'’-]+ ){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+(?= (?:Head|Director) of)|(?<=Head of [\p{L} ]{1,60}, )\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+/gu,
       (match) => redact(match),
@@ -47,7 +58,8 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
     .replace(
       /\b(?:Clinic \d+, )?(?:\p{Lu}[\p{L}'’-]+ ){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*) Floor|Suite \d+|Building \d+|P\.?O\.? Box \d+)\b/gu,
       (match) => redact(match),
-    );
+    )
+    .replaceAll('[masked-number]', '[redacted]');
 }
 
 // Keep the exact layout already screened. A verified multi-sentence quote

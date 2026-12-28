@@ -28,10 +28,32 @@ function validDate(value: string, before: string) {
   return day <= [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
 }
 
-// Find each clear clock or range before scanning the gaps for numbers.
-// A comma, a count or another range must not change its interpretation.
+// Keep decimals and directory labels inside a clause.
+const boundary = /[;!?\n]|(?<!\b(?:tel|no|reg|ext|dr|mr|mrs|ms|prof))\.(?=\s|$)/gi;
+const timeWords =
+  /\b(?:only|until|before|after|between|accepted|windows?|requests?|submissions?|deadlines?|days|noon|midnight|weekdays?|weekends?|mon(?:days?)?|tue(?:s|sdays?)?|wed(?:nesdays?)?|thu(?:rs?|rsdays?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?)\b/i;
+
+function* clauses(text: string) {
+  let start = 0;
+  for (const { index } of text.matchAll(boundary)) {
+    yield { start, text: text.slice(start, index) };
+    start = index + 1;
+  }
+  yield { start, text: text.slice(start) };
+}
+
+export function maskedTimeClause(screened: string) {
+  for (const clause of clauses(screened)) {
+    if (!/\[(?:phone|masked-number)\]/.test(clause.text)) continue;
+    if (/\p{Nd}/u.test(clause.text) || timeWords.test(clause.text)) return true;
+  }
+  return false;
+}
+
+// A compact group such as 555 can be part of a phone. Only a colon
+// separates minutes from the hour in a clock with a meridiem.
 const clock = /(?:[01]?\d|2[0-3]):[0-5]\d/.source;
-const twelve = /(?:0?[1-9]|1[0-2])(?::?[0-5]\d)?/.source;
+const twelve = /(?:0?[1-9]|1[0-2])(?::[0-5]\d)?/.source;
 const suffix = / ?[ap]\.?m\b/.source;
 const dash = / ?\p{Pd} ?/u.source;
 const meridiem = String.raw`(?:${twelve}(?:${suffix}\.?)?${dash})?${twelve}${suffix}`;
@@ -39,10 +61,12 @@ const explicit = `${meridiem}|${clock}(?:${dash}${clock})?`;
 const dates = /\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2},?[ -]\d{4}/.source;
 // Refuse fragments of malformed ranges. A full stop can separate a
 // complete date or clock from the next headline's count.
-const tokens = new RegExp(
-  String.raw`(?<!\d|\d[:./\p{Pd}])(?:(${explicit})|${dates})(?!\d|[/:\p{Pd}]\d)`,
-  'giu',
+const bare = /\d{1,4}(?:\.\d+)?/.source;
+const token = new RegExp(
+  String.raw`(?:(${explicit})|(${dates})|(${bare})${dash}(${bare}))(?!\d|[/:\p{Pd}]\d)`,
+  'iyu',
 );
+const bareHour = /^(?:[01]?\d|2[0-4])(?:\.(?:15|30|45))?$/;
 
 // A private URL, note or number may obscure a time even if other digits
 // precede or follow it. Check complete digit groups, not slices of long IDs.
@@ -104,35 +128,69 @@ function* savedSpans(text: string, known: ReadonlySet<string>) {
   }
 }
 
+// A phone may be followed by a distinct opening time. Do not search
+// inside it for a pair of hours (e.g. the 555 in 800 555-9:00 AM).
+const followingClockOrCount = new RegExp(
+  String.raw`(?<=\d)(?:[ \p{Pd}](?=${clock}|${twelve}${suffix})| ?[,;\n(] ?(?=${explicit})|[,;\n] ?(?=\d{1,2}\b))`,
+  'giu',
+);
+const countBeforeClock = new RegExp(String.raw`^\d{1,2}, ?(?=${clock})`);
+
+// The next clock can only follow a complete number or a distinct count.
+function phoneEnd(text: string, at: number, stop: number) {
+  // Include any AM/PM just outside the run in the lookahead.
+  for (const gap of text.slice(at, stop + 8).matchAll(followingClockOrCount)) {
+    const end = at + gap.index;
+    if (end >= stop) break;
+    if (digitsOnly(text.slice(at, end)).length >= 5 || countBeforeClock.test(text.slice(at, stop)))
+      return end;
+  }
+  return stop;
+}
+
 export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
   yield* savedSpans(text, known);
-
-  function* scan(start: number, stop: number) {
-    for (const match of text.slice(start, stop).matchAll(run)) {
-      const at = start + match.index;
-      const number = match[0];
-      const end = at + number.length;
-      const digits = digitsOnly(number);
-      if (!known.has(digits)) {
-        if (digits.length < 5) continue;
-        const before = text.slice(Math.max(0, at - 40), at);
-        const after = text.slice(end, end + 20);
-        if (
-          (/^\d+$/.test(number) && register.test(before)) ||
-          (amount.test(number) && (currencyBefore.test(before) || currencyAfter.test(after)))
-        )
-          continue;
+  const context = clauses(text);
+  let clause = context.next().value!;
+  let labelled = timeWords.test(clause.text);
+  for (const match of text.matchAll(run)) {
+    let at = match.index;
+    const stop = at + match[0].length;
+    while (at < stop) {
+      while (at > clause.start + clause.text.length) {
+        clause = context.next().value!;
+        labelled = timeWords.test(clause.text);
       }
-      yield [at, end] as const;
+      // Only classify a complete run from its start. A date, clock or
+      // labelled range can be followed by another range or a count.
+      token.lastIndex = at;
+      const part = token.exec(text);
+      const before = text.slice(Math.max(0, at - 40), at);
+      if (part && (part[1] || (part[2] && validDate(part[2], before)))) {
+        at += part[0].length;
+      } else if (part?.[3] && labelled) {
+        const end = at + part[0].length;
+        // Never expose a range-shaped prefix of a longer phone.
+        if (
+          !bareHour.test(part[3]) ||
+          !bareHour.test(part[4]) ||
+          (end < stop && !/[,;\n]/.test(text[end]))
+        ) {
+          yield [at, stop] as const;
+          break;
+        }
+        at = end;
+      } else {
+        const end = phoneEnd(text, at, stop);
+        const number = text.slice(at, end);
+        const registered = /^\d+$/.test(number) && register.test(before);
+        const money =
+          amount.test(number) &&
+          (currencyBefore.test(before) || currencyAfter.test(text.slice(end, end + 20)));
+        if (!registered && !money && digitsOnly(number).length >= 5) yield [at, end] as const;
+        at = end;
+      }
+      while (at < stop && !/\d/.test(text[at])) at++;
     }
   }
-
-  let cursor = 0;
-  for (const token of text.matchAll(tokens)) {
-    const at = token.index;
-    if (!token[1] && !validDate(token[0], text.slice(Math.max(0, at - 20), at))) continue;
-    yield* scan(cursor, at);
-    cursor = at + token[0].length;
-  }
-  yield* scan(cursor, text.length);
 }

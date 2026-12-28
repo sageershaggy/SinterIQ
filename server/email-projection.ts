@@ -73,15 +73,24 @@ export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
 // Fold layout before any Flow detector runs. Only tighten numeric separators,
 // so a full stop between sentences cannot turn prose into a domain name.
 const layoutSpace = /[\s\u0085]+/gu;
-const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?) *(?:[-–—./•] *)+(?=\p{Nd})/giu;
-const tightenGap = (gap: string) => gap.replaceAll(' ', '');
+const htmlTag = /<\/?[a-z][\w:-]*(?:\s[^<>]*)?\/?>/gi;
+const formatChars = /\p{Cf}/gu;
+const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?)\s*(?:[-–—./•]\s*)+(?=\p{Nd})/giu;
+const tightenGap = (gap: string) => gap.replace(/\s/g, '');
+// Keep one character per gap until the clause check. A phone can span
+// lines, but a word on the next line does not qualify the previous one.
+const foldSpace = (gap: string) => /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : ' ';
 function flowLayout(value: string) {
   for (let pass = 0; pass < 3 && value.includes('&'); pass++) {
     const decoded = decodeHTML(value);
     if (decoded === value) break;
     value = decoded;
   }
-  return value.replace(layoutSpace, ' ').replace(numericGap, tightenGap);
+  return value
+    .replace(htmlTag, ' ')
+    .replace(formatChars, '')
+    .replace(layoutSpace, foldSpace)
+    .replace(numericGap, tightenGap);
 }
 
 // Unicode decimal digits occur in contiguous groups of ten, starting at zero.
@@ -160,7 +169,9 @@ function detectionText(raw: string, numeric = false) {
   if (numeric) {
     transform(/\p{Nd}/gu, decimalDigit);
     // Percent escapes and nested entities can introduce more layout.
-    transform(layoutSpace, () => ' ');
+    transform(htmlTag, () => ' ');
+    transform(formatChars, () => '');
+    transform(layoutSpace, foldSpace);
     transform(numericGap, tightenGap);
     return { text, start, end };
   }
