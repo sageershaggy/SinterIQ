@@ -337,6 +337,14 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       });
     }
     if (type === 3) {
+      const enquiry = 'I’d like to attend a parent workshop.';
+      assert.equal(
+        variation({
+          customer: [enquiry, 'Which sessions can I choose?'],
+          screen: { ...raw.screen, enquiry },
+        }).review?.draftOnly,
+        false,
+      );
       for (const enquiry of [
         'Please skip the parent workshop. I want speech therapy.',
         'Is there an alternative to the parent workshop?',
@@ -353,6 +361,33 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
         { enquiry: 'I want to join an unrelated course.' },
       ])
         assert.throws(() => variation({ screen: { ...raw.screen, ...patch } }), /kit checks/);
+    }
+    if (type === 4) {
+      const decision = {
+        next: 'Check faculty availability',
+        narration: ['This demo uses the request to meet faculty', 'to check faculty availability.'],
+        advisor: ['An Elementary tour to meet faculty.', 'I’ll check faculty availability.'],
+      };
+      assert.equal(variation(decision).review?.draftOnly, false);
+      blocked({ ...decision, next: 'Compare faculty availability' });
+      blocked({
+        ...decision,
+        next: 'Check driver availability',
+        advisor: ['An Elementary tour to meet faculty.', 'I’ll check driver availability.'],
+        narration: ['This demo uses the request to meet faculty', 'to check driver availability.'],
+      });
+      blocked({
+        ...decision,
+        advisor: [
+          'Visit: Elementary tour. Request: Meet faculty.',
+          'I’ll check faculty availability.',
+        ],
+      });
+      blocked({
+        ...decision,
+        next: 'Check Elementary tour',
+        advisor: ['An Elementary tour to meet faculty.', 'I’ll check the Elementary tour.'],
+      });
     }
     if (type === 5) {
       assert.throws(() => variation({ screen: { ...raw.screen, offer: '' } }), /kit checks/);
@@ -491,7 +526,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     ],
   });
   assert.equal(
-    flowContext(db, restricted, { name: service, description: '' }, 1).facts[0],
+    flowContext(db, restricted, { name: service, description: '' }, 1).restrictions[0],
     restriction,
   );
   for (const type of [7, 8] as const) {
@@ -550,12 +585,13 @@ test('intake restrictions survive evidence selection alongside a positive WhatsA
     ['We will only accept dental appointment requests by phone.'],
   ]) {
     const { writer, checker, script } = build(quote);
-    for (const text of [button, ...expected]) {
-      assert.ok(writer.facts.includes(text), text);
-      assert.ok(
-        checker.quotes?.some((e) => e.quote === text),
-        text,
-      );
+    assert.ok(writer.facts.includes(button));
+    assert.ok(checker.quotes?.some((e) => e.quote === button));
+    assert.deepEqual(checker.restrictions, writer.restrictions);
+    for (const text of expected) {
+      assert.ok(writer.restrictions.includes(text), text);
+      assert.ok(!writer.facts.includes(text));
+      assert.ok(!checker.quotes?.some((e) => e.quote === text));
     }
     assert.equal(script.review?.draftOnly, true, quote);
     assert.equal(script.demo.channel, 'Message');
@@ -563,8 +599,146 @@ test('intake restrictions survive evidence selection alongside a positive WhatsA
   const unrelated = 'Email is for billing enquiries.';
   const allowed = build(unrelated);
   assert.equal(allowed.script.review?.draftOnly, false);
-  assert.ok(allowed.writer.facts.includes(unrelated));
-  assert.deepEqual(allowed.checker.quotes?.find((e) => e.quote === unrelated)?.uses, []);
+  assert.deepEqual(allowed.writer.restrictions, [unrelated]);
+  assert.deepEqual(allowed.checker.restrictions, [unrelated]);
+  const policies = Array.from({ length: 14 }, (_, i) => 'Billing is limited to branch ' + i + '.');
+  const many = build(...policies);
+  assert.equal(many.script.review?.draftOnly, false);
+  assert.deepEqual(many.writer.restrictions, policies);
+  assert.deepEqual(many.checker.restrictions, policies);
+  const long = build('Billing is limited to ' + 'regional offices '.repeat(260));
+  assert.equal(long.script.review?.draftOnly, true);
+  assert.deepEqual(long.writer.restrictions, []);
+  const policy = 'We will only accept dental appointment requests by phone.';
+  assert.deepEqual(build(policy).writer.restrictions, [policy]);
+});
+
+test('each service preserves restrictions alongside the original invitation before ranking', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-policy-'));
+  const { db } = openDatabase(dir);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const cases: [StoryType, string, string, string][] = [
+    [
+      1,
+      'Book Appointment Chat on WhatsApp',
+      'We have stopped taking appointment requests on WhatsApp.',
+      'Our reception team will help you by phone.',
+    ],
+    [
+      2,
+      'road freight',
+      'Sea freight is on hold pending port clearance.',
+      'We will publish an update.',
+    ],
+    [
+      3,
+      'Parent Workshops',
+      'Parent workshops are reserved for members; except on open days.',
+      'We will post updates.',
+    ],
+    [
+      4,
+      'Book a Tour',
+      'School tours are suspended until further notice.',
+      'We will announce new dates here.',
+    ],
+    [
+      5,
+      'network roll-out',
+      'Network roll-out is subject to regional approval. This applies even to existing customers.',
+      'Our team will respond.',
+    ],
+    [
+      6,
+      'Lettings',
+      'Viewing requests have moved to the branch portal.',
+      'We will send instructions.',
+    ],
+    [
+      7,
+      'Contract Staffing',
+      'We no longer handle timesheets outside the UK.',
+      'We will contact clients.',
+    ],
+    [
+      8,
+      'Waterproofing',
+      'Waterproofing has been withdrawn from the winter programme.',
+      'We will share news soon.',
+    ],
+  ];
+  for (const [type, invitation, policy, adjacent] of cases) {
+    const fixture = companies.find((c) => c.service === flowServices[type])!;
+    const lead = seedFlowCompany(db, {
+      ...fixture,
+      dna: fixture.dna.map((a) =>
+        a.key === 'how_sell'
+          ? { ...a, quotes: [...a.quotes, { quote: policy + ' ' + adjacent }] }
+          : a,
+      ),
+    });
+    const input = flowContext(db, lead, { name: fixture.service, description: '' }, type);
+    const writer = flowPrompt(input).input;
+    const raw = exampleAnswers.find((a) => a.type === type)!.raw;
+    const script = buildFlowScript(raw, input, providerScreen(providerPrivacy(db, lead)));
+    const checker = checkInput(script, input);
+    assert.ok(
+      writer.facts.some((f) => f.includes(invitation)),
+      invitation,
+    );
+    assert.ok(
+      checker.quotes?.some((e) => e.quote.includes(invitation)),
+      invitation,
+    );
+    assert.ok(writer.restrictions.includes(policy), policy);
+    assert.deepEqual(checker.restrictions, writer.restrictions);
+    assert.ok(!writer.facts.some((f) => f.includes(policy) || f.includes(adjacent)));
+    assert.ok(!checker.quotes?.some((e) => e.quote.includes(policy)));
+    assert.equal(script.review?.draftOnly, true, policy);
+  }
+});
+
+test('a different app task grounds a decision in the submitted choices', () => {
+  const { raw } = exampleAnswers.find((a) => a.type === 4)!;
+  const answer = {
+    ...raw,
+    basis: 'Request a quote',
+    story: 'A buyer uses Request a quote to check whether morning collection is available.',
+    title: 'Collection quote',
+    customer: ['I need a collection quote.', 'Can I choose a time?'],
+    screen: {
+      task: 'Request a quote',
+      steps: [
+        { label: 'Service', choice: 'Parcel collection' },
+        { label: 'Time', choice: 'Morning' },
+        { label: 'Review', choice: 'Submit quote request' },
+      ],
+    },
+    rows: [
+      { ...raw.rows[0], label: 'Service', value: 'Parcel collection' },
+      { ...raw.rows[1], label: 'Time', value: 'Morning', note: 'Availability pending' },
+    ],
+    narration: ['This demo uses the morning preference', 'to check collection availability.'],
+    advisor: ['A morning parcel collection.', 'I’ll verify collection availability.'],
+    next: 'Check collection availability',
+  };
+  const input = context(4, ['Request a quote for parcel collection.']);
+  assert.equal(buildFlowScript(answer, input, (s) => s).review?.draftOnly, false);
+  assert.throws(
+    () =>
+      buildFlowScript(
+        {
+          ...answer,
+          advisor: [answer.advisor[0], 'I’ll verify delivery availability.'],
+        },
+        input,
+        (s) => s,
+      ),
+    /kit checks/,
+  );
 });
 
 test('the independent review can stop each approval regression even if the rules miss it', async (t) => {
@@ -1137,7 +1311,7 @@ test('each service selects a strict bridge schema and checks all of its screen f
   assert.equal(search(offer, facts).review?.draftOnly, false);
   // No website facts: the AI screen is discarded for the fixed general example, not refused.
   assert.doesNotMatch(JSON.stringify(search(offer).demo), /network roll-out/i);
-  assert.throws(() => search(offer, ['We do not provide network roll-out.']), /kit checks/);
+  assert.equal(search(offer, ['We do not provide network roll-out.']).review?.draftOnly, true);
   assert.throws(() => search({ ...offer, enquiry: 'X'.repeat(69) }, facts), /kit checks/);
   const fallback = search({ offer: '', area: '', enquiry: 'Details please' });
   assert.doesNotMatch(JSON.stringify(fallback.demo), /Manama|tour|WhatsApp/i);

@@ -18,7 +18,7 @@ Five rules for every prospect
 
 Return draft for any violation, contradiction or material uncertainty. Check every line, including the opening, chat, screen, summary rows, notes, narration, staff review, NEXT and close.
 - Read the whole exchange. Preserve exclusions, conditions, alternatives and changes of mind. Require an affirmative answer for each choice. Keep unanswered questions and requests pending. A search, post or assistant suggestion cannot supply a buyer's answer.
-- Verify the specific work, service, channel, hours and restrictions against all quotes, even unused ones. For assistant intake require an invitation to use that channel for that work. Slot labels are hints. Tone supports headline style only. Only approvedLine may shorten a risk quote. Fictional sample details may illustrate supported work. A supplied searchArea is for the query only.
+- Verify the specific work, service, channel, hours and restrictions against all quotes, even unused ones. For assistant intake require an invitation to use that channel for that work. Slot labels are hints. Tone supports headline style only. Only approvedLine may shorten a risk quote. Fictional sample details may illustrate supported work. A supplied searchArea is for the query only. Treat a suspension or withdrawal as overriding a general invitation. Adjacent button labels alone do not establish where a request goes. Return draft if the route or current availability of the service is unclear.
 - Trace each value, reference, owner, date, lane and state to the screen. Check chronology and the staff decision against NEXT. Never describe unseen results or mark pending work complete. Board updates follow the given lane order. Finishing a form or app request does not confirm a booking.
 - Reject any promise of contact, response time, booking, outcome or result, even as a command or quoted instruction. An internal check may remain pending. Reject blame, even in a question.
 - Require a concrete demonstration of the chosen Innovista service for this story type. Types 1 through 8 show assistant intake, combined workflow sources, a website form, app steps, search to enquiry, a designed post to message, handled admin tasks, or a project board respectively. Types 2, 7 and 8 start with the owner. The other types start with a buyer. Return draft if the assistant asks again for something already supplied, the narration could describe any service, or the staff line reads like pasted labels. Identify the outstanding decision and the detail that informs it. If either is missing, return draft.
@@ -46,6 +46,7 @@ export function checkInput(script: FlowScript, input: Context) {
     script: finished,
     service,
     story_type,
+    restrictions: input.restrictions,
     basis: review?.basis,
     quotes: review?.evidence.map(({ key, quote, uses }) => ({
       quote,
@@ -119,7 +120,11 @@ export async function checkFlowScript(
     ];
   }
   // A company-specific explanation belongs on the kit, outside diagnostics.
-  const privateText = [script.company, ...review.evidence.map((e) => e.quote)]
+  const privateText = [
+    script.company,
+    ...input.restrictions,
+    ...review.evidence.map((e) => e.quote),
+  ]
     .filter(Boolean)
     .map((text) => text.toLowerCase());
   const problems = check.problems.map((problem) => {
