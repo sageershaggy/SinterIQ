@@ -1129,7 +1129,7 @@ async function checkNumberRequests(
   held: boolean,
   forbidden: RegExp,
   mask: (s: string) => string,
-  maskedInstruction = mask(excerpt),
+  maskedInstruction: string | null = mask(excerpt),
 ) {
   assert.ok(page.includes(excerpt));
   for (const phone of ['', saved]) {
@@ -1159,7 +1159,11 @@ async function checkNumberRequests(
       assert.ok(writer.facts.length && checker.quotes?.length);
       for (const request of [writer, checker]) {
         assert.equal(request.service.description, '');
-        assert.equal(request.restrictions.includes(maskedInstruction), Boolean(quote), page);
+        assert.equal(
+          request.restrictions.includes(maskedInstruction ?? mask(excerpt)),
+          Boolean(quote && maskedInstruction),
+          page,
+        );
       }
       assert.ok(
         websites.flat().some((p) => p.text === mask(page)),
@@ -1236,6 +1240,121 @@ test('round 24 screens mobiles beside headings and the Jio IVR instruction in ev
       (s) => s.replace(digits, '[phone]').replace(/\s+/g, ' '),
     );
   }
+});
+
+test('round 26 screens reception extensions on the page and in quoted instructions', async (t) => {
+  const run = noticeReview(t);
+  for (const [excerpt, digit] of [
+    ['Please contact Reception on 0.', '0'],
+    ['contact Reception at 9', '9'],
+  ]) {
+    await checkNumberRequests(
+      run,
+      evidenceText('<p>' + excerpt + '</p>'),
+      excerpt,
+      digit,
+      true,
+      /Reception (?:on|at) [09]/i,
+      (s) => s.replace(digit, '[phone]'),
+      // The name guard excludes the entire "contact Reception ..." route.
+      null,
+    );
+  }
+});
+
+test('round 26 screens vanity listings before the writer and both reviews', async (t) => {
+  const run = noticeReview(t);
+  const listing = evidenceText(
+    '<h2>Cab Booking Phone Numbers</h2><table><tr><td>Maxi Taxi</td>' +
+      '<td>13 MAXI<br>13 6294</td></tr></table>',
+  );
+  await checkNumberRequests(
+    run,
+    listing,
+    'Maxi Taxi 13 MAXI 13 6294',
+    '136294',
+    true,
+    /\bMAXI\b|\b13\b|6294/,
+    (s) => s.replace('13 MAXI 13 6294', '[phone] [phone]').replace('\n', ' '),
+  );
+  for (const [label, phone] of [
+    ['13 MAXI', '136294'],
+    ['1300 Flowers', '13003569377'],
+    ['1800-FLOWERS', '18003569377'],
+    ['800-BMW (269)', '800269'],
+  ]) {
+    const excerpt = 'Call ' + label + ' for bookings.';
+    await checkNumberRequests(
+      run,
+      evidenceText('<p>' + excerpt + '</p>'),
+      excerpt,
+      phone,
+      false,
+      /MAXI\b|Flowers|BMW|269|1300|1800|800|\b13\b/i,
+      (s) => s.replace(label, '[phone]'),
+    );
+  }
+});
+
+test('round 26 distinguishes addressed numbers from clocks, counts and brand prose', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const cue of ['contact', 'call', 'ring', 'phone', 'dial']) {
+    for (const destination of ['on', 'Reception at', 'housekeeping via', 'the front desk by']) {
+      const prefix = cue + ' ' + destination + ' ';
+      for (const digits of ['0', '9', '12', '333', '2026', '123456789'])
+        assert.equal(maskDetails(prefix + digits + ' requests', screen), prefix + '[phone] requests');
+    }
+    for (const time of ['9 am', '9:30', "9 o'clock", '9 o’clock']) {
+      const text = cue + ' Reception at ' + time;
+      assert.equal(maskDetails(text, screen), text);
+    }
+  }
+  for (const [text, expected] of [
+    ['Contact Reception on 0 9:30', 'Contact Reception on [phone] 9:30'],
+    ['Contact Reception on 0 or 9', 'Contact Reception on [phone] or [phone]'],
+    ['Phone Reception on 13 today', 'Phone Reception on [phone] today'],
+    ['Phone housekeeping via 12 9 am', 'Phone housekeeping via [phone] 9 am'],
+    ['13 MAXI', '[phone]'],
+    ['13CABS (13 2227)', '[phone] ([phone])'],
+    ['13CABS | 13 2227', '[phone] | [phone]'],
+    ['13MAXI (call now)', '[phone] (call now)'],
+    ['Call 13 MAXI or 13CABS', 'Call [phone] or [phone]'],
+    ['Call 13 CARE', 'Call [phone]'],
+    ['13 6294 – 13 Maxi', '[phone]–[phone]'],
+    ['13 6294 or 13MAXI', '[phone] or [phone]'],
+    ['Booking phone numbers\n13CABS', 'Booking phone numbers [phone]'],
+    ['Phone bookings: 13CABS', 'Phone bookings: [phone]'],
+    ['Phone 13 flowers', 'Phone [phone]'],
+    ['Call anytime 13CABS', 'Call anytime [phone]'],
+    ['Call 13CABS', 'Call [phone]'],
+    ['Phone 1300-FLOWERS', 'Phone [phone]'],
+    ['1300-flowers', '[phone]'],
+    ['Phone 1300 CALLME', 'Phone [phone]'],
+    ['Telephone listings\nTaxi service 13CABS', 'Telephone listings Taxi service [phone]'],
+    ['Dial 1800-FLOWERS', 'Dial [phone]'],
+  ])
+    assert.equal(maskDetails(text, screen), expected, text);
+  for (const text of [
+    '13CABS',
+    'Book a ride with 13CABS today.',
+    '13CABS operates across Australia.',
+    '13CABS offers phone bookings.',
+    'Call the front desk at 9:13 HELP',
+    '13 rooms',
+    'Call back in 13 minutes',
+    'From 1300 to 1800 hours',
+  ])
+    assert.equal(maskDetails(text, screen), text, text);
+});
+
+test('round 26 keeps brand prose and explicit clocks in all three requests', async (t) => {
+  const copy = "13CABS operates across Australia. Call the desk at 9 am, 9:30 or 9 o'clock.";
+  const { calls, payloads, site } = await noticeReview(t)(copy, clearSite, 4, copy, (_, lead) => {
+    lead.company_phone = '132227';
+  });
+  assert.deepEqual(calls, ['writer', 'script', 'site']);
+  for (const request of payloads.slice(0, 2)) assert.ok(strings(request).includes(copy));
+  assert.ok(site.some((batch) => batch.passages.some((p) => p.text === copy)));
 });
 
 test('round 25 screens grouped numbers and short instructions on pages and in quotes', async (t) => {

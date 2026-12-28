@@ -65,14 +65,16 @@ function protectedShortNumber(number: string, before: string, after: string, dat
 
 // A directory label can put digits on either side of the brand. Stop at
 // the next word, and leave an explicit opening time outside the label.
-const prefix = /(?:8000?|600|9200|1800)/.source;
+const prefix = /(?:8000?|600|9200|1300|1800)/.source;
 const join = /(?: ?\p{Pd})? ?/u.source;
 const group = /(?:\(\d+\)|\d+)/.source;
 const brandWord = String.raw`(?!(?<= )(?:AM|PM|HRS?|HOURS?|AND|OR|FOR|ONLY|TO|ON|AT|FROM|IN|IS|WITH|VIA|BY|THEN|IF|WHEN|WHILE|${currencies})\b)([A-Z]{2,8})`;
-const notClock = /(?!\(?\d{1,2}(?::| ?[AaPp][Mm]\b))/.source;
+const notClock = /(?!\(?\d{1,2}(?::| ?[ap]\.?m\b| o['’]clock\b))/.source;
+// Australian listings often repeat the whole number after the name.
+// Leave those digits together for the numeric scan ("13 MAXI 13 6294").
 const brand = new RegExp(
-  String.raw`(?<![\p{L}\d])(?:tel:)?(?:\+\d{3}${join})?${prefix}${join}` +
-    String.raw`(?:${group}${join})?${brandWord}(?:${join}${notClock}${group})?(?![\p{L}\d])`,
+  String.raw`(?<![\p{L}\d]|\d:)(?:tel:)?(?:\+\d{3}${join})?(?:13${join}${brandWord}|` +
+    String.raw`${prefix}${join}(?:${group}${join})?${brandWord}(?:${join}${notClock}${group})?)(?![\p{L}\d])`,
   'giu',
 );
 const wholeBrand = new RegExp('^' + brand.source + '$', 'iu');
@@ -99,6 +101,12 @@ const directDial = new RegExp(
   dialInstruction.source + '\\p{L}*(?:[ -](?:us|nous|on|at|le|au))*[ .:|#=(\\t-]*$',
   'iu',
 );
+// Anchor the instruction to this destination. "Contact" or "phone" elsewhere
+// in the clause should not turn every small quantity into an extension.
+const addressed =
+  /\b(?:contact|call|ring|phone|dial)(?:\s[\p{L}'’-]+){0,3}\s(?:on|at|via|by)[\s:#(-]+/iu;
+const destinationCue = new RegExp(addressed.source + '$', 'iu');
+const dialCue = new RegExp(dialInstruction.source + '|' + addressed.source + '(?=\\d)', 'iu');
 
 function contactClause(value: string) {
   if (contact.test(value) || numbered.test(value)) return true;
@@ -164,13 +172,13 @@ function clauseReader(text: string) {
   const context = clauses(text);
   let clause = context.next().value!;
   let instruction = contactClause(clause.text);
-  let dialAt = clause.text.search(dialInstruction);
+  let dialAt = clause.text.search(dialCue);
   let labelled = timeWords.test(clause.text);
   return (at: number) => {
     while (at > clause.start + clause.text.length) {
       clause = context.next().value!;
       instruction = contactClause(clause.text);
-      dialAt = clause.text.search(dialInstruction);
+      dialAt = clause.text.search(dialCue);
       labelled = timeWords.test(clause.text);
     }
     return { clause, instruction, labelled, dial: dialAt >= 0 && at > clause.start + dialAt };
@@ -184,7 +192,7 @@ const twelve = /(?:0?[1-9]|1[0-2])(?::[0-5]\d)?/.source;
 const suffix = / ?[ap]\.?m\b/.source;
 const dash = / ?\p{Pd} ?/u.source;
 const meridiem = String.raw`(?:${twelve}(?:${suffix}\.?)?${dash})?${twelve}${suffix}`;
-const explicit = `${meridiem}|${clock}(?:${dash}${clock})?`;
+const explicit = `${meridiem}|${clock}(?:${dash}${clock})?|(?:0?[1-9]|1[0-2]) o['’]clock\\b`;
 const dates = /\d{4}-\d\d-\d\d|\d{1,2}\/\d{1,2}\/\d{4}|\d{1,2},?[ -]\d{4}/.source;
 // Refuse fragments of malformed ranges. A full stop can separate a
 // complete date or clock from the next headline's count.
@@ -344,20 +352,45 @@ function phoneEnd(text: string, at: number, stop: number, dial: boolean) {
   return stop;
 }
 
+// A compact name like "13CABS" also appears in ordinary company prose.
+// Look on both sides of the label, including across table cells and rows.
+function vanityContext(text: string, start: number, label: string) {
+  const before = text.slice(Math.max(0, start - 120), start);
+  const after = text.slice(start + label.length, start + label.length + 32);
+  return (
+    /^tel:/i.test(label) ||
+    phoneLabel.test(before) ||
+    destinationCue.test(before) ||
+    /\b(?:phone|telephone|booking|contact) (?:numbers?|listings?|directory|bookings?)\b[^.!?;]*$/i.test(before) ||
+    (/\b(?:call|dial|ring|phone)\w*\b[^.!?;\n]*$/i.test(before) && !label.includes(' ')) ||
+    /^[\s(|:/-]+(?:call|dial|ring|phone|tel)\b/i.test(after) ||
+    /\d{3,}[\s\p{Pd}()|/]*(?:or )?$/iu.test(before) ||
+    /^[\s\p{Pd}(|/]*(?:or )?(?:13[ -]?)?\d{4}/iu.test(after)
+  );
+}
+
 // Keep offsets and prose boundaries intact. Otherwise the short groups
 // could join an adjacent reference such as F24 or L24 in the numeric scan.
 function separateBrands(text: string, collect: (label: string, start: number) => void) {
   const read = clauseReader(text);
-  return text.replace(brand, (label, word: string, start) => {
+  return text.replace(brand, (label, shortWord: string, longWord: string, start: number) => {
     const { clause, instruction } = read(start);
-    if (label.includes(' ' + word) && (contact.test(word) || timeWords.test(word))) return label;
-    // An isolated proper name can itself be a directory entry ("800 Emaar").
-    // In prose, require a phone cue or dialling digits for mixed-case names.
-    if (
+    const word = shortWord ?? longWord;
+    const capitals = word === word.toUpperCase();
+    if (label.includes(' ' + word) && (timeWords.test(word) || (!capitals && contact.test(word))))
+      return label;
+    if (shortWord) {
+      // A separated four-letter code can be the entire quoted listing.
+      if (/^13 (?:now|today|please)$/i.test(label)) return label;
+      if (!/^13[ \p{Pd}]+[A-Z]{4}$/u.test(label) && !vanityContext(text, start, label))
+        return label;
+    } else if (
       !instruction &&
-      word !== word.toUpperCase() &&
+      !capitals &&
+      !/^(?:1300|1800)\p{Pd}/u.test(label) &&
       label.endsWith(word) &&
-      !(/^[A-Z]/.test(word) && clause.text.trim() === label)
+      !(/^[A-Z]/.test(word) && clause.text.trim() === label) &&
+      !vanityContext(text, start, label)
     )
       return label;
     collect(label, start);
@@ -418,7 +451,8 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         // without a word to break the run, as in “Call 101. £250”.
         const boundaryAt = clause.start + clause.text.length;
         const nextPrice = boundaryAt < stop && /^ *\p{Sc}/u.test(text.slice(boundaryAt + 1));
-        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop, dial);
+        const destination = destinationCue.test(text.slice(Math.max(0, at - 120), at));
+        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop, dial || destination);
         const number = text.slice(at, end);
         const digitCount = digitsOnly(number).length;
         const registered = /^\d+$/.test(number) && register.test(before);
@@ -433,7 +467,7 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
           yield [at - 4, end + extension.length] as const;
         } else if (
           (instruction && joinedCode.test(number)) ||
-          (dial && number !== '24/7' && directDial.test(before))
+          (number !== '24/7' && (destination || (dial && directDial.test(before))))
         ) {
           yield codeSpan(at, number);
         } else if (!registered && !money && number !== '24/7') {
