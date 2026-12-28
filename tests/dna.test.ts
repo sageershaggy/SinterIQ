@@ -464,7 +464,9 @@ test('1. Collect stores gzip HTML, clean text, hash and date; unchanged adds no 
   );
   const servicesHtml = htmlPage(
     'Acme Services',
-    'Acme Pumps provides pump design, custom machining, and on-site maintenance contracts across Europe.',
+    'Acme Pumps provides pump design, custom machining, and on-site maintenance contracts across Europe.' +
+      '<ul><li>Call 101</li><li>Founded in 1998</li></ul>' +
+      '<table><tr><th>Care</th><td>121</td></tr><tr><td>Price</td><td>EUR 250</td></tr></table>',
   );
   const site = await startFakeSite({
     'acme.example/': homeHtml,
@@ -511,6 +513,10 @@ test('1. Collect stores gzip HTML, clean text, hash and date; unchanged adds no 
   }>;
 
   assert.equal(rows1.length, 3);
+  const proof = ws.db.prepare(
+    "SELECT proof_text FROM dna_sources WHERE project_id=? AND lead_id=? AND url='https://acme.example/services'",
+  ).pluck().get(project.id, lead.id);
+  assert.match(String(proof), /Call 101\nFounded in 1998\nCare 121\nPrice EUR 250/);
   for (const row of rows1) {
     assert.ok(Buffer.isBuffer(row.html_gz), 'html_gz should be a gzip Buffer');
     const gunzipped = zlib.gunzipSync(row.html_gz!).toString('utf8');

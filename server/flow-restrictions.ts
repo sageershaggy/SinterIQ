@@ -25,7 +25,7 @@ export function limiting(text: string) {
 export function partitionQuote(quote: string) {
   const parts = quote
     .trim()
-    .split(/(?<!\b(?:Mr|Mrs|Ms|Dr|Prof)\.)(?<!\b(?:No|Reg)\.(?=\s+\d))(?<=[.!?])\s+|[\r\n]+/i);
+    .split(/(?<!\b(?:Mr|Mrs|Ms|Dr|Prof)\.)(?<!\b(?:No|Reg)\.(?=\s+(?:\d|\[phone\])))(?<=[.!?])\s+|[\r\n]+/i);
   const groups: string[] = [];
   for (const raw of parts) {
     const part = raw.trim();

@@ -1024,8 +1024,9 @@ test('unlabelled numbers are screened before splitting DNA, descriptions and web
   ].join(' ');
   const expected = routing.replace(/800 865|54389|789•654/g, '[phone]');
   const keep =
-    'Hours (9-5 pm). F24 L24 INV-2024. Licence No. 05965. Date 28/12/2026. Open 08:00–17:00. Cost £12345 and 12.345%.';
-  const message = routing + ' ' + keep;
+    'Hours (9-5 pm). F24 L24 INV-2024. Licence 05965. Date 28/12/2026. Open 08:00–17:00. Cost £12345 and 12.345%.';
+  const message = routing + ' Licence No. 05965. ' + keep;
+  const screened = expected + ' Licence No. [phone]. ' + keep;
   const { review, payloads, site } = await run(
     message + ' Campus information. '.repeat(550) + message,
     clearSite,
@@ -1042,12 +1043,11 @@ test('unlabelled numbers are screened before splitting DNA, descriptions and web
   const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
   const checker = payloads[1] as ReturnType<typeof checkInput>;
   for (const input of [writer, checker]) {
-    assert.equal(input.service.description, expected + ' ' + keep);
+    assert.equal(input.service.description, screened);
     assert.ok(input.restrictions.join(' ').includes(expected));
-    assert.ok(input.restrictions.includes('Licence No. 05965.'));
+    assert.ok(input.restrictions.includes('Licence No. [phone].'));
   }
-  for (const batch of site)
-    assert.ok(batch.passages.some((p) => p.text.includes(expected + ' ' + keep)));
+  for (const batch of site) assert.ok(batch.passages.some((p) => p.text.includes(screened)));
   assert.ok(!writer.facts.some((q) => q.includes('[phone]')));
   assert.ok(!checker.quotes?.some((q) => q.quote.includes('[phone]')));
 });
@@ -1060,7 +1060,7 @@ function assertScreened(payload: unknown, hours?: string) {
     assert.doesNotMatch(value, /[⁰¹²³⁴-⁹⓪①-⑨⓿⓵-⓽❶-❾➀-➈➊-➒]/u);
     const text = (hours ? value.replaceAll(hours, 'hours') : value).normalize('NFKC');
     const withoutAllowed = text
-      .replace(/Licence No\. 05965|28\/12\/2026|08:00–17:00|£12345|12\.345%|F24 L24 INV-2024/g, '')
+      .replace(/Licence 05965|28\/12\/2026|08:00–17:00|£12345|12\.345%|F24 L24 INV-2024/g, '')
       .replaceAll('9:00 AM to 6:00 PM', '')
       .replace(
         /Vertical 9:16|At 22:20|0\.45 second pause|Finish by [56] seconds|top 20% and bottom 30%/g,
@@ -1112,6 +1112,123 @@ async function assertMaskedRequests(
     );
   return { writer, checker, websites };
 }
+
+test('round 22 screens published e& and Airtel instructions before all three requests', async (t) => {
+  const run = noticeReview(t);
+  for (const [html, digits, expected] of [
+    [
+      '<p>You can pay the exit charges by calling 101.</p>',
+      '101',
+      'You can pay the exit charges by calling [phone].',
+    ],
+    [
+      '<ul><li>By dialling *101#</li><li>By calling 101</li></ul>',
+      '101',
+      'By dialling [phone] By calling [phone]',
+    ],
+    [
+      '<table><tr><td>Airtel Customer Care Number</td><td>198</td></tr></table>',
+      '198',
+      'Airtel Customer Care Number [phone]',
+    ],
+    [
+      '<table><tr><td>Complain Number</td><td>121</td></tr></table>',
+      '121',
+      'Complain Number [phone]',
+    ],
+  ]) {
+    const notice = evidenceText(html);
+    assert.ok(notice.includes(digits));
+    for (const phone of ['', digits]) {
+      for (const quote of ['', notice]) {
+        const { calls, review, payloads, site } = await run(
+          notice,
+          clearSite,
+          4,
+          quote,
+          (_, lead) => {
+            lead.company_phone = phone;
+          },
+          '',
+        );
+        assert.deepEqual(calls, ['writer', 'script', 'site'], notice);
+        assert.equal(review.draftOnly, false, notice);
+        const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+        const checker = payloads[1] as ReturnType<typeof checkInput>;
+        assert.ok(writer.facts.length && checker.quotes?.length);
+        for (const input of [writer, checker]) {
+          assert.equal(input.service.description, '');
+          assert.equal(input.restrictions.includes(expected), Boolean(quote), notice);
+        }
+        assert.ok(
+          site[0].passages.some((p) => p.text === expected),
+          notice,
+        );
+        for (const value of strings(payloads)) assert.ok(!value.includes(digits), value);
+      }
+    }
+  }
+});
+
+test('round 22 uses contact stems across a clause and keeps separate rows and items readable', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const cue of [
+    'Calling',
+    'dialling',
+    'DIALING',
+    'ringing',
+    'phoning',
+    'telephone',
+    'texting',
+    'SMSes',
+    'WhatsApping',
+    'hotlines',
+    'helplines',
+    'contacting',
+    'reaching',
+    'customer care',
+    'customer service',
+    'complaints',
+    'supporting',
+    'enquiries',
+    'inquiries',
+    'numbers',
+  ]) {
+    const text = '123 or #7, ' + cue + ' | 456 or *101*2# at 09:00–17:00 and 6 pm.';
+    assert.equal(
+      maskDetails(text, screen),
+      '[phone] or [phone], ' + cue + ' | [phone] or [phone] at 09:00–17:00 and 6 pm.',
+    );
+  }
+  for (const [text, expected] of [
+    ['No. 121 or 198', 'No. [phone] or [phone]'],
+    ['No. Open since 2026', 'No. Open since 2026'],
+    ['Customer Care Number | 198', 'Customer Care Number | [phone]'],
+    ['Complain Number | 121', 'Complain Number | [phone]'],
+    ['By dialing *101# at 9 am', 'By dialing [phone] at 9 am'],
+    ['Dial *1# 09:00', 'Dial [phone] 09:00'],
+    ['Call 101 at 9 a.m. or 198', 'Call [phone] at 9 a.m. or [phone]'],
+    ['1\n101 for support', '1 [phone] for support'],
+    ['Call 101. £250 per person.', 'Call [phone]. £250 per person.'],
+    ['Support 121\n€250', 'Support [phone] €250'],
+    ['Call 101# or #12# or *7', 'Call [phone] or [phone] or [phone]'],
+    [
+      'Call 123. Founded in 2026. F24 is £123. Open 24/7.',
+      'Call [phone]. Founded in 2026. F24 is £123. Open 24/7.',
+    ],
+    [
+      evidenceText('<ul><li>Call 101</li><li>Founded in 2026</li></ul>'),
+      'Call [phone] Founded in 2026',
+    ],
+    [
+      evidenceText(
+        '<table><tr><td>Price</td><td>AED 250</td></tr><tr><th>Care</th><td>121</td></tr></table>',
+      ),
+      'Price AED 250 Care [phone]',
+    ],
+  ])
+    assert.equal(maskDetails(text, screen), expected, text);
+});
 
 test('round 21 screens du and Emaar instructions in facts, quotes and website passages', async (t) => {
   const run = noticeReview(t);
@@ -1182,8 +1299,8 @@ test('round 21 applies contact instructions across a clause and preserves other 
     '800 seats',
     '800 AED',
     'Send 155 parcels',
-    'Contact us since 1900',
-    'Call us in 2099',
+    'Founded in 1900',
+    'Valid until 2099',
     'Open 24/7',
     'F24',
     'Hours 0800 to 1700',
@@ -1191,6 +1308,8 @@ test('round 21 applies contact instructions across a clause and preserves other 
     assert.equal(maskDetails(text + '; call us on 155.', screen), text + '; call us on [phone].');
   for (const text of [
     'Call 1900',
+    'Contact us since 1900',
+    'Call us in 2099',
     'Dial (2099)',
     'call us on 2001',
     'Call Centre (2026)',
@@ -1889,7 +2008,7 @@ test('Flow uses the whole decoded run regardless of surrounding words', () => {
   assert.doesNotMatch(maskDetails('800555 0800-1234 (phone)', screen), /\d/);
   assert.equal(
     maskDetails('Licence No. 05965. Tel. No. 800555. TRN 1234567890.', screen),
-    'Licence No. 05965. Tel. No. [phone]. TRN 1234567890.',
+    'Licence No. [phone]. Tel. No. [phone]. TRN 1234567890.',
   );
 });
 
@@ -1921,16 +2040,17 @@ test('Flow protects times, dates, amounts and references without a phone label',
     'F24',
     'L24',
     'INV-2024',
-    'Licence No. 05965',
+    'Licence 05965',
     'VAT 05965',
     'Reg. 05965',
-    'Trade Licence No. 05965',
-    'Reg. No. 05965',
-    'CR No. 05965',
+    'Trade Licence 05965',
+    'CR 05965',
     'TRN 100123456789012',
   ]) {
     assert.equal(maskDetails(kept + '.', screen), kept + '.');
   }
+  for (const label of ['Licence', 'Trade Licence', 'Reg.', 'CR'])
+    assert.equal(maskDetails(label + ' No. 05965', screen), label + ' No. [phone]');
   for (const number of [
     '12345',
     '123.456',

@@ -28,25 +28,22 @@ const brand = new RegExp(
 const wholeBrand = new RegExp('^' + brand.source + '$', 'iu');
 const serviceDigits = new RegExp(`^${prefix}${join}${group}$`, 'u');
 
+// Match at the start of a word, including inflections such as dialling
+// and complaints. The same stems identify a directly addressed code.
 const contact =
-  /\b(?:call(?:[ -]cent(?:re|er))?|dial|ring|phone|tel|hotline|contact|reach us|sms|text|whatsapp|toll[ -]?free)\b|\bt *:/i;
-const phoneLabel = new RegExp(`(?:${contact.source})(?: us)?(?: on| at| to)?[.: #(-]*$`, 'i');
-const messageTarget = /\b(?:sms|text|send)\b[^;!?.\n]*\bto[ :(-]*$/i;
+  /\b(?:(?:call|dial|ring|phon|tel|text|sms|whatsapp|hotline|helpline|contact|reach|care|complain|support|enquir|inquir|number)[a-z]*|customer[ -]service\w*|toll[ -]?free\b|t *:)/i;
+const numbered = /\bno\. *(?=\d)/i;
+const phoneLabel = new RegExp(
+  String.raw`(?:${contact.source}|\bno\.)(?:[ -]cent(?:re|er)| us)?(?: on| at| to)?[.: |#(-]*$`,
+  'i',
+);
+const messageTarget = /\b(?:sms\w*|text\w*|send\b)[^;!?.\n]*\bto[ :(-]*$/i;
+const dialString = /^(?=[*#\d]*[*#])(?=[*#\d]*\d)[*#\d]+$/;
 
 function contactClause(value: string) {
-  if (contact.test(value)) return true;
+  if (contact.test(value) || numbered.test(value)) return true;
   const send = value.search(/\bsend\b/i);
   return send >= 0 && /\bto\b/i.test(value.slice(send));
-}
-
-// A year elsewhere in a contact clause is still a year. A directly
-// addressed destination such as "Dial 2001" takes precedence.
-function directTarget(before: string) {
-  return phoneLabel.test(before) || messageTarget.test(before);
-}
-
-function contactNumber(number: string, before: string) {
-  return /\d{3}/.test(number) && (!/^\(?(?:19|20)\d\d\)?$/.test(number) || directTarget(before));
 }
 
 // Keep the parentheses of a standalone code in both scans. Parentheses
@@ -61,7 +58,8 @@ export function directoryPhone(number: string, before: string) {
   return (
     wholeBrand.test(number) ||
     telLink.test(number) ||
-    (/^\d{3,4}$/.test(number) && directTarget(before))
+    dialString.test(number) ||
+    (/^\d{3,4}$/.test(number) && (phoneLabel.test(before) || messageTarget.test(before)))
   );
 }
 
@@ -86,7 +84,8 @@ function validDate(value: string, before: string) {
 }
 
 // Keep decimals and directory labels inside a clause.
-const boundary = /[;!?。！？\n]|(?<!\b(?:tel|no|reg|ext|dr|mr|mrs|ms|prof))\.(?=\s*(?:\p{L}|$))/giu;
+const boundary =
+  /[;!?。！？\n]|(?<!\b(?:tel|no|reg|ext|dr|mr|mrs|ms|prof|[ap](?=\.m\b)|[ap]\.m(?=\.\s+(?:and|or|to)\b)))\.(?=\s*(?:[\p{L}\p{Sc}]|$))/giu;
 const timeWords =
   /\b(?:only|until|before|after|between|accepted|windows?|requests?|submissions?|deadlines?|days|noon|midnight|weekdays?|weekends?|mon(?:days?)?|tue(?:s|sdays?)?|wed(?:nesdays?)?|thu(?:rs?|rsdays?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?)\b/i;
 
@@ -266,7 +265,8 @@ function phoneEnd(text: string, at: number, stop: number, instruction: boolean) 
     if (
       digitsOnly(number).length >= 5 ||
       countBeforeClock.test(text.slice(at, stop)) ||
-      (instruction && /\d{3}/.test(number))
+      (instruction &&
+        (/\d{3}/.test(number) || /[*#]/.test(text.slice(Math.max(0, at - 1), end + 1))))
     )
       return /^\(\d+$/.test(number) && text[end] === ')' ? end + 1 : end;
   }
@@ -300,11 +300,21 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
   text = separateBrands(text, (label, start) => labels.push([start, start + label.length]));
   yield* labels;
   yield* savedSpans(text, known);
+  // Include the dial symbols even when a saved phone also matches just
+  // the digits. The provider screen merges overlapping source spans.
+  for (const clause of clauses(text)) {
+    if (!/[*#]/.test(clause.text) || !contactClause(clause.text)) continue;
+    for (const match of clause.text.matchAll(/[*#\d]+/g)) {
+      if (!dialString.test(match[0])) continue;
+      const start = clause.start + match.index;
+      yield [start, start + match[0].length] as const;
+    }
+  }
   for (const match of text.matchAll(run)) {
     let at = match.index;
     const stop = at + match[0].length;
     while (at < stop) {
-      const { instruction, labelled } = read(at);
+      const { clause, instruction, labelled } = read(at);
       // Only classify a complete run from its start. A date, clock or
       // labelled range can be followed by another range or a count.
       token.lastIndex = at;
@@ -325,7 +335,11 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         }
         at = end;
       } else {
-        const end = phoneEnd(text, at, stop, instruction);
+        // A currency sign can begin the next sentence or table row
+        // without a word to break the run, as in “Call 101. £250”.
+        const boundaryAt = clause.start + clause.text.length;
+        const nextPrice = boundaryAt < stop && /^ *\p{Sc}/u.test(text.slice(boundaryAt + 1));
+        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop, instruction);
         const number = text.slice(at, end);
         const registered = /^\d+$/.test(number) && register.test(before);
         const money =
@@ -334,14 +348,19 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         if (/\btel:$/.test(before) && telLink.test('tel:' + number)) {
           const extension = /^;ext=\d+/.exec(text.slice(end))?.[0] ?? '';
           yield [at - 4, end + extension.length] as const;
-        } else if (instruction && contactNumber(number, before)) {
+        } else if (instruction && /\d{3}/.test(number)) {
           yield codeSpan(at, number);
         } else if (
           !registered &&
           !money &&
           (digitsOnly(number).length >= 5 || serviceDigits.test(number))
-        )
+        ) {
           yield [at, end] as const;
+        } else if (!instruction) {
+          // An unmasked run can bridge lines. Check the following row
+          // under its own contact label before leaving the run.
+          end = Math.min(end, boundaryAt + 1);
+        }
         at = end;
       }
       // A phone following a visible clock can have its own country prefix.

@@ -150,6 +150,10 @@ function collect(html: string, keepHidden: boolean, proof = false) {
   let text = '';
   const links = proof ? telephoneLinks() : undefined;
   let skipped = 0;
+  // Keep each visible list item and table row together for contact screening.
+  // Cells are separated by spaces, so a label still governs its value.
+  const gap = (name: string) =>
+    proof && !skipped && (name === 'li' || name === 'tr') ? '\n' : ' ';
   const stack: boolean[] = [];
   const parser = new Parser(
     {
@@ -159,15 +163,15 @@ function collect(html: string, keepHidden: boolean, proof = false) {
           proof ? hiddenFromProof(name, attributes) : isHiddenPart(name, attributes);
         stack.push(skip);
         if (skip) skipped++;
-        if (!joins.has(name)) text += ' ';
+        if (!joins.has(name)) text += gap(name);
       },
       onclosetag(name) {
         if (links) text = links.close(name, text);
+        if (!joins.has(name)) text += gap(name);
         if (stack.pop()) skipped--;
-        if (!joins.has(name)) text += ' ';
       },
       ontext(data) {
-        if (!skipped) text += data;
+        if (!skipped) text += proof ? data.replace(/\n/g, ' ') : data;
       },
     },
     { decodeEntities: true },
@@ -176,7 +180,8 @@ function collect(html: string, keepHidden: boolean, proof = false) {
   for (let at = 0; at < html.length && stack.length < 3000; at += 32_768)
     parser.write(html.slice(at, at + 32_768));
   parser.end();
-  return text.replace(/[\u00ad\u200b\u2060\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  return text.replace(/[\u00ad\u200b\u2060\ufeff]/g, '')
+    .replace(/\s+/g, space => proof && space.includes('\n') ? '\n' : ' ').trim();
 }
 
 /** Evidence must be visible without a script. Never use the reading fallback below. */
