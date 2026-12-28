@@ -162,6 +162,8 @@ interface JoinedMailboxRow extends SignatureRow {
   paused_at: string | null;
   pause_reason: string;
   pause_detail: string;
+  cooldown_until: string | null;
+  restart_level: number | null;
   health_reset_at: string;
   revision: number;
 }
@@ -176,7 +178,8 @@ const selectMailboxJoined = `
     m.imap_host, m.imap_username, m.imap_password, m.imap_folder, m.imap_enabled,
     m.imap_last_sync, m.imap_last_error, m.daily_cap, m.warmup_started_on,
     m.dkim_selector, m.spf_status, m.dkim_status, m.dmarc_status, m.dmarc_policy, m.dns_checked_at,
-    m.paused_at, m.pause_reason, m.pause_detail, m.health_reset_at, m.revision
+    m.paused_at, m.pause_reason, m.pause_detail, m.cooldown_until, m.restart_level,
+    m.health_reset_at, m.revision
   FROM mailboxes m
   JOIN projects p ON p.id=m.project_id
   JOIN brands b ON b.id=m.brand_id
@@ -216,7 +219,7 @@ export function installMailboxes(
     const dailyCap = Number(row.daily_cap || policy.default_daily_cap);
     const warmupStartedOn = row.warmup_started_on || '';
     const effCap = effectiveCap(
-      { daily_cap: dailyCap, warmup_started_on: warmupStartedOn },
+      { daily_cap: dailyCap, warmup_started_on: warmupStartedOn, restart_level: row.restart_level },
       policy,
       nowMs,
     );
@@ -262,6 +265,10 @@ export function installMailboxes(
         checked_at: row.dns_checked_at || '',
       },
       bounce: mailboxBounceRate(db, row.id, nowMs, policy, row.health_reset_at || ''),
+      cooldown_until: row.cooldown_until,
+      restart: row.restart_level === null
+        ? null
+        : { percent: row.restart_level, detail: row.pause_detail },
       paused: row.paused_at
         ? {
             at: row.paused_at,
@@ -780,7 +787,8 @@ export function installMailboxes(
     db.transaction(() => {
       db.prepare(
         `UPDATE mailboxes
-         SET paused_at=?, pause_reason='MANUAL', pause_detail=''
+         SET paused_at=?, pause_reason='MANUAL', pause_detail='',
+             cooldown_until=NULL, restart_level=NULL, restart_since=NULL
          WHERE id=? AND project_id=?`,
       ).run(when, mailboxId, project.id);
       audit(
@@ -809,7 +817,8 @@ export function installMailboxes(
     db.transaction(() => {
       db.prepare(
         `UPDATE mailboxes
-         SET paused_at=NULL, pause_reason='', pause_detail='', health_reset_at=?
+         SET paused_at=NULL, pause_reason='', pause_detail='', health_reset_at=?,
+             cooldown_until=NULL, restart_level=NULL, restart_since=NULL
          WHERE id=? AND project_id=?`,
       ).run(when, mailboxId, project.id);
       audit(

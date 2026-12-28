@@ -24,7 +24,9 @@ interface MailboxCapacityRow {
   imap_last_error: string;
   daily_cap: number;
   warmup_started_on: string;
+  restart_level: number | null;
   paused_at: string | null;
+  cooldown_until: string | null;
   spf_status: string;
   dkim_status: string;
   dmarc_status: string;
@@ -37,8 +39,8 @@ interface MailboxSummary {
 }
 
 const mailboxCapacityCols = `owner_id, active, smtp_host, from_email, smtp_password,
-  imap_enabled, imap_last_error, daily_cap, warmup_started_on,
-  paused_at, spf_status, dkim_status, dmarc_status`;
+  imap_enabled, imap_last_error, daily_cap, warmup_started_on, restart_level,
+  paused_at, cooldown_until, spf_status, dkim_status, dmarc_status`;
 
 function workspaceDayContext(db: DB, nowMs: number) {
   const policy = readSendingPolicy(db);

@@ -214,7 +214,7 @@ export function evaluateMailboxHealth(
 ): { paused: boolean; detail?: string } {
   const row = db
     .prepare(
-      'SELECT id, project_id, from_email, paused_at, health_reset_at FROM mailboxes WHERE id=?',
+      'SELECT id, project_id, from_email, paused_at, health_reset_at, auto_resumed_at FROM mailboxes WHERE id=?',
     )
     .get(mailboxId) as
     | {
@@ -223,13 +223,14 @@ export function evaluateMailboxHealth(
         from_email: string;
         paused_at: string | null;
         health_reset_at: string;
+        auto_resumed_at: string | null;
       }
     | undefined;
   if (!row || row.paused_at !== null) return { paused: false };
 
   const policy = readSendingPolicy(db);
   const stats = mailboxBounceRate(db, mailboxId, nowMs, policy, row.health_reset_at);
-  let reason: 'BOUNCE_RATE' | 'BOUNCE_RECENT';
+  let reason: 'BOUNCE_RATE' | 'BOUNCE_RECENT' | 'BOUNCE_REPEAT';
   let detail: string;
   // Strictly above bounce_pause_percent (exact scaled integer comparison to avoid float drift).
   if (
@@ -252,23 +253,92 @@ export function evaluateMailboxHealth(
         : `${recent.bounced} of the last ${recent.sent} emails bounced`;
   }
   const when = new Date(nowMs).toISOString();
+  const repeated =
+    row.auto_resumed_at !== null &&
+    nowMs - Date.parse(row.auto_resumed_at) < policy.repeat_pause_days * 86_400_000;
+  const until = repeated ? null : new Date(nowMs + policy.cooldown_hours * 3_600_000).toISOString();
+  if (repeated) {
+    reason = 'BOUNCE_REPEAT';
+    detail = 'Paused again after cooldown, check the list or the mailbox';
+  }
   const updated = db
     .prepare(
-      `UPDATE mailboxes SET paused_at=?, pause_reason=?, pause_detail=?
+      `UPDATE mailboxes SET paused_at=?, pause_reason=?, pause_detail=?, cooldown_until=?,
+         restart_level=NULL, restart_since=NULL
        WHERE id=? AND paused_at IS NULL`,
     )
-    .run(when, reason, detail, mailboxId);
+    .run(when, reason, detail, until, mailboxId);
   if (updated.changes > 0) {
     audit(
       db,
       row.project_id,
       'Mailbox',
       'mailbox.auto_paused',
-      (row.from_email || 'Mailbox #' + row.id) + ': ' + detail,
+      (row.from_email || 'Mailbox #' + row.id) +
+        ': ' +
+        detail +
+        (until ? '. Cooling down until ' + until : ''),
     );
     return { paused: true, detail };
   }
   return { paused: false };
+}
+
+/** Run after inbox polling, including for send-only mailboxes. Only timed bounce pauses expire. */
+export function advanceMailboxCooldowns(db: DB, nowMs: number) {
+  const nowIso = new Date(nowMs).toISOString();
+  const day = 86_400_000;
+  db.transaction(() => {
+    const due = db.prepare(
+      `SELECT m.id, m.project_id, m.from_email, m.restart_level, m.restart_since
+       FROM mailboxes m JOIN projects p ON p.id=m.project_id
+       WHERE p.archived_at IS NULL AND m.active=1
+         AND m.spf_status<>'fail' AND m.dkim_status<>'fail' AND m.dmarc_status<>'fail'
+         AND ((m.paused_at IS NOT NULL AND m.pause_reason IN ('BOUNCE_RATE','BOUNCE_RECENT')
+               AND m.cooldown_until<=?)
+           OR (m.paused_at IS NULL AND m.restart_level IS NOT NULL AND m.restart_since<=?))`,
+    ).all(nowIso, new Date(nowMs - day).toISOString()) as Array<{
+      id: number;
+      project_id: number;
+      from_email: string;
+      restart_level: number | null;
+      restart_since: string | null;
+    }>;
+    if (!due.length) return;
+    const { restart_steps } = readSendingPolicy(db);
+    for (const row of due) {
+      const name = row.from_email || 'Mailbox #' + row.id;
+      if (row.restart_level === null) {
+        // Start the first full day at the actual resume time, even after downtime.
+        // Keep pause_detail for the restart notice until the final step.
+        db.prepare(
+          `UPDATE mailboxes SET paused_at=NULL, pause_reason='', cooldown_until=NULL,
+             health_reset_at=?, auto_resumed_at=?, restart_level=?, restart_since=?
+           WHERE id=? AND project_id=?`,
+        ).run(nowIso, nowIso, restart_steps[0], nowIso, row.id, row.project_id);
+        audit(db, row.project_id, 'Mailbox', 'mailbox.auto_resumed',
+          `${name} resumed at ${restart_steps[0]}% of its daily cap.`);
+        continue;
+      }
+      // Catch up elapsed days without compounding scheduler delays. A policy edit
+      // takes effect at the next step and never lowers an ongoing restart.
+      let since = Date.parse(row.restart_since!);
+      for (const percent of restart_steps) {
+        if (percent <= row.restart_level) continue;
+        since += day;
+        if (since > nowMs) break;
+        const done = percent === 100;
+        db.prepare(
+          `UPDATE mailboxes SET restart_level=?, restart_since=?,
+             pause_detail=CASE WHEN ? THEN '' ELSE pause_detail END
+           WHERE id=? AND project_id=?`,
+        ).run(done ? null : percent, done ? null : new Date(since).toISOString(),
+          Number(done), row.id, row.project_id);
+        audit(db, row.project_id, 'Mailbox', 'mailbox.restart_step',
+          `${name} reached ${percent}% of its daily cap.`);
+      }
+    }
+  }).immediate();
 }
 
 /**

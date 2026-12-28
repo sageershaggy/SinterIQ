@@ -5,6 +5,9 @@ import { audit, type DB } from './database';
 import { HttpError } from './validation';
 import { parseTimeZone } from '../shared/lead-filters';
 import {
+  COOLDOWN_HOURS_MAX,
+  REPEAT_WINDOW_DAYS_MAX,
+  validRestartSteps,
   BOUNCE_MIN_SAMPLE_MAX,
   BOUNCE_MIN_SAMPLE_MIN,
   BOUNCE_PAUSE_PERCENT_MAX,
@@ -115,6 +118,13 @@ function readRawPolicyRecord(db: DB): Record<string, unknown> {
     return {};
   }
 }
+
+const cooldownHours = z.number().int().min(1).max(COOLDOWN_HOURS_MAX);
+const repeatPauseDays = z.number().int().min(1).max(REPEAT_WINDOW_DAYS_MAX);
+const restartSteps = z.array(z.number()).refine(
+  validRestartSteps,
+  'Restart percentages must increase each day and end at 100%.',
+);
 
 /**
  * Reads the workspace sending policy from `settings.sending_policy`, merged over defaults so a
@@ -263,6 +273,14 @@ export function readSendingPolicy(db: DB): SendingPolicy {
     bounce_window_days,
     bounce_recent_limit,
     bounce_recent_window,
+    cooldown_hours:
+      cooldownHours.safeParse(stored.cooldown_hours).data ?? DEFAULT_SENDING_POLICY.cooldown_hours,
+    restart_steps: restartSteps.safeParse(stored.restart_steps).data ?? [
+      ...DEFAULT_SENDING_POLICY.restart_steps,
+    ],
+    repeat_pause_days:
+      repeatPauseDays.safeParse(stored.repeat_pause_days).data ??
+      DEFAULT_SENDING_POLICY.repeat_pause_days,
     email_target,
     email_range,
     reply_target_minutes,
@@ -379,6 +397,9 @@ export const updateSendingPolicySchema = z
       .min(BOUNCE_RECENT_WINDOW_MIN)
       .max(BOUNCE_RECENT_WINDOW_MAX)
       .optional(),
+    cooldown_hours: cooldownHours.optional(),
+    restart_steps: restartSteps.optional(),
+    repeat_pause_days: repeatPauseDays.optional(),
     email_target: z.number().int().min(EMAIL_TARGET_MIN).max(EMAIL_TARGET_MAX).optional(),
     email_range: emailRangeSchema.optional(),
     reply_target_minutes: z.number().int().min(REPLY_TARGET_MIN).max(REPLY_TARGET_MAX).optional(),
@@ -413,7 +434,9 @@ export function installSendingPolicy(app: Express, deps: { db: DB }) {
         null,
         req.user.name,
         'settings.sending_updated',
-        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}, bounce_pause_percent=${next.bounce_pause_percent}, bounce_min_sample=${next.bounce_min_sample}, bounce_window_days=${next.bounce_window_days}, bounce_recent_limit=${next.bounce_recent_limit}, bounce_recent_window=${next.bounce_recent_window}, email_target=${next.email_target}, email_range=${next.email_range.min}-${next.email_range.max}.`,
+        `Sending rules updated: timezone=${next.timezone}, warmup_days=${next.warmup_days}, default_daily_cap=${next.default_daily_cap}, bounce_pause_percent=${next.bounce_pause_percent}, bounce_min_sample=${next.bounce_min_sample}, bounce_window_days=${next.bounce_window_days}, bounce_recent_limit=${next.bounce_recent_limit}, bounce_recent_window=${next.bounce_recent_window}, ` +
+          `cooldown_hours=${next.cooldown_hours}, restart_steps=${next.restart_steps.join('/')}, repeat_pause_days=${next.repeat_pause_days}, ` +
+          `email_target=${next.email_target}, email_range=${next.email_range.min}-${next.email_range.max}.`,
       );
       return next;
     })();
@@ -476,6 +499,9 @@ export function saveSendingPolicySetting(db: DB, input: z.infer<typeof updateSen
     bounce_window_days: input.bounce_window_days ?? current.bounce_window_days,
     bounce_recent_limit: nextRecentLimit,
     bounce_recent_window: nextRecentWindow,
+    cooldown_hours: input.cooldown_hours ?? current.cooldown_hours,
+    restart_steps: input.restart_steps ?? current.restart_steps,
+    repeat_pause_days: input.repeat_pause_days ?? current.repeat_pause_days,
     email_target: nextTarget,
     email_range: nextRange,
     reply_target_minutes: nextReplyTarget,

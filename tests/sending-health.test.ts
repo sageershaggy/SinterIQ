@@ -17,6 +17,7 @@ import {
 import {
   BOUNCE_RECENT_META_KEY,
   backfillBounceMailboxes,
+  installMailboxesSchema,
   startRecentBounceCount,
 } from '../server/mailbox-schema';
 import { pickMailbox } from '../server/mailbox-pick';
@@ -468,6 +469,10 @@ test('7. Bounce rate: 2 in 100 = 2.0% not paused; 3 in 100 = 3.0% paused with de
     assert.ok(rowA.paused_at);
     assert.equal(rowA.pause_reason, 'BOUNCE_RATE');
     assert.equal(rowA.pause_detail, '3 bounces in 100 emails (3.0%) over the last 7 days');
+    assert.equal(
+      f.db.prepare('SELECT cooldown_until FROM mailboxes WHERE id=?').pluck().get(mbA.id),
+      new Date(nowMs + 48 * 3_600_000).toISOString(),
+    );
 
     const auditRow = f.db
       .prepare("SELECT action, detail FROM audit_events WHERE action='mailbox.auto_paused' AND project_id=?")
@@ -1202,4 +1207,260 @@ test('21. Bounces of mail that was not outreach, such as system mail, do not pau
   } finally {
     f.dispose();
   }
+});
+
+const dayMs = 86_400_000;
+
+async function cooldownFixture() {
+  const fixture = await recentFixture();
+  const { f, mb, time, sent, bounce } = fixture;
+  const path = `/projects/${f.project.id}/mailboxes/${mb.id}`;
+  function trigger(start: number) {
+    for (let i = start; i < start + 3; i++) sent(i);
+    for (let i = start; i < start + 3; i++) bounce(i);
+  }
+  async function tick(at: number) {
+    time.ms = at;
+    await f.mailbox.syncAll();
+  }
+  async function listed() {
+    const res = await f.admin('get', '/mailboxes');
+    assert.equal(res.status, 200);
+    return (res.body.items as MailboxPublic[]).find((m) => m.id === mb.id)!;
+  }
+  return { ...fixture, path, trigger, tick, listed };
+}
+
+test('Mailbox poll resumes at 48 hours, resets health, audits each day once and keeps suppressions', async (t) => {
+  const { f, mb, time, row, trigger, tick, listed } = await cooldownFixture();
+  t.after(f.dispose);
+  trigger(1);
+  const due = time.ms + 2 * dayMs;
+  assert.equal((await listed()).cooldown_until, new Date(due).toISOString());
+  await tick(due - 1);
+  assert.equal(row().pause_reason, 'BOUNCE_RECENT');
+  await tick(due);
+  assert.equal(row().paused_at, null);
+  assert.equal(row().health_reset_at, new Date(due).toISOString());
+  assert.equal(evaluateMailboxHealth(f.db, mb.id, due + 1).paused, false);
+  const resumed = await listed();
+  assert.equal(resumed.cooldown_until, null);
+  assert.equal(resumed.bounce.bounced, 0);
+  assert.deepEqual(resumed.restart, { percent: 25, detail: '3 of the last 3 emails bounced' });
+  assert.equal(resumed.effective_cap, 6);
+  await tick(due + dayMs - 1);
+  assert.equal((await listed()).effective_cap, 6);
+  await tick(due + dayMs);
+  assert.equal((await listed()).effective_cap, 12);
+  await tick(due + 2 * dayMs);
+  assert.equal((await listed()).effective_cap, 18);
+  await tick(due + 3 * dayMs);
+  await tick(due + 3 * dayMs);
+  const done = await listed();
+  assert.equal(done.restart, null);
+  assert.equal(done.effective_cap, 25);
+  const events = f.db
+    .prepare(
+      `SELECT action, detail FROM audit_events WHERE project_id=? AND action IN
+      ('mailbox.auto_paused','mailbox.auto_resumed','mailbox.restart_step') ORDER BY id`,
+    )
+    .all(f.project.id) as { action: string; detail: string }[];
+  assert.match(events[0].detail, /Cooling down until/);
+  assert.deepEqual(
+    events.slice(1).map((e) => e.detail.match(/\d+%/)?.[0]),
+    ['25%', '50%', '75%', '100%'],
+  );
+  assert.equal(
+    f.db.prepare("SELECT count(*) FROM email_suppressions WHERE source='bounce'").pluck().get(),
+    3,
+  );
+});
+
+test('A repeat after full restart stays paused until a Manager resumes it', async (t) => {
+  const { f, time, path, row, trigger, tick, listed } = await cooldownFixture();
+  t.after(f.dispose);
+  trigger(1);
+  const resume = time.ms + 2 * dayMs;
+  await tick(resume);
+  await tick(resume + 6 * dayMs);
+  assert.equal((await listed()).restart, null);
+  trigger(10);
+  assert.equal(row().pause_detail, 'Paused again after cooldown, check the list or the mailbox');
+  assert.equal((await listed()).cooldown_until, null);
+  await tick(resume + 10 * dayMs);
+  assert.equal(row().pause_reason, 'BOUNCE_REPEAT');
+  assert.equal((await f.admin('post', path + '/resume')).status, 200);
+  assert.equal(row().paused_at, null);
+  trigger(20);
+  assert.equal((await listed()).cooldown_until, new Date(time.ms + 2 * dayMs).toISOString());
+});
+
+test('Keep paused cancels cooldown and Resume now clears the timer without a later restart', async (t) => {
+  const { f, time, path, row, trigger, tick, listed } = await cooldownFixture();
+  t.after(f.dispose);
+  trigger(1);
+  const held = await f.admin('post', path + '/pause');
+  assert.equal(held.body.cooldown_until, null);
+  await tick(time.ms + 3 * dayMs);
+  assert.equal(row().pause_reason, 'MANUAL');
+  assert.equal((await f.admin('post', path + '/resume')).status, 200);
+  trigger(10);
+  assert.ok((await listed()).cooldown_until);
+  time.ms += 1000;
+  const early = await f.admin('post', path + '/resume');
+  assert.equal(early.body.cooldown_until, null);
+  const reset = row().health_reset_at;
+  await tick(time.ms + 3 * dayMs);
+  assert.equal(row().health_reset_at, reset);
+  assert.equal((await listed()).restart, null);
+});
+
+test('The poll leaves authentication failures alone', async (t) => {
+  const { f, mb, time, row, trigger, tick } = await cooldownFixture();
+  t.after(f.dispose);
+  trigger(1);
+  const due = time.ms + 2 * dayMs;
+  for (const field of ['spf_status', 'dkim_status', 'dmarc_status']) {
+    f.db.prepare(`UPDATE mailboxes SET ${field}='fail' WHERE id=?`).run(mb.id);
+    await tick(due);
+    assert.ok(row().paused_at);
+    f.db.prepare(`UPDATE mailboxes SET ${field}='pass' WHERE id=?`).run(mb.id);
+  }
+});
+
+test('Upgrading an older mailbox keeps its untimed pause and preserves new timers on reopen', async (t) => {
+  const { f, mb, time, row, tick, trigger, listed, path } = await cooldownFixture();
+  t.after(f.dispose);
+  for (const col of ['cooldown_until', 'auto_resumed_at', 'restart_level', 'restart_since']) {
+    f.db.exec(`ALTER TABLE mailboxes DROP COLUMN ${col}`);
+  }
+  f.db
+    .prepare("UPDATE mailboxes SET paused_at=?, pause_reason='BOUNCE_RATE' WHERE id=?")
+    .run(new Date(time.ms).toISOString(), mb.id);
+  installMailboxesSchema(f.db);
+  await tick(time.ms + 5 * dayMs);
+  assert.equal(row().pause_reason, 'BOUNCE_RATE');
+  assert.equal((await listed()).cooldown_until, null);
+  assert.equal((await f.admin('post', path + '/resume')).status, 200);
+  trigger(1);
+  installMailboxesSchema(f.db);
+  assert.equal((await listed()).cooldown_until, new Date(time.ms + 2 * dayMs).toISOString());
+});
+
+test('A second pause during restart immediately removes the ramp and cancels all future steps', async (t) => {
+  const { f, time, trigger, tick, listed } = await cooldownFixture();
+  t.after(f.dispose);
+  trigger(1);
+  await tick(time.ms + 2 * dayMs);
+  trigger(10);
+  const held = await listed();
+  assert.equal(held.restart, null);
+  assert.equal(held.cooldown_until, null);
+  assert.equal(held.paused?.reason, 'BOUNCE_REPEAT');
+  await tick(time.ms + 8 * dayMs);
+  assert.deepEqual((await listed()).paused, held.paused);
+  assert.equal(
+    f.db
+      .prepare("SELECT count(*) FROM audit_events WHERE action='mailbox.restart_step'")
+      .pluck()
+      .get(),
+    0,
+  );
+});
+
+test('Selection skips cooldown and enforces the lower of warm-up and restart for pinned and rotating outreach', async (t) => {
+  const { f, mb, time, trigger, tick, listed } = await cooldownFixture();
+  t.after(f.dispose);
+  const fallback = (await f.addMailbox(f.project.id, { from_email: 'b@recent.example' })).body;
+  f.db
+    .prepare("UPDATE mailboxes SET owner_id=?, warmup_started_on='2026-12-13' WHERE id=?")
+    .run(f.adminId, mb.id);
+  const pick = (pinnedMailboxId?: number) =>
+    pickMailbox(f.db, f.secrets, {
+      projectId: f.project.id,
+      brandId: mb.brand_id,
+      accountId: f.adminId,
+      accountRole: 'admin',
+      kind: 'outreach',
+      pinnedMailboxId,
+      nowMs: time.ms,
+    }).mailbox_id;
+  trigger(1);
+  assert.equal(pick(), fallback.id);
+  assert.throws(() => pick(mb.id), /ready to send/);
+  await tick(time.ms + 2 * dayMs);
+  for (const cap of [6, 10]) {
+    assert.equal((await listed()).effective_cap, cap);
+    for (let i = 0; i < cap; i++) {
+      assert.equal(pick(), mb.id);
+      f.insertDelivery(mb.id, 'SENT', time.ms, `cap-${cap}-${i}`);
+    }
+    assert.equal(pick(), fallback.id);
+    assert.throws(() => pick(mb.id), { status: 409 });
+    await tick(time.ms + dayMs);
+  }
+});
+
+test('Delivery rechecks a previously picked mailbox against its restart cap', async (t) => {
+  const { f, mb, time, trigger, tick } = await cooldownFixture();
+  t.after(f.dispose);
+  const { config } = pickMailbox(f.db, f.secrets, {
+    projectId: f.project.id,
+    brandId: mb.brand_id,
+    accountId: f.adminId,
+    accountRole: 'admin',
+    kind: 'outreach',
+    nowMs: time.ms,
+  });
+  trigger(1);
+  await tick(time.ms + 2 * dayMs);
+  const lead = await f.addLead(f.project.id, 'New company', 'buyer@target.example');
+  readyForMail(f.db, f.project.id, lead.id);
+  for (let i = 0; i < 6; i++) f.insertDelivery(mb.id, 'SENT', time.ms, 'prior-' + i);
+  await assert.rejects(
+    f.outreach.send(
+      approvedDelivery(f.db, {
+        projectId: f.project.id,
+        leadId: lead.id,
+        actor: 'Manager QA',
+        config,
+        to: 'buyer@target.example',
+        subject: 'Hello',
+        text: 'Hello there',
+        html: '<p>Hello there</p>',
+        nowMs: time.ms,
+      }),
+    ),
+    /reached today's limit \(6\)/,
+  );
+  assert.equal(f.sentMessages.length, 0);
+});
+
+test('Custom sending rules change cooldown, daily steps and the repeat boundary', async (t) => {
+  const { f, time, trigger, tick, listed } = await cooldownFixture();
+  t.after(f.dispose);
+  const save = (body: object) =>
+    f.admin('put', '/settings/sending', {
+      revision: readSendingPolicy(f.db).revision,
+      ...body,
+    });
+  for (const bad of [
+    { cooldown_hours: 0 },
+    { repeat_pause_days: -1 },
+    { restart_steps: [100] },
+    { restart_steps: [25, 20, 100] },
+    { restart_steps: [30, 90] },
+  ])
+    assert.equal((await save(bad)).status, 400);
+  const saved = await save({ cooldown_hours: 3, restart_steps: [40, 100], repeat_pause_days: 1 });
+  assert.equal(saved.status, 200, saved.text);
+  trigger(1);
+  const due = time.ms + 3 * 3_600_000;
+  assert.equal((await listed()).cooldown_until, new Date(due).toISOString());
+  await tick(due);
+  assert.equal((await listed()).effective_cap, 10);
+  await tick(due + dayMs);
+  assert.equal((await listed()).restart, null);
+  trigger(10);
+  assert.ok((await listed()).cooldown_until);
 });

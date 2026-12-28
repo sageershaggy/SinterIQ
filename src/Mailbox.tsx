@@ -546,6 +546,7 @@ export default function Mailbox({
                           <MailboxPausedNotice
                             mailbox={mb}
                             busy={readOnly || togglingId === mb.id}
+                            onKeepPaused={() => void pauseMailbox(mb)}
                             onResume={() => void resumeMailbox(mb)}
                           />
                         </div>

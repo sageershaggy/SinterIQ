@@ -22,6 +22,18 @@ export const BOUNCE_RECENT_LIMIT_MIN = 1;
 export const BOUNCE_RECENT_LIMIT_MAX = 50;
 export const BOUNCE_RECENT_WINDOW_MIN = 5;
 export const BOUNCE_RECENT_WINDOW_MAX = 200;
+export const COOLDOWN_HOURS_MAX = 720;
+export const REPEAT_WINDOW_DAYS_MAX = 90;
+export const RESTART_STEPS_MAX = 14;
+
+export function validRestartSteps(steps: number[]): boolean {
+  return (
+    steps.length >= 2 &&
+    steps.length <= RESTART_STEPS_MAX &&
+    steps.at(-1) === 100 &&
+    steps.every((p, i) => Number.isInteger(p) && p > (steps[i - 1] ?? 0))
+  );
+}
 export const EMAIL_TARGET_MIN = 10;
 export const EMAIL_TARGET_MAX = 200;
 export const EMAIL_RANGE_MIN = 1;
@@ -53,6 +65,9 @@ export interface SendingPolicy {
   /** Pause once this many of the last `bounce_recent_window` emails bounced. */
   bounce_recent_limit: number;
   bounce_recent_window: number;
+  cooldown_hours: number;
+  restart_steps: number[];
+  repeat_pause_days: number;
   email_target: number;
   email_range: EmailTargetRange;
   reply_target_minutes: number;
@@ -81,6 +96,9 @@ export const DEFAULT_SENDING_POLICY: SendingPolicy = {
   bounce_window_days: 7,
   bounce_recent_limit: 3,
   bounce_recent_window: 20,
+  cooldown_hours: 48,
+  restart_steps: [25, 50, 75, 100],
+  repeat_pause_days: 7,
   email_target: 55,
   email_range: { min: 50, max: 60 },
   reply_target_minutes: 120,
@@ -184,33 +202,37 @@ export function warmupState(
 
 /**
  * Effective daily outreach cap for a mailbox at `nowMs`:
- * - `warmup_started_on === ''` -> `daily_cap`
+ * A restart percentage limits the normal daily cap before warm-up applies.
  * - `d = (today - warmup_started_on) + 1`:
  *   - `d <= 0` (future start date) -> `0`
- *   - `d > policy.warmup_days` -> `daily_cap`
- *   - otherwise `min(daily_cap, ramp cap for ceil(d / 7))`, using the last ramp entry for later weeks.
+ *   - `d > policy.warmup_days` -> no additional limit
+ *   - otherwise apply the ramp cap for ceil(d / 7), using the last ramp entry for later weeks.
  */
 export function effectiveCap(
-  mailbox: { daily_cap: number; warmup_started_on?: string | null },
+  mailbox: { daily_cap: number; warmup_started_on?: string | null; restart_level?: number | null },
   policy: Pick<SendingPolicy, 'timezone' | 'warmup_days' | 'warmup_ramp'>,
   nowMs: number,
 ): number {
+  const cap =
+    mailbox.restart_level == null
+      ? mailbox.daily_cap
+      : Math.max(1, Math.floor((mailbox.daily_cap * mailbox.restart_level) / 100));
   const started = (mailbox.warmup_started_on || '').trim();
-  if (!started) return mailbox.daily_cap;
+  if (!started) return cap;
   const startUtc = isoDateUtcMs(started);
-  if (startUtc === null) return mailbox.daily_cap;
+  if (startUtc === null) return cap;
   const todayStr = todayInWorkspaceTimeZone(nowMs, policy.timezone);
   const todayUtc = isoDateUtcMs(todayStr)!;
   const day = Math.round((todayUtc - startUtc) / 86_400_000) + 1;
   if (day <= 0) return 0;
-  if (day > policy.warmup_days) return mailbox.daily_cap;
+  if (day > policy.warmup_days) return cap;
   const week = Math.ceil(day / 7);
   const ramp = [...policy.warmup_ramp].sort((a, b) => a.week - b.week);
-  if (ramp.length === 0) return mailbox.daily_cap;
+  if (ramp.length === 0) return cap;
   let rampCap = ramp[0].cap;
   for (const step of ramp) {
     if (step.week <= week) rampCap = step.cap;
     else break;
   }
-  return Math.min(mailbox.daily_cap, rampCap);
+  return Math.min(cap, rampCap);
 }

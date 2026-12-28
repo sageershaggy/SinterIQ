@@ -633,8 +633,8 @@ export function createOutreach(
       });
       const mailboxRow = db
         .prepare(
-          `SELECT id, revision, brand_id, owner_id, active, daily_cap, warmup_started_on,
-        smtp_host, smtp_password, from_email, imap_enabled, imap_last_error, paused_at,
+          `SELECT id, revision, brand_id, owner_id, active, daily_cap, warmup_started_on, restart_level,
+        smtp_host, smtp_password, from_email, imap_enabled, imap_last_error, paused_at, cooldown_until,
         spf_status, dkim_status, dmarc_status FROM mailboxes WHERE id=? AND project_id=?`,
         )
         .get(mailboxId, options.projectId) as

@@ -569,6 +569,7 @@ export function createApp(options: {
   });
   const mailbox = createMailbox({
     db,
+    clock,
     secrets,
     getProject,
     readInbox: options.readInbox,

@@ -28,7 +28,7 @@ import {
 } from './imap';
 import { HttpError, positiveId } from './validation';
 import { notifyLead } from './workspace';
-import { applyIncomingBounce } from './bounces';
+import { advanceMailboxCooldowns, applyIncomingBounce } from './bounces';
 import { applyReplyUnsubscribe, isHistoricalUnsubscribe, outreachEventLead } from './outreach';
 import { leadEffectiveBrandId } from './brands';
 import { readBrandVoiceKit, verifiedFactsForLead } from './brand-voice';
@@ -81,6 +81,7 @@ const incomingColumns = `i.id,i.project_id,i.lead_id,l.name AS company,i.from_em
 
 export function createMailbox(options: {
   db: DB;
+  clock?: () => number;
   secrets: Secrets;
   getProject: (db: DB, id: number, user: User) => Project;
   readInbox?: ReadInbox;
@@ -468,7 +469,7 @@ export function createMailbox(options: {
           // A delivery-failure report is not a reply: it removes the bounced address from
           // every sequence instead, and is filed with the lead it was about.
           if (mail.bounce?.permanent) {
-            applyIncomingBounce(db, projectId, Number(inserted.lastInsertRowid), mail);
+            applyIncomingBounce(db, projectId, Number(inserted.lastInsertRowid), mail, options.clock?.());
             continue;
           }
           // Match an app-generated unpredictable Message-ID AND its original recipient. No guessed contact matching.
@@ -572,6 +573,7 @@ export function createMailbox(options: {
           'project ' + project_id + ': ' + (error instanceof Error ? error.message : 'sync failed'),
         );
       }
+    advanceMailboxCooldowns(db, options.clock?.() ?? Date.now());
     return { received, failures };
   }
   async function updateIncomingSettings(

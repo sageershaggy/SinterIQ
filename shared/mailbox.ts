@@ -80,6 +80,8 @@ export interface MailboxPublic {
   dns: MailboxDnsPublic;
   bounce: MailboxBouncePublic;
   paused: MailboxPausedPublic | null;
+  cooldown_until: string | null;
+  restart: { percent: number; detail: string } | null;
   warning?: string;
   incoming: MailboxIncomingPublic;
   revision: number;

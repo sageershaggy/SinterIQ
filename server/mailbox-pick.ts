@@ -36,7 +36,9 @@ interface PickCandidateRow {
   imap_last_error: string;
   daily_cap: number;
   warmup_started_on: string;
+  restart_level: number | null;
   paused_at: string | null;
+  cooldown_until: string | null;
   spf_status: string;
   dkim_status: string;
   dmarc_status: string;
@@ -74,6 +76,7 @@ export function isMailboxUsable(
     | 'imap_enabled'
     | 'imap_last_error'
     | 'paused_at'
+    | 'cooldown_until'
     | 'spf_status'
     | 'dkim_status'
     | 'dmarc_status'
@@ -84,6 +87,7 @@ export function isMailboxUsable(
     Boolean(row.smtp_host && row.from_email && row.smtp_password) &&
     !(Boolean(row.imap_enabled) && Boolean(row.imap_last_error)) &&
     row.paused_at === null &&
+    row.cooldown_until === null &&
     row.spf_status !== 'fail' &&
     row.dkim_status !== 'fail' &&
     row.dmarc_status !== 'fail'
@@ -126,7 +130,7 @@ export function pickMailbox(db: DB, secrets: Secrets, input: PickMailboxInput): 
   const selectCols = `id,project_id,brand_id,owner_id,active,
     smtp_host,smtp_port,smtp_secure,smtp_username,smtp_password,
     from_name,from_email,reply_to,copy_to,signature,imap_enabled,imap_last_error,
-    daily_cap,warmup_started_on,paused_at,spf_status,dkim_status,dmarc_status`;
+    daily_cap,warmup_started_on,restart_level,paused_at,cooldown_until,spf_status,dkim_status,dmarc_status`;
 
   if (input.pinnedMailboxId !== undefined) {
     const pinned = db
@@ -269,7 +273,7 @@ export function hasUsableCopyMailbox(db: DB, projectId: number): boolean {
            AND smtp_host<>'' AND from_email<>'' AND smtp_password<>''
            AND copy_to<>''
            AND NOT (imap_enabled=1 AND imap_last_error<>'')
-           AND paused_at IS NULL
+           AND paused_at IS NULL AND cooldown_until IS NULL
            AND spf_status<>'fail' AND dkim_status<>'fail' AND dmarc_status<>'fail'
          LIMIT 1`,
       )
@@ -313,7 +317,7 @@ export function summaryMailboxForCaller(
   const rows = db
     .prepare(
       `SELECT owner_id, active, smtp_host, from_email, from_name, smtp_password, imap_enabled, imap_last_error,
-              paused_at, spf_status, dkim_status, dmarc_status
+              paused_at, cooldown_until, spf_status, dkim_status, dmarc_status
        FROM mailboxes WHERE project_id=? ORDER BY id ASC`,
     )
     .all(projectId) as Array<{
@@ -326,6 +330,7 @@ export function summaryMailboxForCaller(
     imap_enabled: number;
     imap_last_error: string;
     paused_at: string | null;
+    cooldown_until: string | null;
     spf_status: string;
     dkim_status: string;
     dmarc_status: string;

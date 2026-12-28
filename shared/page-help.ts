@@ -527,6 +527,8 @@ export const pageHelp = {
     how: [
       'Click Add mailbox to connect a sending address tagged with one brand and an optional owner.',
       'Review DNS health, bounce alerts, and daily sending caps on each mailbox card.',
+      'After a bounce cooldown, the daily limit rises in steps. Choose Resume now to end the pause early or Keep paused to cancel the automatic restart.',
+      'If bounces pause the mailbox again during the repeat window, check the list and mailbox before pressing Resume. Bounced addresses stay blocked across projects.',
       'Click Sync inbox to fetch fresh incoming replies immediately, or switch folders below to inspect messages.',
       'Use Project defaults to set a shared booking link and outreach proof for this project.',
     ],
@@ -1086,6 +1088,8 @@ export const pageHelp = {
     how: [
       'Check each mailbox’s brand tag, DNS indicators, and active or paused status.',
       'Adjust daily caps or pause and resume mailboxes when needed.',
+      'In Sending rules, set how long a mailbox rests after bounces and the daily percentages for its restart. The lower of the restart and warm-up limits applies.',
+      'During cooldown, choose Resume now or Keep paused. Another bounce pause within the repeat window after automatic restart requires a Manager to resume sending.',
       'Add a mailbox or edit its connection settings here.',
     ],
     guide: guide('Core workspace settings', '8-admin-settings-integrations-and-one-time-upgrade-step'),

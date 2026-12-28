@@ -33,6 +33,10 @@ import {
   BOUNCE_RECENT_WINDOW_MIN,
   BOUNCE_WINDOW_DAYS_MAX,
   BOUNCE_WINDOW_DAYS_MIN,
+  COOLDOWN_HOURS_MAX,
+  REPEAT_WINDOW_DAYS_MAX,
+  RESTART_STEPS_MAX,
+  validRestartSteps,
   DAILY_CAP_MAX,
   DAILY_CAP_MIN,
   DEFAULT_SENDING_POLICY,
@@ -69,12 +73,13 @@ const commonTimeZones = [
 
 export function mailboxStatusBadge(mb: MailboxPublic): { value: string; label: string } {
   if (!mb.active) return { value: 'blocked', label: 'Off' };
+  if (mb.cooldown_until) return { value: 'blocked', label: 'Cooling down' };
   if (mb.paused) return { value: 'blocked', label: 'Paused' };
   if (mb.dns.spf === 'fail' || mb.dns.dkim === 'fail' || mb.dns.dmarc === 'fail')
     return { value: 'blocked', label: 'DNS issue' };
   if (mb.incoming.enabled && mb.incoming.last_error)
     return { value: 'blocked', label: 'Needs attention' };
-  if (mb.configured) return { value: 'ready', label: 'Ready' };
+  if (mb.configured) return { value: 'ready', label: mb.restart ? 'Restarting' : 'Ready' };
   return { value: 'draft', label: 'Not configured' };
 }
 
@@ -151,14 +156,28 @@ export function MailboxPausedNotice({
   mailbox,
   busy,
   onResume,
+  onKeepPaused,
 }: {
   mailbox: MailboxPublic;
   busy: boolean;
   onResume: () => void;
+  onKeepPaused: () => void;
 }) {
+  if (mailbox.restart) {
+    return (
+      <div className="mailbox-paused-row">
+        <strong>Restarting at {mailbox.restart.percent}% ({mailbox.effective_cap} a day)</strong>
+        <small>{mailbox.restart.detail}</small>
+      </div>
+    );
+  }
   if (!mailbox.paused) return null;
   let chipText: string;
-  if (mailbox.paused.reason === 'BOUNCE_RATE') {
+  if (mailbox.cooldown_until) {
+    chipText = 'Cooling down until ' + new Date(mailbox.cooldown_until).toLocaleString();
+  } else if (mailbox.paused.reason === 'BOUNCE_REPEAT') {
+    chipText = mailbox.paused.detail;
+  } else if (mailbox.paused.reason === 'BOUNCE_RATE') {
     if (mailbox.bounce.sent > 0) {
       chipText = `Paused automatically: ${mailbox.bounce.rate_percent.toFixed(1)}% bounced (${mailbox.bounce.bounced} of ${mailbox.bounce.sent})`;
     } else if (mailbox.paused.detail) {
@@ -179,6 +198,7 @@ export function MailboxPausedNotice({
         <AlertTriangle size={12} />
         {chipText}
       </span>
+      {mailbox.cooldown_until && <small>{mailbox.paused.detail}</small>}
       <ActionWithTip id="mailbox.resume">
         <button
           type="button"
@@ -186,9 +206,21 @@ export function MailboxPausedNotice({
           disabled={busy}
           onClick={onResume}
         >
-          Resume
+          {mailbox.cooldown_until ? 'Resume now' : 'Resume'}
         </button>
       </ActionWithTip>
+      {mailbox.cooldown_until && (
+        <ActionWithTip id="mailbox.keep_paused">
+          <button
+            type="button"
+            className="text-button mailbox-resume-link"
+            disabled={busy}
+            onClick={onKeepPaused}
+          >
+            Keep paused
+          </button>
+        </ActionWithTip>
+      )}
     </div>
   );
 }
@@ -247,6 +279,7 @@ function SendingRulesCard({
 }) {
   const tzListId = useId();
   const [policy, setPolicy] = useState<SendingPolicy>(DEFAULT_SENDING_POLICY);
+  const [restartSteps, setRestartSteps] = useState(DEFAULT_SENDING_POLICY.restart_steps.join(', '));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -257,6 +290,7 @@ function SendingRulesCard({
       .then((data) => {
         if (!cancelled) {
           setPolicy(data);
+          setRestartSteps(data.restart_steps.join(', '));
           onPolicyLoaded?.(data);
           setError('');
         }
@@ -274,6 +308,11 @@ function SendingRulesCard({
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    const steps = restartSteps.split(',').map((s) => Number(s.trim()));
+    if (!validRestartSteps(steps)) {
+      setError(`Enter 2 to ${RESTART_STEPS_MAX} increasing whole percentages, ending at 100.`);
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -290,6 +329,9 @@ function SendingRulesCard({
           bounce_window_days: policy.bounce_window_days,
           bounce_recent_limit: policy.bounce_recent_limit,
           bounce_recent_window: policy.bounce_recent_window,
+          cooldown_hours: policy.cooldown_hours,
+          repeat_pause_days: policy.repeat_pause_days,
+          restart_steps: steps,
           email_target: policy.email_target,
           email_range: policy.email_range,
         }),
@@ -526,6 +568,42 @@ function SendingRulesCard({
           </div>
           <div className="form-grid sending-bounce-grid">
             <label>
+              <span>Cooldown (hours) <InfoTip id="mailbox.cooldown" /></span>
+              <input
+                type="number"
+                min={1}
+                max={COOLDOWN_HOURS_MAX}
+                required
+                disabled={busy}
+                value={policy.cooldown_hours}
+                onChange={(e) => setPolicy({ ...policy, cooldown_hours: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              <span>Daily restart steps (%) <InfoTip id="mailbox.restart_steps" /></span>
+              <input
+                required
+                disabled={busy}
+                value={restartSteps}
+                placeholder="25, 50, 75, 100"
+                onChange={(e) => setRestartSteps(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Repeat pause window (days) <InfoTip id="mailbox.repeat_pause" /></span>
+              <input
+                type="number"
+                min={1}
+                max={REPEAT_WINDOW_DAYS_MAX}
+                required
+                disabled={busy}
+                value={policy.repeat_pause_days}
+                onChange={(e) => setPolicy({ ...policy, repeat_pause_days: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+          <div className="form-grid sending-bounce-grid">
+            <label>
               Daily emails per BDA
               <input
                 type="number"
@@ -581,7 +659,7 @@ function SendingRulesCard({
             </label>
           </div>
           <div className="form-actions">
-            <ActionWithTip id="mailbox.save">
+            <ActionWithTip id="mailbox.save_rules">
               <button type="submit" className="button primary" disabled={busy}>
                 {busy ? <Spinner text="Saving…" /> : 'Save sending rules'}
               </button>
@@ -829,6 +907,7 @@ export function MailboxesSettings({
                           <MailboxPausedNotice
                             mailbox={mb}
                             busy={locked || busyId === mb.id}
+                            onKeepPaused={() => void pauseMailbox(mb)}
                             onResume={() => void resumeMailbox(mb)}
                           />
                           {mb.incoming.enabled && mb.incoming.last_error && (

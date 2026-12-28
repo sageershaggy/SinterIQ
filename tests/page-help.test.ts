@@ -14,6 +14,7 @@ import { pageTitles, visibleNavGroups, type View } from '../shared/project-nav';
 import { roles, type Role } from '../shared/roles';
 import { SALES_TABS } from '../shared/sales';
 import type { Project, User } from '../shared/types';
+import type { MailboxPublic } from '../shared/mailbox';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -24,6 +25,7 @@ const hooks = registerHooks({
   },
 });
 const { PageHelp } = await import('../src/ui/PageHelp');
+const { MailboxPausedNotice } = await import('../src/MailboxesSettings');
 const { AppearanceSettings } = await import('../src/AppearanceSettings');
 const { ProjectBadge, ProjectChip, ProjectColours } = await import('../src/ProjectBadge');
 const { default: Leads } = await import('../src/Leads');
@@ -44,6 +46,34 @@ const project = {
 } as Project;
 const adminUser: User = { id: 1, name: 'Alex', username: 'alex', role: 'admin' };
 const noop = () => {};
+
+test('Both mailbox pages explain cooldown and show the reason, controls and reduced restart cap', () => {
+  for (const id of ['mailbox', 'settings:mailboxes'] as const) {
+    assert.match(pageHelp[id].how.join(' '), /Resume now.*Keep paused/);
+  }
+  const detail = '3 of the last 12 emails bounced';
+  const notice = (state: Partial<MailboxPublic>) =>
+    renderToStaticMarkup(
+      h(MailboxPausedNotice, {
+        mailbox: state as MailboxPublic,
+        busy: false,
+        onResume: noop,
+        onKeepPaused: noop,
+      }),
+    );
+  const cooling = notice({
+    paused: { at: '2026-12-13T10:00:00Z', reason: 'BOUNCE_RECENT', detail },
+    cooldown_until: '2026-12-15T10:00:00Z',
+  });
+  assert.match(cooling, /Cooling down until/);
+  assert.ok(cooling.includes(detail));
+  assert.match(cooling, /Resume now/);
+  assert.match(cooling, /Keep paused/);
+  const restarting = notice({ restart: { percent: 25, detail }, effective_cap: 6 });
+  assert.match(restarting, /Restarting at 25% \(6 a day\)/);
+  assert.ok(restarting.includes(detail));
+  assert.doesNotMatch(restarting, /Resume now|Keep paused/);
+});
 
 function walkSourceFiles(dir: string): string[] {
   const files: string[] = [];
