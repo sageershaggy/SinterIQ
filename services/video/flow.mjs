@@ -2,7 +2,16 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { FlowValidationError, shotIds, isFlow, uploadLimit } from '../../shared/flow-kit.ts';
+import {
+  FlowValidationError,
+  shotIds,
+  isFlow,
+  uploadLimit,
+  flowLogoLimit,
+  inputChannels,
+  relativeDates,
+  calendarDate,
+} from '../../shared/flow-kit.ts';
 import { captionTiming } from '../../shared/flow-timing.ts';
 import { artwork } from './flow-art.mjs';
 
@@ -13,6 +22,119 @@ function check(condition) {
 }
 const text = (s, n) => typeof s === 'string' && s.length > 0 && s.length <= n;
 const finite = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
+
+function checkScreen(type, s) {
+  const list = (items, min, max, valid) =>
+    Array.isArray(items) && items.length >= min && items.length <= max && items.every(valid);
+  const optional = (v, max) => v === '' || text(v, max);
+  check(s && typeof s === 'object');
+  switch (type) {
+    case 2:
+      return check(
+        list(s.items, 3, 4, (i) => inputChannels.includes(i?.source) && text(i.detail, 48)),
+      );
+    case 3:
+      return check(
+        optional(s.headline, 78) &&
+          list(s.services, 0, 3, (v) => text(v, 38)) &&
+          s.services.length !== 1 &&
+          text(s.enquiry, 68) &&
+          text(s.preference, 42),
+      );
+    case 4:
+      return check(
+        optional(s.task, 38) &&
+          list(s.steps, 3, 3, (i) => text(i?.label, 32) && text(i.choice, 42)),
+      );
+    case 5:
+      return check(optional(s.offer, 38) && optional(s.area, 28) && text(s.enquiry, 68));
+    case 6:
+      return check(optional(s.offer, 38) && optional(s.headline, 78) && text(s.message, 80));
+    case 7:
+      return check(list(s.tasks, 4, 5, (i) => text(i, 48) && !calendarDate.test(i)));
+    case 8:
+      return check(
+        list(
+          s.updates,
+          3,
+          3,
+          (i) =>
+            ['Message', 'Email'].includes(i?.source) &&
+            text(i.task, 36) &&
+            !calendarDate.test(i.task) &&
+            text(i.owner, 22) &&
+            relativeDates.includes(i.date),
+        ),
+      );
+    default:
+      check(false);
+  }
+}
+
+function checkGraphics({ company, demo, next, logo, logoLight, takes, story_type: type = 1 }) {
+  check(text(company, 60) && text(next, 80) && demo);
+  if (logo !== undefined) {
+    check(
+      text(logo, 22 + 4 * Math.ceil(flowLogoLimit / 3)) &&
+        /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(logo),
+    );
+    const bytes = Buffer.from(logo.slice(22), 'base64');
+    check(
+      bytes.length >= 24 &&
+        bytes.length <= flowLogoLimit &&
+        bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
+        bytes.readUInt32BE(16) <= 400 &&
+        bytes.readUInt32BE(20) <= 200 &&
+        typeof logoLight === 'boolean',
+    );
+  }
+  check(
+    (demo.day === '' ? demo.plainFact === undefined : text(demo.day, 12)) &&
+      text(demo.nextDay, 20) &&
+      text(demo.channel, 20) &&
+      text(demo.title, 42) &&
+      text(demo.staffRole, 32) &&
+      [demo.siteLine, demo.plainFact, demo.nextTime].every((x) => x === undefined || text(x, 56)),
+  );
+  if (type !== 1) {
+    check(Array.isArray(demo.chat) && !demo.chat.length);
+    checkScreen(type, demo.screen);
+  } else {
+    check(demo.screen === undefined);
+    check(
+      Array.isArray(demo.chat) &&
+        demo.chat.length === 4 &&
+        demo.chat.every(
+          (m, i) =>
+            m?.sender === (i % 2 ? 'assistant' : 'customer') &&
+            text(m.time, 5) &&
+            text(m.text, 128) &&
+            (m.attachments === undefined ||
+              (i === 2 &&
+                Array.isArray(m.attachments) &&
+                m.attachments.length <= 2 &&
+                m.attachments.every(
+                  (a) => ['pdf', 'photo'].includes(a?.kind) && text(a.label, 32),
+                ))),
+        ),
+    );
+    check(Array.isArray(takes[0]?.captions) && demo.chat[0].text === takes[0].captions.join(' '));
+  }
+  check(
+    Array.isArray(demo.rows) &&
+      demo.rows.length >= 1 &&
+      demo.rows.length <= 3 &&
+      demo.rows.every(
+        (r) =>
+          ['detail', 'car', 'pending', 'pdf', 'photo'].includes(r?.icon) &&
+          text(r.label, 32) &&
+          text(r.value, 80) &&
+          typeof r.note === 'string' &&
+          !calendarDate.test([r.label, r.value, r.note].join(' ')) &&
+          r.note.length <= 48,
+      ),
+  );
+}
 
 export async function assembleFlow(job, input, signal, env) {
   const opts = {
@@ -68,15 +190,11 @@ export async function assembleFlow(job, input, signal, env) {
     }
     return stats;
   }
-  check(
-    Array.isArray(input?.takes) && input.takes.length === shotIds.length &&
-      [input.company, input.ask, input.sample, input.next].every((x) => text(x, 80)),
-  );
+  check(Array.isArray(input?.takes) && input.takes.length === shotIds.length);
+  checkGraphics(input);
   const timeline = [],
     sources = [],
     filters = [];
-  let frames = 0,
-    summary;
   for (const [i, t] of input.takes.entries()) {
     check(t && typeof t === 'object');
     const live = isFlow(t.id);
@@ -88,7 +206,7 @@ export async function assembleFlow(job, input, signal, env) {
         (t.last === undefined || finite(t.last, 0, 20)) &&
         Array.isArray(t.captions) &&
         t.captions.length === (i === 3 ? 3 : 2) &&
-        t.captions.every((c) => text(c, 50)),
+        t.captions.every((c) => text(c, i === 3 ? 92 : 50)),
     );
     check(text(t.data, 4 * Math.ceil(uploadLimit / 3)));
     const bytes = Buffer.from(t.data, 'base64');
@@ -164,15 +282,23 @@ export async function assembleFlow(job, input, signal, env) {
     const sound = ['-f', 's16le', '-ar', '48000', '-ac', '1', '-i', wav];
     const measured = await measure(sound, -19, true);
     const gain = -19 - Number(measured.input_i) + t.gain;
-    const at = frames / 30;
-    if (i === 1) {
-      frames += 465;
-      summary = frames / 30;
-    }
-    const voiceStart = frames / 30;
-    frames += live ? count : Math.max(i === 1 ? 180 : 210, count + 15);
-    timeline.push({ id: t.id, at, end: frames / 30, cues, gain, cut });
+    const frames = live ? count : Math.max(i === 1 ? 180 : 221, count);
+    timeline.push({ id: t.id, frames, dur, cues, gain, cut });
     sources.push(...sound);
+  }
+  // Preserve the complete reads. Take slack from the repeated opening question
+  // and the last half second of the end card before asking for shorter trims.
+  const reads = timeline.reduce((n, t) => n + t.frames, 0);
+  const chatFrames = Math.min(465, 44 * 30 - reads - 120);
+  check(chatFrames >= 375);
+  const endFrames = Math.min(135, 44 * 30 - reads - chatFrames);
+  timeline[1].frames += chatFrames;
+  timeline[3].frames += endFrames;
+  let frames = 0;
+  for (const [i, shot] of timeline.entries()) {
+    const { gain, dur } = shot;
+    const voiceStart = (frames + (i === 1 ? chatFrames : 0)) / 30;
+    frames += shot.frames;
     filters.push(
       '[' +
         i +
@@ -189,7 +315,7 @@ export async function assembleFlow(job, input, signal, env) {
   }
   const seconds = frames / 30;
   check(seconds <= 44);
-  const [, chat, advisor, close] = timeline.map((t) => t.at);
+  const chat = timeline[0].frames / 30;
   const music = ['-i', asset('bed.mp3')];
   const bed = await measure(music, -32);
   filters.push('[a0][a1][a2][a3]amix=inputs=4:normalize=0,pan=stereo|c0=c0|c1=c0[voice]');
@@ -198,7 +324,9 @@ export async function assembleFlow(job, input, signal, env) {
       (-29 - Number(bed.input_i)) +
       'dB,afade=t=in:d=0.35,adelay=' +
       Math.round(chat * 48000) +
-      'S:all=1,afade=t=out:st=' +
+      'S:all=1,apad,atrim=duration=' +
+      seconds +
+      ',afade=t=out:st=' +
       (seconds - 1.2) +
       ':d=1.2[music]',
   );
@@ -215,60 +343,55 @@ export async function assembleFlow(job, input, signal, env) {
     'mix.wav',
   );
   const stats = await measure(['-i', 'mix.wav'], -14);
-  const final =
-    norm(-14) +
-    ':measured_I=' +
-    stats.input_i +
-    ':measured_TP=' +
-    stats.input_tp +
-    ':measured_LRA=' +
-    stats.input_lra +
-    ':measured_thresh=' +
-    stats.input_thresh +
-    ':offset=' +
-    stats.target_offset +
-    ':linear=true,aresample=48000';
-  // A dynamic loudnorm pass can undershoot on a long music break. Check the
-  // actual result and correct the residual gain before AAC, with a peak ceiling.
-  await ff('-i', 'mix.wav', '-af', final, '-c:a', 'pcm_f32le', 'normalized.wav');
-  const normalized = await measure(['-i', 'normalized.wav'], -14);
-  const correction =
-    'volume=' + (-14 - Number(normalized.input_i)) + 'dB,alimiter=limit=0.80:level=false:latency=1';
-  await writeFile(path.join(job, 'overlay.ass'), artwork(input, timeline, summary, seconds));
-  const live = (i, d, output) =>
-    '[' +
-    i +
-    ':v]fps=30:start_time=0,trim=end_frame=' +
-    Math.round(d * 30) +
-    ',setpts=PTS-STARTPTS,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,format=yuv420p[v' +
-    output +
-    ']';
-  const card = (i, d) =>
-    'color=c=0x0e1929:s=1080x1920:r=30,trim=end_frame=' + Math.round(d * 30) + '[v' + i + ']';
-  const picture = [
-    live(0, chat, 0),
-    card(1, advisor - chat),
-    live(1, close - advisor, 2),
-    card(3, seconds - close),
-    '[v0][v1][v2][v3]concat=n=4:v=1:a=0[base]',
-    '[2:v]scale=726:-2[logo]',
-    "[base][logo]overlay=x=(W-w)/2:y=488:enable='gte(t," + close + ")',ass=overlay.ass[out]",
-  ];
+  // Apply one constant gain across the mix so the bed stays 13 dB below
+  // levelled stereo speech, even during the chat. Check the limited AAC itself.
+  let adjustment = -14 - Number(stats.input_i);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const correction = 'volume=' + adjustment + 'dB,alimiter=limit=0.80:level=false:latency=1';
+    await ff('-y', '-i', 'mix.wav', '-af', correction, '-c:a', 'aac', '-b:a', '192k', 'mix.m4a');
+    const encoded = await measure(['-i', 'mix.m4a'], -14);
+    const residual = -14 - Number(encoded.input_i);
+    if (Math.abs(residual) < 0.12) break;
+    adjustment += residual;
+  }
+  await artwork(job, input, timeline, chatFrames, endFrames, signal, env);
+  const picture = [];
+  const plates = [];
+  for (const [i, shot] of timeline.entries()) {
+    // The manifests contain only worker-generated numeric PNG names.
+    plates.push(
+      '-protocol_whitelist',
+      'file',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      shot.id + '.txt',
+    );
+    const trim =
+      'fps=30:start_time=0,trim=end_frame=' + shot.frames + ',setpts=PTS-STARTPTS,setsar=1';
+    if (isFlow(shot.id)) {
+      picture.push(
+        `[${i / 2}:v]${trim},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[base${i}]`,
+        `[${2 + i}:v]${trim},format=rgba[overlay${i}]`,
+        `[base${i}][overlay${i}]overlay=shortest=1,format=yuv420p[v${i}]`,
+      );
+    } else picture.push(`[${2 + i}:v]${trim},format=yuv420p[v${i}]`);
+  }
+  picture.push('[v0][v1][v2][v3]concat=n=4:v=1:a=0[out]');
   await ff(
     ...timeline[0].cut,
     ...timeline[2].cut,
+    ...plates,
     '-i',
-    asset('innovista.png'),
-    '-i',
-    'normalized.wav',
+    'mix.m4a',
     '-filter_complex',
     picture.join(';'),
     '-map',
     '[out]',
     '-map',
-    '3:a',
-    '-af',
-    correction,
+    '6:a',
     '-map_metadata',
     '-1',
     '-map_chapters',
@@ -284,9 +407,7 @@ export async function assembleFlow(job, input, signal, env) {
     '-pix_fmt',
     'yuv420p',
     '-c:a',
-    'aac',
-    '-b:a',
-    '192k',
+    'copy',
     '-movflags',
     '+faststart',
     'video.mp4',

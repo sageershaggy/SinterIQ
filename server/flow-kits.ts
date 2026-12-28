@@ -5,6 +5,8 @@ import multer from 'multer';
 import { z } from 'zod';
 import {
   flowName,
+  flowServices,
+  storyType,
   shotIds,
   isFlow,
   uploadLimit,
@@ -20,7 +22,8 @@ import { resolveProjectAi } from './ai-task-config';
 import { getLead, projectForWork } from './lead-query';
 import { HttpError, positiveId } from './validation';
 import { checkVideoAccess } from './video';
-import type { VideoAI } from './intro-video-script';
+import { videoServices, type VideoAI } from './intro-video-script';
+import { leadEffectiveBrandId } from './brands';
 import { changed } from './intro-video-store';
 import {
   discardMovie,
@@ -31,6 +34,9 @@ import {
 } from './intro-video-render';
 import { sendMovie } from './intro-video-share';
 import { flowContext, writeFlow } from './flow-script';
+import { companyLogo } from './company-brand-store';
+import { pngUri } from './intro-video-sender';
+import type { Lead } from '../shared/types';
 
 interface Row {
   project_id: number;
@@ -45,7 +51,35 @@ interface Row {
 }
 type Uploads = Partial<Record<ShotId, { file: string; edit: ShotEdit }>>;
 const uploads = (row: Row): Uploads => JSON.parse(row.uploads_json);
-const script = (row: Row): FlowScript => JSON.parse(row.script_json);
+function script(row: Row): FlowScript {
+  const saved = JSON.parse(row.script_json);
+  const legacy = { service: flowServices[1], story_type: 1 as const };
+  if (saved.demo) return { ...legacy, ...saved };
+  // Existing recordings and edit marks still refer to the original captions.
+  // Supply illustrative labels in memory without changing the saved kit or its share.
+  const { company, story, shots, ask, sample, next } = saved;
+  return {
+    ...legacy,
+    company,
+    story,
+    shots,
+    next,
+    demo: {
+      day: '',
+      nextDay: 'Next morning',
+      channel: 'Message',
+      staffRole: 'Advisor',
+      chat: [
+        { sender: 'customer', time: '10:40', text: shots.s1.captions.join(' ') },
+        { sender: 'assistant', time: '10:40', text: ask },
+        { sender: 'customer', time: '10:41', text: sample },
+        { sender: 'assistant', time: '10:41', text: 'Thank you. The team will review this.' },
+      ],
+      title: 'Customer enquiry',
+      rows: [{ icon: 'detail', label: 'Details supplied', value: sample, note: '' }],
+    },
+  };
+}
 const filename = (ext: string) => 'flow-' + randomBytes(16).toString('hex') + '.' + ext;
 function present(row?: Row): FlowKit | null {
   if (!row) return null;
@@ -126,8 +160,8 @@ function format(file: Express.Multer.File | undefined, id: ShotId) {
   );
 }
 
-export function buildAssembly(db: DB, row: Row): FlowAssembly {
-  const { company, ask, sample, next, shots } = script(row);
+export function buildAssembly(db: DB, row: Row, lead: Lead): FlowAssembly {
+  const { company, demo, next, shots, story_type } = script(row);
   const files = uploads(row);
   const takes = shotIds.map((id) => {
     const take = files[id];
@@ -139,7 +173,15 @@ export function buildAssembly(db: DB, row: Row): FlowAssembly {
     const data = fs.readFileSync(moviePath(db, file)).toString('base64');
     return { id, ...edit, captions, format: file.split('.')[1], data };
   });
-  return { company, ask, sample, next, takes };
+  const logo = company === 'your team' ? null : companyLogo(db, lead);
+  return {
+    story_type,
+    company,
+    demo,
+    next,
+    takes,
+    ...(logo ? { logo: pngUri(logo.png), logoLight: logo.light } : {}),
+  };
 }
 
 function recover(db: DB) {
@@ -203,7 +245,7 @@ export function installFlowKits(
     const row = db
       .prepare('SELECT * FROM flow_kits WHERE project_id=? AND lead_id=?')
       .get(project.id, lead.id) as Row | undefined;
-    return { lead, row };
+    return { project, lead, row };
   }
   function editable(row: Row | undefined, seen: number) {
     if (!row || row.revision !== seen || row.state === 'ASSEMBLING') throw changed();
@@ -234,31 +276,49 @@ export function installFlowKits(
   }
   const reset = { file: null, share_hash: null, error: '' };
   const writing = new Set<string>();
-  function response(projectId: number, row?: Row) {
-    const canMake = resolveProjectAi(db, options.secrets, 'writing', projectId, 'video_kit').ok;
-    return { kit: present(row), canMake };
+  type Access = ReturnType<typeof scope>;
+  function choices({ project, lead }: Access) {
+    return videoServices(db, project, lead, leadEffectiveBrandId(db, lead));
+  }
+  function response(access: Access, row = access.row) {
+    const canMake = resolveProjectAi(
+      db,
+      options.secrets,
+      'writing',
+      access.project.id,
+      'video_kit',
+    ).ok;
+    return { kit: present(row), canMake, services: choices(access) };
   }
   app.get(root, (req, res) => {
-    const { lead, row } = scope(req);
-    res.json(response(lead.project_id, row));
+    res.json(response(scope(req)));
   });
   app.post(root, aiLimit, async (req, res) => {
-    const { lead, row } = scope(req);
-    const { revision: seen } = z
-      .strictObject({ revision: revision.optional() })
+    const access = scope(req);
+    const { lead, row } = access;
+    const { revision: seen, service } = z
+      .strictObject({ revision: revision.optional(), service: z.string().min(1).max(80) })
       .parse(req.body ?? {});
     const key = lead.project_id + '/' + lead.id;
     if (row?.revision !== seen || row?.state === 'ASSEMBLING' || writing.has(key)) throw changed();
+    const chosen = choices(access).find((s) => s.name === service);
+    const type = storyType(service);
+    if (!chosen || !type)
+      throw new HttpError(400, 'Choose a supported service from the current brand.');
+    const brand = leadEffectiveBrandId(db, lead);
     writing.add(key);
     try {
-      const input = flowContext(db, lead);
+      const input = flowContext(db, lead, chosen, type);
       const script_json = JSON.stringify(await writeFlow(options, lead, req.user.name, input));
       const fresh = scope(req, true);
+      const currentService = choices(fresh).find((s) => s.name === service);
       if (
         fresh.row?.revision !== seen ||
         fresh.lead.name !== lead.name ||
         fresh.lead.website !== lead.website ||
-        JSON.stringify(flowContext(db, fresh.lead)) !== JSON.stringify(input)
+        leadEffectiveBrandId(db, fresh.lead) !== brand ||
+        !currentService ||
+        JSON.stringify(flowContext(db, fresh.lead, currentService, type)) !== JSON.stringify(input)
       )
         throw changed();
       const saved = row
@@ -281,7 +341,7 @@ export function installFlowKits(
         discardMovie(db, row.file);
         for (const item of Object.values(uploads(row))) discardMovie(db, item.file);
       }
-      res.status(201).json(response(saved.project_id, saved));
+      res.status(201).json(response(fresh, saved));
     } finally {
       writing.delete(key);
     }
@@ -312,7 +372,8 @@ export function installFlowKits(
           edit: z.string(),
         })
         .parse(req.body);
-      const row = editable(scope(req, true).row, seen);
+      const access = scope(req, true);
+      const row = editable(access.row, seen);
       let parsed: unknown;
       try {
         parsed = JSON.parse(raw);
@@ -340,7 +401,7 @@ export function installFlowKits(
       }
       if (old) discardMovie(db, old);
       discardMovie(db, row.file);
-      res.json(response(result.project_id, result));
+      res.json(response(access, result));
     },
   );
   let running = false;
@@ -376,13 +437,13 @@ export function installFlowKits(
     const access = scope(req, true);
     const row = editable(access.row, z.strictObject({ revision }).parse(req.body).revision);
     if (running) throw new HttpError(409, 'Another kit is assembling. Try again shortly.');
-    const input = buildAssembly(db, row);
+    const input = buildAssembly(db, row, access.lead);
     renderConfig();
     const job = update(row, req.user.name, 'assembling', { ...reset, state: 'ASSEMBLING' });
     discardMovie(db, row.file);
     running = true;
     void assemble(job, input).catch(() => undefined);
-    res.status(202).json(response(job.project_id, job));
+    res.status(202).json(response(access, job));
   });
   app.get(root + '/file', (req, res) => {
     const { row } = scope(req);
@@ -400,7 +461,7 @@ export function installFlowKits(
       share_hash: token ? hash(token) : null,
     });
     res.json({
-      ...response(result.project_id, result),
+      ...response(access, result),
       url: token ? origin + '/v/' + token : undefined,
     });
   });

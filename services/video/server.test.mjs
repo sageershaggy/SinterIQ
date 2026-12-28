@@ -30,6 +30,13 @@ const job = () => ({
     also: 'a',
   },
 });
+test('the Flow end card carries the fixed Innovista sender email and site below the CTA', () => {
+  const html = readFileSync(new URL('page/flow.html', import.meta.url), 'utf8');
+  const card = html.slice(html.indexOf('<div id="end"'), html.indexOf('<div id="cta"'));
+  assert.match(card, /<div class="mail">humaira@innovistadigi\.com<\/div>/);
+  assert.match(card, /<div class="web">innovistadigi\.com<\/div>/);
+});
+
 test('refuses a job that is not safe before it starts any work', async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), 'video-test-'));
   const p = spawn(process.execPath, [path.join(import.meta.dirname, 'server.mjs')], {
@@ -185,9 +192,47 @@ test('Flow accepts four 50 MB takes and distinguishes invalid edits from worker 
   assert.equal(invalid.status, 409);
   assert.match((await invalid.json()).problems[0], /trim/);
 
+  const demo = {
+    day: '',
+    nextDay: 'Next morning',
+    channel: 'Message',
+    staffRole: 'Advisor',
+    title: 'Enquiry',
+    rows: [{ icon: 'detail', label: 'Item', value: 'Sample', note: '' }],
+    chat: ['a b', 'Ask', 'Sample', 'Reply'].map((text, i) => ({
+      sender: i % 2 ? 'assistant' : 'customer',
+      time: '10:40',
+      text,
+    })),
+  };
+  const graphic = { company: 'Private company', demo, next: 'Next' };
+  const takes = ['s1', 's3', 's4', 's5'].map((id) => ({
+    id,
+    format: 'mp4',
+    captions: ['a', 'b'],
+    in: 0,
+    gain: 0,
+    data: 'YQ==',
+  }));
+  for (const patch of [
+    { logo: 'https://external.invalid/logo.png', logoLight: false },
+    { logo: 'data:image/svg+xml;base64,YQ==', logoLight: true },
+    { demo: { ...demo, chat: demo.chat.slice(0, 3) } },
+    { demo: { ...demo, rows: [] } },
+    { story_type: 9 },
+    { story_type: 2, demo: { ...demo, chat: [], screen: { items: [] } } },
+    { story_type: 3, demo: { ...demo, chat: [], screen: { tasks: ['a','b','c','d'] } } },
+    { story_type: 5, demo: { ...demo, chat: [], screen: { offer: 'a'.repeat(39), area: '', enquiry: 'x' } } },
+  ]) {
+    assert.equal((await send(JSON.stringify({ ...graphic, takes, ...patch }))).status, 409);
+  }
   // Stream the base64 to avoid building a second 267 MB payload in the test runner.
   async function* body(oversize) {
-    yield '{"company":"Private company","ask":"Ask","sample":"Sample","next":"Next","takes":[';
+    // A stored logo has a separate budget from the four uploads.
+    const png = Buffer.alloc(200 * 1024);
+    png.set(Buffer.from('89504e470d0a1a0a0000000d4948445200000190000000c8', 'hex'));
+    const logo = 'data:image/png;base64,' + png.toString('base64');
+    yield JSON.stringify({ ...graphic, logo, logoLight: false }).slice(0, -1) + ',"takes":[';
     const block = 'A'.repeat(1_000_000);
     for (const id of ['s1', 's3', 's4', 's5']) {
       if (id !== 's1') yield ',';

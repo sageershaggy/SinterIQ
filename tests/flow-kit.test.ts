@@ -11,20 +11,260 @@ import { createApp } from '../server/app';
 import { companyMovies, fileDirectory } from '../server/intro-video-render';
 import { canDo } from '../server/worker-pool';
 import { captionTiming } from '../shared/flow-timing';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { FlowServicePicker } from '../src/FlowKit';
+import { flowServices, storyType, type StoryType } from '../shared/flow-kit';
+import { flowAnswerSchema, buildFlowScript } from '../server/flow-script';
+import { schemaGuard } from '../services/agy-bridge/input';
 import { FlowValidationError, shotIds, uploadLimit, type FlowAssembly } from '../shared/flow-kit';
 
+const service = flowServices[1];
+const context = (story_type: StoryType, facts: string[]) => ({
+  company: 'Island Tours',
+  facts,
+  story_type,
+  service: { name: flowServices[story_type], description: '' },
+});
 const story = {
   story: 'A visitor asks about a guided tour and a coordinator reviews the request.',
   customerScene: 'Visitor in a blue shirt looking at a brochure.',
   advisorScene: 'Coordinator in a grey shirt glancing at a tablet.',
   customer: ['I would like a tour.', 'What details should I send?'],
-  narration: ['This demo collects the details', 'for the team to review.'],
+  narration: ['This demo assistant collects details', 'for the team to review.'],
   advisor: ['I have the date and group size.', 'I’ll check the schedule next.'],
-  closing: 'Innovista made this tour example.',
+  day: 'Sunday',
+  time: '10:40',
+  nextDay: 'Monday',
+  nextTime: '8:00 AM',
+  plainFact: 'Office closed',
+  channel: 'WhatsApp',
+  staffRole: 'Tour coordinator',
+  siteLine: 'Group sizes can affect the route.',
+  siteRule: 'Bring walking shoes.',
+  attachments: [],
+  title: 'Tour enquiry',
+  rows: [{ icon: 'detail', label: 'Group', value: 'Three visitors', note: 'This week' }],
   ask: 'Which date and how many visitors?',
-  sample: 'Friday for three visitors.',
+  sample: 'This week for three visitors.',
   next: 'Check the tour schedule.',
 };
+test('the intake, optional website text, next opening and staff scene follow the supplied evidence', () => {
+  const facts = [
+    'Office hours. Sunday: Closed',
+    'Mon – Thu 8AM–7PM',
+    'Ask on WhatsApp.',
+    story.siteLine,
+    story.siteRule,
+  ];
+  const build = (data: unknown, evidence = facts) =>
+    buildFlowScript(data, context(1, evidence), (s) => s);
+  const kit = build(story);
+  assert.equal(kit.demo.plainFact, 'Office closed');
+  assert.equal(kit.demo.siteLine, story.siteLine);
+  assert.equal(kit.demo.nextTime, '8:00 AM');
+  assert.deepEqual(
+    kit.demo.chat.map((m) => m.text),
+    [story.customer.join(' '), story.ask, story.sample, story.siteRule],
+  );
+  assert.deepEqual(
+    kit.demo.chat.map((m) => m.sender),
+    ['customer', 'assistant', 'customer', 'assistant'],
+  );
+  assert.match(kit.shots.s1.prompt!, /Sunday at 10:40.*whatsapp.*brochure/i);
+  assert.match(kit.shots.s4.prompt!, /Monday at 8:00 AM.*Tour coordinator.*tablet/);
+  const fallback = build({ ...story, time: '10:59' }, [
+    'Monday: Closed',
+    'Sunday 8 AM',
+    'Never bring walking shoes.',
+  ]).demo;
+  assert.equal(fallback.nextDay, 'Next morning');
+  assert.equal(fallback.nextTime, undefined);
+  assert.equal(fallback.plainFact, undefined);
+  assert.equal(fallback.siteLine, undefined);
+  assert.equal(fallback.channel, 'Message');
+  assert.equal(fallback.chat[2].time, '11:00');
+  assert.equal(fallback.chat[3].text, 'Thank you. The team will review this.');
+  const attachment = { kind: 'photo', label: 'Trail map' };
+  assert.deepEqual(build({ ...story, attachments: [attachment] }).demo.chat[2].attachments, [
+    attachment,
+  ]);
+  for (const patch of [
+    { story: 'The customer goes to another garage.' },
+    { ask: 'The message went unanswered.' },
+    { rows: [{ ...story.rows[0], note: 'private@island.test' }] },
+    { attachments: [{ ...attachment, label: 'Passport' }] },
+    { next: 'Risk of delays.' },
+    { closing: 'Innovista made this.' },
+    { time: '25:78' },
+  ])
+    assert.throws(() => build({ ...story, ...patch }), /kit checks/);
+});
+test('unsupported weekdays and calendar dates stay out of the bands, prompts, inbox and board', () => {
+  const { channel, ask, sample, siteRule, attachments, ...common } = story;
+  const build = (type: StoryType, data: unknown, facts: string[] = []) =>
+    buildFlowScript(data, context(type, facts), (s) => s);
+  for (const facts of [[], ['Guided tours.'], ['Daily 8 AM–5 PM'], ['Saturday: Closed']]) {
+    const kit = build(1, story, facts);
+    assert.equal(kit.demo.day, '');
+    assert.equal(kit.demo.plainFact, undefined);
+    assert.equal(kit.demo.nextDay, 'Next morning');
+    assert.doesNotMatch(JSON.stringify(kit), /Sunday|Monday|closed/i);
+  }
+  const daily = build(1, { ...story, day: '', nextDay: 'Next morning' }, ['Daily 8 AM–5 PM']);
+  assert.equal(daily.demo.nextTime, '8:00 AM');
+  const open = build(1, story, ['Sunday 8 AM–5 PM']);
+  assert.equal(open.demo.day, 'Sunday');
+  assert.equal(open.demo.plainFact, undefined);
+  const tasks = ['File request', 'Review details', 'Check schedule', 'Set reminder'];
+  const inbox = (task: string) => ({ ...common, screen: { tasks: [...tasks, task] } });
+  for (const when of ['Sunday', '14 May', 'May 14', '2026-05-14']) {
+    assert.throws(() => build(7, inbox('Call ' + when), ['Guided tours.']), /kit checks/);
+    const rows = [{ ...story.rows[0], note: when }];
+    assert.throws(() => build(1, { ...story, rows }, ['Guided tours.']), /kit checks/);
+  }
+  const board = (date: string) => ({
+    ...common,
+    screen: {
+      updates: tasks.slice(0, 3).map((task) => ({ source: 'Email', task, owner: 'Guide', date })),
+    },
+  });
+  assert.throws(() => build(8, board('14 May')), /kit checks/);
+  const fallback = build(8, board('Today'));
+  assert.doesNotMatch(JSON.stringify(fallback), /Sunday|\d+ May/i);
+  assert.deepEqual(
+    fallback.demo.screen &&
+      'updates' in fallback.demo.screen &&
+      fallback.demo.screen.updates.map((u) => u.date),
+    ['This week', 'Today', 'Yesterday'],
+  );
+});
+
+test('buyer searches use the screened company location and never assume walk-in service', () => {
+  const { channel, ask, sample, siteRule, attachments, ...common } = story;
+  const screen = {
+    offer: 'network roll-out',
+    area: '',
+    enquiry: 'What project details do you need?',
+  };
+  const input = context(5, ['We provide network roll-out to telecom operators.']);
+  const build = (area: string, searchArea?: string) =>
+    buildFlowScript({ ...common, screen: { ...screen, area } }, { ...input, searchArea }, (s) => s);
+  assert.deepEqual(build('', 'Dubai').demo.screen, { ...screen, area: 'Dubai' });
+  assert.deepEqual(build('Dubai', 'Dubai').demo.screen, { ...screen, area: 'Dubai' });
+  assert.deepEqual(build('').demo.screen, screen);
+  assert.throws(() => build('London', 'Dubai'), /kit checks/);
+  assert.throws(() => build('near me'), /kit checks/);
+});
+
+test('picker keeps the supplied fit order and displays the selected template and help', () => {
+  const services = [flowServices[5], service, 'Unmapped'].map((name, i) => ({
+    name,
+    fit: ['GOOD', 'POSSIBLE', 'NONE'][i],
+    description: 'Service description',
+    reason: '',
+  }));
+  const html = renderToStaticMarkup(
+    createElement(FlowServicePicker, {
+      services,
+      value: flowServices[5],
+      disabled: false,
+      onChange: () => {},
+    }),
+  );
+  assert.match(html, /Choose a service.*Good fit.*Possible fit.*No template/s);
+  assert.match(html, /Search demo/);
+  assert.match(html, /About the Flow kit service/);
+  assert.match(html, /Service description/);
+  assert.match(html, /required/);
+});
+
+test('each service selects a strict bridge schema and checks all of its screen fields', () => {
+  const { channel, ask, sample, siteRule, attachments, ...common } = story;
+  const update = { source: 'Email', owner: 'Guide', date: 'This week' };
+  const screens: Record<number, object> = {
+    2: {
+      items: ['Message', 'Email', 'Web form'].map((source) => ({ source, detail: 'Tour enquiry' })),
+    },
+    3: {
+      headline: 'Explore the islands.',
+      services: ['Walking tours', 'Island tours'],
+      enquiry: 'Tour details please',
+      preference: 'Morning',
+    },
+    4: {
+      task: 'Book a tour',
+      steps: ['Route', 'Group size', 'Review'].map((label) => ({ label, choice: 'Sample' })),
+    },
+    5: { offer: 'Walking tours', area: 'Manama', enquiry: 'Which route?' },
+    6: {
+      offer: 'Island tours',
+      headline: 'Explore the islands.',
+      message: 'Can we bring a group?',
+    },
+    7: { tasks: ['Reminder set', 'Invoice filed', 'Visit noted', 'Call logged'] },
+    8: {
+      updates: ['Check date', 'Prepare route', 'File request'].map((task) => ({ ...update, task })),
+    },
+  };
+  const bad: Record<number, object> = {
+    2: { items: [] },
+    3: { headline: 'A better site.' },
+    4: { task: 'Order status' },
+    5: { area: 'Dubai' },
+    6: { message: 'Write to person@example.test' },
+    7: { tasks: ['One', 'Two', 'Three', 'One'] },
+    8: {
+      updates: ['Check date', 'Prepare route', 'File request'].map((task) => ({
+        ...update,
+        task,
+        date: '12 May',
+      })),
+    },
+  };
+  const facts = ['Explore the islands.', 'Walking tours in Manama. Island tours.', 'Book a tour'];
+  for (const name of Object.values(flowServices)) {
+    const type = storyType(name)!;
+    assert.ok(schemaGuard(flowAnswerSchema(type)), name);
+    const raw = type === 1 ? story : { ...common, screen: screens[type] };
+    const build = (data: unknown) => buildFlowScript(data, context(type, facts), (s) => s);
+    const kit = build(raw);
+    assert.equal(kit.service, name);
+    assert.equal(kit.story_type, type);
+    assert.match(kit.shots.s1.prompt!, [2, 7, 8].includes(type) ? /Owner reviewing/ : /Customer/);
+    assert.deepEqual(kit.demo.screen, screens[type]);
+    assert.throws(() => build(type === 1 ? common : { ...common, screen: {} }), /kit checks/);
+    assert.throws(
+      () =>
+        build(
+          type === 1
+            ? { ...story, narration: ['This demo collects', 'the details.'] }
+            : { ...common, screen: { ...screens[type], ...bad[type] } },
+        ),
+      /kit checks/,
+    );
+    for (const claim of [
+      'Guaranteed results',
+      'More sales',
+      'Your current site is outdated',
+      'Rank first',
+      'Unanswered questions',
+      'Book now',
+    ]) {
+      assert.throws(() => build({ ...raw, next: claim }), /kit checks/);
+    }
+  }
+  const search = (screen: object, facts: string[] = []) =>
+    buildFlowScript({ ...common, screen }, context(5, facts), (s) => s);
+  // No website facts: the AI screen is discarded for the fixed general example, not refused.
+  assert.doesNotMatch(JSON.stringify(search(screens[5]).demo), /Manama|tour/i);
+  assert.throws(() => search(screens[5], ['No walking tours in Manama.']), /kit checks/);
+  assert.throws(() => search({ ...screens[5], enquiry: 'X'.repeat(69) }, facts), /kit checks/);
+  const fallback = search({ offer: '', area: '', enquiry: 'Details please' });
+  assert.doesNotMatch(JSON.stringify(fallback.demo), /Manama|tour|WhatsApp/i);
+  assert.equal(fallback.demo.nextTime, undefined);
+});
+
 const mp4 = Buffer.concat([
   Buffer.from('000000186674797069736F6D0000000069736F6D6D703432', 'hex'),
   Buffer.from('moovvidesounmdat'),
@@ -55,7 +295,7 @@ test('caption marks follow the trimmed recording, including a quiet lead-in and 
     [0.95, 2.95],
   );
   assert.equal(cues[0].end, cues[1].start);
-  assert.equal(cues[1].end, 4.45);
+  assert.equal(cues[1].end, 4.55); // The approved cut holds the final phrase for 550 ms.
   assert.ok(
     Math.abs(captionTiming({ ...t, starts: [1.19, 2.86], last: 4.44 }, pcm, 150)[0].start - 0.74) <
       0.0001,
@@ -67,7 +307,7 @@ test('caption marks follow the trimmed recording, including a quiet lead-in and 
 test('one explicit script call, project and video gates, four private takes, worker input, sharing and replacement', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-kit-'));
   const calls: unknown[] = [];
-  let answer = story;
+  let answer: unknown = story;
   let duringWrite: (() => void) | undefined;
   const { app, db, secrets } = createApp({
     dataDir,
@@ -76,6 +316,7 @@ test('one explicit script call, project and video gates, four private takes, wor
     generate: async (_config, system, input, options) => {
       assert.equal(_config.provider, 'agy');
       assert.equal(options.op, 'video_kit');
+      assert.ok(schemaGuard(options.answerSchema));
       calls.push({ system, input, options });
       duringWrite?.();
       return answer;
@@ -130,6 +371,11 @@ test('one explicit script call, project and video gates, four private takes, wor
     }).expect(201)
   ).body.id;
   const root = project + '/leads/' + id + '/flow-kit';
+  const services = [flowServices[2], service, ...Object.values(flowServices).slice(2)];
+  db.prepare('UPDATE brands SET services_json=?').run(JSON.stringify(services));
+  db.prepare(
+    "UPDATE projects SET rubric_json=json_set(rubric_json,'$.categories',json(?)) WHERE id=?",
+  ).run(JSON.stringify([{ name: service, description: 'Group enquiries for review.' }]), p);
   const routes: [Method, string][] = [
     ['get', ''],
     ['post', ''],
@@ -144,7 +390,9 @@ test('one explicit script call, project and video gates, four private takes, wor
         "INSERT INTO lead_status_events(project_id,lead_id,from_status,to_status,created_by,created_at) VALUES(?,?,'NEW',?,'Fixture',?)",
       )
       .run(p, id, s, new Date().toISOString());
-  db.prepare('UPDATE leads SET score=90 WHERE project_id=? AND id=?').run(p, id);
+  db.prepare(
+    "UPDATE leads SET score=90,website='https://example.com' WHERE project_id=? AND id=?",
+  ).run(p, id);
   db.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('api_key',?)").run(
     secrets.encrypt('test-only'),
   );
@@ -189,18 +437,30 @@ test('one explicit script call, project and video gates, four private takes, wor
   for (const [method, suffix] of routes)
     if (method !== 'get') await admin(method, root + suffix).expect(403);
   await admin('delete', '/admin/view-as').expect(200);
-  assert.equal((await sales('get', root).expect(200)).body.kit, null);
+  const picker = (await sales('get', root).expect(200)).body;
+  assert.equal(picker.kit, null);
+  assert.deepEqual(
+    picker.services,
+    (await sales('get', project + '/leads/' + id + '/intro-videos').expect(200)).body.services,
+  );
+  assert.deepEqual(
+    picker.services.map((s: { name: string }) => s.name),
+    services,
+  );
+  await admin('post', root, {}).expect(400);
+  await admin('post', root, { service: 'Unknown' }).expect(400);
+  await admin('post', root, { service, story_type: 2 }).expect(400);
   assert.equal(calls.length, 0);
   // Even with a workspace key, never dispatch a kit to a paid provider.
   assert.equal((await admin('get', root)).body.canMake, false);
-  await bda('post', root, {}).expect(409);
+  await bda('post', root, { service }).expect(409);
   db.prepare("INSERT OR REPLACE INTO project_ai_settings(project_id,source) VALUES(?,'agy')").run(
     p,
   );
   process.env.IMT_AGY_PROJECTS = String(
     db.prepare('SELECT ai_uid FROM projects WHERE id=?').pluck().get(p),
   );
-  await bda('post', root, {}).expect(409);
+  await bda('post', root, { service }).expect(409);
   assert.equal(calls.length, 0);
   process.env.AGY_BRIDGE_URL = 'http://imt-agy:8790';
   process.env.AGY_BRIDGE_TOKEN = 'fixture-token-only';
@@ -209,18 +469,31 @@ test('one explicit script call, project and video gates, four private takes, wor
   assert.equal(canDo('claude-1', 'video_kit'), false);
   assert.equal((await admin('get', root)).body.canMake, true);
   duringWrite = () => {
-    db.prepare("UPDATE leads SET notes='Updated',revision=revision+1 WHERE project_id=? AND id=?")
-      .run(p, id);
+    db.prepare(
+      "UPDATE leads SET notes='Updated',revision=revision+1 WHERE project_id=? AND id=?",
+    ).run(p, id);
   };
-  const first = (await bda('post', root, {}).expect(201)).body.kit;
+  const first = (await bda('post', root, { service }).expect(201)).body.kit;
   duringWrite = undefined;
-  assert.equal(first.story, story.story);
+  assert.equal(first.service, service);
+  assert.equal(first.story_type, 1);
+  const sent = (calls[0] as { input: { service: object; story_type: number; slots: string[] } })
+    .input;
+  assert.deepEqual(sent.service, { name: service, description: 'Group enquiries for review.' });
+  assert.equal(sent.story_type, 1);
+  assert.ok(sent.slots.includes('ask'));
+  assert.match(first.story, /example/);
   assert.deepEqual(Object.keys(first.shots), shotIds);
   assert.match(first.shots.s1.prompt, /What details/);
-  assert.match(first.shots.s5.captions.join(' '), /Humaira’s email/);
+  assert.doesNotMatch(first.shots.s1.prompt, /guided tour/i);
+  assert.deepEqual(first.shots.s5.captions, [
+    "I'm Humaira from Innovista.",
+    'We made this example for Island Tours.',
+    'Reply to my email for a ten-minute call.',
+  ]);
   assert.doesNotMatch(JSON.stringify([calls, first]), /Tammy|Winters|private@|Private note/);
   assert.equal(calls.length, 1);
-  await bda('post', root, {}).expect(409);
+  await bda('post', root, { service }).expect(409);
   assert.equal(calls.length, 1);
   await sales('post', root + '/assemble', { revision: 1 }).expect(409);
   let revision = 1;
@@ -283,6 +556,11 @@ test('one explicit script call, project and video gates, four private takes, wor
     },
   );
   const starter = await login('kit-researcher');
+  const logo = Buffer.from('stored PNG');
+  db.prepare(
+    `INSERT INTO company_brands(project_id,lead_id,website_key,page_url,logo_png,logo_light,checked_at)
+    VALUES(?,?,'example.com','',?,1,'now')`,
+  ).run(p, id, logo);
   const job = await starter('post', root + '/assemble', { revision }).expect(202);
   assert.equal(job.body.kit.state, 'ASSEMBLING');
   await starter('post', '/auth/logout').expect(200);
@@ -299,6 +577,9 @@ test('one explicit script call, project and video gates, four private takes, wor
   const result = await settledKit();
   assert.equal(result.state, 'READY', result.error);
   assert.ok(assembly);
+  assert.equal(assembly.logo, 'data:image/png;base64,' + logo.toString('base64'));
+  assert.equal(assembly.logoLight, true);
+  assert.deepEqual(assembly.demo, first.demo);
   assert.equal(Buffer.byteLength(assembly.takes[2].data, 'base64'), uploadLimit);
   assert.deepEqual(
     assembly.takes.map((t) => t.format),
@@ -307,7 +588,7 @@ test('one explicit script call, project and video gates, four private takes, wor
   assert.deepEqual(assembly.takes[0], {
     id: 's1',
     ...edit,
-    captions: story.customer,
+    captions: first.shots.s1.captions,
     format: 'mp4',
     data: mp4.toString('base64'),
   });
@@ -346,24 +627,94 @@ test('one explicit script call, project and video gates, four private takes, wor
   revision = failed.revision;
   for (const field of ['website', 'name']) {
     duringWrite = () => {
-      db.prepare(`UPDATE leads SET ${field}=?,revision=revision+1 WHERE project_id=? AND id=?`)
-        .run(field === 'website' ? 'https://island.test' : 'Island Adventures', p, id);
+      db.prepare(`UPDATE leads SET ${field}=?,revision=revision+1 WHERE project_id=? AND id=?`).run(
+        field === 'website' ? 'https://island.test' : 'Island Adventures',
+        p,
+        id,
+      );
     };
-    await sales('post', root, { revision }).expect(409);
+    await sales('post', root, { revision, service }).expect(409);
     assert.equal((await bda('get', root)).body.kit.revision, revision);
   }
+  const { channel, ask, sample, siteRule, attachments, ...baseStory } = story;
+  answer = {
+    ...baseStory,
+    screen: { offer: '', area: '', enquiry: 'What details should I send?' },
+  };
+  duringWrite = () => {
+    db.prepare("UPDATE brands SET services_json='[]'").run();
+  };
+  await admin('post', root, { service: flowServices[5], revision }).expect(409);
+  const searchCall = (calls.at(-1) as { input: { slots: string[]; story_type: number } }).input;
+  assert.equal(searchCall.story_type, 5);
+  assert.ok(searchCall.slots.includes('screen.area'));
+  assert.ok(!searchCall.slots.includes('ask'));
+  db.prepare('UPDATE brands SET services_json=?').run(JSON.stringify(services));
+  answer = story;
+  duringWrite = undefined;
+  assert.equal((await bda('get', root)).body.kit.revision, revision);
   const replaceKit = () => {
-    db.prepare("UPDATE flow_kits SET revision=revision+1,state='DRAFT' WHERE project_id=? AND lead_id=?")
-      .run(p, id);
+    db.prepare(
+      "UPDATE flow_kits SET revision=revision+1,state='DRAFT' WHERE project_id=? AND lead_id=?",
+    ).run(p, id);
   };
   duringWrite = replaceKit;
-  await sales('post', root, { revision }).expect(409);
+  await sales('post', root, { revision, service }).expect(409);
   duringWrite = undefined;
   revision++;
   answer = { ...story, story: 'Tammy Winters has an appointment.' };
-  await sales('post', root, { revision }).expect(422);
+  await sales('post', root, { revision, service }).expect(422);
   assert.equal((await bda('get', root)).body.kit.revision, revision);
+  // The approved HTML kits also predate the service field.
+  const prior = {
+    company: first.company,
+    story: first.story,
+    shots: first.shots,
+    next: first.next,
+    demo: first.demo,
+  };
+  db.prepare('UPDATE flow_kits SET script_json=? WHERE project_id=? AND lead_id=?').run(
+    JSON.stringify(prior),
+    p,
+    id,
+  );
+  const approved = (await bda('get', root).expect(200)).body.kit;
+  assert.equal(approved.service, service);
+  assert.equal(approved.story_type, 1);
+  assert.deepEqual(approved.demo, prior.demo);
+  assert.deepEqual(approved.shots, prior.shots);
+  // A kit saved before the HTML design still references the old three voice marks.
+  const legacy = {
+    company: first.company,
+    story: first.story,
+    ask: story.ask,
+    sample: story.sample,
+    next: story.next,
+    shots: {
+      ...first.shots,
+      s5: {
+        captions: [
+          'Innovista made this example.',
+          'Reply to Humaira’s email',
+          'for a ten-minute call.',
+        ],
+      },
+    },
+  };
+  db.prepare('UPDATE flow_kits SET script_json=? WHERE project_id=? AND lead_id=?').run(
+    JSON.stringify(legacy),
+    p,
+    id,
+  );
+  const old = (await bda('get', root).expect(200)).body.kit;
+  assert.deepEqual(old.shots, legacy.shots);
+  assert.equal(old.story_type, 1);
+  assert.equal(old.service, service);
+  assert.equal(old.demo.chat[2].text, story.sample);
+  assert.equal(old.demo.plainFact, undefined);
   await admin('post', root + '/assemble', { revision }).expect(202);
+  assert.equal(assembly.logo, undefined);
+  assert.deepEqual(assembly.takes[3].captions, legacy.shots.s5.captions);
   replaceKit();
   finish();
   assert.equal((await settledKit()).state, 'DRAFT');
@@ -377,4 +728,10 @@ test('one explicit script call, project and video gates, four private takes, wor
   companyMovies(db, p, [id])();
   assert.deepEqual(stored(), []);
   assert.deepEqual(originals(), saved);
+});
+
+test('calendar date filter: real dates are caught, 24/7 is not', async () => {
+  const { calendarDate } = await import('../shared/flow-kit');
+  for (const s of ['14 May', '12/05', '2026-12-28', '3/11']) assert.ok(calendarDate.test(s), s);
+  for (const s of ['Open 24/7', 'Support 24/7.']) assert.ok(!calendarDate.test(s), s);
 });

@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import { Clapperboard } from 'lucide-react';
 import { aiTaskInfo } from '../shared/ai-tasks';
 import {
+  flowBand,
+  internalStory,
+  lanes,
+  storyType,
+  type FlowScreen,
   isFlow,
   shotIds,
   uploadLimit,
@@ -13,11 +18,82 @@ import { api, json } from './api';
 import { ActionWithTip, Alert, ListLoadError, PageHelp, Skeleton } from './ui';
 
 const titles = {
-  s1: 'Customer at the counter',
+  s1: 'Customer enquiry',
   s3: 'Narration over the demo',
-  s4: 'Advisor reply',
+  s4: 'Team review',
   s5: 'Closing line and end card',
 };
+function screenLines(s: FlowScreen) {
+  if ('items' in s) return s.items.map((i) => i.source + ' · ' + i.detail);
+  if ('services' in s)
+    return [s.headline || 'How can we help?', ...s.services, 'Enquire', s.enquiry, s.preference];
+  if ('steps' in s)
+    return [
+      s.task || 'General enquiry',
+      ...s.steps.map((step, i) => i + 1 + '. ' + step.label + ' · ' + step.choice),
+      'Done',
+    ];
+  if ('area' in s) return [[s.offer || 'Services', s.area].filter(Boolean).join(' '), s.enquiry];
+  if ('message' in s)
+    return [s.offer || 'General enquiry', s.headline || 'How can we help?', s.message];
+  if ('tasks' in s) return s.tasks;
+  return s.updates.map((u, i) => [lanes[i], u.source, u.task, u.owner, u.date].join(' · '));
+}
+
+export function FlowServicePicker({
+  services,
+  value,
+  disabled,
+  onChange,
+}: {
+  services: FlowResponse['services'];
+  value: string;
+  disabled: boolean;
+  onChange: (name: string) => void;
+}) {
+  const selected = services.find((s) => s.name === value);
+  const type = selected && storyType(selected.name);
+  return (
+    <div className="video-fields">
+      <ActionWithTip className="flow-service" id="flow.service" label="About the Flow kit service">
+        <label>
+          Service
+          <select
+            required
+            disabled={disabled}
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+          >
+            <option value="">Choose a service</option>
+            {services.map((s) => (
+              <option key={s.name} value={s.name} disabled={!storyType(s.name)}>
+                {s.name}
+                {!storyType(s.name)
+                  ? ' · No template'
+                  : s.fit === 'GOOD'
+                    ? ' · Good fit'
+                    : s.fit === 'POSSIBLE'
+                      ? ' · Possible fit'
+                      : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      </ActionWithTip>
+      {type && (
+        <p>
+          <strong>{flowBand(type)}</strong>
+          {selected.description && ' · ' + selected.description}
+        </p>
+      )}
+      {selected?.reason && <p className="muted">{selected.reason}</p>}
+      {!services.some((s) => storyType(s.name)) && (
+        <p className="muted">This brand has no services with a Flow template.</p>
+      )}
+    </div>
+  );
+}
+
 function Shot({
   id,
   kit,
@@ -71,7 +147,9 @@ function Shot({
       }}
     >
       <h4>
-        {id.toUpperCase()} · {titles[id]} {edit && <span className="muted"> · Uploaded</span>}
+        {id.toUpperCase()} ·{' '}
+        {id === 's1' && internalStory(kit.story_type) ? 'Owner’s update' : titles[id]}{' '}
+        {edit && <span className="muted"> · Uploaded</span>}
       </h4>
       <p className="muted">
         {live
@@ -97,14 +175,48 @@ function Shot({
           </ActionWithTip>
         </div>
       </div>
-      {id === 's3' && (
-        <p>
-          Demo assistant · {kit.ask}
-          <br />
-          Customer · {kit.sample}
-          <br />
-          For team review · {kit.next}
+      {live && (
+        <p className="muted">
+          {id === 's1'
+            ? kit.demo.day
+              ? [kit.demo.day, kit.demo.plainFact].filter(Boolean).join(' · ')
+              : internalStory(kit.story_type)
+                ? 'Next morning'
+                : 'Enquiry'
+            : [kit.demo.nextDay, kit.demo.nextTime, kit.demo.staffRole].filter(Boolean).join(' · ')}
         </p>
+      )}
+      {id === 's3' && (
+        <div className="video-fields intro-scene">
+          <strong>
+            {[flowBand(kit.story_type, kit.demo.channel), kit.demo.day].filter(Boolean).join(' · ')}
+          </strong>
+          {kit.demo.siteLine && <p>{kit.demo.siteLine}</p>}
+          {kit.demo.screen && screenLines(kit.demo.screen).map((line, i) => <p key={i}>{line}</p>)}
+          {kit.demo.chat.map((message, i) => (
+            <p key={i}>
+              <strong>
+                {message.time} · {message.sender === 'customer' ? 'Customer' : 'Demo assistant'}
+              </strong>
+              {' · '}
+              {message.text}
+              {message.attachments?.map((file, j) => (
+                <span key={j}>
+                  <br />
+                  Sample {file.kind === 'pdf' ? 'PDF' : 'photo'} · {file.label}
+                </span>
+              ))}
+            </p>
+          ))}
+          <strong>
+            {kit.story_type === 7 ? 'Owner’s morning summary' : 'For team review'} ·{' '}
+            {kit.demo.title}
+          </strong>
+          {kit.demo.rows.map((row, i) => (
+            <p key={i}>{[row.label, row.value, row.note].filter(Boolean).join(' · ')}</p>
+          ))}
+          <p>Next · {kit.next}</p>
+        </div>
       )}
       <label>
         {live ? 'MP4 with sound' : 'WAV or MP3'} · up to 50 MB
@@ -208,6 +320,8 @@ export function FlowKitPanel({
 }) {
   const path = base + '/flow-kit';
   const [data, setData] = useState<FlowResponse>();
+  const [choice, choose] = useState('');
+  const service = data?.services.some((s) => s.name === choice && storyType(s.name)) ? choice : '';
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [refresh, reload] = useState(0);
@@ -287,7 +401,8 @@ export function FlowKitPanel({
             short: 'Make a portrait video for one company.',
             what: 'IMT writes the story and assembles your four uploads. Nothing is sent.',
             how: [
-              'Make the kit and check the illustrative details against Company DNA.',
+              'Choose a service from the current brand. Good and possible fits appear first. The service sets the demo shown between the two live scenes.',
+              'Make the kit and check the illustrative details against Company DNA. Replacing the kit removes all takes and links.',
               'Copy the two prompts into Flow and the two voice lines into AI Studio. Check the words and upload each take.',
               'Assemble, watch the result and check the captions before sharing.',
             ],
@@ -310,18 +425,26 @@ export function FlowKitPanel({
         />
       )}
       {data && (
+        <FlowServicePicker
+          services={data.services}
+          value={service}
+          disabled={locked}
+          onChange={choose}
+        />
+      )}
+      {data && (
         <div className="video-actions">
           <ActionWithTip id="flow.make">
             <button
               type="button"
               className="button primary"
-              disabled={locked || !data.canMake}
+              disabled={locked || !data.canMake || !service}
               onClick={() => {
                 if (
                   !kit ||
                   window.confirm('Replace this kit, all four uploads, the video and any link?')
                 )
-                  void mutate('Writing the kit…', '', { revision: kit?.revision });
+                  void mutate('Writing the kit…', '', { revision: kit?.revision, service });
               }}
             >
               {data.canMake ? 'Make kit' : 'Make kit · agy unavailable'}
@@ -337,15 +460,19 @@ export function FlowKitPanel({
       )}
       {kit && (
         <>
-          <h4>{kit.story}</h4>
+          <h4>
+            {kit.service} · {flowBand(kit.story_type, kit.demo.channel)}
+          </h4>
+          <p>{kit.story}</p>
           <p className="muted">
             Illustrative example · Check the facts and the words in each recording. Use fictional
             adults only. Aim for five seconds of dialogue per clip and a total under 44 seconds,
-            including the 15.5-second demo before the narration.
+            including up to 15.5 seconds of demo and a 4–4.5 second end card. The times and sample
+            details are illustrative.
           </p>
           {shotIds.map((id) => (
             <Shot
-              key={id + JSON.stringify(kit.edits[id]) + kit.story}
+              key={kit.service + id + JSON.stringify(kit.edits[id]) + kit.story}
               kit={kit}
               id={id}
               disabled={locked}
