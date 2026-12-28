@@ -31,7 +31,7 @@ import { activeAutoAnswer, exampleAnswers } from './flow-examples';
 import { insurerInstruction } from '../server/flow-approved';
 import { providerPrivacy, providerScreen } from '../server/email-projection';
 import { evidenceText } from '../server/visible-text';
-import companies from '../out-check/eight-companies.json';
+import companies from './fixtures/flow-eight-companies.json';
 import { internalStory, openingBand } from '../shared/flow-kit';
 import {
   flowAnswerSchema,
@@ -4892,8 +4892,9 @@ for (const allPages of [false, true])
   test(
     'Active Auto approved repair kit with ' + (allPages ? 'all seven pages' : 'the claim page'),
     async (t) => {
-      const { db, secrets, allow } = reviewHarness(t);
       const root = process.env.ACTIVE_AUTO || path.resolve('../imt-video-activeauto');
+      if (!fs.existsSync(path.join(root, 'in/facts.json'))) return t.skip('Active Auto pages are kept outside the repository');
+      const { db, secrets, allow } = reviewHarness(t);
       const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8');
       const facts: { id: string; quote: string; url: string }[] = JSON.parse(
         read('in/facts.json'),

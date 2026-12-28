@@ -1,0 +1,618 @@
+[
+ {
+  "service": "AI Workflow Automation & Integration",
+  "company": {
+   "id": 18,
+   "name": "NHK Logistics LLC",
+   "country": "United Arab Emirates",
+   "city": "Dubai",
+   "website": "https://nhk-logistics.com"
+  },
+  "dna": [
+   {
+    "key": "who",
+    "answer": "NHK Logistics is a Dubai freight forwarder and shipping agency, established in 2024, handling air, sea and road freight, customs clearance, warehousing and cross stuffing for importers, exporters and traders.",
+    "quotes": [
+     {
+      "quote": "NHK Logistics LLC is a freight forwarder and shipping agency in Dubai."
+     },
+     {
+      "quote": "We handle air, sea and road freight, customs clearance, warehousing and cross stuffing for importers, exporters and traders"
+     },
+     {
+      "quote": "was established in Dubai, UAE, in 2024"
+     }
+    ]
+   },
+   {
+    "key": "how_sell",
+    "answer": "Not found in what we have",
+    "quotes": []
+   },
+   {
+    "key": "weak",
+    "answer": "Your home page offers an instant quote in seconds, while your process mentions 24-48 hours for quoting and the contact page says within 2 business hours. One clear quoting promise would help a customer know what to expect.",
+    "quotes": [
+     {
+      "quote": "Enter your shipment details and receive an instant quote for your logistics needs"
+     },
+     {
+      "quote": "routing recommendations based on your requirements. 24-48 hours"
+     },
+     {
+      "quote": "replies with a quotation within 2 business hours"
+     }
+    ]
+   },
+   {
+    "key": "offer",
+    "answer": "AI Workflow Automation & Integration suits you well: it could read each quote request, collect missing cargo details, prepare a draft quotation for your operations team and follow up with the customer.",
+    "quotes": [
+     {
+      "quote": "Our operations team will review your request and send you a detailed quotation within 2 business hours"
+     },
+     {
+      "quote": "Complex shipments may require up to 24 hours to work out the routing and pricing."
+     }
+    ]
+   },
+   {
+    "key": "tone",
+    "answer": "Your website sounds plain, direct and reassuring, explaining shipping steps in everyday words around the line \"Erase Distance\".",
+    "quotes": [
+     {
+      "quote": "Every shipment is different. Some cargo has to fly tomorrow, some can go by sea to keep the cost down"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "service": "AI Agents & Chatbots",
+  "company": {
+   "id": 6,
+   "name": "SmileWorks Dental Clinic",
+   "country": "United Arab Emirates",
+   "city": "Dubai",
+   "website": "https://smileworks.ae"
+  },
+  "dna": [
+   {
+    "key": "who",
+    "answer": "SmileWorks is a dental clinic in Jumeirah Village Circle, Dubai, providing preventive, restorative and cosmetic care for adults and children. Your clinic is open daily from 11 AM to 9 PM and introduces two dentists with 20 and 8 years of experience.",
+    "quotes": [
+     {
+      "quote": "At SmileWorks Dental Clinic in JVC, Dubai, we provide personal dental care for adults and children."
+     },
+     {
+      "quote": "Clinic 603, Alpha Green Tower · Daily 11 AM–9 PM"
+     },
+     {
+      "quote": "20 years of dental experience"
+     },
+     {
+      "quote": "8 years of dental experience"
+     }
+    ]
+   },
+   {
+    "key": "how_sell",
+    "answer": "Patients find you through treatment pages for your JVC clinic and are invited to book an appointment, chat on WhatsApp or contact reception, who confirm availability. Patient reviews on your home page support the decision.",
+    "quotes": [
+     {
+      "quote": "Book Appointment Chat on WhatsApp"
+     },
+     {
+      "quote": "Our reception team will confirm availability."
+     },
+     {
+      "quote": "Read about patients’ experiences with our dental team at SmileWorks"
+     }
+    ]
+   },
+   {
+    "key": "weak",
+    "answer": "Not found in what we have",
+    "quotes": []
+   },
+   {
+    "key": "offer",
+    "answer": "AI Agents & Chatbots would fit well: an assistant on your website and WhatsApp could answer common questions about treatments, visit steps and opening hours, and take appointment requests for your reception team to confirm.",
+    "quotes": [
+     {
+      "quote": "Frequently Asked Questions Practical information about SmileWorks, our dentists and arranging your visit"
+     },
+     {
+      "quote": "Book Appointment Chat on WhatsApp"
+     },
+     {
+      "quote": "Our reception team can help with booking and practical information about your visit."
+     }
+    ]
+   },
+   {
+    "key": "tone",
+    "answer": "You sound warm, patient and reassuring, with a focus on listening and clear explanations. For example, \"Care starts with a conversation\".",
+    "quotes": [
+     {
+      "quote": "Care starts with a conversation"
+     },
+     {
+      "quote": "our team starts by listening to you"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "service": "Web Design & Development",
+  "company": {
+   "id": 1004010,
+   "name": "Sensation Station Centre",
+   "country": "United Arab Emirates",
+   "city": "Dubai",
+   "website": "https://sensationstation.ae/"
+  },
+  "dna": [
+   {
+    "key": "who",
+    "answer": "Sensation Station is a private multidisciplinary intervention and therapy centre in Dubai for children with developmental delays and learning challenges. You offer speech, language and occupational therapy at your Festival Plaza Mall branch and within schools and nurseries.",
+    "quotes": [
+     {
+      "quote": "We are an innovative, multi-disciplinary private intervention and therapy centre providing services for families and their children"
+     },
+     {
+      "quote": "we offer speech and language therapy as well as occupational therapy services within schools and nurseries throughout Dubai."
+     },
+     {
+      "quote": "Branch 1 - First Floor | Entertainment Zone | Festival Plaza Mall Dubai"
+     }
+    ]
+   },
+   {
+    "key": "how_sell",
+    "answer": "Families find you through your website, parent workshops, blog and free online screener, then enquire by phone, WhatsApp, email or online forms. Some are referred by therapists working in nurseries.",
+    "quotes": [
+     {
+      "quote": "Parent Workshops & Support Programme"
+     },
+     {
+      "quote": "Free Online Screener"
+     },
+     {
+      "quote": "please fill in the expression of interest form here or alternatively give us a call on"
+     },
+     {
+      "quote": "The parents were referred to Sensation Station Centre by a Speech and Language therapist"
+     }
+    ]
+   },
+   {
+    "key": "weak",
+    "answer": "Your schools outreach page shows layout codes such as \"[ultimate_icon_list]\" in the middle of the list of services. It also names a different Head of Therapy from your team page. Tidying both would give schools and nurseries a clearer first impression.",
+    "quotes": [
+     {
+      "quote": "Our Services Include [ultimate_icon_list]"
+     },
+     {
+      "quote": "please ask the school to contact our Head of Therapy, Juliet Anderson"
+     },
+     {
+      "quote": "Taahirah Kariithi Head of Therapy and Senior Speech & Language Therapist"
+     }
+    ]
+   },
+   {
+    "key": "offer",
+    "answer": "Web Design & Development would help: tidying the schools outreach page and guiding parents easily to the free screener and enquiry steps would reflect the care your centre describes.",
+    "quotes": [
+     {
+      "quote": "Our Services Include [ultimate_icon_list]"
+     },
+     {
+      "quote": "Free Online Screener"
+     }
+    ]
+   },
+   {
+    "key": "tone",
+    "answer": "Your tone is warm, caring and encouraging, written with parents and children in mind.",
+    "quotes": [
+     {
+      "quote": "we believe that every child develops at their own pace and deserves the right support at the right time."
+     },
+     {
+      "quote": "Every child is special, and we’re here to help"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "service": "UI/UX & Solution Engineering",
+  "company": {
+   "id": 1025504,
+   "name": "Dar Jana International School",
+   "country": "Saudi Arabia",
+   "city": "Jeddah",
+   "website": "https://djis.edu.sa/"
+  },
+  "dna": [
+   {
+    "key": "who",
+    "answer": "Dar Jana International Schools provides preschool through high school education across three campuses in Jeddah and Madinah. Established in 1999, it offers an American curriculum and the IB Primary Years Programme.",
+    "quotes": [
+     {
+      "quote": "Early Years"
+     },
+     {
+      "quote": "Elementary"
+     },
+     {
+      "quote": "Middle School"
+     },
+     {
+      "quote": "High School"
+     }
+    ]
+   },
+   {
+    "key": "how_sell",
+    "answer": "Families can apply through the online Admissions Portal, book a campus tour, or send an enquiry to the school team.",
+    "quotes": [
+     {
+      "quote": "Applications are submitted online through our Admissions Portal."
+     },
+     {
+      "quote": "Use the “Book a Tour” option below to arrange a visit, meet our faculty, and experience our learning environment firsthand."
+     },
+     {
+      "quote": "Complete the form and the appropriate team will contact you."
+     }
+    ]
+   },
+   {
+    "key": "weak",
+    "answer": "The parent portal presents IT support as a ticket service but marks it “Coming soon.” Making that help route available would give families a clearer way to resolve service and login questions.",
+    "quotes": [
+     {
+      "quote": "IT Support Raise a ticket and get technical help from our IT team. Coming soon"
+     },
+     {
+      "quote": "Need help with our e-services? Our team is here to guide you through any service, payment or login question."
+     }
+    ]
+   },
+   {
+    "key": "offer",
+    "answer": "UI/UX & Solution Engineering could help Dar Jana complete the IT support ticket experience in its parent portal, where the service is currently marked “Coming soon.”",
+    "quotes": [
+     {
+      "quote": "Parent & Student Portal Our E-Services"
+     },
+     {
+      "quote": "IT Support Raise a ticket and get technical help from our IT team. Coming soon"
+     }
+    ]
+   },
+   {
+    "key": "tone",
+    "answer": "Dar Jana sounds warm and encouraging, with an emphasis on each child’s growth. It says, “We believe in accepting each child’s individuality and helping our students progress at their own pace to achieve maximum academic progress and social development.”",
+    "quotes": [
+     {
+      "quote": "We believe in accepting each child’s individuality and helping our students progress at their own pace to achieve maximum academic progress and social development."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "service": "Digital Marketing & SEO",
+  "company": {
+   "id": 1001160,
+   "name": "Mobiserve Holding",
+   "country": "United Arab Emirates",
+   "city": "Dubai",
+   "website": "https://mobiserveholding.com/"
+  },
+  "dna": [
+   {
+    "key": "who",
+    "answer": "You provide network rollout, operation and maintenance and business process outsourcing to telecom operators and vendors across six countries, with more than 57,000 towers under management, alongside energy, solar and facility management services. Your head office is in Dubai.",
+    "quotes": [
+     {
+      "quote": "We provide network roll-out, Operation and Maintenance and Business Process Outsourcing services to telecom operators and vendors across 6 countries"
+     },
+     {
+      "quote": "57,000+ towers currently under management"
+     }
+    ]
+   },
+   {
+    "key": "how_sell",
+    "answer": "You win telecom work through contracts and long-term partnerships with operators, tower companies and vendors, which you publicise in your news. For solar, visitors can request a quote or join your referral programme, and general questions come through your contact page.",
+    "quotes": [
+     {
+      "quote": "has extended its strategic partnership with ENGRO ENFRASHARE"
+     },
+     {
+      "quote": "Get a quote Your information will be forwarded to a scheduling specialist"
+     },
+     {
+      "quote": "Drop us a line We are here to answer any question you may have"
+     }
+    ]
+   },
+   {
+    "key": "weak",
+    "answer": "Your Market News page shows articles dated May 2022, while your company news is much more active. The home page also gives 57,000+ towers and the CEO message 56,000+ sites, so one matching figure would be clearer for a buyer.",
+    "quotes": [
+     {
+      "quote": "How 5G is going to replace cable broadband May 31, 2022"
+     },
+     {
+      "quote": "57,000+ towers currently under management"
+     },
+     {
+      "quote": "with more than 56,000+ telecom sites under management"
+     }
+    ]
+   },
+   {
+    "key": "offer",
+    "answer": "Digital Marketing & SEO would suit you: your awards and contracts give strong material that could be turned into fresh market articles and search-friendly pages for your newer solar and facility management lines.",
+    "quotes": [
+     {
+      "quote": "we managed to introduce new business lines that would help achieve our growth plans such as energy solutions supply"
+     },
+     {
+      "quote": "7 Amazing Solar Energy Facts May 31, 2022"
+     }
+    ]
+   },
+   {
+    "key": "tone",
+    "answer": "You sound formal and corporate, with confidence built on scale, awards and partnerships.",
+    "quotes": [
+     {
+      "quote": "is the leading Operation and Maintenance Company in the region"
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "service": "Graphic Design & Video",
+  "company": {
+   "id": 1001139,
+   "name": "Mccone Properties",
+   "country": "United Arab Emirates",
+   "city": "Dubai",
+   "website": "https://mcconeproperties.com/"
+  },
+  "dna": [
+   {
+    "key": "who",
+    "answer": "You are a family-run, RERA-licensed real estate agency in Dubai, founded in 2013, with 189 agents covering 94 communities. You help clients buy, rent, sell and let property, with off-plan, property management, mortgage and conveyancing services.",
+    "quotes": [
+     {
+      "quote": "[redacted] Properties is a family-run, RERA-licensed Dubai real estate agency"
+     },
+     {
+      "quote": "covering 94 communities with 189 agents"
+     },
+     {
+      "quote": "Services Sales · Lettings · Off-Plan · Selling · Property Management · Mortgages · Conveyancing"
+     }
+    ]
+   },
+   {
+    "key": "how_sell",
+    "answer": "Clients find you through your property listings, market reports and calculators, and reach you by WhatsApp, phone, email or a short enquiry form. Buyers and tenants are pointed to the agent who holds each listing.",
+    "quotes": [
+     {
+      "quote": "Mortgage calculator Rental yield calculator Rent vs buy calculator"
+     },
+     {
+      "quote": "WhatsApp Call Name Phone Email I want to Buy a property Rent a property"
+     },
+     {
+      "quote": "The agent who holds a listing is the one to call"
+     }
+    ]
+   },
+   {
+    "key": "weak",
+    "answer": "Your enquiry form serves buying, renting, selling and letting alike, so a few tailored questions for each would make the first call easier.",
+    "quotes": [
+     {
+      "quote": "I want to Buy a property Rent a property Sell my property Let my property Something else Anything we should know"
+     }
+    ]
+   },
+   {
+    "key": "offer",
+    "answer": "Graphic Design & Video would fit well, with a consistent set of listing visuals and short property videos for your sales and leasing teams, ready to support the Barsha office opening.",
+    "quotes": [
+     {
+      "quote": "Just Listed New to market. Be the first."
+     },
+     {
+      "quote": "A second office opens in Barsha."
+     }
+    ]
+   },
+   {
+    "key": "tone",
+    "answer": "You sound warm, personal and confident, with detailed, plain guidance on the Dubai market.",
+    "quotes": [
+     {
+      "quote": "Come by for a coffee at any time, on us of course!"
+     },
+     {
+      "quote": "the first conversation is with someone who knows the building, not a brochure."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "service": "Virtual Admin Support",
+  "company": {
+   "id": 1008983,
+   "name": "Advance Global Recruitment Ltd",
+   "country": "United Arab Emirates",
+   "city": "Dubai",
+   "website": "https://www.agrl.co.uk/"
+  },
+  "dna": [
+   {
+    "key": "who",
+    "answer": "Advance Global Recruitment (AGR) is an energy recruitment company, part of Dulsco Group, headquartered in Edinburgh with locations in Aberdeen, Dubai, Houston and Guyana. You supply trained, certified personnel to oil, gas and renewables companies, with experience deploying professionals in over 80 countries.",
+    "quotes": [
+     {
+      "quote": "Headquarters Edinburgh, UK"
+     },
+     {
+      "quote": "Locations Edinburgh Aberdeen Dubai Houston Guyana"
+     },
+     {
+      "quote": "With experience deploying professionals in over 80 countries"
+     },
+     {
+      "quote": "AGR is proud to be part of Dulsco Group"
+     }
+    ]
+   },
+   {
+    "key": "how_sell",
+    "answer": "You present services such as contract staffing, crew management and permanent placement, offer a company brochure and a job search for candidates, and take client enquiries through a contact form and your office teams.",
+    "quotes": [
+     {
+      "quote": "Contract Staffing Supplying skilled contract professionals"
+     },
+     {
+      "quote": "Discover our services, project capabilities, and industry experience in our detailed company brochure."
+     },
+     {
+      "quote": "Search roles Location All locations Sector All sectors"
+     },
+     {
+      "quote": "for the purpose of responding to my enquiry"
+     }
+    ]
+   },
+   {
+    "key": "weak",
+    "answer": "The newest articles on your news page date from September 2025, so visitors may not see what your team has been doing this year. A few fresh stories on placements and sectors would keep your global reach visible.",
+    "quotes": [
+     {
+      "quote": "September 24, 2025 6 Insights into Recruiting in the Drilling Industry 2025"
+     }
+    ]
+   },
+   {
+    "key": "offer",
+    "answer": "AI workflow automation would fit best: steps you manage for contract staffing, such as shortlisting, certification checks and timesheets, could be linked so your consultants spend less time on follow-up and paperwork.",
+    "quotes": [
+     {
+      "quote": "Recruitment and candidate shortlisting. Compliance checks and certification verification. Contract administration. Timesheet management."
+     }
+    ]
+   },
+   {
+    "key": "tone",
+    "answer": "You sound professional and confident, with a people-first voice grounded in energy operations. \"At AGR, we don’t just recruit. We enable progress.\" shows it.",
+    "quotes": [
+     {
+      "quote": "At AGR, we don’t just recruit. We enable progress."
+     },
+     {
+      "quote": "What sets AGR apart is our commitment to people."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "service": "Digital Project Management",
+  "company": {
+   "id": 1002774,
+   "name": "Nts",
+   "country": "United Arab Emirates",
+   "city": "Deira - Dubai",
+   "website": "https://ntsme.ae/"
+  },
+  "dna": [
+   {
+    "key": "who",
+    "answer": "NTS (Naaz Technical Services LLC) is a Dubai-based construction solutions provider in Deira, specialising in waterproofing, floor coatings and concrete and structural repairs for projects from homes to high-rises in the UAE.",
+    "quotes": [
+     {
+      "quote": "We are a leading provider of advanced construction solutions in the United Arab Emirates."
+     },
+     {
+      "quote": "NTS Waterproofing & Floor Coating Experts."
+     },
+     {
+      "quote": "From homes to high-rises, we deliver solutions"
+     },
+     {
+      "quote": "05. Structural Repairs"
+     }
+    ]
+   },
+   {
+    "key": "how_sell",
+    "answer": "You invite visitors to request a quote or callback, book a free consultation, send the enquiry form or phone your team, followed by a proposal with timelines and costs.",
+    "quotes": [
+     {
+      "quote": "Request a Callback"
+     },
+     {
+      "quote": "Free consultation & Quote"
+     },
+     {
+      "quote": "we present a detailed plan that outlines timelines, costs, and milestones"
+     },
+     {
+      "quote": "Please submit all general enquiries in the contact form below"
+     }
+    ]
+   },
+   {
+    "key": "weak",
+    "answer": "Your enquiry form lists building construction, architecture design and renovation rather than your waterproofing and coating services, and its terms line names Vastcon. Matching the form to your own services would help visitors ask for the right quote.",
+    "quotes": [
+     {
+      "quote": "What are your needs? Building Construction Architecture Design building renovation"
+     },
+     {
+      "quote": "Accept terms and conditions from Vastcon"
+     }
+    ]
+   },
+   {
+    "key": "offer",
+    "answer": "Web Design and Development would help most: a clean-up with a form built around your actual services and finished content would help property owners ask for the right quote.",
+    "quotes": [
+     {
+      "quote": "Accept terms and conditions from Vastcon"
+     },
+     {
+      "quote": "Bring to the table win-win survival strategies to ensure proactive domination."
+     }
+    ]
+   },
+   {
+    "key": "tone",
+    "answer": "You sound confident and customer-focused, with plain promises about skill, safety, speed and long-term partnership.",
+    "quotes": [
+     {
+      "quote": "We bring Skill, Safety, and Speed to Every Job"
+     }
+    ]
+   }
+  ]
+ }
+]
