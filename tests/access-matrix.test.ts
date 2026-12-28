@@ -655,6 +655,7 @@ function probe(
     },
     'put /api/settings/slack': { bot_token: 'fixture', signing_secret: 'fixture' },
     'put /api/settings/audits': { weekly_cap: 10, stage_enabled: false },
+    'put /api/settings/data-audit': { running: false, at_once: 2 },
     'put /api/settings/guide-book': { enabled: true },
     'put /api/lead-library/settings/daily-cap': { lead_library_bda_daily_cap: 5000 },
     'post /lead-library/jobs': {
@@ -1103,6 +1104,7 @@ const salesDenied = methods([
 ]);
 const viewDenied = methods([
   'GET /mailbox/email/tests',
+  'GET /api/settings/data-audit',
   'GET /api/video-rules',
   'GET /api/video-rules/:id',
   'GET /api/bulk-imports',

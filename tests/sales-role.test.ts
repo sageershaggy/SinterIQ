@@ -1372,6 +1372,7 @@ test('13. workspace admin routes stay closed to Sales with 403', async () => {
       '/users',
       '/admin/team-activity',
       '/settings/llm',
+      '/settings/data-audit',
       `/projects/${project.id}/mailbox/settings`,
     ]) {
       const res = await sales.call('get', url);

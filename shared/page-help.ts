@@ -1171,6 +1171,9 @@ export const pageHelp = {
     what: 'IMT shows how many companies are waiting and how many each worker is checking. agy and any agy worker you add do the daily AI work. Codex and Claude help with it only when you put them on the fallback list, and with a bulk import only when you attach them to it. A pause stops new checks of many companies and skips a paused fallback. A check of one company still runs on agy. Checks in progress finish first.',
     how: [
       'Compare the number waiting with the number being checked. The counts refresh every five seconds. Select agy, Codex or Claude to open its workers.',
+      'Use Data audit to start or pause independent website checks across projects. GCC companies scoring 70 or more go first. Projects need the agy source and a signed-in agy or Claude worker. The audit waits for spare capacity.',
+      'Totals grow while the queue is prepared. Pending excludes companies in progress. Each stage shows completed companies out of its total. The pace uses up to an hour since the latest start, including waits. Find held companies under Companies, Company checked, Needs repair.',
+      'Both readers must agree on the company, country and a published email. In Companies, choose Needs repair under Company checked to find holds. Failed companies count toward holds. The finish estimate uses completions over the last hour.',
       'Under When agy can’t answer, choose who takes daily work when agy is full or fails, in order, and select Save order. Leave it empty to use agy only. An added agy worker on this list helps only in its place there.',
       'See how much of its 5-hour and weekly limits each worker has used and when they renew. A worker shows only the limits it reports.',
       'Pause or resume one worker, or use Pause all and Resume all for the whole team.',

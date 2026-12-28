@@ -27,7 +27,7 @@ import type { Assignee, Project } from '../shared/types';
 import { api, ApiError, json, label } from './api';
 import { estimateCatalogMatches, formatCount, formatCountryName } from './LeadLibrary';
 import { ActionWithTip, Alert, InfoTip, Modal, PageHelp, Spinner } from './ui';
-import './BulkImport.css';
+import { BulkCounts, BulkProgress } from './BulkProgress';
 
 const root = '/bulk-imports';
 const message = (error: unknown) =>
@@ -1309,10 +1309,10 @@ function RunRow({
         )}
       </div>
       {!ended && !queued && (
-        <progress
-          aria-label={'Companies checked for ' + run.name}
-          max={total}
-          value={run.checked}
+        <BulkProgress
+          label={'Companies checked for ' + run.name}
+          total={total}
+          done={run.checked}
         />
       )}
       <p>
@@ -1325,16 +1325,7 @@ function RunRow({
             : ''}
         {run.carried > 0 && ' · ' + formatCount(run.carried) + ' from earlier runs'}
       </p>
-      {!queued && (
-        <dl>
-          {counts.map(([title, value]) => (
-            <div key={title}>
-              <dt>{title}</dt>
-              <dd>{formatCount(value)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {!queued && <BulkCounts counts={counts} />}
       {!ended && !queued && (
         <p>
           {speed === null

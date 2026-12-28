@@ -62,7 +62,7 @@ export function CompanyCheck({
     <details className="stack">
       <summary>
         {check.checked && check.checked_at
-          ? 'Checked on ' + new Date(check.checked_at).toLocaleDateString()
+          ? 'Checked on ' + new Date(check.checked_at).toLocaleDateString() + (check.reason ? ' · ' + check.reason : '')
           : 'Not checked: ' + check.reason}
       </summary>
       {check.checked_at && (

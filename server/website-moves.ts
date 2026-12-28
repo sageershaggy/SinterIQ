@@ -190,6 +190,17 @@ export function acceptLanding(
     .immediate();
 }
 
+/** Auditing never applies a redirect, clears another suggestion or reverses a person's choice. */
+export function suggestAuditMove(db: DB, lead: Company, landing: string) {
+  const url = checkedUrl(landing);
+  url.search = '';
+  const saved = db.prepare(`INSERT OR IGNORE INTO website_moves
+    (project_id,lead_id,previous,website,source_url,evidence) VALUES(?,?,?,?,?,?)`)
+    .run(lead.project_id, lead.id, lead.website, url.origin, safeWebsiteUrl(url.href).slice(0,2000),
+      'The saved website redirected here during the data audit. Confirm the company before changing it.');
+  return saved.changes ? url.origin : null;
+}
+
 export function installWebsiteMoves(app: Express, db: DB) {
   app.post('/api/projects/:projectId/leads/:leadId/website-move', (req, res) => {
     db.transaction(() => {

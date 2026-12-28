@@ -10,7 +10,7 @@ loadEnvironment();
 const production = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 const port = Number(process.env.PORT || 3000);
 const host = process.env.HOST || '127.0.0.1';
-const { app, db, funnels, mailbox, stopQuotaPoller } = createApp({
+const { app, db, funnels, mailbox, stopQuotaPoller, stopAuditRunner } = createApp({
   dataDir: path.resolve(process.env.INNOVISTA_DATA_DIR || 'data'),
   legacyPath: process.env.INNOVISTA_TEST === 'true' ? undefined : path.resolve('sintertechnik.db'),
   production,
@@ -83,6 +83,7 @@ funnelTimer.unref();
 function shutdown() {
   clearInterval(funnelTimer);
   stopQuotaPoller?.();
+  stopAuditRunner?.();
   server.close(async () => {
     await pendingDelivery;
     db.close();

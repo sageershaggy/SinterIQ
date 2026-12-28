@@ -32,6 +32,8 @@ const models = new Map([
   ['training', high],
   ['writing', high],
   ['video_kit', 'claude-opus-5-5-high'],
+  ['audit_sonnet', 'claude-sonnet-5-5'],
+  ['audit_opus', 'claude-opus-5-5'],
   ['research', bulk],
   // Plans with Neon and carries it out with Helium. Slower, so it gets a longer limit below.
   ['video', 'gemini-pro-orchestrator-neon'],
@@ -74,7 +76,15 @@ export function agyArgs(op: string, schemaPath?: string) {
   ];
 }
 
-export function parseAgyOutput(stdout: string, requireSchema: boolean) {
+// Only classify failed commands. Never send CLI output back as a worker error.
+export class ModelAccessError extends Error {}
+// Keep in sync with the standalone scripts/claude-ask.mjs bridge.
+const modelAccessError = /\b(?:unsupported|unknown|invalid) model\b|\b(?:model|sonnet|opus)\b[^,{}\r\n]{0,120}\b(?:unavailable|not (?:available|allowed|found|supported|enabled|authorized)|does not exist|forbidden|(?:permission_)?denied)\b|\b(?:permission[_ ]denied|access denied|no access|(?:not|do(?:es)?n['’]t) have access|not authorized|forbidden)\b[^,{}\r\n]{0,120}\b(?:model|sonnet|opus)\b/i;
+function checkModelAccess(message: string) {
+  if (modelAccessError.test(message)) throw new ModelAccessError();
+}
+
+export function parseAgyOutput(stdout: string, requireSchema: boolean, audit = false) {
   const results = stdout
     .split('\n')
     .filter((line) => line.startsWith('{'))
@@ -82,6 +92,7 @@ export function parseAgyOutput(stdout: string, requireSchema: boolean) {
     .filter((event) => event?.event === 'result');
   if (results.length !== 1) throw Error('Invalid agy response');
   const out = results[0].result;
+  if (audit && out?.status !== 'SUCCESS') checkModelAccess(JSON.stringify(out ?? {}));
   if (out?.status !== 'SUCCESS' || typeof out.response !== 'string')
     throw Error('Invalid agy response');
   const data = out.structured_output;
@@ -160,6 +171,10 @@ export async function runAgy(
     false,
     metrics,
   );
-  if (code !== 0 && args[0] !== 'login') throw Error('agy failed');
+  if (code !== 0 && args[0] !== 'login') {
+    if (args.includes(modelFor('audit_opus')!) || args.includes(modelFor('audit_sonnet')!))
+      checkModelAccess(output);
+    throw Error('agy failed');
+  }
   return output;
 }

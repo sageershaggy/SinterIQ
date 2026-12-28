@@ -46,6 +46,17 @@ const save = (db: DB) =>
   void db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
     .run(key, JSON.stringify(load(db)));
 
+/** Respect a reserve already protecting this account, even if its import is paused. */
+export function weeklyBlocked(db: DB, worker: string, now: number) {
+  const state = load(db)[worker];
+  if (!state || state.resets <= now) return false;
+  if (state.readings.at(-1)!.used >= 100) return true;
+  return Object.keys(state.holds).some(key => {
+    const [percent, reserved] = key.split('+').map(Number);
+    return !!heldBack(db, worker, percent, now, reserved);
+  });
+}
+
 /**
  * Adds what a worker reported. A later reset or a clear fall in use starts a new week. Null: it
  * answered without a reading, as after a sign-in to another account, so the earlier ones go.

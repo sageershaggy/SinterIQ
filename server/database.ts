@@ -1,4 +1,5 @@
 import { installCompanyChecks } from './company-check-schema';
+import { installDataAuditSchema } from './data-audit-schema';
 import { installSendGateSchema } from './send-gate-schema';
 import { installTestAddressIndexes } from './email-test-addresses';
 import { canonicalHostname } from '../shared/public-url';
@@ -351,6 +352,7 @@ export function openDatabase(dataDir: string, legacyPath?: string) {
     installSequencePauseSchema(db);
     installSendGateSchema(db);
     installCompanyChecks(db);
+    installDataAuditSchema(db);
     db.function('imt_website_key', { deterministic: true }, websiteKey);
     runStageMigration(db, dataDir);
     backfillOutreachHolds(db);

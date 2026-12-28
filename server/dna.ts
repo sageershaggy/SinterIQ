@@ -575,6 +575,22 @@ export interface RunDnaOptions {
   config: GenerationConfig;
 }
 
+export interface VerifiedAnswer {
+  question_id: number;
+  question_key: string;
+  answer: string;
+  found: number;
+  evidence: Array<{ source_id: number; quote: string }>;
+}
+
+/** Both ordinary DNA and paired readers append to a newly inserted run, never edit an old one. */
+export function insertDnaAnswers(db: DB, id: number, answers: VerifiedAnswer[]) {
+  const insert = db.prepare(`INSERT INTO dna_answers
+    (run_id, question_id, question_key, answer, found, evidence_json) VALUES (?, ?, ?, ?, ?, ?)`);
+  for (const a of answers)
+    insert.run(id, a.question_id, a.question_key, a.answer, a.found, JSON.stringify(a.evidence));
+}
+
 /**
  * Answers all active DNA questions (built-in + workspace + project custom) strictly from stored
  * sources for the company, verifies every quote against its source text, records token usage
@@ -712,13 +728,7 @@ export async function runDna(
 
   let inputTokens: number | null = null;
   let outputTokens: number | null = null;
-  let verifiedAnswers: Array<{
-    question_id: number;
-    question_key: string;
-    answer: string;
-    found: number;
-    evidence: Array<{ source_id: number; quote: string }>;
-  }> = [];
+  let verifiedAnswers: VerifiedAnswer[] = [];
 
   // Without a page that can prove an answer there is nothing to pay the AI for.
   const proof = new Set(
@@ -918,21 +928,7 @@ export async function runDna(
         stamp,
       );
     const id = Number(inserted.lastInsertRowid);
-    const insertAnswer = db.prepare(
-      `INSERT INTO dna_answers
-        (run_id, question_id, question_key, answer, found, evidence_json)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    );
-    for (const ans of verifiedAnswers) {
-      insertAnswer.run(
-        id,
-        ans.question_id,
-        ans.question_key,
-        ans.answer,
-        ans.found,
-        JSON.stringify(ans.evidence),
-      );
-    }
+    insertDnaAnswers(db, id, verifiedAnswers);
     audit(
       db,
       projectId,

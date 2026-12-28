@@ -14,6 +14,29 @@ const peak = new Map<string, number>();
 
 /** The last weekly reading of each worker, by its key. Null: a Claude container answered without one. */
 export const weeklySeen = new Map<string, UsageWindow | null>();
+// Only upgraded workers explicitly advertising both reader operations can take an audit.
+export const auditHealth = new Map<string, {
+  usage: ReturnType<typeof usageOf>; quota: unknown; active: number; slots: number;
+  version: unknown; modelError?: { reason: string; retryAt: number };
+}>();
+export function blockAuditModel(origin: string, reason: string) {
+  const health = auditHealth.get(origin);
+  if (health) health.modelError = { reason, retryAt: Date.now() + 45 * 60_000 };
+}
+
+function seeReaders(origin: string, body: Record<string, unknown>) {
+  if (body.auditReaders === true && body.auth === 'signed_in' && !body.limited && body.healthy !== false) {
+    const old = auditHealth.get(origin);
+    const slots = Number(body.slots) || 0;
+    // Active counts and quota timestamps change constantly, even on the same broken worker.
+    auditHealth.set(origin, {
+      usage: usageOf(body.quota ? agyUsage(body.quota) : body.usage),
+      quota: body.quota, active: Number(body.active) || 0, slots, version: body.version,
+      modelError: old?.slots === slots && old.version === body.version &&
+        old.modelError && old.modelError.retryAt > Date.now() ? old.modelError : undefined,
+    });
+  } else auditHealth.delete(origin);
+}
 function see(key: string, usage: unknown) {
   const { weekly } = usageOf(usage);
   if (weekly) weeklySeen.set(key, weekly);
@@ -51,7 +74,11 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
       signal,
       route,
     );
-    if (status !== 200) return false;
+    if (status !== 200) {
+      auditHealth.delete(route.origin);
+      return false;
+    }
+    seeReaders(route.origin, body);
     // An added worker starts signed out, so it has to say that it is signed in.
     ready = body.healthy !== false &&
       (route.worker ? body.auth === 'signed_in' : body.auth !== 'signed_out');
@@ -61,6 +88,7 @@ export async function learnBridgeSlots(route: BridgeRoute, signal?: AbortSignal)
     known.set(route.origin, count);
     peak.set(route.origin, Math.max(count, peak.get(route.origin) ?? 1));
   } catch {
+    if (!signal?.aborted) auditHealth.delete(route.origin);
     // The jobs themselves report an unreachable bridge.
   }
   return ready;
@@ -103,6 +131,7 @@ export async function learnClaudeContainer({ key, route }: ClaudeHelper, signal?
   try {
     const { status, body } = await bridgeRequest('/health', 10_000, undefined, undefined, signal, route);
     if (status === 200) {
+      seeReaders(route.origin, body);
       if (body.usage === null) weeklySeen.set(workerName(key), null);
       else see(workerName(key), body.usage);
     }
@@ -111,6 +140,7 @@ export async function learnClaudeContainer({ key, route }: ClaudeHelper, signal?
   } catch {
     if (signal?.aborted) return;
   }
+  if (!count) auditHealth.delete(route.origin);
   if (count && !containerSlots.get(key)) containerReturns.set(key, (containerReturns.get(key) ?? 0) + 1);
   containerSlots.set(key, count);
   containerPeak.set(key, Math.max(count, containerPeak.get(key) ?? 0));

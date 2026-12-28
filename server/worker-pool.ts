@@ -42,11 +42,12 @@ export function workerRoute(key: string): BridgeRoute | null {
 export const helperOf = (key: string) => container(key)?.key;
 
 /**
- * What the Claude containers are set up and tested for: the work of a bulk import. They answer
+ * Claude containers handle bulk imports and the two audit readers. They answer
  * everything else with their small model and stop after three minutes, so they do not get it.
  */
-const claudeWork = new Set<string>(['qualification', 'research', 'dna']);
+const claudeWork = new Set<string>(['qualification', 'research', 'dna', 'audit_sonnet', 'audit_opus']);
 export const canDo = (key: string, op: string) =>
+  op.startsWith('audit_') ? kindOf(key) !== 'codex' && claudeWork.has(op) :
   op === 'video_kit' ? kindOf(key) === 'agy' : kindOf(key) !== 'claude' || claudeWork.has(op);
 
 /** Tests shorten these. */
@@ -65,6 +66,7 @@ export const poolTimes = {
 };
 
 interface Pool {
+  audit: Map<string, number>;
   /** Places taken by daily requests, by worker. A job's own workers are counted by `jobs`. */
   used: Map<string, number>;
   /** Daily requests waiting for this worker. Bulk checks leave the next free place to them. */
@@ -80,13 +82,14 @@ export function poolOf(db: DB) {
   let pool = pools.get(db);
   if (!pool)
     pools.set(db, (pool = {
-      used: new Map(), waiting: new Map(), rest: new Map(), looks: new Map(),
+      audit: new Map(), used: new Map(), waiting: new Map(), rest: new Map(), looks: new Map(),
       jobs: () => 0, resting: () => false,
     }));
   return pool;
 }
 const add = (map: Map<string, number>, key: string, n: number) => map.set(key, (map.get(key) ?? 0) + n);
 export const dailyUse = (db: DB, key: string) => poolOf(db).used.get(key) ?? 0;
+export const auditUse = (db: DB, key: string) => poolOf(db).audit.get(key) ?? 0;
 /** Places a job must leave free: those daily requests have, and those they wait for. */
 export const keptForPeople = (db: DB, key: string) =>
   dailyUse(db, key) + (poolOf(db).waiting.get(key) ?? 0);
@@ -144,7 +147,7 @@ const capacity = (key: string) => {
   return helper ? claudeCapacity(helper) : bridgeSlots(workerRoute(key));
 };
 /** `out`: paused, signed out, away, resting or at its limit. It is skipped. */
-export function stateOf(db: DB, key: string, job = false): 'free' | 'full' | 'out' {
+export function stateOf(db: DB, key: string, job = false, planned = 0): 'free' | 'full' | 'out' {
   const pool = poolOf(db);
   if (!workerRoute(key) || resting(db, key) || !pool.looks.get(key)?.ready) return 'out';
   // Pausing or limiting agy holds back jobs of many companies only, never a person's request.
@@ -152,18 +155,19 @@ export function stateOf(db: DB, key: string, job = false): 'free' | 'full' | 'ou
   if (!main && (workerPaused(key) || workerControl(key).removing || pool.resting(key))) return 'out';
   const slots = main ? capacity(key) : allowedSlots(key, capacity(key));
   if (!slots) return 'out';
-  const jobs = pool.jobs(key);
+  const jobs = pool.jobs(key) + auditUse(db, key) + planned;
   const taken = jobs + (job ? keptForPeople(db, key) : dailyUse(db, key));
   // agy's limit is for jobs. Its places are for everyone.
   if (key === mainWorker && job && jobs >= slots) return 'full';
   return taken < (key === mainWorker ? capacity(key) : slots) ? 'free' : 'full';
 }
 /** Takes a place on the first worker that has one. Give it back with letGo. */
-export function take(db: DB, keys: readonly string[]) {
-  const key = keys.find((one) => stateOf(db, one) === 'free');
-  if (key) hold(db, key);
+export function take(db: DB, keys: readonly string[], audit = false) {
+  const key = keys.find((one) => stateOf(db, one, audit) === 'free');
+  if (key) add(audit ? poolOf(db).audit : poolOf(db).used, key, 1);
   return key ?? null;
 }
+export const releaseAudit = (db: DB, key: string) => void add(poolOf(db).audit, key, -1);
 
 async function untilStopped(work: Promise<void>, signal?: AbortSignal) {
   if (!signal) return work;

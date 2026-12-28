@@ -84,7 +84,7 @@ const yesNo: Option[] = [
   { value: 'no', label: 'No' },
 ];
 export const fixed = {
-  company_checked: yesNo,
+  company_checked: [...yesNo, { value: 'repair', label: 'Needs repair' }],
   confirmed_address: yesNo,
   company_dna: yesNo,
   qualification: qualificationFilters.map((value) => ({

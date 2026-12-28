@@ -1,0 +1,46 @@
+import type { DB } from './database';
+
+export function installDataAuditSchema(db: DB) {
+  db.exec(`
+ CREATE TABLE IF NOT EXISTS audit_control(
+   id INTEGER PRIMARY KEY CHECK(id=1), running INTEGER NOT NULL DEFAULT 0,
+   at_once INTEGER NOT NULL DEFAULT 2 CHECK(at_once BETWEEN 1 AND 4),
+   owner TEXT NOT NULL DEFAULT '', expires INTEGER NOT NULL DEFAULT 0,
+   cursor INTEGER NOT NULL DEFAULT 0, ceiling INTEGER NOT NULL DEFAULT 0,
+   started INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '', waiting TEXT NOT NULL DEFAULT ''
+ );
+ INSERT OR IGNORE INTO audit_control(id) VALUES(1);
+ CREATE TABLE IF NOT EXISTS audit_queue(
+   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+   lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+   priority INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'queued',
+   attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT NOT NULL DEFAULT '',
+   updated_at INTEGER NOT NULL, done_day TEXT, PRIMARY KEY(project_id,lead_id)
+ );
+ CREATE INDEX IF NOT EXISTS audit_next ON audit_queue(state,priority,lead_id);
+ CREATE INDEX IF NOT EXISTS audit_project_next ON audit_queue(project_id,priority,lead_id) WHERE state='queued';
+ CREATE INDEX IF NOT EXISTS audit_project_progress ON audit_queue(project_id,state,priority);
+ CREATE INDEX IF NOT EXISTS audit_queue_repair ON audit_queue(project_id,lead_id) WHERE state IN ('held','failed') AND last_error<>'';
+ CREATE INDEX IF NOT EXISTS audit_day ON audit_queue(done_day);
+ CREATE INDEX IF NOT EXISTS audit_pace ON audit_queue(updated_at) WHERE done_day IS NOT NULL;
+ CREATE INDEX IF NOT EXISTS audit_lead ON audit_queue(lead_id);
+ CREATE INDEX IF NOT EXISTS audit_repair ON company_checks(project_id,lead_id) WHERE result<>'checked' OR voided_at IS NOT NULL;
+ CREATE TABLE IF NOT EXISTS audit_journal(
+   project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+   lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+   check_id INTEGER NOT NULL, undo_json TEXT NOT NULL, version TEXT NOT NULL,
+   created_at TEXT NOT NULL, undone_at TEXT, PRIMARY KEY(project_id,lead_id,check_id)
+ );
+ CREATE INDEX IF NOT EXISTS audit_undo_lead ON audit_journal(lead_id);
+ CREATE TRIGGER IF NOT EXISTS audit_journal_erased AFTER UPDATE OF contacts_erased_at ON leads
+ WHEN NEW.contacts_erased_at IS NOT NULL BEGIN
+   UPDATE audit_journal SET undo_json='{}',version='' WHERE project_id=NEW.project_id AND lead_id=NEW.id;
+ END;
+ `);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('audit_control') WHERE name='project_id'").get())
+    db.exec('ALTER TABLE audit_control ADD COLUMN project_id INTEGER NOT NULL DEFAULT 1');
+  if (
+    !db.prepare("SELECT 1 FROM pragma_table_info('audit_queue') WHERE name='prior_check_id'").get()
+  )
+    db.exec('ALTER TABLE audit_queue ADD COLUMN prior_check_id INTEGER');
+}

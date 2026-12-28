@@ -118,7 +118,7 @@ const refusal = () => (auth !== 'signed_in' ? 'signed_out' : limited() ? 'quota_
 const server = createServer((req, res) => {
   if (!authorized(req.headers.authorization)) return send(res, 401, { error: 'unauthorized' });
   if (req.method === 'GET' && req.url === '/health')
-    return send(res, 200, { healthy: true, auth, limited: limited(), slots: refusal() ? 0 : slots, max: slots, active,
+    return send(res, 200, { healthy: true, auditReaders: true, auth, limited: limited(), slots: refusal() ? 0 : slots, max: slots, active,
       sign_in_ends: auth === 'signed_in' ? signInEnds() : null, usage: auth === 'signed_in' ? readUsage() : null });
   if (req.method !== 'POST' || !['/imt/lease', '/imt/run', '/imt/login', '/imt/login/code', '/imt/restart'].includes(req.url))
     return send(res, 404, { error: 'not_found' });
@@ -179,6 +179,8 @@ const server = createServer((req, res) => {
     if (!answer.error) return send(res, 200, answer);
     log(typeof op === 'string' ? op.slice(0, 40) : 'job', answer.error);
     if (answer.error === 'signed_out') auth = 'signed_out';
+    if (answer.error === 'agy_failed' && typeof op === 'string' && op.startsWith('audit_'))
+      return send(res, status.agy_failed, { error: answer.error, modelUnavailable: !!answer.modelUnavailable });
     refuse(res, answer.error);
   });
 });

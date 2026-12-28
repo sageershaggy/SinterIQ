@@ -241,13 +241,15 @@ interface UpsertSourceInput {
   capturedById?: number | null;
   maxSourceChars: number;
   keepVerdict?: boolean;
+  /** A journalled reading must leave the old copy intact for undo. */
+  preservePrevious?: boolean;
 }
 
 function normalizedSource(text: string, max: number) {
   return text.replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
-function upsertDnaSource(
+export function upsertDnaSource(
   db: DB,
   input: UpsertSourceInput,
 ): { id: number; inserted: boolean; superseded: boolean } {
@@ -326,7 +328,7 @@ function upsertDnaSource(
       WHERE project_id=? AND id=? AND latest_run_id IS NOT NULL AND qualified_revision=revision`)
       .run(input.projectId, input.leadId);
   }
-  if (superseded) {
+  if (superseded && !input.preservePrevious) {
     pruneSupersededDnaSources(db, { projectId: input.projectId, leadId: input.leadId });
   }
   return { id: Number(res.lastInsertRowid), inserted: true, superseded };

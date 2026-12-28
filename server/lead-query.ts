@@ -247,7 +247,7 @@ export function leadFilter(
 ) {
   // For positive checks prefer the candidate rowids, even for the came-to-us count.
   // Unary + keeps SQLite from choosing a walk of the whole project index instead.
-  const checked = input.company_checked.length === 1 && input.company_checked[0] === 'yes';
+  const checked = input.company_checked.length === 1 && input.company_checked[0] !== 'no';
   let where = checked ? '+l.project_id=?' : 'l.project_id=?';
   const params: (string | number)[] = [project.id];
   where +=

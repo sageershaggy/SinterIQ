@@ -15,6 +15,35 @@ export const latestDna = `(SELECT r.id FROM dna_runs r WHERE r.project_id=l.proj
 const latest = `SELECT c.id FROM company_checks c WHERE c.project_id=l.project_id
   AND c.lead_id=l.id ORDER BY c.id DESC LIMIT 1`;
 
+// A new human or reader decision resolves an earlier queue-only repair.
+const queueRepair = `SELECT q.last_error FROM audit_queue q WHERE q.project_id=l.project_id
+  AND q.lead_id=l.id AND q.state IN ('held','failed') AND q.last_error<>''
+  AND q.prior_check_id IS (${latest})`;
+
+// The same repair list on Companies and the daily hand-out. Undo withdraws the
+// repair note but never grants an earlier check or authorizes a send.
+export const repairSql = `(
+  EXISTS (${queueRepair}) OR
+  EXISTS (SELECT 1 FROM company_checks c WHERE c.project_id=l.project_id AND c.lead_id=l.id
+    AND c.id=(${latest}) AND (c.result<>'checked' OR c.voided_at IS NOT NULL)
+    AND c.void_reason IS NOT 'Data audit undone.')
+  OR EXISTS (SELECT 1 FROM website_moves w WHERE w.project_id=l.project_id AND w.lead_id=l.id
+    AND w.kept=0 AND w.previous=l.website)
+)`;
+
+// Only the server's fixed audit messages may be shown while contacts are locked.
+// Older reader reasons and manual notes can contain addresses.
+export function auditRepairNote(db: DB, lead: Company) {
+  const note = db.prepare(`SELECT (${queueRepair}) FROM leads l WHERE l.project_id=? AND l.id=?`)
+    .pluck().get(lead.project_id, lead.id) as string | null;
+  if (note) return note;
+  return db.prepare(`SELECT c.reason FROM leads l JOIN company_checks c
+    ON c.project_id=l.project_id AND c.lead_id=l.id AND c.id=(${latest})
+    JOIN audit_journal j ON j.project_id=l.project_id AND j.lead_id=l.id AND j.check_id=c.id
+    WHERE l.project_id=? AND l.id=? AND c.result='unclear' AND c.method='reader'
+    AND c.voided_at IS NULL AND j.undone_at IS NULL`).pluck().get(lead.project_id, lead.id) as string | undefined;
+}
+
 // After erasure an old form, confirmation or website row cannot supply an unsaved address.
 export const savedAfterErasure = (email: string) => `(l.contacts_erased_at IS NULL
   OR ${email} IN (lower(trim(l.contact_email)),lower(trim(l.company_email)))

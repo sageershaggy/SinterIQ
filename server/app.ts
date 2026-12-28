@@ -1,4 +1,4 @@
-import { companyCheckedSql, currentCheck, identityVersion, requireCompanyCheck } from './company-check';
+import { auditRepairNote, companyCheckedSql, currentCheck, identityVersion, requireCompanyCheck } from './company-check';
 import { checkByPerson } from './record-company-check';
 import { retryChecks, ProviderBusy } from './provider-retry';
 import { canRunAgain } from './agy';
@@ -267,6 +267,7 @@ import {
 import { installInspection, eraseInspection } from './inspection';
 import { installServiceLog } from './ai-service-log';
 import { installAiWorkers } from './ai-workers';
+import { installAuditRunner } from './audit-runner';
 import { createRequestTelemetry, tracedJob, linkQualification } from './request-telemetry';
 import { installDiscovery } from './discovery';
 import { installLeadFilters, enteredSql, leadOrder, leadSummary } from './lead-filters';
@@ -2849,12 +2850,15 @@ export function createApp(options: {
       'detail',
     );
     const check = currentCheck(db, lead);
+    const repair = (req.viewAs ?? req.user).role === 'sales' ? undefined : auditRepairNote(db, lead);
     const detail = {
       ...lead,
       ...history,
-      company_check: lead.contact_locked
-        ? { ...check, recipients: [], evidence: [], reason: check.checked ? '' : 'Review required.' }
-        : check,
+      company_check: {
+        ...check,
+        ...(lead.contact_locked && { recipients: [], evidence: [] }),
+        reason: repair ?? (lead.contact_locked && !check.checked ? 'Review required.' : check.reason),
+      },
       runs: runs.map(({ result_json, evidence_json, ...row }) => ({
         ...row,
         result: JSON.parse(String(result_json)),
@@ -3707,6 +3711,7 @@ export function createApp(options: {
     workerPauseMs: options.workerPauseMs,
   });
   qualificationJobs.install(app);
+  const stopAuditRunner = installAuditRunner(app, db, secrets, options.runJobs !== false);
   const bulkImports = installBulkImports(app, db, clock, library, qualificationJobs, options.runJobs !== false);
   installAiWorkers(app, { db, load: qualificationJobs.workerLoad, bulkWorkers: qualificationJobs.bulkWorkers, watch: options.runJobs !== false, limit: expensiveLimit, pollMs: options.workerPollMs });
   const googlePlacesSearch: GooglePlacesSearchFn = tracePlaces(
@@ -4803,6 +4808,7 @@ export function createApp(options: {
     secrets,
     errorHandler,
     stopQuotaPoller: options.runJobs !== false ? startQuotaPoller(db) : undefined,
+    stopAuditRunner,
     outreach,
     funnels,
     sendLater,

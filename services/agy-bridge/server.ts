@@ -9,6 +9,7 @@ import {
   agyArgs,
   agyMessage,
   childOptions,
+  ModelAccessError,
   modelFor,
   parseAgyOutput,
   parseLogin,
@@ -277,7 +278,8 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         }
         const message = agyMessage(job.system, job.input);
         const args = agyArgs(job.op, path);
-        return parseAgyOutput(await spawn(args, dir, timeoutFor(job.op), signal, message, metrics), !!path);
+        const output = await spawn(args, dir, timeoutFor(job.op), signal, message, metrics);
+        return parseAgyOutput(output, !!path, job.op.startsWith('audit_'));
       } finally {
         // Other jobs may be running, so each one removes only its own folder.
         await rm(dir, { recursive: true, force: true }).catch(() => {
@@ -461,9 +463,9 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         .writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' })
         .end(body);
     }
-    function sendError(error: keyof typeof errors, code: number = errors[error]): void {
+    function sendError(error: keyof typeof errors, code: number = errors[error], modelUnavailable?: boolean): void {
       log.outcome = serviceOutcome(error);
-      send(code, { error, quota: status.quota });
+      send(code, { error, quota: status.quota, modelUnavailable });
     }
     const given = Buffer.from(req.headers.authorization?.match(/^Bearer ([a-f0-9]+)$/i)?.[1] ?? '');
     const caller = [...tokens].find(
@@ -503,6 +505,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       return send(200, {
         ...status,
         ...(codex && { usage: status.auth === 'signed_in' ? codexUsage : null }),
+        ...(!codex && { auditReaders: true }),
         busy: queue.busy,
         slots,
         active: queue.active,
@@ -562,7 +565,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     let bulk = false;
     try {
       const body = await readBody(req, req.url === '/imt/lease' ? 4096 : bodyLimit);
-      if (typeof body.op !== 'string' || !modelFor(body.op) || (codex && body.op === 'video_kit'))
+      if (typeof body.op !== 'string' || !modelFor(body.op) || (codex && (body.op === 'video_kit' || body.op.startsWith('audit_'))))
         throw Error('Invalid op');
       op = body.op;
       log.op = op;
@@ -650,12 +653,14 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       const start = Date.now();
       let result;
       let failure: keyof typeof errors = 'agy_failed';
+      let modelUnavailable: boolean | undefined;
       try {
         result = await execute(job, signal, log);
         log.output_chars = result.text?.length || JSON.stringify(result.data)?.length || 0;
       } catch (error) {
         if (signal.aborted) failure = 'cancelled';
         else if (error instanceof CliTimeout) failure = 'timeout';
+        else if (job.op.startsWith('audit_')) modelUnavailable = error instanceof ModelAccessError;
         else if (codex && error instanceof CodexFailure) {
           failure = error.code;
           recordFailure(failure);
@@ -675,7 +680,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
         if (status.auth === 'signed_out') return sendError('signed_out');
         if (failure === 'agy_failed' && blocked(granted.reserve) === 'quota_exhausted')
           return sendError('quota_exhausted');
-        return sendError(failure);
+        return sendError(failure, errors[failure], modelUnavailable);
       }
       const safe = redactSecrets(
         { ...result, model: codex ? (codexModel(job.op) ?? 'default') : modelFor(job.op) },

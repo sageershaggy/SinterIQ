@@ -13,7 +13,7 @@ import { countResult, workerName } from './worker-controls';
 import { keptFor, type KeepWeekly } from '../shared/weekly-keep';
 import { heldBack, noteWeekly, reservedWeek } from './weekly-keep';
 import {
-  chooseForJob, dailyOrder, helperOf, keptForPeople, kindOf, look, poolOf, someoneCanWork, workerOf,
+  auditUse, chooseForJob, dailyOrder, helperOf, keptForPeople, kindOf, look, poolOf, someoneCanWork, workerOf,
 } from './worker-pool';
 import { ProviderBusy } from './provider-retry';
 import {
@@ -372,7 +372,7 @@ export function createQualificationJobs(deps: {
   const claudeRoom = (key: string, job: JobRow, local: number) =>
     local < selectedLimit(job, workerName(key)) &&
     available(job, workerName(key)) &&
-    (claudeTaken.get(key) ?? 0) + keptForPeople(db, workerName(key)) < claudeSlots(key) &&
+    (claudeTaken.get(key) ?? 0) + keptForPeople(db, workerName(key)) + auditUse(db, workerName(key)) < claudeSlots(key) &&
     Date.now() >= recordOf(key).until;
   function recordOf(key: string) {
     let record = records.get(key);
@@ -1201,7 +1201,7 @@ export function createQualificationJobs(deps: {
             worker + ':%',
           )
         : 0;
-      if (busy + (worker === 'agy' ? 0 : keptForPeople(db, worker)) < bulkSlots(worker) && local < selectedLimit(current, key))
+      if (busy + auditUse(db, worker) + (worker === 'agy' ? 0 : keptForPeople(db, worker)) < bulkSlots(worker) && local < selectedLimit(current, key))
         name = lanes.find((lane) => !taken.has(lane));
       else name = undefined;
       if (!name) return 'wait';
@@ -1820,6 +1820,8 @@ export function createQualificationJobs(deps: {
     // Daily work on a fallback worker takes its places too, and a worker is not deleted under it.
     for (const [key, running] of poolOf(db).used)
       if (running && key !== 'agy') active[key] = (active[key] ?? 0) + running;
+    for (const [key, running] of poolOf(db).audit)
+      if (running) active[key] = (active[key] ?? 0) + running;
     const waiting = count(`SELECT COUNT(*) n FROM qualification_job_items i
       JOIN qualification_jobs j ON j.id=i.job_id
       WHERE j.status='RUNNING' AND i.status='PENDING' AND i.claim_id IS NULL`);

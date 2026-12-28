@@ -54,7 +54,12 @@ export const validJob = (job) => text(job.id) && /^[a-f0-9]{16}$/.test(job.id) &
 
 /** Company DNA goes into emails, and the smaller model stated things the pages did not show. */
 export const modelFor = (op, model) =>
+  op === 'audit_sonnet' ? 'sonnet' :
+  op === 'audit_opus' ? 'opus' :
   op === 'dna' ? process.env.CLAUDE_DNA_MODEL || 'claude-sonnet-5-6' : model;
+
+// The two bridges ship separately. Keep this in sync with services/agy-bridge/agy.ts.
+export const modelAccessError = /\b(?:unsupported|unknown|invalid) model\b|\b(?:model|sonnet|opus)\b[^,{}\r\n]{0,120}\b(?:unavailable|not (?:available|allowed|found|supported|enabled|authorized)|does not exist|forbidden|(?:permission_)?denied)\b|\b(?:permission[_ ]denied|access denied|no access|(?:not|do(?:es)?n['’]t) have access|not authorized|forbidden)\b[^,{}\r\n]{0,120}\b(?:model|sonnet|opus)\b/i;
 
 export function ask(job, model) {
   return new Promise((resolve) => {
@@ -113,6 +118,8 @@ export function ask(job, model) {
             log('Claude limit reached. Trying again in 10 minutes.');
             return resolve({ error: 'quota_exhausted' });
           }
+          if (typeof job.op === 'string' && job.op.startsWith('audit_') && modelAccessError.test(text))
+            return resolve({ error: 'agy_failed', modelUnavailable: true });
           return resolve({ error: /log ?in|auth|401/i.test(text) ? 'signed_out' : 'agy_failed' });
         }
         const data = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));

@@ -1,0 +1,1087 @@
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+import { createServer } from 'node:http';
+import { registerHooks } from 'node:module';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import request from 'supertest';
+import { schemaGuard } from '../services/agy-bridge/input';
+import { modelFor, ModelAccessError, parseAgyOutput } from '../services/agy-bridge/agy';
+import { activeCompany, undoAudit } from '../server/audit-company';
+import {
+  combineReaders,
+  readerSchema,
+  readerText,
+  verifyReader,
+  type ReaderInput,
+} from '../server/audit-reader';
+import { createAuditRunner, configureAudit, auditProgress } from '../server/audit-runner';
+import { auditRepairNote, currentCheck } from '../server/company-check';
+import { checkByPerson, recordCompanyCheck } from '../server/record-company-check';
+import { upsertDnaSource } from '../server/dna-sources';
+import { now } from '../server/database';
+import { saveProjectAi } from '../server/project-ai';
+import { poolOf, restAfter, worked } from '../server/worker-pool';
+import { pauseAll, setWorkerControl, workerName } from '../server/worker-controls';
+import { readerWait, refreshReaders } from '../server/audit-workers';
+import { noteWeekly, forgetWeekly } from '../server/weekly-keep';
+import { fixture } from './unavailable-fixture';
+
+const email = 'desk@workshop-tools.de';
+const website = 'https://workshop-tools.de/';
+const site = 'Example Workshop makes tools';
+const country = 'Our headquarters are in France.';
+const content =
+  site + '. ' + country + ' We make precision tools for shipyards. Contact us at ' + email;
+const html = '<p>' + content + '</p><script>private junk</script><p hidden>secret text</p>';
+const good = (id: number) => ({
+  id,
+  site: { v: 'own', src: 1, quote: site },
+  country: { v: 'yes', src: 1, quote: country, actual: '' },
+  emails: { ok: [email], bad: [] as string[][] },
+  dna: {},
+  fix: { name: '', country: '', city: '' },
+  why: '',
+});
+const correction = {
+  wrong: 'Incorrect',
+  answer: 'We make precision tools for shipyards.',
+  found: true,
+  evidence: [{ source_id: 1, quote: 'We make precision tools for shipyards.' }],
+};
+const before = {
+  question_id: 1,
+  question_key: 'offer',
+  found: 1,
+  answer: site,
+  evidence: [{ source_id: 1, quote: site }],
+};
+const input: ReaderInput = {
+  id: 1,
+  run: 1,
+  record: 'RECORD 1',
+  pages: [{ id: 1, url: website, title: 'Home', text: content }],
+  emails: [{ email, source_url: website }],
+  answers: [before],
+};
+const start = { running: true, at_once: 2 };
+
+test('legacy answers that break the rules need a correction even if a reader approves', () => {
+  for (const answer of ['A — B', 'Call [...]', 'Email ' + email, 'Call +33 123 456 789']) {
+    const old = { ...input, answers: [{ ...before, answer }] };
+    const keep = verifyReader(old, { ...good(1), dna: { offer: 'ok' } });
+    const fix = verifyReader(old, { ...good(1), dna: { offer: correction } });
+    const removed = combineReaders(old, keep, keep).answers[0];
+    assert.equal(removed.found, 0, answer);
+    assert.deepEqual(removed.evidence, []);
+    assert.equal(combineReaders(old, keep, fix).answers[0].answer, correction.answer);
+    assert.equal(combineReaders(old, fix, keep).answers[0].answer, correction.answer);
+  }
+});
+
+test('strict form, every quoted source, hidden quotes, address coverage and two independent decisions', () => {
+  assert.ok(schemaGuard(readerSchema(input)));
+  assert.ok(
+    schemaGuard(
+      readerSchema({
+        ...input,
+        answers: Array.from({ length: 15 }, (_, i) => ({
+          ...before,
+          question_key: 'question_' + i,
+        })),
+      }),
+    ),
+  );
+  assert.equal(modelFor('audit_opus'), 'claude-opus-5-5');
+  assert.equal(modelFor('audit_sonnet'), 'claude-sonnet-5-5');
+  const line = { ...good(1), dna: { offer: 'ok' } };
+  const verify = (raw: unknown) => verifyReader(input, raw);
+  for (const invalid of [
+    { ...line, extra: 1 },
+    { ...line, site: { ...line.site, src: 2 } },
+    { ...line, country: { ...line.country, quote: 'Not on this page at all' } },
+    { ...line, emails: { ok: [], bad: [] } },
+    { ...line, dna: {} },
+    { ...line, dna: { offer: { ...correction, answer: 'The template text is visible.' } } },
+    { ...line, dna: { offer: { ...correction, evidence: [{ source_id: 2, quote: site }] } } },
+  ])
+    assert.throws(() => verify(invalid));
+  const hidden = {
+    ...input,
+    answers: [{ ...before, evidence: [{ source_id: 1, quote: 'A hidden business claim' }] }],
+  };
+  assert.match(readerText(hidden), /NOT SHOWN ON ANY PAGE/);
+  assert.throws(() => verifyReader(hidden, line));
+  const a = verify(line);
+  const pair = (patch: object) => combineReaders(input, a, verify({ ...line, ...patch }));
+  assert.equal(pair({}).reason, '');
+  assert.equal(pair({}).answers[0].answer, site);
+  assert.equal(pair({ dna: { offer: correction } }).answers[0].answer, correction.answer);
+  assert.ok(pair({ site: { ...line.site, v: 'related' } }).reason);
+  assert.ok(pair({ country: { ...line.country, v: 'unclear' } }).reason);
+  assert.deepEqual(pair({ emails: { ok: [], bad: [[email, 'jobs']] } }).recipients, []);
+});
+
+test('bounded fill follows the five bands and skips archived and current readings, including BDA holds', async (t) => {
+  const f = fixture(t);
+  const { db } = f;
+  const add = async (country: string, score: number, web = true) => {
+    const id = await f.lead({ country, name: 'Sample ' + country + ' ' + score });
+    db.prepare('UPDATE leads SET score=?,website=? WHERE project_id=1 AND id=?').run(
+      score,
+      web ? website : '',
+      id,
+    );
+    return id;
+  };
+  const last = await add('France', 6),
+    other = await add('France', 70),
+    none = await add('Qatar', 6, false),
+    low = await add('Oman', 68),
+    first = await add('KSA', 80);
+  const archived = await add('UAE', 99);
+  db.prepare('UPDATE leads SET archived_at=? WHERE project_id=1 AND id=?').run(now(), archived);
+  await f.lead({ country: 'UAE' }, 2);
+  db.prepare('UPDATE projects SET archived_at=? WHERE id=2').run(now());
+  const held = await add('Kuwait', 90),
+    voided = await add('Bahrain', 73);
+  for (const id of [held, voided])
+    recordCompanyCheck(db, {
+      project_id: 1,
+      lead_id: id,
+      method: 'reader',
+      result: 'unclear',
+      reason: 'Check manually.',
+    });
+  db.prepare('UPDATE company_checks SET voided_at=? WHERE project_id=1 AND lead_id=?').run(
+    now(),
+    voided,
+  );
+  configureAudit(db, start);
+  await createAuditRunner(db, f.secrets).runNext();
+  assert.deepEqual(
+    db.prepare('SELECT lead_id FROM audit_queue ORDER BY priority,lead_id').pluck().all(),
+    [first, voided, low, none, other, last],
+  );
+  const progress = auditProgress(db);
+  assert.deepEqual(
+    progress.stages.map((s) => s.total),
+    [2, 1, 1, 1, 1],
+  );
+  assert.equal(progress.total, 6);
+  assert.equal(progress.done, 0);
+  assert.equal(progress.companies_per_hour, null);
+  assert.match(
+    JSON.stringify(
+      db
+        .prepare(
+          "EXPLAIN QUERY PLAN SELECT lead_id FROM audit_queue INDEXED BY audit_project_next WHERE project_id=1 AND state='queued' ORDER BY priority,lead_id LIMIT 1",
+        )
+        .all(),
+    ),
+    /audit_project_next/,
+  );
+});
+
+test('restart waits for lease expiry, recovers interrupted work and sends missing websites directly to repair', async (t) => {
+  const f = fixture(t);
+  const id = await f.lead({ country: 'Oman' });
+  configureAudit(f.db, start);
+  await createAuditRunner(f.db, f.secrets).runNext();
+  f.db.exec("UPDATE audit_queue SET state='working',attempts=1");
+  const { db, secrets, app } = f.restart();
+  const b = createAuditRunner(db, secrets);
+  await b.runNext();
+  assert.equal(auditProgress(db).working, 1);
+  db.exec('UPDATE audit_control SET expires=0');
+  await b.runNext();
+  assert.equal(auditProgress(db).held, 1);
+  assert.equal(auditProgress(db).today, 1);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 2);
+  const lead = activeCompany(db, 1, id)!;
+  assert.equal(lead.check_id, null);
+  assert.match(auditRepairNote(db, lead)!, /website/);
+  const get = async (url: string) =>
+    (
+      await request(app)
+        .get('/api/projects/1/leads' + url)
+        .set('Cookie', 'innovista_session=' + '1'.repeat(64))
+        .expect(200)
+    ).body;
+  assert.match((await get('/' + id)).company_check.reason, /website/);
+  const repairs = async () => {
+    const data = await get('?company_checked=repair');
+    return data.leads ?? data;
+  };
+  assert.equal((await repairs()).length, 1);
+  undoAudit(db, 1, id, lead.check_id!);
+  assert.equal((await repairs()).length, 0);
+  assert.equal(auditProgress(db).held, 0);
+  assert.equal(db.prepare('SELECT count(*) FROM ai_usage_events').pluck().get(), 0);
+});
+
+async function setup(t: TestContext) {
+  const f = fixture(t);
+  const { db, secrets } = f;
+  const state = {
+    active: 0,
+    peak: 0,
+    reads: 0,
+    ops: [] as string[],
+    leases: [] as { bulk: boolean; op: string }[],
+    prompts: [] as string[],
+    slots: 4,
+    invalid: false,
+    move: false,
+    dna: false,
+    capable: true,
+    refuse: false,
+    five: 1,
+    week: 1,
+    claude: false,
+    edit: false,
+    touch: false,
+    failure: '',
+    afterFirst: () => {},
+    slow: 0,
+    gate: Promise.resolve(),
+    keep: false,
+    unclear: false,
+  };
+  const server = createServer(async (req, res) => {
+    const send = (body: object, status = 200) =>
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    const bucket = (remaining: number) => ({
+      remaining,
+      resetsAt: new Date(Date.now() + 86400000 * 5).toISOString(),
+    });
+    if (req.url === '/health')
+      return send({
+        auth: 'signed_in',
+        healthy: true,
+        auditReaders: state.capable,
+        slots: state.slots,
+        quota: { observedAt: now(), weekly: bucket(state.week), fiveHour: bucket(state.five) },
+      });
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const job = JSON.parse(body);
+    if (req.url === '/imt/lease') {
+      state.leases.push(job);
+      return state.refuse
+        ? send({ error: 'quota_exhausted' }, 429)
+        : send({ lease: 'e'.repeat(64) });
+    }
+    state.ops.push(job.op);
+    if (state.edit) db.exec('UPDATE leads SET revision=revision+1 WHERE project_id=1');
+    if (state.touch) db.exec("UPDATE leads SET updated_at='2025-01-01' WHERE project_id=1");
+    if (state.failure === 'lost') return res.destroy();
+    if (state.failure === 'worker' || state.failure === 'access')
+      return send({ error: 'agy_failed', modelUnavailable: state.failure === 'access' }, 502);
+    if (state.failure === 'agy_failed' || state.failure === 'timeout')
+      return send({ error: state.failure }, 502);
+    if (state.failure === 'malformed') return send({ data: 'invalid' });
+    state.peak = Math.max(++state.active, state.peak);
+    const text = job.input.parts[0].text;
+    state.prompts.push(text);
+    const id = Number(/RECORD (\d+)/.exec(text)?.[1]);
+    const line = good(id);
+    if (state.invalid) line.site.quote = 'Invented text that is absent';
+    if (state.failure === 'record') line.country.quote = site;
+    if (state.dna)
+      line.dna = { offer: state.keep || job.op === 'audit_sonnet' ? 'ok' : correction };
+    if (state.unclear) line.country.v = 'unclear';
+    if (id === state.slow) await state.gate;
+    await delay(15);
+    state.active--;
+    if (job.op === 'audit_sonnet') state.afterFirst();
+    send({
+      model:
+        state.failure === 'unexpected'
+          ? 'claude-haiku'
+          : state.claude
+            ? job.op.slice(6)
+            : modelFor(job.op)!,
+      data: line,
+      usage: { input: 50, output: 10, thinking: 0, cache_read: 0 },
+    });
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const uid = db.prepare('SELECT ai_uid FROM projects WHERE id=1').pluck().get() as string;
+  const env = {
+    IMT_AGY_PROJECTS: uid,
+    IMT_INHOUSE_PROJECTS: uid,
+    AGY_BRIDGE_URL: 'http://127.0.0.1:' + (server.address() as { port: number }).port,
+    AGY_BRIDGE_TOKEN: 'a'.repeat(64),
+    INNOVISTA_DATA_DIR: dirname(db.name),
+  };
+  const old = { ...process.env };
+  Object.assign(process.env, env);
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+    for (const k of Object.keys(env))
+      if (old[k] === undefined) delete process.env[k];
+      else process.env[k] = old[k];
+  });
+  saveProjectAi(
+    db,
+    secrets,
+    1,
+    { source: 'agy', revision: 0, agy_reserve_weekly: 0.3, agy_reserve_5h: 0.18 },
+    { id: 1, name: 'Manager', role: 'admin' },
+  );
+  const add = (n = 0) =>
+    f.lead({
+      name: n ? 'Workshop ' + n : 'Example Workshop',
+      country: 'France',
+      website: n ? 'https://workshop-tools' + n + '.de/' : website,
+      notes: 'confidential note',
+    });
+  const runner = createAuditRunner(db, secrets, {
+    fetchText: async () => '',
+    fetchWebsite: async (url) => {
+      state.reads++;
+      if (state.failure === 'website') throw Error('timeout');
+      return {
+        url: state.move ? 'https://alternative-tools.de/' : url,
+        content,
+        html,
+        links: [],
+        truncated: false,
+      };
+    },
+  });
+  return {
+    ...f,
+    runner,
+    state,
+    add,
+    async begin(at_once = 2) {
+      configureAudit(db, { running: true, at_once });
+      await runner.runNext();
+    },
+  };
+}
+
+test('real bulk leases, blind prompts, append DNA, gate, undo and unchanged stage and mail', async (t) => {
+  const { db, state, add, runner, begin } = await setup(t);
+  const id = await add();
+  state.dna = true;
+  const run = db
+    .prepare(
+      "INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at) VALUES(1,?,'[]','[]','agy','old','Tester',?)",
+    )
+    .run(id, now()).lastInsertRowid;
+  db.prepare(
+    "INSERT INTO dna_answers(run_id,question_id,question_key,found,answer,evidence_json) VALUES(?,1,'offer',1,?,?)",
+  ).run(run, site, JSON.stringify(before.evidence));
+  const stages = () =>
+    db.prepare('SELECT * FROM lead_status_events WHERE project_id=1 AND lead_id=?').all(id);
+  const initial = stages();
+  await begin();
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_opus']);
+  assert.ok(state.leases.every((l) => l.bulk));
+  assert.equal(state.prompts[0], state.prompts[1]);
+  assert.doesNotMatch(state.prompts[0], /private junk|secret text|confidential note/);
+  const lead = activeCompany(db, 1, id)!;
+  assert.equal(currentCheck(db, lead).checked, true, JSON.stringify(auditProgress(db)));
+  assert.equal(auditProgress(db).checked, 1);
+  assert.equal(
+    db.prepare("SELECT count(*) FROM ai_usage_events WHERE funding='agy'").pluck().get(),
+    2,
+  );
+  const latest = () =>
+    db
+      .prepare(
+        'SELECT answer FROM dna_answers a JOIN dna_runs r ON r.id=a.run_id WHERE r.project_id=1 AND r.lead_id=? ORDER BY r.id DESC LIMIT 1',
+      )
+      .pluck()
+      .get(id);
+  assert.equal(latest(), correction.answer);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) FROM audit_events WHERE project_id=1 AND action='lead.dna_checked' AND actor='Data audit'",
+      )
+      .pluck()
+      .get(),
+    1,
+  );
+  undoAudit(db, 1, id, lead.check_id!);
+  assert.equal(latest(), site);
+  assert.equal(currentCheck(db, lead).checked, false);
+  assert.throws(() => undoAudit(db, 1, id, lead.check_id!));
+  assert.deepEqual(stages(), initial);
+  for (const table of [
+    'email_messages',
+    'email_deliveries',
+    'email_drafts',
+    'scheduled_emails',
+    'bulk_import_runs',
+  ])
+    assert.equal(
+      db
+        .prepare('SELECT count(*) FROM ' + table)
+        .pluck()
+        .get(),
+      0,
+    );
+});
+
+test('unavailable, capped, reserved, paused or held workers and people waiting spend no attempts', async (t) => {
+  const { db, state, add, runner, begin } = await setup(t);
+  await add();
+  await begin();
+  const pool = poolOf(db);
+  const idle = async () => {
+    await runner.runNext();
+    assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+    assert.equal(state.reads, 0);
+    assert.equal(state.leases.length, 0);
+  };
+  pauseAll(db, true);
+  await idle();
+  assert.match(auditProgress(db).waiting, /paused/);
+  pauseAll(db, false);
+  setWorkerControl(db, 'agy', { limit: 1 });
+  pool.jobs = () => 1;
+  await idle();
+  assert.match(auditProgress(db).waiting, /concurrency limit/);
+  pool.jobs = () => 0;
+  pool.waiting.set('agy', 4);
+  await idle();
+  assert.match(auditProgress(db).waiting, /people waiting/);
+  pool.waiting.clear();
+  restAfter(db, 'agy', 'quota_reserved');
+  await idle();
+  worked(db, 'agy');
+  state.capable = false;
+  pool.looks.clear();
+  await idle();
+  state.capable = true;
+  state.five = 0;
+  pool.looks.clear();
+  await idle();
+  assert.match(auditProgress(db).waiting, /5-hour limit/);
+  state.five = 0.1;
+  pool.looks.clear();
+  await idle();
+  assert.match(auditProgress(db).waiting, /5-hour team reserve/);
+  state.five = 1;
+  pool.looks.clear();
+  await refreshReaders(db);
+  await delay(5);
+  noteWeekly(db, 'agy', {
+    used: 99,
+    observedAt: now(),
+    resetsAt: new Date(Date.now() + 5 * 86400000).toISOString(),
+  });
+  await idle();
+  assert.match(auditProgress(db).waiting, /weekly/);
+  forgetWeekly(db, 'agy');
+  state.refuse = true;
+  await runner.runNext();
+  assert.equal(state.leases.length, 1);
+  assert.equal(state.ops.length, 0);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+});
+
+test('an explicit zero weekly keep still protects the project reserve', async (t) => {
+  const { db, state, add, runner, begin } = await setup(t);
+  await add();
+  db.exec(`INSERT INTO bulk_imports(id,project_id,owner_id,config,zone) VALUES(1,1,1,'{}','UTC');
+    INSERT INTO bulk_import_runs(project_id,import_id,owner_id,config,pairs,status,scheduled_at,started_at)
+    VALUES(1,1,1,'{"keep_weekly":{"workers":{"agy":0}}}','[]','running',1,1)`);
+  state.week = 0.25;
+  await begin();
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /weekly team reserve/);
+  assert.equal(state.reads, 0);
+  state.week = 0.4;
+  poolOf(db).looks.clear();
+  await runner.runNext();
+  assert.equal(auditProgress(db).checked, 1);
+});
+
+test('only project 1 runs by default, and the Manager may switch one paused project at a time', async (t) => {
+  const { db, state, lead, runner, add, begin } = await setup(t);
+  const other = await lead(
+    { name: 'Other Company', website: 'https://other-company.de/', country: 'Kuwait' },
+    2,
+  );
+  const allowed = await add();
+  await begin();
+  await runner.runNext();
+  assert.equal(state.reads, 1);
+  assert.equal(activeCompany(db, 2, other)!.check_id, null);
+  assert.equal(currentCheck(db, { project_id: 1, id: allowed }).checked, true);
+  assert.equal(auditProgress(db).queued, 0);
+  assert.equal(auditProgress(db).project_id, 1);
+  assert.equal(db.prepare('SELECT count(*) FROM audit_queue WHERE project_id=2').pluck().get(), 0);
+  assert.throws(() => configureAudit(db, { ...start, project_id: 2 }), /Pause/);
+  configureAudit(db, { ...start, running: false });
+  assert.throws(() => configureAudit(db, { ...start, project_id: 999 }), /Active project/);
+  configureAudit(db, { ...start, project_id: 2 });
+  await runner.runNext();
+  await runner.runNext();
+  const progress = auditProgress(db);
+  assert.equal(progress.project_id, 2);
+  assert.equal(progress.total, 1);
+  assert.equal(progress.queued, 1);
+  assert.equal(progress.today, 0);
+  assert.match(progress.waiting, /agy source/);
+  assert.equal(state.reads, 1);
+});
+
+test('one runner, two companies at once, lower worker cap wins', async (t) => {
+  const { db, secrets, state, runner, add, begin } = await setup(t);
+  for (let i = 0; i < 5; i++) await add(i);
+  await begin();
+  await Promise.all([runner.runNext(), createAuditRunner(db, secrets).runNext()]);
+  assert.equal(state.peak, 2);
+  assert.equal(state.ops.length, 4);
+  assert.equal(auditProgress(db).queued, 3);
+  const progress = auditProgress(db);
+  assert.equal(progress.total, 5);
+  assert.equal(progress.done, 2);
+  assert.equal(progress.stages[4].done, 2);
+  assert.ok(progress.companies_per_hour! > 0);
+  assert.ok(progress.finish! > 0);
+  setWorkerControl(db, 'agy', { limit: 1 });
+  state.peak = 0;
+  await runner.runNext();
+  assert.equal(state.peak, 1);
+  assert.equal(auditProgress(db).queued, 2);
+});
+test('bad quotes retry three times then leave one repair note, no raw provider data', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const id = await add();
+  state.invalid = true;
+  await begin();
+  for (let i = 0; i < 4; i++) await runner.runNext();
+  assert.equal(state.ops.length, 3);
+  assert.equal(auditProgress(db).failed, 1);
+  assert.equal(auditProgress(db).done, 1);
+  assert.equal(auditProgress(db).held, 1);
+  assert.doesNotMatch(auditProgress(db).last_error, /Invented|desk@/);
+  assert.match(auditRepairNote(db, { project_id: 1, id })!, /evidence/);
+  assert.equal(activeCompany(db, 1, id)!.check_id, null);
+  assert.equal(db.prepare('SELECT count(*) FROM audit_journal').pluck().get(), 0);
+});
+test('a Claude container takes each lease and a concurrent edit prevents the second dispatch', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const id = await add();
+  state.claude = true;
+  const url = process.env.AGY_BRIDGE_URL!;
+  writeFileSync(
+    join(dirname(db.name), 'claude-containers.json'),
+    JSON.stringify([{ url, token: 'a'.repeat(64) }]),
+  );
+  setWorkerControl(db, 'agy', { paused: true });
+  setWorkerControl(db, workerName(url), { limit: 1 });
+  await begin();
+  state.edit = true;
+  await runner.runNext();
+  assert.equal(state.ops.length, 1);
+  assert.equal(activeCompany(db, 1, id)!.check_id, null);
+  state.edit = false;
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet', 'audit_opus']);
+  assert.equal(auditProgress(db).checked, 1);
+});
+test('redirect is a review suggestion only and can be withdrawn', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const id = await add();
+  state.move = true;
+  await begin();
+  await runner.runNext();
+  const l = activeCompany(db, 1, id)!;
+  assert.equal(l.website, website);
+  assert.equal(l.check_id, null);
+  assert.equal(state.ops.length, 0);
+  const pending = () =>
+    db
+      .prepare('SELECT count(*) FROM website_moves WHERE project_id=1 AND lead_id=? AND kept=0')
+      .pluck()
+      .get(id);
+  assert.equal(pending(), 1);
+  undoAudit(db, 1, id, l.check_id!);
+  assert.equal(pending(), 0);
+});
+test('a later run can hold and undo the same redirect again without losing the first journal', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const id = await add();
+  state.move = true;
+  await begin();
+  for (let pass = 0; pass < 2; pass++) {
+    if (pass) {
+      // Simulate a new pass over the durable queue after the first hold was undone.
+      db.prepare(
+        "UPDATE audit_queue SET state='queued',attempts=0 WHERE project_id=1 AND lead_id=?",
+      ).run(id);
+      configureAudit(db, start);
+    }
+    await runner.runNext();
+    await runner.runNext();
+    assert.equal(auditProgress(db).running, false);
+    assert.equal(auditProgress(db).held, 1);
+    assert.equal(auditProgress(db).failed, 0);
+    assert.equal(activeCompany(db, 1, id)!.check_id, null);
+    undoAudit(db, 1, id, null);
+    assert.equal(auditProgress(db).held, 0);
+    assert.equal(
+      db
+        .prepare(
+          'SELECT count(*) FROM audit_journal WHERE project_id=1 AND lead_id=? AND undone_at IS NOT NULL',
+        )
+        .pluck()
+        .get(id),
+      pass + 1,
+    );
+  }
+});
+test('Manager controls reject invalid concurrency, support pause and refuse View as', async (t) => {
+  const { app, db } = fixture(t);
+  const path = '/api/settings/data-audit';
+  const headers = {
+    Cookie: 'innovista_session=' + '1'.repeat(64),
+    'X-Requested-With': 'Innovista',
+    'X-CSRF-Token': 'csrf',
+  };
+  const put = (body: object) => request(app).put(path).set(headers).send(body);
+  await put({ ...start, at_once: 5 }).expect(400);
+  await put(start).expect(200);
+  await put({ ...start, running: false }).expect(200);
+  assert.equal(auditProgress(db).running, false);
+  db.prepare(
+    "INSERT INTO accounts(id,username,name,role,password_hash,password_set,created_at) VALUES(2,'bda','BDA','researcher','unused',1,?)",
+  ).run(now());
+  db.exec('UPDATE sessions SET view_as_account_id=2');
+  await request(app).get(path).set(headers).expect(403);
+  await put(start).expect(403);
+});
+
+async function until(test: () => boolean, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  while (!test()) {
+    assert.ok(Date.now() < deadline, 'Timed out waiting for audit');
+    await delay(10);
+  }
+}
+
+for (const failure of [
+  'website',
+  'interrupted',
+  'lost',
+  'malformed',
+  'worker',
+  'timeout',
+  'record',
+  'apply',
+]) {
+  test(
+    failure + ' failure leaves Checked intact, records the attempt and a separate repair note',
+    async (t) => {
+      const { db, state, runner, add, begin, app } = await setup(t);
+      const id = await add();
+      const lead = activeCompany(db, 1, id)!;
+      const check = () =>
+        checkByPerson(
+          db,
+          lead,
+          { id: 1, role: 'admin', name: 'Manager' },
+          {
+            name: lead.name,
+            website,
+            country: lead.country,
+            revision: lead.revision,
+            dna_run_id: null,
+            recipients: [email],
+            note: 'Confirmed by hand',
+            evidence: [
+              { field: 'website', quote: site, url: website },
+              { field: 'country', quote: country, url: website },
+            ],
+          },
+        );
+      const original = check();
+      assert.equal(original.checked, true);
+      await begin();
+      state.failure = failure;
+      if (failure === 'interrupted')
+        db.exec(
+          "UPDATE audit_queue SET attempts=3,state='working'; UPDATE audit_control SET expires=0",
+        );
+      if (failure === 'apply')
+        db.exec(
+          "CREATE TRIGGER abort_audit BEFORE INSERT ON audit_journal BEGIN SELECT RAISE(ABORT,'private detail'); END",
+        );
+      for (let i = 0; i < 5; i++) await runner.runNext();
+      const attempts = ['lost', 'record', 'apply'].includes(failure) ? 1 : 3;
+      assert.deepEqual(db.prepare('SELECT state,attempts FROM audit_queue').get(), {
+        state: 'failed',
+        attempts,
+      });
+      assert.deepEqual(currentCheck(db, lead), original);
+      assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 1);
+      assert.equal(db.prepare('SELECT count(*) FROM dna_sources').pluck().get(), 0);
+      const note = auditRepairNote(db, lead);
+      assert.ok(note);
+      assert.doesNotMatch(note, /private detail|desk@/);
+      assert.equal(note, auditProgress(db).last_error);
+      if (failure === 'apply' || failure === 'record') {
+        assert.equal(state.ops.length, 2);
+        assert.match(note, /could not be saved/);
+        if (failure === 'record') assert.match(note, /Quote the page that shows the country\./);
+        else assert.match(note, /Review the company manually\./);
+      }
+      const get = async (path: string) =>
+        (
+          await request(app)
+            .get('/api/projects/1/leads' + path)
+            .set('Cookie', 'innovista_session=' + '1'.repeat(64))
+            .expect(200)
+        ).body;
+      const detail = (await get('/' + id)).company_check;
+      assert.equal(detail.checked, true);
+      assert.equal(detail.reason, note);
+      const list = await get('?company_checked=repair');
+      assert.equal((list.leads ?? list).length, 1);
+      check();
+      assert.equal(auditRepairNote(db, lead), undefined);
+      const resolved = await get('?company_checked=repair');
+      assert.equal((resolved.leads ?? resolved).length, 0);
+    },
+  );
+}
+
+test('a verified pair can still record an unclear verdict', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const id = await add();
+  state.unclear = true;
+  await begin();
+  await runner.runNext();
+  assert.equal(state.ops.length, 2);
+  assert.equal(auditProgress(db).held, 1);
+  assert.equal(auditProgress(db).failed, 0);
+  assert.equal(
+    db
+      .prepare('SELECT result FROM company_checks WHERE project_id=1 AND lead_id=?')
+      .pluck()
+      .get(id),
+    'unclear',
+  );
+  assert.match(auditRepairNote(db, { project_id: 1, id })!, /office/);
+});
+
+test('only a model refusal in a failed audit response signals missing access', async () => {
+  // @ts-expect-error The Claude bridge ships as standalone JavaScript.
+  const { modelAccessError } = await import('../scripts/claude-ask.mjs');
+  const line = (status: string, response: string) =>
+    JSON.stringify({ event: 'result', result: { status, response } });
+  for (const message of [
+    'Forbidden',
+    'Not authorized',
+    'Permission_denied',
+    'Access denied to file',
+    'No access',
+  ]) {
+    assert.equal(modelAccessError.test(message), false);
+    assert.throws(
+      () => parseAgyOutput(line('FAILED', message), true, true),
+      /Invalid agy response/,
+    );
+  }
+  for (const message of [
+    'Model access denied',
+    "You don't have access to this model",
+    'Not authorized to use claude-sonnet-5-5',
+    'Opus is unavailable',
+    'Unknown model',
+  ]) {
+    assert.equal(modelAccessError.test(message), true);
+    assert.throws(() => parseAgyOutput(line('FAILED', message), true, true), ModelAccessError);
+  }
+  const denied = line('FAILED', 'You do not have access to this model.');
+  assert.throws(() => parseAgyOutput(denied, true, true), ModelAccessError);
+  assert.throws(() => parseAgyOutput(denied, true), /Invalid agy response/);
+  assert.throws(
+    () => parseAgyOutput(line('FAILED', 'Worker crashed'), true, true),
+    /Invalid agy response/,
+  );
+  assert.throws(
+    () => parseAgyOutput(line('SUCCESS', 'Unknown model'), true, true),
+    /Missing structured output/,
+  );
+});
+
+test('a model refusal expires after 45 minutes even with unchanged health polls', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  await add();
+  await begin();
+  // Finish at SQLite's real clock so fresh evidence is not dated in the future.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() - 45 * 60_000 });
+  state.failure = 'access';
+  await runner.runNext();
+  state.failure = '';
+  t.mock.timers.tick(45 * 60_000 - 1);
+  await runner.runNext();
+  assert.match(auditProgress(db).waiting, /model/i);
+  assert.equal(state.ops.length, 1);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  t.mock.timers.tick(1);
+  await runner.runNext();
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet', 'audit_opus']);
+  assert.equal(auditProgress(db).checked, 1);
+});
+
+for (const failure of ['agy_failed', 'access', 'unexpected']) {
+  test(
+    failure + ' blocks only audit use until worker health changes, without spending attempts',
+    async (t) => {
+      const { db, state, runner, add, begin } = await setup(t);
+      await add();
+      await begin();
+      state.failure = failure;
+      await runner.runNext();
+      assert.match(auditProgress(db).waiting, /model/i);
+      state.failure = '';
+      poolOf(db).looks.clear();
+      await runner.runNext();
+      assert.equal(state.ops.length, 1);
+      assert.match(auditProgress(db).waiting, /model/i);
+      assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+      assert.equal(auditProgress(db).failed, 0);
+      assert.equal(poolOf(db).rest.size, 0);
+      state.capable = false;
+      poolOf(db).looks.clear();
+      await runner.runNext();
+      state.capable = true;
+      poolOf(db).looks.clear();
+      await runner.runNext();
+      assert.equal(auditProgress(db).checked, 1);
+    },
+  );
+}
+
+for (const timeout of [false, true]) {
+  test(
+    'second reader respects the limit and ' +
+      (timeout ? 'requeues on expiry' : 'keeps the first answer'),
+    async (t) => {
+      const { db, state, runner, add, begin } = await setup(t);
+      const saved = { ...readerWait };
+      t.after(() => {
+        Object.assign(readerWait, saved);
+      });
+      Object.assign(readerWait, { pollMs: 10, maxMs: timeout ? 150 : 3000 });
+      await add();
+      await begin();
+      setWorkerControl(db, 'agy', { limit: 1 });
+      const pool = poolOf(db);
+      state.afterFirst = () => {
+        pool.jobs = () => 1;
+      };
+      const running = runner.runNext();
+      await until(() => auditProgress(db).waiting.includes('Second reader'));
+      assert.deepEqual(state.ops, ['audit_sonnet']);
+      assert.equal(auditProgress(db).working, 1);
+      if (!timeout) pool.jobs = () => 0;
+      await running;
+      if (timeout) {
+        assert.equal(auditProgress(db).queued, 1);
+        assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+        assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 0);
+        pool.jobs = () => 0;
+        state.afterFirst = () => {};
+        await runner.runNext();
+      }
+      assert.deepEqual(state.ops, [
+        ...(timeout ? ['audit_sonnet'] : []),
+        'audit_sonnet',
+        'audit_opus',
+      ]);
+      assert.equal(auditProgress(db).checked, 1);
+    },
+  );
+}
+
+test('a timestamp touch does not discard a finished reading', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  await add();
+  await begin();
+  state.touch = true;
+  await runner.runNext();
+  assert.equal(state.ops.length, 2);
+  assert.equal(auditProgress(db).checked, 1);
+});
+
+test('the scheduler waits one second for queued work and five seconds with nothing left to assign', async (t) => {
+  const f = fixture(t);
+  await f.lead({ country: 'Oman' });
+  configureAudit(f.db, start);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stop = createAuditRunner(f.db, f.secrets).start();
+  t.after(stop);
+  await delay(0);
+  assert.equal(auditProgress(f.db).queued, 1);
+  t.mock.timers.tick(999);
+  assert.equal(auditProgress(f.db).held, 0);
+  t.mock.timers.tick(1);
+  await delay(0);
+  assert.equal(auditProgress(f.db).held, 1);
+  t.mock.timers.tick(4999);
+  assert.equal(auditProgress(f.db).running, true);
+  t.mock.timers.tick(1);
+  assert.equal(auditProgress(f.db).running, false);
+});
+
+test('a worker limit delays the next tick five seconds even with a company in progress', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  state.slow = await add();
+  await add(2);
+  await begin();
+  setWorkerControl(db, 'agy', { limit: 1 });
+  let release!: () => void;
+  state.gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stop = runner.start();
+  try {
+    await until(() => state.active === 1);
+    assert.match(auditProgress(db).waiting, /concurrency limit/);
+    setWorkerControl(db, 'agy', { limit: 2 });
+    t.mock.timers.tick(4999);
+    await delay(0);
+    assert.equal(auditProgress(db).working, 1);
+    t.mock.timers.tick(1);
+    await until(() => auditProgress(db).working === 2);
+  } finally {
+    release();
+    stop();
+  }
+});
+
+test('a free slot starts the next company while a slow company is still being read', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  state.slow = await add();
+  await add(2);
+  await add(3);
+  await begin();
+  let release!: () => void;
+  state.gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const stop = runner.start();
+  try {
+    await until(() => auditProgress(db).done === 2, 8000);
+    assert.equal(state.peak, 2);
+    assert.equal(auditProgress(db).working, 1);
+    assert.equal(activeCompany(db, 1, state.slow)!.check_id, null);
+    release();
+    await until(() => auditProgress(db).done === 3);
+  } finally {
+    release();
+    stop();
+  }
+});
+
+test('pause immediately releases working rows and a late answer cannot complete the resumed claim', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  state.slow = await add();
+  await begin();
+  let release!: () => void;
+  state.gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const running = runner.runNext();
+  await until(() => state.ops.length === 1);
+  configureAudit(db, { ...start, running: false });
+  assert.equal(auditProgress(db).working, 0);
+  assert.equal(auditProgress(db).queued, 1);
+  assert.equal(db.prepare('SELECT attempts FROM audit_queue').pluck().get(), 0);
+  configureAudit(db, start);
+  state.slow = 0;
+  const resumed = runner.runNext();
+  await until(() => state.ops.length >= 2);
+  release();
+  await Promise.all([running, resumed]);
+  assert.equal(auditProgress(db).checked, 1);
+  assert.equal(db.prepare('SELECT count(*) FROM company_checks').pluck().get(), 1);
+  assert.deepEqual(state.ops, ['audit_sonnet', 'audit_sonnet', 'audit_opus']);
+});
+
+test('identical proof reuses the page, source ID changes alone reuse DNA, and undo preserves the page', async (t) => {
+  const { db, state, runner, add, begin } = await setup(t);
+  const id = await add();
+  state.dna = true;
+  state.keep = true;
+  const run = db
+    .prepare(
+      "INSERT INTO dna_runs(project_id,lead_id,source_ids_json,questions_json,provider,model,created_by,created_at) VALUES(1,?,'[]','[]','agy','old','Tester',?)",
+    )
+    .run(id, now()).lastInsertRowid;
+  db.prepare(
+    "INSERT INTO dna_answers(run_id,question_id,question_key,found,answer,evidence_json) VALUES(?,1,'offer',1,?,?)",
+  ).run(run, site, JSON.stringify([{ source_id: 99, quote: site }]));
+  const page = upsertDnaSource(db, {
+    projectId: 1,
+    leadId: id,
+    kind: 'website',
+    url: website,
+    title: 'Old',
+    text: content,
+    maxSourceChars: 5000,
+    fetchedAt: '2024-01-01T00:00:00Z',
+  });
+  await begin();
+  await runner.runNext();
+  const lead = activeCompany(db, 1, id)!;
+  assert.equal(lead.run, run);
+  assert.equal(currentCheck(db, lead).checked, true);
+  const pages = () =>
+    db.prepare('SELECT id,superseded_at FROM dna_sources WHERE project_id=1 AND lead_id=?').all(id);
+  assert.deepEqual(pages(), [{ id: page.id, superseded_at: null }]);
+  assert.equal(
+    db.prepare("SELECT count(*) FROM audit_events WHERE action='lead.dna_checked'").pluck().get(),
+    0,
+  );
+  undoAudit(db, 1, id, lead.check_id);
+  assert.deepEqual(pages(), [{ id: page.id, superseded_at: null }]);
+  assert.equal(
+    db.prepare('SELECT count(*) FROM lead_website_emails WHERE not_seen_at IS NULL').pluck().get(),
+    0,
+  );
+});
+
+test('View as omits the card and bulk progress always has a positive maximum covering done', async () => {
+  const hooks = registerHooks({
+    load(url, context, next) {
+      if (url.endsWith('.css')) return { format: 'module', source: '', shortCircuit: true };
+      return next(url, context);
+    },
+  });
+  try {
+    const { DataAudit } = await import('../src/DataAudit');
+    const { ViewAsContext } = await import('../src/viewAsContext');
+    const { BulkProgress } = await import('../src/BulkProgress');
+    const value = { viewAs: { id: 2 } } as import('../src/viewAsContext').ViewAsContextValue;
+    assert.match(renderToStaticMarkup(h(DataAudit)), /Data audit/);
+    assert.equal(renderToStaticMarkup(h(ViewAsContext.Provider, { value }, h(DataAudit))), '');
+    const progress = (total: number, done: number) =>
+      renderToStaticMarkup(h(BulkProgress, { label: 'Run', total, done }));
+    assert.match(progress(0, 0), /max="1"/);
+    assert.match(progress(2, 3), /max="3"/);
+    assert.match(progress(10, 3), /max="10"/);
+  } finally {
+    hooks.deregister();
+  }
+});

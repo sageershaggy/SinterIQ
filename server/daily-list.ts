@@ -8,6 +8,7 @@ import {
 } from '../shared/lead-filters';
 import type { User } from '../shared/types';
 import type { DB } from './database';
+import { repairSql } from './company-check';
 import { projectForWork } from './lead-query';
 import { resolveScorecardTimeZone } from './scorecard';
 import { HttpError, positiveId } from './validation';
@@ -20,19 +21,6 @@ import { HttpError, positiveId } from './validation';
  */
 
 const DAY_LIMIT = 30;
-
-// The latest company check no longer stands: the reader or person could not confirm the company
-// (failed or unclear), or the check was cancelled later (company details changed, the website
-// page changed, contacts were erased). Or research found the website moved and nobody has
-// accepted or kept the move yet (website_moves, kept=0 for the website still on the company).
-const repairSql = `(
-  EXISTS (SELECT 1 FROM company_checks c
-    WHERE c.id=(SELECT c2.id FROM company_checks c2 WHERE c2.project_id=l.project_id
-      AND c2.lead_id=l.id ORDER BY c2.id DESC LIMIT 1)
-      AND (c.result<>'checked' OR c.voided_at IS NOT NULL))
-  OR EXISTS (SELECT 1 FROM website_moves w WHERE w.project_id=l.project_id AND w.lead_id=l.id
-    AND w.kept=0 AND w.previous=l.website)
-)`;
 
 const after = (column: string) => `julianday(${column})>=julianday(@since)`;
 const touched = (table: string, column: string, extra = '') =>

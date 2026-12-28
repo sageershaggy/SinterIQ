@@ -184,6 +184,9 @@ export async function generateAgy(
   const token = ctx.jobToken;
   // The worker a job gave this company to. Only qualification-jobs.ts names one.
   const own = workerOf(token);
+  const audit = job.op.startsWith('audit_');
+  if (audit && (!own || !token?.engine || token.fallback || !canDo(own, job.op)))
+    throw new AiUnavailable('not_allowed');
   // A bulk import keeps to the workers attached to it. Everything else is daily work: agy, and when
   // agy is full or fails, the workers a Manager put on the fallback list. The list starts empty.
   const daily = !own || !!token?.fallback;
@@ -209,7 +212,7 @@ export async function generateAgy(
       const key = place?.key ?? failedOn.get(error as object);
       const main = !!key && kindOf(key) === 'agy';
       // A lost reply, a cancel and a refusal of the request itself end it here.
-      if (!canRunAgain(error) || token?.signal.aborted) throw error;
+      if (audit || !canRunAgain(error) || token?.signal.aborted) throw error;
       // agy's second try is its own: another agy worker does not use it up.
       if (main && (key === mainWorker || !others) && worthRetrying(error, ctx, started) && !agyTries++) {
         await pause(ctx);
@@ -476,6 +479,11 @@ export function readAnswer(text: string): unknown {
   }
 }
 
+// A bridge refusing an audit model is distinct from a malformed successful response.
+export class AuditModelUnavailable extends AiUnavailable {
+  constructor() { super('agy_failed'); }
+}
+
 async function requestLease(
   route: BridgeRoute,
   ctx: NonNullable<ReturnType<typeof contextOf>>,
@@ -506,6 +514,8 @@ async function requestLease(
   );
   if (ticket.status !== 200) {
     const q = agy ? rememberQuota(db, ticket.body.quota, bridgeKey(route)) : null;
+    if (op.startsWith('audit_') && ticket.body.error === 'agy_failed' && ticket.body.modelUnavailable !== false)
+      throw new AuditModelUnavailable();
     // A refusal without a reading still has the last known reset time.
     throw failure(ticket.body.error, agy ? quotaView(q ?? readQuota(db, bridgeKey(route)), reserve).resetsAt : undefined);
   }
@@ -574,6 +584,8 @@ async function runRoute(
       });
     }
   }
+  if (status !== 200 && job.op.startsWith('audit_') && body.error === 'agy_failed' && body.modelUnavailable !== false)
+    throw new AuditModelUnavailable();
   if (status !== 200) throw failure(body.error, agy ? quotaView(q, reserve).resetsAt : undefined);
   checkDispatchJob(ctx);
   if (!actual || !usage) throw failure('agy_failed');

@@ -19,6 +19,7 @@ import {
 import { api, ApiError, date, json, label } from './api';
 import { ActionWithTip, Alert, Badge, Modal, PageHelp, Spinner } from './ui';
 import './AiWorkers.css';
+import { DataAudit } from './DataAudit';
 
 const path = '/ai-workers';
 const workerPath = (worker: Worker) => path + '/' + encodeURIComponent(worker.key);
@@ -983,6 +984,7 @@ export function AiWorkers() {
         <h2 id="workers-title">AI workers</h2>
       </div>
       <PageHelp id="settings:ai-workers" role="admin" compact />
+      <DataAudit />
       {loadError && <Alert>{loadError}</Alert>}
       {!view && !loadError && <Spinner text="Loading AI workers…" />}
       {!dialog && busy && busy !== progress.add && <Spinner text={busy} />}

@@ -1,4 +1,4 @@
-import { checkedCandidates, companyCheckedSql } from './company-check';
+import { checkedCandidates, companyCheckedSql, repairSql } from './company-check';
 import { quickVerdictSql } from './quick-decision';
 import { potentialPartnerSql } from './potential-partners';
 import type { Express } from 'express';
@@ -27,6 +27,7 @@ import {
   calendarDayInTimeZone,
   emailPresence,
   yesNo,
+  checkFilters,
   inactiveDays,
   overdueFilters,
   emailStatuses,
@@ -101,7 +102,7 @@ export const leadFacetShape = {
   creator: many(z.string().regex(/^(none|me|campaign|[1-9]\d{0,9})$/, 'Unknown creator.')),
   lead_status: many(stageFilterSchema),
   contact_email: many(z.enum(emailPresence)),
-  company_checked: many(z.enum(yesNo)),
+  company_checked: many(z.enum(checkFilters)),
   confirmed_address: many(z.enum(yesNo)),
   company_dna: many(z.enum(yesNo)),
   channel: many(requiredText(120)),
@@ -451,11 +452,24 @@ export function facetWhere(
       where += ` AND ${values.includes('yes') ? '' : 'NOT '}EXISTS (
         SELECT 1 FROM ${table} f WHERE f.project_id=l.project_id AND f.lead_id=l.id LIMIT 1)`;
   }
-  if (input.company_checked.length === 1) {
-    if (input.company_checked[0] === 'yes') {
-      params.push(project.id);
-      where += ` AND ${checkedCandidates('?')} AND ${companyCheckedSql}`;
-    } else where += ` AND NOT ${companyCheckedSql}`;
+  if (input.company_checked.length) {
+    const choices = input.company_checked;
+    if (choices.includes('yes') && choices.includes('no')) where += ' AND 1';
+    else {
+      const parts: string[] = [];
+      if (choices.includes('yes')) {
+        params.push(project.id);
+        parts.push(`(${checkedCandidates('?')} AND ${companyCheckedSql})`);
+      }
+      if (choices.includes('no')) parts.push(`NOT ${companyCheckedSql}`);
+      if (choices.includes('repair')) {
+        params.push(project.id, project.id, project.id);
+        parts.push(`(l.id IN (SELECT lead_id FROM company_checks WHERE project_id=? AND (result<>'checked' OR voided_at IS NOT NULL)
+          UNION SELECT lead_id FROM audit_queue WHERE project_id=? AND state IN ('held','failed') AND last_error<>''
+          UNION SELECT lead_id FROM website_moves WHERE project_id=? AND kept=0) AND ${repairSql})`);
+      }
+      where += ' AND (' + parts.join(' OR ') + ')';
+    }
   }
   // Still waiting for its check is not yet a No.
   if (input.confirmed_address.length === 1 && input.confirmed_address[0] === 'no')
