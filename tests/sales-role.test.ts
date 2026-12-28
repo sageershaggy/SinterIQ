@@ -899,6 +899,7 @@ test('11. Sales gets normal answers on every allowlisted project route for assig
       ['/sales/reasons-summary', 200],
       [`/leads/${lead1.id}/deal-fields`, 200],
       ['/my-tasks', 200],
+      ['/daily-list', 200],
       [`/leads/${lead1.id}/tasks`, 200],
       ['/assignees', 200],
       ['/today', 200],
@@ -1291,6 +1292,7 @@ test('12. self-updating router walk: every project route outside the allowlist a
       'POST /my-tasks/:taskId/complete',
       'POST /my-tasks/:taskId/reopen',
       'DELETE /my-tasks/:taskId',
+      'GET /daily-list',
     ]);
 
     type StackLayer = {
