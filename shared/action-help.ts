@@ -1,3 +1,6 @@
+export const flowCheckHelp =
+  'Claude checks the finished script again against the buyer’s words, website quotes and screen, and keeps the kit in draft if it finds a problem or cannot finish.';
+
 /**
  * Plain-English explanations for user action buttons and menu items across IMT.
  * Keyed by stable action IDs used with <InfoTip id="..." />, <ActionWithTip id="..." />,
@@ -329,7 +332,7 @@ export const actionHelp = {
   'company.whatsapp_open': 'Prepare a message or open WhatsApp. You send the message yourself in WhatsApp.',
   'company.video_prepare': 'Prepare or save a personalised video reply link for this company.',
   'flow.service': 'Choose a brand service to set the middle scene. Good and possible fits appear first, as in intro videos. Selecting a service leaves the current kit unchanged.',
-  'flow.make': 'Use Writing and replies to create four shots for the selected service. Replacing a kit removes its uploads, video and share link. Nothing is sent.',
+  'flow.make': `Use Writing and replies to create four shots for the selected service. ${flowCheckHelp} Replacing a kit removes its uploads, video and share link. Nothing is sent.`,
   'flow.copy': 'Copy the exact prompt or voice line for this shot.',
   'flow.upload': 'Choose a take up to 50 MB. Replacing a take turns off the previous link.',
   'flow.assemble': 'Trim and level the four uploads, add captions, music and the end card. Any previous link stops working.',

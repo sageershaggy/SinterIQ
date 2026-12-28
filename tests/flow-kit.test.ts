@@ -8,13 +8,17 @@ import { Readable, Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import request from 'supertest';
 import { createApp } from '../server/app';
+import { generateData } from '../server/ai';
+import { projectConfig } from '../server/ai-task-config';
+import { checkFlowScript, checkInput, checkPrompt } from '../server/flow-check';
 import { companyMovies, fileDirectory } from '../server/intro-video-render';
 import { canDo } from '../server/worker-pool';
 import { captionTiming } from '../shared/flow-timing';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FlowServicePicker } from '../src/FlowKit';
-import { flowServices, storyType, type StoryType } from '../shared/flow-kit';
+import { FlowDraftNotice, FlowServicePicker } from '../src/FlowKit';
+import type { ServiceRow } from '../shared/ai-service-log';
+import { flowServices, storyType, type FlowScript, type StoryType } from '../shared/flow-kit';
 import { openDatabase } from '../server/database';
 import { seedFlowCompany, seedFlowAnswers } from './flow-fixture';
 import { activeAutoAnswer, exampleAnswers } from './flow-examples';
@@ -428,6 +432,204 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     const input = flowContext(db, late, { name: flowServices[type], description: '' }, type);
     assert.match(input.facts[0], type === 7 ? /timesheets/ : /milestones/);
     assert.ok(input.facts.length <= 8);
+  }
+});
+
+test('the independent review can stop each approval regression even if the rules miss it', async (t) => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-check-'));
+  const { db, secrets } = createApp({ dataDir, runJobs: false });
+  const env = ['AGY_BRIDGE_URL', 'AGY_BRIDGE_TOKEN', 'IMT_AGY_PROJECTS'];
+  const previous = env.map((k) => process.env[k]);
+  t.after(() => {
+    env.forEach((k, i) => {
+      if (previous[i] === undefined) delete process.env[k];
+      else process.env[k] = previous[i];
+    });
+    db.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  });
+  process.env.AGY_BRIDGE_URL = 'http://imt-agy:8790';
+  process.env.AGY_BRIDGE_TOKEN = 'fixture-token-only';
+  // Mutate finished scripts at the boundary. The original rule tests above
+  // independently reject many of these cases before a second call is allowed.
+  type Regression = [StoryType, string, string, (s: FlowScript) => void];
+  const regression = (...args: Regression) => args;
+  const cases: Regression[] = [
+    regression(1, 'Assistant', 'Reception promises confirmation.', (s) => {
+      s.demo.chat[3].text = 'Our reception team will confirm availability.';
+    }),
+    regression(1, 'Assistant', 'The assistant asks again for an existing request.', (s) => {
+      s.demo.chat[1].text = 'Do you want dental appointments?';
+    }),
+    regression(1, 'Opening', 'The example starts before closing.', (s) => {
+      s.demo.chat[0].time = '20:20';
+    }),
+    regression(1, 'Story', 'There is no quoted task to support the story.', (s) => {
+      s.review!.evidence = [];
+    }),
+    regression(2, 'Summary', 'Both rows lack shipment values.', (s) => {
+      s.demo.rows[0].value = 'Shipment details';
+      s.demo.rows[1].value = 'Routing preferences';
+    }),
+    regression(2, 'Opening', 'The morning handoff is shown twice.', (s) => {
+      s.shots.s1.prompt = 'Next morning';
+    }),
+    regression(3, 'Opening', 'The first scene contradicts the evening enquiry.', (s) => {
+      s.shots.s1.prompt = 'At 10:40 AM';
+    }),
+    regression(4, 'Tour', 'Faculty attendance is still pending.', (s) => {
+      s.shots.s4.captions[0] = 'Faculty will join the tour.';
+    }),
+    regression(5, 'Summary', 'The buyer only asked a question.', (s) => {
+      Object.assign(s.demo.screen!, { enquiry: 'What plans should I send?' });
+      s.demo.rows[0].value = 'Telecom project details';
+    }),
+    regression(5, 'Summary', 'The search was never submitted.', (s) => {
+      s.demo.rows[0].value = 'Network roll-out Dubai';
+    }),
+    regression(6, 'Post', 'The post has no usable headline or reference.', (s) => {
+      Object.assign(s.demo.screen!, { headline: 'Just Listed New to market.', reference: '' });
+    }),
+    regression(7, 'Staff review', 'A reminder does not supply timesheet notes.', (s) => {
+      Object.assign(s.demo.screen!, { tasks: ['Reminder set'] });
+      s.shots.s4.captions[1] = 'I’ll review the timesheet notes.';
+    }),
+    regression(8, 'Staff review', 'The milestone check has no owner.', (s) => {
+      s.shots.s4.captions[1] = 'I’ll review the plan.';
+    }),
+    regression(1, 'Preferred time', 'The buyer ruled out mornings.', (s) => {
+      s.demo.chat[2].text = 'Not in the morning, please.';
+    }),
+    regression(
+      1,
+      'Assistant',
+      'The buyer supplied neither a membership number nor a date.',
+      (s) => {
+        s.demo.chat[1].text = 'What is your membership number and date?';
+      },
+    ),
+    regression(1, 'Intake', 'The question promises a response time.', (s) => {
+      s.demo.chat[1].text += ' Expect a call in ten minutes.';
+    }),
+    regression(1, 'Instruction', 'A quoted promise is still a promise.', (s) => {
+      s.demo.chat[3].text = s.review!.evidence[0].quote = 'Expect a call in ten minutes.';
+    }),
+    ...[
+      'Visit our website.',
+      'Book an appointment for a property viewing.',
+      'Book your dental appointment by phone only. WhatsApp is for billing enquiries.',
+      'You can’t book an appointment on WhatsApp.',
+    ].map((quote): Regression => [
+      1,
+      'Channel',
+      'The quote does not support this dental intake.',
+      (s) => {
+        s.review!.evidence = [{ ...s.review!.evidence[0], quote }];
+      },
+    ]),
+    regression(3, 'Website', 'The listed services and headline are missing.', (s) => {
+      Object.assign(s.demo.screen!, { headline: '', services: [] });
+    }),
+    regression(3, 'Website', 'The headline has no matching quote.', (s) => {
+      s.review!.evidence = s.review!.evidence.filter((e) => e.key !== 'tone');
+    }),
+    regression(5, 'Search', 'No search offer is shown.', (s) => {
+      Object.assign(s.demo.screen!, { offer: '' });
+    }),
+    regression(6, 'Post', 'The message refers to a different listing.', (s) => {
+      Object.assign(s.demo.screen!, { reference: 'Listing L25' });
+    }),
+    regression(8, 'Staff review', 'The wrong role answers the owner.', (s) => {
+      s.demo.staffRole = 'Team lead';
+    }),
+    regression(8, 'Next', 'The comparison changed.', (s) => {
+      s.next = 'Check the milestone dates against the invoice';
+    }),
+    ...['Any day apart from tomorrow.', 'Tomorrow if my shift changes.', 'Tomorrow or today?'].map(
+      (sample): Regression => [
+        1,
+        'Preferred date',
+        'Tomorrow was never chosen.',
+        (s) => {
+          s.demo.chat[1].text = 'Which date would you prefer?';
+          s.demo.chat[2].text = sample;
+          Object.assign(s.demo.rows[1], { label: 'Preferred date', value: 'Tomorrow' });
+          s.shots.s4.captions[0] = 'Two adults prefer tomorrow.';
+        },
+      ],
+    ),
+    regression(3, 'Enquiry', 'The parent declined the workshop.', (s) => {
+      Object.assign(s.demo.screen!, {
+        enquiry: 'Please skip the parent workshop. I want speech therapy.',
+      });
+    }),
+    regression(6, 'Message', 'The buyer asked about skipping the viewing.', (s) => {
+      Object.assign(s.demo.screen!, { message: 'Can I skip the viewing for listing L24?' });
+    }),
+    regression(1, 'Opening', 'The question implies the business ignores calls.', (s) => {
+      s.shots.s1.captions[1] = 'Why does nobody pick up?';
+    }),
+    regression(1, 'Narration', 'Availability is pending.', (s) => {
+      s.shots.s3.captions = ['This demo assistant books both adults', 'into a morning slot.'];
+    }),
+    regression(1, 'Narration', 'The line does not demonstrate the selected service.', (s) => {
+      s.shots.s3.captions = ['This demo assistant collects the details', 'for your team.'];
+    }),
+    regression(7, 'Narration', 'The hours are not shown.', (s) => {
+      s.shots.s3.captions = ['This demo shows which hours need checking', 'against the contracts.'];
+    }),
+    regression(8, 'Board', 'The summary swaps the completed and pending lanes.', (s) => {
+      s.demo.rows[0].label = 'Done';
+      s.demo.rows[2].label = 'To do';
+    }),
+  ];
+  for (const fixture of companies) {
+    const lead = seedFlowCompany(db, fixture);
+    const type = storyType(fixture.service)!;
+    process.env.IMT_AGY_PROJECTS = String(
+      db.prepare('SELECT ai_uid FROM projects WHERE id=?').pluck().get(lead.project_id),
+    );
+    db.prepare("INSERT INTO project_ai_settings(project_id,source) VALUES(?,'agy')").run(
+      lead.project_id,
+    );
+    const input = flowContext(db, lead, { name: fixture.service, description: '' }, type);
+    const screen = providerScreen(providerPrivacy(db, lead));
+    const original = buildFlowScript(
+      exampleAnswers.find((a) => a.type === type)!.raw,
+      input,
+      screen,
+    );
+    for (const [, where, why, mutate] of cases.filter(([id]) => id === type)) {
+      const script = structuredClone(original);
+      mutate(script);
+      const expected = checkInput(script, input);
+      assert.notDeepEqual(expected, checkInput(original, input));
+      let calls = 0;
+      const checked = await checkFlowScript(
+        {
+          db,
+          secrets,
+          generate: async (config, system, payload, options) => {
+            calls++;
+            assert.equal(config.provider, 'agy');
+            assert.equal(options.op, 'video_kit_check');
+            assert.equal(system, checkPrompt);
+            assert.deepEqual(payload, expected);
+            return { verdict: 'draft', problems: [{ where, why }] };
+          },
+        },
+        lead,
+        'Reviewer',
+        script,
+        input,
+        screen,
+      );
+      assert.equal(calls, 1, why);
+      assert.equal(checked.review?.draftOnly, true);
+      assert.deepEqual(checked.review.check?.problems, [{ where, why }]);
+      const html = renderToStaticMarkup(createElement(FlowDraftNotice, { review: checked.review }));
+      assert.ok(html.includes(where) && html.includes(why), html);
+    }
   }
 });
 
@@ -849,9 +1051,40 @@ test('caption marks follow the trimmed recording, including a quiet lead-in and 
   assert.throws(() => captionTiming(t, new Int16Array(48000), 30), FlowValidationError);
 });
 
-test('one explicit script call, project and video gates, four private takes, worker input, sharing and replacement', async (t) => {
+test('Make kit checks a supported script once, enforces draft gates and keeps four takes private', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-kit-'));
   const calls: unknown[] = [];
+  const checks: ReturnType<typeof checkInput>[] = [];
+  const pass = { verdict: 'pass', problems: [] };
+  const model = 'claude-opus-5-5-high';
+  const usage = { input: 2187, output: 51, thinking: 19, cache_read: 0 };
+  let checkAnswer: unknown = pass;
+  let duringCheck: (() => void) | undefined;
+  const bridge = http.createServer(async (req, res) => {
+    if (req.url?.startsWith('/logs?')) return res.end('{"entries":[]}');
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const body = JSON.parse(text);
+    assert.equal(body.op, 'video_kit_check');
+    if (req.url === '/imt/lease') return res.end(JSON.stringify({ lease: 'ab'.repeat(32) }));
+    assert.equal(req.url, '/imt/run');
+    assert.equal(body.system, checkPrompt);
+    assert.ok(schemaGuard(body.schema));
+    assert.equal(body.schema.additionalProperties, false);
+    assert.equal(body.schema.properties.problems.items.additionalProperties, false);
+    checks.push(JSON.parse(body.input.parts[0].text));
+    duringCheck?.();
+    if (checkAnswer === 'timeout') return res.writeHead(504).end('{"error":"timeout"}');
+    if (checkAnswer === 'failed') return res.writeHead(503).end('{"error":"private-sentinel"}');
+    res.end(JSON.stringify({ data: checkAnswer, model, usage }));
+  });
+  await new Promise<void>((done) => bridge.listen(0, '127.0.0.1', done));
+  t.after(() => {
+    bridge.close();
+    bridge.closeAllConnections();
+  });
+  const address = bridge.address();
+  assert.ok(address && typeof address !== 'string');
   let answer: unknown = story;
   let duringWrite: (() => void) | undefined;
   const { app, db, secrets } = createApp({
@@ -860,6 +1093,7 @@ test('one explicit script call, project and video gates, four private takes, wor
     runJobs: false,
     generate: async (_config, system, input, options) => {
       assert.equal(_config.provider, 'agy');
+      if (options.op === 'video_kit_check') return generateData(_config, system, input, options);
       assert.equal(options.op, 'video_kit');
       assert.ok(schemaGuard(options.answerSchema));
       calls.push({ system, input, options });
@@ -998,6 +1232,7 @@ test('one explicit script call, project and video gates, four private takes, wor
   assert.equal(calls.length, 0);
   // Even with a workspace key, never dispatch a kit to a paid provider.
   assert.equal((await admin('get', root)).body.canMake, false);
+  assert.throws(() => projectConfig(db, secrets, 'writing', p, 'video_kit_check'), /agy bridge/);
   await bda('post', root, { service }).expect(409);
   db.prepare("INSERT OR REPLACE INTO project_ai_settings(project_id,source) VALUES(?,'agy')").run(
     p,
@@ -1007,11 +1242,15 @@ test('one explicit script call, project and video gates, four private takes, wor
   );
   await bda('post', root, { service }).expect(409);
   assert.equal(calls.length, 0);
-  process.env.AGY_BRIDGE_URL = 'http://imt-agy:8790';
+  process.env.AGY_BRIDGE_URL = 'http://127.0.0.1:' + address.port;
   process.env.AGY_BRIDGE_TOKEN = 'fixture-token-only';
-  assert.equal(canDo('agy', 'video_kit'), true);
-  assert.equal(canDo('codex', 'video_kit'), false);
-  assert.equal(canDo('claude-1', 'video_kit'), false);
+  for (const op of ['video_kit', 'video_kit_check']) {
+    assert.equal(canDo('agy', op), true);
+    assert.equal(canDo('agy-2', op), true);
+    assert.equal(canDo('codex', op), false);
+    assert.equal(canDo('codex-2', op), false);
+    assert.equal(canDo('claude-1', op), false);
+  }
   assert.equal((await admin('get', root)).body.canMake, true);
   duringWrite = () => {
     db.prepare(
@@ -1021,6 +1260,7 @@ test('one explicit script call, project and video gates, four private takes, wor
   const draft = (await bda('post', root, { service }).expect(201)).body.kit;
   duringWrite = undefined;
   assert.equal(draft.review.draftOnly, true);
+  assert.equal(checks.length, 0);
   assert.match(draft.story, /example/);
   assert.doesNotMatch(draft.shots.s1.prompt, /guided tour/i);
   await sales('post', root + '/assemble', { revision: draft.revision }).expect(409, /Company DNA/);
@@ -1038,6 +1278,40 @@ test('one explicit script call, project and video gates, four private takes, wor
   const first = (await bda('post', root, { service, revision: draft.revision }).expect(201)).body
     .kit;
   assert.equal(first.review.draftOnly, false);
+  assert.equal(checks.length, 1);
+  const checked = checks[0];
+  assert.deepEqual(checked.script.demo, first.demo);
+  assert.deepEqual(checked.script.shots, first.shots);
+  assert.equal(checked.service.name, service);
+  assert.equal(checked.story_type, 1);
+  assert.deepEqual(checked.quotes, [
+    { quote: 'Book a guided tour on WhatsApp.', uses: ['Story', 'Channel'], role: 'fact' },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify([checks, checkPrompt]),
+    /Tammy|Winters|@|Private note|source_id|https?:|example\.com/,
+  );
+  assert.deepEqual(first.review.check, {
+    ...pass,
+    model: 'agy/' + model,
+    input_tokens: usage.input,
+    output_tokens: usage.output,
+  });
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT feature,task,funding,model,input_tokens,output_tokens FROM ai_usage_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 1',
+      )
+      .get(p, id),
+    {
+      feature: 'intro_video_script',
+      task: 'writing',
+      funding: 'agy',
+      model: 'agy/' + model,
+      input_tokens: usage.input,
+      output_tokens: usage.output,
+    },
+  );
   assert.equal(first.review.evidence[0].url, 'https://example.com/tours');
   assert.equal(first.service, service);
   assert.equal(first.story_type, 1);
@@ -1190,6 +1464,74 @@ test('one explicit script call, project and video gates, four private takes, wor
     'The video could not be assembled. Try again; if it fails again, tell the Manager.',
   );
   revision = failed.revision;
+  const problems = [
+    { where: 'Group row', why: 'The buyer excluded this group size.' },
+    { where: 'Team review', why: 'The week is still undecided.' },
+  ];
+  for (const [reply, message] of [
+    [{ verdict: 'draft', problems }, /excluded this group size/],
+    [
+      {
+        verdict: 'draft',
+        problems: [{ where: 'demo.rows[0]', why: 'Island Tours requires a different channel.' }],
+      },
+      /Island Tours requires a different channel/,
+    ],
+    [{ verdict: 'pass', problems }, /invalid answer/],
+    [{ ...pass, extra: 'private-sentinel' }, /invalid answer/],
+    [{ verdict: 'draft', problems: [{ ...problems[0], why: 'Tammy Winters' }] }, /invalid answer/],
+    [{ verdict: 'draft', problems: [{ ...problems[0], extra: 1 }] }, /invalid answer/],
+    [{ verdict: 'draft', problems: [] }, /invalid answer/],
+    [{ verdict: 'unknown' }, /invalid answer/],
+    ['timeout', /timed out/],
+    ['failed', /could not finish/],
+  ] as const) {
+    checkAnswer = reply;
+    const before: number = checks.length;
+    const blocked = (await bda('post', root, { service, revision }).expect(201)).body.kit;
+    revision = blocked.revision;
+    assert.equal(checks.length, before + 1);
+    assert.equal(blocked.review.draftOnly, true);
+    assert.equal(blocked.review.check.verdict, 'draft');
+    assert.deepEqual(blocked.shots, first.shots);
+    const html = renderToStaticMarkup(createElement(FlowDraftNotice, { review: blocked.review }));
+    assert.match(html, message);
+    assert.doesNotMatch(html, /Tammy|private-sentinel/);
+    await bda('post', root + '/assemble', { revision }).expect(409, /draft/);
+    await bda('put', root + '/share', { revision, on: true }).expect(409, /draft only/);
+    revision = (await upload('s3', wav, 'audio/wav').expect(200)).body.kit.revision;
+    const read = (await bda('get', root).expect(200)).body.kit;
+    assert.deepEqual(read.review, blocked.review);
+    assert.equal(read.edits.s3.in, 0);
+  }
+  const log = await admin('get', '/admin/ai-service-logs').expect(200);
+  const entries = (log.body.entries as ServiceRow[]).filter((row) => row.op === 'video_kit_check');
+  assert.equal(entries.length, checks.length);
+  assert.deepEqual(
+    entries.find((row) => row.check?.problems.length === 2)?.check?.problems,
+    problems,
+  );
+  assert.equal(entries.find((row) => row.outcome === 'timeout')?.check?.verdict, 'draft');
+  const passed = entries.find((row) => row.check?.verdict === 'pass');
+  assert.equal(passed?.model, model);
+  assert.equal(passed.check?.input_tokens, usage.input);
+  assert.equal(passed.check?.output_tokens, usage.output);
+  assert.match(log.text, /See the company’s Flow kit/);
+  assert.doesNotMatch(log.text, /private-sentinel|Tammy|guided tour|Island Tours/);
+  for (const shot of ['s1', 's4'])
+    revision = (await upload(shot, mp4, 'video/mp4').expect(200)).body.kit.revision;
+  revision = (await upload('s5', wav, 'audio/wav').expect(200)).body.kit.revision;
+  await bda('post', root + '/assemble', { revision }).expect(409, /draft/);
+  checkAnswer = pass;
+  duringCheck = () => {
+    db.prepare('UPDATE flow_kits SET revision=revision+1 WHERE project_id=? AND lead_id=?').run(
+      p,
+      id,
+    );
+  };
+  await bda('post', root, { service, revision }).expect(409);
+  duringCheck = undefined;
+  revision++;
   for (const field of ['website', 'name']) {
     duringWrite = () => {
       db.prepare(`UPDATE leads SET ${field}=?,revision=revision+1 WHERE project_id=? AND id=?`).run(

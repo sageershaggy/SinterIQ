@@ -47,7 +47,9 @@ export const helperOf = (key: string) => container(key)?.key;
  */
 const claudeWork = new Set<string>(['qualification', 'research', 'dna']);
 export const canDo = (key: string, op: string) =>
-  op === 'video_kit' ? kindOf(key) === 'agy' : kindOf(key) !== 'claude' || claudeWork.has(op);
+  op === 'video_kit' || op === 'video_kit_check'
+    ? kindOf(key) === 'agy'
+    : kindOf(key) !== 'claude' || claudeWork.has(op);
 
 /** Tests shorten these. */
 export const poolTimes = {

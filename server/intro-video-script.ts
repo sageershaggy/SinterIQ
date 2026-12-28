@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Lead, Project } from '../shared/types';
 import type { DB, Secrets } from './database';
 import { websiteKey } from './database';
-import type { Generate } from './ai';
+import type { Generate, GenerateOptions } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { jobToken } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
@@ -254,9 +254,13 @@ export function videoWriter(
   lead: Lead,
   actor: string,
   storyboard = false,
-  kitSchema?: Record<string, unknown>,
+  kit?: {
+    op: 'video_kit' | 'video_kit_check';
+    schema: Record<string, unknown>;
+    onUsage?: GenerateOptions['onUsage'];
+  },
 ) {
-  const op = kitSchema ? 'video_kit' : 'video';
+  const op = kit?.op ?? 'video';
   const config = projectConfig(db, secrets, 'writing', lead.project_id, op, jobToken());
   const call = meteredGenerate(db, generate, {
     op,
@@ -270,7 +274,8 @@ export function videoWriter(
     call(config, system, input, {
       op,
       maxOutputTokens: storyboard ? 12000 : 2000,
-      ...(storyboard ? {} : { answerSchema: kitSchema ?? answerSchema }),
+      ...(storyboard ? {} : { answerSchema: kit?.schema ?? answerSchema }),
+      ...(kit?.onUsage && { onUsage: kit.onUsage }),
     });
 }
 export async function writeScript(

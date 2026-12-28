@@ -562,7 +562,11 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     let bulk = false;
     try {
       const body = await readBody(req, req.url === '/imt/lease' ? 4096 : bodyLimit);
-      if (typeof body.op !== 'string' || !modelFor(body.op) || (codex && body.op === 'video_kit'))
+      if (
+        typeof body.op !== 'string' ||
+        !modelFor(body.op) ||
+        (codex && (body.op === 'video_kit' || body.op === 'video_kit_check'))
+      )
         throw Error('Invalid op');
       op = body.op;
       log.op = op;

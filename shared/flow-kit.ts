@@ -106,10 +106,18 @@ export interface FlowDemo {
     note: string;
   }[];
 }
+export interface FlowCheck {
+  verdict: 'pass' | 'draft';
+  problems: { where: string; why: string }[];
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+}
 export interface FlowScript {
   // Earlier kits predate source review. Never include these in FlowAssembly.
   review?: {
     draftOnly: boolean;
+    check?: FlowCheck;
     basis: string;
     illustrative: string;
     evidence: { key: string; quote: string; source_id: number; url: string; uses: string[] }[];

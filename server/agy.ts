@@ -209,7 +209,8 @@ export async function generateAgy(
       const key = place?.key ?? failedOn.get(error as object);
       const main = !!key && kindOf(key) === 'agy';
       // A lost reply, a cancel and a refusal of the request itself end it here.
-      if (!canRunAgain(error) || token?.signal.aborted) throw error;
+      // The kit review gets one attempt. A failure leaves the script in draft.
+      if (op === 'video_kit_check' || !canRunAgain(error) || token?.signal.aborted) throw error;
       // agy's second try is its own: another agy worker does not use it up.
       if (main && (key === mainWorker || !others) && worthRetrying(error, ctx, started) && !agyTries++) {
         await pause(ctx);

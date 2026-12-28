@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clapperboard } from 'lucide-react';
 import { aiTaskInfo } from '../shared/ai-tasks';
+import { flowCheckHelp } from '../shared/action-help';
 import {
   flowBand,
   internalStory,
@@ -39,6 +40,24 @@ function screenLines(s: FlowScreen) {
     return [s.offer || 'General enquiry', s.headline, s.reference, s.message].filter(Boolean);
   if ('tasks' in s) return s.tasks;
   return s.updates.map((u, i) => [lanes[i], u.source, u.task, u.owner, u.date].join(' · '));
+}
+
+export function FlowDraftNotice({ review }: Pick<FlowKit, 'review'>) {
+  if (!review?.draftOnly) return null;
+  return (
+    <Alert>
+      <strong>Draft only.</strong>{' '}
+      {review.check
+        ? 'You can edit takes, but you need a new kit that passes review to assemble or share.'
+        : 'Check the website evidence and intake answers, then make a new kit before assembly.'}
+      {review.check?.problems.map(({ where, why }, i) => (
+        <span key={i}>
+          <br />
+          <strong>{where}</strong> · {why}
+        </span>
+      ))}
+    </Alert>
+  );
 }
 
 export function FlowServicePicker({
@@ -397,6 +416,7 @@ export function FlowKitPanel({
             how: [
               'Choose a service from the current brand. Good and possible fits appear first. The service sets the demo shown between the two live scenes.',
               'Make the kit and check the illustrative details against Company DNA. Replacing the kit removes all takes and links.',
+              flowCheckHelp,
               'Copy the two prompts into Flow and the two voice lines into AI Studio. Check the words and upload each take.',
               'Assemble, watch the result and check the captions before sharing.',
             ],
@@ -438,7 +458,10 @@ export function FlowKitPanel({
                   !kit ||
                   window.confirm('Replace this kit, all four uploads, the video and any link?')
                 )
-                  void mutate('Writing the kit…', '', { revision: kit?.revision, service });
+                  void mutate('Writing and checking the kit…', '', {
+                    revision: kit?.revision,
+                    service,
+                  });
               }}
             >
               {data.canMake ? 'Make kit' : 'Make kit · agy unavailable'}
@@ -458,12 +481,7 @@ export function FlowKitPanel({
             {kit.service} · {flowBand(kit.story_type, kit.demo.channel)}
           </h4>
           <p>{kit.story}</p>
-          {kit.review?.draftOnly && (
-            <Alert>
-              Draft only. Check the website evidence and intake answers, then make a new kit before
-              assembly.
-            </Alert>
-          )}
+          <FlowDraftNotice review={kit.review} />
           {kit.review && (
             <details>
               <summary>Review website quotes and illustrative details</summary>

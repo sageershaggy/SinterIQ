@@ -79,11 +79,11 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
   });
   const client = request(server);
   const health = () => client.get('/health').auth(prod, { type: 'bearer' });
-  const lease = (token = prod) =>
+  const lease = (token = prod, op = job.op) =>
     client
       .post('/imt/lease')
       .auth(token, { type: 'bearer' })
-      .send({ op: job.op, reserve: { weekly: 0.9, fiveHour: 0.9 } });
+      .send({ op, reserve: { weekly: 0.9, fiveHour: 0.9 } });
   const run = (lease: string, extra = {}) =>
     client
       .post('/imt/run')
@@ -91,6 +91,12 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
       .send({ ...job, lease, ...extra });
   return { jobs, fake, calls, health, lease, run };
 }
+
+test('Codex refuses both Flow kit operations before taking a lease', async (t) => {
+  const b = await setup(t);
+  for (const op of ['video_kit', 'video_kit_check']) await b.lease(prod, op).expect(400);
+  assert.deepEqual(b.calls, []);
+});
 
 test('Codex admits unknown quota, passes ordered stdin and a schema, and uses the last answer', async (t) => {
   const b = await setup(t, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: 'gpt-5.4' });

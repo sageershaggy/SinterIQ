@@ -78,10 +78,10 @@ async function readBridge(
 function merge(db: DB, since: string, remote: Remote[]) {
   const local = db
     .prepare(
-      `SELECT project_id,trace_id,call_id,engine,op,phase,model,started_at,duration_ms,outcome
+      `SELECT project_id,trace_id,call_id,engine,op,phase,model,started_at,duration_ms,outcome,kit_check
     FROM ai_service_attempts WHERE started_at>=?`,
     )
-    .all(since) as ServiceEntry[];
+    .all(since) as (ServiceEntry & { kit_check: string | null })[];
   // Several operations can share one job trace. Match attempts by call, engine and phase.
   const key = (r: ServiceEntry) => [r.project_id, r.trace_id, r.call_id, r.op].join('/');
   const attempt = (r: ServiceEntry) => key(r) + '/' + r.engine;
@@ -104,7 +104,10 @@ function merge(db: DB, since: string, remote: Remote[]) {
     if (r.call_id) byPhase.set(attempt(r) + '/' + r.phase, row);
     return row;
   }
-  for (const r of local) add(r, true);
+  for (const { kit_check, ...entry } of local) {
+    const row = add(entry, true);
+    if (row && entry.op === 'video_kit_check' && kit_check) row.check = JSON.parse(kit_check);
+  }
   for (const r of remote) {
     if (r.phase === 'lease' && r.call_id) queues.set(attempt(r), r.queue_ms);
     // A successful lease/open is preparation, not an additional AI call.

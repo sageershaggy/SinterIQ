@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { serviceModel, serviceOutcome, type Engine } from '../shared/ai-service-log';
+import type { FlowCheck } from '../shared/flow-kit';
 import type { DB } from './database';
 import { currentTraceId } from './request-telemetry';
 
@@ -11,6 +12,28 @@ export function installAttempts(db: DB) {
     outcome TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS ai_service_attempts_time ON ai_service_attempts(started_at);
     CREATE INDEX IF NOT EXISTS ai_service_attempts_project ON ai_service_attempts(project_id);`);
+  if (
+    !db
+      .prepare("SELECT 1 FROM pragma_table_info('ai_service_attempts') WHERE name='kit_check'")
+      .get()
+  )
+    db.exec('ALTER TABLE ai_service_attempts ADD COLUMN kit_check TEXT');
+}
+
+// Make kit has one check per request. Attach its validated result only to that
+// attempt, leaving the transport outcome (including timeouts) intact.
+export function recordKitCheck(db: DB, projectId: number, check: FlowCheck) {
+  const trace = currentTraceId();
+  if (!trace) return;
+  try {
+    const { verdict, problems, input_tokens, output_tokens } = check;
+    db.prepare(
+      `UPDATE ai_service_attempts SET kit_check=?
+       WHERE project_id=? AND trace_id=? AND engine='agy' AND op='video_kit_check'`,
+    ).run(JSON.stringify({ verdict, problems, input_tokens, output_tokens }), projectId, trace);
+  } catch {
+    // As for the attempt itself, diagnostics must never prevent saving a draft.
+  }
 }
 
 export function serviceCall(projectId: number) {

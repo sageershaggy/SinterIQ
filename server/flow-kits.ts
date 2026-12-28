@@ -169,7 +169,9 @@ export function buildAssembly(db: DB, row: Row, lead: Lead): FlowAssembly {
   if (review?.draftOnly)
     throw new HttpError(
       409,
-      'Run Company DNA and make a kit with a supported task before assembly.',
+      review.check
+        ? 'This kit is a draft. Review the problems and make a new kit before assembly.'
+        : 'Run Company DNA and make a kit with a supported task before assembly.',
     );
   const files = uploads(row);
   const takes = shotIds.map((id) => {
@@ -318,18 +320,25 @@ export function installFlowKits(
     writing.add(key);
     try {
       const input = flowContext(db, lead, chosen, type);
-      const script_json = JSON.stringify(await writeFlow(options, lead, req.user.name, input));
-      const fresh = scope(req, true);
-      const currentService = choices(fresh).find((s) => s.name === service);
-      if (
-        fresh.row?.revision !== seen ||
-        fresh.lead.name !== lead.name ||
-        fresh.lead.website !== lead.website ||
-        leadEffectiveBrandId(db, fresh.lead) !== brand ||
-        !currentService ||
-        JSON.stringify(flowContext(db, fresh.lead, currentService, type)) !== JSON.stringify(input)
-      )
-        throw changed();
+      const recheck = () => {
+        const fresh = scope(req, true);
+        const currentService = choices(fresh).find((s) => s.name === service);
+        if (
+          fresh.row?.revision !== seen ||
+          fresh.lead.name !== lead.name ||
+          fresh.lead.website !== lead.website ||
+          leadEffectiveBrandId(db, fresh.lead) !== brand ||
+          !currentService ||
+          JSON.stringify(flowContext(db, fresh.lead, currentService, type)) !==
+            JSON.stringify(input)
+        )
+          throw changed();
+        return fresh;
+      };
+      const script_json = JSON.stringify(
+        await writeFlow(options, lead, req.user.name, input, recheck),
+      );
+      const fresh = recheck();
       const saved = row
         ? update(row, req.user.name, 'replaced', {
             ...reset,
