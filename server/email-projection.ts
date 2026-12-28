@@ -113,14 +113,18 @@ const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?(?!\.))\s*(?:[-–—./•]\
 const tightenGap = (gap: string) => gap.replace(/\s/g, '');
 // Keep one character per gap until the clause check. A phone can span
 // lines, but a word on the next line does not qualify the previous one.
-const foldSpace = (gap: string) => /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : ' ';
+const foldSpace = (gap: string) =>
+  /[\r\n\u0085\u2028\u2029]/u.test(gap) ? '\n' : gap.includes('\t') ? '\t' : ' ';
+// Raw HTML excerpts can arrive independently of the page's evidenceText.
+const markupGap = (gap: string) =>
+  /<\/?(?:tr|li)\b/i.test(gap) ? '\n' : /<\/t[dh]\b/i.test(gap) ? '\t' : ' ';
 function flowLayout(value: string) {
   for (let pass = 0; pass < 3 && value.includes('&'); pass++) {
     const decoded = decodeHTML(value);
     if (decoded === value) break;
     value = decoded;
   }
-  return stripMarkup(value.replace(formatChars, ''), () => ' ', true)
+  return stripMarkup(value.replace(formatChars, ''), markupGap, true)
     .replace(layoutSpace, foldSpace)
     .replace(numericGap, tightenGap);
 }
@@ -231,7 +235,7 @@ function detectionText(raw: string, numeric = false) {
   if (numeric) {
     // Percent escapes and nested entities can introduce more layout.
     transform(formatChars, () => '');
-    transform(stripMarkup, () => ' ');
+    transform(stripMarkup, markupGap);
     transform(layoutSpace, foldSpace);
     transform(numericGap, tightenGap);
     return { text, start, end };
@@ -473,7 +477,7 @@ export function providerScreen(
       cursor = j;
     }
     const result = out + raw.slice(cursor);
-    return privacy?.maskShortPhones ? foldUnicode(result) : result;
+    return privacy?.maskShortPhones ? foldUnicode(result).replaceAll('\t', ' ') : result;
   };
 }
 

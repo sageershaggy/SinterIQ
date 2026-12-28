@@ -13,12 +13,50 @@ const currencies = Intl.supportedValuesOf('currency').join('|');
 const currencyBefore = new RegExp('(?:\\p{Sc}|\\b(?:' + currencies + ')) *$', 'u');
 const currencyAfter = new RegExp('^ *(?:\\p{Sc}|(?:' + currencies + ')\\b|%)', 'u');
 
+// Keep a recognised address in one mask, including its unit number.
+const numberedAddress =
+  /\b(?:Clinic\s\d+,\s(?:\p{Lu}[\p{L}'’-]+\s){1,3}(?:Street|Tower|Mall)|Suite\s\d+|Building\s\d+|P\.?O\.?\sBox\s\d+)\b/gu;
+export const wholeAddress = new RegExp('^' + numberedAddress.source + '$', 'u');
+
+// A count needs its own word in the same cell. A space here is deliberate:
+// a tab separates cells and a newline starts a new row or list item.
+// Prefer positive evidence of a quantity (plural nouns, irregular plurals
+// and units of measure). An arbitrary next word can be a network name.
+const countWord =
+  /^(?:\p{L}{2,}s|people|children|men|women|staff|personnel|feet|sq|ft|ac|ha|km|cm|mm|m|kg|mg|g|lb|ml|l|kw|mw|kwh|mb|gb|tb|million|billion|thousand|percent)$/iu;
+const functionWord =
+  /^(?:this|thus|was|has|its|his|ours|yours|theirs|across|unless|plus|yes|always)$/i;
+const compactHour = /(?:[01]\d|2[0-3])[0-5]\d|2400/.source;
+const hoursLabel = /\bhours?:? $/i;
+const hoursStart = new RegExp(String.raw`^(?:${compactHour}) to (?:${compactHour})\b`, 'i');
+const hoursEnd = new RegExp(
+  String.raw`\b(?:from|hours?:?) (?:${compactHour}) to (?:${compactHour})$`,
+  'i',
+);
+
+function counted(number: string, after: string) {
+  if (!/^[1-9]\d{2,}$/.test(number)) return false;
+  const word = /^ (\p{L}+)/u.exec(after)?.[1];
+  if (!word || functionWord.test(word)) return false;
+  if (/^(?:hrs?|hours?)$/i.test(word)) return number.length <= 4;
+  return countWord.test(word);
+}
+
+function protectedShortNumber(number: string, before: string, after: string) {
+  if (/^(?:19|20)\d\d$/.test(number)) return true;
+  if (/\p{L}$/u.test(before) || /^\p{L}/u.test(after)) return true;
+  if (compactClock.test(number) && (hoursLabel.test(before) || /^ (?:hrs?|hours?)\b/i.test(after)))
+    return true;
+  if (/\bfrom $/i.test(before) && hoursStart.test(number + after.slice(0, 9))) return true;
+  return hoursEnd.test(before + number);
+}
+
 // A directory label can put digits on either side of the brand. Stop at
 // the next word, and leave an explicit opening time outside the label.
 const prefix = /(?:8000?|600|9200|1800)/.source;
 const join = /(?: ?\p{Pd})? ?/u.source;
 const group = /(?:\(\d+\)|\d+)/.source;
-const brandWord = String.raw`(?!(?<= )(?:AM|PM|HRS?|HOURS?|AND|OR|FOR|ONLY|TO|ON|AT|FROM|IN|IS|WITH|${currencies})\b)([A-Z]{2,8})`;
+const brandWord = String.raw`(?!(?<= )(?:AM|PM|HRS?|HOURS?|AND|OR|FOR|ONLY|TO|ON|AT|FROM|IN|IS|WITH|VIA|BY|THEN|IF|WHEN|WHILE|${currencies})\b)([A-Z]{2,8})`;
 const notClock = /(?!\(?\d{1,2}(?::| ?[AaPp][Mm]\b))/.source;
 const brand = new RegExp(
   String.raw`(?<![\p{L}\d])(?:tel:)?(?:\+\d{3}${join})?${prefix}${join}` +
@@ -249,14 +287,11 @@ function* savedSpans(text: string, known: ReadonlySet<string>) {
 
 // A phone may be followed by a distinct opening time. Do not search
 // inside it for a pair of hours (e.g. the 555 in 800 555-9:00 AM).
-const followingClock = new RegExp(
-  String.raw`(?<=\d)[^\p{L}\d]+(?=${explicit})`,
-  'giu',
-);
+const followingClock = new RegExp(String.raw`(?<=\d)[^\p{L}\d]+(?=${explicit})`, 'giu');
 const countBeforeClock = new RegExp(String.raw`^\d{1,2}, ?(?=${clock})`);
 
 // The next clock can only follow a complete number or a distinct count.
-function phoneEnd(text: string, at: number, stop: number, instruction: boolean) {
+function phoneEnd(text: string, at: number, stop: number) {
   // Include any AM/PM just outside the run in the lookahead.
   for (const gap of text.slice(at, stop + 8).matchAll(followingClock)) {
     const end = at + gap.index;
@@ -265,8 +300,8 @@ function phoneEnd(text: string, at: number, stop: number, instruction: boolean) 
     if (
       digitsOnly(number).length >= 5 ||
       countBeforeClock.test(text.slice(at, stop)) ||
-      (instruction &&
-        (/\d{3}/.test(number) || /[*#]/.test(text.slice(Math.max(0, at - 1), end + 1))))
+      /\d{3}/.test(number) ||
+      /[*#]/.test(text.slice(Math.max(0, at - 1), end + 1))
     )
       return /^\(\d+$/.test(number) && text[end] === ')' ? end + 1 : end;
   }
@@ -295,21 +330,21 @@ function separateBrands(text: string, collect: (label: string, start: number) =>
 }
 
 export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
+  for (const match of text.matchAll(numberedAddress)) {
+    const digits = digitsOnly(match[0]);
+    if (digits.length <= 4 && !known.has(digits))
+      yield [match.index, match.index + match[0].length] as const;
+  }
+  // Recognise the complete dial string even if a saved number or directory
+  // label will also match part of it. The screen merges overlaps.
+  for (const match of text.matchAll(/[*#\d]+/g)) {
+    if (dialString.test(match[0])) yield [match.index, match.index + match[0].length] as const;
+  }
   const labels: [number, number][] = [];
   const read = clauseReader(text);
   text = separateBrands(text, (label, start) => labels.push([start, start + label.length]));
   yield* labels;
   yield* savedSpans(text, known);
-  // Include the dial symbols even when a saved phone also matches just
-  // the digits. The provider screen merges overlapping source spans.
-  for (const clause of clauses(text)) {
-    if (!/[*#]/.test(clause.text) || !contactClause(clause.text)) continue;
-    for (const match of clause.text.matchAll(/[*#\d]+/g)) {
-      if (!dialString.test(match[0])) continue;
-      const start = clause.start + match.index;
-      yield [start, start + match[0].length] as const;
-    }
-  }
   for (const match of text.matchAll(run)) {
     let at = match.index;
     const stop = at + match[0].length;
@@ -339,7 +374,7 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         // without a word to break the run, as in “Call 101. £250”.
         const boundaryAt = clause.start + clause.text.length;
         const nextPrice = boundaryAt < stop && /^ *\p{Sc}/u.test(text.slice(boundaryAt + 1));
-        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop, instruction);
+        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop);
         const number = text.slice(at, end);
         const registered = /^\d+$/.test(number) && register.test(before);
         const money =
@@ -350,16 +385,22 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
           yield [at - 4, end + extension.length] as const;
         } else if (instruction && /\d{3}/.test(number)) {
           yield codeSpan(at, number);
-        } else if (
-          !registered &&
-          !money &&
-          (digitsOnly(number).length >= 5 || serviceDigits.test(number))
-        ) {
-          yield [at, end] as const;
-        } else if (!instruction) {
-          // An unmasked run can bridge lines. Check the following row
-          // under its own contact label before leaving the run.
-          end = Math.min(end, boundaryAt + 1);
+        } else if (!registered && !money && !counted(number, text.slice(end))) {
+          if (digitsOnly(number).length >= 5 || serviceDigits.test(number)) {
+            yield [at, end] as const;
+          } else {
+            // With at most four digits only one group can be a short code.
+            // A list index and the following row can share the same run.
+            end = Math.min(end, boundaryAt + 1);
+            const group = /\d{3,4}/.exec(text.slice(at, end));
+            if (group) {
+              const start = at + group.index;
+              const finish = start + group[0].length;
+              const prefix = text.slice(Math.max(0, start - 40), start);
+              if (!protectedShortNumber(group[0], prefix, text.slice(finish)))
+                yield [start, finish] as const;
+            }
+          }
         }
         at = end;
       }

@@ -1113,6 +1113,151 @@ async function assertMaskedRequests(
   return { writer, checker, websites };
 }
 
+test('round 23 screens Vodafone bullets and Airtel codes before the writer and both reviews', async (t) => {
+  const run = noticeReview(t);
+  const intro = 'You can contact Vodafone customer care by webchat or over the phone by dialling:';
+  const first = '191 from your Vodafone mobile while you’re in the UK,';
+  const vodafone = (extra: string) =>
+    evidenceText(`<p>${intro}</p><ul><li>${first}</li>${extra}</ul>`);
+  const rows = [
+    ['Balance Check Code', '*123#'],
+    ['Check Airtel Unlimited Packs', '*121*1#'],
+    ['Offers Check Code', '*121#'],
+    ['Plan Validity Check Code', '*123#'],
+    ['Airtel Customer Care Number', '198'],
+    ['Complain Number', '121'],
+  ];
+  const airtel = evidenceText(
+    '<table>' +
+      rows.map(([task, code]) => `<tr><td>${task}</td><td>${code}</td></tr>`).join('') +
+      '</table>',
+  );
+  const full = vodafone(
+    '<li>0333 304 0191 from a landline or other mobile (standard charges apply),</li>' +
+      '<li>0044 7836 191 191 from your Vodafone mobile when you’re abroad (free from a Vodafone mobile)</li>',
+  );
+  for (const [page, excerpt, saved] of [
+    [full, first, '191'],
+    [vodafone(''), first, '191'],
+    [airtel, airtel, '123 or 121 or 1211 or 198'],
+    [airtel, 'Balance Check Code *123#', '*123#'],
+    [airtel, 'Check Airtel Unlimited Packs *121*1#', '*121*1#'],
+    [airtel, 'Offers Check Code *121#', '*121#'],
+  ]) {
+    assert.ok(page.includes(excerpt));
+    for (const phone of ['', saved]) {
+      for (const quote of ['', excerpt]) {
+        const { calls, payloads, site, script, input } = await run(
+          page,
+          clearSite,
+          4,
+          quote,
+          (_, lead) => {
+            lead.company_phone = phone;
+          },
+          '',
+        );
+        // A possible hidden time stops the kit after the writer. Inspect the
+        // unsent projections too, without letting a hold hide a writer leak.
+        const held = page !== airtel;
+        const checker = held
+          ? checkInput(script, input)
+          : (payloads[1] as ReturnType<typeof checkInput>);
+        const websites = held
+          ? siteBatches(script, input.checkerPages).batches
+          : site.map((s) => s.passages);
+        const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+        for (const value of strings([payloads, checker, websites]))
+          assert.doesNotMatch(value, /191|0333|304|0044|7836|123|121|198|[*#]\d|\d#/);
+        assert.deepEqual(calls, held ? ['writer'] : ['writer', 'script', 'site']);
+        assert.equal(script.review?.draftOnly, held);
+        assert.ok(writer.facts.length && checker.quotes?.length);
+        const mask = (s: string) =>
+          s.replace(/0333 304 0191|0044 7836 191 191|[*#\d]+/g, '[phone]').replaceAll('\n', ' ');
+        for (const request of [writer, checker]) {
+          assert.equal(request.service.description, '');
+          assert.equal(request.restrictions.includes(mask(excerpt)), Boolean(quote));
+        }
+        assert.ok(
+          websites.flat().some((p) => p.text === mask(page)),
+          page,
+        );
+      }
+    }
+  }
+});
+
+test('round 23 retains counts, years, prices and references in all three requests', async (t) => {
+  const copy = '120 rooms, 800 customers, trading since 1998, AED 450, F24.';
+  const { calls, payloads, site } = await noticeReview(t)(copy, clearSite, 4, copy);
+  assert.deepEqual(calls, ['writer', 'script', 'site']);
+  const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+  const checker = payloads[1] as ReturnType<typeof checkInput>;
+  assert.equal(writer.service.description, copy);
+  assert.equal(checker.service.description, copy);
+  assert.ok(writer.facts.includes(copy));
+  assert.ok(checker.quotes?.some((q) => q.quote === copy));
+  assert.ok(site.some((batch) => batch.passages.some((p) => p.text === copy)));
+});
+
+test('round 23 defaults to masking standalone numbers and keeps counts and explicit shapes', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const word of 'from to or and on at for via by in with then if when while'.split(' ')) {
+    assert.equal(
+      maskDetails('191 ' + word + ' your mobile', screen),
+      '[phone] ' + word + ' your mobile',
+    );
+  }
+  for (const value of [
+    '191',
+    '1899',
+    '2100',
+    '12345',
+    '*123#',
+    '*121*1#',
+    '#100#',
+    '*101#',
+    '*1998#',
+    '#7',
+    '9#',
+    '＊１２１＃',
+  ])
+    assert.equal(maskDetails(value, screen), '[phone]', value);
+  for (const kept of [
+    '120 rooms',
+    '800 customers',
+    '300 sq ft',
+    '500 employees',
+    '10000 people',
+    'since 1998',
+    'AED 450',
+    '100%',
+    'F24',
+    'X5',
+    'F123',
+    'X1234',
+    'Licence 456',
+    '09:30',
+    'Hours 0800',
+    '1700 hrs',
+  ])
+    assert.equal(maskDetails(kept, screen), kept);
+  assert.equal(maskDetails('Code 191. More information', screen), 'Code [phone]. More information');
+  assert.equal(maskDetails('191\nrooms', screen), '[phone] rooms');
+  for (const html of [
+    '<table><tr><td>191</td><td>Customers</td></tr></table>',
+    '<ul><li>191</li><li>Customers</li></ul>',
+  ]) {
+    assert.equal(maskDetails(evidenceText(html), screen), '[phone] Customers');
+    assert.equal(maskDetails(html, screen).trim(), '[phone] Customers');
+  }
+  assert.equal(maskDetails('191 Vodafone UK', screen), '[phone] Vodafone UK');
+  assert.equal(maskDetails('Recall 1600. Spring 123', screen), 'Recall [phone]. Spring [phone]');
+  const saved = providerScreen({ maskShortPhones: true, names: [], phones: ['120'], notes: '' });
+  assert.equal(maskDetails('120 rooms', saved), '[phone] rooms');
+  assert.equal(maskDetails('Call 120 rooms', screen), 'Call [phone] rooms');
+});
+
 test('round 22 screens published e& and Airtel instructions before all three requests', async (t) => {
   const run = noticeReview(t);
   for (const [html, digits, expected] of [
@@ -1407,8 +1552,8 @@ test('round 20 covers labelled short codes and complete international phones', a
     'F24 L24',
     'BMW X5',
     'Series 3',
-    'Recall 1600',
-    'Spring 123',
+    'Recall 1600 products',
+    'Spring 123 events',
     '800 customers',
     '800 AED',
   ])
@@ -1972,8 +2117,10 @@ test('Flow uses the whole decoded run regardless of surrounding words', () => {
     assert.equal(maskDetails('123' + gap + '456', screen), '[phone]');
   for (const gap of ['! ', '? ', '; ', 'a', 'م', 'x-y', 'a\u0301', '🪴x🪴', '。', '｡'])
     assert.equal(maskDetails('123' + gap + '456', screen), '[phone]', gap);
-  for (const gap of ['ab', 'عص', '𐐀𐐁', '. A', '! A', '。 م', '? A'])
+  for (const gap of ['ab', 'عص', '𐐀𐐁'])
     assert.equal(maskDetails('123' + gap + '456', screen), '123' + gap + '456');
+  for (const gap of ['. A', '! A', '。 م', '? A'])
+    assert.equal(maskDetails('123' + gap + '456', screen), '[phone]' + gap + '456');
   assert.equal(maskDetails('12345. (800) - 5555.', screen), '[phone].');
   assert.equal(maskDetails('12345. 67890.', screen), '[phone].');
   assert.equal(maskDetails('050 123 4567. 8.30–17.', screen), '[phone].');

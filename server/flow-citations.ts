@@ -1,6 +1,12 @@
 import tlds from 'tlds' with { type: 'json' };
 import { internalStory, type FlowScript } from '../shared/flow-kit';
-import { couldHideTime, maskedTimeClause, trailingHour, wholeNumber } from './flow-numbers';
+import {
+  couldHideTime,
+  maskedTimeClause,
+  trailingHour,
+  wholeAddress,
+  wholeNumber,
+} from './flow-numbers';
 import { limiting, subjects } from './flow-restrictions';
 
 const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
@@ -26,7 +32,7 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
     return '[redacted]';
   }
   const screened = screen(text, (original, _offset, normalized, phone) => {
-    if (!phone) return redact(original, normalized);
+    if (!phone) return redact(original, normalized, wholeAddress.test(normalized));
     if (trailingHour(normalized)) onHiddenLimit?.('time');
     if (limiting(original)) onHiddenLimit?.('restriction');
     return '[phone]';

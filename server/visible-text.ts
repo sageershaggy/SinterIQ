@@ -151,7 +151,8 @@ function collect(html: string, keepHidden: boolean, proof = false) {
   const links = proof ? telephoneLinks() : undefined;
   let skipped = 0;
   // Keep each visible list item and table row together for contact screening.
-  // Cells are separated by spaces, so a label still governs its value.
+  // Preserve a cell break after digits so the next cell can't supply a
+  // count noun. Unlike a newline this keeps contact labels on the same row.
   const gap = (name: string) =>
     proof && !skipped && (name === 'li' || name === 'tr') ? '\n' : ' ';
   const stack: boolean[] = [];
@@ -167,11 +168,12 @@ function collect(html: string, keepHidden: boolean, proof = false) {
       },
       onclosetag(name) {
         if (links) text = links.close(name, text);
-        if (!joins.has(name)) text += gap(name);
+        if (proof && !skipped && (name === 'td' || name === 'th')) text += '\t';
+        else if (!joins.has(name)) text += gap(name);
         if (stack.pop()) skipped--;
       },
       ontext(data) {
-        if (!skipped) text += proof ? data.replace(/\n/g, ' ') : data;
+        if (!skipped) text += proof ? data.replace(/[\n\t]/g, ' ') : data;
       },
     },
     { decodeEntities: true },
@@ -181,7 +183,11 @@ function collect(html: string, keepHidden: boolean, proof = false) {
     parser.write(html.slice(at, at + 32_768));
   parser.end();
   return text.replace(/[\u00ad\u200b\u2060\ufeff]/g, '')
-    .replace(/\s+/g, space => proof && space.includes('\n') ? '\n' : ' ').trim();
+    .replace(/\s+/g, (space, index, source) => {
+      if (proof && space.includes('\n')) return '\n';
+      if (proof && space.includes('\t') && /\p{N}/u.test(source[index - 1])) return '\t';
+      return ' ';
+    }).trim();
 }
 
 /** Evidence must be visible without a script. Never use the reading fallback below. */
