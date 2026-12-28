@@ -192,6 +192,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Respect exclusions. Keep unanswered questions pending./);
     assert.match(prompt.system, /Read each complete reply\. Keep its exclusions and conditions\./);
     assert.match(prompt.system, /Name the detail that changes the next decision\./);
+    assert.match(prompt.system, /Explain how one supplied detail narrows the choice\./);
     assert.doesNotMatch(
       prompt.system,
       /repeat the first two values|plus next verbatim|\[row value\]/i,
@@ -223,6 +224,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     if (type === 1) {
       assert.match(prompt.system, /Quote the specific service in basis\./);
       assert.match(prompt.system, /What time works best for you\?/);
+      assert.match(prompt.system, /Having a file does not mean it was sent\./);
       assert.equal(variation({ ask: 'What time works best for you?' }).review?.draftOnly, false);
       assert.ok(result.review?.evidence.some((e) => e.uses.includes('Channel')));
       blocked({ customer: [raw.customer[0], 'Why does nobody pick up?'] });
@@ -370,6 +372,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       });
     }
     if (type === 3) {
+      blocked({ narration: [raw.narration[0], 'to check first. The parent prefers evenings.'] });
       const enquiry = 'I’d like to attend a parent workshop.';
       assert.equal(
         variation({
@@ -427,6 +430,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.doesNotMatch(JSON.stringify(result.demo.rows), /Dubai/);
     }
     if (type === 6) {
+      blocked({ narration: [raw.narration[0].replace('L24', 'L25'), raw.narration[1]] });
       const statement = 'I’d like a viewing for listing L24.';
       for (const question of [
         'Which agent handles it?',
@@ -787,6 +791,151 @@ const clearSite = ({ passages }: SitePayload) => ({
   ok: true,
   quote: passages[0].text.slice(0, 40),
   why: 'No limit on this request.',
+});
+
+function noticeReview(t: TestContext) {
+  const { db, secrets, allow } = reviewHarness(t);
+  return async (
+    notice: string,
+    judge: (batch: SitePayload) => ReturnType<typeof clearSite> = clearSite,
+    type: StoryType = 4,
+    phoneQuote = '',
+  ) => {
+    const fixture = withInvitation(companies.find((c) => c.service === flowServices[type])!);
+    const lead = seedFlowCompany(db, {
+      ...fixture,
+      dna: fixture.dna.map((a) =>
+        phoneQuote && a.key === 'how_sell'
+          ? { ...a, answer: phoneQuote, quotes: [{ quote: phoneQuote }, ...a.quotes] }
+          : a,
+      ),
+    });
+    allow(lead.project_id);
+    db.prepare(
+      "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'website',?,?,'notice',?)",
+    ).run(lead.project_id, lead.id, lead.website + '/notices', notice, new Date().toISOString());
+    const input = flowContext(db, lead, { name: fixture.service, description: phoneQuote }, type);
+    const raw = exampleAnswers.find((a) => a.type === type)!.raw;
+    const payloads: unknown[] = [];
+    const site: SitePayload[] = [];
+    const script = await writeFlow(
+      {
+        db,
+        secrets,
+        generate: async (_config, system, payload, options) => {
+          payloads.push(payload);
+          // Force the time fallback for both staff and customer stories.
+          if (options.op === 'video_kit') return { ...raw, time: '14:25' };
+          if (system === checkPrompt) return { verdict: 'pass', problems: [] };
+          assert.equal(system, sitePrompt);
+          const batch = payload as SitePayload;
+          site.push(batch);
+          return judge(batch);
+        },
+      },
+      lead,
+      'Reviewer',
+      input,
+      () => {},
+    );
+    return { review: script.review!, payloads, site, raw };
+  };
+}
+
+test('joined headings preserve New versus No and a masked condition cannot clear review', async (t) => {
+  const run = noticeReview(t);
+  const quote = 'No campus tours this term.';
+  const judge = (batch: SitePayload) =>
+    batch.passages.some((p) => p.text.includes(quote))
+      ? { ok: false, quote, why: 'Campus tours are unavailable.' }
+      : clearSite(batch);
+  const positive = await run('Admissions.New campus tours this term.', judge);
+  const negative = await run('Admissions.No campus tours this term.', judge);
+  assert.match(JSON.stringify(positive.site), /New campus tours this term\./);
+  assert.equal(positive.review.draftOnly, false);
+  assert.notDeepEqual(positive.site, negative.site);
+  assert.equal(negative.review.draftOnly, true);
+  assert.equal(negative.review.check?.problems[0].quote, quote);
+  assert.ok(negative.site.some((b) => b.invitation.task === 'Book a Tour'));
+
+  const ambiguous = await run('See https://school.example/tours.No visits today.');
+  assert.equal(ambiguous.review.draftOnly, true);
+  assert.match(ambiguous.review.illustrative, /restrictions/);
+  assert.doesNotMatch(JSON.stringify(ambiguous.payloads), /school\.example/);
+});
+
+test('short telephone numbers disappear from all model calls while routing survives batching', async (t) => {
+  const run = noticeReview(t);
+  const routing = 'For visits, call 800 555.';
+  const { review, payloads, site } = await run(
+    [
+      routing,
+      'Phone: 634-892. Tel:738 462. WhatsApp us on 789\n564. Or +971 345.',
+      'Call ٩٨٧٦. Phone 8&#48;1 234. Visit school.edu.sa/tours or campus.test.',
+      'Founded in 1999. Office hours are 8 am to 5 pm. WhatsApp 24/7.',
+    ].join(' '),
+    clearSite,
+    4,
+    routing,
+  );
+  assert.equal(review.draftOnly, false);
+  assert.equal(payloads.length, site.length + 2);
+  assert.doesNotMatch(
+    JSON.stringify(payloads),
+    /800|555|634|892|738|462|789|564|971|345|٩٨٧٦|&#48;|234|school\.edu|campus\.test/,
+  );
+  const pages = site.flatMap((b) => b.passages.map((p) => p.text)).join(' ');
+  assert.match(pages, /For visits, call \[phone\]\./);
+  assert.match(pages, /Phone: \[phone\]\. Tel:\[phone\]\. WhatsApp us on \[phone\]\./);
+  assert.match(pages, /Founded in 1999\. Office hours are 8 am to 5 pm\. WhatsApp 24\/7\./);
+});
+
+test('every site batch carries the resolved invitation for each of the eight services', async (t) => {
+  const run = noticeReview(t);
+  const channels = [
+    'WhatsApp',
+    'Internal workflow',
+    'Website form',
+    'App',
+    'Search to website form',
+    'Post to direct message',
+    'Internal administration',
+    'Project board',
+  ];
+  for (const { type } of exampleAnswers) {
+    const { raw, site, review } = await run('Campus information. '.repeat(520), clearSite, type);
+    assert.equal(review.draftOnly, false);
+    assert.ok(site.length >= 2);
+    for (const { invitation } of site) {
+      assert.equal(invitation.task, raw.basis);
+      assert.equal(invitation.channel, channels[type - 1]);
+      assert.equal(
+        invitation.audience,
+        internalStory(type) ? 'Owner and staff' : 'Prospective customer',
+      );
+      assert.equal(invitation.day, '');
+      assert.equal(invitation.time, internalStory(type) ? '08:20' : '22:20');
+      assert.equal(invitation.staffReview, type === 1 ? 'Next morning 11:00 AM' : 'Next morning');
+    }
+  }
+});
+
+test('a 22:20 submission conflicts with a request window, separately from office hours', async (t) => {
+  const run = noticeReview(t);
+  const quote = 'Tour requests are accepted only between 8 am and 5 pm.';
+  const hours = 'The admissions office is open between 8 am and 5 pm.';
+  const judge = (batch: SitePayload) =>
+    batch.invitation.time === '22:20' && batch.passages.some((p) => p.text.includes(quote))
+      ? { ok: false, quote, why: 'The submission falls outside the permitted hours.' }
+      : clearSite(batch);
+  const office = await run(hours, judge);
+  assert.ok(office.site.some((b) => b.passages.some((p) => p.text.includes(hours))));
+  assert.equal(office.review.draftOnly, false);
+  const limited = await run(quote, judge);
+  assert.equal(limited.review.draftOnly, true);
+  assert.equal(limited.review.check?.problems[0].quote, quote);
+  assert.match(sitePrompt, /Compare submission limits with the buyer’s local time/);
+  assert.match(sitePrompt, /missing time or masked phrase/);
 });
 
 test('the website check blocks round six and seven cancellations even outside the DNA quotes', async (t) => {
@@ -1403,6 +1552,11 @@ test('Active Auto reference passes both reviews with the complete cached insuran
     'Ask your insurer to confirm Active Auto for your claim before moving the car.',
   );
   assert.equal(received.length, 2);
+  for (const { invitation } of received) {
+    assert.equal(invitation.day, 'Sunday');
+    assert.equal(invitation.time, '10:40');
+    assert.equal(invitation.staffReview, 'Monday 8:00 AM');
+  }
   const reviewed = received.flatMap((batch) => batch.passages.map((p) => p.text));
   for (const sentence of input.checkerPages[0])
     assert.ok(reviewed.some((text) => text.includes(sentence)));

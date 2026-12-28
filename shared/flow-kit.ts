@@ -117,6 +117,7 @@ export interface FlowScript {
   // Earlier kits predate source review. Never include these in FlowAssembly.
   review?: {
     draftOnly: boolean;
+    submissionTime?: string;
     check?: FlowCheck;
     basis: string;
     illustrative: string;

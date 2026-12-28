@@ -1,28 +1,58 @@
+import tlds from 'tlds' with { type: 'json' };
 import { internalStory, type FlowScript } from '../shared/flow-kit';
-import { subjects } from './flow-restrictions';
+import { limiting, subjects } from './flow-restrictions';
+
+const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
+type Screen = (text: string, redact: (original: string) => string) => string;
 
 // Screen before splitting so a line break cannot separate parts of an address
 // or number. Preserve dates and the surrounding text even when copy is barred.
-function maskDetails(text: string, screen: (text: string) => string) {
-  return screen(text)
-    .replace(/(?:https?:\/\/|www\.)\S+|\b[\w-]+\.[a-z]{2,}\b\S*|[^\s@]{0,128}@\S*/giu, '[redacted]')
+function maskDetails(text: string, screen: Screen, onHiddenLimit?: () => void) {
+  function redact(original: string) {
+    if (limiting(original)) onHiddenLimit?.();
+    return /^[+\s()./·\p{Pd}\p{Nd}]+$/u.test(original) &&
+      original.replace(/\P{Nd}/gu, '').length < 7
+      ? '[phone]'
+      : '[redacted]';
+  }
+  return screen(text, redact)
+    .replace(
+      /(?:https?:\/\/|www\.)\S+|[^\s@]{0,128}@\S*|\b([\w-]+(?:\.[\w-]+)*)\.([a-z]{2,})\b((?:[/?#]|:\d)\S*)?/giu,
+      (match, host, suffix, path) => {
+        // Both .new and .no are real suffixes. A capitalised word after a
+        // heading without any other link syntax can start a new sentence.
+        if (
+          suffix &&
+          !path &&
+          !host.includes('.') &&
+          (!suffixes.has(suffix.toLowerCase()) || /^[A-Z][a-z]+$/.test(suffix))
+        )
+          return match;
+        return redact(match);
+      },
+    )
     .replace(/(?:\+\s*)?\p{Nd}(?:[\s.()/+·\p{Pd}]*\p{Nd}){6,}/gu, (number) =>
       /^\d{4}-\d\d-\d\d$/.test(number) ? number : '[redacted]',
     )
     .replace(
       /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask for|therapist) (?:\p{Lu}[\p{L}'’-]+ ){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+(?= (?:Head|Director) of)|(?<=Head of [\p{L} ]{1,60}, )\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+/gu,
-      '[redacted]',
+      redact,
     )
     .replace(
       /\b(?:Clinic \d+, )?(?:\p{Lu}[\p{L}'’-]+ ){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*) Floor|Suite \d+|Building \d+|P\.?O\.? Box \d+)\b/gu,
-      '[redacted]',
+      redact,
     );
 }
 
 // A verified multi-sentence quote can carry exceptions beyond its first
 // sentence. Do not cut it at an internal boundary, even across line breaks.
-export function screenPage(text: string, screen: (text: string) => string, quotes: string[] = []) {
-  const masked = maskDetails(text, screen)
+export function screenPage(
+  text: string,
+  screen: Screen,
+  quotes: string[] = [],
+  onHiddenLimit?: () => void,
+) {
+  const masked = maskDetails(text, screen, onHiddenLimit)
     .trim()
     .replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? '\n' : ' '));
   const flat = masked.replaceAll('\n', ' ').toLowerCase();
@@ -63,8 +93,8 @@ function siteInvitation({ story_type, story, review, demo, shots, next }: FlowSc
     2: 'Internal workflow',
     3: 'Website form',
     4: 'App',
-    5: 'Search to enquiry',
-    6: 'Post to message',
+    5: 'Search to website form',
+    6: 'Post to direct message',
     7: 'Internal administration',
     8: 'Project board',
   }[story_type];
@@ -75,7 +105,7 @@ function siteInvitation({ story_type, story, review, demo, shots, next }: FlowSc
     story,
     opening: shots.s1.captions,
     day: demo.day,
-    time: demo.chat[0]?.time,
+    time: review?.submissionTime ?? demo.chat[0]?.time,
     staffReview: [demo.nextDay, demo.nextTime].filter(Boolean).join(' '),
     request: demo.screen ?? demo.chat.map((m) => m.text),
     details: demo.rows,

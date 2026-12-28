@@ -12,7 +12,7 @@ const routing =
   /\b(?:instead|rather than|redirect\w*|rerout\w*|forward(?:ed|ing)? to (?:our |the )?(?:portal|website|form|branch|office)|now (?:take|accept|handle|process)\w*|divert\w*|switch\w*|replac\w*|moved?|transferr\w*|direct(?:ed|ing)? (?:all|your|to)|(?:by|via|over the) (?:tele)?phone|call (?:us )?(?:to|for)|(?:book|apply|request|submit|contact)\w* (?:directly )?(?:through|at) (?:the |our )?(?:branch|office|portal|desk)|(?:please )?use (?:our |the )?(?:phone|portal|form|website|app|e-?mail|whatsapp)|(?:whatsapp|e-?mail|phone|portal|(?:web|contact|enquiry) form) (?:is |can be used |is reserved )?for)\b/i;
 // Identifying the company's sole location doesn't limit intake. Keep testing
 // the rest of the sentence, including any restrictions at that location.
-function limiting(text: string) {
+export function limiting(text: string) {
   const policy = text.replace(
     /\b(our|the|[\p{L}]+['’]s) only (?=(?:current )?(?:physical )?(?:workshop|office|clinic|branch|location)\b)/giu,
     '$1 ',

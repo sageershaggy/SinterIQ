@@ -114,7 +114,10 @@ export const exampleAnswers = [
     'parent workshops',
     'A parent explores parent workshops and submits a preferred time through the form.',
     ['I’d like to join a parent workshop.', 'Can I choose a time?'],
-    ['This demo puts morning on the request', 'so staff can check the workshop schedule.'],
+    [
+      'This demo tells your team which workshop sessions',
+      'to check first. The parent prefers mornings.',
+    ],
     ['They’d prefer a morning parent workshop.', 'I’ll check the schedule.'],
     'Workshop enquiry',
     [
@@ -185,7 +188,10 @@ export const exampleAnswers = [
     'Lettings',
     'A sample Lettings post gives a tenant a listing reference to ask about a viewing.',
     ['I’d like to see this rental.', 'Which agent handles the listing?'],
-    ['This demo links a viewing request to L24', 'so staff can check which agent handles it.'],
+    [
+      'This demo carries L24 from the post into the message,',
+      'so your team knows which rental the tenant means.',
+    ],
     ['A viewing for listing L24.', 'I’ll check which agent handles it.'],
     'Lettings enquiry',
     [row('Request', 'Viewing'), row('Reference', 'Listing L24')],

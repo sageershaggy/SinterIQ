@@ -46,9 +46,9 @@ Use a site-specific detail that changes what staff do next. Show what the buyer 
 No personal or contact details, real people, sensitive data, advice, prices, statistics, guarantees, rankings, promises or additional invitations. Never criticise their work, compare sites, describe their current site or suggest slow service, unanswered enquiries, waiting, lost business or competitors. No countdowns or live product claims. IMT supplies the closing.
 story: one sentence showing the team's work in this example. day: a weekday explicitly supported by a quote, otherwise empty. time: illustrative HH:MM in 24-hour time. plainFact: a permitted closure only if the quotes explicitly close that day, else empty. nextDay and nextTime: next published opening weekday and h:mm AM/PM, or "Next morning" with the quoted daily opening time if available, otherwise empty time. Never invent weekdays or use calendar dates anywhere, including rows and tasks. Use Today, Yesterday or This week. staffRole: a short job title, default Coordinator. siteLine: optional complete verbatim sentence explaining why details matter, otherwise empty. No risk language anywhere else.
 customerScene and advisorScene: visual directions for the first and second actors. One fictional adult each, aged 25-55. Clothing, gesture, natural light and setting should fit their work and the moment. No dialogue, real people, screens facing camera or branding.
-customer, narration and advisor: two short caption phrases each, together one natural spoken line of at most 20 words. customer is the FIRST actor even for staff stories. Narration starts "This demo" and describes the summary. The second actor acknowledges two details then says what to check next.
+customer, narration and advisor: two short caption phrases each, together one natural spoken line of at most 20 words. customer is the FIRST actor even for staff stories. Narration follows this rule. Start with “This demo”. Explain how one supplied detail narrows the choice. For internal work, name the records and the decision they inform. Save the next check for the staff member. The second actor acknowledges two details then says what to check next.
 title: short summary heading. rows: two or three groups of supplied details, with label, value, optional note (empty string when absent) and matching icon. Distinguish samples from pending checks. next: one internal review step, never a promise.
-For quoted fields use only a complete exact sentence for headline and exact short phrases for services, offer and task. Use empty strings or an empty list if missing. Never use a fragment that changes the meaning. Show the selected service at work. Start with a real task from \`facts\` in a believable moment. Without hours, stage customer enquiries late evening and omit the weekday. What is already in hand? What does the buyer need to send or the owner need to decide? Show two concrete, non-sensitive sample values. Carry both unchanged into rows. Narrate what your team can now check. For example, “An Elementary tour and a request to meet faculty. I’ll check who’s available.” Never say “I have the details”. Omit promises even inside quotes. Name the detail that changes the next decision. If the line could fit any business, rewrite it using this case.
+For quoted fields use only a complete exact sentence for headline and exact short phrases for services, offer and task. Use empty strings or an empty list if missing. Never use a fragment that changes the meaning. Show the selected service at work. Start with a real task from \`facts\` in a believable moment. Without hours, stage customer enquiries late evening and omit the weekday. What is already in hand? What does the buyer need to send or the owner need to decide? Show two concrete, non-sensitive sample values. Carry both unchanged into rows. Have the staff member say what they can now check. For example, “An Elementary tour and a request to meet faculty. I’ll check who’s available.” Never say “I have the details”. Omit promises even inside quotes. Name the detail that changes the next decision. If the line could fit any business, rewrite it using this case.
 Show what the buyer already has and ask only for missing details. Respect exclusions. Keep unanswered questions pending. Name the decision those details help the owner make. Narrate only what appears. Next morning, mention two supplied details naturally and describe the same check as NEXT in spoken English. Never tell a customer to expect a result, contact or response time.
 basis: copy a specific task or service from facts into basis and into story. Link its action and object to the visible request or work. Use the same service wording on screen. If unsupported leave basis empty for a generic draft. tone is style only, never evidence. Only a non-claim headline can use a complete tone quote. For siteLine you may also copy approvedLine exactly.
 Use two distinct row values verbatim from the customer's own messages or submitted form, chosen options, source cards, handled tasks or board tasks. Never use the search, assistant or post as submitted information. Read each complete reply. Keep its exclusions and conditions. If a choice is unclear, leave basis empty. Show what changed on screen and what staff still need to check. Never turn a preference into a reservation or a question into consent. Match each row to its own response. In advisor acknowledge two concrete details and use “I’ll” for the internal check, keeping the action and object clear. Start next with Check, Compare, Review or Verify. Use notes only for submitted text, pending checks or board owner and date. For an owner review omit the day and use the morning. For a customer with no published hours use 22:20 and evening lighting.`;
@@ -233,12 +233,16 @@ const evidenceSlots: Record<StoryType, RegExp[]> = {
 // Only a staff member describing an internal check may use “I’ll”.
 const promises =
   /\b(?:expect(?:s|ed|ing)?|look out for|wait for|count on|watch for|hear from|be in touch|(?:call|contact|reply|respond|get back to) you|(?:call|reply|response|confirmation|callback) (?:soon|shortly|in|by|within|today|tomorrow)|will|shall|promise\w*|commit(?:s|ted)? to|assure\w*|we['’]ll|you['’]ll|they['’]ll|(?:he|she|it)['’]ll|i['’]ll(?! (?:check|compare|review|verify)\b)|(?:booking|appointment|availability|reservation) (?:is )?confirmed|confirmed (?:appointment|reservation)|within \d+ (?:business )?(?:hours?|minutes?|days?))\b/i;
+function flowScreen(db: DB, lead: Lead) {
+  return providerScreen({ ...providerPrivacy(db, lead), maskShortPhones: true });
+}
+
 function selectEvidence(
   db: DB,
   lead: Lead,
   type: StoryType,
   safe: (s: string) => boolean,
-  screen: (s: string) => string,
+  screen: ReturnType<typeof flowScreen>,
 ) {
   const pages = currentOwnPages(db, lead);
   const find = quoteFinder(db, lead, pages);
@@ -267,8 +271,11 @@ function selectEvidence(
         style.push({ key: 'tone', quote: e.quote, page });
     }
   }
+  let hiddenLimit = false;
   const checkerPages = Array.from(pages.values(), (page) =>
-    screenPage(page.text, screen, passages.get(page.id)),
+    screenPage(page.text, screen, passages.get(page.id), () => {
+      hiddenLimit = true;
+    }),
   );
   const privateQuote = (quote: string) =>
     !safe(quote) ||
@@ -280,7 +287,7 @@ function selectEvidence(
   // partial list can be mistaken for a complete policy by either model.
   const screened = [...limits].filter((text) => !privateQuote(text));
   const restrictions = JSON.stringify(screened).length <= 4000 ? screened : [];
-  const missingRestriction = restrictions.length !== limits.size;
+  const missingRestriction = hiddenLimit || restrictions.length !== limits.size;
   const slots = evidenceSlots[type];
   const candidates = answers.flatMap((a) =>
     a.evidence.map((e) => ({ key: a.question_key, quote: e.quote, page: e.page })),
@@ -352,7 +359,7 @@ export function flowContext(
   chosen: { name: string; description: string },
   story_type: StoryType,
 ) {
-  const screen = providerScreen(providerPrivacy(db, lead));
+  const screen = flowScreen(db, lead);
   const safe = (s: string) => s === screen(s) && !unsafe.test(s) && !reportsCapture(s);
   const displayNames: Record<string, [string, string]> = {
     'djis.edu.sa': ['Dar Jana International School', 'Dar Jana'],
@@ -993,12 +1000,28 @@ function checkSpeech(fields: Answer, acknowledgement: string, approvedClaim: boo
     throw reject();
   if (documents) return;
 
+  // A post can explain how the submitted identifier singles out the rental.
+  // The staff line and NEXT still have to agree on the outstanding agent check.
+  if (screen && 'message' in screen && /^(lettings|property rentals)$/i.test(screen.offer)) {
+    const id = screen.reference.match(/\b[\w-]*\d[\w-]*$/)?.[0];
+    if (
+      id &&
+      whole(narration, id) &&
+      whole(screen.message, id) &&
+      /\bpost\b.*\bmessage\b.*\bwhich rental\b/.test(narration) &&
+      action.terms.length === 1 &&
+      action.terms[0] === 'agent'
+    )
+      return;
+  }
+
   const detail =
     values.some((v) => mentionsDetail(narration, v)) ||
     ('ask' in fields && /\btime\b/i.test(fields.ask) && /\btiming\b/.test(narration));
   const decisionSpoken = action.terms.every(
     (w) =>
       includesWords(narration, w) ||
+      (w === 'schedule' && screen && 'services' in screen && /\bsessions?\b/.test(narration)) ||
       (w === 'availability' && /\b(?:available|who can join)\b/.test(narration)),
   );
   if (
@@ -1378,6 +1401,7 @@ export function buildFlowScript(
     service: service.name,
     review: {
       draftOnly,
+      submissionTime: time,
       basis: draftOnly ? '' : fields.basis,
       evidence,
       illustrative: restricted
@@ -1512,7 +1536,7 @@ export async function writeFlow(
   });
   const raw = await call(prompt.system, prompt.input);
   recheck();
-  const screen = providerScreen(providerPrivacy(options.db, lead));
+  const screen = flowScreen(options.db, lead);
   const script = buildFlowScript(raw, input, screen);
   return checkFlowScript(options, lead, actorName, script, input, screen, recheck);
 }

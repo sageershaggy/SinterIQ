@@ -39,6 +39,7 @@ export interface ProviderPrivacy {
   phones: string[];
   notes: string;
   literals?: string[];
+  maskShortPhones?: boolean;
 }
 
 // Unicode decimal digits occur in contiguous groups of ten, starting at zero.
@@ -146,6 +147,7 @@ function formValueText(raw: string, text: string, start?: number[]) {
 // In particular, a product label or another query parameter ends the list.
 const phoneSeparator = /^\s*(?:\((?:office|main|mobile|work|home|direct|cell|fax)\)\s*)?(?:[,;|](?:\s*(?:or|and|&))?|or|and|&)\s*$/i;
 const phoneExtension = /^\s*[,;]?\s*\(?\s*(?:ext(?:ension)?\.?|x)\s*[:.#=]?\s*\d{1,6}\b\)?/i;
+const phoneCue = /\b(?:call|dial|phone|telephone|tel|mobile|cell|fax|whats[\s-]?app|hotline|helpline|landline|sms|text|contact|toll[\s-]?free)\b(?:\s+(?:us|me|on|at|number|no|is)){0,3}[\s.:#=\p{Pd}]*$/iu;
 
 export function providerScreen(
   privacy?: ProviderPrivacy,
@@ -174,7 +176,9 @@ export function providerScreen(
     ? new RegExp('(?<!\\p{L})(?:' + [...parts].join('|') + ')(?!\\p{L})', 'giu')
     : null;
   const fullNamePattern = full.size ? new RegExp([...full].join('|'), 'giu') : null;
-  const phoneNumber = /(?:\+\s*)?(?:\((?=\d{2,4}\)))?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
+  const phoneNumber = privacy?.maskShortPhones
+    ? /(?:\+\s*)?(?:\((?=\d{2,4}\)))?\d(?:[\s()./·\p{Pd}]*\d){2,}/gu
+    : /(?:\+\s*)?(?:\((?=\d{2,4}\)))?\p{Nd}(?:[\s()./\u00b7\p{Pd}]*\p{Nd}){6,}/gu;
   // Horizontal spaces only around dots so sentence periods and line breaks are never swallowed.
   const h = '[ \\t\\u00a0]';
   const address = new RegExp(
@@ -193,7 +197,7 @@ export function providerScreen(
   const linkedIn = /(?<![\w.-])(?:https?:\/\/)?(?:[\w-]+\.)*linkedin\.com\/(?:company|in|pub|profile\/view)\b[^\s<>"')]+/gi;
   const patterns = [
     linkedIn,
-    /\b(?:mailto|tel):[^\s<>]+/gi,
+    privacy?.maskShortPhones ? /(?:\bmailto:|(?<=\btel:))[^\s<>]+/gi : /\b(?:mailto|tel):[^\s<>]+/gi,
     address,
   ];
   const phonePatterns = new Set([phoneNumber]);
@@ -279,13 +283,19 @@ export function providerScreen(
           }
         }
         let j = i + match[0].replace(/[.,;:!?]+$/, '').length;
-        if (pattern === phoneNumber && acceptPhone) {
+        if (pattern === phoneNumber && (acceptPhone || privacy?.maskShortPhones)) {
           // Carry a telephone label across a list of numbers, stopping at prose.
           if (previousEnd < 0 || i - previousEnd > 100 ||
               !phoneSeparator.test(source.slice(previousEnd, i))) {
             before = source.slice(Math.max(0, i - 100), i);
           }
-          if (!acceptPhone(match[0], before)) {
+          // Keep the cue in the text. Short codes need a telephone label or
+          // international prefix so a year, opening time or reference survives.
+          if (privacy?.maskShortPhones && match[0].replace(/\D/g, '').length < 7) {
+            if (/^24\s*\/\s*7$/.test(match[0])) continue;
+            if (!match[0].startsWith('+') && !phoneCue.test(before)) continue;
+          }
+          if (acceptPhone && !acceptPhone(match[0], before)) {
             previousEnd = -1;
             continue;
           }
