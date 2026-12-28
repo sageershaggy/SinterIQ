@@ -1,5 +1,6 @@
 import tlds from 'tlds' with { type: 'json' };
 import { internalStory, type FlowScript } from '../shared/flow-kit';
+import { couldHideTime } from './flow-numbers';
 import { limiting, subjects } from './flow-restrictions';
 
 const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
@@ -9,53 +10,16 @@ type Screen = (
 ) => string;
 export type HiddenLimit = (reason: 'restriction' | 'time') => void;
 
-const limitWord = /^(?:only|until|before|after|between|from|to|accepted|closed|no|not|except|by)$/i;
-
-function couldHideTime(value: string) {
-  // A partial or malformed range can still contain the only usable cutoff.
-  // Include clocks inside links and compact ranges missing their separator.
-  return (
-    /(?:^|\D)(?:(?:[01]?\d|2[0-3])[:. ]|[01]\d|2[0-3])[0-5]\d(?!\d)/.test(value) ||
-    /^\d[0-5]\d[\s\p{Pd}]+\d[0-5]\d$/u.test(value) ||
-    /\b(?:[01]\d|2[0-3])[0-5]\d(?:[01]\d|2[0-3])[0-5]\d\b/.test(value) ||
-    /\b\d{1,2}\s*[ap]m\b/i.test(value)
-  );
-}
-
-// Replacements arrive in order within each pass. Walk the words only once,
-// even on pages with long directories of numbers.
-function limitLookup() {
-  let previous: string | undefined;
-  let words: RegExpMatchArray[] = [];
-  let cursor = 0;
-  return (source: string, start: number, end: number) => {
-    if (previous !== source) {
-      previous = source;
-      words = [...source.matchAll(/[\p{L}\p{N}]+/gu)];
-      cursor = 0;
-    }
-    while (cursor < words.length && words[cursor].index! < start) cursor++;
-    const left = Math.max(0, cursor - 8);
-    while (cursor < words.length && words[cursor].index! < end) cursor++;
-    return words.slice(left, cursor + 8).some(([word]) => limitWord.test(word));
-  };
-}
-
-// Screen before splitting so a line break cannot separate parts of an address
-// or number. Preserve dates and the surrounding text even when copy is barred.
+// Screen each complete source before extracting facts or building batches.
 export function maskDetails(text: string, screen: Screen, onHiddenLimit?: HiddenLimit) {
-  const nearLimit = limitLookup();
-  function redact(original: string, offset: number, source: string, normalized = original) {
+  function redact(original: string, normalized = original) {
     if (onHiddenLimit) {
       if (limiting(original)) onHiddenLimit('restriction');
-      if (couldHideTime(normalized) && nearLimit(source, offset, offset + original.length))
-        onHiddenLimit('time');
+      if (couldHideTime(normalized)) onHiddenLimit('time');
     }
-    return /^[+\s()./:,·\p{Pd}\d]+$/u.test(normalized) ? '[phone]' : '[redacted]';
+    return /\d/.test(normalized) && !/\p{L}/u.test(normalized) ? '[phone]' : '[redacted]';
   }
-  const screened = screen(text, (original, offset, normalized) =>
-    redact(original, offset, text, normalized),
-  );
+  const screened = screen(text, (original, _offset, normalized) => redact(original, normalized));
   return screened
     .replace(
       /(?:https?:\/\/|www\.)\S+|[^\s@]{0,128}@\S*|\b([\w-]+(?:\.[\w-]+)*)\.([a-z]{2,})\b((?:[/?#]|:\d)\S*)?/giu,
@@ -73,25 +37,35 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
               /(?:^|[.!?\n])\s*$/.test(screened.slice(0, offset))))
         )
           return match;
-        return redact(match, offset, screened);
+        return redact(match);
       },
     )
     .replace(
       /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask for|therapist) (?:\p{Lu}[\p{L}'’-]+ ){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+(?= (?:Head|Director) of)|(?<=Head of [\p{L} ]{1,60}, )\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+/gu,
-      (match, offset, source) => redact(match, offset, source),
+      (match) => redact(match),
     )
     .replace(
       /\b(?:Clinic \d+, )?(?:\p{Lu}[\p{L}'’-]+ ){1,3}(?:Street|Tower|Mall)\b|\b(?:(?:First|Second|Ground|\d+\w*) Floor|Suite \d+|Building \d+|P\.?O\.? Box \d+)\b/gu,
-      (match, offset, source) => redact(match, offset, source),
+      (match) => redact(match),
     );
 }
 
 // A verified multi-sentence quote can carry exceptions beyond its first
 // sentence. Do not cut it at an internal boundary, even across line breaks.
 export function screenPage(screenedPage: string, screenedQuotes: string[] = []) {
+  // Whitespace folding and joining passages must not turn separate short
+  // numbers into one new phone-shaped run after privacy screening.
+  const betweenNumbers = (source: string, at: number, length: number) =>
+    /\p{Nd}[^\p{L}]{0,2}$/u.test(source.slice(Math.max(0, at - 6), at)) &&
+    /^[^\p{L}]{0,2}\p{Nd}/u.test(source.slice(at + length, at + length + 6));
   const masked = screenedPage
     .trim()
-    .replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? '\n' : ' '));
+    .replace(/\s+/g, (space, at, source) =>
+      /[\r\n\u2028\u2029]/.test(space) ||
+      (space.length > 1 && betweenNumbers(source, at, space.length))
+        ? '\n'
+        : ' ',
+    );
   const flat = masked.replaceAll('\n', ' ').toLowerCase();
   const spans = screenedQuotes.flatMap((quote) => {
     const wanted = quote.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -101,6 +75,7 @@ export function screenPage(screenedPage: string, screenedQuotes: string[] = []) 
   const passages = [];
   let start = 0;
   for (const { index } of masked.matchAll(/(?<=[.!?]) |\n/g)) {
+    if (betweenNumbers(masked, index, 1)) continue;
     if (spans.some((span) => span.start < index && index < span.end)) continue;
     passages.push(masked.slice(start, index));
     start = index + 1;

@@ -187,12 +187,12 @@ export const exampleAnswers = [
     6,
     'Lettings',
     'A sample Lettings post gives a tenant a listing reference to ask about a viewing.',
-    ['I’d like to see this rental.', 'Which agent handles the listing?'],
+    ['I’d like to see', 'this rental.'],
     [
       'This demo carries L24 from the post into the message,',
       'so your team knows which rental the tenant means.',
     ],
-    ['A viewing for listing L24.', 'I’ll check which agent handles it.'],
+    ['They’d like a viewing for listing L24.', 'I’ll check the agent.'],
     'Lettings enquiry',
     [row('Request', 'Viewing'), row('Reference', 'Listing L24')],
     'Check which agent handles it',
@@ -232,20 +232,22 @@ export const exampleAnswers = [
       'This demo shows how the coordinator can compare',
       'the collected milestone dates with the draft timeline.',
     ],
-    [
-      'The team lead is working on the draft timeline.',
-      'I’ll check the milestone dates against it.',
-    ],
+    ['I’ve got the waterproofing milestones.', 'I’ll check the dates against the draft timeline.'],
     'Waterproofing plan',
     [
-      row('To do', 'Milestones', 'Coordinator · This week', 'pending'),
+      row('To do', 'Waterproofing milestones', 'Coordinator · This week', 'pending'),
       row('In progress', 'Draft timeline', 'Team lead · Today'),
       row('Done', 'Milestone dates collected', 'Assistant · Yesterday'),
     ],
-    'Check the milestone dates against the draft timeline',
+    'Check the dates against the draft timeline',
     {
       updates: [
-        { source: 'Message', task: 'Check milestones', owner: 'Coordinator', date: 'This week' },
+        {
+          source: 'Message',
+          task: 'Waterproofing milestones',
+          owner: 'Coordinator',
+          date: 'This week',
+        },
         { source: 'Email', task: 'Draft timeline', owner: 'Team lead', date: 'Today' },
         {
           source: 'Message',

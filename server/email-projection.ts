@@ -1,4 +1,4 @@
-import { decodeHTMLStrict } from 'entities';
+import { decodeHTML, decodeHTMLStrict } from 'entities';
 import { flowPhoneSpans, inboxPhoneDigits } from './flow-numbers';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
@@ -53,7 +53,8 @@ export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
     'SELECT from_name, subject, body FROM incoming_messages WHERE project_id=? AND lead_id=?',
   );
   for (const row of messages.iterate(lead.project_id, lead.id) as Iterable<Record<string, string>>) {
-    for (const field of Object.values(row)) inboxPhoneDigits(detectionText(field).text, inboxPhones);
+    for (const field of Object.values(row))
+      inboxPhoneDigits(detectionText(decodeHTML(field), true).text, inboxPhones);
   }
   const submissions = db
     .prepare(
@@ -80,11 +81,11 @@ function decimalDigit(char: string) {
 
 // Decode for detection only. Each normalized code unit points back to the
 // original span, including nested percent escapes and compatibility characters.
-function detectionText(raw: string) {
+function detectionText(raw: string, numeric = false) {
   let text = raw;
   let start: number[] | undefined;
   let end: number[] | undefined;
-  const transform = (pattern: RegExp, decode: (part: string) => string) => {
+  const transform = (pattern: RegExp, decode: (part: string, offset: number) => string) => {
     const starts: number[] = [],
       ends: number[] = [];
     let cursor = 0;
@@ -95,7 +96,7 @@ function detectionText(raw: string) {
       }
     };
     const next = text.replace(pattern, (part: string, offset: number) => {
-      const replacement = decode(part);
+      const replacement = decode(part, offset);
       if (replacement === part) return part;
       copy(offset);
       cursor = offset + part.length;
@@ -117,7 +118,16 @@ function detectionText(raw: string) {
     transform(/[\uff01-\uff5e]/gu, (c) => c.normalize('NFKC'));
     transform(
       /%(?:f[0-4](?:%[89ab][\da-f]){3}|e[\da-f](?:%[89ab][\da-f]){2}|[cd][\da-f]%[89ab][\da-f]|[\da-f]{2})/gi,
-      (part) => {
+      (part, offset) => {
+        // In numeric copy a percent can be a separator. Never turn 123%456
+        // into 123E6. Still decode escaped digits such as %30%38%30%30.
+        if (numeric && /^%\d\d$/.test(part)) {
+          const left = text.slice(Math.max(0, offset - 3), offset);
+          if (part === '%20' && /\d{3}$/.test(left) && /^\d{2}/.test(text.slice(offset + 3)))
+            return ' ';
+          if (!/^%3\d$/.test(part) || (/\d$/.test(left) && !/^%[\da-f]{2}$/i.test(left)))
+            return part;
+        }
         try {
           return decodeURIComponent(part);
         } catch {
@@ -130,6 +140,12 @@ function detectionText(raw: string) {
       return decoded === entity ? decodeHTMLStrict(entity.toLowerCase()) : decoded;
     });
     if (before === text) break;
+  }
+  // Compatibility decomposition can turn one separator into letters (™)
+  // or several punctuation marks (…). Count code points as they appeared.
+  if (numeric) {
+    transform(/\p{Nd}/gu, decimalDigit);
+    return { text, start, end };
   }
   // Decode first so an escaped combining mark and its base occupy one span.
   // Leave the source (including its accent form) intact outside redactions.
@@ -179,7 +195,8 @@ export function providerScreen(
   privacy?: ProviderPrivacy,
   acceptPhone?: (number: string, preceding: string) => boolean,
 ) {
-  const normalize = (s: string) => detectionText(s).text;
+  const decode = (s: string) => (privacy?.maskShortPhones ? decodeHTML(s) : s);
+  const normalize = (s: string) => detectionText(decode(s)).text;
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const parts = new Set<string>();
   const full = new Set<string>();
@@ -228,9 +245,11 @@ export function providerScreen(
   if (!privacy?.maskShortPhones) phonePatterns.add(phoneNumber);
   const known = new Set(privacy?.inboxPhones);
   for (const phone of privacy?.phones ?? []) {
-    const digits = normalize(phone || '').replace(/\D/g, '');
-    if (privacy?.maskShortPhones && digits) known.add(digits);
-    if (digits.length >= 5)
+    const number = detectionText(decode(phone || ''), privacy?.maskShortPhones);
+    const digits = number.text.replace(/\D/g, '');
+    if (privacy?.maskShortPhones) {
+      if (digits) known.add(digits);
+    } else if (digits.length >= 5)
       phonePatterns.add(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
   }
   const formLiterals: RegExp[] = [];
@@ -251,14 +270,19 @@ export function providerScreen(
     redact: (original: string, offset: number, normalized: string) => string = () => '[redacted]',
     field?: 'profile_url',
   ) => {
+    // Flow sends decoded copy. Other projections retain exact source offsets.
+    raw = decode(raw);
     const { text, start, end } = detectionText(raw);
     const formText = formValueText(raw, text, start);
     // Locate URLs before decoding so escaped spaces stay inside their URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
     const spans: [number, number][] = [];
     if (privacy?.maskShortPhones) {
-      for (const [i, j] of flowPhoneSpans(formText, known))
-        spans.push([start?.[i] ?? i, end?.[j - 1] ?? j]);
+      const numbers = /[%\\&\u0080-\uffff]/.test(raw)
+        ? detectionText(raw, true)
+        : { text, start, end };
+      for (const [i, j] of flowPhoneSpans(numbers.text, known))
+        spans.push([numbers.start?.[i] ?? i, numbers.end?.[j - 1] ?? j]);
     }
     // Also check the regular text below. A literal + can be significant in a saved value.
     if (formText !== text) {
@@ -346,7 +370,7 @@ export function providerScreen(
       cursor = 0;
     for (const [i, j] of merged) {
       const original = raw.slice(i, j);
-      const normalized = privacy?.maskShortPhones ? normalize(original) : original;
+      const normalized = privacy?.maskShortPhones ? detectionText(original, true).text : original;
       out += raw.slice(cursor, i) + redact(original, i, normalized);
       cursor = j;
     }

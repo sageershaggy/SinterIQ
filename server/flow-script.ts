@@ -59,9 +59,9 @@ const directions: Record<StoryType, string> = {
   3: 'Customer explores a fresh concept. Supply a quoted headline, two or three distinct listed services, then a sample enquiry and preference for the form. Follow one listed service into the form. Show how the preference guides the next check. Name the selected service in the form. Use the buyer’s natural verb for the listed service. Repeat the request in the form. Have the buyer ask about a choice the form offers. Show how the submitted preference narrows the team’s options.',
   4: 'Customer completes one listed task (booking, quote, order status or check-in). Give exactly three steps, each a label and an illustrative choice. Done means the request is complete, never a confirmed booking. Carry two choices into a pending request. State what still needs approval.',
   5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details. Connect the search to a specific buying question. Name the offer in the opening. Put the project in one statement before a separate question. Explain how the buyer’s submitted scope changes what the team needs to know. For example, “This demo flags two sites for the roll-out. Your team can decide if each needs separate plans.” Keep the location out of the brief unless the buyer supplied it independently.',
-  6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message. Tie the message to one visible post detail. Choose one complete, natural headline. Reject joined labels and repeated claims. If none fits, leave headline and basis empty for review. Choose a quoted headline that fits a direct message. Do not suggest a phone call. Repeat the buyer’s request and question in the message. Include the sample reference. Ask one question that staff can answer by looking up that specific offer. In narration, say what the reference lets staff identify.',
+  6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message. Tie the message to one visible post detail. Choose one complete, natural headline. Reject joined labels and repeated claims. If none fits, leave headline and basis empty for review. Choose a quoted headline that fits a direct message. Do not suggest a phone call. Open with the buyer’s request in two short phrases. Repeat the request in the message and ask the question there only. Include the sample reference. Ask one question that staff can answer by looking up that specific offer. In narration, say what the reference lets staff identify.',
   7: 'Owner looks at the morning inbox. Supply four or five different handled tasks such as a call note, invoice, booking confirmation or reminder for the morning summary. Separate completed tasks from one outstanding decision grounded in the listed work. Distinguish completed paperwork from outstanding checks.',
-  8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries. Say which two records the responsible person will compare. Give one row per update in board order, matching its lane, task and owner · date. Only the first row has the pending icon. Keep all three updates on one project. Show how the completed task helps the coordinator check what remains. Name the quoted project work in one board task and have the coordinator refer to it naturally the next morning.',
+  8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries. Say which two records the responsible person will compare. Give one row per update in board order, matching its lane, task and owner · date. Only the first row has the pending icon. Keep all three updates on one project. Show how the completed task helps the coordinator check what remains. Name the quoted project work in one board task and have the coordinator refer to it naturally the next morning. For example, show “Waterproofing milestones” and say “I’ll check the waterproofing dates against the team lead’s draft timeline.”',
 };
 
 const line = (n: number, min = 2) =>
@@ -428,6 +428,7 @@ export function flowContext(
         a.evidence.every((e) => facts.includes(e.quote)),
     )
     .map((a) => a.answer);
+  const name = mask(chosen.name);
   const description = mask(chosen.description);
   const searchArea =
     story_type === 5 &&
@@ -448,7 +449,7 @@ export function flowContext(
     companyFacts,
     story_type,
     service: {
-      name: mask(chosen.name),
+      name,
       description:
         unsafe.test(description.replace(/[\p{Sc}%]/gu, '')) ||
         reportsCapture(chosen.description) ||
@@ -850,15 +851,20 @@ function handoffSources(fields: Answer, answers: string[]) {
       throw reject();
     const viewing = /^viewing$/i.test(choice[1]) && /^(lettings|property rentals)$/i.test(s.offer);
     if (!viewing && !includesWords(choice[1], s.offer)) throw reject();
+    const context = [s.offer, s.headline, s.reference, choice[1], fields.next].join(' ');
+    const intent = postQuestion(choice[3], context);
+    if (!intent) throw reject();
+    // The buyer can speak just the request across two captions. If they
+    // also ask a question, it must still agree with the one in the message.
     const [opening, question] = fields.customer;
+    const asks = question.endsWith('?');
+    const request = asks ? opening : fields.customer.join(' ');
     if (
-      opening !== choice[0].split('. ')[0] + '.' &&
-      !(viewing && /^I['’]d like to see this rental\.$/i.test(opening))
+      (request !== choice[0].split('. ')[0] + '.' &&
+        !(viewing && /^I['’]d like to see this rental\.$/i.test(request))) ||
+      (asks && intent !== postQuestion(question, context))
     )
       throw reject();
-    const context = [s.offer, s.headline, s.reference, choice[1], fields.next].join(' ');
-    const intent = postQuestion(question, context);
-    if (!intent || intent !== postQuestion(choice[3], context)) throw reject();
     return [choice[1], choice[2]];
   }
   if ('area' in s) {
@@ -1584,7 +1590,7 @@ export function flowPrompt(input: ReturnType<typeof flowContext>) {
       roles,
       directions[type],
       type === 1 ? intakeForms : '',
-      'Keep exact values on the card. In spoken English, explain how one detail changes the decision. Next morning, acknowledge two supplied details naturally and say what you’ll check and why. Use the same action and object as NEXT. Never read out field labels or repeat a completed task as the next check.',
+      'Keep exact values on the card. Let Humaira explain how one supplied detail changes the decision. Next morning, have staff acknowledge two details naturally and say what they’ll check. Use the same action and object as NEXT. Never read out field labels or repeat a completed task as the next check.',
     ]
       .filter(Boolean)
       .join('\n'),
