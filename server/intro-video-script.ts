@@ -5,7 +5,7 @@ import type { DB, Secrets } from './database';
 import { websiteKey } from './database';
 import type { Generate, GenerateOptions } from './ai';
 import { meteredGenerate } from './ai-cost';
-import { jobToken } from './ai-dispatch';
+import { jobToken, type JobToken } from './ai-dispatch';
 import { projectConfig } from './ai-task-config';
 import { listActiveBrands } from './brand-schema';
 import { buildDna } from './company-dna';
@@ -256,12 +256,13 @@ export function videoWriter(
   storyboard = false,
   kit?: {
     op: 'video_kit' | 'video_kit_check';
+    token: JobToken;
     schema: Record<string, unknown>;
     onUsage?: GenerateOptions['onUsage'];
   },
 ) {
   const op = kit?.op ?? 'video';
-  const config = projectConfig(db, secrets, 'writing', lead.project_id, op, jobToken());
+  const config = projectConfig(db, secrets, 'writing', lead.project_id, op, kit?.token ?? jobToken());
   const call = meteredGenerate(db, generate, {
     op,
     task: 'writing',

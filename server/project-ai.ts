@@ -63,6 +63,7 @@ interface ProjectAiSettingsRow {
   assistant_enabled: number;
   assistant_monthly_tokens: number;
   agy_reserve_weekly: number;
+  flow_kit_codex: number;
   agy_reserve_5h: number;
   revision: number;
   updated_at: string;
@@ -85,6 +86,7 @@ const saveProjectAiSchema = z
     assistant_enabled: z.boolean().optional(),
     assistant_monthly_tokens: z.number().int().min(1).max(1_000_000_000).optional(),
     agy_reserve_weekly: z.number().finite().min(MIN_AGY_RESERVE).max(MAX_AGY_RESERVE).optional(),
+    flow_kit_codex: z.boolean().optional(),
     agy_reserve_5h: z.number().finite().min(MIN_AGY_RESERVE).max(MAX_AGY_RESERVE).optional(),
     ai_uid: z.string().trim().min(1).max(64).optional(),
     revision: z.number().int().min(0),
@@ -132,7 +134,7 @@ function loadRow(db: DB, projectId: number): ProjectAiSettingsRow | undefined {
       `SELECT project_id, source, provider, preset, base_url, model, api_key, key_binding,
               tavily_key, places_key, api_key_fp, tavily_key_fp, places_key_fp,
               assistant_enabled, assistant_monthly_tokens,
-              agy_reserve_weekly, agy_reserve_5h, revision, updated_at, updated_by
+              agy_reserve_weekly, agy_reserve_5h, flow_kit_codex, revision, updated_at, updated_by
        FROM project_ai_settings
        WHERE project_id=?`,
     )
@@ -216,6 +218,7 @@ function buildSummary(
   };
   if (agy) {
     summary.agy_reserve_weekly = row?.agy_reserve_weekly ?? DEFAULT_AGY_RESERVE_WEEKLY;
+    summary.flow_kit_codex = row?.flow_kit_codex !== 0;
     summary.agy_reserve_5h = row?.agy_reserve_5h ?? DEFAULT_AGY_RESERVE_5H;
   }
   return summary;
@@ -434,7 +437,8 @@ export function saveProjectAi(
 
       if (
         !agyGranted(project) &&
-        (input.agy_reserve_weekly !== undefined || input.agy_reserve_5h !== undefined)
+        (input.agy_reserve_weekly !== undefined || input.agy_reserve_5h !== undefined ||
+          input.flow_kit_codex !== undefined)
       ) {
         throw new HttpError(
           403,
@@ -646,6 +650,7 @@ export function saveProjectAi(
       const nextReserve5h =
         input.agy_reserve_5h ?? existing?.agy_reserve_5h ?? DEFAULT_AGY_RESERVE_5H;
 
+      const flowKitCodex = input.flow_kit_codex ?? (existing?.flow_kit_codex !== 0);
       const nextRevision = existingRevision + 1;
       const stamp = now();
 
@@ -655,9 +660,9 @@ export function saveProjectAi(
            api_key, key_binding, tavily_key, places_key,
            api_key_fp, tavily_key_fp, places_key_fp,
            assistant_enabled, assistant_monthly_tokens,
-           agy_reserve_weekly, agy_reserve_5h,
+           agy_reserve_weekly, agy_reserve_5h, flow_kit_codex,
            revision, updated_at, updated_by
-         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(project_id) DO UPDATE SET
            source=excluded.source,
            provider=excluded.provider,
@@ -675,6 +680,7 @@ export function saveProjectAi(
            assistant_monthly_tokens=excluded.assistant_monthly_tokens,
            agy_reserve_weekly=excluded.agy_reserve_weekly,
            agy_reserve_5h=excluded.agy_reserve_5h,
+           flow_kit_codex=excluded.flow_kit_codex,
            revision=excluded.revision,
            updated_at=excluded.updated_at,
            updated_by=excluded.updated_by`,
@@ -696,12 +702,14 @@ export function saveProjectAi(
         nextAssistantMonthlyTokens,
         nextReserveWeekly,
         nextReserve5h,
+        Number(flowKitCodex),
         nextRevision,
         stamp,
         actor.name,
       );
 
       const changedFields: string[] = [];
+      if ((existing?.flow_kit_codex !== 0) !== flowKitCodex) changedFields.push('flow_kit_codex');
       if (!existing || existing.source !== input.source) changedFields.push('source');
       if ((existing?.provider ?? '') !== target.provider) changedFields.push('provider');
       if ((existing?.preset ?? '') !== target.preset) changedFields.push('preset');

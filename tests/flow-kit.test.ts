@@ -11,14 +11,18 @@ import request from 'supertest';
 import { createApp } from '../server/app';
 import { generateData } from '../server/ai';
 import { projectConfig } from '../server/ai-task-config';
+import { saveProjectAi } from '../server/project-ai';
+import { KitWaiting } from '../server/kit-routing';
 import { checkFlowScript, checkInput, checkPrompt, sitePrompt } from '../server/flow-check';
 import { maskDetails, screenDetails, siteBatches, strings } from '../server/flow-citations';
 import { companyMovies, fileDirectory } from '../server/intro-video-render';
 import { canDo } from '../server/worker-pool';
+import { setFallbacks, setWorkerControl } from '../server/worker-controls';
+import { tracer } from '../server/request-telemetry';
 import { captionTiming } from '../shared/flow-timing';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { FlowDraftNotice, FlowKitBalance, FlowServicePicker } from '../src/FlowKit';
+import { FlowDraftNotice, FlowEngines, FlowKitBalance, FlowServicePicker } from '../src/FlowKit';
 import { FlowUsageDetails } from '../src/FlowUsage';
 import { flowPeriods, flowReport, saveFlowPlan } from '../server/flow-usage';
 import { installFlowUsageSchema } from '../server/flow-usage-schema';
@@ -982,7 +986,13 @@ test('each service preserves restrictions alongside the original invitation befo
 function reviewHarness(t: TestContext) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'flow-check-'));
   const { db, secrets } = createApp({ dataDir, runJobs: false });
-  const env = ['AGY_BRIDGE_URL', 'AGY_BRIDGE_TOKEN', 'IMT_AGY_PROJECTS'];
+  const env = [
+    'AGY_BRIDGE_URL',
+    'AGY_BRIDGE_TOKEN',
+    'IMT_AGY_PROJECTS',
+    'CODEX_BRIDGE_URL',
+    'CODEX_BRIDGE_TOKEN',
+  ];
   const previous = env.map((k) => process.env[k]);
   t.after(() => {
     env.forEach((k, i) => {
@@ -1083,6 +1093,288 @@ function noticeReview(t: TestContext) {
     return { review: script.review!, payloads, calls, site, raw, input, script };
   };
 }
+
+test('Flow chooses once per kit from the Claude week and protects Codex reserves and website details', async (t) => {
+  const { db, secrets, allow } = reviewHarness(t);
+  const fixture = reviewFixture(companies.find((c) => c.service === flowServices[4])!);
+  const lead = seedFlowCompany(db, fixture);
+  allow(lead.project_id);
+  const page =
+    'Visitors are welcome. Call +1 212 555 0198 or email visits@school.test. Address: 456 Maple Street.';
+  db.prepare(
+    "INSERT INTO dna_sources(project_id,lead_id,kind,url,text,content_hash,fetched_at) VALUES(?,?,'website',?,?,'contact',?)",
+  ).run(lead.project_id, lead.id, lead.website + '/visit', page, new Date().toISOString());
+  const input = flowContext(db, lead, { name: fixture.service, description: '' }, 4);
+  const writer = flowPrompt(input);
+  const raw = exampleAnswers.find((a) => a.type === 4)!.raw;
+  const resetsAt = new Date(Date.now() + 4 * 86400000).toISOString();
+  const window = (used: number) => ({ used, resetsAt, observedAt: new Date().toISOString() });
+  let claude: number | null = 35;
+  let codex: number | null = 40;
+  let renewDuringWrite = false;
+  let consumeReserve = false;
+  let refusal: 'week' | 'fiveHour' | 'review' | 'run' | 'lost' | undefined;
+  let reading: 'old' | 'writer' | 'checker' | 'missing' | 'reserve' | undefined;
+  let cached = '';
+  let signedOut = false;
+  const calls: { engine: string; op: string; id: string; payload: string }[] = [];
+  let leases = 0;
+  async function mock(engine: 'agy' | 'codex') {
+    const bridge = http.createServer(async (req, res) => {
+      const send = (value: unknown) => res.end(JSON.stringify(value));
+      if (req.url === '/health') {
+        const usage = { weekly: claude === null ? null : window(claude) };
+        return send({
+          auth: 'signed_in',
+          healthy: true,
+          slots: 2,
+          ...(engine === 'agy'
+            ? {
+                usageByOp: {
+                  video_kit: usage,
+                  video_kit_check: usage,
+                  dna: { weekly: window(100) },
+                },
+              }
+            : { usage: { weekly: codex === null ? null : window(codex) } }),
+        });
+      }
+      let payload = '';
+      for await (const chunk of req) payload += chunk;
+      const body = JSON.parse(payload);
+      if (engine === 'agy' && signedOut) return res.writeHead(409).end('{"error":"signed_out"}');
+      const quota = {
+        observedAt: new Date().toISOString(),
+        weekly: { remaining: refusal === 'fiveHour' ? 0.6 : 0, resetsAt },
+        fiveHour: { remaining: 0, resetsAt },
+      };
+      if (req.url === '/imt/lease') {
+        if (engine === 'agy' && refusal &&
+            (refusal === 'review' ? body.op === 'video_kit_check' : ['week', 'fiveHour'].includes(refusal))) {
+          res.writeHead(429);
+          return send({ error: 'quota_exhausted', quota });
+        }
+        if (engine === 'codex') {
+          if (codex === null) {
+            res.writeHead(503);
+            return send({ error: 'quota_unknown' });
+          }
+          const weekly = window(reading === 'reserve' ? 80 : codex);
+          if (reading === 'old') weekly.observedAt = new Date(Date.now() - 121_000).toISOString();
+          if (reading === 'writer' || reading === 'checker') {
+            if (body.op === 'video_kit')
+              cached = weekly.observedAt;
+            else if (reading === 'checker' && calls.at(-1)?.op === 'video_kit')
+              cached = weekly.observedAt;
+            else weekly.observedAt = cached;
+          }
+          return send({
+            lease: (++leases).toString(16).padStart(64, '0'),
+            usage: reading === 'missing' ? undefined : { weekly },
+          });
+        }
+        return send({ lease: (++leases).toString(16).padStart(64, '0') });
+      }
+      assert.equal(req.url, '/imt/run');
+      const { op, system, schema } = body;
+      calls.push({ engine, op, id: String(req.headers['x-imt-call-id']), payload });
+      if (engine === 'agy' && refusal === 'lost') return res.destroy();
+      if (engine === 'agy' && refusal === 'run') {
+        res.writeHead(429);
+        return send({ error: 'quota_exhausted', quota });
+      }
+      assert.ok(schemaGuard(schema));
+      if (op === 'video_kit') {
+        assert.equal(system, writer.system);
+        assert.deepEqual(schema, writer.schema);
+        if (renewDuringWrite) claude = 0;
+        if (consumeReserve) codex = 80;
+      } else {
+        assert.equal(op, 'video_kit_check');
+        assert.ok(system === checkPrompt || system === sitePrompt);
+      }
+      const data =
+        op === 'video_kit'
+          ? raw
+          : system === checkPrompt
+            ? { verdict: 'pass', problems: [] }
+            : clearSite(JSON.parse(body.input.parts[0].text));
+      send({
+        data,
+        model: engine === 'agy' ? 'claude-opus-5-5-high' : 'gpt-test',
+        usage: { input: 100, output: 50, thinking: 0, cache_read: 0 },
+      });
+    });
+    await new Promise<void>((done) => bridge.listen(0, '127.0.0.1', done));
+    t.after(() => {
+      bridge.close();
+      bridge.closeAllConnections();
+    });
+    const address = bridge.address();
+    assert.ok(address && typeof address !== 'string');
+    process.env[engine.toUpperCase() + '_BRIDGE_URL'] = 'http://127.0.0.1:' + address.port;
+    process.env[engine.toUpperCase() + '_BRIDGE_TOKEN'] = 'fixture-token-only';
+  }
+  await mock('agy');
+  await mock('codex');
+  const make = () =>
+    tracer.startActiveSpan('kit', async (span) => {
+      try {
+        return await writeFlow(
+          { db, secrets, generate: generateData },
+          lead,
+          'Reviewer',
+          input,
+          () => {},
+        );
+      } finally {
+        span.end();
+      }
+    });
+  async function expectKit(engine: 'agy' | 'codex') {
+    const before = calls.length;
+    const { review } = await make();
+    const runs = calls.slice(before);
+    assert.deepEqual(
+      runs.map((r) => r.op),
+      ['video_kit', 'video_kit_check', 'video_kit_check'],
+    );
+    assert.ok(runs.every((r) => r.engine === engine));
+    assert.equal(new Set(runs.map((r) => r.id)).size, 3);
+    assert.equal(review?.writerEngine, engine);
+    assert.equal(review.check?.engine, engine);
+    assert.equal(review.check.verdict, 'pass');
+    const label = engine === 'agy' ? 'Claude via agy' : 'Codex';
+    const html = renderToStaticMarkup(createElement(FlowEngines, { review }));
+    assert.ok(html.includes('Written by ' + label) && html.includes('Checked by ' + label));
+    return runs;
+  }
+  const waiting = async () => {
+    const before = leases;
+    await assert.rejects(
+      make(),
+      (e: Error) =>
+        e.message.includes('Waiting for agy Claude') &&
+        e.message.includes(new Date(resetsAt).toUTCString()),
+    );
+    assert.equal(leases, before);
+  };
+  await expectKit('agy');
+  claude = null;
+  await expectKit('agy');
+  claude = 100;
+  renewDuringWrite = true;
+  const runs = await expectKit('codex');
+  for (const { payload } of runs)
+    assert.doesNotMatch(payload, /555|0198|visits@|school\.test|Maple Street|456 Maple/i);
+  assert.match(runs[2].payload, /Call \[phone\] or email \[redacted\]\. \[redacted\]/);
+  assert.deepEqual(
+    db
+      .prepare(
+        'SELECT model FROM ai_usage_events WHERE project_id=? AND lead_id=? ORDER BY id DESC LIMIT 3',
+      )
+      .pluck()
+      .all(lead.project_id, lead.id),
+    Array(3).fill('agy/codex-gpt-test'),
+  );
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT json_extract(kit_check,'$.verdict') FROM ai_service_attempts WHERE project_id=? AND engine='codex' AND op='video_kit_check'",
+      )
+      .pluck()
+      .all(lead.project_id),
+    ['pass', 'pass'],
+  );
+  await expectKit('agy');
+  renewDuringWrite = false;
+  await t.test('only a confirmed exhausted Claude week at writer admission can change engines', async () => {
+    claude = null;
+    refusal = 'week';
+    await expectKit('codex');
+    claude = 20;
+    await expectKit('codex');
+    const before = calls.length;
+    codex = 80;
+    await assert.rejects(make(), KitWaiting);
+    codex = 40;
+    refusal = 'fiveHour';
+    await assert.rejects(make(), { code: 'quota_exhausted' });
+    assert.equal(calls.length, before);
+    refusal = 'review';
+    assert.equal((await make()).review?.draftOnly, true);
+    refusal = 'run';
+    await assert.rejects(make(), { code: 'quota_exhausted' });
+    refusal = 'lost';
+    await assert.rejects(make(), { code: 'unreachable' });
+    assert.deepEqual(calls.slice(before).map((c) => c.engine), ['agy', 'agy', 'agy']);
+    refusal = undefined;
+  });
+  claude = 100;
+  await t.test('a cached health reading cannot admit the writer or either check', async () => {
+    codex = 79;
+    const before = calls.length;
+    for (reading of ['old', 'missing', 'reserve'] as const) await assert.rejects(make(), KitWaiting);
+    assert.equal(calls.length, before);
+    for (reading of ['writer', 'checker'] as const) {
+      const count = calls.length;
+      const draft = await make();
+      assert.equal(calls.length - count, reading === 'writer' ? 1 : 2);
+      assert.equal(draft.review?.draftOnly, true);
+      assert.match(draft.review.check!.problems[0].why, /Waiting for agy Claude/);
+    }
+    reading = undefined;
+  });
+  await t.test('only Managers can disable the project exception, even with Codex listed', async () => {
+    const save = (revision: number, enabled?: boolean, role: 'admin' | 'researcher' = 'admin') =>
+      saveProjectAi(db, secrets, lead.project_id,
+        { source: 'agy', revision, flow_kit_codex: enabled }, { id: 1, name: 'Tester', role });
+    setFallbacks(db, ['codex']);
+    assert.throws(() => save(1, false, 'researcher'), { status: 403 });
+    assert.equal(save(1, false).flow_kit_codex, false);
+    assert.equal(save(2).flow_kit_codex, false);
+    await waiting();
+    claude = 20;
+    refusal = 'week';
+    await assert.rejects(make(), /Codex is off/);
+    refusal = undefined;
+    await expectKit('agy');
+    assert.equal(save(3, true).flow_kit_codex, true);
+    setFallbacks(db, []);
+    claude = 100;
+  });
+  consumeReserve = true;
+  const before = calls.length;
+  const draft = await make();
+  assert.equal(calls.length, before + 1);
+  assert.equal(draft.review?.draftOnly, true);
+  assert.match(draft.review.check!.problems[0].why, /Waiting for agy Claude/);
+  consumeReserve = false;
+  await waiting();
+  db.prepare('UPDATE audit_control SET config=? WHERE id=1').run(
+    JSON.stringify({ keep_weekly: { workers: { codex: 35 } } }),
+  );
+  codex = 65;
+  await waiting();
+  codex = null;
+  await waiting();
+  codex = 64;
+  setWorkerControl(db, 'codex', { paused: true });
+  await waiting();
+  setWorkerControl(db, 'codex', { paused: false });
+  await expectKit('codex');
+  setFallbacks(db, ['codex']);
+  claude = 20;
+  signedOut = true;
+  await assert.rejects(make(), /signed out/);
+  signedOut = false;
+  setFallbacks(db, []);
+  claude = 100;
+  delete process.env.CODEX_BRIDGE_TOKEN;
+  await waiting();
+  claude = 0;
+  await expectKit('agy');
+});
 
 test('original exports give seven tailored kits and one draft through the mocked workflow', async (t) => {
   const { db, secrets, allow } = reviewHarness(t);
@@ -5427,6 +5719,7 @@ test('Make kit checks the script and site, enforces draft gates and keeps four t
   let duringCheck: (() => void) | undefined;
   const bridge = http.createServer(async (req, res) => {
     if (req.url?.startsWith('/logs?')) return res.end('{"entries":[]}');
+    if (req.url === '/health') return res.end('{}');
     let text = '';
     for await (const chunk of req) text += chunk;
     const body = JSON.parse(text);
@@ -5651,7 +5944,7 @@ test('Make kit checks the script and site, enforces draft gates and keeps four t
   for (const op of ['video_kit', 'video_kit_check']) {
     assert.equal(canDo('agy', op), true);
     assert.equal(canDo('agy-2', op), true);
-    assert.equal(canDo('codex', op), false);
+    assert.equal(canDo('codex', op), true);
     assert.equal(canDo('codex-2', op), false);
     assert.equal(canDo('claude-1', op), false);
   }
@@ -5699,6 +5992,7 @@ test('Make kit checks the script and site, enforces draft gates and keeps four t
   );
   assert.deepEqual(first.review.check, {
     ...pass,
+    engine: 'agy',
     model: 'agy/' + model,
     input_tokens: usage.input + siteUsage.input,
     output_tokens: usage.output + siteUsage.output,

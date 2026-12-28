@@ -51,6 +51,7 @@ export interface ProjectAiSummary {
   assistant_monthly_tokens: number;
   /** Included only for projects granted agy (design 3.5, D5). */
   agy_reserve_weekly?: number;
+  flow_kit_codex?: boolean;
   agy_reserve_5h?: number;
   revision: number;
   updated_at: string;
@@ -118,6 +119,7 @@ export interface SaveProjectAiInput {
   assistant_enabled?: boolean;
   assistant_monthly_tokens?: number;
   agy_reserve_weekly?: number;
+  flow_kit_codex?: boolean;
   agy_reserve_5h?: number;
   /** Project's permanent AI ID. Required on PUT /api/projects/:projectId/ai to prevent saving to a replacement project. */
   ai_uid?: string;

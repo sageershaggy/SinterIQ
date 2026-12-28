@@ -6,6 +6,7 @@ import {
   checkDispatchJob,
   contextOf,
   guardDispatch,
+  isKitOp,
   setActualModel,
 } from './ai-dispatch';
 import { assertUsageModel } from './ai-cost';
@@ -13,6 +14,10 @@ import { auditHealth, noteClaudeQuota } from './bridge-slots';
 import { parseJson } from './validation';
 import { serviceCall } from './service-attempt';
 import { bridgeRequest } from './agy-http';
+import {
+  checkKitCodex, checkKitReading, ClaudeWeekExhausted, exhaustedWeek, kitAfterExhaustion,
+  kitAgyWorkers, kitKeep, KitWaiting, kitWorker, type KitChoice,
+} from './kit-routing';
 import { bridgeKey, type BridgeRoute } from './funding';
 import {
   canDo, dailyOrder, hold, kindOf, letGo, look, mainWorker, poolTimes, restAfter, resting, restLeft, stateOf, take,
@@ -181,20 +186,27 @@ export async function generateAgy(
   // A lease is 32 random bytes rendered in hex. Account for the full encoded envelope.
   if (Buffer.byteLength(JSON.stringify({ ...job, lease: '0'.repeat(64) })) > 2 * limit + 256 * 1024)
     tooLarge();
-  const work: Work = { ctx, config, options, reserve, job, op };
   const token = ctx.jobToken;
+  if (job.op !== op && (isKitOp(op) || isKitOp(job.op)))
+    throw new AiUnavailable('not_allowed');
+  const choice = isKitOp(op) ? await kitWorker(ctx) : undefined;
+  if (choice && token) token.kit = choice;
+  const work: Work = { ctx, config, options, reserve, job, op, choice };
   // The worker a job gave this company to. Only qualification-jobs.ts names one.
-  const own = workerOf(token);
+  const own = choice ? undefined : workerOf(token);
   const audit = job.op.startsWith('audit_');
   if (audit && (!own || !token?.engine || token.fallback || !canDo(own, job.op)))
     throw new AiUnavailable('not_allowed');
-  // A bulk import keeps to the workers attached to it. Everything else is daily work: agy, and when
-  // agy is full or fails, the workers a Manager put on the fallback list. The list starts empty.
+  // Kits stay on one engine. Bulk imports keep their attached workers. Only daily
+  // work uses the Manager's fallback order when agy is full or fails.
   const daily = !own || !!token?.fallback;
-  const left = daily
+  const left = choice?.engine === 'codex' ? ['codex'] : choice
+    ? kitAgyWorkers(choice)
+    : daily
     ? [...new Set([own ?? mainWorker, ...dailyOrder()])].filter((key) => canDo(key, job.op))
     : [own];
-  const others = left.length > 1;
+  let others = left.length > 1;
+  let startedWriter = false;
   const begun = Date.now();
   let agyTries = 0;
   let agyError: AiUnavailable | undefined;
@@ -204,6 +216,7 @@ export async function generateAgy(
     let place: Place | null = null;
     try {
       place = await findPlace(work, left, own, begun);
+      if (op === 'video_kit') startedWriter = true;
       const result = await runPlace(work, place);
       if (others) worked(db, place.key);
       return result;
@@ -212,9 +225,25 @@ export async function generateAgy(
       // None: every place on the list stayed taken, or its workers are out.
       const key = place?.key ?? failedOn.get(error as object);
       const main = !!key && kindOf(key) === 'agy';
+      if (error instanceof KitWaiting) throw error;
+      if (work.choice?.engine === 'codex' && canRunAgain(error) &&
+          (!place || ['busy', 'unreachable', 'signed_out', 'quota_reserved', 'quota_exhausted', 'quota_unknown'].includes(error.code)))
+        throw new KitWaiting(work.choice.renews);
       // A lost reply, a cancel and a refusal of the request itself end it here.
       // The kit review gets one attempt. A failure leaves the script in draft.
       if (audit || op === 'video_kit_check' || !canRunAgain(error) || token?.signal.aborted) throw error;
+      if (key && !place && !startedWriter && op === 'video_kit' && work.choice?.engine === 'agy' &&
+          error instanceof ClaudeWeekExhausted) {
+        guardDispatch(db, ctx);
+        work.choice.exhausted.add(key);
+        left.splice(left.indexOf(key), 1);
+        work.choice = await kitAfterExhaustion(ctx, work.choice, error.renews, left);
+        if (work.choice.engine === 'agy') continue;
+        if (token) token.kit = work.choice;
+        left.splice(0, left.length, 'codex');
+        others = false;
+        continue;
+      }
       // agy's second try is its own: another agy worker does not use it up.
       if (main && (key === mainWorker || !others) && worthRetrying(error, ctx, started) && !agyTries++) {
         await pause(ctx);
@@ -230,6 +259,7 @@ export async function generateAgy(
       if (!key || !left.length || Date.now() >= time) throw others ? nobody(agyError ?? lastError ?? error) : error;
       checkDispatchJob(ctx);
     } finally {
+      if (place && work.choice?.engine === 'codex') work.choice.finishedAt = Date.now();
       place?.release();
     }
   }
@@ -237,6 +267,7 @@ export async function generateAgy(
 
 /** One request, whoever answers it. */
 interface Work {
+  choice?: KitChoice;
   ctx: NonNullable<ReturnType<typeof contextOf>>;
   config: AgyConfig;
   options: GenerateOptions;
@@ -350,7 +381,7 @@ async function findPlace(work: Work, left: string[], own: string | undefined, be
 
 /** Asks one worker for a lease. `counted`: it takes a place of its own; `held`: already taken. */
 async function askPlace(
-  { ctx, reserve, job, op, options }: Work,
+  { ctx, reserve, job, op, options, choice }: Work,
   key: string,
   { counted, held, stop }: { counted: boolean; held?: boolean; stop?: AbortSignal },
 ): Promise<Place> {
@@ -364,11 +395,12 @@ async function askPlace(
   try {
     const route = workerRoute(key);
     if (!route) throw failure('unreachable');
+    if (choice?.engine === 'codex') await checkKitCodex(ctx, choice.renews);
     // Each try is its own line in the service log, matched with the bridge's own record.
     const call = serviceCall(ctx.projectId!);
     const attempt = call.attempt(db, route.engine, op as string, 'lease');
     try {
-      const lease = await requestLease(route, ctx, options, reserve, job.op, call.headers, stop, held);
+      const lease = await requestLease(route, ctx, options, reserve, job.op, call.headers, choice, stop, held);
       return { key, route, lease, call, attempt, release };
     } catch (error) {
       // Another worker took the request over while agy was full.
@@ -488,7 +520,7 @@ export class AuditModelUnavailable extends AiUnavailable {
 
 // Only Gemini jobs share the worker's default quota cache. Claude has its own
 // weekly window and may have no five-hour window. The bridge checks both at dispatch.
-const claudeOp = (op: string) => ['audit_sonnet', 'audit_opus', 'video_kit'].includes(op);
+const claudeOp = (op: string) => isKitOp(op) || op === 'audit_sonnet' || op === 'audit_opus';
 
 async function requestLease(
   route: BridgeRoute,
@@ -497,8 +529,9 @@ async function requestLease(
   reserve: AgyReserve,
   op: string,
   metadata: ReturnType<typeof serviceCall>['headers'],
+  choice?: KitChoice,
   stop?: AbortSignal,
-  /** IMT counted a free place there, so a long line means something is wrong. */
+  /** IMT counted a free place there, so a long line means something is wrong (not for Codex kits, which wait behind one another). */
   free?: boolean,
 ): Promise<string> {
   const { db } = ctx;
@@ -516,9 +549,12 @@ async function requestLease(
   options.onPhase?.('waiting');
   const ticket = await bridgeRequest(
     '/imt/lease',
-    sandbox || free ? 40000 : 130000,
+    sandbox || (free && choice?.engine !== 'codex') ? 40000 : 130000,
     // A job's worker says so, and the bridge then serves people's checks first.
-    JSON.stringify({ op, reserve, ...(ctx.jobToken?.engine && { bulk: true }) }),
+    JSON.stringify({
+      op, reserve, ...(ctx.jobToken?.engine && { bulk: true }),
+      ...(choice?.engine === 'codex' && { keep_weekly: kitKeep(ctx) }),
+    }),
     ctx,
     stop,
     route,
@@ -526,12 +562,17 @@ async function requestLease(
   );
   if (ticket.status !== 200) {
     if (agy && !gemini) noteClaudeQuota(route, ticket.body.quota);
+    if (agy && op === 'video_kit' && ticket.body.error === 'quota_exhausted') {
+      const renews = exhaustedWeek(ticket.body.quota);
+      if (renews) throw new ClaudeWeekExhausted(renews);
+    }
     const q = gemini ? rememberQuota(db, ticket.body.quota, bridgeKey(route)) : null;
     if (op.startsWith('audit_') && ticket.body.error === 'agy_failed' && ticket.body.modelUnavailable === true)
       throw new AuditModelUnavailable();
     // A refusal without a reading still has the last known reset time.
     throw failure(ticket.body.error, gemini ? quotaView(q ?? readQuota(db, bridgeKey(route)), reserve).resetsAt : undefined);
   }
+  if (choice?.engine === 'codex') checkKitReading(ctx, choice, ticket.body.usage);
   const lease = ticket.body.lease;
   if (typeof lease !== 'string' || !/^[a-f0-9]{64}$/.test(lease)) throw failure('busy');
   return lease;

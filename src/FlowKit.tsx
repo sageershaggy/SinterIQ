@@ -61,6 +61,21 @@ function screenLines(s: FlowScreen) {
   return s.updates.map((u, i) => [lanes[i], u.source, u.task, u.owner, u.date].join(' · '));
 }
 
+export function FlowEngines({ review }: Pick<FlowKit, 'review'>) {
+  if (!review?.writerEngine) return null;
+  const names = { agy: 'Claude via agy', codex: 'Codex' };
+  return (
+    <small>
+      Written by {names[review.writerEngine]} ·{' '}
+      {review.check?.engine
+        ? 'Checked by ' + names[review.check.engine]
+        : review.check
+          ? 'Check incomplete'
+          : 'Check skipped'}
+    </small>
+  );
+}
+
 export function FlowDraftNotice({ review }: Pick<FlowKit, 'review'>) {
   if (!review?.draftOnly) return null;
   return (
@@ -489,7 +504,7 @@ export function FlowKitPanel({
               {data.canMake ? 'Make kit' : 'Make kit · agy unavailable'}
             </button>
           </ActionWithTip>
-          <small>AI · {aiTaskInfo.writing.name} · Claude via agy</small>
+          <small>AI · {aiTaskInfo.writing.name} · Claude via agy, or Codex at the weekly limit if enabled.</small>
           {!data.canMake && (
             <p className="muted">
               This project needs the agy bridge enabled and selected. No paid API will be used.
@@ -503,6 +518,7 @@ export function FlowKitPanel({
             {kit.service} · {flowBand(kit.story_type, kit.demo.channel)}
           </h4>
           <p>{kit.story}</p>
+          <FlowEngines review={kit.review} />
           <FlowDraftNotice review={kit.review} />
           {kit.review && (
             <details>

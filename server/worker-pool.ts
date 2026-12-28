@@ -1,4 +1,4 @@
-import type { JobToken } from './ai-dispatch';
+import { isKitOp, type JobToken } from './ai-dispatch';
 import type { DB } from './database';
 import {
   auditHealth, bridgeSlots, claudeCapacity, learnBridgeSlots, learnClaudeContainer, weeklySeen,
@@ -49,7 +49,8 @@ const claudeWork = new Set<string>(['qualification', 'research', 'dna', 'audit_s
 export const canDo = (key: string, op: string) =>
   op === 'audit_codex' ? kindOf(key) === 'codex' :
   op.startsWith('audit_') ? kindOf(key) !== 'codex' && claudeWork.has(op) :
-  op === 'video_kit' || op === 'video_kit_check' ? kindOf(key) === 'agy' : kindOf(key) !== 'claude' || claudeWork.has(op);
+  isKitOp(op) ? kindOf(key) === 'agy' || key === 'codex' :
+  kindOf(key) !== 'claude' || claudeWork.has(op);
 
 /** Tests shorten these. */
 export const poolTimes = {

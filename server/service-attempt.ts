@@ -31,7 +31,7 @@ export function recordKitCheck(db: DB, projectId: number, check: FlowCheck) {
       `UPDATE ai_service_attempts SET kit_check=?
        WHERE kit_check IS NULL AND id=(
          SELECT id FROM ai_service_attempts
-         WHERE project_id=? AND trace_id=? AND engine='agy' AND op='video_kit_check'
+         WHERE project_id=? AND trace_id=? AND engine IN ('agy','codex') AND op='video_kit_check'
          ORDER BY id DESC LIMIT 1)`,
     ).run(JSON.stringify({ verdict, problems, input_tokens, output_tokens }), projectId, trace);
   } catch {

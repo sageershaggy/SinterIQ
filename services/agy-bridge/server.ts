@@ -38,7 +38,7 @@ import {
 } from './codex.ts';
 import { loginLane, type LoginCommand } from './login.ts';
 import { defaultMaxInputBytes, schemaGuard, TooLarge, validateInput, type Input } from './input.ts';
-import { freeMemory, Queue, type Caller } from './queue.ts';
+import { freeMemory, Queue, type Caller, type Gate } from './queue.ts';
 import {
   fallbackAllowed,
   geminiSnapshot,
@@ -76,6 +76,7 @@ interface Dependencies {
 }
 interface Lease {
   id: string;
+  gate?: Gate;
   caller: Caller;
   op: string;
   reserve: Reserve;
@@ -172,7 +173,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   const codexModel = (op: string) => taskModels.get(op === 'audit_codex' ? 'dna' : op) ?? model;
   function supports(op: string) {
     if (codex && op.startsWith('audit_')) return op === 'audit_codex';
-    return !!modelFor(op) && !(codex && (op === 'video_kit' || op === 'video_kit_check'));
+    return !!modelFor(op);
   }
   const spawn: typeof runCodex = deps.spawn ?? (codex ? runCodex : runAgy);
   const tokens = credentials(deps.tokens);
@@ -187,6 +188,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
   if (!Number.isInteger(slots) || slots < 1 || slots > maxSlots) throw Error('Invalid JOB_SLOTS');
   const logs = requestLog(engine, deps.logDir);
   const queue = new Queue(slots, deps.freeMemory ?? freeMemory, codex ? 80 : 170);
+  const kitGate: Gate = { busy: false };
   const status: Status = {
     auth: deps.initial?.auth ?? 'unknown',
     quota: codex ? null : (deps.initial?.quota ?? null),
@@ -390,24 +392,24 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     await clean();
   }
 
-  /**
-   * Reads the ChatGPT limits for the AI workers page. It asks no model and never decides whether
-   * work is admitted. Runs under a slot, after the answer went out, for 10 seconds at most.
-   */
-  async function readCodexUsage() {
-    if (!codex || !healthy || status.auth !== 'signed_in' || Date.now() < nextUsage) return;
+  // The workers page can show a previous reading. A kit lease needs its own successful probe.
+  async function readCodexUsage(force = false) {
+    if (!codex || !healthy || status.auth !== 'signed_in' || (!force && Date.now() < nextUsage)) return;
+    let reading: CodexUsage | undefined;
     // After a failure it waits longer, so a broken reading costs the jobs next to nothing.
     nextUsage = Date.now() + 10 * 60_000;
     try {
       const output = await withHome(() =>
         spawn(rateLimitArgs, deps.jobs, 10_000, undefined, rateLimitRequest),
       );
-      codexUsage = parseRateLimits(output);
+      reading = parseRateLimits(output);
+      codexUsage = reading;
       nextUsage = Date.now() + 2 * 60_000;
     } catch {
       // The page shows how old the last reading is.
     }
     await clean();
+    return reading;
   }
 
   function statusRefusal() {
@@ -458,11 +460,11 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
    * conversations with company text, so once it has waited long enough no new job starts until
    * the running ones end and it is cleaned.
    */
-  function releaseSlot() {
+  function releaseSlot(gate?: Gate) {
     const video = videos > 0 || [...leases.values()].some((lease) => lease.op === 'video');
     if (dirtySince && Date.now() - dirtySince >= (video ? drainAtLatestMs : drainAfterMs) && !chat.active)
       queue.pause();
-    queue.release();
+    queue.release(gate);
     if (queue.paused && (!queue.active || !dirtySince)) void finishDrain();
   }
   async function finishDrain() {
@@ -474,7 +476,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
 
   function releaseLease(lease: Lease) {
     clearTimeout(lease.timer);
-    if (leases.delete(lease.id)) releaseSlot();
+    if (leases.delete(lease.id)) releaseSlot(lease.gate);
   }
 
   const server = createServer(async (req, res) => {
@@ -596,6 +598,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       if (!res.writableEnded) controller.abort();
     });
     let reserve: Reserve | undefined, job: Job | undefined;
+    let kitKeep: number | undefined;
     let granted: Lease | undefined;
     let bulk = false;
     try {
@@ -606,6 +609,12 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       log.model = serviceModel(codex ? (codexModel(op) ?? 'default') : modelFor(op));
       if (req.url === '/imt/lease') {
         reserve = reserveFor(codex ? undefined : body.reserve, floor);
+        if (codex && (op === 'video_kit' || op === 'video_kit_check')) {
+          const keep = body.keep_weekly;
+          if (typeof keep !== 'number' || !Number.isInteger(keep) || keep < 0 || keep > 100)
+            return sendError('quota_unknown');
+          kitKeep = keep;
+        }
         bulk = body.bulk === true;
       } else {
         const lease = typeof body.lease === 'string' ? leases.get(body.lease) : undefined;
@@ -637,8 +646,10 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
       const error = immediateRefusal(reserve, op);
       if (error) return sendError(error);
       const waiting = Date.now(), kept = reserve;
+      // Hold this gate from the fresh usage probe through lease expiry or run cleanup.
+      const gate = kitKeep === undefined ? undefined : kitGate;
       for (let waited: number | undefined; ; waited = Date.now() - waiting) {
-        const acquired = await queue.acquire(caller, signal, bulk, waited, () => mostFor(kept, op));
+        const acquired = await queue.acquire(caller, signal, bulk, waited, () => mostFor(kept, op), gate);
         log.queue_ms = Date.now() - waiting;
         if (!acquired) return sendError('busy');
         let lease: Lease | undefined;
@@ -649,9 +660,20 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
           if (signal.aborted) return;
           // Give the slot back and queue again until the other jobs have ended.
           if (queue.active > mostFor(reserve, op)) continue;
+          let usage: CodexUsage | undefined;
+          if (kitKeep !== undefined) {
+            usage = await readCodexUsage(true);
+            if (signal.aborted) return;
+            if (!usage?.weekly || Date.parse(usage.weekly.resetsAt) <= Date.now())
+              return sendError('quota_unknown');
+            if (usage.weekly.used >= 100 - kitKeep) return sendError('quota_reserved');
+            if (usage.fiveHour && usage.fiveHour.used >= 100 && Date.parse(usage.fiveHour.resetsAt) > Date.now())
+              return sendError('quota_exhausted');
+          }
           const expires = Date.now() + 20_000;
           const issued: Lease = {
             caller,
+            gate,
             op,
             reserve,
             expires,
@@ -664,9 +686,10 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
             lease: lease.id,
             expiresAt: new Date(expires).toISOString(),
             ...(codex && { quota: null }),
+            ...(usage && { usage }),
           });
         } finally {
-          if (!lease) releaseSlot();
+          if (!lease) releaseSlot(gate);
         }
       }
     }
@@ -733,7 +756,7 @@ export function createBridge(deps: Dependencies, env: NodeJS.ProcessEnv = proces
     } finally {
       if (granted.op === 'video') videos--;
       running.delete(mine);
-      releaseSlot();
+      releaseSlot(granted.gate);
     }
   });
 

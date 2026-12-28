@@ -1184,10 +1184,10 @@ export const pageHelp = {
   'settings:ai-workers': {
     title: 'AI workers',
     short: 'Manage the workers that check companies in bulk.',
-    what: 'IMT shows how many companies are waiting and how many each worker is checking. agy and any agy worker you add do the daily AI work. Codex and Claude help with it only when you put them on the fallback list, and with a bulk import only when you attach them to it. A pause stops new checks of many companies and skips a paused fallback. A check of one company still runs on agy. Checks in progress finish first.',
+    what: 'IMT shows how many companies are waiting and how many each worker is checking. agy and any agy worker you add do the daily AI work. Codex and Claude help through the fallback list or when attached to a bulk import. Even with an empty list, Flow kits can use Codex when agy Claude’s weekly allowance runs out. New kits return to agy when it renews. Managers can turn this off in Project settings. A pause stops new bulk checks and skips a paused fallback. A check of one company still runs on agy. Checks in progress finish first.',
     how: [
       'Compare the number waiting with the number being checked. The counts refresh every five seconds. Select agy, Codex or Claude to open its workers.',
-      'Under When agy can’t answer, choose who takes daily work when agy is full or fails, in order, and select Save order. Leave it empty to use agy only. An added agy worker on this list helps only in its place there.',
+      'Under When agy can’t answer, choose who takes daily work when agy is full or fails, in order, and select Save order. An added agy worker on this list helps only in its place there.',
       'See how much of its 5-hour and weekly limits each worker has used and when they renew. A worker shows only the limits it reports.',
       'In Data audit, choose 1 to 60 companies at a time, workers and how much of each week to keep. Select Save audit workers to apply changes on the next reading. Include agy or Claude so two different models can read each company.',
       'Pause or resume one worker or the whole team. To limit simultaneous checks, change Companies at a time and select Save. The main agy takes up to 50.',

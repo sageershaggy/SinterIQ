@@ -59,6 +59,7 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
       tokens,
       jobs,
       initial: { auth: 'unknown', quota: null },
+      freeMemory: () => Infinity,
       cleanHome: async () => {},
       spawn: async (args, dir, ms, signal, stdin) => {
         calls.push(args);
@@ -83,7 +84,7 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
     client
       .post('/imt/lease')
       .auth(token, { type: 'bearer' })
-      .send({ op, reserve: { weekly: 0.9, fiveHour: 0.9 } });
+      .send({ op, reserve: { weekly: 0.9, fiveHour: 0.9 }, ...(op.startsWith('video_kit') && { keep_weekly: 20 }) });
   const run = (lease: string, extra = {}) =>
     client
       .post('/imt/run')
@@ -92,10 +93,106 @@ async function setup(t: TestContext, env: NodeJS.ProcessEnv = { BRIDGE_ENGINE: '
   return { jobs, fake, calls, health, lease, run };
 }
 
-test('Codex refuses both Flow kit operations before taking a lease', async (t) => {
+test('Flow writing and checking use fresh ephemeral Codex calls with their own prompt and schema', async (t) => {
+  const b = await setup(t, { BRIDGE_ENGINE: 'codex', CODEX_MODEL: 'gpt-test' });
+  const dirs = new Set<string>();
+  b.fake.limits = async () => limitsReply({ primary: { ...weekWindow, usedPercent: 40 } });
+  for (const op of ['video_kit', 'video_kit_check']) {
+    const system = 'Instructions for ' + op;
+    const schema = { type: 'object', properties: { [op]: { type: 'boolean' } } };
+    b.fake.run = async (dir, stdin) => {
+      dirs.add(dir);
+      assert.ok(stdin?.startsWith(system));
+      assert.ok(stdin?.includes(input.parts[0].text));
+      assert.deepEqual(JSON.parse(await readFile(join(dir, 'schema.json'), 'utf8')), schema);
+      return success(JSON.stringify({ [op]: true }));
+    };
+    const { lease, usage } = (await b.lease(prod, op).expect(200)).body;
+    assert.equal(usage.weekly.used, 40);
+    const { body } = await b.run(lease, { op, system, schema }).expect(200);
+    assert.equal(body.model, 'gpt-test');
+    assert.deepEqual(body.data, { [op]: true });
+  }
+  assert.equal(dirs.size, 2);
+  const runs = b.calls.filter(([arg]) => arg === 'exec');
+  assert.equal(runs.length, 2);
+  for (const args of runs) {
+    assert.ok(args.includes('--ephemeral') && !args.includes('resume'));
+    assert.ok(args.includes('--output-schema') && args.includes('gpt-test'));
+  }
+});
+
+test('Flow leases bypass the two-minute cache and never spend a stale or reserved week', async (t) => {
   const b = await setup(t);
-  for (const op of ['video_kit', 'video_kit_check']) await b.lease(prod, op).expect(400);
-  assert.deepEqual(b.calls, []);
+  let used = 79;
+  b.fake.limits = async () => limitsReply({ primary: { ...weekWindow, usedPercent: used } });
+  const { lease } = (await b.lease(prod, 'video_kit').expect(200)).body;
+  await b.run(lease, { op: 'video_kit' }).expect(200);
+  assert.equal((await b.health()).body.usage.weekly.used, 79);
+  b.fake.limits = async () => { throw Error('offline'); };
+  assert.equal((await b.lease(prod, 'video_kit_check').expect(503)).body.error, 'quota_unknown');
+  assert.equal((await b.health()).body.usage.weekly.used, 79);
+  used = 80;
+  b.fake.limits = async () => limitsReply({ primary: { ...weekWindow, usedPercent: used } });
+  assert.equal((await b.lease(prod, 'video_kit_check').expect(429)).body.error, 'quota_reserved');
+  assert.equal(b.calls.filter(([arg]) => arg === 'exec').length, 1);
+});
+
+test('a Flow kit takes the last Codex slot while 25 audits are running', { timeout: 15_000 }, async (t) => {
+  const b = await setup(t, { BRIDGE_ENGINE: 'codex', JOB_SLOTS: '26' });
+  b.fake.limits = async () => limitsReply({ primary: { ...weekWindow, usedPercent: 40 } });
+  let release!: () => void, ready!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { ready = resolve; });
+  let running = 0;
+  b.fake.run = async (_dir, stdin) => {
+    if (stdin?.startsWith('Audit')) {
+      if (++running === 25) ready();
+      await hold;
+      running--;
+    }
+    return success('answer');
+  };
+  const audits = Promise.all(Array.from({ length: 25 }, async () => {
+    const op = 'audit_codex';
+    const { lease } = (await b.lease(prod, op).expect(200)).body;
+    await b.run(lease, { op, system: 'Audit evidence.' }).expect(200);
+  }));
+  try {
+    await Promise.race([started, audits]);
+    const op = 'video_kit';
+    const { lease } = (await b.lease(prod, op).timeout(5000).expect(200)).body;
+    assert.equal((await b.health()).body.active, 26);
+    await b.run(lease, { op }).expect(200);
+    assert.equal(running, 25);
+  } finally {
+    release();
+    await audits;
+  }
+});
+
+test('a queued Flow check probes again only after the writer finishes, leaving ordinary slots free', async (t) => {
+  const b = await setup(t, { BRIDGE_ENGINE: 'codex', JOB_SLOTS: '3' });
+  let used = 40;
+  const probes: number[] = [];
+  b.fake.limits = async () => {
+    probes.push(used);
+    return limitsReply({ primary: { ...weekWindow, usedPercent: used } });
+  };
+  const writer = (await b.lease(prod, 'video_kit').expect(200)).body;
+  const check = b.lease(prod, 'video_kit_check').timeout(5000).then((res) => res.body);
+  for (let i = 0; i < 100 && !(await b.health()).body.queued; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await b.health()).body.queued, 1);
+  await b.lease(prod, 'dna').timeout(2000).expect(200);
+  b.fake.run = async () => {
+    assert.deepEqual(probes, [40]);
+    assert.equal((await b.health()).body.queued, 1);
+    used = 65;
+    return success('answer');
+  };
+  await b.run(writer.lease, { op: 'video_kit' }).expect(200);
+  assert.equal((await check).usage.weekly.used, 65);
+  assert.deepEqual(probes, [40, 65]);
 });
 
 test('Codex admits unknown quota, passes ordered stdin and a schema, and uses the last answer', async (t) => {

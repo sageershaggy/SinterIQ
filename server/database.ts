@@ -449,6 +449,8 @@ function installProjectAiSchema(db: DB, secrets?: Secrets) {
   const projectAiColumns = db
     .prepare("SELECT name FROM pragma_table_info('project_ai_settings')")
     .all() as Array<{ name: string }>;
+  if (!projectAiColumns.some((column) => column.name === 'flow_kit_codex'))
+    db.exec('ALTER TABLE project_ai_settings ADD COLUMN flow_kit_codex INTEGER NOT NULL DEFAULT 1 CHECK(flow_kit_codex IN (0,1))');
   for (const col of ['api_key_fp', 'tavily_key_fp', 'places_key_fp'] as const) {
     if (!projectAiColumns.some((column) => column.name === col)) {
       db.exec(`ALTER TABLE project_ai_settings ADD COLUMN ${col} TEXT`);

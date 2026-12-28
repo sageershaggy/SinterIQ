@@ -1,5 +1,5 @@
 export const flowCheckHelp =
-  'Claude checks the finished script against the buyer’s words and screen, then reads the saved website pages for limits on the request. The kit stays in draft if either check fails or is incomplete.';
+  'A separate AI call checks the finished script against the buyer’s words and screen. Further calls check the saved website pages for limits on the request. The kit stays in draft if any check fails or is incomplete.';
 
 /**
  * Plain-English explanations for user action buttons and menu items across IMT.
@@ -504,7 +504,8 @@ export const actionHelp = {
   'settings.fallback_down': 'Ask this worker later when agy is full or fails.',
   'settings.fallback_remove': 'Take this worker off the list. It stays on the page and keeps its bulk imports.',
   'settings.fallback_add': 'Put one more worker at the end of the list.',
-  'settings.fallback_save': 'Use this order for daily work from the next request. Checks in progress finish where they are.',
+  'settings.fallback_save': 'Use this order for daily work from the next request. Flow kits have a separate Codex switch in Project settings.',
+  'project.flow_kit_codex': 'Allow Codex to write and check Flow kits while agy Claude’s weekly allowance is used up, even with an empty fallback list. New kits return to agy when it renews. Turn this off to wait for agy.',
   'settings.fallback_undo': 'Drop your changes and show the saved order.',
   'settings.worker_pause': 'Let this worker finish its current checks without taking more companies. It is skipped as a fallback, and a check of one company still runs on agy.',
   'settings.worker_resume': 'Allow this worker to take companies from the queue again.',

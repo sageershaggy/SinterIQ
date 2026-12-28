@@ -36,8 +36,14 @@ const growMs = 20_000;
 /** These run whatever the memory says, so work never stands still. */
 const always = 4;
 
+/** A gate serializes one group of requests without reducing the bridge's slot count. */
+export interface Gate {
+  busy: boolean;
+}
+
 interface Waiting {
   most: () => number;
+  gate?: Gate;
   start: () => void;
 }
 
@@ -65,14 +71,16 @@ export class Queue {
     this.free = free;
   }
 
-  private open(most: number) {
-    if (this.paused || this.active >= Math.min(this.slots, most)) return false;
+  private open(most: number, gate?: Gate) {
+    if (gate?.busy || this.paused || this.active >= Math.min(this.slots, most)) return false;
     if (this.active < always) return true;
     const since = Date.now() - growMs;
     this.started = this.started.filter((at) => at > since);
     return this.free() >= (this.started.length + 1) * this.runMemory;
   }
-  private start() {
+  private start(gate?: Gate) {
+    // Claim both before resolving the promise or granting the next waiter.
+    if (gate) gate.busy = true;
     this.active++;
     this.started.push(Date.now());
     // By then its memory shows, and another run may fit.
@@ -92,11 +100,12 @@ export class Queue {
    */
   acquire(
     caller: Caller, signal: AbortSignal, bulk = false, waited?: number, most: () => number = () => Infinity,
+    gate?: Gate,
   ): Promise<boolean> {
     // Those already in line go first, in case something changed since they were last looked at.
     this.grant();
-    if (this.open(most())) {
-      this.start();
+    if (this.open(most(), gate)) {
+      this.start(gate);
       return Promise.resolve(true);
     }
     if (waited === undefined && this.queued >= 64) return Promise.resolve(false);
@@ -111,7 +120,7 @@ export class Queue {
         signal.removeEventListener('abort', cancel);
         resolve(granted);
       };
-      const grant = { most, start: () => finish(true) };
+      const grant = { most, gate, start: () => finish(true) };
       const cancel = () => finish(false);
       const timer = setTimeout(
         cancel,
@@ -122,7 +131,8 @@ export class Queue {
     });
   }
 
-  release() {
+  release(gate?: Gate) {
+    if (gate) gate.busy = false;
     this.active--;
     this.grant();
   }
@@ -139,9 +149,9 @@ export class Queue {
   grant() {
     // The first in line whose own limit allows it. One that has to wait does not hold up the others.
     for (;;) {
-      const next = this.waiting.flatMap((tier) => [...tier]).find(({ most }) => this.open(most()));
+      const next = this.waiting.flatMap((tier) => [...tier]).find(({ most, gate }) => this.open(most(), gate));
       if (!next) return;
-      this.start();
+      this.start(next.gate);
       next.start();
     }
   }

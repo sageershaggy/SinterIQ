@@ -28,6 +28,7 @@ const ENV_KEYS = [
   'TAVILY_API_KEY',
   'GOOGLE_PLACES_API_KEY',
   'AGY_BRIDGE_TOKEN',
+  'AGY_BRIDGE_URL',
 ] as const;
 
 const ORIGIN = 'https://imt.example.org';
@@ -505,6 +506,24 @@ test('POST /api/projects/:id/ai/test uses saved project key at its bound endpoin
   assert.equal(sent.length, countBeforeSuspend);
 });
 
+test('Flow kit Codex is on by default and only a Manager can change it for an agy project', async (t) => {
+  const { req, sessions, uid } = await createFixture(t, { fundingMode: 'strict' });
+  process.env.IMT_AGY_PROJECTS = uid(3);
+  process.env.AGY_BRIDGE_URL = 'http://127.0.0.1:8790';
+  process.env.AGY_BRIDGE_TOKEN = 'fixture-token-only';
+  const path = '/api/projects/3/ai';
+  const initial = await req('get', path, sessions.manager).expect(200);
+  assert.equal(initial.body.flow_kit_codex, true);
+  const input = { source: 'agy', ai_uid: uid(3), revision: 0, flow_kit_codex: false };
+  for (const session of [sessions.bda, sessions.sales, sessions.viewAsBda])
+    await req('put', path, session).send(input).expect(403);
+  await req('put', path, sessions.manager).send({ ...input, flow_kit_codex: 'false' }).expect(400);
+  await req('put', path, sessions.manager).send(input).expect(200);
+  const saved = await req('get', path, sessions.manager).expect(200);
+  assert.equal(saved.body.flow_kit_codex, false);
+  await req('put', path, sessions.manager).send({ ...input, flow_kit_codex: true }).expect(409);
+});
+
 test('Disallowed sources and agy reserve fields are absent on non-agy projects, search keys are never echoed, and Assistant switch refuses untested connections', async (t) => {
   const { db, req, sessions, uid } = await createFixture(t, { fundingMode: 'strict' });
   process.env.IMT_ASSISTANT_CHAT = '1';
@@ -526,6 +545,7 @@ test('Disallowed sources and agy reserve fields are absent on non-agy projects, 
   assert.deepEqual(inHouseInitial.body.allowed_sources, ['workspace_key', 'project_key']);
   assert.equal(inHouseInitial.body.agy_granted, false);
   assert.equal('agy_reserve_weekly' in inHouseInitial.body, false);
+  assert.equal('flow_kit_codex' in inHouseInitial.body, false);
   assert.equal('agy_reserve_5h' in inHouseInitial.body, false);
 
   // Disallowed sources and reserve writes refused with 403.
@@ -537,6 +557,9 @@ test('Disallowed sources and agy reserve fields are absent on non-agy projects, 
     .expect(403);
   await req('put', '/api/projects/3/ai', sessions.manager)
     .send({ source: 'workspace_key', agy_reserve_weekly: 0.25, ai_uid: uid(3), revision: 0 })
+    .expect(403);
+  await req('put', '/api/projects/3/ai', sessions.manager)
+    .send({ source: 'workspace_key', flow_kit_codex: true, ai_uid: uid(3), revision: 0 })
     .expect(403);
 
   // Save project key + search keys on client project with an UNTESTED model.

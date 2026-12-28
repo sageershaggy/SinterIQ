@@ -239,7 +239,7 @@ test('ProjectAiSettingsView enables Assistant switch only for a tested project k
   assert.doesNotMatch(inHouseHtml, /value="agy"/);
   assert.doesNotMatch(inHouseHtml, /project_tavily_key|project_places_key/);
   assert.doesNotMatch(inHouseHtml, /project_assistant_enabled/);
-  assert.doesNotMatch(inHouseHtml, /agy_reserve_weekly|agy_reserve_5h/);
+  assert.doesNotMatch(inHouseHtml, /agy_reserve_weekly|agy_reserve_5h|flow_kit_codex/);
 
   // In-house project WITH agy_granted: shows agy option AND weekly/5h reserve % inputs (5-90).
   const agyProject = sampleManagerData({
@@ -260,6 +260,8 @@ test('ProjectAiSettingsView enables Assistant switch only for a tested project k
     }),
   );
   assert.match(agyHtml, /value="agy"/);
+  assert.match(agyHtml, /name="flow_kit_codex"[^>]*checked/);
+  assert.equal(draftFromProjectAi({ ...agyProject, flow_kit_codex: false }).flow_kit_codex, false);
   assert.match(agyHtml, /name="agy_reserve_weekly_pct"[^>]*value="20"/);
   assert.match(agyHtml, /name="agy_reserve_5h_pct"[^>]*value="15"/);
 
@@ -277,6 +279,7 @@ test('ProjectAiSettingsView enables Assistant switch only for a tested project k
   assert.equal(clientPayload.ok, true);
   if (clientPayload.ok) {
     assert.equal('agy_reserve_weekly' in clientPayload.payload, false);
+    assert.equal('flow_kit_codex' in clientPayload.payload, false);
     assert.equal('agy_reserve_5h' in clientPayload.payload, false);
     assert.equal(clientPayload.payload.assistant_enabled, true);
   }
@@ -284,11 +287,13 @@ test('ProjectAiSettingsView enables Assistant switch only for a tested project k
   const agyPayload = buildProjectAiSavePayload(agyProject, {
     ...draftFromProjectAi(agyProject),
     agy_reserve_weekly_pct: '25',
+    flow_kit_codex: false,
     agy_reserve_5h_pct: '10',
   });
   assert.equal(agyPayload.ok, true);
   if (agyPayload.ok) {
     assert.equal(agyPayload.payload.agy_reserve_weekly, 0.25);
+    assert.equal(agyPayload.payload.flow_kit_codex, false);
     assert.equal(agyPayload.payload.agy_reserve_5h, 0.1);
   }
 

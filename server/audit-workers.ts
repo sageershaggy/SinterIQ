@@ -1,7 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { z } from 'zod';
-import type { AuditConfig } from '../shared/data-audit';
-import { defaultKeepWeekly, keptFor } from '../shared/weekly-keep';
+import { readerConfig } from './audit-config';
+import { keptFor } from '../shared/weekly-keep';
 import { generateData } from './ai';
 import { meteredGenerate } from './ai-cost';
 import { actualModel, AiUnavailable, dispatchContext, jobToken } from './ai-dispatch';
@@ -42,28 +41,6 @@ export class AuditWait extends Error {}
 class NoCapacity extends AuditWait {}
 export const readerWait = { maxMs: 600_000, pollMs: 2_000 };
 type Choice = { worker: string; family: Family };
-const workerKey = z.string().regex(/^(?:(?:agy|codex)(?:-[23])?|claude-[1-9]|local-\d{2,5})$/);
-const percent = z.int().min(0).max(90);
-export const auditConfig = z.strictObject({
-  workers: z
-    .array(workerKey)
-    .min(1)
-    .max(11)
-    .refine((keys) => new Set(keys).size === keys.length)
-    .nullable()
-    .default(null),
-  keep_weekly: z
-    .strictObject({
-      percent: percent.default(defaultKeepWeekly),
-      workers: z.record(workerKey, percent).optional(),
-    })
-    .prefault({}),
-});
-
-export function readerConfig(db: DB): AuditConfig {
-  const raw = db.prepare('SELECT config FROM audit_control WHERE id=1').pluck().get() as string;
-  return auditConfig.parse(JSON.parse(raw));
-}
 
 const keys = () => [
   ...claudeContainers().map((c) => workerName(c.key)),

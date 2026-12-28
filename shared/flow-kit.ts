@@ -107,6 +107,7 @@ export interface FlowDemo {
   }[];
 }
 export interface FlowCheck {
+  engine?: 'agy' | 'codex';
   verdict: 'pass' | 'draft';
   problems: { where: string; why: string; quote?: string }[];
   model: string | null;
@@ -116,6 +117,7 @@ export interface FlowCheck {
 export interface FlowScript {
   // Earlier kits predate source review. Never include these in FlowAssembly.
   review?: {
+    writerEngine?: 'agy' | 'codex';
     draftOnly: boolean;
     submissionTime?: string;
     check?: FlowCheck;

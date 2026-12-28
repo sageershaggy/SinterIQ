@@ -5,6 +5,7 @@ import {
   dispatchContext,
   type DispatchOp,
   type DispatchContext,
+  isKitOp,
   jobToken,
   type JobToken,
 } from './ai-dispatch';
@@ -89,7 +90,8 @@ export function routeForDispatch(
     token ?? (op === 'discovery' ? jobToken() : undefined),
   );
   if ((task === 'assistant') !== (op === 'assistant')) throw new AiUnavailable('not_allowed');
-  if ((op === 'video_kit' || op === 'video_kit_check') && ctx.funding !== 'agy')
+  // Codex kit calls still require an authorized agy project and keep its funding classification.
+  if (isKitOp(op) && ctx.funding !== 'agy')
     throw new AiUnavailable('not_allowed', 'Make kit requires the agy bridge for this project.');
   if (ctx.funding === 'agy') {
     if (!ctx.projectUid) throw new AiUnavailable('not_allowed');

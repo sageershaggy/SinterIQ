@@ -343,7 +343,8 @@ test('the fallback section starts empty, shows the order and says who is skipped
     );
   const all = [worker, computer, agy, codex];
   const empty = show(all, []);
-  assert.match(empty, /When agy can’t answer.*No fallback is chosen, so all daily work waits for agy/);
+  assert.match(empty, /When agy can’t answer.*No fallback is chosen, so daily work waits for agy/);
+  assert.match(empty, /Flow kits use Codex when agy Claude’s weekly allowance runs out and return to agy when it renews.*Project settings/);
   assert.doesNotMatch(empty, /<select|Save order/);
   assert.match(empty, /Bulk imports keep to the workers attached to them.*chat.*never Claude/);
   const html = show(all, ['codex', 'claude-2']);

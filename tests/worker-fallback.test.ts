@@ -36,6 +36,7 @@ async function worker(t: TestContext, name: string, engine: keyof typeof models,
   const w = {
     slots, active: 0, most: 0, health: {} as object,
     refuse: undefined as string | undefined,
+    refusalQuota: null as object | null,
     fail: undefined as string | undefined,
     /** Runs wait until this is resolved. */
     hold: undefined as Promise<void> | undefined,
@@ -51,7 +52,7 @@ async function worker(t: TestContext, name: string, engine: keyof typeof models,
     if (req.url === '/imt/lease') {
       if (w.refuse) {
         log.push(name + ' refused');
-        return reply(res, { error: w.refuse, quota: null }, 503);
+        return reply(res, { error: w.refuse, quota: w.refusalQuota }, w.refusalQuota ? 429 : 503);
       }
       const grant = () => {
         w.most = Math.max(w.most, ++w.active);
@@ -546,6 +547,63 @@ test('an extra agy shares the daily work with agy, before the list', async (t) =
   assert.equal(await f.ask(), 'agy-2');
   assert.equal(await f.ask(), 'agy-2');
   assert.ok(!f.log.includes('codex'));
+});
+
+async function kitPool(t: TestContext) {
+  const f = await setup(t, { extra: 1 });
+  const third = await worker(t, 'agy-3', 'agy', f.log);
+  fs.writeFileSync(path.join(process.env.INNOVISTA_DATA_DIR!, bridgeContainersFile), JSON.stringify([
+    { key: 'agy-2', url: f.extra.url, token: '2'.repeat(64) },
+    { key: 'agy-3', url: third.url, token: '3'.repeat(64) },
+  ]));
+  const ask = async (op: 'video_kit' | 'video_kit_check', token = jobToken()) => {
+    const config = projectConfig(f.db, f.secrets, 'writing', 1, op, token);
+    await generateData(config, 'rules', { id: 1 }, { op, answerSchema: { type: 'object' } });
+  };
+  return { f, third, ask };
+}
+
+test('Flow writers and checks use every free agy in daily order and skip other engines', async (t) => {
+  const { f, ask } = await kitPool(t);
+  f.list('codex', 'claude', 'agy-2');
+  const token = jobToken();
+  // agy-3 shares the daily load, while agy-2 comes after the listed non-agy workers.
+  poolOf(f.db).jobs = (key) => Number(key === 'agy');
+  await ask('video_kit', token);
+  poolOf(f.db).jobs = (key) => Number(key === 'agy' || key === 'agy-3');
+  await ask('video_kit_check', token);
+  assert.deepEqual(f.log, ['agy-3', 'agy-2']);
+  assert.deepEqual(f.attempts(), ['agy ok', 'agy ok']);
+});
+
+test('an exhausted agy-2 leaves agy-3 available for Flow even when Codex is off', async (t) => {
+  const { f, third, ask } = await kitPool(t);
+  const observedAt = new Date().toISOString();
+  const resetsAt = new Date(Date.now() + 86_400_000).toISOString();
+  const health = (used: number) => ({ usageByOp: { video_kit: { weekly: { used, observedAt, resetsAt } } } });
+  f.agy.health = health(30);
+  poolOf(f.db).jobs = (key) => Number(key === 'agy');
+  f.extra.refuse = 'quota_exhausted';
+  f.extra.refusalQuota = { observedAt, weekly: { remaining: 0, resetsAt } };
+  third.health = health(10);
+  for (const enabled of [true, false]) {
+    saveProjectAi(f.db, f.secrets, 1,
+      { source: 'agy', revision: enabled ? 1 : 2, flow_kit_codex: enabled },
+      { id: 1, name: 'Manager', role: 'admin' });
+    const token = jobToken();
+    await ask('video_kit', token);
+    await ask('video_kit_check', token);
+    assert.deepEqual(f.log.splice(0), ['agy-2 refused', 'agy-3', 'agy-3']);
+  }
+  // A health reading from the primary is also specific to that worker.
+  f.agy.health = health(100);
+  poolOf(f.db).jobs = () => 0;
+  await ask('video_kit');
+  assert.deepEqual(f.log.splice(0), ['agy-2 refused', 'agy-3']);
+  third.refuse = 'quota_exhausted';
+  third.refusalQuota = f.extra.refusalQuota;
+  await assert.rejects(ask('video_kit'), /Codex is off/);
+  assert.deepEqual(f.log, ['agy-2 refused', 'agy-3 refused']);
 });
 
 test('an extra agy on the fallback list only helps in its place there', async (t) => {

@@ -144,7 +144,8 @@ function prepareProjectAiSave(
   }
   if (
     !agyGranted(existing.project) &&
-    (input.agy_reserve_weekly !== undefined || input.agy_reserve_5h !== undefined)
+    (input.agy_reserve_weekly !== undefined || input.agy_reserve_5h !== undefined ||
+      input.flow_kit_codex !== undefined)
   ) {
     throw new HttpError(403, 'agy reserve settings are only available for projects granted agy.');
   }

@@ -22,12 +22,11 @@ import {
 } from './audit-company';
 import { combineReaders, InvalidReading } from './audit-reader';
 import { auditRechecks, repairPriority } from './audit-rechecks';
+import { auditConfig, readerConfig } from './audit-config';
 import {
   askReaders,
-  auditConfig,
   AuditWait,
   freeReaders,
-  readerConfig,
   refreshReaders,
 } from './audit-workers';
 import { adminOnly } from './auth';

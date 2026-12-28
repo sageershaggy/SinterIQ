@@ -21,6 +21,7 @@ export type AgyOp =
   | 'video_kit'
   | 'video_kit_check';
 export type DispatchOp = AgyOp | 'assistant' | 'diagnostic' | 'decisions' | 'search';
+export const isKitOp = (op: string) => op === 'video_kit' || op === 'video_kit_check';
 const statuses = {
   no_project_key: 409,
   not_allowed: 409,
@@ -74,6 +75,8 @@ export interface JobToken {
   running: () => boolean;
   parent?: JobToken;
   signal: AbortSignal;
+  /** Share routing and the freshness boundary, never a model session. */
+  kit?: { engine: 'agy'; exhausted: Set<string> } | { engine: 'codex'; renews: string; finishedAt?: number };
   /**
    * Set only by a job's workers (server/qualification-jobs.ts), which keep one engine through
    * research, judgement and repairs. Everything else starts on agy.

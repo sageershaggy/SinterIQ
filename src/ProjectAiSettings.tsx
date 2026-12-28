@@ -64,6 +64,7 @@ export interface ProjectAiDraft {
   assistant_enabled: boolean;
   assistant_monthly_tokens: string;
   agy_reserve_weekly_pct: string;
+  flow_kit_codex: boolean;
   agy_reserve_5h_pct: string;
 }
 
@@ -186,6 +187,7 @@ export function draftFromProjectAi(data: ProjectAiManagerResponse): ProjectAiDra
     assistant_monthly_tokens: String(
       data.assistant_monthly_tokens || DEFAULT_ASSISTANT_MONTHLY_TOKENS,
     ),
+    flow_kit_codex: data.flow_kit_codex ?? true,
     agy_reserve_weekly_pct: String(
       Math.round((data.agy_reserve_weekly ?? DEFAULT_AGY_RESERVE_WEEKLY) * 100),
     ),
@@ -404,6 +406,7 @@ export function buildProjectAiSavePayload(
     const fiveHour = validateReservePct(draft.agy_reserve_5h_pct);
     if (!fiveHour.ok) return fiveHour;
     payload.agy_reserve_weekly = weekly.fraction;
+    payload.flow_kit_codex = draft.flow_kit_codex;
     payload.agy_reserve_5h = fiveHour.fraction;
   }
 
@@ -451,7 +454,7 @@ const SOURCE_OPTIONS: ReadonlyArray<{
   {
     value: 'agy',
     title: 'agy (owner subscription)',
-    detail: 'Runs the daily AI work for this project on agy. Codex and Claude help only when you put them on the fallback list or attach them to a bulk import.',
+    detail: 'Runs daily AI work on agy. Codex and Claude can help through the fallback list or a bulk import. Flow kits have a separate Codex switch below.',
   },
 ];
 
@@ -1059,6 +1062,21 @@ export function ProjectAiSettingsView({
             />
             {data.agy_granted && (
               <div className="project-ai-block">
+                <h3>Flow kits</h3>
+                <div className="project-ai-switch-row">
+                  <label className="checkbox-label project-ai-switch">
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      name="flow_kit_codex"
+                      checked={draft.flow_kit_codex}
+                      disabled={formDisabled}
+                      onChange={(e) => onDraftChange?.({ flow_kit_codex: e.target.checked })}
+                    />
+                    <span>Use Codex for Flow kits when agy Claude’s weekly allowance runs out</span>
+                  </label>
+                  <InfoTip id="project.flow_kit_codex" />
+                </div>
                 <h3>agy quota reserve</h3>
                 <p id={reserveHintId} className="muted">
                   Pause agy calls for this project once remaining account quota drops to these

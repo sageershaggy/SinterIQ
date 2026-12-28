@@ -541,7 +541,11 @@ export function Fallbacks({
       <p>
         {list.length
           ? daily + ', the work goes at once to the first worker below with a free place, so several can work side by side. When all are full, it waits for the first free place.'
-          : (names.length > 1 ? shared : '') + 'No fallback is chosen, so all daily work waits for ' + (names.length > 1 ? 'one of them' : firstAgy) + ' and nothing goes to Codex or Claude.'}
+          : (names.length > 1 ? shared : '') + 'No fallback is chosen, so daily work waits for ' + (names.length > 1 ? 'one of them' : firstAgy) + '.'}
+      </p>
+      <p>
+        Flow kits use Codex when agy Claude’s weekly allowance runs out and return to agy when it
+        renews. This works even with an empty list. Managers can turn it off in Project settings.
       </p>
       {list.length > 0 && (
         <ol>
