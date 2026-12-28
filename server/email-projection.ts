@@ -1,6 +1,7 @@
 import { decodeHTML, decodeHTMLStrict } from 'entities';
 import { Parser } from 'htmlparser2';
 import { collectPhoneDigits, directoryPhone, flowPhoneSpans } from './flow-numbers';
+import { streetAddresses } from './flow-address';
 import { contactLinks } from './visible-text';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
@@ -368,6 +369,7 @@ export function providerScreen(
       offset: number,
       normalized: string,
       phone: boolean,
+      context: { layout: string; street: boolean },
     ) => string = () => '[redacted]',
     field?: 'profile_url' | 'flow_blocks',
   ) => {
@@ -377,11 +379,19 @@ export function providerScreen(
     const formText = formValueText(raw, text, start);
     // Locate URLs before decoding so escaped spaces stay inside their URL.
     const urls = [...raw.matchAll(/\b(?:https?:\/\/|www\.|internal:)[^\s<>"]+/gi)];
-    const spans: [number, number][] = [];
+    type Span = [start: number, end: number, street?: boolean];
+    const spans: Span[] = [];
     if (privacy?.maskShortPhones) {
       const numbers = /[%\\&\u0080-\uffff]/.test(raw)
         ? detectionText(raw, true)
         : { text, start, end };
+      // The numeric decoder retains ambiguous percent escapes. Also check
+      // decoded words, so a percent-encoded space cannot hide a street.
+      for (const [i, j] of streetAddresses(numbers.text))
+        spans.push([numbers.start?.[i] ?? i, numbers.end?.[j - 1] ?? j, true]);
+      if (raw.includes('%') && text !== numbers.text)
+        for (const [i, j] of streetAddresses(text))
+          spans.push([start?.[i] ?? i, end?.[j - 1] ?? j, true]);
       for (const [i, j] of flowPhoneSpans(numbers.text.replaceAll('\v', '\t'), known))
         spans.push([numbers.start?.[i] ?? i, numbers.end?.[j - 1] ?? j]);
     }
@@ -461,20 +471,22 @@ export function providerScreen(
         spans.push([originalStart, end?.[j - 1] ?? j]);
       }
     }
-    const merged: [number, number][] = [];
-    for (const [i, j] of spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])) {
+    const merged: Span[] = [];
+    for (const [i, j, street] of spans.sort((a, b) => a[0] - b[0] || b[1] - a[1])) {
       const prior = merged.at(-1);
-      if (prior && i < prior[1]) prior[1] = Math.max(prior[1], j);
-      else merged.push([i, j]);
+      if (prior && i < prior[1]) {
+        prior[1] = Math.max(prior[1], j);
+        prior[2] ||= street;
+      } else merged.push([i, j, street]);
     }
     let out = '',
       cursor = 0;
-    for (const [i, j] of merged) {
+    for (const [i, j, street = false] of merged) {
       const original = raw.slice(i, j);
       const normalized = privacy?.maskShortPhones ? detectionText(original, true).text : original;
       const phone = !!privacy?.maskShortPhones &&
         directoryPhone(normalized, raw.slice(Math.max(0, i - 40), i));
-      out += raw.slice(cursor, i) + redact(original, i, normalized, phone);
+      out += raw.slice(cursor, i) + redact(original, i, normalized, phone, { layout: raw, street });
       cursor = j;
     }
     const result = out + raw.slice(cursor);

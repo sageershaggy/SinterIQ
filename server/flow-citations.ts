@@ -5,6 +5,8 @@ import {
   maskedTimeClause,
   maskPhoneNeighbours,
   phoneCue,
+  maskedStatistic,
+  maskStatistics,
   trailingHour,
   wholeAddress,
   wholeNumber,
@@ -14,7 +16,13 @@ import { limiting, subjects } from './flow-restrictions';
 const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
 type Screen = (
   text: string,
-  redact: (original: string, offset: number, normalized: string, phone: boolean) => string,
+  redact: (
+    original: string,
+    offset: number,
+    normalized: string,
+    phone: boolean,
+    context: { layout: string; street: boolean },
+  ) => string,
   field?: 'flow_blocks',
 ) => string;
 export type HiddenLimit = (reason: 'restriction' | 'time') => void;
@@ -44,23 +52,40 @@ export function screenDetails(
         : '[masked-number]';
     return '[redacted]';
   }
-  const screened = screen(
-    text,
-    (original, _offset, normalized, phone) => {
-      if (!phone) {
-        const mask = redact(original, normalized, wholeAddress.test(normalized));
-        // Keep the reason for a redaction until the card has been identified.
-        return /@|mailto:/i.test(normalized) ? '[email]' + mask : mask;
-      }
-      if (trailingHour(normalized)) onHiddenLimit?.('time');
-      if (limiting(original)) onHiddenLimit?.('restriction');
+  const screened = maskStatistics(
+    screen(
+      text,
+      (original, offset, normalized, phone, { layout, street }) => {
+        if (street) {
+          if (limiting(normalized)) onHiddenLimit?.('restriction');
+          if (
+            /\d[:∶h]\d|\d ?[ap]\.?m\b|\b(?:suite|by|at|from|to|until|closes?) (?:[01]\d|2[0-3])[0-5]\d\b/i.test(
+              normalized,
+            )
+          )
+            onHiddenLimit?.('time');
+          // A single line can hold both the address and the only contact
+          // cue for a staff name in the preceding block.
+          if (/@|\[(?:tel|phone|contact|mailto)\]|(?:\d[ +()-]*){7}/i.test(normalized))
+            return '[email][redacted]';
+          return '[redacted]';
+        }
+        if (maskedStatistic(normalized, layout, offset, original.length)) return '[count]';
+        if (!phone) {
+          const mask = redact(original, normalized, wholeAddress.test(normalized));
+          // Keep the reason for a redaction until the card has been identified.
+          return /@|mailto:/i.test(normalized) ? '[email]' + mask : mask;
+        }
+        if (trailingHour(normalized)) onHiddenLimit?.('time');
+        if (limiting(original)) onHiddenLimit?.('restriction');
+        return '[phone]';
+      },
+      'flow_blocks',
+    ).replaceAll('[hidden phone]', () => {
+      onHiddenLimit?.('restriction');
       return '[phone]';
-    },
-    'flow_blocks',
-  ).replaceAll('[hidden phone]', () => {
-    onHiddenLimit?.('restriction');
-    return '[phone]';
-  });
+    }),
+  );
   if (onHiddenLimit && maskedTimeClause(screened)) onHiddenLimit('time');
   const withoutLinks = screened.replace(
     /(?:https?:\/\/|www\.)\S+|[^\s@]{0,128}@\S*|\b([\w-]+(?:\.[\w-]+)*)\.([a-z]{2,})\b((?:[/?#]|:\d)\S*)?/giu,
@@ -91,7 +116,21 @@ export function screenDetails(
   const numbers = maskPhoneNeighbours(masked, (number) => {
     if (onHiddenLimit && couldHideTime(number)) onHiddenLimit('time');
   });
-  const { value, cards, staffNames } = screenCards(numbers, labels, redact, missingHtml);
+  // Testimonials can name both staff and the reviewer without any contact link.
+  const reviewers: string[] = [];
+  const reviewed = numbers.replace(
+    /(?:[“"])([^”"]{1,1600})[”"]\s*([\p{L}\p{M} .’'-]{2,80})\s*·\s*(?=(?:excerpt from a )?(?:google )?review\b)/giu,
+    (_, comment: string, author: string) => {
+      reviewers.push(author.trim());
+      const body = comment.replace(/^([\p{Lu}][\p{L}'’-]+)(?= and the team\b)/u, (name) => {
+        reviewers.push(name);
+        return '[name]';
+      });
+      return '“' + body + '” [name] · ';
+    },
+  );
+  const { value, cards, staffNames } = screenCards(reviewed, labels, redact, missingHtml);
+  staffNames.push(...reviewers);
   if (
     onHiddenLimit &&
     cards.size &&
@@ -110,6 +149,7 @@ export function screenDetails(
     staffNames,
     text: final
       .replace(/[\n\t]/g, ' ')
+      .replaceAll('[count]', '[redacted]')
       .replace(/(\[phone\])(\p{Pd})(?=\d{1,2}(?::\d{2}| ?[ap]\.?m\b))/giu, '$1 $2 ')
       .replaceAll('[masked-number]', '[redacted]'),
   };
@@ -150,8 +190,8 @@ const cardPlaces =
 const directory =
   /Who To Call|Useful Numbers|Directory|Here to help|Get In Touch|Contact Us|Reach Us|Find Us|Write|Chat|Visits?|Reach|Ask|Text|SMS(?:es)?|WhatsApping|Hotlines|Helplines|Contacting|Callback|Assistance|Complain|Numbers?|Book|Bookings?|Appointments?|Requests?|Submit|Apply|Use|Locations?|Address|Directions|Timings|Opening|Working|Hours|Hrs|Daily|Open|Closes?|Closed|Days|After Hours|No(?=\.)|T(?=:)|Toll-free|IVR|Police|Ambulance|Urgences|Urgency|Emergency|SAMU|Pompiers|Secours|Numéros d’urgence|Pour|En cas d’urgence|Contactez-nous|إسعاف|सहायता|救急/;
 const contactHeadings =
-  /Tours?|Campus|School|Portal|Online|Form|Submissions?|Window|Listings|Press|Option|Ringing|Phoning|Texting|Reaching|Complaints|Supporting|Webchat|Group|Customers|Call Back|Drop us a line|Get a quote|Complete the form|More information|Cab|Taxi|Maxi Taxi|Code|Check Code|Balance Check Code|Offers Check Code|Plan Validity Check Code|Check|Renew|Toll Free|Aide|En cas de feu|(?:Appelez|Composez) le|Faites votre choix|Suivez les instructions de l’appel|नंबर से|पर कॉल करें/;
-const formLabels = /M(?=:)|Name/;
+  /(?:Google|Bing)(?= · \d{4}-)|Tours?|Campus|School|Portal|Online|Form|Submissions?|Window|Listings|Press|Option|Ringing|Phoning|Texting|Reaching|Complaints|Supporting|Webchat|Group|Customers|Call Back|Drop us a line|Get a quote|Complete the form|More information|Cab|Taxi|Maxi Taxi|Code|Check Code|Balance Check Code|Offers Check Code|Plan Validity Check Code|Check|Renew|Toll Free|Aide|En cas de feu|(?:Appelez|Composez) le|Faites votre choix|Suivez les instructions de l’appel|नंबर से|पर कॉल करें/;
+const formLabels = /M(?=:)|Name|Arrange (?:a|an)|I want to|(?:Buy|Rent|Sell|Let) (?:a|my) property/;
 const cardWord = /(?<!\d)\d*\p{L}[\p{L}\p{M}\d]*(?:['’\p{Pd}][\p{L}\p{M}\d]+)*/u;
 
 // Index the same components in a hidden run and in a detached excerpt.
@@ -183,7 +223,7 @@ function cardTokens(known: string[]) {
     'ph|t[eé]l(?:[eé]ph?one|efon)?|phones?|mob|cell(?:phone)?|calling|hotline|helpline|landline|dial(?:ling|ing)|appel(?:ez|s)?|composez|poste|هاتف|جوال|واتساب|कॉल',
   ];
   return new RegExp(
-    '\\[(?:masked-number|redacted|phone|email|mailto|tel|contact|name)\\]|(?<![\\p{L}\\p{M}\\d])(?:' +
+    '\\[(?:count|masked-number|redacted|phone|email|mailto|tel|contact|name)\\]|(?<![\\p{L}\\p{M}\\d])(?:' +
       keep.join('|') +
       ")(?![\\p{L}\\p{M}\\d]|['’]\\p{L})|(" +
       cardWord.source +
@@ -199,13 +239,36 @@ const roleCue =
   /(?<![\p{L}\p{M}])(?:manager|president|director|coordinator|specialist|engineer|supervisor|representative|consultant|officer|ceo|cfo|cto|coo|vp|therapist|owner|chief|partner|founder|principal|administrator|agent|technician|operator|receptionist|head|assistant|executive|مدير|مديرة)(?![\p{L}\p{M}])/iu;
 
 function roleBlock(block: string) {
+  if (roleCue.test(block)) return !/[.!?]$/.test(block) && block.split(' ').length <= 8;
+  // Service headings on text-only pages are not staff roles.
   return (
-    roleCue.test(block) ||
+    !/\b(?:services|claims?|repairs?|intake|insurance|workshop)\b/i.test(block) &&
     block
       .trim()
       .split(/ +/)
       .every((word) => roleWord.test(word))
   );
+}
+
+const marker = /\[(?:phone|email|tel|mailto|contact)\]/i;
+const navigation =
+  /^(?:contact(?: us)?|message|enquiry|(?:make|send) an enquiry|send us a message|chat(?: with us)?|get in touch|call now|whatsapp us)[.!]?$/i;
+const genericContact =
+  /\b(?:contact (?:you|form|information|clicks)|(?:my|an|general) enquir(?:y|ies)|send us a message|give us a call|the one to call|whatsapp message['’]s reference|whatsapp(?= and (?:the|our|every) ))\b/gi;
+
+// A contact instruction can identify somebody in the same sentence. Only
+// directory headings, links and actual contact details span adjacent blocks.
+function cardReach(block: string, directoryNearby: boolean) {
+  if (marker.test(block)) return cardSize - 1;
+  if (navigation.test(block) && !directoryNearby) return -1;
+  const prose = block.replace(genericContact, '');
+  const rest = /\b(?:requests?|stopped|can’t|contact|ask|message|reach|write to|speak to)\b/i.test(
+    prose,
+  )
+    ? prose
+    : prose.replace(/\b(?:on|via|using) whatsapp\b/gi, '');
+  if (!phoneCue.test(rest) && !cardCue.test(rest)) return -1;
+  return block.split(' ').length <= 2 && !/[.!?]$/.test(block) ? cardSize - 1 : 0;
 }
 
 function screenCards(
@@ -217,14 +280,28 @@ function screenCards(
   const blocks = [...value.matchAll(/[^\n\t]+/g)];
   const cards = new Map<number, string[]>();
   const staffNames: string[] = [];
+  const rolesByBlock = blocks.map(([block]) => roleBlock(block));
   // The union of six-block windows reaches five neighbours in each
   // direction. Only an actual cue can start another window.
   for (const [index, [block]] of blocks.entries()) {
-    const cue = phoneCue.test(block) || cardCue.test(block);
-    if (!cue && !(missingHtml && roleBlock(block))) continue;
-    const reach = cue ? cardSize - 1 : 1;
+    const nearby = rolesByBlock.slice(Math.max(0, index - cardSize + 1), index + cardSize);
+    const cue = cardReach(block, nearby.includes(true));
+    const reach = cue < 0 && missingHtml && rolesByBlock[index] ? 1 : cue;
+    if (reach < 0) continue;
     const last = Math.min(blocks.length - 1, index + reach);
-    for (let j = Math.max(0, index - reach); j <= last; j++) if (!cards.has(j)) cards.set(j, []);
+    for (let j = Math.max(0, index - reach); j <= last; j++) {
+      const other = blocks[j][0];
+      if (
+        j !== index &&
+        !rolesByBlock[j] &&
+        !roleCue.test(other) &&
+        !staffCue.test(other) &&
+        !/^\d/.test(other) &&
+        (other.split(' ').length > 7 || (/[.!?]$/.test(other) && other.split(' ').length > 3))
+      )
+        continue;
+      if (!cards.has(j)) cards.set(j, []);
+    }
   }
   if (!cards.size && !staffCue.test(value)) return { value, cards, staffNames };
   const escape = (label: string) => label.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&');

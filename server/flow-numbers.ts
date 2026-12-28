@@ -499,7 +499,45 @@ const compactClock = /(?<!\d)(?:[01]\d|2[0-3])[0-5]\d(?!\d)/;
 // A thousands group or the area code inside a complete international
 // phone is part of one number. Never exempt a prefix, suffix or second line.
 const internationalPhone = /^\+\d{3}[ \p{Pd}]\d{1,2}[ \p{Pd}]\d{3}[ \p{Pd}]\d{4}$/u;
+const localPhone = /^0\d[ \p{Pd}]\d{3}[ \p{Pd}]\d{4}$/u;
 const thousands = /^\d{1,2},\d{3}$/;
+
+// These are still masked, even if saved as phone digits. The surrounding
+// text establishes a count, edition or year rather than a hidden clock.
+export function maskedStatistic(value: string, layout: string, offset: number, length: number) {
+  const before = layout.slice(Math.max(0, offset - 48), offset);
+  const after = layout.slice(offset + length, offset + length + 64);
+  return (
+    (/^\d{3,5}:\d{4}$/.test(value) && /\bISO $/i.test(before)) ||
+    (/^\d{1,3}(?:,\d{3})?$/.test(value) &&
+      /^\+? (?:students|campuses|clients|customers|employees|towers|(?:telecom )?sites|countries)\b/i.test(
+        after,
+      ) &&
+      (!value.includes(',') ||
+        after.startsWith('+') ||
+        /^(?: students| clients) across /i.test(after)) &&
+      !phoneCue.test(before.split(/[.!?;\n\t]/).at(-1)!)) ||
+    (/^(?:19|20)\d\d$/.test(value) &&
+      (/©\s*$/.test(before) || /^[\t\n](?:in [\p{L} -]+ )?since\b/iu.test(after)))
+  );
+}
+
+// A directory scan can also mask the second half of a count, a school
+// grade range or a numbered outline. Keep them private without treating
+// the numbers as contact-card boundaries or deadlines.
+export function maskStatistics(text: string) {
+  const outline = /(?:^|[\n\t])01\s+\p{Lu}/u.test(text) && /[\n\t]02\s+\p{Lu}/u.test(text);
+  return text
+    .replace(/\b(grades?) \d{1,2} (?:to|through) \d{1,2}\b/gi, '$1 [count]')
+    .replace(/\b\d{1,3},\[count\]/g, '[count]')
+    .replace(
+      /(\[count\] (?:students|clients|employees) across )\d+(?= (?:campuses|sites|offices|countries)\b)/gi,
+      '$1[count]',
+    )
+    .replace(/(?:^|(?<=[\n\t]))0\d(?=\s+\p{Lu})/gu, (value) => (outline ? '[count]' : value))
+    .replace(/\b\d+(?=\s+physical (?:workshops?|offices?|locations?)\b)/gi, '[count]');
+}
+
 // A separate trailing hour after the brand could be a cut-off. The single
 // digit before the word in "600 5 COSTA" is part of the phone.
 export function trailingHour(value: string) {
@@ -510,7 +548,7 @@ export function trailingHour(value: string) {
 // link is gone the reviewer cannot recover the distinction.
 export function linkHidesHours(label: string) {
   if (wholeBrand.test(label)) return trailingHour(label);
-  if (internationalPhone.test(label) || /^\d+$/.test(label)) return false;
+  if (internationalPhone.test(label) || localPhone.test(label) || /^\d+$/.test(label)) return false;
   return (
     /\d[:∶h]\d|\d ?[ap]\.?m\b/i.test(label) ||
     (/\d\D+\d/.test(label) && (shortNumber.test(label) || compactClock.test(label)))
@@ -518,6 +556,7 @@ export function linkHidesHours(label: string) {
 }
 
 export function couldHideTime(value: string, address = false) {
+  if (localPhone.test(value)) return false;
   if (compactClock.test(value)) return true;
   if (internationalPhone.test(value)) return false;
   if (shortNumber.test(value) && !thousands.test(value)) return true;

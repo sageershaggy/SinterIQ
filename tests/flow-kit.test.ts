@@ -189,26 +189,20 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.equal(draft.demo.channel, 'Message');
       assert.equal(draft.demo.rows[0].note, 'Mornings suit me.');
       assert.match(draft.shots.s1.prompt!, /evening/);
-      assert.match(draft.review.illustrative, /website text could hide a time limit/);
+      assert.match(draft.review.illustrative, /No verified invitation/);
       assert.ok(!draft.review.evidence.some((e) => e.uses.includes('Channel')));
     }
-    if (type === 7) {
-      // On the joined page the enquiry puts the heading after "6" in a card.
-      assert.equal(original.hiddenTime, true);
-      assert.ok(
-        original.checkerPages.flat().some((s) => s.includes('September 24, 2025 6 [name]')),
-      );
+    assert.equal(original.hiddenTime, false, fixture.company.name);
+    if (type !== 1) {
+      const answer = exampleAnswers.find((a) => a.type === type)!.raw;
+      const kit = buildFlowScript(answer, original, providerScreen(providerPrivacy(db, lead)));
+      assert.equal(kit.review?.draftOnly, false, fixture.company.name);
+      assert.ok(kit.review.evidence.some((e) => e.uses.includes('Story')));
     }
-    if (type === 3) {
-      assert.equal(original.hiddenTime, true);
-      assert.match(original.checkerPages.flat().join(' '), /Branch \[phone\] - \[redacted\]/);
-    }
-    if (type === 5) {
-      // The synthetic page puts "6 countries" and a date directly before
-      // masked tower counts. The conservative rule applies to both.
-      assert.equal(original.hiddenTime, true);
-      assert.match(original.checkerPages.flat().join(' '), /6 \[name\] \[phone\]\+ \[name\]/);
-    }
+    assert.doesNotMatch(
+      JSON.stringify([flowPrompt(original).input, original.checkerPages]),
+      /Juliet|Anderson|Taahirah|Kariithi|Green Tower|Festival Plaza|First Floor/,
+    );
     db.prepare("UPDATE dna_sources SET superseded_at='now' WHERE project_id=? AND lead_id=?").run(
       lead.project_id,
       lead.id,
@@ -260,6 +254,8 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Let Humaira explain how one supplied detail changes the decision/);
     assert.match(checkPrompt, /Identify the outstanding decision and the detail that informs it\./);
     const { raw } = exampleAnswers.find((a) => a.type === type)!;
+    if (type === 5 || type === 6 || type === 8)
+      assert.ok(prompt.system.includes(raw.advisor.join(' ')));
     const privacy = providerScreen(providerPrivacy(db, lead));
     const result = buildFlowScript(raw, input, privacy);
     assert.equal(result.review?.draftOnly, false, String(type));
@@ -522,7 +518,7 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
         variation({
           narration: [
             'This demo turns a network roll-out search',
-            'into a specific question. Which plans cover both sites?',
+            'into a decision about separate plans for two sites.',
           ],
         }).review?.draftOnly,
         false,
@@ -978,6 +974,120 @@ function noticeReview(t: TestContext) {
     return { review: script.review!, payloads, calls, site, raw, input, script };
   };
 }
+
+test('Fable screens street and district addresses in the writer and both reviews', async (t) => {
+  const run = noticeReview(t);
+  const addresses = [
+    'Prince Sultan Road, Jeddah',
+    'Prince Sultan\tRoad, Jeddah',
+    'Head office:\nPalm Gardens, Dubai',
+    'Prince%20Sultan%20Road, Jeddah',
+    'Head office: Corniche Road, Abu Dhabi',
+    'Find us on Al Wasl Road, Jumeirah, Dubai.',
+    'Our campus is on King Abdulaziz Road in Al Shati District, Jeddah.',
+    '221B Baker Avenue, London',
+    '1730 Baker Road, London',
+    'Office 304, Al Manara Building, Sheikh Zayed Road, Dubai, UAE',
+    '14th floor of Al Attar Tower, next to Emirates NBD, Sheikh Zayed Road',
+    'Address: Palm Gardens, Dubai',
+    'Al Shati District, Jeddah',
+    'Al Shati, Jeddah',
+    'Business Bay, Dubai',
+    'Jumeirah, Dubai',
+    'Corniche, Abu Dhabi',
+    ...['Rd.', 'Street', 'St.', 'Ave', 'Boulevard', 'Lane', 'Highway', 'Drive', 'Way'].map(
+      (suffix) => '28 Cedar ' + suffix + ', London',
+    ),
+    'شارع الأمير سلطان، حي الشاطئ، جدة',
+    '१४ महात्मा गांधी मार्ग, दिल्ली',
+    '北京市朝阳区建国路88号',
+    '東京都中央区銀座四丁目',
+    '20 Rue de Rivoli, Paris',
+    'Hauptstraße 45, Berlin',
+    'Calle Mayor 15, Madrid',
+    'Via Roma 10, Milano',
+    'Rua das Flores 22, Lisboa',
+    'улица Ленина 52, Москва',
+  ];
+  const forbidden =
+    /Sultan|Corniche|Wasl|Jumeirah|Abdulaziz|Shati|221|Baker|304|Manara|Zayed|Attar|NBD|Palm Gardens|Cedar|الأمير|गांधी|建国|銀座|Rivoli|Haupt|Mayor|Roma|Flores|Ленина/iu;
+  for (const address of addresses) {
+    const { calls, payloads, review, input } = await run(address, clearSite, 4, address);
+    assert.deepEqual(calls, ['writer', 'script', 'site'], address);
+    assert.equal(review.draftOnly, false, address);
+    assert.ok(!input.facts.includes(address));
+    assert.ok(
+      input.checkerPages.flat().some((p) => p.includes('[redacted]')),
+      address,
+    );
+    for (const payload of payloads)
+      assert.doesNotMatch(JSON.stringify(payload), forbidden, address);
+  }
+  const cities = 'We are based in Dubai, with offices in Riyadh and Jeddah.';
+  const { payloads } = await run(cities, clearSite, 4, cities);
+  for (const payload of payloads) assert.ok(JSON.stringify(payload).includes(cities));
+  const card = await run('Maya Ford\nHead office: Baker Road, London, desk@example.test');
+  assert.deepEqual(card.calls, ['writer', 'script', 'site']);
+  for (const payload of card.payloads)
+    assert.doesNotMatch(JSON.stringify(payload), /Maya|Ford|Baker|desk@/);
+  // A writer can invent an address even when none was in the evidence.
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  assert.throws(
+    () =>
+      buildFlowScript(
+        { ...card.raw, advisorScene: 'Staff member at 221B Baker Avenue.' },
+        card.input,
+        screen,
+      ),
+    /kit checks/,
+  );
+});
+
+test('Fable keeps counted facts, navigation and masked footers from holding a tour', async (t) => {
+  const run = noticeReview(t);
+  for (const line of [
+    'Over 2,500 students across 3 campuses.',
+    'Trusted by 500+ clients since 2005.',
+    'ISO 9001:2015 certified.',
+    'Grades 1 to 12 follow the American curriculum.',
+    'Call us on 04 123 4567 to arrange a campus tour.',
+  ]) {
+    const { calls, review, payloads } = await run(line);
+    assert.deepEqual(calls, ['writer', 'script', 'site'], line);
+    assert.equal(review.draftOnly, false, line);
+    assert.doesNotMatch(JSON.stringify(payloads), /4567/);
+  }
+  const held = await run('Applications close at 1700 on Prince Sultan Road, Jeddah.');
+  assert.equal(held.review.draftOnly, true);
+  assert.doesNotMatch(JSON.stringify(held.payloads), /1700|Sultan/);
+  const fixture = reviewFixture(companies.find((c) => c.service === flowServices[4])!);
+  const copy = fixture.dna.flatMap((a) => a.quotes.map((q) => '<p>' + q.quote + '</p>')).join('');
+  const html =
+    '<nav><a href="/contact">Contact</a></nav><button>Contact us</button>' +
+    copy +
+    '<h2>Make an enquiry</h2><button>Send us a message</button>' +
+    '<footer><p>Office 304, Al Manara Building, Sheikh Zayed Road, Dubai, UAE</p>' +
+    '<p>Tel: 04 123 4567</p><p>admissions@example.test</p></footer>';
+  const result = await run(
+    evidenceText(html),
+    clearSite,
+    4,
+    '',
+    (db, lead) => {
+      db.prepare("UPDATE dna_sources SET text='' WHERE project_id=? AND lead_id=?").run(
+        lead.project_id,
+        lead.id,
+      );
+    },
+    '',
+    html,
+  );
+  assert.deepEqual(result.calls, ['writer', 'script', 'site']);
+  assert.equal(result.script.demo.title, 'Tour request');
+  assert.ok(result.input.facts.some((q) => q.includes('Book a Tour')));
+  for (const payload of result.payloads)
+    assert.doesNotMatch(JSON.stringify(payload), /304|Manara|Zayed|4567|@/i);
+});
 
 test('joined headings preserve New versus No and a masked condition cannot clear review', async (t) => {
   const run = noticeReview(t);
@@ -4531,36 +4641,27 @@ test('Active Auto keeps the ISO date and checks the phone within its own line', 
   assert.equal(flat.hiddenTime, true);
   assert.match(flat.checkerPages[0].join(' '), /2026-12-27/);
   update.run(original, lead.project_id, lead.id, risk.url);
-  // In the original layout the year and its caption are on separate lines.
-  // A hidden compact time stops review.
+  // Both the text-only import and the complete archived HTML must work,
+  // with navigation, testimonial, contact details and hours still present.
   const separate = flowContext(db, lead, { name: service, description: '' }, 1);
-  assert.equal(separate.hiddenTime, true);
-  assert.match(separate.checkerPages[0].join(' '), /Workshop \[phone\] In Dubai \[name\]/);
-  const captioned = original
-    .replace(/2013\s+In Dubai since/, 'In Dubai since 2013')
-    .replace(/©\s+2026/, '© 2026');
-  update.run(captioned, lead.project_id, lead.id, risk.url);
-  // Even with explicit years, the contact cards now cover uncited navigation
-  // and parts of the cited headings. Check the full batches locally on hold.
-  const mixed = flowContext(db, lead, { name: service, description: '' }, 1);
-  assert.equal(mixed.missingRestriction, true);
-  const held = buildFlowScript(activeAutoAnswer('', insurerInstruction), mixed, (s) => s);
-  assert.equal(held.review?.draftOnly, true);
-  const local = siteBatches(held, mixed.checkerPages)
-    .batches.flat()
-    .map((p) => p.text);
-  assert.ok(local.join(' ').length > 9000);
-  for (const sentence of mixed.checkerPages[0]) assert.ok(local.some((s) => s.includes(sentence)));
-  // Positive control uses the eight verified excerpts, without the unrelated
-  // navigation, and enough separate workshop copy to exercise two batches.
-  const background = 'The workshop is in Dubai.\n'.repeat(510);
-  update.run(
-    [risk.quote, background, '2026-12-27', ...quotes.slice(1)].join('\n' + 'Dubai\n'.repeat(5)),
-    lead.project_id,
-    lead.id,
-    risk.url,
+  assert.equal(separate.approvedLine, 'Unclear documents can slow a claim.');
+  const answer = activeAutoAnswer(separate.approvedLine, insurerInstruction);
+  assert.equal(buildFlowScript(answer, separate, (s) => s).review?.draftOnly, false);
+  const privateDetails =
+    /22nd|Industrial Area|Nabil|Nuwan|Wijeyesekare|197.?8160|\+971|@|https?:|source_id|activeauto\.me/i;
+  assert.doesNotMatch(
+    JSON.stringify([flowPrompt(separate).input, separate.checkerPages]),
+    privateDetails,
   );
+  const html = read('out/research_cache/services_insurance-claim-repairs.html');
+  db.prepare(
+    "UPDATE dna_sources SET content_type='text/html',html_gz=?,proof_text=? WHERE project_id=? AND lead_id=? AND url=?",
+  ).run(gzipSync(html), evidenceText(html), lead.project_id, lead.id, risk.url);
   const input = flowContext(db, lead, { name: service, description: '' }, 1);
+  assert.equal(input.facts.length, 7);
+  assert.ok(input.facts.includes(list.quote));
+  assert.ok(input.facts.includes(insurerInstruction));
+  assert.equal(input.missingRestriction, false);
   assert.equal(input.hiddenTime, false);
   assert.deepEqual(input.restrictions, ['Sunday: Closed']);
   assert.equal(input.approvedLine, 'Unclear documents can slow a claim.');
@@ -4574,6 +4675,7 @@ test('Active Auto keeps the ISO date and checks the phone within its own line', 
       generate: async (config, system, payload, options) => {
         assert.equal(config.provider, 'agy');
         assert.ok(schemaGuard(options.answerSchema));
+        assert.doesNotMatch(JSON.stringify(payload), privateDetails);
         if (options.op === 'video_kit') {
           assert.deepEqual(payload, flowPrompt(input).input);
           return raw;
@@ -4619,7 +4721,7 @@ test('Active Auto keeps the ISO date and checks the phone within its own line', 
   assert.ok(reviewed.some((text) => text.includes('2026-12-27')));
   for (const sentence of input.checkerPages[0])
     assert.ok(reviewed.some((text) => text.includes(sentence)));
-  assert.ok(reviewed.join(' ').length > 13000);
+  assert.ok(reviewed.join(' ').length > 11000);
   assert.doesNotMatch(JSON.stringify(received), /@|https?:|source_id|\+971|activeauto\.me/i);
 });
 

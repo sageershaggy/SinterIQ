@@ -58,10 +58,10 @@ const directions: Record<StoryType, string> = {
   2: 'Staff gather one request. Supply 3-4 distinct source cards with a short detail each, combining into one summary. Combine values for one case across sources. Identify one decision the combined details support. Show how one preference affects the comparison. Repeat one sample reference on every card, e.g. “Shipment F24 · Two pallets”.',
   3: 'Customer explores a fresh concept. Supply a quoted headline, two or three distinct listed services, then a sample enquiry and preference for the form. Follow one listed service into the form. Show how the preference guides the next check. Name the selected service in the form. Use the buyer’s natural verb for the listed service. Repeat the request in the form. Have the buyer ask about a choice the form offers. Show how the submitted preference narrows the team’s options.',
   4: 'Customer completes one listed task (booking, quote, order status or check-in). Give exactly three steps, each a label and an illustrative choice. Done means the request is complete, never a confirmed booking. Carry two choices into a pending request. State what still needs approval.',
-  5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details. Connect the search to a specific buying question. Name the offer in the opening. Put the project in one statement before a separate question. Explain how the buyer’s submitted scope changes what the team needs to know. For example, “This demo flags two sites for the roll-out. Your team can decide if each needs separate plans.” Keep the location out of the brief unless the buyer supplied it independently. Carry the buyer’s constraint into NEXT and the spoken check. “Two sites for the roll-out. I’ll check whether each needs its own plan.”',
+  5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details. Connect the search to a specific buying question. Name the offer in the opening. Put the project in one statement before a separate question. Explain how the buyer’s submitted scope changes what the team needs to know. For example, “This demo flags two sites for the roll-out. Your team can decide if each needs separate plans.” Keep the location out of the brief unless the buyer supplied it independently. Carry the buyer’s constraint into NEXT and the spoken check. Show “Network roll-out for two sites. When do we need separate plans?” Repeat the question in the scope note. Set NEXT to “Check whether we need separate plans”. Say “A network roll-out for two sites. I’ll check whether we need separate plans.”',
   6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message. Tie the message to one visible post detail. Choose one complete, natural headline. Reject joined labels and repeated claims. If none fits, leave headline and basis empty for review. Choose a quoted headline that fits a direct message. Do not suggest a phone call. Open with the buyer’s request in two short phrases. Repeat the request in the message and ask the question there only. Include the sample reference. Ask one question that staff can answer by looking up that specific offer. In narration, say what the reference lets staff identify. Name the lookup precisely. “They’d like a viewing for listing L24. I’ll check which agent handles it.”',
   7: 'Owner looks at the morning inbox. Choose one piece of work from the site. Show four or five tasks already handled for that same case. Which two records let staff answer the owner’s question? Put those two on the card. Separate completed tasks from one outstanding decision grounded in the listed work. Distinguish completed paperwork from outstanding checks.',
-  8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries. Say which two records the responsible person will compare. Give one row per update in board order, matching its lane, task and owner · date. Only the first row has the pending icon. Keep all three updates on one project. Show how the completed task helps the coordinator check what remains. Name the quoted project work in one board task and have the coordinator refer to it naturally the next morning. For example, show “Waterproofing milestones” and say “I’ll check the waterproofing dates against the team lead’s draft timeline.”',
+  8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries. Say which two records the responsible person will compare. Give one row per update in board order, matching its lane, task and owner · date. Only the first row has the pending icon. Keep all three updates on one project. Show how the completed task helps the coordinator check what remains. Name the quoted project work in one board task and have the coordinator refer to it naturally the next morning. For example, show “Waterproofing milestones” and “Draft timeline”. Set NEXT to “Check the dates against the draft timeline”. Say “The waterproofing milestones are in. I’ll check the dates against the draft timeline.”',
 };
 
 const line = (n: number, min = 2) =>
@@ -245,15 +245,33 @@ function screenSources(
   labels: string[],
 ) {
   const pages = currentOwnPages(db, lead, 'flow');
+  // Some older snapshots stored UTF-8 as Latin-1. Repair only valid
+  // sequences, before matching the same punctuation in verified quotes.
+  for (const page of pages.values()) {
+    page.text = page.text.replace(
+      /(?:[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2})+/g,
+      (bytes) => {
+        const decoded = Buffer.from(bytes, 'latin1').toString('utf8');
+        return decoded.includes('\ufffd') ? bytes : decoded;
+      },
+    );
+  }
   const sources = new Map<number, ReturnType<typeof screenDetails>>();
   const hiddenWords = new Set<string>();
   const staffNames = new Set<string>();
   for (const page of pages.values()) {
     const source = screenDetails(page.text, screen, onHiddenLimit, labels, page.missingHtml);
     sources.set(page.id, source);
-    for (const name of source.staffNames) staffNames.add(name.toLowerCase());
+    for (const name of source.staffNames) {
+      staffNames.add(name.toLowerCase());
+      for (const word of cardWords(name)) hiddenWords.add(word);
+    }
     for (const runs of source.cards.values())
-      for (const run of runs) for (const word of cardWords(run)) hiddenWords.add(word);
+      for (const run of runs) {
+        const words = cardWords(run);
+        if (words.length > 1) staffNames.add(words.join(' '));
+        for (const word of words) hiddenWords.add(word);
+      }
   }
   // Summaries and service copy can repeat a card name without its cue.
   const screened = new Map<string, string>();
@@ -265,11 +283,15 @@ function screenSources(
     }
     return value;
   };
-  const repeatsName = (value: string) => {
-    if (hiddenWords.size && cardWords(value).some((word) => hiddenWords.has(word))) return true;
-    // Outside contact cards keep the existing whole-name check.
-    const lower = value.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
-    for (const name of staffNames) if (lower.includes(name)) return true;
+  const repeatsName = (value: string, verified = false) => {
+    const words = cardWords(value);
+    if (!words.some((word) => hiddenWords.has(word))) return false;
+    // A detached name, initial or surname must never be restored. For a
+    // longer quote already visible on the screened page, match whole runs
+    // so an incidental word in a different block cannot veto the quote.
+    if (!verified || words.length <= 3) return true;
+    const phrase = ' ' + words.join(' ') + ' ';
+    for (const name of staffNames) if (phrase.includes(' ' + name + ' ')) return true;
     return false;
   };
   return { pages, sources, screen, mask, repeatsName };
@@ -290,7 +312,7 @@ function selectEvidence(
     // text against the same screened page that the website reviewer sees.
     const source = sources.get(page.id)!;
     const screened = mask(quote);
-    if (!quoteMatchesSource(screened, source.text) || repeatsName(screened)) {
+    if (!quoteMatchesSource(screened, source.text) || repeatsName(screened, true)) {
       missingContext = true;
       return;
     }
