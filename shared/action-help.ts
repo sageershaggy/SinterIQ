@@ -127,6 +127,9 @@ export const actionHelp = {
   'tasks.save': 'Save this follow-up task to your task list.',
   'tasks.delete': 'Permanently delete this task.',
   'tasks.open_full': 'Open the full My tasks page for this project.',
+  'daily_list.day': 'Show the companies the daily share handed out on that day.',
+  'daily_list.person': 'Show everyone’s hand-outs or only one person’s.',
+  'daily_list.status': 'Show only companies with this status. Select it again to show all of them.',
 
   // Training
   'training.required': 'Only Managers can mark a criterion required. The check can recommend Qualified only when the company meets every required criterion.',

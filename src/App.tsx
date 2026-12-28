@@ -9,6 +9,7 @@ import {
   Briefcase,
   Building2,
   CalendarDays,
+  CalendarCheck,
   ListChecks,
   Check,
   ChevronDown,
@@ -126,6 +127,7 @@ const Settings = lazy(() => import('./Settings'));
 const Mailbox = lazy(() => import('./Mailbox'));
 const Inbox = lazy(() => import('./Inbox'));
 const Calls = lazy(() => import('./Calls'));
+const DailyList = lazy(() => import('./DailyList').then((m) => ({ default: m.DailyList })));
 const SalesLeads = lazy(() => import('./SalesLeads'));
 const ResearchLog = lazy(() => import('./ResearchLog'));
 const Signals = lazy(() => import('./Signals'));
@@ -228,6 +230,7 @@ const navIcons: Record<View, typeof ScanLine> = {
   'assign-rules': Route,
   'website-forms': Globe,
   'check-outcomes': BarChart3,
+  'daily-list': CalendarCheck,
 };
 
 export { ViewAsContext } from './ViewAs';
@@ -1367,6 +1370,16 @@ export default function App({
                   notify={setNotice}
                 />
               )}
+              {activeProject &&
+                view === 'daily-list' &&
+                isProjectViewVisible('daily-list', effectiveUser.role) && (
+                  <DailyList
+                    key={listKey}
+                    project={activeProject}
+                    user={effectiveUser}
+                    refresh={refresh}
+                  />
+                )}
               {activeProject &&
                 view === 'sales' &&
                 isProjectViewVisible('sales', effectiveUser.role) && (

@@ -25,7 +25,8 @@ export type View =
   | 'duplicates'
   | 'assign-rules'
   | 'website-forms'
-  | 'check-outcomes';
+  | 'check-outcomes'
+  | 'daily-list';
 
 export type NavGroupId = 'workspace' | 'daily' | 'find' | 'outreach' | 'quality' | 'manage' | 'more';
 
@@ -73,6 +74,7 @@ export const pageTitles: Record<View, string> = {
   'assign-rules': 'Assignment rules',
   'website-forms': 'Website forms',
   'check-outcomes': 'Do our checks find good customers?',
+  'daily-list': 'Daily list',
 };
 
 export function pageTitleFor(view: View): string {
@@ -95,6 +97,7 @@ const teamNavGroups: readonly NavGroup[] = [
     label: 'Daily work',
     items: [
       { id: 'leads', label: 'Companies' },
+      { id: 'daily-list', label: 'Daily list' },
       { id: 'tasks', label: 'My tasks' },
       { id: 'inbox', label: 'Inbox', badge: 'inbox-waiting', roles: ['admin', 'researcher'] },
       { id: 'calls', label: 'Calls', badge: 'calls-due' },
@@ -157,6 +160,7 @@ const salesNavGroups: readonly NavGroup[] = [
       { id: 'sales', label: 'Sales leads', badge: 'sales-new', roles: ['admin', 'sales'] },
       { id: 'calls', label: 'Calls', badge: 'calls-due' },
       { id: 'leads', label: 'Companies' },
+      { id: 'daily-list', label: 'Daily list' },
       { id: 'pipeline', label: 'Pipeline' },
       { id: 'tasks', label: 'My tasks' },
     ],
@@ -302,6 +306,7 @@ const projectScopedViews = new Set<View>([
   'assign-rules',
   'website-forms',
   'check-outcomes',
+  'daily-list',
 ]);
 
 export function switchProjectHash(

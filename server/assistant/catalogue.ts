@@ -79,6 +79,8 @@ export const catalogue: readonly Entry[] = [
     ['GET', project + '/archive', research, 'project', 'never', 'read'],
     ['GET', project + '/archive/below-50', research, 'project', 'summary', 'read'],
     ['POST', project + '/archive/below-50', research, 'project', 'never', 'write'],
+    // Non-Managers see only the companies the daily share handed to them.
+    ['GET', project + '/daily-list', all, 'owner', 'never', 'read'],
     ['GET', project + '/changes', all, 'project', 'send', 'read'],
     ['GET', project + '/dna/match', research, 'project', 'never', 'read'],
     ['GET', project + '/duplicates', research, 'qualified-contact', 'never', 'read'],

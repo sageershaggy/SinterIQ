@@ -26,6 +26,7 @@ const pages: Record<ProjectChildView | 'today', string> = {
   'assign-rules': '/assignment-rules',
   'website-forms': '/website-forms',
   'check-outcomes': '/reports/check-outcomes',
+  'daily-list': '/daily-list',
   mailbox: '/mailboxes',
 };
 
