@@ -89,6 +89,16 @@ const phoneLabel = new RegExp(
 );
 const messageTarget = /\b(?:sms\w*|text\w*|send\b)[^;!?.\n]*\bto[ :(-]*$/i;
 const dialString = /^(?=[*#\d]*[*#])(?=[*#\d]*\d)[*#\d]+$/;
+// Count digits across single separators, never across a list or table boundary.
+const joinedCode = /\d(?:[ .\p{Pd}]?\d){2,}/u;
+const dialCode = /\d(?:[ .\p{Pd}]?\d)*/gu;
+// "ext" includes "extension". The instruction can include intervening
+// words ("composez le", "call the desk on") or several destinations.
+const dialInstruction = /\b(?:call|dial|compos|appel|ring|ext|poste|press|option)/i;
+const directDial = new RegExp(
+  dialInstruction.source + '\\p{L}*(?:[ -](?:us|nous|on|at|le|au))*[ .:|#=(\\t-]*$',
+  'iu',
+);
 
 function contactClause(value: string) {
   if (contact.test(value) || numbered.test(value)) return true;
@@ -154,14 +164,16 @@ function clauseReader(text: string) {
   const context = clauses(text);
   let clause = context.next().value!;
   let instruction = contactClause(clause.text);
+  let dialAt = clause.text.search(dialInstruction);
   let labelled = timeWords.test(clause.text);
   return (at: number) => {
     while (at > clause.start + clause.text.length) {
       clause = context.next().value!;
       instruction = contactClause(clause.text);
+      dialAt = clause.text.search(dialInstruction);
       labelled = timeWords.test(clause.text);
     }
-    return { clause, instruction, labelled };
+    return { clause, instruction, labelled, dial: dialAt >= 0 && at > clause.start + dialAt };
   };
 }
 
@@ -182,6 +194,17 @@ const token = new RegExp(
   'iyu',
 );
 const bareHour = /^(?:[01]?\d|2[0-4])(?:\.(?:15|30|45))?$/;
+const durationUnit = /^ (?:hours?|hrs?|minutes?|mins?|seconds?|secs?)\b/i;
+
+// An increasing duration range such as "24-48 hours" has two endpoints.
+function durationRange(part: RegExpExecArray, text: string) {
+  return (
+    /^\d{1,2}$/.test(part[3]) &&
+    /^\d{1,2}$/.test(part[4]) &&
+    Number(part[3]) < Number(part[4]) &&
+    durationUnit.test(text.slice(part.index + part[0].length))
+  );
+}
 
 // Check whole digit groups, irrespective of the separator or surrounding words.
 // A visible clock is already available to the reviewers. Remove it only from
@@ -303,7 +326,7 @@ const followingClock = new RegExp(String.raw`(?<=\d)[^\p{L}\d]+(?=${explicit})`,
 const countBeforeClock = new RegExp(String.raw`^\d{1,2}, ?(?=${clock})`);
 
 // The next clock can only follow a complete number or a distinct count.
-function phoneEnd(text: string, at: number, stop: number) {
+function phoneEnd(text: string, at: number, stop: number, dial: boolean) {
   // Include any AM/PM just outside the run in the lookahead.
   for (const gap of text.slice(at, stop + 8).matchAll(followingClock)) {
     const end = at + gap.index;
@@ -312,7 +335,8 @@ function phoneEnd(text: string, at: number, stop: number) {
     if (
       digitsOnly(number).length >= 5 ||
       countBeforeClock.test(text.slice(at, stop)) ||
-      /\d{3}/.test(number) ||
+      joinedCode.test(number) ||
+      (dial && /^\(?\d{1,2}$/.test(number)) ||
       /[*#]/.test(text.slice(Math.max(0, at - 1), end + 1))
     )
       return /^\(\d+$/.test(number) && text[end] === ')' ? end + 1 : end;
@@ -363,7 +387,7 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
     let at = match.index;
     const stop = at + match[0].length;
     while (at < stop) {
-      const { clause, instruction, labelled } = read(at);
+      const { clause, instruction, labelled, dial } = read(at);
       // Only classify a complete run from its start. A date, clock or
       // labelled range can be followed by another range or a count.
       token.lastIndex = at;
@@ -372,7 +396,12 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
       if (part && (part[1] || (part[2] && validDate(part[2], before)))) {
         if (part[2]) dated = { clause: clause.start, year: part[2].match(/\d{4}/)![0] };
         at += part[0].length;
-      } else if (part?.[3] && labelled) {
+      } else if (part?.[3] && !instruction && !dial && durationRange(part, text)) {
+        at += part[0].length;
+      } else if (
+        part?.[3] &&
+        ((!dial && labelled) || (hoursLabel.test(before) && !part[0].includes('.')))
+      ) {
         const end = at + part[0].length;
         // Never expose a range-shaped prefix of a longer phone.
         if (
@@ -389,7 +418,7 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         // without a word to break the run, as in “Call 101. £250”.
         const boundaryAt = clause.start + clause.text.length;
         const nextPrice = boundaryAt < stop && /^ *\p{Sc}/u.test(text.slice(boundaryAt + 1));
-        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop);
+        let end = phoneEnd(text, at, nextPrice ? boundaryAt : stop, dial);
         const number = text.slice(at, end);
         const digitCount = digitsOnly(number).length;
         const registered = /^\d+$/.test(number) && register.test(before);
@@ -402,17 +431,21 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         if (/\btel:$/.test(before) && telLink.test('tel:' + number)) {
           const extension = /^;ext=\d+/.exec(text.slice(end))?.[0] ?? '';
           yield [at - 4, end + extension.length] as const;
-        } else if (instruction && /\d{3}/.test(number)) {
+        } else if (
+          (instruction && joinedCode.test(number)) ||
+          (dial && number !== '24/7' && directDial.test(before))
+        ) {
           yield codeSpan(at, number);
-        } else if (!registered && !money) {
+        } else if (!registered && !money && number !== '24/7') {
           if (digitCount > 4 || serviceDigits.test(number)) {
             yield [at, end] as const;
           } else if (!counted(number, text.slice(end))) {
-            // With at most four digits only one group can be a short code.
             // A list index and the following row can share the same run.
             end = Math.min(end, boundaryAt + 1);
-            const group = /\d{3,4}/.exec(text.slice(at, end));
-            if (group) {
+            // After a dial instruction include alternatives ("dial 1 or 2")
+            // while retaining quantities and references like F24.
+            for (const group of text.slice(at, end).matchAll(dialCode)) {
+              if (!dial && !joinedCode.test(group[0])) continue;
               const start = at + group.index;
               const finish = start + group[0].length;
               const prefix = text.slice(Math.max(0, start - 40), start);

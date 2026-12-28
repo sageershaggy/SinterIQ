@@ -1129,6 +1129,7 @@ async function checkNumberRequests(
   held: boolean,
   forbidden: RegExp,
   mask: (s: string) => string,
+  maskedInstruction = mask(excerpt),
 ) {
   assert.ok(page.includes(excerpt));
   for (const phone of ['', saved]) {
@@ -1144,6 +1145,7 @@ async function checkNumberRequests(
         '',
       );
       assert.deepEqual(calls, held ? ['writer'] : ['writer', 'script', 'site'], page);
+      assert.equal(input.hiddenTime, held, page);
       assert.equal(script.review?.draftOnly, held, page);
       const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
       const checker = held
@@ -1157,7 +1159,7 @@ async function checkNumberRequests(
       assert.ok(writer.facts.length && checker.quotes?.length);
       for (const request of [writer, checker]) {
         assert.equal(request.service.description, '');
-        assert.equal(request.restrictions.includes(mask(excerpt)), Boolean(quote), page);
+        assert.equal(request.restrictions.includes(maskedInstruction), Boolean(quote), page);
       }
       assert.ok(
         websites.flat().some((p) => p.text === mask(page)),
@@ -1236,6 +1238,84 @@ test('round 24 screens mobiles beside headings and the Jio IVR instruction in ev
   }
 });
 
+test('round 25 screens grouped numbers and short instructions on pages and in quotes', async (t) => {
+  const run = noticeReview(t);
+  const free = 'Contactez-nous par téléphone au 32 44';
+  const desk = 'Please call our Guest Service desk for assistance. Extension 0';
+  const clinic = 'En cas d’urgence, composez le 15';
+  for (const [html, excerpt, number, forbidden] of [
+    [
+      `<p>Faites votre choix</p><p>${free}</p><p>Suivez les instructions de l’appel</p>`,
+      free,
+      '32 44',
+      /32[ .-]?44/,
+    ],
+    [`<p>${desk}</p>`, desk, '0', /Extension\s*0/i],
+    [`<p>${clinic}</p>`, clinic, '15', /composez le\s*15/i],
+  ] as const) {
+    await checkNumberRequests(
+      run,
+      evidenceText(html),
+      excerpt,
+      number.replace(' ', ''),
+      true,
+      forbidden,
+      (s) => s.replace(number, '[phone]').replace(/\s+/g, ' '),
+      // Only the second sentence contains a destination.
+      excerpt === desk ? 'Extension [phone]' : undefined,
+    );
+  }
+});
+
+test('round 25 counts joined digits before considering a noun and masks dial instructions', () => {
+  const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
+  for (const number of ['32 44', '32.44', '32-44', '8 00', '1.2-3', '800 55']) {
+    for (const prefix of ['', 'Call ']) {
+      assert.equal(
+        maskDetails(prefix + number + ' customers', screen),
+        prefix + '[phone] customers',
+      );
+    }
+  }
+  for (const cue of [
+    'Call the desk on',
+    'dialling',
+    'composez le',
+    'Appelez le',
+    'ring',
+    'Ext.',
+    'Extension',
+    'poste',
+    'press',
+    'option',
+  ]) {
+    for (const digits of ['0', '1', '15', '123', '1944', '12345'])
+      assert.equal(maskDetails(cue + ' ' + digits, screen), cue + ' [phone]', cue);
+  }
+  for (const kept of [
+    '2 rooms',
+    '15 minutes',
+    'Call back in 15 minutes',
+    'Call at 09:30',
+    'Ring at 5 pm',
+    '24-48 hours',
+    'Hours 08-17',
+    'Call for F24',
+    'Price £32.44',
+    'F24',
+    'INV-2024',
+    'AED 32.44',
+    '£8.00',
+    '32.44 USD',
+    '24/7',
+  ])
+    assert.equal(maskDetails(kept, screen), kept, kept);
+  assert.equal(maskDetails('Extension 0 09:30', screen), 'Extension [phone] 09:30');
+  assert.equal(maskDetails('Dial 1 or 2', screen), 'Dial [phone] or [phone]');
+  assert.equal(maskDetails('Dial 1-23 only', screen), 'Dial [phone] only');
+  assert.equal(maskDetails('32 44 09:30', screen), '[phone] 09:30');
+});
+
 test('round 24 only short counts within a block can use a following noun', () => {
   const screen = providerScreen({ maskShortPhones: true, names: [], phones: [], notes: '' });
   for (const tag of ['div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'li', 'td']) {
@@ -1289,7 +1369,8 @@ test('round 24 requires evidence for a standalone year in its own clause', () =>
 });
 
 test('round 24 retains counts, years, prices and references in all three requests', async (t) => {
-  const copy = '120 rooms, 800 customers, trading since 1998, established 2004, AED 450, F24.';
+  const copy =
+    '2 rooms, 15 minutes, 120 rooms, 800 customers, trading since 1998, established 2004, AED 450, F24.';
   const { calls, payloads, site } = await noticeReview(t)(copy, clearSite, 4, copy);
   assert.deepEqual(calls, ['writer', 'script', 'site']);
   const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
@@ -1882,7 +1963,9 @@ test('round 19 checks the preceding clause or line and ignores visible clocks', 
   for (const separator of ['. ', '; ', '\n', ' ']) {
     for (const clock of [...ambiguous, '17:30', '5 PM', '9:30 am']) {
       const notice = 'Campus ' + clock + separator + 'Reception: 0501234567.';
-      const expected = notice.replace('\n', ' ').replace('0501234567', '[phone]');
+      // Space- and dot-separated digits are now masked even in the preceding
+      // clause. Both ambiguous forms must still hold the kit locally.
+      const expected = notice.replace('\n', ' ').replace(/17[ .]30|0501234567/g, '[phone]');
       await assertMaskedRequests(run, notice, expected, ambiguous.includes(clock), '', notice);
     }
   }
