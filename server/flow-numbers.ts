@@ -1,7 +1,10 @@
 // All offsets refer to the decoded, layout-normalised field.
-// A dot between numeric groups is a separator even beside parentheses.
-// Consume the closing parenthesis of a final group like "800. (5555)".
-const run = /(?:\+ *)?(?:\((?=\d+\)))?\d(?:[^\p{L}\d;!?。！？]*\d)*(?:(?<=\(\d+)\))?/gu;
+// Between digit groups only consecutive letters or the start of a new
+// sentence break a run. The final digit also bounds the gap at end of text.
+// Keep parentheses around a group like "800. (5555)" inside the mask.
+const run =
+  /(?:\+ *)?(?:\((?=\d+\)))?\d(?:(?:(?!\p{L}\p{L}|\p{Terminal_Punctuation}\s+\p{L})\D)*\d)*(?:(?<=\(\d+)\))?/gu;
+export const wholeNumber = new RegExp('^' + run.source + '$', 'u');
 const digitsOnly = (value: string) => value.replace(/\D/g, '');
 
 const register = /\b(?:(?:trade +)?licence|reg\.|cr|trn|vat)(?: +no\.?)?[ :#-]*$/i;
@@ -45,6 +48,9 @@ function* clauses(text: string) {
 }
 
 export function maskedTimeClause(screened: string) {
+  // A saved number can mask just the hour, leaving its meridiem outside.
+  if (/\[(?:phone|masked-number)\]\s*[ap]\.?m\b/i.test(screened)) return true;
+  if (/\b[ap]\.?m\.? *\[(?:phone|masked-number)\]/i.test(screened)) return true;
   for (const clause of clauses(screened)) {
     if (!/\[(?:phone|masked-number)\]/.test(clause.text)) continue;
     if (/\p{Nd}/u.test(clause.text) || timeWords.test(clause.text)) return true;
@@ -74,16 +80,21 @@ const bareHour = /^(?:[01]?\d|2[0-4])(?:\.(?:15|30|45))?$/;
 // have one or two hour digits and optional minutes, including midnight.
 const hourValue = /(?:(?:[01]?\d|2[0-3])(?:[0-5]\d)?|24(?:00)?)/.source;
 const twoTimes = new RegExp('^' + hourValue + hourValue + '$');
-const compact = /^(?:[01]\d|2[0-3])[0-5]\d$/;
 // In a longer run, try every pair of endpoints at digit-group boundaries.
 // A bare 050 phone prefix isn't a clock, but 0.50 and 0050 are.
 const endpoint =
   /(?:(?:[1-9]|[01]\d|2[0-3])(?:\D*[0-5]\d)?|0(?:\D+[0-5]\d)?|24(?:\D*00)?)/.source;
 const embeddedRange = new RegExp(String.raw`(?<!\d)${endpoint}\D+${endpoint}(?!\d)`);
-const visibleTime = new RegExp(String.raw`(?<!\d)(?:${explicit})(?!\d)`, 'iu');
-export function couldHideTime(value: string) {
-  if (visibleTime.test(value)) return true;
+// Dotted and compact clocks are ambiguous with phone groups. Recognise
+// them inside a mask without adding them to the visible token exceptions.
+const maskedClock = /(?<!\d)(?:[01]\d|2[0-3])[0-5]\d(?!\d)|(?<!\d)(?:[01]?\d|2[0-3])[.:][0-5]\d(?!\d)/;
+const maskedHour = /(?<!\d)\d{1,2}\s*[ap]\.?m\b|\b[ap]\.?m\.?\s*\d{1,2}(?!\d)/i;
+export function couldHideTime(value: string, address = false) {
+  if (maskedClock.test(value) || maskedHour.test(value)) return true;
   for (const match of value.matchAll(run)) {
+    if (embeddedRange.test(match[0])) return true;
+    // Do not split a recognised suite or clinic number into two hours.
+    if (address) continue;
     if (twoTimes.test(digitsOnly(match[0]))) return true;
     // Count trailing digits locally instead of exposing a possible phone
     // suffix to maskedTimeClause. A comma may also group thousands.
@@ -91,17 +102,16 @@ export function couldHideTime(value: string) {
     const afterCount = /^\d{1,2} *, *(.*)$/s.exec(match[0]);
     if (afterCount && !/^\d{3}$/.test(afterCount[1]) && twoTimes.test(digitsOnly(afterCount[1])))
       return true;
-    if (embeddedRange.test(match[0])) return true;
     for (const group of match[0].match(/\d+/g)!)
-      if (compact.test(group) || (group.length >= 5 && twoTimes.test(group))) return true;
+      if (group.length >= 5 && twoTimes.test(group)) return true;
   }
   return false;
 }
 
-export function inboxPhoneDigits(text: string, phones: Set<string>) {
+export function collectPhoneDigits(text: string, phones: Set<string>, minimum: number) {
   for (const match of text.matchAll(run)) {
     const digits = digitsOnly(match[0]);
-    if (digits.length >= 5) phones.add(digits);
+    if (digits.length >= minimum) phones.add(digits);
   }
 }
 
@@ -194,7 +204,8 @@ export function* flowPhoneSpans(text: string, known: ReadonlySet<string>) {
         if (!registered && !money && digitsOnly(number).length >= 5) yield [at, end] as const;
         at = end;
       }
-      while (at < stop && !/\d/.test(text[at])) at++;
+      // A phone following a visible clock can have its own country prefix.
+      while (at < stop && !/[+\d]/.test(text[at])) at++;
     }
   }
 }

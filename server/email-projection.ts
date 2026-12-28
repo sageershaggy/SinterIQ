@@ -1,6 +1,6 @@
 import { decodeHTML, decodeHTMLStrict } from 'entities';
 import { Parser } from 'htmlparser2';
-import { flowPhoneSpans, inboxPhoneDigits } from './flow-numbers';
+import { collectPhoneDigits, flowPhoneSpans } from './flow-numbers';
 import { webUrl } from './validation';
 import { contactNames, namesPerson } from './person-record';
 import type { DB } from './database';
@@ -55,7 +55,7 @@ export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
   );
   for (const row of messages.iterate(lead.project_id, lead.id) as Iterable<Record<string, string>>) {
     for (const field of Object.values(row))
-      inboxPhoneDigits(detectionText(flowLayout(field), true).text, inboxPhones);
+      collectPhoneDigits(detectionText(flowLayout(field), true).text, inboxPhones, 5);
   }
   const submissions = db
     .prepare(
@@ -325,10 +325,13 @@ export function providerScreen(
   const known = new Set(privacy?.inboxPhones);
   for (const phone of privacy?.phones ?? []) {
     const number = detectionText(decode(phone || ''), privacy?.maskShortPhones);
-    const digits = number.text.replace(/\D/g, '');
     if (privacy?.maskShortPhones) {
-      if (digits) known.add(digits);
-    } else if (digits.length >= 5)
+      // Structured phones take precedence even for very short saved numbers.
+      collectPhoneDigits(number.text, known, 1);
+      continue;
+    }
+    const digits = number.text.replace(/\D/g, '');
+    if (digits.length >= 5)
       phonePatterns.add(new RegExp(digits.split('').join('[\\s()./\\u00b7\\p{Pd}]*'), 'gu'));
   }
   const formLiterals: RegExp[] = [];

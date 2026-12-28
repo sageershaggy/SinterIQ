@@ -1,6 +1,6 @@
 import tlds from 'tlds' with { type: 'json' };
 import { internalStory, type FlowScript } from '../shared/flow-kit';
-import { couldHideTime, maskedTimeClause } from './flow-numbers';
+import { couldHideTime, maskedTimeClause, wholeNumber } from './flow-numbers';
 import { limiting, subjects } from './flow-restrictions';
 
 const suffixes = new Set([...tlds, 'test', 'example', 'invalid', 'localhost']);
@@ -15,12 +15,14 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
   function redact(original: string, normalized = original, address = false) {
     if (onHiddenLimit) {
       if (limiting(original)) onHiddenLimit('restriction');
-      if (!address && couldHideTime(normalized)) onHiddenLimit('time');
+      if (couldHideTime(normalized, address)) onHiddenLimit('time');
     }
     // Retain the presence of digits in a masked link or private note
     // until the whole clause has been checked. Never expose the marker.
     if (/\p{Nd}/u.test(normalized))
-      return /\p{L}/u.test(normalized) ? '[masked-number]' : '[phone]';
+      return !/\p{L}/u.test(normalized) || wholeNumber.test(normalized)
+        ? '[phone]'
+        : '[masked-number]';
     return '[redacted]';
   }
   const screened = screen(text, (original, _offset, normalized) => redact(original, normalized));
