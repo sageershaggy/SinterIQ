@@ -4,7 +4,7 @@ import { mailApps, mailPreview, type MailApp } from '../shared/mail-preview';
 import { ActionWithTip, Alert, InfoTip, Modal, Spinner, Tabs } from './ui';
 import { api, json } from './api';
 
-import type { EmailDraftDocument } from '../shared/email';
+import { testInboxLabels as slots, type EmailDraftDocument } from '../shared/email';
 
 type TestMessage = Pick<
   EmailDraftDocument,
@@ -19,7 +19,6 @@ type TestMessage = Pick<
   | 'template_revision'
 > & { reviewed?: string };
 
-const slots = { gmail: 'Gmail', outlook: 'Outlook', yahoo: 'Yahoo', other: 'Other' };
 type Slot = keyof typeof slots;
 export type TestAddresses = Partial<Record<Slot, string>>;
 
@@ -122,14 +121,16 @@ export function TestDialog({
 
 export function PreviewFrame({
   preview,
+  personId,
   onFullLoad,
 }: {
   preview: ReturnType<typeof mailPreview>;
+  personId?: number;
   onFullLoad: () => void;
 }) {
   return (
     <iframe
-      key={preview.clipped ? 'clipped' : 'full'}
+      key={`${personId ?? 'single'}-${preview.clipped ? 'clipped' : 'full'}`}
       title="Email preview"
       sandbox=""
       referrerPolicy="no-referrer"
@@ -269,7 +270,12 @@ export function MailPreview({
                 </div>
               )}
             </div>
-            <PreviewFrame key={shown.reviewed} preview={preview} onFullLoad={onFullLoad} />
+            <PreviewFrame
+              key={shown.reviewed}
+              personId={message.contact_id}
+              preview={preview}
+              onFullLoad={onFullLoad}
+            />
           </div>
         )}
       </div>

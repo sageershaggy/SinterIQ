@@ -17,15 +17,22 @@ const blockedSources = [
 ] as const;
 type Source = (typeof companySources | typeof blockedSources)[number];
 
+// Match baseAddress in email-test.ts. Only consumer Gmail ignores local-part dots.
 function baseAddress(column: string) {
-  return `lower(trim(CASE WHEN instr(${column},'+') BETWEEN 1 AND instr(${column},'@')-1
-    THEN substr(${column},1,instr(${column},'+')-1) || substr(${column},instr(${column},'@'))
-    ELSE ${column} END))`;
+  const at = `instr(${column},'@')`;
+  const plus = `instr(${column},'+')`;
+  const end = `CASE WHEN ${plus} BETWEEN 1 AND ${at}-1 THEN ${plus} ELSE ${at} END`;
+  const local = `lower(ltrim(substr(${column},1,${end}-1)))`;
+  const domain = `lower(rtrim(substr(${column},${at})))`;
+  return `CASE WHEN ${domain} IN ('@gmail.com','@googlemail.com')
+    THEN replace(${local},'.','') || '@gmail.com'
+    ELSE ${local} || ${domain} END`;
 }
 
 export function installTestAddressIndexes(db: DB) {
   for (const [table, column] of [...companySources, ...blockedSources]) {
-    db.exec(`CREATE INDEX IF NOT EXISTS test_address_${table}_${column}
+    db.exec(`DROP INDEX IF EXISTS test_address_${table}_${column};
+      CREATE INDEX IF NOT EXISTS test_address_v2_${table}_${column}
       ON ${table}(${baseAddress(column)}) WHERE ${column}<>''`);
   }
 }

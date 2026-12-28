@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { emailDomain, siteDomain } from '../shared/contact-check';
+import { testInboxLabels } from '../shared/email';
 import type { Lead, Project } from '../shared/types';
 import { companyDomain } from './company-domain';
 import type { DB } from './database';
@@ -60,10 +61,11 @@ export function checkTestInbox(db: DB, projectId: number) {
 }
 
 function baseAddress(email: string) {
-  return email
-    .trim()
-    .toLowerCase()
-    .replace(/\+[^@]*(?=@)/, '');
+  const [local, domain] = email.trim().toLowerCase().split('@');
+  const name = local.split('+', 1)[0];
+  return domain === 'gmail.com' || domain === 'googlemail.com'
+    ? name.replaceAll('.', '') + '@gmail.com'
+    : name + '@' + domain;
 }
 
 export async function sendTestCopies(
@@ -86,9 +88,9 @@ export async function sendTestCopies(
   },
 ) {
   const { accountId, project, lead, config, addresses, nowMs } = options;
-  const targets = Object.entries(addresses)
-    .filter(([, address]) => address)
-    .map(([slot, address]) => ({ slot, to: assertAddress(address!, 'Test address') }));
+  const targets = (Object.keys(testInboxLabels) as (keyof typeof testInboxLabels)[])
+    .filter((slot) => addresses[slot])
+    .map((slot) => ({ slot, to: assertAddress(addresses[slot]!, 'Test address') }));
   if (!targets.length) throw new HttpError(400, 'Enter at least one test address.');
   if (new Set(targets.map((t) => t.to.toLowerCase())).size !== targets.length)
     throw new HttpError(400, 'Use a different email address in each field.');
@@ -176,7 +178,24 @@ export async function sendTestCopies(
       if (error instanceof HttpError && error.status >= 400 && error.status < 500) {
         for (const target of targets) results[target.slot] ??= 'refused';
         saveResults();
-        throw error;
+        const reason =
+          error.status === 422
+            ? 'The mail server rejected this test address. Nothing was suppressed.'
+            : error.message;
+        const labels = (status: 'sent' | 'unconfirmed') =>
+          targets
+            .filter((t) => results[t.slot] === status)
+            .map((t) => testInboxLabels[t.slot])
+            .join(', ');
+        const sent = labels('sent');
+        const unsure = labels('unconfirmed');
+        if (!sent && !unsure) throw new HttpError(error.status, reason);
+        throw new HttpError(
+          error.status,
+          (sent ? `Sent to ${sent}. ` : '') +
+            (unsure ? `Delivery unconfirmed for ${unsure}. Check before retrying. ` : '') +
+            `${testInboxLabels[slot]} was refused: ${reason}`,
+        );
       }
       // An interrupted SMTP exchange may already have succeeded. Never retry automatically.
       results[slot] = 'unconfirmed';

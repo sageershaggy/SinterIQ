@@ -1,10 +1,12 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFixture } from './send-gate-fixture';
+import { RecipientRejected } from '../server/email';
 import { sentToday } from '../server/sending-policy';
 import {
   blockedTestAddressSql,
   companyAddressesSql,
+  installTestAddressIndexes,
   knownTestAddressSql,
 } from '../server/email-test-addresses';
 
@@ -176,6 +178,22 @@ function storeCompanyAddresses({ db }: Fixture, p: number, l: number) {
 
 const sources = ['direct', 'office', 'contact', 'found', 'proof', 'incoming', 'sent'];
 
+test('existing test address indexes are replaced once on upgrade', async (t) => {
+  const { db } = await fixture(t);
+  db.exec(`DROP INDEX test_address_v2_leads_contact_email;
+    CREATE INDEX test_address_leads_contact_email ON leads(lower(trim(contact_email)))`);
+  installTestAddressIndexes(db);
+  const indexes = db
+    .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name GLOB 'test_address_*'")
+    .pluck()
+    .all();
+  assert.equal(indexes.length, 9);
+  assert.ok(indexes.every((name) => String(name).startsWith('test_address_v2_')));
+  const version = db.pragma('schema_version', { simple: true });
+  installTestAddressIndexes(db);
+  assert.equal(db.pragma('schema_version', { simple: true }), version);
+});
+
 test('all workspace and per-company test address probes use indexed searches', async (t) => {
   const { db, proj, lead } = await fixture(t);
   for (const sql of [knownTestAddressSql, blockedTestAddressSql, companyAddressesSql]) {
@@ -198,6 +216,15 @@ test('test addresses cannot match aliases in any project, even one the sender ca
     await admin('post', '/projects/' + other.id + '/leads', { name: 'Private company' }).expect(201)
   ).body;
   storeCompanyAddresses(f, other.id, company.id);
+  db.prepare(
+    'INSERT INTO lead_website_emails(project_id,lead_id,email,found_at) VALUES (?,?,?,?)',
+  ).run(other.id, company.id, ' Pri.vate.User+old@GoogleMail.com ', '');
+  const alias = await bda('post', url, {
+    ...msg,
+    addresses: { gmail: 'privateu.ser+new@gmail.com' },
+  }).expect(400);
+  assert.match(alias.body.error, /company address/);
+  assert.doesNotMatch(alias.text, /Private project|Private company/);
   for (const source of sources) {
     for (const local of ['person', 'PERSON+new']) {
       const other = local + '@' + source + '.example';
@@ -224,6 +251,7 @@ test('block company domains and draft aliases, allowing unrelated free-mail addr
     'test@pumps.co.uk',
     'test@billing.pumps.co.uk',
     'RECIPIENT+new@gmail.com',
+    'Re.cipi.ent+new@GoogleMail.com',
   ]) {
     const res = await admin('post', url, { ...draft, addresses: { other } }).expect(400);
     assert.match(res.body.error, /company address/);
@@ -251,6 +279,9 @@ test('block company domains and draft aliases, allowing unrelated free-mail addr
   }
   assert.equal(sent.length, 0);
   assert.equal(db.prepare('SELECT count(*) FROM email_test_sends').pluck().get(), 0);
+  const distinct = 'per.son+tag@outlook.com';
+  await admin('post', url, { ...draft, addresses: { outlook: distinct } }).expect(200);
+  assert.equal(sent[0].to, distinct);
   await admin('post', url, {
     ...draft,
     addresses: {
@@ -292,9 +323,9 @@ test('suppressions and standalone bounces block aliases before reservation and b
     "INSERT INTO email_suppressions(recipient,reason,created_at) VALUES (?,'Opted out','')",
     "INSERT INTO email_bounces(recipient,source,created_at) VALUES (?,'DSN','')",
   ].entries()) {
-    const body = { ...msg, addresses: { other: 'BLOCKED' + i + '+new@gmail.com' } };
+    const body = { ...msg, addresses: { other: 'B.LOCKED' + i + '+new@googlemail.com' } };
     hooks.before = async () => {
-      db.prepare(sql).run('blocked' + i + '+old@gmail.com');
+      db.prepare(sql).run('block.ed' + i + '+old@gmail.com');
     };
     for (let attempt = 0; attempt < 2; attempt++) {
       const res = await admin('post', url, body).expect(409);
@@ -329,6 +360,8 @@ test('a failing sibling inbox stops the batch with 409 and logs only remaining s
   for (let i = 0; i < 2; i++) {
     const res = await admin('post', url, { ...msg, addresses }).expect(409);
     assert.match(res.body.error, /inbox.*failing/i);
+    if (i === 0) assert.match(res.body.error, /^Sent to Gmail\. Outlook was refused: /);
+    else assert.doesNotMatch(res.body.error, /Sent to/);
   }
   assert.equal(attempts, 2);
   assert.deepEqual(
@@ -343,6 +376,37 @@ test('a failing sibling inbox stops the batch with 409 and logs only remaining s
     yahoo: 'refused',
     other: 'refused',
   });
+});
+
+test('a permanent test rejection reports the failed address without suppressing it', async (t) => {
+  const { admin, db, hooks, url, msg, addresses, log } = await fixture(t);
+  hooks.before = async () => {
+    throw new RecipientRejected(addresses.gmail, 550);
+  };
+  const res = await admin('post', url, { ...msg, addresses: { gmail: addresses.gmail } }).expect(
+    422,
+  );
+  assert.match(res.body.error, /mail server rejected this test address.*nothing was suppressed/i);
+  assert.doesNotMatch(res.text, /will not be emailed again|one@example.com/i);
+  for (const table of ['email_suppressions', 'email_bounces'])
+    assert.equal(db.prepare(`SELECT count(*) FROM ${table}`).pluck().get(), 0);
+  const [record] = (await admin('get', log).expect(200)).body;
+  assert.deepEqual(JSON.parse(record.results_json), { gmail: 'refused' });
+});
+
+test('a late rejection identifies sent and unconfirmed copies without exposing SMTP errors', async (t) => {
+  const { admin, hooks, url, msg, addresses, sent } = await fixture(t);
+  hooks.before = async () => {
+    if (sent.length === 3) throw new RecipientRejected(addresses.other, 550);
+  };
+  hooks.accepted = async () => {
+    if (sent.length === 2) throw new Error('private transport error');
+  };
+  const res = await admin('post', url, { ...msg, addresses }).expect(422);
+  assert.match(res.body.error, /^Sent to Gmail, Yahoo\. Delivery unconfirmed for Outlook\./);
+  assert.match(res.body.error, /Other was refused: The mail server rejected this test address\./);
+  assert.doesNotMatch(res.text, /private transport error|will not be emailed again/i);
+  assert.equal(sent.length, 3);
 });
 
 test('rotation keeps the chosen mailbox but a change to its configuration stops delivery', async (t) => {

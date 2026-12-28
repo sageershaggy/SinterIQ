@@ -49,6 +49,20 @@ test('only a full frame can unlock approval, including after expanding Gmail or 
   assert.equal(approvals, 2);
 });
 
+test('switching group recipients reloads identical previews and unlocks each full copy', () => {
+  const loaded: number[] = [];
+  const preview = mailPreview('<p>Same message</p>', '', 'gmail', false);
+  const frame = (personId: number) =>
+    PreviewFrame({ personId, preview, onFullLoad: () => loaded.push(personId) });
+  const first = frame(11);
+  first.props.onLoad();
+  const second = frame(12);
+  assert.notEqual(first.key, second.key);
+  assert.deepEqual(loaded, [11]);
+  second.props.onLoad();
+  assert.deepEqual(loaded, [11, 12]);
+});
+
 test('link tooltips show the escaped destination without enabling navigation', () => {
   for (const app of ['gmail', 'outlookWeb', 'outlookDesktop', 'yahoo', 'apple'] as const) {
     const html = render(

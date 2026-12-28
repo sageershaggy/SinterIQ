@@ -1,5 +1,7 @@
 import type { FitBand, FunnelStepChannel } from './funnels';
 
+export const testInboxLabels = { gmail: 'Gmail', outlook: 'Outlook', yahoo: 'Yahoo', other: 'Other' };
+
 /** Only submit a group when every recipient approved in the preview still matches. */
 export function groupReviews(
   people: { id: number }[],
