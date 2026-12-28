@@ -40,19 +40,8 @@ import { FlowValidationError, shotIds, uploadLimit, type FlowAssembly } from '..
 const service = flowServices[1];
 const button = 'Book Appointment Chat on WhatsApp';
 const dentalInvitation = 'Book dental appointments on WhatsApp.';
-// For positive checks use an explicit booking route and keep the date
-// separate from the following headline count. Never modify the export.
+// For positive dental checks use an explicit booking route.
 function withInvitation(fixture: (typeof companies)[number]) {
-  if (fixture.service === flowServices[7])
-    return {
-      ...fixture,
-      dna: fixture.dna.map((a) => ({
-        ...a,
-        quotes: a.quotes.map(({ quote }) => ({
-          quote: quote.replace('September 24, 2025 6 Insights', 'September 24, 2025\n6 Insights'),
-        })),
-      })),
-    };
   if (fixture.service !== service) return fixture;
   return {
     ...fixture,
@@ -197,12 +186,12 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       assert.ok(!draft.review.evidence.some((e) => e.uses.includes('Channel')));
     }
     if (type === 7) {
-      assert.equal(original.hiddenTime, true);
-      const draft = buildFlowScript(exampleAnswers[6].raw, original, providerScreen());
-      assert.match(draft.review!.illustrative, /website text could hide a time limit/);
-      assert.equal(draft.review!.draftOnly, true);
+      assert.equal(original.hiddenTime, false);
+      assert.ok(
+        original.checkerPages.flat().some((s) => s.includes('September 24, 2025 6 Insights')),
+      );
     }
-    if (type === 1 || type === 7) {
+    if (type === 1) {
       db.prepare("UPDATE dna_sources SET superseded_at='now' WHERE project_id=? AND lead_id=?").run(
         lead.project_id,
         lead.id,
@@ -1027,18 +1016,19 @@ test('unlabelled numbers are screened before splitting DNA, descriptions and web
 
 // Independent of the production scanner. Only these exceptions appear in
 // this corpus. Inspect individual strings so JSON syntax cannot join fields.
-function assertScreened(payload: unknown) {
+function assertScreened(payload: unknown, hours?: string) {
   for (const value of strings(payload)) {
-    assert.doesNotMatch(value, /&(?:bull|#\d+);|%31|２|٣/);
-    const withoutAllowed = value.replace(
+    assert.doesNotMatch(value, /&(?:nbsp|bull|NewLine|#\d+);|%31|２|٣/);
+    const text = hours ? value.replaceAll(hours, 'hours') : value;
+    const withoutAllowed = text.replace(
       /Licence No\. 05965|28\/12\/2026|08:00–17:00|£12345|12\.345%/g,
-      '',
+      'allowed',
     );
-    assert.doesNotMatch(withoutAllowed, /\p{Nd}(?:[^\p{L}\p{Nd}\r\n]{0,3}\p{Nd}){4}/u, value);
+    assert.doesNotMatch(withoutAllowed, /\p{Nd}(?:[^\p{L}\p{Nd}]*\p{Nd}){4}/u, value);
   }
 }
 
-test('rounds 10–13 screen each reported sentence before any model request', async (t) => {
+test('rounds 10–14 screen each reported phone in every model request', async (t) => {
   const run = noticeReview(t);
   const cases = [
     'For school tours, ring 800 555.',
@@ -1062,56 +1052,80 @@ test('rounds 10–13 screen each reported sentence before any model request', as
     'Reception: 050&bull;123&bull;4567.',
     'Reception: 050 123 4567.',
     'Reception: 050.123.4567.',
+    'Reception: 050  -  123  -  4567.',
+    'Reception: 050 - 123 - 4567.',
+    'For tours, call 800&nbsp; – &nbsp;555.',
+    'For tours, call 800 – 555.',
+    'For tours, call 800\n555.',
     'Reach us on 0800-1234 daily.',
     'For tours ring 800 555 (office), or 0800-1234 on Monday.',
     'For tours ring 800 555, or 0800-1234 on Monday.',
   ];
   for (const sentence of cases) {
-    const { payloads, site, review, script, input } = await run(
-      sentence,
-      clearSite,
-      4,
-      sentence,
-      (_, lead) => {
-        if (sentence.startsWith('Reception:')) {
-          lead.company_phone = sentence.includes('050') ? '0501234567' : '08001234';
-        }
-      },
-    );
     const masked = sentence.replace(
-      /050(?:&bull;|[•. ])?123(?:&bull;|[•. ])?4567|800 ?555|0800-1234|08&#48;0-%31２٣4/g,
+      /050.*?123.*?4567|800(?:&nbsp;|[\s–])*555|0800-1234|08&#48;0-%31２٣4/g,
       '[phone]',
     );
-    const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
-    assert.equal(writer.service.description, masked, sentence);
-    assert.ok(!writer.facts.some((quote) => quote.includes('[phone]')));
-    for (const payload of payloads) assertScreened(payload);
-    // 800 555 itself can be 8:00 and 5:55. Review must never actually run
-    // for ambiguous copy, so inspect the downstream projections locally too.
-    if (!sentence.includes('050')) {
-      assert.equal(payloads.length, 1, sentence);
-      assert.equal(review.draftOnly, true);
-      assert.match(review.illustrative, /website text could hide a time limit/);
-      assertScreened(checkInput(script, input));
-      assertScreened(siteBatches(script, input.checkerPages).batches);
-    } else {
-      assert.equal(review.draftOnly, false, sentence);
-      assert.equal(payloads.length, 3);
-      const checker = payloads[1] as ReturnType<typeof checkInput>;
+    const saved = sentence.includes('050')
+      ? '0501234567'
+      : sentence.includes('555')
+        ? '800555'
+        : '08001234';
+    for (const phone of ['', saved]) {
+      const { payloads, site, review, script, input } = await run(
+        sentence,
+        clearSite,
+        4,
+        sentence,
+        (_, lead) => {
+          lead.company_phone = phone;
+        },
+      );
+      const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+      assert.equal(writer.service.description, masked, sentence);
+      assert.ok(!writer.facts.some((quote) => quote.includes('[phone]')));
+      for (const payload of payloads) assertScreened(payload);
+      // 800 555 itself can be 8:00 and 5:55. Inspect downstream projections
+      // locally when the hold prevents those requests from being sent.
+      const held = saved !== '0501234567';
+      assert.equal(input.hiddenTime, held, sentence);
+      assert.equal(review.draftOnly, held, sentence);
+      assert.equal(payloads.length, held ? 1 : 3, sentence);
+      if (held) assert.match(review.illustrative, /website text could hide a time limit/);
+      const checker = held
+        ? checkInput(script, input)
+        : (payloads[1] as ReturnType<typeof checkInput>);
+      const passages = held
+        ? siteBatches(script, input.checkerPages).batches.flat()
+        : site.flatMap((batch) => batch.passages);
+      assertScreened(checker);
+      assertScreened(passages);
       assert.equal(checker.service.description, masked);
       assert.ok(!checker.quotes?.some((q) => q.quote.includes('[phone]')));
-      assert.ok(site[0].passages.some((p) => p.text.includes(masked)));
+      assert.ok(
+        passages.some((p) => p.text === masked),
+        sentence,
+      );
     }
   }
 });
 
-test('batching never joins separate numbers after screening', async (t) => {
+test('layout is folded before screening and the same masked text reaches every batch', async (t) => {
   const run = noticeReview(t);
-  const text = 'North 123\n456 South 789    654 East 987&NewLine;654.';
-  const { payloads, site } = await run(text, clearSite, 4, text);
-  assert.equal(payloads.length, 3);
-  for (const payload of payloads) assertScreened(payload);
-  assert.ok(site[0].passages.some((p) => p.text.includes('123\n456 South 789\n654 East 987\n654')));
+  const text = 'North\t 123\n476 South&nbsp;789    654 East\u2009987&NewLine;654.';
+  const masked = 'North [phone] South [phone] East [phone].';
+  const { payloads, site } = await run(
+    text + ' Campus information. '.repeat(550) + text,
+    clearSite,
+    4,
+    text,
+  );
+  assert.ok(site.length > 1);
+  assert.equal(payloads.length, site.length + 2);
+  for (const payload of payloads) {
+    assertScreened(payload);
+    assert.ok(strings(payload).some((field) => field.includes(masked)));
+  }
 });
 
 test('contact and inbox phones override numeric exceptions only for the matching project and lead', async (t) => {
@@ -1146,6 +1160,10 @@ test('saved digits take precedence over every Flow numeric exception', () => {
   });
   for (const [text, expected] of [
     ['Opening 08:00–12:34', 'Opening [phone]'],
+    ['Opening 08:00–12:34, 7 days', 'Opening [phone], 7 days'],
+    ['7, 08:00–12:34, 19:00–21:00', '7, [phone], 19:00–21:00'],
+    ['12 .... 345', '[phone]'],
+    ['28 .... 12 .... 2026', '[phone]'],
     ['Daily ０８００-١٢٣٤', 'Daily [phone]'],
     ['Daily %30%38%30%30%2D1234', 'Daily [phone]'],
     ['28/12/2026', '[phone]'],
@@ -1221,11 +1239,17 @@ test('Flow uses the whole decoded run regardless of surrounding words', () => {
   }
   for (const value of ['123%456', '12%345', '123|%456', '123%45%67'])
     assert.equal(maskDetails(value, screen), '[phone]');
-  for (const gap of ['\n', '\r', '\r\n', '&NewLine;', '....', '    ', 'a', 'م'])
-    assert.equal(
-      maskDetails('123' + gap + '456', screen),
-      '123' + (gap === '&NewLine;' ? '\n' : gap) + '456',
-    );
+  for (const gap of ['\n', '\r', '\r\n', '&NewLine;', '    ', '\t', '\u0085', '\u2028', '\u2029'])
+    assert.equal(maskDetails('123' + gap + '456', screen), '[phone]');
+  for (const gap of ['....', 'a', 'م'])
+    assert.equal(maskDetails('123' + gap + '456', screen), '123' + gap + '456');
+  assert.equal(maskDetails('Our team. 050 - 123 - 4567', screen), 'Our team. [phone]');
+  assert.equal(maskDetails('08:00&amp;nbsp; &ndash; 17:00', screen), '08:00–17:00');
+  for (const mark of ['-', '–', '—', '.', '/', '•']) {
+    const gap = '\t&nbsp; ' + mark + ' \n\u2009';
+    assert.equal(maskDetails('050' + gap + '123' + gap + '4567', screen), '[phone]');
+    assert.equal(maskDetails('1' + gap + '2', screen), '1' + mark + '2');
+  }
   for (const label of ['tel', 'phone', 'WhatsApp', 'M:', 'Open', 'Daily', 'Hours:', 'Sunday', '']) {
     for (const number of ['0800-1234', '0000-2359', '0800 – 2300', '08.00–17.00', '800555']) {
       const text = label + ' ' + number + ' hrs';
@@ -1263,6 +1287,10 @@ test('Flow protects times, dates, amounts and references without a phone label',
     '28/12/2026',
     '9:30-5:30 pm',
     'May 31, 2022',
+    '2026-12-27',
+    '2024-02-29 6 Insights',
+    'September 24, 2025 6 Insights',
+    '28/12/2026 6 Insights',
     '28th December 2026',
     '1900',
     '2099',
@@ -1290,7 +1318,8 @@ test('Flow protects times, dates, amounts and references without a phone label',
     '٨٠٠ ٥٥٥',
     '8&#48;0 555',
     '12,345',
-    '2026-12-28',
+    '2026-02-29',
+    '2026-13-28',
     '12/28/26',
     '12/28/2026',
     '28-12-2026',
@@ -1301,23 +1330,58 @@ test('Flow protects times, dates, amounts and references without a phone label',
   ])
     assert.equal(maskDetails('T: ' + number + '.', screen), 'T: [phone].');
   assert.equal(maskDetails('Tel800555 or No. 800 555', screen), 'Tel[phone] or No. [phone]');
+  for (const date of ['2026-12-27', 'September 24, 2025', '28/12/2026'])
+    assert.equal(maskDetails(date + '. 6 Insights', screen), date + '.6 Insights');
 });
 
 test('explicit closing times stay distinct at website review for the 22:20 request', async (t) => {
   const run = noticeReview(t);
-  const early = 'Online tour requests accepted 08:00-17:00 only.';
-  const late = early.replace('17:00', '23:00');
-  const judge = (batch: SitePayload) =>
-    batch.invitation.time === '22:20' && batch.passages.some((p) => p.text.includes(early))
-      ? { ok: false, quote: early, why: 'The request is after closing.' }
-      : clearSite(batch);
-  const closed = await run(early, judge);
-  const open = await run(late, judge);
-  assert.notDeepEqual(closed.payloads, open.payloads);
-  assert.equal(closed.review.check?.problems[0].quote, early);
-  assert.equal(closed.review.draftOnly, true);
-  assert.ok(open.site.some((batch) => batch.passages.some((p) => p.text.includes(late))));
-  assert.equal(open.review.draftOnly, false);
+  for (const hours of [
+    '08:00-17:00 only',
+    '08:00–17:00, 19:00–21:00 only',
+    '08:00–17:00 and 19:00–21:00 only',
+    '08:00–17:00, 7 days a week',
+    '8 am–5 pm, 7 pm–9 pm only',
+    '8 am–5 pm and 7 pm–9 pm only',
+  ]) {
+    const early = 'Online tour requests accepted ' + hours + '.';
+    const late = early.replace(/(?:17|21):00(?= only|, 7 days)/, '23:00').replace('9 pm', '11 pm');
+    const judge = (batch: SitePayload) =>
+      batch.invitation.time === '22:20' && batch.passages.some((p) => p.text.includes(early))
+        ? { ok: false, quote: early, why: 'The request is after closing.' }
+        : clearSite(batch);
+    const closed = await run(early, judge);
+    const open = await run(late, judge);
+    assert.notDeepEqual(closed.site, open.site);
+    assert.equal(closed.review.check?.problems[0].quote, early);
+    assert.equal(closed.review.draftOnly, true);
+    assert.equal(open.review.draftOnly, false);
+    for (const [result, notice] of [
+      [closed, early],
+      [open, late],
+    ] as const) {
+      assert.equal(result.input.hiddenTime, false);
+      assert.equal(result.payloads.length, 3);
+      for (const payload of result.payloads) assertScreened(payload, notice);
+      assert.ok(result.site[0].passages.some((p) => p.text === notice));
+    }
+  }
+});
+
+test('each request preserves the same explicit hours beside a phone and a day count', async (t) => {
+  const run = noticeReview(t);
+  for (const end of ['21:00', '23:00']) {
+    const text = 'Tel 050 - 123 - 4567, 08:00 – 17:00,\n19:00 &ndash; ' + end + ', 7 days a week.';
+    const hours = '08:00–17:00, 19:00–' + end;
+    const expected = 'Tel [phone], ' + hours + ', 7 days a week.';
+    const { payloads, review } = await run(text, clearSite, 4, text);
+    assert.equal(review.draftOnly, false);
+    assert.equal(payloads.length, 3);
+    for (const payload of payloads) {
+      assertScreened(payload, hours);
+      assert.ok(strings(payload).includes(expected));
+    }
+  }
 });
 
 test('compact hours stop locally regardless of words, separators or closing time', async (t) => {
@@ -1325,6 +1389,8 @@ test('compact hours stop locally regardless of words, separators or closing time
   for (const end of ['1700', '2300']) {
     for (const notice of [
       'Online tour requests accepted 0800-' + end + ' only.',
+      'Online tour requests accepted 0800-' + end + ', 7 days a week.',
+      'Online tour requests accepted 0800-' + end + ' only, 7 days a week.',
       'Online tour request window: 0800-' + end + '.',
       'Online tour submissions: 0800-' + end + '.',
       'Online tour requests accepted 0800-' + end + ' hrs only.',
@@ -1332,7 +1398,8 @@ test('compact hours stop locally regardless of words, separators or closing time
       'Closed ' + 'campus '.repeat(12) + '0800 ' + end + '.',
     ]) {
       for (const quote of ['', notice]) {
-        const { review, payloads } = await run(notice, clearSite, 4, quote);
+        const { review, payloads, input } = await run(notice, clearSite, 4, quote);
+        assert.equal(input.hiddenTime, true);
         assert.equal(review.draftOnly, true, notice);
         assert.match(review.illustrative, /website text could hide a time limit/);
         const html = renderToStaticMarkup(createElement(FlowDraftNotice, { review }));
@@ -1350,6 +1417,12 @@ test('compact hours stop locally regardless of words, separators or closing time
     '0000-2359',
     '0800&bull;1700',
     '0800%201700',
+    '0800-2500',
+    '2360-2359',
+    '800–900, 7 days',
+    '08.00–17.00, 7 days',
+    '7, 08001700, 7 days',
+    '7, 0800, 7 days',
     'Apply by https://school.example/17:30.',
   ]) {
     const { review, payloads } = await run(notice);
@@ -1357,7 +1430,7 @@ test('compact hours stop locally regardless of words, separators or closing time
     assert.equal(payloads.length, 1);
     assertScreened(payloads[0]);
   }
-  for (const notice of ['0800-2500', '2360-2359', '860-900', '24601700']) {
+  for (const notice of ['2560-2500', '860-900', '24601700']) {
     const { review, site } = await run(notice);
     assert.equal(review.draftOnly, false, notice);
     assert.match(JSON.stringify(site), /\[phone\]/);
@@ -1406,6 +1479,10 @@ test('every site batch carries the resolved invitation for each of the eight ser
   for (const { type } of exampleAnswers) {
     const { raw, site, review } = await run('Campus information. '.repeat(520), clearSite, type);
     assert.equal(review.draftOnly, false);
+    if (type === 7) {
+      assert.equal(review.basis, raw.basis);
+      assert.ok(strings(site).some((text) => text.includes('September 24, 2025 6 Insights')));
+    }
     assert.ok(site.length >= 2);
     for (const { invitation } of site) {
       assert.equal(invitation.task, raw.basis);
@@ -2004,7 +2081,7 @@ test('the reviewed insurer check requires the original claim page and the driver
   );
 });
 
-test('Active Auto holds a masked ISO date and passes both reviews with a day-first date', async (t) => {
+test('Active Auto passes both reviews with the original ISO date on its insurance page', async (t) => {
   const { db, secrets, allow } = reviewHarness(t);
   const root = process.env.ACTIVE_AUTO || path.resolve('../imt-video-activeauto');
   const read = (name: string) => fs.readFileSync(path.join(root, name), 'utf8');
@@ -2046,27 +2123,14 @@ test('Active Auto holds a masked ISO date and passes both reviews with a day-fir
     ],
   });
   allow(lead.project_id);
-  const setPage = (text: string) => {
-    db.prepare('UPDATE dna_sources SET text=? WHERE project_id=? AND lead_id=? AND url=?').run(
-      text,
-      lead.project_id,
-      lead.id,
-      risk.url,
-    );
-    return flowContext(db, lead, { name: service, description: '' }, 1);
-  };
-  // The original numeric date is outside d/m/yyyy and can read as 20:26 + 12:27.
-  const original = setPage(page);
-  assert.equal(original.hiddenTime, true);
-  assert.doesNotMatch(JSON.stringify(original.checkerPages), /2026-12-27/);
-  const held = buildFlowScript(
-    activeAutoAnswer(original.approvedLine!, insurerInstruction),
-    original,
-    providerScreen(),
+  db.prepare('UPDATE dna_sources SET text=? WHERE project_id=? AND lead_id=? AND url=?').run(
+    page,
+    lead.project_id,
+    lead.id,
+    risk.url,
   );
-  assert.equal(held.review?.draftOnly, true);
-  assert.match(held.review.illustrative, /website text could hide a time limit/);
-  const input = setPage(page.replace('2026-12-27', '27/12/2026'));
+  const input = flowContext(db, lead, { name: service, description: '' }, 1);
+  assert.equal(input.hiddenTime, false);
   assert.deepEqual(input.restrictions, ['Sunday: Closed']);
   assert.equal(input.approvedLine, 'Unclear documents can slow a claim.');
   const raw = activeAutoAnswer(input.approvedLine, insurerInstruction);
@@ -2121,6 +2185,7 @@ test('Active Auto holds a masked ISO date and passes both reviews with a day-fir
     assert.equal(invitation.staffReview, 'Monday 8:00 AM');
   }
   const reviewed = received.flatMap((batch) => batch.passages.map((p) => p.text));
+  assert.ok(reviewed.some((text) => text.includes('2026-12-27')));
   for (const sentence of input.checkerPages[0])
     assert.ok(reviewed.some((text) => text.includes(sentence)));
   assert.ok(reviewed.join(' ').length > 13000);

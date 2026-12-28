@@ -50,32 +50,19 @@ export function maskDetails(text: string, screen: Screen, onHiddenLimit?: Hidden
     );
 }
 
-// A verified multi-sentence quote can carry exceptions beyond its first
-// sentence. Do not cut it at an internal boundary, even across line breaks.
+// Keep the exact layout already screened. A verified multi-sentence quote
+// can carry exceptions beyond its first sentence.
 export function screenPage(screenedPage: string, screenedQuotes: string[] = []) {
-  // Whitespace folding and joining passages must not turn separate short
-  // numbers into one new phone-shaped run after privacy screening.
-  const betweenNumbers = (source: string, at: number, length: number) =>
-    /\p{Nd}[^\p{L}]{0,2}$/u.test(source.slice(Math.max(0, at - 6), at)) &&
-    /^[^\p{L}]{0,2}\p{Nd}/u.test(source.slice(at + length, at + length + 6));
-  const masked = screenedPage
-    .trim()
-    .replace(/\s+/g, (space, at, source) =>
-      /[\r\n\u2028\u2029]/.test(space) ||
-      (space.length > 1 && betweenNumbers(source, at, space.length))
-        ? '\n'
-        : ' ',
-    );
-  const flat = masked.replaceAll('\n', ' ').toLowerCase();
+  const masked = screenedPage.trim();
+  const flat = masked.toLowerCase();
   const spans = screenedQuotes.flatMap((quote) => {
-    const wanted = quote.trim().replace(/\s+/g, ' ').toLowerCase();
+    const wanted = quote.trim().toLowerCase();
     const start = flat.indexOf(wanted);
     return start < 0 ? [] : [{ start, end: start + wanted.length }];
   });
   const passages = [];
   let start = 0;
-  for (const { index } of masked.matchAll(/(?<=[.!?]) |\n/g)) {
-    if (betweenNumbers(masked, index, 1)) continue;
+  for (const { index } of masked.matchAll(/(?<=[.!?]) /g)) {
     if (spans.some((span) => span.start < index && index < span.end)) continue;
     passages.push(masked.slice(start, index));
     start = index + 1;

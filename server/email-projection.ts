@@ -54,7 +54,7 @@ export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
   );
   for (const row of messages.iterate(lead.project_id, lead.id) as Iterable<Record<string, string>>) {
     for (const field of Object.values(row))
-      inboxPhoneDigits(detectionText(decodeHTML(field), true).text, inboxPhones);
+      inboxPhoneDigits(detectionText(flowLayout(field), true).text, inboxPhones);
   }
   const submissions = db
     .prepare(
@@ -68,6 +68,20 @@ export function flowPrivacy(db: DB, lead: Lead): ProviderPrivacy {
     maskShortPhones: true,
     inboxPhones,
   };
+}
+
+// Fold layout before any Flow detector runs. Only tighten numeric separators,
+// so a full stop between sentences cannot turn prose into a domain name.
+const layoutSpace = /[\s\u0085]+/gu;
+const numericGap = /(?<=\p{Nd}|(?<!\p{L})[ap]\.?m\.?) *(?:[-–—./•] *)+(?=\p{Nd})/giu;
+const tightenGap = (gap: string) => gap.replaceAll(' ', '');
+function flowLayout(value: string) {
+  for (let pass = 0; pass < 3 && value.includes('&'); pass++) {
+    const decoded = decodeHTML(value);
+    if (decoded === value) break;
+    value = decoded;
+  }
+  return value.replace(layoutSpace, ' ').replace(numericGap, tightenGap);
 }
 
 // Unicode decimal digits occur in contiguous groups of ten, starting at zero.
@@ -145,6 +159,9 @@ function detectionText(raw: string, numeric = false) {
   // or several punctuation marks (…). Count code points as they appeared.
   if (numeric) {
     transform(/\p{Nd}/gu, decimalDigit);
+    // Percent escapes and nested entities can introduce more layout.
+    transform(layoutSpace, () => ' ');
+    transform(numericGap, tightenGap);
     return { text, start, end };
   }
   // Decode first so an escaped combining mark and its base occupy one span.
@@ -195,7 +212,7 @@ export function providerScreen(
   privacy?: ProviderPrivacy,
   acceptPhone?: (number: string, preceding: string) => boolean,
 ) {
-  const decode = (s: string) => (privacy?.maskShortPhones ? decodeHTML(s) : s);
+  const decode = (s: string) => (privacy?.maskShortPhones ? flowLayout(s) : s);
   const normalize = (s: string) => detectionText(decode(s)).text;
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const parts = new Set<string>();

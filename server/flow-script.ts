@@ -1334,7 +1334,8 @@ export function buildFlowScript(
     ...fields,
     siteRule: 'siteRule' in fields ? fields.siteRule : '',
   };
-  const body = strings(prose).join(' ');
+  const values = strings(prose);
+  const body = values.join(' ');
   const text = [body, siteLine, rule].join(' ');
   // A published closure supports the closed band only, never an invitation.
   const closures = restrictions.filter((q) => /^\w+day\s*[:–-]?\s*closed\.?$/i.test(q));
@@ -1343,8 +1344,9 @@ export function buildFlowScript(
     return [...facts, ...closures].some((fact) => match.test(fact));
   };
   if (
-    screen(text) !== text ||
-    /\d(?:[\s.()/+-]*\d){6}/.test(text) ||
+    [...values, siteLine, rule].some(
+      (value) => screen(value) !== value || /\d(?:[\s.()/+-]*\d){6}/.test(value),
+    ) ||
     unsafe.test(text) ||
     reportsCapture(text) ||
     failureStory.test(text) ||
