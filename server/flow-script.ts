@@ -23,7 +23,7 @@ import {
   matchesLabel,
   uncertain,
 } from './flow-intake';
-import { screenPage, strings } from './flow-citations';
+import { maskDetails, screenPage, strings } from './flow-citations';
 import { currentOwnPages, quoteFinder } from './dna-proof';
 import { safeWebsiteUrl } from './enrich';
 import {
@@ -46,7 +46,7 @@ Use a site-specific detail that changes what staff do next. Show what the buyer 
 No personal or contact details, real people, sensitive data, advice, prices, statistics, guarantees, rankings, promises or additional invitations. Never criticise their work, compare sites, describe their current site or suggest slow service, unanswered enquiries, waiting, lost business or competitors. No countdowns or live product claims. IMT supplies the closing.
 story: one sentence showing the team's work in this example. day: a weekday explicitly supported by a quote, otherwise empty. time: illustrative HH:MM in 24-hour time. plainFact: a permitted closure only if the quotes explicitly close that day, else empty. nextDay and nextTime: next published opening weekday and h:mm AM/PM, or "Next morning" with the quoted daily opening time if available, otherwise empty time. Never invent weekdays or use calendar dates anywhere, including rows and tasks. Use Today, Yesterday or This week. staffRole: a short job title, default Coordinator. siteLine: optional complete verbatim sentence explaining why details matter, otherwise empty. No risk language anywhere else.
 customerScene and advisorScene: visual directions for the first and second actors. One fictional adult each, aged 25-55. Clothing, gesture, natural light and setting should fit their work and the moment. No dialogue, real people, screens facing camera or branding.
-customer, narration and advisor: two short caption phrases each, together one natural spoken line of at most 20 words. customer is the FIRST actor even for staff stories. Narration follows this rule. Start with “This demo”. Explain how one supplied detail narrows the choice. For internal work, name the records and the decision they inform. Save the next check for the staff member. The second actor acknowledges two details then says what to check next.
+customer, narration and advisor: two short caption phrases each, together one natural spoken line of at most 20 words. customer is the FIRST actor even for staff stories. Start with “This demo”. Name the decision in Humaira’s narration and explain which supplied detail narrows it. Let staff say what they’ll check. Keep the approved document summary for Active Auto. For internal work, name the records and the decision they inform. The second actor acknowledges two details then says what to check next.
 title: short summary heading. rows: two or three groups of supplied details, with label, value, optional note (empty string when absent) and matching icon. Distinguish samples from pending checks. next: one internal review step, never a promise.
 For quoted fields use only a complete exact sentence for headline and exact short phrases for services, offer and task. Use empty strings or an empty list if missing. Never use a fragment that changes the meaning. Show the selected service at work. Start with a real task from \`facts\` in a believable moment. Without hours, stage customer enquiries late evening and omit the weekday. What is already in hand? What does the buyer need to send or the owner need to decide? Show two concrete, non-sensitive sample values. Carry both unchanged into rows. Have the staff member say what they can now check. For example, “An Elementary tour and a request to meet faculty. I’ll check who’s available.” Never say “I have the details”. Omit promises even inside quotes. Name the detail that changes the next decision. If the line could fit any business, rewrite it using this case.
 Show what the buyer already has and ask only for missing details. Respect exclusions. Keep unanswered questions pending. Name the decision those details help the owner make. Narrate only what appears. Next morning, mention two supplied details naturally and describe the same check as NEXT in spoken English. Never tell a customer to expect a result, contact or response time.
@@ -58,7 +58,7 @@ const directions: Record<StoryType, string> = {
   2: 'Staff gather one request. Supply 3-4 distinct source cards with a short detail each, combining into one summary. Combine values for one case across sources. Identify one decision the combined details support. Show how one preference affects the comparison. Repeat one sample reference on every card, e.g. “Shipment F24 · Two pallets”.',
   3: 'Customer explores a fresh concept. Supply a quoted headline, two or three distinct listed services, then a sample enquiry and preference for the form. Follow one listed service into the form. Show how the preference guides the next check. Name the selected service in the form. Use the buyer’s natural verb for the listed service. Repeat the request in the form. Have the buyer ask about a choice the form offers. Show how the submitted preference narrows the team’s options.',
   4: 'Customer completes one listed task (booking, quote, order status or check-in). Give exactly three steps, each a label and an illustrative choice. Done means the request is complete, never a confirmed booking. Carry two choices into a pending request. State what still needs approval.',
-  5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details. Connect the search to a specific buying question. Name the offer in the opening. Put the project in one statement before a separate question. In narration, connect the search phrase to the buyer’s submitted question. Keep the location out of the brief unless the buyer supplied it independently.',
+  5: 'Write a buyer search using a short quoted service as offer plus a city or country as area, especially for B2B. Use searchArea from IMT for the query only, otherwise a quoted city or country, otherwise empty. Never add "near me" for B2B or assume walk-in service. The buyer taps a sample result. Supply a sample enquiry. No other names, order or visibility claims. Put the project context and question in the enquiry. Summarise only submitted details. Connect the search to a specific buying question. Name the offer in the opening. Put the project in one statement before a separate question. Explain how the buyer’s submitted scope changes what the team needs to know. For example, “This demo turns a network roll-out search into a specific question. Which plans cover both sites?” Keep the location out of the brief unless the buyer supplied it independently.',
   6: 'Customer sees a concept social post for a listed offer with a quoted headline. Supply an incoming message asking about the offer. Use reference for a short illustrative post identifier repeated in the message. Tie the message to one visible post detail. Skip awkward snippets. Choose a usable quoted line and a sample reference. Repeat the buyer’s request and question in the message. Include the sample reference. Ask one question that staff can answer by looking up that specific offer. In narration, say what the reference lets staff identify.',
   7: 'Owner looks at the morning inbox. Supply four or five different handled tasks such as a call note, invoice, booking confirmation or reminder for the morning summary. Separate completed tasks from one outstanding decision grounded in the listed work. Distinguish completed paperwork from outstanding checks.',
   8: 'Staff organise a project. Supply three updates in order To do, In progress, Done. Each has a source, short task, owner role (never a name) and relative date (Today, Yesterday or This week). Have the responsible role answer the owner’s question using two board entries. Say which two records the responsible person will compare. Give one row per update in board order, matching its lane, task and owner · date. Only the first row has the pending icon.',
@@ -178,7 +178,7 @@ export function flowAnswerSchema(type: StoryType) {
 }
 
 const unsafe =
-  /@|https?:|www\.|\b[\w-]+\.[a-z]{2,}\b|\d(?:[\s.()/+-]*\d){6}|\p{Sc}|%|\b(?:humaira|nika|guarantee[ds]?|passport|password|credit card|payment card|medical records?|emirates id)\b/iu;
+  /@|https?:|www\.|\b[\w-]+\.[a-z]{2,}\b|\p{Sc}|%|\b(?:humaira|nika|guarantee[ds]?|passport|password|credit card|payment card|medical records?|emirates id)\b/iu;
 // Rank for the selected screen before allocating the bounded quote budget.
 // Prefer one match for each distinct slot before taking extra examples.
 const evidenceSlots: Record<StoryType, RegExp[]> = {
@@ -252,6 +252,7 @@ function selectEvidence(
   // gone stale and the answer cannot support a fact, its limits still matter.
   const verified = getLatestDnaRun(db, lead.project_id, lead.id)?.answers ?? [];
   const limits = new Set<string>();
+  const routes = new Set<string>();
   const style = [];
   for (const answer of verified) {
     if (!answer.found) continue;
@@ -265,8 +266,16 @@ function selectEvidence(
       }
       // The approved risk passage includes its headings. They describe the
       // accident and claim process, not a condition on submitting a request.
-      if (!approvedSiteLine(lead.name, page.url, e.quote))
-        for (const text of partitionQuote(e.quote).restrictions) limits.add(text);
+      if (!approvedSiteLine(lead.name, page.url, e.quote)) {
+        const { facts, restrictions } = partitionQuote(e.quote);
+        for (const text of restrictions) limits.add(text);
+        // Keep masked routing instructions out of verbatim, copyable facts.
+        for (const text of facts) {
+          if (text.includes('[')) continue;
+          const masked = maskDetails(text, screen);
+          if (masked.includes('[phone]')) routes.add(masked);
+        }
+      }
       if (answer.question_key === 'tone' && (type === 3 || type === 6))
         style.push({ key: 'tone', quote: e.quote, page });
     }
@@ -286,8 +295,11 @@ function selectEvidence(
   // Never clip a condition or expose an unsafe fragment. Overflow means no
   // partial list can be mistaken for a complete policy by either model.
   const screened = [...limits].filter((text) => !privateQuote(text));
+  const missingLimit = screened.length !== limits.size;
+  for (const route of routes)
+    if (!privateQuote(route.replaceAll('[phone]', ''))) screened.push(route);
   const restrictions = JSON.stringify(screened).length <= 4000 ? screened : [];
-  const missingRestriction = hiddenLimit || restrictions.length !== limits.size;
+  const missingRestriction = hiddenLimit || missingLimit || restrictions.length !== screened.length;
   const slots = evidenceSlots[type];
   const candidates = answers.flatMap((a) =>
     a.evidence.map((e) => ({ key: a.question_key, quote: e.quote, page: e.page })),
@@ -398,7 +410,7 @@ export function flowContext(
         a.evidence.every((e) => facts.includes(e.quote)),
     )
     .map((a) => a.answer);
-  const description = screen(chosen.description);
+  const description = maskDetails(chosen.description, screen);
   const searchArea =
     story_type === 5 &&
     [lead.city, lead.country].find(
@@ -418,7 +430,12 @@ export function flowContext(
     story_type,
     service: {
       name: chosen.name,
-      description: unsafe.test(description) || reportsCapture(description) ? '' : description,
+      description:
+        unsafe.test(description) ||
+        reportsCapture(chosen.description) ||
+        reportsCapture(description.replaceAll('[phone]', ''))
+          ? ''
+          : description,
     },
   };
 }
@@ -1015,8 +1032,15 @@ function checkSpeech(fields: Answer, acknowledgement: string, approvedClaim: boo
       return;
   }
 
+  // A search term alone doesn't explain the scope submitted on the form.
+  const search = screen && 'area' in screen ? screen : undefined;
   const detail =
-    values.some((v) => mentionsDetail(narration, v)) ||
+    values.some((v) =>
+      search
+        ? !includesWords(search.offer, v) &&
+          mentionsDetail(narration.replace(/\bboth\b/g, 'two'), v)
+        : mentionsDetail(narration, v),
+    ) ||
     ('ask' in fields && /\btime\b/i.test(fields.ask) && /\btiming\b/.test(narration));
   const decisionSpoken = action.terms.every(
     (w) =>
@@ -1027,6 +1051,7 @@ function checkSpeech(fields: Answer, acknowledgement: string, approvedClaim: boo
   if (
     !detail ||
     !decisionSpoken ||
+    (search && narration.includes(read(search.enquiry.split('. ')[1]))) ||
     (/\bhours?\b/.test(check) &&
       vocabulary.has('timesheet') &&
       (!/\btimesheets?\b/.test(narration) ||
@@ -1147,17 +1172,26 @@ function generalExample(type: StoryType) {
   ][type];
   return {
     story: 'In this example, ' + action + ' for team review.',
-    customerScene:
-      (staff ? 'Owner' : 'Customer') +
-      ' in a light shirt by a window, glancing at the phone in natural light.',
+    customerScene: staff
+      ? 'Owner in a light shirt by a window, glancing at the phone in natural light.'
+      : 'Customer in a light shirt, glancing at the phone by a warm lamp in the evening.',
     advisorScene: 'Coordinator in a navy shirt at a desk, reading the tablet in daylight.',
     customer: staff
       ? ['I have a few updates.', 'What needs my attention?']
       : [enquiry, 'What details should I send?'],
-    narration: ['This demo shows how', action + '.'],
-    advisor: staff
-      ? ['I have the notes and updates.', 'I’ll review the next step.']
-      : ['I have the question and details.', 'I’ll review the request.'],
+    narration:
+      type === 1
+        ? [
+            'This demo assistant notes the morning preference',
+            'so staff can review suitable times.',
+          ]
+        : ['This demo shows how', action + '.'],
+    advisor:
+      type === 1
+        ? ['They prefer mornings for this enquiry.', 'I’ll review suitable times.']
+        : staff
+          ? ['I have the notes and updates.', 'I’ll review the next step.']
+          : ['I have the question and details.', 'I’ll review the request.'],
     staffRole: 'Coordinator',
     title: staff ? 'Work summary' : 'General enquiry',
     rows: [
@@ -1165,10 +1199,10 @@ function generalExample(type: StoryType) {
         icon: 'detail' as const,
         label: staff ? 'Updates' : 'Request',
         value: staff ? 'Summary prepared' : 'General enquiry',
-        note: 'For review',
+        note: type === 1 ? 'Mornings suit me.' : 'For review',
       },
     ],
-    next: staff ? 'Review the notes' : 'Review the request',
+    next: type === 1 ? 'Review suitable times' : staff ? 'Review the notes' : 'Review the request',
     ...(type === 1
       ? {
           channel: 'Message' as const,
@@ -1270,6 +1304,7 @@ export function buildFlowScript(
   };
   if (
     screen(text) !== text ||
+    /\d(?:[\s.()/+-]*\d){6}/.test(text) ||
     unsafe.test(text) ||
     reportsCapture(text) ||
     failureStory.test(text) ||

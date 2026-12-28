@@ -180,6 +180,8 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       );
       assert.equal(draft.review?.draftOnly, true);
       assert.equal(draft.demo.channel, 'Message');
+      assert.equal(draft.demo.rows[0].note, 'Mornings suit me.');
+      assert.match(draft.shots.s1.prompt!, /evening/);
       assert.match(draft.review.illustrative, /No verified invitation/);
       assert.ok(!draft.review.evidence.some((e) => e.uses.includes('Channel')));
       seedFlowAnswers(db, lead.project_id, lead.id, lead.website, withInvitation(fixture).dna);
@@ -192,7 +194,12 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
     assert.match(prompt.system, /Respect exclusions. Keep unanswered questions pending./);
     assert.match(prompt.system, /Read each complete reply\. Keep its exclusions and conditions\./);
     assert.match(prompt.system, /Name the detail that changes the next decision\./);
-    assert.match(prompt.system, /Explain how one supplied detail narrows the choice\./);
+    assert.ok(
+      prompt.system.includes(
+        'Name the decision in Humaira’s narration and explain which supplied detail narrows it. Let staff say what they’ll check. Keep the approved document summary for Active Auto.',
+      ),
+    );
+    assert.doesNotMatch(prompt.system, /Save the next check for the staff member/);
     assert.doesNotMatch(
       prompt.system,
       /repeat the first two values|plus next verbatim|\[row value\]/i,
@@ -426,6 +433,26 @@ test('all eight real DNA exports rank relevant work and keep style and page refe
       });
     }
     if (type === 5) {
+      assert.match(
+        prompt.system,
+        /Explain how the buyer’s submitted scope changes what the team needs to know/,
+      );
+      assert.match(result.shots.s3.captions.join(' '), /two sites.*each needs separate plans/);
+      assert.doesNotMatch(result.shots.s3.captions.join(' '), /search|\?/);
+      blocked({
+        narration: ['This demo shows a network roll-out.', 'Your team can check the plans.'],
+      });
+      blocked({ narration: ['This demo covers two sites.', 'Which plans do you need?'] });
+      blocked({ narration: [raw.narration[0], 'Your team can decide if each needs a survey.'] });
+      assert.equal(
+        variation({
+          narration: [
+            'This demo turns a network roll-out search',
+            'into a specific question. Which plans cover both sites?',
+          ],
+        }).review?.draftOnly,
+        false,
+      );
       assert.throws(() => variation({ screen: { ...raw.screen, offer: '' } }), /kit checks/);
       assert.doesNotMatch(JSON.stringify(result.demo.rows), /Dubai/);
     }
@@ -862,6 +889,56 @@ test('joined headings preserve New versus No and a masked condition cannot clear
   assert.equal(ambiguous.review.draftOnly, true);
   assert.match(ambiguous.review.illustrative, /restrictions/);
   assert.doesNotMatch(JSON.stringify(ambiguous.payloads), /school\.example/);
+
+  const domains = 'Visit School.Com for tours. See SCHOOL.ORG, School.Edu or School.New for dates.';
+  const links = await run(domains, clearSite, 4, domains);
+  assert.equal(links.review.draftOnly, false);
+  for (const payload of links.payloads)
+    assert.doesNotMatch(JSON.stringify(payload), /school\.(com|org|edu|new)/i);
+  assert.match(JSON.stringify(links.site), /Visit \[redacted\] for tours/);
+  const hidden = await run('Visit School.No for tours.');
+  assert.equal(hidden.review.draftOnly, true);
+  assert.match(hidden.review.illustrative, /restrictions/);
+});
+
+test('the writer and both reviewers retain phone instructions without their numbers', async (t) => {
+  const run = noticeReview(t);
+  const routing = [
+    'For visits, call admissions on 800 555.',
+    'Tour hotline (800 555).',
+    'For tours call: 800 555 (or 800 666).',
+    'Phone the admissions department on 82-345.',
+    'Call admissions-800 777.',
+  ].join(' ');
+  const keep =
+    'Call in 2024. Hours 08:30–17:00. WhatsApp 24/7. F24 L24 INV-2024. 2026-12-28 and 28/12/2026.';
+  const { review, payloads, site } = await run(
+    routing + ' ' + keep + ' Directory 651.2079.',
+    clearSite,
+    4,
+    routing + ' ' + keep,
+  );
+  assert.equal(review.draftOnly, false);
+  assert.ok(site.length);
+  const writer = payloads[0] as ReturnType<typeof flowPrompt>['input'];
+  const checker = payloads[1] as ReturnType<typeof checkInput>;
+  assert.ok(writer.service.description.includes(keep));
+  assert.ok(checker.service.description.includes(keep));
+  for (const payload of payloads)
+    assert.doesNotMatch(JSON.stringify(payload), /800|555|666|777|82-345|651\.2079/);
+  for (const text of [
+    writer.service.description,
+    writer.restrictions.join(' '),
+    checker.restrictions.join(' '),
+    site.flatMap((batch) => batch.passages.map((p) => p.text)).join(' '),
+  ]) {
+    assert.match(text, /For visits, call admissions on \[phone\]\./);
+    assert.match(text, /Tour hotline \(\[phone\]\)\./);
+    assert.match(text, /For tours call: \[phone\] \(or \[phone\]\)\./);
+    assert.match(text, /Phone the admissions department on \[phone\]\./);
+    assert.match(text, /Call admissions-\[phone\]\./);
+  }
+  assert.ok(site.some((b) => b.passages.some((p) => p.text.includes(keep))));
 });
 
 test('short telephone numbers disappear from all model calls while routing survives batching', async (t) => {
@@ -918,6 +995,48 @@ test('every site batch carries the resolved invitation for each of the eight ser
       assert.equal(invitation.staffReview, type === 1 ? 'Next morning 11:00 AM' : 'Next morning');
     }
   }
+});
+
+test('a cutoff between chat turns applies to later details when completion is required', async (t) => {
+  const run = noticeReview(t);
+  const quote = 'Nothing received after 22:20 is accepted.';
+  const judge = (batch: SitePayload) => {
+    const turns = batch.invitation.request;
+    assert.ok(Array.isArray(turns));
+    return turns.some((m) => m.sender === 'customer' && m.time > '22:20') &&
+      batch.passages.some((p) => p.text.includes(quote))
+      ? { ok: false, quote, why: 'The customer supplied details after the cutoff.' }
+      : clearSite(batch);
+  };
+  const limited = await run(
+    'Appointment information may be sent up to and including 22:20. ' + quote,
+    judge,
+    1,
+  );
+  assert.equal(limited.review.draftOnly, true);
+  assert.equal(limited.review.check?.problems[0].quote, quote);
+  const chat = (limited.payloads[1] as ReturnType<typeof checkInput>).script.demo.chat;
+  assert.deepEqual(
+    chat.map((m) => [m.sender, m.time]),
+    [
+      ['customer', '22:20'],
+      ['assistant', '22:20'],
+      ['customer', '22:21'],
+      ['assistant', '22:21'],
+    ],
+  );
+  assert.equal(chat[2].text, 'Morning, please.');
+  for (const batch of limited.site) assert.deepEqual(batch.invitation.request, chat);
+  const start = await run('Start by 22:20. Later details are accepted.', judge, 1);
+  assert.equal(start.review.draftOnly, false);
+  assert.match(
+    sitePrompt,
+    /Check each customer message against any applicable cutoff, including later details and files\./,
+  );
+  assert.match(
+    sitePrompt,
+    /Distinguish a deadline to start a request from a deadline to complete it\./,
+  );
 });
 
 test('a 22:20 submission conflicts with a request window, separately from office hours', async (t) => {
@@ -1514,6 +1633,7 @@ test('Active Auto reference passes both reviews with the complete cached insuran
   assert.equal(input.approvedLine, 'Unclear documents can slow a claim.');
   const raw = activeAutoAnswer(input.approvedLine, insurerInstruction);
   const received: SitePayload[] = [];
+  let reviewedChat: FlowScript['demo']['chat'] | undefined;
   const result = await writeFlow(
     {
       db,
@@ -1526,7 +1646,10 @@ test('Active Auto reference passes both reviews with the complete cached insuran
           return raw;
         }
         assert.equal(options.op, 'video_kit_check');
-        if (system === checkPrompt) return { verdict: 'pass', problems: [] };
+        if (system === checkPrompt) {
+          reviewedChat = (payload as ReturnType<typeof checkInput>).script.demo.chat;
+          return { verdict: 'pass', problems: [] };
+        }
         assert.equal(system, sitePrompt);
         const batch = payload as SitePayload;
         received.push(batch);
@@ -1552,7 +1675,9 @@ test('Active Auto reference passes both reviews with the complete cached insuran
     'Ask your insurer to confirm Active Auto for your claim before moving the car.',
   );
   assert.equal(received.length, 2);
+  assert.deepEqual(reviewedChat?.[2].attachments, raw.attachments);
   for (const { invitation } of received) {
+    assert.deepEqual(invitation.request, reviewedChat);
     assert.equal(invitation.day, 'Sunday');
     assert.equal(invitation.time, '10:40');
     assert.equal(invitation.staffReview, 'Monday 8:00 AM');

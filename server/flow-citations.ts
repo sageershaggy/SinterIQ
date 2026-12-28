@@ -7,7 +7,7 @@ type Screen = (text: string, redact: (original: string) => string) => string;
 
 // Screen before splitting so a line break cannot separate parts of an address
 // or number. Preserve dates and the surrounding text even when copy is barred.
-function maskDetails(text: string, screen: Screen, onHiddenLimit?: () => void) {
+export function maskDetails(text: string, screen: Screen, onHiddenLimit?: () => void) {
   function redact(original: string) {
     if (limiting(original)) onHiddenLimit?.();
     return /^[+\s()./·\p{Pd}\p{Nd}]+$/u.test(original) &&
@@ -15,24 +15,26 @@ function maskDetails(text: string, screen: Screen, onHiddenLimit?: () => void) {
       ? '[phone]'
       : '[redacted]';
   }
-  return screen(text, redact)
+  const screened = screen(text, redact);
+  return screened
     .replace(
       /(?:https?:\/\/|www\.)\S+|[^\s@]{0,128}@\S*|\b([\w-]+(?:\.[\w-]+)*)\.([a-z]{2,})\b((?:[/?#]|:\d)\S*)?/giu,
-      (match, host, suffix, path) => {
-        // Both .new and .no are real suffixes. A capitalised word after a
-        // heading without any other link syntax can start a new sentence.
+      (match, host, suffix, path, offset) => {
+        // .new and .no can also start sentences after a joined heading.
+        // An explicit link cue, path or compound host still wins.
         if (
           suffix &&
           !path &&
           !host.includes('.') &&
-          (!suffixes.has(suffix.toLowerCase()) || /^[A-Z][a-z]+$/.test(suffix))
+          (!suffixes.has(suffix.toLowerCase()) ||
+            (/^(New|No)$/.test(suffix) &&
+              /^\p{Lu}/u.test(host) &&
+              /^\s+(?!for\b)\p{L}/iu.test(screened.slice(offset + match.length)) &&
+              /(?:^|[.!?\n])\s*$/.test(screened.slice(0, offset))))
         )
           return match;
         return redact(match);
       },
-    )
-    .replace(/(?:\+\s*)?\p{Nd}(?:[\s.()/+·\p{Pd}]*\p{Nd}){6,}/gu, (number) =>
-      /^\d{4}-\d\d-\d\d$/.test(number) ? number : '[redacted]',
     )
     .replace(
       /\b(?:Dr\.|Mr\.|Mrs\.|Ms\.|Prof\.|contact|ask for|therapist) (?:\p{Lu}[\p{L}'’-]+ ){1,2}\p{Lu}[\p{L}'’-]+|\b\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+(?= (?:Head|Director) of)|(?<=Head of [\p{L} ]{1,60}, )\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+/gu,
@@ -107,7 +109,7 @@ function siteInvitation({ story_type, story, review, demo, shots, next }: FlowSc
     day: demo.day,
     time: review?.submissionTime ?? demo.chat[0]?.time,
     staffReview: [demo.nextDay, demo.nextTime].filter(Boolean).join(' '),
-    request: demo.screen ?? demo.chat.map((m) => m.text),
+    request: demo.screen ?? demo.chat,
     details: demo.rows,
     next,
   };

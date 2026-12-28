@@ -167,8 +167,8 @@ export const exampleAnswers = [
     'A buyer searches for network roll-out and asks what plans to send for two sites.',
     ['We’re planning a network roll-out.', 'What should we send for a quote?'],
     [
-      'This demo takes a buyer from a network roll-out search',
-      'to a question about plans for two sites.',
+      'This demo flags two sites for the roll-out.',
+      'Your team can decide if each needs separate plans.',
     ],
     ['A network roll-out for two sites.', 'I’ll check which plans we need.'],
     'Plans for a quote',
